@@ -1483,7 +1483,7 @@ export positional fn names_for_hint(c: &Writing.Writer, node: u32) -> u32 {
   return nested_names(&c, node) else c.draft.locals.count
 }
 
-positional fn nested_names(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn nested_names(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let d = &c.draft
   let names = d.locals.count
   let head = c.s.first(node)
@@ -1520,7 +1520,7 @@ positional fn value_of_arm(c: &Writing.Writer, arm: u32) -> u32 {
   return if c.s.kind(last) == .Value then c.s.first(last) else if c.s.kind(last) == .Match then last else nowhere
 }
 
-positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let one = c.s.first(node)
   match c.s.kind(node) {
     Number {
@@ -1618,7 +1618,7 @@ positional fn hint_beside(c: &Writing.Writer, node: u32, a: u32) -> u32 {
 /// How many lanes the formula [node] has, whose type may not be known yet. A vector in a group gives all of its own.
 export positional fn lanes_in(c: &Writing.Writer, node: u32) -> u32 { return nested_lanes(&c, node) else 1 }
 
-positional fn nested_lanes(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn nested_lanes(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let one = Typing.ungrouped(&c.s, node)
   let kind = c.s.kind(one)
   if kind != .Group {
@@ -1683,7 +1683,7 @@ positional fn type_of_constant(own: Modules.Constant) -> u32 {
   return if own.holds == .table then own.shown else own.type
 }
 
-positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let name = Naming.last_name(&c.s, node)
   let is_name = c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere
   if is_name {
@@ -1713,7 +1713,7 @@ positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth D
   return first(for one in c.s.parts(type) where one.name == run { one.type }) else 0
 }
 
-positional fn of_call(c: &Writing.Writer, node: u32, callee: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn of_call(c: &Writing.Writer, node: u32, callee: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let args = c.s.part(node, 1)
   let made = makes(&c, node)
   if made != 0 { return made }
@@ -1767,7 +1767,7 @@ positional fn of_call(c: &Writing.Writer, node: u32, callee: u32) -> u32 depth D
 }
 
 // The same for an argument, of which a list says what it holds.
-positional fn hint_of_argument(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn hint_of_argument(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let one = Typing.ungrouped(&c.s, node)
   if c.s.kind(one) != .List { return nested_hint(&c, node) else 0 }
   var part = c.s.first(one)
@@ -1810,7 +1810,7 @@ positional fn hinted(
   args: u32,
   leads: u32,
   led: u32,
-) -> &[u32] depth Desks.most_nested bound greatest(u32) {
+) -> &[u32] depth Desks.most_down bound greatest(u32) {
   let types: &[u32] = c.work.zeros(f.params.count)
   if leads == 1 and length(types) > 0 { types[0] = led }
   var part = c.s.first(args)
@@ -1900,7 +1900,7 @@ positional fn of_built_in(
   node: u32,
   own: Builtins.BuiltIn,
   args: u32,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+) -> u32 depth Desks.most_down bound greatest(u32) {
   let _ = node
   let one = c.s.first(c.s.first(args))
   match own.does {
@@ -2057,7 +2057,7 @@ positional fn bare_beside(c: &Writing.Writer, node: u32, a: Bare) -> Bare {
   return if a == .no then .no else if a == .hangs or b != .number then .hangs else .number
 }
 
-positional fn nested_bare(c: &Writing.Writer, node: u32) -> Bare depth Desks.most_nested bound greatest(u32) {
+positional fn nested_bare(c: &Writing.Writer, node: u32) -> Bare depth Desks.most_down bound greatest(u32) {
   let one = c.s.first(node)
   match c.s.kind(node) {
     Number {
@@ -2232,7 +2232,7 @@ export positional fn is_nothing_word(c: &Writing.Writer, node: u32) -> bool {
 }
 
 // Whether each value in [node] that says a type waits for one: `.read | .run`, or `if c then .left else .right`.
-positional fn waits_below(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+positional fn waits_below(c: &Writing.Writer, node: u32) -> bool depth Desks.most_down bound greatest(u32) {
   let one = Typing.ungrouped(&c.s, node)
   match c.s.kind(one) {
     Dotted { return true }

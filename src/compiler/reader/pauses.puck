@@ -2,6 +2,7 @@
 /// read, and nothing else is known when the script goes on. `Bodies` reads the times, the conditions and the blocks,
 /// and does so between the halves here.
 module Pauses
+import Desks
 import Chances
 import Core
 import Draft
@@ -350,7 +351,7 @@ positional fn passes(c: &Writing.Writer, node: u32) -> bool {
 // one.
 positional struct Ends { runs: bool again: bool }
 
-positional fn ends_at(c: &Writing.Writer, node: u32) -> Ends depth Writing.most_nested bound greatest(u32) {
+positional fn ends_at(c: &Writing.Writer, node: u32) -> Ends depth Desks.most_down bound greatest(u32) {
   let kind = c.s.kind(node)
   if kind == .Wait or kind == .Return or kind == .Break { return (false, false) }
   if kind == .Continue { return (false, true) }

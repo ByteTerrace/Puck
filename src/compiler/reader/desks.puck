@@ -3,12 +3,17 @@
 module Desks
 import Bounds
 import Edges
+import Pir
 import Supplies
 import Types
 import Views
 
 /// How deep a type or an expression can go into itself.
 export const most_nested: u32 = 128
+
+/// How many calls a walk over the nodes of a body can have open that goes down each `else if` of a chain: as many as
+/// can stand one behind another ([Pir.most_leaving]), and in the deepest of them what nests.
+export const most_down: u32 = Pir.most_leaving + most_nested
 
 export struct Desk {
   types: &[Types.Table]     /// The types of the process, one element.
