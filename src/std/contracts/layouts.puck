@@ -608,17 +608,43 @@ fn term(r: &Readers.Reader) -> Term {
   return Term(at = at, bytes = bytes, signed = signed, times = wrap(r.long()))
 }
 
-// The number that a term names in [block].
+// The number that a term names in [block]. A fact is judged for each value of its struct, at each tick for some, so the
+// widths that a number of a fact has are loaded as they are.
 fn number_at(block: [u8], one: Term) -> i128 {
-  let whole = stack([u8; word])
   let from = block[one.at..] else { return 0 }
-  let part = from[0..min(one.bytes, word)] else { return 0 }
-  Views.copy(to = whole, from = part)
-  let bits = load(u64, whole)
+  var bits: u64 = 0
+  if one.bytes == size(u8) {
+    bits = from[0] else { return 0 }
+  } else if one.bytes == size(u16) {
+    bits = load(u16, from) else { return 0 }
+  } else if one.bytes == size(u32) {
+    bits = load(u32, from) else { return 0 }
+  } else if one.bytes == size(u64) {
+    bits = load(u64, from) else { return 0 }
+  } else {
+    let whole = stack([u8; word])
+    let part = from[0..min(one.bytes, word)] else { return 0 }
+    Views.copy(to = whole, from = part)
+    bits = load(u64, whole)
+  }
   let past = (word - min(one.bytes, word)) * bits(u8)
   if past > bits(u64) - 1 { return 0 }
   let high: i64 = wrap(bits << past)                // Its sign stands at the top.
   return if one.signed then high >> past else bits
+}
+
+// Each width, with and without a sign, reads the lowest bytes of what was stored, and a number that does not lie in the
+// block counts as 0.
+property(value: u64, signed: bool) {
+  let block = stack([u8; 9])
+  store(u64, block[1..], value)
+  for bytes: u32 in 1..=8 {
+    let past = 64 - 8 * bytes
+    let high: i64 = wrap(value << past)
+    let found = number_at(block = block, one = Term(at = 1, bytes = bytes, signed = signed, times = 1))
+    found == (if signed then i128(high >> past) else i128((value << past) >> past))
+  }
+  number_at(block = block, one = Term(at = 9, bytes = 4, signed = signed, times = 1)) == 0
 }
 
 /// Returns `true` if all [facts] that a struct says hold in [block], a value of it. Each adds up numbers of the struct,
