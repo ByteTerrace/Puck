@@ -738,7 +738,8 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   Bare numbers supply no type. A result-only `T` needs a typed destination
   such as `let x: &[Part] = w.zeros(n)` (`T041`).
 - `where T in zeroed` restricts to types that [start as zeros](#failure), enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
-- Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
+- Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically). An
+  [open id type](#ids) is no such type.
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
   A property uses `T = u32`. Equal memory shapes
@@ -1356,9 +1357,11 @@ spaces exist side by side, each has its own id type, and a function of the owner
 A bare `Value` has no start value, since no row is 0: a struct holds `Value?` or gives the member a value, and
 [`room`](#room-from-a-source) makes none. `Value?` is one number of the same size, with `none` as 0.
 
-`where I in id` leaves an id type open, so that a table can be written once. A function over `I` compares, hashes and
-ranks its ids. It can also use `I.named(number = n)` and `v.number`, a `u32` there, and then each call with an id
-whose declaration does not name the module of the function is refused (`T055`), also through other generic functions.
+`where I in id` leaves an id type open, so that a table can be written once. `I?` is one number with `none` as 0
+whichever id fills `I`, so generic structs, parameters and views hold it as any other value, unlike the `T?` of
+[another open type](#a-type-left-open). A function over `I` compares, hashes and ranks its ids. It can also use
+`I.named(number = n)` and `v.number`, a `u32` there, and then each call with an id whose declaration does not name the
+module of the function is refused (`T055`), also through other generic functions.
 
 Ids are not kept in state yet, and do not cross from one world to another or into a file (`T056`).
 

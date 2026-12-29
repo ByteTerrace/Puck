@@ -4,7 +4,7 @@
 ///
 ///     r.read(&tree, item, &room)
 ///     let one = r.token(at)
-///     if one.role == .used { let variable = r.find(r.number("count", &room), at, false) ... }
+///     if one.role == .used { let variable = r.find(r.intern("count", &room), at, false) ... }
 ///
 /// A parameter, what a loop counts, a lane of a `let`, the payload of an arm and a type that a `where` leaves open are
 /// variables too.
@@ -13,6 +13,7 @@ import Grammar
 import Interners
 import Lists
 import Supplies
+import Tables
 
 export const nowhere: u32 = Grammar.nowhere
 
@@ -35,7 +36,7 @@ export struct Token { role: Role = .word begins: bool = false with: u32 = 0 }
 
 /// A variable of the item.
 export struct Local {
-  name: u32
+  name: Interners.Name? = none
   from: u32               /// It has this name from this token on
   to: u32                 /// to before this one.
   node: u32               /// What declares it.
@@ -44,10 +45,11 @@ export struct Local {
   is_handed: bool = false  /// or a parameter in the type of a block, which has no variable.
 }
 
-/// An item that was read. The names have their numbers for as long as this is there.
+/// An item that was read. Its names hold for as long as this is there.
 export struct Reading {
   names: Interners.Interner
-  last: Lists.List(u32)     // By name 1 + the last variable that has it.
+  // By name 1 + the last variable that has it.
+  last: Tables.Beside(Interners.Name, u32)
   locals: Lists.List(Local)  /// The variables of the item, in the order of the text.
   tokens: &[Token]          // Those of the item.
   first: u32                // The first of them.
@@ -55,11 +57,11 @@ export struct Reading {
   up: &[u32]                // and for each node in it the one that it is a part of.
 }
 
-/// The number of the name [text], or [nowhere] without memory.
-export positional fn number(r: &Reading, text: [u8], room: &Supplies.Supply) -> u32 {
+/// The name of [text] in [Reading.names], or `none` without memory.
+export positional fn intern(r: &Reading, text: [u8], room: &Supplies.Supply) -> Interners.Name? {
   let made = r.names.intern(text, &room.from) else {
     room.mark_short()
-    return nowhere
+    return none
   }
   return made
 }
@@ -74,8 +76,9 @@ export positional fn tie(r: &Reading, at: u32, with: u32) {
 
 /// The variable called [name] at the token [at], among [Reading.locals], or [nowhere]. With [is_type] only one that a
 /// `where` leaves open counts, as in front of nothing but a type.
-export positional fn find(r: &Reading, name: u32, at: u32, is_type: bool) -> u32 {
-  var next = r.last.get(name) else 0
+export positional fn find(r: &Reading, name: Interners.Name?, at: u32, is_type: bool) -> u32 {
+  let own = name else { return nowhere }
+  var next = r.last.get_beside(own) else 0
   while next != 0 bound nowhere {
     let k = wrap(next - 1)
     let one = r.locals.get(k) else { break }
@@ -87,7 +90,7 @@ export positional fn find(r: &Reading, name: u32, at: u32, is_type: bool) -> u32
 
 /// Reads the item [node] of [tree], in place of the one before.
 export positional fn read(r: &Reading, tree: &Grammar.Tree, node: u32, room: &Supplies.Supply) {
-  for one in r.locals.used() { let _ = r.last.set(index = one.name, item = 0) }
+  for one in r.locals.used() { if let own = one.name { let _ = r.last.set_beside(id = own, item = 0) } }
   r.locals.count = 0
   let whole = tree.node(node)
   r.first = whole.first
@@ -122,12 +125,16 @@ positional fn is_name(tree: &Grammar.Tree, at: u32) -> bool { return (tree.token
 positional fn declare(r: &Reading, tree: &Grammar.Tree, at: u32, as_: Local, room: &Supplies.Supply) {
   let text = tree.tokens.text(at)
   if not is_name(&tree, at) or text == "_" { return }
+  let own = r.intern(text, &room) else { return }
+  if not r.last.cover(last = own, from = &room.from) {
+    room.mark_short()
+    return
+  }
   var one = as_
-  one.name = r.number(text, &room)
-  while r.last.count <= one.name and not room.short bound nowhere { room.push(&r.last, 0) }
-  one.next = r.last.get(one.name) else 0
+  one.name = own
+  one.next = r.last.get_beside(own) else 0
   let made = room.put(&r.locals, one)
-  let _ = r.last.set(index = one.name, item = wrap(made + 1))
+  let _ = r.last.set_beside(id = own, item = wrap(made + 1))
   r.set(at, .declared, made)
 }
 
@@ -137,10 +144,10 @@ positional fn lasting(r: &Reading, tree: &Grammar.Tree, node: u32) -> Local {
   let around = r.around(node)
   let kind = tree.kind(around)
   if kind != .If and kind != .Conditional {
-    return Local(name = 0, from = whole.end, to = tree.node(around).end, node = node, next = 0)
+    return Local(from = whole.end, to = tree.node(around).end, node = node, next = 0)
   }
   let first = tree.node(whole.next)
-  return Local(name = 0, from = first.first, to = first.end, node = node, next = 0)
+  return Local(from = first.first, to = first.end, node = node, next = 0)
 }
 
 // Whether the item, a struct or a state, has a member called [text].
@@ -186,7 +193,7 @@ positional fn look(r: &Reading, tree: &Grammar.Tree, at: u32, around: u32, room:
       r.declare(
         &tree,
         first,
-        Local(name = 0, from = own.first, to = own.end, node = at, next = 0, is_handed = is_handed),
+        Local(from = own.first, to = own.end, node = at, next = 0, is_handed = is_handed),
         &room,
       )
     }
@@ -203,26 +210,26 @@ positional fn look(r: &Reading, tree: &Grammar.Tree, at: u32, around: u32, room:
       let names = tree.child(at, .Bindings)
       if names == nowhere { return }
       let block = tree.node(tree.child(at, .Block))
-      let as_ = Local(name = 0, from = block.first, to = block.end, node = at, next = 0)
+      let as_ = Local(from = block.first, to = block.end, node = at, next = 0)
       for token in tree.node(names).first..tree.node(names).end { r.declare(&tree, token, as_, &room) }
     }
     For {
       let picks = tree.child(at, .Where)
       let block = tree.node(if picks != nowhere then picks else tree.child(at, .Block))
-      let as_ = Local(name = 0, from = block.first, to = whole.end, node = at, next = 0)
+      let as_ = Local(from = block.first, to = whole.end, node = at, next = 0)
       let is_pair = (tree.tokens.kinds[wrap(first + 1)] else .End) == .OpenParen
       let count: u32 = if is_pair then 5 else 1
       for k in 1..=count { r.declare(&tree, wrap(first + k), as_, &room) }
     }
     Handed {
       let block = tree.node(tree.child(at, .Block))
-      let as_ = Local(name = 0, from = block.first, to = block.end, node = at, next = 0)
+      let as_ = Local(from = block.first, to = block.end, node = at, next = 0)
       for token in first..max(first, block.first) { r.declare(&tree, token, as_, &room) }
     }
     Where {
       if tree.kind(around) == .For { return }
       let own = tree.node(r.node)
-      let as_ = Local(name = 0, from = own.first, to = own.end, node = at, next = 0, is_type = true)
+      let as_ = Local(from = own.first, to = own.end, node = at, next = 0, is_type = true)
       r.declare(&tree, wrap(first + 1), as_, &room)
     }
     Name {

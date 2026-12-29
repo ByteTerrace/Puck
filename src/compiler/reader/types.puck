@@ -681,11 +681,12 @@ positional fn know(t: &Table, row: &Row) {
         }
       }
       // Whoever says nothing of one means `none`.
-      // By a size that is not known lie the bytes of what may be none of an open type.
+      // What may be none of an open type keeps its truth value behind the value, at a place that is not known before the
+      // type is. An id type that is left open has none to keep: its `T?` is one number whichever id fills it.
       startable
           | .begins
           | (of.traits & (.open | .packs | .holds_name | .holds_id | .broken | .hides | .leads))
-          | when(of.has(.open), .packs)
+          | when(of.has(.open) and row.none == none, .packs)
           | when((row.none else 0) != 0, .begins_apart | .fills)
     }
     record { t.know_record(&row) }
@@ -744,12 +745,12 @@ positional fn know(t: &Table, row: &Row) {
 }
 
 // The pattern of `none` where `T?` of the type [of] is one number: a whole number with a range, a `bool`, or an enum
-// without payloads, and a declared id type. A secret keeps the tag, since whether it is there is public and its number
-// is not.
+// without payloads, and an id type, declared or left open. A secret keeps the tag, since whether it is there is public
+// and its number is not.
 positional fn none_of(t: &Table, of: Row) -> u128? {
   let it = of.is
   // No id is 0.
-  if is_declared_id(of) { return 0 }
+  if is_declared_id(of) or (it.form == .open and it.marks & .id != .none) { return 0 }
   if of.traits & (.hides | .leads) != .none { return none }
   let bytes: u32 in 1..=16 = of.bytes else { return none }
   let signed = it.kind.is_signed()
@@ -1260,4 +1261,12 @@ example {
   not t.row(named).has(.has_zero)
   t.row(missing).has(.has_zero)
   not t.row(missing).has(.fills)
+  // An id type that is left open has the same `none`, so a struct can keep its `T?` and be handed over by value. Of
+  // another open type the truth value lies behind a value of unknown size.
+  let some_id = t.enter(Type(form = .maybe, of = t.enter(Type(form = .open, marks = .id))))
+  t.row(some_id).none == 0
+  not t.row(some_id).has(.packs)
+  let some_value = t.enter(Type(form = .maybe, of = t.enter(Type(form = .open))))
+  t.row(some_value).none == none
+  t.row(some_value).has(.packs)
 }

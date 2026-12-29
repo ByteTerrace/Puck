@@ -25,6 +25,7 @@ import Referents
 import Sha256
 import SourceNames
 import Supplies
+import Tables
 import Texts
 import Views
 import Words
@@ -55,9 +56,9 @@ export enum Extent: u8 { nothing = 0 head = 1 whole = 2 }
 
 /// A declaration, by its module and its name.
 export struct Item {
-  module: u32 = 0
+  module: Interners.Name? = none
   node: u32 = 0
-  name: u32 = 0
+  name: Interners.Name? = none
   next: u32 = 0
   number: u32 = 0         // Which one it is of those that were met, from 1 on.
   extent: Extent = .nothing
@@ -83,32 +84,38 @@ export enum Why: u8 {
 }
 
 /// A variable of the item [item] whose name may count.
-export struct Kept { item: u32 local: u32 name: u32 why: Why }
+export struct Kept { item: u32 local: u32 name: Interners.Name? why: Why }
+
+// A name in a list.
+struct Noted { name: Interners.Name? }
 
 /// A way through the source. It is for one digest.
 export struct Walk {
   room: Supplies.Supply
-  modules: Lists.List(Module)
-  known: Lists.List(Known)
+  modules: Tables.Beside(Interners.Name, Module)  // By the names of the modules,
+  known: Tables.Beside(Interners.Name, Known)     // and what is known of each.
   read: SourceNames.Reading
   items: Lists.List(Item)
-  first: Lists.List(u32)      // By name 1 + the first item that has it, and so on by [Item.next].
+  // By name 1 + the first item that has it, and so on by [Item.next].
+  first: Tables.Beside(Interners.Name, u32)
   waiting: Lists.List(u32)    // The items that were met, with those once more of which more counts now.
-  homes: Lists.List(u32)      // The modules that declare a type which was met.
+  homes: Lists.List(Noted)    // The modules that declare a type which was met.
   instances: Lists.List(Instance)
   roots: Lists.List(Root)
   edges: Lists.List(Edge)
   kept: Lists.List(Kept)
-  unmet: Lists.List(u32)      // The names that arguments have in calls of which nobody knows here what they call.
-  behind: Lists.List(u32)     // The names behind a dot that call what nobody noted.
-  strays: Lists.List(u32)     // The names in the item at hand that stand for no variable and no item.
+  // The names that arguments have in calls of which nobody knows here what they call.
+  unmet: Tables.IdSet(Interners.Name)
+  behind: Lists.List(Noted)   // The names behind a dot that call what nobody noted.
+  // The names in the item at hand that stand for no variable and no item.
+  strays: Tables.IdSet(Interners.Name)
   met: u32                    // How many items have a number,
   numbered: u32               // and how many modules.
   part: Lists.List(u8)        // What is written of the item at hand.
 }
 
 /// An item that counts by itself, by its name in the instance [instance].
-export struct Root { instance: u32 item: u32 name: u32 }
+export struct Root { instance: u32 item: u32 name: Interners.Name? }
 
 /// Opens [w], whose memory is from [from].
 export positional fn open(w: &Walk, from: &Memory.Source) {
@@ -121,33 +128,68 @@ export positional fn open(w: &Walk, from: &Memory.Source) {
 /// has it, as for the reading, so a later one of the same name never counts: a module of the program that has the name of
 /// one of the library stands in front of that. All of them have to be there before [begin].
 export positional fn add(w: &Walk, one: Module) {
-  let number = w.number(one.name)
-  // The place of a module is that of its name, as no two have the same.
-  while w.modules.count <= number and not w.room.short bound nowhere {
-    w.room.push(&w.modules, Module())
-    w.room.push(&w.known, Known())
+  // A module goes by its name, as no two have the same.
+  let own = w.intern(one.name) else { return }
+  if not w.modules.cover(last = own, from = &w.room.from) or not w.known.cover(last = own, from = &w.room.from) {
+    w.room.mark_short()
+    return
   }
-  if w.module_at(number).tree != 0 { return }
-  let _ = w.modules.set(index = number, item = one)
+  if w.module_at(own).tree != 0 { return }
+  let _ = w.modules.set_beside(id = own, item = one)
 }
 
-positional fn number(w: &Walk, text: [u8]) -> u32 { return w.read.number(text, &w.room) }
+positional fn intern(w: &Walk, text: [u8]) -> Interners.Name? { return w.read.intern(text, &w.room) }
 
-// The text of the name with the number [name]. Only [Grammar.nowhere] has none, which [number] gives once memory is
-// out. The supply says so then and [finish] returns `false`, so what is written from here on counts for nothing.
-positional fn text_of(w: &Walk, name: u32) -> [u8] { return w.read.names.text(name) else "" }
+// The text of [name]. Only `none` has none, which [intern] gives once memory is out. The supply says so then and
+// [finish] returns `false`, so what is written from here on counts for nothing.
+positional fn text_of(w: &Walk, name: Interners.Name?) -> [u8] {
+  let own = name else { return "" }
+  return w.read.names.text(own) else ""
+}
 
-positional fn module_at(w: &Walk, module: u32) -> Module { return w.modules.get(module) else Module() }
+positional fn module_at(w: &Walk, module: Interners.Name?) -> Module {
+  let own = module else { return Module() }
+  return w.modules.get_beside(own) else Module()
+}
 
-positional fn tree_of(w: &Walk, module: u32) -> &[Grammar.Tree] where length(result) <= 1 {
+// What [known] has of the module [module].
+positional fn known_at(known: &Tables.Beside(Interners.Name, Known), module: Interners.Name?) -> Known {
+  let own = module else { return Known() }
+  return known.get_beside(own) else Known()
+}
+
+// 1 + the first item that has the name [name], or 0.
+positional fn first_at(w: &Walk, name: Interners.Name?) -> u32 {
+  let own = name else { return 0 }
+  return w.first.get_beside(own) else 0
+}
+
+// Puts [name] into [to], which takes memory from [room].
+positional fn note_name(to: &Tables.IdSet(Interners.Name), name: Interners.Name?, room: &Supplies.Supply) {
+  let own = name else { return }
+  if not to.cover_set(last = own, from = &room.from) {
+    room.mark_short()
+    return
+  }
+  let _ = to.add(own)
+}
+
+// Whether [noted] has [name].
+positional fn is_noted(noted: &Tables.IdSet(Interners.Name), name: Interners.Name?) -> bool {
+  let own = name else { return false }
+  return noted.contains(own)
+}
+
+positional fn tree_of(w: &Walk, module: Interners.Name?) -> &[Grammar.Tree] where length(result) <= 1 {
   let at = w.module_at(module).tree
   return view_from_pointer(&[Grammar.Tree], ptr(at), if at == 0 then 0 else 1)
 }
 
-// The number of the module [name], or [nowhere].
-positional fn module_of(w: &Walk, name: [u8]) -> u32 {
-  let number = w.read.names.find(name) else { return nowhere }
-  return if w.module_at(number).tree != 0 then number else nowhere
+// The name of the module [name], or `none` where the program has none of it.
+positional fn module_of(w: &Walk, name: [u8]) -> Interners.Name? {
+  let found = w.read.names.find(name) else { return none }
+  if w.module_at(found).tree == 0 { return none }
+  return found
 }
 
 // Whether what a node of this kind declares can count. What tests a module or says how to make its code does nothing in
@@ -162,8 +204,10 @@ positional fn counts(kind: Grammar.SyntaxKind) -> bool {
 }
 
 // Has the items of a module be known by their names.
-positional fn list(w: &Walk, module: u32) {
-  let own = &w.known.used()[module] else { return }
+positional fn list(w: &Walk, module: Interners.Name?) {
+  let of = module else { return }
+  let row = w.known.row_beside(of) else { return }
+  let own = &row[0] else { return }
   if own.is_listed { return }
   own.is_listed = true
   let tree = &w.tree_of(module)[0] else { return }
@@ -184,11 +228,14 @@ positional fn list(w: &Walk, module: u32) {
   // The last one first, so that of two with one name the one that comes first is found first.
   while all.count != 0 bound nowhere {
     at = all.pop() else { break }
-    let name = w.number(tree.titled(at))
-    while w.first.count <= name and not w.room.short bound nowhere { w.room.push(&w.first, 0) }
-    let next = w.first.get(name) else 0
+    let name = w.intern(tree.titled(at)) else { break }
+    if not w.first.cover(last = name, from = &w.room.from) {
+      w.room.mark_short()
+      break
+    }
+    let next = w.first.get_beside(name) else 0
     let made = w.room.put(&w.items, Item(module = module, node = at, name = name, next = next))
-    let _ = w.first.set(index = name, item = wrap(made + 1))
+    let _ = w.first.set_beside(id = name, item = wrap(made + 1))
   }
 }
 
@@ -219,10 +266,10 @@ positional fn takes_same(w: &Walk, one: Item, other: Item) -> bool {
 
 // Has [extent] of what the module [module] declares as [name] count. Returns 1 + the first item that it is, or 0 if there
 // is none. A function for fixed-point numbers and the one for floats have one name, and both count.
-positional fn meet(w: &Walk, module: u32, name: u32, extent: Extent) -> u32 {
+positional fn meet(w: &Walk, module: Interners.Name?, name: Interners.Name?, extent: Extent) -> u32 {
   w.list(module)
   var found: u32 = 0
-  var at = w.first.get(name) else 0
+  var at = w.first_at(name)
   while at != 0 bound nowhere {
     let k = wrap(at - 1)
     let one = &w.items.used()[k] else { break }
@@ -252,23 +299,25 @@ positional fn meet(w: &Walk, module: u32, name: u32, extent: Extent) -> u32 {
 
 // The same for one by its text, where `State` and `state` are what the module declares as its state, if it has no other
 // `State`.
-positional fn meet_text(w: &Walk, module: u32, text: [u8], extent: Extent) -> u32 {
-  let found = w.meet(module, w.number(text), extent)
-  return if found == 0 and text == "State" then w.meet(module, w.number("state"), extent) else found
+positional fn meet_text(w: &Walk, module: Interners.Name?, text: [u8], extent: Extent) -> u32 {
+  let found = w.meet(module, w.intern(text), extent)
+  return if found == 0 and text == "State" then w.meet(module, w.intern("state"), extent) else found
 }
 
 // The same for what the language calls, by a name that no source can change.
-positional fn meet_spoken(w: &Walk, module: u32, text: [u8]) -> u32 {
-  if module == nowhere { return 0 }
-  let found = w.meet(module, w.number(text), .whole)
+positional fn meet_spoken(w: &Walk, module: Interners.Name?, text: [u8]) -> u32 {
+  if module == none { return 0 }
+  let found = w.meet(module, w.intern(text), .whole)
   if let one = &w.items.used()[wrap(found - 1)] { one.is_spoken = true }
   return found
 }
 
 // Notes that a value can have a type of the module.
-positional fn settle_in(w: &Walk, module: u32) {
-  let own = &w.known.used()[module] else { return }
-  if not own.is_home { w.room.push(&w.homes, module) }
+positional fn settle_in(w: &Walk, module: Interners.Name?) {
+  let of = module else { return }
+  let row = w.known.row_beside(of) else { return }
+  let own = &row[0] else { return }
+  if not own.is_home { w.room.push(&w.homes, Noted(name = module)) }
   own.is_home = true
 }
 
@@ -285,14 +334,14 @@ positional fn end_of(w: &Walk, tree: &Grammar.Tree, one: Item) -> u32 {
 export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u8]]) {
   let instance = w.room.put(&w.instances, Instance(module = module, numbers = numbers, order = order))
   let of = w.module_of(module)
-  if of == nowhere { return }
+  if of == none { return }
   let sorted = w.room.copy(names)
   w.room.sort(items = sorted, less = (a, b) { Views.is_less(a = a, b = b) })
   for k in 0..length(sorted) {
     if k > 0 and sorted[k] == sorted[k - 1] { continue }
-    let item = w.meet(of, w.number(sorted[k]), .whole)
+    let item = w.meet(of, w.intern(sorted[k]), .whole)
     if item == 0 { continue }
-    w.room.push(&w.roots, Root(instance = instance, item = item, name = w.number(sorted[k])))
+    w.room.push(&w.roots, Root(instance = instance, item = item, name = w.intern(sorted[k])))
     if let one = &w.items.used()[item - 1] { one.is_asked = true }
   }
 }
@@ -301,7 +350,7 @@ export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u
 export positional fn begin_all(w: &Walk, kind: Grammar.SyntaxKind) {
   let last = w.instances.used()[wrap(w.instances.count - 1)] else { return }
   let of = w.module_of(last.module)
-  if of == nowhere { return }
+  if of == none { return }
   w.list(of)
   for back in 1..=w.items.count {
     let one = w.items.get(w.items.count - back) else { break }
@@ -312,7 +361,7 @@ export positional fn begin_all(w: &Walk, kind: Grammar.SyntaxKind) {
 // Has all functions of the module [module] count, which the language calls.
 positional fn all_functions(w: &Walk, module: [u8]) {
   let of = w.module_of(module)
-  if of == nowhere { return }
+  if of == none { return }
   w.list(of)
   let names = stack(Lists.List([u8]))
   for one in w.items.used() {
@@ -329,21 +378,23 @@ positional fn all_functions(w: &Walk, module: [u8]) {
 positional fn meet_homes(w: &Walk) {
   // Json writes what goes through a type, and asks the module of the type for a form of its own.
   let json = stack([w.module_of("Json"), w.module_of("JsonRooms")])
-  let has_json = any(for of in json { (w.known.get(of) else Known()).number != 0 })
+  let has_json = any(for of in json { known_at(&w.known, of).number != 0 })
   // What the language writes for a type calls these too, which no source says.
   if has_json {
     w.all_functions("Json")
     w.all_functions("JsonRooms")
   }
   for k in 0..w.homes.count {
-    let module = w.homes.get(k) else { break }
+    let home = w.homes.get(k) else { break }
+    let module = home.name
     if has_json {
       let _ = w.meet_spoken(module, "read_json")
       let _ = w.meet_spoken(module, "write_json")
     }
     // Where nobody noted what is called, all that have the name do.
     for n in 0..w.behind.count {
-      let found = w.meet_spoken(module, w.text_of(w.behind.get(n) else nowhere))
+      let had = w.behind.get(n) else { break }
+      let found = w.meet_spoken(module, w.text_of(had.name))
       if let one = &w.items.used()[wrap(found - 1)] { one.is_asked = true }
     }
   }
@@ -389,8 +440,10 @@ positional fn put_text(w: &Walk, sign: Sign, text: [u8]) {
 }
 
 // The number that the module [module] has in the digest, which it gets where it is named first.
-positional fn known_as(w: &Walk, module: u32) -> u32 {
-  let own = &w.known.used()[module] else { return 0 }
+positional fn known_as(w: &Walk, module: Interners.Name?) -> u32 {
+  let of = module else { return 0 }
+  let row = w.known.row_beside(of) else { return 0 }
+  let own = &row[0] else { return 0 }
   if own.number == 0 {
     wrap(w.numbered += 1)
     own.number = w.numbered
@@ -436,7 +489,7 @@ positional fn put_variable(w: &Walk, at: u32, local: u32) {
 positional fn put_name(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, role: SourceNames.Role) -> u32 {
   let one = w.items.get(k) else { return wrap(at + 1) }
   let text = tree.tokens.text(at)
-  let name = w.number(text)
+  let name = w.intern(text)
   let is_called = role == .called
   let is = if is_called or role == .taken then w.referent(&tree, one.module, at).is else Referents.Is.plain
   var is_unclear = false
@@ -452,7 +505,7 @@ positional fn put_name(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, role: Sou
     let local = if is == .item then nowhere else w.read.find(name, at, false)
     if local != nowhere {
       w.put_variable(at, local)
-      w.room.push(&w.strays, name)
+      note_name(&w.strays, name, &w.room)
       is_unclear = true
     }
   } else {
@@ -475,18 +528,18 @@ positional fn put_name(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, role: Sou
     return wrap(at + 1)
   }
   let module = w.module_of(text)
-  if module != nowhere and not is_called {
+  if module != none and not is_called {
     if (tree.tokens.kinds[wrap(at + 1)] else .End) == .Dot { return w.put_beyond(&tree, k, at, module, extent) }
     if role == .typed {
       // What an input names so is the state of that module.
       w.put_with(.module, w.known_as(module))
-      let _ = w.meet(module, w.number("state"), .whole)
+      let _ = w.meet(module, w.intern("state"), .whole)
       return wrap(at + 1)
     }
   }
   if is == .variant or (role != .taken and w.put_lanes(text, at)) { return wrap(at + 1) }
   w.put_text(.word, text)
-  if not is_called or is == .variable { w.room.push(&w.strays, name) }
+  if not is_called or is == .variable { note_name(&w.strays, name, &w.room) }
   if is_called and text == "hash" {
     let fold = w.meet_spoken(w.module_of("MulCrc"), "fold_word")
     if fold != 0 { w.put_item(k, at, fold) }
@@ -496,7 +549,14 @@ positional fn put_name(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, role: Sou
 
 // Writes what the module [module] shows by the name that begins at the token [at], such as `Lists.List`, and of an
 // interface what implements it here. Returns the token behind it.
-positional fn put_beyond(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, module: u32, extent: Extent) -> u32 {
+positional fn put_beyond(
+  w: &Walk,
+  tree: &Grammar.Tree,
+  k: u32,
+  at: u32,
+  module: Interners.Name?,
+  extent: Extent,
+) -> u32 {
   let last = wrap(at + 2)
   let text = tree.tokens.text(last)
   let item = w.meet_text(module, text, extent)
@@ -506,13 +566,13 @@ positional fn put_beyond(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, module:
     // A population of its state, such as `Pond.fish`.
     w.put_with(.module, w.known_as(module))
     w.put_text(.word, text)
-    let _ = w.meet(module, w.number("state"), .whole)
+    let _ = w.meet(module, w.intern("state"), .whole)
   }
   let own = w.module_at(module).name
   for one in w.instances.used() {
     let other = w.module_of(one.module)
-    if other == nowhere or w.module_at(other).implements != own { continue }
-    let _ = w.meet(other, w.number("state"), .whole)
+    if other == none or w.module_at(other).implements != own { continue }
+    let _ = w.meet(other, w.intern("state"), .whole)
     let there = w.meet_text(other, text, extent)
     if there == 0 { continue }
     w.put_with(.named, (w.items.get(there - 1) else Item()).number)
@@ -546,8 +606,8 @@ positional fn open_type(w: &Walk, text: [u8], at: u32) -> u32 {
 }
 
 // What the reading found the name at the token [at] of the module [module] to stand for.
-positional fn referent(w: &Walk, tree: &Grammar.Tree, module: u32, at: u32) -> Referents.Referent {
-  let own = &w.modules.used()[module] else { return Referents.Referent() }
+positional fn referent(w: &Walk, tree: &Grammar.Tree, module: Interners.Name?, at: u32) -> Referents.Referent {
+  let own = w.module_at(module)
   return own.referents[wrap(at - tree.node(own.node).first)] else Referents.Referent()
 }
 
@@ -559,7 +619,7 @@ positional fn put_member(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32) {
   let to = w.referent(&tree, one.module, at)
   if to.is == .led {
     let home = w.module_of(to.home)
-    let item = if home == nowhere then 0 else w.meet(home, w.number(text), .whole)
+    let item = if home == none then 0 else w.meet(home, w.intern(text), .whole)
     if item != 0 {
       w.put_item(k, at, item)
       return
@@ -567,9 +627,9 @@ positional fn put_member(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32) {
   }
   w.put_text(.word, text)
   let is_call = (tree.tokens.kinds[wrap(at + 1)] else .End) == .OpenParen and not w.read.token(wrap(at + 1)).begins
-  let name = w.number(text)
-  if to.is == .member or not is_call or any(for had in w.behind.used() { had == name }) { return }
-  w.room.push(&w.behind, name)
+  let name = w.intern(text)
+  if to.is == .member or not is_call or any(for had in w.behind.used() { had.name == name }) { return }
+  w.room.push(&w.behind, Noted(name = name))
 }
 
 // Writes the name of an argument at the token [at]. What stands at [callee] says of what.
@@ -594,7 +654,7 @@ positional fn put_argument(w: &Walk, tree: &Grammar.Tree, at: u32, callee: u32) 
     return
   }
   w.put_text(.word, text)
-  w.room.push(&w.unmet, w.number(text))
+  note_name(&w.unmet, w.intern(text), &w.room)
 }
 
 // Which of the parameters [all] is called [text], or [nowhere].
@@ -625,7 +685,7 @@ positional fn handed_place(w: &Walk, tree: &Grammar.Tree, local: u32, text: [u8]
     }
     if kind != .Let or tree.kind(first) != .Name { return nowhere }
     let token = tree.node(first).first
-    at = w.read.find(w.number(tree.tokens.text(token)), token, false)
+    at = w.read.find(w.intern(tree.tokens.text(token)), token, false)
   }
   return nowhere
 }
@@ -707,7 +767,7 @@ positional fn put_words(w: &Walk, k: u32) {
   w.put_number(w.known_as(one.module))
   w.room.push(&w.part, u8(one.extent))
   w.read.read(&tree, one.node, &w.room)
-  w.strays.count = 0
+  w.strays.clear_set()
   let end = w.end_of(&tree, one)
   let first = tree.node(one.node).first
   var at = if tree.is_exported(one.node) then sat(first + 1) else first
@@ -728,7 +788,7 @@ positional fn note_variables(w: &Walk, tree: &Grammar.Tree, one: Item) {
     var why = Why.spoken
     // In a tick these two words are the state, whatever has the name.
     let is_state = kind != .Function and (text == "state" or text == "State")
-    if not is_named and not is_state and not any(for name in w.strays.used() { name == local.name }) {
+    if not is_named and not is_state and not is_noted(&w.strays, local.name) {
       if local.is_handed {
         why = .handed
       } else if is_parameter {
@@ -778,13 +838,11 @@ positional fn put_kept(w: &Walk) {
   w.put(.end)
   let is_asked: &[bool] = w.room.zeros(u64(w.met) + 1)
   for one in w.items.used() { if one.is_asked { is_asked[one.number] = true else { break } } }
-  let is_unmet: &[bool] = w.room.zeros(w.read.names.count())
-  for name in w.unmet.used() { is_unmet[name] = true else { break } }
   for one in w.kept.used() {
     let counts = match one.why {
       spoken { true }
       asked { is_asked[one.item] else true }
-      handed { is_unmet[one.name] else true }
+      handed { is_noted(&w.unmet, one.name) }
     }
     if not counts { continue }
     w.put_number(one.item)
@@ -804,8 +862,8 @@ positional fn put_order(w: &Walk) {
   }
   let known = &w.known
   w.room.sort(items = &all.used(), less = (a, b) {
-    let x = (known.get(a.module) else Known()).number
-    let y = (known.get(b.module) else Known()).number
+    let x = known_at(&known, a.module).number
+    let y = known_at(&known, b.module).number
     if x != y then x < y else a.node < b.node
   })
   for one in all.used() { w.put_with(.named, one.number) }
@@ -820,7 +878,7 @@ export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
   w.put_number(w.instances.count)
   for one in w.instances.used() {
     let of = w.module_of(one.module)
-    w.put_with(.module, if of == nowhere then 0 else w.known_as(of))
+    w.put_with(.module, if of == none then 0 else w.known_as(of))
     w.put_text(.text, one.numbers)
     w.put_number(clamp(length(one.order)))
     for name in one.order { w.put_text(.word, name) }
@@ -851,10 +909,10 @@ export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
 /// as one that the checker makes for an input, is not left out.
 export positional fn leaves_out(w: &Walk, module: [u8], name: [u8]) -> bool {
   let of = w.module_of(module)
-  if of == nowhere { return false }
+  if of == none { return false }
   w.list(of)
-  let number = w.read.names.find(name) else { return false }
-  var at = w.first.get(number) else 0
+  let found = w.read.names.find(name) else { return false }
+  var at = w.first_at(found)
   while at != 0 bound nowhere {
     let one = w.items.get(wrap(at - 1)) else { break }
     if one.module == of { return one.extent == .nothing }

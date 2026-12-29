@@ -297,11 +297,11 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let table = stack(Table(Row, u32))
-  let old = table.push(item = 7, from = &arena.source) else { return false }
+  let before = table.push(item = 7, from = &arena.source) else { return false }
   table.clear()
-  table.is_empty() and table.count() == 0 and table.newest == none and table.get(old) == none
-  table.push(item = 9, from = &arena.source) == old
-  table.get(old) == 9 and table.count() == 1
+  table.is_empty() and table.count() == 0 and table.newest == none and table.get(before) == none
+  table.push(item = 9, from = &arena.source) == before
+  table.get(before) == 9 and table.count() == 1
 }
 
 /// Ensures that the table can hold [least] rows, returning `false` without changes if [from] cannot grow it. The count
@@ -668,7 +668,10 @@ workload(held: u32 in least_rows..=most_rows, pick: u32) {
 }
 
 /// Counts the members.
-export fn count_set(of: &IdSet(I)) -> u32 where I in id { return sat(BitWords.count(of = of.words.used())) }
+export fn count_set(of: &IdSet(I)) -> u32 where I in id {
+  // No set has more members than ids have numbers.
+  return u32(min(BitWords.count(of = of.words.used()), greatest(u32)))
+}
 
 /// Returns whether the set has no members.
 export fn is_set_empty(of: &IdSet(I)) -> bool where I in id { return BitWords.is_empty(of = of.words.used()) }
@@ -730,7 +733,7 @@ export fn is_subset(a: &IdSet(I), of: &IdSet(I)) -> bool where I in id {
 
 /// Counts members common to both sets.
 export fn intersection_count(a: &IdSet(I), b: &IdSet(I)) -> u32 where I in id {
-  return sat(BitWords.intersection_count(a = a.words.used(), b = b.words.used()))
+  return u32(min(BitWords.intersection_count(a = a.words.used(), b = b.words.used()), greatest(u32)))
 }
 
 /// Adds every member of [other]. Returns `false` without changes if [other] covers more than [to], also where it has no

@@ -1,0 +1,27 @@
+/// A struct that is made where one of it or `none` is due takes what it leaves open from that place, also where no
+/// member says it.
+module OpenStructMayBeNone
+
+struct Found { items: [T] count: u32 = 0 } where T in any
+
+fn empty(wanted: bool) -> Found(T)? where T in any {
+  if not wanted { return none }
+  return Found()
+}
+
+example {
+  let made: Found(u32)? = empty(wanted = true)
+  let found = made else { return false }
+  found.count == 0 and length(found.items) == 0
+}
+
+// The place says more than the bare number does.
+fn one(wanted: bool) -> Found(u64)? {
+  if not wanted { return none }
+  return Found(items = [], count = 1)
+}
+
+example {
+  let found = one(wanted = true) else { return false }
+  found.count == 1
+}

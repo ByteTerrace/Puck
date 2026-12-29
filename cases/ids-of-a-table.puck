@@ -1,5 +1,6 @@
 // A module declares ids and keeps a table of them by hand: rows are pushed, got, walked and compared. A module that
-// the declaration names converts them in code that leaves the id type open.
+// the declaration names converts them in code that leaves the id type open, and a generic struct there keeps an id that
+// may be none.
 module Values
 
 /// Names a value, one of 8 at most.
@@ -76,6 +77,20 @@ fn number_of(one: I) -> u32 where I in id { return one.number }
 
 fn made(number: u32) -> I? where I in id { return I.named(number = number) }
 
+// `I?` is one number whichever id fills `I`, so a struct of the generic code holds it and is handed over by value.
+struct Span { first: I? count: u32 = 0 } where I in id
+struct Lone { one: I? } where I in id
+
+fn first_of(span: Span(I)) -> u32 where I in id {
+  let one = span.first else { return 0 }
+  return one.number
+}
+
+fn spanned(one: I?) -> Span(I)? where I in id {
+  if one == none { return Span() }
+  return Span(first = one, count = 1)
+}
+
 // Another function for several types that converts through the two above.
 fn again(one: I) -> I? where I in id { return made(number = number_of(one = one)) }
 
@@ -92,4 +107,16 @@ example {
   number_of(one = step) == 3 and rank(step) == 3 and step.number == 3
   let past: Values.Step? = made(number = 70000)
   past == none
+}
+
+example {
+  let bare = stack(Span(Values.Step))
+  bare.first == none and first_of(span = bare) == 0
+  size(Lone(Values.Step)) == 2 and size(Lone(Values.Value)) == 4
+  let two: Values.Value? = made(number = 2)
+  let filled = spanned(one = two) else { return false }
+  first_of(span = filled) == 2 and filled.count == 1 and filled.first == two
+  let empty: Values.Value? = none
+  let nothing_yet = spanned(one = empty) else { return false }
+  nothing_yet.first == none and nothing_yet.count == 0
 }

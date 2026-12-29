@@ -316,8 +316,9 @@ workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in blo
 /// Returns the name of [text], or `none` without inserting it.
 export positional fn find(n: &Interner, text: [u8]) -> Name? {
   let texts = n.texts.used()
-  let found = n.index.find_text(text = text, same = (k) { same_text(texts = texts, at = k, text = text) })
-  let at = found else { return none }
+  let at = n.index.find_text(text = text, same = (k) { same_text(texts = texts, at = k, text = text) }) else {
+    return none
+  }
   return name_of(at = at)
 }
 

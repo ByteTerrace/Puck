@@ -121,7 +121,7 @@ export struct Book {
 export struct Remarks { all: [Remark] = [] }
 
 /// That a source has a page with a name, or one that implements that.
-export struct Home { name: u32 = 0 source: u32 = 0 is_own: bool = false }
+export struct Home { name: Interners.Name? = none source: u32 = 0 is_own: bool = false }
 
 // What a source is for a stamp of another one: by its code, with the files beside it, and by its heads. Nothing before
 // somebody asks.
@@ -132,9 +132,9 @@ export struct Part { code: [u8] = "" heads: [u8] = "" }
 /// end ([Making.halves_of]), how many and a line for each.
 export struct Learned { is_known: bool = false all: [Lie] = [] unjudged: u32 = 0 names: [u8] = "" }
 
-/// Such a sentence, and the number of the name of the module of the type, or `none` where no source has a page of that
+/// Such a sentence, and the name in [Book.names] of the module of the type, or `none` where no source has a page of that
 /// name.
-export struct Lie { home: u32? = none said: [u8] = "" }
+export struct Lie { home: Interners.Name? = none said: [u8] = "" }
 
 // More sources than this a command does not take in, so that the number behind that of each is still a `u32`.
 const most_sources: u32 = greatest(u32) - 1
@@ -261,9 +261,15 @@ positional fn led_to(m: &Shell.Shell, v: &Book, names: [[u8]], own: u32) -> Span
   return Spans.between(at = from, end = v.ways.count)
 }
 
+// Where a name stands among those of its table, with 0 for none of them.
+positional fn order_of(name: Interners.Name?) -> u64 {
+  let own = name else { return 0 }
+  return rank(own)
+}
+
 // The homes of the name [run], which stand one behind the other.
-positional fn homes_of(v: &Book, run: u32) -> [Home] {
-  let from = Views.partition_point(items = v.homes.used(), before = (it) { it.name < run })
+positional fn homes_of(v: &Book, run: Interners.Name) -> [Home] {
+  let from = Views.partition_point(items = v.homes.used(), before = (it) { order_of(it.name) < rank(run) })
   let rest = v.homes.used()[from..] else []
   let end = first_position(for home in rest where home.name != run) else length(rest)
   return rest[0..end] else []
@@ -507,7 +513,9 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
     }
     if is_plan(&v, k) { m.room.push(&v.plans, k) }
   }
-  m.room.sort(items = &v.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.source < b.source) })
+  m.room.sort(items = &v.homes.used(), less = (a, b) {
+    order_of(a.name) < order_of(b.name) or (a.name == b.name and a.source < b.source)
+  })
   for k in 0..count_of(&v) {
     let facts = v.facts[k] else { break }
     v.by_code[k] = led_to(&m, &v, facts.names, k) else { break }
@@ -832,7 +840,7 @@ positional fn learned_words(m: &Shell.Shell, v: &Book, one: Learned) -> [u32] {
   let _ = p.word(u32(length(one.all)))
   for lie in one.all {
     if let home = lie.home {
-      // A home is a number that [Book.names] gave, so it has its name. Words without the name would be read back as a
+      // A home is a name that [Book.names] gave, so it has its text. Words without the text would be read back as a
       // sentence with no home, so there are none instead.
       let name = v.names.text(home) else { return [] }
       let _ = p.string(name)

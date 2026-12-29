@@ -601,21 +601,23 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
     }
   }
   var type = own.type
+  // A struct that is made where one of it or `none` is due is the one that is due.
+  let due = Settling.inner_of(&c, want)
   if own.opens != 0 {
     // `Lists.List(u32)` alone is a type, and the members say what it leaves open otherwise.
     // Where `stack` says only the name, the place has the declared type itself, which says nothing of what that leaves
     // open. In a function that leaves a type open the same type says its own.
     let around = c.s.m.functions.get(c.function) else Modules.Function()
-    if c.s.row(want).is.form == .record
-        and (want != own.type or around.opens != 0)
-        and Opens.is_one(&c.s.desk, want, own.type) {
-      return Call(what = .record, type = want, is_said = true)
+    if c.s.row(due).is.form == .record
+        and (due != own.type or around.opens != 0)
+        and Opens.is_one(&c.s.desk, due, own.type) {
+      return Call(what = .record, type = due, is_said = true)
     }
   } else if own.lanes != 0 {
     // One of a family with as many lanes as the place says, or as what its members are given.
-    let is_said = c.s.row(want).is.home == is.home
-        and any(for it in m.declared.used() { it.node == own.node and it.type == want })
-    type = if is_said then want else Calling.with_lanes(&c, m.declared.used(), own, args)
+    let is_said = c.s.row(due).is.home == is.home
+        and any(for it in m.declared.used() { it.node == own.node and it.type == due })
+    type = if is_said then due else Calling.with_lanes(&c, m.declared.used(), own, args)
     // With neither there is nothing to say how many.
     if type == 0 {
       c.s.tell(
