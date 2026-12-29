@@ -211,19 +211,7 @@ export fn room() -> u64 { return size(State) }
 /// Begins, once [State.entries] are there, with the gamepads that [source] says: those of this machine, none, or the
 /// one pipe that stands for a device, by its whole name.
 export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
-  if GamepadSources.is_nothing(&source) {
-    s.takes_none = true
-    return
-  }
-  let name = GamepadSources.name_of(&source)
-  if length(name) != 0 {
-    // The node refused a name that is no UTF-8 (`ABI06`). Without this one the window takes none, not the machine's.
-    let wide = Utf16.from_utf8(text = name, to = &s.stand[0..GamepadSources.name_most]) else {
-      s.takes_none = true
-      return
-    }
-    s.stand_count = u32(min(length(wide), GamepadSources.name_most))
-  }
+  if not take_source(s = &s, source = &source) { return }
   let made = stack([null])
   if s.entries.make_input != null and make_input(at = s.entries.make_input, out = address(made)) >= 0 {
     s.input = made[0]
@@ -239,6 +227,35 @@ export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
     s.said.ignored_count = SteamInputs.read_list(to = &s.said.ignored, text = text[0..named])
   }
   s.looks = true
+}
+
+// Takes what [source] says of the gamepads. Returns `false` if the window takes none, and then nothing is begun.
+fn take_source(s: &State, source: &GamepadSources.Source) -> bool {
+  if GamepadSources.is_nothing(&source) {
+    s.takes_none = true
+    return false
+  }
+  let name = GamepadSources.name_of(&source)
+  if length(name) == 0 { return true }
+  // The node refused a name that is no UTF-8 (`ABI06`). Without this one the window takes none, not the machine's.
+  let wide = Utf16.from_utf8(text = name, to = &s.stand[0..GamepadSources.name_most]) else {
+    s.takes_none = true
+    return false
+  }
+  s.stand_count = u32(min(length(wide), GamepadSources.name_most))
+  return true
+}
+
+// Nothing said takes the machine's, `none` takes none, and a name is that of the one pipe.
+example {
+  let s = stack(State)
+  let source = stack(GamepadSources.Source)
+  take_source(s = &s, source = &source) and not s.takes_none and s.stand_count == 0
+  GamepadSources.read(text = "pipe", to = &source)
+  take_source(s = &s, source = &source) and not s.takes_none
+  s.stand_count == 4 and s.stand[0] == 'p' and s.stand[3] == 'e' and s.stand[4] == 0
+  GamepadSources.read(text = "none", to = &source)
+  not take_source(s = &s, source = &source) and s.takes_none
 }
 
 /// Notes that a device came or went.

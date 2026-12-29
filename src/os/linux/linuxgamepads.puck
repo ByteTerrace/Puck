@@ -206,15 +206,7 @@ positional fn variable_of(s: &State, name: ptr) -> [u8] {
 export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
   s.watch = none
   for k in 0..most { s.opened[k].file = none }
-  if GamepadSources.is_nothing(&source) {
-    s.takes_none = true
-    return
-  }
-  let root = GamepadSources.name_of(&source)
-  if length(root) <= GamepadSources.name_most {
-    Views.copy(to = &s.root, from = root)
-    s.root_count = u32(length(root))
-  }
+  if not take_source(s = &s, source = &source) { return }
   read_steam(s = &s)
   s.watch = make_watch(at = s.entries.inotify_init1, flags = waits_never)
   let path = stack([u8; path_bytes])
@@ -231,6 +223,32 @@ export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
   }
   s.looks = true
   s.settles = wrap(now + settle_time)
+}
+
+// Takes what [source] says of the gamepads. Returns `false` if the window takes none, and then nothing is looked for.
+fn take_source(s: &State, source: &GamepadSources.Source) -> bool {
+  if GamepadSources.is_nothing(&source) {
+    s.takes_none = true
+    return false
+  }
+  let root = GamepadSources.name_of(&source)
+  if length(root) <= GamepadSources.name_most {
+    Views.copy(to = &s.root, from = root)
+    s.root_count = u32(length(root))
+  }
+  return true
+}
+
+// Nothing said takes the machine's, `none` takes none, and a name is the folder that stands for `/`.
+example {
+  let s = stack(State)
+  let source = stack(GamepadSources.Source)
+  take_source(s = &s, source = &source) and not s.takes_none and s.root_count == 0
+  GamepadSources.read(text = "stand", to = &source)
+  take_source(s = &s, source = &source) and not s.takes_none
+  s.root[0..s.root_count] == "stand"
+  GamepadSources.read(text = "none", to = &source)
+  not take_source(s = &s, source = &source) and s.takes_none
 }
 
 // What Steam says in its variables.
