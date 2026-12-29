@@ -588,7 +588,7 @@ positional fn fill_mixed(to: &[u8], first: [u64], second: [u64]) -> bool {
 // The number that the bytes of a block give. Equal blocks give one number.
 positional fn mark_of(block: [u8]) -> u64 {
   var mark: u64 = 0
-  for byte in block { mark = wrap(mark * 1099511628211 + byte) }
+  for byte in block { mark = hash(byte, mark) }
   return mark
 }
 

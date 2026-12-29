@@ -9,6 +9,7 @@
 /// class gets a small number, its letter ([Alphabet]). A machine then reads letters, and a set of letters is a mask.
 module PatternLetters
 import Arenas
+import Indexes
 import Memory
 import Sorts
 import Spans
@@ -22,10 +23,6 @@ export const most_letters: u32 = 256
 
 /// How many words a mask of letters has.
 export const mask_words: u32 = most_letters / bits(u64)
-
-// The table that finds the letter of a run by its signs has 2^letter_slot_bits places, four for each letter at most.
-const letter_slot_bits: u32 = 10
-const letter_slots: u32 = 1 << letter_slot_bits
 
 /// How many different sets of characters a pattern can name. Cutting them into letters takes a bit for each set and
 /// each run of characters.
@@ -281,58 +278,73 @@ export struct Pool {
   used: u32 = 0
   sets: &[Spans.Span] = []     /// Where each set lies in [ranges].
   count: u32 = 0
-  /// A table by the ranges of each set, of [set_slots] places, which holds the number of a set plus one, or zero.
-  slots: &[u32] = []
+  /// The number of each set by its ranges, for [keep].
+  index: Indexes.Index = Indexes.Index(slots = [])
 }
 
-// The table that finds a set by its ranges has 2^set_slot_bits places, four for each set at most.
-const set_slot_bits: u32 = 10
-const set_slots: u32 = 1 << set_slot_bits
+// The slots that find the sets of a pool: a power of two that holds every set, which [Indexes.slots_for] gives.
+const set_slots: u64 = Indexes.slots_for(count = u64(most_sets))
 
 /// Returns room for the sets of one pattern from [from], or `false` if that has none.
 export fn open(pool: &Pool, from: &Memory.Source) -> bool {
   let ranges = room([Range; most_ranges], &from) else { return false }
   let sets = room([Spans.Span; most_sets], &from) else { return false }
-  let slots = room([u32; set_slots], &from) else { return false }
+  let slots = room([u64; set_slots], &from) else { return false }
   pool.ranges = ranges
   pool.sets = sets
-  pool.slots = slots
+  pool.index = Indexes.Index(slots = slots)
   pool.used = 0
   pool.count = 0
   return true
+}
+
+// The hash of the ranges of a set, from [seed] on, as [Indexes] takes it: each range is hashed with the hash before it.
+positional fn ranges_hash(ranges: [Range], count: u32, seed: u64) -> u64 {
+  var h = seed
+  for k in 0..count {
+    let one = ranges[k] else { return h }
+    h = hash(one, h)
+  }
+  return h
+}
+
+// Whether the set numbered [number] in [pool] has the ranges of [draft].
+positional fn same_set(pool: &Pool, draft: Draft, number: u32) -> bool {
+  let span = pool.sets[number] else { return false }
+  if span.count != draft.count { return false }
+  return all(for k in 0..draft.count {
+    let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
+    let want = draft.ranges[k] else Range(2, 0)
+    have.low == want.low and have.high == want.high
+  })
 }
 
 /// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there already keeps its
 /// number. A set is found by a hash of its ranges, so the work goes with the ranges and not with the sets that there
 /// are.
 export fn keep(pool: &Pool, draft: Draft) -> u32? {
-  var h: u64 = 0
-  for k in 0..draft.count {
-    let one = draft.ranges[k] else { return none }
-    h = wrap(h * 1099511628211 + u64(one.low))
-    h = wrap(h * 1099511628211 + u64(one.high))
+  if let number = Indexes.find(
+    of = &pool.index,
+    hash = (seed) { ranges_hash(draft.ranges, draft.count, seed) },
+    same = (n) { same_set(&pool, draft, n) },
+  ) {
+    return number
   }
-  var at = u32(h >> (bits(u64) - set_slot_bits))
-  while (pool.slots[at] else 0) != 0 bound set_slots {
-    let number = (pool.slots[at] else 1) - 1
-    let span = pool.sets[number] else { return none }
-    if span.count == draft.count and all(for k in 0..draft.count {
-          let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
-          let want = draft.ranges[k] else Range(2, 0)
-          have.low == want.low and have.high == want.high
-        }) {
-      return number
-    }
-    at = (at + 1) % set_slots
-  }
+  let number = pool.count
   let start = pool.used
   for k in 0..draft.count {
     let one = draft.ranges[k] else { return none }
     pool.ranges[sat(start + k)] = one else { return none }
   }
-  let number = pool.count
   pool.sets[number] = Spans.Span(at = start, count = draft.count) else { return none }
-  pool.slots[at] = number + 1 else { return none }
+  // A full table says so before the set is counted, and the ranges written above lie beyond the used ones.
+  if not Indexes.insert_new(
+    into = &pool.index,
+    hash = (seed) { ranges_hash(draft.ranges, draft.count, seed) },
+    number = number,
+  ) {
+    return none
+  }
   pool.used = sat(start + draft.count)
   pool.count = (number + 1)
   return number
@@ -430,33 +442,29 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   }
   let of_run = room([u8; runs], &from) else { return .no_memory }
   let first_of = room([u32; most_letters], &from) else { return .no_memory }
-  // A run has the letter of the first run with the same signs, found by a hash of the signs in a table that holds one
-  // place for each letter at most, so that the work goes with the runs and not with runs times letters.
-  let slots = stack([u32; letter_slots])
+  // A run has the letter of the first run with the same signs. The letters are found by their signs in an index whose
+  // number is the letter, so the work goes with the runs and not with runs times letters.
+  let letter_slots = room([u64; Indexes.slots_for(count = u64(most_letters))], &from) else { return .no_memory }
+  let by_signs = stack(Indexes.Index(slots = letter_slots))
   var letters: u32 = 0
   for run in 0..runs {
-    var h: u64 = 0
-    for w in 0..width { h = wrap(h * 1099511628211 + (signs[u64(run) * width + w] else 0)) }
-    var at = u32(h >> (bits(u64) - letter_slot_bits))
-    var found_letter: u32? = none
-    while (slots[at] else 0) != 0 bound letter_slots {
-      let letter = (slots[at] else 1) - 1
-      let other = word_at(first_of, letter) else { return .no_memory }
-      if all(for w in 0..width {
-        (signs[u64(run) * width + w] else 0) == (signs[u64(other) * width + w] else 0)
-      }) {
-        found_letter = letter
-        break
-      }
-      at = (at + 1) % letter_slots
-    }
-    if let letter = found_letter {
+    if let letter = Indexes.find(
+      of = &by_signs,
+      hash = (seed) { signs_hash(signs, width, run, seed) },
+      same = (letter) { same_signs(signs, width, run, first_of, letter) },
+    ) {
       if not put_letter(of_run, run, sat(u8(letter))) { return .no_memory }
     } else {
       if letters >= most_letters { return .too_many }
       if not put_word(first_of, letters, run) { return .no_memory }
       if not put_letter(of_run, run, sat(u8(letters))) { return .too_many }
-      slots[at] = letters + 1 else { return .no_memory }
+      if not Indexes.insert_new(
+        into = &by_signs,
+        hash = (seed) { signs_hash(signs, width, run, seed) },
+        number = letters,
+      ) {
+        return .too_many
+      }
       letters += 1
     }
   }
@@ -495,6 +503,21 @@ positional fn put_word(to: &[u32], at: u64, value: u32) -> bool {
 positional fn put_letter(to: &[u8], at: u64, value: u8) -> bool {
   to[at] = value else { return false }
   return true
+}
+
+// The hash of the signs of a run, from [seed] on, as [Indexes] takes it: each word is hashed with the hash before it.
+positional fn signs_hash(signs: [u64], width: u32, run: u32, seed: u64) -> u64 {
+  var h = seed
+  for w in 0..width { h = hash(signs[u64(run) * width + w] else 0, h) }
+  return h
+}
+
+// Whether the run [run] and the first run of the letter [letter] have the same signs.
+positional fn same_signs(signs: [u64], width: u32, run: u32, first_of: [u32], letter: u32) -> bool {
+  let other = first_of[letter] else { return false }
+  return all(for w in 0..width {
+    (signs[u64(run) * width + w] else 0) == (signs[u64(other) * width + w] else 0)
+  })
 }
 
 // The run that the character [c] is in: the last one that does not begin behind it.
