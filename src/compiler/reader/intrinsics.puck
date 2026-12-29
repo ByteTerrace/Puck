@@ -901,7 +901,7 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
   if kind == .Number or bytes_said.is_there or is_size {
     let bytes = Typing.counted(&c.s, one, Types.most_stack_bytes)
     let type = c.s.typed(Types.Type(form = .array, of = c.s.plain(.u8), count = max(c.s.row(bytes).is.count, 1)))
-    let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true)), [])
+    let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
     let pointer = c.s.plain(.ptr)
     let address = d.pure(Core.Step(op = .address, type = pointer), stack([at]))
     is_all(&state, Operators.value(&c, address, pointer))
@@ -933,7 +933,7 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     is_all(&state, c.broken())
     return
   }
-  let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true)), [])
+  let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
   var made = Settling.place(&c, at, type, true)
   made.is_made = true
   let _ = d.put(Core.Step(op = .begin, flags = .made, type = type), stack([at]))
@@ -1056,7 +1056,7 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   if state.number == 3 {
     let type = state.due
     if c.s.row(type).traits & .entries != .none { return refused_function(&c, one) }
-    let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true)), [])
+    let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
     var made = Settling.place(&c, at, type, true)
     made.is_made = true
     if c.s.row(type).traits & .in_place != .none {
@@ -1079,7 +1079,7 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     Typing.no_count(&c.s, one, Types.most_stack_bytes)
     return c.broken()
   }
-  let at = d.work(Core.Step(op = .stack, type = d.place_type(found.type, true)), [])
+  let at = d.work(Core.Step(op = .stack, type = d.place_type(found.type, true), node = node), [])
   let _ = d.put(Core.Step(op = .store, type = found.type), stack([at, found.value]))
   var made = Settling.place(&c, at, found.type, true)
   made.is_made = true

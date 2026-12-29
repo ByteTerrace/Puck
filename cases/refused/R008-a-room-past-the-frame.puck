@@ -1,0 +1,17 @@
+/// No one room of a frame takes more than 1 MiB: a struct that `stack(..)` makes, one that it is handed, and the rest.
+module Rooms
+struct Big { a: [u8; 2000000] }
+struct Full { a: [u8; 1048576] }
+export fn said() -> u64 {
+  let b = stack(Big)  // says R008 "takes 2000000 bytes", "at most 1048576"
+  return length(b.a)
+}
+export fn made() -> u64 {
+  let b = stack(Big())  // says R008 "takes 2000000 bytes"
+  return length(b.a)
+}
+/// As many bytes as fit are allowed.
+export fn full() -> u64 {
+  let b = stack(Full)
+  return length(b.a)
+}

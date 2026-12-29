@@ -11,6 +11,7 @@ import BuildCaches
 import Core
 import Proven
 import Modules
+import Overruns
 import Pages
 import Proof
 import Prover
@@ -209,6 +210,7 @@ positional fn walk(
   if Prover.took_difference(&p.proof) { differed(&c, f.name) }
   Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, refused, &c.loose)
   if at == nowhere { return }
+  Overruns.rooms(&c.s, &body, f)
   let steps = c.s.m.core.steps.used()
   let types = &c.s.desk.types[0] else { return }
   for k in 0..code.steps.count {
