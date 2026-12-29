@@ -1623,7 +1623,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   c.room.push(&gives, all_done)
   // Where a constant says that the blocks run, as for a count that is one, or with masks and nothing to ask in front,
   // nothing asks it: they stand where the branch stood, and what they reach is read as it is. With masks they do every
-  // turn, also the one that a loop takes where its end is not ahead of it, since [turns] is 1 then.
+  // turn, also the one that a loop takes where its end is not ahead of it, since the count of turns is 1 then.
   let runs_always = (number_of(&c, may) else 0) == 1
   if runs_always {
     c.splice(yes, first_branch)
