@@ -1,5 +1,6 @@
 module Monsters
-struct Monster { x: i32 = 0 act: fn(x: &i32) }  // says T045
-state { all: [Monster; 4] }
-fn walk(x: &i32) { wrap(x += 1) }
-tick { for i in 0..4 { all[i].act(x = &all[i].x) } }
+struct Health { x: i32 = 0 }
+struct Monster { health: Health act: fn(of: &Health) }
+state { all: [Monster; 4] }  // says T045
+fn walk(of: &Health) { wrap(of.x += 1) }
+tick { for i in 0..4 { all[i].act(of = &all[i].health) } }
