@@ -1105,6 +1105,16 @@ export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: 
     )
     return false
   }
+  if is.marks & .id != .none and c.s.row(given).is.marks & .id == .none {
+    c.s.tell(
+      .T011,
+      node,
+      "`{a}` stands for an id type, which `{b}` is not\nhelp: Pass an id.",
+      name,
+      Typing.told(&c.s, given),
+    )
+    return false
+  }
   if is.marks & .zeroed != .none and traits & .has_zero == .none {
     c.s.tell(
       .T011,

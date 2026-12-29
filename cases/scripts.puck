@@ -148,8 +148,8 @@ fn run(do: fn()) { do() }
 fn whole(d: &Dog, from: &Dog) { d = from }
 fn fill(own: &State) {
   for i in 0..130 { own.pack.add(Dog()) own.herds.add(Herd(size = i)) }
-  for (id, d) in own.pack { if id.slot == 129 { own.b = id } }
-  for (id, d) in own.herds { if id.slot == 129 { own.a = id } }
+  for (id, d) in own.pack { if own.pack.slot(id) == 129 { own.b = id } }
+  for (id, d) in own.herds { if own.herds.slot(id) == 129 { own.a = id } }
 }
 fn one(own: &State) { if let h = &own.herds[own.a] { own.log = deeper(h = &h) } }
 fn two(own: &State) { if let d = &own.pack[own.b] { run(do = () { d.bark(n = 4) }) } }
@@ -191,10 +191,10 @@ example {
   for i in 0..5 { tick(own = &own) }
   let after = own.herds[own.a] else { return false }
   after.size == 133 and after.dog.barks == 1
-  for (id, other) in own.herds { id == own.a or (other.size == id.slot and other.dog.barks == 0) }
+  for (id, other) in own.herds { id == own.a or (other.size == own.herds.slot(id) and other.dog.barks == 0) }
 }
 fn place(own: &State, n: u32) -> pack.Id {
-  for (id, d) in own.pack { if id.slot == n { return id } }
+  for (id, d) in own.pack { if own.pack.slot(id) == n { return id } }
   return none
 }
 example {
@@ -420,7 +420,7 @@ example {
   tick(own = &own)
   hp(own = &own, id = own.ids[2]) == 1
   tick(own = &own)
-  own.fresh.slot == 1 and own.units[own.fresh].live.running
+  own.units.slot(own.fresh) == 1 and own.units[own.fresh].live.running
   hp(own = &own, id = own.ids[0]) == 11 and hp(own = &own, id = own.ids[2]) == 1
   hp(own = &own, id = own.fresh) == 100
   tick(own = &own)

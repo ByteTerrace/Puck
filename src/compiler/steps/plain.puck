@@ -238,7 +238,11 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       if not known.is_one() { l.lack(at) }
       l.set(own.value, l.number(l.class(own.value), known.low))
     }
-    bytes_of { l.set(own.value, l.constant(l.class(own.value), l.row(own.number).bytes)) }
+    bytes_of {
+      // A `Step.sort` of 1 asks for the greatest number of an id type, which hangs on which it is too.
+      let of = l.row(own.number)
+      l.set(own.value, l.constant(l.class(own.value), if own.sort == 1 then of.is.count else of.bytes))
+    }
     hash { l.set(own.value, hashed(&w, a, b)) }
     rank { l.set(own.value, ranked(&l, a, own.number)) }
     shade {
@@ -470,6 +474,8 @@ positional fn folded(w: &Weaving.Loom, bits: u32, hash: u32) -> u32 {
 // A word with the order of the values of [type], of which [v] is one.
 positional fn ranked(l: &Lowered.Lowered, v: u32, type: u32) -> u32 {
   let word = Pir.single(kind = .u64)
+  // An id is one number, which stands as its one piece.
+  if Types.is_declared_id(l.row(type)) { return l.resized(l.all_of(v)[0] else nowhere, word) }
   // The value itself can be one of a wider type of which it is known that it fits.
   let kind = l.plain(type).kind
   var x = l.as_type(v, Pir.single(kind = kind))

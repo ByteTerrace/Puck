@@ -563,6 +563,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | `any` | [every value type](#a-type-left-open) |
 | `zeroed` | `any` types that [start as zeros](#failure) ([`room`](#room-from-a-source)) |
 | `data` | types that have a [form in JSON](#values-as-json), in Json and JsonRooms alone |
+| `id` | the [ids](#ids) that modules declare |
 
 - `fractional`/`number` drop `float32` if a `T` parameter declares a range. Groups drop `u256`/`i256` when the function uses vectors of `T`.
 - Arguments determine `T` and must agree (`T001`). The expected result comes
@@ -1313,24 +1314,74 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 - Parameters `w: World` / `w: &World` (and blocks) pass array-holding structs by address without copying. Ticks may pass state structs by ref only if they contain an array or live in one (`&cars[i]`). Raw-module refs require node effect.
 - Across modules use `&Seat` for exported structs and `ptr` for private ones (including `&State`). See [worlds](#8-worlds) and [lifetimes](#proofs-and-lifetimes).
 
+### Ids
+
+A row of a table is named by an id: a number that the checker keeps apart from every number and from the ids of every
+other table. A module declares each such type:
+
+```puck
+module Values
+
+/// Names one value. A table makes them.
+export id Value: u32 with Tables
+
+export struct Step { gives: Value? takes: Value? }
+```
+
+`Value` is stored in one number of the type behind the colon, `u8`, `u16` or `u32`, counted from 1. The type can say
+the greatest number, as in `u32 in 1..=64`, and else it is the greatest of the type. No id is 0. The modules behind
+`with` and the declaring one convert:
+
+| Form | Meaning |
+|---|---|
+| `Value.named(number = n)` | `Value?`: the id with that number, `none` for 0 and above the greatest |
+| `v.number` | the number, from 1 |
+
+Every other module gets ids from a table, which makes them as rows are pushed, and gives them to a table. What every
+module can do with them:
+
+| Form | Meaning |
+|---|---|
+| `a == b`, `a != b` | whether both name the same row, also beside a `Value?` |
+| `hash(a)` | [as of any value](#built-ins) |
+| `rank(a)` | `u64`, the number: ids are ordered by their making. For a fixed order and for printing |
+
+Nothing else: no arithmetic and no order by `<` (`T054`: take the `rank`), no conversion from or to a number, no index
+of a list, view or array, no count and no end of a range, no `min`, `max` or `sum`, and no `match`. A conversion where
+the module may not is told as `T055`. Code gets to a row by the table that made its id.
+
+An id is one type for all tables that it names rows of: `Values.Value` goes into any table of `Value`. Where two number
+spaces exist side by side, each has its own id type, and a function of the owner leads from one to the other.
+
+A bare `Value` has no start value, since no row is 0: a struct holds `Value?` or gives the member a value, and
+[`room`](#room-from-a-source) makes none. `Value?` is one number of the same size, with `none` as 0.
+
+`where I in id` leaves an id type open, so that a table can be written once. A function over `I` compares, hashes and
+ranks its ids. It can also use `I.named(number = n)` and `v.number`, a `u32` there, and then each call with an id
+whose declaration does not name the module of the function is refused (`T055`), also through other generic functions.
+
+Ids are not kept in state yet, and do not cross from one world to another or into a file (`T056`).
+
 ### Populations
 
 `flock: [Sheep; ..=200]` stores up to 200 live `Sheep` (starts empty):
 
 | Form | Meaning |
 |---|---|
-| `flock.Id` | opaque handle type for fields, params, structs, answers |
+| `flock.Id` | an [id](#ids) with a generation, for fields, params, structs, answers |
 | `flock.add(s)` | `flock.Id?` (`none` if full; bare statement drops result, or asserts room in `example`) |
 | `flock.remove(id)` | `bool`, whether it was live |
 | `flock.clear()` | removes all |
 | `flock.count` | live count |
+| `flock.slot(id)` | `u32?`, the slot that `id` names, `none` of `none` |
 | `flock[id]`, `&flock[id]` | member, or fails via `else`/`if let` if gone |
 | `for sheep in flock` | iterate live members |
 | `for (id, sheep) in &flock` | iterate with ID for mutation |
 
 - `property(of: flock, id: flock.Id)` (or `&flock`) generates populations and IDs (`[none, Sheep(...)]` shows empty slots).
 - IDs default to `none`. Only `add` and iteration produce member IDs.
-  `id.slot` is below capacity. [Slot reuse](layout.md#3-pools-handles-generations)
+  A `flock.Id` has no members. `flock.slot(id)` is below capacity, also of a member that is gone, so that a table
+  beside the population can have a row for each slot. [Slot reuse](layout.md#3-pools-handles-generations)
   cannot revive a removed member's ID.
 - In passes, `if let s = shown(flock[n])` interpolates only the same live member.
 - Loops visit members live at entry in slot order and skip additions.
@@ -1646,10 +1697,11 @@ An `else` behind what cannot fail is refused (`T032`), but not in a
 function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
 An `else` whose question can never hold is told too (`T052`), since what stands behind the question is never reached.
 
-`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
+`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these, or an [id](#ids). It defaults to
+`none`.
 
-**What it costs.** Where `T` is one number with a bit pattern to spare (a whole number with a range, a `bool` or an enum
-without payloads), `T?` is one number of the size and alignment of `T`, in memory and as a value:
+**What it costs.** Where `T` is one number with a bit pattern to spare (a whole number with a range, a `bool`, an enum
+without payloads or an id), `T?` is one number of the size and alignment of `T`, in memory and as a value:
 `size([u32 in 0..9?; 4])` is 16. A value is stored as itself. `none` is 0 where 0 is no value of `T`, and else a pattern
 that the width fixes: all bits set for a number without a sign, a `bool` and an enum over such a number, and the least
 number for one with a sign. A `T` that uses that pattern too keeps a tag beside the value, as every other `T?` does and

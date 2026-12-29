@@ -10,6 +10,7 @@ import Core
 import Draft
 import Edges
 import Exacts
+import Ids
 import Kinds
 import Lists
 import Said
@@ -213,6 +214,10 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
     return
   }
   if found.is == .exact {
+    if Ids.of(&c, type) != 0 {
+      Ids.no_id(&c, node, type)
+      return
+    }
     if to.form == .plain and to.kind == .bool {
       c.s.tell(.T001, node, "A `bool` is required here, but `{}` is a number\nplaceholder: false", "", "")
       return
@@ -227,6 +232,17 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
     return
   }
   let from = c.s.row(found.type).is
+  // An id where a number is due, or a number where an id is: what is missing is the table, not a value.
+  let has = Ids.of(&c, found.type)
+  let due = Ids.of(&c, type)
+  if has != 0 and due == 0 and (to.form == .plain or (to.form == .maybe and c.s.row(to.of).is.form == .plain)) {
+    Ids.no_number(&c, node, found.type)
+    return
+  }
+  if due != 0 and has == 0 and from.form == .plain {
+    Ids.no_id(&c, node, type)
+    return
+  }
   if from.form == .maybe and to.form != .maybe {
     c.s.book.c = StandIns.value(&c.s, from.of)
     c.s.tell(
@@ -588,6 +604,10 @@ positional fn no_number(c: &Writing.Writer, found: Writing.Found, node: u32) {
   let is = c.s.row(found.type).is
   if found.is == .nothing {
     no_result(&c, node)
+    return
+  }
+  if Ids.of(&c, found.type) != 0 {
+    Ids.no_arithmetic(&c, node, found.type)
     return
   }
   if is.form == .choice and is.marks & .set == .none {

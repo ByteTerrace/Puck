@@ -25,6 +25,7 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
 | `pool<T, N>` (state format only) | [§3](#3-pools-handles-generations) | `max(8, a)` |
 | `handle<pool>` (state format only) | 16 (`u32 index`, `u32 generation`, `u64 number`) | 8 |
+| [`id`](lang.md#ids) and `id?` (in no state format) | 1, 2 or 4: the number from 1 | the same |
 | optional value `T?` of one number with a bit pattern to spare (state only) | that of `T` | that of `T` |
 | enum with payloads or any other optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
@@ -38,6 +39,7 @@ pattern to spare. `none` is 0 where 0 is no value of `T`, and else a pattern tha
 | whole number with a range, with a sign | the range leaves out 0 | the least number of the width | the range holds 0 and reaches that number |
 | payload-free enum | no variant, live or retired, has the number 0 | all bits set if it is numbered by an unsigned type, the least number if by a signed one | a variant has or had 0 and one has or had that number |
 | `bool` | never | all bits set (`false` 0, `true` 1) | never |
+| [`id`](lang.md#ids) | always | | never |
 
 A reader of a descriptor works `none` out from the kind, the width and the bounds or the numbers of the variants alone.
 The pattern does not depend on the ends of a range, so widening a range copies each stored byte, a range whose end is

@@ -1,0 +1,4 @@
+module Values
+export id Value: u32
+
+export fn before(a: Value, b: Value) -> bool { return rank(a) < rank(b) }

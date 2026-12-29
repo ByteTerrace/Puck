@@ -197,7 +197,7 @@ positional fn kind_of(w: &Walk, one: Item) -> Grammar.SyntaxKind {
   return tree.kind(one.node)
 }
 
-positional fn is_type(kind: Grammar.SyntaxKind) -> bool { return kind == .Struct or kind == .Enum }
+positional fn is_type(kind: Grammar.SyntaxKind) -> bool { return kind == .Struct or kind == .Enum or kind == .Id }
 
 // Whether two functions of a module have parameters of the same names in the same order.
 positional fn takes_same(w: &Walk, one: Item, other: Item) -> bool {

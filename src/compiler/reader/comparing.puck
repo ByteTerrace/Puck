@@ -6,6 +6,7 @@ import Core
 import Draft
 import Edges
 import Exacts
+import Ids
 import Lists
 import Naming
 import Operators
@@ -35,6 +36,22 @@ export positional fn compared(
   let is_order = op != .equal and op != .unequal
   let from = c.s.row(a.type)
   let to = c.s.row(b.type)
+  let left_id = Ids.of(&c, a.type)
+  let right_id = Ids.of(&c, b.type)
+  if left_id != 0 or right_id != 0 {
+    if is_order {
+      Ids.no_order(&c, node, if left_id != 0 then a.type else b.type)
+      return c.broken()
+    }
+    if a.is == .exact or (left_id == 0 and from.is.form == .plain) {
+      Ids.no_id(&c, x, b.type)
+      return c.broken()
+    }
+    if b.is == .exact or (right_id == 0 and to.is.form == .plain) {
+      Ids.no_id(&c, y, a.type)
+      return c.broken()
+    }
+  }
   // What may be none beside a value: both have to be there and the same.
   let can_miss = from.is.form == .maybe or to.is.form == .maybe
   if can_miss and not is_order {

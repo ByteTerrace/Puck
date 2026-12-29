@@ -757,6 +757,14 @@ export positional fn none_in(l: &Lowered, optional: u32, pattern: u128, type: Pi
   return l.pattern_in(pattern, l.sole_kind(l.row(optional).is.of), type)
 }
 
+/// The type of the one number that a value of [type] is, where that is an id type, and else [type].
+export positional fn counted_as(l: &Lowered, type: u32) -> u32 {
+  let row = l.row(type)
+  if not Types.is_declared_id(row) { return type }
+  let types = &l.types[0] else { return type }
+  return (types.parts(row.is.parts)[0] else Types.Part()).type
+}
+
 /// The type in the code of the one number that `T?` of the type [of] is, where it is one ([Types.Row.none]).
 export positional fn sole(l: &Lowered, of: u32) -> Pir.Type {
   return l.carded(Pir.single(kind = l.sole_kind(of)))
@@ -764,7 +772,7 @@ export positional fn sole(l: &Lowered, of: u32) -> Pir.Type {
 
 // The kind of that number in memory. That of a `bool` is a byte.
 positional fn sole_kind(l: &Lowered, of: u32) -> Kinds.Kind {
-  let kind = l.stored_kind(of)
+  let kind = l.stored_kind(l.counted_as(of))
   return if kind == .bool then .u8 else kind
 }
 
@@ -781,7 +789,7 @@ positional fn pattern_in(l: &Lowered, pattern: u128, kind: Kinds.Kind, type: Pir
 export positional fn folds(l: &Lowered, type: u32, of: u32, flag: u32, value: u32) -> u32 {
   let pattern = l.row(type).none else { return nowhere }
   let sole = l.sole(of)
-  let own = l.as_type(value, l.plain(of))
+  let own = l.as_type(value, l.plain(l.counted_as(of)))
   let there = l.as_type(flag, Pir.single(kind = .bool))
   let empty = l.pattern_in(pattern, l.sole_kind(of), sole)
   // A `bool` that was taken apart is put together again from the byte that it was.
@@ -978,7 +986,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
         found.pattern = pattern
         found.is_flag = left == 0
         found.type = l.sole(is.of)
-        found.gives = if left == 0 then Pir.single(kind = .bool) else l.plain(is.of)
+        found.gives = if left == 0 then Pir.single(kind = .bool) else l.plain(l.counted_as(is.of))
         return found
       }
       if left == 0 {
@@ -1130,7 +1138,15 @@ positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Li
   for nth in 0..count {
     let v = atoms[sat(at.at + nth)] else { return }
     if l.type_at(v) != 0 {
-      l.c.room.push(&to, l.one(v))
+      // The number of an id that a function makes while its id type is open can be of a wider type than the id is.
+      let x = l.one(v)
+      let has = l.c.type(x)
+      let lies = l.plain(type)
+      let is_wider = is.form == .plain
+          and has.kind.is_integer()
+          and lies.kind.is_integer()
+          and has.kind.bytes() > lies.kind.bytes()
+      l.c.room.push(&to, if is_wider then l.into(x, lies) else x)
     } else {
       let own = if is.form == .view then Pir.single(kind = .u64) else l.plain(type)
       if own.kind.bytes() == 32 { l.c.room.push_all(&to, l.long(v, 4)) } else { l.c.room.push(&to, l.as_type(v, own)) }

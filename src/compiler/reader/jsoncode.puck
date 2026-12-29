@@ -89,6 +89,10 @@ export positional fn stand_in(c: &Writing.Writer, at: u32, opens: u32, node: u32
     no_data(&c, node, type, "`Json.constant` is the whole value of a constant that says its type")
     return nowhere
   }
+  if c.s.row(type).traits & .holds_id != .none {
+    c.s.id_not_kept(node, "written to a file")
+    return nowhere
+  }
   let asks = stack(Work)
   asks.does = does
   let is_struct = c.s.row(led(&c, type)).is.form == .record
