@@ -1,4 +1,4 @@
 module Values
 export id Value: u32
 
-export fn before(a: Value, b: Value) -> bool { return a < b } // says T054
+export fn before(a: Value, b: Value) -> bool { return a < b }  // says T054
