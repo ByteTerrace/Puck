@@ -90,8 +90,8 @@ fn word(of: &Set(N), at: u32 in 0..words_of(N)) -> u64 where N in 1..=most {
   return load_acquire(u64, address(of.words[at]))
 }
 
-// Notes in the summary that word [at] has had a member. The word is written before that, so a walk that sees the bit sees
-// the member. The bit is read first because it is set as a rule, and reading leaves its cache line with all threads.
+// A walk that sees this summary write sees the preceding membership change or a later one. An old summary
+// bit only tells it which word to read. Reading first usually avoids taking the cache line from other threads.
 fn note(of: &Set(N), at: u32 in 0..words_of(N)) where N in 1..=most {
   let blocks = summary(of = &of)
   let block = u64(at) / word_bits

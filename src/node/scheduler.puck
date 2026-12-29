@@ -218,6 +218,8 @@ struct World {
 struct Saver {
   word: u32        // 0 free, 1 copies ready to save, 2 moving entries into the index, 3 copying the states.
   bell: u32        // Wake counter for save_thread.
+  returned: u32    // The worker returned a place or a save ended. [put_away] takes this before looking at [word].
+  absent: bool     // No save thread. Even a save with only index removals would wait forever.
   room: u64        // Committed capacity of the saves pool, in bytes: the sum of every world's save_room.
   at: u64 = never  // Host timestamp (ns) when the next periodic save is due.
   count: u32 in 0..=worlds_most  // How many of [saves] the save under way has, or the last one.
@@ -432,8 +434,18 @@ const follow_every: u64 = 5000000
 const helper_stack: u64 = 1048576
 // Bytes for the index of the node's own plan ([Plans.room]).
 const own_room: u64 = 131072
-// Interval between periodic saves (ns): the most play that a crash can cost.
+// Interval between periodic saves in a run by the clock (ns).
 const save_every: u64 = 60000000000
+
+// A timer can put a resting world away or add a new one to the index just before it leaves.
+// Either changes the next free place. Fixed runs save on request (including a shortage) and at exit.
+fn next_save(now: u64, timeless: bool) -> u64 { return if timeless then never else sat(now + save_every) }
+
+example {
+  next_save(now = 0, timeless = true) == never
+  next_save(now = 0, timeless = false) == save_every
+  next_save(now = never - 1, timeless = false) == never
+}
 // Healthy uptime (ns) required before calling ready when every boot world lacks a valid save (`spec/release.md` §4).
 const proof: u64 = 5000000000
 const never: u64 = 0xffffffffffffffff
@@ -2536,8 +2548,8 @@ positional fn asked_world(
   Identities.keyed(key = key, out = identity.nonce)
   identity.world_id(id)
   if let there = node.place_of(id) {
-    if node.going.contains(there) { return none }
     let w = &node.worlds[there]
+    if w.standing() != .active { return none }      // Until activation the worker still owns tick and heard.
     node.rouse(&w)
     w.heard = w.tick
     return if w.runs() then there else none
@@ -3855,8 +3867,13 @@ positional fn is_asleep(w: &World) -> bool {
 
 // Frees places returned by the worker or save, and puts resting worlds to sleep once the index has them.
 positional fn put_away(host: Host, node: &State) {
+  // An empty finished set can still have every summary bit set. Only walk it on a return.
+  // Take the notice first. If the save still owns a place, it gives notice again after save_free.
+  let returned = address(node.saver.returned)
+  if load_acquire(u32, returned) == 0 and not node.short_of_room { return }
+  let changed = atomic_exchange(u32, returned, 0)
   let saving = load_acquire(u32, address(node.saver.word)) != save_free
-  if not node.saver.finished.is_empty() { node.free_gone(saving) }
+  if changed != 0 { node.free_gone(saving) }
   if saving { return }
   if node.short_of_room {
     node.short_of_room = false
@@ -4621,6 +4638,9 @@ positional fn found_no_room(host: Host, node: &State, can_pass: bool) {
     node.retry = sat(host.now_ns() + start_again)
   } else if can_pass and node.shortage == .none {
     node.shortage = .found
+    // With a full table the last question called no worker. [attend] would sleep before [may_start]
+    // could decide whether a save would help.
+    ring_ticks(host, &node)
   } else {
     node.come_to(.lasting)
   }
@@ -4752,13 +4772,15 @@ positional fn begin_world(
     }
     return none
   }
-  // [may_start] was only a hint. Keep [Places.seating] through the summary writes in [seat] and [call_worker].
-  // A timeless run never delays a question for live edits (matching [may_start]).
-  let sync_edit = follows() and not is_timeless()
+  // [may_start] was only a hint. Even a counted run can follow edits. Hold [Places.seating] through
+  // the summary writes in [seat] and [call_worker].
+  let sync_edit = follows()
   if sync_edit and not Places.claim_seat(edit_waits = address(node.edit_waits)) { return none }
   let w = &node.worlds[i]
   let room = w.save_room      // The saves pool keeps the room of every place in the table.
-  Bytes.fill(to = address(w), value = 0, count = size(World))
+  // A late [watch] or a worker walking used can still read state. Keep it at .none until [seat].
+  let start = address(w.state) + size(WorldState)
+  Bytes.fill(to = start, value = 0, count = wrap(u64(address(w)) + size(World) - u64(start)))
   w.save_room = room
   w.identity = identity
   w.keyed = identity.maker == of.id
@@ -4848,7 +4870,6 @@ positional fn clear_out(host: Host, node: &State, w: &World) {
   for k in 0..2 { vacate(host, &node, .worlds, &w.around[k].memory) }
   node.hand(&w, .none)
   store_release(u32, address(w.offer.taken), load_acquire(u32, address(w.offer.asked)))
-  node.retry = 0
 }
 
 // Waits until the save under way has copied the states, which takes milliseconds. Returns false if the node stops first:
@@ -5051,7 +5072,7 @@ positional fn activate(host: Host, node: &State, w: &World, now: u64) {
   node.paced(&w)
   let was = atomic_exchange(u64, address(w.shown), (first.number << 2) | u64(w.current))
   if w.candidate.brought { node.move(&w) }      // Frames show the save until its first tick.
-  node.saver.at = min(node.saver.at, sat(now + save_every))
+  node.saver.at = min(node.saver.at, next_save(now = now, timeless = is_timeless()))
   w.done = w.has_answered() or w.rests()
   w.absent = w.sleeps or stopped
   if w.switches_left() != 0 { node.held.add(i) }
@@ -5099,7 +5120,8 @@ positional fn report_switch(host: Host, node: &State, w: &World) {
 
 positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   let w = &node.worlds[i]
-  if w.standing() == .none or w.standing() == .gone or w.standing() == .preparing { return }
+  let state = w.standing()
+  if state == .none or state == .gone or state == .preparing { return }
   // The log says what happened in its order, since `puckc` reads there which plan plays: a world that fails after a switch
   // has taken that plan before. So this looks at the fault first, which comes last.
   let has_failed = load_acquire(u32, address(w.failure_length)) != 0
@@ -5117,6 +5139,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
     // Remove even a call that came while we were already busy. Once finished contains i, the tick
     // thread can give the place to another world before we even ring.
     Places.return_place(called = &node.called, busy = &node.busy, finished = &node.saver.finished, i = i)
+    let _ = atomic_or(u32, address(node.saver.returned), 1)
     ring_ticks(host, &node)
     return
   }
@@ -5888,6 +5911,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   }
   if host.thread(ordinal = wrap(boot.ordinal + save_after), argument = 0, stack = small_stack) == 0 {
     log(host, "NOD11 the host gave no thread for the node's saves; a world is saved only as the game ends")
+    node.saver.absent = true
     pools.saves.bytes = 0
     let absent = atomic_add(u32, address(node.ended), 1)
   }
@@ -6234,7 +6258,7 @@ positional fn take_answers(host: Host, node: &State, last: bool) {
     }
     if one.answer == .refused and not last and not w.save_failed {
       w.save_failed = true
-      log_world(host, &w, "its play could not be saved now; it goes on, and is saved again in a minute")
+      log_world(host, &w, "its play could not be saved now and will be tried again at the next save")
     }
     if one.answer == .elsewhere {
       w.unsaved = true
@@ -6279,7 +6303,8 @@ positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
   if load_acquire(u32, address(node.agreed)) == 0 { return never }
   if load_acquire(u32, address(node.saver.word)) != save_free { return never }  // save_thread rings when done.
   if node.saver.at > now { return node.saver.at }
-  node.saver.at = sat(now + save_every)
+  node.saver.at = next_save(now = now, timeless = is_timeless())
+  if node.saver.absent { return never }
   node.saver.count = 0
   BitWords.clear(of = node.saver.in_save)
   node.add_gone()
@@ -6447,6 +6472,9 @@ positional fn follow(host: Host, node: &State) {
       and node.called.is_empty()
       and not node.is_offered(&node.busy)
   if not is_free {
+    // Before the first read, even the file of the boot looks new. In a fixed run, holding back
+    // a question for that file would make its first tick depend on when the worker read it.
+    if is_timeless() and node.edit_names == 0 { return }
     if load_acquire(u32, address(node.edit_waits)) & Places.editing == 0 and is_edited(host, &node) {
       Places.note_edit(edit_waits = address(node.edit_waits))
     }
@@ -6827,6 +6855,8 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
         host.save(worlds = address(node.saver.saves), count = node.saver.count, wanted = word)
         take_answers(host, &node, false)
         let was = atomic_exchange(u32, word, save_free)
+        // Either writer also passes on the other's notice when both return places together.
+        let _ = atomic_or(u32, address(node.saver.returned), 1)
         ring_ticks(host, &node)
       }
     }

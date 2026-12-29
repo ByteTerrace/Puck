@@ -22,12 +22,18 @@ candidate and `call_worker` for new work. Bypassing them can leave a world aslee
 Before `agree` admits the tick thread, the worker can free boot places. From then on
 only the tick thread frees a place or takes one. A failed start stays in `coming`
 until `attend` takes the `refused` result. A departing world stays in `going` until
-`free_gone` takes the last return from `saver.finished`; places not in the save under
-way (`saver.in_save`) are freed immediately without waiting for `host.save`. The worker
-drops `called` and `busy` before either handoff (`Places.return_place`). In `become`
+`free_gone` takes the last return from `saver.finished`. The worker drops `called`
+and `busy` before returning a place or refusing a start. On a return, `put_away`
+takes the notice in `saver.returned` before checking which places the save still owns
+(`saver.in_save`). The others can go straight back into use. The save gives notice
+again after releasing its places, so a return put off then cannot be missed. In `become`
 (`Places.free_place`), storing `.none` comes before clearing `going`, and removing the
 place from `used` last makes it free. The next occupant replaces its link in the chain
-of ids. Lost and refused worlds keep their places.
+of ids and leaves the state word alone until `seat`. Lost and refused worlds keep their places.
+
+In a counted run or a text replay, a timer must not decide which place is free.
+These runs save on request, including the one retry for a shortage, and at exit
+when the run keeps saves. In a run by the clock the minute timer also requests saves.
 
 | Candidate | Who moves it here | What happens next |
 |---|---|---|
@@ -37,7 +43,7 @@ of ids. Lost and refused worlds keep their places.
 | switched or refused | Tick thread or worker | Report a switch outcome and clear the candidate, or on a preparing world free the place in `attend` |
 | missed | Tick thread | Report the missed deadline and discard the generation |
 
-In a timed run that follows edits, a question claims `seating` in `edit_waits`
+In any run that follows edits, a question claims `seating` in `edit_waits`
 (`Places.claim_seat`) before taking a place and keeps it through `seat` and
 `call_worker`. An edit claims `editing` in the same word (`Places.claim_edit`) and
 rechecks `coming`. If the start won, the worker waits until it finishes preparing so
