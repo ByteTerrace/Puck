@@ -153,6 +153,13 @@ example {
   partition_point(items = mixed, before = (it) { it == 7 }) == 9
 }
 
+// Sorted tables from a few entries to a thousand.
+workload(n: u32 in 0..=1024, one: u32 in 0..1024) {
+  let keys = stack([u32; 1024])
+  for i in 0..1024 { keys[i] = i }
+  let _ = partition_point(items = keys[0..n], before = (it) { it < one })
+}
+
 /// Turns the order of the elements around.
 export fn reverse(items: &[T]) where T in any {
   // Two indices that close in on each other: the compiler takes many pairs of such a loop at once.
@@ -486,6 +493,10 @@ property(n: u32 in 0..=longest_tried) {
   for i in 0..length(some) { some[i] == (if i >= 1 and i <= n then 0 else 255) }
 }
 
+// Values of a few bytes, and frames.
+workload usual(n: u32 in 0..=64) { clear(of = stack([u8; 64])[0..n]) }
+workload long(n: u32 in 1000..=4096) { clear(of = stack([u8; 4096])[0..n]) }
+
 // Store [zero] at both ends to clear up to `2 * size(T)` bytes. Return `false` without writing if one store cannot fit.
 fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
   let n = length(of)
@@ -535,6 +546,18 @@ property(n: u32 in 0..=longest_tried) {
 }
 
 example { not equal(a = "a", b = "ab") }
+
+// Two names, some of which begin alike, and two long texts that are the same.
+workload usual(n: u32 in 1..=31, same: u32 in 0..=31) {
+  let a = stack([u8; 31])
+  let b = stack([u8; 31])
+  for i in 0..31 {
+    a[i] = 'a' + u8(i % 26)
+    b[i] = if i < same then a[i] else 'z'
+  }
+  let _ = equal(a = a[0..n], b = b[0..n])
+}
+workload long(n: u32 in 64..=1024) { let _ = equal(a = stack([u8; 1024])[0..n], b = stack([u8; 1024])[0..n]) }
 
 // Finish with 64 bytes or, for views shorter than that, two overlapping 32-byte vectors.
 fn long_equal(a: [u8], b: [u8]) -> bool where length(a) > vector and length(a) == length(b) {
@@ -608,6 +631,11 @@ workload(n: u32 in 32..=64) {
 export fn equal_revealed(a: [secret u8], b: [secret u8]) -> bool { return reveal(equal_secret(a = a, b = b)) }
 
 property(a: [u8], b: [u8]) { equal_revealed(a = a, b = b) == (a == b) and equal_revealed(a = a, b = a) }
+
+// A tag of 32 bytes, and one of 64.
+workload(n: u32 in 32..=64) {
+  let _ = equal_revealed(a = stack([secret u8; 64])[0..n], b = stack([secret u8; 64])[0..n])
+}
 
 /// Returns `true` if [a] comes before [b] by the first byte in which they differ, or because it ends there. That is the
 /// order of numbers with the first digit first, and in UTF-8 that of the code points. It is no order of words.
