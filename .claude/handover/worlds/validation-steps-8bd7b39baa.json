@@ -1,0 +1,686 @@
+{
+ "std": {
+  "args": [
+   "check",
+   "src/std",
+   "--cache-report"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 43.6832328140008,
+  "cpu": 168.130624,
+  "mib": 1671.46484375
+ },
+ "std-web": {
+  "args": [
+   "check",
+   "src/std",
+   "--platform",
+   "web",
+   "--cache-report"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 92.91418567100482,
+  "cpu": 398.98979399999996,
+  "mib": 3234.203125
+ },
+ "std-passes": {
+  "args": [
+   "check",
+   "src/std",
+   "--passes",
+   "--cache-report"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 77.36103202700906,
+  "cpu": 318.385705,
+  "mib": 1931.25
+ },
+ "links": {
+  "args": [
+   "check",
+   "--links"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.09137199600809254,
+  "cpu": 0.082298,
+  "mib": 31.328125
+ },
+ "format": {
+  "args": [
+   "format",
+   "--check"
+  ],
+  "code": 2,
+  "cut": false,
+  "wall": 0.010838064001291059,
+  "cpu": 0.0020499999999999997,
+  "mib": 7.94921875
+ },
+ "explain": {
+  "args": [
+   "explain",
+   "--check"
+  ],
+  "code": 1,
+  "cut": false,
+  "wall": 14.135943485001917,
+  "cpu": 83.669457,
+  "mib": 302.5234375
+ },
+ "compiler": {
+  "args": [
+   "check",
+   "src/compiler"
+  ],
+  "code": 1,
+  "cut": false,
+  "wall": 32.19178208299854,
+  "cpu": 106.43996200000001,
+  "mib": 1697.3046875
+ },
+ "compiler-scribble": {
+  "args": [
+   "check",
+   "src/compiler",
+   "--scribble"
+  ],
+  "code": 1,
+  "cut": false,
+  "wall": 32.3716966350039,
+  "cpu": 106.643862,
+  "mib": 1694.73046875
+ },
+ "cases": {
+  "args": [
+   "check",
+   "--each",
+   "cases"
+  ],
+  "code": 1,
+  "cut": false,
+  "wall": 136.13904595600616,
+  "cpu": 748.5827629999999,
+  "mib": 1074.1875
+ },
+ "cases-web-passes": {
+  "args": [
+   "check",
+   "--each",
+   "cases",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 1,
+  "cut": false,
+  "wall": 302.1737526210054,
+  "cpu": 1708.087027,
+  "mib": 1479.72265625
+ },
+ "formatall": {
+  "args": [
+   "format",
+   "--check",
+   "src",
+   "worlds"
+  ],
+  "code": 1,
+  "cut": false,
+  "wall": 0.8683462429908104,
+  "cpu": 0.854851,
+  "mib": 28.0390625
+ },
+ "seed": {
+  "args": [
+   "seed",
+   "--make",
+   "out/fresh136"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 37.68747595099558,
+  "cpu": 116.84834,
+  "mib": 1178.86328125
+ },
+ "seed-check": {
+  "args": [
+   "seed",
+   "--check"
+  ],
+  "code": 2,
+  "cut": false,
+  "wall": 0.010684367007343099,
+  "cpu": 0.0021809999999999998,
+  "mib": 7.90625
+ },
+ "world-ambertide": {
+  "args": [
+   "check",
+   "worlds/ambertide"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.1203186899947468,
+  "cpu": 3.082366,
+  "mib": 145.296875
+ },
+ "world-cells": {
+  "args": [
+   "check",
+   "worlds/cells"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.45432481198804453,
+  "cpu": 0.8011229999999999,
+  "mib": 114.51953125
+ },
+ "world-court": {
+  "args": [
+   "check",
+   "worlds/court"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 29.10802388099546,
+  "cpu": 36.859882,
+  "mib": 143.69921875
+ },
+ "world-gloves": {
+  "args": [
+   "check",
+   "worlds/gloves"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.0098615040042205,
+  "cpu": 1.5794259999999998,
+  "mib": 128.19140625
+ },
+ "world-harbor": {
+  "args": [
+   "check",
+   "worlds/harbor"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.38388559001032263,
+  "cpu": 0.541506,
+  "mib": 120.24609375
+ },
+ "world-marks": {
+  "args": [
+   "check",
+   "worlds/marks"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.4839914949989179,
+  "cpu": 0.949801,
+  "mib": 124.52734375
+ },
+ "world-meadow": {
+  "args": [
+   "check",
+   "worlds/meadow"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.6660767139983363,
+  "cpu": 1.241249,
+  "mib": 133.9609375
+ },
+ "world-millipede": {
+  "args": [
+   "check",
+   "worlds/millipede"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.898149412998464,
+  "cpu": 2.29919,
+  "mib": 127.703125
+ },
+ "world-moon": {
+  "args": [
+   "check",
+   "worlds/moon"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.6154102610016707,
+  "cpu": 1.6439300000000001,
+  "mib": 107.5234375
+ },
+ "world-moonbreaker": {
+  "args": [
+   "check",
+   "worlds/moonbreaker"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.3739756459981436,
+  "cpu": 0.597349,
+  "mib": 128.10546875
+ },
+ "world-nightshift": {
+  "args": [
+   "check",
+   "worlds/nightshift"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.6366142240003683,
+  "cpu": 1.109926,
+  "mib": 175.59375
+ },
+ "world-pinball": {
+  "args": [
+   "check",
+   "worlds/pinball"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 12.839899548998801,
+  "cpu": 18.803061,
+  "mib": 148.37109375
+ },
+ "world-shoal": {
+  "args": [
+   "check",
+   "worlds/shoal"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.23262053700455,
+  "cpu": 0.329655,
+  "mib": 85.05859375
+ },
+ "world-slice": {
+  "args": [
+   "check",
+   "worlds/slice"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.44425858500471804,
+  "cpu": 0.715324,
+  "mib": 119.16796875
+ },
+ "world-stroll": {
+  "args": [
+   "check",
+   "worlds/stroll"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 7.122989672003314,
+  "cpu": 8.230226,
+  "mib": 126.90234375
+ },
+ "world-undermoon": {
+  "args": [
+   "check",
+   "worlds/undermoon"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.6552928510063794,
+  "cpu": 1.554274,
+  "mib": 130.484375
+ },
+ "world-undertow": {
+  "args": [
+   "check",
+   "worlds/undertow"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.5140565550100291,
+  "cpu": 0.791007,
+  "mib": 118.63671875
+ },
+ "world-wilds": {
+  "args": [
+   "check",
+   "worlds/wilds"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.199911488001817,
+  "cpu": 4.271393,
+  "mib": 133.1015625
+ },
+ "world-wolf": {
+  "args": [
+   "check",
+   "worlds/wolf"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.5954160660039634,
+  "cpu": 0.780473,
+  "mib": 106.4375
+ },
+ "worldweb-ambertide": {
+  "args": [
+   "check",
+   "worlds/ambertide",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 3.3559940830018604,
+  "cpu": 10.918685,
+  "mib": 171.6484375
+ },
+ "worldweb-cells": {
+  "args": [
+   "check",
+   "worlds/cells",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.2105970970005728,
+  "cpu": 2.321777,
+  "mib": 146.26171875
+ },
+ "worldweb-court": {
+  "args": [
+   "check",
+   "worlds/court",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 91.48690370899567,
+  "cpu": 117.760215,
+  "mib": 184.9296875
+ },
+ "worldweb-gloves": {
+  "args": [
+   "check",
+   "worlds/gloves",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 3.010269217003952,
+  "cpu": 4.880159,
+  "mib": 163.4140625
+ },
+ "worldweb-harbor": {
+  "args": [
+   "check",
+   "worlds/harbor",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.7572540270048194,
+  "cpu": 1.0065689999999998,
+  "mib": 114.51171875
+ },
+ "worldweb-marks": {
+  "args": [
+   "check",
+   "worlds/marks",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.200136683008168,
+  "cpu": 2.6702389999999996,
+  "mib": 147.27734375
+ },
+ "worldweb-meadow": {
+  "args": [
+   "check",
+   "worlds/meadow",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.7757463779998943,
+  "cpu": 3.565588,
+  "mib": 165.515625
+ },
+ "worldweb-millipede": {
+  "args": [
+   "check",
+   "worlds/millipede",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 2.764684786001453,
+  "cpu": 8.165804999999999,
+  "mib": 158.7578125
+ },
+ "worldweb-moon": {
+  "args": [
+   "check",
+   "worlds/moon",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 2.075351445993874,
+  "cpu": 6.889538,
+  "mib": 143.5625
+ },
+ "worldweb-moonbreaker": {
+  "args": [
+   "check",
+   "worlds/moonbreaker",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.7071374459919753,
+  "cpu": 1.0561369999999999,
+  "mib": 122.05859375
+ },
+ "worldweb-nightshift": {
+  "args": [
+   "check",
+   "worlds/nightshift",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 4.222301217989298,
+  "cpu": 6.846031,
+  "mib": 463.32421875
+ },
+ "worldweb-pinball": {
+  "args": [
+   "check",
+   "worlds/pinball",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 53.378717129991855,
+  "cpu": 78.97719000000001,
+  "mib": 466.89453125
+ },
+ "worldweb-shoal": {
+  "args": [
+   "check",
+   "worlds/shoal",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 0.4644846260052873,
+  "cpu": 0.573152,
+  "mib": 105.1328125
+ },
+ "worldweb-slice": {
+  "args": [
+   "check",
+   "worlds/slice",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 3.898220791001222,
+  "cpu": 5.529577,
+  "mib": 437.97265625
+ },
+ "worldweb-stroll": {
+  "args": [
+   "check",
+   "worlds/stroll",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 14.84559100799379,
+  "cpu": 18.197765,
+  "mib": 153.2109375
+ },
+ "worldweb-undermoon": {
+  "args": [
+   "check",
+   "worlds/undermoon",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.8975196170067647,
+  "cpu": 5.185886,
+  "mib": 141.28515625
+ },
+ "worldweb-undertow": {
+  "args": [
+   "check",
+   "worlds/undertow",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.4039521649974631,
+  "cpu": 2.179891,
+  "mib": 133.546875
+ },
+ "worldweb-wilds": {
+  "args": [
+   "check",
+   "worlds/wilds",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 3.9887727390014334,
+  "cpu": 16.633004,
+  "mib": 175.484375
+ },
+ "worldweb-wolf": {
+  "args": [
+   "check",
+   "worlds/wolf",
+   "--platform",
+   "web",
+   "--passes"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 1.7070478750101756,
+  "cpu": 2.001344,
+  "mib": 135.26953125
+ },
+ "compiler-whole": {
+  "args": [
+   "check",
+   "--root",
+   "src/compiler/whole/commanding.puck",
+   "src/compiler",
+   "src/puckc",
+   "src/host/channeldownloads.puck",
+   "src/host/codes.puck",
+   "src/host/endpoint.puck",
+   "src/host/faults.puck",
+   "src/host/gates.puck",
+   "src/host/heads.puck",
+   "src/host/hostprogram.puck",
+   "src/host/host.puck",
+   "src/host/installs.puck",
+   "src/host/letters.puck",
+   "src/host/linux",
+   "src/host/map.puck",
+   "src/host/pkm.puck",
+   "src/host/plan.puck",
+   "src/host/pool.puck",
+   "src/host/release.puck",
+   "src/host/replays.puck",
+   "src/host/saves.puck",
+   "src/host/store",
+   "src/host/storedhosts.puck",
+   "src/host/team.puck",
+   "src/host/terminal.puck",
+   "src/host/test-root",
+   "src/host/updates.puck",
+   "src/std",
+   "src/system",
+   "src/system/linux"
+  ],
+  "code": 0,
+  "cut": false,
+  "wall": 26.418070440995507,
+  "cpu": 85.144214,
+  "mib": 1858.80859375
+ },
+ "states": {
+  "args": [
+   "states"
+  ],
+  "code": 1,
+  "cut": false,
+  "wall": 1429.9208794359874,
+  "cpu": 2217.190342,
+  "mib": 755.140625
+ }
+}
