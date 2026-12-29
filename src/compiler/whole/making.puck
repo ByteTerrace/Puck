@@ -140,6 +140,7 @@ export struct Making {
   aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
   kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
   untaken: [u8] = ""               /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
+  settled: [u8] = ""               /// The claims that the passes settled ([Polishing.Polish.settled]).
   written: Pir.Module              // The steps as they are written, and
   passed: Pir.Module               // what the passes made of them, for who runs them in several ways ([begin_way]).
   is_shared: bool                  // Whether somebody does,
@@ -344,6 +345,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
   h.untaken = h.room.joined([h.untaken, did.untaken])
+  h.settled = h.room.joined([h.settled, did.settled])
   if came != .done { return refuse(&h, Swaps.said(came)) }
   h.is_polished = true
   return true

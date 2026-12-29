@@ -9,6 +9,7 @@ raw module Polishing
 import Arenas
 import Clearings
 import Crews
+import Evaluator
 import Forks
 import Graphs
 import Lists
@@ -62,7 +63,14 @@ export struct Polish {
   kept: u32 = 0
   /// A line `name: why` for each function that [left] counts.
   untaken: [u8] = ""
+  /// A line `name: ..` for each claim that the walk of a function settled, since its value is one that breaks it
+  /// ([Folds.claim]). Nothing gets to such a place, so a claim in this list of a place that something does get to is a
+  /// fault of who made it.
+  settled: [u8] = ""
 }
+
+// Lines of text.
+struct Lines { text: [u8] }
 
 // Why the walks could not take a function.
 enum Why: u8 { none = 0 memory = 1 walk = 2 }
@@ -79,6 +87,7 @@ struct Desk {
   bodies: &[Pir.Body]           // By the row of the function its code, and whether that is new.
   is_new: &[bool]
   why: &[Why]                   // By row why the walks could not take it.
+  settled: &[Lines]             // By row the lines of [Polish.settled] that are of it.
   calls: [Spans.Span]           // By row the functions that wait for that one, in [callers].
   callers: [u32]
   gate: Crews.Gate
@@ -188,6 +197,7 @@ positional fn works(
   d.bodies = notes.zeros(count)
   d.is_new = notes.zeros(count)
   d.why = notes.zeros(count)
+  d.settled = notes.zeros(count)
   d.waits = notes.zeros(count)
   d.ready = notes.zeros(count)
   d.left = count
@@ -329,6 +339,29 @@ fn work(given: ptr) -> u32 {
   return 0
 }
 
+// Puts the lines of [Polish.settled] that the walk [p] of the function [f] in the row [at] adds into [Desk.settled].
+positional fn lists(d: &Desk, h: &Hand, f: Pir.Function, at: u32, p: &Pools.Pool) {
+  if p.settled.count == 0 { return }
+  let m = &d.m[0] else { return }
+  let of = &d.settled[at] else { return }
+  let kept = stack(Supplies.Supply)
+  kept.open(&h.kept.source)
+  for one in p.settled.used() {
+    of.text = kept.joined([
+      of.text,
+      Pir.text(of = &m, symbol = f.name),
+      ": a claim of ",
+      kept.decimal(Evaluator.number(one.kind, one.low)),
+      "..=",
+      kept.decimal(Evaluator.number(one.kind, one.high)),
+      " is settled over ",
+      kept.decimal(Evaluator.number(one.kind, one.given)),
+      "\n",
+    ])
+  }
+  if kept.short { h.is_short = true }
+}
+
 // Puts a line for each function that the walks could not take behind [Polish.untaken], in memory of [rows].
 positional fn names(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, told: &Polish) {
   let lines = stack(Lists.List(u8))
@@ -343,6 +376,12 @@ positional fn names(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, told: &Pol
     )
   }
   if lines.count != 0 { told.untaken = rows.joined([told.untaken, lines.used()]) }
+  let settled = stack(Lists.List(u8))
+  for k in 0..m.functions.count {
+    let of = d.settled[k] else { break }
+    rows.push_all(&settled, of.text)
+  }
+  if settled.count != 0 { told.settled = rows.joined([told.settled, settled.used()]) }
 }
 
 /// What a command that makes a program says of the functions of [Polish.untaken], or nothing where there are none.
@@ -614,7 +653,7 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
     for round in 0..rounds + 1 {
       let had = length(body.steps)
       // Behind the first round comes another one if a call went in.
-      let did = goes(&d, &h, f, &body, round > 0 or d.order.again != 0)
+      let did = goes(&d, &h, f, at, &body, round > 0 or d.order.again != 0)
       h.work.reset(to = 0)
       if did == .failed or did == .short {
         h.told.left = sat(h.told.left + 1)
@@ -646,7 +685,7 @@ enum Did: u8 { failed = 0 done = 1 more = 2 handed = 3 short = 4 }
 
 // Walks through [f], whose code is [body], and has that be what comes of it. Where that fails it stays what it was.
 // That stays if [is_last] or if no call went in, and else only until the function is done.
-positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last: bool) -> Did {
+positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body, is_last: bool) -> Did {
   let w = stack(Rewriting.Walker)
   w.p.room.open(&h.work.source)
   w.p.table = d.tables
@@ -675,6 +714,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last
     return .short
   }
   body = made
+  lists(&d, &h, f, at, &w.p)
   return if w.took then .more else if w.hands then .handed else .done
 }
 
