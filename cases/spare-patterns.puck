@@ -51,10 +51,7 @@ example {
 }
 
 // 0 is no answer yet, 1 the answer `none`, and the rest the value behind that.
-fn told_truth(n: u32 in 0..=2) -> u32 {
-  let own = stack(State)
-  own.truth(n = n)
-  tick(own = &own)
+fn told_truth(own: &State) -> u32 {
   if let one = own.truth.answer {
     if let value = one { return if value then 3 else 2 }
     return 1
@@ -62,39 +59,42 @@ fn told_truth(n: u32 in 0..=2) -> u32 {
   return 0
 }
 
-example {
-  told_truth(n = 0) == 1 and told_truth(n = 1) == 2 and told_truth(n = 2) == 3
+property(n: u32 in 0..=2) {
+  let own = stack(State)
+  told_truth(own = &own) == 0
+  own.truth(n = n)
+  tick(own = &own)
+  told_truth(own = &own) == n + 1
 }
 
 // The answer as it is: 100 where there is none yet, 0 where it is `none`.
-fn told_digit(n: u32 in 0..=9) -> u32 {
-  let own = stack(State)
-  own.digit(n = n)
-  tick(own = &own)
+fn told_digit(own: &State) -> u32 {
   if let one = own.digit.answer { return one else 0 }
   return 100
 }
 
 property(n: u32 in 0..=9) {
-  told_digit(n = n) == n
+  let own = stack(State)
+  told_digit(own = &own) == 100
+  own.digit(n = n)
+  tick(own = &own)
+  told_digit(own = &own) == n
 }
 
-fn told_around(n: u32 in 0..=2) -> i32 {
-  let own = stack(State)
-  own.around(n = n)
-  tick(own = &own)
+fn told_around(own: &State) -> i32 {
   if let one = own.around.answer { return i32(one else 0) }
   return 100
 }
 
-example {
-  told_around(n = 0) == 0 and told_around(n = 1) == -5 and told_around(n = 2) == 5
+property(n: u32 in 0..=2) {
+  let own = stack(State)
+  told_around(own = &own) == 100
+  own.around(n = n)
+  tick(own = &own)
+  told_around(own = &own) == (if n == 0 then 0 else if n == 1 then -5 else 5)
 }
 
-fn told_way(n: u32 in 0..=2) -> u32 {
-  let own = stack(State)
-  own.way(n = n)
-  tick(own = &own)
+fn told_way(own: &State) -> u32 {
   if let one = own.way.answer {
     if let value = one { return if value == .north then 2 else 3 }
     return 1
@@ -102,6 +102,10 @@ fn told_way(n: u32 in 0..=2) -> u32 {
   return 0
 }
 
-example {
-  told_way(n = 0) == 1 and told_way(n = 1) == 2 and told_way(n = 2) == 3
+property(n: u32 in 0..=2) {
+  let own = stack(State)
+  told_way(own = &own) == 0
+  own.way(n = n)
+  tick(own = &own)
+  told_way(own = &own) == n + 1
 }

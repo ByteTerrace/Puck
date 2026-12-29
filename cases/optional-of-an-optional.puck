@@ -132,12 +132,8 @@ tick {
   turns = wrap(turns + 1)
 }
 
-fn over_a_tick() -> u32 {
-  let own = stack(State)
+fn held_after(own: &State) -> u32 {
   var found: u32 = 0
-  if own.held.truth == none and own.held.digit == none and own.held.way == none { found = 1 }
-  tick(own = &own)
-  tick(own = &own)
   if told_truth(x = own.held.truth) == 1 { found = found + 10 }
   if let one = own.held.digit { if (one else 0) == 9 { found = found + 100 } }
   if let one = own.held.way { if let way = one { if way == .south { found = found + 1000 } } }
@@ -145,5 +141,9 @@ fn over_a_tick() -> u32 {
 }
 
 example {
-  over_a_tick() == 1111
+  let own = stack(State)
+  own.held.truth == none and own.held.digit == none and own.held.way == none
+  tick(own = &own)
+  tick(own = &own)
+  held_after(own = &own) == 1110
 }
