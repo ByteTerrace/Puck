@@ -40,11 +40,15 @@ Bodies travel into callers unless the module is raw, implements an interface, ha
 cell or calls code whose body cannot travel. Those of a raw module that exports a function which
 [leaves something open](lang.md#a-type-left-open) travel into raw modules.
 
-[PUCKIFC v24](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v25](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
 (16), asker parameters (32) and scripts (64). Implementations bind by interface hash.
+
+A start value is the bits of one number: a byte that says which of its four words of 64 bits are not 0, and these words,
+the lowest first. A member, a payload and a type say one for each number that a value takes in memory, so a number of
+256 bits says four. A constant and a number input say each number whole. Facts and their terms are counted in 32 bits.
 
 The exports are the functions that another image can call. One that runs only on a
 card, takes a block or leaves something open is not among them: whoever calls it

@@ -240,6 +240,25 @@ positional fn refuse(w: &Maker, at: [u8], what: [u8]) -> bool {
 
 const no_memory: [u8] = "out of memory"
 
+// What is told of a module whose interface, or with [is_state] the layout of its state, [why] kept from being written.
+// Whoever goes on without it composes a world that has no such module, and loses what it saved.
+positional fn unwritten(why: Planfaces.Unwritten, is_state: bool) -> [u8] {
+  if why == .no_room {
+    return if is_state then "its state layout could not be written: memory ran out, or a name or a text is too long"
+        else "its interface could not be written: memory ran out, or a name or a text in it is longer than 65535 bytes"
+  }
+  return if is_state then "its state layout could not be written: no layout has what its state says, or puckc has a bug"
+      else "its interface could not be written. This is a puckc bug: report it with the source of the module"
+}
+
+example {
+  unwritten(.fault, false)
+      == "its interface could not be written. This is a puckc bug: report it with the source of the module"
+  unwritten(.no_room, false) != unwritten(.fault, false)
+  unwritten(.no_room, true) != unwritten(.no_room, false)
+  unwritten(.fault, true) != unwritten(.no_room, true)
+}
+
 // Has the reading of the program use [Maker.cache], if somebody opened it.
 positional fn keeps(w: &Maker) {
   if w.cache.is_open { w.program.cache = view_from_pointer(&[BuildCaches.Cache], address(w.cache), 1) }
@@ -292,7 +311,7 @@ export positional fn world_of(w: &Maker, name: [u8], work: &Worlds.Work) -> bool
   work.from = w.kept.source
   work.homes = homes
   work.known = known_modules(&w)
-  return work.check(u32(own))
+  return w.program.wrong == 0 and work.check(u32(own))
 }
 
 // Whether [home] declares the world or node [name].
@@ -320,8 +339,14 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
     let written = stack(Lists.List([u8]))
     for input in s.m.inputs.used() { w.room.push(&written, s.text(input.name)) }
     one.written = written.used()
+    // A broken module has its mistakes told, and [Worlds] says nothing of what is missing behind it.
+    if s.m.is_broken { continue }
     let bytes = stack(Lists.List(u8))
-    if not s.m.is_broken and Planfaces.write(&s, &bytes) { one.bytes = bytes.used() }
+    if let why = Planfaces.write(&s, &bytes) {
+      let _ = refuse(&w, one.name, unwritten(why, false))
+    } else {
+      one.bytes = bytes.used()
+    }
   }
   return known
 }
@@ -338,6 +363,7 @@ export positional fn modules(w: &Maker, order: Order) -> bool {
   w.program.lines = order.polishes
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
   let known = known_modules(&w)
+  if w.program.wrong > 0 { return false }
   for k in 0..w.program.units.count {
     let unit = w.program.units.get(k) else { break }
     if not unit.is_asked or unit.is_interface { continue }
@@ -368,7 +394,10 @@ positional fn unread(w: &Maker, name: [u8]) -> [u8] {
   face.module = name
   let pen = stack(Pens.Pen)
   pen.write(&w.room.from)
-  if not Interfaces.pass(&pen, &face) { return "" }
+  if not Interfaces.pass(&pen, &face) {
+    let _ = refuse(&w, name, unwritten(if pen.short then .no_room else .fault, false))
+    return ""
+  }
   return pen.text.used()
 }
 
@@ -413,20 +442,26 @@ export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew, to:
   // What the sources import and nobody asks for is what that program imports too.
   for file in w.added.used() { if not file.is_asked { Sourcing.add(&earlier, file.path, file.text, false, &by) } }
   let is_right = Sourcing.read(&earlier, false, crew, &by) and earlier.wrong == 0
+  var is_listed = is_right
   if is_right {
     let t = &Sourcing.table(&earlier)[0] else { return false }
     for k in 0..earlier.units.count {
       let unit = earlier.units.get(k) else { break }
       let read = &Sourcing.read_of(&earlier, k)[0] else { continue }
+      if read.writer.s.m.state == 0 { continue }
       let bytes = stack(Lists.List(u8))
-      if read.writer.s.m.state == 0 or not Planfaces.layout(&read.writer.s, &bytes) { continue }
+      // A state that no layout has was never saved, so no `migrate` has to take it over.
+      if let why = Planfaces.layout(&read.writer.s, &bytes) {
+        if why == .no_room { is_listed = refuse(&w, t.run(unit.name), unwritten(why, true)) }
+        continue
+      }
       w.room.push(&to, Ran(name = w.room.copy(t.run(unit.name)), state = w.room.copy(bytes.used())))
     }
   } else {
     w.room.push_all(&w.program.messages, earlier.messages.used())
   }
   Sourcing.close(&earlier)
-  return is_right
+  return is_listed
 }
 
 // Whether a world or node in front of the one number [own] has its name.
@@ -474,6 +509,11 @@ positional fn declaration(w: &Maker, known: &[Worlds.Known], own: u32) {
 // would run, and tells what is wrong. Returns what `Worlds.Work.check` does.
 positional fn held(w: &Maker, work: &Worlds.Work, own: u32) -> bool {
   let is_checked = work.check(own)
+  if not is_checked {
+    let why: [u8] = if work.unreadable == "" then no_memory
+        else w.room.joined(["cannot read the interface of `", work.unreadable, "`. This is a puckc bug: report it"])
+    let _ = refuse(&w, "puckc", why)
+  }
   if is_checked and all(for one in work.book.mistakes.used() { Said.remarks(one) }) {
     if let found = barred_of(&w, &work) {
       if not work.book.supply.run(from = &work.from, work = () { tell_barred(&w, &work, found) }) {
@@ -1236,8 +1276,8 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let name = s.text(s.m.name)
   let shown = stack(Lists.List(u8))
   let state = stack(Lists.List(u8))
-  if not Planfaces.write(&s, &shown) { return refuse(&w, name, no_memory) }
-  if not Planfaces.layout(&s, &state) { return refuse(&w, name, "this module has no state layout") }
+  if let why = Planfaces.write(&s, &shown) { return refuse(&w, name, unwritten(why, false)) }
+  if let why = Planfaces.layout(&s, &state) { return refuse(&w, name, unwritten(why, true)) }
   sheet.name = name
   sheet.implements = s.text(s.m.implements)
   sheet.binding = digest(&w, shown.used())
@@ -1248,7 +1288,10 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
       if not unit.is_interface or unit.name != s.m.implements { continue }
       let face = &Sourcing.read_of(&w.program, n)[0] else { continue }
       let bytes = stack(Lists.List(u8))
-      if Planfaces.write(&face.writer.s, &bytes) { sheet.binding = digest(&w, bytes.used()) }
+      if let why = Planfaces.write(&face.writer.s, &bytes) {
+        return refuse(&w, face.writer.s.text(face.writer.s.m.name), unwritten(why, false))
+      }
+      sheet.binding = digest(&w, bytes.used())
     }
   }
   sheet.raw = s.m.is_raw
@@ -1761,7 +1804,10 @@ positional fn others(w: &Maker, m: &Pir.Module, module: [u8]) -> [Modimage.Other
       if types.run(unit.name) != library { continue }
       let read = &Sourcing.read_of(&w.program, k)[0] else { continue }
       let shown = stack(Lists.List(u8))
-      if not Planfaces.write(&read.writer.s, &shown) { break }
+      if let why = Planfaces.write(&read.writer.s, &shown) {
+        let _ = refuse(&w, library, unwritten(why, false))
+        return none
+      }
       binding = digest(&w, shown.used())
       ordinal = Planfaces.ordinal_of(&read.writer.s, symbol)
       break
