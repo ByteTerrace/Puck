@@ -982,6 +982,8 @@ positional fn try_choices(r: &Run) {
   hold(&r, "  and so does `rename`", is_open(renamed), renamed.text)
   let chosen = stack(["check", "--root", said, all])
   says(&r, "  and `check --root` takes the one that a `takes` names", chosen, true, "passed")
+  // A rename needs what declares each name that it writes to be right, also in a module that the program leaves out.
+  write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
   let written = stack(["rename", "I.one", "uno", "--root", said, all])
   says(&r, "  and `rename` goes on with it", written, true, "I.one -> uno")
 }
