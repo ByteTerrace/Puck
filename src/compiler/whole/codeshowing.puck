@@ -309,7 +309,7 @@ positional fn run_blocks(
   working.count_as(u32(Purposes.Purpose.running))
   let room = stack(Supplies.Supply)
   room.open(&working.source)
-  let came = counts_in(&m, &h, &room, host, &image, names, blocks, counts)
+  let came: bool? = counts_in(&m, &h, &room, host, &image, names, blocks, counts)
   working.close()
   return came
 }

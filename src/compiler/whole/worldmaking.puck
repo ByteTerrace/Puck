@@ -500,7 +500,8 @@ positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
   // The modules whose images were asked already.
   let asked = stack(Lists.List(u32))
   for one in work.world.instances.used() {
-    if barred[one.module] else false { return Barred(at = one.at, raw = name_of(&w, one.module)) }
+    let is_barred = barred[one.module] else false
+    if is_barred { return Barred(at = one.at, raw = name_of(&w, one.module)) }
     if any(for had in asked.used() { had == one.module }) { continue }
     w.room.push(&asked, one.module)
     // Making code costs, so it is made only where there is something that it could call.
@@ -522,7 +523,8 @@ positional fn names_one(w: &Maker, k: u32, barred: [bool]) -> bool {
   while next < reached.count bound greatest(u32) {
     let at = reached.get(next) else { break }
     next = wrap(next + 1)
-    if barred[at] else false { return true }
+    let is_barred = barred[at] else false
+    if is_barred { return true }
     bring_seen(&w, at, &reached)
   }
   return false

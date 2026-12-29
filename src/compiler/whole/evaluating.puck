@@ -102,9 +102,11 @@ positional fn refusal(m: &Machines.Machine, c: &Writing.Writer) -> Refusal {
     let digits = stack([u8; Texts.longest_number])
     by = c.s.kept.joined([by, " and ", Texts.decimal(u64(calls.count - most_named), digits), " calls further in"])
   }
+  let said = all[at + length(faults_word)..] else ""
+  let stands = all[0..at] else ""
   return Refusal(
-    words = c.s.kept.joined(["\"", all[at + length(faults_word)..] else "", "\""]),
-    where_ = c.s.kept.joined(["`fault` stands in `", all[0..at] else "", "`", by]),
+    words = c.s.kept.joined(["\"", said, "\""]),
+    where_ = c.s.kept.joined(["`fault` stands in `", stands, "`", by]),
   )
 }
 

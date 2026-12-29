@@ -216,7 +216,7 @@ export positional fn command_of(line: [u8]) -> Command {
       let number = Texts.parse_u64(text = count.read_part(' ')) else 0
       let word = count.read_part(' ')
       made.sound = (word == "time" or word == "times") and number != 0 and number <= greatest(u32)
-      let times: u32 = sat(number)
+      let times: u32 = u32(min(number, greatest(u32)))
       made.times = times
       rest = Texts.trimmed(count.rest)
     } else {

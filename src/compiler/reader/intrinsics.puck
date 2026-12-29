@@ -461,10 +461,10 @@ positional fn faulted(c: &Writing.Writer, node: u32, one: u32, want: u32) -> Wri
   let d = &c.draft
   let says = c.s.run(sentence)
   if want == 0 or want == c.s.desk.unknown {
-    d.stop(Core.Step(op = .fault, number = says, node = node), [])
+    d.stop(Core.Step(op = .fault, node = node, number = says), [])
     return Writing.Found(is = .nothing)
   }
-  let value = d.fails(Core.Step(op = .fault, type = want, number = says, node = node))
+  let value = d.fails(Core.Step(op = .fault, type = want, node = node, number = says))
   return Operators.value(&c, value, want)
 }
 
