@@ -416,6 +416,7 @@ export struct Waiter {
   i: u32 = nowhere          /// The counter,
   end: u32 = nowhere        /// and where it ends, if that is kept.
   until: u32 = nowhere
+  said: u32 = nowhere       /// The end as the source says it, where nothing keeps it.
   is_counted: bool = false  /// Whether it counts numbers.
   is_reached: bool = false  /// Whether the end that the source says is the last number.
   at: u32 = nowhere
@@ -465,6 +466,7 @@ export positional fn begins_each(
   let is_kept = any(for one in (own_script.scope.view(c.scopes.used()) else []) {
     one.node == node and one.sort == .end
   })
+  state.said = said_end
   state.end = if not is_kept then nowhere
       else d.declare(Draft.Local(
         name = Waiting.end_of(&c, node),
@@ -492,7 +494,8 @@ export positional fn begins_each(
   state.at = d.begin_loop(step, [], 0, changed.used())
   let now = if state.is_counted then d.standing(state.i) else d.number(type, 0)
   let last = end_now(&c, &state)
-  let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([now, last]))
+  let asks: Core.Op = if state.is_reached then .at_most else .less
+  let asked = d.pure(Core.Step(op = asks, type = c.s.plain(.bool)), stack([now, last]))
   Settling.leave_unless(&c, state.at, asked, node)
   Turnings.asks_left(&c, state.at, state.limit, state.past, node)
   state.turn = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
@@ -501,12 +504,11 @@ export positional fn begins_each(
   return true
 }
 
-// Where the loop ends, as far as it is now.
+// The end of the loop as the source says it, as far as it is now: the last number that it counts where it reaches its
+// end, and else the first that it does not. Nothing adds 1 to it: past the last number of a type lies no number, and
+// behind a `wait` nothing says that what the state keeps is less.
 positional fn end_now(c: &Writing.Writer, state: &Waiter) -> u32 {
-  let d = &c.draft
-  if state.end == nowhere { return state.until }
-  let kept = d.standing(state.end)
-  return if state.is_reached then d.add(kept, d.number(state.type, 1), state.type) else kept
+  return if state.end == nowhere then state.said else c.draft.standing(state.end)
 }
 
 /// Ends the turns, behind the body. [Waiter.past] and [Waiter.limit] say what stands behind the loop.
