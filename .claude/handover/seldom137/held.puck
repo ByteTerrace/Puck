@@ -1,0 +1,73 @@
+/// The loop of `unsaid.puck` with ten values that live over the call: the view and its length, the place, and seven numbers of
+/// which six change in every turn.
+module Held
+import SplitMix64
+
+// Stays a call by its word.
+discrete fn light(of: u64, by: u64) -> u64 { return wrap((of ^ by) * 0x9E3779B97F4A7C15) }
+
+export fn holds(of: [u64]) -> u64 {
+  var sum: u64 = 0
+  var n: u64 = 0
+  var a: u64 = 1
+  var b: u64 = 2
+  var c: u64 = 3
+  var d: u64 = 4
+  var e: u64 = 5
+  var g: u64 = 6
+  for x in of {
+    if x & 1 == 1 { sum = light(of = sum, by = x) } else { wrap(n += 1) }
+    wrap(a += x)
+    b = b ^ x
+    c = c | x
+    wrap(d -= x)
+    e = max(e, x)
+    g = min(g, x)
+  }
+  return sum ^ n ^ a ^ b ^ c ^ d ^ e ^ g
+}
+
+workload held_1(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 1 then 1 else 0)
+  }
+  holds(of = of)
+}
+
+workload held_10(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 10 then 1 else 0)
+  }
+  holds(of = of)
+}
+
+workload held_50(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 50 then 1 else 0)
+  }
+  holds(of = of)
+}
+
+workload held_90(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 90 then 1 else 0)
+  }
+  holds(of = of)
+}
+
+workload held_99(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 99 then 1 else 0)
+  }
+  holds(of = of)
+}

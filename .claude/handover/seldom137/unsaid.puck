@@ -1,0 +1,136 @@
+/// A loop whose branch calls a function on one side and only counts on the other, where nothing says how often it calls. The
+/// call is taken in 1, 10, 50, 90 or 99 of 100 turns, drawn at random, or in each second turn.
+module Unsaid
+import SplitMix64
+
+// Stays a call by its word.
+discrete fn light(of: u64, by: u64) -> u64 { return wrap((of ^ by) * 0x9E3779B97F4A7C15) }
+
+// As `light`, but longer.
+discrete fn long(of: u64, by: u64) -> u64 {
+  var x = of ^ by
+  x = wrap((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9)
+  x = wrap((x ^ (x >> 27)) * 0x94D049BB133111EB)
+  x = wrap((x ^ (x >> 31)) * 0x9E3779B97F4A7C15)
+  return x ^ (x >> 29)
+}
+
+export fn calls_light(of: [u64]) -> u64 {
+  var sum: u64 = 0
+  var n: u64 = 0
+  for x in of {
+    if x & 1 == 1 { sum = light(of = sum, by = x) } else { wrap(n += 1) }
+  }
+  return sum ^ n
+}
+
+workload light_1(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 1 then 1 else 0)
+  }
+  calls_light(of = of)
+}
+
+workload light_10(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 10 then 1 else 0)
+  }
+  calls_light(of = of)
+}
+
+workload light_50(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 50 then 1 else 0)
+  }
+  calls_light(of = of)
+}
+
+workload light_90(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 90 then 1 else 0)
+  }
+  calls_light(of = of)
+}
+
+workload light_99(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 99 then 1 else 0)
+  }
+  calls_light(of = of)
+}
+
+workload light_second(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = (SplitMix64.at(seed = seed, index = k) & ~u64(1)) | u64(k & 1) }
+  calls_light(of = of)
+}
+
+export fn calls_long(of: [u64]) -> u64 {
+  var sum: u64 = 0
+  var n: u64 = 0
+  for x in of {
+    if x & 1 == 1 { sum = long(of = sum, by = x) } else { wrap(n += 1) }
+  }
+  return sum ^ n
+}
+
+workload long_1(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 1 then 1 else 0)
+  }
+  calls_long(of = of)
+}
+
+workload long_10(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 10 then 1 else 0)
+  }
+  calls_long(of = of)
+}
+
+workload long_50(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 50 then 1 else 0)
+  }
+  calls_long(of = of)
+}
+
+workload long_90(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 90 then 1 else 0)
+  }
+  calls_long(of = of)
+}
+
+workload long_99(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    of[k] = (x & ~u64(1)) | (if (x >> 32) % 100 < 99 then 1 else 0)
+  }
+  calls_long(of = of)
+}
+
+workload long_second(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = (SplitMix64.at(seed = seed, index = k) & ~u64(1)) | u64(k & 1) }
+  calls_long(of = of)
+}

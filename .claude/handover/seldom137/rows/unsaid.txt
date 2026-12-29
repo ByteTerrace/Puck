@@ -1,0 +1,25 @@
+cycles of the core a turn, 4096 turns: middle over the places of a row, median of the seeds (least..most seed); then the least and the most place
+upper    light_1       | 137 2.2649 (2.2645..2.2661) places 2.2575..2.2747 wrong 42 ins 28979 b82 n3 | change 1.3269 (1.3205..1.3291) places 1.3137..1.3382 wrong 45 ins 29344 b110 n3 | x0.586 CLEAR
+upper    light_10      | 137 4.6005 (4.5937..4.6010) places 4.5463..4.6941 wrong 419 ins 31559 b82 n3 | change 3.9522 (3.9475..3.9550) places 3.8854..4.0605 wrong 427 ins 35237 b110 n3 | x0.859 CLEAR
+upper    light_50      | 137 15.2505 (15.2191..15.2680) places 15.0539..15.6849 wrong 2047 ins 43030 b82 n3 | change 15.4037 (15.3954..15.4042) places 15.2073..15.8489 wrong 2046 ins 61453 b110 n3 | x1.010 CLEAR
+upper    light_90      | 137 7.1507 (7.1458..7.2709) places 6.9056..8.7251 wrong 419 ins 54498 b82 n3 | change 8.1751 (8.1705..8.2682) places 7.8850..9.6237 wrong 417 ins 87671 b110 n3 | x1.143 CLEAR
+upper    light_99      | 137 5.4461 (5.4457..5.5698) places 5.1910..7.1713 wrong 42 ins 57077 b82 n3 | change 6.4800 (6.4616..6.5840) places 6.2053..8.1761 wrong 42 ins 93565 b110 n3 | x1.190 CLEAR
+upper    light_second  | 137 3.6141 (3.6077..3.6843) places 3.1399..4.5122 wrong 1 ins 43028 b82 n3 | change 3.3409 (3.2741..3.4159) places 3.0085..4.5103 wrong 1 ins 61454 b110 n3 | x0.924 CLEAR
+upper    long_1        | 137 2.2787 (2.2749..2.2810) places 2.2648..2.2889 wrong 42 ins 29677 b82 n3 | change 1.3389 (1.3361..1.3405) places 1.3228..1.3519 wrong 45 ins 30040 b110 n3 | x0.588 CLEAR
+upper    long_10       | 137 4.7407 (4.7365..4.7515) places 4.6781..4.8006 wrong 419 ins 38515 b82 n3 | change 4.1607 (4.1542..4.1639) places 4.0777..4.2269 wrong 425 ins 42204 b110 n3 | x0.878 CLEAR
+upper    long_50       | 137 15.9510 (15.9457..16.1322) places 15.7015..16.9645 wrong 2047 ins 77852 b82 n3 | change 16.0666 (16.0380..16.0847) places 15.8434..16.3686 wrong 2046 ins 96275 b110 n3 | x1.007
+upper    long_90       | 137 16.2954 (16.2814..16.2979) places 16.1806..16.3456 wrong 419 ins 117156 b82 n3 | change 16.3031 (16.2850..16.3086) places 16.2162..16.3383 wrong 418 ins 150337 b110 n3 | x1.000
+upper    long_99       | 137 17.9301 (17.9142..17.9399) places 17.8254..17.9600 wrong 43 ins 126012 b82 n3 | change 17.9118 (17.9049..17.9240) places 17.8357..17.9682 wrong 42 ins 162506 b110 n3 | x0.999
+upper    long_second   | 137 9.0624 (9.0272..9.0647) places 8.9861..9.1435 wrong 1 ins 77844 b82 n3 | change 9.0620 (9.0609..9.0928) places 8.9880..9.1574 wrong 1 ins 96270 b110 n3 | x1.000
+baseline light_1       | 137 2.2640 (2.2640..2.2658) places 2.2535..2.2767 wrong 42 ins 28978 b82 n3 | change 1.3274 (1.3253..1.3274) places 1.3135..1.3373 wrong 45 ins 29341 b110 n3 | x0.586 CLEAR
+baseline light_10      | 137 4.5985 (4.5966..4.6001) places 4.5525..4.6925 wrong 419 ins 31559 b82 n3 | change 3.9455 (3.9420..3.9538) places 3.8778..4.0575 wrong 427 ins 35240 b110 n3 | x0.858 CLEAR
+baseline light_50      | 137 15.2477 (15.2315..15.2566) places 15.0467..15.7040 wrong 2046 ins 43026 b82 n3 | change 15.3920 (15.3680..15.4003) places 15.1953..15.9044 wrong 2046 ins 61463 b110 n3 | x1.009 CLEAR
+baseline light_90      | 137 7.1769 (7.1409..7.2708) places 6.8744..8.7280 wrong 419 ins 54497 b82 n3 | change 8.1860 (8.1815..8.2562) places 7.9042..9.6057 wrong 417 ins 87669 b110 n3 | x1.141 CLEAR
+baseline light_99      | 137 5.4449 (5.4442..5.5806) places 5.1868..7.2807 wrong 42 ins 57078 b82 n3 | change 6.4610 (6.4596..6.5900) places 6.2062..8.2169 wrong 42 ins 93567 b110 n3 | x1.187 CLEAR
+baseline light_second  | 137 3.6402 (3.6317..3.7320) places 3.4067..4.5071 wrong 1 ins 43028 b82 n3 | change 3.3540 (3.1425..3.4024) places 3.0009..4.5216 wrong 1 ins 61454 b110 n3 | x0.921 CLEAR
+baseline long_1        | 137 2.2770 (2.2745..2.2786) places 2.2660..2.2847 wrong 42 ins 29676 b82 n3 | change 1.3391 (1.3360..1.3402) places 1.3230..1.3456 wrong 45 ins 30038 b110 n3 | x0.588 CLEAR
+baseline long_10       | 137 4.7462 (4.7387..4.7505) places 4.6818..4.8170 wrong 419 ins 38530 b82 n3 | change 4.1601 (4.1552..4.1731) places 4.1095..4.2526 wrong 427 ins 42196 b110 n3 | x0.877 CLEAR
+baseline long_50       | 137 15.9524 (15.9471..15.9553) places 15.7093..16.2116 wrong 2047 ins 77845 b82 n3 | change 16.0673 (16.0658..16.0756) places 15.8709..16.3466 wrong 2046 ins 96284 b110 n3 | x1.007 CLEAR
+baseline long_90       | 137 16.3093 (16.2982..16.3126) places 16.2450..16.3546 wrong 418 ins 117174 b82 n3 | change 16.2994 (16.2831..16.3077) places 16.2078..16.3439 wrong 418 ins 150342 b110 n3 | x0.999
+baseline long_99       | 137 17.9203 (17.9037..17.9387) places 17.8367..17.9533 wrong 42 ins 126017 b82 n3 | change 17.9232 (17.9095..17.9369) places 17.8355..17.9644 wrong 42 ins 162503 b110 n3 | x1.000
+baseline long_second   | 137 9.0601 (9.0378..9.0691) places 8.9874..9.1456 wrong 1 ins 77844 b82 n3 | change 9.0692 (9.0330..9.0694) places 8.9890..9.1431 wrong 1 ins 96270 b110 n3 | x1.001

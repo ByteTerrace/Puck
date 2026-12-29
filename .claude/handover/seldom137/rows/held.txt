@@ -1,0 +1,6 @@
+cycles of the core a turn, 4096 turns: middle over the places of a row, median of the seeds (least..most seed); then the least and the most place
+upper    held_1        | 137 8.3134 (8.2749..8.3317) places 8.2506..8.4062 wrong 42 ins 94574 b281 n3 | change 3.2835 (3.2795..3.2847) places 3.2358..3.3295 wrong 53 ins 62414 b267 n3 | x0.395 CLEAR
+upper    held_10       | 137 8.9377 (8.9328..8.9613) places 8.8463..9.0538 wrong 417 ins 97521 b281 n3 | change 5.8066 (5.8029..5.8164) places 5.7250..5.9257 wrong 427 ins 70896 b267 n3 | x0.650 CLEAR
+upper    held_50       | 137 19.5052 (19.5006..19.5321) places 19.2516..19.9635 wrong 2045 ins 110628 b281 n3 | change 17.1260 (17.1204..17.1538) places 16.9328..17.5950 wrong 2046 ins 108579 b267 n3 | x0.878 CLEAR
+upper    held_90       | 137 9.7743 (9.7365..9.8318) places 9.1932..10.5885 wrong 414 ins 123740 b281 n3 | change 10.8087 (10.7964..10.8905) places 10.6017..11.7350 wrong 417 ins 146272 b267 n3 | x1.106 CLEAR
+upper    held_99       | 137 8.3874 (8.3868..8.4124) places 8.3279..8.5280 wrong 42 ins 126686 b281 n3 | change 9.3054 (9.2689..9.4412) places 9.1704..10.3102 wrong 42 ins 154740 b267 n3 | x1.109 CLEAR

@@ -1,0 +1,3 @@
+cycles of the core a call: middle over the places of a row, median of the seeds (least..most seed); then the least and the most place
+upper    Light.whiles usual whiles_4096           | 139 12327.6090 (12323.9250..12329.9780) places 12207.7190..12447.7650 wrong 1 ins 65555 b127 n5 | leave 12332.6270 (12319.9180..12339.4090) places 12209.9370..12445.4540 wrong 1 ins 65556 b127 n5 | x1.000
+baseline Light.whiles usual whiles_4096           | 139 12320.3400 (12318.7210..12325.4990) places 12201.6100..12426.4690 wrong 1 ins 65555 b127 n5 | leave 12320.4780 (12319.3900..12322.8760) places 12205.5000..12428.0000 wrong 1 ins 65556 b127 n5 | x1.000

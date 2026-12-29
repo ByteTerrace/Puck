@@ -1,0 +1,22 @@
+exits {'0'}
+map_insert 512 digests 1
+   upper-l139    n12 median 11.108, middle half 10.849..11.354, all 10.437..11.789, x1.0063 of the branch
+   upper-lleave  n12 median 11.038, middle half 10.889..11.187, all 10.503..12.290, x1.0000 of the branch
+   hand-as       n12 median 11.142, middle half 10.947..11.235, all 10.680..11.995, x1.0094 of the branch
+   hand-slot     n12 median 10.845, middle half 10.666..10.953, all 10.413..11.251, x0.9824 of the branch
+   hand-count    n12 median 11.162, middle half 11.094..11.280, all 10.503..11.414, x1.0112 of the branch
+   hand-both     n12 median 11.087, middle half 10.922..11.220, all 10.577..11.476, x1.0044 of the branch
+map_insert 32768 digests 1
+   upper-l139    n12 median 32.133, middle half 32.117..32.226, all 31.936..32.413, x0.9928 of the branch
+   upper-lleave  n12 median 32.365, middle half 32.312..32.417, all 32.154..32.577, x1.0000 of the branch
+   hand-as       n12 median 32.386, middle half 32.371..32.462, all 32.227..32.665, x1.0006 of the branch
+   hand-slot     n12 median 31.626, middle half 31.486..31.684, all 31.404..31.742, x0.9771 of the branch
+   hand-count    n12 median 31.946, middle half 31.853..32.007, all 31.633..32.133, x0.9871 of the branch
+   hand-both     n12 median 31.902, middle half 31.751..31.994, all 31.710..32.066, x0.9857 of the branch
+map_insert 2097152 digests 1
+   upper-l139    n12 median 50.146, middle half 49.979..50.411, all 49.602..50.734, x0.9822 of the branch
+   upper-lleave  n12 median 51.055, middle half 50.573..51.535, all 50.016..51.856, x1.0000 of the branch
+   hand-as       n12 median 51.005, middle half 50.575..51.322, all 50.062..52.182, x0.9990 of the branch
+   hand-slot     n12 median 49.926, middle half 49.736..50.001, all 49.403..50.910, x0.9779 of the branch
+   hand-count    n12 median 49.889, middle half 49.608..50.225, all 49.005..50.642, x0.9772 of the branch
+   hand-both     n12 median 49.839, middle half 49.555..50.355, all 48.949..50.851, x0.9762 of the branch

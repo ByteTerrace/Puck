@@ -1,0 +1,82 @@
+/// Loops that leave early after few turns: a search that ends at a drawn turn, so its way out is taken once in each.
+module Exits
+import SplitMix64
+
+export fn finds(of: [u32], ends: [u32]) -> u32 where length(of) == 64 and length(ends) == 512 {
+  var sum: u32 = 0
+  for one in ends {
+    var at: u32 = 0
+    for x in of {
+      if x == one { break }
+      wrap(at += 1)
+    }
+    sum = wrap(sum * 3 + at)
+  }
+  return sum
+}
+
+workload first(seed: u64) {
+  let of = stack([u32; 64])
+  for k in 0..64 { of[k] = k }
+  let ends = stack([u32; 512])
+  for k in 0..512 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    ends[k] = u32(x % 1 + 0)
+  }
+  finds(of = of, ends = ends)
+}
+
+workload to_2(seed: u64) {
+  let of = stack([u32; 64])
+  for k in 0..64 { of[k] = k }
+  let ends = stack([u32; 512])
+  for k in 0..512 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    ends[k] = u32((x % 2))
+  }
+  finds(of = of, ends = ends)
+}
+
+workload to_4(seed: u64) {
+  let of = stack([u32; 64])
+  for k in 0..64 { of[k] = k }
+  let ends = stack([u32; 512])
+  for k in 0..512 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    ends[k] = u32((x % 4))
+  }
+  finds(of = of, ends = ends)
+}
+
+workload to_16(seed: u64) {
+  let of = stack([u32; 64])
+  for k in 0..64 { of[k] = k }
+  let ends = stack([u32; 512])
+  for k in 0..512 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    ends[k] = u32((x % 16))
+  }
+  finds(of = of, ends = ends)
+}
+
+workload fourth(seed: u64) {
+  let of = stack([u32; 64])
+  for k in 0..64 { of[k] = k }
+  let ends = stack([u32; 512])
+  for k in 0..512 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    ends[k] = u32(x % 1 + 3)
+  }
+  finds(of = of, ends = ends)
+}
+
+workload to_64(seed: u64) {
+  let of = stack([u32; 64])
+  for k in 0..64 { of[k] = k }
+  let ends = stack([u32; 512])
+  for k in 0..512 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    ends[k] = u32((x % 64))
+  }
+  finds(of = of, ends = ends)
+}

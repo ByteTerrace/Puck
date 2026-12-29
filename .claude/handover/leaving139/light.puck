@@ -1,0 +1,49 @@
+/// A loop that can end early, whose turn is one addition: by `return`, by `break`, by a counted `while` whose head asks both.
+module Light
+import SplitMix64
+
+export fn returns(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  for x in of {
+    if x == bad { return 0 }
+    sum = sum ^ x
+  }
+  return sum
+}
+
+workload returns_4096(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = SplitMix64.at(seed = seed, index = k) | 1 }
+  returns(of = of, bad = 0)
+}
+
+export fn breaks(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  for x in of {
+    if x == bad { break }
+    sum = sum ^ x
+  }
+  return sum
+}
+
+workload breaks_4096(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = SplitMix64.at(seed = seed, index = k) | 1 }
+  breaks(of = of, bad = 0)
+}
+
+export fn whiles(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  var i: u64 = 0
+  while i < length(of) and of[i] != bad bound greatest(u32) {
+    sum = sum ^ of[i]
+    i += 1
+  }
+  return sum
+}
+
+workload whiles_4096(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = SplitMix64.at(seed = seed, index = k) | 1 }
+  whiles(of = of, bad = 0)
+}
