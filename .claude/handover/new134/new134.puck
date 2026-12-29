@@ -1,0 +1,819 @@
+/// What landing 134 made new, timed: matches in loops, two turns in one, places held in registers, sums in memory.
+module New134
+import SplitMix64
+
+export fn runs4(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+  }
+  return sum
+}
+
+workload drawn4(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 4) }
+  runs4(program = program, first = first)
+}
+
+workload round4(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 4) }
+  runs4(program = program, first = first)
+}
+
+workload alone4(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = 3 }
+  runs4(program = program, first = first)
+}
+
+export fn runs5(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 77) }
+    }
+  }
+  return sum
+}
+
+workload drawn5(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 5) }
+  runs5(program = program, first = first)
+}
+
+workload round5(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 5) }
+  runs5(program = program, first = first)
+}
+
+workload alone5(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = 3 }
+  runs5(program = program, first = first)
+}
+
+export fn runs6(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      else { sum = ~sum }
+    }
+  }
+  return sum
+}
+
+workload drawn6(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 6) }
+  runs6(program = program, first = first)
+}
+
+workload round6(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 6) }
+  runs6(program = program, first = first)
+}
+
+workload alone6(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = 3 }
+  runs6(program = program, first = first)
+}
+
+export fn runs7(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      else { sum = sum ^ (sum >> 3) }
+    }
+  }
+  return sum
+}
+
+workload drawn7(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 7) }
+  runs7(program = program, first = first)
+}
+
+workload round7(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 7) }
+  runs7(program = program, first = first)
+}
+
+workload alone7(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = 3 }
+  runs7(program = program, first = first)
+}
+
+export fn runs8(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      6 { sum = sum ^ (sum >> 3) }
+      else { wrap(sum += 0x10001) }
+    }
+  }
+  return sum
+}
+
+workload drawn8(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 8) }
+  runs8(program = program, first = first)
+}
+
+workload round8(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 8) }
+  runs8(program = program, first = first)
+}
+
+workload alone8(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = 3 }
+  runs8(program = program, first = first)
+}
+
+export fn runs9(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 0x10001) }
+      else { sum = wrap(sum * 5) }
+    }
+  }
+  return sum
+}
+
+workload drawn9(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 9) }
+  runs9(program = program, first = first)
+}
+
+workload round9(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 9) }
+  runs9(program = program, first = first)
+}
+
+workload alone9(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = 3 }
+  runs9(program = program, first = first)
+}
+
+export fn runs10(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 0x10001) }
+      8 { sum = wrap(sum * 5) }
+      else { sum = (sum << 9) | (sum >> 23) }
+    }
+  }
+  return sum
+}
+
+workload drawn10(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 10) }
+  runs10(program = program, first = first)
+}
+
+workload round10(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 10) }
+  runs10(program = program, first = first)
+}
+
+workload alone10(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = 3 }
+  runs10(program = program, first = first)
+}
+
+export fn runs12(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 0x10001) }
+      8 { sum = wrap(sum * 5) }
+      9 { sum = (sum << 9) | (sum >> 23) }
+      10 { wrap(sum -= 13) }
+      else { sum = sum ^ 255 }
+    }
+  }
+  return sum
+}
+
+workload drawn12(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 12) }
+  runs12(program = program, first = first)
+}
+
+workload round12(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 12) }
+  runs12(program = program, first = first)
+}
+
+workload alone12(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = 3 }
+  runs12(program = program, first = first)
+}
+
+fn read(code: [u8]) -> u32 {
+  var sum: u32 = 0
+  for op in code {
+    match op {
+      0 { sum = wrap(sum + 1) }
+      1 { sum = wrap(sum * 2) }
+      2 { sum = wrap(sum + 10) }
+      3 { sum = sum ^ 0xFF }
+      4 { sum = sum >> 1 }
+      5 { sum = wrap(sum * 3) }
+      6 { sum = wrap(sum - 1) }
+      7 { return sum }
+      8 { sum = wrap(sum + 100) }
+      11..=12 { sum = wrap(sum + 1000) }
+      else { sum = wrap(sum + 5) }
+    }
+  }
+  return sum
+}
+
+workload read_drawn(seed: u64) {
+  let code = stack([u8; 256])
+  for k in 0..256 {
+    let op = u8(SplitMix64.at(seed = seed, index = k) % 13)
+    code[k] = if op == 7 then 9 else op
+  }
+  read(code = code)
+}
+
+workload read_round(shift: u32 in 0..8) {
+  let code = stack([u8; 256])
+  for k in 0..256 {
+    let op = u8((k + shift) % 8 * 5 % 13)
+    code[k] = if op == 7 then 9 else op
+  }
+  read(code = code)
+}
+
+fn turned(n: u32 in 0..=1000) -> u32 {
+  var state: u32 = 0
+  var sum: u32 = 0
+  var turn: u32 = 0
+  while turn < n bound 1000 {
+    match state {
+      0 {
+        sum = wrap(sum + 1)
+        state = 3
+      }
+      1 {
+        sum = wrap(sum + 2)
+        state = 4
+      }
+      2 {
+        sum = wrap(sum + 4)
+        state = 5
+      }
+      3 {
+        sum = wrap(sum + 8)
+        state = 1
+      }
+      4 {
+        sum = wrap(sum + 16)
+        state = 2
+      }
+      5 {
+        sum = wrap(sum + 32)
+        state = 7
+      }
+      6 {
+        sum = wrap(sum + 64)
+        state = 8
+      }
+      7 {
+        sum = wrap(sum + 128)
+        state = 6
+      }
+      8 {
+        sum = wrap(sum + 256)
+        state = 9
+      }
+      else {
+        sum = wrap(sum + 512)
+        state = 0
+      }
+    }
+    turn += 1
+  }
+  return wrap(wrap(sum * 16) + state)
+}
+
+workload turned_all(n: u32 in 250..=256) { turned(n = n) }
+
+positional fn doubled(x: u32) -> u32 {
+  var s: u32 = 0
+  for _ in 0..32 { s = wrap(s * 2 + x) }
+  return s
+}
+
+workload(x: u32) { doubled(x) }
+
+positional fn once_more(x: u32) -> u32 {
+  var s: u32 = 0
+  for _ in 0..33 { s = wrap(s * 2 + x) }
+  return s
+}
+
+workload(x: u32) { once_more(x) }
+
+positional fn number(d: u64 in 0..=1) -> u64 {
+  let row = stack([u8; 18])
+  for i in 0..length(row) { row[i] = u8((i + 1) % 10 + d) }
+  var s: u64 = 0
+  for i in 0..length(row) { s = wrap(s * 10 + u64(row[i])) }
+  return s
+}
+
+workload(d: u64 in 0..=1) { number(d) }
+
+struct Total { all: u32 = 0 last: u32 = 0 }
+struct Told { sum: u64 = 0 count: u32 = 0 last: u32 = 0 }
+
+fn total(to: &Total, all: [u32]) { for x in all { wrap(to.all += x) } }
+
+workload(seed: u32) {
+  let row = stack([u32; 200])
+  for k in 0..200 { row[k] = wrap(k * seed) }
+  total(to = &stack(Total), all = row)
+}
+
+fn total_within(row: &[u32], at: u64) {
+  for k in 0..length(row) { row[at] = wrap(row[at] + row[k]) else { return } }
+}
+
+workload(seed: u32, at: u64 in 0..200) {
+  let row = stack([u32; 200])
+  for k in 0..200 { row[k] = wrap(k * seed) }
+  total_within(row = &row, at = at)
+}
+
+fn tell(to: &Told, all: [u32]) {
+  for x in all {
+    wrap(to.sum += x)
+    if x & 3 == 0 { wrap(to.count += 1) }
+    to.last = x
+  }
+}
+
+workload(seed: u32) {
+  let row = stack([u32; 200])
+  for k in 0..200 { row[k] = wrap(k * seed) }
+  tell(to = &stack(Told), all = row)
+}
+
+fn tell_until(to: &Told, all: [u32], end: u32) {
+  for x in all {
+    wrap(to.count += 1)
+    if x == end { break }
+    wrap(to.sum += x)
+  }
+}
+
+workload(seed: u32) {
+  let row = stack([u32; 200])
+  for k in 0..200 { row[k] = k }
+  tell_until(to = &stack(Told), all = row, end = 190 + seed % 10)
+}
+
+fn gather(row: &[u64], at: u64) {
+  for k in 0..length(row) { row[at] = wrap(row[at] + row[k]) else { return } }
+}
+
+workload(seed: u64, at: u64 in 0..200) {
+  let row = stack([u64; 200])
+  for k in 0..200 { row[k] = wrap(k * seed) }
+  gather(row = &row, at = at)
+}
+
+// What is added where it lies: a count for each byte, and a mark for each bit.
+fn counted(to: &[u32], all: [u8]) where length(to) == 256 { for x in all { to[x] = wrap(to[x] + 1) } }
+workload(seed: u64) {
+  let row = stack([u8; 200])
+  for k in 0..200 { row[k] = u8(SplitMix64.at(seed = seed, index = k) & 255) }
+  counted(to = stack([u32; 256]), all = row)
+}
+
+fn marked(to: &[u64], all: [u8]) where length(to) == 4 { for x in all { to[x >> 6] = to[x >> 6] | (1u64 << (x & 63)) } }
+workload(seed: u64) {
+  let row = stack([u8; 200])
+  for k in 0..200 { row[k] = u8(SplitMix64.at(seed = seed, index = k) & 255) }
+  marked(to = stack([u64; 4]), all = row)
+}
+
+// ---- A `match` outside a loop: one call is one choice
+
+fn once4(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    else { sum = (sum << 5) | (sum >> 27) }
+  }
+  return sum
+}
+
+workload once_drawn4(op: u8 in 0..4, first: u32) { once4(op = op, first = first) }
+
+workload once_alone4(op: u8 in 3..=3, first: u32) { once4(op = op, first = first) }
+
+fn once5(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    else { wrap(sum -= 77) }
+  }
+  return sum
+}
+
+workload once_drawn5(op: u8 in 0..5, first: u32) { once5(op = op, first = first) }
+
+workload once_alone5(op: u8 in 3..=3, first: u32) { once5(op = op, first = first) }
+
+fn once6(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    else { sum = ~sum }
+  }
+  return sum
+}
+
+workload once_drawn6(op: u8 in 0..6, first: u32) { once6(op = op, first = first) }
+
+workload once_alone6(op: u8 in 3..=3, first: u32) { once6(op = op, first = first) }
+
+fn once7(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = ~sum }
+    else { sum = sum ^ (sum >> 3) }
+  }
+  return sum
+}
+
+workload once_drawn7(op: u8 in 0..7, first: u32) { once7(op = op, first = first) }
+
+workload once_alone7(op: u8 in 3..=3, first: u32) { once7(op = op, first = first) }
+
+fn once8(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = ~sum }
+    6 { sum = sum ^ (sum >> 3) }
+    else { wrap(sum += 0x10001) }
+  }
+  return sum
+}
+
+workload once_drawn8(op: u8 in 0..8, first: u32) { once8(op = op, first = first) }
+
+workload once_alone8(op: u8 in 3..=3, first: u32) { once8(op = op, first = first) }
+
+fn once9(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = ~sum }
+    6 { sum = sum ^ (sum >> 3) }
+    7 { wrap(sum += 0x10001) }
+    else { sum = wrap(sum * 5) }
+  }
+  return sum
+}
+
+workload once_drawn9(op: u8 in 0..9, first: u32) { once9(op = op, first = first) }
+
+workload once_alone9(op: u8 in 3..=3, first: u32) { once9(op = op, first = first) }
+
+fn once12(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = ~sum }
+    6 { sum = sum ^ (sum >> 3) }
+    7 { wrap(sum += 0x10001) }
+    8 { sum = wrap(sum * 5) }
+    9 { sum = (sum << 9) | (sum >> 23) }
+    10 { wrap(sum -= 13) }
+    else { sum = sum ^ 255 }
+  }
+  return sum
+}
+
+workload once_drawn12(op: u8 in 0..12, first: u32) { once12(op = op, first = first) }
+
+workload once_alone12(op: u8 in 3..=3, first: u32) { once12(op = op, first = first) }
+
+// ---- A `match` in a loop that goes through 32 KiB of numbers beside it, two lines of the first cache in each turn
+
+fn filled4(program: [u8], far: [u32], first: u32) -> u32 where length(program) == 256 and length(far) == 8192 {
+  var sum = first
+  for at in 0..256 {
+    sum = wrap(sum + far[at * 32] + far[at * 32 + 16])
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+  }
+  return sum
+}
+
+workload filled_drawn4(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 4) }
+  filled4(program = program, far = stack([u32; 8192]), first = first)
+}
+
+workload filled_round4(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 4) }
+  filled4(program = program, far = stack([u32; 8192]), first = first)
+}
+
+fn filled5(program: [u8], far: [u32], first: u32) -> u32 where length(program) == 256 and length(far) == 8192 {
+  var sum = first
+  for at in 0..256 {
+    sum = wrap(sum + far[at * 32] + far[at * 32 + 16])
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 77) }
+    }
+  }
+  return sum
+}
+
+workload filled_drawn5(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 5) }
+  filled5(program = program, far = stack([u32; 8192]), first = first)
+}
+
+workload filled_round5(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 5) }
+  filled5(program = program, far = stack([u32; 8192]), first = first)
+}
+
+fn filled6(program: [u8], far: [u32], first: u32) -> u32 where length(program) == 256 and length(far) == 8192 {
+  var sum = first
+  for at in 0..256 {
+    sum = wrap(sum + far[at * 32] + far[at * 32 + 16])
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      else { sum = ~sum }
+    }
+  }
+  return sum
+}
+
+workload filled_drawn6(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 6) }
+  filled6(program = program, far = stack([u32; 8192]), first = first)
+}
+
+workload filled_round6(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 6) }
+  filled6(program = program, far = stack([u32; 8192]), first = first)
+}
+
+fn filled7(program: [u8], far: [u32], first: u32) -> u32 where length(program) == 256 and length(far) == 8192 {
+  var sum = first
+  for at in 0..256 {
+    sum = wrap(sum + far[at * 32] + far[at * 32 + 16])
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      else { sum = sum ^ (sum >> 3) }
+    }
+  }
+  return sum
+}
+
+workload filled_drawn7(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 7) }
+  filled7(program = program, far = stack([u32; 8192]), first = first)
+}
+
+workload filled_round7(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 7) }
+  filled7(program = program, far = stack([u32; 8192]), first = first)
+}
+
+fn filled8(program: [u8], far: [u32], first: u32) -> u32 where length(program) == 256 and length(far) == 8192 {
+  var sum = first
+  for at in 0..256 {
+    sum = wrap(sum + far[at * 32] + far[at * 32 + 16])
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      6 { sum = sum ^ (sum >> 3) }
+      else { wrap(sum += 0x10001) }
+    }
+  }
+  return sum
+}
+
+workload filled_drawn8(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 8) }
+  filled8(program = program, far = stack([u32; 8192]), first = first)
+}
+
+workload filled_round8(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 8) }
+  filled8(program = program, far = stack([u32; 8192]), first = first)
+}
+
+fn filled9(program: [u8], far: [u32], first: u32) -> u32 where length(program) == 256 and length(far) == 8192 {
+  var sum = first
+  for at in 0..256 {
+    sum = wrap(sum + far[at * 32] + far[at * 32 + 16])
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 0x10001) }
+      else { sum = wrap(sum * 5) }
+    }
+  }
+  return sum
+}
+
+workload filled_drawn9(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 9) }
+  filled9(program = program, far = stack([u32; 8192]), first = first)
+}
+
+workload filled_round9(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 9) }
+  filled9(program = program, far = stack([u32; 8192]), first = first)
+}
+
+fn filled12(program: [u8], far: [u32], first: u32) -> u32 where length(program) == 256 and length(far) == 8192 {
+  var sum = first
+  for at in 0..256 {
+    sum = wrap(sum + far[at * 32] + far[at * 32 + 16])
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 0x10001) }
+      8 { sum = wrap(sum * 5) }
+      9 { sum = (sum << 9) | (sum >> 23) }
+      10 { wrap(sum -= 13) }
+      else { sum = sum ^ 255 }
+    }
+  }
+  return sum
+}
+
+workload filled_drawn12(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 12) }
+  filled12(program = program, far = stack([u32; 8192]), first = first)
+}
+
+workload filled_round12(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 5 % 8 % 12) }
+  filled12(program = program, far = stack([u32; 8192]), first = first)
+}
+
+// ---- [total] with 32 bytes and more between the row and what is around it
+
+fn total_apart(to: &Total, all: [u32]) { for x in all { wrap(to.all += x) } }
+
+workload(seed: u32) {
+  let row = stack([u32; 216])
+  for k in 0..216 { row[k] = wrap(k * seed) }
+  total_apart(to = &stack(Total), all = row[8..208])
+}
