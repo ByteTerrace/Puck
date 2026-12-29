@@ -20,6 +20,7 @@ import Proof
 import Relations
 import Results
 import Spans
+import Types
 import Whereabouts
 
 const nowhere: u32 = Core.nowhere
@@ -43,6 +44,105 @@ export positional fn finds_leaves(k: &Proof.Knowledge) {
     if own.op != .leave and own.op != .check { continue }
     if let to = &k.leaves[own.to] { if own.op == .leave { to.by = at } else { to.failing = at } }
   }
+}
+
+/// Finds for each truth value that a comparison or a construct gives the last step that reads it as the condition of a
+/// branch or as what it leaves with. Any other reader can keep it, so such a value and any other is read for ever.
+export positional fn finds_reads(k: &Proof.Knowledge) {
+  let values = length(k.body.values)
+  let until: &[u32] = k.room.zeros(values)
+  let types = &k.types[0] else { return }
+  for v in 0..u32(min(values, nowhere)) {
+    let value = k.body.value(v)
+    let op = if value.is == .result then k.body.step(value.of).op else .nothing
+    let is = types.row(value.type).is
+    let is_told = is.form == .plain and is.kind == .bool and (Core.is_comparison(op) or Core.is_way(op))
+    if not is_told { until[v] = greatest(u32) else { continue } }
+  }
+  for at in 0..u32(min(length(k.body.steps), nowhere)) {
+    let own = k.body.steps[at] else { break }
+    // A leave only hands on what it reads, and a branch only asks its first operand.
+    let quiet = if own.op == .leave then own.operands.count else if own.op == .branch then 1 else 0
+    for nth in 0..own.operands.count {
+      let v = k.body.read(own, nth)
+      if v == nowhere { continue }
+      until[v] = if nth < quiet then max(until[v], at) else greatest(u32) else { continue }
+    }
+    // What a check hands to the second region stands behind its operands (`Core.Step.extra`).
+    if own.op != .check or own.to == nowhere { continue }
+    let to = k.body.step(own.to)
+    let second = (k.body.regions[to.region] else Core.Region()).beside
+    if to.op != .attempt or second == 0 { continue }
+    for nth in 0..(k.body.regions[second] else Core.Region()).params.count {
+      let v = k.body.operands[u64(own.extra) + nth] else nowhere
+      if v != nowhere { until[v] = greatest(u32) else { continue } }
+    }
+  }
+  k.r.read_until = until
+}
+
+// Whether nothing behind the construct that begins at the step [from] can ask for the atom [atom], so that no way has
+// to say what it knows of it. A chain of `and` else tells at each link what all links before it compared.
+positional fn is_spent(k: &Proof.Knowledge, atom: u32, from: u32) -> bool {
+  return (k.r.read_until[atom] else greatest(u32)) < from
+      and (k.r.uses_of.get(atom) else nowhere) == nowhere
+      and (k.r.lanes.get(atom) else nowhere) == nowhere
+}
+
+// Of a chain of [links], each a branch on what the one before it gave around a comparison that it leaves with, how many
+// values each link finds wanted among those from before it, over all links.
+positional fn wanted_in_chain(k: &Proof.Knowledge, bool_type: u32, links: u32 in 1..=16) -> u32 {
+  let values = stack([Core.Value; 33])
+  let steps = stack([Core.Step; 48])
+  let operands = stack([u32; 32])
+  for n in 0..links {
+    let at = n * 3
+    let before = if n == 0 then 32 else n - 1
+    let compared = 16 + n
+    steps[at] = Core.Step(op = .branch, operands = Spans.between(at = n * 2, end = n * 2 + 1), value = n, count = 1)
+    steps[at + 1] = Core.Step(op = .unequal, value = compared, count = 1)
+    steps[at + 2] = Core.Step(op = .leave, operands = Spans.between(at = n * 2 + 1, end = n * 2 + 2), to = at)
+    values[n] = Core.Value(is = .result, type = bool_type, of = at)
+    values[compared] = Core.Value(is = .result, type = bool_type, of = at + 1)
+    operands[n * 2] = before
+    operands[n * 2 + 1] = compared
+  }
+  values[32] = Core.Value(is = .param, type = bool_type)
+  k.body = Core.Body(
+    steps = k.room.copy(steps),
+    values = k.room.copy(values),
+    regions = [],
+    operands = k.room.copy(operands),
+    numbers = [],
+    ways = [],
+    handed = [],
+  )
+  finds_reads(&k)
+  var all: u32 = 0
+  for m in 0..links {
+    for n in 0..m {
+      if not is_spent(&k, n, m * 3) { all = wrap(all + 1) }
+      if not is_spent(&k, 16 + n, m * 3) { all = wrap(all + 1) }
+    }
+  }
+  return all
+}
+
+// Only what the link before gave is wanted by the next, so twice the links are twice the values that ways tell of, and
+// not four times.
+example {
+  let tables = stack([Types.Table; 1])
+  let t = &tables[0]
+  t.arena.over(stack([u8; 16384]))
+  t.rows_room.over(stack([u8; 8192]))
+  t.runs_room.over(stack([u8; 1024]))
+  t.work.over(stack([u8; 256]))
+  t.start()
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  k.types = tables
+  wanted_in_chain(&k, t.plain(.bool), 8) == 7 and wanted_in_chain(&k, t.plain(.bool), 16) == 15
 }
 
 // Whether no other way than the one that the step [step] is can lead where that does, if it is the first. What such a way
@@ -140,6 +240,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
       let it = k.r.log.get(at) else { break }
       if it.what == .use or it.what == .stop { continue }
       if Proof.was_there(&k, it.atom, one) != (pass == 0) or is_met(&k, it.atom) { continue }
+      if pass == 0 and is_spent(&k, it.atom, one.step) { continue }
       let other = k.r.same.get(it.atom) else it.atom
       if pass == 0 {
         k.room.push(&k.ranges, Proof.Narrowed(atom = it.atom, range = k.r.range(it.atom)))
@@ -179,6 +280,8 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
   way.held.count = sat(k.held.count - way.held.at)
   way.given = Spans.between(at = own, end = k.ranges.count)
   way.gaps.count = sat(k.gaps.count - way.gaps.at)
+  orders(&k, way.ranges)
+  orders(&k, way.given)
   way.still = holds_still(&k)
   way.unlike.at = k.facts.count
   for at in one.known.unlike..max(one.known.unlike, k.r.unlike.count) {
@@ -448,7 +551,7 @@ positional fn takes(k: &Proof.Knowledge, at: u32, one: Proof.Open, own: Core.Ste
       // A way can hand on a whole number where the construct gives a `fixed64`.
       let range = if there == nowhere or Proof.unit_of(&k, there) != Proof.unit_of(&k, truth) then Bounds.any
           else range_in(&k, way, there)
-      k.room.push(&k.takens, Proof.Taken(value = truth, step = at, range = range, writes = k.c.writes, way = way))
+      Proof.push_taken(&k, Proof.Taken(value = truth, step = at, range = range, writes = k.c.writes, way = way))
       is_kept = true
     }
   }
@@ -473,17 +576,16 @@ positional fn took_one(k: &Proof.Knowledge, v: u32) -> u32 {
   var at = nowhere
   var step = nowhere
   // The rows of one value stand together, those of the last walk behind.
-  for n in 0..length(all) {
-    let one = all[length(all) - 1 - n]
-    if one.value != v {
-      if step != nowhere { break }
-      continue
-    }
+  let last = k.taken_last.get(v) else nowhere
+  if last >= length(all) { return nowhere }
+  for n in 0..=last {
+    let one = all[last - n] else { break }
+    if one.value != v { break }
     step = one.step
     let both = one.range.meet(range)
     if both.is_empty() or (range.excludes_zero() and one.range == Bounds.exactly(0)) { continue }
     if at != nowhere { return nowhere }
-    at = u32(length(all) - 1 - n)
+    at = last - n
   }
   let row = k.takens.get(at) else { return nowhere }
   let way = row.way
@@ -558,7 +660,7 @@ positional fn drops(k: &Proof.Knowledge, one: Proof.Open, is_kept: bool) {
   }
   k.ways.truncate(count)
   if is_kept or count > one.ways.at { return }
-  k.takens.truncate(one.takens)
+  Proof.cut_takens(&k, one.takens)
   k.facts.truncate(first.facts.at)
   k.ranges.truncate(first.ranges.at)
   k.held.truncate(first.held.at)
@@ -629,13 +731,64 @@ positional fn goes_on_with(k: &Proof.Knowledge, way: Proof.Way) {
   }
 }
 
+// Puts into [Proof.Knowledge.by_atom], at the places of the rows [part] of [Proof.Knowledge.ranges], the numbers of
+// these rows in the order of their atoms, the rows of one atom as they stand. A way can know as many numbers as there are
+// links in a chain, and each is asked of each way.
+positional fn orders(k: &Proof.Knowledge, part: Spans.Span) {
+  let end = sat(part.at + part.count)
+  for _ in k.by_atom.count..max(k.by_atom.count, end) { k.room.push(&k.by_atom, 0) }
+  let places = &k.by_atom.used()[part.at..end] else { return }
+  for n in 0..length(places) { places[n] = wrap(part.at + u32(min(n, greatest(u32)))) }
+  let all = k.ranges.used()
+  k.room.sort(items = &places, less = (a, b) {
+    let x = (all[a] else Proof.Narrowed()).atom
+    let y = (all[b] else Proof.Narrowed()).atom
+    x < y or (x == y and a < b)
+  })
+}
+
+// The range of the first of the rows [part] that is of the atom [atom].
+positional fn found_in(k: &Proof.Knowledge, part: Spans.Span, atom: u32) -> Bounds.Range? {
+  let end = sat(part.at + part.count)
+  var low = part.at
+  var high = end
+  // Each turn halves what is left of the rows.
+  for _ in 0..bits(u32) {
+    if low >= high { break }
+    let middle = wrap(low + (high - low) / 2)
+    let row = k.by_atom.get(middle) else { return none }
+    let it = k.ranges.get(row) else { return none }
+    if it.atom < atom { low = (middle + 1) } else { high = middle }
+  }
+  if low >= end { return none }
+  let row = k.by_atom.get(low) else { return none }
+  let it = k.ranges.get(row) else { return none }
+  if it.atom != atom { return none }
+  return it.range
+}
+
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  let atoms = stack([9u32, 4, 7, 4, 2])
+  for n in 0..5 {
+    let atom = atoms[n]
+    k.room.push(&k.ranges, Proof.Narrowed(atom = atom, range = Bounds.exactly(i256(n))))
+  }
+  let part = Spans.between(at = 1, end = k.ranges.count)
+  orders(&k, part)
+  // The first row of the atom 4 among these, and no row before them.
+  (found_in(&k, part, 4) else Bounds.any) == Bounds.exactly(1)
+      and (found_in(&k, part, 2) else Bounds.any) == Bounds.exactly(4)
+      and found_in(&k, part, 9) == none
+      and found_in(&k, part, 5) == none
+}
+
 // Between which numbers the way [way] has the atom [atom].
 positional fn range_in(k: &Proof.Knowledge, way: Proof.Way, atom: u32) -> Bounds.Range {
-  if let one = first(for it in (way.given.view(k.ranges.used()) else []) where it.atom == atom { it.range }) {
-    return one
-  }
-  return first(for it in (way.ranges.view(k.ranges.used()) else []) where it.atom == atom { it.range })
-      else k.r.range(atom)
+  if let one = found_in(&k, way.given, atom) { return one }
+  return found_in(&k, way.ranges, atom) else k.r.range(atom)
 }
 
 // What lies at [spot] where the way [way] leaves.

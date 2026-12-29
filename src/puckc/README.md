@@ -344,6 +344,7 @@ each function and each line of the source:
     puckc profile worlds/nightshift --frames 2000
     puckc profile worlds/stroll --fresh --replay worlds/stroll/around.replay
     puckc profile mine/program --code -- its words
+    puckc profile --self -- check --cores 1 mine/program.puck
 
 A world plays as `puckc run` plays it, with all of its options. If these do not say how, its ticks come as fast as they
 compute, for 10 seconds or as many as `--seconds` says. Then it is saved and ends. It takes no edits meanwhile.
@@ -351,6 +352,8 @@ With `--replay` the world is played and not idle. Such a run is over with the re
 milliseconds, so it begins again and again until the time is over, each round a run of its own from the first tick. That
 needs `--fresh`. A program
 is linked into `out/profile`, gets the words behind `--`, and runs to its end if nobody says a number of seconds.
+`--self` profiles `puckc`: it is linked of the sources in the checkout, the same [list](../compiler/whole/seeding.puck)
+of which `seed` makes it, for this system, and the words behind `--` are its command.
 
 The table of threads says of how many looks each was at work in code, and in the system, where it works or waits.
 `ticks` is the thread of the ticks and `helper` one that takes steps of its loops ([Team](../host/team.puck)). The others

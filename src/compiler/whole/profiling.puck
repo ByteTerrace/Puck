@@ -1,6 +1,7 @@
 /// `puckc profile`: where the time of a run goes. A world plays as `puckc run` plays it, or a program is linked and
-/// started, and about once a millisecond somebody looks from outside where each thread is ([Sampler]). Behind the run
-/// the places become functions and lines by what this compiler knows of the code that it made ([CodeMaps]).
+/// started, this compiler too (`--self`), and about once a millisecond somebody looks from outside where each thread is
+/// ([Sampler]). Behind the run the places become functions and lines by what this compiler knows of the code that it
+/// made ([CodeMaps]).
 ///
 /// The host, the node and the images are those of any other run, to the byte: nothing in them asks whether somebody
 /// looks. So whoever does not ask for a profile pays nothing for this.
@@ -26,6 +27,7 @@ import Interners
 import Os
 import Performing
 import Sampler
+import Seeding
 import Shell
 import Stores
 import Supplies
@@ -59,6 +61,7 @@ struct Options {
   has_end: bool                    // Whether the words say when the run ends,
   has_pace: bool                   // whether they say that nobody draws it,
   has_replay: bool                 // and whether a replay plays it.
+  is_self: bool                    // The program is this compiler.
 }
 
 // Memory of the process with code: which file it is of, and what stands there where that is not known from the file.
@@ -220,11 +223,13 @@ positional fn is_kept_from_run(typed: &CommandLines.Parsed, name: [u8]) -> bool 
       or name == CommandLine.opt_code.name
       or name == CommandLine.opt_function.name
       or name == CommandLine.opt_seconds.name
+      or name == CommandLine.opt_self.name
       or any(for one in typed.shared { one.name == name })
 }
 
 positional fn read_options(m: &Shell.Shell, typed: &CommandLines.Parsed, o: &Options) {
   o.json = CommandLines.given(&typed, CommandLine.opt_json)
+  o.is_self = CommandLines.given(&typed, CommandLine.opt_self)
   o.code = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_function)
   if let function = CommandLines.value(&typed, CommandLine.opt_function) { o.function = function }
   o.has_seconds = CommandLines.given(&typed, CommandLine.opt_seconds)
@@ -488,12 +493,21 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   }
   let program = stack(Program)
   let paths = stack(Lists.List(Shell.Path))
-  m.room.push_all(&paths, o.paths.used())
-  Checkouts.add_services(&m, Systems.own, &paths)
+  if o.is_self {
+    let home = Checkouts.home(&m)
+    if home == "" {
+      return Checkouts.refuse(first = "`--self` needs a checkout, whose sources it compiles", second = "", third = "")
+    }
+    if not Seeding.files(&m, home, Systems.own, &paths) { return CommandLine.failed }
+  } else {
+    m.room.push_all(&paths, o.paths.used())
+    Checkouts.add_services(&m, Systems.own, &paths)
+  }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   let file = make(&program, &m, sources.used(), true)
   if file == "" { return 1 }
+  if o.is_self { program.name = "puckc" }
   l.own = m.room.joined([program.name, Shell.suffix])
   let path = m.whole(m.room.joined(["out/profile/", l.own]))
   if not m.write(path, file, true) { return Checkouts.cannot(&m, "write", path) }

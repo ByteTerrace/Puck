@@ -101,6 +101,41 @@ export struct Taken {
   range: Bounds.Range = Bounds.Range()
   writes: u32 = 0
   way: Way = Way()
+  before: u32 = nowhere     // The row of [value] that stood there before this one ([push_taken]).
+}
+
+/// Puts [row] behind [Knowledge.takens].
+export positional fn push_taken(k: &Knowledge, row: Taken) {
+  var made = row
+  let v = row.value
+  if v != nowhere {
+    for _ in k.taken_last.count..max(k.taken_last.count, (v + 1)) { k.room.push(&k.taken_last, nowhere) }
+    made.before = k.taken_last.get(v) else nowhere
+    let _ = k.taken_last.set(index = v, item = k.takens.count)
+  }
+  k.room.push(&k.takens, made)
+}
+
+/// Forgets the rows of [Knowledge.takens] from the number [count] on.
+export positional fn cut_takens(k: &Knowledge, count: u32) {
+  for n in 0..sat(k.takens.count - count) {
+    let row = k.takens.get(i64(k.takens.count) - 1 - i64(n)) else { break }
+    if row.value != nowhere { let _ = k.taken_last.set(index = row.value, item = row.before) }
+  }
+  k.takens.truncate(count)
+}
+
+// A row of an earlier walk stands there again once those of a later one are gone.
+example {
+  let k = stack(Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  push_taken(&k, Taken(value = 3, step = 1))
+  push_taken(&k, Taken(value = 5, step = 2))
+  push_taken(&k, Taken(value = 3, step = 4))
+  let later = k.taken_last.get(3) else nowhere
+  cut_takens(&k, 2)
+  later == 2 and (k.taken_last.get(3) else nowhere) == 0 and (k.taken_last.get(5) else nowhere) == 1
 }
 
 /// A sum that is at most 0, kept for a way.
@@ -181,6 +216,8 @@ export struct Knowledge {
   opened: Lists.List(Open)
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
+  taken_last: Lists.List(u32)  // Of each value the number of its last row there, so that nobody looks through all.
+  by_atom: Lists.List(u32)     // At the places of the rows of a way in [ranges], their numbers by their atoms.
   trusted: Lists.List(Trusted)
   // What was looked for in tables, since each walk of a loop asks the same again. One that another drives out is looked
   // for again.

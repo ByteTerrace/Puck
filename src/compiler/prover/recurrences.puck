@@ -165,7 +165,7 @@ export positional fn cut(k: &Proof.Knowledge, to: Lengths) {
   k.ranges.truncate(to.ranges)
   k.held.truncate(to.held)
   k.gaps.truncate(to.gaps)
-  k.takens.truncate(to.takens)
+  Proof.cut_takens(&k, to.takens)
 }
 
 // Has the guesses of [found] be what the last trial showed, where some of them moved. Returns whether that is any
