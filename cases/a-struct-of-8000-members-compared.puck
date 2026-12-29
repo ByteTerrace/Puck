@@ -1,5 +1,5 @@
-/// A comparison of two structs is one condition with a part for each member, however many there are: a walk that took
-/// a call for each member stopped at 3,208.
+/// A comparison of two structs is one condition with a part for each member, however many there are: a walk that took a
+/// call for each member stopped at 3,208.
 module AStructOf8000MembersCompared
 
 struct S {

@@ -185,19 +185,3 @@ positional fn write(
   write(&desk, &to, of[1] else 0, not is_named) else { desk.room.push_all(&to, "...") }
   if is_named or inside { desk.room.push(&to, ')') }
 }
-
-/// Whether every number of the type [type] is one of the type [to] whatever numbers are left open.
-export positional fn is_narrower(desk: &Desks.Desk, type: u32, to: u32) -> bool {
-  let want = by(&desk, to)
-  let is = by(&desk, type)
-  if not desk.limits(type).within(desk.limits(to)) and length(want) == 0 { return false }
-  if length(want) != 2 { return true }
-  let own = desk.limits(type)
-  let low = if length(is) == 2 and is[0] != 0 then is[0] else 0
-  let high = if length(is) == 2 and is[1] != 0 then is[1] else 0
-  let fits_low = (want[0] == 0 and not own.low.is_below(desk.limits(to).low))
-      or (want[0] != 0 and (low == want[0] or ends(&desk, want[0]).high.is_within(own.low)))
-  let fits_high = (want[1] == 0 and not desk.limits(to).high.is_below(own.high))
-      or (want[1] != 0 and (high == want[1] or own.high.is_within(ends(&desk, want[1]).low)))
-  return fits_low and fits_high
-}

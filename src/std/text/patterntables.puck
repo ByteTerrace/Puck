@@ -75,8 +75,8 @@ export enum Outcome {
   absent             /// There is none.
   found(Match)
   /// The search could not be done, and there may be a match. A search of a `Patterns.Pattern` says why in
-  /// `Patterns.Pattern.fault`. A search by a table fails if the room is too small or if
-  /// the words are not as many as their [Table] says.
+  /// `Patterns.Pattern.fault`. A search by a table fails if the room is too small or if the words are not as many as
+  /// their [Table] says.
   failed
 }
 
@@ -739,10 +739,10 @@ positional fn damage_in(words: [u32], table: Table) -> Damage? {
   return none
 }
 
-/// Returns what a check finds in the table that [words] are, or `none` if they are no table that can be matched by,
-/// and [damage_of] says why. It takes one pass over them, a step for each byte of ASCII, each run, each state and
-/// letter, and each state of each column, so make it once, where the words are loaded. For words that are part of the
-/// program see [sealed].
+/// Returns what a check finds in the table that [words] are, or `none` if they are no table that can be matched by, and
+/// [damage_of] says why. It takes one pass over them, a step for each byte of ASCII, each run, each state and letter,
+/// and each state of each column, so make it once, where the words are loaded. For words that are part of the program
+/// see [sealed].
 ///
 /// It cannot tell a table from another one of the same shape: a number that is changed into another that leads to a
 /// place in the table gives other matches. Where that can happen, check the words as a whole, as by a digest.
@@ -759,43 +759,29 @@ export fn damage_of(words: [u32]) -> Damage? {
 }
 
 /// Returns what a check finds in the table that [words] are, which have to be one: it is for the value of a constant,
-/// whose words are part of the program. Damaged words do not compile, and the message names the function of this module
-/// that says what is wrong with them. While a program runs the same is a fault, so ask [checked] of words that are
-/// loaded.
+/// whose words are part of the program. Damaged words do not compile, and the message says what is wrong with them.
+/// While a program runs the same is a fault, so ask [checked] of words that are loaded.
 ///
 /// The compiler works a constant out in at most 4,194,304 steps, and the check takes some for each word: a table of
 /// tens of thousands of words fits. A larger one is checked while the program runs.
 export fn sealed(words: [u32]) -> Table {
-  let table = head_of(words) else {
-    refuse(.head)
-    return layout_of(length(words), 0, 0, 0, 0)
-  }
+  let table = head_of(words) else { fault("the head of the pattern table is damaged, or words are missing") }
   if let damage = damage_in(words, table) { refuse(damage) }
   return table
 }
 
-// Faults in a function whose name says what [damage] is. The language has no fault that takes a text, and what the
-// compiler shows of a constant that ends in a fault is the name of the function, where a loop that passes its bound is
-// one.
+// Faults with what [damage] is.
 positional fn refuse(damage: Damage) {
   match damage {
-    head { the_head_of_the_pattern_table_is_damaged_or_words_are_missing() }
-    branches { a_branch_of_the_pattern_table_names_a_state_that_is_not_there() }
-    joins { a_column_of_the_pattern_table_lies_outside_it_or_names_no_state() }
-    ascii { a_byte_of_ascii_has_a_letter_that_is_not_there() }
-    starts { the_runs_of_characters_do_not_begin_at_0_and_go_on_in_order() }
-    run_letters { a_run_of_characters_has_a_letter_that_is_not_there() }
-    next { a_step_of_the_pattern_table_leads_to_no_state() }
+    head { fault("the head of the pattern table is damaged, or words are missing") }
+    branches { fault("a branch of the pattern table names a state that is not there") }
+    joins { fault("a column of the pattern table lies outside it, or names no state") }
+    ascii { fault("a byte of ASCII has a letter that is not there") }
+    starts { fault("the runs of characters do not begin at 0 and go on in order") }
+    run_letters { fault("a run of characters has a letter that is not there") }
+    next { fault("a step of the pattern table leads to no state") }
   }
 }
-
-fn the_head_of_the_pattern_table_is_damaged_or_words_are_missing() { while true bound 1 { } }
-fn a_branch_of_the_pattern_table_names_a_state_that_is_not_there() { while true bound 1 { } }
-fn a_column_of_the_pattern_table_lies_outside_it_or_names_no_state() { while true bound 1 { } }
-fn a_byte_of_ascii_has_a_letter_that_is_not_there() { while true bound 1 { } }
-fn the_runs_of_characters_do_not_begin_at_0_and_go_on_in_order() { while true bound 1 { } }
-fn a_run_of_characters_has_a_letter_that_is_not_there() { while true bound 1 { } }
-fn a_step_of_the_pattern_table_leads_to_no_state() { while true bound 1 { } }
 
 // What a world keeps in its state for words that are loaded.
 struct Kept { words: [u32; 256] table: Table? = none }

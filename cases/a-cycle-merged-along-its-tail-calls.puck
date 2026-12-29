@@ -1,0 +1,89 @@
+// A cycle of calls is merged into loops along its tail calls alone. `choose` and `wide` are tied by one and are one
+// loop, whose frame has the buffer of `wide`. `near` calls itself and them openly, so it is a function of its own, and
+// a level of its recursion pays for no buffer. The limits hold across both, as the last block of each module shows. All
+// functions that a tail call leaves or enters count their calls here, without which all would be one loop.
+// puckc check --passes
+// puckc check --platform web --passes
+// puckc ask Frames.near --code lacks "sub rsp, 20"
+// puckc ask Frames.near --code lacks "a state of the loop"
+// puckc ask Frames.wide --code prints "choose'loop"
+// puckc ask Frames.wide --code prints "sub rsp, 20"
+module Frames
+
+fn near(n: u32 in 0..=40) -> u64 depth 64 bound 1000000 {
+  if n == 0 { return 1 }
+  let a = near(n = n - 1)
+  let b = choose(n = n - 1)
+  return wrap(a + b)
+}
+
+fn choose(n: u32 in 0..=40) -> u64 depth 64 bound 1000000 {
+  if n == 0 { return 1 }
+  return wide(n = n)
+}
+
+fn wide(n: u32 in 0..=40) -> u64 depth 64 bound 1000000 {
+  if n == 0 { return 1 }
+  let room = stack([u64; 256])
+  room[n] = u64(n)
+  let below = near(n = n - 1)
+  return wrap(below + (room[n] else 0))
+}
+
+example {
+  near(n = 0) == 1 and near(n = 1) == 2 and near(n = 2) == 4 and near(n = 3) == 8
+  near(n = 5) == 27 and near(n = 10) == 365
+  choose(n = 3) == 7 and wide(n = 3) == 7
+}
+
+module Deep
+
+// Four calls are open at most, and `hands` opens none with its call of `works`. The fifth takes the `else`.
+fn asks(n: u32 in 0..=9, sum: u64) -> u64 depth 4 bound 100 {
+  if n == 0 { return sum }
+  let below = hands(n = n, sum = sum) else 1000
+  return wrap(below + 1)
+}
+
+fn hands(n: u32 in 0..=9, sum: u64) -> u64 depth 4 bound 100 {
+  if n == 0 { return sum }
+  return works(n = n, sum = sum)
+}
+
+fn works(n: u32 in 0..=9, sum: u64) -> u64 depth 4 bound 100 {
+  if n == 0 { return sum }
+  let below = asks(n = n - 1, sum = sum) else 1000
+  return wrap(below + 1)
+}
+
+example {
+  asks(n = 1, sum = 0) == 2
+  // `works` of 1 is the fourth open call, and the call of `asks` that it makes would be the fifth.
+  asks(n = 2, sum = 0) == 1004
+  asks(n = 5, sum = 0) == 1004
+}
+
+module Calls
+
+// Seven calls in all, the tail calls among them. The eighth takes the `else`.
+fn asks(n: u32 in 0..=9) -> u64 depth 64 bound 7 {
+  if n == 0 { return 0 }
+  let below = hands(n = n) else 1000
+  return wrap(below + 1)
+}
+
+fn hands(n: u32 in 0..=9) -> u64 depth 64 bound 7 {
+  if n == 0 { return 0 }
+  return works(n = n)
+}
+
+fn works(n: u32 in 0..=9) -> u64 depth 64 bound 7 {
+  if n == 0 { return 0 }
+  let below = asks(n = n - 1) else 1000
+  return wrap(below + 1)
+}
+
+example {
+  asks(n = 2) == 4
+  asks(n = 3) == 1005
+}

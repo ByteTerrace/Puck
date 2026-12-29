@@ -1,0 +1,65 @@
+/// Which gamepads a window takes: those of the machine, none, or what stands for devices. What starts a program says it
+/// with `--devices` (`spec/input.md` §7), and the boot record has it.
+module GamepadSources
+import Utf8
+import Views
+
+/// The most bytes of a name that stands for devices. The gamepads of Linux build the paths below such a folder in 256
+/// bytes, and this leaves more than half of them for what lies below it.
+export const name_most = 127
+
+/// What refuses a word that [read] does not take, before the name of the option.
+export const wanted: [u8] = "give `none` or a name of 1 to 127 bytes to"
+
+export enum Kind: u32 { machine = 0 nothing = 1 stand = 2 }
+
+/// What a window was told, as the boot record has it. All zeros are the gamepads of the machine.
+export struct Source {
+  kind: u32 = 0                    /// a [Kind]
+  count: u32 = 0                   /// the bytes of [name] that a [Kind.stand] has, and else 0
+  name: [u8; name_most + 1]
+}
+
+/// Reads the word behind `--devices` into [to]: `none`, or a name of 1 to [name_most] bytes of UTF-8. Returns `false`
+/// for anything else, and leaves [to] as it was.
+export fn read(text: [u8], to: &Source) -> bool {
+  let count = length(text)
+  if count == 0 or count > name_most or not Utf8.valid(bytes = text) { return false }
+  to = Source()
+  if text == "none" {
+    to.kind = u32(Kind.nothing)
+    return true
+  }
+  to.kind = u32(Kind.stand)
+  to.count = u32(count)
+  Views.copy(to = to.name, from = text)
+  return true
+}
+
+example {
+  let s = stack(Source)
+  is_valid(&s) and not is_nothing(&s) and name_of(&s) == ""
+  read(text = "none", to = &s) and is_valid(&s) and is_nothing(&s) and name_of(&s) == ""
+  read(text = "pipe", to = &s) and is_valid(&s) and not is_nothing(&s) and name_of(&s) == "pipe"
+  not read(text = "", to = &s) and name_of(&s) == "pipe"
+  read(text = stack([u8; name_most]), to = &s) and length(name_of(&s)) == name_most
+  not read(text = stack([u8; name_most + 1]), to = &s)
+}
+
+/// Whether the window takes no gamepad at all.
+export positional fn is_nothing(source: &Source) -> bool { return source.kind == u32(Kind.nothing) }
+
+/// The name of what stands for devices, or empty for a [source] that names none.
+export positional fn name_of(source: &Source) -> [u8] {
+  if source.kind != u32(Kind.stand) { return "" }
+  return source.name[0..source.count] else ""
+}
+
+/// Whether [source] is one that [read] can have made, or all zeros.
+export positional fn is_valid(source: &Source) -> bool {
+  if source.kind == u32(Kind.stand) {
+    let name = source.name[0..source.count] else { return false }
+    return length(name) != 0 and length(name) <= name_most and Utf8.valid(bytes = name)
+  }
+  return source.kind <= u32(Kind.nothing) and source.count == 0
+}

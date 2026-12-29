@@ -69,14 +69,25 @@ const report_at: u64 = 4096
 const report_bytes: u32 = 4096
 
 // What a block says that the interpreter gave up on after [steps] steps ([Effort.Effort.test_steps]), and that has no
-// machine code here for want of a stack.
-positional fn never_ended(room: &Supplies.Supply, steps: u32) -> [u8] {
+// machine code here for want of a stack: its code is reckoned to take [needs] bytes of one, most of them on the cycle
+// of calls of the function [on] where that is one, and a test has [has].
+positional fn never_ended(room: &Supplies.Supply, steps: u32, needs: u64, has: u64, on: [u8]) -> [u8] {
+  let cycle: [u8] = if on == "" then "" else room.joined([", most of it on the cycle of calls of `", on, "`"])
   return room.joined([
     " was not tried to its end: the interpreter gives up after ",
     room.decimal(steps),
-    " steps, and there is no machine code of it here"
+    " steps, and there is no machine code of it here, since that is reckoned to take ",
+    room.decimal(needs),
+    " bytes of stack",
+    cycle,
+    ", and a test has ",
+    room.decimal(has)
   ])
 }
+
+// A block without machine code for want of a stack: its number, what its code is reckoned to take, and the function on
+// whose cycle of calls most of that lies.
+struct Tired { block: u32 = 0 needs: u64 = 0 on: [u8] = "" }
 
 // The pages that the system gives and keeps from others, and the bytes that a frame of a view begins on a multiple of.
 const page: u64 = 4096
@@ -96,9 +107,14 @@ example {
   arena.over(stack([u8; 4096]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  never_ended(&room, 10000000) == room.joined([
-        " was not tried to its end: the interpreter gives up after 10000000 steps,",
-        " and there is no machine code of it here",
+  never_ended(&room, 10000000, 300000000, 268423168, "Forms.tree'loop") == room.joined([
+        " was not tried to its end: the interpreter gives up after 10000000 steps, and there is no machine code of it",
+        " here, since that is reckoned to take 300000000 bytes of stack, most of it on the cycle of calls of",
+        " `Forms.tree'loop`, and a test has 268423168",
+      ])
+  never_ended(&room, 25, 8192, 4096, "") == room.joined([
+        " was not tried to its end: the interpreter gives up after 25 steps, and there is no machine code of it here,",
+        " since that is reckoned to take 8192 bytes of stack, and a test has 4096",
       ])
   not_tried(&room, 25) == room.joined([
         "this block was not tried to its end: no machine code runs here,",
@@ -112,7 +128,8 @@ const lost: [u8] = "puckc bug finding what a test came to. Report a minimal prog
 const cell_bytes: u32 = 64
 
 /// What the blocks are tried with beside the usual. [passes] has both the interpreter and the processor run what the
-/// passes make of them, as in a linked program. [upper] has them made for ISA 2, whose loops take other lanes, which
+/// passes make of them: the processor the code that a linked program gets, and the interpreter the steps in front of
+/// what only a back end reads ([Making.polish]). [upper] has them made for ISA 2, whose loops take other lanes, which
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
 /// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
@@ -339,11 +356,7 @@ example {
   m.arena.over(stack([u8; 1 << 12]))
   m.room.open(&m.arena.source)
   unpaired_words(&m.room, 2, 2) == ""
-  unpaired_words(
-    &m.room,
-    2,
-    0,
-  ) == m.room.joined([
+  unpaired_words(&m.room, 2, 0) == m.room.joined([
         "The check of two runs with other secrets did not run for 2 of 2 blocks that take secrets, so nothing says ",
         "that secrets are kept there. It runs for a block that holds as x86-64 code, where the processor and the ",
         "system can run one instruction at a time",
@@ -1461,6 +1474,7 @@ positional fn run_coded(
   var most_lent: u32 = 0
   for one in views.plans { most_points = max(most_points, one.points) }
   for one in views.registers { if one.points { most_lent = max(most_lent, one.bytes) } }
+  let tired = stack(Lists.List(Tired))
   // Code runs here, so there is a processor to ask.
   let has = Cpu.features()
   for k in 0..count {
@@ -1493,7 +1507,10 @@ positional fn run_coded(
     // A block for whose calls no thread has a stack has no machine code here.
     if sat(entry.stack + u64(report_bytes)) > Trapping.most_needed {
       let gave_up = left[k] else false
-      if gave_up { if let one = &results[k] { one.is_tired = true } }
+      if gave_up {
+        if let one = &results[k] { one.is_tired = true }
+        room.push(&tired, Tired(block = k, needs = entry.stack, on = room.copy(entry.recurses)))
+      }
       continue
     }
     let plan = views.plans[k] else { break }
@@ -1649,7 +1666,9 @@ positional fn run_coded(
       }
       if got.is_tired {
         told.failed = sat(told.failed + 1)
-        let gave_up_said = never_ended(&room, h.program.effort.test_steps)
+        let why = first(for it in tired.used() where it.block == k) else Tired()
+        let most: u64 = Trapping.most_needed - u64(report_bytes)
+        let gave_up_said = never_ended(&room, h.program.effort.test_steps, why.needs, most, why.on)
         tell(&h, &room, one, k, Trying.Kept(), gave_up_said, max(lines[k] else 1, 1), "")
         continue
       }

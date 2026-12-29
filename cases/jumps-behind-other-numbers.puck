@@ -1,3 +1,4 @@
+// puckc check --passes
 // A `match` on a number that was worked out from another one. A jump through a table may go by that other number, but
 // then what is known of the first says nothing of it, and where one stands for the other the next one may not.
 module Behind

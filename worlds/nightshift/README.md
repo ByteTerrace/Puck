@@ -36,7 +36,7 @@ The light you see goes in straight lines and the keeper carries a cold lamp.
 
 ## Without hands
 
-Run `puckc run worlds/nightshift --fresh --seed 7 --no-gamepads`.
+Run `puckc run worlds/nightshift --fresh --seed 7 --devices none`.
 The pilot alternates a delivery route with a dangerous walk into a patrol.
 Once a pad takes over, it keeps control across shifts. [rounds.replay](rounds.replay)
 uses a pad. [pilot.replay](pilot.replay) pins the automatic shutter moves,

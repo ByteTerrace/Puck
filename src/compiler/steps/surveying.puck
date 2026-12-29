@@ -30,7 +30,7 @@ export positional fn renews(w: &Weaving.Loom) {
   w.threads = Spans.Span()
 }
 
-// The same for what is known of its body alone, which is all that another arm of a merged cycle forgets.
+// The same for what is known of its body alone, which is all that another arm of a merged group forgets.
 export positional fn renews_body(w: &Weaving.Loom) {
   let count = length(w.l.body.steps)
   w.ways = w.l.c.room.zeros(count)

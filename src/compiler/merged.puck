@@ -65,7 +65,6 @@ export positional fn clear(g: &Merge, c: &Edited.Code, to: &Edited.Written) {
   c.room.open(&c.arena.source)
   c.forget(&to, false)
   c.rows.open(&g.memory.source)
-  Emptied.empty(&c.aside, false)
   c.hold(&g.to)
   g.to = empty
   Emptied.empty(&g.linked, false)
@@ -406,14 +405,8 @@ struct Kept {
 /// code of the others goes away with them ([Edited.tidy]). The rows that [m] had for its functions are given back if it
 /// is the holder of [c], so a module that shares them with one that is still read takes [keep_shared].
 export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) {
-  keep_with(&c, &m, roots, nearest, [])
-}
-
-/// The same for a module that does not have the steps of all of its functions. [named] has by the symbols of the others
-/// what their steps name.
-export positional fn keep_with(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool, named: [[u32]]) {
   let kept = stack(Kept)
-  if not find_kept(&c, &m, roots, nearest, named, &kept) { return }
+  if not find_kept(&c, &m, roots, nearest, &kept) { return }
   if c.holder.is(&m) { Growable.free(of = &m.functions, from = &c.rows.from) }
   put_kept(&c, &m, &kept)
 }
@@ -422,7 +415,7 @@ export positional fn keep_with(c: &Edited.Code, m: &Pir.Module, roots: [u32], ne
 /// [m] as it was, if there is no memory: then its functions may still be those of the other one.
 export positional fn keep_shared(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) -> bool {
   let kept = stack(Kept)
-  if not find_kept(&c, &m, roots, nearest, [], &kept) { return false }
+  if not find_kept(&c, &m, roots, nearest, &kept) { return false }
   put_kept(&c, &m, &kept)
   return true
 }
@@ -440,8 +433,8 @@ export positional fn drop_aside(c: &Edited.Code, m: &Pir.Module, aside: [u32], r
   for one in m.functions.used() { if not (is_aside[one.name] else false) { room.push(&from, one.name) } }
   let stays = stack(Kept)
   let theirs = stack(Kept)
-  if not find_kept(&c, &m, from.used(), false, [], &stays) { return false }
-  if not find_kept(&c, &m, aside, false, [], &theirs) { return false }
+  if not find_kept(&c, &m, from.used(), false, &stays) { return false }
+  if not find_kept(&c, &m, aside, false, &theirs) { return false }
   // What only [aside] reaches goes. Finding them can have added a symbol.
   let is_gone: &[bool] = room.zeros(m.symbols.count)
   for one in theirs.functions.used() { is_gone[one.name] = true else { continue } }
@@ -470,15 +463,8 @@ positional fn put_kept(c: &Edited.Code, m: &Pir.Module, kept: &Kept) {
   c.tidy(&m, true)
 }
 
-// Finds what [keep_with] leaves. Returns `false` if there is no memory.
-positional fn find_kept(
-  c: &Edited.Code,
-  m: &Pir.Module,
-  roots: [u32],
-  nearest: bool,
-  named: [[u32]],
-  to: &Kept,
-) -> bool {
+// Finds what [keep] leaves. Returns `false` if there is no memory.
+positional fn find_kept(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool, to: &Kept) -> bool {
   let room = &c.room
   let kept = &c.rows
   let rows = by_symbol(&room, &m)
@@ -500,7 +486,6 @@ positional fn find_kept(
     let f = m.functions.used()[row - 1] else { break }
     if not Pir.show(of = &m, function = f, to = &body) { return false }
     for step in body.steps { put_named(&c, &m, &body, step, &waiting) }
-    room.push_all(&waiting, named[symbol] else [])
   }
   if nearest {
     let kinds: &[u32] = room.zeros(u64(m.symbols.count))

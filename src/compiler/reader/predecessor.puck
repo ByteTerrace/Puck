@@ -23,11 +23,6 @@ export positional fn read(s: &Subjects.Subject, text: [u8]) -> u32 {
   return known[l.root] else 0
 }
 
-/// Whether the descriptors [a] and [b] say the same but for what the fields begin with.
-export positional fn are_alike(s: &Subjects.Subject, a: [u8], b: [u8]) -> bool {
-  return said(&s, a) == said(&s, b)
-}
-
 // The types that the descriptor [text] says, or nothing if it is none.
 positional fn said(s: &Subjects.Subject, text: [u8]) -> [u8] {
   let l = stack(Layouts.Layout)

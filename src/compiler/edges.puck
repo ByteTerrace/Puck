@@ -51,12 +51,6 @@ export positional fn read(kind: Kinds.Kind, bits: i256) -> End {
   return if kind == .u256 then positive(wrap(u256(bits))) else of(bits)
 }
 
-/// The number [number], or no end where that is the first or the last one of `i256`: for whoever works with those
-/// numbers alone, and stops there.
-export positional fn stopped(number: i256) -> End {
-  return if number == greatest(i256) then most else if number == least(i256) then least else of(number)
-}
-
 /// 2 to the power of [by].
 export positional fn power(by: u32 in 0..256) -> End { return positive(1u256 << by) }
 
@@ -265,12 +259,6 @@ export positional fn ones(a: End) -> End {
   return if a.laps == 1 and a.at < 0 then positive(greatest(u256)) else most
 }
 
-/// How many bits [a] has without its sign: those of the number that counts from zero, or from -1 downward.
-export positional fn length_of(a: End) -> u32 in 0..=257 {
-  if a.laps == 0 { return 256 - u32(lzcnt(if a.at < 0 then ~a.bits() else a.bits())) }
-  return if a.laps == 1 and a.at < 0 then 256 else 257
-}
-
 example {
   let half = positive(1 << 255)
   let full = positive(greatest(u256))
@@ -288,7 +276,6 @@ example {
   of(5).ones() == of(7) and half.ones() == full and of(0).ones() == of(0) and full.more(1).ones() == most
   of(-12).decimal(stack([u8; most_digits])) == "-12" and of(0).decimal(stack([u8; most_digits])) == "0"
   parsed(full.plus(full).decimal(stack([u8; most_digits]))) == full.plus(full) and parsed("12x") == none
-  half.length_of() == 256 and of(-1).length_of() == 0 and of(least(i256)).length_of() == 255
 }
 
 property(a: i256, b: i256) {

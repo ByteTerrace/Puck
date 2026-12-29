@@ -3,6 +3,7 @@
 // Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
 raw module Win implements Os
 import Controls
+import GamepadSources
 import PlayerDevices
 import Refusals
 import Devices
@@ -394,7 +395,15 @@ fn release_class(host: Host) {
 
 /// Opens a Win32 window and initializes gamepad input, or says `no_window`. The requested client area is capped at
 /// 65,535 pixels per dimension. A [title] longer than 255 UTF-8 bytes makes the call fail.
-export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
+export fn open(
+  host: Host,
+  window: &[u8; 65536],
+  width: u32,
+  height: u32,
+  title: [u8],
+  shown: bool,
+  gamepads: ptr,
+) -> u32 {
   let s = &Block(address(window))
   let create = user(host, "CreateWindowExW")
   let text = stack([u16; title_most + 1])
@@ -454,9 +463,9 @@ export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title:
       if s.fn_bind_context != null {
         let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = 0)
       }
-      let gamepads = &WinGamepads.State(address(window) + gamepads_at)
-      gamepads.entries = entries_of(host)
-      WinGamepads.open(s = &gamepads, now = host.now_ns())
+      let pads = &WinGamepads.State(address(window) + gamepads_at)
+      pads.entries = entries_of(host)
+      WinGamepads.open(s = &pads, now = host.now_ns(), source = &GamepadSources.Source(gamepads))
       follow_display(host = host, s = &s)
       return 0
     }

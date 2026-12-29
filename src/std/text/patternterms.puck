@@ -1125,7 +1125,7 @@ property(ops: [u8; 8], drawn: [u8; 4], n: u32 in 0..=4) {
   let forward = stack([u8; 4])
   let back = stack([u8; 4])
   for i in 0..4 { forward[i] = drawn[i] % 3 }
-  for i in 0..n { back[i] = forward[sat(n - (i + 1))] else 0 }
+  for i in 0..n { back[i] = forward[sat(n - (i + 1))] }
   let held = holds_word(&s, t, forward[0..n])
   holds_word(&s, reversed(&s, t), back[0..n]) == held
   holds_word(&s, negated(&s, t), forward[0..n]) != held

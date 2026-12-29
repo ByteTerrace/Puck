@@ -7,7 +7,6 @@
 raw module Dividing
 import Arenas
 import BuildCaches
-import Core
 import Crews
 import Lists
 import Made
@@ -19,8 +18,6 @@ import Recalling
 import Said
 import Spreading
 import Writing
-
-const nowhere: u32 = Core.nowhere
 
 // The most functions of a module that are proved apart, and the most cores.
 const most: u32 = 1 << 20

@@ -51,11 +51,9 @@ fn holds(size: u32 in 0..=80, doubles: bool) -> bool {
   let small = stack([u8; 80])
   shifted(all = narrow[0..size], to = &small, high = doubles)
   let more: u32 = if doubles then 100 else 1
-  return summed(all = row[0..size], doubles = doubles) == whole
-      and all(for k in 0..80 {
+  return summed(all = row[0..size], doubles = doubles) == whole and all(for k in 0..80 {
         to[k] == (if k < size then (if doubles then 2 * (k + 1) else k + 8) else 0)
-      })
-      and all(for k in 0..80 { u32(small[k]) == (if k < size then k + 1 + more else 0) })
+      }) and all(for k in 0..80 { u32(small[k]) == (if k < size then k + 1 + more else 0) })
 }
 
 // Fewer turns than a block of 8, 16, 32 or 64 lanes, a whole number of blocks, and one turn more.

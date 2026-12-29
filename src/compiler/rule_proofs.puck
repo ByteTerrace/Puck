@@ -42,7 +42,6 @@ const nowhere: u32 = Pir.nowhere
 export const most_types: u32 = 3
 // How many words are put in an order, and how many cases of a sign there are for one letter.
 const most_bases: u32 = 8
-const most_signs: u32 = 4
 
 /// What came of a rule with one choice of types.
 export enum Outcome: u8 {
@@ -778,9 +777,6 @@ positional fn inverse(r: &Rule, of: Given) -> Given {
   }
   return Given(word = is, sign = .above)
 }
-
-// How many numbers are tried as quotients of one divisor.
-const most_tried: u32 = 8
 
 // Says of each division by a number that has an inverse what ties its quotient to the product with that. A number is
 // no more than a quotient exactly where as many times the divisor are no more than what was divided. Where the divisor is
