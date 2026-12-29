@@ -959,8 +959,12 @@ positional fn there(w: &Walker, which: u32, r: u32, n: u32, is_open: bool, from:
     return p.listed(p.region(r).ends)[nth] else n
   }
   // What stands in a side that was left is read by nobody.
-  if one.op == .nothing or one.op == .constant or not is_open { return n }
-  let kids: &[u32] = p.room.copy(p.listed(one.kids))
+  if one.op == .constant or not is_open { return n }
+  // The second answer of a step with a carry ([Pools.Node]) is made of the operands of that step, as the first one is.
+  let is_second = one.op == .nothing and one.kids.count != 0
+  if one.op == .nothing and not is_second { return n }
+  let step = if is_second then p.node(p.listed(one.kids)[0] else n) else one
+  let kids: &[u32] = p.room.copy(p.listed(step.kids))
   var is_other = false
   for k in 0..length(kids) {
     let kid = kids[k]
@@ -970,6 +974,10 @@ positional fn there(w: &Walker, which: u32, r: u32, n: u32, is_open: bool, from:
     is_other = true
   }
   if not is_other { return n }
+  if step.op.has_carry() {
+    let both = Folds.carried(&p, step.op, step.type, kids)
+    return if is_second then both.carry else both.word
+  }
   if one.op == .prove {
     // The claim is made again of what its number is in this side. A division rests on it in writing, and of a number
     // whose range nothing tells it cannot be written anew where it is read.
@@ -1034,11 +1042,6 @@ positional fn threads(
   let from = w.joined.from
   let to = p.nodes.count
   if to - from > most_moved { return none }
-  for n in from..to {
-    let one = p.node(n)
-    // The two answers of one step would have to be made anew together.
-    if (one.op.has_carry() or (one.op == .nothing and one.kids.count != 0)) and p.is_seen(n) { return none }
-  }
   let is_open: &[bool] = p.room.zeros(sat(to - from))
   for n in from..to { Pools.note(&is_open, sat(n - from), p.is_seen(n)) }
   let was = w.joined

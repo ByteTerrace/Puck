@@ -4,6 +4,7 @@
 // puckc check --passes
 // puckc ask ALongQuotientAndItsRest.is_divided --steps prints 1 time "= loop "
 // puckc ask ALongQuotientAndItsRest.is_divided_signed --steps prints 1 time "= loop "
+// puckc ask ALongQuotientAndItsRest.is_left_of_negated --steps prints 1 time "if mostly"
 module ALongQuotientAndItsRest
 
 positional fn is_divided(x: u256, y: u256, q: u256, r: u256) -> bool {
@@ -33,4 +34,21 @@ property(d: u64 in 1..=9, k: u64 in 0..=1000000) {
   let y: i256 = (1 << 130) + i256(d)
   let q: i256 = i256(k) + 1
   is_divided_signed(y * q + 7, y, q, 7) and is_divided_signed(-(y * q + 7), y, -q, -7)
+}
+
+// What stands between the two divisions is made of the quotient with borrows, and the second one divides it. So the
+// second division goes into the sides of the first one, each of which has those borrows of its own quotient.
+positional fn is_left_of_negated(y: u256, q: u256, left: u256) -> bool {
+  if y == 0 { return false }
+  let negated = wrap(0 - (y * q) / y)
+  return negated % y == left
+}
+
+// 2 to the 256th is a multiple of a power of two, so what the negated quotient leaves of one is known: by a divisor of
+// more than 128 bits, and by one of a word.
+property(k: u64 in 0..=1000000) {
+  let long: u256 = 1 << 130
+  let short: u256 = 1 << 5
+  let q: u256 = u256(k) + 1
+  is_left_of_negated(long, q, long - q) and is_left_of_negated(short, q, (short - q % short) % short)
 }
