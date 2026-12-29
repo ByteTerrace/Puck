@@ -19,8 +19,8 @@
 ///   what is written into it did.
 /// - Whether two files that declare one module are refused with both paths, with and without kept verdicts, and whether
 ///   `link --platform` reads of two folders of systems that of its own alone.
-/// - Whether a proof of a line with `=>` that is kept is found again for its own code alone: where the file of the proofs is damaged, cut or empty; and where many
-///   commands keep theirs at once, or somebody else has the lock.
+/// - Whether a proof of a line with `=>` that is kept is found again for its own code alone: where the file of the
+///   proofs is damaged, cut or empty; and where many commands keep theirs at once, or somebody else has the lock.
 /// - Whether the price of a line that is kept is taken with its proof, whether `--cache-verify` then decides and weighs
 ///   all again and agrees, and whether `--cache-fault` changes a proof and a price and has both found.
 /// - Whether a run of a block that is kept stands for the same code alone: a comment and another name in what the block
@@ -659,9 +659,7 @@ positional fn try_names(r: &Run) {
     let which = r.program.room.joined(["  and both folders, with `", first, "` in front, are refused with both paths"])
     hold(&r, which, is_twice(both.code, both.said, "names/twos", "names/threes"), both.said)
   }
-  let asked = stack(
-    ["ask", "Same.many", "--root", path(&r, "names/asks.puck"), path(&r, twos), path(&r, threes)],
-  )
+  let asked = stack(["ask", "Same.many", "--root", path(&r, "names/asks.puck"), path(&r, twos), path(&r, threes)])
   says(&r, "  and `ask --root` refuses them too", asked, false, "` is declared in ")
   // Two files of one name among those that are checked, when the verdict on each is kept.
   write(&r, "names/pair/a/same.puck", same_of(&r, 2))
@@ -707,6 +705,11 @@ positional fn try_systems(r: &Run) {
   says(&r, "  and `--platform linux` reads that one", linux, false, "linux/pick.puck")
   let web = stack(["link", folder, "--platform", "web", "--out-file", out])
   says(&r, "  and a system that neither folder is for is refused", web, false, "` is declared in ")
+  write(&r, "shared/main.puck", "raw module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
+  write(&r, "shared/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
+  write(&r, "shared/web/host/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
+  let beside = stack(["link", path(&r, "shared"), "--platform", "windows", "--out-file", out])
+  says(&r, "  and one for no system goes before that of another system", beside, true, "")
 }
 
 positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }

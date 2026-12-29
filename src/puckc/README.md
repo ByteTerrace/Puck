@@ -44,8 +44,8 @@ Use `--and` between complete programs or `--root <file>` with search directories
 A program has one module of a name. Where two of the given files declare it with another text, a command says
 "`Os` is declared in ... and in ..." and ends with 1. The order of the paths chooses nothing. The same text from two
 places is one module. Where two folders are those of two systems, such as `src/host/win` and `src/host/linux`, say which
-is meant: `link --platform` leaves unread each file in the folder of another system whose module the folder of its own
-declares too, and `check --program` takes the folders of a program by name. A module that `puckc` would add itself,
+is meant: `link --platform` leaves unread each file in the folder of another system whose module is declared beside that
+folder too, in the folder of its own system or in that of none, and `check --program` takes the folders of a program by name. A module that `puckc` would add itself,
 from the standard library or from `src/system`, gives way to a given one of its name.
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.

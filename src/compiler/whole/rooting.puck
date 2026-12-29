@@ -4,14 +4,12 @@
 ///
 ///     let paths = Rooting.files(&m, "src/compiler/whole/commanding.puck", folders, none) else { return 1 }
 raw module Rooting
-import Arenas
 import Checkouts
 import Files
 import Grammar
 import Lists
 import Paths
 import Shell
-import Supplies
 import Systems
 import Texts
 import Views
@@ -75,18 +73,19 @@ positional fn missing(path: [u8]) -> [Shell.Path]? {
 }
 
 /// Takes out of [files] each that lies in the folder of a system other than [chosen] and declares a module or an
-/// interface that a file in the folder of [chosen] beside it declares too: of `linux/os.puck` and `win/os.puck` a
-/// program for Windows has the second alone.
+/// interface that a file beside that folder declares too, in the folder of [chosen] or in none of a system: of
+/// `linux/os.puck` and `win/os.puck` a program for Windows has the second alone.
 export positional fn of_system(m: &Shell.Shell, chosen: Systems.System, files: &Lists.List(Shell.Path)) {
   let pages = stack(Lists.List(Page))
   for k in 0..files.count { put_pages(&m, &pages, (files.get(k) else Shell.Path()).text, k) }
   let kept = stack(Lists.List(Shell.Path))
   for k in 0..files.count {
     let file = files.get(k) else { continue }
-    let there = beside_of(&m.room, file.text, chosen)
-    if there != "" and any(for one in pages.used() where one.file == k {
+    let above = above_other(file.text, chosen)
+    if above != "" and any(for one in pages.used() where one.file == k {
       any(for other in pages.used() where other.name == one.name {
-        Texts.starts_with(text = (files.get(other.file) else Shell.Path()).text, front = there)
+        let path = (files.get(other.file) else Shell.Path()).text
+        Texts.starts_with(text = path, front = above) and above_other(path, chosen) == ""
       })
     }) { continue }
     m.room.push(&kept, file)
@@ -95,17 +94,15 @@ export positional fn of_system(m: &Shell.Shell, chosen: Systems.System, files: &
   m.room.push_all(&files, kept.used())
 }
 
-// Where [path] lies in the folder of a system other than [chosen], the folder of [chosen] beside that one, with its
-// `/`, and else nothing. The nearest folder that is a system's counts.
-positional fn beside_of(room: &Supplies.Supply, path: [u8], chosen: Systems.System) -> [u8] {
+// Where [path] lies in the folder of a system other than [chosen], the folder above that one, with its `/`, and else
+// nothing. The nearest folder that is a system's counts.
+positional fn above_other(path: [u8], chosen: Systems.System) -> [u8] {
   var folder = Paths.folder_of(path)
   while folder != "" bound greatest(u32) {
     let name = Paths.name_of(folder)
     for system in stack([Systems.System.windows, .linux, .web]) {
       if name != Systems.name_of(system) { continue }
-      if system == chosen { return "" }
-      let above = Paths.folder_of(folder)
-      return room.joined([above, if above == "" then "" else "/", Systems.name_of(chosen), "/"])
+      return if system == chosen then "" else path[0..sat(length(folder) - length(name))] else ""
     }
     folder = Paths.folder_of(folder)
   }
@@ -113,13 +110,9 @@ positional fn beside_of(room: &Supplies.Supply, path: [u8], chosen: Systems.Syst
 }
 
 example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4096]))
-  let room = stack(Supplies.Supply)
-  room.open(&arena.source)
-  beside_of(&room, "src/host/linux/os.puck", .windows) == "src/host/win/"
-  beside_of(&room, "src/host/win/os.puck", .windows) == "" and beside_of(&room, "src/host/map.puck", .web) == ""
-  beside_of(&room, "src/host/web/host/map.puck", .linux) == "src/host/linux/"
+  above_other("src/host/linux/os.puck", .windows) == "src/host/"
+  above_other("src/host/win/os.puck", .windows) == "" and above_other("src/host/map.puck", .web) == ""
+  above_other("src/host/web/host/map.puck", .linux) == "src/host/"
 }
 
 // Puts the modules and interfaces of the file [nth] at [path] behind [to]. One line says each, so no file is parsed
