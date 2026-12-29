@@ -166,7 +166,8 @@ positional fn decided(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: 
     for k in 0..c.give_count(at) { c.set_known(c.give_at(at, k), c.end_read(side, k)) }
   }
   for one in moved { c.work_out(one) }
-  let found: u128? = c.known(test)[0]
+  let lanes = c.known(test)
+  let found: u128? = if length(lanes) != 0 then lanes[0] else none
   // What was noted holds on this side alone.
   c.begin()
   let truth = found else { return .open }
