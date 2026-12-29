@@ -209,9 +209,6 @@ export const most_deep: u32 = Pir.most_nested
 /// The bytes of a type of which there can be no value.
 export const too_large: u32 = greatest(u32)
 
-/// The most bytes of one buffer of `stack`: a mebibyte, a small part of the frame that a function can have.
-export const most_stack_bytes: u32 = 1 << 20
-
 /// The types and the runs. It lies at the start of the arena that holds the runs.
 export struct Table {
   arena: Arenas.Arena
@@ -356,13 +353,13 @@ export positional fn move_fact_term(fact: &[u8], nth: u32, atom: u32) {
 }
 
 /// Between which numbers the count of elements lies that a view of the type [type] can show, or for which there is room
-/// in the frame of a function if [is_room]. That takes [most_stack_bytes] at most.
+/// in the frame of a function if [is_room]. That takes a mebibyte at most.
 export positional fn count_limits(t: &Table, type: u32, is_room: bool) -> Bounds.Range {
   let all = t.limits(t.atoms(type)[1] else 0)
   let bytes = t.row(t.row(type).is.of).bytes
   if not is_room { return all }
   // Of a type that is left open nobody knows here how large it is.
-  return all.meet(Bounds.between(0, if bytes == 0 then 0 else most_stack_bytes / bytes))
+  return all.meet(Bounds.between(0, if bytes == 0 then 0 else (1 << 20) / bytes))
 }
 
 /// Between which numbers one of the type [type] lies, or each lane of a vector: those that it declares, or all of its

@@ -1,59 +1,11 @@
 // puckc ask Deep.half --code --arm64 fails "R008 The stack frame of `half` is 16 MiB or more, which arm64 does not take"
 module Deep
-// As many bytes as one buffer of `stack` can have. Sixteen of them are more than a frame of ARM64 may hold.
-const n: u32 = 1048576
-/// Half of [x], by way of sixteen buffers of [n] bytes.
+// As many bytes as a frame of ARM64 may not hold.
+const n: u32 = 16777216
+/// Half of [x], by way of a buffer of [n] bytes.
 export fn half(x: u32) -> u32 {
-  let room0 = stack([u8; n])
-  let room1 = stack([u8; n])
-  let room2 = stack([u8; n])
-  let room3 = stack([u8; n])
-  let room4 = stack([u8; n])
-  let room5 = stack([u8; n])
-  let room6 = stack([u8; n])
-  let room7 = stack([u8; n])
-  let room8 = stack([u8; n])
-  let room9 = stack([u8; n])
-  let room10 = stack([u8; n])
-  let room11 = stack([u8; n])
-  let room12 = stack([u8; n])
-  let room13 = stack([u8; n])
-  let room14 = stack([u8; n])
-  let room15 = stack([u8; n])
-  room0[x % n] = 1
-  room1[x % n] = 1
-  room2[x % n] = 1
-  room3[x % n] = 1
-  room4[x % n] = 1
-  room5[x % n] = 1
-  room6[x % n] = 1
-  room7[x % n] = 1
-  room8[x % n] = 1
-  room9[x % n] = 1
-  room10[x % n] = 1
-  room11[x % n] = 1
-  room12[x % n] = 1
-  room13[x % n] = 1
-  room14[x % n] = 1
-  room15[x % n] = 1
-  let at = (x + 1) % n
-  var seen: u8 = 0
-  seen = seen | room0[at]
-  seen = seen | room1[at]
-  seen = seen | room2[at]
-  seen = seen | room3[at]
-  seen = seen | room4[at]
-  seen = seen | room5[at]
-  seen = seen | room6[at]
-  seen = seen | room7[at]
-  seen = seen | room8[at]
-  seen = seen | room9[at]
-  seen = seen | room10[at]
-  seen = seen | room11[at]
-  seen = seen | room12[at]
-  seen = seen | room13[at]
-  seen = seen | room14[at]
-  seen = seen | room15[at]
-  return x / 2 + u32(seen)
+  let room = stack([u8; n])
+  room[x % n] = 1
+  return x / 2 + u32(room[(x + 1) % n])
 }
 example { half(x = 8) == 4 }
