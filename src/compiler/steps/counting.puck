@@ -942,6 +942,9 @@ positional fn rounded(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
       return l.both(maker.op.machine(), .proved, l.as_type(x, type), l.as_type(y, type))
     }
   }
+  if own.op == .round and type.kind == .fixed64 and type.lanes == 1 and is_whole {
+    if let made = bounded_sum(&l, own, maker, type) { return made }
+  }
   let from = factored(&l, a)
   let unit = l.unit(own.value).times(from.by)
   let has = l.unit(a)
@@ -984,6 +987,47 @@ positional fn nearest(
   if own.op == .round_wrap { return l.stored(l.resized_low(made, word), type) }
   if l.range(own.value).within(all) and fits_steps(&l, a, has, unit, all) { return l.stored(l.into(made, word), type) }
   return l.stored(near(&l, made, word, all), type)
+}
+
+// The sum or difference of two stored numbers, held by the `clamp`, `min` or `max` of [maker] to stored numbers, as
+// steps on numbers of [type]: a sum that stops at the ends of the type and then the bound give the same number as the
+// exact sum and then the bound, since every bound is a number of the type. So the sum needs no wider type, and a loop
+// of it can run in lanes. `none` where [maker] is not such a step.
+positional fn bounded_sum(l: &Lowered.Lowered, own: Core.Step, maker: Core.Step, type: Pir.Type) -> u32? {
+  if maker.op != .clamp and maker.op != .least and maker.op != .greatest { return none }
+  let count: u32 = if maker.op == .clamp then 3 else 2
+  // The sum is what a `clamp` holds, and either operand of `min` and `max`.
+  let sides: u32 = if maker.op == .clamp then 1 else 2
+  for k in 0..sides {
+    let of = l.body.read(maker, k)
+    let sum_step = l.body.maker(of)
+    if sum_step.op != .add and sum_step.op != .subtract { continue }
+    let x = l.body.read(sum_step, 0)
+    let y = l.body.read(sum_step, 1)
+    if l.unit(of) != l.unit(own.value) or not is_of_type(&l, own, x, type) or not is_of_type(&l, own, y, type) {
+      continue
+    }
+    var is_bound = true
+    for other in 0..count {
+      if other != k and not is_of_type(&l, own, l.body.read(maker, other), type) { is_bound = false }
+    }
+    if not is_bound { continue }
+    let sum = l.both(sum_step.op.machine(), .proved, l.as_type(x, type), l.as_type(y, type))
+    if maker.op == .clamp {
+      let low = l.as_type(l.body.read(maker, 1), type)
+      let high = l.as_type(l.body.read(maker, 2), type)
+      return l.give(Pir.Step(op = .clamp), stack([sum, low, high]), type)
+    }
+    return l.both(maker.op.machine(), .proved, sum, l.as_type(l.body.read(maker, if k == 0 then 1 else 0), type))
+  }
+  return none
+}
+
+// Whether [v] stands here as a number of [type], or is a constant that is one, and counts the steps that [own] gives.
+positional fn is_of_type(l: &Lowered.Lowered, own: Core.Step, v: u32, type: Pir.Type) -> bool {
+  if not l.is_here(v) or l.unit(v) != l.unit(own.value) { return false }
+  if l.body.value(v).is == .constant { return l.range(v).within(Bounds.full(type.kind)) }
+  return l.class(v) == type
 }
 
 // Whether every number of [a] is within [all] once it is rounded.

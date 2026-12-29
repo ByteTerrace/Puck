@@ -1,0 +1,211 @@
+// puckc ask LanesOfProducts.times --code prints "vpmuldq ymm"
+// puckc ask LanesOfProducts.times --code --ran ran "vpmuldq ymm"
+// puckc ask LanesOfProducts.times_alone --code lacks "vpmuldq"
+// puckc ask LanesOfProducts.scaled --code prints "vpmuldq ymm"
+// puckc ask LanesOfProducts.widest --code prints "vpmuldq ymm"
+// puckc ask LanesOfProducts.past_widest --code lacks "vpmuldq"
+// puckc ask LanesOfProducts.past_widest --code --isa upper prints "vpmullq zmm"
+// puckc ask LanesOfProducts.times_unclaimed --code lacks "vpmuldq"
+// puckc ask LanesOfProducts.times_unclaimed --code --isa upper lacks "vpmullq"
+// puckc ask LanesOfProducts.held --code prints "vpaddq ymm"
+// puckc ask LanesOfProducts.held --code --ran ran "vpaddq ymm"
+// puckc ask LanesOfProducts.lowest --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfProducts.clamped --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfProducts.summed --code prints "vpaddq ymm"
+// puckc ask LanesOfProducts.most_short --code prints "vpmaxsd ymm"
+// puckc loops prints "a product of fixed-point numbers is not shown to fit a lane"
+// puckc loops prints "what is gathered hangs on the order of the turns"
+// puckc loops prints "a value has more than 64 bits"
+// Loops over products and bounded sums of fixed-point numbers in lanes give what their turns give one at a time. Each
+// loop that ends in `_alone` reads its rows at a number that no lanes can stand for, and so takes one turn after the
+// other.
+module LanesOfProducts
+
+positional fn times(to: &[fixed64], a: [fixed64 in -100..=100], b: [fixed64 in -100..=100]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] * b[i] }
+}
+
+positional fn times_alone(to: &[fixed64], a: [fixed64 in -100..=100], b: [fixed64 in -100..=100]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = a[i % n] * b[i % n] }
+}
+
+positional fn scaled(to: &[fixed64], a: [fixed64 in -100..=100], s: fixed64 in -4..=4) {
+  for i in 0..min(length(to), length(a)) { to[i] = a[i] * s }
+}
+
+// The furthest factors that a processor without AVX-512 takes: their steps are numbers of 32 bits with a sign.
+positional fn widest(to: &[fixed64], a: [fixed64 in -32767..=32767], b: [fixed64 in -32767..=32767]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] * b[i] }
+}
+
+positional fn widest_alone(to: &[fixed64], a: [fixed64 in -32767..=32767], b: [fixed64 in -32767..=32767]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = a[i % n] * b[i % n] }
+}
+
+positional fn past_widest(to: &[fixed64], a: [fixed64 in -32768..=32768], b: [fixed64 in -32768..=32768]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] * b[i] }
+}
+
+positional fn times_unclaimed(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] * b[i] }
+}
+
+// The exact sum may pass an end of the type, and the bound then gives the same as of a sum that stops there.
+positional fn held(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = clamp(a[i] + b[i], 0, 1) }
+}
+
+positional fn held_alone(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = clamp(a[i % n] + b[i % n], 0, 1) }
+}
+
+positional fn lowest(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = min(a[i] - b[i], 1) }
+}
+
+positional fn lowest_alone(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = min(a[i % n] - b[i % n], 1) }
+}
+
+positional fn clamped(to: &[fixed64], a: [fixed64]) {
+  for i in 0..min(length(to), length(a)) { to[i] = clamp(a[i], -1, 1) }
+}
+
+positional fn summed(a: [unit64 in -0.0005..=0.0005]) -> unit64 {
+  var sum: unit64 = 0
+  for i in 0..min(length(a), 64) { sum += a[i] }
+  return sum
+}
+
+positional fn most_short(a: [fixed32]) -> fixed32 {
+  var most: fixed32 = 0
+  for i in 0..length(a) { most = max(most, a[i]) }
+  return most
+}
+
+// Each turn rounds what was gathered so far, so no other order gives the same.
+positional fn gathered(a: [fixed64 in -100..=100], b: [fixed64 in -100..=100]) -> fixed64 {
+  var sum: fixed64 = 0
+  for i in 0..min(length(a), length(b)) { sum += a[i] * b[i] }
+  return sum
+}
+
+positional fn turned(to: &[unit64], a: [unit64], b: [unit64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] * b[i] }
+}
+
+// Nothing is claimed of the numbers, so in another order the sum could stop at another end.
+positional fn summed_as_it_is(a: [fixed64]) -> fixed64 {
+  var sum: fixed64 = 0
+  for i in 0..length(a) { sum += a[i] }
+  return sum
+}
+
+// A number from -100 to 100: its ends, 0, the steps whose products lie halfway between two, or any.
+positional fn small(seed: u64, k: u64) -> fixed64 in -100..=100 {
+  let mixed: u64 = wrap((seed + k * 0x9E3779B97F4A7C15) * 0xD6E8FEB86659FD93)
+  let pick = mixed >> 60
+  let ends = stack([6553600i64, -6553600, 0, 1, -1, 3, -3, 32768, -32768, 98304])
+  let any: i64 = wrap((mixed >> 7) % 13107201)
+  return clamp(from_raw(if pick < 10 then ends[pick] else any - 6553600), -100, 100)
+}
+
+// A stored number at an end of the type, around 0, or with any bits.
+positional fn drawn(seed: u64, k: u64) -> i64 {
+  let mixed: u64 = wrap((seed + k * 0x9E3779B97F4A7C15) * 0xD6E8FEB86659FD93)
+  let ends = stack([
+    0x7FFFFFFFFFFFFFFFi64, -0x7FFFFFFFFFFFFFFF, 0, 1, -1, 0x7FFFFFFFFFFFFFFE, -0x7FFFFFFFFFFFFFFE, 65536
+  ])
+  let pick = mixed >> 60
+  let any: i64 = wrap(mixed ^ (mixed << 29))
+  return if pick < 8 then ends[pick] else any
+}
+
+// Over every length from none to three blocks and what is left, on both targets.
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([fixed64 in -100..=100; 26])
+  let b = stack([fixed64 in -100..=100; 26])
+  for k in 0..26u64 {
+    a[k] = small(seed, k)
+    b[k] = small(seed, k + 100)
+  }
+  let x = stack([fixed64; 26])
+  let y = stack([fixed64; 26])
+  times(x[0..n], a[0..n], b[0..n])
+  times_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+  scaled(x[0..n], a[0..n], -0.5)
+  all(for k in 0..n { x[k] == a[k] * -0.5 })
+  var sum: fixed64 = 0
+  for k in 0..n { sum += a[k] * b[k] }
+  gathered(a[0..n], b[0..n]) == sum
+  times(x[0..n], a[0..n], b[0..n])
+  times_unclaimed(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+  past_widest(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+}
+
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([fixed64 in -32767..=32767; 26])
+  let b = stack([fixed64 in -32767..=32767; 26])
+  for k in 0..26u64 {
+    a[k] = clamp(from_raw(drawn(seed, k)), -32767, 32767)
+    b[k] = clamp(from_raw(drawn(seed, k + 100)), -32767, 32767)
+  }
+  let x = stack([fixed64; 26])
+  let y = stack([fixed64; 26])
+  widest(x[0..n], a[0..n], b[0..n])
+  widest_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+}
+
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([fixed64; 26])
+  let b = stack([fixed64; 26])
+  for k in 0..26u64 {
+    a[k] = from_raw(drawn(seed, k))
+    b[k] = from_raw(drawn(seed, k + 100))
+  }
+  let x = stack([fixed64; 26])
+  let y = stack([fixed64; 26])
+  held(x[0..n], a[0..n], b[0..n])
+  held_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+  lowest(x[0..n], a[0..n], b[0..n])
+  lowest_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+  clamped(x[0..n], a[0..n])
+  all(for k in 0..n { x[k] == clamp(a[k], -1, 1) })
+  var sum: fixed64 = 0
+  for k in 0..n { sum += a[k] }
+  summed_as_it_is(a[0..n]) == sum
+}
+
+property(seed: u64, n: u32 in 0..=64) {
+  let a = stack([unit64 in -0.0005..=0.0005; 64])
+  for k in 0..64u64 { a[k] = clamp(unit_from_raw(drawn(seed, k) >> 12), -0.0005, 0.0005) }
+  var sum: unit64 = 0
+  for k in 0..n { sum += a[k] }
+  summed(a[0..n]) == sum
+}
+
+property(seed: u64, n: u32 in 0..=40) {
+  let a = stack([fixed32; 40])
+  for k in 0..40u64 { a[k] = fixed32(from_raw(drawn(seed, k) >> 33)) }
+  var most: fixed32 = 0
+  for k in 0..n { most = max(most, a[k]) }
+  most_short(a[0..n]) == most
+}
+
+property(seed: u64) {
+  let a = stack([unit64; 4])
+  for k in 0..4u64 { a[k] = unit_from_raw(drawn(seed, k)) }
+  let x = stack([unit64; 4])
+  turned(x[0..4], a[0..4], a[0..4])
+  x[0] == a[0] * a[0]
+}

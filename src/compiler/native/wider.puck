@@ -20,12 +20,14 @@ import FourWords
 import Guards
 import Keeps
 import Lanewise
+import Lists
 import Paces
 import Pages
 import Pir
 import Purposes
 import Sidewise
 import StructCopies
+import Supplies
 
 const first_bytes: u64 = 1 << 20
 
@@ -45,6 +47,53 @@ export positional fn open(t: &Bench, by: &Pages.System) -> bool {
 
 /// Gives back all memory.
 export positional fn close(t: &Bench) { t.code.arena.close() }
+
+// What is done to the loops in front of the lanes. Returns whether a processor without AVX-512 gets other steps than
+// one with it.
+positional fn readies(
+  c: &Edited.Code,
+  f: Pir.Function,
+  masks: bool,
+  params: [Pir.Param],
+  loops: bool,
+  turns: bool,
+  stores: bool,
+) -> bool {
+  // Ahead of all that reads a loop: a question that no turn changes keeps it from lanes.
+  if loops { let _ = Guards.split(&c) }
+  // In front of the lanes, which may take the turns that ask nothing.
+  if turns { let _ = Drains.run(&c) }
+  // In code of a node too, where only what no other thread sees is kept.
+  return loops and stores and Keeps.run(&c, f.effect == .node, masks, params)
+}
+
+/// Adds to [to], whose room is [room], what [run] would find of each loop of [body], which shows the code of [f], on a
+/// processor with [features] ([Lanewise.judge]). [body] stays as it is. Returns `false` if there is no room.
+export positional fn judge(
+  t: &Bench,
+  features: Features.Features,
+  f: Pir.Function,
+  hides: bool,
+  body: &Pir.Body,
+  room: &Supplies.Supply,
+  to: &Lists.List(Lanewise.Judged),
+) -> bool {
+  if not any(for step in body.steps { step.op == .loop }) { return true }
+  let c = &t.code
+  Edited.renew(&c, &t.written)
+  c.room.open(&c.arena.source)
+  Edited.read(&c, &body)
+  if hides or f.effect == .node {
+    let why: Lanewise.Stays = if hides then .secret else .node
+    for at in c.order(0) { if c.step(at).op == .loop { room.push(&to, Lanewise.Judged(stays = why)) } }
+  } else {
+    let masks = Features.has(features, .avx512)
+    let stores = any(for step in body.steps { step.op == .store })
+    let _ = readies(&c, f, masks, body.params, true, true, stores)
+    Lanewise.judge(&c, masks, body.params, &room, &to)
+  }
+  return not Edited.is_short(&c) and not room.short
+}
 
 /// Has [body], which shows the code of [f], move as much at once as a processor with [features] can if it [widens], and
 /// has addresses go on by themselves. [hides] says that the function has to do with secrets. Returns `false` if there
@@ -73,12 +122,7 @@ export positional fn run(
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
   let widest: u32 in 32..=64 = if Features.has(features, .avx512) then 64 else 32
-  // Ahead of all that reads a loop: a question that no turn changes keeps it from lanes.
-  if loops { let _ = Guards.split(&c) }
-  // In front of the lanes, which may take the turns that ask nothing.
-  if turns { let _ = Drains.run(&c) }
-  // In code of a node too, where only what no other thread sees is kept.
-  if loops and stores and Keeps.run(&c, f.effect == .node, widest == 64, body.params) { t.differs = true }
+  if readies(&c, f, widest == 64, body.params, loops, turns, stores) { t.differs = true }
   if turns and Lanewise.run(&c, widest == 64, body.params) { t.differs = true }
   // Behind the lanes, which read each loop where it stands.
   if loops { let _ = Guards.lift(&c) }

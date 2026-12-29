@@ -202,6 +202,16 @@ ran. It needs x86-64 and a system that can stop behind each instruction, and els
 takes some µs and of each block the first 262144 are counted, so it takes a second or two for each block that comes
 there, and it says where one had more. It counts one thread, so it takes no world.
 
+### Loops in lanes
+
+`puckc loops <path>...` says how many loops of the code of these files run in
+[lanes](../compiler/native/lanewise.puck), and why the others take one turn after the other, with the step that has no
+lanes. It counts the loops of the made code, so one that was put into two callers counts twice, and leaves out the
+tests. `--isa upper` judges them for Zen 4.
+
+    puckc loops src/std
+    puckc loops worlds/nightshift
+
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
 
@@ -534,6 +544,9 @@ landing before did not have among those, or one more of a name, makes the group 
 list only has this noted. One that ran both ways for all its inputs before and does for some now is noted by name and
 is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
 that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
+
+`lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
+lanes. A program with fewer loops in lanes and more that stay than in the landing before is `BAD`.
 
 `worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
 A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until

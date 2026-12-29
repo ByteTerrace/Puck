@@ -126,12 +126,15 @@ export positional fn size_of(s: &Leaves.Work, v: u32) -> Size? {
   return if s.type_of(v).kind == .u128 then Size() else none
 }
 
-/// Works out the ranges of all values, where the function has a fixed-point number or divides. Else nothing asks.
+/// Works out the ranges of all values, where the function has a fixed-point number, divides or claims something of a
+/// vector. Else nothing asks.
 export positional fn work_out(s: &Leaves.Work) {
   s.lows = []
   s.highs = []
   if not any(for one in s.body.values { one.type.kind.sort() == .fixed })
-      and not any(for one in s.body.steps { one.op == .divide or one.op == .remainder or one.op == .whole_root }) {
+      and not any(for one in s.body.steps { one.op == .divide or one.op == .remainder or one.op == .whole_root })
+      // A product of two lanes of 8 bytes is one instruction where both are claimed to be short (`IselLanes`).
+      and not any(for one in s.body.steps { one.op == .prove and is_vector(&s, one) }) {
     return
   }
   s.lows = s.room.zeros(length(s.body.values))
@@ -151,6 +154,11 @@ export positional fn work_out(s: &Leaves.Work) {
     if step.results.count != 1 { continue }
     set(&s, step.results.at, made_by(&s, step))
   }
+}
+
+// Whether [step] gives a vector.
+positional fn is_vector(s: &Leaves.Work, step: Pir.Step) -> bool {
+  return step.results.count == 1 and s.type_of(step.results.at).lanes > 1
 }
 
 /// How far a number of [range] can be from 0.
