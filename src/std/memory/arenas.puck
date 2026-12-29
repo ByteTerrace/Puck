@@ -84,9 +84,11 @@ struct Past { base: ptr used: u64 ready: u64 most: u64 peak: u64 below: u64 }
 const head: u64 = (size(Past) + (aligned - 1)) / aligned * aligned
 
 /// Makes access to pages of a closed arena fault until the process ends, and to pages discarded by [reset] until taken
-/// again. Only for arenas from [open] and [root]. Call once before opening any. Copies of [by] share the reservations.
-/// Open and close on one thread. Returns `false` if the system gives no memory.
+/// again. Only for arenas from [open] and [root]. Call it before opening any; a further call changes nothing. Copies of
+/// [by] share the reservations. Open and close on one thread. Returns `false` if the system gives no memory.
 export fn guard(by: &Pages.System) -> bool {
+  // A second table would know nothing of the tails that the first one has.
+  if by.guard != null { return true }
   let at = by.reserve(Pages.step)
   if at == null { return false }
   let ready = by.commit(at = at, bytes = Pages.step)
@@ -924,6 +926,9 @@ example {
   s.guard == null and not s.strict
   keep_ranges(by = &s, at = address(slots), ready = true)
   s.guard == address(slots) and s.strict
+  // A further call keeps the table that there is, and asks the system for nothing.
+  guard(by = &s)
+  s.guard == address(slots) and s.reserved.all == Pages.Count()
 }
 
 example {
