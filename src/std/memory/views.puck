@@ -468,17 +468,13 @@ fn long_equal(a: [u8], b: [u8]) -> bool where length(a) > vector and length(a) =
   }
   if n >= chunk { return not differ(a = a[n - chunk..n], b = b[n - chunk..n]) }
   let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[n - vector..n]) ^ load(u64x4, b[n - vector..n]))
-  return joined(of = d) == 0
+  return d == 0
 }
 
 fn differ(a: [u8; chunk], b: [u8; chunk]) -> bool {
   let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[vector..]) ^ load(u64x4, b[vector..]))
-  return joined(of = d) != 0
+  return d != 0
 }
-
-// The bits of all four lanes in one word, which is 0 only if every lane is. The compiler makes one `ptest` of it and
-// the comparison with 0.
-fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
 
 /// Returns whether [a] and [b] have the same length and the same bytes, as a secret. It looks at every byte whatever
 /// the bytes are, so its time says how long the views are and nothing of what they hold. Write `a == b`: for two views
@@ -610,10 +606,10 @@ export fn is_zero(of: [u8]) -> bool {
     for k in 0..(n - 1) / chunk {
       let block = of[k * chunk..k * chunk + chunk]
       let all = load(u64x4, block) | load(u64x4, block[vector..])
-      if joined(of = all) != 0 { return false }
+      if all != 0 { return false }
     }
     let all = (if n >= chunk then load(u64x4, of[n - chunk..n]) else load(u64x4, of)) | load(u64x4, of[n - vector..n])
-    return joined(of = all) == 0
+    return all == 0
   }
   if n > size(u32x4) {
     return load(u64, of)

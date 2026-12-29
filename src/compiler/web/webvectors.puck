@@ -271,7 +271,19 @@ export positional fn across_packed(w: &WebDesk.Work, step: Pir.Step) {
       }
     }
     lanes_and { in_one(&w, a, kind, .v128_and, v) }
-    lanes_or { in_one(&w, a, kind, .v128_or, v) }
+    lanes_or {
+      if is_only_asked_for_any(&w, v) {
+        // Nobody asks which bits are set, only whether one is, and that is one instruction on the two halves as one.
+        w.get(w.slot_of(a, 0))
+        w.get(w.slot_of(a, 1))
+        w.op(.v128_or)
+        w.op(.v128_any_true)
+        if nth_size(kind) == 3 { w.op(.i64_extend_i32_u) }
+        w.set(w.slot_of(v, 0))
+      } else {
+        in_one(&w, a, kind, .v128_or, v)
+      }
+    }
     lanes_xor { in_one(&w, a, kind, .v128_xor, v) }
     lanes_upper { for half in 0..2 { upper_halves(&w, a, w.operand(step, 1), kind, half, v) } }
     lanes_zeros {
@@ -310,6 +322,22 @@ positional fn least_long(w: &WebDesk.Work, a: u32, kind: Kinds.Kind, v: u32) {
   }
   w.get(least)
   w.set(w.slot_of(v, 0))
+}
+
+// Whether every step that reads [v] only asks whether it is 0.
+positional fn is_only_asked_for_any(w: &WebDesk.Work, v: u32) -> bool {
+  for step in w.body.steps {
+    let reads = w.body.reads(step)
+    for k in 0..length(reads) {
+      if reads[k] != v { continue }
+      if step.op != .equal and step.op != .unequal { return false }
+      let other = reads[if k == 0 then 1 else 0] else { return false }
+      let made = w.body.steps[(w.body.values[other] else Pir.Value()).step] else { return false }
+      if made.op != .constant or made.results.at != other { return false }
+      if any(for number in (made.extra.view(w.body.numbers) else []) { number != 0 }) { return false }
+    }
+  }
+  return true
 }
 
 // What the instruction [code] gives of both halves of [a], and then of the halves of that, until one lane is left.

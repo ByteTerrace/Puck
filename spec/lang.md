@@ -1152,7 +1152,9 @@ bounds checks and rounding. Module declarations can shadow them.
 
 `v[k]` reads a lane. Prove the index in range (`R005`) or supply `else`.
 Write by name (`v.x = 3`, `N011`). Equality compares all lanes or members
-and can broadcast scalars (`v != 0`). A view in a struct value compares
+and can broadcast scalars (`v != 0`). So `v == 0` asks whether all lanes are 0 and `v != 0` whether any is not,
+`a != b` whether some lane differs, `any(a == b)` whether some lane is the same and `all(a != b)` whether none is.
+Each asks a `u64x4` or a `u32x4` as a whole, in a few instructions of the processor. A view in a struct value compares
 by length and contents, as on its own. Ordered vector comparisons need
 `all(a <= b)` or `any(a <= b)`.
 

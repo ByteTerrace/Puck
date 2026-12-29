@@ -591,6 +591,17 @@ positional fn across(w: &WebDesk.Work, step: Pir.Step) {
     WebVectors.widened(&w, step)
     return
   }
+  if step.op == .lanes_or {
+    // A `u32x4` is a number for each lane here.
+    let from = w.value_type(a)
+    w.get(w.slot_of(a, 0))
+    for k in 1..from.lanes {
+      w.get(w.slot_of(a, k))
+      w.op(if WebDesk.type_of(from.kind) == .i32 then .i32_or else .i64_or)
+    }
+    w.set(w.slot_of(step.results.at, 0))
+    return
+  }
   if step.op.within(.lanes_above, .lanes_squeeze) or step.op.within(.lanes_and, .lanes_spread) {
     w.refuse("this lane operation requires a 32-byte vector")
     return
