@@ -790,7 +790,7 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
   }
   if has_room(&w, &g, step) {
     w.open = sat(w.open + 1)
-    let done = threads(&w, &g, step, asks)
+    let done: Spans.Span? = threads(&w, &g, step, asks)
     w.open = sat(w.open - 1)
     if let made = done { return made }
   }
