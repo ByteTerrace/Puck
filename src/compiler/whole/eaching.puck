@@ -109,8 +109,15 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       let arguments = m.room.joined(["check\0--each\0--worker\0", path, "\0", held, "--cores\0", "1\0"])
       pool.hand_exactly(&m, arguments, m.room.joined([folder, "/", m.room.decimal(k), ".txt"]), 1, none)
     }
+    // Whoever asks for the end means all the programs, and one that was not checked says nothing.
+    var is_cut = false
     for k in 0..own.count {
-      let _ = pool.until_over(&m, k)
+      let is_there = pool.until_over(&m, k)
+      if not is_there or Os.times_asked() != 0 {
+        pool.stop()
+        is_cut = true
+        break
+      }
       let one = pool.jobs.get(k) else { break }
       var said = pool.text_of(&m, k)
       if says(said, Sourcing.untold) { wrap(halves += 1) }
@@ -155,9 +162,12 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
         Shell.say("\n")
       }
     }
-    if not pool.finish(&m) { wrap(wrong += 1) }
+    let is_whole = not is_cut and pool.finish(&m)
     let _ = m.remove_all(folder)
     Shell.remove_folder(root)
+    if not is_whole {
+      return Checkouts.refuse(first = "ended before every program was checked", second = "", third = "")
+    }
   }
   if not json {
     if wrong == 0 and unread != 0 {

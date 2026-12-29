@@ -288,7 +288,7 @@ positional fn play_replays(
   pool.open(&m)
   for tape in tapes.used() {
     if tape.goes_on { continue }
-    let own = m.room.joined([Paths.name_of(tape.folder), "-", Paths.name_of(tape.file)])
+    let own = tape_name(&m, tape.folder, tape.file)
     for n in 0..ways {
       let form = replayed_form(n)
       let place = m.room.joined([out, "/replays/", way_name(form), "/", own])
@@ -326,6 +326,21 @@ positional fn play_replays(
     Shell.say(if ways == 1 then "\n" else " and as both forms of WebAssembly\n")
   }
   return is_good
+}
+
+// What the replay [file] of the world in [folder] is called among all replays, for its store and for what its runs say.
+// Two files have two names, also two of one name in folders of one world: their runs go side by side.
+positional fn tape_name(m: &Shell.Shell, folder: [u8], file: [u8]) -> [u8] {
+  return m.room.joined([Paths.name_of(folder), file[length(folder)..] else ""])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  tape_name(&m, "w/marks", "w/marks/night.replay") == "marks/night.replay"
+  tape_name(&m, "w/marks", "w/marks/late/night.replay") == "marks/late/night.replay"
 }
 
 // Holds the runs of the replay [file], which are the jobs of [pool] from [first] on, one for each of [ways], to what it

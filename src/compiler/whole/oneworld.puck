@@ -89,7 +89,7 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
   pool.open(&m)
   for one in parts.used() {
     Shell.remove(wrong_file(&m, home, one.text))
-    let log = m.room.joined([Apart.said_folder(&m, home), "/one-", part_name(&m, one.text), ".txt"])
+    let log = m.room.joined([Apart.said_folder(&m, home), "/one-", part_name(&m, home, one.text), ".txt"])
     let words: [[u8]] = ["states", CommandLine.opt_states_part.name, one.text, CommandLine.opt_in.name, home]
     pool.hand(&m, words, log, Apart.few_cores, none)
   }
@@ -107,7 +107,7 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
     if pool.exit_of(k) != 0 {
       is_good = false
       // A part that ends so has said what is wrong, unless it died.
-      if count == 0 { let _ = wrong.add(&m, ["`puckc states` did not come to its end with ", part_name(&m, one.text)]) }
+      if count == 0 { let _ = wrong.add(&m, ["`puckc states` did not come to its end with ", part_name(&m, home, one.text)]) }
     }
     m.arena.reset(mark)
     wrap(k += 1)
@@ -115,15 +115,29 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
   return pool.finish(&m) and is_good
 }
 
-// What the part [name] is called among the others, fit for the name of a file.
-positional fn part_name(m: &Shell.Shell, name: [u8]) -> [u8] {
+// What the part [name] is called among the others, a path for its files and its store. Two parts have two names: a
+// replay keeps its whole path below `worlds/` of [home].
+positional fn part_name(m: &Shell.Shell, home: [u8], name: [u8]) -> [u8] {
+  if Texts.ends_with(text = name, end = replay_end) {
+    return m.room.joined(["tapes/", name[(length(home) + length("/") + length(worlds_below))..] else name])
+  }
   let above = Paths.name_of(Paths.folder_of(name))
   return if above == "" then name else m.room.joined([above, "-", Paths.name_of(name)])
 }
 
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  part_name(&m, "h", "table") == "table" and part_name(&m, "h", "worlds/harbor") == "worlds-harbor"
+  part_name(&m, "h", "h/worlds/marks/night.replay") == "tapes/marks/night.replay"
+  part_name(&m, "h", "h/worlds/a/late/night.replay") != part_name(&m, "h", "h/worlds/b/late/night.replay")
+}
+
 // Where the part [name] leaves what it found wrong.
 positional fn wrong_file(m: &Shell.Shell, home: [u8], name: [u8]) -> [u8] {
-  return m.room.joined([home, "/out/one/", part_name(&m, name), ".wrong"])
+  return m.room.joined([home, "/out/one/", part_name(&m, home, name), ".wrong"])
 }
 
 /// Tries the part [name] of [holds] with the worlds of the checkout at [home], and leaves what is wrong for the process
@@ -136,7 +150,7 @@ export positional fn try_part(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8],
       else if name == wakes_part then wakes(&m, &wrong, home, out)
       else if name == undone_part then undone(&m, &wrong, home, out)
       else if Texts.ends_with(text = name, end = replay_end)
-      then replayed(&m, &wrong, name, m.room.joined([out, "/", part_name(&m, name)]))
+      then replayed(&m, &wrong, name, m.room.joined([out, "/", part_name(&m, home, name)]))
       else if Texts.starts_with(text = name, front = worlds_below)
       then plays(&m, &wrong, m.room.joined([home, "/", name]), m.room.joined([out, "/", Paths.name_of(name)]))
       else wrong.add(&m, ["`", name, "` is no part of `puckc states`\n"])
