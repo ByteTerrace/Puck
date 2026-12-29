@@ -19,6 +19,7 @@ import Conventions
 import Emitted
 import Encode
 import Features
+import FlagJumps
 import Handmade
 import Isel
 import KnownWays
@@ -112,6 +113,7 @@ export positional fn compile(w: &Isel.Work, m: &Pir.Module, outside: bool, from:
   if s.fault != .none { return }
   Lir.drop_unread(&s.code, &s.room)
   if not s.hides { KnownWays.take(&s.code, &s.room) }
+  if not s.hides { FlagJumps.take(&s.code, &s.room) }
   if s.chip == .x64 {
     Operands.take(&s.code, &s.room)
     Carries.take(&s.code, &s.room, s.features)

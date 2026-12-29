@@ -147,6 +147,7 @@ const ru_nivcsw_at = 136
 const perf_event_attr_bytes = 64                 // PERF_ATTR_SIZE_VER0
 const perf_attr_size_at = 4
 const perf_attr_config_at = 8
+const perf_attr_read_format_at = 32
 const perf_attr_flags_at = 40
 const perf_page_index_at = 12
 const perf_page_capabilities_at = 40
@@ -156,6 +157,15 @@ const cap_user_rdpmc = 4
 const perf_pinned = 4
 const perf_exclude_kernel = 0x20
 const perf_exclude_hv = 0x40
+// It counts nothing until a program begins in the thread, and goes on in all that this one starts.
+const perf_disabled = 1
+const perf_inherit = 2
+const perf_enable_on_exec = 0x1000
+const perf_type_hardware = 0
+const perf_count_instructions = 1
+// A read gives behind the count for how long the event was to count, and for how long it did.
+const perf_format_times = 3
+const perf_read_bytes = 24
 
 // Flags and modes that more than one call takes.
 const new_flags = o_creat | o_excl | o_wronly | o_cloexec
@@ -1266,19 +1276,51 @@ export fn thread_moves() -> u64 {
   return wrap(faults + wrap(load(u64, usage + ru_nvcsw_at) + load(u64, usage + ru_nivcsw_at)))
 }
 
-/// Has the processor count an event for this thread, in its own code and not in that of the system. [kind] and [event]
-/// are those of `perf_event_open`: 0 with the number of an event that the kernel knows, or 4 with the code that the
-/// processor has for one. Returns the address of what [counter_number] reads, or null where the system does not let it.
-/// It counts until the process ends.
-export fn open_counter(kind: u32, event: u64) -> ptr {
+// Opens an event of this thread in no group, whatever processor it runs on, without what the kernel and a hypervisor do.
+// Returns its descriptor, which is negative where the system does not let it.
+fn event_of(kind: u32, event: u64, times: u64, flags: u64) -> i64 {
   let asked = stack(perf_event_attr_bytes)
   Bytes.fill(to = asked, value = 0, count = perf_event_attr_bytes)
   store(u32, asked, kind)
   store(u32, asked + perf_attr_size_at, perf_event_attr_bytes)
   store(u64, asked + perf_attr_config_at, event)
-  store(u64, asked + perf_attr_flags_at, perf_pinned | perf_exclude_kernel | perf_exclude_hv)
-  // This thread, on any processor, in no group.
-  let file = sys_syscall(nr_perf_event_open, asked, 0, -1, -1, perf_flag_fd_cloexec)
+  store(u64, asked + perf_attr_read_format_at, times)
+  store(u64, asked + perf_attr_flags_at, flags | perf_exclude_kernel | perf_exclude_hv)
+  return sys_syscall(nr_perf_event_open, asked, 0, -1, -1, perf_flag_fd_cloexec)
+}
+
+/// Has the processor count the instructions of the programs that this thread starts from now on, and of what those
+/// start, in their own code and not in that of the system. Returns what [instructions_of] takes, or 0 where the system
+/// does not let it.
+export fn count_started() -> u64 {
+  let file = event_of(
+    kind = perf_type_hardware,
+    event = perf_count_instructions,
+    times = perf_format_times,
+    flags = perf_disabled | perf_inherit | perf_enable_on_exec,
+  )
+  return handle(descriptor = wrap(i32(file)))
+}
+
+/// Ends the count [counter] of [count_started], once the programs have ended. Returns how many instructions they took,
+/// or `none` if nothing ran or the processor did not count all the time.
+export fn instructions_of(counter: u64) -> u64? {
+  let told = stack(perf_read_bytes)
+  let got = sys_read(fd = fd(of = counter), bytes = told, count = perf_read_bytes)
+  sys_close(fd = fd(of = counter))
+  if got != perf_read_bytes { return none }
+  // Where more events are asked for than the processor has counters they take turns, and the count lacks the others' time.
+  let wanted = load(u64, told + 8)
+  let had = load(u64, told + 16)
+  return if had == 0 or had != wanted then none else load(u64, told)
+}
+
+/// Has the processor count an event for this thread, in its own code and not in that of the system. [kind] and [event]
+/// are those of `perf_event_open`: 0 with the number of an event that the kernel knows, or 4 with the code that the
+/// processor has for one. Returns the address of what [counter_number] reads, or null where the system does not let it.
+/// It counts until the process ends.
+export fn open_counter(kind: u32, event: u64) -> ptr {
+  let file = event_of(kind = kind, event = event, times = 0, flags = perf_pinned)
   if file < 0 { return null }
   let page = sys_mmap(
     address = null,

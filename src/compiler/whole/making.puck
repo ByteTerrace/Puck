@@ -1122,9 +1122,9 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
     if is_shown { h.room.push(&exports, WebTarget.Export(name = found, symbol = f.name)) }
   }
   let made = stack(WebTarget.Made)
-  if not WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made) {
-    return said(&h, "", &told)
-  }
+  let is_written = WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made)
+      and WebModules.holds(&by, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told)
+  if not is_written { return said(&h, "", &told) }
   h.image = made.bytes
   return true
 }

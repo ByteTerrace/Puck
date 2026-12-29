@@ -1,17 +1,21 @@
 /// Reads a module of WebAssembly back into PIR, so that a machine without a browser can run what [WebTarget] wrote: the
 /// x86 back end makes machine code of it. `puckc check` can try every block that way, and `puckc states` plays the
-/// worlds on images that went through WebAssembly.
+/// worlds on images that went through WebAssembly. Whatever is written for a page is read too ([holds]), so that a
+/// fault of the writer is told where the module is made and not by the browser of a player.
 ///
 /// It holds the sections to the rules of the specification (WebAssembly 3.0, chapters 3 and 5), and [WebReader] the
 /// functions. What a browser would refuse is refused here, and so is what this compiler never writes.
 module WebModules
+import Arenas
 import Edited
 import Graphs
 import Integers
 import Lists
 import Merged
 import ModuleHeads
+import Pages
 import Pir
+import Purposes
 import Readers
 import Sorts
 import Spans
@@ -216,6 +220,22 @@ export positional fn read(
   told: &Texts.Writer,
 ) -> bool {
   let w = stack(WebReader.Work)
+  return take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &told)
+}
+
+// [read], where [w] says whether the module is wanted or only the answer.
+positional fn take(
+  w: &WebReader.Work,
+  room: &Supplies.Supply,
+  c: &Edited.Code,
+  to: &Edited.Written,
+  bytes: [u8],
+  names: [[u8]],
+  of: &Pir.Module,
+  ranges: [Spans.Span],
+  m: &Pir.Module,
+  told: &Texts.Writer,
+) -> bool {
   m.name = Merged.symbol_in(&room, &m, Pir.text(of = &of, symbol = of.name))
   let b = stack(Readers.Reader(rest = bytes))
   w.must(b.take(length(WebBytes.first_bytes)) == WebBytes.first_bytes, "missing WebAssembly header")
@@ -247,7 +267,7 @@ export positional fn read(
   w.must(parts.exports.count == length(names), "the exported functions differ from the declaration")
   if w.refusal == "" { read_code(&w, &room, &c, &to, &m, names, ranges, &parts) }
   if room.short or c.room.short or c.rows.short {
-    told.write("out of memory checking WebAssembly")
+    told.write(no_memory)
     return false
   }
   if w.refusal == "" { return true }
@@ -262,6 +282,46 @@ export positional fn read(
   told.write(". Report with the smallest failing program")
   return false
 }
+
+/// Whether a browser takes the module of WebAssembly [bytes], which was written of [of] and shows [exports] functions,
+/// with something in its constants at each of [ranges] ([WebTarget.ranges]). If not, [told] says what is wrong
+/// ([read]). What it reads is given back, so it takes its memory from [by].
+export positional fn holds(
+  by: &Pages.System,
+  bytes: [u8],
+  exports: u64,
+  of: &Pir.Module,
+  ranges: [Spans.Span],
+  told: &Texts.Writer,
+) -> bool {
+  let c = stack(Edited.Code)
+  let kept = stack(Arenas.Arena)
+  let is_open = c.arena.open(by = &by, first = 1 << 22) and kept.open(by = &by, first = 1 << 22)
+  var is_right = false
+  if is_open {
+    c.arena.count_as(u32(Purposes.Purpose.making))
+    kept.count_as(u32(Purposes.Purpose.making))
+    let room = stack(Supplies.Supply)
+    room.open(&kept.source)
+    c.room.open(&c.arena.source)
+    c.rows.open(&kept.source)
+    // Nobody asks for them again, so each only needs a name of its own.
+    let names: &[[u8]] = room.zeros(exports)
+    for k in 0..length(names) { names[k] = room.joined(["export ", room.decimal(k)]) }
+    let to = stack(Edited.Written)
+    let m = stack(Pir.Module)
+    let w = stack(WebReader.Work)
+    w.only_judges = true
+    is_right = take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &told)
+  } else {
+    told.write(no_memory)
+  }
+  c.arena.close()
+  kept.close()
+  return is_right
+}
+
+const no_memory: [u8] = "out of memory checking WebAssembly"
 
 positional fn put_bytes(room: &Supplies.Supply, m: &Pir.Module, name: [u8], bytes: [u8], count: u32) -> u32 {
   let symbol = Merged.symbol_in(&room, &m, name)
@@ -415,6 +475,7 @@ positional fn put_export(
   c.renew(&to)
   let f = w.functions.get(at) else WebReader.Function()
   w.must(at >= w.others and at < w.first_twin, "an export names a function outside this module")
+  if w.only_judges { return }
   let made = stack(Pir.Function)
   made = Pir.begin(of = &m)
   made.name = Merged.symbol_in(&room, &m, name)

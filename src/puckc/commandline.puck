@@ -581,6 +581,13 @@ export const opt_keep_states: CommandLines.Option = CommandLines.Option(
   kind = .text,
   says = "Say why the layout of states changed with intent, and have `states` write what it expects anew.",
 )
+export const opt_moved: CommandLines.Option = CommandLines.Option(
+  name = "--moved",
+  value = "<world=why>",
+  kind = .assignment,
+  multiple = true,
+  says = "Say why a tick of this world takes 1 percent more instructions than before, or it is BAD.",
+)
 export const opt_land_part: CommandLines.Option = CommandLines.Option(
   name = "--part",
   value = "<word>",
@@ -1055,7 +1062,7 @@ export positional fn with_command(
       details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
       least = 1,
       most = 1,
-      options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_land_part],
+      options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_land_part],
     ))
     return does(command = command, shared = shared)
   }
@@ -1492,6 +1499,8 @@ example {
   accepts("plant", ["a"])
   accepts("seed", [])
   accepts("land", ["140", "--only", "cases", "--only", "links"]) and not accepts("land", [])
+  accepts("land", ["140", "--moved", "a=more stars", "--moved", "b=c"])
+      and not accepts("land", ["140", "--moved", "a="])
   accepts("worktree", ["a", "--remove"])
   accepts("mcp", ["--tool-timeout", "60"])
   accepts("measure", ["A.x", "--layouts", "1"])

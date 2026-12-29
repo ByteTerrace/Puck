@@ -24,29 +24,30 @@ export enum Group: u8 {
   old_cases = 4
   explain = 5
   worlds_1 = 6
-  worlds_check = 7
-  web_link = 8
-  web_compose = 9
-  systemtrials = 10
-  hold = 11
-  kept = 12
-  format = 13
-  links = 14
-  covered = 15
-  worlds_8 = 16
-  own = 17
-  own_web = 18
-  programs = 19
-  scribble = 20
-  states = 21
-  pages = 22
+  worlds_counted = 7
+  worlds_check = 8
+  web_link = 9
+  web_compose = 10
+  systemtrials = 11
+  hold = 12
+  kept = 13
+  format = 14
+  links = 15
+  covered = 16
+  worlds_8 = 17
+  own = 18
+  own_web = 19
+  programs = 20
+  scribble = 21
+  states = 22
+  pages = 23
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
-  .seed, .cases, .std_web, .passes, .old_cases, .explain, .worlds_1, .worlds_check, .web_link, .web_compose,
-  .systemtrials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .own_web, .programs, .scribble, .states,
-  .pages
+  .seed, .cases, .std_web, .passes, .old_cases, .explain, .worlds_1, .worlds_counted, .worlds_check, .web_link,
+  .web_compose, .systemtrials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .own_web, .programs, .scribble,
+  .states, .pages
 ]
 
 /// What a group is: its name as `--only` and the table say it, the group that has to be over before it starts, if one
@@ -130,6 +131,15 @@ export const rows: [Row; Group] = [
     "worlds.txt w",
     "the digests, and where they differ the text of the states, which has to be the same",
     "a world that does not run, or whose state itself differs"
+  ),
+  worlds_counted = (
+    "worlds-counted",
+    .worlds_1,
+    2,
+    "run of each world for a minute of its ticks on one core, whose instructions the processor counts, two at a time",
+    "worlds-counted.txt",
+    "the instructions of a tick, with both numbers of each world that takes 1 percent more or less",
+    "a world that takes 1 percent more without a reason (`--moved`), one that does not run or has no count beside others that have, or no counter where the landing before had one"
   ),
   worlds_check = (
     "worlds-check",
@@ -1090,6 +1100,207 @@ example {
   let held = stack(Lists.List(u8))
   put_holds(&room, "a, holds 0f3a\nit holds nothing, holds 12, x", &held)
   held.used() == "holds 0f3a holds 12 "
+}
+
+/// What `worlds-counted` keeps where the system gives a program no count.
+export const no_counter: [u8] = "no counter\n"
+
+// What a landing kept of one world: `<name> <ticks> <instructions of a tick> holds <digest> ..`, with a word in place of
+// a number that is not there, and behind it [reason_front] and the reason that [put_moves] was given for the world.
+struct Counted { name: [u8] = "" ticks: [u8] = "" count: u64? = none held: [u8] = "" }
+
+const reason_front: [u8] = " moved: "
+
+positional fn counted_of(line: [u8]) -> Counted {
+  let own = line[0..min(Texts.find(text = line, part = reason_front) else length(line), length(line))]
+  let name = Texts.nth_part(own, ' ', 0)
+  let ticks = Texts.nth_part(own, ' ', 1)
+  let count = Texts.nth_part(own, ' ', 2)
+  let held = own[min(length(name) + length(ticks) + length(count) + 3, length(own))..]
+  return Counted(name = name, ticks = ticks, count = Texts.parse_u64(text = count), held = Texts.trimmed(held))
+}
+
+// The line of the world [name] in [lines], or `none`.
+positional fn counted_in(lines: [u8], name: [u8]) -> Counted? {
+  let r = stack(Texts.Cursor(rest = lines))
+  while r.rest != "" bound greatest(u32) {
+    let one = counted_of(r.read_part('\n'))
+    if one.name == name { return one }
+  }
+  return none
+}
+
+// The reason for the world [name] in the lines `<world>=<why>` of [reasons], or nothing.
+positional fn reason_of(reasons: [u8], name: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = reasons))
+  while r.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = r.read_part('\n')))
+    if line.read_part('=') == name { return line.rest }
+  }
+  return ""
+}
+
+// By how many hundredths a count has to move for its world to be named. Two counts of one build differ by less than a
+// thousandth.
+const moved_from: u64 = 1
+
+/// What the counts of two landings say.
+export struct Moves {
+  more: Lists.List(u8)   /// Each world that takes 1 percent more without a reason, with both numbers, one in a line.
+  /// The other worlds that moved so far, each world that cannot be compared, and each reason for nothing.
+  told: Lists.List(u8)
+  kept: Lists.List(u8)   /// The lines of now, with the reasons of those that moved.
+  both: u64 = 0          /// How many worlds were compared.
+}
+
+/// Puts into [to] what moved from the counts [before] of the landing [landing] to those of [now]. [reasons] has a line
+/// `<world>=<why>` for each world whose move is answered. A world whose state is another too did other work, which the
+/// line says beside the factor and does not judge.
+export positional fn put_moves(
+  room: &Supplies.Supply,
+  before: [u8],
+  now: [u8],
+  landing: [u8],
+  reasons: [u8],
+  to: &Moves,
+) {
+  let answered = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = now))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    let one = counted_of(line)
+    if one.name == "" { continue }
+    let earlier = counted_in(before, one.name) else Counted()
+    let move = move_of(&room, earlier, one, landing)
+    let why = if move.is_move then reason_of(reasons, one.name) else ""
+    room.push_all(&to.kept, line)
+    if why != "" {
+      room.push_all(&to.kept, room.joined([reason_front, why]))
+      room.push_all(&answered, room.joined([one.name, "\n"]))
+    }
+    room.push(&to.kept, '\n')
+    if move.is_compared { sat(to.both += 1) }
+    if move.said == "" { continue }
+    if move.is_more and why == "" {
+      room.push_all(&to.more, room.joined([move.said, "\n"]))
+    } else {
+      room.push_all(&to.told, room.joined([move.said, if why == "" then "" else ": ", why, "\n"]))
+    }
+  }
+  let lines = stack(Texts.Cursor(rest = before))
+  while lines.rest != "" bound greatest(u32) {
+    let one = counted_of(lines.read_part('\n'))
+    if one.name == "" or counted_in(now, one.name) != none { continue }
+    room.push_all(&to.told, room.joined([one.name, " was in t", landing, " and is not here\n"]))
+  }
+  let given = stack(Texts.Cursor(rest = reasons))
+  while given.rest != "" bound greatest(u32) {
+    let name = Texts.nth_part(given.read_part('\n'), '=', 0)
+    if name == "" or has_line(answered.used(), name) { continue }
+    room.push_all(&to.told, room.joined(["`--moved ", name, "` answers nothing: no such world moved\n"]))
+  }
+}
+
+// What became of the count of one world: what is said of it, or nothing.
+struct Move { said: [u8] = "" is_compared: bool = false is_move: bool = false is_more: bool = false }
+
+positional fn move_of(room: &Supplies.Supply, earlier: Counted, one: Counted, landing: [u8]) -> Move {
+  let count = one.count else {
+    let there: [u8] = if earlier.count == none then " and none in t" else " and one in t"
+    return Move(said = room.joined([one.name, " has no count here", there, landing]))
+  }
+  let was = earlier.count else { return Move(said = room.joined([one.name, " has no count in t", landing])) }
+  // Later ticks of a world can cost more than its first ones, so only the same ones are held against each other.
+  if one.ticks != earlier.ticks {
+    return Move(
+      said = room.joined([one.name, " was counted for ", earlier.ticks, " ticks in t", landing, ", not ", one.ticks]),
+    )
+  }
+  let apart = if count > was then count - was else was - count
+  if u128(apart) * 100 < u128(was) * moved_from or apart == 0 { return Move(is_compared = true) }
+  // In thousandths, to the nearest.
+  let factor = (u128(count) * 1000 + was / 2) / max(was, 1)
+  let state: [u8] = if one.held == earlier.held then "" else ", its state is another"
+  let said = room.joined(
+    [
+      one.name,
+      " ",
+      one.ticks,
+      " ",
+      room.decimal(was),
+      " -> ",
+      room.decimal(count),
+      " x",
+      Texts.decimal_steps(factor, 3, stack([u8; Texts.longest_number])),
+      state
+    ],
+  )
+  return Move(said = said, is_compared = true, is_move = true, is_more = count > was)
+}
+
+// Landing 138 against 137 on Zen 4: `meadow` and `harbor` are losses that no other group told. Their states are
+// others too, which must not hide them.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let before: [u8] = room.joined([
+    "harbor 3600 2097634 holds 1a\n",
+    "meadow 3600 569778 holds 2b\n",
+    "pinball 3600 1160749 holds 3c\n",
+    "shoal 3600 12050 holds 4d\n",
+  ])
+  let now: [u8] = room.joined([
+    "harbor 3600 2321442 holds 1f\n",
+    "meadow 3600 2297781 holds 2f\n",
+    "pinball 3600 1159590 holds 3f\n",
+    "shoal 3600 12210 holds 4d\n",
+  ])
+  let told = stack(Moves)
+  put_moves(&room, before, now, "137", "", &told)
+  told.both == 4 and told.told.count == 0 and told.kept.used() == now
+  told.more.used() == room.joined([
+        "harbor 3600 2097634 -> 2321442 x1.107, its state is another\n",
+        "meadow 3600 569778 -> 2297781 x4.033, its state is another\n",
+        "shoal 3600 12050 -> 12210 x1.013\n",
+      ])
+  // A reason answers one world, is kept beside its count, and does not count as a part of the state.
+  let other = stack(Moves)
+  put_moves(&room, before, now, "137", "meadow=its layouts are text\npinball=x\n", &other)
+  other.more.used() == room.joined([
+        "harbor 3600 2097634 -> 2321442 x1.107, its state is another\n",
+        "shoal 3600 12050 -> 12210 x1.013\n",
+      ])
+  other.told.used() == room.joined([
+        "meadow 3600 569778 -> 2297781 x4.033, its state is another: its layouts are text\n",
+        "`--moved pinball` answers nothing: no such world moved\n",
+      ])
+  let next = stack(Moves)
+  put_moves(&room, other.kept.used(), now, "138", "", &next)
+  next.both == 4 and next.more.count == 0 and next.told.count == 0
+}
+
+// A world that takes less is told, from the first hundredth on, and so is each that has no two counts of the same ticks.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let told = stack(Moves)
+  let before: [u8] = "a 9 1000 x\nb 9 1000 x\nc 9 1000 x\nd 9 none x\ne 9 7 x\ng 8 1 x\nh 9 none x\ni 9 1000 x\n"
+  let now: [u8] = "a 9 990 x\nb 9 1009 x\nc 9 none x\nd 9 5 x\nf 9 6 x\ng 9 5 x\nh 9 none x\ni 9 1010 x\n"
+  put_moves(&room, before, now, "1", "", &told)
+  told.both == 3 and told.more.used() == "i 9 1000 -> 1010 x1.010\n"
+  told.told.used() == room.joined([
+        "a 9 1000 -> 990 x0.990\n",
+        "c has no count here and one in t1\n",
+        "d has no count in t1\n",
+        "f has no count in t1\n",
+        "g was counted for 8 ticks in t1, not 9\n",
+        "h has no count here and none in t1\n",
+        "e was in t1 and is not here\n",
+      ])
 }
 
 /// A failure of a check without its line and its column, which move with each edit: the file and what is said of it, or

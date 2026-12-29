@@ -133,6 +133,20 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
   if seed_by != "" and not Landings.is_chosen(chosen, .seed) { of.program = m.whole(m.room.copy(seed_by)) }
   of.cache = m.room.joined([home, "/out/cache-", name])
   of.keeps = m.room.copy(CommandLines.value(&typed, CommandLine.opt_keep_states) else "")
+  let answers = stack(Lists.List(u8))
+  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
+    let answer = CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else ""
+    if any(for c in answer { c == '\n' }) {
+      let _ = Checkouts.refuse(
+        first = "a reason of `--moved` is one line, which is kept beside the count",
+        second = "",
+        third = "",
+      )
+      return false
+    }
+    m.room.push_all(&answers, m.room.joined([answer, "\n"]))
+  }
+  of.moved = answers.used()
   of.chosen = chosen
   of.is_partial = times != 0
   return true
@@ -155,6 +169,10 @@ positional fn part_words(
   let seed_by = CommandLines.value(&typed, CommandLine.opt_seed_by) else ""
   if seed_by != "" { m.room.push_all(&to, stack(["--seed-by", m.whole(m.room.copy(seed_by))])) }
   if of.keeps != "" { m.room.push_all(&to, stack(["--keep-states", of.keeps])) }
+  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
+    m.room.push(&to, "--moved")
+    m.room.push(&to, CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else "")
+  }
 }
 
 // The same as one text, for the process that does all behind the seed, which has the cores that this command was told.
@@ -349,6 +367,7 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     old_cases { LandingTrials.under_old_seed(&m, &of, &t) }
     explain { explained(&m, &of, &t) }
     worlds_1 { LandingWorlds.on_one_core(&m, &of, &t) }
+    worlds_counted { LandingWorlds.instructions_counted(&m, &of, &t) }
     worlds_check { LandingWorlds.checked(&m, &of, &t) }
     web_link { LandingWorlds.web_images(&m, &of, &t) }
     web_compose { LandingWorlds.composed(&m, &of, &t) }

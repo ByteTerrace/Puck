@@ -9,6 +9,7 @@ import Bounds
 import Collisions
 import Core
 import Edges
+import Grammar
 import Proven
 import Secrecies
 import Spans
@@ -354,13 +355,12 @@ positional fn idle_stops(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.
     if range.is_empty() or not range.within(Bounds.full(kind)) { continue }
     let argument = s.first(s.part(node, 1))
     let around = s.tree.parent(node)
-    // `sat(x += e)` is a statement, and `x += e` is one without it. In an expression brackets may have to stay.
+    // `sat(x += e)` is a statement, and `x += e` is one without it.
     let is_statement = s.kind(around) == .Assign and s.first(around) == node
-    let inner = s.kind(s.first(argument))
     s.tell(
       .T019,
       node,
-      if not is_statement and (inner == .Binary or inner == .Unary)
+      if not is_statement and needs_brackets(&s, node, s.first(argument))
           then "This never leaves its type\nhelp: Leave out `sat`.\nfix: ({a})"
           else "This never leaves its type\nhelp: Leave out `sat`.\nfix: {a}",
       s.tree.text_of(argument),
@@ -368,6 +368,32 @@ positional fn idle_stops(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.
     )
     Said.soften(&s.book)
   }
+}
+
+// Whether the operands [inner] of the call [node] need brackets of their own once they stand in its place. The operators
+// of a sum bind more tightly than one that compares or joins, and beside any other one brackets say what is meant.
+positional fn needs_brackets(s: &Subjects.Subject, node: u32, inner: u32) -> bool {
+  if s.kind(inner) != .Binary and s.kind(inner) != .Unary { return false }
+  // Outside of brackets a line can end where an operand does.
+  if any(for letter in s.tree.text_of(inner) { letter == '\n' }) { return true }
+  let around = s.tree.parent(node)
+  if s.kind(around) == .Unary or s.kind(around) == .Select or s.kind(around) == .Element {
+    return s.first(around) == node
+  }
+  if s.kind(around) != .Binary { return false }
+  // In `x += e` the sum has `e` as its last part, and that ends with the line.
+  if s.tree.adds(s.tree.parent(around)) and s.first(around) != node { return false }
+  let outside = level_of(&s, around)
+  return s.kind(inner) == .Unary
+      or outside == 0
+      or outside > Grammar.compares
+      or level_of(&s, inner) <= Grammar.compares
+}
+
+// How tightly the operator of the node [node] binds, or 0 where it has none.
+positional fn level_of(s: &Subjects.Subject, node: u32) -> u32 {
+  let at = s.tree.own_token(node) else { return 0 }
+  return Grammar.precedence(kind = s.tree.tokens.token(at).kind, word = s.tree.tokens.text(at))
 }
 
 // Tells each division that is of more than one word only because a decimal in its divisor is no binary fraction, at

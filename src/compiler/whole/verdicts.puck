@@ -28,7 +28,12 @@
 /// **What comes from the other side.** One thing that a module learns reaches those that do not name it: how the
 /// members of a struct of another module hang on each other ([Summaries.Lies]), since from then on whoever has such a
 /// struct has to end them in that order. So each source has beside its verdict what it learned of the types of others,
-/// and a verdict holds only among the same ones from outside of the stamp. There are two in all of the library.
+/// and a verdict holds only among the same ones from outside of the stamp. Hardly any source of the library learns one.
+/// Of the compiler every fourth does, and most of that is of types that nearly all others have.
+///
+/// What an edited source learns is not known before it is read, and nearly always it is what it learned before. So
+/// [decide] takes it to be that ([Learned.before]), and [still_hold] holds the verdicts against what it was: where that
+/// is something else, those that it reaches fall and are checked after all.
 ///
 /// It costs a digest of each text, one walk over what each leads to, and the walk over the tokens of a text that no
 /// command has seen yet ([SourceFacts]).
@@ -65,6 +70,7 @@ const file: [u8] = "/verdicts"
 // What a result says, and how: another way to make one gets another number.
 const facts_form: u32 = 2
 const lies_form: u32 = 1
+const before_form: u32 = 1
 const stamp_form: u32 = 2
 
 /// How many blocks of each sort a source has.
@@ -134,8 +140,15 @@ export struct Part { code: [u8] = "" heads: [u8] = "" }
 
 /// What the reading of a source came to beside its verdict, which holds for one that is only named too: whether it is
 /// known, what it learned of the types of others, and the functions that the check of memory did not follow to their
-/// end ([Making.halves_of]), how many and a line for each.
-export struct Learned { is_known: bool = false all: [Lie] = [] unjudged: u32 = 0 names: [u8] = "" }
+/// end ([Making.halves_of]), how many and a line for each. While it is not known, [before] is what the last source at
+/// the same path learned.
+export struct Learned {
+  is_known: bool = false
+  all: [Lie] = []
+  before: [Lie] = []
+  unjudged: u32 = 0
+  names: [u8] = ""
+}
 
 /// Such a sentence, and the name in [Book.names] of the module of the type, or `none` where no source has a page of
 /// that name.
@@ -399,30 +412,47 @@ positional fn lie_key(m: &Shell.Shell, v: &Book, at: u32) -> [u8] {
 positional fn find_lies(m: &Shell.Shell, v: &Book, at: u32) {
   let own = &v.lies[at] else { return }
   if own.is_known { return }
-  let words = v.results.find(lie_key(&m, &v, at)) else { return }
+  if let words = v.results.find(lie_key(&m, &v, at)) {
+    let had = learned_of(&m, &v, words)
+    if had.is_known {
+      own = had
+      return
+    }
+  }
+  if let words = v.results.find(key_before(&m, &v, at)) { own.before = learned_of(&m, &v, words).all }
+}
+
+// The key of what the last source at the path of [at] learned, whatever its text was.
+positional fn key_before(m: &Shell.Shell, v: &Book, at: u32) -> [u8] {
+  return key_of(&m.room, before_form, "before", v.front, (v.sources[at] else Assembling.Source()).path)
+}
+
+// What the words of [learned_words] say, or nothing known if they are not whole.
+positional fn learned_of(m: &Shell.Shell, v: &Book, words: [u32]) -> Learned {
   let p = stack(Pens.Pen)
   p.read(bytes_of(&m.room, words), &m.room.from)
   let all = stack(Lists.List(Lie))
   for _ in 0..p.word(0) {
     let home = p.string("")
     let said = p.string("")
-    if not p.is_whole() { return }
+    if not p.is_whole() { return Learned() }
     m.room.push(&all, Lie(home = v.names.find(home), said = said))
   }
-  own.unjudged = p.word(0)
-  own.names = m.room.copy(p.long_text(""))
-  own.all = all.used()
-  own.is_known = p.is_whole()
+  let unjudged = p.word(0)
+  let names = m.room.copy(p.long_text(""))
+  return if p.is_whole() then Learned(is_known = true, all = all.used(), unjudged = unjudged, names = names)
+      else Learned()
 }
 
 // The digest of what others than those of [marks] learned of the types of these, among the sources that this command
-// takes in.
-positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [bool]) -> [u8] {
+// takes in. With [guesses] a source of which it is not known counts with what the one before it learned.
+positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [bool], guesses: bool) -> [u8] {
   let all = stack(Lists.List([u8]))
   for at in 0..count_of(&v) {
     let is_outside = (taken[at] else false) and not (marks[at] else true)
     if not is_outside { continue }
-    for one in (v.lies[at] else Learned()).all {
+    let own = v.lies[at] else Learned()
+    for one in if guesses and not own.is_known then own.before else own.all {
       let name = one.home else { continue }
       if any(for home in homes_of(&v, name) { marks[home.source] else false }) { m.room.push(&all, one.said) }
     }
@@ -688,9 +718,12 @@ positional fn found(m: &Shell.Shell, v: &Book, at: u32, marks: [bool], taken: [b
     let is_in = marks[k] else false
     if is_in and not (v.lies[k] else Learned()).is_known { return none }
   }
-  let outside = from_outside(&m, &v, marks, taken)
-  if outside == "" or had.outside != outside { return none }
-  return had
+  // What a source with a mistake learned was only a part, or nothing, and a verdict can be of that too.
+  for guesses in stack([false, true]) {
+    let outside = from_outside(&m, &v, marks, taken, guesses)
+    if outside != "" and had.outside == outside { return had }
+  }
+  return none
 }
 
 // What stands under a stamp.
@@ -819,7 +852,13 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
     if (not is_read or not is_right) and (v.lies[at] else Learned()).is_known { continue }
     let all = stack(Lists.List(Lie))
     for one in said.used() { m.room.push(&all, Lie(home = v.names.find(one.home), said = one.said)) }
-    let now = Learned(is_known = is_right, all = all.used(), unjudged = unjudged, names = m.room.copy(names.used()))
+    let now = Learned(
+      is_known = is_right,
+      all = all.used(),
+      before = (v.lies[at] else Learned()).before,
+      unjudged = unjudged,
+      names = m.room.copy(names.used()),
+    )
     if is_right and v.is_on and v.keeps { takes(&m, &v, at, now) }
     v.lies[at] = now else { break }
   }
@@ -839,6 +878,9 @@ positional fn takes(m: &Shell.Shell, v: &Book, at: u32, now: Learned) {
     }
   }
   puts(&v, key, words)
+  // Of most sources there is nothing to say, before as now.
+  let last = key_before(&m, &v, at)
+  if length(now.all) > 0 or v.results.find(last) != none { puts(&v, last, words) }
 }
 
 // The words of a result that says [one], or none without memory.
@@ -910,7 +952,7 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
     ]))
     return
   }
-  let outside = from_outside(&m, &v, marks, taken_in(&m, &v))
+  let outside = from_outside(&m, &v, marks, taken_in(&m, &v), false)
   if outside == "" { return }
   let one = stack(Verdict(counts = counts, outside = outside, remarks = remarks.used()))
   let q = stack(Pens.Pen)
