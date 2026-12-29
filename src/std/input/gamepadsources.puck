@@ -15,8 +15,8 @@ export enum Kind: u32 { machine = 0 nothing = 1 stand = 2 }
 
 /// What a window was told, as the boot record has it. All zeros are the gamepads of the machine.
 export struct Source {
-  kind: u32                        /// a [Kind]
-  count: u32                       /// the bytes of [name] that a [Kind.stand] has, and else 0
+  kind: u32 = 0                    /// a [Kind]
+  count: u32 = 0                   /// the bytes of [name] that a [Kind.stand] has, and else 0
   name: [u8; name_most + 1]
 }
 
