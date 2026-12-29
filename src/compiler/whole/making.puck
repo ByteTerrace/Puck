@@ -705,8 +705,7 @@ positional fn unheard(h: &Making, order: Order, asked: Asked) -> [u8] {
     return "`StopWords` names a module of `src/std` that the handler of stops is made of. Rename your module"
   }
   if asked.hear != 0 { return "" }
-  return if order.windows
-      then "a program says why it stops by `src/system/win/stops.puck`. Include that file"
+  return if order.windows then "a program says why it stops by `src/system/win/stops.puck`. Include that file"
       else "a program says why it stops by `src/system/linux/stops.puck`. Include that file"
 }
 

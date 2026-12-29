@@ -1,7 +1,7 @@
 /// What a linked program of Windows does where it stops itself, at a `fault`, past a `bound` or past a `depth`: it
 /// writes the line of [StopWords.line] to its error handle and ends with [StopWords.exit_code]. `puckc link` calls
-/// [hear_stops] in front of `entry`. A program that hears faults itself, as the host does, adds its handler later and in
-/// front of this one, so this one hears only what that one lets pass.
+/// [hear_stops] in front of `entry`. A program that hears faults itself, as the host does, adds its handler later and
+/// in front of this one, so this one hears only what that one lets pass.
 raw module Stops
 import Bytes
 import StopWords
@@ -19,8 +19,8 @@ const std_error_handle: u32 = 0xFFFFFFF4
 // Where the address of the instruction lies in an EXCEPTION_RECORD (winnt.h).
 const exception_address_at: u64 = 16
 
-/// Has each stop of the program from here on told, on whichever of its threads it comes. Where Windows does not take the
-/// handler it says so on the error handle, and the program goes on.
+/// Has each stop of the program from here on told, on whichever of its threads it comes. Where Windows does not take
+/// the handler it says so on the error handle, and the program goes on.
 export fn hear_stops() {
   if AddVectoredExceptionHandler(first = 1, handler = address(stop_raised)) == null {
     say("the system takes no handler, so a program that stops will not say why\n")

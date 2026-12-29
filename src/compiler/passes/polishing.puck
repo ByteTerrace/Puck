@@ -334,9 +334,10 @@ positional fn names(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, told: &Pol
     if why == .none { continue }
     let f = m.functions.get(k) else { break }
     rows.push_all(&lines, Pir.text(of = &m, symbol = f.name))
-    rows.push_all(&lines, if why == .memory
-        then ": the walks had too little memory\n"
-        else ": the walks met what they cannot take\n")
+    rows.push_all(
+      &lines,
+      if why == .memory then ": the walks had too little memory\n" else ": the walks met what they cannot take\n",
+    )
   }
   if lines.count != 0 { told.untaken = rows.joined([told.untaken, lines.used()]) }
 }
@@ -349,7 +350,7 @@ export positional fn untaken_words(room: &Supplies.Supply, untaken: [u8]) -> [u8
     room.decimal(many),
     if many == 1 then " function is" else " functions are",
     " not as the passes would make it, since they could not finish. Report with a minimal program.\n",
-    untaken,
+    untaken
   ])
 }
 

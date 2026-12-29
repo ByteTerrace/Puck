@@ -1,6 +1,6 @@
-/// What is said of a program that stops itself, at a `fault`, past a `bound` or past a `depth`, and how the machine code
-/// of x86-64 stops. Whoever hears such a stop tells it with these, so it reads the same in a test, a world and a linked
-/// program.
+/// What is said of a program that stops itself, at a `fault`, past a `bound` or past a `depth`, and how the machine
+/// code of x86-64 stops. Whoever hears such a stop tells it with these, so it reads the same in a test, a world and a
+/// linked program.
 module StopWords
 import Texts
 

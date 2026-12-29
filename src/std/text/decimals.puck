@@ -23,7 +23,8 @@ import Views
 /// A decimal in a text.
 export struct Decimal {
   digits: u64 = 0             /// Its first 19 digits, without zeros in front.
-  power: i32 = 0              /// It is [digits] × 10^[power]. Beyond 361 either way it stays there: 0 or too large still.
+  /// It is [digits] × 10^[power]. Beyond 361 either way it stays there: 0 or too large still.
+  power: i32 = 0
   from: u64 = 0               /// The place of its first byte.
   end: u64 = 0                /// The place behind its last byte, or 0 if no number stands there.
   is_negative: bool = false   /// Whether a `-` stands in front of it.
@@ -561,9 +562,12 @@ const lowest_compared: i32 = least_power + i32(most_digits) - i32(most_told) - 1
 
 // As many words as each side of a comparison takes. The sides are next to equal, and the longer one is an odd number
 // below 2^(bits + 2) times 5 to the power of -[lowest_compared], or digits of the same size. 5 has log 10 - 1 bits.
-const most_words: u32 = (
-  double.bits + 2 + ((u32(-lowest_compared) * (twos_of_ten - (1 << twos_bits))) >> twos_bits) + 1
-) / 64 + 1
+const most_words: u32 = (double.bits
+    + 2
+    + ((u32(-lowest_compared) * (twos_of_ten - (1 << twos_bits))) >> twos_bits)
+    + 1)
+    / 64
+    + 1
 
 // A long whole number, its lowest word first.
 struct Long { words: [u64; most_words] count: u32 in 0..=most_words = 0 }
@@ -577,7 +581,9 @@ positional fn multiply(n: &Long, times: u64, plus: u64) {
     carry = u64(all >> bits(u64))
   }
   if carry != 0 {
-    let end: u32 in 0..most_words = n.count else { fault("a number to compare has more words than a halfway point needs") }
+    let end: u32 in 0..most_words = n.count else {
+      fault("a number to compare has more words than a halfway point needs")
+    }
     n.words[end] = carry
     n.count = end + 1
   }

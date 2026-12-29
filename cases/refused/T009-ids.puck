@@ -22,6 +22,6 @@ world yard {
 world harbor {
   rate 60
   port docks from yard.docks
-  Harbor(docks = docks) // says T009 "provides `[Yard.Ship?; 4]?`"
+  Harbor(docks = docks)  // says T009 "provides `[Yard.Ship?; 4]?`"
   budget { cpu 64 KiB, gpu 1 MiB }
 }

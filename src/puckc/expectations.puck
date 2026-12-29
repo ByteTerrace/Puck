@@ -61,8 +61,8 @@ export const unread: [u8] = "the system gives no memory to read the comments of 
 /// [text] with a space for each byte that is no part of a comment, and with the ends of its lines. A mark of a case is
 /// a comment, so it is looked for in this and not in the text: `//` inside a literal is text. A literal that the lexer
 /// refuses is no text of the program, so it stays as written. What this returns is as long as [text], so what is found
-/// in it stands at the same place there. It is `none` where the system gives no memory to read the comments, and whoever
-/// asked fails then: nothing was held against the program.
+/// in it stands at the same place there. It is `none` where the system gives no memory to read the comments, and
+/// whoever asked fails then: nothing was held against the program.
 export positional fn comments_of(m: &Shell.Shell, text: [u8]) -> [u8]? {
   let made: &[u8] = m.room.zeros(length(text))
   if length(made) != length(text) { return none }

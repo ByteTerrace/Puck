@@ -307,8 +307,15 @@ example {
   room.open(&arena.source)
   let items = stack([Domains.Item; 5])
   items[0] = Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true, pattern = 4294967294)
-  items[1] = Domains.Item(kind = .bool, at = Domains.nowhere, tag = 0, named = 1, span = 1, chooses = true,
-    pattern = 4294967295)
+  items[1] = Domains.Item(
+    kind = .bool,
+    at = Domains.nowhere,
+    tag = 0,
+    named = 1,
+    span = 1,
+    chooses = true,
+    pattern = 4294967295,
+  )
   items[2] = Domains.Item(kind = .u32, at = 0, tag = 1, named = 1, span = 1000000)
   items[3] = Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true, pattern = 0)
   items[4] = Domains.Item(kind = .u32, at = 4, tag = 3, named = 1, low = 1, span = 8)

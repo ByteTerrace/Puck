@@ -955,7 +955,7 @@ example {
 const id_member: [u8] = [
   26, 2, 0, 0, 1, 64,                                    // 0: `u8 in 1..=64`
   30, 0, 0, 0, 0, 0, 0, 0, 8, 0, 'B', 'a', 'y', '.', 'S', 'h', 'i', 'p',  // 1: the id type
-  18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 2: the struct
+  18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0  // 2: the struct
 ]
 
 // An id is laid out as its number, and read with the name of its type. A byte of it is a value from 1 to 64: 0 is no id.
