@@ -77,6 +77,8 @@ example {
   unwritten(.too_long, false) != unwritten(.no_room, false)
   unwritten(.no_room, true) != unwritten(.no_room, false)
   unwritten(.fault, true) != unwritten(.no_room, true)
+  // The name of the module is the home of its types too, so it is noted first, or one of those would be blamed.
+  if too_long(f.it.module) { note_long(&f, s.node, false) }
 }
 
 /// Writes the interface of the module that [s] read to [to]. Returns why, where it could not.
@@ -95,11 +97,6 @@ export positional fn write_placed(s: &Subjects.Subject, to: &Lists.List(u8)) -> 
   functions(&s, &f)
   f.it.scripts = scripts(&s, &f)
   f.it.exported = exported(&s, &f)
-  if too_long(f.it.module)
-      or any(for one in f.it.inputs { too_long(one.name) })
-      or any(for one in f.it.numbers { too_long(one.name) }) {
-    note_long(&f, s.node, false)
-  }
   // Each text is checked where it is made, so that the declaration that holds it is named, and not only the module.
   if f.long != nowhere { return Refused(why = .too_long, node = f.long, is_signature = f.long_signature) }
   if let why = start_values(&s, &f) { return Refused(why = why, node = s.node) }
@@ -420,6 +417,7 @@ positional fn inputs(s: &Subjects.Subject, f: &Face) -> [Interfaces.Input] {
   let all: &[Interfaces.Input] = s.kept.zeros(count(for one in s.m.inputs.used() where not one.is_number))
   // By their places, which the types that they bring in follow too.
   for k in 0..length(all) {
+    if too_long(all[k].name) { note_long(&f, one.node, false) }
     let one = Modules.placed(s.m.inputs.used(), clamp(k), false) else { break }
     // The state of another module is named by that module, and by none of its types.
     let of = if one.is_owner then owner(&s, &f, one.type) else supplied(&s, &f, one.type)
@@ -453,6 +451,7 @@ positional fn numbers(s: &Subjects.Subject, f: &Face) -> [Interfaces.Constant] {
   for k in 0..length(all) {
     let one = Modules.placed(s.m.inputs.used(), clamp(k), true) else { break }
     all[k] = Interfaces.Constant(
+    if too_long(all[k].name) { note_long(&f, one.node, false) }
       name = s.text(one.name),
       type = type(&s, &f, one.type),
       lanes = if one.is_begun then numbers_of(&s, one.constant) else [],
