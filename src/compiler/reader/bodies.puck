@@ -1097,11 +1097,11 @@ positional fn routed(
       if Intrinsics.is_query(&c, route.at, args) { return queried(&c, node, route.at, args, want) }
       return built_in(&c, node, route.at, args, want)
     }
-    variant { return variant(&c, callee, args, route.at) }
+    variant { return variant(&c, callee, args, route.at, want) }
     dotted {
       // A variant of an enum that only the place names waits for that.
       if not Expressing.makes(&c, callee, want) { return Settling.waiting(&c, node) }
-      let made = variant(&c, callee, args, Settling.inner_of(&c, want))
+      let made = variant(&c, callee, args, Settling.inner_of(&c, want), want)
       return Settling.held_in(&c, made, want, node)
     }
     block { return called_by_type(&c, args, Handing.block_call(&c, node, route.at)) }
@@ -1489,7 +1489,7 @@ positional fn made_of(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> 
   let held = Settling.inner_of(&c, type)
   c.s.note(node, held)
   let made = if kind == .Group then lanes(&c, node, type)
-      else if kind == .Dotted then variant(&c, node, nowhere, held)
+      else if kind == .Dotted then variant(&c, node, nowhere, held, type)
       else listed(&c, node, held, keeps)
   return Settling.held_in(&c, made, type, node)
 }
@@ -1544,9 +1544,9 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
 }
 
 // A variant with a dot, with the arguments [args] or none.
-positional fn variant(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Writing.Found {
+positional fn variant(c: &Writing.Writer, node: u32, args: u32, type: u32, want: u32) -> Writing.Found {
   c.s.note(node, type)
-  let state = stack(Constructing.begins_variant(&c, node, args, type))
+  let state = stack(Constructing.begins_variant(&c, node, args, type, want))
   if state.is_done {
     if state.unread { unread(&c, args) }
     return state.made

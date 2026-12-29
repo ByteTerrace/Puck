@@ -757,13 +757,32 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   Only [facts](#facts) may accompany them. The body is checked once.
   A property uses `T = u32`. Equal memory shapes
   share one version, including in shaders.
-- Generic structs work as ordinary state, save and export types, as in
+- Generic structs and enums work as ordinary state, save and export types, as in
   `orders: Queues.Queue(Order, 8)` from [Queues](../src/std/collections/queues.puck).
 - Each caller makes the code for its types, so only a `raw` module can call such a function of a `raw` module (`T040`).
 
+On a struct or an enum the list of parameters follows the closing brace. Each parameter must occur in a member or
+payload (`T040`). The type of a payload can say what fills a parameter. A variant with no payload needs the type
+from its place (`T041`).
+
+```puck
+export enum Found { there(T) gone } where T in any
+export enum Pushed { made(I) no_room no_ids } where I in id
+fn none_of() -> Found(u32) { return .gone }
+
+let answer = Found.there(7u32)
+let missing: Found(u32) = .gone
+```
+
+Each filled type obeys the [payload rules](#10-exports-enums-and-flag-sets). For example, `Found([u8])` would store
+a view (`T026`), even if the only value made is `.gone`. The same rule applies inside a function that leaves the
+type open, at the call that fills it.
+
 ### A number that a type takes
 
-A type can take whole numbers, beside types or without one. The `where` gives each its range, from one constant to
+A struct or enum can take whole numbers, beside types or without one. For example,
+`enum Place { here(u32 in 0..N) away } where N in 1..=64` gives `Place(8)` a payload from 0 to 7.
+The `where` gives each number its range, from one constant to
 another, up to 4294967295:
 
 ```puck
@@ -1630,7 +1649,8 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 `export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, [views](#11-views), array-free structs of [all these](../cases/structs-with-views-across-modules.puck), and struct refs. A parameter can also be a struct with an array, which the function only reads.
 
 An unnumbered enum has 1 to 256 variants, as in `enum At { shelf deck(u8 in 0..4) }`.
-Use `At.shelf` without a type context and `.shelf` with one (`T037`).
+Use `At.shelf` without a type context and `.shelf` with one (`T037`). An enum can
+[leave a type open](#a-type-left-open) in a payload.
 Initialize state explicitly, as in
 `rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
 Variants have no order. A payload holds whole or fixed-point numbers, their vectors, booleans, enums

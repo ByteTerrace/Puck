@@ -883,6 +883,7 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
     if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
   } else if row.is.form == .choice {
     made.form = .named
+    if row.is.given != 0 { made.given = given(&s, &f, row.is.given) }
     let home = s.text(row.is.home)
     let is_optional = row.is.marks & .optional == .optional
     made.home = if is_optional then "" else if home == "" then f.it.module else home

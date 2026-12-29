@@ -25,7 +25,11 @@ export positional fn begin(s: &Subjects.Subject, node: u32) -> u32 {
   let all = stack(Lists.List(u32))
   var part = s.first(node)
   while part != nowhere bound nowhere {
-    if s.kind(part) == .Where and all.count < most {
+    if s.kind(part) == .Where {
+      if all.count >= most {
+        s.tell(.T040, part, "A declaration leaves at most 64 parameters open", "", "")
+        break
+      }
       let type = if Families.is_range(&s, part)
           then (if Families.is_lanes(&s, node, part) then 0 else number(&s, part, all.count))
           else open(&s, node, part, all.count)
@@ -75,7 +79,7 @@ export positional fn group_of(s: &Subjects.Subject, part: u32) -> [u8] {
 positional fn open(s: &Subjects.Subject, node: u32, part: u32, nth: u32) -> u32 {
   let group = group_of(&s, part)
   if not leaves_open(group) {
-    if s.kind(node) == .Struct {
+    if s.kind(node) == .Struct or s.kind(node) == .Enum {
       s.tell(.T040, part, "An open type must use `any`, `zeroed` or `id`", "", "")
       s.book.more(s.tree.span(s.first(part)).start, s.tree.span(part).end, "\nplaceholder: any")
     }

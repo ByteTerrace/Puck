@@ -1,0 +1,13 @@
+module Hidden
+
+enum Found { there(T) gone } where T in any
+
+fn stores(x: T) -> bool where T in any {
+  let value: Found(T) = .there(x)
+  return match value {
+    there { true }
+    gone { false }
+  }
+}
+fn passes(x: T) -> bool where T in any { return stores(x = x) }
+fn cannot(x: [u8]) -> bool { return passes(x = x) }  // says T026

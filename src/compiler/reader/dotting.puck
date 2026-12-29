@@ -287,10 +287,10 @@ positional fn is_behind(c: &Writing.Writer, node: u32) -> bool {
 }
 
 // What a type has by the name behind the dot.
-positional fn of_type(c: &Writing.Writer, node: u32, what: Modules.Meaning) -> Behind {
+positional fn of_type(c: &Writing.Writer, node: u32, what: Modules.Meaning, want: u32) -> Behind {
   let type = if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
   let is = c.s.row(type).is
-  if is.form == .choice { return Behind(made = Constructing.begins_variant(&c, node, nowhere, type).made) }
+  if is.form == .choice { return Behind(made = Constructing.begins_variant(&c, node, nowhere, type, want).made) }
   if type == c.s.desk.unknown { return Behind(made = c.broken()) }
   c.s.tell(.N008, c.s.first(node), "`{a}` names a type where a value is needed\nplaceholder: 0", c.s.word(node, 0), "")
   return Behind(made = c.broken())
@@ -319,7 +319,7 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
           "",
         )
       }
-      return of_type(&c, node, what)
+      return of_type(&c, node, what, want)
     }
     // A stage's `screen_size` is a value that nobody declares.
     let is_screen = c.shades and word == "screen_size"
@@ -338,7 +338,7 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
     if there.means == .type {
       let m = &c.s.home_of(there.home)[0] else { return Behind(made = c.broken()) }
       let type = (m.declared.get(there.at) else Modules.Declared()).type
-      return Behind(made = Constructing.begins_variant(&c, node, nowhere, type).made)
+      return Behind(made = Constructing.begins_variant(&c, node, nowhere, type, want).made)
     }
   }
   let last = c.s.tree.tokens.text(Settling.last_token(&c, node))

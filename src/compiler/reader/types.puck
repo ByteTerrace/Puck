@@ -44,7 +44,7 @@ export enum Form: u8 {
   behaviour = 11       /// Takes `parts` and gives `of`.
   maybe = 12           /// One of `of`, or none.
   record = 13          /// A struct of `parts`. `given` are the types for those that its declaration leaves open.
-  choice = 14          /// An enum or a set of flags in numbers of a `kind`, with the variants `parts`.
+  choice = 14          /// An enum or flags with variants `parts`, arguments `given` and, for a family, `count` lanes.
   /// A function in a constant, which takes `parts` and gives `of`: a number, of an entry while the constant is made and
   /// then of the element that is called. What code reads has as its `name` the function that chooses.
   entry = 15
@@ -203,6 +203,9 @@ export struct Row {
   spots: u32 = 0
   /// How many types stand in each other there, itself and a number among them.
   deep: u32 = 1
+  /// One bit for each open type it contains, and for each that an enum payload contains.
+  parameters: u64 = 0
+  payloads: u64 = 0
 }
 
 /// The most of these that a type of a program has: all who walk through one count on that.
@@ -721,6 +724,17 @@ positional fn know(t: &Table, row: &Row) {
     record { t.know_record(&row) }
     choice { t.know_choice(&row) }
   }
+  if row.has(.open) {
+    row.parameters = of.parameters
+    row.payloads = of.payloads
+    if it.form == .open and not row.says(.number) { row.parameters = 1u64 << (it.count % 64) }
+    for part in t.parts(it.parts) {
+      let inner = t.row(part.type)
+      row.parameters = row.parameters | inner.parameters
+      row.payloads = row.payloads | inner.payloads
+    }
+    if it.form == .choice and not row.says(.optional) { row.payloads = row.parameters }
+  }
   for one in t.types(it.by) { row.traits = row.traits | (t.row(one).traits & .open) }
   let leaves = t.found.used()
   row.leaves = t.placed_run(view_from_pointer([u8], address(leaves), size(leaves)))
@@ -996,6 +1010,7 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
     fills = fills or (p.type != 0 and t.is_zero(p.number) and part.traits & .fills != .none)
     if p.type == 0 { continue }
     holds = true
+    if p.by != 0 { some = some | (t.row(p.by).traits & .open) }
     some = some | part.traits | when(part.is.form == .array, .in_place)
     if let one = extent(part) { held.hold(one) } else { fits = false }
   }

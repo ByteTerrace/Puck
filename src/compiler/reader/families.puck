@@ -8,6 +8,7 @@
 module Families
 import Core
 import Exacts
+import Grammar
 import Modules
 import Naming
 import Subjects
@@ -48,7 +49,7 @@ positional fn nested_lanes(s: &Subjects.Subject, node: u32, part: u32) -> bool d
   let low = number(&s, s.first(part)) else { return false }
   let end = number(&s, s.part(part, 1)) else { return false }
   if low < 1 or end > most { return false }
-  if s.kind(node) != .Struct {
+  if s.kind(node) != .Struct and s.kind(node) != .Enum {
     return not any(for at in node..max(node, whole.next) {
       s.kind(at) == .Where and at != part and not is_range(&s, at)
     })
@@ -61,7 +62,9 @@ positional fn nested_lanes(s: &Subjects.Subject, node: u32, part: u32) -> bool d
     var one = s.first(around)
     while one != nowhere bound nowhere {
       let own = s.child(one, .Where)
-      let is_it = s.kind(one) == .Struct and one != node and s.tree.declared(one) == s.word(at, 0)
+      let is_it = (s.kind(one) == .Struct or s.kind(one) == .Enum)
+          and one != node
+          and s.tree.declared(one) == s.word(at, 0)
       if is_it and own != nowhere and is_range(&s, own) and (nested_lanes(&s, one, own) else false) { return true }
       one = s.after(around, one)
     }
@@ -126,7 +129,8 @@ export positional fn enter(s: &Subjects.Subject, node: u32) {
     return
   }
   let word = word_of(&s, part)
-  let has_one = any(for at in node..s.tree.node(node).next { s.kind(at) == .Member and is_in(&s, s.first(at), word) })
+  let member: Grammar.SyntaxKind = if s.kind(node) == .Enum then .EnumValue else .Member
+  let has_one = any(for at in node..s.tree.node(node).next { s.kind(at) == member and is_in(&s, s.first(at), word) })
   if not has_one {
     s.tell(
       .T040,
@@ -142,7 +146,7 @@ export positional fn enter(s: &Subjects.Subject, node: u32) {
       Modules.Declared(
         name = name,
         node = node,
-        sort = .record,
+        sort = if s.kind(node) == .Enum then .choice else .record,
         is_exported = s.tree.is_exported(node),
         is_positional = s.tree.is_positional(node),
         lanes = k,

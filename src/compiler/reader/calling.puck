@@ -1211,7 +1211,7 @@ positional fn is_declared_so(c: &Writing.Writer, type: u32) -> bool {
   return at != nowhere and any(for one in m.declared.used() { one.type == type and one.opens != 0 })
 }
 
-/// Whether the members of the struct [type] say what it leaves open, which is told if not.
+/// Whether the members or the payload of [type] say what it leaves open, which is told if not.
 export positional fn members_say(c: &Writing.Writer, node: u32, type: u32, t: &Opens.Taking) -> bool {
   let opens = opens_of(&c, type)
   if t.is_whole() { return all(for k in 0..length(opens) { fits_open(&c, opens[k], t.given[k] else 0, node) }) }
@@ -1690,7 +1690,9 @@ positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth D
     let what = c.s.meaning(c.s.name(base, 0))
     if what.means == .type {
       let type = (c.s.m.declared.get(what.at) else Modules.Declared()).type
-      return if c.s.row(type).is.form == .choice then type else 0
+      return if c.s.row(type).is.form == .choice and c.s.row(type).is.count == 0 and not Opens.is_open(&c.s.desk, type)
+          then type
+          else 0
     }
     if what.means == .nothing or what.means == .module {
       let there = Typing.meant(&c.s, node, 3)
@@ -1703,7 +1705,9 @@ positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth D
     let there = Typing.meant(&c.s, base, 3)
     let m = &c.s.home_of(there.home)[0] else { return 0 }
     let named = if there.means == .type then (m.declared.get(there.at) else Modules.Declared()).type else 0
-    if c.s.row(named).is.form == .choice { return named }
+    if c.s.row(named).is.form == .choice and c.s.row(named).is.count == 0 and not Opens.is_open(&c.s.desk, named) {
+      return named
+    }
   }
   let type = inner(&c, nested_hint(&c, base) else 0)
   let is = c.s.row(type).is
@@ -1953,6 +1957,13 @@ positional fn takes_lanes(c: &Writing.Writer, type: u32, args: u32) -> bool {
 
 // The one of [parts] that the argument [one] is for, which is the [nth].
 positional fn part_at(c: &Writing.Writer, parts: [Types.Part], one: u32, nth: u64) -> Types.Part {
+  // A variant's argument takes its name from the callee.
+  if (parts[0] else Types.Part()).number != 0 {
+    let call = c.s.tree.parent(c.s.tree.parent(one))
+    let name = Naming.last_name(&c.s, c.s.first(call))
+    let run = c.s.run(name)
+    return first(for it in parts where it.name == run) else Types.Part()
+  }
   let said = name_of(&c, one)
   let run = if said == "" then 0 else c.s.run(said)
   let at = if run == 0 then nth else (first_position(for it in parts where it.name == run) else 0)

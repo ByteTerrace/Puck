@@ -163,15 +163,18 @@ positional fn enter(c: &Writing.Writer, node: u32) {
   match c.s.kind(node) {
     Raw { c.s.m.is_raw = true }
     Import { imported(&c, node) }
-    Struct {
-      if Families.is_one(&c.s, node) { Families.enter(&c.s, node) } else { declared(&c, node, .record) }
-    }
-    Enum {
-      declared(
-        &c,
-        node,
-        if c.s.word(node, if c.s.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice,
-      )
+    Struct, Enum {
+      if Families.is_one(&c.s, node) {
+        Families.enter(&c.s, node)
+      } else if c.s.kind(node) == .Struct {
+        declared(&c, node, .record)
+      } else {
+        declared(
+          &c,
+          node,
+          if c.s.word(node, if c.s.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice,
+        )
+      }
     }
     Id { declared(&c, node, .id) }
     State { state(&c, node) }

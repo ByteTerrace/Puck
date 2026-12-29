@@ -111,6 +111,7 @@ export positional fn stamp(
     put(&c, &said, f.compares)
     put(&c, &said, f.ranks)
     put_converts(&c, &said, f.converts)
+    if f.payloads != 0 { put(&c, &said, f.payloads) }
     put(&c, &said, f.again)
     put(&c, &said, f.unsure)
     put(&c, &said, u64(f.keeps.count))

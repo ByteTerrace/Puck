@@ -72,6 +72,9 @@ positional fn nested_closed(
     for k in 0..min(length(parts), length(was)) {
       parts[k] = was[k]
       parts[k].type = nested_closed(&desk, was[k].type, with) else desk.unknown
+      if is.form == .choice and was[k].type != 0 and was[k].start == 0 {
+        parts[k].begins = if desk.row(parts[k].type).traits & .begins != .none then 1 else 0
+      }
       if was[k].by != 0 {
         parts[k].by = nested_closed(&desk, was[k].by, with) else desk.unknown
         if let count = Amounts.known(&desk, parts[k].by) {

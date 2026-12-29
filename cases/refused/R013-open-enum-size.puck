@@ -1,0 +1,4 @@
+// The tag and four groups of atoms at each level exceed the limit on a value.
+module Size
+enum Four { a(T) b(T) c(T) d(T) } where T in any
+fn huge(x: Four(Four(Four(Four(Four(Four(Four(Four(u8))))))))) { let _ = x }  // says R013

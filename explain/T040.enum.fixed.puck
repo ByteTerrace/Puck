@@ -1,0 +1,2 @@
+module Answers
+enum Found { there(T) gone } where T in any
