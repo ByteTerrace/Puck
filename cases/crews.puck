@@ -73,16 +73,16 @@ example {
   fill(own = &own)
   // Nothing is due, so that every row says that nobody is.
   for i in 0..3 { tick(own = &own) }
-  for (id, d) in &own.kennels[1].pack { if id.slot == 69 { d.bark() } }
-  for (id, d) in &own.kennels[2].pups { if id.slot == 63 { d.bark() } }
-  for (id, d) in &own.pack { if id.slot == 64 { d.bark() } }
+  for (id, d) in &own.kennels[1].pack { if own.kennels[1].pack.slot(id) == 69 { d.bark() } }
+  for (id, d) in &own.kennels[2].pups { if own.kennels[2].pups.slot(id) == 63 { d.bark() } }
+  for (id, d) in &own.pack { if own.pack.slot(id) == 64 { d.bark() } }
   for i in 0..3 { tick(own = &own) }
   barks(own = &own) == 0
   tick(own = &own)
   barks(own = &own) == 3
-  for (id, d) in own.kennels[1].pack { d.barks == (if id.slot == 69 then 1 else 0) }
-  for (id, d) in own.kennels[2].pups { d.barks == (if id.slot == 63 then 1 else 0) }
-  for (id, d) in own.pack { d.barks == (if id.slot == 64 then 1 else 0) }
+  for (id, d) in own.kennels[1].pack { d.barks == (if own.kennels[1].pack.slot(id) == 69 then 1 else 0) }
+  for (id, d) in own.kennels[2].pups { d.barks == (if own.kennels[2].pups.slot(id) == 63 then 1 else 0) }
+  for (id, d) in own.pack { d.barks == (if own.pack.slot(id) == 64 then 1 else 0) }
   // The numbers around them are what they were.
   own.kennels[2].name == 7 and own.kennels[1].tail == 3 and own.kennels[2].tail == 3
   for i in 0..5 { tick(own = &own) }
