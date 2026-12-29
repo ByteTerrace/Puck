@@ -783,12 +783,6 @@ positional fn sole_kind(l: &Lowered, of: u32) -> Kinds.Kind {
   return if kind == .bool then .u8 else kind
 }
 
-// The type in the code of what a `T?` of one number holds where [of] is `T`: that number again where `T` is one too.
-positional fn held_type(l: &Lowered, of: u32) -> Pir.Type {
-  let row = l.row(of)
-  return if row.none != none then l.sole(row.is.of) else l.plain(l.counted_as(of))
-}
-
 // The constant [pattern], a number of the width of [kind], in the type [type], which a card has wider.
 positional fn pattern_in(l: &Lowered, pattern: u128, kind: Kinds.Kind, type: Pir.Type) -> u32 {
   let own = lane_mask(kind)
@@ -797,17 +791,17 @@ positional fn pattern_in(l: &Lowered, pattern: u128, kind: Kinds.Kind, type: Pir
   return l.constant(type, whole & lane_mask(type.kind))
 }
 
-/// The number that `T?` of the type [of] is for whether it is there, the atom [flag], and what it is, the atom [value]:
-/// the value itself, or the pattern of `none`.
+/// The number that `T?` of the type [of] is for whether it is there, the atom [flag], and what it is: the number
+/// [value] of the code, or the pattern of `none`. A value of the core is no such number, since what is held may be a
+/// `T?` that was put together here.
 export positional fn folds(l: &Lowered, type: u32, of: u32, flag: u32, value: u32) -> u32 {
   let pattern = l.row(type).none else { return nowhere }
   let sole = l.sole(of)
-  let own = l.as_type(value, l.held_type(of))
   let there = l.as_type(flag, Pir.single(kind = .bool))
   let empty = l.pattern_in(pattern, l.sole_kind(of), sole)
   // A `bool` that was taken apart is put together again from the byte that it was.
-  if let had = l.taken_apart(there, own, empty) { return had }
-  return l.chosen(there, l.into(own, sole), empty)
+  if let had = l.taken_apart(there, value, empty) { return had }
+  return l.chosen(there, l.into(value, sole), empty)
 }
 
 // The number of which [there] says that it is not [empty] and [value] that it is not 0, if the two are so made.
@@ -1140,7 +1134,8 @@ positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Li
     return
   }
   if is.form == .maybe and row.none != none {
-    // Whether it is there and what it holds make one number. A `T?` of one number makes that first, of its own atoms.
+    // Whether it is there and what it holds make one number. A `T?` of one number that is held makes its own first, of
+    // its own atoms. Either way what is held is a number of the code from here on.
     let flag = atoms[at.at] else { return }
     at.at = sat(at.at + 1)
     let held = stack(Lists.List(u32))
@@ -1148,7 +1143,7 @@ positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Li
       l.gathers(is.of, atoms, &at, &held)
     } else {
       let value = atoms[at.at] else { return }
-      l.c.room.push(&held, value)
+      l.c.room.push(&held, l.as_type(value, l.plain(l.counted_as(is.of))))
       at.at = sat(at.at + 1)
     }
     let inner = held.get(0) else { return }
