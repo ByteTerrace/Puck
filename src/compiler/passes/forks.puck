@@ -14,6 +14,9 @@
 /// with the way of the constant that stands there. So there is one jump and no second one, and a table of classes in
 /// front of a `match`, as a decoder has one, costs no load.
 ///
+/// Where both sides of the last question of a chain only give a value, the passes in front have made a choice
+/// ([Pir.Op.select]) of it. It is a question of the fork all the same: the way that hands it on is two.
+///
 /// The cost is a loop over the steps, and a copy of the functions in which a fork was found.
 module Forks
 import Arenas
@@ -24,6 +27,7 @@ import Pir
 import PirText
 import Pools
 import Pourings
+import Scouting
 import Spans
 import Supplies
 import Texts
@@ -46,6 +50,10 @@ const in_front: i128 = 8
 const edge: i128 = 1 << 66
 // How many truth values one question may be made of, one in the other. One that is deeper is an arm.
 const most_parts: u32 = 64
+// Up to so many steps beside its constants are written in both ways where a choice at the end of an arm makes two of
+// it. They are what only the two sides of the last questions work out, which the passes in front found little enough to
+// do for both.
+const most_twice: u32 = 12
 // A table of bytes with up to so many numbers is composed with the jump, and a longer one is loaded and asked. The
 // clocks of a Steam Deck (Zen 2) and of a Ryzen 7 7800X3D (Zen 4) found one load less in front of the jump worth more
 // than half the bytes of the list, for 4,096 numbers that lead to 32 arms, beside 64 KiB and 256 KiB of other memory:
@@ -327,9 +335,12 @@ positional fn drops(f: &Finder, v: u32) depth most_parts bound greatest(u32) {
   Pools.note(&f.times, v, times - 1)
   let at = f.maker(v)
   let one = f.step_at(at)
-  // An element of a constant table is a load that does nothing else.
+  // A load of an element does nothing else, and where an element lies is a number.
   let is_number = one.op == .constant
       or one.op == .lookup
+      or one.op == .address
+      or one.op == .index
+      or (one.op == .load and f.step_at(f.maker(f.read(at, 0))).op == .index)
       or one.op == .prove
       or one.op == .convert
       or one.op.is_comparison()
@@ -406,6 +417,85 @@ positional fn handed(f: &Finder, at: u32, r: u32, given: Spans.Span) -> Spans.Sp
   return Spans.between(at = first, end = f.outs.count)
 }
 
+// ---- A choice at the end of a way
+
+// A value that a way hands on at [place], which is a choice by the number: the step [at] makes [value] of it, and
+// [yes] are the numbers for which it gives its first side.
+struct Choice { place: u32 = 0 value: u32 = 0 at: u32 = 0 yes: Spans.Span = Spans.Span() }
+
+// The first of the values that the way [one] hands on that is a choice which asks for [subject] alone and which nothing
+// else reads.
+positional fn choice_in(f: &Finder, one: Arm, subject: u32, all: Stretch) -> Choice? {
+  for k in 0..one.gives.count {
+    let v = f.outs.get(i64(one.gives.at) + k) else { continue }
+    let at = f.maker(v)
+    if f.step_at(at).op != .select or (f.times[v] else 0) != 1 { continue }
+    let yes = holds(&f, f.read(at, 0), subject, all) else { continue }
+    return Choice(place = k, value = v, at = at, yes = yes)
+  }
+  return none
+}
+
+// Whether what runs in the region [r] is so little that two ways can have it: numbers that are worked out.
+positional fn may_stand_twice(f: &Finder, r: u32) -> bool {
+  if r == 0 { return true }
+  let region = f.b.regions[r] else { return false }
+  var count: u32 = 0
+  var at = region.first
+  while at < region.end bound greatest(u32) {
+    let one = f.step_at(at)
+    if one.op != .yield and one.op != .constant and not (f.is_out[at] else false) {
+      if one.region != 0 or not Scouting.is_number(one.op) { return false }
+      count = sat(count + 1)
+    }
+    at = Pir.after(of = &f.b, at = at)
+  }
+  return count <= most_twice
+}
+
+// [gives] with [value] at [place].
+positional fn replaced(f: &Finder, gives: Spans.Span, place: u32, value: u32) -> Spans.Span {
+  let at = f.outs.count
+  for k in 0..gives.count {
+    let own = if k == place then value else (f.outs.get(i64(gives.at) + k) else nowhere)
+    f.room.push(&f.outs, own)
+  }
+  return Spans.between(at = at, end = f.outs.count)
+}
+
+// Adds the way [one], behind whose region no branch asks further. A choice by the same number that it hands on asks
+// further all the same: then the way is two, each with its side, and neither the choice nor what it asks is written.
+positional fn arrives(f: &Finder, one: Arm, subject: u32, all: Stretch) {
+  if not may_stand_twice(&f, one.region) {
+    f.room.push(&f.arms, one)
+    return
+  }
+  let open = stack(Lists.List(Arm))
+  f.room.push(&open, one)
+  while open.count > 0 bound greatest(u32) {
+    let arm = open.pop() else { break }
+    let choice = choice_in(&f, arm, subject, all) else {
+      f.room.push(&f.arms, arm)
+      continue
+    }
+    let asks = f.read(choice.at, 0)
+    // The sides are read by the ways now, as often as the choice read them.
+    f.room.push(&f.undone, choice.value)
+    Pools.note(&f.times, choice.value, 0)
+    Pools.note(&f.is_out, choice.at, true)
+    leaves_out(&f, asks)
+    let no = without(&f, all, choice.yes)
+    for side in 0..2 {
+      let set = both(&f, arm.set, if side == 0 then choice.yes else no)
+      // No number gets there.
+      if set.count == 0 { continue }
+      let gives = replaced(&f, arm.gives, choice.place, f.read(choice.at, 1 + side))
+      // Nobody counted how a choice goes.
+      f.room.push(&open, Arm(region = arm.region, gives = gives, set = set))
+    }
+  }
+}
+
 // Looks whether a fork begins with the branch [root].
 positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
   let first = f.step_at(root)
@@ -452,7 +542,7 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
       if next != nowhere {
         f.room.push(&f.tasks, Task(step = next, set = set, gives = gives, share = share))
       } else {
-        f.room.push(&f.arms, Arm(region = r, gives = gives, set = set, share = share))
+        arrives(&f, Arm(region = r, gives = gives, set = set, share = share), subject, all)
       }
     }
   }
@@ -568,12 +658,28 @@ positional fn way_of(f: &Finder, of: &Fork, value: i128) -> u32 {
   return f.list.get(i64(of.list.at) + i64(place)) else last
 }
 
-// The elements of the constant table that the step [at] reads, in [Finder.given], and the number that it reads them by.
-positional fn elements(f: &Finder, m: &Pir.Module, at: u32) -> Source? {
+// An element of a constant table that a step reads: the table by its name, and the number that says which.
+struct Element { table: u32 = 0 index: u32 = nowhere }
+
+// The element that the step [at] reads, if it reads one: a lookup, or the load at the address of one.
+positional fn element_of(f: &Finder, m: &Pir.Module, at: u32) -> Element? {
   let step = f.step_at(at)
-  let index = f.read(at, 0)
+  if step.op == .lookup { return Element(table = step.symbol, index = f.read(at, 0)) }
+  if step.op != .load or step.number != 0 or step.extra.count != 0 or step.results.count != 1 { return none }
+  let into = f.maker(f.read(at, 0))
+  let spot = f.step_at(into)
+  let from = f.step_at(f.maker(f.read(into, 0)))
+  if spot.op != .index or spot.shape != 0 or from.op != .address { return none }
+  let table = first(for one in m.tables.used() where one.name == from.symbol { one }) else { return none }
+  if f.type_of(step.results.at) != table.type or spot.number != i64(table.type.kind.bytes()) { return none }
+  return Element(table = from.symbol, index = f.read(into, 1))
+}
+
+// The elements of the constant table that [of] names one of, in [Finder.given], and the number that says which.
+positional fn elements(f: &Finder, m: &Pir.Module, of: Element) -> Source? {
+  let index = of.index
   if not is_whole(f.type_of(index)) { return none }
-  let table = first(for one in m.tables.used() where one.name == step.symbol { one }) else { return none }
+  let table = first(for one in m.tables.used() where one.name == of.table { one }) else { return none }
   let bytes = table.type.kind.bytes()
   if table.type.lanes != 1 or bytes == 0 or bytes > 8 or table.count == 0 or table.count > largest { return none }
   var past: i128 = 0
@@ -640,9 +746,11 @@ positional fn constants(f: &Finder, at: u32, value: u32) -> Source? {
 positional fn compose(f: &Finder, m: &Pir.Module, of: &Fork) {
   let subject = f.core(of.index)
   let at = f.maker(subject)
-  let is_table = f.step_at(at).op == .lookup
+  let element: Element? = element_of(&f, &m, at)
+  let is_table = element != none
   f.given.clear()
-  let source = (if is_table then elements(&f, &m, at) else constants(&f, at, subject)) else { return }
+  let made: Source? = if is_table then elements(&f, &m, element else Element()) else constants(&f, at, subject)
+  let source = made else { return }
   let had = of.arms.count
   let first = of.arms.at
   // By arm the way that it is now and one more, or 0 for one that no number comes to.
@@ -749,6 +857,8 @@ positional fn values(f: &Finder, to: &Pourings.Rows, span: Spans.Span, step: u32
     var row = f.b.values[v] else Pir.Value()
     row.step = step
     row.region = r
+    // Where two ways have one region, the second copy of a value needs a name of its own.
+    if (f.now[v] else 0) != 0 { row.name = own_name(&f, &to) }
     Pools.note(&f.now, v, f.room.put(&to.values, row))
   }
   return Spans.between(at = at, end = to.values.count)
@@ -805,14 +915,19 @@ positional fn joins(to: &Pourings.Rows, step: u32, last: u32, made: u32) {
   one.other = made
 }
 
-// Writes a step [row] that gives one number of [type] from [reads], in the region [r] of the copy, and returns that.
-positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Type, reads: [u32], r: u32) -> u32 {
-  let at = to.values.count
+// A name for the next value of the copy, in [to].
+positional fn own_name(f: &Finder, to: &Pourings.Rows) -> Spans.Span {
   let first = to.names.count
   // No other name has these two dots.
   f.room.push_all(&to.names, "k..")
-  f.room.push_number(&to.names, at)
-  let name = Spans.between(at = first, end = to.names.count)
+  f.room.push_number(&to.names, to.values.count)
+  return Spans.between(at = first, end = to.names.count)
+}
+
+// Writes a step [row] that gives one number of [type] from [reads], in the region [r] of the copy, and returns that.
+positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Type, reads: [u32], r: u32) -> u32 {
+  let at = to.values.count
+  let name = own_name(&f, &to)
   f.room.push(&to.values, Pir.Value(type = type, name = name, step = to.steps.count, region = r))
   row.operands = f.room.put_all(&to.operands, reads)
   row.results = Spans.Span(at = at, count = 1)
