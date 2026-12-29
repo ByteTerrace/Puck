@@ -1,0 +1,25 @@
+// A struct with a function stands only in a constant, so no function of it can take or give that struct. It does not
+// contain itself for that: the neighbours at the end do.
+module Itself
+struct Monster { x: i32 = 0 act: fn(m: &Monster) }  // says T045 "A function in `Monster` cannot take or give `Monster`"
+
+module Gives
+struct Monster { x: i32 = 0 next: fn() -> Monster }  // says T045
+
+module Through
+struct Pose { action: fn(m: &Monster) }  // says T045
+struct Monster { pose: Pose x: i32 = 0 }
+
+module Borrowed
+struct Monster { x: i32 = 0 act: fn(n: i32) -> i32 }
+fn bump(m: &Monster) -> i32 { return m.act(n = m.x) }  // says T045
+
+module ByValue
+struct Box { x: i32 = 0 inner: Box }  // says N006
+
+module EachOther
+struct Egg { hen: Hen }
+struct Hen { egg: Egg }  // says N006
+
+module ArrayOfItself
+struct Tree { sides: [Tree; 2] act: fn(n: i32) -> i32 }  // says N006

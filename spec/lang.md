@@ -685,7 +685,9 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
 
 - An element is the name of a function, which is known while compiling. It is no address and no value. No state,
   variable, parameter, result, payload or open type can hold it, or a struct that has one (`T045`): keep the number.
-  So saves, replays and migrations never have a function in them.
+  So saves, replays and migrations never have a function in them. A parameter does not hold such a struct by `&`
+  either, so a function of a struct [cannot take or give that struct](../cases/refused/T045-takes-its-struct.puck), also
+  through another one.
 - A call names the arguments as the type does. An untyped `let` and a `for` over the table can give an element a name,
   to call it and to read what stands beside the function. Nothing else can be done with one. Where a function takes a
   block, hand it `(n) { steps[at](n = n) }`.
