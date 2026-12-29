@@ -664,7 +664,8 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   }
   let read = stack(Pir.Module)
   let written = stack(Edited.Written)
-  if not WebModules.read(&h.room, &h.again, &written, made.bytes, kept.used(), &h.steps, &read, &told) {
+  let ranges = WebTarget.ranges(&h.room, &made, &h.steps)
+  if not WebModules.read(&h.room, &h.again, &written, made.bytes, kept.used(), &h.steps, ranges, &read, &told) {
     return said(&h, "", &told)
   }
   h.steps = read
@@ -677,13 +678,16 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   return not h.room.short or refuse(&h, no_memory)
 }
 
-/// Where in the constants of the linked program the byte lies that [through_web] says is at [place], from 1, or 0 where
-/// it lies nowhere.
+/// The symbol of the cell that [through_web] says is at [place], or 0 where nothing reaches it.
+export positional fn web_cell(h: &Making, place: u32) -> u32 {
+  if place == 0 { return 0 }
+  return Pir.find(of = &h.steps, name = WebModules.table_name(&h.room, place - 1)) else 0
+}
+
+/// Where in the constants of the linked program that cell lies, from 1, or 0 where it lies nowhere.
 export positional fn web_place(h: &Making, place: u32) -> u32 {
-  if place == 0 or not h.pressed { return 0 }
-  let symbol = Pir.find(of = &h.steps, name = WebModules.memory_name) else { return 0 }
-  let begins = Linked.entry(&h.press.linked.tables_at, symbol)
-  return if begins == 0 then 0 else sat(begins + (place - 1))
+  let symbol = web_cell(&h, place)
+  return if symbol == 0 or not h.pressed then 0 else Linked.entry(&h.press.linked.tables_at, symbol)
 }
 
 /// Where the function [name] of the steps lies in the program of [program], or `none` where it has no code there.

@@ -1874,12 +1874,10 @@ positional fn run_coded(
     runs = sat(runs + 1)
     if not keeper.is_on() { continue }
     handed_by.clear()
-    room.push_all(
-      &handed_by,
-      stack([bit(every), bit(twin.hides), twin.pairs, twin.bytes, if tries.web then wrap(u32(place)) else 0]),
-    )
+    room.push_all(&handed_by, stack([bit(every), bit(twin.hides), twin.pairs, twin.bytes]))
     put_plan(&room, plan, views.registers, &handed_by)
-    let cell: u32 = if tries.web then 0 else (Pir.find(of = &h.linked, name = name) else 0)
+    let cell: u32 = if tries.web then Making.web_cell(&h, web_places[k] else 0)
+        else (Pir.find(of = &h.linked, name = name) else 0)
     let pairs = views.pairs[twin.at..sat(twin.at + 2 * u64(twin.pairs) * u64(twin.bytes))] else []
     let key = keeper.of_made(
       &h.linked,

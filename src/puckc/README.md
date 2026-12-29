@@ -615,8 +615,7 @@ blocks. So a comment and a new name leave a block known, and so does a new `puck
 tries it the same way. A block that reaches the system, a counter of the processor or a question for the processor runs
 each time, and `--cache-report` counts those. Of a program with a mistake nothing is kept. That a block was given up is
 kept with the line where that was, so the counts are the same with the cache as without it.
-The key does not have where the linker puts code, so what goes wrong only at some places is not found again for a block that is known. As WebAssembly all
-constants of a program are one table, and a new one has every block run again that reads memory.
+The key does not have where the linker puts code, so what goes wrong only at some places is not found again for a block that is known.
 
 Which compiler a puckc is, for all that it caches, [the linker puts into it](../compiler/own_code.puck): the digest of
 the whole program as it is without that. So a new puckc makes, proves and tries everything again. No command reads its

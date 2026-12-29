@@ -17,8 +17,8 @@
 /// - With that go the inputs that it is handed, the way and the limits of its run, all that the processor and the
 ///   system answer ([Book.words]), and the digest of what tries and judges blocks ([Book.trier]).
 ///
-/// Names say nothing, nor does the place of anything in the program. So what the linker does wrong only at some places
-/// is not seen again for a block that is known.
+/// Names say nothing, nor does the place of anything in the program. That rests on one assumption: the linker puts
+/// right code anywhere alike. What it does wrong only at some places is not seen again for a block that is known.
 ///
 /// A block has no key, and runs each time, where it reaches a function from outside, a counter of the processor, or a
 /// step that asks which processor it is ([asks]).
@@ -175,8 +175,8 @@ export positional fn begin_made(k: &Keeper, m: &Pir.Module, linked: &Linked.Prog
 }
 
 /// The key of the block whose code begins at the functions [roots] of [linked] and that runs in [way], or nothing if it
-/// has none. What it found goes to the cell [cell], or, where that is 0, to a place that [own] has. This and the texts
-/// [handed] are what else decides its run.
+/// has none. What it found goes to the cell [cell], which is a table of [m] where WebAssembly was read back. This and
+/// the texts [handed] are what else decides its run.
 export positional fn of_made(
   k: &Keeper,
   m: &Pir.Module,
@@ -195,7 +195,9 @@ export positional fn of_made(
   CodeKeys.put(&k.room, &to, own)
   for one in handed { CodeKeys.put_text(&k.room, &to, one) }
   for root in roots { CodeKeys.put(&k.room, &to, stack([k.place(root, u32(u8(CodeNames.Sort.function)))])) }
-  if cell != 0 { CodeKeys.put(&k.room, &to, stack([k.place(cell, u32(u8(CodeNames.Sort.cell)))])) }
+  let what = (k.what[cell] else CodeNames.Entry()).what
+  let sort = if what == .table then CodeNames.Sort.table else CodeNames.Sort.cell
+  CodeKeys.put(&k.room, &to, stack([k.place(cell, u32(u8(sort)))]))
   let is_whole = k.put_made(&m, &linked)
   // The next key names anew.
   for symbol in k.met.used() { k.places[symbol] = 0 else { break } }
@@ -357,6 +359,8 @@ module m
 
 extern @e win64 "lib" "name" (u32) -> (u32) effect node
 
+cell @c
+
 table @t u32 [1, 2]
 
 fn @f(%n: u32) -> (u32) effect pure {
@@ -482,6 +486,7 @@ positional fn made_key(room: &Supplies.Supply, book: &[Book], made: Made) -> [u8
   let g = Pir.find(of = &m, name = "g") else { return "unread" }
   let t = Pir.find(of = &m, name = "t") else { return "unread" }
   let to = Pir.find(of = &m, name = if made.leads == "" then "g" else made.leads) else { return "unread" }
+  let cell = Pir.find(of = &m, name = "c") else { return "unread" }
   let fixups = room.copy(stack([
     Linked.Fixup(at = 1, next = 5, past = 0, symbol = to, sort = made.sort, called = true, kind = 0)
   ]))
@@ -546,9 +551,9 @@ positional fn made_key(room: &Supplies.Supply, book: &[Book], made: Made) -> [u8
   let k = stack(Keeper)
   k.open(&book, Effort.Effort(), &room)
   k.begin_made(&m, &p)
-  let key = k.of_made(&m, &p, stack([f]), 0, made.way, stack([made.input]), stack(["x"]))
+  let key = k.of_made(&m, &p, stack([f]), cell, made.way, stack([made.input]), stack(["x"]))
   // The second time all digests are there.
-  if k.of_made(&m, &p, stack([f]), 0, made.way, stack([made.input]), stack(["x"])) != key { return "unlike" }
+  if k.of_made(&m, &p, stack([f]), cell, made.way, stack([made.input]), stack(["x"])) != key { return "unlike" }
   return room.copy(key)
 }
 

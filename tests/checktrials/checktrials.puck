@@ -18,6 +18,8 @@
 ///   reaches leave it known, and other code or another table there has it run again, also where that is wrong for the
 ///   block and right for its own module. Nothing that failed is known the next time, and a damaged file is taken for
 ///   none.
+/// - Whether a block that ran as WebAssembly hangs on the constants that it reads and on no others, though all of a
+///   program lie there in one row.
 /// - Whether what is kept of a block that the interpreter gives up hangs on the block that ran before it on one core.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
@@ -95,6 +97,7 @@ fn command(start: ptr) -> u32 {
   try_names(&r)
   try_damage(&r)
   try_runs(&r)
+  try_constants(&r)
   try_given_up(&r)
   try_many(&r)
   try_files(&r)
@@ -619,6 +622,52 @@ positional fn try_runs(r: &Run) {
         else "  and so is one with another byte"
     hold(&r, what, got.code == 0 and anew == begun.anew, got.said)
   }
+}
+
+// A module beside [upper]. The second text has a constant more, and a block that reads it.
+const aside: [[u8]] = [
+  """
+  module Aside
+  const few: [u32] = [1, 2]
+  fn pick(n: u32 in 0..2) -> u32 { return few[n] }
+  property(n: u32 in 0..2) { pick(n = n) == n + 1 }
+
+  """,
+  """
+  module Aside
+  const more: [u32] = [9, 8, 7, 6, 5]
+  fn other(n: u32 in 0..5) -> u32 { return more[n] }
+  property(n: u32 in 0..5) { other(n = n) == 9 - n }
+  const few: [u32] = [1, 2]
+  fn pick(n: u32 in 0..2) -> u32 { return few[n] }
+  property(n: u32 in 0..2) { pick(n = n) == n + 1 }
+
+  """,
+]
+
+positional fn try_constants(r: &Run) {
+  let m = &r.program
+  write(&r, "constants/a/aside.puck", aside[0])
+  write(&r, "constants/b/deep.puck", reached[0])
+  write(&r, "constants/c/upper.puck", upper)
+  let words = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "constants/kept")])
+  let folder = path(&r, "constants")
+  let v = stack(Verdicts.Verdict)
+  let is_right = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let begun = runs_in(v.said) else Runs()
+  hold(&r, "blocks run as WebAssembly", is_right and begun.known == 0 and begun.anew >= 6, v.said)
+  write(&r, "constants/a/aside.puck", aside[1])
+  // A comment has the others looked into again.
+  write(&r, "constants/b/deep.puck", m.room.joined([reached[0], "// Again.\n"]))
+  write(&r, "constants/c/upper.puck", m.room.joined([upper, "// Again.\n"]))
+  let still = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let behind = runs_in(v.said) else Runs()
+  let is_known = still and behind.known == begun.anew and behind.anew >= 1
+  hold(&r, "  and a new constant beside them leaves all known", is_known, v.said)
+  write(&r, "constants/b/deep.puck", reached[2])
+  let last = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let read = runs_in(v.said) else Runs()
+  hold(&r, "  and another one that they read has them run again", last and read.anew >= 2, v.said)
 }
 
 // Two blocks that the interpreter gives up. The first one stands at its last line then, which is where [others] says.

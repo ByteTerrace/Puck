@@ -81,6 +81,22 @@ export struct Made {
   called: [u32]
 }
 
+/// Where in the constants of [made], which was written of [m], all lies that code asks the place of: what the checksum
+/// looks up, each table, and each cell behind them.
+export positional fn ranges(room: &Supplies.Supply, made: &Made, m: &Pir.Module) -> [Spans.Span] {
+  let all = stack(Lists.List(Spans.Span))
+  if has_checksum(&m) { room.push(&all, Spans.Span(at = 0, count = crc_bytes)) }
+  for one in m.tables.used() {
+    let at = made.tables_at[one.name] else 0
+    let bytes = u64(one.count) * one.type.lanes * one.type.kind.bytes()
+    if at != 0 { room.push(&all, Spans.Span(at = at - 1, count = clamp(bytes))) }
+  }
+  for k in 0..m.cells.count {
+    room.push(&all, Spans.Span(at = clamp(made.cells_at + u64(k) * cell_bytes), count = cell_bytes))
+  }
+  return all.used()
+}
+
 /// How many ranges can stop a load or a store of code that counts.
 export const most_ranges: u32 = 60
 const guard_bytes: u32 = 40 + 16 * most_ranges + 24
@@ -317,6 +333,13 @@ export positional fn join(
   return false
 }
 
+positional fn has_checksum(m: &Pir.Module) -> bool {
+  return any(for step in m.steps.used() { step.op == .checksum })
+}
+
+// The bytes of what [put_crc] puts.
+const crc_bytes: u32 = 8 * 256 * 4
+
 // The tables that take eight bytes at a time into a CRC-32C, by how many bytes come behind one.
 positional fn put_crc(room: &Supplies.Supply, to: &Lists.List(u8)) {
   for behind in 0..8u32 {
@@ -330,7 +353,7 @@ positional fn put_crc(room: &Supplies.Supply, to: &Lists.List(u8)) {
 // Puts the constants together, what the checksum looks up first and then the tables, and finds the places of the cells
 // behind them, which are zero.
 positional fn put_constants(p: &Plan, room: &Supplies.Supply, m: &Pir.Module, counts: bool) {
-  if any(for step in m.steps.used() { step.op == .checksum }) { put_crc(&room, &p.constants) }
+  if has_checksum(&m) { put_crc(&room, &p.constants) }
   let tables = p.constants.count
   let tables_at: &[u32] = room.zeros(m.tables.count)
   let by_symbol: &[u32] = room.zeros(m.symbols.count)

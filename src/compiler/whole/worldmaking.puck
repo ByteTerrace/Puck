@@ -1472,7 +1472,8 @@ positional fn read_back(
   for k in 0..length(names) { names[k] = Pir.text(of = &m, symbol = roots.get(k) else 0) }
   let read = stack(Pir.Module)
   let written = stack(Edited.Written)
-  if not WebModules.read(&w.room, &again, &written, made.bytes, names, &m, &read, &told) {
+  let ranges = WebTarget.ranges(&w.room, &made, &m)
+  if not WebModules.read(&w.room, &again, &written, made.bytes, names, &m, ranges, &read, &told) {
     return refuse(&w, module, Texts.shortened(w = &told))
   }
   m = read
