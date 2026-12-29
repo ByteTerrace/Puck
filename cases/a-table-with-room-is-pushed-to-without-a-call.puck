@@ -1,0 +1,32 @@
+/// A push to a table whose rows have room asks no source and calls no function that would: taking room stands behind a
+/// call that only a full or empty table makes. An id of a set is covered without a store in a loop: new words are
+/// zeroed as one block. `--code` shows both.
+// puckc check prints "All checks passed"
+// A source is called through `r11`, also where the function that asks it was taken into its caller.
+// puckc ask Tables.push --code lacks "call r11"
+// puckc ask Tables.push --code prints "call Tables.push_grown"
+// puckc ask Tables.cover_set --code lacks "call r11"
+// puckc ask Tables.cover_set --code lacks "mov qword ptr [{..} + 8*{..}], 0"
+// puckc ask Tables.extend_zeroed --code prints "call wide erase"
+module RoomyTables
+import Arenas
+import Memory
+import Tables
+
+id Entry: u32 with Tables
+
+fn covered(set: &Tables.IdSet(Entry), table: &Tables.Table(Entry, u32), from: &Memory.Source) -> bool {
+  let last = table.newest else { return false }
+  return set.cover_set(last = last, from = &from) and set.add(last) == true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let table = stack(Tables.Table(Entry, u32))
+  let first = table.push(item = 7, from = &arena.source) else { return false }
+  let second = table.push(item = 8, from = &arena.source) else { return false }
+  table.get(first) == 7 and table.get(second) == 8
+  let set = stack(Tables.IdSet(Entry))
+  covered(set = &set, table = &table, from = &arena.source) and set.contains(second) and not set.contains(first)
+}
