@@ -3147,15 +3147,43 @@ example {
   behind(.bits_and, Odds(holds = part), Odds(holds = half), Odds(holds = part, wrong = 101)).wrong == 201
 }
 
-// Goes to [label] where [condition] is [when], which holds by [odds]. Data decides where [guessed].
-positional fn branch(
-  s: &Work,
-  condition: u32,
-  when: bool,
-  label: u32,
-  guessed: bool,
-  odds: Odds,
-) depth deepest bound most_calls {
+// What is left to do of the jumps of a condition: a jump by [condition], a jump to [label], or [label] to mark.
+enum Leap: u8 { asked = 0 away = 1 here = 2 }
+
+struct Leaping {
+  is: Leap = .asked
+  condition: u32 = 0
+  when: bool = false
+  label: u32 = 0
+  guessed: bool = false
+  odds: Odds = Odds()
+}
+
+// Goes to [label] where [condition] is [when], which holds by [odds]. Data decides where [guessed]. A chain of `and` and
+// `or` is as long as the source writes it, or as a compared struct has members, so what is left of a condition waits in
+// a list, the last first.
+positional fn branch(s: &Work, condition: u32, when: bool, label: u32, guessed: bool, odds: Odds) {
+  let waiting = stack(Lists.List(Leaping))
+  s.room.push(&waiting, Leaping(condition = condition, when = when, label = label, guessed = guessed, odds = odds))
+  while waiting.count != 0 bound greatest(u32) {
+    let last: u32 = (waiting.count - 1)
+    let one = waiting.used()[last] else { break }
+    waiting.truncate(last)
+    match one.is {
+      asked { s.leap(one, &waiting) }
+      away { s.jump(one.label) }
+      here { s.mark(one.label, false) }
+    }
+  }
+}
+
+// Writes the jump that [one] asks for, or puts into [waiting] what it takes, in the reverse of its order.
+positional fn leap(s: &Work, one: Leaping, waiting: &Lists.List(Leaping)) {
+  let condition = one.condition
+  let when = one.when
+  let label = one.label
+  let guessed = one.guessed
+  let odds = one.odds
   let held = s.note(condition).held
   let step = s.step_of(held)
   let traits: Operations.Trait = if guessed then .guessed else .none
@@ -3175,7 +3203,8 @@ positional fn branch(
   let a = s.read_at(step, 0)
   let b = s.read_at(step, 1)
   if step.op == .complement {
-    s.branch(a, not when, label, guessed, turned_odds(odds))
+    let turned = turned_odds(odds)
+    s.room.push(&waiting, Leaping(condition = a, when = not when, label = label, guessed = guessed, odds = turned))
     return
   }
   if step.op == .bits_and or step.op == .bits_or {
@@ -3183,22 +3212,22 @@ positional fn branch(
     let first = s.held_odds(a, odds)
     let second = behind(step.op, odds, first, s.held_odds(b, Odds()))
     if (step.op == .bits_or) == when {
-      s.branch(a, when, label, false, first)
-      s.branch(b, when, label, guessed, second)
+      s.room.push(&waiting, Leaping(condition = b, when = when, label = label, guessed = guessed, odds = second))
+      s.room.push(&waiting, Leaping(condition = a, when = when, label = label, odds = first))
       return
     }
     let past = s.label()
-    s.branch(a, not when, past, false, first)
-    s.branch(b, when, label, guessed, second)
-    s.mark(past, false)
+    s.room.push(&waiting, Leaping(is = .here, label = past))
+    s.room.push(&waiting, Leaping(condition = b, when = when, label = label, guessed = guessed, odds = second))
+    s.room.push(&waiting, Leaping(condition = a, when = not when, label = past, odds = first))
     return
   }
   if when and s.kind_of(a) == .float32 {
     // With no number on one side neither of two opposite comparisons holds. So the one that was written stays.
     let past = s.label()
-    s.branch(condition, false, past, guessed, Odds())
-    s.jump(label)
-    s.mark(past, false)
+    s.room.push(&waiting, Leaping(is = .here, label = past))
+    s.room.push(&waiting, Leaping(is = .away, label = label))
+    s.room.push(&waiting, Leaping(condition = condition, label = past, guessed = guessed))
     return
   }
   let asked = s.compared(step)
@@ -3214,8 +3243,52 @@ positional fn branch(
   if asked.wide { s.add(row, [], [asked.a, asked.b, asked.c, asked.d]) } else { s.add(row, [], [asked.a, asked.b]) }
 }
 
-// Whether [condition] holds, if constants decide it.
-positional fn decided(s: &Work, condition: u32) -> Truth depth deepest bound most_calls {
+// A condition that [decided] still has to answer, or to join from the answers for its operands.
+struct Deciding { condition: u32 = 0 joins: bool = false }
+
+// Whether [condition] holds, if constants decide it. Its operands wait in a list, since a chain of them is as long as
+// the source writes it.
+positional fn decided(s: &Work, condition: u32) -> Truth {
+  let waiting = stack(Lists.List(Deciding))
+  // The answers that nothing has joined yet.
+  let found = stack(Lists.List(Truth))
+  s.room.push(&waiting, Deciding(condition = condition))
+  while waiting.count != 0 bound greatest(u32) {
+    let last: u32 = (waiting.count - 1)
+    let one = waiting.used()[last] else { break }
+    waiting.truncate(last)
+    let held = s.note(one.condition).held
+    let step = s.step_of(held)
+    let is_pair = step.op == .bits_and or step.op == .bits_or
+    if held == nowhere or not (is_pair or step.op == .complement) {
+      s.room.push(&found, s.decided_alone(one.condition))
+    } else if not one.joins {
+      s.room.push(&waiting, Deciding(condition = one.condition, joins = true))
+      if is_pair { s.room.push(&waiting, Deciding(condition = s.read_at(step, 1))) }
+      s.room.push(&waiting, Deciding(condition = s.read_at(step, 0)))
+    } else {
+      let top: u32 = sat(found.count - 1)
+      var truth = found.used()[top] else .unknown
+      found.truncate(top)
+      if is_pair {
+        let under: u32 = sat(top - 1)
+        let other = found.used()[under] else .unknown
+        found.truncate(under)
+        let decisive: Truth = if step.op == .bits_or then .yes else .no
+        truth = if truth == decisive or other == decisive then decisive
+            else if truth == .unknown or other == .unknown then .unknown
+            else other
+      } else if truth != .unknown {
+        truth = if truth == .yes then .no else .yes
+      }
+      s.room.push(&found, truth)
+    }
+  }
+  return found.used()[0] else .unknown
+}
+
+// The same for a condition that no `and`, `or` or `not` makes of others.
+positional fn decided_alone(s: &Work, condition: u32) -> Truth {
   let held = s.note(condition).held
   if held == nowhere {
     let bit = s.one(condition)
@@ -3224,17 +3297,6 @@ positional fn decided(s: &Work, condition: u32) -> Truth depth deepest bound mos
   let step = s.step_of(held)
   let a = s.read_at(step, 0)
   let b = s.read_at(step, 1)
-  if step.op == .complement {
-    let truth = s.decided(a)
-    return if truth == .unknown then .unknown else if truth == .yes then .no else .yes
-  }
-  if step.op == .bits_and or step.op == .bits_or {
-    let first = s.decided(a)
-    let second = s.decided(b)
-    let decisive: Truth = if step.op == .bits_or then .yes else .no
-    if first == decisive or second == decisive { return decisive }
-    return if first == .unknown or second == .unknown then .unknown else first
-  }
   let x = s.one(a)
   let y = s.one(b)
   let kind = s.kind_of(a)
