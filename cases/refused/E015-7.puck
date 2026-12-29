@@ -1,6 +1,6 @@
 module Doors
 const list: [u32] = [1, 2, 3]
-state { sum: u32 = 0  seen: [u32; 3] }
+state { sum: u32 = 0 seen: [u32; 3] }
 script count() {
   // says E015 "A loop over elements cannot wait"
   for one in list {
@@ -12,4 +12,4 @@ script unnamed() {
   // says E015 "A loop over elements cannot wait"
   for _ in seen { wait 1 tick }
 }
-begin { count()  unnamed() }
+begin { count() unnamed() }
