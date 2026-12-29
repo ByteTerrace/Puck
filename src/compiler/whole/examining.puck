@@ -355,7 +355,11 @@ export positional fn one_way_words(room: &Supplies.Supply, told: Told, steps: u3
       " bytes of stack that a test has"
     ]),
   )
-  let gives_up: [u8] = room.joined(["the interpreter gives a call up after ", room.decimal(steps), " steps, so only the "])
+  let gives_up: [u8] = room.joined([
+    "the interpreter gives a call up after ",
+    room.decimal(steps),
+    " steps, so only the "
+  ])
   let second = named_words(
     &room,
     told.halted,
@@ -366,9 +370,8 @@ export positional fn one_way_words(room: &Supplies.Supply, told: Told, steps: u3
     &room,
     told.parted,
     stack([
-      if told.parted.count == 1 then " block" else " blocks",
-      in_part_here,
-      if told.parted.count == 1 then "its inputs only" else "their inputs only",
+      if told.parted.count == 1 then " block" else " blocks", in_part_here,
+      if told.parted.count == 1 then "its inputs only" else "their inputs only"
     ]),
     room.joined([gives_up, "machine code ran the others"]),
   )
@@ -657,8 +660,8 @@ export struct Session {
   has_passed: bool     // Whether they ran,
   has_again: bool      // and whether the interpreter ran what they made ([Tries.passes]).
   hidden: u32          // How many blocks take secrets.
-  /// A line for each block that did not run both ways, or did for some of its inputs only, for each way in which it
-  /// did so ([put_apart]), in memory of the session.
+  /// A line for each block that did not run both ways, or did for some of its inputs only, for each way in which it did
+  /// so ([put_apart]), in memory of the session.
   apart: Lists.List(u8)
 }
 
@@ -943,10 +946,7 @@ positional fn put_apart(
     identity { "identity" }
     else { "block" }
   }
-  room.push_all(
-    &to,
-    room.joined([front, name_of(way), ": ", unit.path, " ", t.run(own.name), " ", kind, behind, "\n"]),
-  )
+  room.push_all(&to, room.joined([front, name_of(way), ": ", unit.path, " ", t.run(own.name), " ", kind, behind, "\n"]))
 }
 
 // Counts a block of the unit [home] that was tried with all of its inputs and held.
