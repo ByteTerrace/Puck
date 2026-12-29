@@ -195,7 +195,7 @@ export positional fn ways_of(room: &Supplies.Supply, asked: Tries, to: &Lists.Li
 }
 
 example {
-  let all = Tries(passes = true, web = true, reads = true, upper = true)
+  let all = Tries(passes = true, upper = true, web = true, reads = true)
   let usual = tries_of(all, .usual)
   usual.passes and usual.upper and not usual.web and not usual.reads
   let web = tries_of(all, .web)
@@ -1118,7 +1118,7 @@ positional fn guard(
 }
 
 // Runs each block of the program in the interpreter, on the cores of [crew], and tells of those that do not hold, in
-// their order, which it marks in [failed]. Those that it gives up are marked in [left].
+// their order, which it marks in [Found.failed]. Those that it gives up are marked in [Found.left].
 positional fn run_all(
   h: &Making.Making,
   room: &Supplies.Supply,
