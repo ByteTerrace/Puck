@@ -6,6 +6,7 @@ import CommandLine
 import Alterations
 import Carrying
 import Checkouts
+import CommentCode
 import Grammar
 import LinkChecks
 import Lists
@@ -93,6 +94,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   m.lap("finding the places")
   if not is_readable(&w, todo.used()) { return 1 }
   put_comments(&w, every.used(), todo.used()[0..asks] else [])
+  CommentCode.go_along(&w, every.used(), targets_of(&w, todo.used()))
   m.lap("reading the comments")
   let _ = w.finish(&m) else { return 1 }
   m.lap("laying out the new texts")
@@ -819,7 +821,6 @@ positional fn put_comments(w: &Refactors.Work, every: [Symbols.Name], all: [Wish
     if one.name.of != "" {
       w.names.now.table.room.push(&names, Refactors.Said(was = one.was, now = one.now))
       w.put_comments(module, module, names.used())
-      w.look_at_comments(one.name.page, names.used())
       continue
     }
     for n in every {
@@ -828,6 +829,40 @@ positional fn put_comments(w: &Refactors.Work, every: [Symbols.Name], all: [Wish
     }
     w.put_comments(one.was, one.now, names.used())
   }
+}
+
+// What the code in comments goes along with: each of [all].
+positional fn targets_of(w: &Refactors.Work, all: [Wish]) -> [CommentCode.Target] {
+  let made = stack(Lists.List(CommentCode.Target))
+  for one in all {
+    let n = one.name
+    let sort: CommentCode.Sort = if one.start != nowhere then .local
+        else if n.is_parameter then .parameter
+        else if n.of == "" then .module
+        else if n.member != "" then .member
+        else .declaration
+    var start = one.start
+    var is_function = false
+    if sort != .local {
+      let tree = &w.tree(n.page)[0].tree
+      if sort == .parameter { start = tree.span(n.item).start }
+      let kind = tree.kind(n.item)
+      is_function = sort == .declaration and (kind == .Function or kind == .Script or kind == .ForeignFunction)
+    }
+    w.names.now.table.room.push(
+      &made,
+      CommentCode.Target(
+        sort = sort,
+        page = n.page,
+        of = n.of,
+        was = one.was,
+        now = one.now,
+        start = start,
+        is_function = is_function,
+      ),
+    )
+  }
+  return made.used()
 }
 
 // Says which lines of the documentation have an old name.

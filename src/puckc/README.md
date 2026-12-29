@@ -872,6 +872,12 @@ What the names of a file stand for is [kept](../compiler/whole/namebook.puck) in
 modules declare that it leads to, and goes along with a rename. So the next command reads only what changed.
 `--cache-verify` reads all that it needs anew, and says where the cache was wrong.
 
+Comments hold code too: what is indented or fenced in them, and what stands between backticks. The reader reads none
+of it, so [a name in it](../compiler/whole/commentcode.puck) is written only where the comment says what it stands for:
+behind a module's name, or behind a variable that the comment declares or a parameter of the function below it. Each
+other place that can stand for the old name is listed to look at, and one that stands for something of another module
+is left out. `change` writes no call in a comment and lists them.
+
 A random source and a script of a world that saves get their old name behind `from`, as a field does, since draws and
 saves go by it.
 

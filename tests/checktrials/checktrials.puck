@@ -877,6 +877,7 @@ positional fn try_names(r: &Run) {
   let wrong = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong"])
   hold(&r, "  and one of its name that is wrong for one of them is refused", wrong.word == not_held, wrong.said)
   try_systems(&r)
+  try_comments(&r)
   try_choices(&r)
 }
 
@@ -907,6 +908,60 @@ positional fn try_systems(r: &Run) {
   write(&r, "nearest/web/host/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
   let shared = stack(["link", path(&r, "nearest"), "--platform", "windows", "--out-file", out])
   says(&r, "  and one for no system goes before that of another system", shared, true, "")
+}
+
+// A module whose comments show its function called in each way, and one of its name of another module's type.
+const shown_things: [u8] = """
+/// Things.
+///
+///     one.bump()
+///     Things.bump(of = &one)
+///     let two = stack(Thing)  two.bump()  two.n == 1
+///     let far = stack(Others.Other)  far.bump()
+module Things
+export struct Thing { n: u32 = 0 }
+/// Adds one, as `of.bump()` does.
+export fn bump(of: &Thing) { sat(of.n += 1) }
+example { let one = stack(Thing)  one.bump()  one.n == 1 }
+
+"""
+
+const shown_others: [u8] = """
+module Others
+export struct Other { n: u32 = 0 }
+export fn bump(of: &Other) { sat(of.n += 1) }
+
+"""
+
+// `rename` and `change` write the names in the code of a comment where the comment says what they stand for, keep
+// those of another module's type, and have the author look at each other one.
+positional fn try_comments(r: &Run) {
+  write(&r, "comments/things.puck", shown_things)
+  write(&r, "comments/others.puck", shown_others)
+  let folder = path(&r, "comments")
+  let one = said_of(&r, stack(["rename", "Things.bump", "raise_by_one", folder]))
+  let listed = Texts.find(text = one.text, part = "things.puck:3: a comment names `bump`") != none
+  hold(&r, "`rename` lists a method call in a comment of a value that nothing declares", listed, one.text)
+  let is_kept = Texts.find(text = one.text, part = "things.puck:6:") == none
+  hold(&r, "  and says nothing of one of another module's type", one.code == 0 and is_kept, one.text)
+  var made = text_of(&r, "comments/things.puck")
+  hold(&r, "  and leaves the listed one", has(made, "///     one.bump()\n"), made)
+  hold(&r, "  and writes one behind the module's name", has(made, "Things.raise_by_one(of = &one)"), made)
+  hold(&r, "  and one of a variable that the comment declares", has(made, "two.raise_by_one()  two.n"), made)
+  hold(&r, "  and one of a parameter of the function", has(made, "`of.raise_by_one()`"), made)
+  hold(&r, "  and keeps one of another type", has(made, "far.bump()"), made)
+  let members = said_of(&r, stack(["rename", "Thing.n", "total", folder]))
+  made = text_of(&r, "comments/things.puck")
+  hold(&r, "  and a member of such a variable", members.code == 0 and has(made, "two.total == 1"), made)
+  let parameters = said_of(&r, stack(["rename", "Things.raise_by_one.of", "at", folder]))
+  made = text_of(&r, "comments/things.puck")
+  let is_written = parameters.code == 0 and has(made, "Things.raise_by_one(at = &one)")
+  hold(&r, "  and the label of a parameter that it renames", is_written, made)
+  let changed = said_of(&r, stack(["change", "Things.raise_by_one", "(at: &Thing, by: u32 = 1)", folder]))
+  let is_told = has(changed.text, "things.puck:3: a comment names `raise_by_one`")
+      and has(changed.text, "things.puck:4: a comment names `raise_by_one`")
+      and has(changed.text, "things.puck:5: a comment names `raise_by_one`")
+  hold(&r, "`change` lists each call in a comment", changed.code == 0 and is_told, changed.text)
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }

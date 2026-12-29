@@ -4,6 +4,7 @@ raw module Changing
 import CommandLines
 import CommandLine
 import Alterations
+import CommentCode
 import Files
 import Grammar
 import Lists
@@ -183,6 +184,14 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   let order = places.used()
   t.room.sort(items = order, less = (a, b) { a.bytes < b.bytes or (a.bytes == b.bytes and a.of.start > b.of.start) })
   for one in order { put_call(&w, one, &f, was, now) }
+  let called = stack(Lists.List(CommentCode.Target))
+  for n in every.used() {
+    let is_one = pages[n.page] else false
+    if is_one and n.of == f.of and n.member == "" {
+      t.room.push(&called, CommentCode.Target(sort = .called, page = n.page, of = f.of, was = f.of, is_function = true))
+    }
+  }
+  CommentCode.go_along(&w, every.used(), called.used())
   let _ = w.finish(&m) else { return 1 }
   let is_right = w.recheck(&m)
   if not w.save(&m, []) { return 1 }
