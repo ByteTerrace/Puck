@@ -1204,7 +1204,8 @@ positional fn gather_held(m: &Shell.Shell, held: [u8], to: &Lists.List(RunRecord
 // What the run says of the first `holds` of the replay [text] that it has no record for, or, with [digests], no state.
 // Nothing if there is none. The records [held] are in the order of the lines of the replay, as a run comes to them.
 positional fn unrecorded_in(m: &Shell.Shell, text: [u8], held: [u8], digests: bool) -> [u8] {
-  if not ReplayFiles.is_text(text) { return "" }
+  // A run that played no replay has no text, which no `holds` is missed in.
+  if text == "" or not ReplayFiles.is_text(text) { return "" }
   let records = stack(Lists.List(RunRecords.Record))
   gather_held(&m, held, &records)
   let all = records.used()
@@ -1880,4 +1881,6 @@ example {
   with_states(&m, tape, early) == tape
   Texts.find(text = unheld(&m, tape, early), part = "line 4 of the replay") != none
   Texts.find(text = unheld(&m, tape, ""), part = "no record") != none
+  // Nothing is asked of a run that played no replay.
+  unheld(&m, "", "") == ""
 }
