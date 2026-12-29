@@ -942,6 +942,9 @@ positional fn asks_of(h: &Making, module: [u8], name: [u8]) -> u32 {
     for n in 0..m.functions.count {
       let f = m.functions.get(n) else { break }
       if types.run(f.name) != name or f.marks & .imported != .none { continue }
+      // One that each call hands a function is made for what it is handed, as who calls it asks, and without that it
+      // has nobody to call.
+      if any(for param in (f.params.view(m.params.used()) else []) { is_handed(&types, param) }) { return 0 }
       // One for listed types has code for each of these and none of its own.
       var own = f.first
       while own != nowhere bound greatest(u32) {
@@ -964,6 +967,12 @@ positional fn exported(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
       and f.role == .plain
       and f.first == nowhere
       and not any(for param in (f.params.view(m.params.used()) else []) { types.row(param.type).is.form == .behaviour })
+}
+
+/// Whether each call has to hand a function or a block for [param]. The code of a function with such a parameter is a
+/// copy for what a call hands it. One that a call can leave out is none of them.
+export positional fn is_handed(types: &Types.Table, param: Modules.Param) -> bool {
+  return types.row(param.type).is.form == .behaviour and not param.can_miss
 }
 
 // Puts behind the steps what [order] needs beside the program: the function that runs the examples, and the guard of
