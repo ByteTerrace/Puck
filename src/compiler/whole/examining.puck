@@ -799,9 +799,6 @@ export positional fn go(
     let one = all[k] else { break }
     count_every(&told, one.version.home)
   }
-  // Taken before the steps are written as WebAssembly, which puts what is read back in their place.
-  let written: &[[u8]] = room.zeros(s.all.count)
-  if goes_on and tries.web and s.keeper.is_on() { keys_of_written(&h, &room, &s.keeper, handed(&s), tries, written) }
   // Where the cell of each block lies as WebAssembly.
   let web_places: &[u32] = room.zeros(s.all.count)
   if goes_on and tries.web {
@@ -826,7 +823,6 @@ export positional fn go(
         handed(&s),
         web_places,
         &s.keeper,
-        written,
         &told,
         crew,
         &by,
@@ -1129,63 +1125,6 @@ positional fn put_plan(
   let own = plan.registers.view(registers) else []
   room.push_all(&to, stack([plan.bytes, plan.points, wrap(u32(length(own)))]))
   for one in own { room.push_all(&to, stack([one.at, one.bytes, bit(one.points), one.length_at, one.stride])) }
-}
-
-// What the key of a run of a block as machine code has beside the code: whether it tries all of its inputs, how it is
-// run twice, where its cell lies among constants, and how what it is handed by an address lies.
-positional fn put_handed(
-  room: &Supplies.Supply,
-  plan: Reaching.Plan,
-  registers: [Reaching.Register],
-  twin: Trying.TwoRuns,
-  every: bool,
-  place: u32,
-  to: &Lists.List(u32),
-) {
-  room.push_all(&to, stack([bit(every), bit(twin.hides), twin.pairs, twin.bytes, place]))
-  put_plan(&room, plan, registers, &to)
-}
-
-// The bytes of the pairs of inputs of a block that is run twice.
-positional fn pairs_of(views: Handed, twin: Trying.TwoRuns) -> [u8] {
-  return views.pairs[twin.at..sat(twin.at + 2 * u64(twin.pairs) * u64(twin.bytes))] else []
-}
-
-// What of how a run goes its code does not say: whether its first instructions run one at a time, and where the key is
-// not of machine code, for which ISA that is made.
-positional fn run_bits(tries: Tries, is_written: bool) -> u32 {
-  return bit(tries.scribbles) | (bit(is_written and tries.upper) << 1)
-}
-
-example {
-  let upper = Tries(upper = true, web = true)
-  run_bits(upper, true) != run_bits(Tries(web = true), true)
-  run_bits(upper, false) == run_bits(Tries(web = true), false)
-  run_bits(Tries(web = true, scribbles = true), false) != run_bits(Tries(web = true), false)
-}
-
-// Puts into [keys] the second key of each block that runs as WebAssembly ([CachedTrials.of_written]). It has neither
-// where the cell of the block lies nor where a constant does.
-positional fn keys_of_written(
-  h: &Making.Making,
-  room: &Supplies.Supply,
-  keeper: &CachedTrials.Keeper,
-  views: Handed,
-  tries: Tries,
-  keys: &[[u8]],
-) {
-  let m = &h.steps
-  keeper.begin_steps(&m)
-  let own = stack(Lists.List(u32))
-  for k in 0..length(keys) {
-    let plan = views.plans[k] else { break }
-    let twin = views.twins[k] else Trying.TwoRuns()
-    own.clear()
-    put_handed(&room, plan, views.registers, twin, false, 0, &own)
-    room.push(&own, run_bits(tries, true))
-    let inputs = room.joined([frames_of(plan, views.frames), pairs_of(views, twin)])
-    keys[k] = keeper.of_written(&m, roots_of(&room, &m, wrap(u32(k)), false), own.used(), inputs)
-  }
 }
 
 // The words of the inputs of a block.
@@ -1534,7 +1473,7 @@ positional fn run_all(
 
 // How the machine code of a block runs, for its key.
 positional fn way_of(tries: Tries) -> CachedTrials.Way {
-  return if tries.reads then .reads else if tries.web then .web else if tries.scribbles then .scribbles else .native
+  return if tries.reads then .reads else if tries.web then .web else .native
 }
 
 // Whether two runs of the block with other secrets ran: those that differ, or of which the second fails, ran too.
@@ -1986,7 +1925,6 @@ positional fn run_coded(
   views: Handed,
   web_places: [u32],
   keeper: &CachedTrials.Keeper,
-  written: [[u8]],
   told: &Told,
   crew: Crews.Crew,
   by: &Pages.System,
@@ -2088,10 +2026,12 @@ positional fn run_coded(
     runs = sat(runs + 1)
     if not keeper.is_on() { continue }
     handed_by.clear()
-    put_handed(&room, plan, views.registers, twin, every, if tries.web then wrap(u32(place)) else 0, &handed_by)
-    room.push(&handed_by, run_bits(tries, false))
-    let cell: u32 = if tries.web then 0 else (Pir.find(of = &h.linked, name = name) else 0)
-    let pairs = pairs_of(views, twin)
+    // Whether its first instructions run one at a time is nothing that its code says.
+    room.push_all(&handed_by, stack([bit(every), bit(twin.hides), twin.pairs, twin.bytes, bit(tries.scribbles)]))
+    put_plan(&room, plan, views.registers, &handed_by)
+    let cell: u32 = if tries.web then Making.web_cell(&h, web_places[k] else 0)
+        else (Pir.find(of = &h.linked, name = name) else 0)
+    let pairs = views.pairs[twin.at..sat(twin.at + 2 * u64(twin.pairs) * u64(twin.bytes))] else []
     let key = keeper.of_made(
       &h.linked,
       &h.press.linked,
@@ -2102,15 +2042,11 @@ positional fn run_coded(
       stack([frames_of(plan, views.frames), pairs]),
     )
     keys[k] = key else { break }
-    let other = written[k] else ""
-    let words = keeper.find(keeper.which(key, other)) else { continue }
+    let words = keeper.find(key) else { continue }
     let had = ran_of_words(words, every) else { continue }
     if keeper.trusts() {
       results[k] = had else { break }
       runs = sat(runs - 1)
-      // Each of the two is to find it the next time, whatever changes then.
-      keeper.note(key, words)
-      keeper.note(other, words)
     }
   }
   // Where all is known no core gets a copy of the program.
@@ -2229,9 +2165,7 @@ positional fn run_coded(
       let one = all[k] else { break }
       if got.is_run and not got.is_known {
         let kept: [u32] = if is_held(got) then words_of_ran(&room, got) else []
-        let made = keys[k] else ""
-        let other = written[k] else ""
-        for key in stack([made, other]) { note_run(&h, &keeper, one, key, kept) }
+        note_run(&h, &keeper, one, keys[k] else "", kept)
       }
       if got.is_cut { told.cut = sat(told.cut + 1) }
       if ran_twice(got) {

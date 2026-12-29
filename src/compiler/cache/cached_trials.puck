@@ -14,16 +14,13 @@
 ///   function that it reaches, as the maker gave them and before any has a place, so what the linker fills in stands
 ///   there by what it leads to: another function, a table with its bytes, a cell. A change in what makes code changes a
 ///   key if it changes the code, and then the block runs.
-/// - With that go the inputs that it is handed, the way and the limits of its run, all that the processor and the
-///   system answer ([Book.words]), and the digest of what tries and judges blocks ([Book.trier]).
+/// - With that go the inputs that it is handed, the way and the limits of its run, whether its first instructions run
+///   one at a time, all that the processor and the system answer ([Book.words]), and the digest of what tries and
+///   judges blocks ([Book.trier]).
+/// - Which ISA the code is made for says nothing beside its bytes: where they are the same for two, so is the run.
 ///
-/// As WebAssembly all constants of a program are one table, and where each lies stands in the code that reads it. So a
-/// new constant anywhere in the program gives the made code of other blocks other bytes. A run there has a second key,
-/// which says nothing of where anything lies: the steps that are written as WebAssembly, and the digests of what writes
-/// them and of what makes machine code of them ([of_written]). What is known under either stands for the run.
-///
-/// Names say nothing, nor does the place of anything in the program. So what the linker does wrong only at some places
-/// is not seen again for a block that is known.
+/// Names say nothing, nor does the place of anything in the program. That rests on one assumption: the linker puts
+/// right code anywhere alike. What it does wrong only at some places is not seen again for a block that is known.
 ///
 /// A block has no key, and runs each time, where it reaches a function from outside, a counter of the processor, or a
 /// step that asks which processor it is ([asks]).
@@ -53,7 +50,7 @@ import Texts
 const nowhere: u32 = Pir.nowhere
 
 // Another way to make a key or to say what came of a block gets another number.
-const form: u32 = 1
+const form: u32 = 2
 
 // The sort of a name whose bytes stand with the function that has it. No [CodeNames.Sort] has this number.
 const constant: u32 = 256
@@ -62,7 +59,6 @@ const constant: u32 = 256
 export struct Book {
   results: ResultCaches.Cache
   trier: [u8]      /// The digest of what tries blocks, or nothing. Then nothing is known and nothing kept.
-  writer: [u8]     /// Those of what writes WebAssembly and makes machine code, or nothing where one has none.
   words: [u32]     /// All of the processor and the system that a block can hang on.
   verifies: bool   /// Whether each block runs all the same, and is held against what is known.
   injects: bool    /// Whether one of these was changed on purpose, which has to be found.
@@ -142,34 +138,13 @@ export positional fn begin_steps(k: &Keeper, m: &Pir.Module) {
 
 /// The key of the block that begins at the functions [roots] of [m] and is handed [own], or nothing if it has none.
 export positional fn of_steps(k: &Keeper, m: &Pir.Module, roots: [u32], own: [u32], frames: [u8]) -> [u8] {
-  return k.walked(&m, .steps, "", roots, own, frames)
-}
-
-/// The second key of a block that runs as WebAssembly, of the steps [m] that are written as such, or nothing if it has
-/// none. [begin_steps] has to have gone before, with the same [m].
-export positional fn of_written(k: &Keeper, m: &Pir.Module, roots: [u32], own: [u32], frames: [u8]) -> [u8] {
-  if not k.is_on() { return "" }
-  let book = &k.book[0] else { return "" }
-  return if book.writer == "" then "" else k.walked(&m, .web, book.writer, roots, own, frames)
-}
-
-positional fn walked(
-  k: &Keeper,
-  m: &Pir.Module,
-  way: Way,
-  writer: [u8],
-  roots: [u32],
-  own: [u32],
-  frames: [u8],
-) -> [u8] {
   if not k.is_on() { return "" }
   let s = &k.steps
   s.begin()
   s.room.push_all(&s.text, k.front)
-  s.put(stack([u32(way)]))
-  let to = &s.text
-  CodeKeys.put_text(&s.room, &to, writer)
+  s.put(stack([u32(Way.steps)]))
   s.put(own)
+  let to = &s.text
   CodeKeys.put_text(&s.room, &to, frames)
   if CodeReach.put(&k.walker, &s, &m, k.what, roots, true).why != .whole { return "" }
   for symbol in s.names.met.used() {
@@ -184,10 +159,9 @@ positional fn walked(
 /// How a block runs, as far as its code does not say so.
 export enum Way: u32 {
   steps = 1
-  native = 2      /// On the processor.
-  scribbles = 3   /// The same, with the first instructions one at a time and what lies below the stack overwritten.
-  web = 4         /// On the processor, with its cells among the constants of a module of WebAssembly.
-  reads = 5       /// As ARM64 code that is read.
+  native = 2   /// On the processor.
+  web = 3      /// On the processor, with its cells among the constants of a module of WebAssembly.
+  reads = 4    /// As ARM64 code that is read.
 }
 
 /// Begins the keys of blocks that run as the code of [linked], which was made of [m].
@@ -202,8 +176,8 @@ export positional fn begin_made(k: &Keeper, m: &Pir.Module, linked: &Linked.Prog
 }
 
 /// The key of the block whose code begins at the functions [roots] of [linked] and that runs in [way], or nothing if it
-/// has none. What it found goes to the cell [cell], or, where that is 0, to a place that [own] has. This and the texts
-/// [handed] are what else decides its run.
+/// has none. What it found goes to the cell [cell], which is a table of [m] where WebAssembly was read back. This and
+/// the texts [handed] are what else decides its run.
 export positional fn of_made(
   k: &Keeper,
   m: &Pir.Module,
@@ -222,7 +196,9 @@ export positional fn of_made(
   CodeKeys.put(&k.room, &to, own)
   for one in handed { CodeKeys.put_text(&k.room, &to, one) }
   for root in roots { CodeKeys.put(&k.room, &to, stack([k.place(root, u32(u8(CodeNames.Sort.function)))])) }
-  if cell != 0 { CodeKeys.put(&k.room, &to, stack([k.place(cell, u32(u8(CodeNames.Sort.cell)))])) }
+  let what = (k.what[cell] else CodeNames.Entry()).what
+  let sort = if what == .table then CodeNames.Sort.table else CodeNames.Sort.cell
+  CodeKeys.put(&k.room, &to, stack([k.place(cell, u32(u8(sort)))]))
   let is_whole = k.put_made(&m, &linked)
   // The next key names anew.
   for symbol in k.met.used() { k.places[symbol] = 0 else { break } }
@@ -322,16 +298,6 @@ export positional fn find(k: &Keeper, key: [u8]) -> [u32]? {
   return had
 }
 
-/// Of the two keys of one run, the one under which something is known, or [first] where under neither is. Either can be
-/// nothing.
-export positional fn which(k: &Keeper, first: [u8], second: [u8]) -> [u8] {
-  let own = &k.book[0] else { return first }
-  if second == "" or not k.is_on() { return first }
-  if first == "" { return second }
-  if own.results.look(first) != none { return first }
-  return if own.results.look(second) != none then second else first
-}
-
 /// Whether what [find] gives stands for a run.
 export positional fn trusts(k: &Keeper) -> bool {
   let own = &k.book[0] else { return false }
@@ -371,6 +337,8 @@ const first_sample: [u8] = """
 module m
 
 extern @e win64 "lib" "name" (u32) -> (u32) effect node
+
+cell @c
 
 table @t u32 [1, 2]
 
@@ -473,26 +441,6 @@ example {
   let nobody = stack([Book; 1])
   lay(&nobody[0], "", stack([7u32]), stack([u8; 4096]))
   steps_key(&room, &nobody, first_sample, "f", [1], "") == ""
-  // As WebAssembly there is one only with a digest of what writes it, and it is another one than the interpreter's.
-  written_key(&room, &book, "") == ""
-  let written = written_key(&room, &book, other_trier)
-  length(written) == 32 and written != key and written_key(&room, &book, some_trier) != written
-}
-
-// The second key of the function `f` of [first_sample] in the book [book], whose writer is [writer].
-positional fn written_key(room: &Supplies.Supply, book: &[Book], writer: [u8]) -> [u8] {
-  let one = &book[0] else { return "unread" }
-  let m = stack(Pir.Module)
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = first_sample, to = &m, told = &told, from = &room.from) { return "unread" }
-  one.writer = writer
-  let k = stack(Keeper)
-  k.open(&book, Effort.Effort(), &room)
-  k.begin_steps(&m)
-  let symbol = Pir.find(of = &m, name = "f") else { return "unread" }
-  let key = room.copy(k.of_written(&m, stack([symbol]), stack([1u32]), ""))
-  one.writer = ""
-  return key
 }
 
 // What a program of the examples is made of. Its function `f` calls `g`, or where [leads] says so something else.
@@ -518,6 +466,7 @@ positional fn made_key(room: &Supplies.Supply, book: &[Book], made: Made) -> [u8
   let g = Pir.find(of = &m, name = "g") else { return "unread" }
   let t = Pir.find(of = &m, name = "t") else { return "unread" }
   let to = Pir.find(of = &m, name = if made.leads == "" then "g" else made.leads) else { return "unread" }
+  let cell = Pir.find(of = &m, name = "c") else { return "unread" }
   let fixups = room.copy(stack([
     Linked.Fixup(at = 1, next = 5, past = 0, symbol = to, sort = made.sort, called = true, kind = 0)
   ]))
@@ -582,9 +531,9 @@ positional fn made_key(room: &Supplies.Supply, book: &[Book], made: Made) -> [u8
   let k = stack(Keeper)
   k.open(&book, Effort.Effort(), &room)
   k.begin_made(&m, &p)
-  let key = k.of_made(&m, &p, stack([f]), 0, made.way, stack([made.input]), stack(["x"]))
+  let key = k.of_made(&m, &p, stack([f]), cell, made.way, stack([made.input]), stack(["x"]))
   // The second time all digests are there.
-  if k.of_made(&m, &p, stack([f]), 0, made.way, stack([made.input]), stack(["x"])) != key { return "unlike" }
+  if k.of_made(&m, &p, stack([f]), cell, made.way, stack([made.input]), stack(["x"])) != key { return "unlike" }
   return room.copy(key)
 }
 
@@ -603,7 +552,7 @@ example {
   made_key(&room, &book, Made(behind = "ce")) != key
   made_key(&room, &book, Made(stack = 65)) != key
   made_key(&room, &book, Made(body = 1)) != key
-  made_key(&room, &book, Made(way = .scribbles)) != key
+  made_key(&room, &book, Made(way = .web)) != key
   made_key(&room, &book, Made(input = 2)) != key
   let table = made_key(&room, &book, Made(leads = "t", sort = .table))
   length(table) == 32 and table != key
@@ -637,8 +586,6 @@ example {
   k.settle(true)
   let had = k.find(some_trier) else { return false }
   length(had) == 2 and had[0] == 3 and had[1] == 4 and book[0].known == 1 and k.trusts()
-  k.which(other_trier, some_trier) == some_trier and k.which(some_trier, other_trier) == some_trier
-  k.which("", other_trier) == other_trier and k.which(other_trier, "") == other_trier
   k.find("") == none and book[0].keyless == 1
   // Held against a run, it is right or is known no more.
   book[0].verifies = true

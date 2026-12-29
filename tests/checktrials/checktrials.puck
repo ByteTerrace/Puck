@@ -26,8 +26,11 @@
 ///   reaches leave it known, and other code or another table there has it run again, also where that is wrong for the
 ///   block and right for its own module. Nothing that failed is known the next time, and a damaged file is taken for
 ///   none.
-/// - Whether a constant that is new in a module leaves the runs known of the blocks that do not read it, as WebAssembly
-///   too, where all constants are one table.
+/// - Whether a block that ran as WebAssembly hangs on the constants that it reads and on no others, though all of a
+///   program lie there in one row: a table that is new leaves the other blocks known, and another constant that one
+///   reads has it run again.
+/// - Whether a run whose first instructions run one at a time (`--scribble`) is another one than a plain run of the
+///   same code, as WebAssembly too.
 /// - Whether what is kept of a block that the interpreter gives up hangs on the block that ran before it on one core.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
@@ -108,7 +111,9 @@ fn command(start: ptr) -> u32 {
   try_names(&r)
   try_damage(&r)
   try_runs(&r)
+  try_table_more(&r)
   try_constants(&r)
+  try_scribbled(&r)
   try_given_up(&r)
   try_many(&r)
   try_compared(&r)
@@ -836,13 +841,13 @@ const read_two: [[u8]] = [
   """,
 ]
 
-positional fn try_constants(r: &Run) {
-  let program = stack(["constants/one.puck", "constants/two.puck"])
-  let flags = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "constants/kept")])
-  write(&r, "constants/one.puck", read_one)
+positional fn try_table_more(r: &Run) {
+  let program = stack(["tables/one.puck", "tables/two.puck"])
+  let flags = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "tables/kept")])
+  write(&r, "tables/one.puck", read_one)
   var before: u64 = 0
   for turn in 0..2 {
-    write(&r, "constants/two.puck", read_two[turn])
+    write(&r, "tables/two.puck", read_two[turn])
     let words = stack(Lists.List([u8]))
     r.program.room.push_all(&words, flags)
     r.program.room.push(&words, path(&r, program[0]))
@@ -858,6 +863,71 @@ positional fn try_constants(r: &Run) {
     let is_known = holds and got.known == before and got.anew != 0 and got.anew < before
     hold(&r, "  and a new table in one of them has only its new block run", is_known, v.said)
   }
+}
+
+// A module beside [upper]. The second text has a constant more, and a block that reads it.
+const aside: [[u8]] = [
+  """
+  module Aside
+  const few: [u32] = [1, 2]
+  fn pick(n: u32 in 0..2) -> u32 { return few[n] }
+  property(n: u32 in 0..2) { pick(n = n) == n + 1 }
+
+  """,
+  """
+  module Aside
+  const more: [u32] = [9, 8, 7, 6, 5]
+  fn other(n: u32 in 0..5) -> u32 { return more[n] }
+  property(n: u32 in 0..5) { other(n = n) == 9 - n }
+  const few: [u32] = [1, 2]
+  fn pick(n: u32 in 0..2) -> u32 { return few[n] }
+  property(n: u32 in 0..2) { pick(n = n) == n + 1 }
+
+  """,
+]
+
+positional fn try_constants(r: &Run) {
+  let m = &r.program
+  write(&r, "constants/a/aside.puck", aside[0])
+  write(&r, "constants/b/deep.puck", reached[0])
+  write(&r, "constants/c/upper.puck", upper)
+  let words = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "constants/kept")])
+  let folder = path(&r, "constants")
+  let v = stack(Verdicts.Verdict)
+  let is_right = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let begun = runs_in(v.said) else Runs()
+  hold(&r, "blocks run as WebAssembly", is_right and begun.known == 0 and begun.anew >= 6, v.said)
+  write(&r, "constants/a/aside.puck", aside[1])
+  // A comment has the others looked into again.
+  write(&r, "constants/b/deep.puck", m.room.joined([reached[0], "// Again.\n"]))
+  write(&r, "constants/c/upper.puck", m.room.joined([upper, "// Again.\n"]))
+  let still = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let behind = runs_in(v.said) else Runs()
+  let is_known = still and behind.known == begun.anew and behind.anew >= 1
+  hold(&r, "  and a new constant beside them leaves all known", is_known, v.said)
+  write(&r, "constants/b/deep.puck", reached[2])
+  let last = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let read = runs_in(v.said) else Runs()
+  hold(&r, "  and another one that they read has them run again", last and read.anew >= 2, v.said)
+}
+
+// The one block of [read_one] runs in the interpreter, as native code and as WebAssembly. `--scribble` adds the native
+// run without it, which is the one that was known, and runs the other two one instruction at a time.
+positional fn try_scribbled(r: &Run) {
+  let file = "scribbled/one.puck"
+  write(&r, file, read_one)
+  let words = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "scribbled/kept"), "--scribble"])
+  let v = stack(Verdicts.Verdict)
+  let folder = path(&r, "scribbled")
+  let is_right = Verdicts.check(&r.program, r.puckc, words[0..5], folder, &v)
+  let begun = runs_in(v.said) else Runs()
+  hold(&r, "a block runs as WebAssembly without `--scribble`", is_right and begun.anew == 3, v.said)
+  // A comment has the module looked into again.
+  write(&r, file, r.program.room.joined([read_one, "// Again.\n"]))
+  let still = Verdicts.check(&r.program, r.puckc, words, folder, &v)
+  let got = runs_in(v.said) else Runs()
+  let is_anew = still and got.known == 2 and got.anew == 2
+  hold(&r, "  and runs again with it, natively and as WebAssembly", is_anew, v.said)
 }
 
 // Two blocks that the interpreter gives up. The first one stands at its last line then, which is where [others] says.

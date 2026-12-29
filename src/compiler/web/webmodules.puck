@@ -13,6 +13,7 @@ import Merged
 import ModuleHeads
 import Pir
 import Readers
+import Sorts
 import Spans
 import Supplies
 import Texts
@@ -200,9 +201,9 @@ positional fn read_section(
 }
 
 /// Reads the module of WebAssembly [bytes] to [m], which holds nothing. Its exports get the [names] in their order, and
-/// what it takes from others is what [of] does, the module that it was written of. The work is done in [c] and [to],
-/// and [room] keeps the rows. Returns `false` with what is wrong in [told], which a browser would refuse too, or which
-/// this compiler never writes.
+/// what it takes from others is what [of] does, the module that it was written of. Something begins in its constants at
+/// each of [ranges] ([WebTarget.ranges]). The work is done in [c] and [to], and [room] keeps the rows. Returns `false`
+/// with what is wrong in [told], which a browser would refuse too, or which this compiler never writes.
 export positional fn read(
   room: &Supplies.Supply,
   c: &Edited.Code,
@@ -210,6 +211,7 @@ export positional fn read(
   bytes: [u8],
   names: [[u8]],
   of: &Pir.Module,
+  ranges: [Spans.Span],
   m: &Pir.Module,
   told: &Texts.Writer,
 ) -> bool {
@@ -243,7 +245,7 @@ export positional fn read(
   }
   w.must(not b.cut and w.functions.count > 0 and w.globals == length(WebBytes.globals), "incomplete module")
   w.must(parts.exports.count == length(names), "the exported functions differ from the declaration")
-  if w.refusal == "" { read_code(&w, &room, &c, &to, &m, names, &parts) }
+  if w.refusal == "" { read_code(&w, &room, &c, &to, &m, names, ranges, &parts) }
   if room.short or c.room.short or c.rows.short {
     told.write("out of memory checking WebAssembly")
     return false
@@ -271,9 +273,50 @@ positional fn put_bytes(room: &Supplies.Supply, m: &Pir.Module, name: [u8], byte
   return symbol
 }
 
-/// The name of the table that has the constants of a module, and behind them, from the first multiple of 64 on, its
-/// cells.
-export const memory_name: [u8] = "memory"
+/// The name of the table that begins at the byte [at] of the constants of a module, behind which lie its cells.
+export positional fn table_name(room: &Supplies.Supply, at: u32) -> [u8] {
+  return room.joined(["memory ", room.decimal(at)])
+}
+
+// Puts the [bytes] of the constants into [m], as they lie in the module, and zero for its cells behind them. Each
+// of the [ranges] is a table of its own there, so what is made of the code says which of them it
+// reads, and not where that lies.
+positional fn put_constants(
+  w: &WebReader.Work,
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  bytes: [u8],
+  ranges: [Spans.Span],
+) {
+  // The place where the whole begins is a multiple of what any of them is.
+  while m.data.count % 64 != 0 and not room.short bound 64 { room.push(&m.data, 0) }
+  let base = m.data.count
+  room.push_all(&m.data, bytes)
+  // One byte more than there are, so that a table with nothing in it at the very end has a place too.
+  let last = sat(w.need + 1)
+  while m.data.count < sat(base + last) and not room.short bound greatest(u32) { room.push(&m.data, 0) }
+  let order = room.copy(ranges)
+  let spare = room.copy(ranges)
+  if length(order) > length(spare) {
+    room.mark_short()
+    return
+  }
+  // Of two that begin at one place only the last has something in it.
+  Sorts.sort(items = &order, room = &spare, less = (a, b) { a.at < b.at or (a.at == b.at and a.count < b.count) })
+  let ats = stack(Lists.List(u32))
+  let symbols = stack(Lists.List(u32))
+  for k in 0..length(order) {
+    let one = order[k]
+    if (order[k + 1] else Spans.Span(at = nowhere)).at == one.at { continue }
+    let count = clamp(one.count, 1, max(sat(last - one.at), 1))
+    let symbol = Merged.symbol_in(&room, &m, table_name(&room, one.at))
+    room.push(&m.tables, Pir.Table(name = symbol, type = WebReader.byte, count = count, at = sat(base + one.at)))
+    room.push(&ats, one.at)
+    room.push(&symbols, symbol)
+  }
+  w.starts = ats.used()
+  w.tables = symbols.used()
+}
 
 positional fn read_code(
   w: &WebReader.Work,
@@ -282,9 +325,10 @@ positional fn read_code(
   to: &Edited.Written,
   m: &Pir.Module,
   names: [[u8]],
+  ranges: [Spans.Span],
   parts: &Parts,
 ) {
-  w.memory = put_bytes(&room, &m, memory_name, parts.constants, w.need)
+  put_constants(&w, &room, &m, parts.constants, ranges)
   for k in 0..length(w.stops) {
     let why = WebReader.why_stops[WebReader.Stop(u8(k))]
     w.stops[k] = put_bytes(&room, &m, room.joined(["why ", room.decimal(k)]), why, u32(length(why)))
