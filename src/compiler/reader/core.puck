@@ -538,8 +538,7 @@ export struct Step {
   said: u64 = 0
 }
 
-/// A counted loop whose last operand is included. Its [Step.sort] adds one turn to the distance between the ends. Also
-/// marks the branch that either advances its counter or leaves on the last turn.
+/// A counted loop whose last operand is included. Its [Step.sort] adds one turn to the distance between the ends.
 export const inclusive: u8 = 1
 
 /// More that is said of a step.

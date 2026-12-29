@@ -1,7 +1,11 @@
 /// Check each number against its position. The count alone would miss a turn that visited the wrong number.
 // puckc check --passes
 // puckc ask LastNumber.through --code prints 1 time "cmp "
+// puckc ask LastNumber.carried_fits --code prints 2 times "cmp "
+// puckc ask LastNumber.cse_next --code prints 2 times "cmp "
+// puckc ask LastNumber.bound_else --code prints 2 times "cmp "
 // puckc ask LastNumber.lanes --code --ran ran "vpaddd ymm"
+// puckc ask LastNumber.lanes_run --code --ran ran "vpaddd ymm"
 module LastNumber
 
 fn extremes(last: T) -> bool where T in integer {
@@ -107,3 +111,66 @@ example {
 
 const table: [u32; 3] = [for i in 4294967293..=4294967295 { i }]
 example { table[2] == greatest(u32) }
+
+fn exit_value() -> u8 in 255..=255 {
+  var last_i: u8 = 0
+  for i: u8 in 0..=255 { last_i = i }
+  return last_i
+}
+fn skip_last(n: u8) -> u8 {
+  var x: u8 = 0
+  for i in 0..=n {
+    if i == n { continue }
+    x = i + 1
+  }
+  return x
+}
+example { exit_value() == 255 and skip_last(n = 255) == 255 and skip_last(n = 0) == 0 }
+
+fn carried_fits(n: u32) -> u32 {
+  var acc: u32 = 0
+  for i in 1..=n bound 100 { acc = acc + 1 }
+  return acc
+}
+fn cse_next(n: u32) -> u32 {
+  var acc: u32 = 0
+  for i in 0..=n bound 100 {
+    let next = i + 1
+    wrap(acc += next)
+  }
+  return acc
+}
+fn bound_else(n: u32) -> u32 {
+  var acc: u32 = 0
+  for i in 0..=n bound 100 else { return 999 } { wrap(acc += i) }
+  return acc
+}
+fn continue_nested(n: u32, flag: bool) -> u32 {
+  var acc: u32 = 0
+  for i in 0..=n bound 100 {
+    if flag {
+      if i == 5 { continue }
+      wrap(acc += i)
+    } else {
+      wrap(acc += 1)
+    }
+  }
+  return acc
+}
+example {
+  carried_fits(n = 50) == 50 and carried_fits(n = 0) == 0
+  cse_next(n = 10) == 66
+  bound_else(n = 10) == 55 and bound_else(n = 200) == 999
+  continue_nested(n = 10, flag = true) == 50 and continue_nested(n = 10, flag = false) == 11
+}
+
+fn lanes_run(to: &[u32; 256], from: [u32; 256], n: u8) {
+  for i in 0..=n { to[i] = wrap(from[i] + 1) }
+}
+example {
+  let to = stack([u32; 256])
+  let from = stack([u32; 256])
+  for i in 0..256 { from[i] = i }
+  lanes_run(to = &to, from = from, n = 255)
+  all(for i in 0..256 { to[i] == i + 1 })
+}

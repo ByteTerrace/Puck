@@ -464,10 +464,7 @@ export positional fn next_turn(c: &Writing.Writer, at: u32) {
   if loop.sort == Core.inclusive {
     let last = d.reads(loop)[sat(loop.operands.count - 1)] else nowhere
     let before = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([d.counter(at), last]))
-    let test = d.begin_way(
-      Core.Step(op = .branch, sort = Core.inclusive, flags = .made, node = loop.node),
-      stack([before]),
-    )
+    let test = d.begin_way(Core.Step(op = .branch, flags = .made, node = loop.node), stack([before]))
     let _ = d.enter(test)
     d.again(at)
     d.end()
