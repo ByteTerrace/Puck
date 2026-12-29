@@ -13,6 +13,9 @@ import Shell
 import Supplies
 import Texts
 
+// What the lines of `run --json` that are for a program begin with.
+const event_front: [u8] = "{\"event\":\""
+
 // The line of `run --json` that says how it ended, with what is asked for here.
 struct End { event: [u8] = "" told: [u8] = "" }
 
@@ -50,26 +53,23 @@ export positional fn run_words(m: &Shell.Shell, words: [Shell.Path]) -> [[u8]] {
   return all.used()
 }
 
-/// Does `puckc run` with [words], says what it says, and puts what it tells of each world at its end behind [told].
-/// Returns its exit code.
+/// Does `puckc run` with [words] and puts what it tells of each world at its end behind [told]. What it said lies in
+/// `said.txt` of its `--out`, and is said here only where it failed. Returns its exit code.
 export positional fn play(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
   let said = m.room.joined([out_of(words), "/said.txt"])
   let code = run_puckc(&m, m.run_words(words), said)
   return hear(&m, m.read(said) else "", code, &told)
 }
 
-// Says what [said], the output of a `run --json` that ended with [code], says beside its events, and puts what it tells
-// of each world at its end behind [told]. Returns the exit code, which is not 0 for one that told of no end.
+// Puts what [said], the output of a `run --json` that ended with [code], tells of each world at its end behind [told].
+// Where that run failed, says all that [said] says beside its events. Returns the exit code, which is not 0 for one
+// that told of no end.
 positional fn hear(m: &Shell.Shell, said: [u8], code: u32, told: &Lists.List(u8)) -> u32 {
   let lines = stack(Texts.Cursor(rest = said))
   var has_ended = false
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
-    if not Texts.starts_with(text = line, front = "{\"event\":\"") {
-      Shell.say(line)
-      Shell.say("\n")
-      continue
-    }
+    if not Texts.starts_with(text = line, front = event_front) { continue }
     let r = stack(Json.Reader(text = line, allows = .unknown_names))
     let end = stack(End)
     if not JsonRooms.read_in(r = &r, to = &end, more = &m.room) or end.event != "end" { continue }
@@ -77,7 +77,26 @@ positional fn hear(m: &Shell.Shell, said: [u8], code: u32, told: &Lists.List(u8)
     m.room.push_all(&told, end.told)
   }
   // One that was ended from outside says nothing of its worlds.
-  return if has_ended then code else max(code, 1)
+  let own = if has_ended then code else max(code, 1)
+  let all = stack(Texts.Cursor(rest = said))
+  while all.rest != "" bound greatest(u32) {
+    let line = all.read_part('\n')
+    if not is_shown(line, own) { continue }
+    Shell.say(line)
+    Shell.say("\n")
+  }
+  return own
+}
+
+// Whether [line] of a run that ended with [code] is said. What a run that succeeded said stays in its file.
+positional fn is_shown(line: [u8], code: u32) -> bool {
+  return code != 0 and not Texts.starts_with(text = line, front = event_front)
+}
+
+example {
+  is_shown("held tide 1", 1)
+  not is_shown("held tide 1", 0)
+  not is_shown("{\"event\":\"end\"}", 1)
 }
 
 // The folder that stands behind `--out`.
@@ -98,7 +117,7 @@ example {
 /// The cores of a run that plays worlds beside others: two, so that what runs on several threads is still tried.
 export const few_cores: u32 = 2
 
-/// The folder for what the runs of `puckc states` of the checkout at [home] say, one file each.
+/// The folder for what the runs of `puckc states` of the checkout at [home] that go side by side say, one file each.
 export positional fn said_folder(m: &Shell.Shell, home: [u8]) -> [u8] {
   return m.room.joined([home, "/out/states/said"])
 }

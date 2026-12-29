@@ -48,6 +48,24 @@ const twice: Form = ("low", " as code for every x86-64 with each tick played twi
 
 /// `puckc states`.
 export positional fn states(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let code = compared(&m, &typed)
+  // A part says its lines to the run that asked for it, which names the folder itself.
+  if not CommandLines.given(&typed, CommandLine.opt_part) { say_folder(&m) }
+  return code
+}
+
+// Says where what the runs said lies, if any went.
+positional fn say_folder(m: &Shell.Shell) {
+  let home = Checkouts.home(&m)
+  if home == "" { return }
+  let folder = Apart.said_folder(&m, home)
+  let files = stack(Lists.List(Shell.Path))
+  if not Shell.is_folder(folder) or not m.list(folder, false, &files) or files.count == 0 { return }
+  Shell.say(m.room.joined(["What each run side by side said lies in `", m.shown(folder), "`\n"]))
+}
+
+// All of `puckc states` but its last line. Returns the exit code.
+positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let keep = CommandLines.given(&typed, CommandLine.opt_keep)
   let only_one = CommandLines.given(&typed, CommandLine.opt_one)
   let names = stack(Lists.List(Shell.Path))

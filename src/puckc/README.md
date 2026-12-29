@@ -668,7 +668,8 @@ Whether every world has a plan for each system is asked first. Each world is mad
 that what it took of the system is given back before the next one: on Linux all of them in one process meet the limit
 `vm.max_map_count`. Processes that need nothing of each other run side by side, as many as the cores hold or as
 `--cores` says, and one that plays worlds keeps two cores, so that what runs on several threads is tried. What they say
-comes in the same order every time, and each says it to a file under `out/states/said`. What
+comes in the same order every time. Each says it to a file under `out/states/said`, which the last line names, and
+of a run that plays worlds only one that failed says it here as well. What
 was wrong stands once more at the end, with whether `--keep` wrote [the states](../../spec/states.txt). `puckc states
 pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
 of all worlds together, so it is no substitute for the whole before a push.
