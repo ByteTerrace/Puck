@@ -279,7 +279,7 @@ export positional fn size(c: &Writer, type: u32) -> u32 {
 }
 
 /// The number [type] that a type takes, as a value of [as_type], or [nowhere] if it is none.
-export positional fn amount(c: &Writer, type: u32, as_type: u32) -> u32 depth 64 bound greatest(u32) {
+export positional fn amount(c: &Writer, type: u32, as_type: u32) -> u32 depth Types.most_deep + 1 bound greatest(u32) {
   let d = &c.draft
   let is = c.s.row(type).is
   if is.form == .measure and is.by == 0 { return d.number(as_type, is.count) }

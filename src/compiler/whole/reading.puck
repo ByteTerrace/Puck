@@ -78,6 +78,7 @@ export struct Read {
   /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
   lies: Summaries.Shapes
   seen_lies: u32             // How many of its rows came from other modules.
+  is_too_deep: bool          // Whether it is nested too deep for any walk over it ([Entering.all]).
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
@@ -159,7 +160,13 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.m.is_interface = c.s.kind(node) == .Interface
   c.s.node = node
   Conforming.begin(&c.s, node)
-  Entering.all(&c, node)
+  if not Entering.all(&c, node) {
+    to.is_too_deep = true
+    c.s.m.is_broken = true
+    keep_digits(&c)
+    to.proving.rest()
+    return has_room(&c.s) and not c.work.short
+  }
   Scripting.place(&c)
   let items = Ordering.all(&c)
   if length(given.before) > 0 { c.older = Predecessor.read(&c.s, given.before) }
@@ -530,6 +537,7 @@ export positional fn tests(
   digits: &[u64],
   by: &Pages.System,
 ) -> bool {
+  if to.is_too_deep { return true }
   let c = &to.writer
   c.lines_only = lines_only
   c.s.see(others)

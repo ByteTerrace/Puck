@@ -1,0 +1,14 @@
+// Where a run of the constant's own code ends, the place is told, also where the constant has more code behind that.
+module Slow
+
+fn steps() -> u32 { return 3000000 }
+
+const table: [u64; 2] = [
+  // says A004 "Its run ended at `wrap(x * 7 + 1)`", "it takes more than 4194304 steps, the most for one value"
+  {
+    var x: u64 = 1
+    for _ in 0..3 * steps() { x = wrap(x * 7 + 1) }
+    x
+  },
+  u64(steps())
+]

@@ -2,7 +2,7 @@
 module OperatorRules
 /// Lines that are too long.
 export rules table(x, y, a: const) {
-  // says X012 "This side has 65 names, numbers and operations, and a rule has room for 64"
+  // says X012 "This side has more than 64 names, numbers and operations"
   x
       - x
       - x

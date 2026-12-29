@@ -39,24 +39,28 @@ struct Open {
   leaving: u32 = 0          // how many lines of the block so far do, this one included,
   around: u32 = 0           // and how many of the blocks around it, in front of the line that the block stands in.
   is_test: bool = false     // Whether each line of the block may end it, as a line of a test.
+  links: u32 = 0            // How many `else if` it stands behind,
+  under: u32 = 0            // and how many lines that may leave, up to the line that it is in.
 }
 
-/// Enters all that the module [node] declares.
-export positional fn all(c: &Writing.Writer, node: u32) {
+/// Enters all that the module [node] declares. Returns `false`, and enters nothing, where a walk of the module would go
+/// deeper than its stack, which is told. Nothing of such a module may be read.
+export positional fn all(c: &Writing.Writer, node: u32) -> bool {
   // What a reading before this one wrote speaks of types by these names.
   JsonCode.name_types(&c, c.s.derived_types)
-  nesting(&c, node)
+  if not nesting(&c, node) { return false }
   var part = c.s.first(node)
   while part != nowhere bound nowhere {
     enter(&c, part)
     part = c.s.after(node, part)
   }
+  return true
 }
 
-// Tells the first node of the module that stands too deep, or the first line that leaves behind too many others that
-// do. Operators that follow each other and `else if` add no level. Costs one walk over the nodes of the module, and for
-// each `return`, `break` and `continue` one look at what is open.
-positional fn nesting(c: &Writing.Writer, node: u32) {
+// Returns `false` once it told the first node of the module that stands too deep, or the first `else if` or line that
+// may leave behind too many others. Operators that follow each other and `else if` add no level. Costs one walk over
+// the nodes of the module, and for each `return`, `break` and `continue` one look at what is open.
+positional fn nesting(c: &Writing.Writer, node: u32) -> bool {
   let open = stack(Lists.List(Open))
   for at in node..c.s.tree.node(node).next {
     while open.count > 0 and (open.last() else Open()).next <= at bound nowhere { let _ = open.pop() }
@@ -72,13 +76,21 @@ positional fn nesting(c: &Writing.Writer, node: u32) {
       c.s.tell(
         .R013,
         at,
-        "More than {number} statements and expressions stand one inside another here\nnote: A block, a statement and an operand inside another each count one, and `a + b + c` or `else if` add none. Each walk over a program goes a call deeper for each, with stack for so many.\nhelp: Give an inner part a name with `let`, or move it into a function.",
+        "More than {number} statements and expressions stand one inside another here\nnote: A block, a statement and an operand inside another each count one, and `a + b + c` or `else if` add none. Each walk over a program goes a call deeper for each, with stack for so many.\nnote: Nothing else in this module is checked until this is mended.\nhelp: Give an inner part a name with `let`, or move it into a function.",
         "",
         "",
       )
-      return
+      return false
     }
-    var one = Open(at = at, next = next, kind = kind, level = level)
+    var one = Open(at = at, next = next, kind = kind, level = level, links = above.links)
+    one.under = if above.kind == .Block then sat(above.around + above.leaving) else above.under
+    if is_chain and kind != .Binary {
+      one.links = sat(one.links + 1)
+      if sat(one.links + one.under) > Pir.most_leaving {
+        too_many(&c, at)
+        return false
+      }
+    }
     if kind == .Block {
       one.is_test = above.kind == .Example
       for back in 0..open.count {
@@ -87,6 +99,7 @@ positional fn nesting(c: &Writing.Writer, node: u32) {
         one.around = sat(outer.around + sat(outer.leaving - (if outer.is_leaving then 1u32 else 0)))
         break
       }
+      one.under = one.around
     }
     var is_test_line = false
     if above.kind == .Block {
@@ -99,9 +112,10 @@ positional fn nesting(c: &Writing.Writer, node: u32) {
     }
     c.s.work.push(&open, one)
     if is_test_line or kind == .Return or kind == .Break or kind == .Continue {
-      if not leaves(&c, &open, kind == .Break or kind == .Continue) { return }
+      if not leaves(&c, &open, kind == .Break or kind == .Continue) { return false }
     }
   }
+  return true
 }
 
 // Counts for each block in [open] the line that the walk is in as one that may leave it, if lines stand behind it:
@@ -115,15 +129,8 @@ positional fn leaves(c: &Writing.Writer, open: &Lists.List(Open), in_loop: bool)
     if block.kind != .Block or block.line == 0 or block.is_leaving or block.line_next >= block.next { continue }
     block.is_leaving = true
     block.leaving = sat(block.leaving + 1)
-    if sat(block.around + block.leaving) > Pir.most_leaving {
-      c.s.book.number = Pir.most_leaving
-      c.s.tell(
-        .R013,
-        block.line,
-        "This is one more than the {number} lines that may leave their block and can stand one behind another\nnote: Counted are the lines with a `return`, a `break`, a `continue` or a condition of a test that have lines behind them, in this block and in the blocks around it. The compiled code puts what follows each of them one level deeper.\nhelp: Move a run of these lines into a function of its own, or write them as one `match` or a table.",
-        "",
-        "",
-      )
+    if sat(sat(block.around + block.leaving) + block.links) > Pir.most_leaving {
+      too_many(&c, block.line)
       return false
     }
   }
@@ -561,4 +568,16 @@ positional fn led_by(c: &Writing.Writer, given: u32, first: u32) -> u32 {
   let words = sat(c.s.tree.node(type).end - c.s.tree.node(type).first)
   let is_name = c.s.kind(type) == .NamedType and words > 1 and c.s.word(type, words - 1) == "Id"
   return if is_name and next != nowhere and c.s.kind(c.s.first(next)) == .ReferenceType then next else nowhere
+}
+
+// Tells the `else if` or the line at [at] that is one too many behind each other.
+positional fn too_many(c: &Writing.Writer, at: u32) {
+  c.s.book.number = Pir.most_leaving
+  c.s.tell(
+    .R013,
+    at,
+    "This is one more than the {number} `else if` and lines that may leave their block that can stand one behind another\nnote: Counted are each `else if`, and the lines with a `return`, a `break`, a `continue` or a condition of a test that have lines behind them, in this block and in the blocks around it. The compiled code puts what follows each of them one level deeper.\nnote: Nothing else in this module is checked until this is mended.\nhelp: Move a run of them into a function of its own, or write them as one `match` or a table.",
+    "",
+    "",
+  )
 }

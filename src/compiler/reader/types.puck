@@ -146,7 +146,8 @@ export struct Type {
   given: u32 = 0
   facts: u32 = 0
   /// Of an enum the member in which JSON has the name of the variant, beside those of what that holds, or 0. Of an id
-  /// type the run of the names of the modules that convert it ([Marks.id]), or 0.
+  /// type the run of the names of the modules that convert it ([Marks.id]), or 0. Of a number that is made of others
+  /// ([Amounts]) it is how many operations stand one inside another in it.
   called: u32 = 0
   /// The numbers left open by which it goes, as types: the length of an array, with `count` the greatest that it can
   /// be, or the least and the greatest number of one with limits, of which `low` and `high` hold the furthest. One of
