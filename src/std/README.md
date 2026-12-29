@@ -164,8 +164,11 @@ Which of two neighbours to take:
   `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
-  already lies in numbered places, such as texts, and an [interner](collections/interners.puck) numbers the texts
-  themselves.
+  already lies in numbered places, such as texts, and an [interner](collections/interners.puck) gives each text an id,
+  its name, so that a name is taken for no other number.
+- [Tables](collections/tables.puck) for rows that are named by an id type of yours, `export id Value: u32 with Tables`:
+  a `Table` makes the ids and keeps a row for each, a `Beside` keeps more for the same ids, an `IdSet` is a set of them,
+  a bit each, and a `Run` is ids that follow each other. Rows that die one by one are a population.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A `Queues.Queue(Order, 8)` holds up to eight orders. Its `pop` moves the others up and restores the last slot
   so the bytes and hash of a queue started with its defaults depend only on what still waits. A ring has any size,
