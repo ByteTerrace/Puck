@@ -25,7 +25,7 @@
 /// | `\d` `\D` | a decimal digit, `\p{Nd}`, or a character that is none |
 /// | `\s` `\S` | a character with the property `White_Space`, or one without |
 /// | `\w` `\W` | a character of a word: a letter, a mark, a digit or a joiner of words, or none |
-/// | `\p{Greek}` `\P{L}` | a character of a general category, a property, a script or a block, or not of it |
+/// | `\p{Greek}` `\p{sc=Grek}` `\P{L}` | a character of a general category, a property, a script or a block, or not of it |
 /// | `\n` `\r` `\t` `\f` `\v` `\a` `\e` | the control character of that letter |
 /// | `\xHH` `\uHHHH` `\u{H}` | the character of that number, in hexadecimal digits: two, four, or one to six in braces. A surrogate, D800 to DFFF, is none and is refused, also as half of a pair |
 /// | `ab` | `a` and then `b` |
@@ -1675,6 +1675,9 @@ example {
   says("\\P{L}", "1", true)
   says("\\p{Greek}+", "αβγ", true)
   says("\\p{Script=Latin}", "α", false)
+  says("\\p{Grek}+\\p{sc=Latn}", "αβa", true)
+  says("\\p{Dsrt}+", "\u{10400}\u{1044F}", true)
+  says("\\P{Dsrt}", "\u{10400}", false)
   says("\\p{InBasicLatin}", "é", false)
   says("[\\p{L}-[\\p{Lu}]]", "a", true)
   says("[\\p{L}-[\\p{Lu}]]", "A", false)
@@ -1789,6 +1792,7 @@ example {
   refused("(?P<a>x)", .group_kind, 0)
   refused("\\p{Nothing}", .property_name, 0)
   refused("\\pL", .property_name, 0)
+  refused("a\\p{sc=Xxxx}", .property_name, 1)
   let bad: [u8] = [0x61, 0xFF]
   refused(bad, .utf8, 1)
 }
