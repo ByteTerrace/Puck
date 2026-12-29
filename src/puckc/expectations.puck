@@ -6,6 +6,7 @@ import Memory
 import Texts
 import Shell
 import Lists
+import Views
 import Words
 
 export const says: [u8] = "// says "
@@ -54,24 +55,35 @@ positional fn is_code(text: [u8]) -> bool { return code_length(text) != 0 }
 // The addresses that the lexer begins to work in.
 const first_work: u64 = 1 << 24
 
+/// What stands in front of the name of a file whose comments there was no memory to read.
+export const unread: [u8] = "the system gives no memory to read the comments of `"
+
 /// [text] with a space for each byte that is no part of a comment, and with the ends of its lines. A mark of a case is
-/// a comment, so it is looked for in this and not in the text: `//` inside a literal is text. It is as long as [text],
-/// so what is found in it stands at the same place there. Where the system gives no memory for that, it says so and
-/// returns no comment.
-export positional fn comments_of(m: &Shell.Shell, text: [u8]) -> [u8] {
+/// a comment, so it is looked for in this and not in the text: `//` inside a literal is text. A literal that the lexer
+/// refuses is no text of the program, so it stays as written. What this returns is as long as [text], so what is found
+/// in it stands at the same place there. It is `none` where the system gives no memory to read the comments, and whoever
+/// asked fails then: nothing was held against the program.
+export positional fn comments_of(m: &Shell.Shell, text: [u8]) -> [u8]? {
   let made: &[u8] = m.room.zeros(length(text))
+  if length(made) != length(text) { return none }
   let work = stack(Arenas.Arena)
-  var is_read = false
-  if work.open(by = &m.system, first = first_work) {
-    is_read = mask(text, made, &work.source)
-    work.close()
-  }
-  if not is_read { Shell.warn("puckc: the system gives no memory to read the comments of a program\n") }
+  if not work.open(by = &m.system, first = first_work) { return none }
+  let is_read = mask(text, made, &work.source)
+  work.close()
+  if not is_read { return none }
   return made
 }
 
-// Puts the comments of [text] into [to], which is as long, where they stand, with a space for every other byte and the
-// ends of the lines. Returns `false` if [from] has too little room for the tokens.
+// The system of this shell was never opened, so it gives no memory to work in, which is not a text without comments.
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 10]))
+  m.room.open(&m.arena.source)
+  comments_of(&m, "// says R008\n") == none
+}
+
+// Puts the comments of [text] and its literals that the lexer refuses into [to], which is as long, where they stand, with
+// a space for every other byte and the ends of the lines. Returns `false` if [from] has too little room for the tokens.
 positional fn mask(text: [u8], to: &[u8], from: &Memory.Source) -> bool {
   for k in 0..length(to) { to[k] = if (text[k] else ' ') == '\n' then '\n' else ' ' }
   let scanned = stack(Words.Scanned)
@@ -84,6 +96,20 @@ positional fn mask(text: [u8], to: &[u8], from: &Memory.Source) -> bool {
       if c == '\n' { is_comment = false } else if c == '/' { is_comment = true }
       if is_comment { to[at] = c else { break } }
       wrap(at += 1)
+    }
+  }
+  // A literal is refused where a mistake of the lexer begins in its token.
+  let places = scanned.tokens.places
+  for one in scanned.book.mistakes.used() {
+    let after = Views.partition_point(items = places, before = (it) { it.start <= one.start })
+    if after == 0 { continue }
+    let nth: u32 = wrap(u32(after - 1))
+    let held = scanned.tokens.token(nth)
+    let first = text[held.start] else ' '
+    if one.start >= held.end or (first != '"' and first != '\'') { continue }
+    for k in held.start..held.end {
+      let c = text[k] else { break }
+      to[k] = c else { break }
     }
   }
   return true
@@ -104,6 +130,13 @@ example {
   mark_in("\"\"\"\n// says R008\n\"\"\"\n") == none
   // Behind a text on the same line it is a comment.
   (mark_in("const a = \"//\" // says R008\n") else 0) == 15
+  // A literal that the lexer refuses is read as written: a string and a letter without an end,
+  (mark_in("return \"ferry } // says L003\n") else 0) == 16
+  (mark_in("c = 'a // says L003\n") else 0) == 7
+  // and lines of which one is indented less than the closing `"""`.
+  (mark_in("\"\"\"\nab // says L006\n  \"\"\"\n") else 0) == 7
+  // The literal behind a refused one is text all the same.
+  mark_in("f(\"\\q\", \"// says R008\")\n") == none
 }
 
 // Where the comment of [line] begins that says something, or `none`. [line] is one of what [comments_of] makes.
@@ -114,9 +147,9 @@ export positional fn says_at(line: [u8]) -> u32? {
   return none
 }
 
-/// Whether [text] is that of a case.
-export positional fn speaks(m: &Shell.Shell, text: [u8]) -> bool {
-  var rest = comments_of(&m, text)
+/// Whether the program with the [comments] is a case.
+export positional fn speaks(comments: [u8]) -> bool {
+  var rest = comments
   while length(rest) > 0 bound greatest(u32) {
     let end = Texts.end_of_part(rest, '\n')
     if says_at(rest[0..end]) != none { return true }
@@ -155,13 +188,13 @@ positional fn expect(item: [u8], source: u32, line: u32) -> Expected {
   return made
 }
 
-// Puts what the source `at` says behind [to].
-export positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.List(Expected)) {
+// Puts what the source `at` says behind [to]. [marked] is what [comments_of] makes of its [text].
+export positional fn read(m: &Shell.Shell, text: [u8], marked: [u8], source: u32, to: &Lists.List(Expected)) {
   let lines = stack(Lists.List(Shell.Path))
   // The comments of each line, by which its marks are found.
   let comments = stack(Lists.List(Shell.Path))
   var rest = text
-  var said = comments_of(&m, text)
+  var said = marked
   while true bound greatest(u32) {
     let end = Texts.end_of_part(rest, '\n')
     m.room.push(&lines, Shell.Path(text = rest[0..end]))
@@ -198,17 +231,17 @@ export positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.L
   }
 }
 
-/// Which command says what the case [text] says of itself.
-export positional fn by_of(m: &Shell.Shell, text: [u8]) -> By {
+/// Which command says what the case [text] with the [comments] says of itself.
+export positional fn by_of(m: &Shell.Shell, text: [u8], comments: [u8]) -> By {
   let all = stack(Lists.List(Expected))
-  read(&m, text, 0, &all)
+  read(&m, text, comments, 0, &all)
   return first(for one in all.used() where one.by != .check { one.by }) else .check
 }
 
 /// The first line of which the case [text] says the code [code], from 1 on, or `none` if it says it of none.
-export positional fn told_at(m: &Shell.Shell, text: [u8], code: [u8]) -> u32? {
+export positional fn told_at(m: &Shell.Shell, text: [u8], comments: [u8], code: [u8]) -> u32? {
   let all = stack(Lists.List(Expected))
-  read(&m, text, 0, &all)
+  read(&m, text, comments, 0, &all)
   return first(for one in all.used() where one.code == code { one.line })
 }
 
@@ -511,7 +544,12 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
   let open = stack(Lists.List(Expected))
   for k in 0..length(sources) {
     let from = sources[k] else { break }
-    if from.named { read(&m, from.text, wrap(u32(k)), &open) }
+    if not from.named { continue }
+    let comments = comments_of(&m, from.text) else {
+      for text in stack([unread, from.path, "`\n"]) { put(&m, &to, text) }
+      continue
+    }
+    read(&m, from.text, comments, wrap(u32(k)), &open)
   }
   for said in heard {
     var is_met = false

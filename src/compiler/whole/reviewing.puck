@@ -126,7 +126,15 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   for k in 0..sources.count {
     if let one = &sources.used()[k] { one.path = m.shown(one.path) }
   }
-  if any(for one in sources.used() { one.is_asked and Expectations.speaks(&m, one.text) }) {
+  var is_case = false
+  for one in sources.used() {
+    if not one.is_asked { continue }
+    let comments = Expectations.comments_of(&m, one.text) else {
+      return Checkouts.refuse(first = Expectations.unread, second = one.path, third = "`")
+    }
+    is_case = is_case or Expectations.speaks(comments)
+  }
+  if is_case {
     return Casing.together(&m, sources.used(), asked.json, asked.tries)
   }
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
@@ -691,7 +699,13 @@ positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool, tries: E
     let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = Commands.deep_crew(&m)))
     var is_changed = false
     for one in sources.used() {
-      if not one.is_asked or Expectations.speaks(&m, one.text) { continue }
+      if not one.is_asked { continue }
+      let comments = Expectations.comments_of(&m, one.text) else {
+        let _ = Checkouts.refuse(first = Expectations.unread, second = one.path, third = "`")
+        Making.close(&h)
+        return false
+      }
+      if Expectations.speaks(comments) { continue }
       let now = Casing.fixed(&m, m.shown(one.path), one.text, h.program.told.used())
       if now == one.text { continue }
       if not m.write(m.whole(one.path), now, false) {

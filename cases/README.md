@@ -45,6 +45,7 @@ a message names a file in it, and then the run says where it is.
 ## What a case says
 
 What a case says of itself stands in comments, as the lexer reads them: `//` inside a literal is text of the program.
+A literal that the lexer refuses is no text of the program, so a mark in it is read as written.
 
 ```puck
 // edits mend it
