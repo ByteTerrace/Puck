@@ -324,8 +324,10 @@ export positional fn held(c: &Writing.Writer, at: u32, type: u32, nth: u32) -> u
   return d.make(part.type, all.used())
 }
 
-// Tells `A014` for each arm of [all] with a number that one before it takes too. There are few arms.
+// Tells `A014` for each arm of [all] with a number that one before it takes too. Each is held against all before it,
+// which only a `match` with such a mistake pays for.
 positional fn overlapping(c: &Writing.Writer, all: [Core.Way]) {
+  if are_apart(&c, all) { return }
   for k in 1..length(all) {
     let own = all[k]
     if own.is_rest { continue }
@@ -341,6 +343,21 @@ positional fn overlapping(c: &Writing.Writer, all: [Core.Way]) {
       break
     }
   }
+}
+
+// Whether no two rows of [all] have a number in common, which the rows in the order of their numbers say by each one
+// and the one in front of it.
+positional fn are_apart(c: &Writing.Writer, all: [Core.Way]) -> bool {
+  let d = &c.draft
+  let rows = stack(Lists.List(Core.Way))
+  for one in all { if not one.is_rest { d.room.push(&rows, one) } }
+  d.room.sort(items = rows.used(), less = (a, b) { a.low.is_below(b.low) })
+  for k in 1..rows.count {
+    let before = rows.get(k - 1) else { return false }
+    let own = rows.get(k) else { return false }
+    if own.low.is_within(before.high) { return false }
+  }
+  return true
 }
 
 // Tells what the arms of the `match` [node] lack, or that its `else` [rest] takes nothing.

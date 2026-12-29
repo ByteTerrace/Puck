@@ -531,7 +531,9 @@ number past the list runs the last region. So it needs no proof, and there is no
 regions: no place in the code is ever a value. A list has up to 65,519 numbers: with the last region that is as many as
 V8 and SpiderMonkey take in a `br_table`. `gpu` code has no `switch` (`PIR08`).
 
-Only [Forks](../src/compiler/passes/forks.puck) makes one, behind all other passes over a function. The checker writes
+Only [Forks](../src/compiler/passes/forks.puck) makes one, behind all other passes over a function. A `match` of
+more than 129 arms is written as two searches by halves, for the number of its arm and then for the arm, which this
+pass makes one. The checker writes
 an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
 others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
 The pass reads off the branches which numbers lead to which arm, and hands stretches of numbers down from branch to

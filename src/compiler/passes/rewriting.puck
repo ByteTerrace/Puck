@@ -277,8 +277,7 @@ positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth Pir.most_
 
 // The same, which gives nothing and stops the walk where regions stand in each other too deep. A call goes in and a
 // branch is threaded only where that leaves room ([goes_in], [has_room]), so this is left for code that has more than
-// [Pir.most_regions] of them as it is written, as a `match` with so many arms has: each arm stands in the `else` of the
-// one in front of it. No back end of a build takes such code either (R013).
+// [Pir.most_regions] of them as it is written. No back end of a build takes such code either (R013).
 positional fn through(w: &Walker, g: &Frame, r: u32) -> Spans.Span {
   w.open = sat(w.open + 1)
   let made = steps(&w, &g, r) else lost(&w)

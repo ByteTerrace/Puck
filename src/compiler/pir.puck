@@ -36,16 +36,39 @@ export const nowhere: u32 = greatest(u32)
 /// How many types can stand in each other, a number in a struct in an array and so on.
 export const most_nested: u32 = 64
 
-/// How many lines that may leave a block, with lines behind them, and `else if` can stand one inside another: those in
-/// front of a line in its block and in the blocks around it (`spec/lang.md`, R013). A choice: a walk of the code goes
-/// some calls deeper for each, and has its stack for so many.
+/// How many lines that may leave a block, with lines behind them, `else if` and arms of a `match` ([arm_depth]) can
+/// stand one inside another: those in front of a line in its block and in the blocks around it (`spec/lang.md`, R013).
+/// A choice: a walk of the code goes some calls deeper for each, and has its stack for so many.
 export const most_leaving: u32 = 1000
+
+/// How many arms of a `match` are asked one after the other, each in the `else` of the one in front of it, beside the
+/// last one, which needs no question. A longer `match` finds its arm by halves, so that its regions do not stand deeper
+/// the more arms it has. Up to here the code asks in the written order; seven such matches still fit into
+/// [most_leaving].
+export const most_chained: u32 = 128
+
+/// How many regions the compiled code puts around the arm [nth], counted from 0, of a `match` with [arms] arms, as
+/// [most_leaving] counts them.
+export positional fn arm_depth(nth: u32, arms: u32) -> u32 {
+  if arms <= most_chained + 1 { return nth }
+  var left: u32 = sat(arms - 1)
+  var deep: u32 = 0
+  while left != 0 bound 32 {
+    left = left >> 1
+    deep = sat(deep + 1)
+  }
+  return deep
+}
+
+example {
+  arm_depth(0, 2) == 0 and arm_depth(128, 129) == 128
+  arm_depth(0, 130) == 8 and arm_depth(3000, 3001) == 12
+}
 
 /// How deep the regions of a function can stand in each other. A line that may leave puts the rest of its block into a
 /// region, and each of the 100 levels of blocks and expressions, with the 4 around them, can add one. One line can have
-/// more than one check that leaves, for which there is room for as many again. Each arm of a `match` of numbers stands
-/// in the `else` of the arm in front of it, so a long one reaches this too and is refused by a build (R013). Its walks
-/// take a call for each region, which is why there is a limit at all.
+/// more than one check that leaves, for which there is room for as many again. Its walks take a call for each region,
+/// which is why there is a limit at all.
 export const most_regions: u32 = 2 * most_leaving + 104
 
 /// The calls that are open at once in a walk that takes one for each region it goes into: one for the whole function
