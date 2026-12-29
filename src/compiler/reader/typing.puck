@@ -697,12 +697,13 @@ export positional fn given_in(s: &Subjects.Subject, node: u32, args: u32, own: M
   return filled(&s, own.type, all, node)
 }
 
-/// Fills the parameters of a declared type at [node]. A view may fill a member until an enum has to hold it.
+/// Fills the open types at [node]. A view may fill a member until an enum has to hold it.
 export positional fn filled(s: &Subjects.Subject, type: u32, given: [u32], node: u32) -> u32 {
   let row = s.row(type)
+  if row.traits & .open == .none { return type }
   if row.payloads != 0 {
     for k in 0..length(given) {
-      if row.payloads & (1u64 << u32(k % 64)) != 0 and s.row(given[k]).traits & .kept == .none {
+      if row.payloads & (1u64 << u32(min(k, 63))) != 0 and s.row(given[k]).traits & .kept == .none {
         unheld(&s, node, given[k])
         return s.desk.unknown
       }
@@ -714,12 +715,9 @@ export positional fn filled(s: &Subjects.Subject, type: u32, given: [u32], node:
     too_nested(&s, node)
     return s.desk.unknown
   }
-  if now.is.form == .choice {
-    let types = &s.desk.types[0] else { return s.desk.unknown }
-    if now.bytes == Types.too_large or length(types.atoms(made)) > Types.most_atoms {
-      s.tell(.R013, node, "This enum is too large to hold its tag and payloads", "", "")
-      return s.desk.unknown
-    }
+  if now.has_large_enum {
+    s.tell(.R013, node, "This enum is too large to hold its tag and payloads", "", "")
+    return s.desk.unknown
   }
   return made
 }

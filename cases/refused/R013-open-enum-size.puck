@@ -2,3 +2,31 @@
 module Size
 enum Four { a(T) b(T) c(T) d(T) } where T in any
 fn huge(x: Four(Four(Four(Four(Four(Four(Four(Four(u8))))))))) { let _ = x }  // says R013
+
+struct Item { a: u8 b: u8 c: u8 d: u8 }
+
+// Seven levels fit when T takes one atom. With four, the payloads alone take 65536.
+struct Holder { v: Four(Four(Four(Four(Four(Four(Four(T))))))) } where T in any
+
+// says R013
+fn in_member(x: Holder(Item)) { let _ = x }
+
+fn give(x: T) -> Holder(T)? where T in any {
+  let _ = x
+  return none
+}
+
+// says R013
+fn in_result(x: Item) { let _ = give(x = x) }
+
+fn in_body(x: T) -> u64 where T in any {
+  let _ = x
+  return size(Holder(T))
+}
+
+fn forward_size(x: T) -> u64 where T in any { return in_body(x = x) }
+
+// says R013
+fn in_call(x: Item) -> u64 { return forward_size(x = x) }
+
+fn fits(x: u8) -> u64 { return forward_size(x = x) }

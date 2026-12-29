@@ -5,7 +5,7 @@
 /// function stands alone, and any number of them can be checked at once.
 ///
 ///     let lies = stack(Summaries.Shapes)
-///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena, effort) { return }
+///     if not Auditing.summaries(s.desk.types, &m, others, &tree, &s.kept, &lies, &book, &arena, effort) { return }
 ///     for k in 0..m.functions.count {
 ///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret, effort) { return }
 ///     }
@@ -14,6 +14,7 @@ import Arenas
 import Callorder
 import Comparables
 import Core
+import Desks
 import Effects
 import Effort
 import Grammar
@@ -171,7 +172,7 @@ positional fn keeps(
 /// and all else from [work], which has behind each walk what it had before. `false` says that there was not enough
 /// memory.
 export positional fn summaries(
-  types: &Types.Table,
+  tables: &[Types.Table],
   m: &Modules.Module,
   others: &[Modules.Shown],
   tree: &Grammar.Tree,
@@ -181,6 +182,7 @@ export positional fn summaries(
   work: &Arenas.Arena,
   effort: Effort.Effort,
 ) -> bool {
+  let types = &tables[0] else { return false }
   let from = &work.source
   let order = stack(Callorder.Order)
   if not order.sort(&m, &from) { return false }
@@ -189,7 +191,9 @@ export positional fn summaries(
   let effects = stack(Effects.Effects)
   if not effects.work(&types, &m, &order, &tree, &from) { return false }
   Reruns.work(&types, &m, &order)
+  var has_instances = false
   for k in 0..m.functions.count {
+    if (m.functions.get(k) else Modules.Function()).instances != 0 { has_instances = true }
     open_rows(&types, &m, k, &keep, &room)
     // The reader noted each `rank` as if it ran in any case. The walks below say under what it does.
     if Callorder.has_code(&m, k) { if let row = &m.functions.used()[k] { row.ranks = 0 } }
@@ -220,16 +224,27 @@ export positional fn summaries(
         walks = sat(walks + 1)
         walked[at] = walks else { return false }
         let asked = Comparables.asked(&types, &m, at, &body)
+        var instances = f.instances
+        if has_instances or asked.payloads != 0 {
+          let desk = stack(Desks.Desk)
+          desk.types = tables
+          desk.room.open(&from)
+          instances = Comparables.instances(&desk, &m, f, &body, &tree, &book)
+          if desk.room.short { return false }
+          if instances != 0 { has_instances = true }
+        }
         var is_more = asked.compares != f.compares
             or asked.ranks != f.ranks
             or asked.converts != f.converts
             or asked.payloads != f.payloads
+            or instances != f.instances
         if is_more {
           if let row = &m.functions.used()[at] {
             row.compares = asked.compares
             row.ranks = asked.ranks
             row.converts = asked.converts
             row.payloads = asked.payloads
+            row.instances = instances
           }
         }
         let rows = facts.rows.count

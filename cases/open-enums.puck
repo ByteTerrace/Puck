@@ -174,3 +174,33 @@ example {
   unpack_opaque(x = .there(Opaque(x = 7))) == 7 and unpack_opaque(x = .gone) == 0
   pad_open == pad_plain and slot_open == slot_plain and slot_has == slot_plain
 }
+
+fn optional_result(flag: bool) -> Results.Found(u32)? {
+  return if flag then Results.Found.there(3) else .gone
+}
+example {
+  let flag = true
+  let one = again(x = (.there(7u32)))
+  let two = again(x = if flag then .gone else .there(8u32))
+  let three = again(x = if let n = optional_result(flag = flag) then .there(n) else .gone)
+  one == .there(7) and two == .gone and three == .there(.there(3))
+  Results.read(answer = if flag then Results.Found.there(4) else .gone, other = 1u32) == 4
+  slice_count(xs = [.gone, .there(3u32)]) == 2
+  slice_count(xs = [Results.Found.there(3), Results.Found.there(4u32)]) == 2
+  optional_result(flag = false) == .gone
+}
+
+enum WithDefault { empty full(T) other(Pad16 = Pad16(x = 2)) } where T in any
+
+enum PlainDefault { empty full(u16) other(Pad16 = Pad16(x = 2)) }
+
+struct Seat { slot: Slot(T)? choice: WithDefault(T) } where T in any
+
+struct PlainSeat { slot: SlotPlain? choice: PlainDefault }
+
+const seat_open: [u8; 32] = layout(Seat(u16))
+
+const seat_plain: [u8; 32] = layout(PlainSeat)
+
+const seat_wide: [u8; 32] = layout(Seat(u64))
+example { seat_open == seat_plain and seat_open != seat_wide }

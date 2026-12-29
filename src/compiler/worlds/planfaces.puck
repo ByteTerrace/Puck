@@ -10,7 +10,6 @@
 /// It costs one look-up for each type of a module and one for each name.
 module Planfaces
 import Amounts
-import Answering
 import Desks
 import Drafts
 import Edges
@@ -25,6 +24,7 @@ import Spans
 import Subjects
 import Types
 import Views
+import Worlds
 
 const nowhere: u32 = greatest(u32)
 
@@ -85,14 +85,20 @@ export positional fn write_placed(s: &Subjects.Subject, to: &Lists.List(u8)) -> 
   functions(&s, &f)
   f.it.scripts = scripts(&s, &f)
   f.it.exported = exported(&s, &f)
+  let pen = stack(Pens.Pen)
+  if let why = finish(&s, &f, &pen) { return why }
+  to = pen.text
+  return none
+}
+
+// Both layouts and the module's interface need the measured types with their defaults in memory order.
+positional fn finish(s: &Subjects.Subject, f: &Face, pen: &Pens.Pen) -> Refused? {
   // Each text is checked where it is made, so that the declaration that holds it is named, and not only the module.
   if f.long != nowhere { return Refused(why = .too_long, node = f.long, is_signature = f.long_signature) }
   if let why = start_values(&s, &f) { return Refused(why = why, node = s.node) }
   f.it.types = f.types.used()
-  let pen = stack(Pens.Pen)
   pen.write(&s.kept.from)
   if not Interfaces.pass(&pen, &f.it) { return Refused(why = unpassed(&pen), node = s.node) }
-  to = pen.text
   return none
 }
 
@@ -238,7 +244,7 @@ positional fn or_zeros(s: &Subjects.Subject, said: [u256], wanted: u32) -> [u256
 // ---- What the plan has by its place
 
 /// The numbers among the functions of the module of those that others call, in the order of [write], the `tick` first,
-/// and behind them those that answer ([Answering]).
+/// and behind them those that answer ([Modules.answers]).
 export positional fn exports(s: &Subjects.Subject) -> [u32] {
   let all = stack(Lists.List(u32))
   for k in 0..s.m.functions.count {
@@ -249,9 +255,27 @@ export positional fn exports(s: &Subjects.Subject) -> [u32] {
   }
   // Those that answer other worlds stand behind what a module shows, in the order in which they were added.
   for k in 0..s.m.functions.count {
-    if Answering.answers(s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
+    if Modules.answers(s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
   }
   return all.used()
+}
+
+/// Writes the seat of type [of] into [d] as a plan has it. Returns `false` for any other type or if it does not fit.
+export positional fn seat(s: &Subjects.Subject, of: u32, d: &Drafts.Draft) -> bool {
+  let row = s.row(of)
+  if row.traits & .open != .none or (row.is.form != .record and row.is.form != .array) { return false }
+  let f = stack(Face)
+  f.it.module = s.text(s.m.name)
+  let root = type(&s, &f, of)
+  let pen = stack(Pens.Pen)
+  if finish(&s, &f, &pen) != none or not Worlds.is_seat(f.it.types, root) { return false }
+  let whole = d.type(f.it.types, root)
+  if whole.kind != .record {
+    let members: &[Drafts.Member] = s.kept.zeros(1)
+    if let one = &members[0] { one = Drafts.Member(name = "places", of = whole) }
+    let _ = d.record(members)
+  }
+  return d.is_whole()
 }
 
 /// Puts the descriptor of the state (`spec/layout.md` §4), of its fields and what they begin with, into [to]. A module
@@ -273,12 +297,8 @@ export positional fn layout_placed(s: &Subjects.Subject, to: &Lists.List(u8)) ->
     let f = stack(Face)
     f.it.module = s.text(s.m.name)
     let root = type(&s, &f, s.m.state)
-    if f.long != nowhere { return Refused(why = .too_long, node = f.long) }
-    if let why = start_values(&s, &f) { return Refused(why = why, node = s.node) }
-    f.it.types = f.types.used()
     let pen = stack(Pens.Pen)
-    pen.write(&s.kept.from)
-    if not Interfaces.pass(&pen, &f.it) { return Refused(why = unpassed(&pen), node = s.node) }
+    if let why = finish(&s, &f, &pen) { return why }
     // Who saves a population has to know what a member of it begins as.
     let starts: &[[u8]] = s.kept.zeros(length(f.it.types))
     for k in 0..length(starts) {
@@ -476,7 +496,7 @@ positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [u256] {
 // card runs, so that it is refused: leaving it out would give its other functions other ordinals than the interface has.
 positional fn is_shown(s: &Subjects.Subject, one: Modules.Function) -> bool {
   return one.marks & .exported != .none
-      and not Answering.answers(one)
+      and not Modules.answers(one)
       and one.marks & .imported == .none
       and (one.marks & .shades == .none or s.m.implements != 0)
       and one.opens == 0

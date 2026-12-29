@@ -191,7 +191,17 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
     let t = &given.types[0] else { return false }
     let tree = &c.s.tree
-    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work, given.effort) {
+    if not Auditing.summaries(
+      given.types,
+      &c.s.m,
+      given.others,
+      &tree,
+      &c.s.kept,
+      &to.lies,
+      &c.s.book,
+      &to.work,
+      given.effort,
+    ) {
       return false
     }
     if not checked_constants(&c.s, &t) { return false }
@@ -233,6 +243,7 @@ positional fn checked_constants(s: &Subjects.Subject, types: &Types.Table) -> bo
     let body = stack(Core.Body)
     if not s.m.core.show(code, &body) { return false }
     Comparables.check(&types, &s.m, &body, &s.tree, &s.book)
+    let _ = Comparables.instances(&s.desk, &s.m, Modules.Function(), &body, &s.tree, &s.book)
   }
   s.constant_calls.clear()
   return true
@@ -610,6 +621,6 @@ export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, a
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
   // One that answers has the node of the function that it stands for, whose numbers were worked out with that.
-  if f.role != .chosen and f.first == nowhere and not Answering.answers(f) { prepared(&c, &machine, f.node) }
+  if f.role != .chosen and f.first == nowhere and not Modules.answers(f) { prepared(&c, &machine, f.node) }
   Bodywork.written(&c, at)
 }

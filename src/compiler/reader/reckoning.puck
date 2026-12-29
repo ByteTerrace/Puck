@@ -675,7 +675,10 @@ positional fn seat(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: 
         if not c.s.is_known(of) { return false }
       }
     }
-    if of == 0 { of = Typing.type_in(&c.s, arg) }
+    if of == 0 {
+      of = Typing.type_in(&c.s, arg)
+      if of != 0 and not c.s.is_known(Typing.alone(&c.s, arg, of)) { return false }
+    }
   }
   let byte = c.s.plain(.u8)
   let is = c.s.row(to).is

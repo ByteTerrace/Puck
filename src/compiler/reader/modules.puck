@@ -165,6 +165,7 @@ export struct Function {
   /// and the name of the module that makes its ids, as a run of the types, or 0.
   converts: u32 = 0
   payloads: u64 = 0         /// A bit for each open type that must fit in an enum payload.
+  instances: u32 = 0        /// The types containing those payloads, to measure once their arguments are known.
   again: u64 = 0            /// A bit for each of its blocks that it can run twice with the same values ([Reruns]),
   unsure: u64 = 0           /// and of those each for which that is so only since the values are not known.
   depth: u32 = 0            /// How many calls can be open at once by its header, the greatest number for a sum, or 0,
@@ -513,3 +514,6 @@ export positional fn shown(m: &Module, name: u32) -> Meaning? {
   let one = m.meanings.get(at) else { return none }
   return if one.is_exported then one else none
 }
+
+/// Whether [f] answers a question from another world. Its [Function.chooses] names the function it stands for.
+export positional fn answers(f: Function) -> bool { return f.role == .made and f.chooses != Core.nowhere }

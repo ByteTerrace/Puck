@@ -42,4 +42,10 @@ fn if_inferred_view(flag: bool, x: [u8]) {
   let _ = if flag then .gone  // says T037
       else Found.there(x)  // says T026
 }
+// says T040
+const missing_enum: [u8; 32] = layout(Found)
+
+// says T040
+const missing_record: [u8; 32] = layout(Stored)
+
 const not_a_seat: [u8; 32] = layout(Found(u16))  // says T016
