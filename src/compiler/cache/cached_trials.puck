@@ -17,6 +17,11 @@
 /// - With that go the inputs that it is handed, the way and the limits of its run, all that the processor and the
 ///   system answer ([Book.words]), and the digest of what tries and judges blocks ([Book.trier]).
 ///
+/// As WebAssembly all constants of a program are one table, and where each lies stands in the code that reads it. So a
+/// new constant anywhere in the program gives the made code of other blocks other bytes. A run there has a second key,
+/// which says nothing of where anything lies: the steps that are written as WebAssembly, and the digests of what writes
+/// them and of what makes machine code of them ([of_written]). What is known under either stands for the run.
+///
 /// Names say nothing, nor does the place of anything in the program. So what the linker does wrong only at some places
 /// is not seen again for a block that is known.
 ///
@@ -57,6 +62,7 @@ const constant: u32 = 256
 export struct Book {
   results: ResultCaches.Cache
   trier: [u8]      /// The digest of what tries blocks, or nothing. Then nothing is known and nothing kept.
+  writer: [u8]     /// Those of what writes WebAssembly and makes machine code, or nothing where one has none.
   words: [u32]     /// All of the processor and the system that a block can hang on.
   verifies: bool   /// Whether each block runs all the same, and is held against what is known.
   injects: bool    /// Whether one of these was changed on purpose, which has to be found.
@@ -136,13 +142,34 @@ export positional fn begin_steps(k: &Keeper, m: &Pir.Module) {
 
 /// The key of the block that begins at the functions [roots] of [m] and is handed [own], or nothing if it has none.
 export positional fn of_steps(k: &Keeper, m: &Pir.Module, roots: [u32], own: [u32], frames: [u8]) -> [u8] {
+  return k.walked(&m, .steps, "", roots, own, frames)
+}
+
+/// The second key of a block that runs as WebAssembly, of the steps [m] that are written as such, or nothing if it has
+/// none. [begin_steps] has to have gone before, with the same [m].
+export positional fn of_written(k: &Keeper, m: &Pir.Module, roots: [u32], own: [u32], frames: [u8]) -> [u8] {
+  if not k.is_on() { return "" }
+  let writer = (k.book[0] else { return "" }).writer
+  return if writer == "" then "" else k.walked(&m, .web, writer, roots, own, frames)
+}
+
+positional fn walked(
+  k: &Keeper,
+  m: &Pir.Module,
+  way: Way,
+  writer: [u8],
+  roots: [u32],
+  own: [u32],
+  frames: [u8],
+) -> [u8] {
   if not k.is_on() { return "" }
   let s = &k.steps
   s.begin()
   s.room.push_all(&s.text, k.front)
-  s.put(stack([u32(Way.steps)]))
-  s.put(own)
+  s.put(stack([u32(way)]))
   let to = &s.text
+  CodeKeys.put_text(&s.room, &to, writer)
+  s.put(own)
   CodeKeys.put_text(&s.room, &to, frames)
   if CodeReach.put(&k.walker, &s, &m, k.what, roots, true).why != .whole { return "" }
   for symbol in s.names.met.used() {
@@ -295,6 +322,16 @@ export positional fn find(k: &Keeper, key: [u8]) -> [u32]? {
   return had
 }
 
+/// Of the two keys of one run, the one under which something is known, or [first] where under neither is. Either can
+/// be nothing.
+export positional fn which(k: &Keeper, first: [u8], second: [u8]) -> [u8] {
+  let own = &k.book[0] else { return first }
+  if second == "" or not k.is_on() { return first }
+  if first == "" { return second }
+  if own.results.look(first) != none { return first }
+  return if own.results.look(second) != none then second else first
+}
+
 /// Whether what [find] gives stands for a run.
 export positional fn trusts(k: &Keeper) -> bool {
   let own = &k.book[0] else { return false }
@@ -436,6 +473,25 @@ example {
   let nobody = stack([Book; 1])
   lay(&nobody[0], "", stack([7u32]), stack([u8; 4096]))
   steps_key(&room, &nobody, first_sample, "f", [1], "") == ""
+  // As WebAssembly there is one only with a digest of what writes it, and it is another one than the interpreter's.
+  written_key(&room, &book, "") == ""
+  let written = written_key(&room, &book, other_trier)
+  length(written) == 32 and written != key and written_key(&room, &book, some_trier) != written
+}
+
+// The second key of the function `f` of [first_sample] in the book [book], whose writer is [writer].
+positional fn written_key(room: &Supplies.Supply, book: &[Book], writer: [u8]) -> [u8] {
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = first_sample, to = &m, told = &told, from = &room.from) { return "unread" }
+  book[0].writer = writer
+  let k = stack(Keeper)
+  k.open(&book, Effort.Effort(), &room)
+  k.begin_steps(&m)
+  let symbol = Pir.find(of = &m, name = "f") else { return "unread" }
+  let key = room.copy(k.of_written(&m, stack([symbol]), stack([1u32]), ""))
+  book[0].writer = ""
+  return key
 }
 
 // What a program of the examples is made of. Its function `f` calls `g`, or where [leads] says so something else.
@@ -580,6 +636,8 @@ example {
   k.settle(true)
   let had = k.find(some_trier) else { return false }
   length(had) == 2 and had[0] == 3 and had[1] == 4 and book[0].known == 1 and k.trusts()
+  k.which(other_trier, some_trier) == some_trier and k.which(some_trier, other_trier) == some_trier
+  k.which("", other_trier) == other_trier and k.which(other_trier, "") == other_trier
   k.find("") == none and book[0].keyless == 1
   // Held against a run, it is right or is known no more.
   book[0].verifies = true
