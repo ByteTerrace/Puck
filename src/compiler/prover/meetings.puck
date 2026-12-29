@@ -216,6 +216,8 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
   way.held.count = sat(k.held.count - way.held.at)
   way.given = Spans.between(at = own, end = k.ranges.count)
   way.gaps.count = sat(k.gaps.count - way.gaps.at)
+  orders(&k, way.ranges)
+  orders(&k, way.given)
   way.still = holds_still(&k)
   way.unlike.at = k.facts.count
   for at in one.known.unlike..max(one.known.unlike, k.r.unlike.count) {
@@ -633,12 +635,14 @@ positional fn meets(k: &Proof.Knowledge, at: u32, one: Proof.Open, is_failure: b
     merged(&k, at, from, is_failure, it, count, one)
   }
   // A number lies where any of them has it.
-  gathers(&k, at, from, is_failure, first.ranges)
   for nth in 0..first.ranges.count {
     let it = k.ranges.get(i64(first.ranges.at) + nth) else { break }
-    let has = k.joined.get(nth) else { break }
-    // A way that says nothing of it has it as it is here by now.
-    k.r.narrow(it.atom, if has.is_lacked then has.range.join(k.r.range(it.atom)) else has.range)
+    var all = it.range
+    for way in ways_since(&k, from) {
+      if not is_way(way, at, is_failure) { continue }
+      all = all.join(range_in(&k, way, it.atom))
+    }
+    k.r.narrow(it.atom, all)
   }
   for nth in 0..first.facts.count {
     if (k.facts.get(i64(first.facts.at) + nth) else Proof.Kept(stays = false)).stays {
@@ -663,47 +667,64 @@ positional fn goes_on_with(k: &Proof.Knowledge, way: Proof.Way) {
   }
 }
 
-// Puts into [Proof.Knowledge.joined] for each of the numbers [rows] where the ways of [meets] have it, those that say
-// so ([range_in]), and whether one does not. Each way is gone through once, however many numbers there are.
-positional fn gathers(k: &Proof.Knowledge, at: u32, from: u32, is_failure: bool, rows: Spans.Span) {
-  k.joined.clear()
-  for nth in 0..rows.count {
-    let it = k.ranges.get(i64(rows.at) + nth) else { break }
-    k.room.push(&k.joined, Proof.Joint(range = it.range, is_lacked = false))
+// Puts into [Proof.Knowledge.by_atom], at the places of the rows [part] of [Proof.Knowledge.ranges], the numbers of
+// these rows in the order of their atoms, the rows of one atom as they stand. A way can know as many numbers as there are
+// links in a chain, and each is asked of each way.
+positional fn orders(k: &Proof.Knowledge, part: Spans.Span) {
+  let end = sat(part.at + part.count)
+  for _ in k.by_atom.count..max(k.by_atom.count, end) { k.room.push(&k.by_atom, 0) }
+  let places = &k.by_atom.used()[part.at..end] else { return }
+  for n in 0..length(places) { places[n] = wrap(part.at + u32(min(n, greatest(u32)))) }
+  let all = k.ranges.used()
+  k.room.sort(items = &places, less = (a, b) {
+    let x = (all[a] else Proof.Narrowed()).atom
+    let y = (all[b] else Proof.Narrowed()).atom
+    x < y or (x == y and a < b)
+  })
+}
+
+// The range of the first of the rows [part] that is of the atom [atom].
+positional fn found_in(k: &Proof.Knowledge, part: Spans.Span, atom: u32) -> Bounds.Range? {
+  let end = sat(part.at + part.count)
+  var low = part.at
+  var high = end
+  // Each turn halves what is left of the rows.
+  for _ in 0..bits(u32) {
+    if low >= high { break }
+    let middle = wrap(low + (high - low) / 2)
+    let row = k.by_atom.get(middle) else { return none }
+    let it = k.ranges.get(row) else { return none }
+    if it.atom < atom { low = sat(middle + 1) } else { high = middle }
   }
-  for way in ways_since(&k, from) {
-    if not is_way(way, at, is_failure) { continue }
-    wrap(k.question += 1)
-    for part in stack([way.given, way.ranges]) {
-      for n in 0..part.count {
-        let row: u32 = sat(part.at + n)
-        let it = k.ranges.get(row) else { break }
-        if is_met(&k, it.atom) { continue }
-        for _ in k.row_of.count..max(k.row_of.count, sat(it.atom + 1)) { k.room.push(&k.row_of, nowhere) }
-        let _ = k.row_of.set(index = it.atom, item = row)
-      }
-    }
-    for nth in 0..rows.count {
-      let it = k.ranges.get(i64(rows.at) + nth) else { break }
-      var has = k.joined.get(nth) else { break }
-      if (k.met.get(it.atom) else 0) == k.question {
-        let row = k.row_of.get(it.atom) else nowhere
-        has.range = has.range.join((k.ranges.get(row) else it).range)
-      } else {
-        has.is_lacked = true
-      }
-      let _ = k.joined.set(index = nth, item = has)
-    }
+  if low >= end { return none }
+  let row = k.by_atom.get(low) else { return none }
+  let it = k.ranges.get(row) else { return none }
+  if it.atom != atom { return none }
+  return it.range
+}
+
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  let atoms = stack([9u32, 4, 7, 4, 2])
+  for n in 0..5 {
+    let atom = atoms[n]
+    k.room.push(&k.ranges, Proof.Narrowed(atom = atom, range = Bounds.exactly(i256(n))))
   }
+  let part = Spans.between(at = 1, end = k.ranges.count)
+  orders(&k, part)
+  // The first row of the atom 4 among these, and no row before them.
+  (found_in(&k, part, 4) else Bounds.any) == Bounds.exactly(1)
+      and (found_in(&k, part, 2) else Bounds.any) == Bounds.exactly(4)
+      and found_in(&k, part, 9) == none
+      and found_in(&k, part, 5) == none
 }
 
 // Between which numbers the way [way] has the atom [atom].
 positional fn range_in(k: &Proof.Knowledge, way: Proof.Way, atom: u32) -> Bounds.Range {
-  if let one = first(for it in (way.given.view(k.ranges.used()) else []) where it.atom == atom { it.range }) {
-    return one
-  }
-  return first(for it in (way.ranges.view(k.ranges.used()) else []) where it.atom == atom { it.range })
-      else k.r.range(atom)
+  if let one = found_in(&k, way.given, atom) { return one }
+  return found_in(&k, way.ranges, atom) else k.r.range(atom)
 }
 
 // What lies at [spot] where the way [way] leaves.

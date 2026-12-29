@@ -104,9 +104,6 @@ export struct Taken {
   before: u32 = nowhere     // The row of [value] that stood there before this one ([push_taken]).
 }
 
-/// The numbers that the ways which have one give it, and whether one of the ways has none.
-export struct Joint { range: Bounds.Range = Bounds.Range() is_lacked: bool = false }
-
 /// Puts [row] behind [Knowledge.takens].
 export positional fn push_taken(k: &Knowledge, row: Taken) {
   var made = row
@@ -220,8 +217,7 @@ export struct Knowledge {
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
   taken_last: Lists.List(u32)  // Of each value the number of its last row there, so that nobody looks through all.
-  joined: Lists.List(Joint)    // What the ways that meet just now have of each number (`Meetings.meets`).
-  row_of: Lists.List(u32)      // Of each atom that the last question met, the number of its row in [ranges].
+  by_atom: Lists.List(u32)     // At the places of the rows of a way in [ranges], their numbers by their atoms.
   trusted: Lists.List(Trusted)
   // What was looked for in tables, since each walk of a loop asks the same again. One that another drives out is looked
   // for again.
