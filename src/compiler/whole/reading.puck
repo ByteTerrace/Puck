@@ -589,6 +589,5 @@ export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, a
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
   // One that answers has the node of the function that it stands for, whose numbers were worked out with that.
   if f.role != .chosen and f.first == nowhere and not Answering.answers(f) { prepared(&c, &machine, f.node) }
-  c.s.lacks_before = false
   Bodywork.written(&c, at)
 }
