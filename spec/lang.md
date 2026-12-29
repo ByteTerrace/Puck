@@ -1196,12 +1196,23 @@ const largest: u32 = {
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
   can differ in length across rows. Such a list can be [another
   constant](../cases/rows-of-each-number.puck), as in `const all: [[i8]; 2] = [a, b]`.
-- Constants can call local simulation functions and imports with
-  [traveling bodies](plan.md#1-products-and-their-keys), passing tables as
-  views or blocks. The limit is 4,194,304 steps per call.
 
 Shader functions run lane-wise: `sqrt` (0 below 0), `fract`, `smoothstep(from, to, x)`, `pow(x, y)` (`x >= 0`), `exp`, `sin_turns`, `cos_turns`, `angle_turns` (device rounding, angles in turns), and `sat(floor(x))` and `sat(round(x))`, which give `i32` or `u32`.
 A floating-point overload immediately follows its fixed-point function with identical names and `float32` replacing fixed-point types.
+
+### What makes a constant
+
+A constant can call functions of its module and of others, also of a `raw` one, and hand them tables as
+views or blocks. The limit is 4,194,304 steps per call. All of it runs in the compiler, and only the value
+stays: none of these functions is in the image of a module for it. So a world keeps, as a constant, the
+[table of a pattern](../src/std/text/patterntables.puck) that [Patterns](../src/std/text/patterns.puck), which runs
+`raw` modules, made of its text, and matches by it in a tick.
+
+The value is the same on every machine that compiles it. A run ends without one (`A004`) at
+[what would differ](../cases/refused/A004-not-everywhere.puck): `time_stamp()`, `core_cycles()`, a step that gives a
+`float32` that is no number, and a call of a foreign function, so also of the system. `cpuid` and `xcr0` find no
+feature there. An address there is one of the compiler's memory for that run, and a number made of it
+means nothing while the program runs.
 
 ### Random draws
 
@@ -1241,7 +1252,7 @@ with `k in 0..4` share a Philox block, as do four aligned sequential draws. In e
 ## 5. Node and host code
 
 `ptr` expressions require a `raw module` (including implicit conversions from refs or `Host`, address math, derefs, `address`, `cell`, `view_from_pointer`, `foreign`, and `platform`).
-Node entries must list all transitive raw modules and platform implementations in `takes`. Worlds forbid raw modules.
+A node entry must list in `takes` each `raw` module whose code it runs, by any chain of calls, and each platform implementation. A world runs no code of a `raw` module (`W013`). What counts is what the image runs, not what a module imports: what only [makes a constant](#what-makes-a-constant) counts for neither.
 
 ### Memory and processors
 
@@ -1560,8 +1571,8 @@ the common prefix and zeros any new tail. Zero length frees the view.
 Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
 ends every view of it.
 
-Only node code can use `room` (`E002`). An arena can use local storage with
-`Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only raw modules
+Only node code, and [what makes a constant](#what-makes-a-constant), can use `room` (`E002`). An arena can use local
+storage with `Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only raw modules
 construct a [Memory.Source](../src/std/memory/memory.puck).
 
 ### Failure

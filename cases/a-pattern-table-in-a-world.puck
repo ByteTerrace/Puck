@@ -1,0 +1,34 @@
+// A world keeps the table of a pattern, made of its text, as a constant and matches by it in a tick. `Patterns` runs
+// raw modules, which here only the compiler does.
+// puckc compose --out out/own
+module Numbers
+import PatternTables
+import Patterns
+
+const digits_words: u32 = Patterns.table_words(spelling = "[0-9]+")
+const digits: [u32; digits_words] = {
+  let words = stack([u32; digits_words])
+  Patterns.table_into(into = words, spelling = "[0-9]+")
+  words
+}
+const digits_table: PatternTables.Table = PatternTables.sealed(words = digits)
+
+state { matched: u32 = 0 }
+
+tick {
+  if PatternTables.accepts(words = digits, table = digits_table, text = "123") == true { matched = sat(matched + 1) }
+  if PatternTables.accepts(words = digits, table = digits_table, text = "12a") == true { matched = sat(matched + 100) }
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  own.matched == 2
+}
+
+world numbers {
+  rate 60
+  Numbers()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
