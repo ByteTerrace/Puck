@@ -1435,6 +1435,9 @@ positional fn run_all(
       had.sha = had.sha or out.meets.sha
       had.aes = had.aes or out.meets.aes
     }
+    // A block that failed in a run before this one is told of already.
+    let is_told = failed[k] else false
+    if is_told { continue }
     // Of the first run alone: what the passes make takes other steps, and coverage does not hang on them.
     if (steps[k] else 1) == 0 { steps[k] = out.steps else { break } }
     let is_done = out.stop == .done
