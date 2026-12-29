@@ -1118,11 +1118,22 @@ positional fn hides(w: &Walker) {
   w.held.truncate(kept)
 }
 
-// How many steps the values cost that were made from [start] on.
-positional fn work_since(w: &Walker, start: u32) -> u32 {
+// The most steps that the sides of a branch may take together for it to become choices.
+const little_work: u32 = 2
+
+// What the steps cost that were made from [start] on and that [from] or [to] rests on, up to the first that is past
+// [little_work]. Nobody writes a step that a rule tried and left, so it costs nothing.
+positional fn work_behind(w: &Walker, start: u32, from: [u32], to: [u32]) -> u32 {
+  let found = stack(Lists.List(u32))
+  for v in from { finds(&w, &found, start, v) }
+  for v in to { finds(&w, &found, start, v) }
   var all: u32 = 0
-  for n in start..w.p.nodes.count {
+  var at: u32 = 0
+  while at < found.count and all <= little_work bound greatest(u32) {
+    let n = found.get(at) else { break }
+    at = (at + 1)
     let one = w.p.node(n)
+    for k in 0..one.kids.count { finds(&w, &found, start, w.p.kid(n, k)) }
     if one.op == .nothing or one.op == .constant or one.op == .prove or one.op == .offset { continue }
     let is_slow = one.op.within(.divide, .remainder)
         or one.op == .root
@@ -1132,6 +1143,13 @@ positional fn work_since(w: &Walker, start: u32) -> u32 {
     all = (all + (if is_slow then 8 else 1))
   }
   return all
+}
+
+// Puts [v] behind [found] if it was made from [start] on and is not there.
+positional fn finds(w: &Walker, found: &Lists.List(u32), start: u32, v: u32) {
+  let n = w.p.stand(v)
+  if n < start or any(for had in found.used() { had == n }) { return }
+  w.p.room.push(&found, n)
 }
 
 // Whether [n] can be read behind a branch without a step of its sides, whose first node is [start].
@@ -1165,7 +1183,7 @@ positional fn meet(
     let b = p.bare(to[k] else 0)
     if a != b { open += 1 }
   }
-  let is_little = is_empty and not is_foreseen and open <= 2 and work_since(&w, start) <= 2
+  let is_little = is_empty and not is_foreseen and open <= 2 and work_behind(&w, start, from, to) <= little_work
   for k in 0..length(made) {
     let a = p.stand(from[k] else 0)
     let b = p.stand(to[k] else 0)
