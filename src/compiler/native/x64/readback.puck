@@ -168,7 +168,7 @@ example {
       and unsaved.fault == .unsaved
 }
 
-// What the examples make their functions of. A push or a pop has [before] steps in front of it, and pop rbp takes the
+// What the examples make their functions of. A push or a pop has `before` steps in front of it, and pop rbp takes the
 // frame down.
 
 const rax: u8 = 0
