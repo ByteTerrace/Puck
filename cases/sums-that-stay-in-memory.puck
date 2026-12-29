@@ -2,6 +2,14 @@
 /// bytes of the word, so the elements beside it keep theirs. `puckc ask InMemory.<function> --code` shows the
 /// instructions.
 // puckc check --passes
+// puckc ask InMemory.add --code prints "add qword ptr ["
+// puckc ask InMemory.take --code prints "sub dword ptr ["
+// puckc ask InMemory.marks --code prints "or byte ptr ["
+// puckc ask InMemory.counts --code prints "add byte ptr ["
+// puckc ask InMemory.sets --code prints "or qword ptr ["
+// puckc ask InMemory.bits_at --code prints "popcnt {..}qword ptr ["
+// puckc ask InMemory.folded --code prints "crc32 {..}qword ptr ["
+// puckc ask InMemory.picked --code prints "cmovb {..}qword ptr ["
 module InMemory
 
 fn add(to: &[u64], at: u32 in 0..4, x: u64) { if at < length(to) { to[at] = wrap(to[at] + x) } }

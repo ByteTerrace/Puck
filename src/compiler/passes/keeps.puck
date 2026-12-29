@@ -49,6 +49,9 @@ const most_others: u32 = 6
 const most_copied: u32 = 48
 // How many branches in each other are followed.
 const most_deep: u32 = 30
+// How many branches a step may lie inside the body of its loop: [follow] and [walked] begin at the body with
+// [most_deep] and give up where none is left, so they reach one level less.
+const most_inside: u32 = most_deep - 1
 // The most that a number of a turn lies behind its counter, the most bytes from one element to the next, and the most
 // turns that the question reckons with. Together they stay far inside 64 bits.
 const most_ahead: u64 = 1 << 20
@@ -162,7 +165,7 @@ positional fn is_quiet(c: &Edited.Code, body: u32) -> bool {
     if not is_known and not Edited.is_expression(op) { return false }
     var region = c.place(one).region
     var deep: u32 = 0
-    while region != body and deep <= most_deep bound most_deep + 2 {
+    while region != body and deep < most_inside bound most_deep + 2 {
       region = c.place((c.regions.get(region) else Pir.Region()).owner).region
       deep = sat(deep + 1)
     }
@@ -644,10 +647,10 @@ positional fn copies(c: &Edited.Code, own: &Loop, masks: bool, params: [Pir.Para
 export positional fn copied(c: &Edited.Code, at: u32) -> u32 {
   wrap(c.copies += 1)
   let made = c.region(nowhere)
-  c.begin()
-  c.copy_step(at, made, "^k", c.copies)
+  let renaming = c.rename()
+  c.copy_step(renaming, at, made, "^k", c.copies)
   let gives = stack(Lists.List(u32))
-  for v in c.gives(at) { c.room.push(&gives, c.now(v)) }
+  for v in c.gives(at) { c.room.push(&gives, c.now(renaming, v)) }
   let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), made)
   return made
 }
@@ -1331,4 +1334,38 @@ property(first: u64 in 0..=130, until: u64 in 0..=120, b: u32 in 0..64) {
   }
   tries(sums_a_row, trial_row - 64 + at * 4, first, until) == .same
   tries(sums_a_part, trial_row - 64 + at * 4, first, until) == .same
+}
+
+// A loop whose steps read what it carries and what each other give, so that a step read by a copy's values shows.
+const read_again: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32) effect sim {
+  %one = const u32 1
+  %all = loop %i bound 4 carry(%s: u32 = %x) -> (u32) {
+    %d = add.wrap %s, %one
+    %t = xor %d, %s
+    next %t
+  }
+  return %all
+}
+"""
+
+// What comes behind a copy of a loop reads the loop as it was, not what the copy made of its values.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = read_again, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 16]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  let at = first(for one in c.order(0) where c.step(one).op == .loop { one }) else nowhere
+  let _ = copied(&c, at)
+  c.reads_its_own(c.step(at).region)
 }

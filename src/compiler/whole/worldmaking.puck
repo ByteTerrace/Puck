@@ -264,8 +264,7 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   work.from = w.kept.source
   work.homes = homes
   work.known = known
-  let is_checked = work.check(u32(own))
-  tell(&w, &work, u32(own))
+  let is_checked = held(&w, &work, u32(own))
   if not is_checked or w.program.wrong > 0 { return false }
   return composed(&w, &work, name, order)
 }
@@ -310,6 +309,9 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
     }
     let s = &read.writer.s
     if s.m.implements != 0 { one.implements = s.text(s.m.implements) }
+    let written = stack(Lists.List([u8]))
+    for input in s.m.inputs.used() { w.room.push(&written, s.text(input.name)) }
+    one.written = written.used()
     let bytes = stack(Lists.List(u8))
     if not s.m.is_broken and Planfaces.write(&s, &bytes) { one.bytes = bytes.used() }
   }
@@ -456,45 +458,192 @@ positional fn declaration(w: &Maker, known: &[Worlds.Known], own: u32) {
   work.from = w.kept.source
   work.homes = w.homes.used()
   work.known = known
+  let _ = held(&w, &work, own)
+}
+
+// Holds the world or node number [own] against its modules in [work], which also says what of a `raw` module its code
+// would run, and tells what is wrong. Returns what `Worlds.Work.check` does.
+positional fn held(w: &Maker, work: &Worlds.Work, own: u32) -> bool {
   let is_checked = work.check(own)
-  if is_checked and work.book.mistakes.count == 0 {
-    if not work.book.supply.run(from = &work.from, work = () { permit(&w, &work) }) {
-      let _ = refuse(&w, "puckc", no_memory)
+  if is_checked and all(for one in work.book.mistakes.used() { Said.remarks(one) }) {
+    if let found = barred_of(&w, &work) {
+      if not work.book.supply.run(from = &work.from, work = () { tell_barred(&w, &work, found) }) {
+        let _ = refuse(&w, "puckc", no_memory)
+      }
     }
   }
   tell(&w, &work, own)
+  return is_checked
 }
 
-// Tells the first instance that brings along a raw module (`W013`): a world can use none, and a node those that the
-// module of its `entry` takes. The numbers of the modules that [work] knows are those of the units.
-positional fn permit(w: &Maker, work: &Worlds.Work) {
+// What of the `raw` module [raw] the instance at [at] of a world or a node runs and may not. [from] is the function of
+// the instance's image where the calls begin, [by] the first one that it calls on the way, and [to] the one of [raw].
+// All three are nothing where the instance is of [raw] itself.
+struct Barred { at: u32 raw: [u8] from: [u8] = "" by: [u8] = "" to: [u8] = "" }
+
+// The first instance that runs code of a `raw` module (`W013`): a world can run none, and a node that of the module of
+// its `entry` and of those that this one takes. What counts is what the image of the instance calls, by any chain of
+// calls, and not what its module imports: a constant leaves only its numbers. The numbers of the modules that [work]
+// knows are those of the units.
+positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
+  // Where no module that was read is `raw`, nothing is asked, taken or made here.
+  if not any(for k in 0..w.program.units.count { is_raw(&w, k) }) { return none }
   let is_node = work.tree.kind(work.at) == .Node
-  let entry = if is_node then work.entry_of() else nowhere
-  if is_node and entry == nowhere { return }
-  let t = &Sourcing.table(&w.program)[0] else { return }
-  let reached = stack(Lists.List(u32))
-  for one in work.world.instances.used() {
-    var next = reached.count
-    bring(&w, one.module, &reached)
-    while next < reached.count bound greatest(u32) {
-      let at = reached.get(next) else { break }
-      next = (next + 1)
-      let read = &Sourcing.read_of(&w.program, at)[0] else { continue }
-      let s = &read.writer.s
-      bring_seen(&w, at, &reached)
-      let unit = w.program.units.get(at) else { continue }
-      if not s.m.is_raw or at == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
-      let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`"
-          else "World cannot use raw module `{b}`"
-      let user = if at == one.module then "" else "\nnote: Module `{c}` depends on it directly or indirectly."
-      let help = if is_node
-          then "\nhelp: Review `{b}` and add it to the `takes` list of `{a}`, or remove the dependency."
-          else "\nhelp: Remove the raw dependency or replace it with a safe module."
-      let named = stack([name_of(&w, entry), t.run(unit.name), name_of(&w, one.module)])
-      work.tell(.W013, work.name_span(one.at), work.text([say, user, help]), named)
-      return
+  var entry: u32 = nowhere
+  // It is found by lists of [work], which its supply gives only while it runs.
+  if is_node {
+    let ran = work.book.supply.run(from = &work.from, work = () { entry = work.entry_of() })
+    if not ran {
+      let _ = refuse(&w, "puckc", no_memory)
+      return none
     }
   }
+  if is_node and entry == nowhere { return none }
+  let t = &Sourcing.table(&w.program)[0] else { return none }
+  let barred: &[bool] = w.room.zeros(w.program.units.count)
+  for k in 0..w.program.units.count {
+    let unit = w.program.units.get(k) else { break }
+    if not is_raw(&w, k) or k == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
+    barred[k] = true else { break }
+  }
+  // The modules whose images were asked already.
+  let asked = stack(Lists.List(u32))
+  for one in work.world.instances.used() {
+    let is_barred = barred[one.module] else false
+    if is_barred { return Barred(at = one.at, raw = name_of(&w, one.module)) }
+    if any(for had in asked.used() { had == one.module }) { continue }
+    w.room.push(&asked, one.module)
+    // Making code costs, so it is made only where there is something that it could call.
+    if not names_one(&w, one.module, barred) { continue }
+    if let found = run_by(&w, one.module, barred) {
+      var made = found
+      made.at = one.at
+      return made
+    }
+  }
+  return none
+}
+
+// Whether the module of the unit [k] was read and is `raw`.
+positional fn is_raw(w: &Maker, k: u32) -> bool {
+  let read = &Sourcing.read_of(&w.program, k)[0] else { return false }
+  return read.writer.s.m.is_raw
+}
+
+// Whether the module of the unit [k] names a module that [barred] marks, itself or by way of others.
+positional fn names_one(w: &Maker, k: u32, barred: [bool]) -> bool {
+  let reached = stack(Lists.List(u32))
+  bring(&w, k, &reached)
+  var next: u32 = 0
+  while next < reached.count bound greatest(u32) {
+    let at = reached.get(next) else { break }
+    next = wrap(next + 1)
+    let is_barred = barred[at] else false
+    if is_barred { return true }
+    bring_seen(&w, at, &reached)
+  }
+  return false
+}
+
+// The nearest function of a module that [barred] marks that the image of the module of the unit [k] calls, or `none`.
+// The calls are those of the code that the image is made of, followed as [note_called] follows them.
+positional fn run_by(w: &Maker, k: u32, barred: [bool]) -> Barred? {
+  let by = &system(&w)[0]
+  let read = &Sourcing.read_of(&w.program, k)[0] else { return none }
+  let v = stack(Versions.Versions)
+  if not v.begin(Sourcing.table(&w.program), w.program.shown.used(), k, &by) {
+    w.room.mark_short()
+    return none
+  }
+  let starts = stack(Lists.List(u32))
+  for at in entries_of(&w, &read.writer.s) { w.room.push(&starts, v.asked(k, at, 0)) }
+  v.make()
+  let order = stack(Lists.List(u32))
+  let came = reached_by(&w, &v, starts.used(), &order)
+  // Of each symbol one more than the version that has it.
+  let rows: &[u32] = w.room.zeros(u64(v.o.m.symbols.count))
+  for n in 0..v.all.count {
+    let one = v.all.get(n) else { break }
+    rows[one.symbol] = sat(n + 1) else { continue }
+  }
+  var found: Barred? = none
+  for symbol in order.used() {
+    let row = rows[symbol] else 0
+    if row == 0 { continue }
+    let one = v.all.get(row - 1) else { continue }
+    if not (barred[one.home] else false) { continue }
+    // Back to where the calls begin, which is what came from itself.
+    var from = symbol
+    var second = symbol
+    while true bound greatest(u32) {
+      let before = came[from] else { break }
+      if before == 0 or before - 1 == from { break }
+      second = from
+      from = before - 1
+    }
+    found = Barred(
+      at = 0,
+      raw = name_of(&w, one.home),
+      from = function_name(&w, &v, rows, from),
+      by = function_name(&w, &v, rows, second),
+      to = function_name(&w, &v, rows, symbol),
+    )
+    break
+  }
+  v.close()
+  return found
+}
+
+// The functions of the module [s] at which whoever has its image can begin: what it shows, `begin`, `migrate` and the
+// stages of its passes. These are those of [imaged], and `migrate` also where no state waits for it.
+positional fn entries_of(w: &Maker, s: &Subjects.Subject) -> [u32] {
+  let all = stack(Lists.List(u32))
+  w.room.push_all(&all, Planfaces.exports(&s))
+  for n in 0..s.m.functions.count {
+    let f = s.m.functions.get(n) else { break }
+    if (f.role == .begin or f.role == .migrate) and f.marks & .imported == .none { w.room.push(&all, n) }
+  }
+  for n in 0..s.m.passes.count {
+    let one = s.m.passes.get(n) else { break }
+    if one.kernel != nowhere {
+      w.room.push(&all, one.kernel)
+    } else {
+      w.room.push(&all, one.vertex)
+      w.room.push(&all, one.fragment)
+    }
+  }
+  return all.used()
+}
+
+// The function with the symbol [symbol] as `Module.function`, by the versions of [v] and their [rows] by symbol.
+positional fn function_name(w: &Maker, v: &Versions.Versions, rows: [u32], symbol: u32) -> [u8] {
+  let t = &Sourcing.table(&w.program)[0] else { return "" }
+  let row = rows[symbol] else { return "" }
+  if row == 0 { return "" }
+  let one = v.all.get(row - 1) else { return "" }
+  let unit = w.program.units.get(one.home) else { return "" }
+  let shown = v.o.others[one.home] else { return "" }
+  let m = &shown.module[0] else { return "" }
+  let f = m.functions.get(one.function) else { return "" }
+  return w.room.joined([t.run(unit.name), ".", t.run(f.name)])
+}
+
+// Tells what [found] says (`W013`), at the instance.
+positional fn tell_barred(w: &Maker, work: &Worlds.Work, found: Barred) {
+  let is_node = work.tree.kind(work.at) == .Node
+  let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`"
+      else "World cannot run raw module `{b}`"
+  var note: [u8] = ""
+  if found.to != "" {
+    let way: [u8] = if found.by == found.to then "" else w.room.joined([" by way of `", found.by, "`"])
+    note = w.room.joined(["\nnote: `", found.from, "` calls `", found.to, "`", way, "."])
+  }
+  let help = if is_node
+      then "\nhelp: Review `{b}` and add it to the `takes` list of `{a}`, or remove the call."
+      else "\nhelp: Call it only where a constant is made, or call a safe module."
+  let entry: [u8] = if is_node then name_of(&w, work.entry_of()) else ""
+  let named = stack([entry, found.raw])
+  work.tell(.W013, work.name_span(found.at), work.text([say, note, help]), named)
 }
 
 // Puts the units of the modules that the module of the unit [k] names behind [to], each once, and no interfaces.
@@ -874,10 +1023,14 @@ positional fn key_of(w: &Maker, k: u32, own: [Change]) -> [u8] {
   return key.used()
 }
 
-// The numbers [own] with their names, and nothing of the module that has them.
+// The numbers [own] with their names, and nothing of the module that has them. They stand in the order of the names, as
+// the digest of the source takes this in, and where a module declares an input says nothing of what it does.
 positional fn numbers_said(w: &Maker, own: [Change]) -> [u8] {
+  let sorted = stack(Lists.List(Change))
+  for one in own { w.room.push(&sorted, one) }
+  w.room.sort(items = sorted.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   let said = stack(Lists.List(u8))
-  for one in own {
+  for one in sorted.used() {
     w.room.push(&said, 0)
     w.room.push_all(&said, one.name)
     w.room.push(&said, 0)
@@ -1112,11 +1265,7 @@ positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
     let bytes = s.row(one.type).bytes
     // A plan counts the inputs without the numbers.
     var input = Blueprints.none
-    if one.input != nowhere {
-      let inputs = s.m.inputs.used()
-      let before = count(for n in 0..min(one.input, length(inputs)) where not inputs[n].is_number)
-      input = clamp(before, 0, greatest(u32))
-    }
+    if one.input != nowhere { if let of = s.m.inputs.get(one.input) { input = of.place } }
     let own = Composing.Shown(input = input, member = one.member, offset = one.offset, bytes = u32(bytes))
     all[k] = own
     sheet.shown_bytes = sat(one.offset + u32(bytes))
@@ -1341,32 +1490,10 @@ struct Stages { first: u32 second: u32 }
 // Puts into [Maker.called] each function that the code of the functions [starts] reaches.
 positional fn note_called(w: &Maker, v: &Versions.Versions, starts: [u32]) {
   let t = &Sourcing.table(&w.program)[0] else { return }
-  let all = v.o.m.functions.used()
-  let symbols = u64(v.o.m.symbols.count)
-  // Of each symbol one more than the function that has it, and whether it was reached.
-  let rows: &[u32] = w.room.zeros(symbols)
-  let seen: &[bool] = w.room.zeros(symbols)
-  for k in 0..u32(min(length(all), greatest(u32) - 1)) {
-    let name = all[k].name
-    if u64(name) < length(rows) { rows[name] = k + 1 }
-  }
-  let waiting = stack(Lists.List(u32))
-  for one in starts { reaches(&w, seen, &waiting, one) }
-  var next: u32 = 0
-  while next < waiting.count bound greatest(u32) {
-    let symbol = waiting.get(next) else { break }
-    next = wrap(next + 1)
-    let row = rows[symbol] else 0
-    if row == 0 { continue }
-    let f = all[row - 1] else { continue }
-    let body = stack(Pir.Body)
-    if not Pir.show(of = &v.o.m, function = f, to = &body) { continue }
-    for step in body.steps { reaches(&w, seen, &waiting, step.symbol) }
-    for one in body.fillers { reaches(&w, seen, &waiting, one.symbol) }
-  }
+  let order = stack(Lists.List(u32))
+  let came = reached_by(&w, &v, starts, &order)
   for one in v.all.used() {
-    let is_reached = seen[one.symbol] else false
-    if not is_reached { continue }
+    if (came[one.symbol] else 0) == 0 { continue }
     let unit = w.program.units.get(one.home) else { continue }
     let shown = v.o.others[one.home] else { continue }
     let m = &shown.module[0] else { continue }
@@ -1378,11 +1505,39 @@ positional fn note_called(w: &Maker, v: &Versions.Versions, starts: [u32]) {
   }
 }
 
-positional fn reaches(w: &Maker, seen: &[bool], waiting: &Lists.List(u32), symbol: u32) {
-  let is_seen = seen[symbol] else { return }
-  if symbol == 0 or is_seen { return }
-  seen[symbol] = true else { return }
-  w.room.push(&waiting, symbol)
+// What the code of the functions [starts] of [v] reaches. Puts the symbols behind [order], the nearest first, and
+// returns by symbol one more than the symbol whose code named it first, which for one of [starts] is its own.
+positional fn reached_by(w: &Maker, v: &Versions.Versions, starts: [u32], order: &Lists.List(u32)) -> &[u32] {
+  let all = v.o.m.functions.used()
+  let symbols = u64(v.o.m.symbols.count)
+  // Of each symbol one more than the function that has it.
+  let rows: &[u32] = w.room.zeros(symbols)
+  let came: &[u32] = w.room.zeros(symbols)
+  for k in 0..u32(min(length(all), greatest(u32) - 1)) {
+    let name = all[k].name
+    if u64(name) < length(rows) { rows[name] = k + 1 }
+  }
+  for one in starts { reaches(&w, came, &order, one, one) }
+  var next: u32 = 0
+  while next < order.count bound greatest(u32) {
+    let symbol = order.get(next) else { break }
+    next = wrap(next + 1)
+    let row = rows[symbol] else 0
+    if row == 0 { continue }
+    let f = all[row - 1] else { continue }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &v.o.m, function = f, to = &body) { continue }
+    for step in body.steps { reaches(&w, came, &order, step.symbol, symbol) }
+    for one in body.fillers { reaches(&w, came, &order, one.symbol, symbol) }
+  }
+  return came
+}
+
+positional fn reaches(w: &Maker, came: &[u32], order: &Lists.List(u32), symbol: u32, from: u32) {
+  let had = came[symbol] else { return }
+  if symbol == 0 or had != 0 { return }
+  came[symbol] = sat(from + 1) else { return }
+  w.room.push(&order, symbol)
 }
 
 // Asks for the code of each stage, which nothing on a processor calls.

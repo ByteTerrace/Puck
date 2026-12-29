@@ -1,0 +1,56 @@
+// A pattern table that is built into the program and damaged does not compile, and the refusal says what is wrong.
+module DamagedTable
+import PatternTables
+
+// The letter `a` is 1 and all else 0, state 1 reads more of `a` and state 2 anything.
+fn write_a_star(into: &[u32]) -> u64? {
+  let of_ascii = stack([u8; 128])
+  of_ascii['a'] = 1
+  let branches = stack([PatternTables.Branch; 1])
+  branches[0] = PatternTables.Branch(
+    has_behind = false,
+    has_ahead = true,
+    ahead_local = true,
+    body = 1,
+    behind = 2,
+    ahead = 2,
+    ahead_back = 2,
+    finder = 2,
+  )
+  let joined = stack([u32; 48])
+  let starts: [u32] = [0, 'a', 'b']
+  let of_run: [u8] = [0, 1, 0]
+  let accepting: [bool] = [false, true, true]
+  let steps: [u32] = [1, 1, 1, 2, 3, 3]
+  let machine = PatternTables.Machine(
+    branches = branches,
+    starts = starts,
+    of_run = of_run,
+    of_ascii = of_ascii,
+    states = 3,
+    letters = 2,
+    whole = 1,
+    accepts = accepting,
+    next = steps,
+    joined = joined,
+  )
+  return PatternTables.write(into = &into, of = machine)
+}
+
+const words: [u32; 159] = {
+  let made = stack([u32; 159])
+  let _ = write_a_star(into = made)
+  // A step from state 1 then leads to no state.
+  made[153] = 4000
+  made
+}
+
+// says A004 "Its run ended in `PatternTables.a_step_of_the_pattern_table_leads_to_no_state`", "passes its `bound`"
+const table: PatternTables.Table = PatternTables.sealed(words = words)
+
+/// A pattern that cannot be read has no table.
+module UnreadPattern
+import Patterns
+
+// says A004 "Its run ended in `Patterns.patterns_cannot_read_the_pattern_and_read_at_run_time_says_why`"
+const words: u32 = Patterns.table_words(spelling = "(a")

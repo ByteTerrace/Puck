@@ -315,13 +315,12 @@ positional fn run_bytes(s: &Subjects.Subject, type: u32) -> u64 {
 
 positional fn inputs(s: &Subjects.Subject, f: &Face) -> [Interfaces.Input] {
   let all: &[Interfaces.Input] = s.kept.zeros(count(for one in s.m.inputs.used() where not one.is_number))
-  var at: u64 = 0
-  for one in s.m.inputs.used() {
-    if one.is_number { continue }
+  // By their places, which the types that they bring in follow too.
+  for k in 0..length(all) {
+    let one = Modules.placed(s.m.inputs.used(), clamp(k), false) else { break }
     // The state of another module is named by that module, and by none of its types.
     let of = if one.is_owner then owner(&s, &f, one.type) else supplied(&s, &f, one.type)
-    all[at] = Interfaces.Input(name = s.text(one.name), type = of) else { break }
-    wrap(at += 1)
+    all[k] = Interfaces.Input(name = s.text(one.name), type = of)
   }
   return all
 }
@@ -348,15 +347,13 @@ positional fn owner(s: &Subjects.Subject, f: &Face, state: u32) -> u32 {
 // The numbers, each with what it is where the world says nothing, if the source says so.
 positional fn numbers(s: &Subjects.Subject, f: &Face) -> [Interfaces.Constant] {
   let all: &[Interfaces.Constant] = s.kept.zeros(count(for one in s.m.inputs.used() where one.is_number))
-  var at: u64 = 0
-  for one in s.m.inputs.used() {
-    if not one.is_number { continue }
-    all[at] = Interfaces.Constant(
+  for k in 0..length(all) {
+    let one = Modules.placed(s.m.inputs.used(), clamp(k), true) else { break }
+    all[k] = Interfaces.Constant(
       name = s.text(one.name),
       type = type(&s, &f, one.type),
       lanes = if one.is_begun then numbers_of(&s, one.constant) else [],
-    ) else { break }
-    wrap(at += 1)
+    )
   }
   return all
 }

@@ -1,4 +1,23 @@
-module Crates
-fn half(x: u32) -> u32 { return x / 2 }
-const size: u32 = half(x = 24)
-struct Crate { bottles: [u8; size] }
+module Bytes
+fn same(x: u8) -> u8 { return x }
+identity(x: u8) {
+  same(x = x) == x when x > 0
+  same(x = x) == x when x > 1
+  same(x = x) == x when x > 2
+  same(x = x) == x when x > 3
+  same(x = x) == x when x > 4
+  same(x = x) == x when x > 5
+  same(x = x) == x when x > 6
+  same(x = x) == x when x > 7
+  same(x = x) == x when x > 8
+  same(x = x) == x when x > 9
+  same(x = x) == x when x > 10
+  same(x = x) == x when x > 11
+  same(x = x) == x when x > 12
+  same(x = x) == x when x > 13
+  same(x = x) == x when x > 14
+  same(x = x) == x when x > 15
+}
+identity(x: u8) {
+  same(x = x) == x when x > 16
+}

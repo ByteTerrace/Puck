@@ -149,7 +149,12 @@ positional fn tell_fault(
     return begins(&told, "` loses the carry of a sum on ", target, ". Report with the smallest failing program")
   }
   if chosen == .deep {
-    return begins(&told, "R013 `", name, "` has too many ways that stand one inside another. Move part into a function")
+    told.write("R013 `")
+    told.write(name)
+    told.write("` has more than ")
+    told.write_number(Pir.most_regions)
+    told.write(" ways that stand one inside another, to which each arm of a `match` and each line that may leave")
+    return begins(&told, " can add one. Move part into a function", "", "")
   }
   if chosen == .shader {
     return begins(&told, "PIR08 A CPU cannot run the shader operation in `", name, "`")

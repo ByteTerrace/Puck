@@ -63,6 +63,9 @@ export enum Stop: u8 {
   many = 11            /// A cycle makes more calls than its functions state.
   unknown = 12         /// A step or a function that only a shader or another module has.
   full = 13            /// There is no more memory.
+  clock = 14           /// A step reads a clock of the processor, in a run that asks for [Run.same_everywhere].
+  /// A step of such a run gives a `float32` that is no number. Which bits that has differs between processors.
+  unsettled = 15
 }
 
 /// What a step did, over all times that it ran: how often a condition held, how many turns a loop took, the bits of the
@@ -296,6 +299,9 @@ export struct Run {
   watched: [bool]
   /// Whether it stops at each `split`.
   splits: bool
+  /// Whether it stops where the answer would not be the same on every machine ([Stop.clock], [Stop.unsettled]). Without
+  /// it a clock reads 0.
+  same_everywhere: bool
   /// The steps that may still run.
   left: u64
   /// When each byte of [memory] was last written, if the caller gave room for it: a store there has it say [time].
@@ -1598,6 +1604,14 @@ export positional fn stack_on(r: &Run, count: u32, from: &Memory.Source) -> &[u8
 /// How many calls are open.
 export positional fn open_calls(r: &Run) -> u32 { return r.frames.count }
 
+/// The function of the open call [nth], the outermost being 0, or `none` past the last one.
+export positional fn open_function(r: &Run, nth: u32) -> u32? {
+  // The last one goes on in [Run.now], and its row can be of the function that it began with.
+  if u64(nth) + 1 == r.frames.count { return r.now.function }
+  let one = r.frames.get(nth) else { return none }
+  return one.function
+}
+
 /// Where the open call stands: its function, and the [Pir.Step.mark] of its step.
 export struct Standing { function: u32 mark: u32 = 0 }
 
@@ -2073,9 +2087,17 @@ positional fn works(r: &Run) -> Stop {
   var count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &c, proved = proved, to = &out)
   if count == 0 { count = Floats.evaluate(step = step, type = type, a = &a, b = &b, c = &c, to = &out) }
   if count == 0 { return .refused }
+  // `raw` only takes bits over, so it makes no number that was not there.
+  if r.same_everywhere and type.kind == .float32 and step.op != .raw
+      and any(for one in out { is_no_number(one) }) {
+    return .unsettled
+  }
   if length(r.seen) != 0 { r.watch(step, type, &a, &b, out) }
   return .none
 }
+
+// Whether the bits [of] a `float32` are no number: all of the exponent set, and some of the fraction.
+positional fn is_no_number(of: u128) -> bool { return (of & 0x7FFFFFFF) > 0x7F800000 }
 
 // Counts what a quotient, a mask or a truth value was. A comparison of numbers with a floating point is not counted.
 positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known, b: &Evaluator.Known, out: [u128]) {
@@ -2173,6 +2195,7 @@ positional fn reaches(r: &Run) -> Stop {
   } else if op == .reveal {
     for k in 0..u32(row.lanes) { lanes[u64(row.to) + k] = lanes[u64(row.a) + k] else 0 else { return .unknown } }
   } else if op == .stamp {
+    if r.same_everywhere { return .clock }
     // No processor has anything that code could ask for.
     r.asked = moved(x, row.number)
     if not r.writes(r.asked, &row, [0]) { return .astray }

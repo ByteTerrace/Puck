@@ -38,6 +38,22 @@ export fn is_empty(n: &Interner) -> bool { return n.texts.count == 0 }
 /// Returns the texts in the order of their numbers, as a read-only view. Take it anew after any change to the table.
 export fn used(n: &Interner) -> [[u8]] { return n.texts.used() }
 
+/// Returns how many texts the table can hold in its present list and index slots, those that it holds included. The
+/// list or the [Indexes.capacity] of the index can set the limit. A copy that [intern_copy] keeps takes memory besides.
+export fn capacity(of: &Interner) -> u32 { return u32(min(length(of.texts.memory), u64(of.index.capacity()))) }
+
+example {
+  let names = stack(Interner)
+  names.capacity() == 0
+  // The list sets the limit, then the slots, of which four hold three keys.
+  names.texts = Lists.List(memory = stack([[u8]; 2]))
+  names.index.slots = stack([u64; 8])
+  names.capacity() == 2
+  names.texts = Lists.List(memory = stack([[u8]; 8]))
+  names.index.slots = stack([u64; 4])
+  names.capacity() == 3
+}
+
 // Whether [texts] has [text] at [at].
 fn same_text(texts: [[u8]], at: u32, text: [u8]) -> bool {
   let stored = texts[at] else { return false }

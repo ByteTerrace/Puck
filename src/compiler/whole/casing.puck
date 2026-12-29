@@ -4,7 +4,7 @@
 ///
 /// Behind the check may stand that the edits of the messages mend the program (`// edits mend it`), that a command says
 /// the message (`by compose`), which programs ran before (`NAME.before.puck`), and which commands change the program,
-/// fail on it or print something of it (`// puckc ..`, `NAME.after.puck`).
+/// fail on it, print something of it or run a given instruction of it (`// puckc ..`, `NAME.after.puck`).
 raw module Casing
 import Assembling
 import Checkouts
@@ -37,8 +37,6 @@ import Worldmaking
 const mends: [u8] = "// edits mend it"
 const most_rounds: u32 = 12
 const command: [u8] = "// puckc "
-const fails: [u8] = " fails "
-const prints: [u8] = " prints "
 // What a command calls the folder that nobody else has, so that two runs of the cases in one checkout never meet there.
 const own_folder: [u8] = "out/own"
 const most_before: u32 = 9
@@ -125,6 +123,7 @@ export struct Look {
   heard: Lists.List(Expectations.Heard)
   messages: Lists.List(u8)  /// What is wrong, as `check` shows it, with the remarks behind.
   stops: Lists.List(u8)     /// What stopped `puckc` itself, which has no place in a source.
+  notes: Lists.List(u8)     /// What the check says of the program beside its messages ([Sourcing.Program.notes]).
   wrong: u32                /// How many of the messages are mistakes.
   went: bool                /// Whether the check left the command [Order.by] something to do.
   mended: [u8]              /// The program with the edits of all messages.
@@ -257,7 +256,8 @@ positional fn tried(m: &Shell.Shell, h: &Making.Making, crew: Crews.Crew, host: 
   let unpaired = Examining.unpaired_words(&m.room, told.hidden, told.twice)
   // The reader runs no two runs, and the run of machine code has told of them.
   if unpaired != "" and not tries.reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
-  let unread = Examining.unread_words(&m.room, told.unread)
+  let seconds = h.program.effort.test_seconds
+  let unread = Examining.unread_words(&m.room, told.unread, told.unread_at, seconds)
   if unread != "" { Shell.warn(m.room.joined([unread, ".\n"])) }
 }
 
@@ -306,6 +306,8 @@ positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Loo
     if not Sourcing.is_remark(one.said) { sat(to.wrong += 1) }
     m.room.push_all(&to.messages, one.shown)
   }
+  // A program that is read several times says the same of itself each time.
+  if to.notes.count == 0 { m.room.push_all(&to.notes, p.notes.used()) }
   // What has no place in a source, such as a fault of `puckc`, stands among the messages alone.
   if p.wrong > mistakes { m.room.push_all(&to.stops, p.messages.used()) }
 }
@@ -562,6 +564,8 @@ export positional fn together(
   if not look(&m, sources, Order(by = by, out = "out/before", tries = tries), &found) { return CommandLine.failed }
   let text = stack(Lists.List(u8))
   put_differences(&m, sources, &found, &text)
+  // What was not tried or judged is said beside the verdict, so that no run passes over it in silence.
+  if json { Shell.warn(found.notes.used()) } else { Shell.say(found.notes.used()) }
   if text.count == 0 {
     if not json { Shell.say("All checks passed. The diagnostics match the case.\n") }
     return CommandLine.success
@@ -601,19 +605,8 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
   for one in asked.used() {
     Shell.remove(log)
     let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
-    var end: u64 = length(one)
-    var after_word: [u8] = ""
-    var is_failure = false
-    if let at = Texts.find(text = one, part = fails) {
-      end = at
-      after_word = one[at + length(fails)..] else ""
-      is_failure = true
-    } else if let at = Texts.find(text = one, part = prints) {
-      end = at
-      after_word = one[at + length(prints)..] else ""
-    }
-    let wanted = Texts.trimmed(after_word)
-    let line = with_folder(&m, one[0..end] else one, own)
+    let asks = Expectations.command_of(one)
+    let line = with_folder(&m, asks.words, own)
     let held = m.held_besides(line)
     // The settings stand right behind the name of the command: behind a `--` of the line they would be operands.
     let typed = split(&m, line)
@@ -629,16 +622,13 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
         else greatest(u32)
     if file != 0 { Os.close(file = file) }
     let said = m.read(log) else ""
-    if wanted == "" {
-      if code == 0 { continue }
-    } else {
-      // A fault of `puckc` is no answer.
-      let part = wanted[1..sat(length(wanted) - 1)] else ""
-      let is_answer = if is_failure then code == 1 or code == 2 else code == 0
-      if is_answer and part != "" and Texts.find(text = said, part = part) != none { continue }
+    // What counted nothing has neither passed nor failed. [Eaching] counts these lines and names them.
+    if asks.does == .ran and Texts.find(text = said, part = Expectations.not_run) != none {
+      Shell.say(m.room.joined([Expectations.not_run, "`puckc ", one, "`\n"]))
+      continue
     }
-    m.room.push_all(&to, m.room.joined(["`puckc ", one, "` ends with the code ", m.room.decimal(code), ":\n", said]))
-    return
+    // Each line is judged, also behind one that failed: [Expectations.judged] tells each that did not hold.
+    let _ = Expectations.judged(&m, asks, code, said, &to)
   }
   let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
   let wanted = stack(Texts.Cursor(rest = m.read(after) else rest.used()))

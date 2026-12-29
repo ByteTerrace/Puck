@@ -139,6 +139,11 @@ edit checks and makes only what differs. Commands have to run from the root of t
 sources as they are named from there are part of what is compared. Any number of commands can use the folder at once.
 `seed` takes nothing from there.
 
+What a command is told it is told by its arguments, not by the environment. A variable whose name begins with `PUCK_`
+and that nothing reads is refused before any command begins, with its name. Those that are read are `PUCK_DEVICES`
+([input](../../spec/input.md)), `PUCK_LIVE_*` of the live trials, whose values are credentials and are never shown, and
+`PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH` of the [push hook](../../.githooks/pre-push).
+
 A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
 processor: with twice as many as there are cores each core has two. It checks
 modules at the same time, each once all that it needs is checked, and settles their lines
@@ -167,6 +172,13 @@ dependencies. A lookup cannot certify the whole program.
 chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
 them: those come behind, in front of the choosing of instructions, and show in `--code`.
+
+A listing says what is there, not what runs: a loop in lanes can stand in the code with a question in front of it that
+never lets a call in. `puckc ask <Module.function> --code --ran <path>` runs the examples, properties and identities of
+those files that come to the function, one instruction at a time, and shows in front of each instruction how often it
+ran. It needs x86-64 and a system that can stop behind each instruction, and else says `not run here`. An instruction
+takes some µs and of each block the first 262144 are counted, so it takes a second or two for each block that comes
+there, and it says where one had more. It counts one thread, so it takes no world.
 
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.

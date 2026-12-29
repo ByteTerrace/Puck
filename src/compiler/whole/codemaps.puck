@@ -174,6 +174,15 @@ positional fn write_share(p: &Excerpts.Page, total: u64, part: u64, width: u32) 
   Columns.put_right(&p.room, &p.text, text, width)
 }
 
+// The column in front of an instruction: how often it ran if [counted], else its share of [total].
+positional fn write_met(p: &Excerpts.Page, total: u64, own: u64, counted: bool) {
+  if counted {
+    Columns.put_right(&p.room, &p.text, p.room.decimal(own), 8)
+  } else {
+    write_share(&p, total, own, 8)
+  }
+}
+
 // Shows the machine code of a function with the share of what was met at each instruction.
 positional fn list(
   a: &Asked,
@@ -193,13 +202,27 @@ positional fn list(
   p.write(" bytes, with ")
   write_share(&p, a.total, met, 0)
   p.write(" of the samples\n\n   Share    Offset  Instruction\n")
-  instructions(&a.page, map, &s, placed, offsets, counts, a.total)
+  instructions(&a.page, map, &s, placed, offsets, counts, a.total, false)
 }
 
 /// Puts the instructions of [placed] behind the text of [p], under the lines that they were made of.
 export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) {
   p.write("\n            Offset  Instruction\n")
-  instructions(&p, map, &s, placed, [], [], 0)
+  instructions(&p, map, &s, placed, [], [], 0, false)
+}
+
+/// Does so with how often each instruction ran in front of it: [counts] has that for the places [offsets] of the code,
+/// which are in order, and each other place did not run.
+export positional fn show_ran(
+  p: &Excerpts.Page,
+  map: Map,
+  s: &Sourcing.Program,
+  placed: Mapped,
+  offsets: [u32],
+  counts: [u32],
+) {
+  p.write("\n     Ran    Offset  Instruction\n")
+  instructions(&p, map, &s, placed, offsets, counts, 0, true)
 }
 
 positional fn instructions(
@@ -210,6 +233,7 @@ positional fn instructions(
   offsets: [u32],
   counts: [u32],
   total: u64,
+  counted: bool,
 ) {
   let end = u64(placed.offset) + placed.bytes
   var at = placed.offset
@@ -226,7 +250,7 @@ positional fn instructions(
         own = (own + (counts[next] else 0))
         next = (next + 1)
       }
-      write_share(&p, total, own, 8)
+      write_met(&p, total, own, counted)
       Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
       p.write("  ")
       let word = Views.read_number(map.code, at, 4, 0u32)
@@ -248,7 +272,7 @@ positional fn instructions(
       own = (own + (counts[next] else 0))
       next = (next + 1)
     }
-    write_share(&p, total, own, 8)
+    write_met(&p, total, own, counted)
     Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))

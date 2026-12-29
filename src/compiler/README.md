@@ -61,6 +61,11 @@ The order of memory is what PIR says, and not what one processor happens to do.
 A mistake is told where it is met, with a code, a place, a sentence and where possible a fix. What it is about is *broken*
 from there on, and nothing is told of what only follows from that. So one function can tell several mistakes.
 
+This holds across modules. A mistake takes the code of the functions that it breaks and of no others: constants of other
+modules still run what is whole, and what a whole function does with memory is still summed up for its callers. Of a
+function that lacks a part, or calls one that does, nobody knows that. The memory check says nothing of such a function
+and names it in one line.
+
 ## Prices
 
 The price model runs linked machine code on a model of the pipelines of a processor ([`costs.puck`](prices/costs.puck),

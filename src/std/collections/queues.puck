@@ -51,6 +51,25 @@ export struct Queue {
 /// Take a new view after the count changes. An old view keeps its length and can show shifted or spare slots.
 export fn used(of: &Queue(T, N)) -> &[T] where T in any, N in 1..=most { return of.items[0..of.count] }
 
+/// Returns whether the queue holds no element.
+export fn is_empty(of: Queue(T, N)) -> bool where T in any, N in 1..=most { return of.count == 0 }
+
+example {
+  let q = stack(Queue(u8, 2))
+  q.is_empty() and q.push(0) and not q.is_empty()
+  q.pop() == 0 and q.is_empty()
+}
+
+/// Returns how many elements the queue can hold, which is `N`.
+export fn capacity(of: Queue(T, N)) -> u32 where T in any, N in 1..=most { return N }
+
+example {
+  let q = stack(Queue(u8, 3))
+  q.capacity() == 3 and q.push(0) and q.capacity() == 3
+  let long = stack(Queue(u8, most))
+  long.capacity() == most
+}
+
 /// Returns the element at [index], counting from zero at the oldest, or `none` if the index is negative or not below
 /// [Queue.count].
 export fn get(of: Queue(T, N), index: i64) -> T? where T in any, N in 1..=most {

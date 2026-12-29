@@ -2,6 +2,10 @@
 /// gets the steps of a processor with all that it calls ([Versions]), and the interpreter takes them. What has code
 /// once keeps it for the next run.
 ///
+/// A constant is the same on every machine that compiles it, so a run ends at a step that would answer otherwise
+/// ([Interpreter.Run.same_everywhere]). What asks which features the processor has gets none. A foreign function, and
+/// with that the system, is not there to be called.
+///
 ///     let row = machine.code(&body, type) else { return none }
 ///     if not machine.readies() { return none }
 ///     machine.hands(type, bytes)               // an argument as it lies in memory
@@ -29,6 +33,9 @@ const nowhere: u32 = greatest(u32)
 
 /// The steps that one value may take.
 export const patience: u64 = 1 << 22
+
+// The most bytes that are read of the words that a run ended with: more than any that the compiler writes there.
+const most_words: u64 = 4096
 
 /// Where a run ended: the function [function] of the module [home], or [nowhere] for the code that was handed in, and
 /// the node of the source that its step comes from, or 0.
@@ -97,6 +104,7 @@ export positional fn readies(m: &Machine) -> bool {
   let empty = stack(Interpreter.Run)
   m.run = empty
   m.run.module = own
+  m.run.same_everywhere = true
   if not Interpreter.open(r = &m.run, from = &m.arena.source) { return false }
   m.functions = own.functions.count
   m.tables = own.tables.count
@@ -148,6 +156,29 @@ positional fn halted(m: &Machine, stop: Interpreter.Stop) -> Halt {
   let place = Edited.place_of(at.mark)
   if place.x == halt.home { halt.node = place.y }
   return halt
+}
+
+/// Puts behind [to], with room of [room], the words that the last run ended with: those of the `fault` or of the limit
+/// that stopped it, if it stopped so.
+export positional fn words(m: &Machine, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  for k: u64 in 0..most_words {
+    let place = m.run.bytes(wrap(m.run.asked + k), 1) else { return }
+    let one = place[0] else 0
+    if one == 0 { return }
+    room.push(&to, one)
+  }
+}
+
+/// Puts behind [to], with room of [room], the functions whose calls were open when the last run ended, the outermost
+/// first. The code that was handed in is none of them.
+export positional fn calls(m: &Machine, room: &Supplies.Supply, to: &Lists.List(Halt)) {
+  for nth in 0..Interpreter.open_calls(&m.run) {
+    let at = Interpreter.open_function(&m.run, nth) else { continue }
+    for one in m.made.all.used() {
+      if (m.made.row_of(one.symbol) else nowhere) != at { continue }
+      room.push(&to, Halt(home = one.home, function = one.function))
+    }
+  }
 }
 
 /// Puts what the last run gave, a value of [type], into [to] as it lies in memory. Returns `false` if it gave another

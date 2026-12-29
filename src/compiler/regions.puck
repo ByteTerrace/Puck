@@ -1,10 +1,13 @@
 /// Passes over one function that look at its regions: what an `if` or a loop costs beside the work that is done in it.
 /// Each returns with `Edited.changed` set if it changed the code.
 module Regions
+import Arenas
 import Edited
 import Lists
 import Pir
+import PirText
 import Spans
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -164,7 +167,10 @@ positional fn decided(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: 
   }
   for one in moved { c.work_out(one) }
   let lanes = c.known(test)
-  let truth = lanes[0] else { return .open }
+  let found: u128? = if length(lanes) != 0 then lanes[0] else none
+  // What was noted holds on this side alone.
+  c.begin()
+  let truth = found else { return .open }
   return if truth != 0 then .yes else .no
 }
 
@@ -246,28 +252,34 @@ positional fn side(
   stays: bool,
   results: Spans.Span,
 ) {
-  c.begin()
+  let renaming = c.rename()
   wrap(c.copies += 1)
   let number = c.copies
   let end = c.ends(side).last
-  for k in 0..c.give_count(at) { c.set_now(c.give_at(at, k), c.read_at(end, k)) }
+  for k in 0..c.give_count(at) { c.set_now(renaming, c.give_at(at, k), c.read_at(end, k)) }
   if end != nowhere { c.remove(end) }
-  for one in moved { c.copy_step(one, side, "~", number) }
+  for one in moved { c.copy_step(renaming, one, side, "~", number) }
   let step = c.step(later)
   let taken = if truth == .yes then step.region else step.other
   if truth == .open {
-    if stays { c.copy_step(later, side, "~", number) } else { c.take_step(later, side, "~", number) }
+    if stays {
+      c.copy_step(renaming, later, side, "~", number)
+    } else {
+      c.take_step(renaming, later, side, "~", number)
+    }
   } else if taken != 0 {
     let ends = c.ends(taken)
     if not stays {
-      c.take(ends.first, ends.last, side)
+      c.take(renaming, ends.first, ends.last, side)
     } else if ends.first != ends.last {
-      c.copy(ends.first, ends.last, side, "~", number)
+      c.copy(renaming, ends.first, ends.last, side, "~", number)
     }
-    for k in 0..c.give_count(later) { c.set_now(c.give_at(later, k), c.now(c.end_read(taken, k))) }
+    for k in 0..c.give_count(later) {
+      c.set_now(renaming, c.give_at(later, k), c.now(renaming, c.end_read(taken, k)))
+    }
   }
   let from = c.operands.count
-  for v in c.listed(results) { c.room.push(&c.operands, c.now(v)) }
+  for v in c.listed(results) { c.room.push(&c.operands, c.now(renaming, v)) }
   let given = Spans.Span(at = from, count = results.count)
   let _ = c.append(Pir.Step(op = .yield), c.listed(given), c.no_values(), side)
 }
@@ -304,12 +316,14 @@ export positional fn choose(c: &Edited.Code) {
   for at in c.order(0) {
     let step = c.step(at)
     if step.op != .branch or step.answers != .guessed or step.other == 0 or step.number != 0 { continue }
-    if parts(&c, at) or not chosen(&c, at) { continue }
-    always(&c, at, step.region)
-    always(&c, at, step.other)
+    if parts(&c, at) { continue }
+    let renaming = c.rename()
+    if not chosen(&c, renaming, at) { continue }
+    always(&c, renaming, at, step.region)
+    always(&c, renaming, at, step.other)
     for k in 0..c.give_count(at) {
-      let one = c.now(c.end_read(step.region, k))
-      let other = c.now(c.end_read(step.other, k))
+      let one = c.now(renaming, c.end_read(step.region, k))
+      let other = c.now(renaming, c.end_read(step.other, k))
       let _ = c.add(Pir.Step(op = .select, mark = step.mark), [c.read_at(at, 0), one, other], [c.give_at(at, k)], at)
     }
     c.remove(at)
@@ -337,11 +351,17 @@ positional fn parts(c: &Edited.Code, at: u32) -> bool {
   let other = stack([Fork; most_tests])
   follow(&c, at, step.region, one)
   follow(&c, at, step.other, other)
+  // What [follow] noted holds on the way that it went alone.
+  c.begin()
   for k in 0..most_tests {
     if one[k].at == nowhere or other[k].at == nowhere { return false }
     if one[k] == other[k] { continue }
     let first = c.step(one[k].at)
-    return k > 0 or first.answers != .guessed or first.other == 0 or first.number != 0 or not chosen(&c, one[k].at)
+    return k > 0
+        or first.answers != .guessed
+        or first.other == 0
+        or first.number != 0
+        or not chosen(&c, c.rename(), one[k].at)
   }
   return false
 }
@@ -385,38 +405,40 @@ positional fn follow(c: &Edited.Code, at: u32, side: u32, to: &[Fork; most_tests
 
 // Whether the sides of the branch [at] can always run, and cost less than a wrong guess. Has each proved value of them
 // stand for what it was proved of.
-positional fn chosen(c: &Edited.Code, at: u32) -> bool {
+positional fn chosen(c: &Edited.Code, renaming: Edited.Renaming, at: u32) -> bool {
   let step = c.step(at)
   if c.give_count(at) == 0 or any(for v in c.gives(at) { not is_plain(&c, v) }) { return false }
-  c.begin()
-  let first = cost_always(&c, step.region) else { return false }
-  let second = cost_always(&c, step.other) else { return false }
-  let differ = count(for k in 0..c.give_count(at) where c.now(c.end_read(step.region, k)) != c.now(c.end_read(
-        step.other,
-        k,
-      )))
-  return wrap(first + second) <= most_chosen and (differ <= 1 or (differ == 2 and trade_places(&c, at)))
+  let first = cost_always(&c, renaming, step.region) else { return false }
+  let second = cost_always(&c, renaming, step.other) else { return false }
+  let differ = count(for k in 0..c.give_count(at) where c.now(renaming, c.end_read(step.region, k)) != c.now(
+        renaming,
+        c.end_read(step.other, k),
+      ))
+  return wrap(first + second) <= most_chosen and (differ <= 1 or (differ == 2 and trade_places(&c, renaming, at)))
 }
 
 // Whether two results of the branch [at] are the same two values on both sides, the one in the place of the other.
-positional fn trade_places(c: &Edited.Code, at: u32) -> bool {
+positional fn trade_places(c: &Edited.Code, renaming: Edited.Renaming, at: u32) -> bool {
   let step = c.step(at)
   let n = c.give_count(at)
-  let k = first(for i in 0..n where c.now(c.end_read(step.region, i)) != c.now(c.end_read(step.other, i)) { i }) else n
+  let k = first(for i in 0..n where c.now(renaming, c.end_read(step.region, i)) != c.now(
+        renaming,
+        c.end_read(step.other, i),
+      ) { i }) else n
   for j in k..n {
-    if c.now(c.end_read(step.region, j)) == c.now(c.end_read(step.other, j)) or j == k { continue }
-    return c.now(c.end_read(step.region, j)) == c.now(c.end_read(step.other, k))
-        and c.now(c.end_read(step.other, j)) == c.now(c.end_read(step.region, k))
+    if c.now(renaming, c.end_read(step.region, j)) == c.now(renaming, c.end_read(step.other, j)) or j == k { continue }
+    return c.now(renaming, c.end_read(step.region, j)) == c.now(renaming, c.end_read(step.other, k))
+        and c.now(renaming, c.end_read(step.other, j)) == c.now(renaming, c.end_read(step.region, k))
   }
   return false
 }
 
 // What the steps of the side [region] cost, or `none` where one of them cannot always run.
-positional fn cost_always(c: &Edited.Code, region: u32) -> u32? {
+positional fn cost_always(c: &Edited.Code, renaming: Edited.Renaming, region: u32) -> u32? {
   var cost: u32 = 0
   for at in c.own(region) {
     if c.step(at).op == .prove {
-      c.set_now(c.result(at), c.now(c.read_at(at, 0)))
+      c.set_now(renaming, c.result(at), c.now(renaming, c.read_at(at, 0)))
     } else {
       if not can_always(&c, at) { return none }
       wrap(cost += c.cost(at))
@@ -462,12 +484,12 @@ export positional fn loosen(step: &Pir.Step) {
 }
 
 // Moves the steps of the side [region] before the branch [at], as they are where nothing is known of its condition.
-positional fn always(c: &Edited.Code, at: u32, region: u32) {
+positional fn always(c: &Edited.Code, renaming: Edited.Renaming, at: u32, region: u32) {
   for here in c.own(region) {
     let row = c.step(here)
     if row.op == .prove { continue }
     for k in 0..row.operands.count {
-      c.operands.used()[u64(row.operands.at) + k] = c.now(c.read_at(here, k)) else { return }
+      c.operands.used()[u64(row.operands.at) + k] = c.now(renaming, c.read_at(here, k)) else { return }
     }
     if let step = &c.steps.used()[here] {
       loosen(&step)
@@ -572,7 +594,7 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   wrap(c.copies += 1)
   let slots = stack(Lists.List(Edited.Slot))
   let behind = c.place(at).after
-  c.begin()
+  let renaming = c.rename()
   for s in 0..length(all) {
     let was = all[s]
     if not (splits[s] else false) {
@@ -592,7 +614,7 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
     }
     let mine = new_lanes(&c, p)
     let outcome = new_lanes(&c, was.give)
-    c.set_now(p, mine.at)
+    c.set_now(renaming, p, mine.at)
     let nexts_of = if was.next == p then mine else c.step(c.maker(was.next)).operands
     for k in 0..mine.count {
       let lane = Edited.Slot(
@@ -609,8 +631,8 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   for here in c.order(body) {
     c.settle(here)
     let read = c.read_at(here, 0)
-    if c.step(here).op == .extract and c.now(read) != read {
-      let lane = u64(wrap(u32(c.step(here).number))) + c.now(read)
+    if c.step(here).op == .extract and c.now(renaming, read) != read {
+      let lane = u64(wrap(u32(c.step(here).number))) + c.now(renaming, read)
       c.replace(c.result(here), c.operands.used()[lane] else nowhere)
       c.remove(here)
     }
@@ -696,4 +718,49 @@ positional fn regroup(c: &Edited.Code, at: u32, uses: &[u32], depths: &[u32]) {
     set_depth(&c, joined, &depths)
     return
   }
+}
+
+// ---- Trials
+
+// Two branches by one question, the second of which reads what the first gives.
+const asked_twice: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32) effect sim {
+  %one = const u32 1
+  %c = eq %x, %one
+  %y = if %c -> (u32) {
+    %a = add.wrap %x, %one
+    yield %a
+  } else {
+    yield %x
+  }
+  %z = if %c -> (u32) {
+    %b = add.wrap %y, %one
+    yield %b
+  } else {
+    yield %y
+  }
+  return %z
+}
+"""
+
+// A side gets a copy of the later branch. What comes behind reads that branch as it was, not the values of the side.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = asked_twice, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 16]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  let at = first(for one in c.own(0) where c.step(one).op == .branch { one }) else nowhere
+  let later = first(for one in c.own(0) where c.step(one).op == .branch and one != at { one }) else nowhere
+  side(&c, at, later, [], c.step(at).region, .open, true, Spans.Span())
+  c.reads_its_own(c.step(later).region)
 }

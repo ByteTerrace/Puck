@@ -1,0 +1,14 @@
+// A `fault` of a tick stops its world as any fault does, and both the run and `why` say its words.
+// puckc run --headless --fresh --ticks 6 --out out/own fails "Fuse.tick faults: the fuse burnt"
+// puckc why --out out/own prints "Fuse.tick faults: the fuse burnt"
+module Fuse
+state { ticks: u32 = 0 }
+tick {
+  wrap(ticks += 1)
+  if ticks == 3 { fault("the fuse burnt") }
+}
+world fuse {
+  rate 60
+  Fuse()
+  budget { cpu 64 KiB, gpu 0 }
+}

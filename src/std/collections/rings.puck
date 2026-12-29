@@ -138,6 +138,25 @@ workload(head: u32 in 0..samples, held: u32 in 0..=samples) {
   used(of = &ring)
 }
 
+/// Returns whether the ring holds no element.
+export fn is_empty(of: &Ring(T)) -> bool where T in any { return of.count == 0 }
+
+example {
+  let ring = stack(Ring(memory = stack([u8; 2]), head = 1))
+  ring.is_empty() and ring.push(0) and not ring.is_empty()
+  ring.pop() == 0 and ring.is_empty()
+}
+
+/// Returns how many elements the ring can hold in its present storage, those that it holds included.
+export fn capacity(of: &Ring(T)) -> u32 where T in any { return u32(length(of.memory)) }
+
+example {
+  let ring = stack(Ring(memory = stack([u8; 3]), head = 2, count = 1))
+  ring.capacity() == 3 and ring.push(1) and ring.capacity() == 3
+  let bare = stack(Ring(u32))
+  bare.capacity() == 0
+}
+
 /// Returns writable views of free slots in insertion order. Removing elements preserves these positions even when the
 /// last element leaves. Take new views after any insertion or [clear].
 ///
@@ -207,7 +226,7 @@ fn slot(head: u32, count: u32, capacity: u64, index: i64) -> u64? where head <= 
 }
 
 /// Returns the element at [index], or `none` for a negative or out-of-range index. Index zero is the oldest.
-export fn get(of: Ring(T), index: i64) -> T? where T in any {
+export fn get(of: &Ring(T), index: i64) -> T? where T in any {
   let at = slot(head = of.head, count = of.count, capacity = length(of.memory), index = index) else { return none }
   return of.memory[at]
 }
@@ -215,15 +234,15 @@ export fn get(of: Ring(T), index: i64) -> T? where T in any {
 // Read across a wrap in a short queue.
 workload(at: u32 in 0..held_half) {
   let ring = stack(Ring(memory = stack([u32; short_queue]), head = short_queue - held_half / 2, count = held_half))
-  get(of = ring, index = at)
+  get(of = &ring, index = at)
 }
 
 /// Returns the newest element, or `none` if the ring is empty.
-export fn last(of: Ring(T)) -> T? where T in any { return of.get(i64(of.count) - 1) }
+export fn last(of: &Ring(T)) -> T? where T in any { return of.get(i64(of.count) - 1) }
 
 workload(head: u32 in 0..short_queue, held: u32 in 0..=short_queue) {
   let ring = stack(Ring(memory = stack([u32; short_queue]), head = head, count = held))
-  last(of = ring)
+  last(of = &ring)
 }
 
 /// Replaces the element at [index], returning `false` without changes if the index is out of range.

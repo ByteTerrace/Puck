@@ -1,4 +1,7 @@
 /// Words that are turned by two shifts, for which the processor has one instruction, beside the same done bit by bit.
+// puckc ask TurnedWords.up --code lacks "shl"
+// puckc ask TurnedWords.down --code lacks "shl"
+// puckc ask TurnedWords.half --code lacks "shl"
 module TurnedWords
 
 const most: u32 = 40

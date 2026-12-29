@@ -637,6 +637,29 @@ export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   return to[0..length(text)]
 }
 
+/// Writes to [to] the name of the variable number [nth], from 0 on, among those that the process began with at [start]
+/// whose names begin with [front], and returns it, or `none` behind the last. No value is returned. A name that [to]
+/// cannot hold is cut.
+export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? {
+  // The variables begin behind the arguments and the null that ends them, and end with one too.
+  var at = start + 16 + (load(u64, start) & greatest(u32)) * 8
+  var left = nth
+  while true unbounded {
+    let line = load(ptr, at)
+    if line == null { break }
+    at += 8
+    let n = Bytes.c_string_length(text = line, limit = length(to))
+    Bytes.copy(to = address(to), from = line, count = n)
+    let text: [u8] = to[0..n]
+    let end = first_position(for c in text where c == '=') else n
+    let own = min(end, length(text))
+    if not Texts.starts_with(text = text[0..own], front = front) { continue }
+    if left == 0 { return to[0..own] }
+    left = sat(left - 1)
+  }
+  return none
+}
+
 /// Has [to] take memory from this system.
 export fn open_memory(to: &Pages.System) {
   to.linux(

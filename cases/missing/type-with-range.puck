@@ -1,5 +1,5 @@
 // Missing: a type cannot take a range, as in `Queue(u8 in 0..4)`.
 module Queues
 struct Queue { items: [T; 4] } where T in any
-// says R013 no edit, S001 fix
+// says T040 no edit, S002 no edit
 state { q: Queue(u8 in 0..4) }

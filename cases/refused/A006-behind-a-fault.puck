@@ -1,0 +1,6 @@
+// Nothing behind a `fault` is reached, as behind a `return`.
+module Behind
+fn count_down(n: u32) -> u32 {
+  fault("there is nothing to count")
+  return n  // says A006
+}

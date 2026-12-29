@@ -42,6 +42,7 @@ export struct Answer {
   follows: bool = false
   is_refused: bool = false
   why: [u8] = ""
+  says: [u8] = ""           // The words of a `fault` that ended the run, between quotes, and [why] says where it stands.
   check: u32 = 0
   numbers: Spans.Span = Spans.Span()
 }

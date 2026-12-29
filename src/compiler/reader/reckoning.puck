@@ -117,8 +117,10 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
       return true
     }
     // Nobody says it of what hangs on a mistake too.
-    let doubt = Modules.Doubt(node = node, why = had.why, check = had.check)
-    if had.is_refused {
+    let doubt = Modules.Doubt(node = node, why = had.why, check = had.check, says = had.says)
+    if had.says != "" {
+      c.s.kept.push(&c.s.unsure, doubt)
+    } else if had.is_refused {
       c.s.kept.push(&c.s.refused, doubt)
       c.s.lacks = true
     } else if not had.follows {
@@ -145,6 +147,16 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
 /// Tells that [doubt] is nothing that is known while a module is checked.
 export positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
   let node = doubt.node
+  if doubt.says != "" {
+    c.s.tell(
+      .A016,
+      node,
+      "`fault` refuses this constant: {a}\nnote: {b}\nhelp: Mend what the words name.",
+      doubt.says,
+      doubt.why,
+    )
+    return
+  }
   c.s.tell(
     .A004,
     node,
@@ -179,10 +191,11 @@ positional fn placed(c: &Writing.Writer, node: u32, type: u32) -> u32 {
 // Puts the numbers behind [to] that the value [at] is, which [node] gives by the steps from [from] on.
 positional fn numbers(c: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool {
   let first = to.count
-  // Where a `return` can end it, what stands at its end is not all of it.
+  // Where a `return` can end it, what stands at its end is not all of it. A `fault` or a call that can refuse it has to
+  // run also where the value is known without it.
   let steps = c.draft.steps.used()[from..] else []
-  let returns = any(for own in steps { own.op == .leave and own.to == nowhere })
-  if not returns and Constants.known(&c, at, &to) { return true }
+  let runs = any(for own in steps { (own.op == .leave and own.to == nowhere) or own.op == .fault or own.op == .call })
+  if not runs and Constants.known(&c, at, &to) { return true }
   to.truncate(first)
   return run_or_ask(&c, at, from, node, &to)
 }

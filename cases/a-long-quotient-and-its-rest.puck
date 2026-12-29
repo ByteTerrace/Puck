@@ -2,6 +2,8 @@
 /// quotient and what is left, and the second division reads it. The numbers are built from a quotient and a rest, so
 /// each result is known by hand.
 // puckc check --passes
+// puckc ask ALongQuotientAndItsRest.is_divided --steps prints 1 time "= loop "
+// puckc ask ALongQuotientAndItsRest.is_divided_signed --steps prints 1 time "= loop "
 module ALongQuotientAndItsRest
 
 positional fn is_divided(x: u256, y: u256, q: u256, r: u256) -> bool {
