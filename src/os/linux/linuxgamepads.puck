@@ -8,6 +8,7 @@ import Drivers
 import Evdevs
 import Fnv
 import GamepadModels
+import GamepadSources
 import Haptics
 import GamepadReports
 import SteamInputs
@@ -107,7 +108,6 @@ const hidraw_numbers: u32 = 64                 // of which each is looked at
 const event_numbers: u32 = 256
 const path_bytes = 256                         // of a path that is built here
 const path_max = 4096                          // of the longest path of the system (`PATH_MAX`)
-const root_most = 127                          // bytes of the folder in `PUCK_DEVICES`
 const says_bytes = 512
 const app_most = 24                            // bytes of the number of a game
 const users_most = 64                          // entries of `userdata`,
@@ -174,8 +174,9 @@ export struct State {
   looks: bool
   next_look: u64
   settles: u64               // Until when a node that nobody may open yet can still get its rights.
-  root: [u8; root_most + 1]  // The folder that stands for `/`, with its length.
-  root_count: u32 in 0..=root_most
+  root: [u8; GamepadSources.name_most + 1]  // The folder that stands for `/`, with its length.
+  root_count: u32 in 0..=GamepadSources.name_most
+  takes_none: bool        // Whether this window takes no gamepad of the machine ([open]).
   list_path: [u8; path_bytes]
   settings_path: [u8; path_bytes]
   app: [u8; app_most]
@@ -199,13 +200,18 @@ positional fn variable_of(s: &State, name: ptr) -> [u8] {
   return text_at(variable(at = s.entries.getenv, name = name), variable_most)
 }
 
-/// Begins, once [State.entries] are there. `PUCK_DEVICES` names a folder that stands for `/` where devices are looked
-/// for, with files and pipes in the place of `/sys/class` and `/dev`. `none` is no such folder, so a window finds none.
-export fn open(s: &State, now: u64) {
+/// Begins, once [State.entries] are there, with the gamepads that [source] says: those of this machine, none, or those
+/// of a folder that stands for `/` where devices are looked for, with files and pipes in the place of `/sys/class` and
+/// `/dev`.
+export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
   s.watch = none
   for k in 0..most { s.opened[k].file = none }
-  let root = s.variable_of("PUCK_DEVICES")
-  if length(root) < root_most {
+  if GamepadSources.is_nothing(&source) {
+    s.takes_none = true
+    return
+  }
+  let root = GamepadSources.name_of(&source)
+  if length(root) <= GamepadSources.name_most {
     Views.copy(to = &s.root, from = root)
     s.root_count = u32(length(root))
   }
@@ -683,6 +689,7 @@ positional fn ask_all(s: &State, one: &Opened) {
 
 /// Puts into the ring at [ring] what the gamepads did, and tells them what they are to do.
 export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
+  if s.takes_none { return }
   let to = &Devices.Ring(ring)
   hear_changes(s = &s, now = now)
   // Steam writes its files without a word to anybody.

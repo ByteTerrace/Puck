@@ -13,7 +13,15 @@ export fn surface_extension() -> ptr { return "" }
 export fn headless() -> bool { return true }
 
 /// Returns `no_window` even for a hidden window because this backend cannot open one.
-export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
+export fn open(
+  host: Host,
+  window: &[u8; 65536],
+  width: u32,
+  height: u32,
+  title: [u8],
+  shown: bool,
+  gamepads: ptr,
+) -> u32 {
   return u32(Refusals.Why.no_window)
 }
 

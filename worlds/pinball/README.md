@@ -81,7 +81,7 @@ Turning the dial leaves outstanding promises due until the hand moves.
 
 ## Play without hands
 
-Run `puckc run worlds/pinball --fresh --seed 7 --no-gamepads` for two
+Run `puckc run worlds/pinball --fresh --seed 7 --devices none` for two
 alternating players. One watches each return, the other plays by the clock.
 [launch.replay](launch.replay) exercises a pad. Try these
 [console](../../spec/console.md) lines in a running game.
