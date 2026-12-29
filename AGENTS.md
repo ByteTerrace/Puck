@@ -47,7 +47,8 @@ does nothing. A check that compared nothing has failed.
 One mind owns a piece: its design, its code and the argument that it is right.
 It keeps the piece until that argument is written.
 Hand out what stands behind a fixed seam. Give the reasons and what must hold, not the steps.
-Whoever merges has read what is merged, and answers for it. Take on no more than you can read.
+Whoever merges has read what is merged, and answers for it.
+There are at most three goals at a time, and a new find does not change them.
 A quick check of your own files is yours to run. What takes minutes or hours runs once,
 for everything that is ready together. Write the bulk of a change before building it.
 Start helpers on the cheapest model that is proven on this code. Going above it is a cost: ask.
