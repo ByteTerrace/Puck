@@ -134,6 +134,7 @@ export fn can_use(kind: Kind, used: u32) -> bool {
   return is_whole and used <= width(kind = u32(kind)) * bits(u8)
 }
 
+/// Returns how many bits of the array [of] of elements of the type [each] are used: all if it does not say it.
 export fn used_bits(of: Type, each: Type) -> u64 {
   let width = u64(each.bytes) * bits(u8)
   return if of.used == 0 then wrap(of.count * width) else wrap(sat(of.count - 1) * width + of.used)
@@ -270,7 +271,6 @@ export fn next_variant(r: &Readers.Reader, form: Form, to: &Variant) {
   to.bare = r.strings()
 }
 
-// Parses type entry i and computes its size and alignment (`spec/layout.md` §2). Results are invalid if r.cut is set.
 // The number that the type [of] of the descriptor [text] leaves out, where `T?` of it is one number (`spec/layout.md`
 // §2), or `none`.
 fn gap_of(text: [u8], of: Type) -> u128? {
@@ -311,7 +311,7 @@ fn low_bits(bytes: [u8]) -> u128 {
   return bits
 }
 
-/// Returns how many bits of the array [of] of elements of the type [each] are used: all if it does not say it.
+// Parses type entry i and computes its size and alignment (`spec/layout.md` §2). Results are invalid if r.cut is set.
 fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   let types = v.types
   let one = &types[i] else { return .order }
