@@ -291,6 +291,17 @@ export positional fn unknown_value(d: &Draft, type: u32) -> u32 {
   return d.room.put(&d.values, Core.Value(is = .unset, type = type, region = d.region))
 }
 
+/// What stands for a number of [type] that is not there, inside a `T?` that is `none` or in a variant that an enum is
+/// not. It has no value, so it must break nothing that is said of its type: it is 0 where the type has that, which
+/// keeps what a merge of ways knows, and else a value of which nothing is known. The same 0 says that nothing is there.
+export positional fn unheld(d: &Draft, type: u32) -> u32 {
+  let t = &d.types[0] else { return nowhere }
+  let is = t.row(type).is
+  let is_counted = (is.form == .plain and not is.kind.is_float()) or is.form == .choice or is.form == .measure
+  return if is_counted and not Bounds.only(Edges.End()).within(t.limits(type)) then d.unknown_value(type)
+      else d.number(type, 0)
+}
+
 /// Says that the source calls the value [at] by the name [name], if it has none.
 export positional fn call_value(d: &Draft, at: u32, name: u32) {
   if let one = &d.values.used()[at] { if one.name == 0 and one.is != .constant { one.name = name } }
@@ -598,8 +609,8 @@ positional fn atom_at(d: &Draft, of: u32, nth: u32) -> u32 {
     if nth == 0 { return d.number(type, step.number) }
     let first = d.firsts_of(own.type)[step.number] else 0
     if nth >= first { if let one = d.reads(step)[nth - first] { return one } }
-    // What another variant would hold. Nobody gets to read it.
-    return d.number(type, 0)
+    // What another variant would hold. It is not there.
+    return d.unheld(type)
   }
   var at = own.first
   while at != nowhere bound nowhere {
@@ -1130,7 +1141,7 @@ positional fn ways_of(d: &Draft, head: u32) -> u32 {
 
 // ---- Loops
 
-// Whether the variable [own], with the number [at], is what one variant of an enum holds.
+// Whether the variable [own], with the number [at], is inside a `T?` or what one variant of an enum holds.
 positional fn is_held(d: &Draft, own: Local, at: u32) -> bool {
   let whole = d.locals.get(own.of) else { return false }
   let t = &d.types[0] else { return false }

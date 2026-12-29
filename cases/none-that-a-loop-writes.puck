@@ -1,0 +1,14 @@
+// A loop writes `none` into a member whose range leaves 0 out, and into one of a constant. No number is written there,
+// so no number has to lie in the range.
+module Written
+struct S { a: u8 in 1..=9? b: u32 }
+fn f(n: u32) -> u32 {
+  var v: S = S(a = 4, b = 6)
+  for i in 0..n {
+    v.b = 3
+    v.a = none
+  }
+  return min(v.b, 100) + (if let z = v.a then u32(z) else 100)
+}
+example { f(n = 1) == 103 }
+example { f(n = 0) == 10 }

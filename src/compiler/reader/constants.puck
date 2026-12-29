@@ -288,10 +288,17 @@ positional fn value_of_module(c: &Writing.Writer, home: u32, numbers: [Edges.End
   var at: u64 = 0
   let types = d.atoms_of(type)
   var before = nowhere
-  for one in types {
+  // The number of each atom, which says what of the ones behind it is there.
+  let says = stack(Lists.List(Edges.End))
+  let t = &d.types[0] else { return nowhere }
+  for nth in 0..length(types) {
+    let one = types[nth] else { break }
     let is = c.s.row(one).is
     let lanes = max(is.lanes, 1)
-    if is.form == .reference {
+    d.room.push(&says, numbers[at] else Edges.End())
+    if not t.is_there(type, sat(u32(nth)), says.used()) {
+      d.room.push(&all, d.unheld(one))
+    } else if is.form == .reference {
       // The address of a text is the run of its bytes.
       let run = (numbers[at] else Edges.End()).near()
       before = if run == 0 then d.number(one, 0)
@@ -401,6 +408,9 @@ export positional fn known(c: &Writing.Writer, at: u32, to: &Lists.List(Edges.En
     let step = d.maker(one)
     if let number = d.constant(one) {
       for _ in 0..max(is.lanes, 1) { c.s.work.push(&to, number) }
+    } else if d.value(one).is == .unset {
+      // What is not there is written as 0.
+      for _ in 0..max(is.lanes, 1) { c.s.work.push(&to, Edges.End()) }
     } else if step.op == .text {
       c.s.work.push(&to, Edges.of(step.number))
     } else if step.op == .element and d.maker(d.reads(step)[0] else nowhere).op == .table {

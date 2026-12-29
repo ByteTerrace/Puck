@@ -349,7 +349,7 @@ export positional fn goes(c: &Writing.Writer, script: Writing.Found, when: u32, 
   let atoms = stack(Lists.List(u32))
   let types = d.atoms_of(last.type)
   for k in 0..length(types) {
-    let one = if gives == nowhere then d.number(types[k], 0)
+    let one = if gives == nowhere then d.unheld(types[k])
         else if k == 0 then d.number(types[k], 1)
         else d.atom(gives, (u32(k) - 1))
     d.room.push(&atoms, one)
