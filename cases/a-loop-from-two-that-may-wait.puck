@@ -1,0 +1,170 @@
+// A `for` over numbers that waits keeps its counter in the state, and asks on resume whether that lies in the loop's
+// range. So the counter is in its range behind a `wait`, from any start and to any end, and a `continue` behind the
+// `wait` takes no other number to the next turn. Each `let` with a range holds the checker to that.
+module Told
+export state { seen: u32 = 0 done: bool = false }
+script count_up() {
+  for i in 2..6 {
+    if i % 2 == 1 { wait 1 }
+    if i == 4 { continue }
+    let k: u32 in 2..6 = i
+    seen = wrap(seen * 10 + k)
+  }
+  done = true
+}
+begin { count_up() }
+tick { }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..6 { tick(own = &own) }
+  own.done
+  own.seen == 235
+}
+
+// `break` and `continue` in front of the `wait` and behind it.
+module Left
+export state { seen: u32 = 0 done: bool = false }
+script walk() {
+  for i in 3..=9 {
+    if i == 4 { continue }
+    if i == 8 { break }
+    if i != 6 { wait 1 }
+    if i == 5 { continue }
+    if i == 7 { break }
+    let k: u32 in 3..=9 = i
+    seen = wrap(seen * 10 + k)
+  }
+  done = true
+}
+begin { walk() }
+tick { }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..8 { tick(own = &own) }
+  own.done
+  own.seen == 36
+}
+
+// Numbers with a sign, a start below 0, an end that the loop reaches, the last number of a type, and a range that runs
+// backwards, which has no turn.
+module Signed
+export state { sum: i32 = 0 last: u32 = 0 turns: u32 = 0 done: bool = false }
+script walk() {
+  for i: i32 in -3..=2 {
+    if i != 0 { wait 1 }
+    if i == -1 { continue }
+    let k: i32 in -3..=2 = i
+    sum = wrap(sum * 10 + k)
+  }
+  for i: u8 in 253..=255 {
+    if i > 253 { wait 1 }
+    if i == 254 { continue }
+    let k: u8 in 253..=255 = i
+    last = wrap(last * 1000 + u32(k))
+  }
+  for i in 5..2 {
+    if i == 4 { wait 1 }
+    if i == 3 { continue }
+    turns = wrap(turns + 1)
+  }
+  done = true
+}
+begin { walk() }
+tick { }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..12 { tick(own = &own) }
+  own.done
+  own.sum == -31988
+  own.last == 253255
+  own.turns == 0
+}
+
+// Ends that are variables, also one that changes while the script waits: a loop works out its ends once. Behind the
+// `wait` the counter still indexes what its ends say it does.
+module Variable
+export state { items: [u32; 4] = [1, 20, 300, 4000] from: u32 in 0..=2 = 2 sum: u32 = 0 done: bool = false }
+script walk(n: u32 in 0..=4) {
+  for i in from..n {
+    if i > 0 { wait 1 }
+    from = 0
+    if i == 3 { continue }
+    sum = wrap(sum + items[i])
+  }
+  for i in 2..n {
+    if i > 2 { wait 1 }
+    if i == 3 { continue }
+    sum = wrap(sum + items[i - 2] * 10000)
+  }
+  done = true
+}
+begin { walk(n = 4) }
+tick { }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..8 { tick(own = &own) }
+  own.done
+  own.sum == 10300
+}
+
+// A loop in a loop, whose ends are the outer counter, and an inner `while` that waits.
+module Nested
+export state { seen: u64 = 0 round: u32 = 0 done: bool = false }
+script walk() {
+  for i in 2..=4 {
+    for j in i..6 {
+      if j == i { wait 1 }
+      if j == 3 { continue }
+      if j == 5 { break }
+      let b: u32 in 2..6 = j
+      seen = wrap(seen * 100 + u64(i) * 10 + u64(b))
+    }
+  }
+  for i in 2..4 {
+    round = 0
+    while round < i bound 8 {
+      round = wrap(round + 1)
+      wait 1
+      if round == 1 { continue }
+      if round == 3 { break }
+    }
+    let k: u32 in 2..4 = i
+    seen = wrap(seen * 100 + u64(k))
+  }
+  done = true
+}
+begin { walk() }
+tick { }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..20 { tick(own = &own) }
+  own.done
+  own.seen == 222434440203
+}
+
+// In an `until`, which a `wait` in the loop can leave.
+module Stopped
+export state { stop: bool = false seen: u32 = 0 done: bool = false }
+script walk() {
+  for i in 2..6 {
+    until stop { if i > 2 { wait 1 } } else { seen = wrap(seen * 10 + 9) }
+    if i == 3 { continue }
+    let k: u32 in 2..6 = i
+    seen = wrap(seen * 10 + k)
+  }
+  done = true
+}
+begin { walk() }
+tick { }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..8 { tick(own = &own) }
+  own.done
+  own.seen == 245
+}

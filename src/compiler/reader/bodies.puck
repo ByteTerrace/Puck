@@ -922,7 +922,7 @@ positional fn wait(c: &Writing.Writer, node: u32) {
   if not Pauses.begins_wait(&c, &rest, node) { return }
   let lasts = if rest.asks then nowhere else lasting(&c, node)
   if not Pauses.waits(&c, &rest, lasts) { return }
-  // From the outermost one in: a loop over elements is asked again before what stands in it.
+  // From the outermost one in: a `for` is asked again before what stands in it.
   var walked: u32 = 0
   for k in 0..c.untils.count {
     walked = walks_again(&c, walked, k)
@@ -935,15 +935,20 @@ positional fn wait(c: &Writing.Writer, node: u32) {
   Pauses.ends_wait(&c, &rest, asked)
 }
 
-// Has the loops over elements from [next] on that no more than [untils] `until`s stand around read again, and returns
-// the first that more stand around.
+// Has the `for`s from [next] on that no more than [untils] `until`s stand around asked again, and returns the first that
+// more stand around.
 positional fn walks_again(c: &Writing.Writer, next: u32, untils: u32) -> u32 {
   var at = next
   while at < c.walks.count bound nowhere {
     let walk = c.walks.get(at) else { break }
     if walk.untils > untils or c.draft.is_dead { break }
-    let parts = Turnings.parts_of(&c, walk.node)
-    Pauses.reads_again(&c, walk, parts, gone_over(&c, parts))
+    // The ends of a loop over numbers are worked out once, so only what has elements is asked for again.
+    if walk.is_over_numbers {
+      Pauses.counts_again(&c, walk)
+    } else {
+      let parts = Turnings.parts_of(&c, walk.node)
+      Pauses.reads_again(&c, walk, parts, gone_over(&c, parts))
+    }
     wrap(at += 1)
   }
   return at

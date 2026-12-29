@@ -968,7 +968,12 @@ positional fn element_reached(c: &Writing.Writer, value: u32) -> u32 {
     base = c.s.first(base)
   }
   if c.s.kind(base) != .Name { return nowhere }
-  return first(for walk in c.walks.used() where c.s.name(walk.node, 1) == c.s.name(base, 0) { walk.node }) else nowhere
+  // The counter of a loop over numbers refers into nothing.
+  return first(for walk in c.walks.used() where walk.element != nowhere
+      and c.s.name(walk.node, 1) == c.s.name(base, 0) {
+    walk.node
+  })
+      else nowhere
 }
 
 /// Tells that what [node] names cannot be kept at the `wait` [pause]: nothing says its type, or the type that it says

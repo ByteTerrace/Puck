@@ -416,7 +416,12 @@ export positional fn field(c: &Writing.Writer, nth: u32) -> Types.Part {
     let one = c.scopes.get(at) else { break }
     // A variable that nobody keeps says nothing here, and may be of the struct that this is a member of.
     let is_idle = one.sort == .variable and not is_held(&c, own.waits.at, own.waits.count, at)
-    if let row = &c.scopes.used()[at] { row.type = if is_idle then 0 else type_of(&c, own, one) }
+    let counts = one.sort == .counter or one.sort == .end
+    let range = if counts then counting(&c, own, one) else 0
+    if let row = &c.scopes.used()[at] {
+      row.type = if is_idle then 0 else type_of(&c, own, one)
+      row.ranged = range
+    }
   }
   let places = stack(Lists.List(Types.Part))
   c.work.push(&places, Types.Part(name = c.s.run("none"), number = c.s.limit(Edges.of(idle))))
@@ -514,11 +519,27 @@ export positional fn can_keep(c: &Writing.Writer, type: u32) -> bool {
   return row.traits & .kept == .kept
 }
 
+/// The type of the counter of the `for` [node] with the range that its ends say, or [type] where the state keeps none.
+export positional fn counted_range(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  let own = c.s.m.scripts.get(c.script) else { return type }
+  let range = first(for one in (own.scope.view(c.scopes.used()) else []) where one.node == node
+      and one.sort == .counter {
+    one.ranged
+  })
+      else 0
+  return if range == 0 then type else range
+}
+
 // The type with which the state keeps [one], a name in the script [own], or 0 if the source does not say it.
 positional fn type_of(c: &Writing.Writer, own: Modules.Script, one: Writing.Scoped) -> u32 {
   if one.sort == .unsaid { return 0 }
   if one.sort == .tick { return c.s.plain(.u64) }
-  if one.sort == .counter or one.sort == .end { return counting(&c, own, one) }
+  // A count is kept as any number of its type, as a position is: an edit that moves the range then carries it as it
+  // is, and the script asks where it goes on whether it lies in the range.
+  if one.sort == .counter or one.sort == .end {
+    let range = counting(&c, own, one)
+    return if range == 0 then 0 else c.s.plain(c.s.row(range).is.kind)
+  }
   let type = Typing.said(&c.s, c.s.first(one.node), .local)
   return if c.s.is_known(type) and can_keep(&c, type) then type else 0
 }
@@ -573,7 +594,8 @@ positional fn rough(c: &Writing.Writer, own: Modules.Script, loop_: u32, node: u
     if not is_there or one.name != name { continue }
     // Those before the loop were looked at before it.
     is_found = true
-    type = one.type
+    // An outer counter lies in its range, whatever the state keeps it as.
+    type = if one.sort == .counter then one.ranged else one.type
   }
   if not is_found {
     let state = first(for one in c.s.m.declared.used() where one.sort == .state { one.node }) else nowhere

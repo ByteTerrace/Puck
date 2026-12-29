@@ -1,0 +1,62 @@
+=== replace Told.few 4da572b8
+const few: [u32; 2] = [1, 2]
+=== replace Told.told_to 7b23b9a0
+// What `begin` gives the two scripts that take their end.
+const told_to: u32 = 2
+=== replace Told.shorter_to 3d7bb52b
+const shorter_to: u32 = 6
+=== replace Told.narrowed 95a43189
+// The script stands past what the edit leaves of the range.
+script narrowed() {
+  for i in 0..2 {
+    wait 1
+    below = wrap(below * 10 + i)
+  }
+  below = wrap(below * 10 + 9)
+}
+=== replace Told.raised ae48595b
+// It stands below where the edit has the loop begin.
+script raised() {
+  for i in 7..10 {
+    wait 1
+    under = wrap(under * 10 + i)
+  }
+  under = wrap(under * 10 + 9)
+}
+=== replace Told.widened 4b02f7ee
+// It stands inside a range that the edit widens, and goes on to the new end.
+script widened() {
+  for i in 0..8 {
+    wait 1
+    wider = wrap(wider * 10 + i)
+  }
+  wider = wrap(wider * 10 + 9)
+}
+=== replace Told.told b94efd57
+// The state keeps the end, which lies outside of what the edit says that it is.
+script told(n: u32 in 0..=2) {
+  for i in 0..n {
+    wait 1
+    ends = wrap(ends * 10 + i)
+  }
+  ends = wrap(ends * 10 + 9)
+}
+=== replace Told.shorter 29928691
+// The same with a counter that is still in the range: the loop goes on to the new end of its type, and not to the end
+// that the state kept.
+script shorter(n: u32 in 0..=6) {
+  for i in 0..n {
+    wait 1
+    rest = wrap(rest * 10 + i)
+  }
+  rest = wrap(rest * 10 + 9)
+}
+=== replace Told.read d5b9d667
+// It stands past the last element of a table that the edit makes shorter.
+script read() {
+  for i in 0..2 {
+    wait 1
+    words = wrap(words * 10 + few[i])
+  }
+  words = wrap(words * 10 + 9)
+}

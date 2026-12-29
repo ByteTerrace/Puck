@@ -1,0 +1,95 @@
+// An edit moves the range of a loop in which a script waits. The state keeps the counter as any number of its type, so
+// the edit carries it as it is, and the script asks on resume whether it lies in the range of now: below the first and
+// past the last it leaves the loop, and no turn runs with a number that the loop does not count. Each script writes a 9
+// behind its loop.
+// puckc run --headless --fresh --ticks 4 --out out/own prints "Told.narrowed.at.ticks_1_of_1.i = 3"
+// puckc edit --edits cases/edited-with/moved-loops.txt
+// puckc run --headless --ticks 20 --out out/own prints "Told.below = 129"
+// puckc run --headless --ticks 1 --out out/own prints "Told.under = 129"
+// puckc run --headless --ticks 1 --out out/own prints "Told.wider = 12345679"
+// puckc run --headless --ticks 1 --out out/own prints "Told.ends = 129"
+// puckc run --headless --ticks 1 --out out/own prints "Told.rest = 123459"
+// puckc run --headless --ticks 1 --out out/own prints "Told.words = 1239"
+module Told
+
+const few: [u32; 6] = [1, 2, 3, 4, 5, 6]
+// What `begin` gives the two scripts that take their end.
+const told_to: u32 = 9
+const shorter_to: u32 = 9
+
+export state {
+  below: u32 = 0
+  under: u32 = 0
+  wider: u32 = 0
+  ends: u32 = 0
+  rest: u32 = 0
+  words: u32 = 0
+}
+
+// The script stands past what the edit leaves of the range.
+script narrowed() {
+  for i in 0..10 {
+    wait 1
+    below = wrap(below * 10 + i)
+  }
+  below = wrap(below * 10 + 9)
+}
+
+// It stands below where the edit has the loop begin.
+script raised() {
+  for i in 0..10 {
+    wait 1
+    under = wrap(under * 10 + i)
+  }
+  under = wrap(under * 10 + 9)
+}
+
+// It stands inside a range that the edit widens, and goes on to the new end.
+script widened() {
+  for i in 0..5 {
+    wait 1
+    wider = wrap(wider * 10 + i)
+  }
+  wider = wrap(wider * 10 + 9)
+}
+
+// The state keeps the end, which lies outside of what the edit says that it is.
+script told(n: u32 in 0..=9) {
+  for i in 0..n {
+    wait 1
+    ends = wrap(ends * 10 + i)
+  }
+  ends = wrap(ends * 10 + 9)
+}
+
+// The same with a counter that is still in the range: the loop goes on to the new end of its type, and not to the end
+// that the state kept.
+script shorter(n: u32 in 0..=9) {
+  for i in 0..n {
+    wait 1
+    rest = wrap(rest * 10 + i)
+  }
+  rest = wrap(rest * 10 + 9)
+}
+
+// It stands past the last element of a table that the edit makes shorter.
+script read() {
+  for i in 0..6 {
+    wait 1
+    words = wrap(words * 10 + few[i])
+  }
+  words = wrap(words * 10 + 9)
+}
+
+begin {
+  narrowed()
+  raised()
+  widened()
+  told(n = told_to)
+  shorter(n = shorter_to)
+  read()
+}
+
+tick { }
+
+world w { rate 60 Told() budget { cpu 64 KiB, gpu 1 MiB } }

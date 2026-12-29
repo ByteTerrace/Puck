@@ -1530,14 +1530,19 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   the state (`R013`). Only scripts wait (`E015`),
   outside callees, `else`, population loops and handed blocks.
 - A `for` that waits keeps a number across the `wait`, and no view. Over numbers that is its counter, also one written
-  `_`, and where it ends, which are kept as locals are. Over elements it is the position. What it goes over is then an
-  array of a state or a constant, or of the member that a script runs on, named with no call (`items`, `camps[k].seen`,
+  `_`, and where it ends, each as any number of its integer type, so an edit that moves the loop's range keeps it. In
+  each tick in which a script that stands in the loop goes on or asks a condition, the counter is held against the
+  range: a constant start or end is the one that the source says now, and a variable end is the one that was kept, and
+  of a variable start, which is not kept, only its declared type says how low it can be. Where the counter lies below
+  the first number or past the last, also past what the declared types of the ends allow, the loop ends there, as
+  `break` does, and no turn runs with that number. Over elements it is the position. What it goes over is then an array
+  of a state or a constant, or of the member that a script runs on, named with no call (`items`, `camps[k].seen`,
   `items[0..count]`, a constant table). Any other is refused (`E015`), since a view cannot be kept across a `wait`. Such
   a loop asks for what it goes over again in each turn, and in each tick in which a script that stands in it goes on or
-  asks a condition. `x` is a copy of the element as it is read then, so what `tick` wrote meanwhile is seen. The position
-  goes on by one a turn. Where there is no element at it any more, as when `count` went down, the loop ends there, also
-  in the middle of a turn. No reference into `x` is kept (`E015`); take the element by its position instead. A loop over
-  a population cannot wait.
+  asks a condition. `x` is a copy of the element as it is read then, so what `tick` wrote meanwhile is seen. The
+  position goes on by one a turn. Where there is no element at it any more, as when `count` went down, the loop ends
+  there, also in the middle of a turn. No reference into `x` is kept (`E015`); take the element by its position instead.
+  A loop over a population cannot wait.
 - Edits match waits by text excluding numbers and by occurrence order.
   Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
   for incompatible edits and explicit stops such as `migrate { knock.stop() }`.

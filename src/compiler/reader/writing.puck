@@ -113,14 +113,21 @@ export struct Around { step: u32 = nowhere turn: u32 = nowhere is_block: bool = 
 /// An `until` in which a script stands: the construct that is left where it is over.
 export struct Until { node: u32 = nowhere over: u32 = nowhere }
 
-/// A `for` over elements in which a script stands. Behind each `wait` it asks for what it goes over again, and reads
-/// its element again at the position that the state kept.
+/// A `for` in which a script stands. Behind each `wait` it ends where its counter, which the state kept, lies outside
+/// of its range. One over elements asks for what it goes over again for that, and reads its element again at the
+/// position that the counter says.
 export struct Walk {
   node: u32 = nowhere       /// The `for`.
   at: u32 = nowhere         /// The construct that is left where it ends,
-  position: u32 = nowhere   /// the variable with the position,
-  element: u32 = nowhere    /// and the one with the element, or [nowhere] where the source names none.
+  position: u32 = nowhere   /// the variable with the counter,
+  element: u32 = nowhere    /// and the one with the element, or [nowhere] where there is none or the source names none.
   untils: u32 = 0           /// How many `until`s stand around the loop.
+  is_over_numbers: bool = false  /// Whether it goes over numbers. Its range is then this:
+  end: u32 = nowhere        /// the variable with the end that the state keeps, or [nowhere]
+  said: u32 = nowhere       /// where the source says the end,
+  is_reached: bool = false  /// whether the counter comes to that end,
+  least: u32 = nowhere      /// and the values that the counter is at least
+  most: u32 = nowhere       /// and at most, each [nowhere] where nothing but its type or [said] says it.
 }
 
 /// What says a name that a script keeps.
@@ -140,7 +147,8 @@ export struct Scoped {
   home: u32 = nowhere
   end: u32 = 0
   sort: Declares = .unsaid
-  type: u32 = 0             /// The type with which the state keeps it, or 0 if the source says none.
+  type: u32 = 0             /// The type with which the state keeps it, or 0 if the source says none,
+  ranged: u32 = 0           /// and for a counter or an end that with the range that the ends of the loop say.
 }
 
 /// A `wait`, and what is kept there, in `Checking.stays`.
@@ -218,7 +226,7 @@ export struct Writer {
   script: u32               /// The script that goes on, in [Modules.Module.scripts], or [nowhere].
   script_at: u32            /// The place of what the state has for that.
   untils: Lists.List(Until)
-  walks: Lists.List(Walk)   /// The loops over elements that wait and stand around, the outermost first.
+  walks: Lists.List(Walk)   /// The `for`s that wait and stand around, the outermost first.
   makings: Lists.List(Making)
   scopes: Lists.List(Scoped)
   rests: Lists.List(Stand)
@@ -255,8 +263,8 @@ export positional fn compares(c: &Writer, type: u32, node: u32) {
   f.compares = f.compares | c.s.opens_in(c.opens_of(), type)
 }
 
-/// The same where it converts ids of [type], whose id type it leaves open: the module of this function has to be one
-/// that converts the ids that a call gives it.
+/// The same where it makes ids of [type], whose id type it leaves open: the module of this function has to be one that
+/// makes the ids that a call gives it.
 export positional fn converts(c: &Writer, type: u32) {
   let f = &c.s.m.functions.used()[c.function] else { return }
   let opens = c.s.opens_in(c.opens_of(), type)
