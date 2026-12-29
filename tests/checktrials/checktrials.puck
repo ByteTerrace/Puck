@@ -746,16 +746,11 @@ positional fn runs_in(text: [u8]) -> Runs? {
   while lines.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = Texts.trimmed(lines.read_part('\n'))))
     if not Texts.ends_with(text = line.rest, end = " that cannot be kept") { continue }
-    return Runs(known = number_in(line.read_part(',')), anew = number_in(line.read_part(',')))
+    let known = number_in(line.read_part(','), " runs of blocks known to hold") else { return none }
+    let anew = number_in(line.read_part(','), " made anew") else { return none }
+    return Runs(known = known, anew = anew)
   }
   return none
-}
-
-// The number of the digits of [text].
-positional fn number_in(text: [u8]) -> u64 {
-  var count: u64 = 0
-  for c in text { if c >= '0' and c <= '9' { count = sat(count * 10 + (c - '0')) } }
-  return count
 }
 
 example {
