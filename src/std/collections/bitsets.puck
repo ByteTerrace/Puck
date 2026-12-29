@@ -1,5 +1,5 @@
 /// Bit sets store the numbers below a fixed count using one bit per possible value. The type states the count, so a set
-/// can lie in saved state and a number of the right type needs no check.
+/// can be stored in saved state and a number of the right type needs no check.
 ///
 ///     state { seen: BitSets.Set(361) }
 ///
@@ -14,23 +14,24 @@
 /// `tzcnt`.
 ///
 /// [add], [set] and [flip] take a number below `N`. Declare it as `u32 in 0..N`, or handle a larger one with `else`
-/// behind the call, which then leaves the set unchanged. [contains] and [remove] treat larger numbers as absent.
+/// after the call, which then leaves the set unchanged. [contains] and [remove] treat larger numbers as absent.
 ///
 /// The type knows how many numbers there are, not only how many bits. On a full board of 361 cells [first_absent]
 /// returns `none`, though the words have bits for 384. To complement a set, use [flip_range] from zero with a count of
 /// `N`.
 ///
-/// Each operation is the one of [BitWords] with the same name, applied to [Set.words]. Call [BitWords] directly for a
-/// size known only at run time, to combine sets of different sizes, or with [Grids], whose sets are views of words:
+/// [BitWords] provides the same operations on views of words. Use it for a size known only at run time, to combine sets
+/// of different sizes, or with [Grids], whose sets are views of words:
 ///
 ///     BitWords.union_with(to = seen.words, other = small.words)
 ///     grid.flood(cells = &group.words, through = open.words)
 ///
-/// Leave the bits at `N` and above zero when writing to the words. Searches and counts would otherwise read them.
+/// Keep bits at `N` and above zero when writing to the words. Searches and counts would otherwise read them. For
+/// example, a union into `Set(70)` from `Set(100)` fits in two words, but the source must have no members from 70 on.
 ///
 /// A world can change `N` and go on from its save. A larger set has the members of the one before. An edit from
-/// `Set(100)` to `Set(70)` has no place for those from 70 on. `puckc run` removes them and tells how many there were. A
-/// release is refused until a `migrate` block says what becomes of them. This one drops them:
+/// `Set(100)` to `Set(70)` has no place for those from 70 on. `puckc run` removes them and reports how many there were.
+/// A release is refused until a `migrate` block says what becomes of them. This one drops them:
 ///
 ///     migrate {
 ///       let fits = stack(BitSets.Set(70))
@@ -42,16 +43,18 @@
 /// operations.
 module BitSets
 import BitWords
+import Bits
 
 // As many bytes as one buffer from `stack` can hold.
 const most_bytes: u32 = 1 << 20
 
-/// The largest number of possible values. A set of that size takes 1 MiB, as much as one buffer from `stack` can hold.
+/// A set can hold at most this many distinct numbers. It then takes 1 MiB, as much as one buffer from `stack` can hold.
 export const most: u32 = most_bytes * bits(u8)
 
-/// A set of the numbers below `N`. It starts empty when zero-initialized.
+/// A set holds numbers below `N` and starts empty when zero-initialized.
 export struct Set {
-  /// Membership bits. Number `n` occupies bit `n % 64` in word `n / 64`. The bits at `N` and above stay zero.
+  /// Each bit records membership of one number. Number `n` occupies bit `n % 64` in word `n / 64`. Keep bits at `N` and
+  /// above zero.
   words: [u64; BitWords.words_for(count = N)] bits N
 } where N in 1..=most
 
@@ -62,7 +65,7 @@ export fn add(to: &Set(N), number: u32 in 0..N) -> bool extra where N in 1..=mos
   return BitWords.add(to = to.words, number = number)
 }
 
-/// Removes [number], returning `false` if absent. A caller can ignore the result.
+/// Removes [number], returning `false` if absent or at or above `N`. A caller can ignore the result.
 export fn remove(from: &Set(N), number: u32) -> bool extra where N in 1..=most {
   return BitWords.remove(from = from.words, number = number)
 }
@@ -208,7 +211,7 @@ export fn count_range(of: Set(N), at: u32, count: u32) -> u32 where N in 1..=mos
   return min(BitWords.count_range(of = of.words, at = at, count = count), N)
 }
 
-/// Tests whether all [count] consecutive numbers starting at [at] are members. An empty range always returns `true`,
+/// Returns whether all [count] consecutive numbers starting at [at] are members. An empty range always returns `true`,
 /// even beyond `N`. A nonempty range extending beyond it returns `false`.
 export fn contains_range(of: Set(N), at: u32, count: u32) -> bool where N in 1..=most {
   return BitWords.contains_range(of = of.words, at = at, count = count)
@@ -232,8 +235,22 @@ example {
 
 // ---- Two sets
 
-/// Returns whether the sets have the same members. `==` gives the same result.
-export fn equal(a: Set(N), b: Set(N)) -> bool where N in 1..=most { return BitWords.equal(a = a.words, b = b.words) }
+/// Returns whether the sets have the same members. `==` returns the same result.
+export fn equal(a: Set(N), b: Set(N)) -> bool where N in 1..=most {
+  // Both lengths are fixed and equal, so the caller needs no test for missing words.
+  return all(for i in 0..length(a.words) { a.words[i] == b.words[i] })
+}
+
+// Exercise a difference in each bit of both the vector loop and its scalar tail.
+property(number: u32 in 0..361) {
+  let a = stack(Set(361))
+  let b = stack(Set(361))
+  a.add_range(at = 0, count = 361)
+  b = a
+  a.equal(b) and a == b
+  b.flip(number)
+  not a.equal(b) and not b.equal(a) and a != b
+}
 
 /// Returns whether the sets have at least one member in common.
 export fn intersects(a: Set(N), b: Set(N)) -> bool where N in 1..=most {
@@ -329,115 +346,198 @@ example {
   free == 30 and outside == 30 and apart == 120
 }
 
-// Compare each operation with one flag per number. The second set is for the operations on two.
+// Minimum size, exact word multiple without padding, and self-aliasing two-set updates.
+example {
+  let one = stack(Set(1))
+  one.is_empty() and one.first_absent() == 0 and one.next_absent(0) == none
+  one.add(0) and one.first() == 0 and one.last() == 0 and one.first_absent() == none
+  one.contains_range(at = 0, count = 1) and not one.contains_range(at = 0, count = 2)
+  one.flip_range(at = 0, count = 1)
+  one.is_empty()
+
+  let word = stack(Set(64))
+  word.add_range(at = 0, count = 64)
+  word.count() == 64 and word.first() == 0 and word.last() == 63 and word.first_absent() == none
+  word.next_absent(0) == none and word.previous(64) == 63 and word.next(63) == none
+  word.union_with(word)
+  word.intersect_with(word)
+  word.count() == 64
+  word.symmetric_difference_with(word)
+  word.is_empty()
+  word.add(7)
+  word.difference_with(word)
+  word.is_empty()
+}
+
+// One integer holds all 130 flags, so the model never splits a range at a word boundary. Check both sets before
+// the next update can hide a mistake. The operation, number, probe and length use disjoint bits.
 property(steps: [u32]) {
   let set = stack(Set(130))
   let other = stack(Set(130))
-  let flags = stack([bool; 130])
-  let others = stack([bool; 130])
+  var flags: u256 = 0
+  var others: u256 = 0
   for step in steps {
-    let number = (step >> 8) % 130
-    let probe = (step >> 16) & 0xFF      // This one can lie beyond the set.
-    let span = step >> 24                // The length of a range that can reach beyond it,
-    let fit = min(span, 130 - number)    // and of one that does not.
-    let end = number + span
-    let was = flags[number]
+    let number = ((step >> 8) & 0xFF) % 130
+    let probe = (step >> 16) & 0xFF
+    let span = step >> 24
+    let fit = min(span, 130 - number)
+    let bit = 1u256 << number
+    let low: u256 = Bits.low_mask(count = fit)
+    let range = low << number
     match step & 15 {
       0 {
-        set.add(number) == not was
-        flags[number] = true
+        set.add(number) == (flags & bit == 0)
+        flags = flags | bit
       }
       1 {
-        set.remove(probe) == any(for i in 0..130 { i == probe and flags[i] })
-        for i in 0..130 { if i == probe { flags[i] = false } }
+        let mask = 1u256 << probe
+        set.remove(probe) == (flags & mask != 0)
+        flags = flags & ~mask
       }
       2 {
         set.set(number = number, on = step & 0x80 != 0)
-        flags[number] = step & 0x80 != 0
+        flags = if step & 0x80 != 0 then flags | bit else flags & ~bit
       }
       3 {
         set.flip(number)
-        flags[number] = not was
+        flags = flags ^ bit
       }
       4 {
         set.add_range(at = number, count = fit)
-        for i in 0..130 { if i >= number and i < number + fit { flags[i] = true } }
+        flags = flags | range
       }
       5 {
         set.remove_range(at = number, count = span)
-        for i in 0..130 { if i >= number and i < end { flags[i] = false } }
+        flags = flags & ~range
       }
       6 {
         set.flip_range(at = number, count = fit)
-        for i in 0..130 { if i >= number and i < number + fit { flags[i] = not flags[i] } }
+        flags = flags ^ range
       }
       7 {
-        other.add(number) == not others[number]
-        others[number] = true
+        other.add(number) == (others & bit == 0)
+        others = others | bit
       }
       8 {
         other.add_range(at = number, count = fit)
-        for i in 0..130 { if i >= number and i < number + fit { others[i] = true } }
+        others = others | range
       }
       9 {
         set.union_with(other)
-        for i in 0..130 { flags[i] = flags[i] or others[i] }
+        flags = flags | others
       }
       10 {
         set.intersect_with(other)
-        for i in 0..130 { flags[i] = flags[i] and others[i] }
+        flags = flags & others
       }
       11 {
         set.difference_with(other)
-        for i in 0..130 { flags[i] = flags[i] and not others[i] }
+        flags = flags & ~others
       }
       12 {
         set.symmetric_difference_with(other)
-        for i in 0..130 { flags[i] = flags[i] != others[i] }
+        flags = flags ^ others
       }
       13 {
         set.clear()
-        for i in 0..130 { flags[i] = false }
+        flags = 0
       }
       14 {
         other.clear()
-        for i in 0..130 { others[i] = false }
+        others = 0
       }
       else {
         other.flip(number)
-        others[number] = not others[number]
+        others = others ^ bit
       }
     }
-    for i in 0..130 { set.contains(i) == flags[i] }
-    set.contains(probe) == any(for i in 0..130 { i == probe and flags[i] })
-    set.count() == count(for one in flags where one)
-    set.is_empty() == not any(for one in flags { one })
-    var top: u32? = none
-    var below: u32? = none
-    for i in 0..130 {
-      if flags[i] {
-        top = i
-        if i < probe { below = i }
-      }
+    for i in 0..length(set.words) {
+      set.words[i] == wrap(u64(flags >> (i * bits(u64))))
+      other.words[i] == wrap(u64(others >> (i * bits(u64))))
     }
-    is_same(set.first(), first(for i in 0..130 where flags[i] { i }))
-    is_same(set.last(), top)
-    is_same(set.next(probe), first(for i in 0..130 where i > probe and flags[i] { i }))
-    is_same(set.previous(probe), below)
-    is_same(set.previous(greatest(u32)), top)
-    is_same(set.first_from(probe), first(for i in 0..130 where i >= probe and flags[i] { i }))
-    is_same(set.first_absent(), first(for i in 0..130 where not flags[i] { i }))
-    is_same(set.next_absent(probe), first(for i in 0..130 where i > probe and not flags[i] { i }))
-    let there = count(for i in 0..130 where i >= number and i < end and flags[i])
-    set.count_range(at = number, count = span) == there
-    set.intersects_range(at = number, count = span) == (there != 0)
-    set.contains_range(at = number, count = span) == (span == 0 or (end <= 130 and there == span))
-    set.equal(other) == all(for i in 0..130 { flags[i] == others[i] })
-    set.intersects(other) == any(for i in 0..130 { flags[i] and others[i] })
-    set.is_subset(other) == all(for i in 0..130 { not flags[i] or others[i] })
-    set.intersection_count(other) == count(for i in 0..130 where flags[i] and others[i])
+  }
+}
+
+// Draw the sets separately so searches also see dense sets and arbitrary gaps between members.
+property(a: [u64; 3], b: [u64; 3], number: u32 in 0..130, probe: u32 in 0..256, span: u32 in 0..256) {
+  let set = stack(Set(130))
+  let other = stack(Set(130))
+  set.words = a
+  other.words = b
+  set.words[2] = a[2] & 3
+  other.words[2] = b[2] & 3
+  let end = number + span
+  var in_count: u32 = 0
+  var first_in: u32? = none
+  var top: u32? = none
+  var next_in: u32? = none
+  var below: u32? = none
+  var from_in: u32? = none
+  var first_out: u32? = none
+  var next_out: u32? = none
+  var there: u32 = 0
+  var both: u32 = 0
+  var eq_all = true
+  var sub_all = true
+  for i in 0..130u32 {
+    let has = (a[i / 64] >> (i % 64)) & 1 != 0
+    let has_other = (b[i / 64] >> (i % 64)) & 1 != 0
+    if has {
+      in_count += 1
+      if first_in == none { first_in = i }
+      top = i
+      if i > probe and next_in == none { next_in = i }
+      if i < probe { below = i }
+      if i >= probe and from_in == none { from_in = i }
+      if i >= number and i < end { there += 1 }
+      if has_other { both += 1 } else { sub_all = false }
+    } else {
+      if first_out == none { first_out = i }
+      if i > probe and next_out == none { next_out = i }
+    }
+    if has != has_other { eq_all = false }
+  }
+  not set.contains(130)
+  if probe >= 130 { not set.contains(probe) }
+  set.count() == in_count
+  set.is_empty() == (in_count == 0)
+  is_same(set.first(), first_in)
+  is_same(set.last(), top)
+  is_same(set.next(probe), next_in)
+  is_same(set.previous(probe), below)
+  is_same(set.previous(greatest(u32)), top)
+  is_same(set.first_from(probe), from_in)
+  is_same(set.first_absent(), first_out)
+  is_same(set.next_absent(probe), next_out)
+  set.count_range(at = number, count = span) == there
+  set.intersects_range(at = number, count = span) == (there != 0)
+  set.contains_range(at = number, count = span) == (span == 0 or (end <= 130 and there == span))
+  set.equal(other) == eq_all
+  set.intersects(other) == (both != 0)
+  set.is_subset(other) == sub_all
+  set.intersection_count(other) == both
+}
+
+// Compare the complete walk with a scan of every slot, including the last two in the partial word.
+property(a: [u64; 3]) {
+  let set = stack(Set(130))
+  set.words = a
+  set.words[2] = a[2] & 3
+  let wanted = stack([u32; 130])
+  var n: u32 = 0
+  for i in 0..130 {
+    let has = (a[i / 64] >> (i % 64)) & 1 != 0
+    set.contains(i) == has
+    if has {
+      wanted[n] = i
+      n += 1
+    }
   }
   var met: u32 = 0
-  set.each(do = (number) { if flags[number] { wrap(met += 1) } else { met = 1000 } })
-  met == set.count()
+  var matches = true
+  set.each(do = (member) {
+    matches = matches and met < n and wanted[met] == member
+    wrap(met += 1)
+  })
+  matches and met == n
 }

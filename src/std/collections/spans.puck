@@ -24,8 +24,8 @@
 /// [Graphs] groups edges by source this way. Use [Lists.List] for groups that grow independently.
 module Spans
 
-/// The [count] elements starting at zero-based index [at]. Both fields are in elements of the view you pass. The
-/// default span is empty at zero. Two empty spans at different positions compare unequal.
+/// A span names [count] consecutive elements starting at zero-based index [at]. Both fields are in elements of the view
+/// you pass. The default span is empty at zero. Two empty spans at different positions compare unequal.
 export struct Span { at: u32 = 0 count: u32 = 0 }
 
 // The workloads look up short groups of indices in one list. Leave room for a whole group at every start.
@@ -47,8 +47,8 @@ export fn end(span: Span) -> u32 { return sat(u32(past(span.at, span.count))) }
 
 workload(at: u32 in 0..=last_start, n: u32 in 0..=group) { end(span = Span(at = at, count = n)) }
 
-/// Tests whether the absolute index [place] belongs to [span], even for a span that extends beyond the largest possible
-/// list. No list is checked. The largest `u32` can belong to such a span.
+/// Returns whether the absolute index [place] belongs to [span], even for a span that extends beyond the largest
+/// possible list. No list is checked. The largest `u32` can belong to such a span.
 export fn contains(span: Span, place: u32) -> bool {
   // In 64 bits a negative difference wraps above every possible count. In 32 bits it could look like a member.
   return wrap(u64(place) - span.at) < span.count
@@ -58,8 +58,8 @@ workload(at: u32 in 0..=last_start, n: u32 in 0..=group, offset: u32 in 0..group
   contains(span = Span(at = at, count = n), place = at + offset)
 }
 
-/// Returns a read-only view of all the elements, or `none` if either boundary lies beyond [items]. An empty span at the
-/// end fits. Pass the used portion of a list so a span cannot reach into its spare slots.
+/// Returns a read-only view of all the elements, or `none` if either boundary extends beyond [items]. An empty span at
+/// the end fits. Pass the used portion of a list so a span cannot reach into its spare slots.
 export fn view(span: Span, items: [T]) -> [T]? where T in any {
   return items[span.at..past(span.at, span.count)] else none
 }
@@ -68,7 +68,7 @@ workload(at: u32 in 0..=last_start, n: u32 in 0..=group, used: u32 in least_used
   view(span = Span(at = at, count = n), items = stack([u32; capacity])[0..used])
 }
 
-/// Returns a writable view of all the elements, or `none` if either boundary lies beyond [items], as [view] does.
+/// Returns a writable view of all the elements, or `none` if either boundary extends beyond [items], as [view] does.
 /// Writes change [items] in place.
 export fn writable_view(span: Span, items: &[T]) -> &[T]? where T in any {
   return items[span.at..past(span.at, span.count)] else none
@@ -104,10 +104,13 @@ workload(at: u32 in 0..=last_start, from: u32 in 0..group, n: u32 in 1..=group) 
   part(span = Span(at = at, count = group), from = from, count = min(n, group - from))
 }
 
-/// Returns [span] with its first [count] elements skipped, which is empty if it has no more than that. The start
-/// advances by the full [count], even past the end, and stops at the largest `u32`. Use [part] for an exact range.
+/// Returns the rest of [span] after skipping up to [count] elements. Skipping all of them leaves an empty span at
+/// [end]. If the first remaining position exceeds the largest `u32`, the result is empty at that largest position. Use
+/// [part] for an exact range.
 export fn drop_first(span: Span, count: u32) -> Span {
-  return Span(at = sat(u32(past(span.at, count))), count = sat(span.count - count))
+  let skipped = min(count, span.count)
+  let at: u32 = span.at + skipped else { return Span(at = greatest(u32)) }
+  return Span(at = at, count = span.count - skipped)
 }
 
 workload(at: u32 in 0..=last_start, n: u32 in 1..=group) { drop_first(span = Span(at = at, count = n), count = 1) }
@@ -138,6 +141,8 @@ property(used: u32 in 0..=33, at: u32 in 0..=34, count: u32 in 0..=34) {
     let read = span.view(items) else { return false }
     let write = span.writable_view(&items) else { return false }
     length(read) == count and length(write) == count
+    let empty = span.drop_first(greatest(u32)).view(items) else { return false }
+    length(empty) == 0
     for i in 0..length(write) { write[i] = 100 + i else { return false } }
     for i in 0..count { read[i] == 100 + i }
   }
@@ -170,7 +175,9 @@ property(at: u32, count: u32, place: u32, taken: u32, n: u32) {
   between(at = at, end = place) == Span(at = at, count = max(at, place) - at)
   let start = u64(at) + taken
   let rest = span.drop_first(taken)
-  rest.at == min(start, limit) and rest.count == behind - min(behind, start)
+  rest.at == min(min(start, behind), limit)
+  rest.count == (if start > limit then 0 else behind - min(behind, start))
+  rest.contains(place) == (span.contains(place) and place >= start)
   let finish = start + n
   if finish > behind or finish > limit { return span.part(from = taken, count = n) == none }
   let part = span.part(from = taken, count = n) else { return false }
@@ -192,7 +199,8 @@ example {
   let word = between(at = 4, end = 7)
   word.view(text) == "two"
   word.get(text, 2) == 'o' and word.get(text, 3) == none
-  word.drop_first(1) == Span(at = 5, count = 2) and word.drop_first(4) == Span(at = 8)
+  word.drop_first(1) == Span(at = 5, count = 2) and word.drop_first(4) == Span(at = 7)
+  word.drop_first(4).view(text) == ""
   between(at = 7, end = 4) == Span(at = 7)
   Span(at = 7).view(text) == "" and Span(at = 8).view(text) == none
   word.part(from = 2, count = greatest(u32)) == none
@@ -205,7 +213,9 @@ example {
   not long.contains(0) and long.contains(greatest(u32)) and long.end() == greatest(u32)
   long.part(from = 0, count = 3) == word
   let last = Span(at = greatest(u32) - 1, count = 3)
-  last.drop_first(2) == Span(at = greatest(u32), count = 1)
+  last.drop_first(0) == last and last.drop_first(1).contains(greatest(u32))
+  last.drop_first(2) == Span(at = greatest(u32)) and not last.drop_first(2).contains(greatest(u32))
+  last.drop_first(1).drop_first(1) == last.drop_first(2)
   last.part(from = 1, count = 0) == Span(at = greatest(u32))
   last.part(from = 1, count = 1) == none and last.part(from = 2, count = 0) == none
   let bytes = stack([1u8, 2, 3])
@@ -214,7 +224,7 @@ example {
   // Empty spans at the start, at the end of a row and at the largest position.
   Span().get(text, 0) == none and Span(at = 7).get(text, 0) == none
   not Span(at = 7).contains(7) and not Span(at = greatest(u32)).contains(greatest(u32))
-  Span(at = 7).end() == 7 and Span(at = 7).drop_first(2) == Span(at = 9)
+  Span(at = 7).end() == 7 and Span(at = 7).drop_first(2) == Span(at = 7)
   Span(at = 7).part(from = 0, count = 0) == Span(at = 7) and Span(at = 7).part(from = 0, count = 1) == none
   word.part(from = 3, count = 0) == Span(at = 7)
   between(at = 7, end = 7) == Span(at = 7) and between(at = greatest(u32), end = 0) == Span(at = greatest(u32))
