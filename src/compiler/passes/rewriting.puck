@@ -143,6 +143,8 @@ export struct Walker {
   fails: bool                  /// Whether it met what it does not know. Then the function stays as it was.
   /// Whether the walk is in a side of a branch that seldom runs ([Scouting.Scout.seldom]).
   aside: bool
+  /// How many calls and stops have stayed steps of their own, to tell whether a side of a branch still has one.
+  left: u32
 }
 
 // ---- The function
@@ -172,6 +174,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.hands = false
   w.fails = false
   w.aside = false
+  w.left = 0
   w.open = 0
   w.is_node = f.effect == .node
   let frames: &[Frame] = p.room.zeros(1)
@@ -325,13 +328,19 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       forgets(&w)
     }
     reveal { item(&w, &g, step, reads, false) }
+    fault {
+      item(&w, &g, step, reads, false)
+      p.bars()
+      w.left = sat(w.left + 1)
+    }
     call, call_pointer, split {
       if op == .call { shows(&w, step, reads) }
       item(&w, &g, step, reads, false)
       if op == .call { called(&w, step, reads) } else { forgets(&w) }
       p.bars()
+      w.left = sat(w.left + 1)
     }
-    discard, fault {
+    discard {
       item(&w, &g, step, reads, false)
       p.bars()
     }
@@ -802,7 +811,9 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
 
   let one = p.opens(false)
   p.learns(asks, true)
+  let had = w.left
   let yes = way_of(&w, &g, step.region)
+  let yes_left = w.left != had
   let yes_cells = stack(Lists.List(Was))
   undoes(&w, first, &yes_cells)
   p.forgets(mark)
@@ -814,7 +825,9 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
 
   let two = p.opens(false)
   p.learns(asks, false)
+  let between = w.left
   let no = way_of(&w, &g, step.other)
+  let no_left = w.left != between
   p.forgets(mark)
   p.closes(two)
   wrap(w.still += 1)
@@ -846,7 +859,17 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
   }
   let no_held = w.p.room.copy(w.held.used())
   common(&w, yes_held)
-  let made = meet(&w, step, asks, one, two, from.used(), to.used(), start, nowhere)
+  // A side stays marked that this body shows as seldom, or that one did whose calls have gone in here since: growth
+  // that was one call in its own function is that function's body where it went in, and is run as seldom. A side that
+  // has no call left has nothing that costs the other one registers, and loses the mark.
+  let was_seldom = Pir.seldom_of(step)
+  var marked = step
+  marked.number = if yes_left and ((g.scout.seldom[step.region] else false) or was_seldom == .region)
+      then i64(u8(Pir.Seldom.region))
+      else if no_left and ((g.scout.seldom[step.other] else false) or was_seldom == .other)
+      then i64(u8(Pir.Seldom.other))
+      else 0
+  let made = meet(&w, marked, asks, one, two, from.used(), to.used(), start, nowhere)
   settles(&w, one, yes_held, no_held)
   return parts(&w, step, made, cells.used())
 }
@@ -1229,7 +1252,10 @@ positional fn meet(
       and sides.count == 0
   let row = stack(Pools.Item)
   row = Pools.Item(step = step)
-  if is_turned { row.step.answers = .learnt }
+  if is_turned {
+    row.step.answers = .learnt
+    row.step.number = if step.number == 1 then 2 else if step.number == 2 then 1 else 0
+  }
   row.side = if is_turned then two else one
   row.other = if is_turned then one else two
   row.gives_only = not p.region(one).acts and not p.region(two).acts
