@@ -17,6 +17,7 @@ import Evaluator
 import Indexes
 import Leaves
 import Lists
+import Merged
 import ModuleHeads
 import Pages
 import Pir
@@ -141,8 +142,61 @@ struct Whole {
   calls: Lists.List(Depths.Call)
 }
 
+// Gives each call of a function that takes any number of arguments an external that takes those of the call. In
+// WebAssembly a function takes what its type says and no more, so each way to call one is an import of its own, all
+// with the same name. [m] stays the same program.
+positional fn apart_by_arguments(room: &Supplies.Supply, m: &Pir.Module) {
+  if not any(for one in m.externals.used() { one.variadic }) { return }
+  let what = CodeNames.index(&room, &m)
+  let first = m.externals.count
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &body) { continue }
+    for n in 0..f.steps.count {
+      let step = body.steps[n] else { break }
+      if step.op != .call { continue }
+      let to = what[step.symbol] else CodeNames.Entry()
+      if to.what != .external { continue }
+      let one = m.externals.get(to.row) else { continue }
+      let given = body.reads(step)
+      if not one.variadic or length(given) <= one.takes.count { continue }
+      let at = m.types.count
+      for v in given { room.push(&m.types, (body.values[v] else Pir.Value()).type) }
+      let takes = Spans.between(at = at, end = m.types.count)
+      let types = takes.view(m.types.used()) else []
+      let had: u32? = first(for row in first..m.externals.count where is_same(&m, row, one, types) { row })
+      var symbol: u32 = 0
+      if let row = had {
+        symbol = (m.externals.get(row) else one).name
+        m.types.truncate(at)
+      } else {
+        let name = room.joined([Pir.text(of = &m, symbol = one.name), "'", room.decimal(m.externals.count)])
+        symbol = Merged.symbol_in(&room, &m, name)
+        var made = one
+        made.name = symbol
+        made.takes = takes
+        room.push(&m.externals, made)
+      }
+      if let own = &m.steps.used()[u64(f.steps.at) + n] { own.symbol = symbol }
+    }
+  }
+}
+
+// Whether the external in [row] is that of [one] for arguments of the [types].
+positional fn is_same(m: &Pir.Module, row: u32, one: Pir.External, types: [Pir.Type]) -> bool {
+  let own = m.externals.get(row) else { return false }
+  let takes = own.takes.view(m.types.used()) else []
+  return own.library == one.library
+      and own.symbol == one.symbol
+      and own.version == one.version
+      and length(takes) == length(types)
+      and all(for k in 0..length(takes) { takes[k] == (types[k] else Pir.Type()) })
+}
+
 /// Writes [m] with the functions [exports] for others to [made], as [order] says, in room from [room]. Returns `false`,
-/// and tells why, where there is no code for it.
+/// and tells why, where there is no code for it. A call in [m] of a function that takes any number of arguments names
+/// one for those of the call then.
 export positional fn write(
   room: &Supplies.Supply,
   by: &Pages.System,
@@ -152,6 +206,7 @@ export positional fn write(
   told: &Texts.Writer,
   made: &Made,
 ) -> bool {
+  apart_by_arguments(&room, &m)
   let p = stack(Plan)
   if not plan(&room, &m, order, &p) {
     told.write(no_memory)
@@ -723,3 +778,39 @@ positional fn has_code(source: [u8]) -> bool {
 }
 
 example { has_code(lanes_one_by_one) }
+
+// Calls one function in three ways, one of them twice.
+const called_in_three_ways: [u8] = """
+module m
+
+extern @e sysv "lib" "name" (i64, ...) -> (i64) effect node
+
+fn @main(%a: i64, %b: i32, %p: ptr) -> (i64) effect node {
+  %one = call @e(%a) -> (i64)
+  %two = call @e(%a, %b, %p) -> (i64)
+  %three = call @e(%two, %p) -> (i64)
+  %four = call @e(%three, %b, %p) -> (i64)
+  return %four
+}
+"""
+
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = called_in_three_ways, to = &m, told = &told, from = &from.source)
+  apart_by_arguments(&room, &m)
+  m.externals.count == 3
+  let body = stack(Pir.Body)
+  Pir.show(of = &m, function = m.functions.get(0) else Pir.Function(), to = &body)
+  let what = CodeNames.index(&room, &m)
+  for step in body.steps {
+    if step.op != .call { continue }
+    let one = m.externals.get((what[step.symbol] else CodeNames.Entry()).row) else Pir.External()
+    one.takes.count == length(body.reads(step))
+  }
+  Verifier.verify(of = &m, told = &told, from = &from.source)
+}
