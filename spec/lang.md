@@ -874,15 +874,15 @@ fn length_of(op: u8) -> u32 {
   of an enum or a variant lists each `else` that takes it.
 - In an arm the value lies between the least and the greatest number that leads
   there: in the second one above `op - 0x40` needs no check.
-- The order of the other arms changes nothing in what a `match` does, and nothing in its cost once it has
-  [three questions or more](#many-ways-from-one-number): the number is then searched, or goes through a table.
+- The order of the other arms changes nothing in what a `match` does. It can change its cost, since a `match` with
+  [few runs of numbers](#many-ways-from-one-number) asks for one arm after the other.
 
 Text, `bool` and fixed-point numbers have no arms (`T030`).
 
 ### Many ways from one number
 
 Code that goes one of many ways by a number is one jump through a table, or a few comparisons with a jump each,
-whichever [costs less](../src/compiler/native/isel.puck). It does not matter how it is written:
+whichever [costs less](../src/compiler/native/isel.puck). A `match` and a chain of `if` are alike in this:
 
 ```puck
 fn by_match(op: u8, x: u32) -> u32 {
@@ -905,20 +905,24 @@ fn by_chain(op: u8, x: u32) -> u32 {
 }
 ```
 
-- It is a table on x86-64 where the numbers from the first one that is named to the last one fall into eight stretches or
-  more that lead to another arm than the one in front. With fewer the number is halved by comparisons: a processor learns
-  them better than one jump to many places.
-- Every question of such a search compares one and the same whole number of up to 64 bits with constants, by `==`, `!=`, `<`
+- A run is a stretch of numbers in a row that lead to one arm, the numbers past the last one that is named among them.
+  On x86-64 it is a table from 12 runs on outside a loop, and from 7 in a loop. With fewer, the arms are asked for one
+  after the other, in the order in which they are written, but that the arm of the greatest numbers comes last: a
+  processor learns such questions better than one jump to many places. ARM64 has no table and always asks so.
+- An `if` that asks for one number, in front of a `match` over the same value, stays a question of its own in front of
+  what the `match` becomes. So an author who knows that one number comes far more often than the others asks for it
+  there.
+- Every question that goes into it compares one and the same whole number of up to 64 bits with constants, by `==`, `!=`, `<`
   and the like, with up to 256 of them joined by `and`, `or` and `not`. The first question about anything else ends it, as
-  does a call, a write or a loop between two questions, and what stands behind that can be a search of its own.
+  does a call, a write or a loop between two questions, and what stands behind that can be a table of its own.
 - A table has all numbers from the first one that is named to the last one, up to twelve for each stretch, though always up
   to 256 and never more than 65,519. If numbers that lie [far off](../cases/jumps-through-tables.puck) make it longer than
-  that, the whole search stays comparisons, wherever these stand in the source.
+  that, the whole search stays comparisons, one after the other as they are written.
 - One comparison stands in front of the table, whatever a type or a [claim](pir.md#312-one-of-many-ways) says of the
   number.
 - If the number that is asked for is the element of a constant table with up to 4,096 of them, or one of a few constants
-  that a search in front gives, the jump goes by the number behind that: one load or one jump less. Nothing else is
-  looked through, and a search in front only if nobody else reads what it gives.
+  that questions in front give, the jump goes by the number behind that: one load or one jump less. Nothing else is
+  looked through, and questions in front only if nobody else reads what they give.
 - A choice that only gives one of a few numbers has no jump at all.
 - In a loop each arm that goes on with the next turn has the jump to the next arm for itself, as the loop of an interpreter
   is written by hand elsewhere: a processor guesses it by the arm that it stands in. The code grows by what stands between

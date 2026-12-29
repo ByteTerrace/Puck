@@ -785,7 +785,8 @@ positional fn branches(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weaving.
   let around = w.l.region
   let kept = w.l.undone.count
   let threads = w.threads
-  let row = w.l.put(Pir.Step(op = .branch), stack([w.l.as_type(cond, Pir.single(kind = .bool))]))
+  let traits: Pir.Traits = if own.flags & .made == .made then .none else .written
+  let row = w.l.put(Pir.Step(op = .branch, traits = traits), stack([w.l.as_type(cond, Pir.single(kind = .bool))]))
   Weaving.enters(&w, row, false, kept)
   runs(&w, first.first, first.end)
   Weaving.enters(&w, row, true, kept)

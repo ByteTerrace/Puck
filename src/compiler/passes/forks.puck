@@ -14,6 +14,9 @@
 /// with the way of the constant that stands there. So there is one jump and no second one, and a table of classes in
 /// front of a `match`, as a decoder has one, costs no load.
 ///
+/// An `if` that the source wrote for one number, in front of a `match` over the same value, stays a branch of its own:
+/// whoever writes it asks for that number first.
+///
 /// Where both sides of the last question of a chain only give a value, the passes in front have made a choice
 /// ([Pir.Op.select]) of it. It is a question of the fork all the same: the way that hands it on is two.
 ///
@@ -363,9 +366,20 @@ positional fn returns(f: &Finder, to: u32) {
   }
 }
 
+// Whether [set] is one number.
+positional fn is_one_number(f: &Finder, set: Spans.Span) -> bool {
+  if set.count != 1 { return false }
+  let one = f.pieces.get(i64(set.at)) else { return false }
+  return one.low == one.high
+}
+
 // The branch that is all that the region [r] has, and which asks for [subject] too, or [nowhere]. What only its
 // question reads is left out then.
-positional fn goes_on(f: &Finder, r: u32, subject: u32, all: Stretch) -> u32 {
+//
+// Where the branch around it [keeps_front], an `if` that the source wrote and that asks for one number, a question of
+// a `match` behind it is not one with it: the author asked that number first, and in the table it would be one place
+// among all.
+positional fn goes_on(f: &Finder, r: u32, subject: u32, all: Stretch, keeps_front: bool) -> u32 {
   let region = f.b.regions[r] else { return nowhere }
   if r == 0 or region.end < 2 { return nowhere }
   var found = nowhere
@@ -378,6 +392,7 @@ positional fn goes_on(f: &Finder, r: u32, subject: u32, all: Stretch) -> u32 {
     at = Pir.after(of = &f.b, at = at)
   }
   if found == nowhere or f.step_at(found).answers == .mostly { return nowhere }
+  if keeps_front and f.step_at(found).traits & .written != .written { return nowhere }
   let asks = f.read(found, 0)
   let pieces = f.pieces.count
   let is_one = holds(&f, asks, subject, all) != none
@@ -558,6 +573,8 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
     }
     let no = without(&f, all, yes)
     missed = clamp(missed + missed_at(one, task.share), 0, 1)
+    let is_written = one.traits & .written == .written
+    let keeps_front = is_written and (is_one_number(&f, yes) or is_one_number(&f, no))
     for side in 0..2 {
       let r = if side == 0 then one.region else one.other
       let set = both(&f, task.set, if side == 0 then yes else no)
@@ -565,7 +582,7 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
       if set.count == 0 { continue }
       let gives = handed(&f, task.step, r, task.gives)
       let share = side_share(one, side == 0, task.share)
-      let next = if asked < most_questions then goes_on(&f, r, subject, all) else nowhere
+      let next = if asked < most_questions then goes_on(&f, r, subject, all, keeps_front) else nowhere
       if next != nowhere {
         f.room.push(&f.tasks, Task(step = next, set = set, gives = gives, share = share))
       } else {
@@ -860,12 +877,19 @@ positional fn compose(f: &Finder, m: &Pir.Module, of: &Fork) {
 positional fn region(f: &Finder, to: &Pourings.Rows, r: u32, owner: u32, parent: u32) -> u32? {
   let had = f.b.regions[r] else Pir.Region()
   let mine = to.regions.count
-  f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = owner, parent = parent, often = had.often))
+  let made = Pir.Region(
+    first = to.steps.count,
+    owner = owner,
+    parent = parent,
+    often = had.often,
+    frequent = had.frequent,
+  )
+  f.room.push(&to.regions, made)
   let params = values(&f, &to, had.params, nowhere, mine)
   let _ = inside(&f, &to, r, mine, true) else { return none }
-  if let made = &to.regions.used()[mine] {
-    made.params = params
-    made.end = to.steps.count
+  if let row = &to.regions.used()[mine] {
+    row.params = params
+    row.end = to.steps.count
   }
   return mine
 }

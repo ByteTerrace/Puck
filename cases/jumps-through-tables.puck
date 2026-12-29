@@ -52,7 +52,7 @@ property(k: u32, near: u32 in 0..11, a: u32, b: u32) {
   }
 }
 
-// Nine numbered arms and the rest, with no arm for 5. The arm for 1 stands in front of that for 0, so a question asks for
+// Ten numbered arms and the rest, with no arm for 5, which is the 12 runs from which on there is a table. The arm for 1 stands in front of that for 0, so a question asks for
 // the number beside the least one while that one is still open.
 fn gapped(k: u32, a: u32) -> u32 {
   match k {
@@ -65,14 +65,15 @@ fn gapped(k: u32, a: u32) -> u32 {
     7 { return a / 11 }
     8 { return wrap(a * 5) }
     9 { return a | 3 }
+    10 { return a % 13 }
     else { return wrap(a - 9) }
   }
 }
 
 // The least and the greatest arm, the arms between them, the gap, the number behind the last arm and one far off.
-property(k: u32, near: u32 in 0..=11, a: u32) {
+property(k: u32, near: u32 in 0..=12, a: u32) {
   let other = wrap(a - 9)
-  let all = stack([a ^ 0x55, wrap(a * 3), a >> 3, a / 7, ~a, other, a & 0xFF, a / 11, wrap(a * 5), a | 3])
+  let all = stack([a ^ 0x55, wrap(a * 3), a >> 3, a / 7, ~a, other, a & 0xFF, a / 11, wrap(a * 5), a | 3, a % 13])
   for one in stack([k, near, greatest(u32)]) { gapped(k = one, a = a) == (all[one] else other) }
 }
 

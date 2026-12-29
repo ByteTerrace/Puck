@@ -8,6 +8,7 @@
 /// A comparison that only a branch or a choice reads is made where that is, and leaves its answer in the flags. An
 /// address that only loads and stores read stays in their operands.
 module Isel
+import Arenas
 import Deposits
 import Hidden
 import Integers
@@ -24,10 +25,14 @@ import Lists
 import Notes
 import Operations
 import Pir
+import PirText
 import Scouting
 import CodeNames
 import Spans
+import Supplies
+import Texts
 import Tallying
+import Verifier
 
 /// The bytes that an address is made of.
 export struct Address {
@@ -1260,57 +1265,99 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   s.code.bind(&s.room, done)
 }
 
-// From so many runs on a table goes to the way with one jump through memory, where halving asks three times and more.
-//
-// A question is a comparison with its jump. A jump through a table is five instructions, and one more jump ends the way
-// behind it. The clock of a Ryzen 7 7800X3D (Zen 4, 2026-12-26) for a loop around a `match` and around a chain of `==`,
-// in cycles a turn with comparisons in the order of the arms and with a table, for places that are drawn, that come
-// round every eight turns, and for one place alone:
-//
-//     places   `match`: drawn   round       alone       chain: drawn   round       alone
-//     4        15.6  19.2       2.5  3.3    3.0  3.0    18.1  19.2     3.1  3.3    3.6  3.0
-//     5        14.1  20.6       2.0  3.0    2.8  3.0    20.2  20.3     1.5  3.0    3.6  3.0
-//     6        26.5  22.1       4.2  4.4    3.3  4.1    21.4  21.9     5.6  4.4    5.6  4.1
-//     8        26.0  23.6       3.9  5.0    4.1  3.3    23.2  23.6     8.5  5.0    6.1  3.3
-//     10       29.2  24.6       2.8  3.1    3.1  3.1    24.3  24.5     4.7  3.1    7.1  3.1
-//     12       34.8  25.2       4.8  4.9    4.1  3.1    25.6  25.1     9.6  4.9    9.1  3.1
-//
-// So five places are a search, eight are a table, and between them it is even. A search of few places is learned where
-// a jump through a table is not quite: `Views.copy` goes seven ways by the length, and in a program that copies 64
-// lengths below 33 over and over a call took 6.7 cycles with its comparisons, all of them foreseen, and 12.0 with a
-// table, and 23.3 and 20.2 where each length was drawn anew, on the same processor. A decoder of a byte by its fields
-// has five arms for eleven runs and took 28.2 cycles with a table, and 35.2 without. Nothing of this was clocked on
-// Zen 2, and halving asks fewer questions than the order of the arms does.
-const runs_for_table: u32 = 8
+// ---- A step of many ways
 
-// Numbers that lead to one way: those from the start of a run up to that of the next.
+// A [Pir.Op.switch] takes one of two forms. The written order asks for one way after the other, each with its own
+// comparisons, in the order of the ways, and runs into the way that it finds. A table goes there with one jump through
+// memory. A run is a stretch of numbers in a row that lead to one way, those past the list among them, and the count of
+// the runs chooses. A search that halves the runs is neither: its questions are coin tosses to a processor where the
+// numbers come in no order, and it lost to the table nearly everywhere and to the written order with even draws, on
+// Zen 2 x1.31 to x1.55 at 10 to 16 runs.
+//
+// The clocks are those of a Steam Machine (Zen 4), thread 4, and a Steam Deck (Zen 2), thread 2, on 2026-12-28, of 4 to
+// 16 runs, inside and outside a loop, with even and uneven draws, with arms that call and arms that do not. Each number
+// here is the time of a table against that of the written order: below 1 the table is faster.
+
+// Outside a loop, from so many runs on a table. Zen 4 has a mean of 0.94 at 10 runs, 0.89 at 11 and 12 and 0.77 at 16,
+// and with even draws 1.09 at 10, 1.03 at 11, 1.01 at 12 and 0.94 at 16. Zen 2 has a mean of 0.97, 0.90 and 0.81 at 10,
+// 12 and 16, and with even draws 1.02, 0.93 and 0.86. So 12 is the first count at which even draws lose nothing.
+const runs_for_table: u32 = 12
+
+// In a loop, from so many runs on a table, which [ThreadedJumps] may give each way for itself. Zen 4 has 0.86, 0.82 and
+// 0.82 at 7, 8 and 9 runs and a mean of 0.81, 0.72 and 0.65 at 10, 12 and 16; Zen 2 has 0.88, 0.81 and 0.74 at 10, 12
+// and 16. Below 7 runs the written order was ahead.
+const runs_for_table_in_loop: u32 = 7
+
+// In a loop behind a way that was asked ahead, from so many of the runs that are left on a table, for Zen 2 alone.
+// Those that come past that question are the few, and their ways are drawn with no order to learn. Zen 4 keeps to
+// [runs_for_table_in_loop] there.
+const runs_for_table_behind_frequent: u32 = 4
+
+// From so often on, in parts of [Operations.always], a way is asked ahead of whatever form the others take: 80 of 100
+// runs. At 80 the question gains little, and at 95 much: 0.74, 0.72, 0.63, 0.56 and 0.62 of the written order without
+// it, in a loop on Zen 4 at 5 to 9 runs. Where such a way is written first and the others go through a table without
+// that question, the code takes x1.19 to x1.56 of the time of the written order.
+const frequent_share: u32 = Operations.always / 5 * 4
+
+// Numbers that lead to one way: those from [start] up to that of the next run, or all from there on for the last one.
 struct Run { start: u32 = 0 goes: u32 = 0 }
 
-// Runs that are still to be told apart, and the label of the code that does.
-struct Stretch { low: u32 = 0 high: u32 = 0 at: u32 = 0 }
+// A way of a `switch`: its region, the label that stands for it, and [Pir.Region.often].
+struct Way { region: u32 = 0 label: u32 = 0 often: u32 = 0 }
 
-// Goes to the way of the number [k] of [size] bytes by halving [runs], so it asks as often as their count has bits.
-positional fn search(w: &Work, k: Lir.Arg, size: u8, runs: [Run]) {
+// Goes on at [past] unless the number [k] of [size] bytes is in one of the [runs] that lead to [goes], which is not the
+// way of the last run. Where it is there, the code goes straight on. [odds] are those of its being there, which the jump
+// of the last question tells the price model.
+positional fn asks_for(w: &Work, k: Lir.Arg, size: u8, runs: [Run], goes: u32, past: u32, odds: Tallying.Odds) {
   let s = &w.s
-  let waiting = stack(Lists.List(Stretch))
-  s.room.push(&waiting, Stretch(high = wrap(u32(length(runs))), at = Lir.none_such))
-  while waiting.count != 0 bound greatest(u32) {
-    let last: u32 = (waiting.count - 1)
-    let one = waiting.used()[last] else { break }
-    waiting.truncate(last)
-    if one.at != Lir.none_such { s.code.bind(&s.room, one.at) }
-    var low = one.low
-    var high = one.high
-    while sat(high - low) > 1 bound 32 {
-      let middle = low + (high - low) / 2
-      let under = s.code.label()
-      s.code.compare(&s.room, size, k, Lir.number((runs[middle] else Run()).start))
-      s.code.jump_if(&s.room, .below, under)
-      s.room.push(&waiting, Stretch(low = low, high = middle, at = under))
-      low = middle
-    }
-    s.code.jump(&s.room, (runs[low] else Run()).goes)
+  var left: u32 = 0
+  for run in runs { if run.goes == goes { left = sat(left + 1) } }
+  // No number leads here, so nothing runs it.
+  if left == 0 {
+    s.code.jump(&s.room, past)
+    return
   }
+  let here = s.code.label()
+  let is_several = left > 1
+  for j in 0..length(runs) {
+    let run = runs[j] else { break }
+    if run.goes != goes { continue }
+    left = sat(left - 1)
+    // Behind a run of any way but that of the last run stands another one.
+    let next = runs[sat(j + 1)] else { break }
+    let is_one = sat(next.start - run.start) == 1
+    if left != 0 {
+      if is_one {
+        s.code.compare(&s.room, size, k, Lir.number(run.start))
+        s.code.jump_if(&s.room, .equal, here)
+      } else if run.start == 0 {
+        s.code.compare(&s.room, size, k, Lir.number(next.start))
+        s.code.jump_if(&s.room, .below, here)
+      } else {
+        let short_of = s.code.label()
+        s.code.compare(&s.room, size, k, Lir.number(run.start))
+        s.code.jump_if(&s.room, .below, short_of)
+        s.code.compare(&s.room, size, k, Lir.number(next.start))
+        s.code.jump_if(&s.room, .below, here)
+        s.code.bind(&s.room, short_of)
+      }
+      continue
+    }
+    var cond: Notes.Condition = .unequal
+    if is_one {
+      s.code.compare(&s.room, size, k, Lir.number(run.start))
+    } else {
+      if run.start != 0 {
+        s.code.compare(&s.room, size, k, Lir.number(run.start))
+        s.code.jump_if(&s.room, .below, past)
+      }
+      s.code.compare(&s.room, size, k, Lir.number(next.start))
+      cond = .above_or_equal
+    }
+    let ins = Lir.Ins(op = .jcc, cond = cond, label = past, told = Tallying.jump(odds, false))
+    let _ = s.code.add(&s.room, ins, [], [])
+  }
+  if is_several { s.code.bind(&s.room, here) }
 }
 
 // A step of many ways goes to its way by the number.
@@ -1324,33 +1371,74 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
   inner.targets = Spans.between(at = first, end = s.leaves.count)
   let list = step.extra.view(s.body.numbers) else []
   let done = s.code.label()
-  // A label for each way. The last one takes what no number names, if it is the way for that.
-  let labels = stack(Lists.List(u32))
-  // How often each way's region runs, as [Pir.Region.often] has it.
-  let often = stack(Lists.List(u32))
+  // The last way takes what no number names, if it is the way for that.
+  let all = stack(Lists.List(Way))
   var fallback = done
+  // The way that is asked ahead of the others, and how often it runs.
+  var ahead: Way? = none
+  var share: u32 = 0
   var region = step.region
   while region != 0 bound greatest(u32) {
     let own = s.body.regions[region] else { break }
-    let label = s.code.label()
-    s.room.push(&labels, label)
-    s.room.push(&often, own.often)
-    if own.beside == 0 and region == step.other { fallback = label }
+    let way = Way(region = region, label = s.code.label(), often = own.often)
+    s.room.push(&all, way)
+    let is_rest = own.beside == 0 and region == step.other
+    if is_rest { fallback = way.label }
+    let counted = own.frequent else 0
+    if not is_rest and counted >= frequent_share {
+      ahead = way
+      share = counted
+    }
     region = Pir.next_region(step, region, own)
   }
   let runs = stack(Lists.List(Run))
   var last = Lir.none_such
   for j in 0..length(list) {
     let way = list[j] else { break }
-    let goes = labels.used()[way] else fallback
+    let goes = (all.used()[way] else Way(label = fallback)).label
     if goes == last { continue }
     s.room.push(&runs, Run(start = wrap(u32(j)), goes = goes))
     last = goes
   }
   if last != fallback { s.room.push(&runs, Run(start = wrap(u32(length(list))), goes = fallback)) }
   let size = Leaves.size_of(kind)
-  if s.chip == .x64 and runs.count >= runs_for_table and length(list) <= Pir.most_ways {
-    let which = s.leaf(k, 0)
+  let which = s.leaf(k, 0)
+  // Only a way of one stretch is asked ahead, so one question finds it. Then its label, and the runs that are left.
+  var asked_ahead = Lir.none_such
+  var left = runs.count
+  if let one = ahead {
+    var stretches: u32 = 0
+    var place: u32 = 0
+    for j in 0..runs.count {
+      if (runs.used()[j] else Run()).goes == one.label {
+        stretches = sat(stretches + 1)
+        place = j
+      }
+    }
+    if stretches == 1 {
+      asked_ahead = one.label
+      left = sat(left - 1)
+      // What is left on both sides of it is one run where both lead to the same way.
+      if place != 0 and sat(place + 1) < runs.count {
+        let before = runs.used()[sat(place - 1)] else Run()
+        let behind = runs.used()[sat(place + 1)] else Run()
+        if before.goes == behind.goes { left = sat(left - 1) }
+      }
+      let past = s.code.label()
+      w.asks_for(which, size, runs.used(), one.label, past, Tallying.Odds(holds = share))
+      w.region(&m, one.region, inner)
+      s.code.jump(&s.room, done)
+      s.code.bind(&s.room, past)
+    }
+  }
+  let in_loop = s.code.loop != Lir.none_such
+  var from = if in_loop then runs_for_table_in_loop else runs_for_table
+  // The processor is asked only where it decides: what one does not have gets code of its own ([Leaves.has]).
+  let may_differ = in_loop and left >= runs_for_table_behind_frequent and left < from
+  if asked_ahead != Lir.none_such and may_differ {
+    if not s.has(.avx512) { from = runs_for_table_behind_frequent }
+  }
+  if s.chip == .x64 and left >= from {
     s.code.compare(&s.room, size, which, Lir.number(length(list)))
     // As often as the last region runs, though some of its numbers can stand in the list: nobody counted these apart.
     // What is guessed wrong stands at the jump through the table.
@@ -1361,17 +1449,18 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
     let first_way = s.code.ways.count
     for j in 0..length(list) {
       let way = list[j] else { break }
-      let goes = labels.used()[way] else fallback
+      let own = all.used()[way] else Way(label = fallback)
+      // A number of the way that was asked ahead does not come here, and its place in the table is that of any other.
+      let goes = if own.label == asked_ahead then fallback else own.label
       // Of those that come to the table, told once for each place that it can go to.
       let had = s.code.ways.used()[first_way..] else []
-      let region_often = often.used()[way] else 0
-      var share = Operations.unknown
-      if region_often != 0 {
+      var told = Operations.unknown
+      if own.often != 0 {
         let is_told = any(for one in had { one == goes }) or (goes == fallback and past != 0)
-        let of_those = u64(sat(region_often - 1)) * Operations.always / max(sat(Operations.always - past), 1)
-        share = if is_told then 0 else u32(min(of_those, Operations.always))
+        let of_those = u64(sat(own.often - 1)) * Operations.always / max(sat(Operations.always - past), 1)
+        told = if is_told then 0 else u32(min(of_those, Operations.always))
       }
-      s.room.push(&s.code.often, share)
+      s.room.push(&s.code.often, told)
       s.room.push(&s.code.ways, goes)
     }
     let ins = Lir.Ins(
@@ -1383,20 +1472,137 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
     )
     wrap(s.code.tables += 1)
     s.put(ins, [], [which])
+    for one in all.used() {
+      if one.label == asked_ahead { continue }
+      s.code.bind(&s.room, one.label)
+      w.region(&m, one.region, inner)
+      s.code.jump(&s.room, done)
+    }
   } else {
-    w.search(s.leaf(k, 0), size, runs.used())
-  }
-  region = step.region
-  var nth: u32 = 0
-  while region != 0 bound greatest(u32) {
-    let own = s.body.regions[region] else { break }
-    s.code.bind(&s.room, labels.used()[nth] else done)
-    w.region(&m, region, inner)
-    s.code.jump(&s.room, done)
-    region = Pir.next_region(step, region, own)
-    nth = wrap(nth + 1)
+    // Each way but that of the rest behind its questions, and that one behind the last.
+    for one in all.used() {
+      if one.label == asked_ahead or one.label == fallback { continue }
+      let past = s.code.label()
+      w.asks_for(which, size, runs.used(), one.label, past, Tallying.Odds())
+      w.region(&m, one.region, inner)
+      s.code.jump(&s.room, done)
+      s.code.bind(&s.room, past)
+    }
+    for one in all.used() {
+      if one.label != fallback { continue }
+      w.region(&m, one.region, inner)
+      s.code.jump(&s.room, done)
+    }
   }
   s.code.bind(&s.room, done)
+}
+
+// ---- Trials of the ways
+
+// A `switch` by `%k` over [list], with [count] ways: the value that each gives is the same. In a loop if [in_loop].
+positional fn switched(room: &Supplies.Supply, list: [u8], count: u32, in_loop: bool) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let value: [u8] = if in_loop then "%s" else "%x"
+  room.push_all(&all, "module m\n\nfn @main(%k: u32, %x: u32) -> (u32) effect sim {\n")
+  if in_loop { room.push_all(&all, "  %all = loop %i bound 4 carry(%s: u32 = %x) -> (u32) {\n") }
+  room.push_all(&all, "  %r = switch %k, [")
+  room.push_all(&all, list)
+  room.push_all(&all, "] -> (u32) {\n    yield ")
+  room.push_all(&all, value)
+  for _ in 1..count {
+    room.push_all(&all, "\n  } or {\n    yield ")
+    room.push_all(&all, value)
+  }
+  room.push_all(&all, "\n  }\n")
+  room.push_all(&all, if in_loop then "    next %r\n  }\n  return %all\n}\n" else "  return %r\n}\n")
+  return room.copy(all.used())
+}
+
+// What the code of such a `switch` asks: the number of its first comparison, how many it has, the one that ends a turn of
+// the loop among them, and how many tables it jumps through.
+struct Shape { first: u64 = 0 compares: u32 = 0 tables: u32 = 0 }
+
+// The shape of the code of [switched], where the way [nth] is known to run in [share] of the runs, if in any, on the
+// processor with AVX-512 if [upper].
+positional fn shape_of(list: [u8], count: u32, in_loop: bool, nth: u32, share: u32?, upper: bool) -> Shape? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let source = switched(&room, list, count, in_loop)
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return none }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
+  for k in 0..m.steps.count {
+    let step = m.steps.get(k) else { break }
+    if step.op != .switch { continue }
+    var region = step.region
+    for _ in 0..nth { region = (m.regions.get(region) else Pir.Region()).beside }
+    if let own = &m.regions.used()[region] { own.frequent = share }
+  }
+  let f = m.functions.get(0) else { return none }
+  let w = stack(Work)
+  w.s.room.open(&from.source)
+  w.s.features = if upper then .v3 | .avx512 else .v3
+  if not Pir.show(of = &m, function = f, to = &w.s.body) { return none }
+  w.choose(&m)
+  if w.s.fault != .none { return none }
+  var made = Shape()
+  for k in 0..w.s.code.ins.count {
+    let i = w.s.code.ins.used()[k] else { break }
+    if i.op == .table { made.tables = sat(made.tables + 1) }
+    if i.op != .compare { continue }
+    if made.compares == 0 { made.first = (w.s.code.used(i)[1] else Lir.Arg()).number }
+    made.compares = sat(made.compares + 1)
+  }
+  return made
+}
+
+// Whether the way for the number 2 is asked ahead, and how many tables there are, where it runs in [share] of the runs.
+positional fn leads(list: [u8], count: u32, in_loop: bool, share: u32?, upper: bool, first: u64, tables: u32) -> bool {
+  let made = shape_of(list, count, in_loop, 2, share, upper) else { return false }
+  return made.first == first and made.tables == tables
+}
+
+// Outside a loop: the written order up to 11 runs and a table from 12 on, and a way that runs in 80 of 100 is asked
+// ahead of both. One that runs less often is not.
+example {
+  let four: [u8] = "0, 1, 2, 3"
+  let ten: [u8] = "0, 1, 2, 3, 4, 5, 6, 7, 8, 9"
+  let eleven: [u8] = "0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10"
+  let twelve: [u8] = "0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11"
+  leads(four, 5, false, none, false, 0, 0)
+  leads(four, 5, false, Operations.always / 5 * 4, false, 2, 0)
+  leads(four, 5, false, Operations.always / 100 * 79, false, 0, 0)
+  leads(ten, 11, false, none, false, 0, 0)
+  leads(eleven, 12, false, none, false, 11, 1)
+  leads(eleven, 12, false, Operations.always / 5 * 4, false, 2, 0)
+  leads(twelve, 13, false, Operations.always / 5 * 4, false, 2, 1)
+}
+
+// In a loop a table from 7 runs on. Behind a way that was asked ahead, Zen 2 has one from 4 runs left on and Zen 4
+// from 7.
+example {
+  let three: [u8] = "0, 1, 2"
+  let four: [u8] = "0, 1, 2, 3"
+  let five: [u8] = "0, 1, 2, 3, 4"
+  let six: [u8] = "0, 1, 2, 3, 4, 5"
+  let seven: [u8] = "0, 1, 2, 3, 4, 5, 6"
+  leads(five, 6, true, none, false, 0, 0)
+  leads(six, 7, true, none, false, 6, 1)
+  leads(three, 4, true, Operations.always / 5 * 4, false, 2, 0)
+  leads(four, 5, true, Operations.always / 5 * 4, false, 2, 1)
+  leads(four, 5, true, Operations.always / 5 * 4, true, 2, 0)
+  leads(six, 7, true, Operations.always / 5 * 4, true, 2, 0)
+  leads(seven, 8, true, Operations.always / 5 * 4, true, 2, 1)
+}
+
+// The numbers on both sides of the way that is asked ahead lead to one way, so they are one run of those that are left:
+// 3 of them, where the runs without it would be 4.
+example {
+  let made = shape_of("0, 1, 2, 1", 4, true, 2, Operations.always / 5 * 4, false) else { return false }
+  made.first == 2 and made.tables == 0
 }
 
 positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bound most_calls {
