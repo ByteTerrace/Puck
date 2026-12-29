@@ -627,3 +627,96 @@ property(k: u32 in 0..16, a: u32) {
 property(k: u32 in 0..32, a: u32) {
   RunTrials.held(in_two, stack([u64(k), u64(a)]), 0, Polishing.Order(), RunTrials.Stages()) == .same
 }
+
+// Ways that give a view, an address and a length, whose last question is a choice for each of the two.
+const views: [u8] = """
+module m
+
+fn @main(%m: ptr, %n: ptr, %x: u32) -> (ptr, u64) effect pure {
+  %c0 = const u32 0
+  %c1 = const u32 1
+  %c2 = const u32 2
+  %c3 = const u32 3
+  %one = const u64 1
+  %two = const u64 2
+  %three = const u64 3
+  %four = const u64 4
+  %five = const u64 5
+  %q0 = eq %x, %c0
+  %p, %len = if %q0 -> (ptr, u64) {
+    yield %m, %one
+  } else {
+    %q1 = eq %x, %c1
+    %p1, %len1 = if %q1 -> (ptr, u64) {
+      yield %n, %two
+    } else {
+      %q2 = eq %x, %c2
+      %p2, %len2 = if %q2 -> (ptr, u64) {
+        yield %m, %three
+      } else {
+        %q3 = eq %x, %c3
+        %p3 = select %q3, %n, %m
+        %len3 = select %q3, %four, %five
+        yield %p3, %len3
+      }
+      yield %p2, %len2
+    }
+    yield %p1, %len1
+  }
+  return %p, %len
+}
+"""
+
+// A choice in front of the questions that the first of them hands on beside what the others give: each way behind it
+// gives that choice, so it stays one.
+const handed_past: [u8] = """
+module m
+
+fn @main(%m: ptr, %n: ptr, %x: u32) -> (ptr, u64) effect pure {
+  %c0 = const u32 0
+  %c1 = const u32 1
+  %c2 = const u32 2
+  %c9 = const u32 9
+  %one = const u64 1
+  %two = const u64 2
+  %three = const u64 3
+  %four = const u64 4
+  %q9 = eq %x, %c9
+  %s = select %q9, %n, %m
+  %q0 = eq %x, %c0
+  %p, %len = if %q0 -> (ptr, u64) {
+    yield %m, %one
+  } else {
+    %q1 = eq %x, %c1
+    %p1, %len1 = if %q1 -> (ptr, u64) {
+      yield %n, %two
+    } else {
+      %q2 = eq %x, %c2
+      %p2, %len2 = if %q2 -> (ptr, u64) {
+        yield %n, %three
+      } else {
+        yield %n, %four
+      }
+      yield %p2, %len2
+    }
+    yield %s, %len1
+  }
+  return %p, %len
+}
+"""
+
+// The pass alone, so that the choices stand where they are written.
+example {
+  let stages = RunTrials.Stages(walks = false, pairs = false)
+  RunTrials.left_of(views, .switch, Polishing.Order(), stages) == 1
+  RunTrials.left_of(views, .select, Polishing.Order(), stages) == 0
+  RunTrials.left_of(handed_past, .switch, Polishing.Order(), stages) == 1
+  RunTrials.left_of(handed_past, .select, Polishing.Order(), stages) == 1
+}
+
+property(x: u32 in 0..12, walks: bool) {
+  let stages = RunTrials.Stages(walks = walks, pairs = false)
+  let given = stack([u64(100), u64(200), u64(x)])
+  RunTrials.held(views, given, 0, Polishing.Order(), stages) == .same
+  RunTrials.held(handed_past, given, 0, Polishing.Order(), stages) == .same
+}

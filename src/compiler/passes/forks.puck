@@ -144,7 +144,9 @@ export positional fn run(f: &Finder, m: &Pir.Module, body: Pir.Body, to: &Pourin
     begins(&f, &m, wrap(u32(at)))
   }
   if f.forks.count == 0 or f.room.short { return false }
+  // A value that the copy has not written is no value, so that the verifier refuses who reads it.
   f.now = f.room.zeros(length(body.values))
+  for v in 0..length(f.now) { Pools.note(&f.now, wrap(u32(v)), nowhere) }
   to.steps = Lists.List(memory = [])
   to.values = Lists.List(memory = [])
   to.regions = Lists.List(memory = [])
@@ -420,18 +422,34 @@ positional fn handed(f: &Finder, at: u32, r: u32, given: Spans.Span) -> Spans.Sp
 // ---- A choice at the end of a way
 
 // A value that a way hands on at [place], which is a choice by the number: the step [at] makes [value] of it, and
-// [yes] are the numbers for which it gives its first side.
-struct Choice { place: u32 = 0 value: u32 = 0 at: u32 = 0 yes: Spans.Span = Spans.Span() }
+// [yes] are the numbers for which it gives its first side. [is_new] says that no way has parted it yet.
+struct Choice {
+  place: u32 = 0
+  value: u32 = 0
+  at: u32 = 0
+  yes: Spans.Span = Spans.Span()
+  is_new: bool = true
+}
 
-// The first of the values that the way [one] hands on that is a choice which asks for [subject] alone and which nothing
-// else reads.
-positional fn choice_in(f: &Finder, one: Arm, subject: u32, all: Stretch) -> Choice? {
+// The first of the values that the way [one] hands on that is a choice which asks for [subject] alone and is of its
+// [own]: what its region yields, and the sides of its choices. Nothing else may read it, but for the ways that were
+// parted from this one and hand it on too, which have it in [gone] once one of them has parted it.
+positional fn choice_in(
+  f: &Finder,
+  one: Arm,
+  subject: u32,
+  all: Stretch,
+  own: [u32],
+  gone: [u32],
+) -> Choice? {
   for k in 0..one.gives.count {
     let v = f.outs.get(i64(one.gives.at) + k) else { continue }
     let at = f.maker(v)
-    if f.step_at(at).op != .select or (f.times[v] else 0) != 1 { continue }
+    if f.step_at(at).op != .select or not any(for it in own { it == v }) { continue }
+    let is_new = not any(for it in gone { it == v })
+    if is_new and (f.times[v] else 0) != 1 { continue }
     let yes = holds(&f, f.read(at, 0), subject, all) else { continue }
-    return Choice(place = k, value = v, at = at, yes = yes)
+    return Choice(place = k, value = v, at = at, yes = yes, is_new = is_new)
   }
   return none
 }
@@ -465,31 +483,47 @@ positional fn replaced(f: &Finder, gives: Spans.Span, place: u32, value: u32) ->
 
 // Adds the way [one], behind whose region no branch asks further. A choice by the same number that it hands on asks
 // further all the same: then the way is two, each with its side, and neither the choice nor what it asks is written.
+//
+// Only a choice that this way alone hands on is parted. A value that a branch in front hands on beside what the inner
+// ones give reaches every way behind that branch, and one of them cannot take its choice away from the others.
 positional fn arrives(f: &Finder, one: Arm, subject: u32, all: Stretch) {
-  if not may_stand_twice(&f, one.region) {
+  let region = f.b.regions[one.region] else {
     f.room.push(&f.arms, one)
     return
   }
+  let is_yielded = one.region != 0 and region.end != 0 and f.step_at(region.end - 1).op == .yield
+  if not is_yielded or not may_stand_twice(&f, one.region) {
+    f.room.push(&f.arms, one)
+    return
+  }
+  let own = stack(Lists.List(u32))
+  for v in f.ends(one.region) { f.room.push(&own, v) }
+  // The choices that are parted, which every way that hands one on has to part.
+  let gone = stack(Lists.List(u32))
   let open = stack(Lists.List(Arm))
   f.room.push(&open, one)
   while open.count > 0 bound greatest(u32) {
     let arm = open.pop() else { break }
-    let choice = choice_in(&f, arm, subject, all) else {
+    let choice = choice_in(&f, arm, subject, all, own.used(), gone.used()) else {
       f.room.push(&f.arms, arm)
       continue
     }
-    let asks = f.read(choice.at, 0)
-    // The sides are read by the ways now, as often as the choice read them.
-    f.room.push(&f.undone, choice.value)
-    Pools.note(&f.times, choice.value, 0)
-    Pools.note(&f.is_out, choice.at, true)
-    leaves_out(&f, asks)
+    if choice.is_new {
+      f.room.push(&gone, choice.value)
+      // The sides are read by the ways now, as often as the choice read them.
+      f.room.push(&f.undone, choice.value)
+      Pools.note(&f.times, choice.value, 0)
+      Pools.note(&f.is_out, choice.at, true)
+      leaves_out(&f, f.read(choice.at, 0))
+    }
     let no = without(&f, all, choice.yes)
     for side in 0..2 {
       let set = both(&f, arm.set, if side == 0 then choice.yes else no)
       // No number gets there.
       if set.count == 0 { continue }
-      let gives = replaced(&f, arm.gives, choice.place, f.read(choice.at, 1 + side))
+      let value = f.read(choice.at, 1 + side)
+      f.room.push(&own, value)
+      let gives = replaced(&f, arm.gives, choice.place, value)
       // Nobody counted how a choice goes.
       f.room.push(&open, Arm(region = arm.region, gives = gives, set = set))
     }
@@ -858,7 +892,7 @@ positional fn values(f: &Finder, to: &Pourings.Rows, span: Spans.Span, step: u32
     row.step = step
     row.region = r
     // Where two ways have one region, the second copy of a value needs a name of its own.
-    if (f.now[v] else 0) != 0 { row.name = own_name(&f, &to) }
+    if (f.now[v] else nowhere) != nowhere { row.name = own_name(&f, &to) }
     Pools.note(&f.now, v, f.room.put(&to.values, row))
   }
   return Spans.between(at = at, end = to.values.count)
