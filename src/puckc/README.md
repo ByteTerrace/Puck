@@ -51,8 +51,10 @@ from the standard library or from `src/system`, gives way to a given one of its 
 
 With `--root` a program has the modules that it names of those that implement an interface: in a `takes`, an instance
 of a world or in front of a dot. Where it names none and one is there, that one is meant. Where there are several, a
-command says "`I` is implemented by `A` (...) and by `B` (...): say which" and ends with 1. A `takes` that names the
-interface itself leaves it to the system.
+command says "`I` is implemented by `A` (...) and by `B` (...): say which" and ends with 1. With `--platform` those in
+the folders of other systems are no candidates. A `takes` names modules and implementations
+([reference](../../spec/lang.md#5-node-and-host-code)), so one that names the interface itself names no implementer.
+`--root` only brings files: [a program that `link` makes binds no interface](../../spec/lang.md#9-interfaces).
 
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
@@ -888,8 +890,12 @@ modules declare that it leads to, and goes along with a rename. So the next comm
 Comments hold code too: what is indented or fenced in them, and what stands between backticks. The reader reads none
 of it, so [a name in it](../compiler/whole/commentcode.puck) is written only where the comment says what it stands for:
 behind a module's name, or behind a variable that the comment declares or a parameter of the function below it. Each
-other place that can stand for the old name is listed to look at, and one that stands for something of another module
-is left out. `change` writes no call in a comment and lists them.
+other place that can stand for the old name is listed to look at. A bare name in a module that declares one of that
+name itself is listed as looked at and left. Nothing is said only where the text itself says that it stands for
+something else: a label, a name behind another module or behind a value of another module's type, and the name of a
+variable or a parameter outside of where the language lets one name it. `change` writes no call in a comment and lists
+them. `move` writes the names behind the old module's name, and lists each bare name and method call whose meaning the
+new home can change.
 
 A random source and a script of a world that saves get their old name behind `from`, as a field does, since draws and
 saves go by it.

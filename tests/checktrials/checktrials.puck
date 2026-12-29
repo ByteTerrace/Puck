@@ -1016,6 +1016,8 @@ positional fn try_names(r: &Run) {
   hold(&r, "  and one of its name that is wrong for one of them is refused", wrong.word == not_held, wrong.said)
   try_systems(&r)
   try_comments(&r)
+  try_moved_comments(&r)
+  try_clauses(&r)
   try_choices(&r)
 }
 
@@ -1065,6 +1067,7 @@ example { let one = stack(Thing)  one.bump()  one.n == 1 }
 """
 
 const shown_others: [u8] = """
+/// Others, with a `bump` of its own.
 module Others
 export struct Other { n: u32 = 0 }
 export fn bump(of: &Other) { sat(of.n += 1) }
@@ -1082,6 +1085,8 @@ positional fn try_comments(r: &Run) {
   hold(&r, "`rename` lists a method call in a comment of a value that nothing declares", listed, one.text)
   let is_kept = Texts.find(text = one.text, part = "things.puck:6:") == none
   hold(&r, "  and says nothing of one of another module's type", one.code == 0 and is_kept, one.text)
+  let is_left = has(one.text, "others.puck:1: a comment names `bump` that its module declares itself: looked at, left")
+  hold(&r, "  and says that it left one of a module that declares the name itself", is_left, one.text)
   var made = text_of(&r, "comments/things.puck")
   hold(&r, "  and leaves the listed one", has(made, "///     one.bump()\n"), made)
   hold(&r, "  and writes one behind the module's name", has(made, "Things.raise_by_one(of = &one)"), made)
@@ -1100,6 +1105,81 @@ positional fn try_comments(r: &Run) {
       and has(changed.text, "things.puck:4: a comment names `raise_by_one`")
       and has(changed.text, "things.puck:5: a comment names `raise_by_one`")
   hold(&r, "`change` lists each call in a comment", changed.code == 0 and is_told, changed.text)
+}
+
+// A module whose comments call a function that moves away from the type of its first parameter.
+const shown_from: [u8] = """
+/// From.
+///
+///     let one = stack(Box)  one.bump()
+///     bump(&one)
+module From
+export struct Box { n: u32 = 0 }
+export fn hold_one(of: &Box) { sat(of.n += 1) }
+export fn bump(of: &Box) { sat(of.n += 2) }
+
+/// Adds, as `hold_one(&one)` does.
+export fn raise(of: &Box) { sat(of.n += 3) }
+
+"""
+
+// `move` has the author look at each method call and bare name in a comment that the new home can change.
+positional fn try_moved_comments(r: &Run) {
+  write(&r, "moved/from.puck", shown_from)
+  write(&r, "moved/into.puck", "module Into\nexport fn other() -> u32 { return 1 }\n")
+  let one = said_of(&r, stack(["move", "From.bump", "From.raise", "Into", path(&r, "moved")]))
+  let is_called = has(one.text, "from.puck:3: a comment names `bump`")
+  hold(&r, "`move` lists a method call in a comment that its type no longer leads to", is_called, one.text)
+  let is_bare = has(one.text, "from.puck:4: a comment names `bump`")
+  hold(&r, "  and a bare name in the module that it leaves", is_bare, one.text)
+  let is_left_behind = one.code == 0 and has(one.text, "a comment names `hold_one`")
+  hold(&r, "  and in what moves a bare name of what stays", is_left_behind, one.text)
+}
+
+// A clause that names a parameter or a member by a word that is no expression.
+const ended: [u8] = """
+module Ends
+import Arenas
+export struct Desk { arena: Arenas.Arena spare: Arenas.Arena }
+export positional fn shut(d: &Desk, mark: u64) ends d.spare since mark { d.spare.reset(mark) }
+
+"""
+
+const herded: [u8] = """
+module Herd
+struct Unit { hp: u32 = 0 }
+struct Camp { army: [Unit; ..=9] }
+fn first(of: Camp.army, id: Camp.army.Id) -> u32 { if let u = of[id] { return u.hp } return 0 }
+state { camp: Camp n: u32 = 0 }
+tick { if let id = camp.army.add(Unit()) { n = first(of = camp.army, id = id) } }
+
+"""
+
+// `rename` goes along with the names in `ends`, in the type of an id and behind `with`.
+positional fn try_clauses(r: &Run) {
+  write(&r, "clauses/ends/ends.puck", ended)
+  let ends = path(&r, "clauses/ends")
+  says(&r, "`rename` writes a parameter that `ends` names", stack(["rename", "Ends.shut.d", "desk", ends]), true, "")
+  says(&r, "  and the one behind `since`", stack(["rename", "Ends.shut.mark", "since_then", ends]), true, "")
+  says(&r, "  and a member on the way there", stack(["rename", "Desk.spare", "other", ends]), true, "")
+  let ends_now = text_of(&r, "clauses/ends/ends.puck")
+  hold(&r, "  all in the clause", has(ends_now, "ends desk.other since since_then {"), ends_now)
+  write(&r, "clauses/herd/herd.puck", herded)
+  let herd = said_of(&r, stack(["rename", "Camp.army", "troop", path(&r, "clauses/herd")]))
+  let herd_now = text_of(&r, "clauses/herd/herd.puck")
+  let is_herd = herd.code == 0 and has(herd_now, "of: Camp.troop, id: Camp.troop.Id")
+  hold(&r, "  and a member in the type of an id", is_herd, herd.text)
+  write(&r, "clauses/far/pond.puck", "module Pond\nexport struct F { n: u32 = 0 }\nexport state { fish: [F; ..=4] }\n")
+  write(&r, "clauses/far/net.puck", "module Net\nexport fn kept(id: Pond.fish.Id) -> Pond.fish.Id { return id }\n")
+  let far = said_of(&r, stack(["rename", "Pond.fish", "shoal", path(&r, "clauses/far")]))
+  let far_now = text_of(&r, "clauses/far/net.puck")
+  let is_far = far.code == 0 and has(far_now, "id: Pond.shoal.Id) -> Pond.shoal.Id")
+  hold(&r, "  and a field of another module's state there", is_far, far.text)
+  write(&r, "clauses/ids/slots.puck", "module Slots\nexport id Step: u16 with Shelves\n")
+  write(&r, "clauses/ids/shelves.puck", "module Shelves\nexport fn none_yet() -> u32 { return 0 }\n")
+  let ids = said_of(&r, stack(["rename", "Shelves", "Racks", path(&r, "clauses/ids")]))
+  let ids_now = text_of(&r, "clauses/ids/slots.puck")
+  hold(&r, "  and a module behind `with`", ids.code == 0 and has(ids_now, "u16 with Racks"), ids.text)
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
@@ -1124,6 +1204,52 @@ positional fn try_choices(r: &Run) {
   write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
   let written = stack(["rename", "I.one", "uno", "--root", said, all])
   says(&r, "  and `rename` goes on with it", written, true, "I.one -> uno")
+  try_named(&r)
+}
+
+// A world with an instance of one of two implementers.
+const choosing: [u8] = """
+module Counts
+import I
+export state { x: u32 = 0 }
+tick { x = I.one() }
+world counting {
+  rate 60
+  A()
+  Counts()
+  budget { cpu 64 KiB, gpu 0 }
+}
+
+"""
+
+// The other ways in which a program names an implementer, or has only one to name.
+positional fn try_named(r: &Run) {
+  write(&r, "named/all/i.puck", "interface I {\n  fn one() -> u32 pure\n}\n")
+  write(&r, "named/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
+  write(&r, "named/all/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
+  let all = path(&r, "named/all")
+  write(&r, "named/itself.puck", "raw module Main takes I\nimport I\nfn two() -> u32 { return I.one() }\n")
+  let itself = said_of(&r, stack(["check", "--root", path(&r, "named/itself.puck"), all]))
+  hold(&r, "a `takes` of the interface itself names no implementer", is_open(itself), itself.text)
+  let linked = stack([
+    "link", "--root", path(&r, "named/itself.puck"), all, "--platform", "windows", "--out-file",
+    path(&r, "named/out/main")
+  ])
+  let refused = said_of(&r, linked)
+  hold(&r, "  and `link --root` refuses it too", is_open(refused), refused.text)
+  write(&r, "named/world.puck", choosing)
+  let played = stack(["check", "--root", path(&r, "named/world.puck"), all])
+  says(&r, "  and an instance in a world names one", played, true, "passed")
+  // The one of Linux has a mistake, which only a command that takes it in tells.
+  write(&r, "named/systems/i.puck", "interface I {\n  fn one() -> u32\n}\n")
+  write(&r, "named/systems/win/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
+  write(&r, "named/systems/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
+  write(&r, "named/only.puck", "raw module Main\nimport I\nentry(start: ptr) -> u32 { return 0 }\n")
+  let only = stack([
+    "link", "--root", path(&r, "named/only.puck"), path(&r, "named/systems"), "--platform", "windows", "--out-file",
+    path(&r, "named/out/only")
+  ])
+  says(&r, "  and `--platform` leaves those of other systems out of the choice", only, true, "")
 }
 
 positional fn is_open(one: Result) -> bool {
