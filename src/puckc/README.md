@@ -514,6 +514,13 @@ block that the landing before did not have there, or one more of a name, makes t
 kept no list only has this noted. `explain` holds the cases that fail in the same way: one that fails anew or says
 something else is `BAD`, and one that fails no longer is noted.
 
+`worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
+A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until
+`--moved <world>=<why>` says why it does: the reason is kept beside its count. One that takes less is told. Where the
+state is another too the line says so and is judged the same. It needs no quiet machine, and it says nothing of time.
+Linux gives the count to every user unless `kernel.perf_event_paranoid` is above 2. Windows gives it to no program
+without an administrator, so there the group says `no counter here` and holds nothing.
+
 Each group says `name: ok` or `name: BAD why` and how long it took. A group that compared nothing, ended without a
 verdict or did not run is `BAD`. The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
 

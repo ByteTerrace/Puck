@@ -126,6 +126,20 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
   of.program = m.room.joined([home, "/bootstrap/seed/puckc", Shell.suffix])
   of.cache = m.room.joined([home, "/out/cache-", name])
   of.keeps = m.room.copy(CommandLines.value(&typed, CommandLine.opt_keep_states) else "")
+  let answers = stack(Lists.List(u8))
+  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
+    let answer = CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else ""
+    if any(for c in answer { c == '\n' }) {
+      let _ = Checkouts.refuse(
+        first = "a reason of `--moved` is one line, which is kept beside the count",
+        second = "",
+        third = "",
+      )
+      return false
+    }
+    m.room.push_all(&answers, m.room.joined([answer, "\n"]))
+  }
+  of.moved = answers.used()
   of.chosen = chosen
   of.is_partial = times != 0
   return true
@@ -142,6 +156,10 @@ positional fn again(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
   if of.keeps != "" {
     LandingRuns.put_word(&m, &all, "--keep-states")
     LandingRuns.put_word(&m, &all, of.keeps)
+  }
+  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
+    LandingRuns.put_word(&m, &all, "--moved")
+    LandingRuns.put_word(&m, &all, CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else "")
   }
   // The lanes run side by side or not by the cores that this command was told.
   if m.most != 0 {
@@ -334,6 +352,7 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     old_cases { LandingTrials.under_old_seed(&m, &of, &t) }
     explain { explained(&m, &of, &t) }
     worlds_1 { LandingWorlds.on_one_core(&m, &of, &t) }
+    worlds_counted { LandingWorlds.instructions_counted(&m, &of, &t) }
     worlds_check { LandingWorlds.checked(&m, &of, &t) }
     web_link { LandingWorlds.web_images(&m, &of, &t) }
     web_compose { LandingWorlds.composed(&m, &of, &t) }
