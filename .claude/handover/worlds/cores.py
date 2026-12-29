@@ -9,6 +9,7 @@ P=({} if os.environ.get('OLD')=='0' else {'old':W+'/bootstrap/seed/puckc-tools'}
 TICKS={'wilds':36000,'ambertide':18000}
 if 'WORLDS' in os.environ: TICKS={a.split('=')[0]:int(a.split('=')[1]) for a in os.environ['WORLDS'].split()}
 WAYS=os.environ.get('WAYS','unpinned pinned').split() # WAYS=pinned runs on thread 2 alone
+WARM=int(os.environ.get('WARM','5')) # Seconds of work before each run. A core that rested takes about a second to its clock, which reads as 5 to 12 % (first.py). 0 rests 3 s instead.
 os.makedirs(C,exist_ok=True)
 def read(p): return open(p).read().strip()
 def state():
@@ -35,9 +36,8 @@ def look(root,seen):
             name=s[s.index('(')+1:s.rindex(')')]; f=s[s.rindex(')')+2:].split()
             seen.setdefault((name,p,int(t.split('/')[4])),[]).append((time.time(),int(f[11])+int(f[12]),int(f[36])))
 def run(w,by,way):
-    e={k:v for k,v in os.environ.items() if k!='PUCK_CORES'}; pin=[]; one=[]
-    # Up to landing 132 the variable says how many threads, from 133 on only the option does.
-    if way=='pinned': e['PUCK_CORES']='1'; pin=['taskset','-c',str(CORE)]; one=['--cores','1']
+    e={k:v for k,v in os.environ.items() if not k.startswith('PUCK_')}; pin=[]; one=[]
+    if way=='pinned': pin=['taskset','-c',str(CORE)]; one=['--cores','1']
     b=busy(); a=time.time(); seen={}; clock=[]
     log=open(C+'log.txt','w+')
     q=subprocess.Popen(['perf','stat','-x,','-e','cycles:u,task-clock','-o',C+'stat.txt',*pin,P[by],'run','worlds/'+w,'--fresh','--ticks',str(TICKS[w]),'--seed','7','--out',C+by+'-'+way,*one],stdout=log,stderr=subprocess.STDOUT,cwd=FROM[by],env=e)
@@ -65,7 +65,9 @@ for w in TICKS:
     for t in range(T):
         for way in WAYS:
             for by in P:
-                time.sleep(3); d.setdefault(by+'-'+way,[]).append(run(w,by,way)); R[w]=d; json.dump(R,open(C+'cores.json','w'))
+                if WARM: subprocess.run(['taskset','-c',str(CORE) if way=='pinned' else '0-7','timeout',str(WARM),'sh','-c','while :; do :; done'])
+                else: time.sleep(3)
+                d.setdefault(by+'-'+way,[]).append(run(w,by,way)); R[w]=d; json.dump(R,open(C+'cores.json','w'))
     for f in dict.fromkeys(FROM.values()):
         z=[x['hold'] for b in P if FROM[b]==f for way in WAYS for x in d[b+'-'+way]]; print(w,TICKS[w],os.path.basename(f),'agree' if z[0] and all(x==z[0] for x in z) else 'DIFFER',z[0])
     for k in d:

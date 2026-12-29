@@ -222,6 +222,15 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
 
+7. The halves of speed that come by chance: `whiles/`. A loop with three taken jumps a turn can run at half speed for 10 to 190 ms,
+   as its jumps drop out of the smallest branch buffer (bp_l1_btb_correct and bp_l2_btb_correct count one a turn each). `139.s` and
+   `leave.s` are Light.whiles by landing 139 and by 4d0105de2e, `ahead.s` has the ways out ahead of the ret, `threejumps.s` has the
+   trap behind it (two taken jumps are left, whatever the name says), `direct.s` asks by the compare, `behind.s` does both. place.py
+   makes them at any byte of a line, slowstate3.py counts the halves; the .txt beside them are what they said.
+8. `table140/`: a `match` in a loop as a table from 5 and from 6 runs on (q8.sh makes and runs it, trows.py reads it).
+   `loops-that-leave/`: 4d0105de2e against 139. `worlds/series/`: the 19 worlds, 134 and 136, 139 and 4d0105de2e, by cores.py.
+   In cores.json `instant` less `own` is what the node takes: 96 % of harbor and 87 % of meadow by 139.
+
 Answers go to `puckc-surface-laptop`; jobs come from the lead. The noise, in series-2026-12-27.txt: real from 1% for the
 self-link, 2% for `cells`, 5% for shoal in cycles, wall and node, 10% for its own tick, in times only at the same clock.
 
