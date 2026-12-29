@@ -5,9 +5,9 @@
 /// A number is kept as 256 bits, and a range as its first number and how many more there are. Differences wrap, so this
 /// holds with and without a sign.
 ///
-/// A `T?` that is one number (`spec/layout.md` §2) is two items, as it is two numbers to the code of a test:
-/// whether it is there, which has no byte in a frame, and behind it the value, which lies there as [stored] has it.
-/// So it is drawn, counted and made smaller as each other `T?` is.
+/// A `T?` that is one number (`spec/layout.md` §2) is two items here: whether it is there, which has no byte in a
+/// frame, and behind it the value, which lies there as itself, or as [Item.pattern] where there is none. So it is drawn,
+/// counted and made smaller as each other `T?` is.
 module Domains
 import Emptied
 import Kinds
@@ -60,9 +60,8 @@ export struct Item {
   element: Spans.Span = Spans.Span()  /// In [Inputs.inner].
   length_at: u32 = 0       /// Where the length lies,
   stride: u32 = 0          /// and how many bytes each element takes.
-  /// Of the value of a `T?` that is one number the number that `T` leaves out ([Types.Row.gap]). It is 0 for all that a
-  /// frame holds as it is.
-  gap: u128 = 0
+  /// Of the value of a `T?` that is one number the bits that say `none` in its place ([Types.Row.none]).
+  pattern: u128? = none
 }
 
 /// A register that a function takes: what lies at [at] in the frame, or the address of that. The first number of it is
@@ -129,9 +128,6 @@ export positional fn bits_of(number: i256) -> u256 { return wrap(u256(number)) }
 
 /// What the number 1 of [kind] is in its steps.
 export positional fn unit(kind: Kinds.Kind) -> u256 { return if kind.is_fixed() then 1u256 << kind.fraction() else 1 }
-
-/// What a frame holds for the number [n] of [one]: `n - gap` ([Item.gap]), of which the low bytes are written.
-export positional fn stored(one: Item, n: u256) -> u256 { return wrap(n - u256(one.gap)) }
 
 /// Whether [number] is one that [one] can be.
 export positional fn holds(one: Item, number: u256) -> bool { return wrap(number - one.low) <= one.span }

@@ -243,8 +243,7 @@ positional fn limits_uses(
         if one.many or one.at >= end or sat(one.at + u32(one.kind.bytes())) <= leaf.at { continue }
         // A fact ties numbers to each other.
         if one.facts != 0 or one.partial or one.closed { return false }
-        let is_folded = is_sole(items, one)
-        if not is_folded and not is_limited(one) { continue }
+        if one.pattern == none and not is_limited(one) { continue }
         let kind = leaf.type.kind
         let is_word = leaf.type.lanes == 1
             and width <= 8
@@ -254,15 +253,16 @@ positional fn limits_uses(
         let all = all_of(one.kind)
         var low: u64 = wrap(one.low & all)
         var high: u64 = wrap((one.low + one.span) & all)
-        if is_folded {
-          // What the code takes is what is stored, and 0, which is `none`, beside what stands for the values. One range
-          // says both only where those begin at 1: a wider one would let a use hand over what is no value.
-          let least = Domains.stored(one, one.low) & all
-          if least != 1 { return false }
-          let top: u256 = wrap(least + one.span)
-          if top >= all { continue }
-          low = 0
-          high = wrap(top)
+        if let pattern = one.pattern {
+          // What the code takes is a value or the pattern of `none`. One range says both only where the pattern stands
+          // right beside the values: a wider one would let a use hand over what is no value.
+          let none_bits = u256(pattern)
+          let past: u256 = wrap(one.low + one.span + 1)
+          let ahead: u256 = wrap(one.low - 1)
+          let is_above = past & all == none_bits
+          let is_below = low != 0 and ahead & all == none_bits
+          if is_above and is_below { continue }
+          if is_above { high = wrap(none_bits) } else if is_below { low = wrap(none_bits) } else { return false }
         }
         room.push(&bounds, Bounded(param = nth, low = low, high = high))
       }
@@ -270,13 +270,6 @@ positional fn limits_uses(
   }
   c.bounds = bounds.used()
   return true
-}
-
-// Whether [one] is the value of a `T?` that is one number: the item among [items] that says whether it is there has no
-// byte of its own.
-positional fn is_sole(items: [Domains.Item], one: Domains.Item) -> bool {
-  let presence = items[one.tag] else { return false }
-  return presence.at == nowhere
 }
 
 // The bits of a number of [kind] in memory.
@@ -401,17 +394,12 @@ positional fn list_limits(room: &Supplies.Supply, c: &Claim) {
     if one.closed { limit.known = one.known.view(i.known.used()) else [] }
     // What says which others have to be named for the limit to count.
     var named = one
-    if is_sole(items, one) {
-      // The lane has what is stored: 0, or a value less the number that its type leaves out. Whether it is there is in
-      // the lane itself, so only what names that says when the limit counts.
+    if let pattern = one.pattern {
+      // The lane has a value or the pattern of `none`. Whether it is there is in the lane itself, so only what names
+      // that says when the limit counts. A `bool` that may be `none` is a byte there.
       named = items[one.tag] else { continue }
-      let all = all_of(one.kind)
-      limit.kind = one.kind.unsigned_of()
-      limit.low = Domains.stored(one, one.low) & all
-      limit.or_none = true
-      let stored = stack(Lists.List(u256))
-      for known in limit.known { room.push(&stored, Domains.stored(one, known) & all) }
-      limit.known = stored.used()
+      if one.kind == .bool { limit.kind = .u8 }
+      limit.or_none = pattern
     }
     let by = stack(Lists.List(BitProofs.Named))
     if not list_named(&i, &room, places.used(), named, &by) { continue }
@@ -870,11 +858,10 @@ positional fn put_input(c: &Claim, room: &Supplies.Supply, lanes: [u256]) {
       if at < lying.at or at - lying.at >= max(lying.kind.bytes(), 1) { continue }
       value = value | ((lanes[k] else 0) << ((8 * (at - lying.at)) & 255))
     }
-    // A lane has what is stored ([Domains.stored]), of which 0 is `none`.
+    // A lane has the value itself, or the pattern of `none`.
     if is_presence {
-      value = if value != 0 then 1 else 0
-    } else if one.gap != 0 {
-      value = wrap(value + u256(one.gap)) & all_of(one.kind)
+      let pattern = lying.pattern else { break }
+      value = if value != u256(pattern) then 1 else 0
     }
     let wide = one.kind.width()
     if wide != 0 and wide < 256 {

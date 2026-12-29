@@ -178,12 +178,11 @@ positional fn since(s: &Opening, first: u32) -> [Part] {
 const held_signed = 1 << 8
 const held_whole = 1 << 9
 
-// The flags of a `shift` of [Migrations], above its two sizes: the number that it reads has a sign, a 0 stays 0, and the
-// number is held between two, which have a sign.
-const shift_extends = 1 << 16
-const shift_stays = 1 << 17
-const shift_holds = 1 << 18
-const shift_ordered = 1 << 19
+// The flags of a `some_or` of [Migrations], above its two sizes: the number that it reads has a sign, and the number is
+// held between two, which have a sign.
+const some_extends = 1 << 16
+const some_holds = 1 << 17
+const some_ordered = 1 << 18
 
 // Where the number of types stands in a descriptor, as [LayoutWriter] writes it.
 const types_at = 20
@@ -302,7 +301,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
 
 // A state with one u32 field x. The table keeps the descriptor that gave it the type.
 const one_field: [u8] = [
-  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 2, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,  // Size and alignment are four.
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 3, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,  // Size and alignment are four.
   2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,  // Two types, root 1, no default runs.
   6, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0,  // u32, then a record with one member.
   1, 0, 'x', 1, 0, 'x', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -411,40 +410,49 @@ positional fn carries(
   return if ran then 0 else nothing
 }
 
-// `T` into a `T?` that is one number, at both ends: a range without 0 stores its numbers as they are, one with 0 stores
-// the number above its low end by one, and a `bool` counts from 1.
+// `T` into a `T?` that is one number: the value is stored as itself, at both ends, also 0 and `false`.
 example {
   let told = stack(Texts.Writer)
-  let after = stack([u8; 1])
+  let after = stack([7u8])
   let from_one = Sample(kind = .n8, low = 1, high = 9)
   let may_one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
   carries(from_one, may_one, false, stack([1u8]), after, &told) == 0 and after[0] == 1
   carries(from_one, may_one, false, stack([9u8]), after, &told) == 0 and after[0] == 9
   let from_zero = Sample(kind = .n8, low = 0, high = 9)
   let may_zero = Sample(kind = .n8, low = 0, high = 9, held = .folded)
-  carries(from_zero, may_zero, false, stack([0u8]), after, &told) == 0 and after[0] == 1
-  carries(from_zero, may_zero, false, stack([9u8]), after, &told) == 0 and after[0] == 10
+  carries(from_zero, may_zero, false, stack([0u8]), after, &told) == 0 and after[0] == 0
+  carries(from_zero, may_zero, false, stack([9u8]), after, &told) == 0 and after[0] == 9
   let truth = Sample(kind = .truth)
   let may_truth = Sample(kind = .truth, held = .folded)
-  carries(truth, may_truth, false, stack([0u8]), after, &told) == 0 and after[0] == 1
-  carries(truth, may_truth, false, stack([1u8]), after, &told) == 0 and after[0] == 2
+  carries(truth, may_truth, false, stack([0u8]), after, &told) == 0 and after[0] == 0
+  carries(truth, may_truth, false, stack([1u8]), after, &told) == 0 and after[0] == 1
 }
 
-// Between two `T?` of one number with other numbers left out and other widths, `none` stays `none` over whatever the
-// new state begins with.
+// Between two `T?` of one number `none` stays `none`: it is copied where both write it the same, and else written as the
+// new one, when a range gains or loses 0 or the width changes. A wider range of the same width changes nothing.
 example {
   let told = stack(Texts.Writer)
   let one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
   let zero = Sample(kind = .n8, low = 0, high = 9, held = .folded)
   let after = stack([7u8])
-  carries(one, zero, false, stack([0u8]), after, &told) == 0 and after[0] == 0
-  carries(one, zero, false, stack([1u8]), after, &told) == 0 and after[0] == 2
-  carries(one, zero, false, stack([9u8]), after, &told) == 0 and after[0] == 10
+  carries(one, zero, false, stack([0u8]), after, &told) == 0 and after[0] == 0xff
+  carries(one, zero, false, stack([1u8]), after, &told) == 0 and after[0] == 1
+  carries(one, zero, false, stack([9u8]), after, &told) == 0 and after[0] == 9
+  let longer = Sample(kind = .n8, low = 0, high = 20, held = .folded)
+  carries(zero, longer, false, stack([0xffu8]), after, &told) == 0 and after[0] == 0xff
+  carries(zero, longer, false, stack([9u8]), after, &told) == 0 and after[0] == 9
   let wide = Sample(kind = .n16, low = 0, high = 300, held = .folded)
   let two = stack([7u8, 7])
-  carries(zero, wide, false, stack([0u8]), two, &told) == 0 and two == stack([0u8, 0])
-  carries(zero, wide, false, stack([10u8]), two, &told) == 0 and two == stack([10u8, 0])
-  carries(one, wide, false, stack([9u8]), two, &told) == 0 and two == stack([10u8, 0])
+  carries(zero, wide, false, stack([0xffu8]), two, &told) == 0 and two == stack([0xffu8, 0xff])
+  carries(zero, wide, false, stack([9u8]), two, &told) == 0 and two == stack([9u8, 0])
+  carries(one, wide, false, stack([0u8]), two, &told) == 0 and two == stack([0xffu8, 0xff])
+  carries(one, Sample(kind = .n16, low = 1, high = 300, held = .folded), false, stack([0u8]), two, &told) == 0
+      and two == stack([0u8, 0])
+  // Of a signed number the least one says `none`, in each width.
+  let small = Sample(kind = .s8, low = 0xfffffffb, high = 5, held = .folded)
+  let large = Sample(kind = .s16, low = 0xfffffffb, high = 5, held = .folded)
+  carries(small, large, false, stack([0x80u8]), two, &told) == 0 and two == stack([0u8, 0x80])
+  carries(small, large, false, stack([0xfbu8]), two, &told) == 0 and two == stack([0xfbu8, 0xff])
 }
 
 // Between a tag and one number, in both directions. A range that takes up its width keeps the tag.
@@ -453,18 +461,21 @@ example {
   let tagged = Sample(kind = .n8, low = 0, high = 255, held = .tagged)
   let folded = Sample(kind = .n16, low = 0, high = 255, held = .folded)
   let two = stack([7u8, 7])
-  carries(tagged, folded, false, stack([0u8, 0]), two, &told) == 0 and two == stack([0u8, 0])
-  carries(tagged, folded, false, stack([1u8, 0]), two, &told) == 0 and two == stack([1u8, 0])
-  carries(tagged, folded, false, stack([1u8, 255]), two, &told) == 0 and two == stack([0u8, 1])
+  carries(tagged, folded, false, stack([0u8, 0]), two, &told) == 0 and two == stack([0xffu8, 0xff])
+  carries(tagged, folded, false, stack([1u8, 0]), two, &told) == 0 and two == stack([0u8, 0])
+  carries(tagged, folded, false, stack([1u8, 255]), two, &told) == 0 and two == stack([255u8, 0])
   let small = Sample(kind = .n8, low = 0, high = 9, held = .folded)
   let whole = Sample(kind = .n8, low = 0, high = 255, held = .tagged)
-  carries(small, whole, false, stack([0u8]), two, &told) == 0 and two == stack([0u8, 0])
-  carries(small, whole, false, stack([1u8]), two, &told) == 0 and two == stack([1u8, 0])
-  carries(small, whole, false, stack([10u8]), two, &told) == 0 and two == stack([1u8, 9])
+  carries(small, whole, false, stack([0xffu8]), two, &told) == 0 and two == stack([0u8, 0])
+  carries(small, whole, false, stack([0u8]), two, &told) == 0 and two == stack([1u8, 0])
+  carries(small, whole, false, stack([9u8]), two, &told) == 0 and two == stack([1u8, 9])
+  let from_one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
+  carries(from_one, whole, false, stack([0u8]), two, &told) == 0 and two == stack([0u8, 0])
+  carries(from_one, whole, false, stack([3u8]), two, &told) == 0 and two == stack([1u8, 3])
 }
 
 // What the new range does not hold refuses the edit, and in an author's own run is held and told of, while `none` is
-// left as it is. So does a `T?` that loses its `?`.
+// not held. So does a `T?` that loses its `?`.
 example {
   let wide = Sample(kind = .n8, low = 0, high = 20, held = .folded)
   let narrow = Sample(kind = .n8, low = 5, high = 10, held = .folded)
@@ -472,13 +483,14 @@ example {
   let told = stack(Texts.Writer(to = stack([u8; 64])))
   carries(wide, narrow, false, stack([1u8]), after, &told) == 8
   carries(wide, Sample(kind = .n8, low = 0, high = 20), true, stack([1u8]), after, &told) == 8
-  carries(wide, narrow, true, stack([0u8]), after, &told) == 0 and after[0] == 0 and told.used == 0
-  carries(wide, narrow, true, stack([6u8]), after, &told) == 0 and after[0] == 5 and told.used == 0
-  carries(wide, narrow, true, stack([1u8]), after, &told) == 0 and after[0] == 5
+  carries(wide, narrow, true, stack([0xffu8]), after, &told) == 0 and after[0] == 0 and told.used == 0
+  carries(wide, narrow, true, stack([6u8]), after, &told) == 0 and after[0] == 6 and told.used == 0
+  carries(wide, narrow, true, stack([0u8]), after, &told) == 0 and after[0] == 5
   told.to[0..told.used] == "n: 0 held at 5"
 }
 
-// An enum is found by the keys of its variants: a new variant 0 moves what is left out from 0 to all bits, and back.
+// An enum is found by the keys of its variants: a new variant 0 moves `none` from 0 to all bits. One that goes without
+// an heir refuses the edit.
 example {
   let told = stack(Texts.Writer)
   let two = stack([
@@ -493,10 +505,11 @@ example {
   let few = Sample(kind = .n8, variants = two, held = .folded)
   let more = Sample(kind = .n8, variants = three, held = .folded)
   let after = stack([7u8])
-  carries(few, more, false, stack([0u8]), after, &told) == 0 and after[0] == 0
-  carries(few, more, false, stack([1u8]), after, &told) == 0 and after[0] == 2
-  carries(few, more, false, stack([2u8]), after, &told) == 0 and after[0] == 3
-  carries(Sample(kind = .n8, low = 1, variants = two), more, false, stack([2u8]), after, &told) == 0 and after[0] == 3
+  carries(few, more, false, stack([0u8]), after, &told) == 0 and after[0] == 0xff
+  carries(few, more, false, stack([1u8]), after, &told) == 0 and after[0] == 1
+  carries(few, more, false, stack([2u8]), after, &told) == 0 and after[0] == 2
+  carries(Sample(kind = .n8, low = 1, variants = two), more, false, stack([2u8]), after, &told) == 0 and after[0] == 2
+  carries(more, few, false, stack([0xffu8]), after, &told) == 7
 }
 
 // The number of [pools]: two types have the same one only if they hold the same pools in the same order.
@@ -997,24 +1010,10 @@ positional fn stuck(w: &Work, o: Value, n: Value) -> bool {
 
 // ---- Optional values
 
-// What is added to a stored number of the `T?` [of], which is one number, to get the number of `T`: what `T?` leaves out
-// ([Measures.range_gap], [Measures.enum_gap], [Measures.truth_gap]), with its sign in all the bits above it.
-positional fn offset(w: &Work, of: Type) -> u256 {
-  let some = named(of.parts, "some") else { return 0 }
-  let held = w.type(some.of)
-  let bytes: u32 in 1..=16 = held.bytes else { return 0 }
-  if held.form == .names {
-    let all = Measures.mask(bytes = bytes)
-    let has_zero = any(for v in held.all { u128(v.number) & all == 0 })
-    let has_top = any(for v in held.all { u128(v.number) & all == all })
-    let gap = Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top) else 0
-    return if gap == 0 then 0 else greatest(u256)
-  }
-  if held.bounds == "" { return if held.whole == .bool then greatest(u256) else 0 }
-  let ends = ends_of(held)
-  let gap = Measures.range_gap(bytes = bytes, low = wrap(ends.low), high = wrap(ends.high)) else 0
-  // Where it is not 0 it is one below the low end.
-  return if gap == 0 then 0 else wrap(ends.low - 1)
+// The bits that say `none` in the `T?` [of], which is one number.
+fn none_of(of: Type) -> u128 {
+  let part = of.own[wrap(length(of.own) - 1)] else { return 0 }
+  return Layouts.none_pattern(types = of.own, text = of.text, part = part) else 0
 }
 
 // Carries [o] into [n], a `T?`, where [o] is no optional or one of the two is one number. `none` stays `none`, and what
@@ -1022,11 +1021,9 @@ positional fn offset(w: &Work, of: Type) -> u256 {
 positional fn optional(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
   let some = named(now.parts, "some") else { return false }
   let held = w.type(some.of)
-  let to_off = if now.folded then w.offset(now) else 0
   if was.form != .optional {
-    if now.folded {
-      return w.carried(o, was, n, held, to_off, Stored(off = 0, is_optional = false)) or w.stuck(o, n)
-    }
+    // One number holds a value as itself.
+    if now.folded { return w.payload_over(o, was, n.inside(some.of, 0), held) or w.stuck(o, n) }
     // The tag and what the payload begins as go first, and then what there was.
     w.begin_variant(n, now, some)
     return w.value(o, n.inside(some.of, now.room))
@@ -1034,70 +1031,69 @@ positional fn optional(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bo
   let some_was = named(was.parts, "some") else { return false }
   let held_was = w.type(some_was.of)
   if not was.folded {
-    // A tag says whether there is one, and the payload is carried into the number. `none` is zeros.
-    w.zeros(n, now.bytes)
+    // From a tag into one number: `none` first, over which the payload is carried where the tag says that there is one.
+    w.put_number(n.at, u256(none_of(now)), now.bytes)
     let head = w.unless(o, was, some_was)
     let from = payload(o, was, some_was)
-    if not w.carried(from, held_was, n, held, to_off, Stored(off = 0, is_optional = false)) and not w.stuck(o, n) {
-      return false
-    }
+    if not w.payload_over(from, held_was, n.inside(some.of, 0), held) and not w.stuck(o, n) { return false }
     w.finish(head)
     return true
   }
-  let had = Stored(off = w.offset(was), is_optional = true)
-  if now.folded { return w.carried(o, held_was, n, held, to_off, had) or w.stuck(o, n) }
+  let old = none_of(was)
+  if now.folded {
+    return w.folded_over(o, held_was, old, n.inside(some.of, 0), held, none_of(now)) or w.stuck(o, n)
+  }
   // Into a tag and a payload. The number is carried, and then a `none` is made of zeros.
   w.begin_variant(n, now, some)
-  if not w.carried(o, held_was, n.inside(some.of, now.room), held, 0, had) { return w.stuck(o, n) }
+  if not w.folded_over(o, held_was, old, n.inside(some.of, now.room), held, 0) { return w.stuck(o, n) }
   if was.bytes <= 8 {
-    let head = w.head(.unless, [o.at, was.bytes, 0, 0, 0])
+    let head = w.head(.unless, [o.at, was.bytes, wrap(u32(old)), wrap(u32(old >> 32)), 0])
     w.zeros(n, now.bytes)
     w.finish(head)
     return true
   }
   // No step compares 16 bytes, so both halves are asked.
-  let low = w.head(.unless, [o.at, 8, 0, 0, 0])
-  let high = w.head(.unless, [wrap(o.at + 8), 8, 0, 0, 0])
+  let low = w.head(.unless, [o.at, 8, wrap(u32(old)), wrap(u32(old >> 32)), 0])
+  let high = w.head(.unless, [wrap(o.at + 8), 8, wrap(u32(old >> 64)), wrap(u32(old >> 96)), 0])
   w.zeros(n, now.bytes)
   w.finish(high)
   w.finish(low)
   return true
 }
 
-// How the number that is carried lies before: what is added to it to get the number of its type, and whether 0 is `none`.
-struct Stored { off: u256 is_optional: bool }
+// Carries the value at [o], of the type [q], to [n], where one of the type [p] lies, as `T` is carried. Returns `false`
+// where no step can, or if the edit is refused.
+positional fn payload_over(w: &Work, o: Value, q: Type, n: Value, p: Type) -> bool {
+  if q.form == .names and p.form == .names { return w.names(o, q, n, p) }
+  return q.lanes == 1 and p.lanes == 1 and w.numbers(o, q, n, p, 1)
+}
 
 positional fn zeros(w: &Work, n: Value, bytes: u32) {
   w.step(.put, [n.at])
   w.bytes_out(w.supply.zeros(bytes))
 }
 
-// Writes the [number] of [bytes] bytes to [at], behind a tag that says `some` where [tagged] is not 0: it is the bytes
-// of the whole value then, in which the number lies [tagged] bytes in.
-positional fn put_number(w: &Work, at: u32, number: u256, bytes: u32, tagged: u32, total: u32) {
-  let image: &[u8] = w.supply.zeros(if tagged == 0 then bytes else total)
-  if tagged != 0 { if let tag = &image[0] { tag = 1 } }
+// Writes the [number] of [bytes] bytes to [at].
+positional fn put_number(w: &Work, at: u32, number: u256, bytes: u32) {
   let digits = stack([u8; 32])
   store(u256, digits, number)
-  if let held = &image[tagged..] { Views.copy(to = held, from = digits[0..min(bytes, 32)]) else { return } }
   w.step(.put, [at])
-  w.bytes_out(image)
+  w.bytes_out(digits[0..min(bytes, 32)])
 }
 
-// Carries the number at [o], of the type [q] and lying as [had] says, to [n], where a value of the type [p] is stored as
-// its number less [to_off]. [n] is the place of a `T?` that is one number, or of a payload. Returns `false` where no
-// step can, or if the edit is refused.
-positional fn carried(
+// Carries [o], a `T?` of one number whose `none` is [old] and whose values are of [q], to [n], where a value of [p] lies
+// and `none` is written as [new]. Returns `false` where no step can, or if the edit is refused.
+positional fn folded_over(
   w: &Work,
   o: Value,
   q: Type,
+  old: u128,
   n: Value,
   p: Type,
-  to_off: u256,
-  had: Stored,
+  new: u128,
 ) -> bool {
   if w.to.refused != 0 { return false }
-  if q.form == .names and p.form == .names { return w.variants_over(o, q, n, p, to_off, had) }
+  if q.form == .names and p.form == .names { return w.variants_over(o, q, old, n, p, new) }
   if q.lanes != 1 or p.lanes != 1 { return false }
   let from = q.whole
   let to = p.whole
@@ -1107,28 +1103,26 @@ positional fn carried(
   if held and not w.cuts { return false }
   let source = from.bytes()
   let size = to.bytes()
-  // A number is stored as itself, or as how far it lies above one that its type leaves out, which has no sign.
-  let extends = had.off == 0 and is_signed(from)
-  if had.off == to_off and not held {
+  // Where `none` is written the same in both, it is carried like a value. In two widths only 0 is the same.
+  if old == new and not held {
     if source == size {
       w.copy(o, 0, n, 0, size)
     } else {
-      let act: Migrations.Act = if extends then .sext else .zext
+      let act: Migrations.Act = if is_signed(from) then .sext else .zext
       w.step(act, [o.at, n.at, 1, source | (size << 8)])
     }
     return true
   }
   let how = source
       | (size << 8)
-      | (if extends then shift_extends else 0)
-      | (if had.is_optional then shift_stays else 0)
-      | (if held then shift_holds else 0)
-      | (if is_signed(to) then shift_ordered else 0)
-  w.step(.shift, [o.at, n.at, 1, how])
+      | (if is_signed(from) then some_extends else 0)
+      | (if held then some_holds else 0)
+      | (if is_signed(to) then some_ordered else 0)
+  w.step(.some_or, [o.at, n.at, 1, how])
   let digits = stack([u8; 32])
-  store(u256, digits, had.off)
+  store(u256, digits, u256(old))
   w.put(&w.to.program, digits)
-  store(u256, digits, to_off)
+  store(u256, digits, u256(new))
   w.put(&w.to.program, digits)
   if held {
     let ends = ends_of(p)
@@ -1148,12 +1142,12 @@ positional fn variants_over(
   w: &Work,
   o: Value,
   q: Type,
+  old: u128,
   n: Value,
   p: Type,
-  to_off: u256,
-  had: Stored,
+  new: u128,
 ) -> bool {
-  var alike = q.whole == p.whole and had.off == to_off
+  var alike = q.whole == p.whole and old == new
   for v in q.all {
     let to = heir(p.parts, v.key) else {
       let say = "Variant `@` has no successor. Keep it or add `from $` to its successor."
@@ -1168,16 +1162,13 @@ positional fn variants_over(
     return true
   }
   let bytes = min(q.whole.bytes(), 8)
-  // What is `none`, and what no variant has, stays zeros.
-  w.zeros(n, size)
+  // `none` first, which also stays where the number is one that no variant has.
+  w.put_number(n.at, u256(new), size)
   for v in q.all {
     let to = heir(p.parts, v.key) else { return false }
-    let stored: u64 = wrap(u256(v.number) - had.off)
-    let number = stored & Bits.low_mask(count = bytes * 8)
-    // A retired number that would be stored as 0 is read as `none`.
-    if had.is_optional and number == 0 { continue }
+    let number: u64 = v.number & Bits.low_mask(count = bytes * 8)
     let head = w.head(.unless, [o.at, bytes, wrap(number), number >> 32, 0])
-    w.put_number(n.at, wrap(u256(to.number) - to_off), size, 0, 0)
+    w.put_number(n.at, u256(to.number), size)
     w.finish(head)
   }
   return true

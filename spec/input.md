@@ -152,12 +152,13 @@ For a field of type `T` and alignment `a`, [`_world`](layout.md#6-the-world-aren
 ```
 0                 D    sender       (the world that the port is bound to, zero for none)
 32                u64  sender_tick  (0 before the first sample)
-round(40, a)      T?   record       (`none` before the first sample, which is zeros)
+round(40, a)      T?   record       (`none` before the first sample)
 ```
 
 The record has the [folded form or a tag](layout.md#2-sizes-and-alignment), as the layout of the world says. A sample
 carries the bytes of a `T`, and the node writes them as that form has them: as the one number, or behind the tag, a
-bytes further on.
+bytes further on. Where the record is one number, its `none` is a pattern that is not always zeros, and the node writes
+it where it clears a record. A sample that is that pattern, or no value of `T`, is refused.
 
 ### Asking for a function
 
@@ -180,8 +181,9 @@ The row of a [script](lang.md#ports), which answers when it returns, has a `bool
 `Q` is a struct of the function's parameters after `&State` without the `asker`, and
 `R` its result. Without parameters or a result that member is absent, and its bytes in
 the input are empty. `R?` of a `bool`, of an enum or of a number with a range can be
-[one number](layout.md#2-sizes-and-alignment), and zeros are `none` in either form. A question or an answer in the input
-is there, so where it has bytes, not all are zero.
+[one number](layout.md#2-sizes-and-alignment), whose `none` is zero or a fixed pattern. With a tag, zeros are `none`.
+The node writes `none` where it clears an answer. A question or an answer in the input is there, so where it has bytes,
+they are not `none`.
 
 The question number is the tick that asked it. It grows even across removal and
 redeclaration of a port.
@@ -538,8 +540,9 @@ input. If no world claims the player, repeat initial assignment with
 3. On `true` or a present `T?`, the deciding world sets the incremented mark
    immediately and reads the device from its next tick. The asker loses it
    on delivery. On `false` or `none`, the player stays with the asker. The node reads this from what the function gives
-   in its [folded form or behind its tag](layout.md#2-sizes-and-alignment): a `bool` is stored as 1 or 2, and a `T?`
-   that the function gives is there where any of its bytes is not zero.
+   in its [folded form or behind its tag](layout.md#2-sizes-and-alignment): `true` is 1, a `T?` that is one number is
+   there where it is not its pattern, and one with a tag where the tag is not 0. Bytes that are no value of the answer
+   take nobody.
 
 The place stays occupied until another transfer. When all places are
 taken, the node answers `false` or `none` without calling the world.
