@@ -269,7 +269,10 @@ positional fn ask_for(b: &Book, m: &Shell.Shell, g: &Gathering, library: &Shelf,
   // Of who implements an interface the first one is meant.
   let pages = (b.facts.facts[there] else SourceFacts.Facts()).pages
   if not any(for one in pages { one.is_interface and one.name == name }) { return }
-  for at in g.own.files.used() {
+  let listed = g.own.names.ids()
+  for k in 0..listed.count {
+    let which = listed.get_run(k) else { break }
+    let at = g.own.files.get_beside(which) else { continue }
     if any(for one in (b.facts.facts[at] else SourceFacts.Facts()).pages { one.implements == name }) {
       bring(&m, &g, at)
       return

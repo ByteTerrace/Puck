@@ -362,7 +362,7 @@ property(steps: [u8x2; 64]) {
     } else if kind == 4 {
       if let own = table.row(one) {
         is_there and length(own) == 1
-        own[0] = wrap(value + 1000) else { return false }
+        own[0] = wrap(value + 1000)
         model.set(index = place, item = wrap(value + 1000))
       } else {
         not is_there
@@ -441,7 +441,7 @@ example {
 
 // ---- Beside
 
-fn number_of(id: I?) -> u32 where I in id {
+positional fn number_of(id: I?) -> u32 where I in id {
   let one = id else { return 0 }
   return one.number
 }
@@ -546,7 +546,7 @@ example {
   beside.follow(table = &table, from = &arena.source) and beside.get_beside(first) == 1
   let own = beside.row_beside(second) else { return false }
   length(own) == 1
-  own[0] = 2 else { return false }
+  own[0] = 2
   beside.get_beside(second) == 2
   table.clear()
   beside.follow(table = &table, from = &arena.source) and beside.count_beside() == 0 and beside.covered == none
@@ -828,7 +828,7 @@ property(steps: [u8x2; 64]) {
       0, 1 {
         if place < 200 {
           set.add(one) == not was
-          flags[place] = true else { return false }
+          flags[place] = true
         } else {
           set.add(one) == none
         }
@@ -836,14 +836,14 @@ property(steps: [u8x2; 64]) {
       2 {
         if place < 130 {
           other.add(one) == not had
-          others[place] = true else { return false }
+          others[place] = true
         } else {
           other.add(one) == none
         }
       }
       3 {
         set.remove(one) == was
-        if place < 200 { flags[place] = false else { return false } }
+        if place < 200 { flags[place] = false }
       }
       4 {
         set.union_with(&other)
