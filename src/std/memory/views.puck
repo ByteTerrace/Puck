@@ -230,6 +230,13 @@ workload long(n: u32 in 1000..=1024) {
   copy_items(to = stack([u32; 1024]), from = stack([u32; 1024])[0..n])
 }
 
+// A prime, so that bytes which count up to it do not repeat in step with any width of a lane.
+const period: u64 = 251
+// Past twice the 64 lanes that a register of 64 bytes has, and lengths on both sides of each width.
+const most_apart: u32 = 130
+const tried_lengths: [u32] = [0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200]
+const longest_moved: u32 = tried_lengths[length(tried_lengths) - 1]
+
 /// Copies [count] elements in [items] from [from] to [to] as they were on entry, even on overlap. Takes at most linear
 /// time in [count]. Returns `false` without writing if either range is outside [items] or [count] is negative. An empty
 /// range may start just past the last element.
@@ -283,13 +290,6 @@ example {
   not copy_within(items = bytes, to = 4294967296, from = 0, count = 1)
   bytes[..] == "abcdd"
 }
-
-// A prime, so that bytes which count up to it do not repeat in step with any width of a lane.
-const period: u64 = 251
-// Past twice the 64 lanes that a register of 64 bytes has, and lengths on both sides of each width.
-const most_apart: u32 = 130
-const tried_lengths: [u32] = [0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200]
-const longest_moved: u32 = tried_lengths[length(tried_lengths) - 1]
 
 // Bytes, up and down by every distance.
 property(which: u32 in 0..length(tried_lengths)) {
