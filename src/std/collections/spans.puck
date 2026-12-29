@@ -24,8 +24,8 @@
 /// [Graphs] groups edges by source this way. Use [Lists.List] for groups that grow independently.
 module Spans
 
-/// The [count] elements starting at zero-based index [at]. Both fields are in elements of the view you pass. The
-/// default span is empty at zero. Two empty spans at different positions compare unequal.
+/// A span names [count] consecutive elements starting at zero-based index [at]. Both fields are in elements of the view
+/// you pass. The default span is empty at zero. Two empty spans at different positions compare unequal.
 export struct Span { at: u32 = 0 count: u32 = 0 }
 
 // The workloads look up short groups of indices in one list. Leave room for a whole group at every start.
@@ -47,8 +47,8 @@ export fn end(span: Span) -> u32 { return sat(u32(past(span.at, span.count))) }
 
 workload(at: u32 in 0..=last_start, n: u32 in 0..=group) { end(span = Span(at = at, count = n)) }
 
-/// Tests whether the absolute index [place] belongs to [span], even for a span that extends beyond the largest possible
-/// list. No list is checked. The largest `u32` can belong to such a span.
+/// Returns whether the absolute index [place] belongs to [span], even for a span that extends beyond the largest
+/// possible list. No list is checked. The largest `u32` can belong to such a span.
 export fn contains(span: Span, place: u32) -> bool {
   // In 64 bits a negative difference wraps above every possible count. In 32 bits it could look like a member.
   return wrap(u64(place) - span.at) < span.count
@@ -58,8 +58,8 @@ workload(at: u32 in 0..=last_start, n: u32 in 0..=group, offset: u32 in 0..group
   contains(span = Span(at = at, count = n), place = at + offset)
 }
 
-/// Returns a read-only view of all the elements, or `none` if either boundary lies beyond [items]. An empty span at the
-/// end fits. Pass the used portion of a list so a span cannot reach into its spare slots.
+/// Returns a read-only view of all the elements, or `none` if either boundary extends beyond [items]. An empty span at
+/// the end fits. Pass the used portion of a list so a span cannot reach into its spare slots.
 export fn view(span: Span, items: [T]) -> [T]? where T in any {
   return items[span.at..past(span.at, span.count)] else none
 }
@@ -68,7 +68,7 @@ workload(at: u32 in 0..=last_start, n: u32 in 0..=group, used: u32 in least_used
   view(span = Span(at = at, count = n), items = stack([u32; capacity])[0..used])
 }
 
-/// Returns a writable view of all the elements, or `none` if either boundary lies beyond [items], as [view] does.
+/// Returns a writable view of all the elements, or `none` if either boundary extends beyond [items], as [view] does.
 /// Writes change [items] in place.
 export fn writable_view(span: Span, items: &[T]) -> &[T]? where T in any {
   return items[span.at..past(span.at, span.count)] else none
