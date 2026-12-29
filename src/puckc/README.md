@@ -29,6 +29,12 @@ A platform selects the system. An ISA selects the instructions. Native `--isa ba
 and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For example, compare
 `run <path> --platform web` with `run <path> --platform web --isa upper`.
 `check <path> --platform web` adds WebAssembly trials to the native ones.
+`check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
+together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
+`net-page`, `tools`, `trials`, `worlds` and `worlds-fall`. [Systems](systems.puck) says what each is made of. Every Puck
+file under `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a
+new module name that another file of the program has in another program. The check of a program runs the tests of its
+files on the machine of the check, also of those for another system: they cannot call a system.
 
 Put the command first. Each option value occupies a separate word. Quote a value with spaces.
 Use `--and` between complete programs or `--root <file>` with search directories for one program.
@@ -486,6 +492,11 @@ one, which is needed where the name is no number. The landing keeps its results 
 worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
 [seed](../../bootstrap/seed/README.md), so run it whole on the machine that is meant for that. `--seed-by <compiler>`
 makes the first seed with another compiler than the one in the checkout.
+
+The group `own` checks the program `puckc`, `programs` each other program of `check --program`, and `covered` holds the
+Puck files that Git has under `src`, `tools` and `tests` to those programs. A file in no program makes the landing `BAD`
+and is named, unless [the list](landings.puck) of those that no check takes on the machine of a landing has it with why.
+The list is empty.
 
 The groups are [a table](landings.puck): the name of each, when it runs and on how many cores, what it runs, what it
 keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone. The seed that
