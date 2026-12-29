@@ -305,7 +305,7 @@ state {
   // The same for a run without a clock ([may_start]).
   shortage: Shortage = .none
   shortage_at: u64 = 0         // The value of [instants] when it came to that.
-  has_begun: bool = false      // Such a run has asked the worker for a world since [attend] began.
+  has_begun: bool = false      // No more starts this turn of [attend], even from the console.
   played: bool = false             // True once a world has ticked in this run.
   ticking: [u32 in 0..worlds_most; worlds_most] = 0  // The worlds that are due at an instant.
   turns: [Turn; worlds_most] = 0  // Room to put worlds in order, for the thread that ticks.
@@ -2230,11 +2230,20 @@ positional fn serve_operation(
   for _ in 0..Consoles.steps_most {
     if o.at >= o.asked { break }
     if o.cancels != 0 {
+      if o.is_begun and step_at(i).act == .capture {
+        o.is_begun = false
+        drop_still(host, &node, &d)
+      }
       close_steps(&node, &o, &room, "somebody ended the operation")
       break
     }
     let step = step_at(i)
-    if not serve_step(host, &node, &d, &o, &room, step, i, now) { return false }
+    // The pin holds this place even if the world has left the front or begun to leave the table.
+    if o.is_begun and step.act == .capture {
+      if not serve_capture(host, &node, &o, &room, step, node.still_world) { return false }
+    } else if not serve_step(host, &node, &d, &o, &room, step, i, now) {
+      return false
+    }
     o.at = min(sat(o.at + step_bytes(&o, &room)), o.asked)
     o.is_begun = false
     o.is_posed = false
@@ -4450,8 +4459,7 @@ fn due_at(node: &State, i: u32 in 0..worlds_most, at: u64) {
 
 // Lets go the worlds whose question has its answer or was withdrawn, and starts one for each open question that has none.
 // Only the worlds in [node.starting] can have such a question: they ticked since, or a question of theirs still waits.
-// Returns false while a run of a given number of ticks must wait for the worker, so that every run of a seed has its
-// worlds at the same ticks.
+// Takes console questions too. Returns false while a run without a clock has places to settle before its next instant.
 positional fn attend(host: Host, node: &State, now: u64) -> bool {
   node.link()
   if node.settled != node.linked {
@@ -4506,8 +4514,16 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
   }
   // Without a clock a world starts only once the one before is there and all that are over are gone. Else it would be a
   // matter of luck which of them find room.
-  if is_timeless() {
-    if node.is_unsettled() { return false }
+  let fixed = is_timeless()
+  if fixed {
+    if node.is_unsettled() {
+      // [collect] cannot return a place pinned for a picture until the console takes it.
+      if node.still_slot != 0 and node.going.contains(node.still_world) {
+        node.has_begun = true      // Keep console questions from starting a world before the return.
+        serve_console(host, &node, now)
+      }
+      return false
+    }
     node.has_begun = false
     let _ = may_start(host, &node, now)      // Also if the question that found no room is there no more.
   }
@@ -4523,7 +4539,9 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
       }
     }
   }
-  return not is_timeless() or not (node.is_unsettled() or node.shortage == .found or node.shortage == .saving)
+  // Only [begin_world] can have added a place since [is_unsettled]. Console questions can start one too.
+  if not fixed or not node.has_begun { serve_console(host, &node, now) }
+  return not fixed or not (node.has_begun or node.shortage == .found or node.shortage == .saving)
 }
 
 // Puts the worlds to sleep of whose family ports start worlds now, and wakes the others. Frames show the first world that
@@ -4560,7 +4578,11 @@ positional fn settle_patterns(host: Host, node: &State) {
   if count == 0 { homes[0] = played else { return } }
   node.homes = homes
   if stands_beside() and count != node.beside { node.put_beside(count) }
-  node.show_first()
+  // [find_players] can be an instant away. Showing a departed player's place again could keep
+  // frames watching the very world whose release that instant needs.
+  let way: u32 in 0..Players.ways = node.connected.focus.main_world() else { return }
+  let first = &node.players.places[Players.player_in(0, way)]
+  node.front = if first.mark != 0 and node.has_player(&first) then node.shown_by(way) else homes[way]
 }
 
 // Shows the first [count] homes as parts of the window. As long as nothing draws several of them, the one in the main place
@@ -4596,12 +4618,11 @@ enum Shortage {
   lasting     // There is none in this instant.
 }
 
-// Returns true if a question may start a world now. By the clock that is so again a while after there was no room for one. A
-// run without a clock has to have the same worlds at the same ticks each time, but it is the clock that says when a save
-// puts away what rests. So it has one save made at once, tries again, and leaves the rest to the next instant.
+// By the clock, retry a while after a shortage. Without a clock, request one save to put away what rests,
+// try again and leave the rest to the next instant.
 positional fn may_start(host: Host, node: &State, now: u64) -> bool {
   if not is_timeless() { return now >= node.retry and load_acquire(u32, address(node.edit_waits)) == 0 }
-  if node.has_begun { return false }      // The worker may be about to say that there is no room.
+  if node.has_begun { return false }
   let is_past = node.shortage == .retried or node.shortage == .lasting
   if is_past and node.shortage_at != node.instants { node.shortage = .none }
   if node.shortage == .found {
@@ -4656,13 +4677,7 @@ positional fn is_unsettled(node: &State) -> bool {
     // Only [free_gone] sets gone, for places the index still holds. Wait too if a save just returned one.
     if node.worlds[at].standing() != .gone or node.saver.finished.contains(at) { return true }
   }
-  next = 0
-  for _ in 0..worlds_most {
-    let at = node.coming.first_from(next) else { break }
-    next = at + 1
-    if node.worlds[at].row == 0 { return true }
-  }
-  return false
+  return not node.coming.is_empty()
 }
 
 // Returns true if the question that started w is still open, as far as the world that asked is here to tell, or if w has a
@@ -4948,7 +4963,6 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     mend(host, &node)
     switch_together(host, &node)
     if not attend(host, &node, now) { return never }
-    serve_console(host, &node, now)
     if node.control != .run or (node.paused and node.stepped == 0) { return never }
     let next = node.next_instant()
     if next == never { return never }
@@ -5015,6 +5029,9 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
       stop(host = host, node = &node)
       return 0
     }
+    // Save a failed tick before another instant can put a different set of worlds in the index.
+    // How many instants fit in this turn can depend on when the worker rang.
+    if node.saver.at == 0 and is_timeless() { return 0 }
   }
   // Neither a counted run nor a step waits for a clock. The host only gets a turn in between.
   if ticks != 0 or node.stepped != 0 { return 0 }
@@ -5135,7 +5152,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
     }
     // The failure may have arrived between the first look and the handoff of the world.
     if load_acquire(u32, address(w.failure_length)) != 0 { report_stop(host, &node, &w) }
-    say_left(host, &node, &w)
+    say_left(host, &w)
     clear_out(host, &node, &w)
     // Remove even a call that came while we were already busy. Once finished contains i, the tick
     // thread can give the place to another world before we even ring.
@@ -6074,7 +6091,7 @@ positional fn save_last(host: Host, node: &State) {
     next = at + 1
     let w = &node.worlds[at]
     if node.is_over(&w) {
-      if w.standing() == .leaving { say_left(host, &node, &w) }      // The worker has ended before it took it away.
+      if w.standing() == .leaving { say_left(host, &w) }      // The worker has ended before it took it away.
       continue
     }
     keep_replay(host, &w)
@@ -6099,14 +6116,12 @@ positional fn say_unticked(host: Host, w: &World) {
 
 // Says what w, which leaves the run, held at its last tick. It then leaves the index, and what the worlds of a name hold
 // is said over all that began, so this record is all that is left of it (`spec/input.md` §11).
-positional fn say_left(host: Host, node: &State, w: &World) {
-  if not w.had_state or w.damaged { return }      // Once it leaves, it [has_state] no more.
+positional fn say_left(host: Host, w: &World) {
+  if not w.had_state or w.damaged { return }
   if w.tick == 0 {
     say_unticked(host, &w)
     return
   }
-  let _ = copied(host, &node)      // The save under way hashes the state too.
-  w.freshen()
   let id = stack(Texts.Writer(to = stack([u8; 64])))
   id.write_hex(w.id)
   let out = stack([u8; 16])
@@ -6115,7 +6130,20 @@ positional fn say_left(host: Host, node: &State, w: &World) {
   let held = stack(Texts.Writer(to = stack([u8; 32])))
   held.write_hex(out)
   let state = stack(Texts.Writer(to = stack([u8; 32])))
-  state.write_hex(w.hash)
+  // [freshen] would keep changed pages in the saves pool. Once w leaves, [save_play] can give
+  // that room to another world while this worker is still hashing.
+  if w.late.count != 0 {
+    Fingerprints.of_state(
+      world = w.id,
+      t = w.tick,
+      rules = w.generations[w.current].rules,
+      arena = w.state_of(),
+      out = out,
+    )
+    state.write_hex(out)
+  } else {
+    state.write_hex(w.hash)
+  }
   log_record(
     host,
     RunRecords.Record(
@@ -6296,22 +6324,25 @@ positional fn savable(w: &World) -> bool {
       and Snapshots.room(bytes = w.generations[w.current].arena) <= w.save_room
 }
 
-// Begins to copy every savable world into the saves pool when a save is due; returns the next due time (ns) or never.
-// All copies are of one instant: a world that resumes must not remember an answer that the other world has yet to give. A
-// world that is gone leaves the index with the same save.
-// While saver.word != 0, save_thread owns the saver and the worlds' saved, unsaved, and from fields.
+// Begins to copy every savable world into the saves pool when a save is due. Returns the next due time (ns) or never.
+// All copies are of one instant. A world that resumes must not remember an answer that the other world has yet to give.
+// While saver.word != 0, the save thread owns the entries and their worlds' saved, unsaved and from fields.
 positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
   if load_acquire(u32, address(node.agreed)) == 0 { return never }
   if load_acquire(u32, address(node.saver.word)) != save_free { return never }  // save_thread rings when done.
   if node.saver.at > now { return node.saver.at }
   node.saver.at = next_save(now = now, timeless = is_timeless())
   if node.saver.absent { return never }
+  // The pool is packed anew. A world that leaves never uses its copy again ([say_left]). Its place
+  // can already have another world, which starts with no copy and may still be preparing.
+  for k in 0..node.saver.count {
+    let one = &node.saver.saves[k]
+    let w = &node.worlds[one.place]
+    if one.state != 0 and w.has_state() and w.copying.to == one.state { w.copying.retire() }
+  }
   node.saver.count = 0
   BitWords.clear(of = node.saver.in_save)
   node.add_gone()
-  // The copies of this save go where those of the last one lie. A world that is not in it would else go on to keep its
-  // pages there.
-  for at in 0..worlds_most { if node.used.contains(at) { node.worlds[at].copying.retire() } }
   var to = ptr(saves().at)
   var next: u32 = 0
   for _ in 0..worlds_most {
@@ -6375,10 +6406,10 @@ positional fn agree(host: Host, node: &State) {
     let at = node.coming.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    // A world that retries a busy file delays the others only while one of them may have to go back with the other, and in
-    // a run of a given number of ticks, which counts for all.
+    // A late boot world could change which places are free at the first question of a counted run or text replay.
+    // By the clock it delays the others only while one of them may have to go back with another.
     if w.candidate_state() == .ready { continue }
-    if w.until == 0 or counted() != 0 or node.has_started(&w) or w.may_go_back(fell != none) { return }
+    if w.until == 0 or is_timeless() or node.has_started(&w) or w.may_go_back(fell != none) { return }
   }
   if let i = fell {
     let to = &node.worlds[i]
@@ -6468,6 +6499,8 @@ positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
 // edit claims [Places.editing] until it settles, no question can claim [Places.seating]. A start that claimed it first
 // completes before [offers] takes the edit, so its world gets the offer too.
 positional fn follow(host: Host, node: &State) {
+  // Only this worker can prepare a new start. Once ready it is in switching until [activate]
+  // publishes its state, even after [become] clears coming. A refusal gets no offer.
   let is_free = node.coming.is_empty()
       and node.switching.is_empty()
       and node.called.is_empty()

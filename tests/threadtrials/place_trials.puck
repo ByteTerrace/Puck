@@ -195,8 +195,34 @@ export fn end_edit(t: &EditTrial) -> [u8] {
 fn edit_work(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[EditTrial], seat.shared, 1)[0]
+  // Stop the first start twice after the worker's empty scan. First the bit is still absent,
+  // then the start has given up seating but the worker has yet to prepare it.
+  let worker = seat.place == 0
+  let word = address(t.edit_waits)
+  if worker and not t.coming.is_empty() { Crews.wrong(&t.crew, "a place was coming before the first start") }
   Crews.meet(crew = &t.crew)
-  if seat.place == 0 { worker_edit(t = &t) } else { tick_seat(t = &t) }
+  if not worker and not Places.claim_seat(edit_waits = word) { Crews.wrong(&t.crew, "the first start was blocked") }
+  Crews.meet(crew = &t.crew)
+  if worker and Places.claim_edit(edit_waits = word, coming = &t.coming) {
+    Crews.wrong(&t.crew, "an edit passed a start before it reached coming")
+  }
+  Crews.meet(crew = &t.crew)
+  if not worker {
+    t.coming.add(last_place)
+    Places.release_seat(edit_waits = word)
+    if Places.claim_seat(edit_waits = word) { Crews.wrong(&t.crew, "a waiting edit let a second start through") }
+  }
+  Crews.meet(crew = &t.crew)
+  if worker and Places.claim_edit(edit_waits = word, coming = &t.coming) {
+    Crews.wrong(&t.crew, "an edit passed a start still in coming")
+  }
+  Crews.meet(crew = &t.crew)
+  if worker {
+    worker_edit(t = &t)
+  } else {
+    t.coming.remove(last_place)
+    tick_seat(t = &t)
+  }
   Crews.leave(crew = &t.crew)
   return 0
 }

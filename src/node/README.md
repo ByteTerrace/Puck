@@ -31,9 +31,14 @@ again after releasing its places, so a return put off then cannot be missed. In 
 place from `used` last makes it free. The next occupant replaces its link in the chain
 of ids and leaves the state word alone until `seat`. Lost and refused worlds keep their places.
 
+The next save reuses the pool of the last one. Retire a copy only while its world
+still owns it. The worker computes a departing world's digest directly from its
+arena so it never keeps pages in room that another save can already be using.
+
 In a counted run or a text replay, neither a timer nor window focus may decide which place is
-free. These runs save on request (such as a shortage retry or a failed tick), wait for any save
-under way and its returned places in `is_unsettled`, and save at exit when the run keeps saves.
+free. Both settle boot retries before play. A shortage can request a save, and a failed tick
+ends the batch so the save captures that instant. These runs settle any save under way and
+its returned places in `is_unsettled`, and save at exit when the run keeps saves.
 In a run by the clock the minute timer and leaving the window also request saves.
 
 | Candidate | Who moves it here | What happens next |
@@ -81,8 +86,10 @@ instants. It has little stack, so put a value together in the room of the desk. 
 `put_joins` and `put_questions` like that of a port. The answer is read in `collect`. End every open operation before
 the thread returns, or its channel waits for nothing.
 
-A picture pins the snapshot slots of its tick until the frame thread has read it back. That thread draws it
-between two frames.
+A picture pins the snapshot slot of its tick until the frame thread has read it back.
+That thread draws it between two frames. Finish the capture against the pinned world
+even if the window has moved on. The worker needs the pin released before it can
+return the place, so the console still runs while that return holds up an instant.
 
 ## Quit and resume
 
