@@ -591,7 +591,9 @@ and what is asked are the same.
 
 All of that lies in `<out>/cache`, for `link` in `cache` beside what it writes, or in the
 [folder that several trees share](#several-agents-on-one-machine). Any number of commands can use it at once. Every file
-takes the place of the one before in one step and says which compiler made it, which alone reads it. `why` and `check`
+takes the place of the one before in one step and says which compiler made it, which alone reads it. A file that cannot be written, as where
+Windows keeps the one before while another command reads it, is named with the reason, the command goes on, and what it
+would have held is made again. `why` and `check`
 take none of the proofs and code, and every command that is not named here but `check`, `ask`, `rename`, `change`,
 `move` and `edit`, which keep something too, makes all that it needs anew.
 

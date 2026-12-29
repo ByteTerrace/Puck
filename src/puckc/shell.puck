@@ -525,10 +525,12 @@ export positional fn write_program(m: &Shell, path: [u8], bytes: [u8], aside: [u
 }
 
 /// The same for a file of the cache, which says itself whether it is whole, with a digest that who reads it looks at.
-/// So nobody waits until it lies on the disk, or for who reads what is there. If it cannot be written, it is made again
-/// another time.
+/// So nobody waits until it lies on the disk, or for who reads what is there. If it cannot be written, as where Windows
+/// lets nobody take the place of a file that another command reads just then, the command goes on and says so: the one
+/// before stays whole, and what is missing is made again another time.
 export positional fn write_cached(m: &Shell, path: [u8], bytes: [u8]) {
-  if not m.only_reads_cache { let _ = m.placed(path, bytes, false, false, 0, "") }
+  if m.only_reads_cache or m.placed(path, bytes, false, false, 0, "") { return }
+  warn(m.room.joined(["puckc: `", path, "` could not be written, so it is made again next time: ", m.why(), "\n"]))
 }
 
 /// The same for a file that has to be there: it waits for who reads the one before, and returns whether it is written.

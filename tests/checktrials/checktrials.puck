@@ -14,7 +14,7 @@
 /// - Whether a check whose cache never settles tells what is wrong with the sources, and that it did not settle.
 /// - Whether a program that `link` takes from the cache is the one that it makes without it, and whether a `run` into
 ///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
-///   `--cache-fault` the changed byte is found.
+///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -420,6 +420,12 @@ positional fn try_link(r: &Run) {
     "link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-fault"
   ])
   says(&r, "  and `--cache-fault` is found", fault, false, found)
+  // A file where the folder of the cache should be, so nothing can be kept.
+  write(&r, "link/blocked", "")
+  let unkept = stack([
+    "link", source, "--platform", system, "--out-file", out, "--cache-at", path(&r, "link/blocked")
+  ])
+  says(&r, "  and one that cannot keep says so and links", unkept, true, "could not be written")
 }
 
 // The plans of `run`, which the store of one run does not have when the next one has another.
