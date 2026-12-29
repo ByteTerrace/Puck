@@ -1,0 +1,77 @@
+/// Fresh memory of a type whose `none` is not 0 is filled with it. A fill that no load can read is not made, nor is the
+/// room that it would fill. One that is read stays, and a long one goes in lanes.
+// puckc check --passes
+// puckc ask FillsThatNothingReads.known --code lacks "], -1"
+// puckc ask FillsThatNothingReads.known --code lacks "rsp"
+// puckc ask FillsThatNothingReads.kept --code prints "], -1"
+// puckc ask FillsThatNothingReads.long_unread --code lacks "rsp"
+// puckc ask FillsThatNothingReads.long_unread --code lacks "ymm"
+// puckc ask FillsThatNothingReads.long_words --code prints "ymm"
+// puckc ask FillsThatNothingReads.long_bytes --code prints "ymm"
+// puckc ask FillsThatNothingReads.long_halves --code prints "ymm"
+// puckc ask FillsThatNothingReads.long_doubles --code prints "ymm"
+// puckc ask FillsThatNothingReads.long_least --code prints "ymm"
+module FillsThatNothingReads
+
+// The compiler knows what `row[3]` holds, so nothing reads the row.
+fn known() -> u32 {
+  let row = stack([u32 in 0..=9?; 8])
+  return if row[3] == none then 1 else 0
+}
+
+example {
+  known() == 1
+}
+
+// Which element is read is not known, so the fill is made.
+fn kept(k: u32 in 0..8) -> u32 {
+  let row = stack([u32 in 0..=9?; 8])
+  row[0] = 1
+  return row[k] else 7
+}
+
+example {
+  kept(k = 0) == 1 and kept(k = 7) == 7
+}
+
+// A long one that is only written goes too, with the loop that filled it.
+fn long_unread(k: u32 in 0..=9) -> u32 {
+  let row = stack([u32 in 0..=9?; 4096])
+  row[5] = k
+  return k
+}
+
+example {
+  long_unread(k = 4) == 4
+}
+
+fn long_words(k: u32 in 0..64) -> u32 {
+  let row = stack([u32 in 0..=9?; 64])
+  return row[k] else 7
+}
+
+fn long_bytes(k: u32 in 0..4096) -> u8 {
+  let row = stack([u8 in 0..=9?; 4096])
+  return row[k] else 7
+}
+
+fn long_halves(k: u32 in 0..64) -> u16 {
+  let row = stack([u16 in 0..=9?; 64])
+  return row[k] else 7
+}
+
+fn long_doubles(k: u32 in 0..64) -> u64 {
+  let row = stack([u64 in 0..=9?; 64])
+  return row[k] else 7
+}
+
+// The least number of the width, which is not the same in every byte.
+fn long_least(k: u32 in 0..64) -> i32 {
+  let row = stack([i32 in -5..=5?; 64])
+  return row[k] else 7
+}
+
+example {
+  long_words(k = 63) == 7 and long_bytes(k = 4095) == 7 and long_halves(k = 0) == 7
+  long_doubles(k = 33) == 7 and long_least(k = 63) == 7
+}

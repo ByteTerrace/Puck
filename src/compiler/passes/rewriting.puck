@@ -110,7 +110,7 @@ export struct Joined {
 export struct Carried { base: u32 = nowhere at: i64 = 0 type: Pir.Type = Pir.Type() cell: u32 = 0 }
 
 /// A buffer that is still one.
-export struct Kept { is_private: bool = false is_read: bool = false }
+export struct Kept { is_private: bool = false }
 
 export struct Walker {
   p: Pools.Pool
@@ -224,7 +224,7 @@ positional fn enters(w: &Walker, g: &Frame, body: Pir.Body, is_node: bool) {
     room.push(&w.types, one.type)
     room.push(&w.stamps, 0)
   }
-  for one in g.scout.buffers.used() { room.push(&w.buffers, Kept(is_private = one.is_private, is_read = one.is_read)) }
+  for one in g.scout.buffers.used() { room.push(&w.buffers, Kept(is_private = one.is_private)) }
 }
 
 positional fn node_of(g: &Frame, v: u32) -> u32 { return g.now[v] else nowhere }
@@ -624,12 +624,6 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   row = Pools.Item(step = step)
   row.step.number = max(by, 0)
   let made = p.put(&row, [plain, if by < 0 then Folds.behind(&p, place.base, by) else place.base], p.here)
-  let root = p.node(place.base)
-  // A buffer that nobody reads, and that no address leads to, does nothing.
-  if root.root == .buffer and root.slot != nowhere {
-    let kept = w.buffers.get(root.slot) else Kept()
-    if kept.is_private and not kept.is_read { if let one = &p.items.used()[made] { one.is_gone = true } }
-  }
   p.acts()
   hold(&w, place.base, by, type, plain, made)
   if let kept = carried_at(&w, place.base, by) {

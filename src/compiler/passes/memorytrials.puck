@@ -346,7 +346,8 @@ const read_again_in_turns: [u8] = """
 export const shapes: [[u8]] = [
   forwarded, loaded_twice, read_between, put_back, written_in_part, read_wider, loaded_in_turns, handed_on,
   hands_on_beside_a_row, written_one_way, asked_twice, checked, called, called_beside, own_cells, own_given_away,
-  own_cleared, own_in_turns, written_out, paired, asked_of_memory, read_on_one_way, through_three, read_again_in_turns
+  own_cleared, own_in_turns, written_out, paired, asked_of_memory, read_on_one_way, through_three, read_again_in_turns,
+  read_next_turn, never_read, filled_and_read, written_behind_the_loads, own_or_given
 ]
 
 /// The function with the steps [body], in memory of [room].
@@ -401,6 +402,87 @@ example {
   remains(paired, .loop) == 8
 }
 
+// A store that no load can read goes, with the loop that did nothing else and the buffer that is only stored to. A loop
+// that writes all of a buffer before anything reads it leaves it nothing to clear.
+example {
+  walked(never_read, .store) == 1
+  walked(never_read, .loop) == 0
+  walked(never_read, .stack) == 0
+  walked(written_behind_the_loads, .store) == 2
+  walked(own_or_given, .store) == 1
+  walked(read_next_turn, .store) == 2
+  walked(filled_and_read, .store) == 2
+  uncleared(filled_and_read) == 1
+}
+
+// What the walks alone leave of [op]: `Pairing` would have two turns of a loop in one, and two stores with them.
+positional fn walked(body: [u8], op: Pir.Op) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = source_of(&room, body)
+  return RunTrials.left_of(source, op, Polishing.Order(), RunTrials.Stages(pairs = false, forks = false))
+}
+
+// A buffer that a loop fills and nothing reads.
+const never_read: [u8] = """
+  %own = stack 256
+  loop %i bound 64 {
+    %p = index %own, %i, 4
+    store %x, %p + 0
+    next
+  }
+  store %y, %to + 0
+"""
+
+const filled_and_read: [u8] = """
+  %own = stack 256
+  loop %i bound 64 {
+    %p = index %own, %i, 4
+    store %five, %p + 0
+    next
+  }
+  %k = and %x, %seven
+  %q = index %own, %k, 4
+  %m = load u32, %q + 0
+  store %m, %to + 0
+"""
+
+const written_behind_the_loads: [u8] = """
+  %own = stack 16
+  %k = and %x, %three
+  %p = index %own, %k, 4
+  store %x, %p + 0
+  %m = load u32, %own + 8
+  store %y, %p + 0
+  store %m, %to + 0
+"""
+
+// How many buffers of the function with the steps [body] the passes leave that have 0 bytes to clear.
+positional fn uncleared(body: [u8]) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = source_of(&room, body)
+  let m = stack(Pir.Module)
+  if room.short or RunTrials.read(source, &m, &from) != .same { return none }
+  if not RunTrials.passed(&m, &from, Polishing.Order(), RunTrials.Stages(pairs = false, forks = false)) { return none }
+  let f = m.functions.get(0) else { return none }
+  let code = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &code) { return none }
+  var count: u32 = 0
+  for step in code.steps {
+    if step.op != .stack or step.operands.count == 0 { continue }
+    let read = Pir.reads(of = &code, step = step)[0] else { continue }
+    let value = code.values[read] else { continue }
+    let made = code.steps[value.step] else { continue }
+    if made.op == .constant and (code.numbers[made.extra.at] else 1) == 0 { count = sat(count + 1) }
+  }
+  return count
+}
+
 const forwarded_alone: [u8] = """
   store %x, %a + 0
   %m = load u32, %a + 0
@@ -417,6 +499,34 @@ const buffer_alone: [u8] = """
   store %x, %own + 0
   %m = load u32, %own + 0
   store %m, %to + 0
+"""
+
+// A loop reads a place of a buffer before it writes it, for the next turn that comes there. A wrong `Clearings` takes
+// the store to be behind the last load and leaves it out.
+const read_next_turn: [u8] = """
+  %own = stack 32
+  %s = loop %i bound 20 carry(%t: u32 = %zero) -> (u32) {
+    %k = and %i, %seven
+    %p = index %own, %k, 4
+    %m = load u32, %p + 0
+    store %x, %p + 0
+    %n = add.wrap %t, %m
+    next %n
+  }
+  store %s, %to + 0
+"""
+
+// An address that is that of a buffer or one that was given: a store through it can be read by the caller, though no
+// load reads the buffer. A wrong `Clearings` takes it for a store into the buffer and leaves it out.
+const own_or_given: [u8] = """
+  %own = stack 16
+  %t = lt %x, %y
+  %q = if %t -> (ptr) {
+    yield %own
+  } else {
+    yield %a
+  }
+  store %five, %q + 0
 """
 
 // What the passes leave of [op] in the function with the steps [body] ([RunTrials.left_of]).
