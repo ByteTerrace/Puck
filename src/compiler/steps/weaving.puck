@@ -58,7 +58,7 @@ export const merged_loop: u32 = 1 << 29
 /// Where a tail call of such a cycle goes: the next turn of that loop.
 export const jumped: u32 = sorts * merged_loop + again_in
 
-/// A place for a value that the functions of a merged cycle take or give. Functions share it where their values are of
+/// A place for a value that the functions of a merged group take or give. Functions share it where their values are of
 /// one type and say the same of secrets.
 export struct Slot {
   type: Pir.Type = Pir.Type()
@@ -68,15 +68,15 @@ export struct Slot {
   is_carried: bool = false  /// Whether a tail call hands on another value than it has, so that the loop carries it.
 }
 
-/// Where the values of one function of a merged cycle lie: the slot of each that it takes, without the counts and what
+/// Where the values of one function of a merged group lie: the slot of each that it takes, without the counts and what
 /// its blocks change, and of each that it gives, without that either. Both are runs of [Looped.places].
 export struct Member { takes: Spans.Span = Spans.Span() gives: Spans.Span = Spans.Span() }
 
 /// A branch of the loop that asks for the state, around which the loop goes on.
 export struct Arm { row: u32 = nowhere around: u32 = 0 kept: u32 = 0 }
 
-/// What is known of the cycle that is merged into the function that is written (`spec/pir.md` §3.11). `Workers` sets
-/// it.
+/// What is known of the group of a cycle that is merged into the function that is written (`spec/pir.md` §3.11).
+/// `Workers` sets it.
 export struct Looped {
   is_on: bool                    /// Whether what is written is an arm of the loop.
   member: u32                    /// Which function of the cycle is written, or called by a wrapper.

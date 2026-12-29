@@ -18,8 +18,8 @@ export enum Counts {
   goes_on    /// It is called by the others of its cycle, and takes the counts from them.
   /// It is handed to a function that knows nothing of them, takes them, and asks whether there is a call left.
   asks
-  /// The function with the loop into which its cycle is merged. The other versions of the functions of that cycle call
-  /// it.
+  /// The function with the loop into which it is merged with other functions of its cycle. The other versions of those
+  /// functions call it.
   loops
 }
 

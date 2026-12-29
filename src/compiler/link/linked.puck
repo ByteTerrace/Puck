@@ -107,6 +107,8 @@ export struct Placed {
   stack: u64                    /// The most that it takes, with all that it calls here.
   outside: Spans.Span           /// In [Program.outside].
   cycle: u32                    /// The number of the cycle of calls that it lies on, or 0.
+  /// The symbol of a function of the cycle of calls from which the most of [stack] comes, or [Depths.nowhere].
+  recurses: u32 = Depths.nowhere
 }
 
 /// What was linked for one target.

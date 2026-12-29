@@ -474,24 +474,37 @@ any code for them. The core marks no call as one: a `call` step is a tail call w
 [`Tailcalls.keeps`](../src/compiler/reader/tailcalls.puck) says `nothing` of it, in the body as it was read and in each
 version of it.
 
-A cycle is **merged** into one function with a loop when it has a tail call or is asked to be. The merging is made from
-the core, where the steps are made beside [Lowering](../src/compiler/steps/lowering.puck), and never on PIR. It takes
-any cycle, one without a tail call too:
+The functions of a cycle that tail calls tie together are **merged** into one function with a loop. Two functions are
+tied where one makes a tail call to the other, also through further ones, whichever way the calls go. So every tail call
+is between two functions of one group. A function that no tail call leaves for the cycle and none reaches from it stays
+a function of its own, and so does its frame. A call that keeps its caller, from one group into another, is a call like
+any other. Each group is merged by itself.
 
-- The function's body is one loop. It carries a state number, which says what function of the cycle runs, and the
+A cycle has several groups only where every function that one of its tail calls leaves or enters counts its calls (a
+`depth` that is a number). Else all of its functions are one group. Where it has several, a level of `depth` is one
+frame of one group, and at most the small function that calls a loop, so the stack is no more than that of one loop of
+all of them. A loop that does not count can only say how many calls are open in all, which the functions that count on
+the same cycle would multiply by their own levels.
+
+The merging is made from the core, where the steps are made beside
+[Lowering](../src/compiler/steps/lowering.puck), and never on PIR:
+
+- The function's body is one loop. It carries a state number, which says what function of the group runs, and the
   parameters, in slots that functions with parameters of the same type share. A tail call gives the state and the slots
   their new values and takes the next turn. A parameter that every tail call passes on as it is stays a parameter of
   the merged function and is not carried.
 - The merged function has a result slot for each result type of its functions. A function writes its own and leaves the
   others zero.
-- A call that keeps its caller is a call of the merged function with the state number of the function that it means and
-  that function's arguments in their slots; the other slots are zero. The caller reads the slot of that function's
-  result.
-- Each function of the cycle that is called from outside it stays as a function that calls the merged one so.
-- A cycle of one function needs no state number.
+- A call within the group that keeps its caller is a call of the merged function with the state number of the function
+  that it means and that function's arguments in their slots; the other slots are zero. The caller reads the slot of
+  that function's result.
+- Each function of the group that is called from outside it stays as a function that calls the merged one so.
+- A group of one function, which tail-calls itself, needs no state number.
 - `depth` counts the calls that stay calls. A tail call takes nothing from it and one from `calls`. A merged function
-  without a call of itself declares no `depth` and is no cycle here, and its loop has as its bound `calls`, or the
-  greatest value of a formula, or it is `unbounded` ([loops](#31-loops)).
+  on a cycle of calls where all functions of its group count is `counted`, and the function that only calls it declares
+  nothing. A merged function whose group is the whole cycle and has tail calls alone declares no `depth` and is no cycle
+  here, and its loop has as its bound `calls`, or the greatest value of a formula, or it is `unbounded`
+  ([loops](#31-loops)).
 
 ### 3.12 One of many ways
 

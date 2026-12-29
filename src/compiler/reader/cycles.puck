@@ -11,8 +11,8 @@
 ///   [Writing.Writer.loose], and counts only here, where both lie on one cycle.
 /// - A depth that is a number, and a `bound`, are counted while the code runs ([Core.Check.calls]). [Versions] makes
 ///   the code for that by what is noted here in [Modules.Cycle].
-/// - A tail call ([Tailcalls]) on a cycle takes no stack, since the cycle is made into a loop. So a circle of calls
-///   without a depth has tail calls alone.
+/// - A tail call ([Tailcalls]) on a cycle takes no stack, since the functions that tail calls tie together are made
+///   into one loop. So a circle of calls without a depth has tail calls alone.
 module Cycles
 import Writing
 import Core

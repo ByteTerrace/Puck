@@ -89,7 +89,7 @@ export positional fn takes_params(w: &Weaving.Loom) {
   w.l.c.set_params(w.l.region, params.used())
 }
 
-/// Has each parameter of the function that is written, an arm of a merged cycle, be what its slots have now, and what
+/// Has each parameter of the function that is written, an arm of a merged group, be what its slots have now, and what
 /// its blocks change be what a turn begins with.
 export positional fn takes_member(w: &Weaving.Loom) {
   let member = w.looped.members.get(w.looped.member) else { return }
@@ -483,8 +483,8 @@ export positional fn makes_function(
   return false
 }
 
-// A tail call on a cycle is a turn of a loop and no call (`spec/pir.md` §3.11). The arms of a merged cycle make it one,
-// so one that comes here as a call would take stack without a word.
+// A tail call on a cycle is a turn of a loop and no call (`spec/pir.md` §3.11). The arms of a merged group make it
+// one, so one that comes here as a call would take stack without a word.
 positional fn guards(w: &Weaving.Loom, at: u32, own: Core.Step, f: Modules.Function) {
   let l = &w.l
   if f.marks & .imported != .none or f.cycle != l.f.cycle or f.cycle == 0 or f.cycle == greatest(u32) { return }
@@ -618,7 +618,7 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
   if next < length(last) { changes(&w, 0, last[next..]) }
 }
 
-// Writes a tail call of the cycle that is merged, to its function [to] with the values [operands]: the next turn of
+// Writes a tail call within the group that is merged, to its function [to] with the values [operands]: the next turn of
 // the loop, with the state number of that and its values in their slots. A slot that it has nothing for keeps what it
 // has. What blocks change goes along with every way ([Weaving.exits]).
 positional fn jumps(w: &Weaving.Loom, to: u32, operands: [u32]) {
@@ -637,7 +637,7 @@ positional fn jumps(w: &Weaving.Loom, to: u32, operands: [u32]) {
   Weaving.exits(&w, Weaving.Exit(to = Weaving.jumped, values = w.l.c.room.put_all(&w.values, values.used())))
 }
 
-// Writes a call that stays open of the function [to] of the cycle that is merged, which is [f], with the values
+// Writes a call that stays open of the function [to] of the group that is merged, which is [f], with the values
 // [operands]: the merged function calls itself with the state number of that, its values in their slots and zeros in
 // the others. Returns its results from their slots, and behind them what blocks changed.
 positional fn calls_member(w: &Weaving.Loom, to: u32, f: Modules.Function, operands: [u32]) -> [u32] {
@@ -685,8 +685,8 @@ positional fn changes(w: &Weaving.Loom, from: u32, now: [u32]) {
 }
 
 // Puts behind [operands] what the blocks and functions take that the call [own] of [f] hands over, and behind that what
-// they change, whose types go to [threads]. A call [on_loop], to a member of the cycle that is merged, hands on all that
-// the caller was handed, also where nothing of what it hands over changes it: the members of a loop change alike.
+// they change, whose types go to [threads]. A call [on_loop], to a member of the group that is merged, hands on all
+// that the caller was handed, also where nothing of what it hands over changes it: the members of a loop change alike.
 // Returns what stands for each parameter that is a function.
 positional fn hands_over(
   w: &Weaving.Loom,
