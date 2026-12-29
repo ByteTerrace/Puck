@@ -987,22 +987,23 @@ positional fn through(
   return Come(goes_on = true, calls = now)
 }
 
-// How often the region of the loop [own] runs at most: once more than it has turns, for the one that finds none left.
+// How often the region of the loop [own] runs at most. An exclusive loop tests once past its last turn.
+// An inclusive one takes that turn instead. Both test once even where the range is empty.
 positional fn turns_of(w: &Ways, own: Core.Step) -> u64 {
   if own.flags & .limited != .none { return u64(own.number) + 1 }
   if own.flags & .counts == .none { return endless }
   let reads = w.body.reads(own)
   let from = constant_at(&w, reads[0] else nowhere) else { return endless }
   let until = constant_at(&w, reads[sat(length(reads) - 1)] else nowhere) else { return endless }
-  return (u64(clamp(sat(until - from), 0, greatest(u32))) + 1)
+  return (u64(clamp(until.minus(from).near(), 0, greatest(u32))) + 1)
 }
 
 // The number that the value [at] is, if it is a constant.
-positional fn constant_at(w: &Ways, at: u32) -> i256? {
+positional fn constant_at(w: &Ways, at: u32) -> Edges.End? {
   if at == nowhere { return none }
   let one = w.body.value(at)
   if one.is != .constant { return none }
-  return (w.body.numbers[one.of] else Edges.End()).near()
+  return w.body.numbers[one.of] else none
 }
 
 // How much of what is counted runs by what the call [own] at [at] hands over.

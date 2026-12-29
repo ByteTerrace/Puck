@@ -57,7 +57,7 @@ export struct Long { low: u256 = 0 high: u256 = 0 is_below: bool = false is_far:
 /// Between which numbers the value [value] lies, where these are too far off to be the ends of a range.
 export struct Reach { value: u32 = nowhere low: Long = Long() high: Long = Long() }
 
-/// The counter of a loop whose next turn has a number that its type does not, and the [kind] that has both.
+/// A counter [value] held in a register of a wider [kind].
 export struct Counter { value: u32 = nowhere kind: Kinds.Kind = .u64 }
 
 export struct Widths {
@@ -112,8 +112,9 @@ positional fn is_said_already(w: &Widths, at: u64) -> bool {
   return read.is_whole or read.low == w.plain(step.type).kind
 }
 
-// `for i in n..=n` makes the number behind `n` before it asks whether that turn comes, also where `n` is the greatest
-// one of its type. Then the counter is wider than its type, so that the question sees the number itself.
+// An exclusive loop works out the next number before it tests the counter. Keep the whole sum for that test.
+// An inclusive loop tests the current number. For bytes and halves only, use a register so the step on the way
+// back needs no sign or zero extension. The name in the body still has its declared type.
 positional fn counts_past(w: &Widths, step: Core.Step) {
   if step.op != .again or step.to == nowhere or step.operands.count == 0 { return }
   let loop_ = w.body.step(step.to)
@@ -122,8 +123,15 @@ positional fn counts_past(w: &Widths, step: Core.Step) {
   let counter = region.params.at
   let is = w.plain(w.body.value(counter).type)
   if not is.kind.is_integer() { return }
-  let next = w.range(w.body.read(step, 0))
   let full = Bounds.full(is.kind)
+  if loop_.sort == Core.inclusive {
+    if is.kind.bytes() < 4 and not w.range(counter).high.is_below(full.high) {
+      let kind: Kinds.Kind = if is.kind.is_signed() then .i32 else .u32
+      w.room.push(&w.counters, Counter(value = counter, kind = kind))
+    }
+    return
+  }
+  let next = w.range(w.body.read(step, 0))
   if next.within(full) { return }
   if let kind = kind_for(next.join(full), is.kind) {
     w.room.push(&w.counters, Counter(value = counter, kind = kind))
