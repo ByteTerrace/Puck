@@ -360,7 +360,7 @@ export fn order(of: &Graph, from: &Memory.Source) -> [u32]? {
   // per vertex suffices.
   let places = room([u32; n], &from) else { return none }
   // Store the number of examined edges plus one, reserving zero for unvisited vertices. This block lies behind
-  // [places], and goes back on every way out.
+  // `places`, and goes back on every way out.
   let looked = room([u32; n], &from) else {
     Growable.free_room(block = places, from = &from)
     return none
@@ -538,7 +538,7 @@ export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
   if length(numbers) < n { return none }
   if n == 0 { return 0 }
   let nodes = room([Node; n], &from) else { return none }
-  let found = label(of = &of, numbers = numbers, nodes = nodes)
+  let found: u32? = label(of = &of, numbers = numbers, nodes = nodes)
   Growable.free_room(block = nodes, from = &from)
   return found
 }
@@ -608,27 +608,6 @@ workload(seed: u64, count: u32 in 1..=sampled) {
   cycles(of = &graph, numbers = stack([u32; sampled]), from = &arena.source)
 }
 
-/// Writes all vertices into `to[0..n]`, where `n` is the number of them, in a topological order: for every edge from
-/// `u` to `v` between two of them, `u` stands before `v`. That is sources first, where [order] gives destinations
-/// first. Returns `true` for a graph without a cycle. Returns `false` where there is one, also a vertex that leads to
-/// itself, and `to[0..n]` then means nothing. Elements of [to] from `n` on stay as they are.
-///
-/// Vertices to which no edge leads come first, in ascending order. Each other one follows as soon as all that lead to
-/// it are written, in the order of the stored edges.
-///
-/// Returns `none` with [to] unchanged if [to] has fewer than `n` elements, if scratch space cannot be taken or if more
-/// than 4,294,967,295 edges lead to one vertex. The search takes 4 bytes per vertex from [from] and gives them back. A
-/// graph without vertices takes nothing.
-export fn topological_order(of: &Graph, to: &[u32], from: &Memory.Source) -> bool? {
-  let n: u32 = length(of.ways) else { return none }
-  if length(to) < n { return none }
-  if n == 0 { return true }
-  let into = room([u32; n], &from) else { return none }
-  let found = line_up(of = &of, queue = to[0..n], into = into)
-  Growable.free_room(block = into, from = &from)
-  return found
-}
-
 // Kahn (1962). [into] counts for each vertex the edges from vertices that are not yet in [queue], and the queue is
 // also the result, so each vertex stands in it once. Nothing is written to it before the counts are whole.
 fn line_up(of: &Graph, queue: &[u32], into: &[u32]) -> bool? {
@@ -658,6 +637,27 @@ fn line_up(of: &Graph, queue: &[u32], into: &[u32]) -> bool? {
     }
   }
   return count == n
+}
+
+/// Writes all vertices into `to[0..n]`, where `n` is the number of them, in a topological order: for every edge from
+/// `u` to `v` between two of them, `u` stands before `v`. That is sources first, where [order] gives destinations
+/// first. Returns `true` for a graph without a cycle. Returns `false` where there is one, also a vertex that leads to
+/// itself, and `to[0..n]` then means nothing. Elements of [to] from `n` on stay as they are.
+///
+/// Vertices to which no edge leads come first, in ascending order. Each other one follows as soon as all that lead to
+/// it are written, in the order of the stored edges.
+///
+/// Returns `none` with [to] unchanged if [to] has fewer than `n` elements, if scratch space cannot be taken or if more
+/// than 4,294,967,295 edges lead to one vertex. The search takes 4 bytes per vertex from [from] and gives them back. A
+/// graph without vertices takes nothing.
+export fn topological_order(of: &Graph, to: &[u32], from: &Memory.Source) -> bool? {
+  let n: u32 = length(of.ways) else { return none }
+  if length(to) < n { return none }
+  if n == 0 { return true }
+  let into = room([u32; n], &from) else { return none }
+  let found: bool? = line_up(of = &of, queue = to[0..n], into = into)
+  Growable.free_room(block = into, from = &from)
+  return found
 }
 
 // Vertices come as soon as all that lead to them are written. A cycle is told, and a failure writes nothing.
