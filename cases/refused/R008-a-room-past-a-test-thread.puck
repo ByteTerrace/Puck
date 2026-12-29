@@ -1,0 +1,9 @@
+/// One room of a test takes more than the thread that `check` starts for it has (`Os.deep_stack`), so the test is
+/// refused, and the bytes are named. The test has 300000000 bytes, which is more than the 268435456 of that thread.
+module RoomsPastTestThread
+struct Huge { a: [u8; 300000000] }
+export fn huge_bytes() -> u64 { return 300000000 }
+example {
+  let h = stack(Huge)  // says R008 "takes 300000000 bytes of the stack in one room"
+  length(h.a) == 300000000
+}

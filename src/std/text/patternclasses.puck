@@ -588,7 +588,7 @@ positional fn fill_mixed(to: &[u8], first: [u64], second: [u64]) -> bool {
 // The number that the bytes of a block give. Equal blocks give one number.
 positional fn mark_of(block: [u8]) -> u64 {
   var mark: u64 = 0
-  for byte in block { mark = wrap(mark * 1099511628211 + byte) }
+  for byte in block { mark = hash(byte, mark) }
   return mark
 }
 
@@ -707,14 +707,78 @@ export positional fn has(c: u32, mask: u64) -> bool { return is_in(entry_of(c = 
 // How the code points of a block stand to a set.
 enum Holds: u8 { none_of = 0 all_of = 1 some_of = 2 }
 
+// The runs of equal entries that each block that differs has, one behind the other, in the order of the blocks. A run
+// is its start within the block on top of its entry, in one number, and it lasts to the start of the next run or to
+// the end of the block. `block_run_ends` has where the runs of each block begin, and one more at the end.
+// Room for those runs: Unicode 18.0.0 has between 4,301 and 4,608, and more is a fault of the constant, not a wrong table.
+const most_block_runs: u32 = 4608
+
+const block_run_ends: [u32; most_distinct + 1] = {
+  let made = stack([u32; most_distinct + 1])
+  var total: u32 = 0
+  for d in 0..most_distinct {
+    made[d] = total
+    for c in 0..block_size {
+      let at = d * block_size + c
+      if c == 0 or block_entries[at] != block_entries[at - 1] { total += 1 }
+    }
+  }
+  made[most_distinct] = total
+  made
+}
+
+const block_runs: [u16; most_block_runs] = {
+  let made = stack([u16; most_block_runs])
+  let _ = put_block_runs(made)
+  made
+}
+
+// Writes the runs of [block_entries] into [to], as [block_run_ends] counts them. It faults if they do not fit.
+positional fn put_block_runs(to: &[u16]) -> bool {
+  var at: u32 = 0
+  for d in 0..most_distinct {
+    for c in 0..block_size {
+      let i = d * block_size + c
+      if c == 0 or block_entries[i] != block_entries[i - 1] {
+        to[at] = (u16(c) << 8) | u16(block_entries[i]) else { fault("the runs of the blocks do not fit") }
+        at += 1
+      }
+    }
+  }
+  return true
+}
+
+// The entries that each block that differs has, as a set of the 256 values an entry can have: four words, one bit for
+// each value. Only which values occur matters, so a block is judged by these words, not by its 256 entries.
+const block_values: [u64; most_distinct * 4] = {
+  let made = stack([u64; most_distinct * 4])
+  for d in 0..most_distinct {
+    for c in 0..block_size {
+      let v = u32(block_entries[d * block_size + c])
+      made[d * 4 + v / 64] = made[d * 4 + v / 64] | (1u64 << (v % 64))
+    }
+  }
+  made
+}
+
 /// Puts the code points of the set [mask] into [to]. It goes once over the blocks that differ and once over the first
 /// stage, and reads single code points only in the blocks that are partly in the set.
 export fn add_set(to: &PatternLetters.Draft, mask: u64) {
+  // Which of the 256 values an entry can have are in the set: one bit for each, as [block_values] has them.
+  let inside = stack([u64; 4])
+  for v in 0..block_size {
+    if is_in(u8(v), mask) { inside[v / 64] = inside[v / 64] | (1u64 << (v % 64)) }
+  }
   let holds = stack([Holds; most_distinct])
   for d in 0..most_distinct {
-    var many: u32 = 0
-    for c in 0..block_size { if is_in(block_entries[d * block_size + c], mask) { many += 1 } }
-    holds[d] = if many == 0 then .none_of else if many == block_size then .all_of else .some_of
+    var touches: bool = false
+    var covers: bool = true
+    for w in 0..4 {
+      let present = block_values[d * 4 + w]
+      if present & inside[w] != 0 { touches = true }
+      if present & ~inside[w] != 0 { covers = false }
+    }
+    holds[d] = if not touches then .none_of else if covers then .all_of else .some_of
   }
   // Where the run of code points of the set that goes on began.
   var start: u32? = none
@@ -730,11 +794,16 @@ export fn add_set(to: &PatternLetters.Draft, mask: u64) {
         start = none
       }
     } else {
-      for c in 0..block_size {
-        if is_in(block_entries[block * block_size + c], mask) {
-          if start == none { start = first + c }
+      // A block that is partly in the set goes by its runs of equal entries, where the set can only change.
+      let run_end = block_run_ends[block + 1]
+      for k in block_run_ends[block]..run_end {
+        let one = block_runs[k] else { break }
+        let at = u32(one >> 8)
+        let v = u32(one & 0xFF)
+        if (inside[v / 64] >> (v % 64)) & 1 != 0 {
+          if start == none { start = first + at }
         } else if let low = start {
-          PatternLetters.add(to = &to, low = low, high = sat(first + c - 1))
+          PatternLetters.add(to = &to, low = low, high = sat(first + at - 1))
           start = none
         }
       }
@@ -884,7 +953,7 @@ export fn next_case(c: u32) -> u32? {
 }
 
 // A set of so few ranges and letters is closed by looking up each of its letters, which takes some twelve steps each,
-// and a larger one by going once over the folding, which takes some 3,000.
+// and a larger one by going once over the folding and merging what it finds.
 const most_few_ranges: u32 = 16
 const most_few_letters: u32 = 128
 
@@ -901,12 +970,40 @@ export fn close_cases(to: &PatternLetters.Draft) {
     }
     return
   }
+  // A larger set goes once over the folding, and the case partners of its letters are put in at the end by one merge:
+  // [PatternLetters.add] for each would move the ranges behind it, which is the square of the set.
+  let partners = stack([u32; most_folds])
+  var count: u32 = 0
   for i in 0..most_folds {
     let entry = folds[i]
     if entry == 0 { break }
     let code = u32((entry >> code_bits) & code_mask)
-    if PatternLetters.contains(draft = to, c = code) { add_alike(&to, code) }
+    if PatternLetters.contains(draft = to, c = code) {
+      count = gather_alike(partners, count, code) else {
+        to.is_full = true
+        return
+      }
+    }
   }
+  let spare = stack([u32; most_folds])
+  let items = &partners[0..count] else { return }
+  Sorts.sort(items = items, room = spare)
+  PatternLetters.add_letters(to = &to, items = items)
+}
+
+// Puts into [to], from [at] on, the case partners of the code point [c], and returns how many entries there are then, or
+// `none` if [to] has no room for them: the caller then says the set lacks them, and nothing is put in silently.
+positional fn gather_alike(to: &[u32], at: u32, c: u32) -> u32? {
+  var count = at
+  var other = next_case(c = c) else c
+  var turns: u32 = 0
+  while other != c and turns < most_alike bound most_alike {
+    to[count] = other else { return none }
+    count = (count + 1)
+    other = next_case(c = other) else c
+    turns = (turns + 1)
+  }
+  return count
 }
 
 // Puts beside the code point [c] in [to] the letters that differ from it in case alone.

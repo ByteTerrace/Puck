@@ -61,7 +61,8 @@ export positional fn written(c: &Writing.Writer, at: u32) {
   }
   let d = &c.draft
   if not d.is_dead {
-    if f.gives == 0 or f.role == .script {
+    // A script with an answer that can end without one is told here, as a function is: `Launches.ends_body` leaves it open.
+    if f.gives == 0 {
       if f.role != .tick { Keeping.ends(&c, block) }
       d.give_back([])
     } else {
