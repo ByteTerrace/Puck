@@ -45,6 +45,42 @@ export positional fn finds_leaves(k: &Proof.Knowledge) {
   }
 }
 
+/// Finds for each truth value that a comparison or a construct gives the last step that reads it as the condition of a
+/// branch or as what it leaves with. Any other reader can keep it, so such a value and any other is read for ever.
+export positional fn finds_reads(k: &Proof.Knowledge) {
+  let values = length(k.body.values)
+  let until: &[u32] = k.room.zeros(values)
+  for v in 0..u32(min(values, nowhere)) {
+    let value = k.body.value(v)
+    let op = if value.is == .result then k.body.step(value.of).op else .nothing
+    let is_told = Proof.kind_of(&k, value.type) == .bool and (Core.is_comparison(op) or Core.is_way(op))
+    if not is_told { until[v] = greatest(u32) else { continue } }
+  }
+  let is_quiet: &[bool] = k.room.zeros(length(k.body.operands))
+  for at in 0..u32(min(length(k.body.steps), nowhere)) {
+    let own = k.body.steps[at]
+    let quiet = if own.op == .leave then own.operands.count else if own.op == .branch then 1 else 0
+    for nth in 0..min(quiet, own.operands.count) {
+      let place: u64 = u64(own.operands.at) + u64(nth)
+      is_quiet[place] = true else { break }
+      let v = k.body.operands[place] else { break }
+      until[v] = max(until[v], at) else { continue }
+    }
+  }
+  for place in 0..length(k.body.operands) {
+    if not (is_quiet[place] else false) { until[k.body.operands[place]] = greatest(u32) else { continue } }
+  }
+  k.r.read_until = until
+}
+
+// Whether nothing behind the construct that begins at the step [from] can ask for the atom [atom], so that no way has
+// to say what it knows of it. A chain of `and` else tells at each link what all links before it compared.
+positional fn is_spent(k: &Proof.Knowledge, atom: u32, from: u32) -> bool {
+  return (k.r.read_until[atom] else greatest(u32)) < from
+      and (k.r.uses_of.get(atom) else nowhere) == nowhere
+      and (k.r.lanes.get(atom) else nowhere) == nowhere
+}
+
 // Whether no other way than the one that the step [step] is can lead where that does, if it is the first. What such a way
 // hands on is that very number behind the construct, so how it is to others need not be worked out.
 positional fn is_only(k: &Proof.Knowledge, to: u32, step: u32, is_failure: bool, first: Proof.Way) -> bool {
@@ -140,6 +176,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
       let it = k.r.log.get(at) else { break }
       if it.what == .use or it.what == .stop { continue }
       if Proof.was_there(&k, it.atom, one) != (pass == 0) or is_met(&k, it.atom) { continue }
+      if pass == 0 and is_spent(&k, it.atom, one.step) { continue }
       let other = k.r.same.get(it.atom) else it.atom
       if pass == 0 {
         k.room.push(&k.ranges, Proof.Narrowed(atom = it.atom, range = k.r.range(it.atom)))
