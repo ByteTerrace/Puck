@@ -99,7 +99,9 @@ example {
 export const few_cores: u32 = 2
 
 /// The folder for what the runs of `puckc states` of the checkout at [home] say, one file each.
-export positional fn said_folder(m: &Shell.Shell, home: [u8]) -> [u8] { return m.room.joined([home, "/out/states/said"]) }
+export positional fn said_folder(m: &Shell.Shell, home: [u8]) -> [u8] {
+  return m.room.joined([home, "/out/states/said"])
+}
 
 /// How far a [Job] is.
 export enum State { waiting running over }
@@ -204,7 +206,9 @@ positional fn give_back(p: &Pool, k: u32) {
 }
 
 // How [one] ended: a job that did not run failed.
-positional fn code_of(one: Job) -> u32 { return if one.state == .over and one.is_ran then one.code else CommandLine.failed }
+positional fn code_of(one: Job) -> u32 {
+  return if one.state == .over and one.is_ran then one.code else CommandLine.failed
+}
 
 // Whether the end of every job that was handed in was asked for.
 positional fn is_all_read(p: &Pool) -> bool { return p.answered == p.handed }

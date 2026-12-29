@@ -1,10 +1,11 @@
 /// `puckc states`: plays every world of the checkout and names those that end in another state than `spec/states.txt`
 /// says, once with their machine code, once with each form of what a page would run of them, which goes through
 /// WebAssembly and back ([WebReader]), and once with each tick played twice. A mistake in what the worlds use is a
-/// number like any other, and only this comparison hears it. Then it plays each `*.replay` that lies beside a world in
-/// the same three ways, and holds it to the states that it says itself (`spec/input.md` §10). It also asks whether each
-/// is one world for all of them ([OneWorld]), saves into worlds that run ([Followed]), and looks at what a replay
-/// leaves that somebody watches ([Watched]).
+/// number like any other, and only this comparison hears it. Then it plays each `*.replay` that lies beside a world and
+/// holds it to the states that it says itself (`spec/input.md` §10). It also asks whether each world is one for every
+/// code that is made of it, which compares each replay tick by tick in every form ([OneWorld]), saves into worlds that run
+/// ([Followed]), and looks at what a replay leaves that somebody watches ([Watched]). Worlds that are asked for by name
+/// are not compared so, and then each replay is played in the three ways.
 ///
 /// The runs that need nothing of each other go side by side, as many as the cores hold ([Apart.Pool]), and what is said
 /// of them stands in the order in which they were asked for.
@@ -111,7 +112,8 @@ export positional fn states(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   let is_whole = play(&m, folders.used(), out, said, &wrong, &now, &pages)
   if Os.times_asked() != 0 { return ended() }
   let pending = stack(Lists.List(Overwriting.Rewrite))
-  let replays_hold = play_replays(&m, folders.used(), out, said, keep, &wrong, &pending)
+  let replay_ways = ways_of(whole = whole, keep = keep)
+  let replays_hold = play_replays(&m, folders.used(), out, said, replay_ways, keep, &wrong, &pending)
   if Os.times_asked() != 0 { return ended() }
   let is_one = not whole or OneWorld.holds(&m, &wrong, home)
   if Os.times_asked() != 0 { return ended() }
@@ -224,18 +226,32 @@ positional fn way_name(form: Form) -> [u8] { return if form.word == "" then "own
 // This processor's code, and then each of the [forms].
 positional fn replayed_form(n: u32) -> Form { return if n == 0 then Form("", "") else (forms[n - 1] else Form("", "")) }
 
-// Plays each replay beside the worlds in [folders], in the three ways side by side, and returns whether all come to the
-// states that they say. To [keep] writes the states of now into them. What the players do stays as somebody wrote it.
+// In how many ways each replay is played: with this processor's code, and with each of the [forms] behind it unless
+// that says nothing new. With the [whole] checkout [OneWorld.holds] plays each of these files with the code of every
+// form and compares the chain and the state of each tick with this processor's, which says more than their last states.
+// The text of a replay is read by the host and the node, which are this processor's code in every form, so no form reads
+// it in another way. To [keep] writes states before that comparison counts, so then they are played here too.
+fn ways_of(whole: bool, keep: bool) -> u32 in 1.. { return if whole and not keep then 1 else length(forms) + 1 }
+example {
+  ways_of(whole = true, keep = false) == 1
+  ways_of(whole = false, keep = false) == 3
+  ways_of(whole = true, keep = true) == 3
+  ways_of(whole = false, keep = true) == 3
+}
+
+// Plays each replay beside the worlds in [folders], in the first [ways] of them side by side, and returns whether all come
+// to the states that they say. To [keep] writes the states of now into them. What the players do stays as somebody wrote
+// it.
 positional fn play_replays(
   m: &Shell.Shell,
   folders: [Shell.Path],
   out: [u8],
   said: [u8],
+  ways: u32,
   keep: bool,
   wrong: &Wrongs.Wrong,
   pending: &Lists.List(Overwriting.Rewrite),
 ) -> bool {
-  let ways: u32 = length(forms) + 1
   let tapes = stack(Lists.List(Tape))
   for folder in folders {
     let files = stack(Lists.List(Shell.Path))
@@ -284,7 +300,8 @@ positional fn play_replays(
   is_good = pool.finish(&m) and is_good
   if is_good {
     Shell.say_number(tapes.count)
-    Shell.say(" replays come to the states that they say, as machine code and as both forms of WebAssembly\n")
+    Shell.say(" replays come to the states that they say, as machine code")
+    Shell.say(if ways == 1 then "\n" else " and as both forms of WebAssembly\n")
   }
   return is_good
 }

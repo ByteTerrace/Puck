@@ -649,8 +649,9 @@ What comes out never hangs on how many threads there are: `puckc seed` makes the
 `puckc states` plays each world four times: as machine code, as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again (WebReader), and as code for every x86-64
 while the node goes back every few ticks and plays them once more, as it does [after a
-fault](../../spec/plan.md#a-tick-that-fails). In the first three ways it plays
-each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
+fault](../../spec/plan.md#a-tick-that-fails). It plays
+each [replay beside a world](../../spec/input.md#a-test-of-a-world) as machine code, and in the first three ways where
+worlds are named or `--keep` writes, since otherwise OneWorld compares each tick of it in every form. It looks at what [a replay that somebody
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
 data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) (OneWorld, alone with `--one`): one plan

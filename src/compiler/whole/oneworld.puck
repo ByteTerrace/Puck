@@ -73,8 +73,8 @@ const undone_part = "undone"
 const worlds_below = "worlds/"
 const replay_end = ".replay"
 
-/// Tries the rest with the worlds of the checkout at [home], each part in a process of its own ([try_part]), several side by
-/// side. Says what is not one, in the order of the parts, and returns whether all is.
+/// Tries the rest with the worlds of the checkout at [home], each part in a process of its own ([try_part]), several
+/// side by side. Says what is not one, in the order of the parts, and returns whether all is.
 export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
   if not m.list_all(m.room.joined([home, "/worlds"]), replay_end, &files) { return false }
