@@ -18,6 +18,7 @@ import Fitting
 import Judging
 import Landing
 import LineBooks
+import TrialBooks
 import McpServing
 import Measuring
 import Moving
@@ -89,11 +90,12 @@ positional fn ran(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> u
   if not Checkouts.take_settings(&m, &typed) { return CommandLine.invalid }
   let code = done(&m, word, &typed)
   // A command that decided a line with `=>` has a book of these.
-  let takes_nothing = m.lines == null and not any(for one in keeping { one == word })
+  let takes_nothing = m.lines == null and m.trials == null and not any(for one in keeping { one == word })
   if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }
   LineBooks.give(&m)
+  TrialBooks.give(&m)
   m.tell_memory("puckc")
   if code != 0 and m.lacks() { Shell.say_limit() }
   return code

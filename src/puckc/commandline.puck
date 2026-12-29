@@ -182,11 +182,11 @@ export const opt_isa: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Select the instruction set. Native baseline is Zen 2 and upper is Zen 4. Web upper uses wide arithmetic.",
 )
-const upper_only: CommandLines.Option = CommandLines.Option(
+const check_isa: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
-  value = "upper",
+  value = "upper|both",
   kind = .choice,
-  says = "Run the tests again as code of ISA 2. Needs a processor with ISA 2.",
+  says = "Run the tests again as code of ISA 2 (upper), or each way as ISA 1 and as ISA 2 (both). Needs ISA 2.",
 )
 const baseline_only: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
@@ -856,7 +856,7 @@ export positional fn with_command(
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
         opt_links, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
-        opt_one_way, opt_passes, upper_only, opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1459,6 +1459,8 @@ example {
   not accepts("profile", ["--self", "--ticks", "2"])
   accepts("why", ["a", "A.x", "--tick", "2", "--compare-path", "abc"])
   accepts("check", ["a", "--platform", "web", "--passes"])
+  accepts("check", ["a", "--isa", "both"]) and accepts("check", ["a", "--isa", "upper"])
+  not accepts("check", ["a", "--isa", "baseline"])
   accepts("check", ["a.puck", "--arm64"]) and accepts("check", ["--arm64", "a.puck"])
   accepts("check", ["--arm64", "qemu-aarch64", "a.puck"]) and not accepts("check", ["--arm64", "qemu-aarch64"])
   accepts("ask", ["A.x", "--code", "--arm64"])

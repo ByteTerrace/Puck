@@ -35,6 +35,7 @@ raw module Examining
 import Arenas
 import Binaries
 import Bytes
+import CachedTrials
 import Chips
 import Cpu
 import Crews
@@ -141,12 +142,14 @@ const cell_bytes: u32 = 64
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
 /// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
-/// code for a host that runs that itself ([ReaderHosting]). [least] takes the processor for one of ISA 1 without SHA
-/// instructions in choosing which blocks run as machine code ([Shell.Shell]).
+/// code for a host that runs that itself ([ReaderHosting]). [both] with [upper] runs each way as code of ISA 1 too, so
+/// that one reading serves the two. [least] takes the processor for one of ISA 1 without SHA instructions in choosing
+/// which blocks run as machine code ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
   written: bool = false
   upper: bool = false
+  both: bool = false
   web: bool = false
   scribbles: bool = false
   arm64: [u8] = ""
@@ -164,23 +167,37 @@ export enum Way {
   written    /// What `--passes` adds: the machine code of the steps as they are written, which no program ships.
   web        /// Through WebAssembly.
   reads      /// As ARM64 code that is read here.
+  usual_upper    /// [Way.usual] once more as code of ISA 2, where a check asks for both,
+  written_upper  /// and [Way.written]
+  web_upper      /// and [Way.web].
 }
 
 /// How the blocks run in [way] where a check is asked for [asked]. Where that is ISA 2 or one instruction at a time,
-/// all ways do so but the plain one and the reader.
+/// all ways do so but the plain one and the reader. Where it asks for both ISAs, the ways that end in `_upper` are
+/// those of ISA 2, and the others are of ISA 1.
 export positional fn tries_of(asked: Tries, way: Way) -> Tries {
   var tries = Tries(least = asked.least, effort = asked.effort)
-  if way == .written {
-    tries.written = true
-    tries.upper = asked.upper
+  let is_second = way == .usual_upper or way == .written_upper or way == .web_upper
+  let base: Way = match way {
+    usual_upper { .usual }
+    written_upper { .written }
+    web_upper { .web }
+    else { way }
   }
-  if way == .reads {
+  let upper = asked.upper and (is_second or not asked.both)
+  if base == .written {
+    tries.written = true
+    tries.upper = upper
+  }
+  if base == .reads {
     tries.passes = asked.passes
     tries.reads = true
   }
-  if way == .usual or way == .web {
+  if base == .usual or base == .web {
     tries = asked
-    tries.web = way == .web
+    tries.upper = upper
+    tries.both = false
+    tries.web = base == .web
     tries.reads = false
   }
   return tries
@@ -188,10 +205,15 @@ export positional fn tries_of(asked: Tries, way: Way) -> Tries {
 
 /// What a message calls [way].
 export positional fn name_of(way: Way) -> [u8] {
-  return if way == .written then "Without the optimization passes"
-      else if way == .web then "As WebAssembly"
-      else if way == .reads then "As ARM64 code"
-      else "As native code"
+  return match way {
+    plain, usual { "As native code" }
+    written { "Without the optimization passes" }
+    web { "As WebAssembly" }
+    reads { "As ARM64 code" }
+    usual_upper { "As native code of ISA 2" }
+    written_upper { "Without the optimization passes, as code of ISA 2" }
+    web_upper { "As WebAssembly, in code of ISA 2" }
+  }
 }
 
 /// Puts the ways that [asked] asks for behind [to], the usual one first.
@@ -200,6 +222,10 @@ export positional fn ways_of(room: &Supplies.Supply, asked: Tries, to: &Lists.Li
   if asked.passes { room.push(&to, .written) }
   if asked.web { room.push(&to, .web) }
   if asked.reads { room.push(&to, .reads) }
+  if not asked.both { return }
+  room.push(&to, .usual_upper)
+  if asked.passes { room.push(&to, .written_upper) }
+  if asked.web { room.push(&to, .web_upper) }
 }
 
 example {
@@ -212,6 +238,20 @@ example {
   written.written and written.upper and not written.passes and not written.web
   let reads = tries_of(all, .reads)
   reads.reads and reads.passes and not reads.upper and not reads.web
+  // With both ISAs each way runs as the two, and one reading serves them.
+  let two = Tries(passes = true, upper = true, both = true, web = true)
+  not tries_of(two, .usual).upper and not tries_of(two, .written).upper and not tries_of(two, .web).upper
+  tries_of(two, .usual_upper).upper and tries_of(two, .usual_upper).passes and not tries_of(two, .usual_upper).web
+  tries_of(two, .written_upper).upper and tries_of(two, .written_upper).written
+  tries_of(two, .web_upper).upper and tries_of(two, .web_upper).web
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let ways = stack(Lists.List(Way))
+  ways_of(&room, two, &ways)
+  ways.count == 6 and (ways.get(3) else .plain) == .usual_upper and (ways.get(5) else .plain) == .web_upper
+  for way in ways.used() { name_of(way) != "" }
   let plain = tries_of(all, .plain)
   not plain.passes and not plain.upper and not plain.web and not plain.reads
 }
@@ -544,17 +584,18 @@ export positional fn check_coded(
   let s = stack(Session)
   let has_begun = begin(&s, &h, crew, &told, host, &by, Tries(), stack([Way.plain]))
   if has_begun { let _ = go(&s, &h, crew, &told, host, &by, .plain) }
-  end(&s)
+  end(&s, &h)
   return has_begun and h.program.wrong == 0
 }
 
 /// The blocks of a program that are tried in several ways, for which the program is read, proved and checked once:
 ///
 ///     let s = stack(Session)
+///     s.known = TrialBooks.of(&m)     // or nothing, and then each block runs,
 ///     if begin(&s, &h, crew, &told, host, &by, asked, ways) {
 ///       for way in ways { let holds = go(&s, &h, crew, &told, host, &by, way) .. }
 ///     }
-///     end(&s)
+///     end(&s, &h)
 ///
 /// [begin] runs each block in the interpreter as it is written, and decides the lines with `=>`. A block that fails
 /// there is told of once and runs in no way. The passes run once for all ways that ask for them. It stays where it is
@@ -563,6 +604,8 @@ export struct Session {
   working: Arenas.Arena
   room: Supplies.Supply
   is_open: bool
+  known: &[CachedTrials.Book] = []  /// What is known of the runs of blocks, one or none. Set it before [begin].
+  keeper: CachedTrials.Keeper
   asked: Tries = Tries()
   is_ready: bool       // Whether there are blocks, and each ran in the interpreter.
   all: Lists.List(Trying.Block)
@@ -669,6 +712,7 @@ export positional fn begin(
   s.working.count_as(u32(Purposes.Purpose.running))
   let room = &s.room
   room.open(&s.working.source)
+  s.keeper.open(s.known, h.program.effort, &room)
   told.rules = Ruling.prove(&room, &h.program, crew, &by)
   Trying.blocks(&room, &h.program, &h.versions, &s.all)
   // Without all blocks and what came of each, nothing says that they held.
@@ -690,7 +734,7 @@ export positional fn begin(
   }
   told.hidden = s.hidden
   s.written = nothing_found(&room, s.all.count)
-  run_all(&h, &room, all, s.written, handed(&s), &told, crew, &by)
+  run_all(&h, &room, all, s.written, handed(&s), &s.keeper, &told, crew, &by)
   // What is wrong with a block that failed is told already.
   let blocks = stack(Lists.List(u64))
   let failed = s.written.failed
@@ -743,7 +787,7 @@ export positional fn go(
     if goes_on and tries.passes and not s.has_again {
       let again = stack(Told)
       s.has_again = true
-      run_all(&h, &room, all, s.passed, handed(&s), &again, crew, &by)
+      run_all(&h, &room, all, s.passed, handed(&s), &s.keeper, &again, crew, &by)
       told.failed = sat(told.failed + again.failed)
     }
   }
@@ -755,6 +799,9 @@ export positional fn go(
     let one = all[k] else { break }
     count_every(&told, one.version.home)
   }
+  // Taken before the steps are written as WebAssembly, which puts what is read back in their place.
+  let written: &[[u8]] = room.zeros(s.all.count)
+  if goes_on and tries.web and s.keeper.is_on() { keys_of_written(&h, &room, &s.keeper, handed(&s), tries, written) }
   // Where the cell of each block lies as WebAssembly.
   let web_places: &[u32] = room.zeros(s.all.count)
   if goes_on and tries.web {
@@ -769,7 +816,24 @@ export positional fn go(
     // compiler tells them apart.
     let image = stack(Binaries.Image)
     if Making.program(&h, order_of(host, tries, crew), &image) {
-      run_coded(&h, &room, &image, host, all, of, handed(&s), web_places, &told, crew, &by, tries, way, &s.apart)
+      run_coded(
+        &h,
+        &room,
+        &image,
+        host,
+        all,
+        of,
+        handed(&s),
+        web_places,
+        &s.keeper,
+        written,
+        &told,
+        crew,
+        &by,
+        tries,
+        way,
+        &s.apart,
+      )
     }
   } else {
     for k in 0..length(of.left) {
@@ -785,8 +849,10 @@ export positional fn go(
   return h.program.wrong == before
 }
 
-/// Gives back the memory of [s].
-export positional fn end(s: &Session) {
+/// Has what came of the blocks of [h] be known to the next command, if nothing of it was wrong, and gives back the
+/// memory of [s].
+export positional fn end(s: &Session, h: &Making.Making) {
+  s.keeper.settle(s.is_ready and h.program.wrong == 0 and not s.room.short)
   if s.is_open { s.working.close() }
   s.is_open = false
   s.is_ready = false
@@ -1010,6 +1076,121 @@ struct Outcome {
   outside: Outside = Outside()
   meets: Needs = Needs()  // What it met that not every processor has.
   steps: u64 = 0          // How many steps it took where it came to its end.
+  is_known: bool = false  // Whether that was known, so that it does not run.
+}
+
+// What [CachedTrials] keeps of a block that held in the interpreter, or that this gave up. Another first word is no
+// answer.
+const stepped: u32 = 0x73746570
+
+positional fn words_of_steps(room: &Supplies.Supply, out: Outcome) -> [u32] {
+  let says = bit(out.meets.sha) | (bit(out.meets.aes) << 1) | (bit(out.stop == .tired) << 2)
+  return room.copy(stack([stepped, says, out.line, wrap(u32(out.steps)), wrap(u32(out.steps >> 32))]))
+}
+
+positional fn steps_of_words(words: [u32]) -> Outcome? {
+  if length(words) != 5 or words[0] != stepped or words[1] > 7 { return none }
+  return Outcome(
+    stop = if words[1] & 4 != 0 then .tired else .done,
+    line = words[2],
+    meets = Needs(sha = words[1] & 1 != 0, aes = words[1] & 2 != 0),
+    steps = u64(words[3]) | (u64(words[4]) << 32),
+    is_known = true,
+  )
+}
+
+positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
+
+// Whether the interpreter found nothing wrong with a block, whether or not it came to its end.
+positional fn is_right(out: Outcome) -> bool {
+  return out.stop == .tired or (out.stop == .done and out.kept.what == 0 and not out.outside.is_there)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = Outcome(stop = .tired, line = 7, meets = Needs(aes = true), steps = 5 << 32)
+  let back = steps_of_words(words_of_steps(&room, one)) else { return false }
+  back.stop == .tired and back.line == 7 and back.meets.aes and not back.meets.sha and back.steps == 5 << 32
+  back.is_known and is_right(back)
+  not is_right(Outcome(stop = .fault)) and not is_right(Outcome(kept = Trying.Kept(what = 1)))
+  steps_of_words(stack([stepped ^ 1, 0, 0, 0, 0u32])) == none and steps_of_words([stepped]) == none
+}
+
+// What a block is handed by an address, for its key: how it lies in the input, and where that begins.
+positional fn put_plan(
+  room: &Supplies.Supply,
+  plan: Reaching.Plan,
+  registers: [Reaching.Register],
+  to: &Lists.List(u32),
+) {
+  let own = plan.registers.view(registers) else []
+  room.push_all(&to, stack([plan.bytes, plan.points, wrap(u32(length(own)))]))
+  for one in own { room.push_all(&to, stack([one.at, one.bytes, bit(one.points), one.length_at, one.stride])) }
+}
+
+// What the key of a run of a block as machine code has beside the code: whether it tries all of its inputs, how it is
+// run twice, where its cell lies among constants, and how what it is handed by an address lies.
+positional fn put_handed(
+  room: &Supplies.Supply,
+  plan: Reaching.Plan,
+  registers: [Reaching.Register],
+  twin: Trying.TwoRuns,
+  every: bool,
+  place: u32,
+  to: &Lists.List(u32),
+) {
+  room.push_all(&to, stack([bit(every), bit(twin.hides), twin.pairs, twin.bytes, place]))
+  put_plan(&room, plan, registers, &to)
+}
+
+// The bytes of the pairs of inputs of a block that is run twice.
+positional fn pairs_of(views: Handed, twin: Trying.TwoRuns) -> [u8] {
+  return views.pairs[twin.at..sat(twin.at + 2 * u64(twin.pairs) * u64(twin.bytes))] else []
+}
+
+// What of how a run goes its code does not say: whether its first instructions run one at a time, and where the key is
+// not of machine code, for which ISA that is made.
+positional fn run_bits(tries: Tries, is_written: bool) -> u32 {
+  return bit(tries.scribbles) | (bit(is_written and tries.upper) << 1)
+}
+
+example {
+  let upper = Tries(upper = true, web = true)
+  run_bits(upper, true) != run_bits(Tries(web = true), true)
+  run_bits(upper, false) == run_bits(Tries(web = true), false)
+  run_bits(Tries(web = true, scribbles = true), false) != run_bits(Tries(web = true), false)
+}
+
+// Puts into [keys] the second key of each block that runs as WebAssembly ([CachedTrials.of_written]). It has neither
+// where the cell of the block lies nor where a constant does.
+positional fn keys_of_written(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  keeper: &CachedTrials.Keeper,
+  views: Handed,
+  tries: Tries,
+  keys: &[[u8]],
+) {
+  let m = &h.steps
+  keeper.begin_steps(&m)
+  let own = stack(Lists.List(u32))
+  for k in 0..length(keys) {
+    let plan = views.plans[k] else { break }
+    let twin = views.twins[k] else Trying.TwoRuns()
+    own.clear()
+    put_handed(&room, plan, views.registers, twin, false, 0, &own)
+    room.push(&own, run_bits(tries, true))
+    let inputs = room.joined([frames_of(plan, views.frames), pairs_of(views, twin)])
+    keys[k] = keeper.of_written(&m, roots_of(&room, &m, wrap(u32(k)), false), own.used(), inputs)
+  }
+}
+
+// The words of the inputs of a block.
+positional fn frames_of(plan: Reaching.Plan, frames: [u8]) -> [u8] {
+  return frames[plan.frames_at..plan.frames_end] else []
 }
 
 // The most bytes of the words of a fault, with the zero: the compiler refuses a `fault` that tells more ([Faults]). Each
@@ -1115,6 +1296,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     has_run = true
     let k = atomic_add(u32, address(t.next), 1)
     let out = &outcomes[k] else { break }
+    if out.is_known { continue }
     let from = u64(k) * said_bytes
     let own_said = &said[from..from + said_bytes] else { break }
     let row = rows[(Pir.find(of = &m, name = asking(&room, k)) else 0)] else 0
@@ -1219,6 +1401,7 @@ positional fn run_all(
   all: [Trying.Block],
   found: Found,
   views: Handed,
+  keeper: &CachedTrials.Keeper,
   told: &Told,
   crew: Crews.Crew,
   by: &Pages.System,
@@ -1269,6 +1452,21 @@ positional fn run_all(
     one.trials = address(t)
     room.push(&cores, u64(address(one)))
   }
+  let keys: &[[u8]] = room.zeros(count)
+  if keeper.is_on() {
+    keeper.begin_steps(&m)
+    let own = stack(Lists.List(u32))
+    for k in 0..length(keys) {
+      let plan = views.plans[k] else { break }
+      own.clear()
+      put_plan(&room, plan, views.registers, &own)
+      let roots = roots_of(&room, &m, wrap(u32(k)), true)
+      keys[k] = keeper.of_steps(&m, roots, own.used(), frames_of(plan, views.frames))
+      let known = keeper.find(keys[k]) else { continue }
+      let had = steps_of_words(known) else { continue }
+      if keeper.trusts() { outcomes[k] = had else { break } }
+    }
+  }
   Crews.try_run(crew, address(try_some), cores.used())
   for k in 0..length(testers) {
     let one = &testers[k]
@@ -1290,6 +1488,9 @@ positional fn run_all(
     if out.stop == .none {
       Sourcing.complain(&h.program, "puckc", "puckc bug finding test code. Report a minimal program")
       return
+    }
+    if not out.is_known {
+      note_run(&h, &keeper, one, keys[k] else "", if is_right(out) then words_of_steps(&room, out) else [])
     }
     if let had = &meets[k] {
       had.sha = had.sha or out.meets.sha
@@ -1331,6 +1532,11 @@ positional fn run_all(
   }
 }
 
+// How the machine code of a block runs, for its key.
+positional fn way_of(tries: Tries) -> CachedTrials.Way {
+  return if tries.reads then .reads else if tries.web then .web else if tries.scribbles then .scribbles else .native
+}
+
 // Whether two runs of the block with other secrets ran: those that differ, or of which the second fails, ran too.
 positional fn ran_twice(got: Ran) -> bool { return got.twice or got.differs or got.fails_other }
 
@@ -1347,6 +1553,7 @@ struct Ran {
   is_run: bool = false
   every: bool = false  // Whether it is to try all of its inputs ([Trying.is_quick]).
   is_cut: bool = false
+  is_known: bool = false  // Whether what came of it was known, so that it does not run.
   text: u64 = 0        // The address of the words of a fault, in the memory of the core that ran it,
   count: u32 = 0       // and how many bytes they have.
   is_tired: bool = false       // Whether the interpreter gave it up and it has no machine code here.
@@ -1357,6 +1564,67 @@ struct Ran {
   differs: bool = false        // Whether two runs differed,
   fails_other: bool = false    // or the block did not hold with other secrets,
   pair: u32 = 0                // and for which pair of its inputs.
+}
+
+// What [CachedTrials] keeps of a block that held as machine code.
+const native: u32 = 0x6e617469
+
+positional fn words_of_ran(room: &Supplies.Supply, got: Ran) -> [u32] {
+  return room.copy(stack([native, bit(got.is_cut) | (bit(got.twice) << 1) | (bit(got.twice_cut) << 2)]))
+}
+
+// The same back, for a block that is to try all of its inputs if [every].
+positional fn ran_of_words(words: [u32], every: bool) -> Ran? {
+  if length(words) != 2 or words[0] != native or words[1] > 7 { return none }
+  let says = words[1]
+  return Ran(
+    is_run = true,
+    every = every,
+    is_cut = says & 1 != 0,
+    is_known = true,
+    twice = says & 2 != 0,
+    twice_cut = says & 4 != 0,
+  )
+}
+
+// Whether a block held as machine code in all of its runs.
+positional fn is_held(got: Ran) -> bool {
+  return got.is_run
+      and got.way == .returned
+      and got.kept.what == 0
+      and not got.outside.is_there
+      and not got.differs
+      and not got.fails_other
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = Ran(is_run = true, is_cut = true, twice = true)
+  let back = ran_of_words(words_of_ran(&room, one), true) else { return false }
+  back.is_run and back.is_known and back.every and back.is_cut and back.twice and not back.twice_cut and is_held(back)
+  for bad in stack([Ran(), Ran(way = .fault, is_run = true), Ran(is_run = true, differs = true)]) { not is_held(bad) }
+  ran_of_words([native, 8], false) == none and ran_of_words([native ^ 1, 0], false) == none
+}
+
+// Notes that the block [one] ran, with [words] if it held, and tells where something else was known of it.
+positional fn note_run(h: &Making.Making, keeper: &CachedTrials.Keeper, one: Trying.Block, key: [u8], words: [u32]) {
+  let why = keeper.differs(key, words)
+  if why != "" { Sourcing.complain(&h.program, Sourcing.place_of(&h.program, one.version.home, one.test.node, 0), why) }
+  if length(words) != 0 { keeper.note(key, words) }
+}
+
+// The symbols in [m] of the functions by which the block [k] is called, and with [cell] that of the cell which it
+// writes what it found to.
+positional fn roots_of(room: &Supplies.Supply, m: &Pir.Module, k: u32, cell: bool) -> [u32] {
+  let roots = stack(Lists.List(u32))
+  let names = stack(Lists.List([u8]))
+  room.push_all(&names, stack([asking(&room, k), room.joined([asking(&room, k), "'one"])]))
+  if cell { Trying.cell_names(&room, k, &names) }
+  for name in names.used() { if let symbol = Pir.find(of = &m, name = name) { room.push(&roots, symbol) } }
+  return roots.used()
 }
 
 // What the cores that run machine code share, none of which writes but its own results.
@@ -1437,7 +1705,7 @@ fn run_some(given: ptr) -> u32 {
   while true bound most_blocks {
     let k = atomic_add(u32, address(all.next), 1)
     let to = &results[k] else { break }
-    if not to.is_run { continue }
+    if not to.is_run or to.is_known { continue }
     Hosting.clear(spot)
     if all.is_web { Bytes.copy(to = address(Hosting.constants(spot)), from = address(fresh), count = length(fresh)) }
     if to.every {
@@ -1717,6 +1985,8 @@ positional fn run_coded(
   found: Found,
   views: Handed,
   web_places: [u32],
+  keeper: &CachedTrials.Keeper,
+  written: [[u8]],
   told: &Told,
   crew: Crews.Crew,
   by: &Pages.System,
@@ -1747,6 +2017,11 @@ positional fn run_coded(
   let tired = stack(Lists.List(Tired))
   // Code runs here, so there is a processor to ask.
   let has = Cpu.features()
+  let keys: &[[u8]] = room.zeros(count)
+  if keeper.is_on() { keeper.begin_made(&h.linked, &h.press.linked) }
+  let handed_by = stack(Lists.List(u32))
+  // How many blocks have to run.
+  var runs: u32 = 0
   for k in 0..count {
     let was_told = failed[k] else true
     if was_told { continue }
@@ -1810,13 +2085,40 @@ positional fn run_coded(
       one.is_run = true
       one.every = every
     }
+    runs = sat(runs + 1)
+    if not keeper.is_on() { continue }
+    handed_by.clear()
+    put_handed(&room, plan, views.registers, twin, every, if tries.web then wrap(u32(place)) else 0, &handed_by)
+    room.push(&handed_by, run_bits(tries, false))
+    let cell: u32 = if tries.web then 0 else (Pir.find(of = &h.linked, name = name) else 0)
+    let pairs = pairs_of(views, twin)
+    let key = keeper.of_made(
+      &h.linked,
+      &h.press.linked,
+      roots_of(&room, &h.linked, k, false),
+      cell,
+      way_of(tries),
+      handed_by.used(),
+      stack([frames_of(plan, views.frames), pairs]),
+    )
+    keys[k] = key else { break }
+    let other = written[k] else ""
+    let words = keeper.find(keeper.which(key, other)) else { continue }
+    let had = ran_of_words(words, every) else { continue }
+    if keeper.trusts() {
+      results[k] = had else { break }
+      runs = sat(runs - 1)
+      // Each of the two is to find it the next time, whatever changes then.
+      keeper.note(key, words)
+      keeper.note(other, words)
+    }
   }
-  let many = min(min(max(crew.cores, 1), count), Trapping.seats)
+  // Where all is known no core gets a copy of the program.
+  let many = if runs == 0 then 0 else min(min(max(crew.cores, 1), count), Trapping.seats)
   let words: &[u64] = room.zeros((size(Runs) + size(Hosting.Host)) / 8 + 2)
   let held: &[u64] = room.zeros(u64(many) * (size(Runner) / 8 + 1))
   let lies: &[u64] = room.zeros(u64(many) * (size(Hosting.Spot) / 8 + 1))
   if room.short
-      or many == 0
       or length(words) == 0
       or u64(length(held)) * 8 < u64(many) * size(Runner)
       or u64(length(lies)) * 8 < u64(many) * size(Hosting.Spot) {
@@ -1915,8 +2217,8 @@ positional fn run_coded(
   laying.close()
   // Each core has its copy, and where the blocks lie in it is in `offsets`.
   Making.forgets_linked(&h)
-  if laid == many { Crews.try_run(crew, address(run_some), cores.used()) }
-  if shared.is_short != 0 or (laid == many and shared.next < count) {
+  if laid == many and many != 0 { Crews.try_run(crew, address(run_some), cores.used()) }
+  if shared.is_short != 0 or (laid == many and many != 0 and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
   } else if laid == many {
     let where_: [u8] = if tries.web then " as WebAssembly"
@@ -1925,6 +2227,12 @@ positional fn run_coded(
     for k in 0..count {
       let got = results[k] else { break }
       let one = all[k] else { break }
+      if got.is_run and not got.is_known {
+        let kept: [u32] = if is_held(got) then words_of_ran(&room, got) else []
+        let made = keys[k] else ""
+        let other = written[k] else ""
+        for key in stack([made, other]) { note_run(&h, &keeper, one, key, kept) }
+      }
       if got.is_cut { told.cut = sat(told.cut + 1) }
       if ran_twice(got) {
         told.twice = sat(told.twice + 1)

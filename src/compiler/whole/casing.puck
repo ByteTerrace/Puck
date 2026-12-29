@@ -34,6 +34,7 @@ import Stores
 import Systems
 import Texts
 import Trapping
+import TrialBooks
 import Worldmaking
 
 const mends: [u8] = "// edits mend it"
@@ -233,6 +234,7 @@ positional fn run_ways(
   let ways = stack(Lists.List(Examining.Way))
   Examining.ways_of(&m.room, asked, &ways)
   let s = stack(Examining.Session)
+  s.known = TrialBooks.of(&m)
   let first = stack(Examining.Told)
   let can_go = Examining.begin(&s, &h, crew, &first, host, &m.system, asked, ways.used())
   let from = stack(Put)
@@ -256,7 +258,7 @@ positional fn run_ways(
     put_more(&m, &h.program, if nth == 0 then 0 else to.heard.count, &from, &to)
     if nth == 0 { is_right = h.program.wrong == 0 }
   }
-  Examining.end(&s)
+  Examining.end(&s, &h)
   if not can_go { put_all(&m, &h.program, 0, &to) }
 }
 
