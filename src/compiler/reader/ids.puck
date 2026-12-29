@@ -1,5 +1,5 @@
-/// What a module says with the ids of tables (`spec/lang.md`, Ids): which types are ones, who converts them, the two
-/// conversions, and what is told where something else is done with an id.
+/// What a module says with the ids of tables (`spec/lang.md`, Ids): which types are ones, who makes them from numbers,
+/// `named` and the `number` of an open type, and what is told where something else is done with an id.
 module Ids
 import Core
 import Modules
@@ -126,20 +126,20 @@ export positional fn not_made(c: &Writing.Writer, node: u32, type: u32) {
   )
 }
 
-/// Whether the module that is written converts ids of the type [type]. Of an open type each call that says which it is
-/// asks this ([Writing.converts]).
+/// Whether the module that is written makes ids of the type [type] from numbers. Of an open type each call that says
+/// which it is asks this ([Writing.converts]).
 export positional fn may_convert(c: &Writing.Writer, type: u32) -> bool {
   let is = c.s.row(type).is
   if is.form == .open or is.home == c.s.m.name { return true }
   return any(for one in c.s.types_in(is.called) { one == c.s.m.name })
 }
 
-/// Tells at [node] that the module that is written does not convert ids of the type [type].
+/// Tells at [node] that the module that is written does not make ids of the type [type].
 export positional fn private(c: &Writing.Writer, node: u32, type: u32) {
   c.s.tell(
     .T055,
     node,
-    "Only `{a}` and the modules it names convert `{b}`\nhelp: Get the id from the table that makes it.",
+    "Only `{a}` and the modules it names make ids of `{b}`\nhelp: Get the id from the table that makes it.",
     c.s.text(c.s.row(type).is.home),
     Typing.told(&c.s, type),
   )
@@ -183,7 +183,6 @@ export positional fn named(c: &Writing.Writer, node: u32, type: u32, number: u32
 
 /// `v.number` of an id whose type [type] is left open: the number, from 1, as a `u32`. [value] is the id.
 export positional fn open_number(c: &Writing.Writer, type: u32, value: u32) -> Writing.Found {
-  c.converts(type)
   let d = &c.draft
   let long = c.s.plain(.u64)
   let word = d.pure(Core.Step(op = .rank, type = long, number = type), stack([value]))

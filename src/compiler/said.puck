@@ -767,8 +767,8 @@ const rules: [[u8]; Code] = [
   """,
   T052 = "What an `else` stands behind can succeed for some value, or only what the `else` does is needed.",
   T053 = "A decimal in a divisor that no step of its type is makes the divisor finer, and the division longer.",
-  T054 = "An id names a row: compare it, hash it, take its `rank` or give it to the table that made it, and nothing else.",
-  T055 = "Only the module that declares an id type and those it names behind `with` convert its ids.",
+  T054 = "An id names a row: compare it, hash it, read its `number`, `rank` it or give it to its table, and nothing else.",
+  T055 = "Only the module that declares an id type and those it names behind `with` make its ids from numbers.",
   T056 = "JSON cannot carry an id, since who reads it would make one of a number.",
   X001 = """
   order: Put `property` and `example` in any order before `workload`.

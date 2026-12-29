@@ -1354,25 +1354,25 @@ export struct Step { gives: Value? takes: Value? }
 ```
 
 `Value` is stored in one number of the type behind the colon, `u8`, `u16` or `u32`, counted from 1. The type can say
-the greatest number, as in `u32 in 1..=64`, and else it is the greatest of the type. No id is 0. The modules behind
-`with` and the declaring one convert:
+the greatest number, as in `u32 in 1..=64`, and else it is the greatest of the type. No id is 0. Only the declaring
+module and those behind `with` make an id from a number:
 
 | Form | Meaning |
 |---|---|
 | `Value.named(number = n)` | `Value?`: the id with that number, `none` for 0 and above the greatest |
-| `v.number` | the number, from 1 |
 
 Every other module gets ids from a table, which makes them as rows are pushed, and gives them to a table. What every
 module can do with them:
 
 | Form | Meaning |
 |---|---|
+| `v.number` | the number, from 1, of the type that stores the id. It is read and never written |
 | `a == b`, `a != b` | whether both name the same row, also beside a `Value?` |
 | `hash(a)` | [as of any value](#built-ins) |
 | `rank(a)` | `u64`, the number: ids are ordered by their making. For a fixed order and for printing |
 
-Nothing else: no arithmetic and no order by `<` (`T054`: take the `rank`), no conversion from or to a number, no index
-of a list, view or array, no count and no end of a range, no `min`, `max` or `sum`, and no `match`. A conversion where
+Nothing else: no arithmetic and no order by `<` (`T054`: take the `rank`), no `u32(a)` and no `Value(n)`, no index
+of a list, view or array, no count and no end of a range, no `min`, `max` or `sum`, and no `match`. Making an id where
 the module may not is told as `T055`. Code gets to a row by the table that made its id.
 
 An id is one type for all tables that it names rows of: `Values.Value` goes into any table of `Value`. Where two number
@@ -1383,8 +1383,8 @@ A bare `Value` has no start value, since no row is 0: a struct holds `Value?` or
 
 `where I in id` leaves an id type open, so that a table can be written once. `I?` is one number with `none` as 0
 whichever id fills `I`, so generic structs, parameters and views hold it as any other value, unlike the `T?` of
-[another open type](#a-type-left-open). A function over `I` compares, hashes and ranks its ids. It can also use
-`I.named(number = n)` and `v.number`, a `u32` there, and then each call with an id whose declaration does not name the
+[another open type](#a-type-left-open). A function over `I` compares, hashes and ranks its ids and reads `v.number`,
+a `u32` there. It can also use `I.named(number = n)`, and then each call with an id whose declaration does not name the
 module of the function is refused (`T055`), also through other generic functions.
 
 A state keeps ids as it keeps their numbers: in a field, a struct, an array or a population, and `Id?` is 0 where it is
@@ -1400,8 +1400,9 @@ became `Id?`. Into another id type or a plain number, from a plain number, and i
 since the number would name another row (`LAY08`), also for local play, which holds no id into a range. An id type is
 known by the names of its module and itself, so a new name of either makes it another. A `migrate` does such a change
 through a function that the module of the ids exports, since `named` is private to it. That function takes the
-old value as it is where the type of its name still counts no less and is stored in as many bytes. Of any old id `rank`
-gives the number. No module behind `with` converts an old id: the state does not say which were named.
+old value as it is where the type of its name still counts no less and is stored in as many bytes. Of any old id
+`number` and `rank` give the number. No module behind `with` makes ids of an old type: the state does not say which were
+named.
 
 ### Populations
 

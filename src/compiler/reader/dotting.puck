@@ -133,7 +133,7 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
   return no_member(&c, node, found)
 }
 
-// `v.number` of an id, which is read and never written. No id has another member.
+// `v.number` of an id, which every module reads and none writes. No id has another member.
 positional fn of_id(c: &Writing.Writer, node: u32, found: Writing.Found, name: [u8]) -> Writing.Found {
   let is = c.s.row(found.type).is
   if is.marks & .names != .none {
@@ -141,10 +141,6 @@ positional fn of_id(c: &Writing.Writer, node: u32, found: Writing.Found, name: [
     return c.broken()
   }
   if name != "number" { return no_member(&c, node, found) }
-  if not Ids.may_convert(&c, found.type) {
-    Ids.private(&c, node, found.type)
-    return c.broken()
-  }
   let own = Settling.load(&c, found, c.s.first(node))
   if own.is != .value { return c.broken() }
   if is.form == .open { return Ids.open_number(&c, own.type, own.value) }

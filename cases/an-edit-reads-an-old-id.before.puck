@@ -1,0 +1,16 @@
+/// The state that `an-edit-reads-an-old-id.puck` takes over.
+module Marks
+export id Step: u16
+
+module Ledger
+import Marks
+
+state {
+  kept: Marks.Step?
+}
+
+world Bay {
+  rate 60
+  Ledger()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

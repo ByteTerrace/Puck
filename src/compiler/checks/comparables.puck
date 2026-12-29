@@ -1,6 +1,6 @@
-/// Which of the types that a function leaves open it compares, which it asks the order of and which ids it converts,
+/// Which of the types that a function leaves open it compares, which it asks the order of and which ids it makes,
 /// itself or through what it calls, `T011` for a call that gives a type which cannot be compared or ordered, and `T055`
-/// for one that gives an id type which does not name the module that converts it. What may be compared holds no view.
+/// for one that gives an id type which does not name the module that makes its ids. What may be compared holds no view.
 /// What may be ordered has an order of its own, or the call hands over the rule that the function goes by instead.
 ///
 /// [Modules.Function.compares] has a bit for each open type. [Modules.Function.ranks] has such bits four times, 16 bits
@@ -142,7 +142,7 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
   return made
 }
 
-// [converts] with what [to] converts of the types of [given] that are left open in the caller too.
+// [converts] with the ids that [to] makes of the types of [given] that are left open in the caller too.
 positional fn handed_on(types: &Types.Table, converts: u32, to: Modules.Function, given: [u32]) -> u32 {
   var made = converts
   let pairs = types.types(to.converts)
@@ -238,8 +238,8 @@ export positional fn check(
   }
 }
 
-// Tells the first id type that [to], which [step] runs as the one [nth], would convert for a module that the type does
-// not name. Returns whether there is one.
+// Tells the first id type that [to], which [step] runs as the one [nth], would make ids of for a module that the type
+// does not name. Returns whether there is one.
 positional fn barred(
   types: &Types.Table,
   body: &Core.Body,
@@ -262,7 +262,7 @@ positional fn barred(
       .T055,
       at.start,
       at.end,
-      "`{a}` does not name `{b}`, whose function converts its ids\nhelp: Name that module behind `with`.",
+      "`{a}` does not name `{b}`, whose function makes its ids\nhelp: Name that module behind `with`.",
       types.run(row.is.name),
       if module == 0 then "a module" else types.run(module),
     )

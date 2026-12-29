@@ -1,0 +1,24 @@
+// The number of an id is read and never written, in any module, also where the id type is left open.
+module Owner
+export id Value: u32
+export struct Kept { one: Value }
+
+module Writes
+import Owner
+fn f(a: Owner.Value) -> u64 {
+  var y = a
+  y.number = 3  // says N011
+  return rank(y)
+}
+
+module Adds
+import Owner
+fn f(a: &Owner.Kept) { a.one.number += 1 }  // says N011
+
+module Open
+import Owner
+fn bumped(one: I) -> I where I in id {
+  var y = one
+  y.number = 3  // says N011
+  return y
+}
