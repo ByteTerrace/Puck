@@ -54,6 +54,8 @@ export positional fn open(k: &Proof.Knowledge, by: &Pages.System) -> bool {
   k.arena.count_as(u32(Purposes.Purpose.reading))
   k.lasting.count_as(u32(Purposes.Purpose.reading))
   k.desk.open(&k.lasting.source)
+  // Its memory can have held something else.
+  let _ = took_difference(&k)
   return true
 }
 
@@ -124,7 +126,6 @@ export positional fn walk(
   k.parts = Lists.List(memory = [])
   k.turning = Lists.List(memory = [])
   k.found = Lists.List(memory = [])
-  k.differs = false
   k.r.is_checked = k.is_checked
   k.c.is_checked = k.is_checked
   k.is_whole = false
@@ -712,7 +713,7 @@ positional fn tries(
     }
     let has_moved = walked(&k, at, own, found, known, held, true)
     Recurrences.cut(&k, lengths)
-    if k.is_checked and digest != Recurrences.digest(&k, found) { k.differs = true }
+    looks_behind_trial(&k, found, digest)
     // What stayed is so. With the numbers as close as that says, more of the other guesses can hold.
     if not has_moved and (is_closer or not Recurrences.comes_closer(&k, found)) { return true }
     if not has_moved { is_closer = true }
@@ -727,6 +728,65 @@ positional fn tries(
     if let one = &k.moving.used()[nth] { one.next = Bounds.nothing }
   }
   return false
+}
+
+// Notes whether what [Recurrences.digest] takes in is what it was [before] a trial of the loop of [found].
+positional fn looks_behind_trial(k: &Proof.Knowledge, found: Proof.Found, before: u64) {
+  if k.is_checked and before != Recurrences.digest(&k, found) { k.differs = true }
+}
+
+// A row that a way wrote in place stays behind a cut, which takes back only what was added.
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  k.is_checked = true
+  let found = stack(Proof.Found)
+  k.room.push(&k.facts, Proof.Kept())
+  let before = Recurrences.digest(&k, found)
+  let lengths = Recurrences.lengths_of(&k)
+  k.room.push(&k.facts, Proof.Kept())
+  Recurrences.cut(&k, lengths)
+  looks_behind_trial(&k, found, before)
+  not took_difference(&k)
+  if let row = &k.facts.used()[0] { row.stays = false }
+  looks_behind_trial(&k, found, before)
+  took_difference(&k)
+}
+
+// Of the relations, a change that the log has is taken back, and one that was written past it is seen.
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.r.room.open(&k.arena.source)
+  k.r.is_checked = true
+  let atom = k.r.new_atom(Bounds.any)
+  let first = k.r.mark()
+  k.r.renew(atom, Bounds.exactly(3))
+  k.r.go_back(first)
+  not took_difference(&k)
+  let second = k.r.mark()
+  let _ = k.r.same.set(index = atom, item = 7)
+  k.r.go_back(second)
+  took_difference(&k)
+}
+
+// The same of memory. What was seen stays to be told when another walk begins.
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  k.c.is_checked = true
+  k.c.begin(k.types, k.room, 1, false)
+  let first = k.c.mark()
+  k.c.places(0, 5)
+  k.c.go_back(first)
+  not took_difference(&k)
+  let second = k.c.mark()
+  let _ = k.c.of_value.set(index = 0, item = 5)
+  k.c.go_back(second)
+  k.c.begin(k.types, k.room, 1, false)
+  took_difference(&k)
 }
 
 // Another tick is played behind a `wait`: nothing is as it was, and what goes on was read anew from the state.

@@ -92,13 +92,15 @@ export struct Contents {
   states: u32               // How many states there were by now, on whichever way.
   /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
   is_checked: bool
-  differs: bool             /// Whether something was not as it was.
+  /// Whether something was not as it was. [begin] keeps it: one walk can follow another before somebody asks.
+  differs: bool
 }
 
 /// Begins with nothing known, for [count] values.
 export positional fn begin(c: &Contents, types: &[Types.Table], room: Supplies.Supply, count: u64, is_raw: bool) {
   let empty = stack(Contents)
   empty.is_checked = c.is_checked
+  empty.differs = c.differs
   c = empty
   c.types = types
   c.room = room
