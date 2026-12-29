@@ -1,18 +1,18 @@
 /// Trials of what threads share without a lock: they run several threads against each such module of the library.
 ///
-///     puckc link tests/threadtrials src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/threadtrials.exe
+///     puckc link tests/threadtrials src/node/places.puck src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/threadtrials.exe
 ///     out/threadtrials.exe
 ///
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/host/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Threads, TickEnvs, TurnTrials, WakeTrials
-import AtomicBitSets
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PlaceTrials, Places, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Threads, TickEnvs, TurnTrials, WakeTrials
 import Console
 import Crews
 import Environment
 import Lists
 import Os
+import PlaceTrials
 import PresentBuffers
 import Program
 import RegionTrials
@@ -34,7 +34,8 @@ fn command(start: ptr) -> u32 {
   if not m.environment.arguments(&m.room, &given, &why) { return m.end(2) }
   let word = (given.used()[0] else Environment.Argument()).text
   let milliseconds = u32(min(Texts.parse_u64(text = word) else 500, 3600000))
-  var is_right = true
+  var is_right = places_return(milliseconds = milliseconds)
+  if not places_edit(milliseconds = milliseconds) { is_right = false }
   for slots in 2u64..=PresentBuffers.most_slots {
     for readers in 1u32..=3 {
       // Small halves have the writer come back to a slot soonest, and large ones keep a reader in it longest.
@@ -179,5 +180,35 @@ fn ring(sound: bool, milliseconds: u32) -> bool {
   tell(all.written, " written, ")
   tell(all.taken, " taken in ")
   tell(all.looks, " looks")
+  return told(wrong = wrong, crew = &t.crew)
+}
+
+fn places_return(milliseconds: u32) -> bool {
+  let memory = Os.reserve(bytes = size(PlaceTrials.ReturnTrial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[PlaceTrials.ReturnTrial], memory, 1)[0]
+  Console.write("places freed and watched across threads: ")
+  if not PlaceTrials.begin_return(t = &t, milliseconds = milliseconds) {
+    Console.write("the system gives no thread\n")
+    return false
+  }
+  let wrong = PlaceTrials.end_return(t = &t)
+  tell(t.rounds, " rounds, ")
+  tell(t.watches, " watches")
+  return told(wrong = wrong, crew = &t.crew)
+}
+
+fn places_edit(milliseconds: u32) -> bool {
+  let memory = Os.reserve(bytes = size(PlaceTrials.EditTrial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[PlaceTrials.EditTrial], memory, 1)[0]
+  Console.write("starts and edits claiming one word: ")
+  if not PlaceTrials.begin_edit(t = &t, milliseconds = milliseconds) {
+    Console.write("the system gives no thread\n")
+    return false
+  }
+  let wrong = PlaceTrials.end_edit(t = &t)
+  tell(t.starts, " starts, ")
+  tell(t.edits, " edits")
   return told(wrong = wrong, crew = &t.crew)
 }
