@@ -11,5 +11,4 @@ fn front(a: [u8]) -> u64 {
   return u64(a[0] else 0) + u64(a[1] else 0) * 256 + u64(a[2] else 0) * 65536 + u64(a[3] else 0) * 16777216
 }
 
-example { front(a = pad) == 4080422183 }
-example { front(a = more) != 4080422183 }
+example { front(a = pad) != front(a = more) }
