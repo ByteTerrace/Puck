@@ -5,7 +5,30 @@ Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock wit
 SteamOS 3.9.10, build 20261217.1, since the restart of 2026-12-27 18:56; all rows here are of 3.9.8, build 20261208.2. Six worlds and
 the self-link take the same time on both, within 1.2 %. A comparison still takes the old compiler and landing 66 along.
 
-## Read this first: the state at 2026-12-29, 05:52, landing 142 (c1c6ab66b6)
+## Read this first: the state at 2026-12-29, 08:58, landing 145 (00cfc54544)
+
+Cleaned up on the owner's word. Nothing runs. Of the checkouts that the sections below name, only these are left: `l136` (scripts and raw rows in `out/bench`), `l143` (seed of 143, uncommitted; the same as in 6501c575bf), `l144b` and `l145` (the candidates 4f4de6060e and 855bc60a55, whose compilers lie in `out/two`), `zen4` (this branch).
+What the removed ones held is in `l136/out/bench/saved`: programs, patches, and what the trial landings of 143 and 144 said.
+
+DONE AND REPORTED since 142
+
+| what | result |
+|---|---|
+| worlds, instructions, 143 by 142 | none more; harbor x0.232, meadow x0.813, moon x0.966 |
+| worlds, instructions, 144 by 143 | court x1.009, moon x1.005; stroll x0.981, gloves x0.983, harbor x0.986, undermoon x0.988, slice x0.990 |
+| worlds, instructions, 145 by 144 | none moved |
+| court by 144 | the loop of `BroadPhase.run`: 3 nops before it, a jmp behind it, 2,419 entries a tick |
+| suite, 144 by 143, ISA 2, six rounds | 58 of 63 rows overlap; find 64MiB x0.980, big_from_text 256bit x0.972; sort_u64_sorted 1MiB x1.013; map_remove 2M x1.002 |
+| loops that end early, 144 by 143 | x0.505, x0.506; `whiles` x1.001; an end at the first place x1.007, at up to 64 places x0.670 |
+| self-build, 144 by 143 | x0.990 on one core (83.50 s), x0.985 on all (34.40 s) |
+
+OPEN, all of it waiting for a word
+1. `lanes-fixed`, when its commit is named: no digest may move, by the code for Zen 2 and by that for ISA 2; then the count and the clocks of the 19 worlds by 145.
+2. The forms of `loops-that-leave` in origin/vnext-deck f5e8d6600d, `.claude/handover/loops-that-leave/forms/`: d.patch and e.patch first, against 143 and 144.
+3. `states` was BAD in the trial landing of 143 for millipede/coupling.replay; whether that is known is asked.
+4. moon by 144, x1.005: no cause found.
+
+## Before that: the state at 2026-12-29, 05:52, landing 142 (c1c6ab66b6)
 
 The relay passed on the owner's word: no more new work. Nothing runs, and nothing here starts again before the owner or the relay says so.
 
