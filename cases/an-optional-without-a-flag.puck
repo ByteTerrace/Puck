@@ -1,16 +1,131 @@
-/// A `T?` of a number that leaves a value of its width out is that number alone, of which 0 is `none`.
+/// A `T?` of one number with a pattern to spare is that number alone, which stores a value as itself. `none` is 0 where
+/// 0 is no value of `T`, else a pattern that the width fixes, and fresh memory holds it.
 // puckc check --passes
-// puckc ask OptionalWithoutFlag.is_gone --code prints "test "
-module OptionalWithoutFlag
+// puckc ask OptionalWithoutFlag.is_missing --code prints "test "
+// puckc ask OptionalWithoutFlag.filled --code prints "], -1"
+// puckc ask OptionalWithoutFlag.left_zero --code lacks "], -1"
+raw module OptionalWithoutFlag
+import Arenas
+import Memory
 
 enum Way: u8 { north south }
 
 struct Marks { first: u32 in 1..=9? second: u8 in 0..=254? third: bool? way: Way? }
 
-fn is_gone(x: u32 in 1..=9?) -> bool { return x == none }
+// A struct of each kind beside a word that the fill leaves alone.
+struct Zeroth { at: u32 in 0..=9? other: u32 }
+struct First { at: u32 in 1..=9? other: u32 }
+
+fn is_missing(x: u32 in 1..=9?) -> bool { return x == none }
 
 example {
-  is_gone(x = none) and not is_gone(x = 1) and not is_gone(x = 9)
+  is_missing(x = none) and not is_missing(x = 1) and not is_missing(x = 9)
+}
+
+fn filled(from: &Memory.Source, count: u32) -> u64 {
+  let all = room([Zeroth; count], &from) else { return 0 }
+  return length(all)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  filled(from = &arena.source, count = 4) == 4
+}
+
+// Zeros are its `none`, and nothing is written.
+fn left_zero(from: &Memory.Source, count: u32) -> u64 {
+  let all = room([First; count], &from) else { return 0 }
+  return length(all)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  left_zero(from = &arena.source, count = 4) == 4
+}
+
+// What `room` gives is `none`, also in the elements that it adds to a view, whose others stay as they were.
+fn fresh_room(from: &Memory.Source) -> u32 {
+  let had = room([u32 in 0..9?; 2], &from) else { return 99 }
+  if had[0] != none or had[1] != none { return 98 }
+  had[0] = 3
+  let more = room([u32 in 0..9?; 4], &from, had) else { return 97 }
+  if more[0] != 3 or more[1] != none or more[2] != none or more[3] != none { return 96 }
+  return 1
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  fresh_room(from = &arena.source) == 1
+}
+
+fn fresh_stack(n: u32 in 1..=4) -> u64 {
+  let all = stack([u32 in 0..9?; n])
+  return count(for one in all where one == none)
+}
+
+example {
+  fresh_stack(n = 1) == 1 and fresh_stack(n = 4) == 4
+}
+
+fn fresh() -> u32 {
+  let marks = stack(Marks)
+  let ways = stack([Way?; 2])
+  var found: u32 = 0
+  if marks.first == none { found = found + 1 }
+  if marks.second == none { found = found + 1 }
+  if marks.third == none { found = found + 1 }
+  if marks.way == none { found = found + 1 }
+  if ways[1] == none { found = found + 1 }
+  return found
+}
+
+example {
+  fresh() == 5
+  size([u32 in 0..9?; 4]) == 16
+  size(Marks) == 8
+  size(bool?) == 1
+  size(Way?) == 1
+  size(i8 in -127..=127?) == 1
+}
+
+// A range that reaches the pattern of its width keeps the tag.
+example {
+  size(u8 in 0..=255?) == 2
+  size(i8 in -128..=5?) == 2
+  size(u32?) == 8
+}
+
+// The bytes of a fresh one are the pattern of `none`, and those of a value are the value.
+fn bytes_of_words() -> u32 {
+  let zeroth = stack([u32 in 0..=9?; 2])
+  let first = stack([u32 in 1..=9?; 1])
+  zeroth[1] = 7
+  let words = view_from_pointer([u32], address(zeroth), 2)
+  let other = view_from_pointer([u32], address(first), 1)
+  if words[0] != 0xFFFFFFFF { return 1 }
+  if words[1] != 7 { return 2 }
+  return other[0]
+}
+
+fn bytes_of_bytes() -> u32 {
+  let signed = stack([i8 in -5..=5?; 2])
+  let truth = stack([bool?; 2])
+  signed[1] = -5
+  truth[1] = true
+  let numbers = view_from_pointer([u8], address(signed), 2)
+  let truths = view_from_pointer([u8], address(truth), 2)
+  if numbers[0] != 0x80 { return 1 }
+  if numbers[1] != 251 { return 2 }
+  if truths[0] != 0xFF { return 3 }
+  return u32(truths[1])
+}
+
+example {
+  bytes_of_words() == 0
+  bytes_of_bytes() == 1
 }
 
 fn byte_from_zero(x: u8 in 0..=254) -> u8 in 0..=254? {
@@ -27,14 +142,14 @@ property(a: u8 in 0..=254) {
   byte_from_zero(x = a) == a
 }
 
-fn byte_below(x: i8 in -128..=126) -> i8 in -128..=126? {
-  let kept = stack([i8 in -128..=126?; 1])
+fn byte_above(x: i8 in -127..=127) -> i8 in -127..=127? {
+  let kept = stack([i8 in -127..=127?; 1])
   kept[0] = x
   return kept[0]
 }
 
 example {
-  byte_below(x = -128) == -128 and byte_below(x = 0) == 0 and byte_below(x = 126) == 126
+  byte_above(x = -127) == -127 and byte_above(x = 0) == 0 and byte_above(x = 127) == 127
 }
 
 fn short_around(x: i16 in -5..=5) -> i16 in -5..=5? {
@@ -81,13 +196,28 @@ example {
   middle_around(x = -5) == -5 and middle_around(x = 5) == 5
 }
 
-// Between two ranges the stored number changes, and `none` stays.
+// Between two ranges with one `none` the number is copied. Where the two differ, `none` is written as the other has it.
 fn widened(x: u32 in 0..=9?) -> u32 in 0..=20? { return x }
+fn moved(x: u32 in 1..=9?) -> u32 in 0..=9? { return x }
 fn flagged(x: u32 in 0..=9?) -> u32? { return x }
 
 example {
   widened(x = none) == none and widened(x = 0) == 0 and widened(x = 9) == 9
+  moved(x = none) == none and moved(x = 1) == 1 and moved(x = 9) == 9
   flagged(x = none) == none and flagged(x = 0) == 0 and flagged(x = 9) == 9
+}
+
+fn same(a: u32 in 0..=9?, b: u32 in 0..=9?) -> bool { return a == b }
+
+example {
+  same(a = none, b = none) and same(a = 0, b = 0) and same(a = 9, b = 9)
+  not same(a = none, b = 0) and not same(a = 0, b = none) and not same(a = 1, b = 2)
+}
+
+fn same_way(a: Way?, b: Way?) -> bool { return a != b }
+
+example {
+  not same_way(a = none, b = none) and same_way(a = none, b = .north) and same_way(a = .north, b = .south)
 }
 
 fn said(b: bool?) -> bool? {
@@ -108,27 +238,4 @@ fn turned(w: Way?) -> Way? {
 
 example {
   turned(w = none) == none and turned(w = .north) == .north and turned(w = .south) == .south
-}
-
-// What is zeros is `none`.
-fn fresh() -> u32 {
-  let marks = stack(Marks)
-  let ways = stack([Way?; 2])
-  var found: u32 = 0
-  if marks.first == none { found = found + 1 }
-  if marks.second == none { found = found + 1 }
-  if marks.third == none { found = found + 1 }
-  if marks.way == none { found = found + 1 }
-  if ways[1] == none { found = found + 1 }
-  return found
-}
-
-example {
-  fresh() == 5
-  size([u32 in 0..9?; 4]) == 16
-  size(Marks) == 8
-  size(bool?) == 1
-  size(Way?) == 1
-  size(u8 in 0..=255?) == 2
-  size(u32?) == 8
 }

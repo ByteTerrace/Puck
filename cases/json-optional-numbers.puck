@@ -1,5 +1,5 @@
-/// A `T?` of one number is `null` in JSON where it is `none`, and else the number as the program has it, not as the
-/// state keeps it: a range with 0 in it, a `bool` and an enum with a variant 0 are read and written by their values.
+/// A `T?` of one number is `null` in JSON where it is `none`, and else its value: also where `none` is a pattern, as of
+/// a range with 0 in it, a `bool` and an enum with a variant 0.
 module JsonOptionalNumbers
 import Json
 

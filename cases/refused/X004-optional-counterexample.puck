@@ -1,4 +1,4 @@
-// The input for which a line differs is told by the value of a `T?` that is one number, not by what is stored for it.
+// The input for which a line differs is told by the value of a `T?` that is one number.
 module SoleCounterexample
 fn is_hit(p: u32 in 0..=1_000_000?) -> bool { return (p else 0) * 7 + 3 == 4_580_250 }
 fn is_hit_of(p: u32 in 0..=1_000_000?) -> bool { return is_hit(p = p) }

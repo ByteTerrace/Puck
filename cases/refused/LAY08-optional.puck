@@ -1,5 +1,5 @@
 // Every change of an optional here is carried over without a `migrate`, between one number and a tag, between two
-// numbers that are left out and between two widths. The last field alone loses its `?`, which only a `migrate` can do.
+// patterns of `none` and between two widths. The last field alone loses its `?`, which only a `migrate` can do.
 module Carried
 
 enum Way: u8 { still = 0 north = 1 south = 2 }

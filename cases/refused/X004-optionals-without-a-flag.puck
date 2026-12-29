@@ -1,5 +1,6 @@
-// A failing input that holds a `T?` that is one number is written as its author writes it, never as the number that is
-// stored for it. All inputs are tried where there are few, `none` once and each value once.
+// A failing input that holds a `T?` that is one number is written as its author writes it, also where it is `none`,
+// never as the pattern that is stored for that. All inputs are tried where there are few, `none` once and each value
+// once.
 module Sevens
 fn passes(x: u32 in 0..=9?) -> bool { return x != 7 }
 property(x: u32 in 0..=9?) { passes(x = x) }  // says X004 "`x = 7`"

@@ -1,6 +1,6 @@
-// What a state begins with in a `T?` of one number is what its value is stored as: the number above the low end by one
-// where the range has 0 in it, 1 and 2 for a `bool`, and the number by one for an enum with a variant 0. The tick asks
-// for each, and a loop goes past its bound where one is another.
+// What a state begins with in a `T?` of one number is its value as itself, or the pattern of `none`, which is all bits
+// set where 0 is a value and 0 where it is not. A member that says nothing begins as `none`. The tick asks for each, and
+// a loop goes past its bound where one is another.
 // puckc run --headless --fresh --ticks 2 --out out/own
 module OptionalDefaults
 
@@ -18,11 +18,14 @@ state {
   slots: [Slot; 2]
   row: [u8 in 0..=9?; 3] = 4
   none_yet: u32 in 0..=9?
+  none_of_one: u32 in 1..=9?
+  none_of_many: [i8 in -5..=5?; 3]
 }
 
 tick {
   var fine = zero == 9 and least == 0 and one == 9 and signed == -5 and is_so == false and way == .south
   fine = fine and slot.at == 9 and slot.is_so == true and slots[1].at == 9 and row[2] == 4 and none_yet == none
+  fine = fine and none_of_one == none and none_of_many[2] == none
   while not fine bound 4 { }
 }
 

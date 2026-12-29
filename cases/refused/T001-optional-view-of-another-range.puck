@@ -1,4 +1,4 @@
-// A `u32 in 0..=9?` is one number that stands for its value and one, and a `u32?` is a tag and a number.
+// A `u32 in 0..=9?` is one number, of which all bits say `none`, and a `u32?` is a tag and a number.
 module OptionalViews
 
 fn count(items: [u32?]) -> u64 { return length(items) }
