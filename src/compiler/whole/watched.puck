@@ -247,7 +247,7 @@ world fuse {
 // How many `holds` [many_holds] has, one a tick. What the node says of them for people fills the log.
 const holds_many: u32 = 3000
 
-// A replay of [fuse] that asks in each tick what its world holds, and ends at [end].
+// A replay of [fuse] that asks in each tick what its world holds, and ends at `3200`.
 positional fn many_holds(m: &Shell.Shell) -> [u8] {
   let all = stack(Lists.List(u8))
   m.room.push_all(&all, "world fuse\nseed 7\n")

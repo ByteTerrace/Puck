@@ -2035,7 +2035,7 @@ example {
   let one: [u8] = "11111111111111111111111111111111"
   let two: [u8] = "22222222222222222222222222222222"
   let tape: [u8] = "world a\r\nworld b\r\nseed 1\r\n4+15000 holds a 00000000000000000000000000000000  # storm\r\n4+15000 holds b\r\n9 end\r\n"
-  let first = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, after = 15000, line = 4, expected = was, digest = one))
+  let first = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, after = 15000, line = 4, digest = one, expected = was))
   let second = held_of(&m, tape, RunRecords.Record(world = "b", tick = 4, after = 15000, line = 5, digest = two))
   let made = with_states(&m, tape, m.room.joined([first, second]))
   made.why == ""
@@ -2053,7 +2053,7 @@ example {
   let was: [u8] = "00000000000000000000000000000000"
   let one: [u8] = "11111111111111111111111111111111"
   let tape: [u8] = "world a\nseed 1\n3 blur\n4 holds a 00000000000000000000000000000000\n9 end\n"
-  let right = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, expected = was, digest = one))
+  let right = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, digest = one, expected = was))
   with_states(&m, tape, right).why == ""
   // The `holds` moved to another tick on its line, or expects another state, or a comment pushed it down.
   let moved: [u8] = "world a\nseed 1\n3 holds a 00000000000000000000000000000000\n9 end\n"
@@ -2063,13 +2063,15 @@ example {
   Texts.find(text = with_states(&m, other, right).why, part = "changed during the run") != none
   Texts.find(text = with_states(&m, below, right).why, part = "changed during the run") != none
   // And each fact of a record is held against its line, whatever text it names.
-  let wrong_tick = held_of(&m, tape, RunRecords.Record(world = "a", tick = 3, line = 4, expected = was, digest = one))
-  let wrong_time = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, after = 1, line = 4, expected = was, digest = one))
-  let wrong_world = held_of(&m, tape, RunRecords.Record(world = "b", tick = 4, line = 4, expected = was, digest = one))
-  let wrong_expected = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, expected = one, digest = one))
-  for bad in stack([wrong_tick, wrong_time, wrong_world, wrong_expected]) {
-    Texts.find(text = with_states(&m, tape, bad).why, part = "of another `holds`") != none
-  }
+  let wrong_tick = held_of(&m, tape, RunRecords.Record(world = "a", tick = 3, line = 4, digest = one, expected = was))
+  let wrong_time = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, after = 1, line = 4, digest = one, expected = was))
+  let wrong_world = held_of(&m, tape, RunRecords.Record(world = "b", tick = 4, line = 4, digest = one, expected = was))
+  let wrong_expected = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, digest = one, expected = one))
+  let another: [u8] = "of another `holds`"
+  Texts.find(text = with_states(&m, tape, wrong_tick).why, part = another) != none
+  Texts.find(text = with_states(&m, tape, wrong_time).why, part = another) != none
+  Texts.find(text = with_states(&m, tape, wrong_world).why, part = another) != none
+  Texts.find(text = with_states(&m, tape, wrong_expected).why, part = another) != none
   Texts.find(text = with_states(&m, tape, "").why, part = "no record") != none
   let early = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, expected = was))
   Texts.find(text = with_states(&m, tape, early).why, part = "ended before that") != none
