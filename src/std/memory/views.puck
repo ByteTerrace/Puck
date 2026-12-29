@@ -357,20 +357,33 @@ const longest_recorded: u32 = recorded[length(recorded) - 1]
 export fn copy(to: &[B], from: [B]) where B in u8, secret u8 where length(from) <= length(to) {
   let n = length(from)
   let there = &to[0..n]
+  // Two words of the widest size that fits cover [from], one from each end, which may lie over each other. Both are
+  // read before either is stored, for the two views may overlap. Each width is written out here: a function that takes
+  // secrets is never put into its caller, so a helper for all widths would be called at each.
   if n > vector {
     long_copy(to = there, from = from)
-  } else {
-    // A word of each width, which is a secret where the bytes are.
-    let by16: secret_as(B, u128) = 0
-    let by8: secret_as(B, u64) = 0
-    let by4: secret_as(B, u32) = 0
-    let by2: secret_as(B, u16) = 0
-    let by1: B = 0
-    let _ = short_copy(to = there, from = from, by = by16)
-        or short_copy(to = there, from = from, by = by8)
-        or short_copy(to = there, from = from, by = by4)
-        or short_copy(to = there, from = from, by = by2)
-        or short_copy(to = there, from = from, by = by1)
+  } else if n >= size(u128) {
+    let first = load(u128, from)
+    let last = load(u128, from[n - size(u128)..n])
+    store(u128, there, first)
+    store(u128, there[n - size(u128)..n], last)
+  } else if n >= size(u64) {
+    let first = load(u64, from)
+    let last = load(u64, from[n - size(u64)..n])
+    store(u64, there, first)
+    store(u64, there[n - size(u64)..n], last)
+  } else if n >= size(u32) {
+    let first = load(u32, from)
+    let last = load(u32, from[n - size(u32)..n])
+    store(u32, there, first)
+    store(u32, there[n - size(u32)..n], last)
+  } else if n >= size(u16) {
+    let first = load(u16, from)
+    let last = load(u16, from[n - size(u16)..n])
+    store(u16, there, first)
+    store(u16, there[n - size(u16)..n], last)
+  } else if n != 0 {
+    there[0] = from[0]
   }
 }
 
@@ -420,22 +433,6 @@ workload(which: u32 in 0..length(recorded)) {
   let from = stack([u8; longest_recorded])
   let to = stack([u8; longest_recorded])
   copy(to = to[0..n], from = from[0..n])
-}
-
-// [copy] tries the widest word first, so two words the size of [by] cover [from]. Read both before either store
-// in case they overlap. Return `false` without writing if even one word cannot fit.
-fn short_copy(
-  to: &[secret_as(T, u8)],
-  from: [secret_as(T, u8)],
-  by: T,
-) -> bool where T in u8, u16, u32, u64, u128, secret u8, secret u16, secret u32, secret u64, secret u128 where length(to) == length(from) {
-  let n = length(from)
-  if n < size(T) { return false }
-  let first = load(T, from)
-  let last = load(T, from[n - size(T)..n])
-  store(T, to, first)
-  store(T, to[n - size(T)..n], last)
-  return true
 }
 
 // Save the tail vectors before an overlapping store can overwrite them.
