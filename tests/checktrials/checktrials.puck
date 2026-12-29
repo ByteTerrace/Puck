@@ -361,6 +361,7 @@ world answered { rate 60 Answered() budget { cpu 64 KiB, gpu 0 } }
 const paced: [u8] = """
 module Paced
 state { sum: u32 = 0 }
+begin { count() }
 script count() {
   for k in 0..3 { wrap(sum += k) }
   wait 1
@@ -409,7 +410,7 @@ world moved { rate 60 Moved() budget { cpu 64 KiB, gpu 0 } }
 const moved_world: [u8] = """
 module Moved
 const cells: [u32; 4] = [1, 2, 3, 4]
-state { held: u32 = 0 }
+state { held: u32 = 0 retired nth }
 migrate { held = cells[old.nth] }
 world moved { rate 60 Moved() budget { cpu 64 KiB, gpu 0 } }
 
@@ -819,7 +820,7 @@ positional fn try_recall(r: &Run) {
   write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", narrow, r.user("small"), begins]))
   says(&r, "a proof is kept", near_words, true, "")
   write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", wide, r.user("small"), begins]))
-  says(&r, "  and not taken once the callee says more", near_words, false, "error R005")
+  says(&r, "  and not taken once the callee says more", near_words, false, "error R011")
   let far = path(&r, "recall/far.puck")
   let small = path(&r, "recall/small.puck")
   let far_words = stack(["link", far, small, "--platform", system, "--out-file", out, "--cache-at", kept])
@@ -827,7 +828,7 @@ positional fn try_recall(r: &Run) {
   write(&r, "recall/small.puck", r.program.room.joined(["module Small\nexport ", narrow]))
   says(&r, "  nor of a callee in another module", far_words, true, "")
   write(&r, "recall/small.puck", r.program.room.joined(["module Small\nexport ", wide]))
-  says(&r, "  once that says more", far_words, false, "error R005")
+  says(&r, "  once that says more", far_words, false, "error R011")
   let inlined = path(&r, "recall/inlined.puck")
   for nth in 0..3u32 {
     let body: [u8] = if nth == 0 then "1" else "2"
