@@ -151,6 +151,7 @@ export struct State {
   made: u32 = 0          /// The memory that a source or a call gave so far, by its base, each without [Abodes.still].
   dead: u32 = 0          /// The memory that is over, by its base,
   asked: u32 = 0         /// the memory that is over if a source frees that only a caller knows,
+  moved: u32 = 0         /// what a block that moved or was given back took along on some way,
   spent: u32 = 0         /// and the places that gave back all, so that what was found may be over.
   gone: u32 = 0          /// The references that are over.
   shown: u32 = 0         /// The places of which what they showed at the call is over,
@@ -174,7 +175,15 @@ export struct State {
 }
 
 /// What the ends of a call did that come only behind the last run of a block, each a set as [State] has it.
-export struct PutOff { dead: u32 = 0 spent: u32 = 0 shown: u32 = 0 ended: u32 = 0 gave_back: u32 = 0 }
+export struct PutOff {
+  dead: u32 = 0
+  asked: u32 = 0
+  moved: u32 = 0
+  spent: u32 = 0
+  shown: u32 = 0
+  ended: u32 = 0
+  gave_back: u32 = 0
+}
 
 /// What [over_by] found: the place by which the memory is over, one more than its number, or 0. It asks the state only
 /// for the two sets, and of the memory only what stands here.
@@ -262,6 +271,8 @@ export struct Lifetimes {
   has_put: Lists.List(u32)  // Pairs of a place and what the call at hand puts there, for [blocks], if [notes_puts].
   notes_puts: bool = false
   early_ends: u32 = empty   // The places that gave back something before a block ran.
+  early_moves: u32 = empty  // The memory that moved before one did.
+  left_alone: u32 = empty   // What the call at hand puts where it only leaves it, which is no write there.
   runs_again: bool = false  /// Whether a block can run behind a run of one.
   at_runs: State          /// What holds where a block is run,
   ran: Lists.List(Ran)    /// and at each step that does so for itself.
@@ -597,6 +608,11 @@ positional fn has_found(l: &Lifetimes, set: u32) -> bool {
   return false
 }
 
+// Whether some way wrote into the place [k] behind a run what that showed itself, which a run can have given back.
+positional fn is_put_back(l: &Lifetimes, k: u32) -> bool {
+  return any(for had in l.kept.used() { had.at == k and base_of(&l, had.of).root == k })
+}
+
 // Whether [set], which lies at the place [k], has memory that another place showed, or that a block gave.
 positional fn has_found_elsewhere(l: &Lifetimes, set: u32, k: u32) -> bool {
   for n in 0..size(&l, set) {
@@ -670,7 +686,7 @@ positional fn note_shown(l: &Lifetimes, k: u32, what: u32, time: u32) {
   for n in 0..size(&l, what) {
     let one = Kept(at = k, of = member(&l, what, n), time = time)
     let its = base_of(&l, one.of).kind
-    if its != .place and its != .found { continue }
+    if (its != .place and its != .found) or has(&l, l.left_alone, one.of) { continue }
     if not any(for had in l.kept.used() { had == one }) { l.room.push(&l.kept, one) }
   }
 }
@@ -1063,6 +1079,7 @@ positional fn join_sets(l: &Lifetimes, to: &State, b: &State) {
   let sets = &l.sets
   to.dead = over_both(&l, to.dead, b.dead)
   to.asked = over_both(&l, to.asked, b.asked)
+  to.moved = SetPools.both(&sets, to.moved, b.moved)
   to.keeps = SetPools.common(&sets, to.keeps, b.keeps)
   to.made = SetPools.both(&sets, to.made, b.made)
   to.spent = SetPools.both(&sets, to.spent, b.spent)
@@ -1087,6 +1104,7 @@ positional fn adds(made: &State, a: &State) -> bool {
   // More of [State.made] alone is nothing new: what is held of it is new too, and nobody asks for the rest.
   return made.dead != a.dead
       or made.asked != a.asked
+      or made.moved != a.moved
       or made.keeps != a.keeps
       or made.spent != a.spent
       or made.gone != a.gone
@@ -2382,7 +2400,7 @@ positional fn mark_lent_ahead(l: &Lifetimes) {
   }
 }
 
-// Has each sentence of what ends say so if that comes only behind the last run of a block.
+// Has each sentence of what ends, or moves, say so if that comes only behind the last run of a block.
 positional fn mark_behind_runs(l: &Lifetimes) {
   if not l.at_runs.is_reached { return }
   let flags = Summaries.where_gives | Summaries.where_fails | Summaries.own | spared_field
@@ -2390,11 +2408,17 @@ positional fn mark_behind_runs(l: &Lifetimes) {
   for n in 0..size(&l, l.early_ends) {
     if let one = entry_of(&l, member(&l, l.early_ends, n)) { l.room.push(&of, one) }
   }
+  let moved = stack(Lists.List(Summaries.Entry))
+  for n in 0..size(&l, l.early_moves) {
+    if let one = entry_of(&l, member(&l, l.early_moves, n)) { l.room.push(&moved, one) }
+  }
   let said = l.said.used()
   for k in 0..length(said) {
     let what = said[k].what
-    if Summaries.verb(what) != u32(Summaries.Verb.ends) { continue }
-    let is_early = any(for one in of.used() {
+    let is_move = Summaries.verb(what) == u32(Summaries.Verb.moves)
+    if Summaries.verb(what) != u32(Summaries.Verb.ends) and not is_move { continue }
+    let before: [Summaries.Entry] = if is_move then moved.used() else of.used()
+    let is_early = any(for one in before {
       one.outer == what.outer and one.below == what.below and one.rest & ~flags == what.rest & ~flags
     })
     if not is_early { said[k].what.rest = what.rest | Summaries.behind_runs }
@@ -2496,7 +2520,7 @@ positional fn say_later(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
     // block left be there too.
     if is_last and not has_found(&l, own) {
       say(&l, .later, of, Summaries.Entry())
-    } else if is_last and not has_found_elsewhere(&l, own, k) {
+    } else if is_last and not has_found_elsewhere(&l, own, k) and not is_put_back(&l, k) {
       say(&l, .later, Summaries.but(of, of.rest | Summaries.left_there), Summaries.Entry())
     }
     let flags = if is_last then 0u64 else Summaries.if_over
@@ -2618,9 +2642,10 @@ const gone_words: u32 = 3
 // Has the places that the callee of the call [step] at [at] writes behind its last run of a block hold what lies there
 // while one runs: what the desk has from [meanwhile] on, or the callee put there. What lies there behind the call goes
 // to [behind], each place and what [State.holds] has for it, to [lingers] each of those where a block may have left
-// what is there behind the call, with what it holds where a run begins, and to [gone] each place with what was over
-// there before a run, which is not there behind the call, and with 1 where the function writes over it between two
-// runs or in one way alone. To [absent] goes each place with what of that the last run does not find there.
+// what is there behind the call, with what it holds where a run begins and what it held at the call, and to [gone]
+// each place with what was over there before a run, which is not there behind the call, and with 1 where the function
+// writes over it between two runs or in one way alone. To [absent] goes each place with what of that the last run does
+// not find there.
 // Where the function gives back between two runs what only those ahead of that find in a place, the place goes to [ahead]
 // and holds that as what is there still.
 positional fn while_it_runs(
@@ -2708,8 +2733,10 @@ positional fn while_it_runs(
     let place = behind.get(nth * 2) else 0
     let is_in = any(for part in parts.used() { part.may_linger and along(&l, place, part.to) == .sure })
     if not is_in { continue }
+    let at_call = lies_in(&l, &types, &begins, place, true)
     l.room.push(&lingers, place)
     l.room.push(&lingers, holds_at(&l, &l.now, place))
+    l.room.push(&lingers, at_call)
   }
   l.desk.truncate(sets)
 }
@@ -2759,24 +2786,35 @@ positional fn take_gone(l: &Lifetimes, gone: &Lists.List(u32), is_sure: bool) {
 positional fn put_behind(
   l: &Lifetimes,
   types: &Types.Table,
+  facts: &Summaries.Shapes,
   behind: &Lists.List(u32),
   lingers: &Lists.List(u32),
   gone: &Lists.List(u32),
 ) {
   take_gone(&l, &gone, false)
-  // What the blocks left is found before anything is put, as what is put at a struct empties its members.
-  for nth in 0..lingers.count / 2 {
-    let place = lingers.get(nth * 2) else 0
-    let begins = lingers.get(nth * 2 + 1) else 0
-    if let what = &lingers.used()[nth * 2 + 1] { what = SetPools.without(&l.sets, holds_at(&l, &l.now, place), begins) }
+  // Of a place where a way leaves what lies there, the state at hand knows what that is: what a run put there or gave
+  // back, and what there is still where none ran. It is found before anything is put, as what is put at a struct
+  // empties its members. What a run began with and still has is not taken from there: whether it is over, what the
+  // function says of the place tells.
+  for nth in 0..lingers.count / 3 {
+    let place = lingers.get(nth * 3) else 0
+    let begins = lingers.get(nth * 3 + 1) else 0
+    let there = holds_at(&l, &l.now, place)
+    let new = SetPools.without(&l.sets, there, begins)
+    let left = both(&l, new, over_now(&l, &types, &facts, there))
+    if let what = &lingers.used()[nth * 3 + 1] { what = left }
   }
   var nth: u32 = 0
   while nth < behind.count bound greatest(u32) {
     let place = behind.get(nth) else 0
     let value = behind.get((nth + 1)) else 0
     var what = value >> 1
-    for other in 0..lingers.count / 2 {
-      if (lingers.get(other * 2) else 0) == place { what = both(&l, what, lingers.get(other * 2 + 1) else 0) }
+    for other in 0..lingers.count / 3 {
+      if (lingers.get(other * 3) else 0) != place { continue }
+      // What lay there at the call and a run gave back is there only where a way left it, which is found above.
+      let at_call = SetPools.common(&l.sets, what, lingers.get(other * 3 + 2) else 0)
+      what = SetPools.without(&l.sets, what, over_now(&l, &types, &facts, at_call))
+      what = both(&l, what, lingers.get(other * 3 + 1) else 0)
     }
     put_at(&l, &types, place, what, value & 1 != 0)
     nth = (nth + 2)
@@ -3436,6 +3474,7 @@ positional fn move_away(
     // Memory that a parameter shows itself can be what another one shows.
     if base.kind == .place { l.now.ended = SetPools.with(&l.sets, l.now.ended, abode(&l, member(&l, gone, m)).base) }
   }
+  l.now.moved = both(&l, l.now.moved, gone)
   if not is_done {
     l.now.asked = both(&l, l.now.asked, gone)
     return
@@ -4424,9 +4463,11 @@ positional fn put_group(
   if not is_deeper(what) { choose(&l, &types, argument(&l, &types, &m, f, step, Summaries.param(what))) }
   let is_no_place = is_by_address(&types, &m, f, what, true)
   var is_all = false
+  l.left_alone = empty
   for k in group.first..group.end {
     let one = Summaries.said(all[k] else Modules.Kept())
     let its = noted(&l, group.what + k)
+    if is_only_left(one) { l.left_alone = both(&l, l.left_alone, its) }
     if Summaries.is_empty(one) { is_all = what.rest & Summaries.sure != 0 }
     if its == empty or not escapes(&l, its, there) or is_by_address(&types, &m, f, one.by, false) { continue }
     let told = Fault(
@@ -4477,7 +4518,9 @@ positional fn put_group(
         l.now.holds = begins.holds
         let its = meant_since(&l, &types, &m, f, at, step, one.by, path, &at_call, false, &stack(Ahead))
         l.now.holds = holds
-        push_members(&l, still_there(&l, &types, &facts, all, one, ended, its))
+        let left = still_there(&l, &types, &facts, all, one, ended, its)
+        if is_only_left(one) { l.left_alone = both(&l, l.left_alone, left) }
+        push_members(&l, left)
       }
       let its = gathered(&l, from)
       if its == empty { continue }
@@ -4487,6 +4530,12 @@ positional fn put_group(
     }
   }
   l.put_time = none
+  l.left_alone = empty
+}
+
+// Whether [one] says only that what lies at a place is there still where the call did not end it.
+positional fn is_only_left(one: Summaries.Said) -> bool {
+  return Summaries.is_kept(one) and one.by.rest & Summaries.still != 0
 }
 
 // Notes that the call at hand gave an allocator of a caller, at the places [there], a local buffer to hand out, for which
@@ -4517,6 +4566,8 @@ positional fn put_off(l: &Lifetimes, was: &State) {
   let now = &l.now
   let to = &l.put_off
   to.dead = SetPools.both(&sets, to.dead, SetPools.without(&sets, now.dead, was.dead))
+  to.asked = SetPools.both(&sets, to.asked, SetPools.without(&sets, now.asked, was.asked))
+  to.moved = SetPools.both(&sets, to.moved, SetPools.without(&sets, now.moved, was.moved))
   to.spent = SetPools.both(&sets, to.spent, SetPools.without(&sets, now.spent, was.spent))
   to.shown = SetPools.both(&sets, to.shown, SetPools.without(&sets, now.shown, was.shown))
   to.ended = SetPools.both(&sets, to.ended, SetPools.without(&sets, now.ended, was.ended))
@@ -4528,6 +4579,8 @@ positional fn undo_ends(l: &Lifetimes, these: PutOff) {
   let sets = &l.sets
   let now = &l.now
   now.dead = SetPools.without(&sets, now.dead, these.dead)
+  now.asked = SetPools.without(&sets, now.asked, these.asked)
+  now.moved = SetPools.without(&sets, now.moved, these.moved)
   now.spent = SetPools.without(&sets, now.spent, these.spent)
   now.shown = SetPools.without(&sets, now.shown, these.shown)
   now.ended = SetPools.without(&sets, now.ended, these.ended)
@@ -4584,6 +4637,8 @@ positional fn redo_ends(l: &Lifetimes, these: PutOff) {
   let sets = &l.sets
   let now = &l.now
   now.dead = SetPools.both(&sets, now.dead, these.dead)
+  now.asked = SetPools.both(&sets, now.asked, these.asked)
+  now.moved = SetPools.both(&sets, now.moved, these.moved)
   now.spent = SetPools.both(&sets, now.spent, these.spent)
   now.shown = SetPools.both(&sets, now.shown, these.shown)
   now.ended = SetPools.both(&sets, now.ended, these.ended)
@@ -4632,6 +4687,8 @@ positional fn end_all(
       note_read(&l, there, since(&l, noted(&l, times + k)), empty)
     } else if verb == u32(Summaries.Verb.moves) {
       let had = both(&l, l.now.dead, l.now.asked)
+      let was = stack(State)
+      was = l.now
       if one.by.rest == 0 and one.by.outer == 0 {
         move_away(&l, &types, &lies, at, there, nowhere, true)
       } else {
@@ -4643,6 +4700,7 @@ positional fn end_all(
           move_away(&l, &types, &lies, at, there, found_out.asks, false)
         }
       }
+      if is_put_off { put_off(&l, &was) }
       note(&l, ended.dead + k, SetPools.without(&l.sets, both(&l, l.now.dead, l.now.asked), had))
     } else if verb == u32(Summaries.Verb.ends) {
       if one.what.rest & Summaries.own != 0 {
@@ -4929,6 +4987,7 @@ positional fn calls(
     left = l.now
     undo_ends(&l, l.put_off)
     l.early_ends = both(&l, l.early_ends, here.gave_back)
+    l.early_moves = both(&l, l.early_moves, l.now.moved)
     let absent = stack(Lists.List(u32))
     let lingers = stack(Lists.List(u32))
     let early = stack(Ahead)
@@ -6578,6 +6637,7 @@ positional fn runs(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes,
   l.lends_at = nowhere
   if l.now.ran { l.runs_again = true }
   l.early_ends = both(&l, l.early_ends, l.now.gave_back)
+  l.early_moves = both(&l, l.early_moves, l.now.moved)
   let _ = join(&l, &types, &facts, &l.at_runs, &l.now)
   note_ran(&l, &types, &facts, at, true)
   run_over(&l, SetPools.one(at))
@@ -7347,7 +7407,7 @@ positional fn blocks(
     let _ = join(&l, &types, &facts, &ran, &l.now)
     l.now = ran
   }
-  put_behind(&l, &types, &behind, &lingers, &gone_there)
+  put_behind(&l, &types, &facts, &behind, &lingers, &gone_there)
   put_since_run(&l, &types, &m, f, at, step, &facts, rows, true, &at_call, &behind_all)
   // What the blocks give lies where the function puts it.
   if l.given != empty {

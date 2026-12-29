@@ -85,7 +85,7 @@ export const left_by_run: u64 = 0x200
 export const not_last: u64 = 0x1000
 /// Of the second entry of [Verb.later]: no run finds it there behind something that the function gave back.
 export const ahead_of_ends: u64 = 0x2000
-/// Of what ends: only behind the last run of a block.
+/// Of what ends or moves: only behind the last run of a block.
 export const behind_runs: u64 = 0x40
 /// Of what ends: only where the function gives `true` or something, or where it does not. Without both it always does.
 export const where_gives: u64 = 0x200
@@ -324,17 +324,19 @@ export positional fn is_stopped(others: &[Modules.Shown], f: Modules.Function) -
   return there.is_broken or there.stops != 0
 }
 
-/// Whether what [all] says of ends that come only behind the last run of a block can be put off until then: none of
-/// them hangs on what the function gives, and none of the others comes behind them.
+/// Whether what [all] says of ends, and of blocks that move, that come only behind the last run of a block can be put
+/// off until then: none of the ends hangs on what the function gives, and none of the other ends comes behind them.
 export positional fn puts_off(all: [Modules.Kept]) -> bool {
   var is_any = false
+  var is_moved = false
   for one in all {
     let of = said(one).what
+    if verb(of) == u32(Verb.moves) and of.rest & behind_runs != 0 { is_moved = true }
     if verb(of) != u32(Verb.ends) { continue }
     if of.rest & (where_gives | where_fails) != 0 or (is_any and of.rest & behind_runs == 0) { return false }
     if of.rest & behind_runs != 0 { is_any = true }
   }
-  return is_any
+  return is_any or is_moved
 }
 
 /// Whether anybody read the code of what [all] says.

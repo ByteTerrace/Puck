@@ -41,3 +41,17 @@ fn left_and_given_back(a: &Arenas.Arena, p: bool) -> u32 {
   Growable.free_room(block = own, from = &a.source)
   return d.third[0] else 0  // says E019
 }
+
+// The function gives back behind the run what the way that returns early leaves in the member.
+fn clears_behind(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  a.reset(0)
+  if p { return }
+  d.third = some(a = &a)
+}
+fn left_and_cleared(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.third = some(a = &a)
+  clears_behind(a = &a, d = &d, p = p, do = () { })
+  return d.third[0] else 0  // says E019
+}
