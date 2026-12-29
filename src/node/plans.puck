@@ -892,9 +892,9 @@ fn optional_of(shape: &Shape) -> u32? {
   return member_at(layout = &layout[0], type = layout[0].root, offset = 0)
 }
 
-/// Writes `none` to [to], the bytes of the optional of [shape], a question or an answer: zeros, or the pattern of an
-/// optional that is one number.
-export fn blank(shape: &Shape, to: &[u8]) {
+// Writes `none` to [to], the bytes of the optional of [shape], a question or an answer: zeros, or the pattern of an
+// optional that is one number.
+fn blank(shape: &Shape, to: &[u8]) {
   if shape.bytes == 0 { return }
   Views.clear(of = to)
   let type = shape.optional_of() else { return }
@@ -902,6 +902,19 @@ export fn blank(shape: &Shape, to: &[u8]) {
   let part = layout[0].types[type] else { return }
   if not part.folded { return }
   let _ = Layouts.fold(types = layout[0].types, text = layout[0].text, part = part, value = none, stored = to)
+}
+
+/// Writes `none` for the answer at each place of each ask of [p] in [state].
+export fn unanswer(p: &Plan, state: &[u8]) {
+  let asks = p.asks
+  for i in 0..length(asks) {
+    let ask = &asks[i] else { return }
+    for k in 0..ask.places {
+      let row = state[ask.place_of(k)..] else { return }
+      let place = row[ask.answer_at..ask.answer_at + ask.answer.bytes] else { return }
+      blank(shape = &ask.answer, to = place)
+    }
+  }
 }
 
 // Returns whether [value], the bytes of the optional of [shape], say `none`.
@@ -1523,9 +1536,8 @@ property(drawn: u32 in 0..=256) {
   layouts[0].holds(state)
 }
 
-/// The layout of the answer of a function that gives a `bool`, which is one number, for the examples here and in
-/// Inputs.
-export const bool_answer: [u8] = [
+// The answer of a function that gives a `bool`, which is one number.
+const bool_answer: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
   1, 0, 0, 0,
   2, 0, 0, 0,
@@ -1535,7 +1547,7 @@ export const bool_answer: [u8] = [
   18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0
 ]
-// And of one that gives a `u32 in 0..=256?`, which has a tag and behind it one number.
+// The answer of one that gives a `u32 in 0..=256?`, which has a tag and behind it one number.
 const given_answer: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
   2, 0, 0, 0,
@@ -1611,6 +1623,22 @@ example {
   let head = bytes[0..1] else { return false }
   blank(shape = &first.answer, to = head)
   head[0] == 0xff
+}
+
+// An answer that was seen is `none` afterwards, which of a `bool` has all bits set, and only the answer is written.
+example {
+  let layout = stack(Layouts.Layout)
+  let asks = stack([Ask; 1])
+  let ask = &asks[0]
+  opened(l = &layout, types = stack([Layouts.Type; 32]), text = bool_answer, shape = &ask.answer)
+  ask.places = 2
+  ask.stride = 24
+  ask.answer_at = 17
+  let p = stack(Plan)
+  p.asks = asks
+  let state = stack([u8; 80])
+  p.unanswer(state)
+  state[49] == 0xff and state[50] == 0 and state[73] == 0xff
 }
 
 // An answer is there unless it is the pattern of `none`: of a `bool`, `false` is one, though it is zeros. A row that a

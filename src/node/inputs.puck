@@ -2,7 +2,6 @@
 module Inputs
 import BitSets
 import Identities
-import Layouts
 import Plans
 import Readers
 import Refusals
@@ -167,40 +166,14 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   return if why == .none and length(r.rest) != 0 then .input_rest else why
 }
 
-// Zero-fills every seat region in [arena] according to [p], and leaves `none` for the answers that the last tick saw
+// Zero-fills every seat region in [arena] according to [p], and takes away the answers that the last tick saw
 // (`spec/input.md` §5).
 fn neutral(p: &Plans.Plan, arena: &[u8]) {
   for seat in p.seats {
     let place = arena[seat.offset..seat.offset + seat.layout.bytes] else { return }
     Views.clear(of = place)
   }
-  let asks = p.asks
-  for i in 0..length(asks) {
-    let ask = &asks[i] else { return }
-    for k in 0..ask.places {
-      let row = arena[ask.place_of(k)..] else { return }
-      let place = row[ask.answer_at..ask.answer_at + ask.answer.bytes] else { return }
-      Plans.blank(shape = &ask.answer, to = place)
-    }
-  }
-}
-
-// An answer that the last tick saw is `none` in the next one, which of a `bool` has all bits set.
-example {
-  let layout = stack(Layouts.Layout)
-  let asks = stack([Plans.Ask; 1])
-  let ask = &asks[0]
-  layout.open(types = stack([Layouts.Type; 8]), text = Plans.bool_answer) == .none
-  ask.answer.view = address(layout)
-  ask.answer.bytes = 1
-  ask.places = 2
-  ask.stride = 24
-  ask.answer_at = 17
-  let plan = stack(Plans.Plan)
-  plan.asks = asks
-  let arena = stack([u8; 80])
-  neutral(p = &plan, arena = arena)
-  arena[49] == 0xff and arena[50] == 0 and arena[73] == 0xff
+  p.unanswer(arena)
 }
 
 // Opens [r] at the lists of a validated [input].
