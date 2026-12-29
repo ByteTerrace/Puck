@@ -2,30 +2,30 @@
 world stroll
 seed 7
 207 key space
-207 holds stroll cbb34a30c5b47d467200f6209787a723
+207 holds stroll d5572c131fb5807f41146af38c13621e
 250 key w down
-266 holds stroll 96ee2a8dd65e815ab25febf2be2b9a33
-267 holds stroll f5999ed15321d2b4ea2ea6ec0c6e2057
-327 holds stroll 96b575abda32473c287801e31a4bfcb5
+266 holds stroll c96dbdc64947bc15d4cd3e28d7ddaff9
+267 holds stroll d8e3f7b7f7febd530ebf4803e305d6ca
+327 holds stroll 29baba5edff7d6fe69e919b01a2dd3b0
 # Halfway through the first zoom, then all the way in.
-350 holds stroll 1d25fc2ecf1ae0136662fcaa70ca16b1
-397 holds stroll d43ff3f5e59b3005ed7ba49bc087c066
+350 holds stroll 66e6b1a51c8a085d1f6c716a26cbd943
+397 holds stroll 6e65cf556ba7e572172a5a1c5affc0cf
 660 key d down
 676 key d up
 710 key w up
-710 holds stroll b80ed6cbfd31622f89f29321a914c8d2
+710 holds stroll 7a7213d11a2479dc6234c74f53f19147
 # Strike at the end of history. Only the bird wakes.
 720 key space
-726 holds stroll f8c478921d794841bd8afb3da5a95a17
+726 holds stroll cece41d996ade9a0fd2f85b578005c65
 # Step off the right edge. Back under the table, strike the thirteenth lamp.
 741 key d down
 900 key d up
-935 holds stroll 113ef062f4d9081e6fd6b112afe52350
+935 holds stroll d83c8150992c2df2ec654dedcc4a123a
 945 key w down
 1009 key w up
 1040 key space
-1040 holds stroll 197b7133255454f3878af890a350270e
+1040 holds stroll 91cc80a124c0be1edb5864f80362aef7
 1060 key h down
 1090 key h up
-1100 holds stroll 3e2af5efd025a498d308b65a9c06c051
+1100 holds stroll 9de48233c31252376faf5268819837e3
 1100 end

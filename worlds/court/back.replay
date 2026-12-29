@@ -12,10 +12,10 @@ seed 9
 230  leave 2
 260  release 1 left_shoulder
 # A save here has nine panes that are still to break by themselves.
-261  holds court d2f88cb390a3fc71d0a25abfaea31e3b
-279  holds court b50955c2695f80cd6fc8c1e0c95e3620
-280  holds court e82321704d846a2b83d26363dc0e21cd
-321  holds court c794531dc5cbca880dcb4d083e8fd689
+261  holds court ba9f3c36db6dda3c76dffb1939623a62
+279  holds court 649b30b9b6e6563cb0f47687b5bdf004
+280  holds court 7bfaad00dabd3619381eb8f41c5f89b6
+321  holds court f03c79ea1d021da538962ce59b9a0c2c
 330  stick 1 left 0.8 0
 400  press 1 north
 402  release 1 north
@@ -28,12 +28,12 @@ seed 9
 480  stick 1 left 0 0
 500  press 1 right_shoulder
 515  leave 1
-516  holds court 713d526c2a3503901fae91d5fc845aea
+516  holds court c74647dcadc872f53f9f93a44ba71a86
 525  gamepad 1
 560  press 1 north
 562  release 1 north
 580  press 1 north
 582  release 1 north
-1500 holds court fd996f0c7c9315e8fd2be376db05bb32
-6000 holds court e6a23b168d811a54eeaf448b1e092b22
+1500 holds court 9463c59321c913b4efd6eb255e6c4083
+6000 holds court 8b51129807c3541911bc6e7037b635bd
 6000 end

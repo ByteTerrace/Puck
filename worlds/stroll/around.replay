@@ -9,7 +9,7 @@ seed 7
 210  stick 1 left 0 0
 240  press 1 up
 252  release 1 up
-300  holds stroll 0809590930aaf7218c5b727ba0f42bca
+300  holds stroll 0ce5a61220efc7ca7e2a831c3ad218f2
 # Both sticks. The menu button changes them while they are held, and back.
 310  stick 1 left 0.8 0.6
 310  stick 1 right -0.5 0
@@ -49,5 +49,5 @@ seed 7
 540+5000 release 1 south
 560  press 1 south
 565  leave 1
-600  holds stroll 04effaebdf26ba92946f2ae0c0857f50
+600  holds stroll c0d4f2c4b6560849322acf6a070364f6
 600  end

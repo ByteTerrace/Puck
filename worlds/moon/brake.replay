@@ -7,22 +7,22 @@ seed 7
 1 gamepad 1
 2 gamepad 2
 3 press 2 south
-310 holds moon 1d5ad9d014a9edf5e571872637ca9d38
+310 holds moon 109ef778af98d00051f6c99701b256c4
 421 stick 1 left -1 0
 455 press 1 south
 500 leave 2
 529 stick 1 left 0 0
-650 holds moon 7f4647c054d69b4ba0e1818fcef8cfb4
+650 holds moon 3cc6ac1e058307ec04a47e302c35e687
 651 press 1 west
 652 release 1 west
-786 holds moon 12583e672242432c5bc2cf44b56a15ed
-906 holds moon 2a6715e260a87644e0afb84997002512
+786 holds moon 2123cb3dbcdbeaba9cceb61fd13d6707
+906 holds moon 4ec7884117707c3c9b2ce1e1c54e25c2
 907 leave 1
 920 gamepad 1
-949 holds moon efb0aa87715d1cdbdab55748151a5591
+949 holds moon 9789facb6d8605a263c4424970e9facc
 949 holds twin 42bddb8543b131ba05ba31427d5c40ad
 955 press 1 south
 958 leave 1
-965 holds moon 76ddbd155f8bf54034ea51800b063157
+965 holds moon 8737a82b5512edb78a41e06cba5e6824
 965 holds twin a4a454648e196730d9e283d8455f3e09
 966 end
