@@ -11,7 +11,6 @@ import Enquiring
 import Constants
 import Core
 import Edges
-import Ids
 import Lists
 import Modules
 import Naming
@@ -74,7 +73,7 @@ positional fn typed(c: &Writing.Writer, own: &Modules.Input) {
     if not c.s.is_known(array) { return }
     let row = c.s.row(array)
     if row.traits & .holds_id != .none {
-      Ids.not_kept(&c.s, node, "passed from one world to another")
+      c.s.id_not_kept(node, "passed from one world to another")
       return
     }
     if row.traits & (.floating | .addressed | .holds_address | .holds_view) != .none {
@@ -90,7 +89,7 @@ positional fn typed(c: &Writing.Writer, own: &Modules.Input) {
   let type = Typing.said(&c.s, node, .input)
   if not c.s.is_known(type) or not Typing.keeps(&c.s, type, node, .input) { return }
   if c.s.row(type).traits & .holds_id != .none {
-    Ids.not_kept(&c.s, node, "given to a world")
+    c.s.id_not_kept(node, "given to a world")
     return
   }
   own.type = type

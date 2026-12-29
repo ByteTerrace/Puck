@@ -12,7 +12,6 @@ import Edges
 import Exporting
 import Families
 import Grammar
-import Ids
 import Lists
 import Modules
 import Naming
@@ -430,7 +429,7 @@ positional fn keeps_no_id(c: &Writing.Writer, node: u32, parts: [Types.Part]) ->
     if c.s.kind(part) == .Field and c.s.name(part, 0) == (parts[at] else Types.Part()).name { found = part }
     part = c.s.after(node, part)
   }
-  Ids.not_kept(&c.s, found, "kept in state")
+  c.s.id_not_kept(found, "kept in state")
   return false
 }
 

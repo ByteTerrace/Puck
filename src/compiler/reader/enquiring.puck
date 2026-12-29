@@ -9,7 +9,6 @@
 /// The node carries a question to the world that has the function, and the answer back ([Core] has no step for it).
 module Enquiring
 import Core
-import Ids
 import Lists
 import Modules
 import Subjects
@@ -146,7 +145,7 @@ export positional fn is_askable(s: &Subjects.Subject, f: Modules.Function, from:
 
 positional fn no_crossing(s: &Subjects.Subject, node: u32, type: u32) {
   if s.row(type).traits & .holds_id != .none {
-    Ids.not_kept(&s, node, "passed from one world to another")
+    s.id_not_kept(node, "passed from one world to another")
     return
   }
   s.tell(
