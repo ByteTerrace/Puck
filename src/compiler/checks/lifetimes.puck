@@ -179,6 +179,7 @@ export struct PutOff {
   dead: u32 = 0
   asked: u32 = 0
   moved: u32 = 0
+  by_moves: u32 = 0      /// What of all that a block that moved took along, which it does on some way alone.
   spent: u32 = 0
   shown: u32 = 0
   ended: u32 = 0
@@ -936,6 +937,11 @@ positional fn spared_now(l: &Lifetimes, k: u32, spared: u32) -> u32 {
   note(&l, to, gone)
   instead(&l, &l.now, SetPools.one(one.base), to)
   l.desk.truncate(to)
+  // From here on that number is of the survivor, which what the call at hand put off does not end. Else the move of a
+  // turn of a loop, behind a block, would end what it leaves where nothing moved.
+  let number = SetPools.one(one.base)
+  l.put_off.dead = SetPools.without(&l.sets, l.put_off.dead, number)
+  l.put_off.asked = SetPools.without(&l.sets, l.put_off.asked, number)
   return spare(&l, k, spared)
 }
 
@@ -4604,7 +4610,10 @@ positional fn no_longer(l: &Lifetimes, more: u32, these: PutOff) -> u32 {
     let k = member(&l, bases, n)
     let base = abode(&l, k)
     if k == outer or base.nth & Abodes.still == 0 { continue }
-    if has(&l, these.dead, first_made(&l, k)) or SetPools.common(&l.sets, base.spared, these.spent) != empty {
+    let first = first_made(&l, k)
+    // A block that moves leaves the old one where it did not move, so that is there still.
+    let is_dead = has(&l, these.dead, first) and not has(&l, these.by_moves, first)
+    if is_dead or SetPools.common(&l.sets, base.spared, these.spent) != empty {
       l.room.push(&l.desk, k)
     }
   }
@@ -4700,8 +4709,12 @@ positional fn end_all(
           move_away(&l, &types, &lies, at, there, found_out.asks, false)
         }
       }
-      if is_put_off { put_off(&l, &was) }
-      note(&l, ended.dead + k, SetPools.without(&l.sets, both(&l, l.now.dead, l.now.asked), had))
+      let hit = SetPools.without(&l.sets, both(&l, l.now.dead, l.now.asked), had)
+      if is_put_off {
+        put_off(&l, &was)
+        l.put_off.by_moves = both(&l, l.put_off.by_moves, hit)
+      }
+      note(&l, ended.dead + k, hit)
     } else if verb == u32(Summaries.Verb.ends) {
       if one.what.rest & Summaries.own != 0 {
         if is_onward and which == 0 {
@@ -4936,10 +4949,13 @@ positional fn calls(
   }
   let put_off_dead = frame(&l, count)
   note(&l, put_off_dead, l.put_off.dead)
-  let named = stack([ended.dead, held, while_run, put_off_dead])
+  let by_moves = frame(&l, count)
+  note(&l, by_moves, l.put_off.by_moves)
+  let named = stack([ended.dead, held, while_run, put_off_dead, by_moves])
   outdate(&l, over_before, named, count)
   // By its new name some of it can be what was over before.
   l.put_off.dead = SetPools.without(&l.sets, noted(&l, put_off_dead), here.dead)
+  l.put_off.by_moves = noted(&l, by_moves)
   find_sites(&l, &types, &m, f, at, step, all, over_before)
   // What grew from what it was handed is said of what lay there before.
   takes(&l, &types, at)
