@@ -78,7 +78,8 @@ For enums with payloads and optional values that keep a tag, store the one-byte 
 `s` be the largest alignment and largest size among the payloads.
 Reserve `s` bytes at `round(1, a)`. For an end offset up to 8, size and
 alignment are the smallest power of two covering it. Otherwise align
-to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
+to `max(8, a)` and round the size up to that alignment. Zero unused bytes. Behind the tag of a `none` all bytes are
+unused, also those of a member that is a `T?` of one number whose `none` is not 0, so one value has one form.
 
 ## 3. Pools, handles, generations
 

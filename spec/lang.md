@@ -1826,8 +1826,12 @@ With the module and the function in front, as in `Cart.wheel faults: the wheel i
 - A shader cannot fault (`E003`).
 
 **Equality and no order.** `a == b` of two optionals holds where both are `none` or both are the same value. Where they
-are whole numbers or enums that are one number with the same `none`, that is one compare. What may be `none` has no
-order: `<`, `min`, `max`, `clamp` and sorting by them are refused (`T032`), and `else` says what stands for `none`, as in
+are whole numbers or enums that are one number with the same `none`, that is one compare. What lies inside a value that
+is `none`, or in a variant that an enum is not, is no part of what holds it: structs, arrays and enums are the same
+however each came to have `none` there, and `hash` gives them one number. In memory it is zeros
+([layout](layout.md#2-sizes-and-alignment)), so it makes no difference to [a state's hash](layout.md#9-the-state-hash)
+either. What may be `none` has no order: `<`, `min`, `max`, `clamp` and sorting by them are refused (`T032`), and `else`
+says what stands for `none`, as in
 `(a else 0) < (b else 0)`.
 
 ### Proofs and lifetimes
