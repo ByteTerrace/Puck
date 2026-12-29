@@ -810,11 +810,15 @@ example {
 const arm_puts_a_lane: [u32] = [0x9E670000, 0x4E181C40, 0x9E660003, 0xB4000023, 0xD65F03C0]
 // fmov d0, x0; fmov d0, d1; fmov x3, d0; cbz x3, #4; ret. All of the register is written.
 const arm_moves_a_double: [u32] = [0x9E670000, 0x1E604020, 0x9E660003, 0xB4000023, 0xD65F03C0]
-// fmov d5, x0; tbl v0.16b, {v4.16b, v5.16b}, v3.16b; fmov x3, d0; cbz x3, #4; ret. The secret is in the second
-// register of the table.
-const arm_looks_up_in_two: [u32] = [0x9E670005, 0x4E032080, 0x9E660003, 0xB4000023, 0xD65F03C0]
-// fmov d5, x0; tbl v0.16b, {v4.16b}, v3.16b; fmov x3, d0; cbz x3, #4; ret
-const arm_looks_up_in_one: [u32] = [0x9E670005, 0x4E030080, 0x9E660003, 0xB4000023, 0xD65F03C0]
+// fmov d4, x0; tbl v0.16b, {v4.16b}, v3.16b; fmov x3, d0; cbz x3, #4; ret. The secret is in the table.
+const arm_looks_up_a_secret: [u32] = [0x9E670004, 0x4E030080, 0x9E660003, 0xB4000023, 0xD65F03C0]
+// The same with fmov d3, x0: the secret says which byte of the table is taken.
+const arm_looks_up_by_a_secret: [u32] = [0x9E670003, 0x4E030080, 0x9E660003, 0xB4000023, 0xD65F03C0]
+// The same with fmov d5, x0, and `v5` is neither the table nor the index.
+const arm_looks_up_beside_it: [u32] = [0x9E670005, 0x4E030080, 0x9E660003, 0xB4000023, 0xD65F03C0]
+// The same with a `tbl` over two registers, which nothing writes, so that no row of the table has its word: what is no
+// instruction that is known holds nothing, and the code is refused.
+const arm_has_a_word_of_no_row: [u32] = [0x9E670005, 0x4E032080, 0x9E660003, 0xB4000023, 0xD65F03C0]
 // stur x0, [sp, #-0x10]; sub x4, sp, #0x10; stlxr w5, x2, [x4 + 0]; ldur x3, [sp, #-0x10]; cbz x3, #4; ret. The store
 // does not happen where another thread came between.
 const arm_stores_or_not: [u32] = [0xF81F03E0, 0xD10043E4, 0xC805FC82, 0xF85F03E3, 0xB4000023, 0xD65F03C0]
@@ -827,7 +831,8 @@ const arm_multiplies: [u32] = [0x9B007C43, 0xD65F03C0]
 
 example {
   arm(arm_puts_a_lane, x0) == .jump and arm(arm_moves_a_double, x0) == .nothing
-  arm(arm_looks_up_in_two, x0) == .jump and arm(arm_looks_up_in_one, x0) == .nothing
+  arm(arm_looks_up_a_secret, x0) == .jump and arm(arm_looks_up_by_a_secret, x0) == .jump
+  arm(arm_looks_up_beside_it, x0) == .nothing and arm(arm_has_a_word_of_no_row, x0) == .unknown
   arm(arm_stores_or_not, x0) == .jump and arm(arm_stores_at_once, x0) == .nothing
   arm(arm_counts_a_check, x0) == .timing and arm(arm_multiplies, x0) == .nothing
 }

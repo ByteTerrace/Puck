@@ -55,6 +55,7 @@ export struct Work {
   frame: Frame
   division: u32        /// The label of the fault of division and 1, or 0 while nothing goes there.
   refused: bool        /// Whether an instruction asked for what ARM64 has no sequence for.
+  large: bool          /// Whether the frame is larger than one may be.
 }
 
 /// The places of the two scratch vector registers for operands, and of the third for work in between.

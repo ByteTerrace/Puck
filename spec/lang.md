@@ -2014,7 +2014,9 @@ on every machine, so coverage does not hang on the speed of one. A call of a blo
 leaves each input of the most there are more than a microsecond. The interpreter and WebAssembly try the drawn
 inputs alone: the interpreter gives a call up after 10,000,000 steps, and a page tries what the interpreter
 does. The input that fails is told and made smaller as a drawn one is. `check` says for how many blocks that
-held all inputs were tried.
+held all inputs were tried. It also counts and names the blocks that held one way only, and then does not say that
+all passed: those that the interpreter gave up, and those whose machine code is reckoned to take more stack than a
+test has. A file with one of these is checked again each time.
 
 Machine trials run
 separately and can exercise both targets on a capable processor.
@@ -2133,7 +2135,10 @@ identity(x: T, to: T in 1..) {
 A line that is so can still make code worse. So the compiler
 weighs both sides with its price model: as code of their
 own for the baseline target, for each version of the function, over up to 400 inputs that
-meet what stands behind `when`. The right side is refused (`X011`) if it is worse than the
+meet what stands behind `when`. Both sides are made for the numbers that a use has to show,
+and for those that `when` leaves each parameter, as far as it compares one with a constant by
+`<`, `<=`, `>`, `>=` or `==`, or joins such comparisons by `and`. The right side is refused
+(`X011`) if it is worse than the
 left one by more than a quarter in one of three things: the usual time, the longest time,
 or the bytes of its code with that of what it still calls. A quarter is how far a price may
 be from what a Steam Deck measures. Less than a cycle (0.29 ns) or 16 bytes never counts,

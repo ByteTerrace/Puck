@@ -31,6 +31,7 @@ export enum Fault: u8 {
   stands = 8           /// On some way the frame does not stand as the instruction at [Code.at] needs it.
   tables = 9           /// The tables of the systems would tell of another frame than stands at [Code.at].
   unsaved = 10         /// The instruction at [Code.at] writes a register of the caller that was not saved.
+  large = 11           /// The frame is as large as the writer for ARM64 takes none, or larger.
 }
 
 /// The code of one function.

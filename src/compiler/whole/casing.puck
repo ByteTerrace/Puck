@@ -12,6 +12,7 @@ import CommandLine
 import Commands
 import Examining
 import Excerpts
+import Effort
 import Emulating
 import Expectations
 import Overwriting
@@ -246,7 +247,7 @@ positional fn run_ways(
     }
     if nth == 0 { told = first }
     let _ = Examining.go(&s, &h, crew, &told, own, &m.system, way)
-    say_unrun(&m, told, h.program.effort.test_seconds, way)
+    say_unrun(&m, told, h.program.effort, way)
     put_more(&m, &h.program, if nth == 0 then 0 else to.heard.count, &from, &to)
     if nth == 0 { is_right = h.program.wrong == 0 }
   }
@@ -254,8 +255,8 @@ positional fn run_ways(
   if not can_go { put_all(&m, &h.program, 0, &to) }
 }
 
-// Says which blocks had no run in [way], each for so many [seconds] at most, by what [told] counts.
-positional fn say_unrun(m: &Shell.Shell, told: Examining.Told, seconds: u32, way: Examining.Way) {
+// Says which blocks had no run in [way], or none to its end within [effort], by what [told] counts.
+positional fn say_unrun(m: &Shell.Shell, told: Examining.Told, effort: Effort.Effort, way: Examining.Way) {
   let untried = Examining.untried_words(&m.room, told.untried)
   if untried != "" { Shell.warn(m.room.joined([untried, ".\n"])) }
   let unended = Examining.unended_words(&m.room, told.unended)
@@ -263,8 +264,10 @@ positional fn say_unrun(m: &Shell.Shell, told: Examining.Told, seconds: u32, way
   let unpaired = Examining.unpaired_words(&m.room, told.hidden, told.twice)
   // The reader runs no two runs, and the run of machine code has told of them.
   if unpaired != "" and way != .reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
-  let unread = Examining.unread_words(&m.room, told.unread, told.unread_at, seconds)
+  let unread = Examining.unread_words(&m.room, told.unread.count, told.unread.at, effort.test_seconds)
   if unread != "" { Shell.warn(m.room.joined([unread, ".\n"])) }
+  let partial = Examining.one_way_words(&m.room, told, effort.test_steps)
+  if partial != "" { Shell.warn(m.room.joined([partial, ".\n"])) }
 }
 
 fn no_memory() -> bool {
@@ -600,6 +603,25 @@ positional fn any_command(comments: [u8]) -> bool {
   return false
 }
 
+/// Says in [room] how many lines `// puckc ..` of the asked files of [sources] a check that takes them together did not
+/// run, or nothing where there is none.
+export positional fn unrun_words(room: &Supplies.Supply, sources: [Assembling.Source]) -> [u8] {
+  var count: u32 = 0
+  for one in sources {
+    if not one.is_asked { continue }
+    let lines = stack(Texts.Cursor(rest = one.text))
+    while lines.rest != "" bound greatest(u32) {
+      if Texts.starts_with(text = lines.read_part('\n'), front = command) { count = sat(count + 1) }
+    }
+  }
+  if count == 0 { return "" }
+  return room.joined([
+    room.decimal(count),
+    if count == 1 then " line `// puckc ..` was" else " lines `// puckc ..` were",
+    " not run: `puckc check --each` runs them"
+  ])
+}
+
 /// Checks the program of [sources], among which some are cases, and says where what is told is not what they say.
 /// Returns the exit code.
 export positional fn together(
@@ -623,7 +645,13 @@ export positional fn together(
   // What was not tried or judged is said beside the verdict, so that no run passes over it in silence.
   if json { Shell.warn(found.notes.used()) } else { Shell.say(found.notes.used()) }
   if text.count == 0 {
-    if not json { Shell.say("All checks passed. The diagnostics match the case.\n") }
+    let unrun = unrun_words(&m.room, sources)
+    if not json {
+      Shell.say(if unrun == "" then "All checks passed. The diagnostics match the case.\n"
+          else m.room.joined(["No check failed. The diagnostics match the case. ", unrun, ".\n"]))
+    } else if unrun != "" {
+      Shell.warn(m.room.joined([unrun, ".\n"]))
+    }
     return CommandLine.success
   }
   if json { say_line(&m, (sources[0] else Assembling.Source()).path, text.used()) } else { Shell.say(text.used()) }
