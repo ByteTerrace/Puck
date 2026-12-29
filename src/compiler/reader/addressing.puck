@@ -55,6 +55,16 @@ export positional fn type_of(c: &Writing.Writer, around: u32, own: Builtins.Buil
     )
     return c.s.desk.unknown
   }
+  if row.is.marks & .id != .none {
+    c.s.tell(
+      .T031,
+      node,
+      "Bytes are not read as `{a}`, an id\nhelp: Load the number and have the module of the id convert it.",
+      Typing.told(&c.s, type),
+      "",
+    )
+    return c.s.desk.unknown
+  }
   if row.is.form == .record {
     c.s.tell(
       .N008,

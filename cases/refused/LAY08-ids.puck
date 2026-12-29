@@ -1,0 +1,17 @@
+// The number of one id type names no row of another, so no edit carries it over.
+module Marks
+export id Step: u16
+export id Move: u16
+
+module Carried
+import Marks
+
+state {
+  kept: Marks.Move?
+}
+
+world Bay {
+  rate 60
+  Carried()  // says LAY08 by compose "changed from `Marks.Step?` to `Marks.Move?`", "`kept` is declared here"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

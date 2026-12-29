@@ -78,7 +78,7 @@ export positional fn question_of(s: &Subjects.Subject, type: u32) -> u32 {
 
 /// Whether a value of [type] can go from one world to another. What names a member of a population names nobody there.
 export positional fn crosses(s: &Subjects.Subject, type: u32) -> bool {
-  return s.row(type).traits & (.kept | .holds_name | .holds_id) == .kept
+  return s.row(type).traits & (.kept | .holds_name) == .kept
 }
 
 /// Tells why no world can ask for the function [f], which has a parameter that says who asks.
@@ -144,10 +144,6 @@ export positional fn is_askable(s: &Subjects.Subject, f: Modules.Function, from:
 }
 
 positional fn no_crossing(s: &Subjects.Subject, node: u32, type: u32) {
-  if s.row(type).traits & .holds_id != .none {
-    s.id_not_kept(node, "passed from one world to another")
-    return
-  }
   s.tell(
     .T036,
     node,

@@ -1,14 +1,11 @@
-// The description of a layout has no place for an id yet.
-module Field
+module IdsWritten
+import Json
 id Value: u32
-state { kept: Value? }  // says T056 "not kept in state"
+struct Item { one: Value? }
+fn f(to: &Json.Writer, item: Item) -> bool { return to.write(item) }  // says T056 "not written to or read from JSON"
 
-module Inside
+module IdsRead
+import Json
 id Value: u32
-struct Row { one: Value? }
-state { rows: [Row; 4] }  // says T056 "not kept in state"
-
-module Member
-id Value: u32
-struct Row { one: Value? }
-state { rows: [Row; ..=4] }  // says T056 "not kept in state"
+struct Item { one: Value? }
+fn f(of: &Json.Reader, item: &Item) -> bool { return of.read(&item) }  // says T056 "not written to or read from JSON"

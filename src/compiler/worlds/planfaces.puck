@@ -765,6 +765,13 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
       made.low = s.text(row.is.low)[0..row.is.kind.bytes()] else ""
       made.high = s.text(row.is.high)[0..row.is.kind.bytes()] else ""
     }
+  } else if row.is.form == .record and row.is.marks & .id != .none {
+    let number = s.listed(row.is.parts)[0] else Types.Part()
+    made.form = .id
+    made.home = s.text(row.is.home)
+    made.name = s.text(row.is.name)
+    made.kind = u8(s.row(number.type).is.kind)
+    made.count = row.is.count
   } else if row.is.form == .record and row.is.given != 0 {
     var bare = row.is
     bare.given = 0
