@@ -15,9 +15,9 @@ export struct Layout {
   text: [u8]           /// backing descriptor bytes referenced by all offsets
   image: [u8]          // Non-zero default-image runs encoded as (offset, length[, count, stride], bytes).
   runs: u32
-  /// What [holds] reads in place of [Layout.text] once [tabulate] has [Layout.tabled] it: a row for each member of a
-  /// struct, for each variant of an enum that holds values or whose numbers have gaps, the ends of each range and what
-  /// a struct says of its members.
+  /// What [holds] reads in place of [Layout.text] once [tabulate] has [Layout.tabled] it: of a struct a row for each
+  /// member that there is something to look at and for each hole, a row for each variant of an enum that holds values
+  /// or whose numbers have gaps, the ends of each range and what a struct says of its members.
   table: [u8]
   tabled: bool
 }
@@ -47,6 +47,7 @@ export struct Type {
   unsaid_high: u64
   first: u32           // Where its rows begin in [Layout.table].
   plain: bool          // Whether all bytes of its width are a value of it, so that [holds] has nothing to look at.
+  rows: u32            // How many rows a struct has there.
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
@@ -926,15 +927,19 @@ export fn defaults(v: &Layout, block: &[u8]) -> bool {
   return v.holds(block)
 }
 
-// The bytes of a row: of a member its offset and the number of its type, of a variant the number of its payload's type
-// in the first four or its number in all eight.
+// The bytes of a row: of a member its offset and the number of its type, of a hole its offset and [hole] with its bytes,
+// of a variant the number of its payload's type in the first four or its number in all eight.
 const member_row: u32 = 2 * size(u32)
 const payload_row: u32 = size(u32)
 const number_row: u32 = size(u64)
+// In the place of the number of a type, says that the row is a hole, bytes that belong to no member. No value has as
+// many bytes and no layout as many types.
+const hole: u32 = 1 << 31
 
 /// Writes to [table] what [holds] needs of the opened layout [v] and of its descriptor, which [holds] then does not
-/// read again. A table of as many bytes as the descriptor takes all of it, since each row and each copy stands for more
-/// bytes there. Returns `false` if [table] is too short, and [holds] then goes on reading the descriptor.
+/// read again. A table of as many bytes as the descriptor takes all of it: a copy stands for as many bytes there, and a
+/// row, or the two of a member with a hole before it, for a member with a name or a variant that takes no fewer.
+/// Returns `false` if [table] is too short, and [holds] then goes on reading the descriptor.
 export fn tabulate(v: &Layout, table: &[u8]) -> bool {
   v.tabled = false
   let types = v.types
@@ -963,20 +968,29 @@ export fn tabulate(v: &Layout, table: &[u8]) -> bool {
       let r = stack(Readers.Reader)
       r.open(v.text[one.of..] else "")
       let member = stack(Field)
-      var filled: u64 = 0
-      var plain = one.facts == 0
-      for _ in 0..one.count bound greatest(u32) {
-        next_field(r = &r, to = &member)
+      var covered: u64 = 0
+      one.rows = 0
+      for k in 0..sat(one.count + 1) bound greatest(u32) {
+        // Behind the last member, the struct's own end closes the last hole.
+        let is_end = k == one.count
+        if not is_end { next_field(r = &r, to = &member) }
+        let at = if is_end then u64(bytes) else u64(member.offset)
+        if at > covered {
+          if not put_row(table = table, end = end, at = wrap(covered), what = hole | wrap(u32(at - covered))) {
+            return false
+          }
+          wrap(end += member_row)
+          wrap(one.rows += 1)
+        }
+        if is_end { break }
         let part = types[member.type] else { return false }
-        plain = plain and part.plain
-        wrap(filled += part.bytes)
-        let row = &table[end..sat(end + member_row)] else { return false }
-        if length(row) < member_row { return false }
-        store(u32, row, member.offset)
-        store(u32, row[size(u32)..], member.type)
+        covered = at + part.bytes
+        if part.plain { continue }
+        if not put_row(table = table, end = end, at = member.offset, what = member.type) { return false }
         wrap(end += member_row)
+        wrap(one.rows += 1)
       }
-      one.plain = plain and filled == bytes
+      one.plain = one.facts == 0 and one.rows == 0
       if one.facts != 0 {
         let facts = v.text[one.facts..] else { return false }
         let past = stack(Readers.Reader)
@@ -1029,6 +1043,15 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
   return fits(types = v.types, table = v.table, t = v.root, value = block, around = Around(), left = deepest)
 }
 
+// Puts a row of a struct to [table] at [end], and returns whether there is room for it.
+fn put_row(table: &[u8], end: u32, at: u32, what: u32) -> bool {
+  let row = &table[end..sat(end + member_row)] else { return false }
+  if length(row) < member_row { return false }
+  store(u32, row, at)
+  store(u32, row[size(u32)..], what)
+  return true
+}
+
 // The number of the pool around a pool and how many that one has made (`spec/layout.md` §3), if one is around it.
 struct Around { inside: bool = false number: u64 = 0 made: u64 = 0 }
 
@@ -1041,27 +1064,27 @@ fn fits(types: &[Type], table: [u8], t: u32, value: [u8], around: Around, left: 
   let rows = table[one.first..] else { return false }
   if one.kind == .record {
     if one.facts != 0 {
-      let facts = rows[sat(one.count * member_row)..] else { return false }
+      let facts = rows[sat(one.rows * member_row)..] else { return false }
       if not kept(facts = facts, block = value) { return false }
     }
-    if left == 0 { return false }
-    var covered: u64 = 0
-    for k in 0..one.count bound greatest(u32) {
+    for k in 0..one.rows bound greatest(u32) {
       let row = rows[sat(k * member_row)..] else { return false }
       if length(row) < member_row { return false }
       let at = u64(load(u32, row))
       let type = load(u32, row[size(u32)..])
+      if type >= hole {
+        let between = value[at..at + (type - hole)] else { return false }
+        if not Views.is_zero(of = between) { return false }
+        continue
+      }
       let part = &types[type] else { return false }
-      let between = value[covered..at] else { return false }
       let own = value[at..at + part.bytes] else { return false }
-      if not Views.is_zero(of = between) { return false }
+      if left == 0 { return false }
       if not fits(types = types, table = table, t = type, value = own, around = around, left = left - 1) {
         return false
       }
-      covered = at + part.bytes
     }
-    let rest = value[covered..] else { return false }
-    return Views.is_zero(of = rest)
+    return true
   }
   if one.kind == .array {
     let part = &types[one.of] else { return false }
