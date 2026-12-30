@@ -158,11 +158,14 @@ fn leave(path: ptr, folder: bool, flush: Flush) -> bool {
   if s.left == null { s.left = Os.reserve(bytes = size(Left)) }
   if s.left == null { return false }
   let list = &Left(s.left)
-  let text = Bytes.borrow_c_string(p = path)
+  // A path that no view holds cannot be kept for later, so the caller puts it on the disk.
+  let text = Bytes.borrow_c_string(p = path) else { return false }
   if folder {
     // The files of a save lie in the same few, which come first.
     for i in 0..min(list.folders, looked_at) {
-      if Bytes.borrow_c_string(p = address(list.folder[i])) == text { return true }
+      // One that was kept without an end is the same as no path.
+      let kept = Bytes.borrow_c_string(p = address(list.folder[i])) else { continue }
+      if kept == text { return true }
     }
   }
   // Early is never wrong.

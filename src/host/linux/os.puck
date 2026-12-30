@@ -604,7 +604,8 @@ export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
 /// gives. Returns as [each_file] does.
 export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
   return each_entry(path = path, does = (name, sort) {
-    let text = Bytes.borrow_c_string(p = name)
+    // A name too long for a view is neither of the two.
+    let text = Bytes.borrow_c_string(p = name) else ""
     if sort == .directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
   })
 }

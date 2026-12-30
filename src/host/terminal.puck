@@ -408,7 +408,8 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
 export fn say_failure(text: [u8], after: [u8]) {
   let w = stack(Texts.Writer(to = stack([u8; failure_room])))
   w.write(text)
-  let why = Bytes.borrow_c_string(p = FileErrors.last())
+  // Empty where no store failure was noted.
+  let why = Bytes.borrow_c_string(p = FileErrors.last()) else ""
   if length(why) > 0 {
     w.write(" (")
     w.write(why)

@@ -15,8 +15,8 @@ cell state
 /// Makes the directory [at] (a NUL-terminated path) the store of this process. All functions of the store work in it.
 export fn set_root(at: ptr) { State(address(state)).root = at }
 
-/// Returns the path of the store. A NUL follows it.
-export fn root() -> [u8] { return Bytes.borrow_c_string(p = State(address(state)).root) }
+/// Returns the path of the store, or an empty text before [set_root]. A NUL follows a path.
+export fn root() -> [u8] { return Bytes.borrow_c_string(p = State(address(state)).root) else "" }
 
 /// Formats `root()` + [after] + lowercase hex of [name] into [out] (NUL-terminated), or no text if that has more than
 /// 1,023 bytes, so that no file is found. Returns the address of [out].
@@ -25,21 +25,23 @@ export fn path_of(after: [u8], name: [u8], out: &[u8; Os.path_room]) -> ptr {
 }
 
 /// Formats the path of the file in [folder] that is called by the lowercase hex of [name] into [out], as [path_of]
-/// does.
+/// does. No [folder] gives no text, as half a path would lead to something else.
 export fn path_in(folder: ptr, name: [u8], out: &[u8; Os.path_room]) -> ptr {
-  return joined(folder = Bytes.borrow_c_string(p = folder), after = "/", name = name, end = "", suffix = "", out = &out)
+  let front = Bytes.borrow_c_string(p = folder) else { return nowhere(out = &out) }
+  return joined(folder = front, after = "/", name = name, end = "", suffix = "", out = &out)
 }
 
-/// The same for the file in [folder] that is called [name] as it is.
+/// The same for the file in [folder] that is called [name] as it is. No [folder] or no [name] gives no text.
 export fn path_as(folder: ptr, name: ptr, out: &[u8; Os.path_room]) -> ptr {
-  return joined(
-    folder = Bytes.borrow_c_string(p = folder),
-    after = "/",
-    name = "",
-    end = Bytes.borrow_c_string(p = name),
-    suffix = "",
-    out = &out,
-  )
+  let front = Bytes.borrow_c_string(p = folder) else { return nowhere(out = &out) }
+  let last = Bytes.borrow_c_string(p = name) else { return nowhere(out = &out) }
+  return joined(folder = front, after = "/", name = "", end = last, suffix = "", out = &out)
+}
+
+// The path that leads nowhere.
+fn nowhere(out: &[u8; Os.path_room]) -> ptr {
+  out[0] = '\0'
+  return address(out)
 }
 
 /// Formats the path of a program into [out] as [path_of] does, with [end] and [Os.suffix] behind [name].

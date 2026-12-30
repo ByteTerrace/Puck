@@ -125,7 +125,9 @@ fn find_threads(t: &Target) {
 
 fn note_thread(given: ptr, name: ptr) {
   let t = &view_from_pointer(&[Target], given, 1)[0]
-  let id = Texts.parse_u64(text = Bytes.borrow_c_string(p = name)) else { return }
+  // A name that no view holds is no number of a thread.
+  let entry = Bytes.borrow_c_string(p = name) else { return }
+  let id = Texts.parse_u64(text = entry) else { return }
   let now = Os.now_ns()
   for i in 0..t.count {
     let one = &t.threads[i]

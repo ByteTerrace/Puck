@@ -700,8 +700,13 @@ export fn refuse(found: Found) -> u32 { return found.refuse_files("install-a and
 export fn refuse_index(found: Found, name: &Name) -> u32 {
   if Views.is_zero(of = name.id) { return found.refuse_files("index-a and index-b") }
   let inside = length(StorePaths.root()) + 1
-  let first = Bytes.borrow_c_string(p = name.path_of(0, stack([u8; Os.path_room])) + inside)
-  let second = Bytes.borrow_c_string(p = name.path_of(1, stack([u8; Os.path_room])) + inside)
+  // A path fits the room that it is written to. Where one has no end all the same, the index is named as a whole.
+  let first = Bytes.borrow_c_string(p = name.path_of(0, stack([u8; Os.path_room])) + inside) else {
+    return found.refuse_files("index-a and index-b")
+  }
+  let second = Bytes.borrow_c_string(p = name.path_of(1, stack([u8; Os.path_room])) + inside) else {
+    return found.refuse_files("index-a and index-b")
+  }
   return found.refuse_files(joined(stack([u8; files_room]), first, " and ", second))
 }
 
