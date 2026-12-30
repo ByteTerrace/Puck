@@ -32,7 +32,7 @@
 /// had one: [each], [first], [next], [first_from], [is_empty] and [clear] do. [first_from], and [first], [next] and
 /// [is_empty] with it, read the word that they start in without asking. A set bit promises no member, because the word
 /// can have become empty again. Sets with the same members can therefore have different summaries. Use [equal] to
-/// compare them. `==` also compares the summaries.
+/// compare them. [Set] has no `==`, `!=` or `hash`.
 ///
 /// The bit is set by a step of its own, behind the one that puts the member into its word. A walk finds every member
 /// whose addition returned before the walk began, unless it is removed meanwhile. While a call that adds a number still
@@ -71,7 +71,7 @@ positional fn blocks_of(numbers: u32 in 1..=most) -> u32 {
 }
 
 /// A shared set of the numbers below `N`. It starts empty when zero-initialized. Use the operations here to access it.
-export struct Set {
+export struct Set without == {
   /// Membership bits, followed by the summary in sets of more than 512 numbers. Number `n` occupies bit `n % 64` in
   /// word `n / 64`. Word `k` of these has bit `k % 64` in summary word `k / 64`.
   words: [u64; words_of(N) + blocks_of(N)]

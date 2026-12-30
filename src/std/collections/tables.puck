@@ -5,7 +5,7 @@
 ///     export id Value: u32 with Tables
 ///
 ///     let values = stack(Tables.Table(Value, Fact))
-///     let made = values.push(item = fact, from = &arena.source).id else { return none }
+///     let made = match values.push(item = fact, from = &arena.source) { made(id) { id } else { return none } }
 ///     let again = values.get(made) else { return none }
 ///
 /// A [Table] makes the ids, counted from 1 in order of making, and keeps a row for each. A [Beside] keeps something
@@ -72,28 +72,18 @@ export struct Run {
   count: u32 = 0
 } where I in id
 
-/// Why a table took no new rows. Where both hold, it is [Refusal.no_ids], as room would not help.
-export enum Refusal {
-  /// The source cannot grow the table.
-  no_room
-  /// The id type has too few numbers left.
-  no_ids
-}
-
-/// What [push] gives: the id of the new row, or else why there is none. One of the two is there.
-export struct Pushed {
-  /// The id of the new row.
-  id: I?
-  /// Why no row was made.
-  refusal: Refusal?
+/// What [push] made. If both limits hold, [Pushed.no_ids] wins since more room would not help.
+export enum Pushed {
+  made(I)  /// The id of the new row.
+  no_room  /// The source cannot grow the table.
+  no_ids  /// The id type has no number left.
 } where I in id
 
-/// What [push_all] gives: the ids of the new rows, or else why there are none. One of the two is there.
-export struct PushedRun {
-  /// The ids of the new rows, in the order of the items.
-  run: Run(I)?
-  /// Why no row was made.
-  refusal: Refusal?
+/// What [push_all] made. An empty input gives an empty run.
+export enum PushedRun {
+  made(Run(I))  /// The ids in the order of the items.
+  no_room  /// The source cannot grow the table.
+  no_ids  /// The id type has too few numbers left.
 } where I in id
 
 // ---- Tables
@@ -109,18 +99,18 @@ fn fill_table(of: &Table(Row, u32), held: u32) {
   for k in 0..held { let _ = of.push(item = k, from = &bare) }
 }
 
-/// Appends [item] as a new row and gives its id, the next in order. Without changes it gives [Refusal.no_ids] if `I`
-/// has no number left, and else [Refusal.no_room] if [from] cannot grow the table. Growth can invalidate views that
-/// [row] gave.
+/// Appends [item] as a new row and gives its id, the next in order. Without changes it gives [Pushed.no_ids] if `I` has
+/// no number left, and else [Pushed.no_room] if [from] cannot grow the table. Growth can invalidate views that [row]
+/// gave.
 export fn push(to: &Table(I, T), item: T, from: &Memory.Source) -> Pushed(I) where I in id, T in zeroed {
   let at = max(to.rows.count, 1)
-  let made = I.named(number = at) else { return Pushed(refusal = .no_ids) }
+  let made = I.named(number = at) else { return .no_ids }
   // An empty table goes the other way, which puts the row 0 in front.
-  if not (to.rows.count > 0 and to.rows.push(item)) and not push_grown(to = &to, item = item, from = &from) {
-    return Pushed(refusal = .no_room)
+  if to.rows.count == 0 or not to.rows.push(item) {
+    if not push_grown(to = &to, item = item, from = &from) { return .no_room }
   }
   to.newest = made
-  return Pushed(id = made)
+  return .made(made)
 }
 
 example {
@@ -130,8 +120,8 @@ example {
   let none_yet = row_at(position = 0) else { return false }
   table.is_empty() and table.count() == 0 and table.capacity() == 0 and table.get(none_yet) == none
   table.newest == none and table.ids().count == 0
-  let first = table.push(item = 7, from = &arena.source).id else { return false }
-  let second = table.push(item = 8, from = &arena.source).id else { return false }
+  let first = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
+  let second = match table.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
   first == Row.named(number = 1) and second == Row.named(number = 2) and table.newest == second
   table.get(first) == 7 and table.get(second) == 8 and table.count() == 2 and not table.is_empty()
   // One more than the count.
@@ -140,7 +130,7 @@ example {
   if let _ = table.row(past) { return false }
   // Another table of the same id type takes the id, and finds what it has under that number.
   let other = stack(Table(Row, u32))
-  other.push(item = 100, from = &arena.source).id == first
+  other.push(item = 100, from = &arena.source) == .made(first)
   other.get(first) == 100 and other.get(second) == none
 }
 
@@ -149,13 +139,13 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let table = stack(Table(Few, u8))
-  for k in 0..255 { table.push(item = u8(k), from = &arena.source).refusal == none }
+  for k in 0..255 { match table.push(item = u8(k), from = &arena.source) { made { true } else { false } } }
   let past = table.push(item = 0, from = &arena.source)
-  past.id == none and past.refusal == .no_ids and table.count() == 255
+  past == .no_ids and table.count() == 255
   // Also from a source with nothing to give: more room would not help.
   let spent = stack(Arenas.Arena)
   spent.over(stack([u8; 1]))
-  table.push(item = 0, from = &spent.source).refusal == .no_ids
+  table.push(item = 0, from = &spent.source) == .no_ids
   let last = table.newest else { return false }
   last == Few.named(number = 255) and table.get(last) == 254
   Few.named(number = 256) == none
@@ -167,7 +157,7 @@ example {
   spent.over(stack([u8; 1]))
   let table = stack(Table(Row, u32))
   let refused = table.push(item = 7, from = &spent.source)
-  refused.id == none and refused.refusal == .no_room and table.is_empty() and table.newest == none
+  refused == .no_room and table.is_empty() and table.newest == none
 }
 
 workload(held: u32 in least_rows..=most_rows, item: u32) {
@@ -180,7 +170,7 @@ workload(held: u32 in least_rows..=most_rows, item: u32) {
 
 // Behind [push], for rows that are full or empty, so that a push to a table with room calls nothing. Room for the row
 // and for the row 0 is taken first: a source that has none changes nothing.
-fn push_grown(to: &Table(I, T), item: T, from: &Memory.Source) -> bool where I in id, T in zeroed {
+discrete fn push_grown(to: &Table(I, T), item: T, from: &Memory.Source) -> bool where I in id, T in zeroed {
   let least = u64(max(to.rows.count, 1)) + 1
   return Growable.reserve(of = &to.rows, least = least, from = &from)
       and Growable.extend_zeroed(of = &to.rows, count = 1, from = &from)
@@ -188,28 +178,29 @@ fn push_grown(to: &Table(I, T), item: T, from: &Memory.Source) -> bool where I i
 }
 
 /// Appends [items] as new rows in order and gives their ids as a run, which is empty for no items. Without changes it
-/// gives [Refusal.no_ids] if `I` has too few numbers left, and else [Refusal.no_room] if [from] cannot grow the table.
+/// gives [PushedRun.no_ids] if `I` has too few numbers left, and else [PushedRun.no_room] if [from] cannot grow the
+/// table.
 export fn push_all(to: &Table(I, T), items: [T], from: &Memory.Source) -> PushedRun(I) where I in id, T in zeroed {
-  if length(items) == 0 { return PushedRun(run = Run()) }
-  let count: u32 = length(items) else { return PushedRun(refusal = .no_ids) }
+  if length(items) == 0 { return .made(Run()) }
+  let count: u32 = length(items) else { return .no_ids }
   let at = max(to.rows.count, 1)
   // The last number first: a run that `I` has no numbers for changes nothing.
-  let end: u32 = at + (count - 1) else { return PushedRun(refusal = .no_ids) }
-  let last = I.named(number = end) else { return PushedRun(refusal = .no_ids) }
-  let first = I.named(number = at) else { return PushedRun(refusal = .no_ids) }
+  let end: u32 = at + (count - 1) else { return .no_ids }
+  let last = I.named(number = end) else { return .no_ids }
+  let first = I.named(number = at) else { return .no_ids }
   let was_empty = to.rows.count == 0
   // Without memory, one step takes room for the row 0 and all of [items].
   if length(to.rows.memory) == 0 and not Growable.reserve(of = &to.rows, least = u64(count) + 1, from = &from) {
-    return PushedRun(refusal = .no_room)
+    return .no_room
   }
-  if not Growable.extend_zeroed(of = &to.rows, count = 1, from = &from) { return PushedRun(refusal = .no_room) }
+  if not Growable.extend_zeroed(of = &to.rows, count = 1, from = &from) { return .no_room }
   // [items] can be a view of a row, also of one that [clear] removed. [Growable.push_all] copies such before it grows.
   if not Growable.push_all(to = &to.rows, items = items, from = &from) {
     if was_empty { to.rows.clear() }
-    return PushedRun(refusal = .no_room)
+    return .no_room
   }
   to.newest = last
-  return PushedRun(run = Run(start = first, count = count))
+  return .made(Run(start = first, count = count))
 }
 
 example {
@@ -217,21 +208,24 @@ example {
   arena.over(stack([u8; 4096]))
   let table = stack(Table(Row, u32))
   let numbers = stack([7u32, 8, 9])
-  let nothing_yet = table.push_all(items = numbers[0..0], from = &arena.source).run else { return false }
+  let nothing_yet = match table.push_all(items = numbers[0..0], from = &arena.source) {
+    made(x) { x }
+    else { return false }
+  }
   nothing_yet.count == 0 and nothing_yet.is_run_empty() and nothing_yet.get_run(0) == none and table.is_empty()
-  let run = table.push_all(items = numbers, from = &arena.source).run else { return false }
+  let run = match table.push_all(items = numbers, from = &arena.source) { made(x) { x } else { return false } }
   run.count == 3 and table.count() == 3 and run.start == row_at(position = 0) and table.newest == run.get_run(2)
-  let more = table.push_all(items = numbers[1..3], from = &arena.source).run else { return false }
+  let more = match table.push_all(items = numbers[1..3], from = &arena.source) { made(x) { x } else { return false } }
   more.start == row_at(position = 3) and table.count() == 5 and table.newest == row_at(position = 4)
   let last = table.newest else { return false }
   table.get(last) == 9
   // 253 rows leave two numbers of 255.
   let few = stack(Table(Few, u8))
-  for k in 0..253 { few.push(item = u8(k), from = &arena.source).refusal == none }
+  for k in 0..253 { match few.push(item = u8(k), from = &arena.source) { made { true } else { false } } }
   let three = stack([1u8, 2, 3])
   let too_many = few.push_all(items = three, from = &arena.source)
-  too_many.run == none and too_many.refusal == .no_ids and few.count() == 253
-  let two = few.push_all(items = three[0..2], from = &arena.source).run else { return false }
+  too_many == .no_ids and few.count() == 253
+  let two = match few.push_all(items = three[0..2], from = &arena.source) { made(x) { x } else { return false } }
   two.count == 2 and few.count() == 255
 }
 
@@ -241,7 +235,7 @@ example {
   small.over(stack([u8; 8]))
   let table = stack(Table(Row, u32))
   let numbers = stack([7u32, 8, 9])
-  table.push_all(items = numbers, from = &small.source).refusal == .no_room
+  table.push_all(items = numbers, from = &small.source) == .no_room
   table.rows.count == 0 and table.newest == none and small.in_use() == 0
 }
 
@@ -251,9 +245,9 @@ example {
   small.over(stack([u8; 8]))
   let table = stack(Table(Row, u32))
   let numbers = stack([7u32, 8, 9])
-  table.push(item = 1, from = &small.source).refusal == none
+  match table.push(item = 1, from = &small.source) { made { true } else { false } }
   table.clear()
-  table.push_all(items = numbers, from = &small.source).refusal == .no_room
+  table.push_all(items = numbers, from = &small.source) == .no_room
   table.rows.count == 0 and table.newest == none and small.in_use() == 8
 }
 
@@ -368,10 +362,10 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let table = stack(Table(Row, u32))
-  let before = table.push(item = 7, from = &arena.source).id else { return false }
+  let before = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
   table.clear()
   table.is_empty() and table.count() == 0 and table.newest == none and table.get(before) == none
-  table.push(item = 9, from = &arena.source).id == before
+  table.push(item = 9, from = &arena.source) == .made(before)
   table.get(before) == 9 and table.count() == 1
 }
 
@@ -397,7 +391,7 @@ example {
   table.reserve(least = 0, from = &spent.source) and table.capacity() == 0
   table.reserve(least = 20, from = &arena.source) and table.capacity() >= 20 and table.is_empty()
   let taken = arena.in_use()
-  for k in 0..20 { table.push(item = k, from = &spent.source).refusal == none }
+  for k in 0..20 { match table.push(item = k, from = &spent.source) { made { true } else { false } } }
   arena.in_use() == taken and table.count() == 20
   not table.reserve(least = 10000, from = &arena.source) and table.count() == 20
   table.free(from = &arena.source)
@@ -418,12 +412,13 @@ property(steps: [u8x2; 64]) {
     let one = row_at(position = place) else { return false }
     let is_there = place < model.count
     if kind < 2 {
-      table.push(item = value, from = &arena.source).id == row_at(position = model.count)
+      let expected = row_at(position = model.count) else { return false }
+      table.push(item = value, from = &arena.source) == .made(expected)
       model.push(value)
     } else if kind == 2 {
       let n = value % 4
       for i in 0..3 { part[i] = wrap(value + i) }
-      let run = table.push_all(items = part[0..n], from = &arena.source).run else { return false }
+      let run = match table.push_all(items = part[0..n], from = &arena.source) { made(x) { x } else { return false } }
       run.count == n
       if n > 0 { run.start == row_at(position = model.count) }
       model.push_all(part[0..n])
@@ -604,11 +599,11 @@ example {
   arena.over(stack([u8; 8192]))
   let table = stack(Table(Row, u32))
   let beside = stack(Beside(Row, u32))
-  let first = table.push(item = 7, from = &arena.source).id else { return false }
+  let first = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
   beside.count_beside() == 0 and beside.get_beside(first) == none and not beside.set_beside(id = first, item = 1)
   beside.follow(table = &table, from = &arena.source) and beside.count_beside() == 1 and beside.covered == first
   beside.get_beside(first) == 0 and beside.set_beside(id = first, item = 1)
-  let second = table.push(item = 8, from = &arena.source).id else { return false }
+  let second = match table.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
   beside.get_beside(second) == none and not beside.set_beside(id = second, item = 2)
   if let _ = beside.row_beside(second) { return false }
   beside.follow(table = &table, from = &arena.source) and beside.get_beside(first) == 1
@@ -618,7 +613,7 @@ example {
   beside.get_beside(second) == 2
   table.clear()
   beside.follow(table = &table, from = &arena.source) and beside.count_beside() == 0 and beside.covered == none
-  table.push(item = 9, from = &arena.source).id == first
+  table.push(item = 9, from = &arena.source) == .made(first)
   beside.follow(table = &table, from = &arena.source) and beside.get_beside(first) == 0
   let spent = stack(Arenas.Arena)
   spent.over(stack([u8; 1]))
@@ -646,7 +641,7 @@ property(steps: [u8x2; 64]) {
     let place = value % 70
     let one = row_at(position = place) else { return false }
     if kind < 3 {
-      table.push(item = value, from = &arena.source).refusal == none
+      match table.push(item = value, from = &arena.source) { made { true } else { false } }
     } else if kind == 3 {
       beside.follow(table = &table, from = &arena.source)
       model.truncate(table.count())
@@ -849,11 +844,11 @@ example {
   arena.over(stack([u8; 8192]))
   let table = stack(Table(Row, u32))
   let set = stack(IdSet(Row))
-  let first = table.push(item = 1, from = &arena.source).id else { return false }
+  let first = match table.push(item = 1, from = &arena.source) { made(x) { x } else { return false } }
   set.add(first) == none and not set.contains(first) and set.first_in() == none and set.is_set_empty()
   set.follow_set(table = &table, from = &arena.source) and set.covered == first
   set.add(first) == true and set.add(first) == false
-  for k in 2..=10 { table.push(item = k, from = &arena.source).refusal == none }
+  for k in 2..=10 { match table.push(item = k, from = &arena.source) { made { true } else { false } } }
   let last = table.newest else { return false }
   set.add(last) == none and not set.contains(last) and not set.remove(last) and set.count_set() == 1
   let wider = stack(IdSet(Row))
@@ -864,9 +859,9 @@ example {
   set.follow_set(table = &table, from = &arena.source) and set.add(last) == true and set.contains(first)
   // A table of one row again: the last id is past what the set covers, and does not come back with the next rows.
   table.clear()
-  table.push(item = 1, from = &arena.source).id == first
+  table.push(item = 1, from = &arena.source) == .made(first)
   set.follow_set(table = &table, from = &arena.source) and set.count_set() == 1 and not set.contains(last)
-  for k in 2..=10 { table.push(item = k, from = &arena.source).refusal == none }
+  for k in 2..=10 { match table.push(item = k, from = &arena.source) { made { true } else { false } } }
   set.follow_set(table = &table, from = &arena.source) and not set.contains(last) and set.count_set() == 1
   set.clear_set()
   set.is_set_empty() and set.covered == last
