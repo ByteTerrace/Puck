@@ -662,19 +662,28 @@ export positional fn remove_files(m: &Shell, files: [Path]) -> bool {
   return true
 }
 
-/// Takes the folder at [path] away with all that lies in it, as far as nobody has a file there open. It goes by the
-/// rules of [list_to_remove]. Returns `false` once it said why it left the folder as it was.
+/// Takes the folder at [path] away with all that lies in it. It goes by the rules of [list_to_remove], and where those
+/// hold it back it leaves all as it was. A file that somebody has open stays, and the rest goes. Returns `false` once
+/// it said why the folder is still there, with the first thing in it that stays.
 export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
   let folders = stack(Lists.List(Path))
   let files = stack(Lists.List(Path))
   if not m.is_own(path) or not m.walk(path, &folders, &files) { return false }
-  for one in files.used() { remove(one.text) }
+  var is_gone = true
+  for one in files.used() {
+    // Only the first that stays is waited for and named: a folder can have thousands.
+    if is_gone { is_gone = m.remove_files(stack([one])) } else { remove(one.text) }
+  }
   // What lies in a folder comes behind it.
   while true bound greatest(u32) {
     let one = folders.pop() else { break }
-    remove_folder(one.text)
+    let at = ended(one.text, stack([u8; 1024]))
+    if Os.remove_dir(path = at) or Os.absent() or not is_gone { continue }
+    m.heed()
+    warn(m.room.joined(["cannot remove the folder `", one.text, "`: ", m.why(), "\n"]))
+    is_gone = false
   }
-  return true
+  return is_gone
 }
 
 /// Takes the folder at [path] away if it is empty.
