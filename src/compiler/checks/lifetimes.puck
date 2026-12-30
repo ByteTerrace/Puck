@@ -3107,9 +3107,11 @@ positional fn say_took(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sha
     is_known = true
   }
   if not is_known { say(&l, .takes, what, Summaries.Entry(rest = Summaries.outside | over)) }
-  // Of two that grew from each other one is said beside the other, as whoever ends one ends both.
-  for m in 0..size(&l, base.kin) {
-    let other = member(&l, base.kin, m)
+  // Of two that grew from each other one is said beside the other, as whoever ends one ends both: each of the class
+  // that a caller can know, so that one between two of them that nobody keeps does not part them.
+  let class = clan(&l, SetPools.one(k))
+  for m in 0..size(&l, class) {
+    let other = member(&l, class, m)
     if other == k { continue }
     if base_of(&l, other).kind == .room {
       if has(&l, done, other) { say(&l, .grows, what, site_of(&l, other, 0)) }
@@ -3258,11 +3260,31 @@ positional fn tells_all(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
   }
 }
 
-// What grew from a block of [of] or what that grew from.
+// What grew from a block of [of] or what that grew from, one step.
 positional fn kin(l: &Lifetimes, of: u32) -> u32 {
   var made = empty
   for n in 0..size(&l, of) { made = both(&l, made, base_of(&l, member(&l, of, n)).kin) }
   return made
+}
+
+// [of] and all that its blocks have to do with by growing, over any number of steps: the class of each. A block that
+// grew where it lay is the one that it grew from, so whoever gives back one of a class ends all of it, and one step
+// alone would keep the first block of `b = grow(a)` and `c = grow(b)` alive where `c` is cut.
+//
+// Two blocks that only meet in a third one are of one class too, though neither can lie where the other does, as where
+// `one = if first then v else w` grows and the ways are not walked apart: giving back `v` then ends `w`.
+//
+// A block keeps only whom it met ([grown_together]), and the class is put together here, where somebody asks: a set
+// of the whole class with each of its blocks would cost the square of the class at each growth, and the walk gives up
+// where its sets grow large.
+positional fn clan(l: &Lifetimes, of: u32) -> u32 {
+  var whole = of
+  var had = empty
+  while whole != had bound greatest(u32) {
+    had = whole
+    whole = both(&l, whole, kin(&l, whole))
+  }
+  return whole
 }
 
 // ---- References
@@ -3479,7 +3501,7 @@ positional fn move_away(
       }
     }
   }
-  gone = both(&l, gone, kin(&l, gone))
+  gone = clan(&l, gone)
   // What only a later step takes cannot be moved yet, though a walk of the turn before knows what it grew from.
   let grew = gone
   for m in 0..size(&l, grew) {
@@ -3726,8 +3748,8 @@ positional fn take_room(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
       let base = abode(&l, member(&l, had, m)).base
       if can_grow(&l, base) { earlier = SetPools.with(&l.sets, earlier, base) }
     }
-    earlier = SetPools.without(&l.sets, both(&l, earlier, kin(&l, earlier)), mine)
-    grown_together(&l, own, earlier)
+    grown_together(&l, own, SetPools.without(&l.sets, earlier, mine))
+    earlier = SetPools.without(&l.sets, clan(&l, earlier), mine)
     let before = both(&l, l.now.dead, l.now.asked)
     let had_ended = l.now.ended
     let views = SetPools.without(&l.sets, both(&l, had, earlier), mine)
@@ -3763,25 +3785,17 @@ positional fn can_grow(l: &Lifetimes, base: u32) -> bool {
   return base != outer and not one.is_sum and (one.kind == .room or one.kind == .found or one.kind == .place)
 }
 
-// Makes one class of the memory [k], each of [others] and all that any of these has to do with: each of the class has
-// to do with each other one, so that whoever gives back one of them ends all. A block that grew where it lay is the one
-// that it grew from, over any number of steps, and one that is told only one step would keep the first block of
-// `b = grow(a)` and `c = grow(b)` alive where `c` is cut.
-//
-// So two blocks that only meet in a third one are of one class too, though neither can lie where the other does, as
-// where `one = if first then v else w` grows and the ways are not walked apart: giving back `v` then ends `w`.
-//
-// Each has the whole class, itself in it, as one set: a set of its own for each would cost the square of the class at
-// each growth, and the walk gives up where its sets grow large.
+// Notes of the memory [k] and each of [others] that one grew from the other. Who asks what a block has to do with over
+// more steps asks [clan].
 positional fn grown_together(l: &Lifetimes, k: u32, others: u32) {
-  if others == empty { return }
-  var whole = SetPools.with(&l.sets, others, k)
-  var had = empty
-  while whole != had bound greatest(u32) {
-    had = whole
-    whole = both(&l, whole, kin(&l, whole))
-  }
-  for m in 0..size(&l, whole) { if let row = &l.g.all.used()[member(&l, whole, m)] { row.kin = whole } }
+  grown_from(&l, k, others)
+  for m in 0..size(&l, others) { grown_from(&l, member(&l, others, m), SetPools.one(k)) }
+}
+
+// Notes that the memory [k] grew from [of], or that from it.
+positional fn grown_from(l: &Lifetimes, k: u32, of: u32) {
+  let kin = SetPools.without(&l.sets, both(&l, abode(&l, k).kin, of), SetPools.one(k))
+  if let row = &l.g.all.used()[k] { row.kin = kin }
 }
 
 // ---- Calls
