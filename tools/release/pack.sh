@@ -24,4 +24,5 @@ for platform in linux-x64 win-x64; do
 done
 out/tools/puckc-release write vnext "$landing" out/tree out/release/puckc-release.txt
 mv out/tree/download/* out/release/
+echo
 (cd out/release && sha256sum -- * | sed 's/^/    /')

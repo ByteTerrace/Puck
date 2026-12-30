@@ -82,7 +82,9 @@ Both final lines are absent today. An unsigned list relies on the repository and
 A digest catches corruption and mixed releases. Whoever can replace the list can replace the digests too.
 With signing, use §0 including low S and the same signed byte range as above. For this one publisher,
 `signer` identifies the pinned public key by its §0 name, without a certificate. Refuse signed lists without
-verification and refuse unsigned ones once a key is required.
+verification and refuse unsigned ones once a key is required. To introduce signing without stranding older installs,
+ship the pinned key in one release that verifies signatures when present before signing later releases and refusing
+unsigned ones.
 
 Fetch the list from the repository's latest release over HTTPS. Require the expected channel (`vnext`),
 and a sequence greater than the last installed one to update. Fetch the chosen download from tag `puckc-<n>`,

@@ -36,7 +36,7 @@ jobs:
           "./bootstrap/seed/puckc$SUFFIX" seed > out.txt || { tail -n 40 out.txt; exit 1; }
       - name: Hold it against the seed in Git, byte for byte
         run: |
-          sha256sum bootstrap/seed/puckc bootstrap/seed/puckc.exe | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum bootstrap/seed/puckc bootstrap/seed/puckc.exe | sed 's/^/    /' | tee -a "$GITHUB_STEP_SUMMARY"
           git diff --exit-code --stat -- bootstrap/seed || {
             echo '::error::The seed in Git is not made of the sources beside it. A release has to be a commit where it is.'
             exit 1
@@ -96,8 +96,7 @@ jobs:
           unzip -p puck.vsix extension/server/linux-x64/puckc | cmp - ../../bootstrap/seed/puckc
           unzip -p puck.vsix extension/server/win32-x64/puckc.exe | cmp - ../../bootstrap/seed/puckc.exe
           unzip -p puck.vsix extension/server/src/std/text/texts.puck | cmp - ../../src/std/text/texts.puck
-          unzip -p puck.vsix extension/dist/extension.js > "$RUNNER_TEMP/bundle.js"
-          test -s "$RUNNER_TEMP/bundle.js"
+          [[ $(unzip -p puck.vsix extension/dist/extension.js | wc -c) -gt 0 ]]
       - name: Pack the release and list its digests
         run: bash tools/release/pack.sh "${{ steps.landing.outputs.landing }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Hand on the release
@@ -107,7 +106,7 @@ jobs:
           overwrite: true
           name: release
           path: out/release
-          retention-days: 14
+          retention-days: 3
       - name: Hand on what tries it
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
