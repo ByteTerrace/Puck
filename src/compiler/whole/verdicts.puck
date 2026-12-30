@@ -7,7 +7,7 @@
 ///     Verdicts.hand_over(&m, &v, &h)
 ///     .. a check of [h] ..
 ///     Verdicts.learns(&m, &v, &h)       // What it learned of all that it read,
-///     Verdicts.keep(&m, &v, &h.program, at, counts)     // and which it found right.
+///     Verdicts.keep(&m, &v, &h.program, at, counts, true, looked)     // and which it found right.
 ///     if Verdicts.still_hold(&m, &v) { .. } else { .. once more .. }
 ///     Verdicts.close(&m, &v)
 ///
@@ -17,13 +17,15 @@
 /// **The stamp** has the compiler, the processor, the text of the source itself, and of each source that it leads to
 /// the code: those that its code and its tests name, what the language calls by itself ([Sourcing.relied]), who
 /// implements an interface among these, and all that these lead to in turn. A comment or a test there says nothing to
-/// who uses it. What the links of its comments lead to counts by its heads, a file that a constant names with its
-/// bytes, and of two modules with one name which of them comes first, since that is the one that is meant. A world
-/// hangs on every other one, as each of them can ask it or start it, so the source of one has all of them, in their
-/// order.
+/// who uses it. What leads to a module is decided in one place for the reader and for this ([Leads]). Of the other
+/// names that can be those of modules the stamp has whether there is one, since the reader sees that too. What the
+/// links of its comments lead to counts by its heads, a file that a constant names with its bytes, and of two modules
+/// with one name which of them comes first, since that is the one that is meant. A world hangs on every other one, as
+/// each of them can ask it or start it, so the source of one has all of them, in their order.
 ///
 /// **That it leaves nothing out** is not taken on trust. [keep] holds it against what the reading really looked into
-/// ([Sourcing.looked_into]): where that is more, nothing is kept and the command says so.
+/// ([Sourcing.looked_into]): where that is more, nothing is kept and the command says so. For a world or a node that is
+/// what was read to hold the declarations against, whichever of them asked for it.
 ///
 /// **What comes from the other side.** One thing that a module learns reaches those that do not name it: how the
 /// members of a struct of another module hang on each other ([Summaries.Lies]), since from then on whoever has such a
@@ -69,7 +71,7 @@ import Views
 const file: [u8] = "/verdicts"
 
 // What a result says, and how: another way to make one gets another number.
-const facts_form: u32 = 2
+const facts_form: u32 = 3
 const lies_form: u32 = 1
 const before_form: u32 = 1
 const stamp_form: u32 = 3
@@ -348,6 +350,7 @@ export positional fn part(m: &Shell.Shell, v: &Book, at: u32, heads: bool) -> [u
     let run = v.names.find(page.name) else { continue }
     let _ = p.word(u32(count(for home in homes_of(&v, run) where home.is_own and home.source < at)))
   }
+  put_bare(&v, &p, facts.bare)
   if not heads {
     let folder = Paths.folder_of((v.sources[at] else Assembling.Source()).path)
     let _ = p.strings(facts.beside)
@@ -362,6 +365,15 @@ export positional fn part(m: &Shell.Shell, v: &Book, at: u32, heads: bool) -> [u
   let made = if p.is_whole() then CacheDigests.digest(&m.room, p.text.used()) else ""
   if heads { own.heads = made } else { own.code = made }
   return made
+}
+
+// Puts with [p] of each of [names], which lead nowhere, whether there is a module of that name.
+positional fn put_bare(v: &Book, p: &Pens.Pen, names: [[u8]]) {
+  for name in names {
+    var is_there = false
+    if let run = v.names.find(name) { is_there = any(for home in homes_of(&v, run) { home.is_own }) }
+    let _ = p.flag(is_there)
+  }
 }
 
 // Puts the digests of all sources that are marked with [p], in an order that does not hang on that of the command.
@@ -383,6 +395,7 @@ positional fn stamp(m: &Shell.Shell, v: &Book, at: u32, marks: [bool]) -> [u8] {
   let _ = p.word(stamp_form)
   let _ = p.digest(v.front)
   let _ = p.digest(CacheDigests.digest(&m.room, one.text))
+  put_bare(&v, &p, (v.facts[at] else SourceFacts.Facts()).bare_tests)
   put_all(&m, &v, &p, marks, false)
   // A link leads to a declaration, and through its type to one of another module.
   let linked: &[bool] = m.room.zeros(length(v.sources))
@@ -598,6 +611,10 @@ enum Change: u8 {
   next_test = 13   // what a test of that names,
   aside = 14       // and one that nothing here names.
   turned = 15      // Another order of the sources.
+  bare_text = 16   // The code of a module of which `Top` and `Near` have the name alone.
+  bare_gone = 17   // That there is none of that name any more, for `Top`,
+  bare_far = 18    // for `Near`,
+  bare_tried = 19  // and for a test of `Top`.
 }
 
 // Where the source [k] of [count] stands, of which the last two have one name.
@@ -608,9 +625,25 @@ positional fn place_after(change: Change, k: u64, count: u64) -> u64 {
 }
 
 // The stamp of `Top` there, which names `Near`, that one `Far`, and that one the interface `Face`, which `Own`
-// implements. Its tests name `Tried` and its comments `Linked`.
+// implements. Its tests name `Tried` and its comments `Linked`. `Top`, a test of it and `Near` have each a name that leads
+// nowhere, `Bare0` to `Bare2`.
 positional fn stamp_after(change: Change, m: &Shell.Shell) -> [u8] {
-  let names: [[u8]] = ["Top", "Near", "Far", "Tried", "Own", "Views", "Linked", "Face", "Aside", "Twin", "Twin"]
+  let names: [[u8]] = [
+    "Top",
+    "Near",
+    "Far",
+    "Tried",
+    "Own",
+    "Views",
+    "Linked",
+    "Face",
+    "Aside",
+    "Bare0",
+    "Bare1",
+    "Bare2",
+    "Twin",
+    "Twin",
+  ]
   let sources: &[Assembling.Source] = m.room.zeros(length(names))
   let facts: &[SourceFacts.Facts] = m.room.zeros(length(names))
   let digest = CacheDigests.digest(&m.room, "a text")
@@ -625,12 +658,17 @@ positional fn stamp_after(change: Change, m: &Shell.Shell) -> [u8] {
         or (change == .behind and k == 4)
         or (change == .relied and k == 5)
         or (change == .aside and k == 8)
+        or (change == .bare_text and k >= 9 and k <= 11)
     one.code = if is_changed or ((change == .linked or change == .body) and k == 6) then other else digest
     one.heads = if change == .linked and k == 6 then other else digest
     // The two of one name differ in their code.
     if k + 1 == length(names) { one.code = other }
     let page = SourceFacts.Page(
-      name = if change == .missing and k == 6 then "Gone" else name,
+      name = if (change == .missing and k == 6)
+          or (change == .bare_gone and k == 9)
+          or (change == .bare_far and k == 10)
+          or (change == .bare_tried and k == 11) then "Gone"
+          else name,
       implements = if k == 4 then "Face" else "",
       is_interface = k == 7,
     )
@@ -646,7 +684,10 @@ positional fn stamp_after(change: Change, m: &Shell.Shell) -> [u8] {
     if k == 0 {
       one.tests = m.room.copy(stack(["Tried"]))
       one.links = m.room.copy(stack(["Linked"]))
+      one.bare = m.room.copy(stack(["Bare0"]))
+      one.bare_tests = m.room.copy(stack(["Bare2"]))
     }
+    if k == 1 { one.bare = m.room.copy(stack(["Bare1"])) }
     if k == 1 and change == .next_test { one.tests = m.room.copy(stack(["Aside"])) }
     let text: [u8] = if (change == .own and k == 0) or (change == .next_text and k == 1) then "changed" else ""
     sources[at] = Assembling.Source(path = m.room.joined(["here/", name]), text = text, is_asked = true) else { break }
@@ -670,10 +711,15 @@ example {
   m.room.open(&m.arena.source)
   let first = stamp_after(.none, &m)
   first != "" and first == stamp_after(.none, &m)
-  for change in stack([Change.own, .next, .far, .tried, .behind, .relied, .linked, .missing, .swapped, .front]) {
+  for change in stack([
+    Change.own, .next, .far, .tried, .behind, .relied, .linked, .missing, .swapped, .front, .bare_gone, .bare_far,
+    .bare_tried
+  ]) {
     stamp_after(change, &m) != first
   }
-  for change in stack([Change.body, .next_text, .next_test, .aside, .turned]) { stamp_after(change, &m) == first }
+  for change in stack([Change.body, .next_text, .next_test, .aside, .turned, .bare_text]) {
+    stamp_after(change, &m) == first
+  }
 }
 
 /// Says of each source in [Book.how] whether it has to be checked, in [Book.along] which others have to be read with
@@ -959,8 +1005,17 @@ positional fn puts(v: &Book, key: [u8], words: [u32]) {
 }
 
 /// Keeps that the check of the source [at] in the program [p] found nothing wrong and what it remarked on, or with
-/// [is_right] being `false` that something is wrong.
-export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u32, counts: Counts, is_right: bool) {
+/// [is_right] being `false` that something is wrong. [held_with] says by source what the worlds and nodes were held
+/// against.
+export positional fn keep(
+  m: &Shell.Shell,
+  v: &Book,
+  p: &Sourcing.Program,
+  at: u32,
+  counts: Counts,
+  is_right: bool,
+  held_with: [bool],
+) {
   if not v.is_on or not v.keeps or v.unsettles { return }
   let own = v.stamps[at] else { return }
   let path = (v.sources[at] else Assembling.Source()).path
@@ -983,13 +1038,21 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
     v.results.drop(own)
     return
   }
-  // The modules that were really looked into have to be among those of the stamp.
+  // Without memory it is not known what they were held against.
+  if is_plan(&v, at) and length(held_with) != length(v.sources) { return }
+  // What was really looked into has to be among what the stamp has.
   let seen: &[bool] = m.room.zeros(p.units.count)
   for k in 0..p.units.count { if v.units.get(k) == at { Sourcing.looked_into(&p, k, seen) } }
+  let looked: &[bool] = m.room.zeros(length(v.sources))
   for k in 0..length(seen) {
     if not seen[k] { continue }
-    let other = v.units.get(k) else { break }
-    let is_in = marks[other] else false
+    // Of a unit from no source nobody can say whether the stamp has it.
+    let other = v.units.get(k) else { return }
+    looked[other] = true else { return }
+  }
+  if is_plan(&v, at) { for k in 0..length(looked) { if (held_with[k] else true) { looked[k] = true } } }
+  for other in 0..length(looked) {
+    let is_in = not looked[other] or (marks[other] else false)
     if is_in { continue }
     v.faults = sat(v.faults + 1)
     Shell.warn(m.room.joined([

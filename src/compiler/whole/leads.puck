@@ -1,0 +1,48 @@
+/// Where a module names other modules, decided by its tree alone. [Sourcing] hands to the reading of a module what this
+/// says and what that leads to, and [SourceFacts] has a kept verdict hang on the same: one that hung on less would hold
+/// where it does not.
+raw module Leads
+import Grammar
+import Lists
+import Supplies
+
+/// Where a module names another one.
+export struct Lead {
+  token: u32                   /// The token with the name.
+  is_interface: bool = false   /// Whether it names an interface, that the module implements.
+  /// Whether a declaration of the module itself with the same name is meant instead ([declared]).
+  yields: bool = false
+}
+
+/// Where the node [id] of [tree] names another module, or `none` if it does not. That there is one is not said.
+export positional fn lead_at(tree: &Grammar.Tree, id: u32) -> Lead? {
+  let kind = tree.kind(id)
+  let first = tree.node(id).first
+  if kind == .Module {
+    // The interface that it implements, if it does.
+    let skips: u32 = if tree.tokens.text(first) == "raw" then 3 else 2
+    if tree.tokens.text(sat(first + skips)) != "implements" { return none }
+    return Lead(token = sat(sat(first + skips) + 1), is_interface = true)
+  }
+  if kind == .Import { return Lead(token = sat(first + 1)) }
+  if kind != .Name and kind != .NamedType { return none }
+  // `input shift: Shift` names the module alone, for the input that its own state makes.
+  if kind == .NamedType and tree.kind(tree.parent(id)) == .Input and tree.node(id).end == sat(first + 1) {
+    return Lead(token = first)
+  }
+  if tree.tokens.text(sat(first + 1)) != "." { return none }
+  return Lead(token = first, yields = true)
+}
+
+/// The tokens in [room] of the names that the module at the node [node] declares. Where one is seen it wins over a
+/// module of the same name (`spec/lang.md` §1).
+export positional fn declared(tree: &Grammar.Tree, node: u32, room: &Supplies.Supply) -> [u32] {
+  let tokens = stack(Lists.List(u32))
+  let end = tree.node(node).next
+  var id = sat(node + 1)
+  while id < end bound greatest(u32) {
+    if tree.kind(id) != .Import { if let token = tree.name_token(id) { room.push(&tokens, token) } }
+    id = max(tree.node(id).next, (id + 1))
+  }
+  return tokens.used()
+}
