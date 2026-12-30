@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { unended, differences, remarks_of_check, unsaid, servers_at_once, pooled } = require('./judge.js');
+const { unended, differences, remarks_of_check, unsaid, not_offered, servers_at_once, pooled } = require('./judge.js');
 const { Session, programs, wrong_ferry } = require('./drawn.js');
 
 const run = (script, options = {}) => new Promise(done => execFile(process.execPath, ['-e', script], options, (error, stdout, stderr) => done({ error, stdout, stderr })));
@@ -53,6 +53,13 @@ test('of a right source only a remark that the check says too is let through', (
   }
   // An error of the check confirms nothing.
   assert.deepEqual(remarks_of_check(printed('error'), () => Buffer.from('// é\n  sat\n')), []);
+});
+
+test('a completion that answers nothing is told, and ends no test', () => {
+  assert.equal(not_offered(null, 'a'), 'no completion at all');
+  assert.equal(not_offered({ items: [] }, 'a'), 'is not offered');
+  assert.equal(not_offered({ items: [{ label: 'a = ' }] }, 'a'), null);
+  assert.equal(not_offered([{ label: 'a' }], 'a'), null);
 });
 
 test('every open text is compared, and none is put back first', async () => {

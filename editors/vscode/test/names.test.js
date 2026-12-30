@@ -6,6 +6,7 @@ const path = require('node:path');
 const { after, test } = require('node:test');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { Editor, folder, root } = require('./editor.js');
+const { not_offered } = require('./judge.js');
 
 const editor = new Editor({}, undefined, path.join(folder, 'kept', 'names'));
 after(async () => { await editor.ask('shutdown'); editor.tell('exit'); await editor.ended; fs.rmSync(folder, { recursive: true, force: true }); });
@@ -47,9 +48,10 @@ for (const world of ['harbor', 'meadow', 'nightshift']) {
           const uses = await editor.ask('textDocument/references', { textDocument: { uri: to.uri }, position: to.range.start, context: { includeDeclaration: true } });
           // Where something gets its name nobody can offer that.
           const is_new = to.uri === uri && to.range.start.line === line && to.range.start.character === character;
-          const offered = is_new ? [] : (await editor.ask('textDocument/completion', place)).items;
-          if (!is_new && !offered.some(one => one.label === name || one.label === `${name} = `)) wrong.push(`${here} is not offered`);
-          if (!uses.some(one => one.uri === uri && one.range.start.line === line && one.range.start.character === character)) wrong.push(`${here} is not among the uses of ${own}`);
+          const unoffered = is_new ? null : not_offered(await editor.ask('textDocument/completion', place), name);
+          if (unoffered) wrong.push(`${here}: ${unoffered}`);
+          // Nothing is an answer that the protocol allows.
+          if (!(uses ?? []).some(one => one.uri === uri && one.range.start.line === line && one.range.start.character === character)) wrong.push(`${here} is not among the uses of ${own}`);
         }
       }
     }

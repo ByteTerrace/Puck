@@ -67,6 +67,14 @@ function remarks_of_check(printed, read, named = name => name) {
 /// whatever is not a remark, and each remark that no check in `said` (a set of [keyed] lines) says too.
 const unsaid = (shown, said) => shown.filter(x => x.severity !== 3 || !said.has(keyed(x.file, x.line, x.character, x.code, x.problem)));
 
+/// What is wrong with the answer to a completion where `name` stands, or `null`. The protocol allows no answer at all,
+/// a list and a plain array.
+function not_offered(answer, name) {
+  const items = Array.isArray(answer) ? answer : answer?.items;
+  if (!items) return 'no completion at all';
+  return items.some(one => one.label === name || one.label === `${name} = `) ? null : 'is not offered';
+}
+
 // The most servers that a test has side by side.
 const servers_at_once = 2;
 
@@ -77,4 +85,4 @@ async function pooled(items, at_once, work) {
   await Promise.all(Array.from({ length: at_once }, some));
 }
 
-module.exports = { unended, differences, remarks_of_check, unsaid, servers_at_once, pooled };
+module.exports = { unended, differences, remarks_of_check, unsaid, not_offered, servers_at_once, pooled };
