@@ -1,0 +1,40 @@
+/// An `else` stands for a clause of three numbers, and for one of them that has more bits than its parameter. Both are
+/// asked before the call. The clause is asked of the number as it is cut to the parameter, so no wider arithmetic than
+/// that of the parameters is in it, also where a question in front of the call cut the number.
+module ThreeInAClause
+export fn rest_of(free: u32, held: u32, all: u32) -> u32 where free + held <= all { return all - free - held }
+export fn signed(free: u32, held: i128, all: u32) -> u32 {
+  return rest_of(free = free, held = held, all = all) else 77
+}
+export fn unsigned_one(free: u32, held: u128, all: u32) -> u32 {
+  return rest_of(free = free, held = held, all = all) else 77
+}
+export fn in_words(free: u32, held: u256, all: u32) -> u32 {
+  return rest_of(free = free, held = held, all = all) else 77
+}
+export fn asked_first(free: u32, held: i128, all: u32) -> u32 {
+  if held >= 0 and held < 100 { return rest_of(free = free, held = held, all = all) else 77 }
+  return 88
+}
+export fn of_long(free: u64, held: u64, all: u64) -> u64 where free + held <= all { return all - free - held }
+export fn long_one(free: u64, held: i128, all: u64) -> u64 {
+  return of_long(free = free, held = held, all = all) else 77
+}
+export fn of_short(free: u16, held: u16, all: u16) -> u16 where free + held <= all { return all - free - held }
+export fn short_one(free: u16, held: i128, all: u16) -> u16 {
+  return of_short(free = free, held = held, all = all) else 77
+}
+export fn thrice(held: u32) -> u32 where 3 * held <= 10 { return held }
+export fn one_alone(held: i128) -> u32 { return thrice(held = held) else 77 }
+
+example {
+  signed(free = 2, held = 3, all = 9) == 4 and signed(free = 2, held = 8, all = 9) == 77
+  signed(free = 2, held = -1, all = 9) == 77 and signed(free = 2, held = (1 << 64) + 3, all = 9) == 77
+  unsigned_one(free = 2, held = 3, all = 9) == 4 and unsigned_one(free = 2, held = (1 << 64) + 3, all = 9) == 77
+  in_words(free = 2, held = 3, all = 9) == 4 and in_words(free = 2, held = (1 << 200) + 3, all = 9) == 77
+  asked_first(free = 2, held = 3, all = 9) == 4 and asked_first(free = 2, held = 100, all = 9) == 88
+  asked_first(free = 2, held = 99, all = 9) == 77
+  long_one(free = 2, held = 3, all = 9) == 4 and long_one(free = 2, held = -1, all = 9) == 77
+  short_one(free = 2, held = 3, all = 9) == 4 and short_one(free = 2, held = 65539, all = 9) == 77
+  one_alone(held = 3) == 3 and one_alone(held = 4) == 77 and one_alone(held = (1 << 64) + 1) == 77
+}
