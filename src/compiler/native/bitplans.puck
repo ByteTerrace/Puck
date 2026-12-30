@@ -199,7 +199,7 @@ positional fn meet(runs: [Run], by: u32, width: u32) -> u64? {
 positional fn by_square(p: &Plan, source: Term, mask: u64, wanted: u64) -> Term? {
   let first = tzcnt(mask)
   let low = moved(mask, first, false)
-  if low != evens & low_ones(64 - lzcnt(low)) { return none }
+  if low != evens & low_ones(Bits.bit_length(x = low)) { return none }
   let count = popcount(mask)
   // The bits above the last one that is meant go behind its place.
   let clean = only(&p, source, low_ones(count), if wanted & ~low_ones(first + 2 * count) == 0 then 0 else every_bit)
