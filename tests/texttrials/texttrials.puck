@@ -111,13 +111,16 @@ positional fn shared(m: &Shell.Shell) -> bool {
   let alone = stack([Shell.Path(text = one)])
   let both = stack([Shell.Path(text = m.whole("out/texttrials/shared"))])
   if not d.add_program(alone) or not d.add_program(both) { return hold(false, "no room for a program") }
-  // The second of two texts that declare one module is where that is said, so the other one's is opened first.
-  let second = d.open_document("file:///a.puck", other, "1", "module X\n")
+  // The second of two texts that declare one module is where that is said, so the other one's is opened first. The two
+  // differ, since one text in two places is one module, and each declares something, since nothing is said of two that
+  // declare nothing.
+  let second = d.open_document("file:///a.puck", other, "1", "module X\nexport fn f() -> u32 { return 1 }\n")
   rest(&d)
-  let at = d.open_document("file:///x.puck", one, "1", "module X\n")
+  let at = d.open_document("file:///x.puck", one, "1", "module X\nexport fn f() -> u32 { return 2 }\n")
   rest(&d)
   var is_right = hold(said(&d, at) > 0, "the other program says nothing of the first one's file")
-  is_right = hold(d.change(second, "2", "module A\n"), "no memory for a text") and is_right
+  let renamed = d.change(second, "2", "module A\nexport fn f() -> u32 { return 1 }\n")
+  is_right = hold(renamed, "no memory for a text") and is_right
   rest(&d)
   is_right = hold(said(&d, at) == 0, "what the other program no longer says stays") and is_right
   d.keep()
