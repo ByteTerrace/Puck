@@ -192,7 +192,8 @@ Which of two neighbours to take:
   rewind or a correction. Rows that will not come a second time go by `drop_step`, or `drop_from` for all from a step
   on.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
-- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
+- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, which each
+  reach the other and in what order such groups come, what is
   reached from some of them, the shortest way from one to another, how many edges away each is, and an order with each
   behind what it leads to or in front of it. From a vertex to itself, `shortest_path` gives that vertex alone.
   Use `shortest_cycle` for a way back that takes at least one edge.
