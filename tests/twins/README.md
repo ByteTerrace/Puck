@@ -1,11 +1,13 @@
 # TwinTrial
 
-A standalone experiment. Run these lines together in PowerShell in the checkout. The error mode belongs to the process launching the trials and its children.
+The test program shares [function comparisons](../../src/compiler/whole/twinfunctions.puck) and
+[ranking](../../src/compiler/whole/similar.puck) with `puckc ask --alike`. Run these lines together in
+PowerShell in the checkout. The error mode belongs to the process launching the tests and its children.
 
 ```powershell
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class TrialProcess { [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint flags); }' -ErrorAction Stop
 $null = [TrialProcess]::SetErrorMode(0x0001 -bor 0x0002)
-bootstrap/seed/puckc.exe link --root tests/twins/twins.puck src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck src/host/win src/system/win/stops.puck --platform windows --out-file out/relay/twins.exe --cores 4
+out/tool/puckc.exe link --root tests/twins/twins.puck src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck src/host/win src/system/win/stops.puck --platform windows --out-file out/relay/twins.exe --cores 2
 if ($LASTEXITCODE -ne 0) { throw 'link failed' }
 out/relay/twins.exe sample
 out/relay/twins.exe files tests/twins/renamed.puck
@@ -13,7 +15,7 @@ out/relay/twins.exe source src tools worlds
 out/relay/twins.exe puckc tools games node host-windows host-linux host-web launcher system-memory net channel
 ```
 
-`games` reads each world in its own program. Other names come from Systems. The trial limits its crew to four. For a smaller comparison, give `files` followed by files or folders that form one program. The standard library is available to imports. An unknown argument, an incomplete parse, a stopped draw or no pairs fails the trial. Read partial output even on failure.
+`games` reads each world in its own program. Other names come from Systems. The test program uses at most two threads. For a smaller comparison, give `files` followed by files or folders that form one program. The standard library is available to imports. An unknown argument, an incomplete parse, a stopped draw or no pairs fails the comparison. Read partial output even on failure.
 
 The sample fails if it loses a proof, a refutation or the single pair of loop updates. The negative control changes only the answer at 1234567. The second file should produce one proved pair on draws despite renamed records and a swapped argument. The open versus closed upper endpoint distinguishes the third function.
 
@@ -27,6 +29,42 @@ Rank is within one run, with library crossings first and then the smaller size i
 * Only `proved` compares every input of the indicated lowered scalar computation, for one pairing of arguments. It needs one region, at most 128 steps and a supported circuit. `refuted` gives raw input bits as left slot / right slot = value. Recheck source constraints before using a witness. Every other case stays `open`, including source and loop hits. No stage decides whether two policies should change together.
 
 ## Replaying the corpus
+
+For the top-five comparison, unpack the `.puck` files under `src`, `tools` and `worlds` from each parent
+tree into `out/relay/history/<revision>`. Omit the trailing `^` in the directory name only. For example,
+in PowerShell 7.4 or later, from the checkout, with a new output directory for each revision, run
+
+```powershell
+$parents = (Import-Csv tests/twins/history.tsv -Delimiter "`t").'parent tree' | Sort-Object -Unique
+foreach ($tree in $parents) {
+  $folder = "out/relay/history/" + $tree.TrimEnd('^')
+  $null = New-Item -ItemType Directory -Path $folder -ErrorAction Stop
+  $paths = git ls-tree --name-only $tree -- src tools worlds | ForEach-Object { ":(glob)$_/**/*.puck" }
+  git archive $tree -- $paths | tar -x -C $folder
+  if ($LASTEXITCODE -ne 0) { throw $tree }
+}
+out/relay/twins.exe history
+```
+
+Each shared row asks about the left function and looks for the right one. The three columns show
+the rank by behavior, by words and types, and by both. A dash means the right function missed the
+first five. The denominator includes shared rows that do not name two functions. The four controls
+do not count toward it.
+
+All source functions compete. Behavior includes normalized body matches in every revision. The test
+also tries lowering the program slices that recorded no diagnostics or stopped draws in `programs.tsv`.
+The output marks pairs where both functions lowered. A parse gap or a failed lowering makes the run
+fail even though it prints the available results. Older sources can use language features the current
+compiler no longer accepts.
+
+The partial replay found the right side in the first five for 4 of 38 shared rows by behavior,
+11 by words and types, and 12 by both. Only 27 rows named two functions. Only rows 13–15 supplied
+lowered instructions for both sides. Rows 8, 16 and 17 matched by normalized body alone in the
+behavior search. The combined search kept all four behavior matches.
+
+Four trees had parse gaps, and three others used the old `room` operation in their program slices.
+These counts describe the evidence available from this replay. They cannot measure what a compiler
+that accepts all the historical programs would find.
 
 [history.tsv](history.tsv) distinguishes shared work, including extractions where the callers differ, from controls. Paths omit `.puck`. A phrase in place of a name locates a fragment. The date is the earliest traced coexistence in the paths or their predecessors, with the initial tree marked separately.
 

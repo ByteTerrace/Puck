@@ -4,6 +4,8 @@
 /// is worth from a reading of the module that has it, which proves nothing. Of a function that code of a processor can
 /// call it says too what a call costs ([Pricing]), for which the module is built.
 raw module Asking
+import Alike
+import BitProofs
 import CommandLines
 import Alterations
 import Checkouts
@@ -24,11 +26,13 @@ import Passages
 import Paths
 import Pricing
 import Shell
+import Similar
 import Sourcing
 import Spans
 import Spellings
 import Symbols
 import Texts
+import TwinFunctions
 import Views
 
 const nowhere: u32 = Grammar.nowhere
@@ -67,12 +71,107 @@ export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if not a.book.open(&m, &scope) or not a.text.open(&m.system) { return 1 }
   a.lines = a.book.now.table.room.zeros(a.book.now.table.sources.count)
   m.lap("reading the programs")
-  let code = if is_source then show_source(&a, &m, asked) else answer(&a, &m, asked)
+  let code = if CommandLines.given(&typed, CommandLine.opt_alike) then alike(&a, &m, asked)
+      else if is_source then show_source(&a, &m, asked)
+      else answer(&a, &m, asked)
   m.lap("telling it")
   a.flush()
   a.text.arena.close()
   a.book.close(&m)
   return code
+}
+
+positional fn alike(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
+  let rows = stack(Lists.List(Similar.Function))
+  if not Alike.gather(&m, &a.book, &rows) {
+    Shell.warn("puckc: cannot finish the comparison because a program or its index is incomplete\n")
+    return 1
+  }
+  let all = rows.used()
+  let query = first_position(for f in all where f.name == asked) else {
+    Shell.warn(m.room.joined([
+      "puckc: cannot compare `", asked, "` because no function has that qualified name in these paths\n"
+    ]))
+    return 1
+  }
+  if count(for f in all where f.name == asked) > 1 {
+    Shell.warn(m.room.joined([
+      "puckc: cannot compare `", asked, "` because several functions have that name. Give narrower paths\n"
+    ]))
+    return 1
+  }
+  let own = all[query]
+  let hits = Similar.nearest(&m.room, all, u32(query), .both)
+  a.say(if length(hits) == 0 then "No similar functions found for " else "Possible matches for ")
+  a.say(asked)
+  a.say(".\n")
+  let t = &a.book.now.table
+  for hit in hits {
+    let f = all[hit.at] else { return 1 }
+    let at = first_position(for s in t.sources.used() where s.path == f.path) else { return 1 }
+    let pages = (t.sources.get(at) else Symbols.Source()).pages
+    let tree = &t.tree(u32(at))[0].tree
+    let page = first(for k in pages.at..pages.end() where (t.pages.get(k)
+        else Symbols.Page()).node == tree.parent(f.node) { k }) else { return 1 }
+    a.say("  ")
+    a.say(f.name)
+    a.say("  ")
+    a.say_where(page, tree.start(f.node))
+    a.say("\n    ")
+    a.say_lines(a.signature(page, f.node, 0), "    ")
+    a.say("\n    ")
+    let summary = Documents.first(a.said(page, f.node))
+    a.say(if summary == "" then "No summary." else summary)
+    a.say("\n    ")
+    if hit.body { a.say("Same body tokens after normalizing parameters and numbers. ") }
+    if hit.steps { a.say("Same instruction fingerprint. ") }
+    if hit.update { a.say("Same loop update fingerprint. ") }
+    if hit.trials > 0 { a.say_count("Same results on ", hit.trials, " drawn inputs. ") }
+    if hit.words {
+      a.say(if hit.same_types then "Same written parameter and result types, similar words. "
+          else "Related types and similar words. ")
+    }
+    if length(hit.left) > 0 {
+      let answer = TwinFunctions.verdict(
+        &m,
+        &m.room,
+        BitProofs.desk_for(&m.room),
+        own.behavior.code,
+        f.behavior.code,
+        hit.left,
+        hit.right,
+      )
+      if any(for i in 0..length(hit.left) { hit.left[i] != (hit.right[i] else Grammar.nowhere) }) {
+        a.say("The comparison reorders arguments. ")
+      }
+      if answer == "proved" {
+        a.say("Proved equal for the paired lowered inputs.")
+      } else if answer == "open" {
+        a.say("Equality remains unproved.")
+      } else {
+        a.say("The lowered results differ on a counterexample.")
+      }
+    }
+    a.say("\n")
+  }
+  let compared = length(all) - 1
+  let steps = if length(own.behavior.steps) == 0 then 0
+      else count(for f in all where length(f.behavior.steps) > 0 and f.name != asked)
+  let draws = if own.behavior.trials == 0 then 0
+      else count(for f in all where f.behavior.trials == own.behavior.trials and f.name != asked)
+  a.say_count("Compared words and written types with ", compared, " other functions.\n")
+  a.say_count("No instruction comparison for ", sat(compared - steps), " functions. ")
+  a.say_count("No comparable varying samples for ", sat(compared - draws), " functions.\n")
+  a.say("Generic, effectful or short functions can lack instructions. Draws require supported scalar inputs or a byte view.\n")
+  if own.behavior.limited { a.say("Only the declared argument order was tested for this function.\n") }
+  if own.behavior.stopped > 0 { a.say("Sampling did not finish for this function.\n") }
+  let stopped = count(for f in all where f.behavior.stopped > 0)
+  if stopped > 0 { a.say_count("Sampling stopped for at least one argument order in ", stopped, " functions.\n") }
+  if m.lacks() or m.room.short or a.text.room.short {
+    Shell.warn("puckc: cannot finish comparing functions because memory ran out\n")
+    return 1
+  }
+  return m.cache_judged(0)
 }
 
 // Says each declaration that [asked] names as its source has it.

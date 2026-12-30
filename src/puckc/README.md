@@ -192,6 +192,23 @@ it takes a file at most every six hours, in the time at which the file was writt
 specific declaration it narrows the check to potential uses and their
 dependencies. A lookup cannot certify the whole program.
 
+`puckc ask Module.function --alike [<path>...]` suggests up to five other functions to review, with
+`src/std` first. It takes the same paths, `--and` and `--root` as a name lookup. Without paths it searches
+the engine programs and worlds. Use narrower paths if more than one declaration has that name.
+The first lookup records the functions in the name cache. A change to a program can affect its callees
+and callers, so the next lookup recomputes that program's comparisons.
+
+Each suggestion includes the signature, the first sentence of the comment when present and the evidence.
+The search compares words in names and summaries, written parameter and result types, normalized body
+tokens, loop updates and instruction fingerprints. A loop match covers only the update. Generic functions
+can match by source even when they have no lowered instructions.
+
+The interpreter samples supported integer and boolean arguments or a single byte view. It tries argument
+orders through four lowered arguments and keeps only varying results. Equal samples can miss rare differences.
+For small straight-line functions the compiler also tries to prove equality or find a counterexample.
+A proof covers the paired lowered inputs. Check source contracts and intent before sharing a function.
+The command reports missing comparisons even when it finds no match.
+
 `puckc ask <Module.function> --code` shows the instructions of a function, and `--steps` the steps that they are
 chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
@@ -463,7 +480,7 @@ for code:
 |---|---|---|
 | `rename` | `folder`, `name`, `to`, `root`, `paths`, `wait_ms` | [Renames](#renaming) in all files or none. |
 | `edit` | `folder`, `edits`, `root`, `paths`, `wait_ms` | [Replaces, adds and removes](#editing-by-name) declarations by name, in all files or none, and checks them. |
-| `ask` | `folder`, `name`, `root`, `paths`, `source`, `code`, `called`, `isa`, `wait_ms` | Tells what a name is, what uses it and what it costs. With `source`, shows its text and the code that `edit` takes. |
+| `ask` | `folder`, `name`, `root`, `paths`, `source`, `alike`, `code`, `called`, `isa`, `wait_ms` | Shows a declaration, its uses and cost. With `source`, shows the text and code for `edit`. With `alike`, suggests up to five similar functions. |
 | `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
 | `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
 

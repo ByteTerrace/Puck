@@ -800,9 +800,14 @@ export positional fn add_all(
   }
 }
 
+/// Detaches the edition's trees before the owner closes the program.
+export positional fn detach(p: &Sourcing.Program) {
+  for k in 0..p.units.count { if let unit = &p.units.used()[k] { unit.file = 0 } }
+}
+
 /// Closes [p], whose trees are those of an [Edition].
 export positional fn let_go(p: &Sourcing.Program) {
-  for k in 0..p.units.count { if let unit = &p.units.used()[k] { unit.file = 0 } }
+  detach(&p)
   Sourcing.close(&p)
 }
 

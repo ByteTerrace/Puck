@@ -1,0 +1,534 @@
+/// Compares lowered functions by instructions, sampled results and loop updates. Only a circuit proof covers every
+/// input, and only for the indicated order of the lowered arguments.
+module TwinFunctions
+import BitProofs
+import Circuits
+import Commands
+import Dealing
+import Domains
+import Grammar
+import Growable
+import Indexes
+import Interpreter
+import Lists
+import Making
+import MulCrc
+import Pir
+import Shell
+import Spans
+import Supplies
+import Texts
+
+/// Retains each side’s instructions in their original operand order for a proof.
+export struct Formula {
+  params: [Pir.Type] = []
+  steps: [Pir.Step] = []
+  values: [Pir.Value] = []
+  operands: [u32] = []
+  numbers: [u128] = []
+}
+
+/// A digest with the order of arguments that produced it.
+export struct Key { digest: u64 order: [u32] }
+
+/// One expression that updates a value carried through a loop.
+export struct Update { digest: u64 size: u32 step: u32 slot: u32 }
+
+/// Records what could be compared even when sampling stopped or found only one result.
+export struct Behavior {
+  size: u32 = 0
+  effects: bool = false
+  limited: bool = false
+  supported: bool = false
+  stopped: u32 = 0
+  trials: u32 = 0
+  steps: [Key] = []
+  draws: [Key] = []
+  updates: [Update] = []
+  code: Formula = Formula()
+}
+
+/// Returns whether [path] names a source in the standard library.
+export positional fn in_library(path: [u8]) -> bool {
+  return Texts.find(text = path, part = "/src/std/") != none or Texts.starts_with(text = path, front = "src/std/")
+}
+
+/// Returns a digest of the tokens, matching integer spellings and parameter uses by position.
+export positional fn tokens(t: &Grammar.Tree, first: u32, past: u32, params: [[u8]]) -> u64 {
+  var key: u64 = 0
+  for at in first..past {
+    let word = t.tokens.text(at)
+    if t.tokens.token(at).kind == .Number {
+      let value: u128? = if Texts.starts_with(text = word, front = "0x")
+          then Texts.parse_hexadecimal(text = word[2..] else "")
+          else Texts.parse_u128(text = word)
+      if let number = value { key = hash(number, key) continue }
+    }
+    if t.tokens.token(at).kind == .Name and t.tokens.token(sat(at - 1)).kind != .Dot {
+      if let slot = first_position(for p in params where p == word) {
+        key = hash(slot, key)
+        continue
+      }
+    }
+    key = MulCrc.hash(data = word, seed = key)
+  }
+  return key
+}
+
+const samples: u32 = 48
+const step_limit: u64 = 20000
+const proof_limit: u32 = 128
+const permuted: u32 = 4
+
+positional fn scalar(t: Pir.Type) -> bool {
+  return t.lanes == 1 and (t.kind.is_integer() or t.kind == .bool) and t.kind.width() <= 64
+}
+
+positional fn eligible(b: &Pir.Body) -> bool {
+  let params = b.params
+  for k in 0..length(params) {
+    let p = params[k]
+    if p.ends.is_said or p.top.of != Pir.nowhere or p.secret or not scalar((b.values[k] else Pir.Value()).type) {
+      return false
+    }
+  }
+  return true
+}
+
+// Select the nth arrangement by taking a digit in each of the bases n, n-1, ... , 1.
+positional fn arrange(order: &[u32], nth: u32) {
+  var left = nth
+  for k in 0..length(order) { order[k] = u32(k) }
+  for k in 0..length(order) {
+    let width = max(u32(length(order) - k), 1)
+    let at = k + left % width
+    let was = order[k]
+    order[k] = order[at] else { return }
+    order[at] = was else { return }
+    left = left / width
+  }
+}
+
+example {
+  let order = stack([u32; 3])
+  arrange(order, 0)
+  let same = order[0] == 0 and order[1] == 1 and order[2] == 2
+  arrange(order, 5)
+  same and order[0] == 2 and order[1] == 0 and order[2] == 1
+}
+
+// A view of bytes lowers to an address followed by its length. No write or call through an
+// unknown address may turn the shared draws into state for the next run.
+positional fn bytes_only(b: &Pir.Body) -> bool {
+  let p = b.params[0] else { return false }
+  let n = b.params[1] else { return false }
+  return length(b.params) == 2
+      and p.times == 1
+      and p.holds == 1
+      and p.hides == 0
+      and not n.ends.is_said
+      and (b.values[0] else Pir.Value()).type.kind == .ptr
+      and (b.values[1] else Pir.Value()).type.kind == .u64
+}
+
+struct Sample { key: u64 varies: bool trials: u32 }
+
+positional fn evaluate(r: &Interpreter.Run, room: &Supplies.Supply, row: u32) -> u64? {
+  r.left = step_limit
+  var stop = Interpreter.enter(&r, row, &room.from)
+  while stop == .none unbounded { stop = Interpreter.go(&r, &room.from) }
+  if stop != .done or r.asks_processor {
+    Interpreter.unwind(&r, 0)
+    r.asks_processor = false
+    return none
+  }
+  let result = Interpreter.handed(&r)
+  if length(result) == 0 { return none }
+  var made: u64 = 0
+  for value in result { made = hash(value, made) }
+  return made
+}
+
+positional fn observed(
+  r: &Interpreter.Run,
+  room: &Supplies.Supply,
+  row: u32,
+  b: &Pir.Body,
+  order: [u32],
+  seed: u64,
+) -> Sample? {
+  let dice = stack(Dealing.Dice)
+  let inputs = stack(Domains.Inputs)
+  var key = seed
+  var varies = false
+  var first: u64 = 0
+  let bytes = bytes_only(&b)
+  let width_of_one = (b.values[0] else Pir.Value()).type.kind.width()
+  let exhaust = length(order) == 1 and width_of_one <= bits(u8)
+  let alphabet: u32 = 1 << bits(u8)
+  let trials: u32 = if bytes then alphabet + samples else if exhaust then 1 << min(width_of_one, bits(u8)) else samples
+  for draw in 0..trials {
+    let args = Interpreter.arguments(&r, u32(length(order)), &room.from) else { return none }
+    dice.near.clear()
+    if bytes {
+      let memory = r.memory
+      // Exercise every one-byte view. A single '-' separates a sign from an option.
+      let size = min(if draw < alphabet then 1 else draw - alphabet, length(memory))
+      for k in 0..size {
+        memory[k] = if draw < alphabet then u8(draw) else if size == 2 then 0 else wrap(u8(dice.chance.next()))
+      }
+      args[0] = r.base else { return none }
+      args[1] = size else { return none }
+    } else {
+      for j in 0..length(order) {
+        let k = order[j]
+        let input = b.values[k] else { return none }
+        let kind = input.type.kind
+        let width = kind.width()
+        let mask = (1u256 << min(width, 255)) - 1 else { return none }
+        let low: u256 = if kind.is_signed() then wrap(0u256 - (1u256 << (sat(width - 1) & 255))) else 0
+        let domain = Domains.Item(kind = kind, low = low, span = mask)
+        let n = if exhaust then u256(draw)
+            else if draw < Dealing.distinct then Dealing.at_level(&inputs, domain, draw, 0)
+            else Dealing.draw(&inputs, &room, &dice, domain)
+        args[k] = wrap(u128(n & mask)) else { return none }
+      }
+    }
+    let made = evaluate(&r, &room, row) else { return none }
+    if draw == 0 { first = made }
+    varies = varies or first != made
+    key = hash(made, key)
+  }
+  // Keep the constant observations out of the candidate buckets. The structural index still sees the function.
+  return Sample(key = key, varies = varies, trials = trials)
+}
+
+positional fn retained(m: &Shell.Shell, b: &Pir.Body) -> Formula {
+  if length(b.steps) > proof_limit or length(b.regions) != 1 or not eligible(&b) { return Formula() }
+  for value in b.values { if not scalar(value.type) { return Formula() } }
+  let params: &[Pir.Type] = m.room.zeros(length(b.params))
+  for k in 0..length(params) { params[k] = (b.values[k] else Pir.Value()).type }
+  return Formula(
+    params = params,
+    steps = m.room.copy(b.steps),
+    values = m.room.copy(b.values),
+    operands = m.room.copy(b.operands),
+    numbers = m.room.copy(b.numbers),
+  )
+}
+
+// Every SSA value gets its producer's digest. Independent producers contribute to a bag. Control flow and
+// writes, which have an order of their own, contribute to a sequence as well.
+positional fn fingerprint(module: &Pir.Module, b: &Pir.Body, values: &[u64], order: [u32], seed: u64) -> u64 {
+  for j in 0..length(order) { values[order[j]] = hash(j) else { return seed } }
+  for region in b.regions {
+    if region.owner == Pir.nowhere { continue }
+    for j in 0..region.params.count {
+      values[region.params.at + j] = hash(j, hash(region.params.count)) else { return seed }
+    }
+  }
+  var bag: u64 = 0
+  var chain = seed
+  for s in b.steps {
+    var key = hash(s.number, hash(s.mode, hash(s.op)))
+    if s.symbol != 0 { key = MulCrc.hash(data = Pir.text(of = &module, symbol = s.symbol), seed = key) }
+    if s.op == .constant or s.op == .switch or s.op == .prove {
+      for n in (s.extra.view(b.numbers) else []) { key = hash(n, key) }
+    }
+    let args = b.reads(step = s)
+    if s.op.trades() and length(args) == 2 {
+      let x = values[args[0]] else 0
+      let y = values[args[1]] else 0
+      key = hash(max(x, y), hash(min(x, y), key))
+    } else {
+      for v in args { key = hash((values[v] else 0), key) }
+    }
+    for j in 0..s.results.count {
+      let at = sat(s.results.at + j)
+      let t = (b.values[at] else Pir.Value()).type
+      key = hash(t, key)
+      values[at] = hash(j, key) else { return seed }
+    }
+    if s.results.count == 0 or s.region != 0 or s.op == .call { chain = hash(key, chain) }
+    bag = wrap(bag + key)
+  }
+  return hash(bag, chain)
+}
+
+// Cut an update at its carried value and the next element. Do not bring the address calculation or its
+// bounds into the digest. The depth is a limit on the size of an expression, never a proof of equality.
+struct Cut { key: u64 size: u32 carried: bool element: bool }
+const levels: u32 = 10
+
+positional fn expression(b: &Pir.Body, value: u32, carried: u32, left: u32) -> Cut? depth levels + 1 bound 4096 {
+  if left == 0 { return none }
+  let v = b.values[value] else { return none }
+  if v.type.kind == .ptr { return none }
+  if value == carried { return Cut(key = hash(v.type), size = 0, carried = true, element = false) }
+  let s = b.steps[v.step] else { return none }
+  if s.op == .load or s.op == .lookup or s.op == .call {
+    return Cut(key = hash(v.type, 1), size = 0, carried = false, element = true)
+  }
+  if s.op == .constant {
+    let n = s.extra.get(b.numbers, 0) else { return none }
+    return Cut(key = hash(n), size = 0, carried = false, element = false)
+  }
+  let args = b.reads(step = s)
+  if length(args) == 0 or length(args) > 2 or s.results.count != 1 { return none }
+  let x = expression(&b, args[0], carried, left - 1) else { return none }
+  if s.op == .prove { return x }
+  let seed = hash(v.type, hash(s.op, hash(s.mode)))
+  if length(args) == 1 {
+    return Cut(key = hash(x.key, seed), size = x.size, carried = x.carried, element = x.element)
+  }
+  let y = expression(&b, args[1], carried, left - 1) else { return none }
+  let flip = s.op.trades() and x.key > y.key
+  let key = hash(if flip then x.key else y.key, hash(if flip then y.key else x.key, seed))
+  return Cut(
+    key = key,
+    size = sat(1 + x.size + y.size),
+    carried = x.carried or y.carried,
+    element = x.element or y.element,
+  )
+}
+
+positional fn updates(m: &Shell.Shell, b: &Pir.Body) -> [Update] {
+  let seen = stack(Lists.List(Update))
+  for region in b.regions {
+    let owner = b.steps[region.owner] else { continue }
+    if owner.op != .loop { continue }
+    for at in region.first..region.end {
+      let s = b.steps[at] else { break }
+      if s.op != .next { continue }
+      let args = b.reads(step = s)
+      for k in 0..min(region.params.count, u32(length(args))) {
+        let value = args[k] else { continue }
+        let update = expression(&b, value, sat(region.params.at + k), levels) else { continue }
+        if not update.carried or not update.element or update.size < 2 { continue }
+        if any(for key in seen.used() { key.digest == update.key }) { continue }
+        m.room.push(&seen, Update(digest = update.key, size = update.size, step = at, slot = k))
+      }
+    }
+  }
+  return seen.used()
+}
+
+/// The name belongs to the lowered program. The evidence lives in the command arena.
+export struct Named { name: [u8] standard: bool behavior: Behavior }
+
+positional fn behavior(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  r: &Interpreter.Run,
+  row: u32,
+  f: Pir.Function,
+  b: &Pir.Body,
+) -> Behavior? {
+  var one = Behavior(size = f.steps.count, updates = updates(&m, &b))
+  let reads_only = (f.effect == .sim or f.effect == .present) and not any(for s in b.steps {
+        s.op.within(.store, .exchange_if)
+            or s.op.within(.call, .split)
+            or s.op == .fault
+            or s.op == .processor
+            or s.op == .enabled_state
+      })
+  one.effects = not reads_only and f.effect != .pure and f.effect != .floats
+  if one.effects or f.params.count == 0 or f.gives.count == 0 or f.steps.count < 4 {
+    return one
+  }
+  one.code = retained(&m, &b)
+  let values: &[u64] = h.room.zeros(length(b.values))
+  let places: &[u32] = h.room.zeros(f.params.count)
+  let results = f.gives.view(h.steps.outcomes.used()) else { return none }
+  var tail: u64 = 0
+  for result in results { tail = hash(result.type, tail) }
+  let bytes = bytes_only(&b)
+  let can_run = (eligible(&b) or bytes) and all(for result in results { scalar(result.type) })
+  var ways: u32 = 1
+  if not bytes and f.params.count <= permuted { for n in 1..=f.params.count { ways = wrap(ways * n) } }
+  one.limited = f.params.count > permuted
+  one.supported = can_run
+  let seen = stack(Lists.List(Key))
+  let drawn = stack(Lists.List(Key))
+  for way in 0..ways {
+    arrange(places, way)
+    var signature = tail
+    for p in places {
+      let param = b.values[p] else { return none }
+      signature = hash(param.type, signature)
+    }
+    let key = fingerprint(&h.steps, &b, values, places, signature)
+    if not any(for had in seen.used() { had.digest == key }) {
+      m.room.push(&seen, Key(digest = key, order = m.room.copy(places)))
+    }
+    if not can_run { continue }
+    if let sample = observed(&r, &h.room, row, &b, places, signature) {
+      if not sample.varies { continue }
+      one.trials = sample.trials
+      if not any(for had in drawn.used() { had.digest == sample.key }) {
+        m.room.push(&drawn, Key(digest = sample.key, order = m.room.copy(places)))
+      }
+    } else {
+      one.stopped += 1
+    }
+  }
+  one.steps = seen.used()
+  one.draws = drawn.used()
+  return one
+}
+
+positional fn names_of(h: &Making.Making, names: &Lists.List([u8]), library: &Indexes.Index) -> bool {
+  for version in h.versions.all.used() {
+    let unit = h.program.units.get(version.home) else { return false }
+    let name = h.room.copy(Pir.text(of = &h.steps, symbol = version.symbol))
+    if Texts.find(text = name, part = "'") != none { continue }
+    if in_library(unit.path) {
+      let next: u32 in 0..=Indexes.most = names.count else { return false }
+      let _ = Growable.find_or_insert_text(
+        into = &library,
+        text = name,
+        number = next,
+        same = (i) { (names.get(i) else "") == name },
+        from = &h.room.from,
+      ) else { return false }
+    }
+    h.room.push(&names, name)
+  }
+  return not h.room.short
+}
+
+/// Lowers the selected functions and appends each named body. Returns false on a compiler or allocation failure. Check
+/// the program diagnostics separately, since sound modules can still yield comparisons.
+export positional fn scan(m: &Shell.Shell, h: &Making.Making, to: &Lists.List(Named)) -> bool {
+  let crew = Commands.deep_crew(&m)
+  let order = Making.Order(polishes = true, is_library = true, keeps_on = true, crew = crew, all_functions = true)
+  if not Making.steps(&h, order) { return false }
+  let names = stack(Lists.List([u8]))
+  let library = stack(Indexes.Index)
+  if not names_of(&h, &names, &library) { return false }
+  if not Making.polish(&h, names.used(), crew) { return false }
+  let r = stack(Interpreter.Run)
+  r.module = h.steps
+  r.base = 4096
+  r.memory = h.room.zeros(samples)
+  r.same_everywhere = true
+  if not Interpreter.open(r = &r, from = &h.room.from) { return false }
+  // PIR omits the root module from its symbols. Source names always include it.
+  let o = &h.versions.o
+  let root = o.text(o.name_of(o.root))
+  for row in 0..h.steps.functions.count {
+    let f = h.steps.functions.get(row) else { return false }
+    let name = Pir.text(of = &h.steps, symbol = f.name)
+    if Texts.find(text = name, part = "'") != none { continue }
+    let b = stack(Pir.Body)
+    if not Pir.show(of = &h.steps, function = f, to = &b) { return false }
+    let standard = library.find_text(text = name, same = (i) { (names.get(i) else "") == name }) != none
+    let qualified = if Texts.find(text = name, part = ".") != none then name else h.room.joined([root, ".", name])
+    let one = behavior(&m, &h, &r, row, f, &b) else { return false }
+    h.room.push(&to, Named(name = qualified, standard = standard, behavior = one))
+  }
+  return not h.room.short and not m.room.short
+}
+
+positional fn gates(w: &BitProofs.Walk, code: Formula, order: [u32], out: &Lists.List(Spans.Span)) -> bool {
+  let c = &w.c
+  let words: &[Spans.Span] = c.room.zeros(length(code.values))
+  for j in 0..length(order) { words[order[j]] = w.params.get(j) else { return false } }
+  for s in code.steps {
+    let args = s.operands.view(code.operands) else { return false }
+    if s.op == .leave {
+      for arg in args {
+        let word = words[arg] else { return false }
+        c.room.push(&out, word)
+      }
+      return out.count > 0
+    }
+    if s.results.count != 1 or length(args) > 3 { return false }
+    let dest = s.results.at
+    let result = code.values[dest] else { return false }
+    let kind = result.type.kind
+    if s.op == .constant {
+      let value = s.extra.get(code.numbers, 0) else { return false }
+      words[dest] = Circuits.number(&c, value, kind.width()) else { return false }
+      continue
+    }
+    let a = args[0] else { return false }
+    let x = words[a] else { return false }
+    if s.op == .prove and x.count == kind.width() {
+      words[dest] = x else { return false }
+      continue
+    }
+    let second = args[1] else Pir.nowhere
+    let third = args[2] else Pir.nowhere
+    let y = words[second] else Spans.Span()
+    let z = words[third] else Spans.Span()
+    if s.op == .select {
+      words[dest] = Circuits.chosen(&c, Circuits.at(&c, x, 0), y, z) else { return false }
+      continue
+    }
+    let source = code.values[a] else { return false }
+    let lane = BitProofs.Lane(
+      x = x,
+      y = y,
+      z = z,
+      from = source.type.kind,
+      by = (code.values[second] else Pir.Value()).type.kind,
+      to = kind,
+    )
+    let word = BitProofs.one_lane(&w, s, lane) else { return false }
+    if word.count != kind.width() { return false }
+    words[dest] = word else { return false }
+  }
+  return false
+}
+
+/// Returns `proved`, a counterexample starting with `refuted`, or `open` if a proof is unavailable.
+export positional fn verdict(
+  m: &Shell.Shell,
+  room: &Supplies.Supply,
+  desk: &[u8],
+  a: Formula,
+  b: Formula,
+  left: [u32],
+  right: [u32],
+) -> [u8] {
+  if length(left) == 0
+      or length(left) != length(right)
+      or length(a.params) != length(left)
+      or length(b.params) != length(right) {
+    return "open"
+  }
+  let w = stack(BitProofs.Walk)
+  BitProofs.begin_at(&w, &room, BitProofs.Most(), desk)
+  for k in 0..length(left) {
+    let t = a.params[left[k]] else { return "open" }
+    let other = right[k] else { return "open" }
+    if (b.params[other] else Pir.Type()) != t { return "open" }
+    let input = Circuits.inputs(&w.c, t.kind.width())
+    room.push(&w.params, input)
+  }
+  let x = stack(Lists.List(Spans.Span))
+  let y = stack(Lists.List(Spans.Span))
+  if not gates(&w, a, left, &x) or not gates(&w, b, right, &y) or x.count != y.count { return "open" }
+  var same = Circuits.yes
+  for k in 0..x.count {
+    let p = x.get(k) else { return "open" }
+    let q = y.get(k) else { return "open" }
+    if p.count != q.count { return "open" }
+    same = Circuits.both(&w.c, same, Circuits.same(&w.c, p, q))
+  }
+  if room.short or BitProofs.is_short(&w) { return "open" }
+  let answer = BitProofs.decide(&w, same ^ 1).answer
+  if room.short or BitProofs.is_short(&w) { return "open" }
+  if answer == .never { return "proved" }
+  if answer != .found or w.unknowns.all.count != 0 or w.numbers.count != length(left) { return "open" }
+  let text = stack(Lists.List(u8))
+  m.room.push_all(&text, "refuted")
+  for k in 0..w.numbers.count {
+    let i = left[k] else { return "open" }
+    let j = right[k] else { return "open" }
+    let n = w.numbers.get(k) else { return "open" }
+    m.room.push_all(&text, m.room.joined([" ", m.room.decimal(i), "/", m.room.decimal(j), "=", m.room.decimal(n)]))
+  }
+  return text.used()
+}

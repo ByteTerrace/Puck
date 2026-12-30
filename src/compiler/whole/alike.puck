@@ -1,0 +1,233 @@
+/// Keeps the comparisons for `ask --alike` in the name cache. A change in a callee can change the result of a draw, so
+/// the key includes bodies as well as declarations, even in other files.
+module Alike
+import CacheDigests
+import Kinds
+import Lists
+import Making
+import NameBook
+import Pens
+import Pir
+import Shell
+import Similar
+import Spans
+import Symbols
+import TwinFunctions
+import Verdicts
+
+positional fn optional(p: &Pens.Pen, it: u64?) -> u64? {
+  if not p.flag(it != none) { return none }
+  return p.long(it else 0)
+}
+
+positional fn keys(p: &Pens.Pen, items: [TwinFunctions.Key]) -> [TwinFunctions.Key] {
+  return p.list(items = items, each = (it) {
+    TwinFunctions.Key(digest = p.long(it.digest), order = p.list(items = it.order, each = (n) { p.word(n) }))
+  })
+}
+
+positional fn span(p: &Pens.Pen, it: Spans.Span) -> Spans.Span {
+  return Spans.Span(at = p.word(it.at), count = p.word(it.count))
+}
+
+// The circuit accepts only single lanes. Keep the operation and overflow mode and all operands in order.
+positional fn scalar(p: &Pens.Pen, it: Pir.Type) -> Pir.Type {
+  let kind = Kinds.Kind(p.byte(u8(it.kind))) else { p.short = true return Pir.Type() }
+  return Pir.Type(kind = kind, lanes = 1)
+}
+
+positional fn instruction(p: &Pens.Pen, s: Pir.Step) -> Pir.Step {
+  let op = Pir.Op(p.byte(u8(s.op))) else { p.short = true return Pir.Step() }
+  let mode = Pir.Mode(p.byte(u8(s.mode))) else { p.short = true return Pir.Step() }
+  return Pir.Step(
+    op = op,
+    mode = mode,
+    results = span(&p, s.results),
+    operands = span(&p, s.operands),
+    extra = span(&p, s.extra),
+    number = wrap(i64(p.long(wrap(u64(s.number))))),
+  )
+}
+
+positional fn formula(p: &Pens.Pen, it: TwinFunctions.Formula) -> TwinFunctions.Formula {
+  if not p.flag(length(it.params) > 0) { return TwinFunctions.Formula() }
+  return TwinFunctions.Formula(
+    params = p.list(items = it.params, each = (t) { scalar(&p, t) }),
+    steps = p.list(items = it.steps, each = (s) { instruction(&p, s) }),
+    values = p.list(items = it.values, each = (v) { Pir.Value(type = scalar(&p, v.type)) }),
+    operands = p.list(items = it.operands, each = (n) { p.word(n) }),
+    numbers = p.list(items = it.numbers, each = (n) {
+      let low = p.long(wrap(u64(n)))
+      u128(low) | (u128(p.long(u64(n >> 64))) << 64)
+    }),
+  )
+}
+
+positional fn behavior(p: &Pens.Pen, b: TwinFunctions.Behavior) -> TwinFunctions.Behavior {
+  return TwinFunctions.Behavior(
+    size = p.word(b.size),
+    effects = p.flag(b.effects),
+    limited = p.flag(b.limited),
+    supported = p.flag(b.supported),
+    stopped = p.word(b.stopped),
+    trials = p.word(b.trials),
+    steps = keys(&p, b.steps),
+    draws = keys(&p, b.draws),
+    updates = p.list(items = b.updates, each = (u) {
+      TwinFunctions.Update(
+        digest = p.long(u.digest),
+        size = p.word(u.size),
+        step = p.word(u.step),
+        slot = p.word(u.slot),
+      )
+    }),
+    code = formula(&p, b.code),
+  )
+}
+
+positional fn entry(p: &Pens.Pen, it: Similar.Function) -> Similar.Function {
+  return Similar.Function(
+    path = p.long_text(it.path),
+    node = p.word(it.node),
+    name = p.long_text(it.name),
+    library = p.flag(it.library),
+    words = p.list(items = it.words, each = (n) { p.long(n) }),
+    title = p.word(it.title),
+    params = p.list(items = it.params, each = (n) { p.long(n) }),
+    result = optional(&p, it.result),
+    body = optional(&p, it.body),
+    behavior = behavior(&p, it.behavior),
+  )
+}
+
+positional fn functions(p: &Pens.Pen, items: [Similar.Function]) -> [Similar.Function] {
+  return p.list(items = items, each = (it) {
+    entry(&p, it)
+  })
+}
+
+positional fn key(m: &Shell.Shell, b: &NameBook.Book, files: [u32], asked: [bool]) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.string("alike")
+  let _ = p.digest(b.front)
+  for at in files {
+    let source = b.now.table.sources.get(at) else { return "" }
+    let number = b.numbers.get(at) else { return "" }
+    let part = Verdicts.part(&m, &b.facts, number, false)
+    if part == "" { return "" }
+    let _ = p.long_text(source.path)
+    let _ = p.flag(asked[at] else false)
+    let _ = p.digest(part)
+    // The code digest omits comments, but their first sentences affect the ranking.
+    let _ = p.digest(CacheDigests.digest(&m.room, source.text))
+  }
+  return if p.is_whole() then CacheDigests.digest(&m.room, p.text.used()) else ""
+}
+
+positional fn describe(
+  m: &Shell.Shell,
+  b: &NameBook.Book,
+  files: [u32],
+  asked: [bool],
+  all: &Lists.List(Similar.Function),
+) -> bool {
+  for at in files {
+    if not (asked[at] else false) { continue }
+    let source = b.now.table.sources.get(at) else { return false }
+    if source.file == 0 { return false }
+    let begin = all.count
+    Similar.describe(&m.room, &b.now.table.tree(at)[0].tree, source.path, &all)
+    if source.standard {
+      for k in begin..all.count { if let f = &all.used()[k] { f.library = true } }
+    }
+  }
+  return not m.room.short and not b.now.table.room.short
+}
+
+positional fn collect(
+  m: &Shell.Shell,
+  b: &NameBook.Book,
+  number: u32,
+  files: [u32],
+  marks: [bool],
+  asked: [bool],
+  all: &Lists.List(Similar.Function),
+) -> bool {
+  let h = stack(Making.Making)
+  if not h.open(&m.system) { return false }
+  let units = stack(Lists.List(u32))
+  NameBook.add_all(&m, &b.now, number, marks, asked, &h.program, &units)
+  let from = all.count
+  let ready = describe(&m, &b, files, asked, &all)
+  let items = all.used()[from..] else []
+  let ok = ready and Similar.lower(&m, &h, items) and h.program.wrong == 0
+  if not ok { Shell.warn(h.program.messages.used()) }
+  // The name book owns these trees and still needs them for the five signatures.
+  NameBook.detach(&h.program)
+  h.close()
+  return ok and not m.lacks() and not m.room.short and not b.now.table.room.short
+}
+
+positional fn program(
+  m: &Shell.Shell,
+  b: &NameBook.Book,
+  number: u32,
+  seen: &[bool],
+  all: &Lists.List(Similar.Function),
+) -> bool {
+  let files = (b.now.table.programs.get(number) else Symbols.Program()).files
+  let asked: &[bool] = m.room.zeros(length(seen))
+  let marks: &[bool] = m.room.zeros(length(seen))
+  for at in files {
+    if at >= length(seen) { return false }
+    marks[at] = true else { return false }
+    if seen[at] { continue }
+    seen[at] = true
+    asked[at] = true else { return false }
+  }
+  if not any(for yes in asked { yes }) { return true }
+  let stamp = key(&m, &b, files, asked)
+  if stamp == "" { return false }
+  let p = stack(Pens.Pen)
+  b.store.injects_fault = m.plants()
+  let had: [u32]? = b.store.find(stamp)
+  if let cached = had {
+    if not m.verifies_cache {
+      p.read(Verdicts.bytes_of(&m.room, cached), &m.room.from)
+      let found = functions(&p, [])
+      if not p.is_whole() or p.bytes.rest != "" { return false }
+      if m.reports_cache {
+        Shell.warn(m.room.joined(["cache: reused comparisons for ", m.room.decimal(length(found)), " functions\n"]))
+      }
+      m.room.push_all(&all, found)
+      return true
+    }
+  }
+  let from = all.count
+  if not collect(&m, &b, number, files, marks, asked, &all) { return false }
+  let items = all.used()[from..] else { return false }
+  p.write(&m.room.from)
+  let _ = functions(&p, items)
+  if not p.is_whole() { return false }
+  let bytes = p.text.used()
+  if let cached = had {
+    if Verdicts.bytes_of(&m.room, cached) != bytes {
+      m.cache_differs(b.store.injects_fault and b.store.has_injected)
+      b.store.drop(stamp)
+    }
+  }
+  let stored = Verdicts.words_of(&m.room, bytes)
+  if m.room.short { return false }
+  b.store.put(stamp, stored)
+  return not m.lacks()
+}
+
+/// Appends one row per function in the loaded programs. Returns false if a program or cache record is incomplete.
+export positional fn gather(m: &Shell.Shell, b: &NameBook.Book, all: &Lists.List(Similar.Function)) -> bool {
+  let seen: &[bool] = m.room.zeros(b.now.table.sources.count)
+  for k in 0..b.now.table.programs.count {
+    if not program(&m, &b, k, seen, &all) { return false }
+  }
+  return not m.lacks() and not b.now.table.room.short
+}

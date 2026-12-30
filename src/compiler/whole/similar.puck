@@ -1,0 +1,268 @@
+/// Ranks hints for a single function. The history comparison uses the same candidates and breaks ties the same way.
+module Similar
+import Arenas
+import Documents
+import Grammar
+import Growable
+import Indexes
+import Lists
+import Making
+import Shell
+import Supplies
+import Texts
+import TwinFunctions
+import Views
+
+/// The source location identifies the declaration even when two programs reuse a module name.
+export struct Function {
+  path: [u8] = ""
+  node: u32 = 0
+  name: [u8] = ""
+  library: bool = false
+  words: [u64] = []
+  title: u32 = 0
+  params: [u64] = []
+  result: u64? = none
+  body: u64? = none
+  behavior: TwinFunctions.Behavior = TwinFunctions.Behavior()
+}
+
+// Split snake case too. Common words in summaries should not make unrelated predicates look similar.
+positional fn words(room: &Supplies.Supply, text: [u8], summary: bool, to: &Lists.List(u64)) {
+  let common: [[u8]] = [
+    "the",
+    "and",
+    "with",
+    "from",
+    "for",
+    "this",
+    "that",
+    "its",
+    "into",
+    "returns",
+    "return",
+    "whether",
+    "true",
+    "false",
+    "when",
+    "otherwise",
+  ]
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    if not Texts.is_word_byte(c = text[at]) { at += 1 continue }
+    let start = at
+    var key: u64 = 0
+    while at < length(text) and Texts.is_word_byte(c = text[at]) bound greatest(u32) {
+      key = hash(Texts.lowercase(c = text[at]), key)
+      at += 1
+    }
+    let word = text[start..at]
+    if Texts.is_same_word(a = word, b = "has") or Texts.is_same_word(a = word, b = "can") { continue }
+    if length(word) < 3 or (summary and any(for skip in common { Texts.is_same_word(a = skip, b = word) })) { continue }
+    if not any(for had in to.used() { had == key }) { room.push(&to, key) }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let a = stack(Lists.List(u64))
+  let b = stack(Lists.List(u64))
+  words(&room, "Returns the first empty slot.", true, &a)
+  words(&room, "has_empty_slot", false, &b)
+  a.count == 3 and b.count == 2 and shared(a.used(), b.used()) == 2
+}
+
+/// Appends the functions of one source. A generic function still has words and written types.
+export positional fn describe(room: &Supplies.Supply, t: &Grammar.Tree, path: [u8], to: &Lists.List(Function)) {
+  var home: [u8] = ""
+  for n in 0..u32(length(t.nodes)) {
+    if t.kind(n) == .Module { home = t.own_name(n, 1) }
+    if t.kind(n) != .Function { continue }
+    let name = t.declared(n)
+    let one = stack(Function(
+      path = path,
+      node = n,
+      name = room.joined([home, ".", name]),
+      library = TwinFunctions.in_library(path),
+    ))
+    let terms = stack(Lists.List(u64))
+    words(&room, name, false, &terms)
+    one.title = terms.count
+    words(&room, Documents.first(Documents.said(&room, &t, n)), true, &terms)
+    one.words = terms.used()
+    let head = t.child(n, .Parameters)
+    let names = stack(Lists.List([u8]))
+    let types = stack(Lists.List(u64))
+    var p = sat(head + 1)
+    while p < t.node(head).next bound greatest(u32) {
+      if t.kind(p) == .Parameter {
+        room.push(&names, t.own_name(p, 0))
+        let type = t.node(p + 1)
+        room.push(&types, TwinFunctions.tokens(&t, type.first, type.end, []))
+      }
+      p = t.node(p).next
+    }
+    one.params = types.used()
+    let result = t.node(t.node(head).next)
+    if t.tokens.text(t.node(head).end) == "->" { one.result = TwinFunctions.tokens(&t, result.first, result.end, []) }
+    let block = t.node(t.child(n, .Block))
+    if block.end >= block.first + 9 {
+      one.body = TwinFunctions.tokens(&t, block.first, block.end, names.used())
+    }
+    room.push(&to, one)
+  }
+}
+
+/// Adds behavior for functions that lower without a caller in the selected program. Returns false if indexing or
+/// lowering fails. The caller reports any diagnostics in [h].
+export positional fn lower(m: &Shell.Shell, h: &Making.Making, all: &[Function]) -> bool {
+  let names = stack(Indexes.Index)
+  for k in 0..length(all) {
+    let next: u32 in 0..=Indexes.most = u32(k) else { return false }
+    let name = all[k].name
+    let _ = Growable.find_or_insert_text(
+      into = &names,
+      text = name,
+      number = next,
+      same = (i) { (all[i] else Function()).name == name },
+      from = &h.room.from,
+    ) else { return false }
+  }
+  let lowered = stack(Lists.List(TwinFunctions.Named))
+  if not TwinFunctions.scan(&m, &h, &lowered) { return false }
+  for one in lowered.used() {
+    let at = names.find_text(text = one.name, same = (i) { (all[i] else Function()).name == one.name }) else {
+      continue
+    }
+    if let f = &all[at] { f.behavior = one.behavior }
+  }
+  return true
+}
+
+/// Selects evidence before ranking so that each method gets its own five places.
+export enum Method: u8 { behavior = 0 words = 1 both = 2 }
+
+/// The matching argument orders use lowered slots. An empty pair has no circuit to compare.
+export struct Hit {
+  at: u32 = 0
+  score: u32 = 0
+  body: bool = false
+  steps: bool = false
+  trials: u32 = 0
+  update: bool = false
+  words: bool = false
+  same_types: bool = false
+  left: [u32] = []
+  right: [u32] = []
+}
+
+positional fn shared(a: [u64], b: [u64]) -> u32 {
+  return u32(count(for x in a where any(for y in b { x == y })))
+}
+
+positional fn match_keys(a: [TwinFunctions.Key], b: [TwinFunctions.Key], to: &Hit) -> bool {
+  for x in a {
+    for y in b {
+      if x.digest != y.digest { continue }
+      to.left = x.order
+      to.right = y.order
+      return true
+    }
+  }
+  return false
+}
+
+// A name match needs some type evidence. For summaries alone require two words and the full type list.
+positional fn compare(a: &Function, b: &Function, method: Method, hit: &Hit) {
+  if method != .words {
+    let x = &a.behavior
+    let y = &b.behavior
+    hit.body = a.body != none and a.body == b.body
+    hit.update = any(for i in x.updates { any(for j in y.updates { i.digest == j.digest }) })
+    hit.steps = match_keys(x.steps, y.steps, &hit)
+    if x.trials == y.trials and match_keys(x.draws, y.draws, &hit) { hit.trials = x.trials }
+    // A matching loop update is weaker evidence than a match on the entire body.
+    hit.score = 100 * u32(hit.update) + 200 * u32(hit.body) + 300 * u32(hit.steps) + 400 * u32(hit.trials > 0)
+  }
+  if method == .behavior { return }
+  let same = Texts.nth_part(a.name, '.', 1) == Texts.nth_part(b.name, '.', 1)
+  let common = shared(a.words, b.words)
+  if not same and common == 0 { return }
+  let title = shared(a.words[0..a.title] else [], b.words[0..b.title] else [])
+  let result = a.result == b.result
+  let params = length(a.params) == length(b.params) and all(for k in 0..length(a.params) {
+        a.params[k] == b.params[k]
+      })
+  hit.same_types = params and result
+  let related = (result and a.result != none) or shared(a.params, b.params) > 0
+  if not (hit.same_types and (common >= 2 or title > 0 or same)) and not (related and (same or title > 0)) { return }
+  hit.words = true
+  // Even a long summary cannot outweigh an exact name or any behavioral evidence.
+  let name_bonus: u32 = if same then 40 else 0
+  let type_bonus: u32 = if hit.same_types then 24 else 0
+  let title_bonus = 8 * min(title, 3)
+  let word_bonus = min(common, 10)
+  sat(hit.score += name_bonus + type_bonus + title_bonus + word_bonus)
+}
+
+const most_hits: u32 = 5
+
+/// Returns up to five distinct declarations, with standard library functions first.
+export positional fn nearest(room: &Supplies.Supply, all: [Function], query: u32, method: Method) -> [Hit] {
+  let f = all[query] else { return [] }
+  let own = stack(f)
+  let slots: &[Hit] = room.zeros(most_hits)
+  let found = stack(Lists.List(memory = slots, count = 0))
+  for k in 0..length(all) {
+    if k == query { continue }
+    let other = stack(all[k])
+    let hit = stack(Hit(at = u32(k)))
+    compare(&own, &other, method, &hit)
+    if hit.score == 0 { continue }
+    let at = Views.partition_point(items = found.used(), before = (x) {
+      let a = all[x.at] else Function()
+      if a.library != other.library then a.library
+          else if x.score != hit.score then x.score > hit.score
+          else if a.name != other.name then Views.is_less(a = a.name, b = other.name)
+          else if a.path != other.path then Views.is_less(a = a.path, b = other.path)
+          else a.node < other.node
+    })
+    if at >= most_hits { continue }
+    found.truncate(most_hits - 1)
+    if not found.insert(index = i64(at), item = hit) { room.mark_short() return [] }
+  }
+  return found.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let t = stack(Grammar.Parsed)
+  let source: [u8] = "module Sample\nfn count_lines(text: [u8]) -> u32 { return 1 }\nfn lines(data: [u8]) -> u32 { return 2 }\nfn lines_of(x: bool) -> bool { return x }"
+  if not Grammar.read(source = source, to = &t, from = &room.from) { return false }
+  let all = stack(Lists.List(Function))
+  describe(&room, &t.tree, "sample.puck", &all)
+  let found = nearest(&room, all.used(), 0, .both)
+  all.count == 3 and length(found) == 1 and (found[0] else Hit()).at == 1
+  (found[0] else Hit()).same_types and (all.get(0) else Function()).result != none
+  length(nearest(&room, all.used(), 0, .behavior)) == 0
+}
+
+// A weaker library hit arrives after all five places fill. The query itself must never take a place.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = stack([Function; most_hits + 2])
+  for k in 0..length(all) { all[k] = Function(node = u32(k), name = "A.test", body = 7) }
+  all[most_hits + 1] = Function(name = "B.test", library = true)
+  let hits = nearest(&room, all, 0, .both)
+  length(hits) == most_hits and hits[0].at == most_hits + 1
+  all(for hit in hits { hit.at != 0 and hit.at != most_hits })
+}

@@ -281,7 +281,7 @@ const tools_said: [Declared] = [
     "ask",
     "Ask about a name",
     true,
-    "Tells what a name of the library or of a program is: its declaration and comment, the exports of a module, what uses it, by line, and what a call costs."
+    "Tells what a name of the library or of a program is: its declaration and comment, the exports of a module, what uses it, by line, and what a call costs. Use `alike` with Module.function for up to five suggestions."
   ),
   (
     .check,
@@ -362,6 +362,7 @@ const parameters: [Parameter] = [
   (.ask, "name", .text, true, "Such as `Lists`, `Lists.List.push` or a word of the language.", "", 0),
   (.ask, "root", .option, false, "", "", 0),
   (.ask, "paths", .texts, false, paths_says, "", 0),
+  (.ask, "alike", .option, false, "", "", 0),
   (.ask, "source", .option, false, "", "", 0),
   (.ask, "code", .option, false, "", "", 0),
   (.ask, "isa", .option, false, "", "", 0),
@@ -866,6 +867,12 @@ example {
     "ask",
     "{\"folder\":\"a\",\"name\":\"Lists.push\",\"source\":true}",
   ) == "ask|Lists.push|--source|"
+  words_said(
+    &r,
+    .ask,
+    "ask",
+    "{\"folder\":\"a\",\"name\":\"Shop.price\",\"alike\":true,\"paths\":[\"shop\"]}",
+  ) == "ask|Shop.price|--alike|shop|"
   words_said(
     &r,
     .edit,
