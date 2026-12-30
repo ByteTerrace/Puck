@@ -18,7 +18,6 @@
 raw module Jobs
 import Arenas
 import Admissions
-import Durations
 import Heaps
 import Http
 import Instants
@@ -292,8 +291,7 @@ export positional fn now(j: &Job) -> Instants.Instant { return clock_of(&base_of
 /// Returns the moment [seconds] from [now], as services say how long something holds. It is the last moment there is if
 /// that lies behind it.
 export positional fn in_seconds(j: &Job, seconds: u64) -> Instants.Instant {
-  let longer = if seconds > Durations.most_seconds then Durations.longest else Durations.seconds(seconds)
-  return now(&j).plus(longer) else Instants.last
+  return now(&j).plus_seconds(seconds) else Instants.last
 }
 
 positional fn clock_of(b: &Base) -> Instants.Instant {

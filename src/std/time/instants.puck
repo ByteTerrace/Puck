@@ -180,3 +180,23 @@ example {
   plus(eve, Durations.hours(24)) == from_unix(1798761600) and since(from_unix(1798761600), eve) == Durations.hours(24)
   since(last, first) == none and since(eve, eve) == Durations.Duration()
 }
+
+/// Adds [seconds] whole seconds, preserving the fractional part, or returns `none` past [last]. Use this for counts too
+/// large to express in nanoseconds as a [Durations.Duration].
+export positional fn plus_seconds(at: Instant, seconds: u64) -> Instant? {
+  let end: u64 in seconds_of_day..end_second = at.second + seconds else { return none }
+  return Instant(second = end, nanosecond = at.nanosecond)
+}
+
+example {
+  let now = from_unix(0)
+  let long = Durations.most_seconds + 1
+  plus_seconds(now, long) == from_unix(long)
+  plus_seconds(now, greatest(u64)) == none
+  plus_seconds(last, 0) == last and plus_seconds(last, 1) == none
+  plus_seconds(first, last_unix - first_unix) == last.to_the_second()
+}
+
+property(at: Instant, seconds: u64 in 0..=Durations.most_seconds) {
+  at.plus_seconds(seconds) == at.plus(Durations.seconds(seconds))
+}
