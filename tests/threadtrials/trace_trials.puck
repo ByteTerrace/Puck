@@ -14,6 +14,8 @@ import Traces
 export const leads: u32 = 2
 // The pieces that each thread of a crew tells in a round.
 const pieces_a_round: u32 = 3
+// How long the crew works that tells nothing.
+const silent_ms: u32 = 5
 // How long the thread of the command works in the two phases at the end, in a piece and in none.
 const worked_ms: u32 = 40
 
@@ -160,6 +162,8 @@ positional fn round(t: &Trial, mark: u64, count: u32) -> bool {
   let before = Traces.told(trace(&t))
   if not Os.thread(start = address(helps), given = address(help), stack = 1 << 18) { return false }
   tell(&t, count)
+  // A crew that tells nothing has to work for a while, or it counts as one that found no work.
+  if count == 0 { Os.sleep_ms(milliseconds = silent_ms) }
   while atomic_add(u32, address(help.is_done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(help.is_done), expected = 0, timeout = greatest(u64))
   }

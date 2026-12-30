@@ -11,6 +11,8 @@
 // puckc check --trace out/own/trace.json prints "  steps: "
 // puckc check --trace out/own/trace.json prints "  passes: "
 // puckc check --trace out/own/trace.json prints "  code: "
+// puckc check --trace out/own/trace.json prints "  what is asked: "
+// puckc check --trace out/own/trace.json prints "  face: 1, "
 // puckc check --trace out/own/trace.json prints "  block: "
 // puckc check --trace out/own/trace.json prints "  native: "
 // puckc check --trace out/own/trace.json lacks "the trace is not whole"

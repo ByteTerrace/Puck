@@ -125,6 +125,10 @@ struct Lane {
   name_lengths: [u8; stages]
 }
 
+// The nanoseconds below which a crew that told no piece counts as one that had no work, and not as a stage that does
+// not report: a thousandth of a second, which is also the least that the sums of a command show.
+const idle_crew: u64 = 1000000
+
 // What stands in [Lane.thread] between [left] and [rejoined]. No thread has this number, so nobody finds the lane as
 // its own and nobody gets it, while the thread that ended its crew writes into it how long the other one waited.
 const held: u64 = greatest(u64)
@@ -495,8 +499,8 @@ export positional fn told(t: Trace) -> u64 {
 
 /// Tells that [crew], of [threads], which the thread that calls was one of, is done with what it began at [begun], when
 /// [before] pieces were told. Those that ended before the last one waited since, and their lanes are free for other
-/// threads from here on. A crew that told no piece is one whose stage does not report, and the end of the trace says
-/// so. The lanes of another crew that works meanwhile are not touched.
+/// threads from here on. A crew that told no piece in a thousandth of a second or more is one whose stage does not
+/// report, and the end of the trace says so. The lanes of another crew that works meanwhile are not touched.
 export positional fn rejoined(t: Trace, begun: u64, before: u64, threads: u32, crew: u64) {
   if t.book == 0 { return }
   let b = &book(t)[0]
@@ -511,7 +515,8 @@ export positional fn rejoined(t: Trace, begun: u64, before: u64, threads: u32, c
     let _ = atomic_exchange(u64, address(all[k].thread), 0)
   }
   sat(b.helped += sat(sat(now - begun) * sat(threads - 1)))
-  if told(t) != before { return }
+  // Threads that were done in no time found nothing to do, as in a module that has no code to check.
+  if told(t) != before or sat(now - begun) < idle_crew { return }
   if b.silent == 0 { b.silent_in = b.phase_name }
   sat(b.silent += 1)
   sat(b.silent_time += sat(now - begun))

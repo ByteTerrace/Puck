@@ -8,9 +8,6 @@ import Shell
 import Texts
 import Traces
 
-// The least time that the sums show, in nanoseconds: they say seconds with three digits behind the point.
-const shown_least: u64 = 1000000
-
 fn time() -> u64 { return Os.now_ns() }
 
 fn thread() -> u64 { return Os.thread_id() }
@@ -122,9 +119,7 @@ positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {
       "\n"
     ]))
   }
-  // Threads that had nothing to do in no time at all, such as a module without code to check, are not work that went
-  // untold.
-  if b.silent != 0 and b.silent_time >= shown_least {
+  if b.silent != 0 {
     Shell.warn(m.room.joined([
       "  not told: ",
       m.room.decimal(b.silent),
