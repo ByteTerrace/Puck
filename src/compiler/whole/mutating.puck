@@ -1,14 +1,11 @@
-/// `puckc plant`: plants simple mistakes in functions and constants and tells which of them no `property`, no `example`
-/// and no `identity` notices.
+/// `puckc mutate` finds mutations that a module's examples, properties and identities miss.
 ///
-/// Each mistake ([Mistakes]) is an edit of the source, which is checked with it as `puckc check` does, in the
-/// interpreter. The checker refuses many, since ranges stop fitting, and a block that fails notices one. What is left
-/// counts only with an input for which the function answers otherwise than without it: a mistake that changes no answer
-/// is none. For that the function stands in the source once more, with the mistake and under another name, and a
-/// `property` asks whether both give the same. Where nobody can draw its inputs nothing shows, and that is told.
+/// Each edit from [Mutations] creates a separate program. The checker rejects many mutants, often because a range no
+/// longer fits. The interpreter runs the tests on the rest. For a surviving mutant a generated `property` compares the
+/// original function with a renamed copy containing the mutation. Only a difference counts as a miss.
 ///
-/// Every mistake is a program of its own, so the cost is that of as many checks of the module, on all cores.
-raw module Planting
+/// The workers check mutants independently. Each needs at least one check of the program.
+raw module Mutating
 import Arenas
 import Assembling
 import Checkouts
@@ -22,8 +19,8 @@ import Grammar
 import Lists
 import Making
 import Merged
-import Mistakes
 import Modules
+import Mutations
 import Os
 import Pages
 import Pir
@@ -33,18 +30,18 @@ import Supplies
 import Texts
 
 const nowhere: u32 = Pir.nowhere
-// The most places of one function that are told one by one. Past them it is the function that nobody asks about.
+// Maximum missed locations to show per declaration without `--all`.
 const most_told: u32 = 3
 const most_hands: u64 = 256
 const first_bytes: u64 = 1 << 24
-// Of so many functions that name a constant it is asked whether a mistake in that shows.
+// Try at most this many functions that use a mutated constant.
 const most_users: u32 = 6
-// What the copy of a function or a constant is called, in front of its own name.
-const copied: [u8] = "planted_"
+// Prefix shared by the mutant's declaration and calls in the generated property.
+const copied: [u8] = "mutant_"
 
 struct Options { only: [u8] = "" all: bool = false }
 
-// Where a mistake ended.
+// Outcome of one mutation.
 enum End: u8 {
   refused = 0      // The checker refuses it.
   same = 1         // The code is as it was.
@@ -54,9 +51,11 @@ enum End: u8 {
   undecided = 5    // Nothing shows it: no input that was tried, or none can be drawn ([Case.hidden]).
 }
 
-struct Case { mistake: Mistakes.Mistake = Mistakes.Mistake() how: End = .refused shown: [u8] = "" hidden: bool = false }
+struct Case {
+  mutation: Mutations.Mutation = Mutations.Mutation() how: End = .refused shown: [u8] = "" hidden: bool = false
+}
 
-// What is planted in one module.
+// Mutations and counts of the declarations they affect in one module.
 struct Told { cases: Lists.List(Case) functions: u32 constants: u32 }
 
 struct Source { path: [u8] text: [u8] module: [u8] }
@@ -72,7 +71,7 @@ struct Desk {
   text: [u8]        // and what it has.
   unit: u32
   tree: ptr         // Its [Grammar.Tree].
-  steps: ptr        // The [Pir.Module] without a mistake,
+  steps: ptr        // The original [Pir.Module],
   wrong: u32        // and how many blocks the interpreter alone could not end.
   cases: ptr
   count: u32
@@ -83,8 +82,8 @@ struct Desk {
 
 struct Hand { desk: ptr kept: Arenas.Arena work: Arenas.Arena }
 
-/// Does the command with the words behind its name. Returns the exit code.
-export positional fn plant(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+/// Runs mutation testing on the paths in [typed]. Returns a failing exit code on error or a confirmed miss.
+export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
   let options = stack(Options)
@@ -103,7 +102,7 @@ export positional fn plant(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     Shell.say(first.program.messages.used())
     Making.close(&first)
     let what = (paths.get(0) else Shell.Path()).text
-    let why = " does not pass `puckc check`, so no mistake can be told from those it has"
+    let why = " must pass `puckc check` before mutation testing"
     return Checkouts.refuse(first = "", second = what, third = why)
   }
   let beside = stack(Lists.List(Beside))
@@ -144,7 +143,7 @@ export positional fn plant(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     let text = first(for one in shown.used() where one.path == unit.path { one.text }) else ""
     let from = Source(path = unit.path, text = text, module = types.run(unit.name))
     let of = stack(Told)
-    if not planted(&m, &first, k, from, options.only, shown.used(), beside.used(), &of) { return no_memory() }
+    if not mutate_module(&m, &first, k, from, options.only, shown.used(), beside.used(), &of) { return no_memory() }
     if options.only != "" and of.functions == 0 and of.constants == 0 { continue }
     matched = true
     let p = stack(Excerpts.Page)
@@ -157,21 +156,21 @@ export positional fn plant(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   Making.close(&first)
   if quiet.count == modules {
     if modules != 1 {
-      return Checkouts.refuse(first = "none of these has a `property` or an `example`", second = "", third = "")
+      return Checkouts.refuse(first = "no modules have tests for mutation testing", second = "", third = "")
     }
     let path = (quiet.get(0) else Shell.Path()).text
-    return Checkouts.refuse(first = "", second = path, third = " has no `property` and no `example`")
+    return Checkouts.refuse(first = "", second = path, third = " has no `example`, `property` or `identity`")
   }
   if options.only != "" and not matched {
     return Checkouts.refuse(
-      first = "no function or constant to plant in named `",
+      first = "no mutations for a function or constant named `",
       second = options.only,
-      third = "`. To select a module, give its file as the path.",
+      third = "`. Select a module by its file path.",
     )
   }
   if quiet.count > 0 {
     for k in 0..quiet.count {
-      Shell.say(if k == 0 then "No `property` and no `example` in " else ", ")
+      Shell.say(if k == 0 then "Skipped files with no tests: " else ", ")
       Shell.say((quiet.get(k) else Shell.Path()).text)
     }
     Shell.say("\n")
@@ -180,7 +179,7 @@ export positional fn plant(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
 }
 
 fn no_memory() -> u32 {
-  return Checkouts.refuse(first = "the system gives no memory for this", second = "", third = "")
+  return Checkouts.refuse(first = "out of memory during mutation testing", second = "", third = "")
 }
 
 // The folder of [path] with its `/`, or nothing.
@@ -192,9 +191,9 @@ positional fn folder_of(path: [u8]) -> [u8] {
 
 example { folder_of("a/b/c.puck") == "a/b/" and folder_of("c.puck") == "" }
 
-// Plants the mistakes of the module [unit] of [h], or those of what is called [only], and puts what came of each into
-// [to]. Returns `false` if the system gives no memory.
-positional fn planted(
+// Collects the results for [unit] in [to]. A nonempty [only] restricts mutations to declarations of that name.
+// Returns `false` on allocation failure.
+positional fn mutate_module(
   m: &Shell.Shell,
   h: &Making.Making,
   unit: u32,
@@ -207,19 +206,19 @@ positional fn planted(
   let tree = &Sourcing.tree_of(h.program.units.get(unit) else Sourcing.Unit())[0]
   let home = (h.program.units.get(unit) else Sourcing.Unit()).node
   let is_reached = reached(&m.room, &h, unit)
-  let all = stack(Lists.List(Mistakes.Mistake))
+  let all = stack(Lists.List(Mutations.Mutation))
   for item in home..max(home, tree.node(home).next) {
     let kind = tree.kind(item)
     if (kind != .Function and kind != .Constant) or (only != "" and tree.declared(item) != only) { continue }
-    if Mistakes.shades(&tree, item) { continue }
+    if Mutations.shades(&tree, item) { continue }
     let before = all.count
-    Mistakes.list(&m.room, &tree, item, &all)
+    Mutations.list(&m.room, &tree, item, &all)
     if all.count == before { continue }
     if kind == .Function { sat(to.functions += 1) } else { sat(to.constants += 1) }
   }
   for one in all.used() {
     let is_open = tree.kind(one.item) == .Constant or (is_reached[one.item] else false)
-    m.room.push(&to.cases, Case(mistake = one, how = if is_open then .undecided else .unreached))
+    m.room.push(&to.cases, Case(mutation = one, how = if is_open then .undecided else .unreached))
   }
   if to.cases.count == 0 { return not m.room.short }
   let d = stack(Desk(
@@ -248,7 +247,7 @@ positional fn planted(
     m.room.push(&tasks, at)
   }
   if m.room.short { return false }
-  Crews.run(crew, address(plant_some), tasks.used())
+  Crews.run(crew, address(mutate_some), tasks.used())
   // What a hand said of its cases lies in what it kept.
   for k in 0..to.cases.count {
     let one = &to.cases.used()[k] else { break }
@@ -302,10 +301,10 @@ positional fn reached(room: &Supplies.Supply, h: &Making.Making, unit: u32) -> &
   return is_open
 }
 
-// ---- One mistake
+// ---- One mutant
 
-// What a thread does: it takes the next mistake until there is none.
-fn plant_some(given: ptr) -> u32 {
+// Each worker claims one mutation at a time.
+fn mutate_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
   let d = &view_from_pointer(&[Desk], hand.desk, 1)[0]
   let by = &view_from_pointer(&[Pages.System], d.by, 1)[0]
@@ -368,10 +367,10 @@ positional fn is_same(a: &Pir.Module, b: &Pir.Module) -> bool {
 }
 
 positional fn try_one(room: &Supplies.Supply, d: &Desk, by: &Pages.System, one: &Case) {
-  let mistake = one.mistake
-  let front = d.text[0..mistake.start] else ""
-  let back = d.text[mistake.end..] else ""
-  let came = checked(&room, &d, &by, room.joined([front, mistake.now, back]))
+  let mutation = one.mutation
+  let front = d.text[0..mutation.start] else ""
+  let back = d.text[mutation.end..] else ""
+  let came = checked(&room, &d, &by, room.joined([front, mutation.now, back]))
   if not came.is_taken {
     one.how = .refused
     return
@@ -384,22 +383,22 @@ positional fn try_one(room: &Supplies.Supply, d: &Desk, by: &Pages.System, one: 
     one.how = .noticed
     return
   }
-  // Nobody noticed it. Whether it is a mistake at all says an input.
+  // A surviving mutant may be equivalent. Look for an input that distinguishes it.
   one.how = .undecided
   one.hidden = true
   let tree = &view_from_pointer(&[Grammar.Tree], d.tree, 1)[0]
-  let own = Swap(start = mistake.start, end = mistake.end, now = mistake.now)
-  if tree.kind(mistake.item) == .Function {
-    asks(&room, &d, &by, &tree, mistake.item, own, "", &one)
+  let own = Swap(start = mutation.start, end = mutation.end, now = mutation.now)
+  if tree.kind(mutation.item) == .Function {
+    asks(&room, &d, &by, &tree, mutation.item, own, "", &one)
     return
   }
   // A constant shows only in what those say who name it.
-  let name = tree.declared(mistake.item)
-  let copy = copy_of(&room, &tree, d.text, mistake.item, stack([own]))
+  let name = tree.declared(mutation.item)
+  let copy = copy_of(&room, &tree, d.text, mutation.item, stack([own]))
   var asked: u32 = 0
-  let home = tree.parent(mistake.item)
+  let home = tree.parent(mutation.item)
   for item in home..max(home, tree.node(home).next) {
-    if tree.kind(item) != .Function or not Mistakes.names(&tree, item, name) { continue }
+    if tree.kind(item) != .Function or not Mutations.names(&tree, item, name) { continue }
     if asked == most_users or one.how == .unnoticed { break }
     asked += 1
     asks(&room, &d, &by, &tree, item, Swap(name = name), copy, &one)
@@ -588,7 +587,7 @@ positional fn write_more(p: &Excerpts.Page, number: u64, one: [u8], many: [u8]) 
   write_count(&p, number, one, many)
 }
 
-// Whether the case at [at] is not noticed, and the first of its place that is not.
+// Report only the first missed mutation at each location.
 positional fn is_told(all: [Case], at: u32) -> bool {
   let one = all[at] else { return false }
   if one.how != .unnoticed { return false }
@@ -597,10 +596,12 @@ positional fn is_told(all: [Case], at: u32) -> bool {
 
 positional fn is_beside(all: [Case], k: u32, one: Case) -> bool {
   let other = all[k] else { return false }
-  return other.how == .unnoticed and other.mistake.item == one.mistake.item and other.mistake.place == one.mistake.place
+  return other.how == .unnoticed
+      and other.mutation.item == one.mutation.item
+      and other.mutation.place == one.mutation.place
 }
 
-// Says what came of the module [from]. Returns how many places nobody notices a mistake in.
+// Reports the results for [from] and returns the number of locations with a missed mutation.
 positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: bool, of: &Told, begun: u64) -> u32 {
   let cases = of.cases.used()
   var found: u32 = 0
@@ -609,23 +610,23 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
   for k in 0..of.cases.count {
     if not is_told(cases, k) { continue }
     let one = of.cases.get(k) else { break }
-    let name = tree.declared(one.mistake.item)
-    if one.mistake.item != item {
+    let name = tree.declared(one.mutation.item)
+    if one.mutation.item != item {
       write_rest(&p, &tree, item, rest_of(all, more))
-      item = one.mistake.item
+      item = one.mutation.item
       more = 0
     }
     more += 1
     found += 1
     if rest_of(all, more) != 0 { continue }
-    write_place(&p, from, one.mistake.start)
-    p.write("nobody notices ")
-    p.write(one.mistake.said)
+    write_place(&p, from, one.mutation.start)
+    p.write("tests missed mutation: ")
+    p.write(one.mutation.said)
     p.write(" in `")
     p.write(name)
     p.write("`")
-    p.show_span(from.text, one.mistake.start, one.mistake.end)
-    p.write("\n  shown by: ")
+    p.show_span(from.text, one.mutation.start, one.mutation.end)
+    p.write("\n  differs on: ")
     p.write(one.shown)
     p.write("\n")
   }
@@ -633,13 +634,13 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
   if all {
     for one in cases {
       if one.how != .undecided { continue }
-      write_place(&p, from, one.mistake.start)
-      p.write(one.mistake.said)
+      write_place(&p, from, one.mutation.start)
+      p.write(one.mutation.said)
       p.write(" in `")
-      p.write(tree.declared(one.mistake.item))
+      p.write(tree.declared(one.mutation.item))
       p.write("` ")
       if one.hidden {
-        p.write("is not noticed, and no input can be drawn to show it")
+        p.write("survived, but no comparison could run")
       } else {
         p.write("shows no difference on any input tried")
       }
@@ -647,8 +648,7 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
     }
   }
   write_unreached(&p, &tree, cases)
-  p.write("planted ")
-  write_count(&p, of.cases.count, " mistake in ", " mistakes in ")
+  write_count(&p, of.cases.count, " mutation in ", " mutations in ")
   write_count(&p, of.functions, " function", " functions")
   if of.constants > 0 {
     p.write(" and ")
@@ -658,11 +658,11 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
   p.write(from.module)
   p.write(": ")
   p.write_number(count_of(cases, .noticed))
-  p.write(" noticed, ")
+  p.write(" detected, ")
   p.write_number(count_of(cases, .unnoticed))
-  p.write(" not")
+  p.write(" missed")
   write_more(&p, count_of(cases, .refused), " refused by the checker", " refused by the checker")
-  write_more(&p, count_of(cases, .same), " leaves the code as it was", " leave the code as it was")
+  write_more(&p, count_of(cases, .same), " left the code unchanged", " left the code unchanged")
   let hidden = count(for one in cases where one.how == .undecided and one.hidden)
   write_more(
     &p,
@@ -670,7 +670,7 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
     " shows no difference on any input tried",
     " show no difference on any input tried",
   )
-  write_more(&p, hidden, " is not noticed and cannot be shown", " are not noticed and cannot be shown")
+  write_more(&p, hidden, " could not be compared", " could not be compared")
   write_more(&p, count_of(cases, .unreached), " is not reached", " are not reached")
   p.write(" (")
   p.write_steps(sat(Shell.now() - begun) / 100000000, 1)
@@ -693,26 +693,25 @@ positional fn write_rest(p: &Excerpts.Page, tree: &Grammar.Tree, item: u32, rest
   p.write_number(rest)
   p.write(" more places in `")
   p.write(tree.declared(item))
-  p.write("`, which --all tells\n")
+  p.write("` (use --all to see them)\n")
 }
 
-// Says which functions no block reaches. What a constant asks is reached with it, even if no mistake there changes the
-// constant.
+// A function used to evaluate a constant may affect tests indirectly, so omit it from the list of unreached functions.
 positional fn write_unreached(p: &Excerpts.Page, tree: &Grammar.Tree, cases: [Case]) {
-  let named = Mistakes.of_constants(&p.room, &tree)
+  let named = Mutations.of_constants(&p.room, &tree)
   var item: u32 = 0
   var is_first = true
   for one in cases {
-    let own = one.mistake.item
+    let own = one.mutation.item
     if own == item or one.how == .refused { continue }
     item = own
     if tree.kind(item) != .Function or (named[item] else false) { continue }
-    if any(for other in cases where other.mistake.item == own {
+    if any(for other in cases where other.mutation.item == own {
       other.how != .refused and other.how != .unreached
     }) {
       continue
     }
-    p.write(if is_first then "no `property` and no `example` reaches `" else ", `")
+    p.write(if is_first then "no test reaches `" else ", `")
     is_first = false
     p.write(tree.declared(own))
     p.write("`")

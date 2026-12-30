@@ -83,9 +83,9 @@ export positional fn keep(m: &Shell.Shell, s: &Store, key: [u8], bytes: [u8], gi
   if m.verifies_cache {
     var was = there(&m, &s, key)
     if was != "" and (was[0..given] else "") == (bytes[0..given] else "") {
-      let is_planted = m.plants()
-      if is_planted { was = changed(&m, was) }
-      if was != bytes { m.cache_differs(is_planted) }
+      let injected = m.needs_cache_fault()
+      if injected { was = changed(&m, was) }
+      if was != bytes { m.cache_differs(injected) }
     }
   }
   let all: &[u8] = m.room.zeros(CacheDigests.front_bytes + length(bytes))

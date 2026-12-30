@@ -24,7 +24,7 @@ export positional fn open(m: &Shell.Shell, cache: &BuildCaches.Cache, folder: [u
   for word in thing { name = m.room.joined([name, m.room.decimal(length(word)), " ", word]) }
   cache.compiler = m.room.copy(own)
   cache.verifies = m.verifies_cache
-  cache.injects_fault = m.plants()
+  cache.injects_fault = m.needs_cache_fault()
   let digest = CacheDigests.digest(&m.room, m.room.joined([own, name]))
   cache.path = m.room.joined([folder, "/", m.room.hex(digest)])
   if cache.begin(name) { cache.read(m.read_cached(cache.path) else "") }
@@ -34,7 +34,7 @@ export positional fn open(m: &Shell.Shell, cache: &BuildCaches.Cache, folder: [u
 /// `--cache-report` it says how much of [what] was taken and how much made.
 export positional fn close(m: &Shell.Shell, cache: &BuildCaches.Cache, what: [u8]) {
   if not cache.is_open { return }
-  if cache.planted or cache.differed { m.cache_differs(cache.planted) }
+  if cache.fault_injected or cache.differed { m.cache_differs(cache.fault_injected) }
   if m.reports_cache {
     Shell.warn(
       m.room.joined(

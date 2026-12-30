@@ -218,9 +218,9 @@ checked slots. `nightshift.unseen` counts the other steering decisions,
 All positions are still checked. A single wrong heading on slot 47 at
 hatch escaped the first sample and stayed undetected through tick 1,500.
 
-Faults planted in copies with seed 7
+Each mutant ran with seed 7.
 
-| Planted | Named | At tick |
+| Mutation | Named | At tick |
 | --- | --- | --- |
 | Heat stays the same in the dark | `warmth` | 1 |
 | Moth 6 hatches a quarter metre east | `motion` | 1 |

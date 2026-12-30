@@ -54,7 +54,7 @@ After changing links, headings or file names, run `puckc check --links`.
 Run no suite unless the owner asks, even at merge or in the background.
 This includes records, the price board, mutation tests, timings and a second platform.
 
-- To find mistakes a module's properties and examples miss, use `puckc plant` on its file.
+- For mutation testing, run `puckc mutate <file>`. Use `--only <name>` to test one function or constant.
 - For a world that takes input, `puckc hand <world> --watch <Module.field> --seeds 40` plays it with
   [random players](../../../src/puckc/README.md#random-hands).
 - For world regressions, `puckc states` checks [final states](../../../spec/states.txt),

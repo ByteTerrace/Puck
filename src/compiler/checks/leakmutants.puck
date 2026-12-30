@@ -1,11 +1,10 @@
-/// Faults planted for the last check ([Lastcheck]): machine code of x86-64 and ARM64 written by hand, each with a leak
-/// that it has to refuse, and beside it the same code without that leak, which it has to accept. No source can say
-/// these, since only a fault of the compiler makes them. What a function takes is said here by hand too, so only the
-/// check and the readers of bytes are tried, not [Promising].
+/// Handwritten x86-64 and ARM64 mutants for [Lastcheck]. Each pair has a leak that the check must reject and a version
+/// without the leak that it must accept. Only a compiler fault could produce these leaks from Puck source. Specifying
+/// the argument registers by hand isolates the check and instruction readers from promise generation.
 ///
 /// On x86-64 rdi (7) is the first operand, rsi (6) the second and r8 a secret number where one is needed. On ARM64 they
 /// are x0, x1 and x8.
-module PlantedLeaks
+module LeakMutants
 import Arenas
 import Chips
 import Lastcheck

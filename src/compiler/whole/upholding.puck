@@ -673,10 +673,10 @@ positional fn remember(room: &Supplies.Supply, p: &Sourcing.Program, m: &Pir.Mod
     let is_weighed = not one.is_along and not one.fit.is_left_out
     var cost: [u32] = []
     if is_weighed { cost = CachedLines.find_price(&book, cost_key) }
-    if book.injects and not book.price_planted and length(cost) != 0 {
+    if book.injects and not book.price_mutated and length(cost) != 0 {
       let changed: &[u32] = room.copy(cost)
       if let word = &changed[0] { word = word ^ 1 }
-      book.price_planted = true
+      book.price_mutated = true
       cost = changed
     }
     asked[k] = Asked(key = key, is_there = CachedLines.has(&book, key), had = had, price = cost_key, cost = cost)
@@ -736,11 +736,11 @@ positional fn note_price(room: &Supplies.Supply, p: &Sourcing.Program, book: &Ca
   CachedLines.put_price(&book, was.price, now)
 }
 
-// Says at the line of [c] that what [book] had of it is not what was found: [planted] where that was changed on purpose,
+// Says at the line of [c] that what [book] had of it is not what was found: [injected] where that was changed on purpose,
 // and [wrong] where not.
-positional fn differs(p: &Sourcing.Program, book: &CachedLines.Book, c: &Claim, planted: [u8], wrong: [u8]) {
-  if book.injects { book.planted = true } else { book.differed = true }
-  Sourcing.complain(&p, Sourcing.place_of(&p, c.home, c.test.line, 0), if book.injects then planted else wrong)
+positional fn differs(p: &Sourcing.Program, book: &CachedLines.Book, c: &Claim, injected: [u8], wrong: [u8]) {
+  if book.injects { book.fault_found = true } else { book.differed = true }
+  Sourcing.complain(&p, Sourcing.place_of(&p, c.home, c.test.line, 0), if book.injects then injected else wrong)
 }
 
 // The bounds as words of a key.

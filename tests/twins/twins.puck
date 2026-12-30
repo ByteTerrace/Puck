@@ -236,7 +236,7 @@ positional fn collect(m: &Shell.Shell, h: &Making.Making, index: &Index, roots: 
   return not m.room.short
 }
 
-positional fn ranked(m: &Shell.Shell, index: &Index, planted: bool) -> bool {
+positional fn ranked(m: &Shell.Shell, index: &Index, is_sample: bool) -> bool {
   let pairs = &index.pairs
   m.room.sort(items = pairs.used(), less = (x, y) {
     if x.library != y.library then x.library
@@ -324,8 +324,8 @@ positional fn ranked(m: &Shell.Shell, index: &Index, planted: bool) -> bool {
     m.room.decimal(sat(count - proved - refuted)),
     "\n"
   ]))
-  if planted and (count != 5 or proved != 2 or refuted != 2 or index.turns != 2) {
-    Shell.say("missed a planted pair or its verdict\n")
+  if is_sample and (count != 5 or proved != 2 or refuted != 2 or index.turns != 2) {
+    Shell.say("missed a sample pair or got its verdict wrong\n")
     return false
   }
   return count != 0 and not m.room.short and not index.failed and index.stopped == 0

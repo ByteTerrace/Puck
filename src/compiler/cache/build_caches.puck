@@ -42,7 +42,7 @@ export struct Cache {
   compiler: [u8]          /// The digest of whoever makes the results, or nothing. Set it before [read].
   verifies: bool          /// Whether whoever asks makes again what is there, and [put] compares the two.
   injects_fault: bool     /// Whether one byte of the first result that is compared is changed for that,
-  planted: bool           /// whether that was done,
+  fault_injected: bool           /// whether that was done,
   differed: bool          /// and whether something that a file had was not what was made again.
   taken: u32              /// How often a result was found,
   made: u32               /// and how many were put in that were not there.
@@ -133,14 +133,14 @@ positional fn judge(s: &Cache, number: u32, bytes: [u8]) {
   let one = &s.entries.used()[number] else { return }
   if one.from == 0 { return }
   var had: [u8] = one.bytes
-  if s.injects_fault and not s.planted and length(had) != 0 {
+  if s.injects_fault and not s.fault_injected and length(had) != 0 {
     let changed: &[u8] = s.room.zeros(length(had))
     if length(changed) != length(had) { return }
     Views.copy(to = changed, from = had)
     let last = sat(length(changed) - 1)
     changed[last] = (changed[last] else 0) ^ 1 else { return }
     had = changed
-    s.planted = true
+    s.fault_injected = true
   }
   if had == bytes { return }
   s.differed = true
@@ -289,5 +289,5 @@ example {
   y2.begin("x")
   y2.read(x)
   y2.put(one, "a")
-  y2.planted and y2.differed and y2.find(one) == "a"
+  y2.fault_injected and y2.differed and y2.find(one) == "a"
 }

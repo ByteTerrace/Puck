@@ -546,11 +546,11 @@ export const opt_only: CommandLines.Option = CommandLines.Option(
   name = "--only",
   value = "<name>",
   kind = .text,
-  says = "Restrict changes to this function or constant.",
+  says = "Mutate only the named function or constant. Select a module by its path.",
 )
 export const opt_all: CommandLines.Option = CommandLines.Option(
   name = "--all",
-  says = "Include changes without a known distinguishing input.",
+  says = "Show all missed locations and mutations with no known distinguishing input.",
 )
 export const opt_make: CommandLines.Option = CommandLines.Option(
   name = "--make",
@@ -729,7 +729,7 @@ export const verb_rename: [u8] = "rename"
 export const verb_change: [u8] = "change"
 export const verb_move: [u8] = "move"
 export const verb_edit: [u8] = "edit"
-export const verb_plant: [u8] = "plant"
+export const verb_mutate: [u8] = "mutate"
 export const verb_seed: [u8] = "seed"
 export const verb_worktree: [u8] = "worktree"
 export const verb_mcp: [u8] = "mcp"
@@ -741,7 +741,7 @@ export const verb_loops: [u8] = "loops"
 export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
-  verb_move, verb_edit, verb_plant, verb_seed, verb_land, verb_worktree, verb_mcp, verb_measure, verb_loops
+  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_worktree, verb_mcp, verb_measure, verb_loops
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -1051,12 +1051,12 @@ export positional fn with_command(
     ))
     return does(command = command, shared = shared)
   }
-  if name == verb_plant {
+  if name == verb_mutate {
     let command = stack(CommandLines.Command(
-      name = verb_plant,
+      name = verb_mutate,
       operands = "<path>...",
-      summary = "Find planted mistakes that examples and properties miss.",
-      details = "Tests one change at a time. A missed mistake with a distinguishing input exits with 1.",
+      summary = "Find mutations that examples, properties and identities miss.",
+      details = "Tests one mutation at a time in memory. Exits with 1 if an input distinguishes a surviving mutant from the original.",
       least = 1,
       options = [opt_only, opt_all],
     ))
@@ -1523,7 +1523,8 @@ example {
   accepts("change", ["A.x", "()"])
   accepts("move", ["A.x", "B"])
   accepts("edit", []) and accepts("edit", ["a", "--edits", "b", "--and", "c"])
-  accepts("plant", ["a"])
+  accepts("mutate", ["a", "--only", "pick", "--all"]) and not accepts("mutate", [])
+  nearest_verb("muttae") == "mutate"
   accepts("seed", [])
   accepts("land", ["140", "--only", "cases", "--only", "links"]) and not accepts("land", [])
   accepts("land", ["140", "--moved", "a=more stars", "--moved", "b=c"])

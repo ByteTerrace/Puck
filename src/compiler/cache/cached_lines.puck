@@ -66,8 +66,8 @@ export struct Book {
   by: Compiler       /// The compiler that asks. Without a prover nothing is known and nothing kept.
   verifies: bool     /// Whether each line is proved and weighed all the same, and held against what is known.
   injects: bool      /// Whether a proof and a price of these are changed on purpose, which has to be found,
-  price_planted: bool  /// whether that of a price was,
-  planted: bool      /// whether a changed one was found,
+  price_mutated: bool  /// whether that of a price was,
+  fault_found: bool      /// whether a changed one was found,
   differed: bool     /// and whether another one was not what was made again.
   known: u32         /// How many lines were taken from here,
   anew: u32          /// how many had to be decided, whatever came of them,

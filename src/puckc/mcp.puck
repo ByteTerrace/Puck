@@ -302,7 +302,7 @@ const tools_said: [Declared] = [
     "puckc",
     "Do any command",
     false,
-    "Does any other command of `puckc`, one word in each element of `words`: `move`, `change`, `format`, `check --links`, `explain`, `link`, `why`, `worktree`. `help` lists them all, and `help <command>` tells what one takes. Worlds are run by `start`."
+    "Runs other `puckc` commands such as `move`, `change`, `format`, `check --links`, `mutate` (mutation testing), `explain`, `link`, `why` and `worktree`. Put each word in a separate element of `words`. `help` lists all commands and `help <command>` shows the options. Use `start` to run worlds."
   )
 ]
 
@@ -399,7 +399,7 @@ const parameters: [Parameter] = [
   (.edit, "paths", .texts, false, paths_says, "", 0),
   (.edit, "wait_ms", .number, false, wait_says, "", 0),
   (.puckc, "folder", .text, true, folder_says, "", 0),
-  (.puckc, "words", .texts, true, "The command and what follows it, such as [\"format\", \"src/shop\"].", "", 0),
+  (.puckc, "words", .texts, true, "The command and its arguments, such as [\"mutate\", \"src/shop.puck\"].", "", 0),
   (.puckc, "wait_ms", .number, false, wait_says, "", 0)
 ]
 

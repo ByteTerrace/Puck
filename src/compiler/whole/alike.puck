@@ -438,7 +438,7 @@ positional fn compare_program(
 /// Appends the source evidence for each file. Returns its row ranges or none on failure.
 export positional fn gather(m: &Shell.Shell, b: &NameBook.Book, all: &Lists.List(Similar.Function)) -> [Spans.Span]? {
   let n = b.now.table.sources.count
-  b.store.injects_fault = m.plants()
+  b.store.injects_fault = m.needs_cache_fault()
   let spans: &[Spans.Span] = m.room.zeros(n)
   for at in 0..n {
     let start = all.count

@@ -1,7 +1,6 @@
-/// Simple mistakes that an author could make in a function or a constant: a comparison that is off by one or turned, a
-/// sum in the place of a difference, a number one off, and their like. [Planting] tries whether a test notices them. To
-/// plant such mistakes is known as mutation testing (DeMillo, Lipton and Sayward, 1978).
-module Mistakes
+/// Source edits for mutation testing (DeMillo, Lipton and Sayward, 1978). Each edit models a small error such as
+/// reversing a comparison, adding instead of subtracting or changing a number by one. [Mutating] tests each mutant.
+module Mutations
 import Grammar
 import Lists
 import Pir
@@ -10,15 +9,15 @@ import Texts
 
 const nowhere: u32 = Pir.nowhere
 
-/// One edit of a source, with what it puts in the place of the bytes [start]..[end]. Those that share a [place] of an
-/// item are tried there one after the other.
-export struct Mistake {
+/// A mutation replaces bytes [start]..[end] with [now]. Mutations at the same [place] in an item share a location in
+/// the report even when they use different replacements.
+export struct Mutation {
   item: u32 = 0    /// The function or the constant that it is in, a node.
   place: u32 = 0
   start: u32 = 0
   end: u32 = 0
   now: [u8] = ""
-  said: [u8] = ""  /// What it is, for a sentence such as `nobody notices ...`.
+  said: [u8] = ""  /// Description of the change for the mutation report.
 }
 
 /// Whether [item] is the overload of a function that takes `float32`, which only shaders call.
@@ -76,19 +75,19 @@ struct Listing { item: u32 places: u32 }
 positional fn put(
   room: &Supplies.Supply,
   l: &Listing,
-  to: &Lists.List(Mistake),
+  to: &Lists.List(Mutation),
   start: u32,
   end: u32,
   now: [u8],
   said: [u8],
 ) {
-  room.push(&to, Mistake(item = l.item, place = l.places, start = start, end = end, now = now, said = said))
+  room.push(&to, Mutation(item = l.item, place = l.places, start = start, end = end, now = now, said = said))
 }
 
 positional fn put_instead(
   room: &Supplies.Supply,
   l: &Listing,
-  to: &Lists.List(Mistake),
+  to: &Lists.List(Mutation),
   tree: &Grammar.Tree,
   token: u32,
   now: [u8],
@@ -99,7 +98,13 @@ positional fn put_instead(
 }
 
 // Puts numbers one off: a whole number by one, a decimal in its last place.
-positional fn put_near(room: &Supplies.Supply, l: &Listing, to: &Lists.List(Mistake), tree: &Grammar.Tree, token: u32) {
+positional fn put_near(
+  room: &Supplies.Supply,
+  l: &Listing,
+  to: &Lists.List(Mutation),
+  tree: &Grammar.Tree,
+  token: u32,
+) {
   let text = tree.tokens.text(token)
   let whole: u32 = first_position(for c in text where not Texts.is_digit(c = c)) else wrap(u32(length(text)))
   let front = text[0..whole] else text
@@ -164,9 +169,9 @@ positional fn is_passed(kind: Grammar.SyntaxKind) -> bool {
       or kind == .Text
 }
 
-/// Puts the mistakes for [item], a function or a constant, behind [to]: those in its body or its value, but none in
-/// types, in the limits of loops and in texts. What they show lies in [room].
-export positional fn list(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Mistake)) {
+/// Appends mutations of the function body or constant value at [item] to [to]. Skips types, loop bounds declared with
+/// `bound` and text literals. Replacement text and descriptions use [room].
+export positional fn list(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Mutation)) {
   var from = nowhere
   if tree.kind(item) == .Constant {
     // The value is the last part.
@@ -191,16 +196,16 @@ export positional fn list(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32
     }
     if kind == .While or kind == .For { room.push(&limits, limit_of(&tree, at)) }
     let was = to.count
-    plant(&room, &l, &to, &tree, at, kind)
+    mutate(&room, &l, &to, &tree, at, kind)
     if to.count > was { wrap(l.places += 1) }
     at = wrap(at + 1)
   }
 }
 
-positional fn plant(
+positional fn mutate(
   room: &Supplies.Supply,
   l: &Listing,
-  to: &Lists.List(Mistake),
+  to: &Lists.List(Mutation),
   tree: &Grammar.Tree,
   at: u32,
   kind: Grammar.SyntaxKind,

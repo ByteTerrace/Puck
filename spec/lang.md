@@ -2152,6 +2152,13 @@ Neither the interpreter, WebAssembly nor ARM64 code is tried this way, and no bl
 instruction at a time. `check` says how many blocks ran twice, and for how many the check did not run. It never counts
 such a block as one that keeps its secrets. [A case](../cases/secrets-run-twice.puck) has such blocks.
 
+### Mutation testing
+
+`puckc mutate <path>` runs the module's `example`, `property` and `identity` blocks against one
+mutation at a time. A mutant that passes those tests counts as missed only when the compiler
+finds an input that makes the original and the mutant behave differently. Finding no such input
+does not prove equivalence. See [mutation testing](../src/puckc/README.md#mutation-testing).
+
 ### What is the same
 
 An `identity` block states expressions that have the same value. It stands

@@ -1,0 +1,4 @@
+/// Mutation testing needs at least one test. The error must name the file.
+// puckc mutate fails "mutate-names-what-has-no-tests.puck has no `example`, `property` or `identity`"
+module MutateNamesWhatHasNoTests
+export fn turned(n: u32) -> u32 { return n ^ 1 }

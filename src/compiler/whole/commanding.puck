@@ -27,7 +27,7 @@ import Os
 import Performing
 import Renaming
 import Reviewing
-import Planting
+import Mutating
 import Profiling
 import Replaying
 import Seeding
@@ -132,7 +132,7 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   if word == "move" { return Moving.move(&m, &typed) }
   if word == "edit" { return Editing.edit(&m, &typed) }
   if word == "format" { return Formats.format(&m, &typed) }
-  if word == "plant" { return Planting.plant(&m, &typed) }
+  if word == CommandLine.verb_mutate { return Mutating.mutate(&m, &typed) }
   if word == "mcp" { return McpServing.serve(&m, &typed) }
   if word == "cache" { return CacheFiles.cache(&m, &typed) }
   if word == "worktree" { return Worktrees.worktree(&m, &typed) }

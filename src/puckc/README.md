@@ -91,13 +91,6 @@ and its last line says so. Without a program, write it behind the paths or befor
 emulator, or by one that starts it in a container. Arguments for it can stand behind its path in the same word. The
 checkout has to have the same place there, since the file is named from the folder of the command.
 
-`puckc plant` puts simple mistakes into a module, one at a time, and tells which of them no `property`, no `example` and no
-`identity` notices, with an input for which the function then answers otherwise. Each mistake is a check of the module, so it
-takes as long as some hundred of these.
-To plant in one module, give its file. For example, `puckc plant src/std/memory/heaps.puck`
-selects `Heaps`. Adding `--only Heaps` is refused because no function or constant
-to plant in has that name.
-
 When a module fails, it shows nothing to those that import or name it. They are still checked: what is wrong by itself
 is told, and what only follows from the missing module is passed over.
 An ordinary check stops at the first fault of an item. Only a failed item is checked
@@ -107,6 +100,21 @@ edits together by subject, as in TellRanges.
 [Files](../compiler/files.puck) owns one arena per source. Preorder makes each subtree
 a contiguous interval. Index side tables by the same node numbers.
 Keep the assembler, decoder and listing on the same [instruction table](../compiler/instructions.puck).
+
+## Mutation testing
+
+`puckc mutate src/std/memory/heaps.puck` tests the `Heaps` module. Add `--only class_of` to mutate just that
+function. `--only` takes the name of a function or constant. The path selects the module.
+
+Each mutation changes one expression in memory. For example, it might replace `<` with `<=`.
+The compiler checks each mutant separately and runs the tests in the interpreter. A large module
+can take hundreds of checks. The source files stay unchanged.
+
+When the tests miss a mutation, the compiler looks for an input that distinguishes the mutant from the
+original. For a constant it tries functions that use it. If it finds a difference, it shows the change
+and an input to add to your tests, and exits with status 1. By default it shows up to three locations per
+declaration. `--all` shows the remaining locations and mutations for which it found no distinguishing input.
+The summary counts individual mutations, including multiple changes at the same location.
 
 ## Memory that is given back
 
@@ -494,7 +502,7 @@ for code:
 | `edit` | `folder`, `edits`, `root`, `paths`, `wait_ms` | [Replaces, adds and removes](#editing-by-name) declarations by name, in all files or none, and checks them. |
 | `ask` | `folder`, `name`, `root`, `paths`, `source`, `alike`, `code`, `called`, `isa`, `wait_ms` | Shows a declaration, its uses and cost. With `source`, shows the text and code for `edit`. With `alike`, suggests up to five similar functions. |
 | `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
-| `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
+| `puckc` | `folder`, `words`, `wait_ms` | Runs other commands, for example `["mutate", "src/std/input/textinput.puck"]` for [mutation testing](#mutation-testing). |
 
 Each call says the `folder` that it works in, so one server is enough for all worktrees. A command
 writes and removes nothing outside of that folder but what is cached, except that `worktree` makes its folder beside the

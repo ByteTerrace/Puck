@@ -52,9 +52,9 @@ export positional fn give(m: &Shell.Shell) {
   if m.lines == null { return }
   let b = &view_from_pointer(&[CachedLines.Book], m.lines, 1)[0]
   if not b.results.is_open { return }
-  if b.planted or b.differed {
-    m.cache_differs(b.planted)
-    b.planted = false
+  if b.fault_found or b.differed {
+    m.cache_differs(b.fault_found)
+    b.fault_found = false
     b.differed = false
   }
   if m.reports_cache {
