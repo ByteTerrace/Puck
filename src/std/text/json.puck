@@ -62,7 +62,9 @@ export fn read(r: &Reader, to: &T) -> bool where T in data { }
 export fn read_next(r: &Reader, to: &T) -> bool where T in data { }
 
 /// Writes [value], of any type that is data, behind what [w] holds. Returns `false` if something in it has no form in
-/// JSON, such as a text that is no UTF-8. Whether all of it fits is what [written] says.
+/// JSON, such as a text that is no UTF-8, or a [Value] that [put_value] does not take. Whether all of it fits is what
+/// [written] says. The names of a list of [Entry] are not compared: two entries with one name are both written, and a
+/// reader refuses that text unless it allows repeated names.
 export fn write(w: &Writer, value: T) -> bool where T in data { }
 
 /// Writes [value] in the canonical form of RFC 8785: without blanks, with the names of each object in order, and with

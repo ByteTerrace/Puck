@@ -26,7 +26,7 @@ export const internal_error: i32 = -32603
 /// Whether each message says `"jsonrpc":"2.0"`.
 export enum Dialect: u8 {
   standard = 0
-  bare = 1             /// Without that member, as `codex app-server` speaks.
+  bare = 1             /// Without that member, as some servers speak.
 }
 
 /// What a message is.
