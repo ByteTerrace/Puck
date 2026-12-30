@@ -71,7 +71,7 @@ import Views
 const file: [u8] = "/verdicts"
 
 // What a result says, and how: another way to make one gets another number.
-const facts_form: u32 = 3
+const facts_form: u32 = 4
 const lies_form: u32 = 1
 const before_form: u32 = 1
 const stamp_form: u32 = 3

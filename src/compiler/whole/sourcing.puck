@@ -47,6 +47,7 @@ import Recalling
 import Relied
 import Said
 import Sha256
+import SourceFacts
 import Spreading
 import Subjects
 import Texts
@@ -116,6 +117,9 @@ export struct Unit {
   has_lines: bool = false  /// Whether it has a line with `=>` and [Program.lines] asks for these.
   /// Whether its reading belongs to another program ([lend]), which nobody here reads, checks or gives back.
   is_lent: bool = false
+  tests_from: u32 = nowhere  // The first of its mistakes that was told since its tests are read, by its number.
+  // Whether one of these is of a line with `=>` or of a function that is no test, which others use.
+  breaks: bool = false
 }
 
 // The descriptor of the state of the module [name] as a running world has it.
@@ -156,7 +160,12 @@ export struct Program {
   settled: u32             // How many of [told] are put behind [messages].
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
+  /// and of those where that counts for who names them too. What is wrong with a test or a comment does not, as nobody
+  /// else uses these. The stamp of a source says nothing of them either ([SourceFacts.Facts.code]), so a check that
+  /// knows a module and one that does not say the same of it.
+  breaking: Lists.List([u8])
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
+  usable: &[bool] = []     // The same without the tests and comments of each.
   again: bool              // Whether the tests of a module asked for something to be written.
   unjudged: Unjudged       // The functions of which the memory check could say nothing, since of mistakes.
   /// What is said of the program beside its messages, which have it too: what was not tried or judged since of
@@ -620,6 +629,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   let kept = p.told.count
   let wrong = p.wrong
   let faulty = p.faulty.count
+  let breaking = p.breaking.count
   // Once more for what tests ask to be written, and once more for what that asks in turn.
   for round in 0..most_again {
     for k in 0..p.units.count {
@@ -638,6 +648,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     p.told.truncate(kept)
     p.wrong = wrong
     p.faulty.truncate(faulty)
+    p.breaking.truncate(breaking)
   }
   if p.again {
     let so_often = p.room.decimal(most_again)
@@ -842,7 +853,7 @@ positional fn comments(p: &Program) {
     let book = stack(Said.Book)
     Comments.check(room = &p.room, file = unit.file, tops = tops, book = &book)
     for one in book.mistakes.used() {
-      say(&p, unit.path, file.tree.tokens.source, one, book.edits.used(), book.words.used())
+      say_own(&p, unit.path, file.tree.tokens.source, one, book.edits.used(), book.words.used())
     }
   }
 }
@@ -1494,7 +1505,9 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   let reader = &p.readers[0] else { return false }
   // Of a module that is only named, or where no tests are asked, the lines with `=>` are what a program needs.
   let lines_only = not (names.reads_tests and one.is_asked)
+  let from = to.writer.s.book.mistakes.count
   if not Reading.tests(&to, p.shown.used(), lines_only, reader.digits, crew, &by) { return false }
+  if let unit = &p.units.used()[k] { sorts_tests(&unit, &to.writer, &tree, from) }
   // What only tests ask to be written is there for the next reading. The modules that import this one show it, so it
   // stays open until [forget] closes all of them together.
   if JsonCode.is_wanted(&to.writer) {
@@ -1512,6 +1525,18 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   }
   Reading.settle(&to, &by)
   return true
+}
+
+// Notes in [unit] that its mistakes from the number [from] on were told of its tests, and whether one of them is of a
+// line with `=>`: one that lies there, or that took a part of the function for one, wherever it was told.
+positional fn sorts_tests(unit: &Unit, c: &Writing.Writer, tree: &Grammar.Tree, from: u32) {
+  let m = &c.s.m
+  unit.tests_from = from
+  let told = c.s.book.mistakes.used()[from..] else []
+  let lies_there = any(for one in told { not is_remark(one) and SourceFacts.is_line_at(&tree, one.start) })
+  unit.breaks = lies_there or any(for test in m.tests.used() {
+        test.line != nowhere and (m.functions.get(test.function) else Modules.Function()).is_wrong
+      })
 }
 
 // Checks the functions of the unit [k] of which no earlier build has the result, and keeps what is new and silent.
@@ -1576,6 +1601,8 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
       let one = found[nth] else { break }
       if one.is_secret { unit.secret[n] = true else { break } }
       Made.mistakes(&c, one.mistakes, one.edits, one.words)
+      let is_test = any(for test in m.tests.used() { test.function == n and test.line == nowhere })
+      if not is_test and any(for told in one.mistakes { not is_remark(told) }) { unit.breaks = true }
       let key = keys.get(nth) else { break }
       if length(key) != 0 and length(one.mistakes) == 0 {
         if let store = &p.cache[0] { store.put(key, if one.is_secret then "\u{1}" else "\u{2}") }
@@ -1606,9 +1633,14 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
     is_whole = vets(&p, k, lies, crew, &by)
   }
   let book = &c.s.book
-  for one in book.mistakes.used() {
-    say(&p, unit.path, tree.tokens.source, one, book.edits.used(), book.words.used())
-    if not is_remark(one) { m.is_broken = true }
+  for nth in 0..book.mistakes.count {
+    let one = book.mistakes.get(nth) else { break }
+    if nth >= unit.tests_from and not unit.breaks {
+      say_own(&p, unit.path, tree.tokens.source, one, book.edits.used(), book.words.used())
+    } else {
+      say(&p, unit.path, tree.tokens.source, one, book.edits.used(), book.words.used())
+      if not is_remark(one) { m.is_broken = true }
+    }
   }
   if m.stops != 0 {
     let at = tree.span(m.stops_at)
@@ -1618,6 +1650,7 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
     p.room.push(&p.messages, '\n')
     p.wrong = sat(p.wrong + 1)
     p.room.push(&p.faulty, unit.path)
+    p.room.push(&p.breaking, unit.path)
   }
   return is_whole
 }
@@ -1643,6 +1676,12 @@ positional fn words_of(words: [u8], run: Said.Run) -> [u8] {
 
 // Keeps the message [one] of the file [path] until all are read, when [settle] shows them.
 export positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
+  say_own(&p, path, source, one, edits, words)
+  if not is_remark(one) { p.room.push(&p.breaking, path) }
+}
+
+// Does [say] for what is wrong with a test or a comment, and with nothing that others use.
+positional fn say_own(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
   p.room.push(&p.told, Told(path = path, source = source, said = one, all = edits, words = words))
   if is_remark(one) { return }
   p.wrong = sat(p.wrong + 1)
@@ -1759,29 +1798,38 @@ positional fn is_cut(p: &Program, path: [u8]) -> bool {
     if unit.path != path { continue }
     is_there = true
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return false }
-    if not any(for seen in m.sees.used() { seen.at != nowhere and seen.at != k and not is_sound(&p, seen.at) }) {
-      return false
-    }
+    if not names_broken(&p, k, &m) { return false }
   }
   return is_there
+}
+
+// Whether the module [m], which is the unit [k], names one that others cannot use.
+positional fn names_broken(p: &Program, k: u32, m: &Modules.Module) -> bool {
+  return any(for seen in m.sees.used() {
+    seen.at != nowhere and seen.at != k and not (p.usable[seen.at] else false)
+  })
 }
 
 // Works out which units are right, each behind those that it names.
 positional fn judge(p: &Program) {
   p.sound = p.room.zeros(p.units.count)
+  p.usable = p.room.zeros(p.units.count)
   for n in 0..p.order.count {
     let k = p.order.get(n) else { break }
     let unit = p.units.get(k) else { continue }
     if unit.is_lent {
-      if let to = &p.sound[k] { to = p.was_sound[k] else false }
+      // A lent one is as right as it was, and no more usable than that: who names it is left out with it.
+      let was = p.was_sound[k] else false
+      if let to = &p.sound[k] { to = was }
+      if let to = &p.usable[k] { to = was }
       continue
     }
-    var is_right = unit.read != 0 and not any(for one in p.faulty.used() { one == unit.path })
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
-    for seen in m.sees.used() {
-      if seen.at != nowhere and seen.at != k and not is_sound(&p, seen.at) { is_right = false }
-    }
-    p.sound[k] = is_right else { continue }
+    let is_usable = unit.read != 0
+        and not any(for one in p.breaking.used() { one == unit.path })
+        and not names_broken(&p, k, &m)
+    p.usable[k] = is_usable else { continue }
+    p.sound[k] = is_usable and not any(for one in p.faulty.used() { one == unit.path }) else { continue }
   }
   p.notes.truncate(0)
   tell_left_out(&p)
@@ -1886,7 +1934,7 @@ positional fn tell_left_out(p: &Program) {
   p.room.push(&p.notes, '\n')
 }
 
-/// Whether nothing is wrong in the unit [k] nor in what it names, behind [read].
+/// Whether nothing is wrong in the unit [k], nor in what it names but for the tests and comments there, behind [read].
 export positional fn is_sound(p: &Program, k: u32) -> bool { return p.sound[k] else false }
 
 /// Puts a line `[where]: [what]` behind the messages, which counts as a mistake.

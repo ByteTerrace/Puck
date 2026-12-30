@@ -19,6 +19,8 @@
 ///   is edited. And whether one that only has the name of a module without leading to it stays known where that module
 ///   is edited, and is checked again where a module of the name comes, goes or takes another name.
 /// - Whether two sources that declare one name, and do not name each other, are refused where one of them is known.
+/// - Whether a mistake in a test or a comment leaves those who name the module to be tried, and any other one leaves
+///   them out, and whether a check that knows them says the same of either as one that knows nothing.
 /// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
 /// - Whether a source with blocks that did not run both ways is known the next time, and the report still names each of
 ///   them in the same words, also beside a source that is checked again, at another path and on one core. And whether
@@ -124,6 +126,7 @@ fn command(start: ptr) -> u32 {
   try_reached(&r)
   try_bare(&r)
   try_doubled(&r)
+  try_faults(&r)
   try_one_way(&r)
   try_kept_halves(&r)
   try_not_kept(&r)
@@ -808,6 +811,86 @@ positional fn try_doubled(r: &Run) {
   }
   let _ = FileSystem.remove(path(&r, "doubled/b.puck"), &r.why)
   says(&r, "  and passes once that is gone", words, true, "All checks passed")
+}
+
+const with_all: [u8] = """
+/// It gives what [two] does.
+module Other
+export fn two() -> u32 { return 2 }
+fn turned(n: u32) -> u32 { return n % 8 }
+identity(n: u32) { turned(n = n) => n & 7 }
+example { two() == 2 }
+
+"""
+
+const with_two: [u8] = "module User\nimport Other\nfn own() -> u32 { return Other.two() }\nexample { own() == 2 }\n"
+
+// An edit of [with_all] that makes it wrong, and a source [beside] it. Then the source [out], which names one that is
+// wrong and is right itself, is left out, or none is.
+struct Fault { what: [u8] was: [u8] = "" now: [u8] = "" beside: [u8] = "" out: [u8] = "" }
+
+const faults: [Fault] = [
+  Fault(what = "a test", was = "two() == 2", now = "three() == 2"),
+  Fault(what = "a comment", was = "[two]", now = "[three]"),
+  Fault(what = "code", was = "return 2", now = "return three", out = "user.puck"),
+  Fault(what = "a line with `=>`", was = "n & 7", now = "m & 7", out = "user.puck"),
+  Fault(what = "the syntax of a test", was = "== 2 }", now = "== }", out = "user.puck"),
+  // The mistake stands in `User`, which closes it.
+  Fault(
+    what = "a cycle",
+    was = "return 2",
+    now = "return User.own()",
+    beside = "module Third\nimport User\nfn one() -> u32 { return 1 }\nexample { one() == 1 }\n",
+    out = "third.puck",
+  ),
+  // It is told of the second one, which nobody comes to by its name.
+  Fault(what = "a name that is there twice", beside = two_of)
+]
+
+// What is wrong with a module, and whom that keeps from being tried: a check that knows those who name it says what one
+// says that knows nothing, and either tells what is wrong with these themselves.
+positional fn try_faults(r: &Run) {
+  let room = &r.program.room
+  let users = stack([with_two, edited(&r, with_two, "example {", "example {\n  own() == gone\n ")])
+  for k in 0..length(faults) {
+    let fault = faults[k]
+    let folder = room.joined(["faults/", room.decimal(k)])
+    let other = room.joined([folder, "/other.puck"])
+    let user = room.joined([folder, "/user.puck"])
+    let third = room.joined([folder, "/third.puck"])
+    let sources = stack([path(&r, other), path(&r, user), path(&r, third)])
+    let kept = path(&r, room.joined([folder, "/kept"]))
+    for n in 0..length(users) {
+      let cold = path(&r, room.joined([folder, "/cold", room.decimal(n)]))
+      write(&r, other, with_all)
+      write(&r, user, with_two)
+      write(&r, third, "module Third\n")
+      let first = stack(["check", sources[0], sources[1], sources[2], "--cache-at", kept])
+      says(&r, "a module and one that names it pass", first, true, "All checks passed")
+      write(&r, user, users[n])
+      if fault.beside != "" { write(&r, third, fault.beside) }
+      if fault.was != "" { write(&r, other, edited(&r, with_all, fault.was, fault.now)) }
+      let one = said_of(&r, first)
+      let two = said_of(&r, stack(["check", sources[0], sources[1], sources[2], "--cache-at", cold]))
+      let is_same = one.code != 0 and one.code == two.code and one.text == two.text
+      let both = room.joined([one.text, "---- without what is kept\n", two.text])
+      hold(
+        &r,
+        room.joined(["  and with a mistake in ", fault.what, " it says the same without what is kept"]),
+        is_same,
+        both,
+      )
+      if n == 0 {
+        let line = room.joined(["leaves out 1 module: ", path(&r, room.joined([folder, "/", fault.out])), "\n"])
+        let is_said = if fault.out == "" then not has(two.text, "leaves out") else has(two.text, line)
+        let what: [u8] = if fault.out == "" then "  and nobody is left out" else "  and who names it is left out"
+        hold(&r, what, is_said, two.text)
+      } else {
+        let is_told = has(one.text, "user.puck:5:") and has(two.text, "user.puck:5:")
+        hold(&r, "  and what is wrong with the one that names it is told", is_told, both)
+      }
+    }
+  }
 }
 
 // `Other` as the name of a type of its own, which leads nowhere, and in a test alone.
