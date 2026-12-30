@@ -62,8 +62,6 @@ positional fn run_of(
       "7",
       "--cores",
       cores,
-      "--cache-at",
-      of.cache,
       "--out",
       of.in_folder(&m, out)
     ],
@@ -426,7 +424,7 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   for one in worlds.used() {
     let name = Paths.name_of(one.text)
     let world = m.room.joined(["worlds/", name])
-    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--cache-at", of.cache, "--one-way"])
+    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--one-way"])
     let log = of.in_folder(&m, m.room.joined(["checks/", name, ".txt"]))
     m.room.push(&jobs, LandingRuns.job(&m, all, log))
   }
@@ -494,7 +492,7 @@ export positional fn web_images(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Lan
     let file = m.room.joined(["web/", name, ".wasm"])
     let to = of.in_folder(&m, file)
     let world = m.room.joined(["worlds/", name])
-    let all = LandingRuns.words(&m, ["link", world, "--platform", "web", "--cache-at", of.cache, "--out-file", to])
+    let all = LandingRuns.words(&m, ["link", world, "--platform", "web", "--out-file", to])
     let log = m.room.joined(["link-", name, ".txt"])
     let code = of.run_seed(&m, &t, all, log) else { continue }
     let bytes = m.read(to) else ""
@@ -588,10 +586,7 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     let name = Paths.name_of(one.text)
     let world = m.room.joined(["worlds/", name])
     let out = of.in_folder(&m, m.room.joined(["compose/", name]))
-    let all = LandingRuns.words(
-      &m,
-      ["compose", "--cores", "1", world, "--platform", "web", "--cache-at", of.cache, "--out", out],
-    )
+    let all = LandingRuns.words(&m, ["compose", "--cores", "1", world, "--platform", "web", "--out", out])
     let log = of.in_folder(&m, m.room.joined(["compose/", name, ".log"]))
     m.room.push(&jobs, LandingRuns.job(&m, all, log))
   }
