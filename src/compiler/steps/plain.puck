@@ -564,7 +564,7 @@ positional fn machines(w: &Weaving.Loom, at: u32, own: Core.Step) {
   }
   let reads = stack(Lists.List(u32))
   // These two rest on what was proved of the lanes that they take.
-  let is_bounded = op == .lanes_lookup or op == .lanes_pairs
+  let is_bounded = op == .lanes_lookup or op == .lanes_permute or op == .lanes_pairs
   for v in l.body.reads(own) {
     var x = l.as_type(v, l.plain(l.body.value(v).type))
     if is_bounded { x = Counting.proved(&l, x, l.range_here(v)) }

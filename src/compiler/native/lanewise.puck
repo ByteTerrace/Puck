@@ -1446,6 +1446,7 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
         if kind.is_fixed() then multiplies_fixed(&c, &p, at) else step.mode != .saturate and p.width >= 2
       }
       least, greatest, bits_and, bits_or, bits_xor { true }
+      bit_matrix { p.width == 8 and kind == .u64 }
       else { false }
     }
     if not is_one or not is_operand(&c, &p, a) or not is_operand(&c, &p, b) { return false }
@@ -3014,4 +3015,48 @@ property(claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) 
   tried_gathering("unit64", added_as_words, claim, holds, masks, first, turns) == sum
   // What is claimed to fit needs no claim on the rows for another order.
   not claimed or tried_gathering("unit64", added_as_claimed, claim, holds, masks, first, turns) == .same
+}
+
+// ---- Trials of GF(2) 8x8 bit-matrix multiply (`bits.matrix`)
+
+positional fn bit_matrix_loop(room: &Supplies.Supply, count: u32) -> [u8] {
+  let limit = room.decimal(count)
+  return room.joined([
+    "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32, u64) effect sim {\n",
+    "  %zero = const u32 0\n  %one = const u32 1\n  %end = const u32 ", limit, "\n", "  %i.3 = loop bound ", limit,
+    " ends carry(%i: u32 = %zero) -> (u32) {\n", "    %p = index %a, %i, 8\n    %q = index %b, %i, 8\n",
+    "    %x = load u64, %p + 0\n    %m = load u64, %q + 0\n    %w = bits.matrix %x, %m\n",
+    "    store %w, %p + 0\n    %i.2 = add %i, %one\n    %more = lt %i.2, %end\n    next %i.2 while %more\n  }\n",
+    "  return %i.3, %until\n}\n"
+  ])
+}
+
+positional fn emits_op(source: [u8], masks: bool, want: Pir.Op) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  let _ = run(&c, masks, body.params, false)
+  return any(for at in c.order(0) { c.step(at).op == want })
+}
+
+// Widened `bits.matrix` emits `bits.matrix` and matches scalar execution on both ISA widths.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let bm8 = bit_matrix_loop(&room, 8)
+  emits_op(bm8, false, .bit_matrix) and emits_op(bm8, true, .bit_matrix)
+  tries(bm8, false, 1200, 0, 8) == .same and tries(bm8, true, 1200, 0, 8) == .same
 }

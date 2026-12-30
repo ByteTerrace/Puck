@@ -94,6 +94,9 @@ to the effect limits in §4.
   each `u64`, over its upper half.
 - `lanes.lookup %t, %i` takes each byte from the 16 bytes of the `u8x32` or `u8x64` `%t` on its own side, by the lane of `%i`, which has to be
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
+- `lanes.permute %t, %i` takes each byte from anywhere in the `u8x32` or `u8x64` `%t` by the lane of `%i`, which has to be
+  proved within `0..=lanes - 1` (`PIR13`). On ISA 2 this is `vpermb`; ISA 1, ARM64 and WebAssembly lower it with
+  16-byte shuffles and blends.
 - `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the
   lanes say nothing. `bytes.pack %word, %bits` does so with the bytes of a `u64` by the low eight bits.
   On ISA 1, which has no instruction for the former, the choosing of instructions
@@ -272,10 +275,10 @@ Exception: [Sidewise](../src/compiler/native/sidewise.puck) joins four loads of 
 ### 3.5 Integers of 128 bits, and longer ones
 
 Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([LongNumbers](../src/compiler/steps/longnumbers.puck)).
-`clmul`, `crc32`, `bits.deposit`, and `bits.extract` work in every non-`gpu` effect. `mul.wide`, `add.carry`, `sub.borrow`, and `mul.carry` work in every effect, `gpu` included.
+`clmul`, `crc32`, `bits.deposit`, `bits.extract`, and `bits.matrix` work in every non-`gpu` effect. `mul.wide`, `add.carry`, `sub.borrow`, and `mul.carry` work in every effect, `gpu` included.
 The checker makes a sum, a difference or a product of one word with an `else` of the last three ([Asked](../src/compiler/steps/asked.puck)), and a sum or a difference of two words of two steps.
-On ISA 2, `bits.deposit` and `bits.extract` are `pdep` and `pext`. ISA 1 (Zen 2, where these are microcode) and ARM64 get
-other instructions ([Deposits](../src/compiler/native/deposits.puck)). A mask that is a constant becomes the shortest of
+On ISA 2, `bits.deposit` and `bits.extract` are `pdep` and `pext`, and `bits.matrix` (`u64`, `u64x4` or `u64x8`) is `vgf2p8affineqb` with immediate 0. ISA 1 (Zen 2, where `pdep`/`pext` are microcode and GFNI is absent), ARM64 and WebAssembly get
+other instructions ([Deposits](../src/compiler/native/deposits.puck), [IselLanes](../src/compiler/native/isellanes.puck)). A mask that is a constant becomes the shortest of
 several [plans](../src/compiler/native/bitplans.puck) of shifts, masks and a product, by which bits the operand can have and
 which bits of the result are read. Any other mask becomes a loop with one turn for each set bit and no branch in it.
 `bytes.pack`, `lanes.squeeze` and `lanes.spread` keep to this too, and take the same time for all numbers. The encoder refuses

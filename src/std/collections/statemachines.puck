@@ -19,6 +19,21 @@
 /// search for compatible shifts. Save the shifts beside the table and use [pack_symbol] to build constant words without
 /// repeating the search. [fits] checks the whole assignment. Select [Width] to match the type used by [run].
 ///
+/// For machines of up to [composed_states] (16) states, or 15 states with [reject], [compose_table] and [run_composed]
+/// store each symbol as a 16-byte transition vector instead of bit-packed shifts. Nothing overlaps, so every table that
+/// fits packs directly with no search and never fails, with [composed_reject] (15) as an absorbing reject state.
+/// Composing two 16-byte tables `first` then `second` (`out[s] = second[first[s]]`) is associative, so [run_composed]
+/// folds 8-byte blocks in a two-level parallel tree via [compose_four] and [compose_two] (each a 16-byte lane shuffle
+/// on SIMD targets) before stepping the running state twice per 8 bytes.
+///
+/// Two further zero-search SIMD representations cover wider and bit-matrix machines:
+/// - Up to [wide_states] (64) states, or 63 with [reject]: [wide_table], [compose_wide], and [run_wide] store 64 bytes
+///   per symbol and compose two 64-state transitions in one `vpermb` on ISA 2 (`--isa upper`).
+/// - Up to [matrix_states] (8) states (all 8 live even with [reject], represented by an all-zero row) or 64 states as
+///   an 8x8 grid of 8x8 GF(2) bit-matrices: [matrix_table], [compose_matrices], [run_matrix], [matrix64_symbol],
+///   [compose_matrix64], and [matrix64_row] compose transitions via `bit_matrix` (`vgf2p8affineqb` on ISA 2, bit-exact
+///   software lowering on ISA 1, ARM64, and Web).
+///
 /// For example, a counter modulo six stays in its current state on symbol 0 and advances on symbol 1. Entry
 /// `table[state * symbols + symbol]` gives the next state. Row 5 is `5, 0` because advancing wraps to zero.
 ///
@@ -43,6 +58,7 @@
 /// All three bytes are nonzero, so the result decodes to state 3.
 module StateMachines
 import Bits
+import SplitMix64
 
 /// The maximum of 64 states lets one `u64` hold a bit per state or per shift.
 export const most_states = bits(u64)
@@ -52,6 +68,28 @@ export const most_symbols = greatest(u8) + 1
 
 /// Transition marker for rejection, outside the range of valid state numbers below [most_states].
 export const reject: u8 = greatest(u8)
+
+/// The maximum number of states in a SIMD-composed machine: one 16-byte lane holds one next-state byte per state.
+/// Machines with [reject] reserve [composed_reject] as an absorbing state and hold up to 15 live states.
+export const composed_states: u32 = 16
+
+/// The absorbing state representing [reject] in a SIMD-composed machine when the table has rejecting transitions.
+export const composed_reject: u8 = u8(composed_states - 1)
+
+/// The maximum number of states in a 64-byte full-vector composed machine (`vpermb` on ISA 2). Machines with [reject]
+/// reserve [wide_reject] as an absorbing state and hold up to 63 live states.
+export const wide_states: u32 = 64
+
+/// The absorbing state representing [reject] in a 64-state composed machine when the table has rejecting transitions.
+export const wide_reject: u8 = u8(wide_states - 1)
+
+/// The maximum number of live states in an 8x8 GF(2) bit-matrix machine (`vgf2p8affineqb` on ISA 2). Rejection is an
+/// all-zero row, so all 8 states remain live even when the table has rejecting transitions.
+export const matrix_states: u32 = 8
+
+/// The number of states in a 64x64 GF(2) block bit-matrix machine (8x8 blocks of 8x8 bit-matrices). Rejection is an
+/// all-zero row, so all 64 states remain live even when the table has rejecting transitions.
+export const matrix64_states: u32 = 64
 
 /// The width determines how many low bits identify a shift.
 export enum Width: u32 {
@@ -496,4 +534,691 @@ example {
   // Seven increments wrap the six-state counter to state 1.
   let ended = run(words = counts, running = u32(tallied[0]), bytes = ones)
   state_of(shifts = tallied, running = ended) == 1
+}
+
+// ---- SIMD-composed machines (up to 16 states, no packing search)
+
+// Number of bytes folded together in one parallel composition tree of [run_composed].
+const composed_block: u32 = 8
+
+// Mask selecting the low four bits of a state index within a 16-byte transition vector.
+const composed_mask: u8 = u8(composed_states - 1)
+
+/// Writes the 16-byte transition vector for [symbol] into [into] without any packing search, returning `false` and
+/// leaving [into] unchanged if [table] is invalid, [symbol] is out of range, or the machine needs more than
+/// [composed_states] slots (including [composed_reject] when [table] rejects).
+export fn compose_symbol(
+  table: [u8],
+  symbols: u32 in 1..=most_symbols,
+  symbol: u32 in 0..most_symbols,
+  into: &[u8; composed_states],
+) -> bool {
+  let of = known_of(table = table, symbols = symbols)
+  return compose_known(of = of, table = table, symbols = symbols, symbol = symbol, into = &into)
+}
+
+/// Writes the 16-byte transition vector for [symbol] into [into], reusing [of] from [known_of]. Returns `false` and
+/// leaves [into] unchanged if the table size does not match [of], an entry of [symbol] is invalid, or the machine
+/// exceeds [composed_states] slots (15 live states plus [composed_reject] when [of.rejects], or 16 otherwise).
+export fn compose_known(
+  of: Known,
+  table: [u8],
+  symbols: u32 in 1..=most_symbols,
+  symbol: u32 in 0..most_symbols,
+  into: &[u8; composed_states],
+) -> bool {
+  let states = of.states
+  let needed = states + (if of.rejects then 1 else 0)
+  if states == 0 or needed > composed_states or symbol >= symbols or length(table) != states * symbols { return false }
+  let built = stack([u8; composed_states])
+  for s in 0..states {
+    let to = table[s * symbols + symbol] else { return false }
+    if to >= states and (to != reject or not of.rejects) { return false }
+    built[s] = if to < states then to else composed_reject
+  }
+  for s in states..composed_states { built[s] = if of.rejects then composed_reject else u8(s) }
+  store(u32x4, into, load(u32x4, built))
+  return true
+}
+
+/// Writes one 16-byte transition vector per symbol of [table] into [into], returning `false` and leaving [into]
+/// unchanged if [table] is invalid, `length(into) != symbols`, or the machine exceeds [composed_states] slots.
+export fn compose_table(table: [u8], symbols: u32 in 1..=most_symbols, into: &[[u8; composed_states]]) -> bool {
+  if length(into) != symbols { return false }
+  let of = known_of(table = table, symbols = symbols)
+  let needed = of.states + (if of.rejects then 1 else 0)
+  if of.states == 0 or needed > composed_states { return false }
+  for symbol in 0..symbols {
+    if not compose_known(of = of, table = table, symbols = symbols, symbol = symbol, into = &into[symbol]) {
+      return false
+    }
+  }
+  return true
+}
+
+/// Decodes a running state from [run_composed] back to a state number in `0..of.states`, or returns [reject] for
+/// [composed_reject] (when [of.rejects]) or any state outside `0..of.states`.
+export fn composed_state(of: Known, running: u8 in 0..composed_states) -> u8 {
+  if of.rejects and running == composed_reject { return reject }
+  return if running < of.states then running else reject
+}
+
+/// Composes two 16-state transition vectors: `into[s] = second[first[s] & 15]`, giving the transition for [first]
+/// followed by [second]. [into] must not overlap [second].
+export fn compose_pair(first: [u8; composed_states], second: [u8; composed_states], into: &[u8; composed_states]) {
+  for i in 0..composed_states { into[i] = look_up(second, first[i] & composed_mask) }
+}
+
+/// Composes two pairs of 16-state transition vectors side by side in a 32-byte block: lane `0..16` composes
+/// `second[0..16]` after `first[0..16]` and lane `16..32` composes `second[16..32]` after `first[16..32]`. [into] must
+/// not overlap [second].
+export fn compose_two(
+  first: [u8; 2 * composed_states],
+  second: [u8; 2 * composed_states],
+  into: &[u8; 2 * composed_states],
+) {
+  for i in 0..2 * composed_states {
+    let at = (i / composed_states) * composed_states + (first[i] & composed_mask)
+    into[i] = second[at]
+  }
+}
+
+/// Composes four pairs of 16-state transition vectors side by side in a 64-byte block: each 16-byte lane composes its
+/// slice of [second] after its slice of [first]. [into] must not overlap [second].
+export fn compose_four(
+  first: [u8; 4 * composed_states],
+  second: [u8; 4 * composed_states],
+  into: &[u8; 4 * composed_states],
+) {
+  for i in 0..4 * composed_states {
+    let at = (i / composed_states) * composed_states + (first[i] & composed_mask)
+    into[i] = second[at]
+  }
+}
+
+/// Processes [bytes] through a 16-state transition table built by [compose_table] or [compose_symbol], folding 8-byte
+/// blocks in parallel via [compose_four] and [compose_two] before stepping [state] twice per block. Empty input
+/// preserves [state]. Use [composed_state] to decode rejection.
+export fn run_composed(
+  tables: [[u8; composed_states]; most_symbols],
+  state: u8 in 0..composed_states,
+  bytes: [u8],
+) -> u8 in 0..composed_states {
+  let n = length(bytes)
+  var cur: u8 in 0..composed_states = state
+  var at: u64 = 0
+  if n >= composed_block {
+    let even = stack([u8; 4 * composed_states])
+    let odd = stack([u8; 4 * composed_states])
+    let pairs = stack([u8; 4 * composed_states])
+    let lo = stack([u8; 2 * composed_states])
+    let hi = stack([u8; 2 * composed_states])
+    let quads = stack([u8; 2 * composed_states])
+    while at + composed_block <= n bound greatest(u32) {
+      store(u32x4, even[0..16], load(u32x4, tables[bytes[at]]))
+      store(u32x4, odd[0..16], load(u32x4, tables[bytes[at + 1]]))
+      store(u32x4, even[16..32], load(u32x4, tables[bytes[at + 2]]))
+      store(u32x4, odd[16..32], load(u32x4, tables[bytes[at + 3]]))
+      store(u32x4, even[32..48], load(u32x4, tables[bytes[at + 4]]))
+      store(u32x4, odd[32..48], load(u32x4, tables[bytes[at + 5]]))
+      store(u32x4, even[48..64], load(u32x4, tables[bytes[at + 6]]))
+      store(u32x4, odd[48..64], load(u32x4, tables[bytes[at + 7]]))
+      compose_four(first = even, second = odd, into = &pairs)
+      store(u32x4, lo[0..16], load(u32x4, pairs[0..16]))
+      store(u32x4, hi[0..16], load(u32x4, pairs[16..32]))
+      store(u32x4, lo[16..32], load(u32x4, pairs[32..48]))
+      store(u32x4, hi[16..32], load(u32x4, pairs[48..64]))
+      compose_two(first = lo, second = hi, into = &quads)
+      cur = quads[cur] & composed_mask
+      cur = quads[composed_states + cur] & composed_mask
+      at += composed_block
+    }
+  }
+  while at < n bound greatest(u32) {
+    cur = tables[bytes[at]][cur] & composed_mask
+    at += 1
+  }
+  return cur
+}
+
+// A 15-state rejecting machine and a 16-state total machine both pack directly with no search, whereas 16 states with
+// rejection cannot fit in 16 slots and leaves `into` unchanged.
+example {
+  let fifteen_reject = stack([u8; 15 * 2])
+  for s in 0..15 {
+    fifteen_reject[s * 2] = u8((s + 1) % 15)
+    fifteen_reject[s * 2 + 1] = if s == 14 then reject else u8(s + 1)
+  }
+  let tables = stack([[u8; composed_states]; most_symbols])
+  compose_table(table = fifteen_reject, symbols = 2, into = &tables[0..2])
+  for b in 2..most_symbols { store(u32x4, tables[b], load(u32x4, tables[1])) }
+  let of = known_of(table = fifteen_reject, symbols = 2)
+  let seq = stack([u8; 20])
+  for i in 0..14 { seq[i] = 1 }
+  // 14 steps of symbol 1 reach state 14 without rejecting; one more rejects and stays rejected forever.
+  composed_state(of = of, running = run_composed(tables = tables, state = 0, bytes = seq[0..14])) == 14
+  seq[14] = 1
+  for i in 15..20 { seq[i] = 0 }
+  composed_state(of = of, running = run_composed(tables = tables, state = 0, bytes = seq)) == reject
+  // A 16-state machine without rejection uses all 16 slots.
+  let sixteen = stack([u8; 16])
+  for s in 0..16 { sixteen[s] = u8((s + 1) % 16) }
+  let row = stack([u8; composed_states])
+  compose_symbol(table = sixteen, symbols = 1, symbol = 0, into = &row)
+  row[15] == 0
+  // 16 states plus rejection exceeds 16 slots and leaves `row` untouched.
+  sixteen[15] = reject
+  not compose_symbol(table = sixteen, symbols = 1, symbol = 0, into = &row)
+  row[15] == 0
+  // Wrong output length or invalid target also fails without writing.
+  not compose_table(table = fifteen_reject, symbols = 2, into = &tables[0..3])
+  let broken: [u8] = [1, 2]
+  not compose_symbol(table = broken, symbols = 1, symbol = 0, into = &row)
+  row[15] == 0
+}
+
+// Function composition is associative: (t2 o t1) o t0 == t2 o (t1 o t0).
+property(a: [u8; 16], b: [u8; 16], c: [u8; 16]) {
+  let t0 = stack([u8; 16])
+  let t1 = stack([u8; 16])
+  let t2 = stack([u8; 16])
+  for i in 0..16 {
+    t0[i] = a[i] & 15
+    t1[i] = b[i] & 15
+    t2[i] = c[i] & 15
+  }
+  let left1 = stack([u8; 16])
+  let left = stack([u8; 16])
+  compose_pair(first = t0, second = t1, into = &left1)
+  compose_pair(first = left1, second = t2, into = &left)
+  let right1 = stack([u8; 16])
+  let right = stack([u8; 16])
+  compose_pair(first = t1, second = t2, into = &right1)
+  compose_pair(first = t0, second = right1, into = &right)
+  left == right
+}
+
+// Random machines up to 15 states with rejection (or 16 total) agree with step-by-step table evaluation across all
+// block counts and tail lengths.
+property(
+  moves: [u8; 32],
+  states: u32 in 1..=composed_states,
+  rejects: bool,
+  start: u32 in 0..composed_states,
+  bytes: [u8; 25],
+  n: u32 in 0..=25,
+) {
+  let live = if rejects and states == composed_states then composed_states - 1 else states
+  let table = stack([u8; 2 * composed_states])
+  for i in 0..2 * live {
+    let drawn = u32(moves[i]) % (live + (if rejects then 1 else 0))
+    table[i] = if drawn == live then reject else u8(drawn)
+  }
+  let used = table[0..2 * live]
+  let tables = stack([[u8; composed_states]; most_symbols])
+  compose_table(table = used, symbols = 2, into = &tables[0..2])
+  for b in 2..most_symbols { store(u32x4, tables[b], load(u32x4, tables[b & 1])) }
+  let of = known_of(table = used, symbols = 2)
+  let begin = u8(start % live)
+  var expected: u8 = begin
+  for i in 0..n {
+    if expected != reject { expected = used[u32(expected) * 2 + (bytes[i] & 1)] else reject }
+  }
+  let got = composed_state(of = of, running = run_composed(tables = tables, state = begin, bytes = bytes[0..n]))
+  got == expected
+}
+
+workload composed(seed: u64) {
+  let text = stack([u8; sampled])
+  sample_bytes(to = text, seed = seed)
+  run_composed(tables = composed_counts, state = 0, bytes = text)
+}
+
+const composed_counts: [[u8; composed_states]; most_symbols] = [for b in 0..most_symbols {
+    [for s in 0..composed_states { if s < length(tallied) then tally[s * 2 + min(b, 1)] else u8(s) }]
+  }]
+
+// ---- 64-state full-vector composed machines (VBMI `vpermb` on ISA 2, no packing search)
+
+const wide_mask: u8 = u8(wide_states - 1)
+const wide_block: u32 = 4
+
+/// Writes the 64-byte transition vector for [symbol] into [into] without any packing search, returning `false` and
+/// leaving [into] unchanged if [table] is invalid, [symbol] is out of range, or the machine needs more than
+/// [wide_states] slots (including [wide_reject] when [table] rejects).
+export fn wide_symbol(
+  table: [u8],
+  symbols: u32 in 1..=most_symbols,
+  symbol: u32 in 0..most_symbols,
+  into: &[u8; wide_states],
+) -> bool {
+  let of = known_of(table = table, symbols = symbols)
+  return wide_known(of = of, table = table, symbols = symbols, symbol = symbol, into = &into)
+}
+
+/// Writes the 64-byte transition vector for [symbol] into [into], reusing [of] from [known_of]. Returns `false` and
+/// leaves [into] unchanged if the table size does not match [of], an entry of [symbol] is invalid, or the machine
+/// exceeds [wide_states] slots (63 live states plus [wide_reject] when [of.rejects], or 64 otherwise).
+export fn wide_known(
+  of: Known,
+  table: [u8],
+  symbols: u32 in 1..=most_symbols,
+  symbol: u32 in 0..most_symbols,
+  into: &[u8; wide_states],
+) -> bool {
+  let states = of.states
+  let needed = states + (if of.rejects then 1 else 0)
+  if states == 0 or needed > wide_states or symbol >= symbols or length(table) != states * symbols { return false }
+  let built = stack([u8; wide_states])
+  for s in 0..states {
+    let to = table[s * symbols + symbol] else { return false }
+    if to >= states and (to != reject or not of.rejects) { return false }
+    built[s] = if to < states then to else wide_reject
+  }
+  for s in states..wide_states { built[s] = if of.rejects then wide_reject else u8(s) }
+  for k in 0..4 { store(u32x4, into[k * 16..k * 16 + 16], load(u32x4, built[k * 16..k * 16 + 16])) }
+  return true
+}
+
+/// Writes one 64-byte transition vector per symbol of [table] into [into], returning `false` and leaving [into]
+/// unchanged if [table] is invalid, `length(into) != symbols`, or the machine exceeds [wide_states] slots.
+export fn wide_table(table: [u8], symbols: u32 in 1..=most_symbols, into: &[[u8; wide_states]]) -> bool {
+  let of = known_of(table = table, symbols = symbols)
+  let needed = of.states + (if of.rejects then 1 else 0)
+  if of.states == 0 or needed > wide_states or length(into) != symbols { return false }
+  for symbol in 0..symbols {
+    let row = &into[symbol] else { return false }
+    if not wide_known(of = of, table = table, symbols = symbols, symbol = symbol, into = &row) { return false }
+  }
+  return true
+}
+
+/// Decodes a running state from [run_wide] back to a state number in `0..of.states`, or returns [reject] for
+/// [wide_reject] (when [of.rejects]) or any state outside `0..of.states`.
+export fn wide_state(of: Known, running: u8 in 0..wide_states) -> u8 {
+  if of.rejects and running == wide_reject { return reject }
+  return if running < of.states then running else reject
+}
+
+/// Composes two 64-state transition vectors: `into[s] = second[first[s] & 63]`. Widens to a single `vpermb zmm` on ISA
+/// 2 (`--isa upper`). [into] must not overlap [second].
+export fn compose_wide(first: [u8; wide_states], second: [u8; wide_states], into: &[u8; wide_states]) {
+  for i in 0..wide_states { into[i] = second[first[i] & wide_mask] }
+}
+
+/// Processes [bytes] through a 64-state transition table built by [wide_table] or [wide_symbol], folding 4-byte blocks
+/// via two [compose_wide] calls before stepping [state] twice per block. Empty input preserves [state]. Use
+/// [wide_state] to decode rejection.
+export fn run_wide(
+  tables: [[u8; wide_states]; most_symbols],
+  state: u8 in 0..wide_states,
+  bytes: [u8],
+) -> u8 in 0..wide_states {
+  let n = length(bytes)
+  var cur: u8 in 0..wide_states = state
+  var at: u64 = 0
+  if n >= wide_block {
+    let p0 = stack([u8; wide_states])
+    let p1 = stack([u8; wide_states])
+    while at + wide_block <= n bound greatest(u32) {
+      compose_wide(first = tables[bytes[at]], second = tables[bytes[at + 1]], into = &p0)
+      compose_wide(first = tables[bytes[at + 2]], second = tables[bytes[at + 3]], into = &p1)
+      cur = p0[cur] & wide_mask
+      cur = p1[cur] & wide_mask
+      at += wide_block
+    }
+  }
+  while at < n bound greatest(u32) {
+    cur = tables[bytes[at]][cur] & wide_mask
+    at += 1
+  }
+  return cur
+}
+
+// 63-state rejecting and 64-state total machines pack directly with no search; 64 states with rejection fails and
+// leaves `into` unchanged.
+example {
+  let table = stack([u8; 63 * 2])
+  for s in 0..63 {
+    table[s * 2] = u8((s + 1) % 63)
+    table[s * 2 + 1] = if s == 62 then reject else u8(s + 1)
+  }
+  let tables = stack([[u8; wide_states]; most_symbols])
+  wide_table(table = table, symbols = 2, into = &tables[0..2])
+  for b in 2..most_symbols {
+    for k in 0..4 { store(u32x4, tables[b][k * 16..k * 16 + 16], load(u32x4, tables[1][k * 16..k * 16 + 16])) }
+  }
+  let of = known_of(table = table, symbols = 2)
+  wide_state(of = of, running = run_wide(tables = tables, state = 0, bytes = [0, 0, 0, 0, 0, 0])) == 6
+  wide_state(of = of, running = run_wide(tables = tables, state = 60, bytes = [1, 1, 1, 0, 0])) == reject
+
+  let too_big = stack([u8; 64])
+  for s in 0..64 { too_big[s] = if s == 63 then reject else u8(s) }
+  let kept = stack([u8; wide_states])
+  for i in 0..wide_states { kept[i] = 7 }
+  not wide_symbol(table = too_big, symbols = 1, symbol = 0, into = &kept)
+  all(for b in kept { b == 7 })
+}
+
+// Random 64-state (or 63-state rejecting) machines agree with step-by-step evaluation across block and tail lengths.
+property(seed: u64, states: u32 in 1..=wide_states, rejects: bool, start: u32 in 0..wide_states, n: u32 in 0..=9) {
+  let live = if rejects and states == wide_states then wide_states - 1 else states
+  let table = stack([u8; 2 * wide_states])
+  let choices = live + (if rejects then 1 else 0)
+  for i in 0..2 * live {
+    let drawn = u32(SplitMix64.at(seed = seed, index = u64(i)) % u64(choices))
+    table[i] = if drawn == live then reject else u8(drawn)
+  }
+  let used = table[0..2 * live]
+  let tables = stack([[u8; wide_states]; most_symbols])
+  wide_table(table = used, symbols = 2, into = &tables[0..2])
+  let input = stack([u8; 9])
+  for i in 0..n { input[i] = u8(SplitMix64.at(seed = seed ^ 0x5555555555555555, index = u64(i)) & 1) }
+  let of = known_of(table = used, symbols = 2)
+  let begin = u8(start % live)
+  var expected: u8 = begin
+  for i in 0..n {
+    if expected != reject { expected = used[u32(expected) * 2 + input[i]] else reject }
+  }
+  let got = wide_state(of = of, running = run_wide(tables = tables, state = begin, bytes = input[0..n]))
+  got == expected
+}
+
+workload wide(seed: u64) {
+  let text = stack([u8; sampled])
+  sample_bytes(to = text, seed = seed)
+  run_wide(tables = wide64_counts, state = 0, bytes = text)
+}
+
+const wide64_counts: [[u8; wide_states]; most_symbols] = [for b in 0..most_symbols {
+    [for s in 0..wide_states { if s < length(tallied) then tally[s * 2 + min(b, 1)] else u8(s) }]
+  }]
+
+// ---- 8-state and 64-state GF(2) bit-matrix machines (GFNI `vgf2p8affineqb` on ISA 2, no packing search)
+
+const matrix_block: u32 = 16
+const matrix_blocks64: u32 = 8
+
+/// Transposes an 8x8 bit-matrix stored as 8 row bytes in a `u64` (bit `8*r + c` moves to `8*c + r`).
+export fn transpose_matrix(x: u64) -> u64 {
+  var w = x
+  let t1 = (w ^ (w >> 7)) & 0x00AA00AA00AA00AA
+  w = w ^ t1 ^ (t1 << 7)
+  let t2 = (w ^ (w >> 14)) & 0x0000CCCC0000CCCC
+  w = w ^ t2 ^ (t2 << 14)
+  let t3 = (w ^ (w >> 28)) & 0x00000000F0F0F0F0
+  return w ^ t3 ^ (t3 << 28)
+}
+
+/// Converts a row-major 8x8 bit-matrix (byte `s`, bit `t` = edge `s -> t`) to the column-reversed `src2` form expected
+/// as the second operand of `bit_matrix` (byte `7 - t`, bit `s` = edge `s -> t`).
+export fn matrix_to_columns(rows: u64) -> u64 { return bswap(transpose_matrix(x = rows)) }
+
+/// Builds the row-major 8x8 bit-matrix for [symbol] (byte `s` has bit `to` set, or 0 for [reject]), returning `none` if
+/// [table] is invalid, [symbol] is out of range, or the machine has more than [matrix_states] (8) states.
+export fn matrix_symbol(table: [u8], symbols: u32 in 1..=most_symbols, symbol: u32 in 0..most_symbols) -> u64? {
+  let of = known_of(table = table, symbols = symbols)
+  if of.states == 0 or of.states > matrix_states or symbol >= symbols { return none }
+  var rows: u64 = 0
+  for s in 0..of.states {
+    let to = table[s * symbols + symbol] else { return none }
+    if to >= of.states and to != reject { return none }
+    if to < of.states { rows = rows | (1u64 << (8 * s + u32(to))) }
+  }
+  return rows
+}
+
+/// Fills [rows] (row-major) and [cols] (column-reversed via [matrix_to_columns]) for every symbol of [table], returning
+/// `false` and leaving both unchanged if [table] is invalid, lengths differ from [symbols], or the machine has more
+/// than [matrix_states] (8) states.
+export fn matrix_table(table: [u8], symbols: u32 in 1..=most_symbols, rows: &[u64], cols: &[u64]) -> bool {
+  let of = known_of(table = table, symbols = symbols)
+  if of.states == 0 or of.states > matrix_states or length(rows) != symbols or length(cols) != symbols { return false }
+  let built = stack([u64; most_symbols])
+  for symbol in 0..symbols {
+    var r: u64 = 0
+    for s in 0..of.states {
+      let to = table[s * symbols + symbol] else { return false }
+      if to >= of.states and to != reject { return false }
+      if to < of.states { r = r | (1u64 << (8 * s + u32(to))) }
+    }
+    built[symbol] = r
+  }
+  for symbol in 0..symbols {
+    rows[symbol] = built[symbol]
+    cols[symbol] = matrix_to_columns(rows = built[symbol])
+  }
+  return true
+}
+
+/// Composes eight independent pairs of 8x8 GF(2) transition matrices in parallel (`into[i] = bit_matrix(first[i],
+/// second_cols[i])`), where [first] holds row-major matrices and [second_cols] holds column-reversed matrices from
+/// [matrix_to_columns]. Widens to a single `vgf2p8affineqb zmm` on ISA 2 (`--isa upper`).
+export fn compose_matrices(first: [u64; 8], second_cols: [u64; 8], into: &[u64; 8]) {
+  for i in 0..8 { into[i] = bit_matrix(first[i], second_cols[i]) }
+}
+
+/// Processes [bytes] through an 8-state bit-matrix table built by [matrix_table], starting from [state] (`0..8`) and
+/// returning the final state in `0..8`, or [reject] if a rejecting transition is taken. Folds 16-byte blocks in
+/// parallel via [compose_matrices] before stepping through the 8 composed pairs.
+export fn run_matrix(
+  rows: [u64; most_symbols],
+  cols: [u64; most_symbols],
+  state: u8 in 0..matrix_states,
+  bytes: [u8],
+) -> u8 {
+  let n = length(bytes)
+  var mask: u8 = u8(1u32 << state)
+  var at: u64 = 0
+  if n >= matrix_block {
+    let even = stack([u64; 8])
+    let odd = stack([u64; 8])
+    let pairs = stack([u64; 8])
+    while at + matrix_block <= n bound greatest(u32) {
+      for k in 0..8 {
+        even[k] = rows[bytes[at + 2 * k]]
+        odd[k] = cols[bytes[at + 2 * k + 1]]
+      }
+      compose_matrices(first = even, second_cols = odd, into = &pairs)
+      for k in 0..8 {
+        if mask == 0 { return reject }
+        let s: u32 = tzcnt(u32(mask)) & 7
+        mask = u8((pairs[k] >> (8 * s)) & 0xFF)
+      }
+      at += matrix_block
+    }
+  }
+  while at < n bound greatest(u32) {
+    if mask == 0 { return reject }
+    let s: u32 = tzcnt(u32(mask)) & 7
+    mask = u8((rows[bytes[at]] >> (8 * s)) & 0xFF)
+    at += 1
+  }
+  return if mask == 0 then reject else u8(tzcnt(u32(mask)) & 7)
+}
+
+workload matrix(seed: u64) {
+  let text = stack([u8; sampled])
+  sample_bytes(to = text, seed = seed)
+  run_matrix(rows = matrix_rows, cols = matrix_cols, state = 0, bytes = text)
+}
+
+const matrix_rows: [u64; most_symbols] = [for b in 0..most_symbols {
+    var r: u64 = 0
+    for s in 0..length(tallied) { r = r | (1u64 << (8 * s + u32(tally[s * 2 + min(b, 1)]))) }
+    r
+  }]
+
+const matrix_cols: [u64; most_symbols] = [for b in 0..most_symbols { matrix_to_columns(rows = matrix_rows[b]) }]
+
+/// Steps an 8-state bitmask [mask] (bit `s` set iff state `s` is active) through [bytes] using the column-reversed
+/// matrices [cols] from [matrix_table], returning the resulting state bitmask (over GF(2); exact for all DFAs and
+/// parity-linear NFAs).
+export fn run_matrix_mask(cols: [u64; most_symbols], mask: u8, bytes: [u8]) -> u8 {
+  var cur: u64 = u64(mask)
+  for b in bytes { cur = bit_matrix(cur, cols[b]) & 0xFF }
+  return u8(cur & 0xFF)
+}
+
+/// Builds the 64x64 GF(2) block bit-matrix for [symbol] (8x8 blocks of 8x8 bit-matrices in row-major order into [rows]
+/// and column-reversed block form into [cols]), returning `false` and leaving both unchanged on invalid input or more
+/// than [matrix64_states] (64) states.
+export fn matrix64_symbol(
+  table: [u8],
+  symbols: u32 in 1..=most_symbols,
+  symbol: u32 in 0..most_symbols,
+  rows: &[u64; matrix64_states],
+  cols: &[u64; matrix64_states],
+) -> bool {
+  let of = known_of(table = table, symbols = symbols)
+  if of.states == 0 or of.states > matrix64_states or symbol >= symbols { return false }
+  let built = stack([u64; matrix64_states])
+  for s in 0..of.states {
+    let to = table[s * symbols + symbol] else { return false }
+    if to >= of.states and to != reject { return false }
+    if to < of.states {
+      let rb = s / 8
+      let r = s % 8
+      let cb = u32(to) / 8
+      let c = u32(to) % 8
+      built[rb * 8 + cb] = built[rb * 8 + cb] | (1u64 << (8 * r + c))
+    }
+  }
+  for i in 0..matrix64_states {
+    rows[i] = built[i]
+    cols[i] = if built[i] == 0 then 0 else matrix_to_columns(rows = built[i])
+  }
+  return true
+}
+
+/// Composes two 64x64 GF(2) block bit-matrices (`into = first * second`), where [first_rows] holds 8x8 row-major blocks
+/// and [second_cols] holds 8x8 column-reversed blocks from [matrix64_symbol]. Each inner 8-block multiply widens to
+/// `vgf2p8affineqb zmm` + `vpxorq zmm` on ISA 2 (`--isa upper`). [into] must not overlap [second_cols].
+export fn compose_matrix64(
+  first_rows: [u64; matrix64_states],
+  second_cols: [u64; matrix64_states],
+  into: &[u64; matrix64_states],
+) {
+  let acc = stack([u64; matrix_blocks64])
+  for rb in 0..matrix_blocks64 {
+    for cb in 0..matrix_blocks64 { acc[cb] = 0 }
+    for k in 0..matrix_blocks64 {
+      let a = first_rows[rb * 8 + k]
+      if a == 0 { continue }
+      let b_row = second_cols[k * 8..k * 8 + 8]
+      for cb in 0..matrix_blocks64 { acc[cb] = acc[cb] ^ bit_matrix(a, b_row[cb]) }
+    }
+    for cb in 0..matrix_blocks64 { into[rb * 8 + cb] = acc[cb] }
+  }
+}
+
+/// Extracts the 64-bit outgoing state mask of state [state] (`0..64`) from a 64x64 row-major block bit-matrix.
+export fn matrix64_row(rows: [u64; matrix64_states], state: u8 in 0..matrix64_states) -> u64 {
+  let rb = u32(state) / 8
+  let r = u32(state) % 8
+  var mask: u64 = 0
+  for cb in 0..matrix_blocks64 {
+    let byte = (rows[rb * 8 + cb] >> (8 * r)) & 0xFF
+    mask = mask | (byte << (8 * cb))
+  }
+  return mask
+}
+
+// 8-state rejecting GFNI machine keeps all 8 states live (zero row absorbs rejection) and 64x64 block composition
+// matches two-step evaluation.
+example {
+  let eight_reject = stack([u8; 8 * 2])
+  for s in 0..8 {
+    eight_reject[s * 2] = u8((s + 1) % 8)
+    eight_reject[s * 2 + 1] = if s == 7 then reject else u8(s + 1)
+  }
+  let rows = stack([u64; most_symbols])
+  let cols = stack([u64; most_symbols])
+  matrix_table(table = eight_reject, symbols = 2, rows = &rows[0..2], cols = &cols[0..2])
+  for b in 2..most_symbols {
+    rows[b] = rows[1]
+    cols[b] = cols[1]
+  }
+  run_matrix(rows = rows, cols = cols, state = 0, bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == 2
+  run_matrix(rows = rows, cols = cols, state = 6, bytes = [1, 1, 0, 0]) == reject
+  run_matrix_mask(cols = cols, mask = 1, bytes = [0, 0, 0]) == 8
+
+  let sixty_four = stack([u8; 64 * 2])
+  for s in 0..64 {
+    sixty_four[s * 2] = u8((s + 1) % 64)
+    sixty_four[s * 2 + 1] = if s == 63 then reject else u8(s + 1)
+  }
+  let r0 = stack([u64; matrix64_states])
+  let c0 = stack([u64; matrix64_states])
+  let r1 = stack([u64; matrix64_states])
+  let c1 = stack([u64; matrix64_states])
+  let composed = stack([u64; matrix64_states])
+  matrix64_symbol(table = sixty_four, symbols = 2, symbol = 0, rows = &r0, cols = &c0)
+  matrix64_symbol(table = sixty_four, symbols = 2, symbol = 1, rows = &r1, cols = &c1)
+  compose_matrix64(first_rows = r0, second_cols = c1, into = &composed)
+  matrix64_row(rows = composed, state = 0) == (1u64 << 2)
+  matrix64_row(rows = composed, state = 62) == 0
+}
+
+// Random 1-to-8 state machines (with or without rejection) agree across `run_matrix`, `run_matrix_mask`, and
+// step-by-step table evaluation.
+property(
+  moves: [u8; 16],
+  states: u32 in 1..=matrix_states,
+  rejects: bool,
+  start: u32 in 0..matrix_states,
+  bytes: [u8; 35],
+  n: u32 in 0..=35,
+) {
+  let table = stack([u8; 2 * matrix_states])
+  for i in 0..2 * states {
+    let drawn = u32(moves[i]) % (states + (if rejects then 1 else 0))
+    table[i] = if drawn == states then reject else u8(drawn)
+  }
+  let used = table[0..2 * states]
+  let rows = stack([u64; most_symbols])
+  let cols = stack([u64; most_symbols])
+  matrix_table(table = used, symbols = 2, rows = &rows[0..2], cols = &cols[0..2])
+  for b in 2..most_symbols {
+    rows[b] = rows[b & 1]
+    cols[b] = cols[b & 1]
+  }
+  let begin = u8(start % states)
+  var expected: u8 = begin
+  for i in 0..n {
+    if expected != reject { expected = used[u32(expected) * 2 + (bytes[i] & 1)] else reject }
+  }
+  let got = run_matrix(rows = rows, cols = cols, state = begin, bytes = bytes[0..n])
+  let got_mask = run_matrix_mask(cols = cols, mask = u8(1u32 << begin), bytes = bytes[0..n])
+  let expected_mask: u8 = if expected < matrix_states then u8(1u32 << expected) else 0
+  got == expected and got_mask == expected_mask
+}
+
+// Random 64-state GFNI block matrix composition agrees with two consecutive DFA transitions for every state.
+property(seed: u64) {
+  let rejects = (seed & 1) != 0
+  let states: u32 in 1..=matrix64_states = if seed & 6 == 0 then matrix64_states else u32(((seed >> 3) % 32) + 1)
+  let table = stack([u8; 64 * 2])
+  let choices: u64 = u64(states) + (if rejects then 1 else 0)
+  for s in 0..states {
+    let d0 = u32(SplitMix64.at(seed = seed, index = u64(s * 2)) % choices)
+    let d1 = u32(SplitMix64.at(seed = seed, index = u64(s * 2 + 1)) % choices)
+    table[s * 2] = if d0 == states then reject else u8(d0)
+    table[s * 2 + 1] = if d1 == states then reject else u8(d1)
+  }
+  let used = table[0..2 * states]
+  let r0 = stack([u64; matrix64_states])
+  let c0 = stack([u64; matrix64_states])
+  let r1 = stack([u64; matrix64_states])
+  let c1 = stack([u64; matrix64_states])
+  let composed = stack([u64; matrix64_states])
+  matrix64_symbol(table = used, symbols = 2, symbol = 0, rows = &r0, cols = &c0)
+  matrix64_symbol(table = used, symbols = 2, symbol = 1, rows = &r1, cols = &c1)
+  compose_matrix64(first_rows = r0, second_cols = c1, into = &composed)
+  all(for s in 0..states {
+    let mid = used[s * 2]
+    let fin = if mid < states then used[u32(mid) * 2 + 1] else reject
+    let expected: u64 = if fin < states then 1u64 << fin else 0
+    matrix64_row(rows = composed, state = u8(s)) == expected
+  })
 }

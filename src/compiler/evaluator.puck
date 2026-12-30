@@ -290,6 +290,14 @@ positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &
     out[0] = made else { return false }
     return true
   }
+  if op == .lanes_permute {
+    for k in 0..length(out) {
+      let raw = by.lanes[k] else { return false }
+      if raw >= u128(length(of.lanes)) { return false }
+      out[k] = of.lanes[u64(raw)] else { return false }
+    }
+    return true
+  }
   if op == .lanes_squeeze {
     var place: u32 = 0
     for k in 0..length(out) { out[k] = 0 }
@@ -570,7 +578,9 @@ positional fn one(op: Pir.Op, mode: Pir.Mode, of: Sides, x: i256 in least..=most
   if op == .bits_and { return number(kind, a & b) }
   if op == .bits_or { return number(kind, a | b) }
   if op == .bits_xor { return number(kind, a ^ b) }
-  if op == .checksum or op == .multiply_carryless or op == .deposit or op == .gather { return i256(worded(op, a, b)) }
+  if op == .checksum or op == .multiply_carryless or op == .deposit or op == .gather or op == .bit_matrix {
+    return i256(worded(op, a, b))
+  }
   let wide = width(kind)
   if kind == .bool { return none }
   if op == .rotate_left or op == .rotate_right {
@@ -618,6 +628,20 @@ const castagnoli: u128 = 0x82F63B78
 // What an operation on the bits of words gives.
 export positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
   var made: u128 = 0
+  if op == .bit_matrix {
+    let xw: u64 = wrap(u64(x))
+    let mw: u64 = wrap(u64(y))
+    var acc: u64 = 0
+    for i: u32 in 0..8 {
+      let row: u64 = (mw >> (56 - 8 * i)) & 0xFF
+      var p: u64 = xw & wrap(row * 0x0101010101010101)
+      p = p ^ (p >> 4)
+      p = p ^ (p >> 2)
+      p = p ^ (p >> 1)
+      acc = acc | ((p & 0x0101010101010101) << i)
+    }
+    return u128(acc)
+  }
   if op == .checksum {
     made = x ^ y
     for _ in 0..64 { made = (made >> 1) ^ (if made & 1 == 1 then castagnoli else 0) }

@@ -62,6 +62,7 @@ export enum Does: u8 {
   stamp = 47      /// Reads the time-stamp counter of the processor.
   cycles = 48     /// Reads the counter of the cycles that the core ran.
   fail = 49       /// Ends the program with words, and gives nothing.
+  bit_matrix = 50  /// Multiplies bytes by an 8x8 GF(2) bit-matrix.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -200,6 +201,7 @@ export const rows: [Row] = [
   Row(text = "bswap", is = BuiltIn(does = .swap)),
   Row(text = "deposit", is = BuiltIn(does = .spread, op = .deposit, takes = 2)),
   Row(text = "extract", is = BuiltIn(does = .spread, op = .gather, takes = 2)),
+  Row(text = "bit_matrix", is = BuiltIn(does = .bit_matrix, op = .bit_matrix, takes = 2)),
   Row(text = "mul_wide", is = BuiltIn(does = .product, takes = 2)),
   Row(text = "clmul", is = BuiltIn(does = .carryless, takes = 2)),
   Row(text = "crc32", is = BuiltIn(does = .checksum, takes = 2)),

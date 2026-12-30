@@ -747,6 +747,111 @@ positional fn narrows(s: &Leaves.Work, value: u32, a: u32) {
   build(&s, value, out.used())
 }
 
+// Full-vector byte lookup: `out[k] = a[b[k]]` for `b[k]` in `0..lanes`.
+positional fn permutes(s: &Leaves.Work, value: u32, a: u32, b: u32) {
+  let h = shape_of(&s, s.type_of(a))
+  if s.chip == .x64 and s.has(.vbmi) and not s.hides and h.pieces == 1 {
+    leafwise(&s, value, said(.vector, .lanes_permute, 1, false, h.bytes, 0), a, b)
+    return
+  }
+  let out = stack(Lists.List(Lir.Arg))
+  if s.chip == .arm64 {
+    let sub_ins = said(.vector, .subtract, 1, false, 16, i64(rank(Pir.Mode.wrap)))
+    let look_ins = said(.vector, .lanes_lookup, 1, false, 16, 0)
+    let or_ins = said(.vector, .bits_or, 1, false, 16, 0)
+    for p in 0..h.pieces {
+      let bp = s.leaf(b, p)
+      var acc = made(&s, look_ins, 16, [s.leaf(a, 0), bp])
+      for chunk in 1..h.pieces {
+        let off = all_lanes(&s, Lir.number(u64(chunk * 16)), 1, 16)
+        let shifted = made(&s, sub_ins, 16, [bp, off])
+        let part = made(&s, look_ins, 16, [s.leaf(a, chunk), shifted])
+        acc = made(&s, or_ins, 16, [acc, part])
+      }
+      s.room.push(&out, acc)
+    }
+    s.set(value, out.used())
+    return
+  }
+  // x64 without VBMI (32-byte ymm leaves): broadcast each 16-byte chunk, shuffle with `vpshufb`, and blend by bits 4/5.
+  let look_ins = said(.vector, .lanes_lookup, 1, false, 32, 0)
+  let add_ins = said(.vector, .add, 1, false, 32, i64(rank(Pir.Mode.wrap)))
+  let pick_ins = said(.vector_choose, .select, 1, false, 32, 0)
+  let t0 = made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0x44), 32, [s.leaf(a, 0)])
+  let t1 = made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0xEE), 32, [s.leaf(a, 0)])
+  if h.pieces == 1 {
+    let bp = s.leaf(b, 0)
+    let r0 = made(&s, look_ins, 32, [t0, bp])
+    let r1 = made(&s, look_ins, 32, [t1, bp])
+    let m2 = made(&s, add_ins, 32, [bp, bp])
+    let m4 = made(&s, add_ins, 32, [m2, m2])
+    let m8 = made(&s, add_ins, 32, [m4, m4])
+    s.set(value, [made(&s, pick_ins, 32, [r0, r1, m8])])
+    return
+  }
+  let t2 = made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0x44), 32, [s.leaf(a, 1)])
+  let t3 = made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0xEE), 32, [s.leaf(a, 1)])
+  for p in 0..h.pieces {
+    let bp = s.leaf(b, p)
+    let m2 = made(&s, add_ins, 32, [bp, bp])
+    let m4 = made(&s, add_ins, 32, [m2, m2])
+    let m8 = made(&s, add_ins, 32, [m4, m4])
+    let lo = made(&s, pick_ins, 32, [made(&s, look_ins, 32, [t0, bp]), made(&s, look_ins, 32, [t1, bp]), m8])
+    let hi = made(&s, pick_ins, 32, [made(&s, look_ins, 32, [t2, bp]), made(&s, look_ins, 32, [t3, bp]), m8])
+    s.room.push(&out, made(&s, pick_ins, 32, [lo, hi, m4]))
+  }
+  s.set(value, out.used())
+}
+
+// Software lowering of 8x8 GF(2) bit-matrix multiply on one `u64` (bit-identical to `VGF2P8AFFINEQB(x, m, 0)`).
+positional fn bit_matrix_word(s: &Leaves.Work, x: Lir.Arg, m: Lir.Arg) -> Lir.Arg {
+  let ones = Lir.number(0x0101010101010101)
+  var acc = Lir.number(0)
+  for i: u32 in 0..8 {
+    let shift = 56 - 8 * i
+    let shifted = if shift == 0 then m else s.shifted(1, 8, m, Lir.number(shift))
+    let row = s.alu(4, 8, shifted, Lir.number(0xFF))
+    let rep = s.make(Lir.Ins(op = .multiply, size = 8), [row, ones])
+    var p = s.alu(4, 8, x, rep)
+    p = s.alu(6, 8, p, s.shifted(1, 8, p, Lir.number(4)))
+    p = s.alu(6, 8, p, s.shifted(1, 8, p, Lir.number(2)))
+    p = s.alu(6, 8, p, s.shifted(1, 8, p, Lir.number(1)))
+    let bits = s.alu(4, 8, p, ones)
+    let placed = if i == 0 then bits else s.shifted(0, 8, bits, Lir.number(i))
+    acc = if i == 0 then placed else s.alu(1, 8, acc, placed)
+  }
+  return acc
+}
+
+/// Lowers scalar [Pir.Op.bit_matrix] on `u64`: `vgf2p8affineqb` on ISA 2 x64, software fallback elsewhere.
+export positional fn bit_matrix_scalar(s: &Leaves.Work, x: Lir.Arg, m: Lir.Arg) -> Lir.Arg {
+  if s.chip == .x64 and s.has(.gfni) and not s.hides {
+    let vx = made(&s, Lir.Ins(op = .to_vector, size = 16), 16, [x])
+    let vm = made(&s, Lir.Ins(op = .to_vector, size = 16), 16, [m])
+    let vr = made(&s, said(.vector, .bit_matrix, 8, false, 16, 0), 16, [vx, vm])
+    return s.make(Lir.Ins(op = .from_vector, size = 8), [vr])
+  }
+  return bit_matrix_word(&s, x, m)
+}
+
+// Lowers vector [Pir.Op.bit_matrix] on `u64x4`/`u64x8`: `vgf2p8affineqb` on ISA 2 x64, per-lane software elsewhere.
+positional fn bit_matrices(s: &Leaves.Work, value: u32, a: u32, b: u32) {
+  let h = shape_of(&s, s.type_of(a))
+  if s.chip == .x64 and s.has(.gfni) and not s.hides {
+    leafwise(&s, value, said(.vector, .bit_matrix, 8, false, h.bytes, 0), a, b)
+    return
+  }
+  let xs = stack(Lists.List(Lir.Arg))
+  let ms = stack(Lists.List(Lir.Arg))
+  lanes_of(&s, a, &xs)
+  lanes_of(&s, b, &ms)
+  let out = stack(Lists.List(Lir.Arg))
+  for k in 0..xs.count {
+    s.room.push(&out, bit_matrix_word(&s, xs.get(k) else Lir.number(0), ms.get(k) else Lir.number(0)))
+  }
+  build(&s, value, out.used())
+}
+
 // The step [step] on lanes, for those that nothing but vectors have. Returns `false` for none of these.
 positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b: u32, c: u32) -> bool {
   let op = step.op
@@ -764,6 +869,8 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
       s.set(value, out.used())
     }
     lanes_lookup { leafwise(&s, value, said(.vector, op, 1, false, h.bytes, 0), a, b) }
+    lanes_permute { permutes(&s, value, a, b) }
+    bit_matrix { bit_matrices(&s, value, a, b) }
     lanes_sum {
       if h.width == 1 {
         leafwise_one(&s, value, said(.vector_unary, op, 1, false, h.bytes, 0), a)
@@ -1039,7 +1146,10 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     s.set(value, [s.make_vector(ins, 16, args.used())])
     return true
   }
-  if op.within(.lanes_equal, .lanes_roots) or op.within(.lanes_reversed, .lanes_spread) or op == .bytes_pack {
+  if op.within(.lanes_equal, .lanes_roots)
+      or op.within(.lanes_reversed, .lanes_spread)
+      or op == .bytes_pack
+      or (op == .bit_matrix and Leaves.is_packed(gives)) {
     return lanes_step(&s, step, value, a, b, c)
   }
   if Leaves.is_mask(gives) { return masks(&s, step, value, a, b) }

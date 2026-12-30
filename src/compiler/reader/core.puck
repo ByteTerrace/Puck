@@ -86,6 +86,7 @@ export enum Op {
   trailing_zeros     /// or from the bottom.
   deposit            /// Puts the low bits of the first at the set bits of the second.
   gather             /// Puts the bits of the first at the set bits of the second together.
+  bit_matrix         /// Multiplies each byte of a `u64` by an 8x8 GF(2) bit-matrix.
   multiply_carryless  /// Multiplies two words without carries.
   checksum           /// Takes eight bytes into a CRC-32C.
   carry              /// Works out the word and the carry of [Step.sort] of two words, and what is carried in.
@@ -241,6 +242,7 @@ export const op_names: [[u8]; Op] = [
   trailing_zeros = "trailing_zeros",
   deposit = "deposit",
   gather = "gather",
+  bit_matrix = "bit_matrix",
   multiply_carryless = "multiply_carryless",
   checksum = "checksum",
   carry = "carry",
@@ -349,7 +351,7 @@ export positional fn holds(op: Op, kind: Kinds.Kind) -> Holds {
     // The ends of a `unit64` are not where a quotient or a root of such ends.
     quotient, root { if kind == .unit64 then .no else .always }
     // Steps on the bits of numbers that were asked to be of the type before.
-    complement, rotate_left, rotate_right, swap_bytes, deposit, gather { .always }
+    complement, rotate_left, rotate_right, swap_bytes, deposit, gather, bit_matrix { .always }
     count_ones, leading_zeros, trailing_zeros, multiply_carryless, checksum, carry { .always }
     // Truth values and what counts something in a type that has all of it.
     every, some, equal, unequal, less, at_most, greater, at_least, is_same { .always }
@@ -503,8 +505,8 @@ export positional fn numbers(s: Step) -> Numbers {
     nothing, add, subtract, multiply, divide, remainder, scale, quotient, negate, absolute, least, greatest, clamp,
         shift_left, shift_right, bits_and, bits_or, bits_xor, complement, wrap, saturate, round, round_wrap, to_nearest,
         to_floor, root, whole_root, raw, to_float, rotate_left, rotate_right, swap_bytes, count_ones, leading_zeros,
-        trailing_zeros, deposit, gather, multiply_carryless, checksum, carry, vector, lane, lane_at, insert, total,
-        every, some, direction, select, amount, positions, make, variant, member, element, whole, holding, stack,
+        trailing_zeros, deposit, gather, bit_matrix, multiply_carryless, checksum, carry, vector, lane, lane_at, insert,
+        total, every, some, direction, select, amount, positions, make, variant, member, element, whole, holding, stack,
         stack_many, cell, state, input, clock, load, store, copy, begin, fill, move_elements, alloc, erase, reveal,
         offset, place_at, read, write, exchange, read_acquire, write_release, keep_stores, machine, call_block,
         given_block, turns_left, call_at, call_host, assume, trust, branch, choose, loop, leave, again, answer, wait,
@@ -752,6 +754,7 @@ export positional fn machine(op: Op) -> Pir.Op {
     trailing_zeros { .trailing_zeros }
     deposit { .deposit }
     gather { .gather }
+    bit_matrix { .bit_matrix }
     multiply_carryless { .multiply_carryless }
     checksum { .checksum }
     equal { .equal }

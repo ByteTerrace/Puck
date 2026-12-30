@@ -421,6 +421,7 @@ positional fn needs_claim(op: Pir.Op) -> bool {
       or op == .index
       or op == .offset
       or op == .lanes_lookup
+      or op == .lanes_permute
       or op == .lanes_pairs
       or op == .lanes_first
       or op.within(.shift_left, .rotate_right)

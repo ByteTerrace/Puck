@@ -1190,6 +1190,9 @@ See [arithmetic](arithmetic.md) for numeric results, including
 
 `add_carry` and `sub_borrow` take `a`, `b` and a boolean `carry` or `borrow`.
 
+`bit_matrix(x, matrix)` multiplies each byte of `u64` `x` by the 8×8 GF(2) bit-matrix in `u64` `matrix` (outside `gpu`
+code, see [arithmetic](arithmetic.md#3-integers) and [PIR](pir.md#35-integers-of-128-bits-and-longer-ones)).
+
 `fault("the wheel is gone")` [ends the program with its words](#failure). It stands where a value of any type is due
 and gives none, and on a line of its own.
 

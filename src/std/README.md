@@ -152,9 +152,12 @@ Which of two neighbours to take:
   `UndoLogs.UndoLog(16, 512, 32)` has 16 lanes of 512 words and places for 2048 steps. A step pushes up to 64 bits at a
   time, and the oldest steps go as their room is needed.
 - [Datagrams](datagrams.puck) for datagrams between games on several machines.
-- [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
-  [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
-  compiler calls for a population, and no author needs it.
+- [StateMachines](collections/statemachines.puck) for small byte-driven DFAs: a step in one load and one shift whose
+  shifts [StatePacking](collections/statepacking.puck) searches for, or zero-search SIMD transition composition for up
+  to 16 states (`compose_table`/`run_composed`, `vpshufb`), up to 64 states (`wide_table`/`run_wide`, `vpermb` on
+  ISA 2), and 8-state or 64-state GF(2) bit-matrices (`matrix_table`/`run_matrix`/`compose_matrix64`, `vgf2p8affineqb`
+  on ISA 2). [Populations](collections/populations.puck) is what the compiler calls for a population, and no author
+  needs it.
 - [Cpu](cpu.puck) says what the processor and the system can run. It is for the node and the host, not for a world.
 - [Uuids](maths/uuids.puck) for names that nobody hands out: a UUID is a `u128` in the order of RFC 9562, so it
   compares, hashes and sorts as any number. It makes those of version 4 from the random bytes that you give it, one or
