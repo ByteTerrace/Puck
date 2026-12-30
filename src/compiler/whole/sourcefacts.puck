@@ -63,13 +63,23 @@ positional fn has_arrow(tree: &Grammar.Tree, whole: Grammar.Node) -> bool {
   return any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == "=>" })
 }
 
+/// Whether the byte [at] of the source of [tree] lies in a block with a line with `=>`. The passes use such lines of an
+/// `identity` for all who lead to the module, so those are code, and no other block is.
+export positional fn is_line_at(tree: &Grammar.Tree, at: u32) -> bool {
+  return any(for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
+    let span = tree.span(id)
+    tree.kind(id) == .Example and span.start <= at and at < span.end and has_arrow(&tree, tree.node(id))
+  })
+}
+
 /// The facts of the [Files.File] at the address [at], in memory of [room].
 export positional fn of_file(at: u64, room: &Supplies.Supply) -> Facts {
   let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
-  return of_tree(&file.tree, &room)
+  return of_tree(&file.tree, length(file.mistakes) != 0, &room)
 }
 
-positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
+// Where the tree [is_cut], since the source could not be read whole, nobody makes code of it, so all of it counts.
+positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply) -> Facts {
   let count = u32(min(length(tree.tokens.kinds), greatest(u32) - 1))
   // What a token stands in: 0 for the code of a head, 1 for the body of a function, 2 for a test.
   let sorts: &[u8] = room.zeros(count)
@@ -91,8 +101,8 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
         ),
       )
     }
-    // The passes use the lines with `=>` of an `identity` for all who lead to the module, so those are code.
-    if kind == .Example { mark(sorts, whole, if has_arrow(&tree, whole) then 1 else 2) }
+    // See [is_line_at].
+    if kind == .Example { mark(sorts, whole, if is_cut or has_arrow(&tree, whole) then 1 else 2) }
     if kind == .Function {
       let body = tree.child(id, .Block)
       if body != Grammar.nowhere { mark(sorts, tree.node(body), 1) }
@@ -195,7 +205,7 @@ export positional fn go(p: &Pens.Pen, facts: &Facts) {
 positional fn facts_of(source: [u8], room: &Supplies.Supply) -> Facts {
   let parsed = stack(Grammar.Parsed)
   if not Grammar.read(source = source, to = &parsed, from = &room.from) { return Facts() }
-  return of_tree(&parsed.tree, &room)
+  return of_tree(&parsed.tree, parsed.book.mistakes.count != 0, &room)
 }
 
 const text_of_example: [u8] = """

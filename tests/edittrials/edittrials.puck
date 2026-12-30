@@ -19,9 +19,11 @@ import Children
 import Console
 import Environment
 import FileSystem
+import Interners
 import Lists
 import Program
 import SplitMix64
+import Supplies
 import SystemErrors
 import Texts
 
@@ -180,11 +182,18 @@ positional fn try_round(r: &Run) -> bool {
   Console.write(told.used())
   Console.write("\n")
   if not is_same {
-    Console.write("---- with what is kept\n")
-    Console.write(one.text)
-    Console.write("---- without\n")
-    Console.write(other.text)
-    Console.write("----\n")
+    if one.code != other.code {
+      Console.write(room.joined([
+        "     the code is ",
+        room.decimal(one.code),
+        " with what is kept and ",
+        room.decimal(other.code),
+        " without\n"
+      ]))
+    }
+    let kept = say_more(&room, "     only with what is kept: ", one.text, other.text)
+    let cold = say_more(&room, "     only without: ", other.text, one.text)
+    if one.text != other.text and not kept and not cold { Console.write("     the same lines in another order\n") }
   }
   for path in r.changed.used() {
     if let had = first(for source in r.sources.used() where source.path == path) {
@@ -194,6 +203,38 @@ positional fn try_round(r: &Run) -> bool {
     }
   }
   return true
+}
+
+// Writes, each behind [front], the lines that [text] has more often than [other], and returns whether there are any.
+positional fn say_more(room: &Supplies.Supply, front: [u8], text: [u8], other: [u8]) -> bool {
+  let lines = stack(Interners.Interner)
+  // Of each line of [other] how many of those are left.
+  let left = stack(Lists.List(u32))
+  let rest = stack(Texts.Cursor(rest = other))
+  while rest.rest != "" bound greatest(u32) {
+    let name = lines.intern(rest.read_part('\n'), &room.from) else {
+      room.mark_short()
+      return true
+    }
+    if left.count < lines.count() { room.push(&left, 0) }
+    if let many = &left.used()[sat(rank(name) - 1)] { many = sat(many + 1) }
+  }
+  var is_any = false
+  let own = stack(Texts.Cursor(rest = text))
+  while own.rest != "" bound greatest(u32) {
+    let line = own.read_part('\n')
+    if let name = lines.find(line) {
+      if let many = &left.used()[sat(rank(name) - 1)] {
+        if many != 0 {
+          many = sat(many - 1)
+          continue
+        }
+      }
+    }
+    is_any = true
+    Console.write(room.joined([front, line, "\n"]))
+  }
+  return is_any
 }
 
 positional fn refused(r: &Run) -> bool {
