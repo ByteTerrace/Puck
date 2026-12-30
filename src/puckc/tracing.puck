@@ -1,0 +1,134 @@
+/// `--trace`: the file in which the threads of a command tell what they did ([Traces]), and the lines at the end that
+/// sum it up. The module is raw because the book of a trace takes the addresses of a clock and of a file.
+raw module Tracing
+import CommandLine
+import CommandLines
+import Os
+import Shell
+import Texts
+import Traces
+
+fn time() -> u64 { return Os.now_ns() }
+
+fn thread() -> u64 { return Os.thread_id() }
+
+// Puts [count] bytes at [text] behind the file [given], in one step that no other process cuts.
+fn put(given: ptr, text: ptr, count: u64) -> bool {
+  return Os.write(file = u64(given), bytes = view_from_pointer([u8], text, min(count, Traces.room_bytes)))
+}
+
+/// Opens the trace of the command, if [typed] asks for one. Returns `false` once it said why it cannot.
+export positional fn open(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool {
+  let is_first = CommandLines.given(&typed, CommandLine.opt_trace)
+  let option = if is_first then CommandLine.opt_trace else CommandLine.opt_trace_behind
+  let path = CommandLines.value(&typed, option) else { return true }
+  let whole = m.whole(path)
+  if not m.may_write(whole) {
+    Shell.warn(m.room.joined(["cannot write the trace `", whole, "`: it lies outside of `", m.within, "`\n"]))
+    return false
+  }
+  Shell.make_folders(whole)
+  if is_first { Shell.remove(whole) }
+  let file = Os.open_append(path = address(m.room.joined([whole, "\0"])))
+  let lanes: &[u64] = m.room.zeros(Traces.lane_bytes / 8)
+  let words: &[u64] = m.room.zeros(size(Traces.Book) / 8)
+  if file == 0 or length(lanes) == 0 or length(words) == 0 {
+    m.heed()
+    Shell.warn(m.room.joined(["cannot write the trace `", whole, "`: ", m.why(), "\n"]))
+    return false
+  }
+  let b = &view_from_pointer(&[Traces.Book], address(words), 1)[0]
+  b.time = u64(address(time))
+  b.thread = u64(address(thread))
+  b.write = u64(address(put))
+  b.given = file
+  b.process = Os.process_id()
+  if not Traces.open(&b, address(lanes), &m.system) {
+    Shell.warn("no memory for the trace\n")
+    return false
+  }
+  m.trace = Traces.Trace(book = u64(address(b)))
+  Traces.joined(m.trace)
+  m.traced = whole
+  // Every line behind this one begins with a comma, whoever writes it.
+  if is_first { let _ = Os.write(file = file, bytes = "[{\"ph\":\"M\",\"pid\":0,\"name\":\"trace_of_puckc\"}\n") }
+  return true
+}
+
+/// Ends the trace of the command [word], and sums it up.
+export positional fn close(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) {
+  if m.trace.book == 0 { return }
+  let b = &view_from_pointer(&[Traces.Book], ptr(m.trace.book), 1)[0]
+  let is_first = CommandLines.given(&typed, CommandLine.opt_trace)
+  Traces.phase(m.trace, "")
+  let took = sat(Shell.now() - m.began)
+  Traces.end(m.trace, m.began, Traces.Piece(stage = .command, name = m.room.joined(["puckc ", word])))
+  Traces.finish(m.trace)
+  if is_first { let _ = Os.write(file = b.given, bytes = "]\n") }
+  Os.close(file = b.given)
+  if is_first { sums(&m, &b, took) }
+  m.trace = Traces.Trace()
+}
+
+positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {
+  Shell.warn(m.room.joined([
+    "trace: ",
+    m.shown(m.traced),
+    " has ",
+    m.room.decimal(Traces.told(m.trace)),
+    " pieces of ",
+    seconds(&m, took),
+    "\n"
+  ]))
+  for k in 0..Traces.most_parts {
+    if k >= b.parts { break }
+    let one = b.phases[k]
+    let threads = Texts.decimal_steps(sat(one.worked * 10) / max(one.time, 1), 1, stack([u8; Texts.longest_number]))
+    Shell.warn(m.room.joined(["  ", one.name, ": ", seconds(&m, one.time), ", ", threads, " threads at work\n"]))
+  }
+  for k in 0..Traces.stages {
+    let stage = Traces.Stage(u8(k)) else { continue }
+    let name = stack([u8; 80])
+    let one = Traces.total(m.trace, stage, &name)
+    if stage == .command or stage == .phase or (one.made == 0 and one.kept == 0) { continue }
+    let kept = if one.kept == 0 then "" else m.room.joined([", ", m.room.decimal(one.kept), " kept"])
+    let shown: [u8] = name[0..one.name_at] else ""
+    let longest = m.room.joined([", longest ", seconds(&m, one.longest), " ", shown])
+    Shell.warn(m.room.joined([
+      "  ",
+      Traces.word(stage),
+      ": ",
+      m.room.decimal(one.made),
+      kept,
+      ", ",
+      seconds(&m, one.time),
+      longest,
+      "\n"
+    ]))
+  }
+  if b.silent != 0 {
+    Shell.warn(m.room.joined([
+      "  not told: ",
+      m.room.decimal(b.silent),
+      " times threads shared ",
+      seconds(&m, b.silent_time),
+      " and said nothing of it, first in `",
+      b.silent_in,
+      "`\n"
+    ]))
+  }
+  if b.lost != 0 or b.failed != 0 {
+    Shell.warn(m.room.joined([
+      "  the trace is not whole: ",
+      m.room.decimal(b.lost),
+      " pieces found no room, and ",
+      m.room.decimal(b.failed),
+      " texts could not be written\n"
+    ]))
+  }
+}
+
+positional fn seconds(m: &Shell.Shell, nanoseconds: u64) -> [u8] {
+  let text = Texts.decimal_steps(nanoseconds / 1000000, 3, stack([u8; Texts.longest_number]))
+  return m.room.joined([text, " s"])
+}

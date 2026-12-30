@@ -38,6 +38,7 @@
 /// It costs a digest of each text, one walk over what each leads to, and the walk over the tokens of a text that no
 /// command has seen yet ([SourceFacts]).
 raw module Verdicts
+import Traces
 import Assembling
 import CacheDigests
 import Commands
@@ -166,12 +167,21 @@ positional fn count_of(v: &Book) -> u32 { return u32(min(length(v.sources), most
 // ---- The facts
 
 // A source of which nobody knows the facts.
-struct Unread { at: u32 = 0 text: [u8] = "" by: u64 = 0 file: u64 = 0 }
+struct Unread {
+  at: u32 = 0
+  text: [u8] = ""
+  by: u64 = 0
+  file: u64 = 0
+  path: [u8] = ""
+  trace: Traces.Trace = Traces.Trace()
+}
 
 fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
   let by = &view_from_pointer(&[Pages.System], ptr(own.by), 1)[0]
+  let begun = Traces.begin(own.trace)
   own.file = u64(Files.read(source = own.text, asked = .tree, by = &by))
+  Traces.end(own.trace, begun, Traces.Piece(stage = .file, name = own.path, amount = length(own.text)))
   return 0
 }
 
@@ -238,7 +248,7 @@ positional fn find_facts(m: &Shell.Shell, v: &Book, own: [u8]) {
         }
       }
     }
-    m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system))))
+    m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system)), path = one.path, trace = m.trace))
   }
   read_files(&m, &unread)
   for one in unread.used() {
@@ -787,6 +797,11 @@ export positional fn hand_over(m: &Shell.Shell, v: &Book, h: &Making.Making) {
   for at in 0..count_of(&v) {
     if how_of(&v, at) != .known { continue }
     let one = v.sources[at] else { break }
+    Traces.end(
+      m.trace,
+      Traces.begin(m.trace),
+      Traces.Piece(stage = .file, name = one.path, amount = length(one.text), is_kept = true),
+    )
     for remark in (v.remarks[at] else Remarks()).all {
       Sourcing.say(&p, one.path, one.text, remark.said, remark.edits, remark.words)
     }
@@ -819,7 +834,8 @@ positional fn read_trees(m: &Shell.Shell, v: &Book) {
     let is_unread = (v.reached[at] else false) and (v.trees[at] else 0) == 0
     if not is_unread { continue }
     let text = (v.sources[at] else Assembling.Source()).text
-    m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system))))
+    let path = (v.sources[at] else Assembling.Source()).path
+    m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system)), path = path, trace = m.trace))
   }
   read_files(&m, &unread)
   for one in unread.used() { v.trees[one.at] = one.file else { break } }

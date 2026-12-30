@@ -32,6 +32,7 @@
 /// The cost is that of reading the program, of each block the steps that it runs, and for machine code that of linking
 /// the program once in each way. Each instruction that runs alone takes some µs.
 raw module Examining
+import Traces
 import Arenas
 import Binaries
 import Bytes
@@ -622,7 +623,9 @@ export struct Tally {
 /// Takes the file [path] with its [text], whose modules are checked if [is_asked] and else only known by name, and
 /// reads the files beside it that its constants take with `file("..")`. The text has to stay as long as [h].
 export positional fn add(m: &Shell.Shell, h: &Making.Making, path: [u8], text: [u8], is_asked: bool) {
+  let begun = Traces.begin(m.trace)
   Making.add(&h, path, text, is_asked)
+  Traces.end(m.trace, begun, Traces.Piece(stage = .file, name = path, amount = length(text)))
   add_beside(&m, &h, path)
 }
 
@@ -1278,6 +1281,8 @@ struct Trials {
   frame_count: u64
   largest: u32         // How many bytes the longest frame of these takes.
   steps: u64           // How many steps the interpreter takes of one block.
+  trace: Traces.Trace
+  placed: ptr          // Where each block stands, for the trace.
 }
 
 // What one core runs blocks with. An arena has no all-zero value by its type, though its bytes are.
@@ -1290,6 +1295,22 @@ const most_blocks: u32 = 1 << 20
 // How much a core comes to hold by the blocks that it runs before it gives it back: most of it is the functions that
 // the interpreter got ready, which it would get ready again. With the most cores this is what decides the peak.
 const most_held: u64 = 1 << 25
+
+// Where each of [all] stands, which only a trace asks.
+positional fn placed(h: &Making.Making, room: &Supplies.Supply, all: [Trying.Block], t: Traces.Trace) -> [[u8]] {
+  if t.book == 0 { return [] }
+  let to: &[[u8]] = room.zeros(length(all))
+  for k in 0..min(length(to), length(all)) {
+    let one = all[k]
+    to[k] = room.copy(Sourcing.place_of(&h.program, one.version.home, one.test.node, 0))
+  }
+  return to
+}
+
+positional fn place_at(t: Traces.Trace, placed: ptr, k: u32) -> [u8] {
+  if t.book == 0 { return "" }
+  return view_from_pointer([[u8]], placed, most_blocks)[k] else ""
+}
 
 fn try_some(given: ptr) -> u32 {
   let tester = &view_from_pointer(&[Tester], given, 1)[0]
@@ -1345,9 +1366,11 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     }
     r.meets_sha = false
     r.meets_aes = false
+    let since = Traces.begin(t.trace)
     out.stop = run(&r, &room, row - 1, t.steps)
     if out.stop == .fault { keep_words(&r, own_said) }
     out.steps = if out.stop == .done then max(sat(t.steps - r.left), 1) else 0
+    Traces.end(t.trace, since, Traces.Piece(stage = .block, name = place_at(t.trace, t.placed, k), amount = out.steps))
     // [guard] runs the same inputs again, so this has all of them.
     out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
     if let cell = cell_of(&room, &m, cells, k, r.cells) {
@@ -1479,6 +1502,9 @@ positional fn run_all(
   t.count = count
   t.by = address(by)
   t.steps = u64(h.program.effort.test_steps)
+  Traces.phase(crew.trace, "run the blocks")
+  t.trace = crew.trace
+  t.placed = address(placed(&h, &room, all[0..count], crew.trace))
   if u64(length(views.plans)) < u64(count) { return }
   t.plans = address(views.plans)
   t.registers = address(views.registers)
@@ -1505,7 +1531,11 @@ positional fn run_all(
       keys[k] = keeper.of_steps(&m, roots, own.used(), frames_of(plan, views.frames))
       let known = keeper.find(keys[k]) else { continue }
       let had = steps_of_words(known) else { continue }
-      if keeper.trusts() { outcomes[k] = had else { break } }
+      if not keeper.trusts() { continue }
+      outcomes[k] = had else { break }
+      let name = place_at(crew.trace, t.placed, wrap(u32(k)))
+      let now = Traces.begin(crew.trace)
+      Traces.end(crew.trace, now, Traces.Piece(stage = .block, name = name, amount = had.steps, is_kept = true))
     }
   }
   Crews.try_run(crew, address(try_some), cores.used())
@@ -1707,6 +1737,8 @@ struct Runs {
   function_count: u32
   names: ptr           // and their names.
   name_bytes: u64
+  trace: Traces.Trace
+  placed: ptr          // Where each block stands, for the trace.
 }
 
 // What one core runs code with: a copy of the program of its own, so its cells are its own.
@@ -1775,7 +1807,9 @@ fn run_some(given: ptr) -> u32 {
     let turn = Trying.turn(bytes)
     ended.turn = if length(turn) == 0 then null else address(turn)
     ended.block = k + 1
+    let since = Traces.begin(all.trace)
     Hosting.run(host, spot, offsets[k] else 0, report, &ended)
+    Traces.end(all.trace, since, Traces.Piece(stage = .native, name = place_at(all.trace, all.placed, k)))
     ended.turn = null
     to.is_cut = ended.is_cut
     to.kept = Trying.read(bytes)
@@ -2155,6 +2189,11 @@ positional fn run_coded(
     if keeper.trusts() {
       results[k] = had else { break }
       runs = sat(runs - 1)
+      if crew.trace.book != 0 {
+        let one = all[k] else { break }
+        let at = Sourcing.place_of(&h.program, one.version.home, one.test.node, 0)
+        Traces.end(crew.trace, Traces.begin(crew.trace), Traces.Piece(stage = .native, name = at, is_kept = true))
+      }
     }
   }
   // Where all is known no core gets a copy of the program.
@@ -2206,6 +2245,9 @@ positional fn run_coded(
   shared.function_count = functions.count
   shared.names = address(names)
   shared.name_bytes = length(names)
+  shared.trace = crew.trace
+  shared.placed = address(placed(&h, &room, all[0..count] else all, crew.trace))
+  Traces.phase(crew.trace, if tries.web then "run the blocks as WebAssembly" else "run the blocks as machine code")
   shared.places = if tries.web then 0 else min(most_points, 64)
   shared.place_bytes = (u64(most_lent) / page + 1) * page
   // Each place and, in front of it and behind it, a page that is never committed.

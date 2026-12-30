@@ -85,6 +85,7 @@ export positional fn open(
   )
   if not p.linker.open(goal, &by) { return false }
   if crew.cores > 1 { p.linker.lend(crew) }
+  p.linker.trace = crew.trace
   return true
 }
 

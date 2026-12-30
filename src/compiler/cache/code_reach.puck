@@ -18,7 +18,7 @@
 /// - a call by the convention of a system, which leaves the program,
 /// - a call by address in the module of the threads (`Crews`). What runs there is the task that the caller of
 ///   `Crews.run` names, which is asked of each such call, and what starts threads, which decides no result,
-/// - one in the module of the clock (`Clocks`), which is lent from outside and only says how long something took, and
+/// - one in the module of the clock (`Traces`), which is lent from outside and only says how long something took, and
 /// - one in the module of the faults (`Faults`). What it calls are the ways into a call that it lays out itself from
 ///   its tables, which the key has. The target that they run is a function that the caller of `Faults.run` names, which
 ///   is asked of each such call, or in `Trapping.call` code that was made of what the key stands beside.
@@ -41,7 +41,7 @@ import Texts
 const nowhere: u32 = Pir.nowhere
 
 // The modules whose calls by address are not followed, and the functions of the threads that are handed a task.
-const unfollowed: [[u8]] = ["Crews.", "Clocks.", "Faults."]
+const unfollowed: [[u8]] = ["Crews.", "Clocks.", "Traces.", "Faults."]
 const threads: [u8] = "Crews."
 
 // A function that is handed code to run, and the name of the parameter that takes it.
@@ -340,7 +340,7 @@ fn @Trapping.call(%at: ptr, %n: ptr) -> (u32) effect node {
   return %b
 }
 
-fn @Clocks.now(%of: ptr) -> (u64) effect node {
+fn @Traces.begin(%of: ptr) -> (u64) effect node {
   %a = callptr puck %of() -> (u64)
   return %a
 }
@@ -377,7 +377,7 @@ example {
   missed_from(&room, "out", true) == .whole
   missed_from(&room, "out", false) == .outside
   // Nothing of the program gives a time, so only in the module of the clock is such a call left out.
-  missed_from(&room, "Clocks.now", true) == .whole
+  missed_from(&room, "Traces.begin", true) == .whole
   // What runs under the faults is named where it is handed over. An address that somebody stored is named by nobody.
   missed_from(&room, "shown", true) == .whole
   missed_from(&room, "stored", true) == .task
