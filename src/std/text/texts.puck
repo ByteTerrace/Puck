@@ -449,6 +449,43 @@ workload long(at: u32 in 2000..2040) {
   find(text = text, part = " t")
 }
 
+/// Returns the last place in [text] where [byte] stands, or `none` if it stands nowhere. So what stands behind the last
+/// dot of a name is all of it where there is none:
+///
+///     let from = if let at = Texts.last_position(name, '.') then at + 1 else 0
+///
+/// It takes time in step with the bytes behind the place that it finds, or with all of [text] where there is none, and
+/// no memory. The first place is `first_position(for c in text where c == byte)`.
+export positional fn last_position(text: [u8], byte: u8) -> u64? where result < length(text) {
+  var end = length(text)
+  while end >= ByteWords.size_of_word bound Views.most {
+    let found = ByteWords.marks_of(load(u64, text[end - ByteWords.size_of_word..]), byte)
+    if found != 0 { return end - ByteWords.size_of_word + (bits(u64) - 1 - lzcnt(found)) / ByteWords.byte_bits }
+    end -= ByteWords.size_of_word
+  }
+  while end > 0 bound ByteWords.size_of_word {
+    end -= 1
+    if text[end] == byte { return end }
+  }
+  return none
+}
+
+// The byte at any two places of a text of every length, and nowhere, against each place asked in turn.
+property(n: u32 in 0..=tried, at: u32 in 0..=tried, other: u32 in 0..=tried, byte: u8) {
+  let own = stack([u8; tried + 1])
+  for i in 0..tried + 1 { own[i] = if i == at or i == other then byte else byte ^ 1 }
+  var want: u32? = none
+  for i in 0..n { if own[i] == byte { want = i } }
+  let place = want else { return last_position(own[0..n], byte) == none }
+  last_position(own[0..n], byte) == u64(place)
+}
+
+example {
+  last_position("", 'a') == none and last_position("a", 'a') == 0 and last_position("b", 'a') == none
+  last_position("a.b.c", '.') == 3 and last_position(".a long name", '.') == 0
+  last_position("\0\0\0\0\0\0\0\0\0", 0) == 8
+}
+
 /// Returns the first place from [from] on where [word] stands in [text] as a whole word, or `none` if it does so
 /// nowhere: what lies on both sides of it is no byte of a name ([is_name_byte]). An empty [word] stands nowhere. To
 /// look in a list of words, take [has_word].
