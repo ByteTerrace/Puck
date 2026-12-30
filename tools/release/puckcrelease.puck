@@ -1,0 +1,167 @@
+/// `puckc-release`: writes the list of a release of the compiler, and holds an unpacked release against it. The
+/// pipeline runs it (`.github/workflows/package.yml`), on Linux to write and on each system to check.
+///
+///     bootstrap/seed/puckc link tools/release --platform linux --out-file out/puckc-release
+///     out/puckc-release write vnext 154 out/tree out/puckc-release.txt
+///     out/puckc-release check out/puckc-release.txt linux-x64 out/unpacked
+///
+/// `write` takes a folder that has the folders `all`, `linux-x64` and `win-x64`, each with the files for whom it is
+/// called. `check` passes a folder only if it has each file for that platform with the bytes that the list says, and
+/// nothing else, which is what an update has to know before it takes a download for whole.
+raw module PuckcRelease takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, PuckcRelease, Services, Startup, Streams, Threads
+import CompilerReleases
+import Console
+import Environment
+import FileSystem
+import Lists
+import Program
+import Sha256
+import SystemErrors
+import Texts
+
+const usage: [u8] = """
+puckc-release write <channel> <landing> <folder> <list>
+puckc-release check <list> <platform> <folder>
+puckc-release name <list>
+
+write    Writes the list of the files below <folder>/all, <folder>/linux-x64 and <folder>/win-x64.
+check    Holds the files below <folder> against the list: each one that <platform> gets, and nothing else.
+name     Says the landing of the list.
+
+Exit codes: 0 done, 1 something is wrong and the message says what, 2 the words are.
+"""
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 24) }
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let given = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &given, &why) { return p.end(refused(&p, &why)) }
+  let words = given.used()
+  let verb = word(words, 0)
+  if verb == "write" and length(words) == 5 { return p.end(written(&p, words)) }
+  if verb == "check" and length(words) == 4 { return p.end(checked(&p, words)) }
+  if verb == "name" and length(words) == 2 { return p.end(named(&p, word(words, 1))) }
+  Console.write_error(usage)
+  return p.end(2)
+}
+
+positional fn word(all: [Environment.Argument], nth: u32) -> [u8] {
+  return (all[nth] else Environment.Argument()).text
+}
+
+positional fn wrong(p: &Program.Program, parts: [[u8]]) -> u32 {
+  Console.write_error(p.room.joined(["puckc-release: ", p.room.joined(parts), "\n"]))
+  return 1
+}
+
+positional fn refused(p: &Program.Program, why: &SystemErrors.Failure) -> u32 {
+  return wrong(&p, [why.path, ": ", p.reason(&why)])
+}
+
+// Reads the file at [path] into [one], but for whom it is.
+positional fn measured(
+  p: &Program.Program,
+  path: [u8],
+  one: &CompilerReleases.File,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let bytes = FileSystem.read_whole(path, &p.room, &why) else { return false }
+  Sha256.hash(data = bytes, out = &one.hash)
+  one.size = length(bytes)
+  return true
+}
+
+// ---- Writing
+
+positional fn written(p: &Program.Program, words: [Environment.Argument]) -> u32 {
+  let landing = Texts.parse_u64(text = word(words, 2)) else {
+    return wrong(&p, ["`", word(words, 2), "` is no landing"])
+  }
+  let made = stack(Lists.List(u8))
+  let why = stack(SystemErrors.Failure)
+  let one = stack(CompilerReleases.File)
+  CompilerReleases.put_head(&p.room, word(words, 1), landing, &made)
+  var count: u32 = 0
+  for platform in stack([CompilerReleases.Platform.all, .linux_x64, .win_x64]) {
+    let folder = p.room.joined([word(words, 3), "/", CompilerReleases.platforms[u32(platform)]])
+    let found = stack(Lists.List(FileSystem.Entry))
+    if not FileSystem.list_all(folder, &p.room, &found, &why) { return refused(&p, &why) }
+    for entry_ in found.used() {
+      if entry_.kind == .folder { continue }
+      if entry_.kind != .file { return wrong(&p, [entry_.path, " is no plain file"]) }
+      one.platform = platform
+      one.path = entry_.path[length(folder) + 1..] else ""
+      if not measured(&p, entry_.path, &one, &why) { return refused(&p, &why) }
+      CompilerReleases.put_file(&p.room, &one, &made)
+      wrap(count += 1)
+    }
+  }
+  let head = stack(CompilerReleases.Head)
+  let verdict = CompilerReleases.read(made.used(), &head)
+  if verdict != .none { return wrong(&p, ["the list has ", CompilerReleases.words_of(verdict)]) }
+  if not FileSystem.write(word(words, 4), made.used(), .stored, FileSystem.How(), &why) { return refused(&p, &why) }
+  Console.write(p.room.joined(["landing ", p.room.decimal(landing), ", ", p.room.decimal(count), " files\n"]))
+  return 0
+}
+
+// ---- Checking
+
+positional fn opened(p: &Program.Program, path: [u8], to: &CompilerReleases.Head) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let text = FileSystem.read(path, CompilerReleases.text_most, &p.room, &why) else {
+    let _ = refused(&p, &why)
+    return false
+  }
+  let verdict = CompilerReleases.read(text, &to)
+  if verdict == .none { return true }
+  let _ = wrong(&p, [path, " has ", CompilerReleases.words_of(verdict)])
+  return false
+}
+
+positional fn named(p: &Program.Program, path: [u8]) -> u32 {
+  let head = stack(CompilerReleases.Head)
+  if not opened(&p, path, &head) { return 1 }
+  Console.write(p.room.joined([p.room.decimal(head.sequence), "\n"]))
+  return 0
+}
+
+positional fn checked(p: &Program.Program, words: [Environment.Argument]) -> u32 {
+  let platform = CompilerReleases.platform_named(word(words, 2)) else {
+    return wrong(&p, ["`", word(words, 2), "` is no platform"])
+  }
+  if platform == .all { return wrong(&p, ["name the platform of a machine, not `all`"]) }
+  let head = stack(CompilerReleases.Head)
+  if not opened(&p, word(words, 1), &head) { return 1 }
+  let folder = word(words, 3)
+  let why = stack(SystemErrors.Failure)
+  let one = stack(CompilerReleases.File)
+  let there = stack(CompilerReleases.File)
+  let rest = stack(Texts.Cursor(rest = head.files))
+  var count: u32 = 0
+  var bad: u32 = 0
+  while CompilerReleases.next_file(&rest, &one) bound CompilerReleases.text_most {
+    if not CompilerReleases.goes_to(one.platform, platform) { continue }
+    wrap(count += 1)
+    if not measured(&p, p.room.joined([folder, "/", one.path]), &there, &why) {
+      let _ = refused(&p, &why)
+      wrap(bad += 1)
+    } else if there.size != one.size or there.hash != one.hash {
+      let _ = wrong(&p, [one.path, " has other bytes than the list says"])
+      wrap(bad += 1)
+    }
+  }
+  let found = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(folder, &p.room, &found, &why) { return refused(&p, &why) }
+  let files = u32(clamp(count(for entry_ in found.used() where entry_.kind != .folder)))
+  // Each file of the list is there, so one more in the folder is one that the list does not have.
+  if bad == 0 and files != count {
+    return wrong(&p, [p.room.decimal(files), " files in ", folder, ", where the list has ", p.room.decimal(count)])
+  }
+  if bad != 0 { return wrong(&p, [p.room.decimal(bad), " of ", p.room.decimal(count), " files are wrong"]) }
+  Console.write(p.room.joined([p.room.decimal(count), " files are as the list of landing "]))
+  Console.write(p.room.joined([p.room.decimal(head.sequence), " says\n"]))
+  return 0
+}
