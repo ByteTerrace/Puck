@@ -119,7 +119,7 @@ export enum Outcome: u8 {
   refused = 2     /// Something is wrong, and [Problem] says what.
 }
 
-/// What is wrong with a command line.
+/// What is wrong with a command line, or with the declaration of one.
 export enum Fault: u8 {
   sound = 0               /// Nothing is.
   missing_command = 1
@@ -142,17 +142,18 @@ export enum Fault: u8 {
   incompatible = 18       /// [Problem.word] and [Problem.other] do not go together.
   too_many_words = 19
   too_many_options = 20
-  refused = 21            /// What the program or [sound] found, in the words of [Problem.reason].
+  refused = 21            /// What the program found, in the words of [Problem.reason].
+  unsound = 22            /// A declaration cannot work: what [sound] found.
 }
 
 /// What is wrong, and where. [say] puts it into words. A text that does not belong to the fault is empty, since a
 /// member that shows text cannot be `none`.
 export struct Problem {
   fault: Fault = .sound
-  word: [u8] = ""         /// The word at fault, the one that is missing, or the flag that asked for help.
-  other: [u8] = ""        /// The nearest right word, or the second option of a rule.
-  of: [u8] = ""           /// The option whose value is at fault, or the command whose help is asked.
-  reason: [u8] = ""       /// The words of a [Fault.refused].
+  word: [u8] = ""         /// The word or name at fault, the one that is missing, or the flag that asked for help.
+  other: [u8] = ""        /// The nearest right word, or the second option or word of a rule.
+  of: [u8] = ""           /// The option whose value is at fault, or the command whose help or declaration it is.
+  reason: [u8] = ""       /// The words of a [Fault.refused] and of a [Fault.unsound].
   low: u64 = 0            /// The bounds of a [Fault.outside_range] and a [Fault.not_hex].
   high: u64 = 0
 }
@@ -591,41 +592,167 @@ export positional fn operand(parsed: &Parsed, nth: u32) -> [u8]? {
 
 // ---- The declaration
 
-positional fn unsound(why: &Problem, reason: [u8], word: [u8]) -> bool {
-  why = Problem(fault = .refused, word = word, reason = reason)
+// Says that the declaration of the command [of] cannot work: [word] is what [reason] is said of, or nothing for the
+// command itself, and [other] stands behind the reason.
+positional fn unsound(why: &Problem, of: [u8], word: [u8], reason: [u8], other: [u8]) -> bool {
+  why = Problem(fault = .unsound, word = word, other = other, of = of, reason = reason)
   return false
 }
 
-/// Looks whether [command], with the options [shared] that it takes beside its own, is right in itself: its options
-/// have names of their own that begin with `-`, their bounds and defaults hold, and its rules and notes name options
-/// that are there. It returns `false` with what is wrong in [why]. A program asks this of each of its commands once, in
-/// its tests.
+/// Looks whether [command], with the options [shared] that it takes beside its own, is right in itself, so that all it
+/// declares can be given and is said truly by its help:
+///
+/// - There are at most [most_options] options. [Command.least] is at most [most_words] and at most [Command.most].
+/// - Each option has a name of its own: a `-` with more behind it, without a `=`, a blank or a control byte, and
+///   neither `--` nor a word that asks for help.
+/// - An option has a [Option.value] to show exactly if it takes one. Only a number and hexadecimal digits have bounds,
+///   with [Option.low] at most [Option.high], and digits take at least one. Only a number has a [Option.usual], inside
+///   its bounds. Only a text is [Option.optional], and only such a one has an [Option.operand_ending].
+/// - The words of a [Kind.choice] differ, none is empty, and each can be a value: none begins with `--` or asks for
+///   help.
+/// - A rule or a note names options that are there. No rule is of an option with itself or stands twice, also with the
+///   two of a [Relation.excludes] the other way round. Each option can be given together with all that it needs.
+///
+/// It returns `false` with the first thing that is wrong in [why], as a [Fault.unsound] that [say] puts into words, or
+/// as [Fault.too_many_options]. A program asks this of each of its commands once, in its tests.
 export positional fn sound(command: Command, shared: [Option], why: &Problem) -> bool {
   why = Problem()
+  let of = command.name
   let held = length(command.options) + length(shared)
-  if held > most_options { return fails(&why, .too_many_options, command.name, "") }
+  if held > most_options { return fails(&why, .too_many_options, of, "") }
+  if command.least > most_words {
+    return unsound(&why, of, "", "more operands are asked for than a command reads words", "")
+  }
+  if let most = command.most {
+    if command.least > most { return unsound(&why, of, "", "the fewest operands are more than the most", "") }
+  }
   for s in 0..most_options {
     if s >= held { break }
     let one = option_at(command, shared, s)
-    if not is_option_word(one.name) { return unsound(&why, "an option's name begins with `-`, unlike", one.name) }
-    if asks_help(one.name) { return unsound(&why, "help is asked by the name of the option", one.name) }
-    let found = slot_of(command, shared, one.name) else { return unsound(&why, "no place for", one.name) }
-    if found != s { return unsound(&why, "two options are named", one.name) }
-    if one.low > one.high { return unsound(&why, "the least is over the most of", one.name) }
-    if let usual = one.usual {
-      if one.kind != .number or usual < one.low or usual > one.high {
-        return unsound(&why, "the default is no value of", one.name)
-      }
+    if not sound_option(one, of, &why) { return false }
+    if (slot_of(command, shared, one.name) else s) != s {
+      return unsound(&why, of, one.name, "names two options", "")
     }
-    if one.optional and one.kind != .text { return unsound(&why, "only a text can be left out, unlike", one.name) }
-    if one.kind == .choice and one.value == "" { return unsound(&why, "no words to choose from for", one.name) }
+  }
+  if not sound_rules(command, shared, &why) { return false }
+  for note in command.notes {
+    if slot_of(command, shared, note.option) == none {
+      return unsound(&why, of, note.option, "is named by a note and is no option", "")
+    }
+  }
+  return true
+}
+
+// Looks at [option] of the command [of] by itself, as [sound] says.
+positional fn sound_option(option: Option, of: [u8], why: &Problem) -> bool {
+  let name = option.name
+  if name == "" { return unsound(&why, of, "", "an option has no name", "") }
+  if not is_option_word(name) {
+    return unsound(&why, of, name, "names an option and has no `-` in front of more", "")
+  }
+  if asks_help(name) { return unsound(&why, of, name, "asks for help, so no option has it for a name", "") }
+  if name == "--" { return unsound(&why, of, name, "ends the options, so no word names an option so", "") }
+  if any(for c in name { c <= ' ' or c == '=' or c == 127 }) {
+    return unsound(&why, of, name, "has a `=`, a blank or a control byte, which no name of an option has", "")
+  }
+  let is_bounded = option.kind == .number or option.kind == .hex
+  if not is_bounded and (option.low != 0 or option.high != greatest(u64)) {
+    return unsound(&why, of, name, "has bounds, which only a number and hexadecimal digits have", "")
+  }
+  if option.low > option.high { return unsound(&why, of, name, "has a least over its most", "") }
+  if option.kind == .hex and option.high == 0 {
+    return unsound(&why, of, name, "takes no hexadecimal digit, and so no word", "")
+  }
+  if let usual = option.usual {
+    if option.kind != .number or usual < option.low or usual > option.high {
+      return unsound(&why, of, name, "has a default that is no number it takes", "")
+    }
+  }
+  if option.optional and option.kind != .text {
+    return unsound(&why, of, name, "leaves its value out, which only a text can", "")
+  }
+  if option.operand_ending != "" and not option.optional {
+    return unsound(&why, of, name, "has an ending of operands and no value that may be left out", "")
+  }
+  if option.kind == .toggle {
+    if option.value != "" { return unsound(&why, of, name, "takes no value and shows one", "") }
+  } else if option.value == "" {
+    let reason: [u8] = if option.kind == .choice then "has no words to choose from"
+        else "takes a value and has none to show in the help"
+    return unsound(&why, of, name, reason, "")
+  }
+  return option.kind != .choice or sound_choices(option, of, &why)
+}
+
+// Looks at the words of the [Kind.choice] [option] of the command [of].
+positional fn sound_choices(option: Option, of: [u8], why: &Problem) -> bool {
+  // A `|` at the end has an empty word behind it, to which the cursor does not come.
+  var is_empty = Texts.ends_with(text = option.value, end = "|")
+  let left = stack(Texts.Cursor(rest = option.value))
+  var n: u32 = 0
+  while left.rest != "" bound greatest(u32) {
+    let word = left.read_part('|')
+    if word == "" { is_empty = true }
+    if (word[0..2] else "") == "--" or asks_help(word) {
+      return unsound(&why, of, option.name, "has a choice that is never taken for its value:", word)
+    }
+    if word != "" and (place_among(option.value, word) else n) != n {
+      return unsound(&why, of, option.name, "has a choice twice:", word)
+    }
+    n += 1
+  }
+  if is_empty { return unsound(&why, of, option.name, "has an empty word among its choices", "") }
+  return true
+}
+
+// Looks at the rules of [command], as [sound] says. A rule says no more than that one option brings another with it, or
+// keeps it out, so an option can be given exactly if nothing that it brings keeps out another thing that it brings.
+positional fn sound_rules(command: Command, shared: [Option], why: &Problem) -> bool {
+  let of = command.name
+  // By the place of an option, those that a rule has it need and exclude, as bits by their places.
+  let needs = stack([u64; most_options])
+  let excluded = stack([u64; most_options])
+  for s in 0..most_options {
+    needs[s] = 0
+    excluded[s] = 0
   }
   for rule in command.rules {
-    if slot_of(command, shared, rule.option) == none { return unsound(&why, "a rule names no option:", rule.option) }
-    if slot_of(command, shared, rule.other) == none { return unsound(&why, "a rule names no option:", rule.other) }
+    let a = slot_of(command, shared, rule.option) else {
+      return unsound(&why, of, rule.option, "is named by a rule and is no option", "")
+    }
+    let b = slot_of(command, shared, rule.other) else {
+      return unsound(&why, of, rule.other, "is named by a rule and is no option", "")
+    }
+    if a == b { return unsound(&why, of, rule.option, "has a rule with itself", "") }
+    let had = if rule.relation == .needs then needs[a] else excluded[a]
+    if had & (1u64 << b) != 0 { return unsound(&why, of, rule.option, "has a rule twice with", rule.other) }
+    if rule.relation == .needs {
+      needs[a] = needs[a] | (1u64 << b)
+    } else {
+      excluded[a] = excluded[a] | (1u64 << b)
+      excluded[b] = excluded[b] | (1u64 << a)
+    }
   }
-  for note in command.notes {
-    if slot_of(command, shared, note.option) == none { return unsound(&why, "a note names no option:", note.option) }
+  // From here each has what it needs, straight or through another one, and itself.
+  for s in 0..most_options { needs[s] = needs[s] | (1u64 << s) }
+  for k in 0..most_options {
+    for s in 0..most_options { if needs[s] & (1u64 << k) != 0 { needs[s] = needs[s] | needs[k] } }
+  }
+  for rule in command.rules {
+    if rule.relation != .excludes { continue }
+    let a = slot_of(command, shared, rule.option) else { continue }
+    let b = slot_of(command, shared, rule.other) else { continue }
+    let both = (1u64 << a) | (1u64 << b)
+    let reason: [u8] = "can never be given, for it needs and excludes"
+    if needs[a] & both == both { return unsound(&why, of, rule.option, reason, rule.other) }
+    if needs[b] & both == both { return unsound(&why, of, rule.other, reason, rule.option) }
+    for s in 0..most_options {
+      if needs[s] & both == both {
+        let third = option_at(command, shared, s).name
+        let through: [u8] = "can never be given, for it needs two options that exclude each other, one of them"
+        return unsound(&why, of, third, through, rule.option)
+      }
+    }
   }
   return true
 }
@@ -642,7 +769,8 @@ positional fn quoted(to: &Texts.Writer, front: [u8], word: [u8]) {
 }
 
 /// Writes what [why] says into [to], such as "unknown option `--frseh`. Try `--fresh`", without an end of line and
-/// without the program's name.
+/// without the program's name. It writes nothing for [Fault.sound]. What does not fit is missing from [to], which says
+/// so itself.
 export positional fn say(why: Problem, to: &Texts.Writer) {
   match why.fault {
     sound { }
@@ -758,6 +886,13 @@ export positional fn say(why: Problem, to: &Texts.Writer) {
       to.write(why.reason)
       quoted(&to, " ", why.word)
       quoted(&to, ". Try ", why.other)
+    }
+    unsound {
+      quoted(&to, "", why.word)
+      if why.word != "" { to.write(" ") }
+      to.write(why.reason)
+      quoted(&to, " ", why.other)
+      quoted(&to, " in command ", why.of)
     }
   }
 }
@@ -1182,23 +1317,165 @@ fn reads_lines() -> bool {
       and Texts.find(text = own, part = "  --out <dir>\n") != none
 }
 
-// Whether [option] with the rules and notes of a command is refused for its declaration.
-fn unsound_with(option: Option, rule: Rule) -> bool {
-  let command = stack(Command(options = [trial_loud, option], rules = [rule]))
+// Whether [sound] refuses [command] in the words [says].
+positional fn unsound_as(command: Command, says: [u8]) -> bool {
   let why = stack(Problem)
-  return not sound(command, [], &why) and why.fault == .refused
+  if sound(command, [], &why) or why.fault != .unsound { return false }
+  let line = stack(Texts.Writer(to = stack([u8; 200])))
+  say(why, &line)
+  return (line.written() else "") == says
+}
+
+// As [unsound_as], for a command that has [option] beside another one.
+positional fn bad_option(option: Option, says: [u8]) -> bool {
+  let command = stack(Command(name = "c", options = [trial_loud, option]))
+  return unsound_as(command, says)
+}
+
+// As [unsound_as], for a command that has four toggles and [rules].
+positional fn bad_rules(rules: [Rule], says: [u8]) -> bool {
+  let command = stack(Command(
+    name = "c",
+    options = [Option(name = "-a"), Option(name = "-b"), Option(name = "-x"), Option(name = "-y")],
+    rules = rules,
+  ))
+  return unsound_as(command, says)
+}
+
+// Whether [sound] takes a command that has these [rules].
+positional fn takes_rules(rules: [Rule]) -> bool {
+  let command = stack(Command(options = [Option(name = "-a"), Option(name = "-b"), Option(name = "-x")], rules = rules))
+  return sound(command, [], &stack(Problem))
+}
+
+fn refuses_names() -> bool {
+  let bytes: [u8] = "has a `=`, a blank or a control byte, which no name of an option has in command `c`"
+  return bad_option(Option(), "an option has no name in command `c`")
+      and bad_option(Option(name = "o"), "`o` names an option and has no `-` in front of more in command `c`")
+      and bad_option(Option(name = "-"), "`-` names an option and has no `-` in front of more in command `c`")
+      and bad_option(Option(name = "-h"), "`-h` asks for help, so no option has it for a name in command `c`")
+      and bad_option(Option(name = "--"), "`--` ends the options, so no word names an option so in command `c`")
+      and bad_option(
+        Option(name = "-a=b"),
+        "`-a=b` has a `=`, a blank or a control byte, which no name of an option has in command `c`",
+      )
+      and bad_option(
+        Option(name = "-a b"),
+        "`-a b` has a `=`, a blank or a control byte, which no name of an option has in command `c`",
+      )
+      and bad_option(
+        Option(name = "-a\t"),
+        "`-a\t` has a `=`, a blank or a control byte, which no name of an option has in command `c`",
+      )
+      and bad_option(
+        Option(name = "-a\u{7f}"),
+        "`-a\u{7f}` has a `=`, a blank or a control byte, which no name of an option has in command `c`",
+      )
+      and bad_option(Option(name = "--loud"), "`--loud` names two options in command `c`")
+}
+
+fn refuses_values() -> bool {
+  let bounds: [u8] = "`-o` has bounds, which only a number and hexadecimal digits have in command `c`"
+  let usual: [u8] = "`-o` has a default that is no number it takes in command `c`"
+  return bad_option(Option(name = "-o", value = "<t>", kind = .text, low = 1), bounds)
+      and bad_option(Option(name = "-o", high = 5), bounds)
+      and bad_option(
+        Option(name = "-o", value = "<n>", kind = .number, low = 2, high = 1),
+        "`-o` has a least over its most in command `c`",
+      )
+      and bad_option(
+        Option(name = "-o", value = "<h>", kind = .hex, high = 0),
+        "`-o` takes no hexadecimal digit, and so no word in command `c`",
+      )
+      and bad_option(Option(name = "-o", value = "<n>", kind = .number, low = 1, high = 9, usual = 10), usual)
+      and bad_option(Option(name = "-o", value = "<n>", kind = .number, low = 1, high = 9, usual = 0), usual)
+      and bad_option(Option(name = "-o", value = "<t>", kind = .text, usual = 1), usual)
+      and bad_option(
+        Option(name = "-o", value = "<n>", kind = .number, optional = true),
+        "`-o` leaves its value out, which only a text can in command `c`",
+      )
+      and bad_option(
+        Option(name = "-o", value = "<t>", kind = .text, operand_ending = ".x"),
+        "`-o` has an ending of operands and no value that may be left out in command `c`",
+      )
+      and bad_option(Option(name = "-o", value = "<t>"), "`-o` takes no value and shows one in command `c`")
+      and bad_option(
+        Option(name = "-o", kind = .text),
+        "`-o` takes a value and has none to show in the help in command `c`",
+      )
+      and bad_option(Option(name = "-o", kind = .choice), "`-o` has no words to choose from in command `c`")
+}
+
+fn refuses_choices() -> bool {
+  let empty: [u8] = "`-o` has an empty word among its choices in command `c`"
+  return bad_option(Option(name = "-o", value = "a||b", kind = .choice), empty)
+      and bad_option(Option(name = "-o", value = "a|", kind = .choice), empty)
+      and bad_option(Option(name = "-o", value = "|a", kind = .choice), empty)
+      and bad_option(
+        Option(name = "-o", value = "a|b|a", kind = .choice),
+        "`-o` has a choice twice: `a` in command `c`",
+      )
+      and bad_option(
+        Option(name = "-o", value = "a|--b", kind = .choice),
+        "`-o` has a choice that is never taken for its value: `--b` in command `c`",
+      )
+      and bad_option(
+        Option(name = "-o", value = "-h|a", kind = .choice),
+        "`-o` has a choice that is never taken for its value: `-h` in command `c`",
+      )
+}
+
+fn refuses_rules() -> bool {
+  let a_needs_b = Rule(option = "-a", other = "-b")
+  let b_needs_a = Rule(option = "-b", other = "-a")
+  let a_not_b = Rule(option = "-a", other = "-b", relation = .excludes)
+  let b_not_a = Rule(option = "-b", other = "-a", relation = .excludes)
+  return bad_rules([Rule(option = "-a", other = "-z")], "`-z` is named by a rule and is no option in command `c`")
+      and bad_rules([Rule(option = "-z", other = "-a")], "`-z` is named by a rule and is no option in command `c`")
+      and bad_rules([Rule(option = "-a", other = "-a")], "`-a` has a rule with itself in command `c`")
+      and bad_rules(
+        [Rule(option = "-a", other = "-a", relation = .excludes)],
+        "`-a` has a rule with itself in command `c`",
+      )
+      and bad_rules([a_needs_b, a_needs_b], "`-a` has a rule twice with `-b` in command `c`")
+      and bad_rules([a_not_b, a_not_b], "`-a` has a rule twice with `-b` in command `c`")
+      and bad_rules([a_not_b, b_not_a], "`-b` has a rule twice with `-a` in command `c`")
+      and bad_rules([a_needs_b, a_not_b], "`-a` can never be given, for it needs and excludes `-b` in command `c`")
+      and bad_rules([b_needs_a, a_not_b], "`-b` can never be given, for it needs and excludes `-a` in command `c`")
+      and bad_rules(
+        [Rule(option = "-a", other = "-x"), Rule(option = "-x", other = "-b"), a_not_b],
+        "`-a` can never be given, for it needs and excludes `-b` in command `c`",
+      )
+      and bad_rules(
+        [Rule(option = "-y", other = "-a"), Rule(option = "-y", other = "-b"), a_not_b],
+        "`-y` can never be given, for it needs two options that exclude each other, one of them `-a` in command `c`",
+      )
+      and takes_rules([a_needs_b, b_needs_a])
+      and takes_rules([a_needs_b, Rule(option = "-x", other = "-a", relation = .excludes)])
+}
+
+fn refuses_operands() -> bool {
+  let few = stack(Command(name = "c", least = 2, most = 1))
+  let many = stack(Command(least = 1024))
+  let noted = stack(Command(name = "c", notes = [Note(option = "-z", says = "Z.")]))
+  let right = stack(Command(least = 1023, most = 1023, options = [
+      Option(name = "-s", value = "<h>", kind = .hex, high = 4),
+      Option(name = "-t", value = "<t>", kind = .text, optional = true, operand_ending = ".x")
+    ]))
+  return unsound_as(few, "the fewest operands are more than the most in command `c`")
+      and unsound_as(many, "more operands are asked for than a command reads words")
+      and unsound_as(noted, "`-z` is named by a note and is no option in command `c`")
+      and sound(right, [], &stack(Problem))
 }
 
 example {
   says_nameless()
   reads_lines()
-  unsound_with(option = trial_loud, rule = Rule(option = "--loud", other = "--loud"))
-  unsound_with(option = trial_out, rule = Rule(option = "--loud", other = "--ot"))
-  unsound_with(
-    option = Option(name = "--n", kind = .number, low = 1, high = 9, usual = 10),
-    rule = Rule(option = "--loud", other = "--n"),
-  )
-  unsound_with(option = Option(name = "-h"), rule = Rule(option = "--loud", other = "-h"))
+  refuses_names()
+  refuses_values()
+  refuses_choices()
+  refuses_rules()
+  refuses_operands()
 }
 
 // What the help of an option of each kind shows parses back: its heading names it and what to put behind it, and a
@@ -1219,8 +1496,8 @@ property(which: u32 in 0..7, low: u32 in 0..1000, width: u32 in 0..1000, drawn: 
     name = "--n",
     value = shown,
     kind = kind,
-    low = if kind == .number then u64(low) else 1,
-    high = if kind == .number then u64(low) + width else 8,
+    low = if kind == .number then u64(low) else if kind == .hex then 1 else 0,
+    high = if kind == .number then u64(low) + width else if kind == .hex then 8 else greatest(u64),
     multiple = multiple,
     says = "It.",
   )
