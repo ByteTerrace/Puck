@@ -1912,14 +1912,15 @@ const always_exact = 100000000000000000
 // would else have one form, and one signature.
 positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let own = Decimals.read(digits, 0)
-  let bits = Decimals.bits_of(digits, own, Decimals.double) else {
+  let bits = Decimals.bits_of(digits, own, .double) else {
     w.fault = .outside
     return at
   }
-  let near = Decimals.shortest_of(bits, Decimals.double)
-  // A zero has no sign there.
-  let is_negative = own.is_negative and near.digits != 0
-  let text = Decimals.written(near, is_negative, stack([u8; Texts.longest_number]))
+  let near = Decimals.shortest_of(bits, .double) else {
+    w.fault = .outside
+    return at
+  }
+  let text = Decimals.written(near, own.is_negative, stack([u8; Texts.longest_number]))
   let again = Decimals.read(text, 0)
   let is_rounded = any(for c in digits where c == '.' or c | 0x20 == 'e')
   let is_short = own.digits < always_exact and not own.is_cut
@@ -2907,7 +2908,7 @@ workload(n: u32 in 0..=20, seed: u64) {
 
 /// Writes the number [value] with as few digits as read back as it. JSON has nothing for one that is infinite or none.
 export positional fn put_float(w: &Writer, at: u64, value: float32) -> u64 {
-  let digits = Decimals.float32_text(value, stack([u8; Texts.longest_number]))
+  let digits = Decimals.float32_text(value, stack([u8; Texts.longest_number])) else ""
   if digits == "" { w.fault = .outside }
   return put_number(&w, at, digits)
 }
