@@ -289,12 +289,12 @@ positional fn numbers(
   let first = Operators.kind_of(&c, p)
   let second = Operators.kind_of(&c, q)
   let is_float = first.is_float() or second.is_float()
-  let is_fixed = first.is_fixed() or second.is_fixed()
-  if (is_float and is_fixed) or (is_fixed and first.is_fixed() and second.is_fixed() and first != second) {
+  let says_fixed = first.is_fixed() or second.is_fixed()
+  if (is_float and says_fixed) or (says_fixed and first.is_fixed() and second.is_fixed() and first != second) {
     return unlike(&c, a, b, node, x, y)
   }
   let has_point = (a.is == .exact and not r.is_whole(a.exact)) or (b.is == .exact and not r.is_whole(b.exact))
-  if has_point and c.in_fact and not is_fixed and not is_float {
+  if has_point and c.in_fact and not says_fixed and not is_float {
     c.s.tell(
       .T001,
       if a.is == .exact then x else y,
@@ -304,12 +304,14 @@ positional fn numbers(
     )
     return c.broken()
   }
-  let base = if has_point and not is_fixed and not is_float
+  let base = if has_point and not says_fixed and not is_float
       then Operators.with_kind(&c, if a.is == .exact then q else p, .fixed64)
       else if a.is == .exact then q
       else if b.is == .exact then p
-      else if is_fixed and not first.is_fixed() then q
+      else if says_fixed and not first.is_fixed() then q
       else p
+  // A decimal beside a whole number makes the two fixed-point numbers, though neither side says so.
+  let is_fixed = says_fixed or Operators.kind_of(&c, base).is_fixed()
   if is_fixed or is_float {
     let kind = Operators.kind_of(&c, base)
     let is_told = (first.is_integer() and Operators.dropped(&c, a, kind, x))
