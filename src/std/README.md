@@ -61,14 +61,16 @@ Which of two neighbours to take:
   constant, and `PatternTables.sealed` checks it there, also in a world, where `Patterns` runs only for the constant. A
   table that is loaded is checked once, where it is loaded.
 - [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, one
-  part by its number, the line and the column of a byte, a search for a text or a whole word, and numbers from digits and
-  to them. Of the numbers with a point, `decimal_steps` is for who counts in steps such as hundredths, and rounds nothing.
-  `rounded_fixed64` rounds a `fixed64` to so many places, `without_zeros` drops the zeros at the end, and
-  `decimal_fixed64` and `decimal_unit64` write the shortest text that reads back as the same number. A text with a
-  greatest length, such as a number, goes into a room of that length and cannot fail. One that grows is a
-  [list](collections/lists.puck) of bytes with a supply. A `Texts.Writer` is for a room whose size something else has
-  set, such as a line of a log, and says whether anything is missing.
-  [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and
+  part by its number, the line and the column of a byte, a search for a text, a whole word or the last place of a byte,
+  how often a part stands and the text with another in its place, and numbers from digits and to them. Of the numbers with
+  a point, `decimal_steps` is for who counts in steps such as hundredths, and rounds nothing. `rounded_fixed64` rounds a
+  `fixed64` to so many places, `without_zeros` drops the zeros at the end, and `decimal_fixed64` and `decimal_unit64`
+  write the shortest text that reads back as the same number. A text with a greatest length, such as a number, goes into a
+  room of that length and cannot fail. One that grows is a [list](collections/lists.puck) of bytes with a supply. A
+  `Texts.Writer` is for a room whose size something else has set, such as a line of a log, says whether anything is
+  missing, and with `keep` gives back where a piece stands.
+  [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, the second also how many units of UTF-16
+  a text in UTF-8 has, as editors count places, and
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
