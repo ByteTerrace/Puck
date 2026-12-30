@@ -1097,6 +1097,12 @@ widest operand. Inner arithmetic stays exact until another wrap or
 conversion. In `wrap(wrap(a + b) / 2)` the sum truncates before division.
 A conversion in it truncates as well, so `wrap(u8(x) + 1)` gives 45 for an `x` of 300. In front of an `else` it still
 [has to fit](../cases/a-wrap-around-an-else.puck): `wrap(u8(x) else 3)` gives 3.
+A `wrap` around one value (a name, a member or an element) cuts nothing where the destination holds every value of
+its type or where there is no destination, as beside a comparison, and is [refused](../cases/refused/T057-kept.puck)
+(`T057`); for a `T?` the destination is `T`. Leave it out, or say the type to cut to in it: `wrap(u64(x)) == most`
+[cuts a signed `x`](../cases/refused/T057-compared.puck). A `wrap` around anything else
+[is left as it is](../cases/a-wrap-that-may-cut.puck), also around a name that stands for a sum which nothing has
+fitted, and in a function for listed types.
 Integer vectors and shaders wrap each operation. See [fixed formulas](arithmetic.md#fixed-formulas)
 for `wrap` on `unit64`. Only `add` and `sub` take a wrapping mode on
 `unit64` in [PIR](pir.md).
