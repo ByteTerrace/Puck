@@ -19,6 +19,7 @@ module Rewriting
 import Arenas
 import Evaluator
 import Folds
+import Integers
 import Lists
 import Pir
 import PirText
@@ -2006,7 +2007,7 @@ positional fn turns_of(
     if by.is_exact and (way < 0 or (way == 0 and not by.inclusive) or way % by.by != 0) { return 0 }
     if way <= 0 { return 1 }
     if way > 1 << 64 { return 0 }
-    let all = (way + by.by - 1) / by.by + (if by.inclusive then 1 else 0)
+    let all = Integers.ceil_divide(a = way, b = by.by) + (if by.inclusive then 1 else 0)
     return if most > 0 then min(all, most) else all
   }
   return 0

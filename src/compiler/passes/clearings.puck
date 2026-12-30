@@ -19,6 +19,7 @@
 module Clearings
 import BitWords
 import Folds
+import Integers
 import Kinds
 import Lists
 import Pir
@@ -426,7 +427,7 @@ positional fn settle(p: &Pools.Pool, room: &Room) {
     if left != 0 {
       // In a loop the zeros would be written in each turn, over what the last one left.
       if p.region(room.region).loops != p.region(one.region).loops { return }
-      if left > (room.bytes + bytes_at_once - 1) / bytes_at_once { return }
+      if left > Integers.ceil_divide(a = room.bytes, b = bytes_at_once) { return }
       at = 0
       while at < room.bytes bound most_bytes {
         let size = gap(&room, at)
