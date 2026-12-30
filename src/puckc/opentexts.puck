@@ -64,6 +64,7 @@ export struct Document {
   program: u32                      /// In [Desk.programs].
   whole: Remarks.Facts              /// What the last whole check of its program said of it,
   trial: Remarks.Facts              /// and what a trial of its blocks found in this text.
+  said_by: u32                      /// The program whose check [whole] is from, where it has remarks.
 }
 
 /// A file of a program that was checked.
@@ -246,6 +247,7 @@ positional fn made_document(d: &Desk, uri: [u8], path: [u8]) -> u32 {
   if let one = &document(&d, at)[0] {
     one.uri = d.room.copy(uri)
     one.path = d.room.copy(path)
+    one.said_by = nowhere
   }
   return at
 }
@@ -770,9 +772,58 @@ positional fn show_whole(d: &Desk, at: u32) {
     if not is_said and not had and not to.is_open { continue }
     use(&d, entry.file)
     to.whole.file = entry.file
+    to.said_by = at
     Remarks.take_messages(&to.whole, .whole, all, entry.path)
     to.whole.is_right = Looks.is_right(&from.looks, entry.path)
     publish(&d, k)
+  }
+  take_back(&d, at)
+}
+
+/// Whether a check of the program [at] takes back what is shown of a document of the program [program], which a check
+/// of [said_by] said. [is_checked] says that this check had the file, and [is_said] that it says something of it. What
+/// a check said of a file goes with the file, and what it said of another program's file goes once it says it no
+/// longer.
+export fn is_withdrawn(program: u32, said_by: u32, at: u32, is_checked: bool, is_said: bool) -> bool {
+  if not is_checked { return program == at or said_by == at }
+  return program != at and said_by == at and not is_said
+}
+
+example {
+  // A file that is gone, and one that stays.
+  is_withdrawn(program = 0, said_by = 0, at = 0, is_checked = false, is_said = false)
+  not is_withdrawn(program = 0, said_by = 0, at = 0, is_checked = true, is_said = false)
+  // Another program's file: only what this one said of it.
+  is_withdrawn(program = 1, said_by = 0, at = 0, is_checked = true, is_said = false)
+  not is_withdrawn(program = 1, said_by = 0, at = 0, is_checked = true, is_said = true)
+  not is_withdrawn(program = 1, said_by = 1, at = 0, is_checked = true, is_said = false)
+  not is_withdrawn(program = 1, said_by = 1, at = 0, is_checked = false, is_said = false)
+}
+
+// Takes back what the check of the program [at] no longer holds up, which the files that it had do not show: nothing of
+// a file that is gone from the disk and the editor is among them. A program whose file this one spoke of says its own
+// again.
+positional fn take_back(d: &Desk, at: u32) {
+  let checked = held(&d, at)
+  let from = &checked[0] else { return }
+  let all = Looks.messages(&from.looks)
+  for k in 0..d.documents.count {
+    let to = &document(&d, k)[0] else { break }
+    if to.whole.remarks.count == 0 { continue }
+    let is_checked = any(for one in from.entries.used() { one.path == to.path })
+    let is_said = any(for one in all { one.path == to.path })
+    if not is_withdrawn(
+      program = to.program,
+      said_by = to.said_by,
+      at = at,
+      is_checked = is_checked,
+      is_said = is_said,
+    ) {
+      continue
+    }
+    clear_facts(&d, &to.whole)
+    publish(&d, k)
+    if to.program != at { if let own = &d.programs.used()[to.program] { own.is_stale = true } }
   }
 }
 
