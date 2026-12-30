@@ -270,9 +270,10 @@ workload(least: u32 in 1..=64) {
 }
 
 /// Lengthens [to] to [count] elements as [Growable.extend_zeroed] does, the new ones **zero bytes**: not the defaults
-/// that their type declares. A list with as many elements is not changed. If it cannot grow, it stays as it was and [of]
-/// is marked short. Where the list has the room, no memory is asked for, also in a short supply or one that was never
-/// opened. Growth follows [Growable.reserve]. The time is that of the new elements, and of a copy where the list moves.
+/// that their type declares. A list with as many elements is not changed. If it cannot grow, it stays as it was and
+/// [of] is marked short. Where the list has the room, no memory is asked for, also in a short supply or one that was
+/// never opened. Growth follows [Growable.reserve]. The time is that of the new elements, and of a copy where the list
+/// moves.
 ///
 /// Do not use it for a type with a field whose default is not zero, such as `root: u32 = greatest(u32)` for "none":
 /// each new element would hold 0 there, which reads as the first one, and nothing refuses it. `where T in zeroed` rules

@@ -773,8 +773,8 @@ workload(seed: u64, count: u32 in 1..=sampled) {
 /// front of who calls it.
 ///
 /// The search starts at unvisited vertices in increasing number order and follows outgoing edges in stored order, which
-/// fixes the numbers where the edges leave a choice. Edges to unknown vertices count for nothing. [numbers], the memory,
-/// the time and the failures are as for [cycles]. A graph without vertices has no component.
+/// fixes the numbers where the edges leave a choice. Edges to unknown vertices count for nothing. [numbers], the
+/// memory, the time and the failures are as for [cycles]. A graph without vertices has no component.
 ///
 /// For the vertices of each component, [build] a graph of as many vertices as there are components, with an edge from
 /// `numbers[v]` to each vertex `v`.

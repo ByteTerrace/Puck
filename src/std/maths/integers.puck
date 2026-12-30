@@ -472,7 +472,6 @@ example {
 
 workload(n: u64, modulus: u64 in 1..) { inverse_mod(n = n, modulus = modulus) }
 
-
 // `a * b` modulo [m] by doubling, which needs no wider type.
 positional fn product_modulo(a: T, b: T, m: T in 1..) -> T where T in unsigned {
   var all: T = 0
