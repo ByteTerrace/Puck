@@ -112,3 +112,40 @@ export positional fn first(words: [u8]) -> [u8] {
   }
   return words
 }
+
+/// How the item [node] of [tree] is declared: its text without `export` and without its block. Of a constant that is
+/// a list of more than [values] values, or that takes more than 16 lines, what stands in front of its `=`.
+export positional fn head(tree: &Grammar.Tree, node: u32, values: u32) -> [u8] {
+  var whole = tree.span(node)
+  if tree.is_exported(node) { whole.start = tree.tokens.token(tree.node(node).first + 1 else 0).start }
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  var last = Grammar.nowhere
+  while at < end bound Grammar.nowhere {
+    if tree.kind(at) == .Block { whole.end = tree.span(at).start }
+    last = at
+    at = tree.node(at).next
+  }
+  var head = tree.tokens.source[whole.start..whole.end] else ""
+  if tree.kind(node) == .Constant and last != Grammar.nowhere {
+    var count: u32 = 0
+    if tree.kind(last) == .List {
+      at = wrap(last + 1)
+      while at < tree.node(last).next bound Grammar.nowhere {
+        count += 1
+        at = tree.node(at).next
+      }
+    }
+    let breaks = count(for c in head where c == '\n')
+    if count > values or breaks > 16 {
+      if let sign = first_position(for c in head where c == '=') { head = head[0..sign] }
+    }
+  }
+  var n = length(head)
+  while n > 0 bound greatest(u32) {
+    let c = head[n - 1]
+    if c != ' ' and c != '\n' and c != '\r' { break }
+    n -= 1
+  }
+  return head[0..n]
+}

@@ -5,7 +5,8 @@
 /// function stands alone, and any number of them can be checked at once.
 ///
 ///     let lies = stack(Summaries.Shapes)
-///     if not Auditing.summaries(s.desk.types, &m, others, &tree, &s.kept, &lies, &book, &arena, effort) { return }
+///     let types = s.desk.types
+///     if not Auditing.summaries(types, &m, others, &tree, &s.kept, &lies, &book, &arena, effort, crew) { return }
 ///     for k in 0..m.functions.count {
 ///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret, effort) { return }
 ///     }
@@ -14,6 +15,7 @@ import Arenas
 import Callorder
 import Comparables
 import Core
+import Crews
 import Desks
 import Effects
 import Effort
@@ -170,7 +172,7 @@ positional fn keeps(
 
 /// Works out the summaries of all functions of [m] and tells what their effects refuse. What lasts comes from [keep],
 /// and all else from [work], which has behind each walk what it had before. `false` says that there was not enough
-/// memory.
+/// memory, or that somebody ended the work of [crew] ([Crews.goes_on]).
 export positional fn summaries(
   tables: &[Types.Table],
   m: &Modules.Module,
@@ -181,6 +183,7 @@ export positional fn summaries(
   book: &Said.Book,
   work: &Arenas.Arena,
   effort: Effort.Effort,
+  crew: Crews.Crew,
 ) -> bool {
   let types = &tables[0] else { return false }
   let from = &work.source
@@ -218,6 +221,7 @@ export positional fn summaries(
             or (knew[at] else 0) != facts.rows.count
             or any(for to in order.callees(at) { (grown[to] else 0) > last })
         if not is_due { continue }
+        if not Crews.goes_on(crew) { return false }
         let f = m.functions.get(at) else { continue }
         let body = stack(Core.Body)
         if not Core.show(&m.core, f.code, &body) { return false }

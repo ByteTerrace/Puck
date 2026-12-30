@@ -80,17 +80,28 @@ export positional fn put(
     return "the sources of the worlds cannot be read now"
   }
   let all = stack(Lists.List(World))
-  let names = stack(Lists.List([u8]))
-  for one in standings {
-    if (family != "" and one.family != family) or any(for had in names.used() { had == one.family }) { continue }
-    m.room.push(&names, one.family)
-    let work = stack(Worlds.Work)
-    if Worldmaking.world_of(&w, one.family, &work) { put_world(&m.room, &w, &work, one, &all) }
-  }
+  put_worlds(&m.room, &w, standings, family, &all)
   let text = JsonRooms.text_of(value = all.used(), indent = 0, more = &m.room) else ""
   m.room.push_all(&to, text)
   Worldmaking.close(&w)
   return if text == "" then "the system gives no memory" else ""
+}
+
+// Puts each world of [standings], or only [family], behind [to] once.
+positional fn put_worlds(
+  r: &Supplies.Supply,
+  w: &Worldmaking.Maker,
+  standings: [Consoles.Standing],
+  family: [u8],
+  to: &Lists.List(World),
+) {
+  let names = stack(Lists.List([u8]))
+  for one in standings {
+    if (family != "" and one.family != family) or any(for had in names.used() { had == one.family }) { continue }
+    r.push(&names, one.family)
+    let work = stack(Worlds.Work)
+    if Worldmaking.world_of(&w, one.family, &work) { put_world(&r, &w, &work, one, &to) }
+  }
 }
 
 positional fn put_world(

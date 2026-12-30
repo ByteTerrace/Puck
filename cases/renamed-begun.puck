@@ -1,0 +1,12 @@
+// A module whose state a test begins gets another name: the test draws other numbers then, and nothing else changes.
+// puckc rename Dunes Dune
+module Dunes
+random wind
+export state { height: u32 = 0 }
+begin { height = 1 + next_random(wind) % 4 }
+tick { height = height % 9 + 1 }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  own.height >= 1 and own.height <= 4
+}

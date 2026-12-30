@@ -358,7 +358,7 @@ positional fn reading(
     hold = Worldmaking.declarations(&w, Commands.deep_crew(&m))
   }
   // What is remarked on a world is said by its own reading alone, so it is not kept.
-  let is_silent = not any(for one in w.program.told.used() { not is_told(&h.program, one) })
+  let is_silent = not any(for one in w.program.told.used() { not Sourcing.has_told(&h.program, one) })
   keep_all(&m, &v, &h, &told, are_held and hold and is_silent)
   if holds_still {
     say(&m, &h.program, asked.json)
@@ -413,13 +413,9 @@ positional fn add(m: &Shell.Shell, to: &More, told: Examining.Told) {
   if to.unread.at == "" { to.unread.at = m.room.copy(told.unread.at) }
 }
 
-positional fn is_told(p: &Sourcing.Program, one: Sourcing.Told) -> bool {
-  return any(for had in p.told.used() { had.path == one.path and had.line == one.line and had.shown == one.shown })
-}
-
 // Says what the reading for the worlds in [w] tells, but for what [p] has said by then of the same modules.
 positional fn say_worlds(m: &Shell.Shell, p: &Sourcing.Program, w: &Sourcing.Program, json: bool) {
-  let again = count(for one in w.told.used() where is_told(&p, one))
+  let again = count(for one in w.told.used() where Sourcing.has_told(&p, one))
   if again == 0 {
     say(&m, &w, json)
     return
@@ -427,7 +423,7 @@ positional fn say_worlds(m: &Shell.Shell, p: &Sourcing.Program, w: &Sourcing.Pro
   let left = stack(Lists.List(Sourcing.Told))
   let text = stack(Lists.List(u8))
   for one in w.told.used() {
-    if is_told(&p, one) { continue }
+    if Sourcing.has_told(&p, one) { continue }
     m.room.push(&left, one)
     m.room.push_all(&text, one.shown)
   }

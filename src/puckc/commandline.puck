@@ -113,6 +113,10 @@ export const opt_out: CommandLines.Option = CommandLines.Option(
   kind = .text,
   says = "Use this directory for outputs and saves.",
 )
+export const opt_stdio: CommandLines.Option = CommandLines.Option(
+  name = "--stdio",
+  says = "Speak over standard input and output, which is what `language` does anyway.",
+)
 export const opt_out_file: CommandLines.Option = CommandLines.Option(
   name = "--out-file",
   value = "<file>",
@@ -733,6 +737,7 @@ export const verb_mutate: [u8] = "mutate"
 export const verb_seed: [u8] = "seed"
 export const verb_worktree: [u8] = "worktree"
 export const verb_mcp: [u8] = "mcp"
+export const verb_language: [u8] = "language"
 export const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
 export const verb_loops: [u8] = "loops"
@@ -741,7 +746,8 @@ export const verb_loops: [u8] = "loops"
 export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
-  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_worktree, verb_mcp, verb_measure, verb_loops
+  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_worktree, verb_mcp, verb_language,
+  verb_measure, verb_loops
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -1102,6 +1108,17 @@ export positional fn with_command(
       details = "Clients can wait for pending operations by number.",
       most = 0,
       options = [opt_tool_timeout],
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_language {
+    let command = stack(CommandLines.Command(
+      name = verb_language,
+      summary = "Answer an editor by the Language Server Protocol.",
+      details = "Reads and writes the protocol on standard input and output, until the editor says exit or closes the input.",
+      most = 0,
+      options = [opt_out, opt_stdio],
+      notes = [noted(opt_out, "The default is out/editor in the checkout.")],
     ))
     return does(command = command, shared = shared)
   }

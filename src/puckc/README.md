@@ -490,6 +490,33 @@ from 1 on. `--devices none` keeps a window away from pads ([which gamepads](../.
 and `quit` ends as Ctrl+C does. The end of the input ends nothing.
 With `--record` a recording has what the lines asked for, and a replay needs none of them.
 
+## Editing
+
+`puckc language` answers an editor by the
+[Language Server Protocol](https://microsoft.github.io/language-server-protocol/) on standard input and output, so any
+editor that speaks it can use it. It writes no source.
+
+[OpenTexts](opentexts.puck) checks each program as a whole, with its worlds, on a thread of its own: when a text of it
+is first opened, and then once nobody has typed for 0.3 seconds. There is no check of one text alone. A newer text ends
+the check that runs, and only a check that came to its end and was not ended is shown. Until then the messages of the
+last one stay, moved with the text ([TextChanges](textchanges.puck)), without those whose bytes changed. Requests do not
+wait: they are answered from the last whole check and the newest text, and by none where neither says. The proofs of
+the checks are kept in the folder `cache` under `out/editor`, or under the directory of `--out`, for the next server.
+
+The messages are those of `puckc check` for the same texts, except that what only a trial of the blocks finds is not
+among them, and that a mistake of a world can show beside a failed block. `puck/try` tries the block at a `line`, or
+all, in the interpreter, and with the option `triesOnSave` a save does: what failed is then shown, and `puck/tried` says
+what each block gave. A block counts as passed only where its module is right and all of it was tried. `puck/blocks`
+lists the blocks of a text. Rules and what only the making of code finds are not shown.
+
+A rename answers with the edits. A variable or what a module keeps to itself is renamed in its own file at once, and a
+port, an instance or an export of a world in all files that use it. For all else a [thread of its own](errands.puck)
+asks what `puckc rename` would change, on a copy of the program under `out/editor`, or the directory of `--out`. A name
+that reaches the whole checkout is asked of the checkout itself, and refused while an open file differs from the disk.
+
+One thread reads the messages and another answers them ([Language](language.puck)). [Replies](replies.puck) writes the
+answers: one that there is no memory for goes as an error with the request's id.
+
 ## Coding agents
 
 `puckc mcp` gives the commands of `puckc` and the same console to a coding agent, by the

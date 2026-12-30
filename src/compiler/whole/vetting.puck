@@ -45,6 +45,7 @@ export struct Asked {
 
 struct Shared {
   asked: Asked
+  crew: Crews.Crew
   by: ptr
   found: ptr
   count: u32
@@ -76,6 +77,8 @@ fn check_some(given: ptr) -> u32 {
   book.supply.open(&hand.kept.source)
   let clean = book.mark()
   while true bound most {
+    // What is left undone here is told of as that, so an ended check never passes for one that found nothing.
+    if not Crews.goes_on(s.crew) { break }
     let nth = atomic_add(u32, address(s.next), 1)
     if nth >= s.count { break }
     let at = asked.todo[nth] else { break }
@@ -117,7 +120,8 @@ fn check_some(given: ptr) -> u32 {
 
 /// Checks what [asked] says, on the cores of [crew], into [found], which has a place for each function of [Asked.todo].
 /// What they found lies in the [hands], one for each core, which the caller closes behind the last look. Returns
-/// `false` if the system gave no memory, so that a function is left unchecked.
+/// `false` if a function is left unchecked, since the system gave no memory or somebody ended the check
+/// ([Crews.goes_on]).
 export positional fn all(
   asked: &Asked,
   crew: Crews.Crew,
@@ -134,6 +138,7 @@ export positional fn all(
   if many == 0 or length(words) == 0 or length(found) < count { return false }
   let s = &view_from_pointer(&[Shared], address(words), 1)[0]
   s.asked = asked
+  s.crew = crew
   s.by = address(by)
   s.found = address(found)
   s.count = count

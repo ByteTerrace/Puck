@@ -1,0 +1,12 @@
+// An input gets its new name where a test gives it one too, also beside a variable with the old one.
+// puckc rename Vane.wind gust
+module Vane
+input wind: u32?
+state { turns: u32 = 0 }
+tick { if let speed = wind { turns = speed } }
+example {
+  let own = stack(State)
+  let wind: u32? = 3
+  tick(own = &own, wind = wind)
+  own.turns == 3
+}

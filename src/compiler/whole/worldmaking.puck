@@ -199,13 +199,17 @@ positional fn system(w: &Maker) -> &[Pages.System] where length(result) == 1 {
 /// Takes the file [path] with its [text]: its modules, and the worlds and nodes that it declares. The text has to stay
 /// until [close].
 export positional fn add(w: &Maker, path: [u8], text: [u8], is_asked: bool) {
-  let by = &system(&w)[0]
-  Sourcing.add(&w.program, path, text, is_asked, &by)
+  add_read(&w, path, text, u64(Files.read(source = text, asked = .tree, by = &system(&w)[0])), is_asked)
+}
+
+/// Does [add] for a file whose [text] was read into the [Files.File] at the address [at], which goes with [w] from here
+/// on.
+export positional fn add_read(w: &Maker, path: [u8], text: [u8], at: u64, is_asked: bool) {
+  Sourcing.add_read(&w.program, path, at, is_asked)
   w.room.push(&w.added, Added(path = path, text = text, is_asked = is_asked))
+  if at == 0 { return }
   // The modules of a file are all that `Sourcing` keeps, so what else it declares is found here.
-  let at = Files.read(source = text, asked = .tree, by = &by)
-  if u64(at) == 0 { return }
-  let file = &view_from_pointer(&[Files.File], at, 1)[0]
+  let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
   let tree = &file.tree
   let end = tree.node(0).next
   var id: u32 = 1

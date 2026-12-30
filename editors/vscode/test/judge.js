@@ -1,0 +1,58 @@
+// What makes a comparison count: a check that came to its end, and every text compared as it is.
+
+// What says beside the messages of a check that it did not do all of its work.
+const cut = /puckc bug|out of memory|not tried as machine code| end, for want of |not held as ARM64 code|not run both ways| ran both ways for some of |--unjudged/;
+
+// What `check` says of functions that it did not judge only since they call into a module with mistakes, which is what a
+// wrong program gets and no check that stopped.
+const left_for_mistakes = /^\d+ functions? (was|were) not judged whole for memory: .*\(\d+ called into a module with mistakes\)\./;
+
+/// Why the run `{ error, stdout, stderr }` of `check --json`, as `execFile` gives it, did not come to its end, or `null`
+/// where it did. To find mistakes is an end.
+function unended({ error, stdout, stderr }) {
+  if (error && (error.killed || error.signal || typeof error.code !== 'number')) return `the check was cut: ${error.signal ?? error.code ?? error.message}`;
+  const code = error ? error.code : 0;
+  const said = `${stdout}\n${stderr}`;
+  const lines = said.split(/\r?\n/);
+  const beside = lines.filter(line => !line.startsWith('{"code"')).join('\n').trim();
+  if (code !== 0 && code !== 1) return `the check ended with ${code}: ${beside}`;
+  if (cut.test(beside.split('\n').filter(line => !left_for_mistakes.test(line)).join('\n'))) return `the check did not do all of its work: ${beside}`;
+  let mistakes = 0;
+  for (const line of lines) {
+    if (!line.startsWith('{"code"')) continue;
+    try { if (JSON.parse(line).severity === 'error') mistakes++; } catch { return `a message of the check is cut: ${line}`; }
+  }
+  if (code === 1 && !mistakes) return `the check failed and names no mistake: ${beside || 'it said nothing'}`;
+  if (code === 0 && mistakes) return `the check names ${mistakes} mistakes and ended as if there were none`;
+  return null;
+}
+
+// What the editor and the command say of a file, a line for each message.
+const lined = diagnostics => diagnostics.filter(x => x.code !== 'X004' && x.code !== 'X011').map(x => `${x.range.start.line + 1}:${x.range.start.character + 1}-${x.range.end.line + 1}:${x.range.end.character + 1} ${x.code} ${x.message.split('\n')[0]}`);
+
+/// The files of which the editor shows something else than the check, or has not yet shown the newest text. `want` has
+/// the lines of the check by file, `shown` what was published last by file, `open` the version of each open file.
+function differences(want, shown, open) {
+  const wrong = [];
+  for (const name of new Set([...want.keys(), ...shown.keys()])) {
+    const lines = want.get(name) ?? [];
+    const one = shown.get(name);
+    const have = lined(one?.diagnostics ?? []);
+    const is_old = open.has(name) && one?.version !== open.get(name);
+    if (!is_old && [...have].sort().join('\n') === [...lines].sort().join('\n')) continue;
+    wrong.push(`${name}${is_old ? ' (an old text)' : ''}\n    shown: ${have.join('\n           ') || 'nothing'}\n    check: ${lines.join('\n           ') || 'nothing'}`);
+  }
+  return wrong;
+}
+
+// The most servers that a test has side by side.
+const servers_at_once = 2;
+
+/// Does `work(item, place)` for each of `items`, no more than `at_once` of them side by side.
+async function pooled(items, at_once, work) {
+  let next = 0;
+  const some = async () => { while (next < items.length) { const nth = next++; await work(items[nth], nth); } };
+  await Promise.all(Array.from({ length: at_once }, some));
+}
+
+module.exports = { unended, differences, servers_at_once, pooled };
