@@ -113,6 +113,16 @@ positional fn is_said(c: &Writing.Writer, f: Modules.Function, nth: u32) -> bool
   return not (f.first != nowhere and Calling.differs(&c, f, nth)) and not Opens.is_open(&c.s.desk, type)
 }
 
+// Whether [node] gives a variant that still waits for the enum parameter [type].
+positional fn waits_variant(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  if node == nowhere { return false }
+  let inner = if c.s.row(type).is.form == .maybe then c.s.row(type).is.of else type
+  if c.s.row(inner).is.form != .choice { return false }
+  let one = Typing.ungrouped(&c.s, node)
+  let kind = c.s.kind(one)
+  return (kind == .Select or kind == .Invoke or kind == .Conditional) and Calling.waits(&c, one)
+}
+
 /// How the argument for the parameter [nth] is read. One that is not read is a block, stands in front of the dot, or
 /// waits for the type.
 export positional fn wants(c: &Writing.Writer, call: &Call, nth: u32) -> Argument {
@@ -129,6 +139,10 @@ export positional fn wants(c: &Writing.Writer, call: &Call, nth: u32) -> Argumen
   // The ends of a `clamp(x)` are known with the type of its parameter.
   if not said and Calling.is_clamp(&c, one.node) { return Argument() }
   var want = if said then type else 0
+  if not said and waits_variant(&c, type, one.node) {
+    let other = Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node)
+    if other != 0 { want = other } else { return Argument() }
+  }
   // A tuple is a struct where the others say that the open type is one, and a vector else.
   if not said and one.node != nowhere and c.s.kind(Typing.ungrouped(&c.s, one.node)) == .Group {
     let other = Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node)
@@ -159,7 +173,11 @@ export positional fn takes(c: &Writing.Writer, call: &Call, nth: u32, found: Wri
   }
   let said = is_said(&c, f, nth)
   var own = if nth < call.leads then one.found else found
-  if nth >= call.leads and not said and Calling.is_clamp(&c, one.node) {
+  let defer_variant = nth >= call.leads
+      and not said
+      and waits_variant(&c, type, one.node)
+      and Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node) == 0
+  if (nth >= call.leads and not said and Calling.is_clamp(&c, one.node)) or defer_variant {
     own = Writing.Found(is = .waiting, node = one.node, written = c.draft.writes)
   }
   if nth < call.leads {
@@ -254,7 +272,11 @@ export positional fn due(c: &Writing.Writer, call: &Call, nth: u32) -> u32 {
   let own = named(&c, &call)
   let one = call.taken[nth] else { return 0 }
   let said = c.s.param_of(own, nth).type
-  var type = Opens.closed(&c.s.desk, said, c.s.types_in(call.given), call.node)
+  var type = Typing.filled(&c.s, said, c.s.types_in(call.given), call.node)
+  if type == c.s.desk.unknown {
+    call.is_right = false
+    return 0
+  }
   // What the compiler writes for a struct with an array takes its place, as a function that says it does.
   if c.s.row(said).is.form == .open { type = Typing.in_place(&c.s, type) }
   return if one.value != nowhere or c.s.row(type).is.form == .behaviour then 0 else type
@@ -322,7 +344,8 @@ export positional fn readies(c: &Writing.Writer, call: &Call, to: &Ready) -> Wri
   }
   if c.is_test and own.marks & .shades != .none { Shading.cannot_run(&c, node) }
   Calling.claims(&c, own, call.at, taken, call.given, node)
-  let type = Opens.closed(&c.s.desk, own.gives, c.s.types_in(call.given), node)
+  let type = Typing.filled(&c.s, own.gives, c.s.types_in(call.given), node)
+  if type == c.s.desk.unknown { return c.broken() }
   let known = worked_out(&c, own, taken)
   if known != 0 { return Operators.value(&c, c.amount(known, type), type) }
   let operands = stack(Lists.List(u32))

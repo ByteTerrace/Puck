@@ -9,20 +9,25 @@
 /// leaves out the first, second or third of the function's parameters that are functions. The last bit of each stands
 /// for all open types behind it too, and what hangs on a later parameter counts as asked for in any case.
 ///
-/// One walk over the steps of a function, and over all steps again for each that asks for an order.
+/// One walk over the steps of a function, and over all steps again for each that asks for an order. Where an enum holds
+/// an open type, [instances] also walks the calls to measure what it holds.
 module Comparables
 import Callorder
 import Core
+import Desks
 import Grammar
+import Growable
 import Kinds
 import Modules
+import Opens
 import Said
+import Sets
 import Types
 
 const nowhere: u32 = Core.nowhere
 
 /// What a function asks of the types that it leaves open.
-export struct Asked { compares: u64 = 0 ranks: u64 = 0 converts: u32 = 0 }
+export struct Asked { compares: u64 = 0 ranks: u64 = 0 converts: u32 = 0 payloads: u64 = 0 }
 
 // How many open types [Asked.ranks] has a bit for at each level, and how many levels there are.
 const row_bits: u32 = 16
@@ -91,10 +96,16 @@ positional fn guard_of(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
 /// What the function [of] of [m] asks, whose code is [body]. What it calls has to say its own first.
 export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, body: &Core.Body) -> Asked {
   let f = m.functions.get(of) else { return Asked() }
-  var made = Asked(compares = f.compares, ranks = f.ranks, converts = f.converts)
+  let made = stack(Asked(compares = f.compares, ranks = f.ranks, converts = f.converts, payloads = f.payloads))
   if f.opens == 0 { return made }
+  made.payloads = made.payloads | types.row(f.gives).payloads
+  for param in (f.params.view(m.params.used()) else []) {
+    made.payloads = made.payloads | types.row(param.type).payloads
+  }
+  for v in body.values { made.payloads = made.payloads | types.row(v.type).payloads }
   for k in 0..u32(length(body.steps)) {
     let step = body.step(k)
+    if step.op == .bytes_of { made.payloads = made.payloads | types.row(step.number).payloads }
     if step.op == .equal or step.op == .unequal or step.op == .hash or step.op == .rank {
       let v = body.values[body.read(step, 0)] else { continue }
       if step.op == .rank {
@@ -107,9 +118,9 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
       made.compares = made.compares | types.row(step.number).compared_opens
     } else if step.op == .call {
       let to = m.functions.get(step.number) else { continue }
-      if to.compares == 0 and to.ranks == 0 and to.converts == 0 { continue }
+      if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 { continue }
       let given = types.types(step.other)
-      made.converts = handed_on(&types, made.converts, to, given)
+      handed_on(&types, &made, to, given)
       for n in 0..length(given) {
         if to.compares & bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
         let own = open_of(&types, given[n]) else { continue }
@@ -133,7 +144,7 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     if one.is != .function { continue }
     let to = m.functions.get(one.number) else { continue }
     let given = types.types(one.types)
-    made.converts = handed_on(&types, made.converts, to, given)
+    handed_on(&types, &made, to, given)
     for n in 0..length(given) {
       if to.compares & bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
       let own = open_of(&types, given[n]) else { continue }
@@ -143,18 +154,21 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
   return made
 }
 
-// [converts] with the ids that [to] makes of the types of [given] that are left open in the caller too.
-positional fn handed_on(types: &Types.Table, converts: u32, to: Modules.Function, given: [u32]) -> u32 {
-  var made = converts
+// The ids that [to] makes and the types it puts in enum payloads, including through a struct that the caller gives.
+positional fn handed_on(types: &Types.Table, made: &Asked, to: Modules.Function, given: [u32]) {
+  if to.payloads != 0 {
+    for n in 0..length(given) {
+      if to.payloads & bit(n) != 0 { made.payloads = made.payloads | types.row(given[n]).parameters }
+    }
+  }
   let pairs = types.types(to.converts)
   for k in 0..length(pairs) / 2 {
     let n = pairs[2 * k] else { break }
     let module = pairs[2 * k + 1] else { break }
     let type = given[n] else { continue }
     let own = open_of(&types, type) else { continue }
-    if own < 1 << 32 { made = types.with_pair(made, u32(own), module) }
+    if own < 1 << 32 { made.converts = types.with_pair(made.converts, u32(own), module) }
   }
-  return made
 }
 
 // Whether [f] orders the open type number [n] where nobody hands it a rule.
@@ -230,17 +244,40 @@ export positional fn check(
 ) {
   for step in body.steps {
     for nth in 0..Callorder.runs(&types, &m, step) {
-      let number = Callorder.run_by(&body, step, nth) else { continue }
-      var to = m.functions.get(number) else { continue }
-      var given = Callorder.given_to(&body, step, nth)
-      // A function table entry closes an open callee into a row whose `whole` holds the summary.
-      if to.marks & .closed != .none and to.whole != nowhere {
-        given = to.given
-        to = m.functions.get(to.whole) else { continue }
-      }
-      if to.compares == 0 and to.ranks == 0 and to.converts == 0 { continue }
+      let call = called(&m, &body, step, nth) else { continue }
+      let to = call.to
+      let given = call.given
+      if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 { continue }
       if barred(&types, step, to, given, &tree, &book) { break }
       if lacks_one(&types, &body, step, to, nth, given, &tree, &book) { break }
+    }
+  }
+}
+
+/// Tells `R013` into [book] for each call in [body] whose arguments make an open enum in the callee too large or too
+/// deep. Call once all [instances] summaries are settled. Sets [desk.room.short] on out of memory.
+export positional fn check_instances(
+  desk: &Desks.Desk,
+  m: &Modules.Module,
+  body: &Core.Body,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+) {
+  let types = &desk.types[0] else {
+    desk.room.mark_short()
+    return
+  }
+  for step in body.steps {
+    for nth in 0..Callorder.runs(&types, &m, step) {
+      let call = called(&m, &body, step, nth) else { continue }
+      if call.to.instances == 0 { continue }
+      let fits = check_call(&desk, call, step.node)
+      if desk.room.short { return }
+      if not fits {
+        let at = tree.span(step.node)
+        book.tell(.R013, at.start, at.end, "This enum is too large to hold its tag and payloads", "", "")
+        break
+      }
     }
   }
 }
@@ -292,6 +329,18 @@ positional fn lacks_one(
   let given = types.types(given_run)
   for n in 0..length(given) {
     let type = given[n]
+    if to.payloads & bit(n) != 0 and types.row(type).traits & .kept == .none {
+      let at = tree.span(step.node)
+      book.tell(
+        .T026,
+        at.start,
+        at.end,
+        "An enum holds `{a}`, but `{b}` cannot be an enum payload",
+        open_name(&types, to, n),
+        name_of(&types, type),
+      )
+      return true
+    }
     if to.compares & bit(n) != 0 {
       if let name = types.row(type).without_equality {
         let at = tree.span(step.node)
@@ -314,4 +363,88 @@ positional fn lacks_one(
     return true
   }
   return false
+}
+
+struct Call { number: u32 to: Modules.Function given: u32 }
+
+// A function table entry closes an open callee into a row whose `whole` holds the summary.
+positional fn called(m: &Modules.Module, body: &Core.Body, step: Core.Step, nth: u32) -> Call? {
+  let number = Callorder.run_by(&body, step, nth) else { return none }
+  let to = m.functions.get(number) else { return none }
+  if to.marks & .closed != .none and to.whole != nowhere {
+    let whole = m.functions.get(to.whole) else { return none }
+    return Call(number = to.whole, to = whole, given = to.given)
+  }
+  return Call(number = number, to = to, given = Callorder.given_to(&body, step, nth))
+}
+
+positional fn remember(desk: &Desks.Desk, all: &Sets.Set(u32), type: u32) {
+  if desk.row(type).payloads == 0 or desk.room.short { return }
+  if Growable.add(to = &all, key = type, from = &desk.room.from) == none { desk.room.mark_short() }
+}
+
+/// A bit says whether an enum must hold a type, but not how many times. Keep the open types that need measuring until a
+/// call supplies the missing arguments, even where the only use is a `size` inside a body.
+export positional fn instances(
+  desk: &Desks.Desk,
+  m: &Modules.Module,
+  f: Modules.Function,
+  body: &Core.Body,
+  group: [u32],
+) -> u32 {
+  if f.opens == 0 { return 0 }
+  let types = &desk.types[0] else { desk.room.mark_short() return 0 }
+  let all = stack(Sets.Set(u32))
+  // Keep the order on a second walk around a cycle.
+  for type in types.types(f.instances) { remember(&desk, &all, type) }
+  remember(&desk, &all, f.gives)
+  for param in (f.params.view(m.params.used()) else []) { remember(&desk, &all, param.type) }
+  for v in body.values { remember(&desk, &all, v.type) }
+  for step in body.steps {
+    if step.op == .bytes_of { remember(&desk, &all, step.number) }
+    for nth in 0..Callorder.runs(&types, &m, step) {
+      let call = called(&m, &body, step, nth) else { continue }
+      if call.to.instances == 0 { continue }
+      pass_call(&desk, &all, call, step.node, group)
+      if desk.room.short { return 0 }
+    }
+  }
+  let run = desk.list_of(all.used())
+  if run == 0 and not all.is_empty() { desk.room.mark_short() }
+  return run
+}
+
+// Whether a call in the same cycle wraps an open type inside another type, which `Cycles` already refuses (`E004`).
+positional fn grows_in_cycle(desk: &Desks.Desk, call: Call, given: [u32], group: [u32]) -> bool {
+  if not any(for at in group { at == call.number }) { return false }
+  return any(for g in given {
+    let row = desk.row(g)
+    row.is.form != .open and row.traits & .open != .none
+  })
+}
+
+// Pass what still needs measuring on to callers of an open function. Calls that overflow are told once in [check].
+positional fn pass_call(desk: &Desks.Desk, all: &Sets.Set(u32), call: Call, node: u32, group: [u32]) {
+  let given = desk.types_in(call.given)
+  if grows_in_cycle(&desk, call, given, group) { return }
+  for type in desk.types_in(call.to.instances) {
+    let made = Opens.closed(&desk, type, given, node)
+    if desk.room.short { return }
+    let row = desk.row(made)
+    if made == 0 or made == desk.unknown or row.has_large_enum or row.deep > Types.most_deep { continue }
+    remember(&desk, &all, made)
+  }
+}
+
+// Whether every open enum instance of [call] fits once filled with its arguments. Returns `true` on OOM so the caller
+// checks [desk.room.short] without telling a spurious R013.
+positional fn check_call(desk: &Desks.Desk, call: Call, node: u32) -> bool {
+  let given = desk.types_in(call.given)
+  for type in desk.types_in(call.to.instances) {
+    let made = Opens.closed(&desk, type, given, node)
+    if desk.room.short { return true }
+    let row = desk.row(made)
+    if made == 0 or made == desk.unknown or row.has_large_enum or row.deep > Types.most_deep { return false }
+  }
+  return true
 }

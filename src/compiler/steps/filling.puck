@@ -184,7 +184,8 @@ positional fn remakes(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, at:
   if open == 0 or types.row(open).traits & .open == .none { return }
   // What is made as an id of an open type is of its one number already, which is all that the type that fills it has.
   let is = types.row(open).is
-  if is.form == .open and is.marks & .id != .none { return }
+  // A variant takes the id itself, so it still needs the atom of that id.
+  if own.op == .make and is.form == .open and is.marks & .id != .none { return }
   let all = stack(Lists.List(u32))
   for k in 0..own.operands.count {
     let v = w.operands.get(i64(own.operands.at) + k) else nowhere

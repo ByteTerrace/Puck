@@ -139,12 +139,8 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
   let mark = d.begin_whole(from, at)
   let code = copied(&c)
   // A constant has no function left for the checks of calls once its value is known.
-  let calls = any(for step in d.steps.used() where step.op == .call and step.other != 0 {
-    any(for given in c.s.types_in(step.other) { c.s.row(given).without_equality != none })
-  })
-  let hands = any(for one in d.handed.used() where one.is == .function {
-    any(for given in c.s.types_in(one.types) { c.s.row(given).without_equality != none })
-  })
+  let calls = any(for step in d.steps.used() { step.op == .call and step.other != 0 })
+  let hands = any(for one in d.handed.used() { one.is == .function and one.types != 0 })
   if calls or hands { c.s.kept.push(&c.s.constant_calls, code) }
   d.end_whole(mark)
   c.s.kept.push(&c.s.wanted, Subjects.Wanted(code = code, type = type, node = node))
@@ -665,7 +661,21 @@ positional fn seat(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: 
   let to = Typing.said(&c.s, type, .constant)
   if not c.s.is_known(to) { return false }
   let args = c.s.part(node, 1)
-  let of = if c.s.count(args) == 1 then Typing.type_in(&c.s, c.s.first(c.s.first(args))) else 0
+  var of: u32 = 0
+  if c.s.count(args) == 1 {
+    let arg = c.s.first(c.s.first(args))
+    if c.s.kind(arg) == .Invoke {
+      let named = Typing.declared_by(&c.s, arg)
+      if named.type != 0 {
+        of = Typing.given_in(&c.s, arg, c.s.part(arg, 1), named)
+        if not c.s.is_known(of) { return false }
+      }
+    }
+    if of == 0 {
+      of = Typing.type_in(&c.s, arg)
+      if of != 0 and not c.s.is_known(Typing.alone(&c.s, arg, of)) { return false }
+    }
+  }
   let byte = c.s.plain(.u8)
   let is = c.s.row(to).is
   let digest = stack([u8; 32])

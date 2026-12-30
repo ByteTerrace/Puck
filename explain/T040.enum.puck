@@ -1,0 +1,2 @@
+module Answers
+enum Found { there(u32) gone } where T in any  // says T040

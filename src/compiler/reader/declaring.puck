@@ -38,16 +38,45 @@ export positional fn type(c: &Writing.Writer, at: u32) {
   Reckoning.begin(&c)
   let row = stack(own)
   row.state = .broken
-  let type = match own.sort {
-    record { record(&c, &row) }
+  let node = own.node
+  if own.sort == .record or own.sort == .choice {
+    if row.lanes == 0 {
+      row.opens = Opening.begin(&c.s, node)
+    } else {
+      Opening.give(&c.s, c.s.run(Families.word_of(&c.s, c.s.child(node, .Where))), .lanes, row.lanes)
+    }
+  }
+  let name = if own.lanes == 0 then own.name
+      else c.s.run(c.s.kept.joined([c.s.text(own.name), "(", c.s.kept.decimal(own.lanes), ")"]))
+  let made = match own.sort {
+    record { record(&c, &row, name) }
     state { state(&c, &row) }
-    choice, flags { choice(&c, &row) }
+    choice, flags { choice(&c, &row, name) }
     id { id_type(&c, row.node, row.name) }
   }
   Opening.end(&c.s)
   // It is read again when what it wants has run.
   if c.s.wanted.count != 0 { return }
+  let type = Typing.measured(&c.s, made, node)
   if type != 0 and c.s.is_known(type) and own.state != .broken {
+    for open in c.s.types_in(row.opens) {
+      let is_used = any(for one in c.s.parts(type) {
+        c.s.holds(one.type, open)
+            or (one.by != 0 and c.s.holds(one.by, open))
+            or (one.bits != 0 and c.s.holds(one.bits, open))
+      })
+      if is_used { continue }
+      c.s.tell(
+        .T040,
+        c.s.child(node, .Where),
+        if own.sort == .choice
+            then "No payload uses this parameter\nhelp: Use it in a payload type or remove it.\nplaceholder: "
+            else "No member uses this parameter\nhelp: Use it in a member type or remove it.\nplaceholder: ",
+        "",
+        "",
+      )
+      break
+    }
     row.type = type
     row.state = .known
   }
@@ -90,13 +119,8 @@ positional fn id_type(c: &Writing.Writer, node: u32, name: u32) -> u32 {
 
 // ---- Structs
 
-positional fn record(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
+positional fn record(c: &Writing.Writer, own: &Modules.Declared, name: u32) -> u32 {
   let node = own.node
-  if own.lanes == 0 {
-    own.opens = Opening.begin(&c.s, node)
-  } else {
-    Opening.give(&c.s, c.s.run(Families.word_of(&c.s, c.s.child(node, .Where))), .lanes, own.lanes)
-  }
   let parts = stack(Lists.List(Types.Part))
   let is_right = members(&c, node, .Member, &parts)
   let has_script = any(for one in c.s.m.scripts.used() { one.of == own.name })
@@ -116,24 +140,6 @@ positional fn record(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     )
   }
   if not is_right or not Scripting.members(&c, own.name, node, &parts) { return 0 }
-  for open in c.s.types_in(own.opens) {
-    let is_used = any(for one in parts.used() {
-      c.s.holds(one.type, open)
-          or (one.by != 0 and c.s.holds(one.by, open))
-          or (one.bits != 0 and c.s.holds(one.bits, open))
-    })
-    if is_used { continue }
-    c.s.tell(
-      .T040,
-      c.s.child(node, .Where),
-      "No member uses this parameter\nhelp: Use it in a member type or remove it.\nplaceholder: ",
-      "",
-      "",
-    )
-    break
-  }
-  let name = if own.lanes == 0 then own.name
-      else c.s.run(c.s.kept.joined([c.s.text(own.name), "(", c.s.kept.decimal(own.lanes), ")"]))
   var marks: Types.Marks = if own.is_positional then .positional else .none
   if c.s.tree.without_at(node) != none { marks = marks | .without_equality }
   return entered(&c, own, name, parts.used(), marks)
@@ -507,11 +513,15 @@ positional fn nested_unsaid(c: &Writing.Writer, type: u32) -> bool depth Desks.m
 
 // ---- Enums
 
-positional fn choice(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
+positional fn choice(c: &Writing.Writer, own: &Modules.Declared, name: u32) -> u32 {
   let node = own.node
   let is_set = own.sort == .flags
   let first = c.s.first(node)
-  let counts = first != nowhere and c.s.kind(first) != .EnumValue and c.s.kind(first) != .Retired
+  let fact = c.s.child(node, .Fact)
+  if fact != nowhere {
+    c.s.tell(.T040, fact, "An enum has no members for a fact\nhelp: Give a range in the payload type.", "", "")
+  }
+  let counts = first != nowhere and Typing.is_type(c.s.kind(first))
   var kind = c.s.plain(.u8)
   if counts {
     kind = Typing.said(&c.s, first, .said)
@@ -573,7 +583,9 @@ positional fn choice(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     form = .choice,
     kind = c.s.row(kind).is.kind,
     marks = if is_set then .set else if counts then .numbered else .none,
-    name = own.name,
+    name = name,
+    given = own.opens,
+    count = own.lanes,
     home = c.s.m.name,
     parts = types.enter_parts(all.used()),
     retired = types.enter_parts(gone.used()),
@@ -650,35 +662,24 @@ positional fn holding(c: &Writing.Writer, node: u32, own: Types.Part) -> Types.P
     return made
   }
   if row.traits & .kept == .none {
-    unheld(&c, first, made.type)
+    Typing.unheld(&c.s, first, made.type)
     made.number = 0
     return made
   }
   if row.traits & .begins != .none { made.begins = 1 }
   let value = c.s.after(node, first)
   if value == nowhere or c.s.kind(value) == .Lineage { return made }
-  made.start = Reckoning.start(&c, value, made.type)
   made.begins = 1
+  if row.is.form == .plain and Typing.names_open(&c.s, value) {
+    let open = Typing.amount(&c.s, value)
+    return if open == 0 then made else begins_by(&c, value, made, open)
+  }
+  if row.is.by != 0 and not fits_all(&c, value, made.type) {
+    c.s.tell(.R015, value, "This default may fall outside the payload range", "", "")
+    return made
+  }
+  made.start = Reckoning.start(&c, value, made.type)
   return made
-}
-
-positional fn unheld(c: &Writing.Writer, node: u32, of: u32) {
-  let row = c.s.row(of)
-  let what = if row.traits & .holds_view != .none then "A view"
-      else if row.traits & .addressed != .none then "An address"
-      else if row.traits & .floating != .none then "A `float32`"
-      else if row.is.form == .array then "An array"
-      else c.s.kept.joined(["`", Typing.told(&c.s, of), "`"])
-  c.s.tell(
-    .T026,
-    node,
-    "{a} cannot be an enum payload\nhelp: {b}\nplaceholder: u32",
-    what,
-    if row.traits & .holds_view != .none then "Store an index into the data."
-        else if row.traits & .addressed != .none then "Store an index or, in a raw module, a `u64`."
-        else if row.traits & .floating != .none then "Use `fixed64`."
-        else "Store an index into the data.",
-  )
 }
 
 // Whether the variant [one] has the name or the number of another, which is told.

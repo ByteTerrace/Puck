@@ -707,6 +707,7 @@ const rules: [[u8]; Code] = [
   T038 = "Converting between an enum and an integer requires a numbered enum.",
   T039 = "Specify the type of a decimal, vector, binding or operand when the context leaves it open.",
   T040 = """
+  enum: A type or number that an enum leaves open must occur in a payload.
   family: A `where` clause names a known group of types or number of lanes for each type parameter.
   number: A type is written with all that it takes, in the order of its `where`: a type for `T in ...`, and a constant or a number left open for `N in 1..=64`.
   raw: A function that leaves a type or a number open has its code made by each caller, so one of a `raw` module is for `raw` modules. One with a version for each type of a list is exported by no `raw` module.

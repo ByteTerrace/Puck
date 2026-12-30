@@ -106,11 +106,14 @@ export positional fn stamp(
   digest(&c, &all, text.used())
   // What the summaries say of each function, which proofs and checks of its callers know of a call.
   let said = stack(Lists.List(u8))
+  let read = stack(Read)
   for f in c.s.m.functions.used() {
     put(&c, &said, u64(u8(f.effect)))
     put(&c, &said, f.compares)
     put(&c, &said, f.ranks)
     put_converts(&c, &said, f.converts)
+    put(&c, &said, f.payloads)
+    put_types(&c, &read, &said, f.instances)
     put(&c, &said, f.again)
     put(&c, &said, f.unsure)
     put(&c, &said, u64(f.keeps.count))
@@ -329,6 +332,7 @@ positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
   own.claims.at = 0
   own.ends.at = 0
   own.converts = 0
+  own.instances = 0
   own.falls.at = 0
   // Of the cycles only counts whether a function lies on one, and whether on the same one.
   own.cycle = if f.cycle == 0 then 0 else if f.cycle == around then 1 else if f.cycle == nowhere then nowhere else 2
@@ -345,11 +349,7 @@ positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
   let runs = stack([f.home, f.too_deep, f.too_many, f.library, f.symbol, f.version, f.owner_read])
   for run in runs { put_text(&c, &to, c.s.text(run)) }
   for type in stack([f.gives, f.said, f.formula]) { put_text(&c, &to, type_digest(&c, &r, type)) }
-  for run in stack([f.opens, f.given]) {
-    let types = c.s.types_in(run)
-    put(&c, &to, length(types))
-    for one in types { put_text(&c, &to, type_digest(&c, &r, one)) }
-  }
+  for run in stack([f.opens, f.given, f.instances]) { put_types(&c, &r, &to, run) }
   put_converts(&c, &to, f.converts)
   if f.chooses != nowhere { put_constant(&c, &r, &to, f.chooses) }
   for k in 0..f.params.count {
@@ -418,11 +418,7 @@ positional fn put_named(
     }
     constant { put_constant(&c, &r, &to, number) }
     type { put_text(&c, &to, type_digest(&c, &r, number)) }
-    types {
-      let types = c.s.types_in(number)
-      put(&c, &to, length(types))
-      for one in types { put_text(&c, &to, type_digest(&c, &r, one)) }
-    }
+    types { put_types(&c, &r, &to, number) }
     text { put_text(&c, &to, c.s.text(number)) }
     node {
       let from: u32 = wrap(number - f.node)
@@ -538,4 +534,11 @@ export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, name: 
     from = (from + 8)
   }
   return true
+}
+
+// A run has a different number in another process. Its length and the digests of the types identify it there too.
+positional fn put_types(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), run: u32) {
+  let types = c.s.types_in(run)
+  put(&c, &to, length(types))
+  for one in types { put_text(&c, &to, type_digest(&c, &r, one)) }
 }

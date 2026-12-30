@@ -95,6 +95,7 @@ in front of an item, and a name everywhere else.
 | `f(1, 2)` | `f(a = 1, b = 2)`, in the order of the declaration. The one before the dot and a last single one go without |
 | `struct S { a: u32, b: u32 }`, `S { a: 1 }` | members without commas, `S(a = 1, b = 2)` |
 | struct without equality or hashing | `struct S without == { a: u32 }` |
+| an enum with a type parameter | `enum Found { there(T) gone } where T in any`, then `Found.there(7u32)` or `let x: Found(u32) = .gone` ([a type left open](lang.md#a-type-left-open)) |
 | `[]T`, `Vec<T>`, `&mut T` | `[T]` to read, `&[T]` to write, `&T` for one thing to change |
 | `List<u32>` | `Lists.List(u32)` |
 | `template<class T, int N>`, `[T; N]` by a const generic | `struct Queue { items: [T; N] } where T in any, N in 1..=4096`, then `Queue(Order, 32)` ([numbers that types take](lang.md#a-number-that-a-type-takes)) |

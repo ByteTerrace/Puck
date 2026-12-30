@@ -1,0 +1,17 @@
+// puckc edit --edits cases/edited-with/open-enum.txt
+// puckc rename Answers.Found Result
+// puckc move Answers.Result Values
+// puckc change Uses.get "(answer: Values.Result(u32), fallback: u32 = 5)"
+module Answers
+export enum Found { there(T) gone } where T in any
+
+module Values
+
+module Uses
+fn get(answer: Answers.Found(u32)) -> u32 {
+  return match answer {
+    there(n) { n }
+    gone { 0 }
+  }
+}
+example { get(answer = .there(7)) == 7 }

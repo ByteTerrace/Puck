@@ -810,6 +810,8 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
   if is_record(it.form) and it.form != .given {
     beside = (it.marks & by_order) | (if length(it.facts) != 0 then with_facts else 0)
   }
+  // The same bit on an enum announces its arguments. Plain enums end at the retired variants.
+  if it.form == .named and length(it.given) != 0 { beside = by_order }
   if it.form == .number or it.form == .ranged { beside = it.marks & (is_secret | follows) }
   let first = p.byte(u32(it.form) | beside)
   let marked = first >= by_order
@@ -845,6 +847,7 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.called = p.string(it.called)
       it.variants = some_variants(&p, it.marks >= holds_values, it.variants, types)
       it.retired = some_variants(&p, false, it.retired, types)
+      if marked { it.given = some_of(&p, it.given, clamp(length(types))) }
     }
     array, table {
       it.of = p.word(it.of)
@@ -905,7 +908,12 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
     }
   }
   let is_number = it.form == .number or it.form == .ranged
-  if marked and not is_number and not (is_record(it.form) and it.form != .given) { spoil(&p) }
+  if marked
+      and not is_number
+      and not (it.form == .named and first & with_facts == 0)
+      and not (is_record(it.form) and it.form != .given) {
+    spoil(&p)
+  }
   // Whoever has no such type has it at 0, which is there unless this is the first.
   need(&p, it.of < max(length(types), 1))
   if not p.is_whole() { return }
@@ -998,6 +1006,34 @@ positional fn some_constants(p: &Pens.Pen, it: [Constant], count: u32) -> [Const
 
 /// Writes [it] whole, or reads it whole. Returns `false` if there is no room, or if what is read is no interface.
 export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool { return pass_types(&p, &it) and pass_rest(&p, &it) }
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let types = stack([Type; 2])
+  types[0].form = .number
+  types[0].kind = 2
+  types[0].count = 1
+  types[1].form = .named
+  types[1].name = "Found"
+  types[1].kind = 2
+  types[1].marks = holds_values
+  types[1].given = stack([0u32])
+  types[1].variants = stack([
+    Variant(name = "there", number = 0, type = 1, lanes = stack([0u256])),
+    Variant(name = "gone", number = 1)
+  ])
+  let it = stack(Interface)
+  it.types = types
+  let p = stack(Pens.Pen)
+  p.write(&arena.source)
+  pass(&p, &it)
+  let back = stack(Interface)
+  let r = stack(Pens.Pen)
+  r.read(p.text.used(), &arena.source)
+  pass(&r, &back)
+  let found = back.types[1] else { return false }
+  found.given == [0u32] and found.bytes == 2 and length(found.variants) == 2
+}
 
 // Passes [it] up to its types.
 positional fn pass_types(p: &Pens.Pen, it: &Interface) -> bool {
