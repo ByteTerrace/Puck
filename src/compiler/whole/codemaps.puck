@@ -84,23 +84,6 @@ export struct Asked {
   page: Excerpts.Page
 }
 
-// Which of the places [offsets] comes first from [at] on, or how many there are.
-positional fn first_from(offsets: [u32], at: u32) -> u64 {
-  var low: u64 = 0
-  var high = length(offsets)
-  while low < high bound 64 {
-    let middle = low + (high - low) / 2
-    if offsets[middle] < at { low = middle + 1 } else { high = middle }
-  }
-  return low
-}
-
-example {
-  let some = stack([3u32, 5, 9])
-  first_from(some, 0) == 0 and first_from(some, 5) == 1 and first_from(some, 6) == 2 and first_from(some, 10) == 3
-  first_from([], 1) == 0
-}
-
 // Where a step was written.
 struct Written { path: [u8] line: u32 text: [u8] }
 
@@ -132,8 +115,9 @@ export positional fn answer(a: &Asked, map: Map, p: &Sourcing.Program, name: [u8
   one.is_answered = true
   let room = &view_from_pointer(&[Supplies.Supply], a.room, 1)[0]
   for placed in map.functions {
-    let from = first_from(one.offsets, placed.offset)
-    let end = first_from(one.offsets, sat(placed.offset + placed.bytes))
+    let past = sat(placed.offset + placed.bytes)
+    let from = Views.partition_point(items = one.offsets, before = (it) { it < placed.offset })
+    let end = Views.partition_point(items = one.offsets, before = (it) { it < past })
     if from >= end { continue }
     let plain = stack(Texts.Cursor(rest = placed.name))
     let is_dotted = any(for c in plain.read_part('\'') { c == '.' })
