@@ -372,7 +372,8 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
   let count = c.ins.count
   let had: &[Lir.Ins] = room.copy(c.ins.used())
   let refs: &[u32] = room.zeros(c.labels)
-  let now: &[u32] = room.zeros((u64(count) + 1))
+  let now: &[u32] = room.zeros(count)
+  let last: &[u32] = room.zeros(count)
   if room.short { return }
   for i in had { if i.op == .jump or i.op == .jcc { counts(&refs, i.label) } }
   for at in c.ways.used() { counts(&refs, at) }
@@ -419,12 +420,14 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
     if ended[side] {
       if i.op == .jump or i.op == .jcc { drops(&refs, i.label) }
       room.push(&c.ins, Lir.Ins(cold = i.cold, statement = i.statement))
-      continue
+    } else {
+      room.push(&c.ins, i)
+      if ends(i.op) { ended[side] = true }
     }
-    room.push(&c.ins, i)
-    if ends(i.op) { ended[side] = true }
+    // Behind the moves that a jump takes along: it can be the way back of a loop, which that has to hold.
+    last[n] = sat(c.ins.count - 1) else { break }
   }
-  c.move_loops(now)
+  c.move_loops(now, last)
 }
 
 positional fn counts(refs: &[u32], at: u32) {
@@ -573,9 +576,12 @@ positional fn goes_on() -> Ways {
   return ways(&c, head)
 }
 
+// The ways of a loop, and what its last instruction does.
+struct SentOn { ways: Ways end: Lir.Op }
+
 // A loop whose way back is sent past the question at the head, as it gives the value that is asked there. Behind it a
 // side of the body jumps to the end of the turn, where what it asks is known and the loop goes round: the step is made.
-positional fn sent_on() -> Ways {
+positional fn sent_on() -> SentOn {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 17]))
   let room = stack(Supplies.Supply)
@@ -606,7 +612,7 @@ positional fn sent_on() -> Ways {
   c.jump(&room, join)
   c.close_loop(loop)
   take(&c, &room)
-  return ways(&c, head)
+  return SentOn(ways = ways(&c, head), end = ins(&c, c.loop_of(loop).end).op)
 }
 
 // The side with 1 goes to the head and takes the step along, and the side with 0 leaves without it.
@@ -634,7 +640,9 @@ example {
 
 example {
   let made = sent_on()
-  made.stepped == 1 and made.home == 0
+  made.ways.stepped == 1 and made.ways.home == 0
+  // The jump that goes back stands behind the moves that it takes along, and in the loop.
+  made.end == .jump
 }
 
 // The number that [value] has at the return to which the code runs from [label] on, if a move gives it one on the way.
