@@ -393,7 +393,7 @@ positional fn tried(
     let _ = Examining.go(&s, &h, crew, &told, host, &by, .plain)
   }
   for k in 0..length(s.written.left) {
-    if not s.written.left[k] { continue }
+    if not (s.written.left[k] else false) { continue }
     let one = s.all.get(k) else { break }
     h.program.room.push(&left, one)
   }
