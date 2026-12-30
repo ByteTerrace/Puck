@@ -352,15 +352,18 @@ export positional fn parse(command: Command, shared: [Option], words: [[u8]], to
       return .help
     }
   }
-  if length(words) > most_words { return refuses(&why, .too_many_words, command.name, "") }
+  // Where the words of the command end: what it forwards is not read, and so not counted.
+  var end = length(words)
+  if command.forwards { end = first_position(for word in words where word == "--") else length(words) }
+  if end > most_words { return refuses(&why, .too_many_words, command.name, "") }
   if length(command.options) + length(shared) > most_options {
     return refuses(&why, .too_many_options, command.name, "")
   }
   var operands: u32 = 0
   var ended = false
   var is_value = false
-  var end = length(words)
   for k in 0..most_words {
+    if k >= end { break }
     let word = words[k] else { break }
     if is_value {
       is_value = false
@@ -368,10 +371,6 @@ export positional fn parse(command: Command, shared: [Option], words: [[u8]], to
     }
     let here = u16(k)
     if word == "--" and not ended {
-      if command.forwards {
-        end = k
-        break
-      }
       ended = true
       to.roles[k] = .end_of_options
       continue
@@ -959,15 +958,23 @@ fn reads_left_out() -> bool {
   return Texts.find(text = page.written() else "", part = "  --run [<program>]\n") != none
 }
 
-// A command reads [most_words] words and no more.
+// A command reads [most_words] words and no more. What it forwards is not read, so it is not counted.
 fn holds_words() -> bool {
-  let many = stack([[u8]; 1024])
-  for i in 0..1024 { many[i] = "a" }
+  let many = stack([[u8]; 1030])
+  for i in 0..1030 { many[i] = "a" }
   let command = stack(Command())
   let to = stack(Parsed)
   let why = stack(Problem)
   if parse(command, [], many[0..1023], &to, &why) != .read or to.operands != 1023 { return false }
-  return parse(command, [], many[0..1024], &to, &why) == .refused and why.fault == .too_many_words
+  if parse(command, [], many[0..1024], &to, &why) != .refused or why.fault != .too_many_words { return false }
+  let other = stack(Command(forwards = true))
+  // The `--` may stand right behind the last word that is read, and no further.
+  many[1023] = "--"
+  if parse(other, [], many[0..1030], &to, &why) != .read or to.operands != 1023 { return false }
+  if length(to.words) != 1023 or length(to.forwarded) != 6 { return false }
+  many[1023] = "a"
+  many[1024] = "--"
+  return parse(other, [], many[0..1030], &to, &why) == .refused and why.fault == .too_many_words
 }
 
 // The name of a pair takes [most_name] bytes and no more.
