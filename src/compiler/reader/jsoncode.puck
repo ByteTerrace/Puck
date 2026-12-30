@@ -719,8 +719,7 @@ positional fn read_into(
 
 // Whether JsonCodecs has the function [name].
 positional fn is_codec(c: &Writing.Writer, name: [u8]) -> bool {
-  let at = c.s.module_named(c.s.run(Relied.json_codecs))
-  return at != nowhere and Calling.function_of(&c, at, name) != nowhere
+  return Calling.function_of(&c, c.s.run(Relied.json_codecs), name) != nowhere
 }
 
 // The front of a call of [name] with the reader or writer [of] as its first argument: a function of JsonCodecs, or else
