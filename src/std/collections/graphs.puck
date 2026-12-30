@@ -295,7 +295,7 @@ workload(seed: u64, count: u32 in 1..=sampled, start: u32 in 0..sampled) {
 
 /// Returns a shortest path including both endpoints, an empty view if unreachable or `none` on resource failure. When
 /// [start] equals [goal], searches for the shortest nonempty cycle and includes the starting vertex twice. A self-loop
-/// therefore gives two equal entries.
+/// therefore returns two equal entries.
 ///
 /// Breadth-first search visits vertices in discovery order and follows outgoing edges in stored order. The first path
 /// found wins ties.
@@ -562,7 +562,8 @@ fn label(of: &Graph, numbers: &[u32], nodes: &[Node]) -> u32? {
     }
   }
   // Only now can we overwrite destinations still needed by later roots.
-  for k in 0..n { numbers[k] = nodes[k].next else { return none } }
+  let out = numbers[0..n] else { return none }
+  for k in 0..n { out[k] = nodes[k].next }
   return count
 }
 
@@ -641,17 +642,26 @@ example {
   graph.postorder(from = &few.source) == none and graph.shortest_path(start = 0, goal = 1, from = &few.source) == none
 }
 
-// The last vertex reaches the root. The middle vertex must pass that low link up to the root.
+// The last vertex reaches the root. The middle vertex must pass that low link up to the root, the SCC loop must pop
+// all `n` vertices even when vertex 0 has outdegree 2, and the second outgoing edge of a vertex must be examined.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))
-  let edges = stack([Edge(from = 0, to = 1), Edge(from = 1, to = 2), Edge(from = 2, to = 0)])
+  let edges = stack([Edge(from = 0, to = 1), Edge(from = 1, to = 2), Edge(from = 2, to = 0), Edge(from = 0, to = 2)])
   let graph = stack(Graph)
   graph.build(edges = edges, count = 3, from = &arena.source)
   let labels = stack([7u32, 7, 7, 7])
   graph.cycles(numbers = labels, from = &arena.source) == 1
   labels == stack([1u32, 1, 1, 7])
-  (graph.shortest_path(start = 0, goal = 0, from = &arena.source) else []) == stack([0u32, 1, 2, 0])
+  (graph.shortest_path(start = 0, goal = 0, from = &arena.source) else []) == stack([0u32, 2, 0])
+  let second = stack(Graph)
+  second.build(
+    edges = stack([Edge(from = 0, to = 2), Edge(from = 0, to = 1), Edge(from = 1, to = 0)]),
+    count = 3,
+    from = &arena.source,
+  )
+  second.cycles(numbers = labels, from = &arena.source) == 1
+  labels == stack([1u32, 1, 0, 7])
 }
 
 // Writing vertex 0's label too soon would erase vertex 1's self-loop.
@@ -675,8 +685,8 @@ workload(seed: u64, count: u32 in 1..=sampled) {
   cycles(of = &graph, numbers = stack([u32; sampled]), from = &arena.source)
 }
 
-// Kahn (1962). Once the last incoming edge is removed, the count is dead. Reuse it to link the ready vertices in
-// FIFO order. This keeps the queue in one word per vertex even when the result overlaps unread destinations.
+// Kahn (1962). [into] counts for each vertex the edges from vertices that are not yet in [queue], and the queue is
+// also the result, so each vertex appears in it once. Nothing is written to it before the counts are complete.
 fn line_up(of: &Graph, queue: &[u32], into: &[u32]) -> bool? {
   let n: u32 = length(into) else { return none }
   for k in 0..n {
@@ -685,45 +695,31 @@ fn line_up(of: &Graph, queue: &[u32], into: &[u32]) -> bool? {
       into[end] = had + 1 else { return none }
     }
   }
-  var first: u32? = none
-  var tail: u32 = 0
+  var count: u64 = 0
   for k in 0..n {
     if into[k] != 0 { continue }
-    if first == none { first = k } else { into[tail] = k else { return none } }
-    tail = k
+    queue[count] = k else { break }
+    count += 1
   }
-  let start = first else { return false }
-  var at = start
   for head in 0..n {
+    if head >= count { break }
+    let at = queue[head] else { break }
     for end in of.outgoing(at) {
       let had = into[end] else { continue }
-      // Each edge was counted, so its destination cannot be in the queue yet.
-      if had == 1 {
-        into[tail] = end else { return none }
-        tail = end
-      } else {
-        into[end] = had - 1 else { return none }
-      }
+      // Each edge that is met here was counted.
+      into[end] = had - 1 else { continue }
+      if had != 1 { continue }
+      queue[count] = end else { break }
+      count += 1
     }
-    if at == tail {
-      if head + 1 != n { return false }
-      break
-    }
-    at = into[at] else { return none }
   }
-  at = start
-  for k in 0..n {
-    queue[k] = at else { return none }
-    if at == tail { break }
-    at = into[at] else { return none }
-  }
-  return true
+  return count == n
 }
 
-/// Writes a topological order to [to], sources first, and returns `true` for an acyclic graph. Each source precedes its
-/// destinations, whereas [postorder] puts destinations first. A cycle, including a self-loop, returns `false`. Discard
-/// the first `n` elements then, where `n` is the vertex count. These elements can overlap [Graph.ends]. Extra elements
-/// stay unchanged.
+/// Writes a topological order to nonoverlapping [to], sources first, and returns `true` for an acyclic graph. Each
+/// source precedes its destinations, whereas [postorder] puts destinations first. A cycle, including a self-loop,
+/// returns `false`. Discard the first `n` elements then, where `n` is the vertex count. [to] must not overlap
+/// [Graph.ends]. Extra elements stay unchanged.
 ///
 /// Vertices with no incoming edges enter the queue in ascending order. Process each queued vertex in queue order,
 /// appending each destination as its last incoming edge is processed, in stored edge order.
@@ -772,16 +768,6 @@ example {
   let line = stack([7u32, 7, 7])
   graph.topological_order(to = line, from = &arena.source) == false
   line[2] == 7
-}
-
-// Writing the first source too soon would turn 0 -> 1 into a self-loop.
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 16]))
-  let ends = stack([1u32, 9])
-  let graph = stack(Graph(ways = stack([Spans.Span(count = 1), Spans.Span()]), ends = ends))
-  graph.topological_order(to = ends, from = &arena.source) == true
-  ends == stack([0u32, 1])
 }
 
 // Each edge leads to one of the next two vertices, so there is an order to find.
@@ -862,11 +848,17 @@ example {
   // Only the second source can reach 2. A gap in the queue would read vertex 0, which has no distance.
   graph.distances(starts = stack([5u32, 1]), to = far, from = &arena.source)
   far[0] == none and far[1] == 0 and far[2] == 1 and far[3] == 2 and far[4] == none and far[5] == 0
+  // Where no start names a vertex, clear every slot including vertex 0 and allocate nothing.
+  far[0] = 0
   graph.distances(starts = stack([6u32]), to = far, from = &bare.source)
   all(for one in far[0..6] { one == none })
-  // Where no start names a vertex, nothing is searched and nothing taken.
   graph.distances(starts = starts[3..], to = far, from = &bare.source)
   all(for one in far[0..6] { one == none }) and far[6] == 7
+  // Duplicate starts must enter the queue once so a full reachable chain still fits in `n` slots.
+  let chain = stack(Graph)
+  chain.build(edges = edges[0..3], count = 4, from = &arena.source)
+  chain.distances(starts = stack([0u32, 0, 0]), to = far, from = &arena.source)
+  far[0] == 0 and far[1] == 1 and far[2] == 2 and far[3] == 3
 }
 
 // A graph without vertices through every operation.

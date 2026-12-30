@@ -205,7 +205,7 @@ example {
 
 /// Packs one symbol as [pack_symbol] does, or returns `none` if it cannot be packed, reusing [of] to avoid scanning the
 /// entire table for each symbol. Pass the result of [known_of] for the same unchanged [table] and [symbols]. A table of
-/// another size than [of] records gives `none`, as does an entry of this symbol that [of] rules out. A change to
+/// another size than [of] records returns `none`, as does an entry of this symbol that [of] rules out. A change to
 /// another symbol's entries is not seen.
 export fn pack_known(
   of: Known,
