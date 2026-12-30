@@ -1,0 +1,81 @@
+/// A whole number goes where a fixed-point one is due if its range fits: a `unit64` holds -2 to 1, a `fixed32` ±32767
+/// and a `fixed64` ±(2^47 − 1). Each way to such a place asks it: a sum, a write, a name, a lane and a constant.
+module Sum
+// says R001 placeholder
+fn f(u: unit64, n: u32) -> unit64 { return u + n }
+module Extreme
+// says R001 placeholder
+fn f(u: unit64, n: u32) -> unit64 { return min(u, n) }
+module Below
+// says R001 placeholder
+fn f(n: i64 in -3..=0) -> unit64 { return n }
+module Written
+// says R001 placeholder
+fn f(n: u32) -> unit64 { var u: unit64 = 0 u += n return u }
+module Named
+// says R001 placeholder
+fn f(n: u32) -> unit64 { let u: unit64 = n return u }
+module InBrackets
+// says R001 placeholder
+fn f(n: u32) -> unit64x2 { return (n, 1) }
+module Constant
+// says R001 placeholder
+fn f() -> unit64 { let k: u32 = 5 return k }
+module Short
+// says R001 placeholder
+fn f(n: u32 in 0..=32768) -> fixed32 { return n }
+module ShortBelow
+// says R001 placeholder
+fn f(n: i32 in -32768..=0) -> fixed32 { return n }
+module ShortLanes
+// says R001 placeholder
+fn f(v: u32x4) -> fixed32x4 { return v }
+module Long
+// says R001 placeholder
+fn f(n: u64 in 0..=140737488355328) -> fixed64 { return n }
+module LongBelow
+// says R001 placeholder
+fn f(n: i64 in -140737488355328..=0) -> fixed64 { return n }
+module LongLanes
+// says R001 placeholder
+fn f(v: u64x3) -> fixed64x3 { return v }
+module LongConstant
+// says R001 placeholder
+fn f() -> fixed64 { let k: u64 = 1125899906842624 return k }
+module WayOfAnIf
+// says R001 placeholder
+fn f(n: u32, u: unit64, c: bool) -> unit64 { return if c then u else n }
+module WayNamed
+// says R001 placeholder
+fn f(n: u32, u: unit64, c: bool) -> unit64 { let w = if c then n else u return w }
+module WayWithin
+// says R001 placeholder
+fn f(n: u32, u: unit64, c: bool) -> unit64 { return if c then (if c then n else u) else u }
+module Arm
+// says R001 placeholder
+fn f(n: u32, u: unit64, c: u32) -> unit64 { return match c { 0 { n } else { u } } }
+module WayOfLanes
+// says R001 placeholder
+fn f(n: u32x2, v: unit64x2, c: bool) -> unit64x2 { return if c then n else v }
+module WayOfAProduct
+// says R001 placeholder
+fn f(n: u32, u: unit64, c: bool) -> unit64 { return if c then u else n * n }
+module AfterElse
+// says R001 placeholder
+fn f(a: [unit64], n: u32) -> unit64 { return a[0] else n }
+module Default
+const five: u32 = 5
+struct Turn {
+  by: unit64 = five  // says R001 placeholder
+}
+fn f() -> Turn { return Turn() }
+module Block
+fn g(at: fn(x: u32) -> unit64) -> unit64 { return at(x = 1) }
+// says R001 placeholder
+fn f(n: u32) -> unit64 { return g(at = (x) { n }) }
+module Size
+// says R001 placeholder
+fn f(n: i32) -> unit64 { return abs(n) }
+module Held
+// says R001 placeholder
+fn f(n: u32, u: unit64) -> unit64 { return clamp(n, u, u) }
