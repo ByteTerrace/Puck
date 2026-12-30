@@ -522,6 +522,25 @@ export positional fn remove_folder(path: [u8], why: &SystemErrors.Failure) -> bo
   return code == 0 or refused(&why, code, path)
 }
 
+/// Takes the folder at [folder] away with all that lies in it. Links in it go, and what they lead to stays. A link in
+/// the place of [folder] is refused with `is_link`. It takes nothing if it cannot read all of the names, and else stops
+/// at the first thing that stays, which [why] names. What it took until then is gone.
+export positional fn remove_all(folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let own = look(folder, false)
+  if own.code != 0 { return refused(&why, own.code, folder) }
+  // Reading the names would follow it.
+  if own.value == u32(Services.Kind.link) { return refuse(&why, .is_link, folder) }
+  let all = stack(Lists.List(Entry))
+  if not list_all(folder, &room, &all, &why) { return false }
+  // What lies in a folder comes behind it.
+  while true bound greatest(u32) {
+    let one = all.pop() else { break }
+    let is_gone = if one.kind == .folder then remove_folder(one.path, &why) else remove(one.path, &why)
+    if not is_gone { return false }
+  }
+  return remove_folder(folder, &why)
+}
+
 // Makes [folder] and all above it, and writes to [old_part] how many bytes the path of the last one has that was there.
 positional fn make_all(folder: [u8], old_part: &[u64; 1], why: &SystemErrors.Failure) -> bool {
   let rules = Startup.rules()

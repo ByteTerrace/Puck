@@ -86,17 +86,9 @@ positional fn whole(r: &Run, nth: u32, words: [Environment.Argument]) -> [u8] {
 
 // Takes all away that lies in the folder of the run, and makes it anew. It goes into no link.
 positional fn empty(r: &Run) -> bool {
-  let all = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.create_folders(r.folder, .visible, &r.why) { return false }
-  if not FileSystem.list_all(r.folder, &r.program.room, &all, &r.why) { return false }
-  // What lies in a folder comes behind it.
-  while true bound greatest(u32) {
-    let one = all.pop() else { break }
-    let is_gone = if one.kind == .folder then FileSystem.remove_folder(one.path, &r.why)
-        else FileSystem.remove(one.path, &r.why)
-    if not is_gone { return false }
-  }
-  return true
+  let is_there = FileSystem.kind_of(r.folder, &r.why) == .folder
+  if is_there and not FileSystem.remove_all(r.folder, &r.program.room, &r.why) { return false }
+  return FileSystem.create_folders(r.folder, .visible, &r.why)
 }
 
 // Writes what a trial works with. Without it the trial says nothing, so it counts as one that did not hold.

@@ -684,22 +684,8 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
       else ""
   expect(&m, &b, "late: a world without room for that says so", has(told, "its ticks do not run twice"), told)
   // Its saves and its state take 500 MB.
-  let is_gone = take_away(&m, &b, out)
+  let is_gone = FileSystem.remove_all(out, &m.room, &b.why)
   expect(&m, &b, "late: what that world left is taken away", is_gone, b.why.path)
-}
-
-// Takes the folder at [path] away with all that lies in it. It goes into no link.
-positional fn take_away(m: &Program.Program, b: &Bench, path: [u8]) -> bool {
-  let all = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all(path, &m.room, &all, &b.why) { return false }
-  // What lies in a folder comes behind it.
-  while true bound greatest(u32) {
-    let one = all.pop() else { break }
-    let is_gone = if one.kind == .folder then FileSystem.remove_folder(one.path, &b.why)
-        else FileSystem.remove(one.path, &b.why)
-    if not is_gone { return false }
-  }
-  return FileSystem.remove_folder(path, &b.why)
 }
 
 struct Twice { words: [u8] out: [u8] says: [u8] }
