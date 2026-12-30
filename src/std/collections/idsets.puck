@@ -32,6 +32,8 @@ positional fn number_of(id: I?) -> u32 where I in id {
 }
 
 id Member: u32 with IdLists
+
+id Few: u8 in 1..=10
 const most_members: u32 = 40000
 const room_words: u64 = BitWords.words_for(count = most_members + 1)
 
@@ -47,7 +49,10 @@ export fn cover(of: &IdSet(I), last: I, from: &Memory.Source) -> bool where I in
 }
 
 /// Makes [of] cover exactly the ids of [list], dropping members past the last id. Returns `false` without changes if
-/// [from] cannot grow the set. Call [clear] when you clear the list, before it reuses any ids.
+/// [from] cannot grow the set.
+///
+/// When you clear the list, call [clear] as well before the list reuses any ids. Members would otherwise stand for the
+/// new rows. [clear] alone leaves the set covering the ids of the old rows until the next [follow].
 export fn follow(of: &IdSet(I), list: &IdLists.IdList(I, T), from: &Memory.Source) -> bool where I in id, T in any {
   let last = list.newest else {
     of.words.clear()
@@ -84,6 +89,38 @@ export fn remove(from: &IdSet(I), id: I) -> bool extra where I in id {
   return BitWords.remove(from = from.words.used(), number = id.number)
 }
 
+/// Adds [id] when [on] is true and removes it otherwise. Returns `false` without changes if [of] does not cover it.
+export fn set(of: &IdSet(I), id: I, on: bool) -> bool where I in id {
+  if u32(id.number) > number_of(of.covered) { return false }
+  let words = of.words.used()
+  if u64(id.number) / BitWords.word_bits >= length(words) { return false }
+  BitWords.set(of = words, number = id.number, on = on)
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let some = stack(IdSet(Member))
+  let last = Member.named(number = 70) else { return false }
+  let past = Member.named(number = 71) else { return false }
+  some.cover(last = last, from = &arena.source)
+  some.set(id = last, on = true) and some.contains(last)
+  // The word has a bit for it, but the set does not cover it.
+  not some.set(id = past, on = true) and not some.contains(past) and some.count() == 1
+  some.set(id = last, on = false) and some.is_empty()
+}
+
+workload(held: u32 in 100..=most_members, pick: u32, on: bool) {
+  let some = stack(IdSet(Member))
+  some.words = Lists.List(memory = stack([u64; room_words]))
+  let bare = stack(Memory.Source)
+  let last = Member.named(number = held) else { return }
+  cover(of = &some, last = last, from = &bare)
+  let one = Member.named(number = pick % held + 1) else { return }
+  set(of = &some, id = one, on = on)
+}
+
 /// Returns whether [id] is a member, which is `false` for an id that [of] does not cover.
 export fn contains(of: &IdSet(I), id: I) -> bool where I in id {
   return BitWords.contains(of = of.words.used(), number = id.number)
@@ -106,10 +143,33 @@ export fn count(of: &IdSet(I)) -> u32 where I in id {
   return u32(min(BitWords.count(of = of.words.used()), greatest(u32)))
 }
 
+/// Returns how many ids fit in the allocated words, excluding bit zero and counting up to the greatest `u32`. As with
+/// [IdLists.capacity], the id type can run out of numbers first.
+export fn capacity(of: &IdSet(I)) -> u32 where I in id {
+  return sat(u32(length(of.words.memory) * BitWords.word_bits - 1))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * size(u64)]))
+  let set = stack(IdSet(Member))
+  set.capacity() == 0
+  let last = Member.named(number = 127) else { return false }
+  let past = Member.named(number = 128) else { return false }
+  set.cover(last = last, from = &arena.source) and set.capacity() == 127
+  not set.cover(last = past, from = &arena.source) and set.capacity() == 127
+}
+
+example {
+  let set = stack(IdSet(Few))
+  set.words = Lists.List(memory = stack([u64; 1]))
+  set.capacity() == 63 and Few.named(number = 11) == none
+}
+
 /// Returns whether the set has no members.
 export fn is_empty(of: &IdSet(I)) -> bool where I in id { return BitWords.is_empty(of = of.words.used()) }
 
-/// Removes all members. The set covers what it covered.
+/// Removes all members. The set covers what it covered, so it takes the same ids again without [follow] or [cover].
 export fn clear(of: &IdSet(I)) where I in id { BitWords.clear(of = of.words.used()) }
 
 /// Returns the memory to its original source [from], so that [of] covers no id.
@@ -147,6 +207,39 @@ export fn first(of: &IdSet(I)) -> I? where I in id {
 export fn next(of: &IdSet(I), after: I) -> I? where I in id {
   let number = BitWords.next(of = of.words.used(), after = after.number) else { return none }
   return I.named(number = number)
+}
+
+/// Returns the member with the lowest id number from [from] on, or `none` if there is none. [from] need not be a
+/// member.
+export fn first_from(of: &IdSet(I), from: I) -> I? where I in id {
+  let number = BitWords.first_from(of = of.words.used(), from = from.number) else { return none }
+  return I.named(number = number)
+}
+
+/// Returns the member with the highest id number, or `none` if the set is empty.
+export fn last(of: &IdSet(I)) -> I? where I in id {
+  let number = BitWords.last(of = of.words.used()) else { return none }
+  return I.named(number = number)
+}
+
+/// Returns the last member made before [before], or `none` if there is none.
+export fn previous(of: &IdSet(I), before: I) -> I? where I in id {
+  let number = BitWords.previous(of = of.words.used(), before = before.number) else { return none }
+  return I.named(number = number)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let some = stack(IdSet(Member))
+  let low = Member.named(number = 3) else { return false }
+  let middle = Member.named(number = 64) else { return false }
+  let top = Member.named(number = 130) else { return false }
+  some.last() == none and some.first_from(low) == none and some.previous(top) == none
+  some.cover(last = top, from = &arena.source) and some.add(low) == true and some.add(top) == true
+  some.last() == top and some.previous(top) == low and some.previous(low) == none
+  some.first_from(low) == low and some.first_from(middle) == top and some.previous(middle) == low
+  some.remove(top) and some.last() == low and some.first_from(middle) == none
 }
 
 /// Returns whether the sets have the same members, whatever each of them covers.
@@ -339,6 +432,15 @@ property(steps: [u8x2; 64]) {
       at = wrap(place_of_it + 1)
     })
     is_in_order and walked == none
+    // The same walk from the other end, and from a place that need not be a member.
+    let highest: u32? = first(for i in 0..200u32 where flags[199 - i])
+    set.last() == (if let i = highest then Member.named(number = wrap(200 - i)) else none)
+    let below: u32? = first(for i in 0..200u32 where i > 199 - min(place, 199) and flags[199 - i])
+    set.previous(one) == (if place > 199 then set.last()
+            else if let i = below then Member.named(number = wrap(200 - i))
+            else none)
+    let above: u32? = first(for i in 0..200u32 where i >= place and flags[i])
+    set.first_from(one) == (if let i = above then Member.named(number = wrap(i + 1)) else none)
     not any(for i in 0..200u32 where i >= at { flags[i] })
     set.equals(&other) == all(for i in 0..200 { flags[i] == others[i] })
     set.intersects(&other) == any(for i in 0..200 { flags[i] and others[i] })

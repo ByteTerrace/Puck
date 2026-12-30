@@ -66,6 +66,7 @@ positional fn made_of(
     spread { return spread(&c, own, of_one_word(&c, taken, want, .u32), node) }
     product { return product(&c, of_one_word(&c, taken, want, .u64), node) }
     carryless { return of_two(&c, .multiply_carryless, taken, .u64, .u64, .u128) }
+    bit_matrix { return of_two(&c, .bit_matrix, taken, .u64, .u64, .u64) }
     checksum { return of_two(&c, .checksum, taken, .u32, .u64, .u32) }
     root { return whole_root(&c, first, x) }
     square { return square_root(&c, first, node, x, want) }

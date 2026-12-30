@@ -370,16 +370,16 @@ positional fn step(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     // These have an instruction of [Lir] of their own, are not of vectors, or are done in words by `IselLanes`.
     lanes_least, lanes_total, nothing, constant, divide, remainder, rotate_left, rotate_right, multiply_wide,
         multiply_carryless, add_carry, subtract_borrow, multiply_carry, deposit, gather, lanes_blend, lanes_bits,
-        lanes_which, lanes_pack, lanes_marks, lanes_squeeze, bytes_pack, disjoint, checksum, root, whole_root,
-        trailing_zeros, direction, sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity, sha1_majority,
-        sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round, aes_last_round, aes_inverse_round,
-        aes_inverse_last_round, aes_key_words, aes_inverse_mix, enabled_state, processor, equal, unequal, less, at_most,
-        greater, at_least, hash_values, select, clamp, shade_root, shade_sine, shade_cosine, shade_angle, shade_power,
-        shade_exponential, shade_fraction, shade_smoothstep, shade_floor, shade_nearest, convert, round, floor, narrow,
-        wrap, raw, prove, vector, extract, insert, load, load_lanes, store, store_lanes, keep_stores, erase, exchange,
-        exchange_add, exchange_and, exchange_or, exchange_xor, stamp, load_acquire, store_release, exchange_if, offset,
-        push, discard, shown, computed, lookup, address, stack, index, call, call_pointer, split, branch, loop, pause,
-        fault, yield, next, leave, rank, switch, reveal, amount {
+        lanes_which, lanes_pack, lanes_marks, lanes_permute, lanes_squeeze, bytes_pack, bit_matrix, disjoint, checksum,
+        root, whole_root, trailing_zeros, direction, sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity,
+        sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round, aes_last_round,
+        aes_inverse_round, aes_inverse_last_round, aes_key_words, aes_inverse_mix, enabled_state, processor, equal,
+        unequal, less, at_most, greater, at_least, hash_values, select, clamp, shade_root, shade_sine, shade_cosine,
+        shade_angle, shade_power, shade_exponential, shade_fraction, shade_smoothstep, shade_floor, shade_nearest,
+        convert, round, floor, narrow, wrap, raw, prove, vector, extract, insert, load, load_lanes, store, store_lanes,
+        keep_stores, erase, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, stamp, load_acquire,
+        store_release, exchange_if, offset, push, discard, shown, computed, lookup, address, stack, index, call,
+        call_pointer, split, branch, loop, pause, fault, yield, next, leave, rank, switch, reveal, amount {
       w.refused = true
     }
   }

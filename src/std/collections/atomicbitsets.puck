@@ -38,11 +38,11 @@
 /// whose addition returned before the walk began, unless it is removed meanwhile. While a call that adds a number still
 /// runs, a walk can pass over the number, although [contains] finds it already.
 ///
-/// The bit is never cleared. Suppose that a thread takes the last member out of a word and then clears the bit. Another
+/// Only [reset] clears the bit. Suppose a thread takes the last member out of a word and then clears the bit. Another
 /// thread can put a member there just before that, find the bit still set and leave it. The first thread then clears
 /// it, and every later walk skips a number that is in the set. So the summary saves work only while high words stay
 /// unused, as when slots are taken from the lowest one on. After every word has had a member, a walk reads them all. To
-/// start afresh, zero the set while no other thread uses it.
+/// start afresh, call [reset] while no other thread uses the set.
 ///
 /// A set of up to 512 numbers has no summary because its words fit in one cache line, which a walk loads in any case.
 ///
@@ -216,9 +216,9 @@ workload(seed: u64) {
   count(of = &set)
 }
 
-/// Removes all members, word by word. A number present when its word is read is cleared with that word. A summary can
-/// make the call skip a word getting its first member. The summary stays as it is. Only words found nonempty are
-/// written and publish.
+/// Removes members word by word while other threads can use the set. Keeps the summary. Use [reset] to clear it too
+/// when no other thread uses the set. A number present when its word is read is cleared with that word. A summary can
+/// make the call skip a word getting its first member. Only words found nonempty are written and publish.
 export fn clear(of: &Set(N)) where N in 1..=most {
   var at: u32 in 0..=words_of(N) = used_word(of = &of, from = 0)
   for _ in 0..words_of(N) {
@@ -232,6 +232,27 @@ workload(seed: u64) {
   let set = stack(Set(usual))
   draw(to = &set, seed = seed)
   clear(of = &set)
+}
+
+/// Zeros every membership and summary word. No other thread may use the set during this call. These writes do not
+/// publish. Use [clear] while the set is shared.
+export fn reset(of: &Set(N)) where N in 1..=most { BitWords.clear(of = of.words) }
+
+example {
+  let set = stack(Set(512))
+  let empty = stack(Set(512))
+  set.add_range(at = 0, count = 512)
+  set.reset()
+  set.words == empty.words
+}
+
+// The last number reaches a second summary word.
+example {
+  let set = stack(Set(4097))
+  let empty = stack(Set(4097))
+  set.add_range(at = 0, count = 4097)
+  set.reset()
+  set.words == empty.words
 }
 
 /// Calls [do] for members in ascending order, reading one word at a time. Changes to the current word do not affect the

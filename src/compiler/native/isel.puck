@@ -150,7 +150,9 @@ positional fn survey(w: &Work) {
       let n = s.uses[v] else { continue }
       s.uses[v] = sat(n + 1) else { continue }
     }
+    // A step with its own displacement keeps the preceding one separate. Their sum may not fit.
     let address: u32 = if step.op == .load or step.op == .offset or step.op == .index then 0
+        else if step.op.within(.exchange, .exchange_if) and step.number == 0 then 0
         else if step.op == .store then 1
         else Lir.none_such
     if address == Lir.none_such { continue }
@@ -790,25 +792,24 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   let s = &w.s
   let reads = s.body.reads(step)
   let a = w.address(reads[0] else 0)
-  let disp = sat(i64(a.disp) + step.number)
-  let base = s.make(Lir.Ins(op = .address, scale = a.scale, disp = sat(i32(disp))), [a.base, a.index])
-  let order: u8 = if step.op == .store_release then 2 else 1
   if step.op == .store_release {
-    let value = reads[1] else 0
-    w.keep(Address(base = base), 0, value)
-    ordered(&s, order)
+    w.keep(a, step.number, reads[1] else 0)
+    ordered(&s, 2)
     return
   }
   let value = step.results.at
   let kind = s.type_of(value).kind
   if step.op == .load_acquire {
     let to = s.define(value)
-    w.fetch(Address(base = base), 0, s.type_of(value), to)
-    ordered(&s, order)
+    w.fetch(a, step.number, s.type_of(value), to)
+    ordered(&s, 1)
     return
   }
   let out = s.define(value)
+  let disp = sat(i32(sat(i64(a.disp) + step.number)))
   if step.op == .stamp {
+    let base = if a.index == .absent and disp == 0 then a.base
+        else s.make(Lir.Ins(op = .address, scale = a.scale, disp = disp), [a.base, a.index])
     let counter = s.leaf(reads[1] else 0, 0)
     let number: i64 = match counter { number(bits) { wrap(i64(bits)) } else { 0 } }
     s.put(Lir.Ins(op = .stamp, number = number), out, [base])
@@ -824,10 +825,17 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   }
   // Of the three on bits, one that nobody reads needs no loop.
   let unread = (s.uses[value] else 0) == 0
-  let loops = member >= 2 and member <= 4 and not unread
-  let ins = Lir.Ins(op = .atomic, size = Leaves.size_of(kind), member = member, number = if unread then 1 else 0)
+  let ins = Lir.Ins(
+    op = .atomic,
+    size = Leaves.size_of(kind),
+    member = member,
+    scale = a.scale,
+    disp = disp,
+    number = if unread then 1 else 0,
+  )
   let second = if member == 5 then s.leaf(reads[2] else 0, 0) else Lir.Arg.absent
-  s.put(ins, out, [base, s.leaf(reads[1] else 0, 0), second])
+  // Both parts of the address are uses of the whole instruction, including every retry of cmpxchg.
+  s.put(ins, out, [a.base, a.index, s.leaf(reads[1] else 0, 0), second])
 }
 
 positional fn frame_bytes(w: &Work, step: Pir.Step) {
@@ -2019,6 +2027,7 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
       w.operator(step)
     }
     deposit, gather { s.set(value, [Deposits.chosen(&s, step)]) }
+    bit_matrix { s.set(value, [IselLanes.bit_matrix_scalar(&s, s.leaf(a, 0), s.leaf(b, 0))]) }
     checksum {
       let kind = s.type_of(value).kind
       let x = s.leaf(a, 0)
@@ -2098,11 +2107,11 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     }
     // [IselLanes] has taken these, which only vectors have.
     table, lanes_equal, lanes_blend, lanes_sum, lanes_ones, lanes_bits, lanes_least, lanes_total, lanes_first,
-        lanes_which, lanes_pack, lanes_above, lanes_pairs, lanes_marks, lanes_lookup, lanes_squeeze, bytes_pack,
-        lanes_and, lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots, lanes_reversed, lanes_bits_turned,
-        lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread, sha_rounds, sha_first, sha_second,
-        sha1_choose, sha1_parity, sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round,
-        aes_last_round, aes_inverse_round, aes_inverse_last_round, aes_key_words, aes_inverse_mix {
+        lanes_which, lanes_pack, lanes_above, lanes_pairs, lanes_marks, lanes_lookup, lanes_permute, lanes_squeeze,
+        bytes_pack, lanes_and, lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots, lanes_reversed,
+        lanes_bits_turned, lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread, sha_rounds, sha_first,
+        sha_second, sha1_choose, sha1_parity, sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2,
+        aes_round, aes_last_round, aes_inverse_round, aes_inverse_last_round, aes_key_words, aes_inverse_mix {
       s.refuse(.kind)
     }
   }

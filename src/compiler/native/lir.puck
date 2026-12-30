@@ -373,7 +373,7 @@ export positional fn move_loops(c: &Code, now: [u32]) {
     var moved = one
     moved.head = now[one.head] else one.head
     moved.end = now[one.end] else one.end
-    if not c.loops.set(id = id, item = moved) { fault("missing loop in this function") }
+    c.loops.must_set(id = id, item = moved)
   })
 }
 

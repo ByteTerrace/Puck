@@ -252,6 +252,22 @@ export positional fn across_packed(w: &WebDesk.Work, step: Pir.Step) {
         w.set(w.slot_of(v, half))
       }
     }
+    lanes_permute {
+      let b = w.operand(step, 1)
+      for half in 0..2 {
+        w.get(w.slot_of(a, 0))
+        w.get(w.slot_of(b, half))
+        w.op(.i8x16_swizzle)
+        w.get(w.slot_of(a, 1))
+        w.get(w.slot_of(b, half))
+        w.word(16)
+        w.op(.i8x16_splat)
+        w.op(.i8x16_sub)
+        w.op(.i8x16_swizzle)
+        w.op(.v128_or)
+        w.set(w.slot_of(v, half))
+      }
+    }
     lanes_bits, lanes_marks {
       let of = if step.op == .lanes_bits then Kinds.Kind.u8 else kind
       for half in 0..2 {

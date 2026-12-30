@@ -949,10 +949,13 @@ positional fn zero_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // one atomic instruction is.
 positional fn shared(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let d = def(&s, i, 0)
-  w.move(ArmPlaces.general(x16), w.spot(arg(&s, i, 0)))
-  let value = w.read(arg(&s, i, 1), x13)
+  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  w.m.named = named.buffer
+  w.m.add_number(x16, named.base, named.disp)
+  w.m.named = 0
+  let value = w.read(arg(&s, i, 2), x13)
   let compares = i.member == 5
-  let third = if compares then w.read(arg(&s, i, 2), x8) else 0
+  let third = if compares then w.read(arg(&s, i, 3), x8) else 0
   let is_wide = wide(i.size)
   let letter: [u8] = if is_wide then "Xm,Xd,[n]" else "Wm,Wd,[n]"
   if Features.has(s.features, .lse) {

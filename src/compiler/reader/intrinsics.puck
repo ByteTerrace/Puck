@@ -663,7 +663,7 @@ positional fn begins_values(c: &Writing.Writer, state: &Invoked) {
 positional fn word_of(c: &Writing.Writer, state: &Invoked, k: u64) -> u32 {
   let does = Builtins.row(state.at).does
   let word: Kinds.Kind = if does == .carry and k < 2 then .u64
-      else if does == .carryless then .u64
+      else if does == .carryless or does == .bit_matrix then .u64
       else if does == .checksum then (if k == 0 then .u32 else .u64)
       else if does == .hash and k == 1 then .u64
       else .none

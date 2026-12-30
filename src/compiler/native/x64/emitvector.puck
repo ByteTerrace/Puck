@@ -103,6 +103,14 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let a = uses[0] else { return }
   let b = uses[1] else { return }
   let op = Pir.Op(i.member) else { return }
+  if op == .bit_matrix {
+    let x = w.vector_held(a, Seats.xmm14)
+    let y = w.vector_held(b, Seats.xmm15)
+    let to = w.vector_target(d)
+    three_with(&w, "gf2p8affineqb", i.size, to, x, y, 0)
+    w.put(d, to)
+    return
+  }
   if op == .multiply_carryless {
     // The product of the low words.
     let x = w.vector_held(a, Seats.xmm14)
@@ -148,12 +156,13 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     lanes_equal { by_width(width, "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq") }
     lanes_above { by_width(width, "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq") }
     lanes_lookup { the_pshufb }
+    lanes_permute { Seats.named("permb") }
     lanes_upper { Seats.named(if i.signed then "pmulhw" else "pmulhuw") }
     lanes_pairs { Seats.named(if width == 1 then "pmaddubsw" else "pmaddwd") }
     else { the_permd }
   }
-  // VPERMD takes the index in front of what it takes the lanes from.
-  let turned = op == .lanes_squeeze
+  // VPERMD and VPERMB take the index in front of what they take the lanes from.
+  let turned = op == .lanes_squeeze or op == .lanes_permute
   // The bit logic of 64 bytes has its names by the lane.
   var named = row
   if i.size == 64 and op == .bits_and { named = the_pandq }
