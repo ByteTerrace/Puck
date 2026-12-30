@@ -1,0 +1,55 @@
+// Who grew from whom is followed over any number of steps: the last of such a chain stays, and so does what has no part
+// in it.
+module Kin
+import Memory
+
+fn longer(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; length(block) + 8], &from, block) else { return none }
+  return made
+}
+
+fn drop(block: &[u32], from: &Memory.Source) { let _ = resize([u32; 0], &from, block) }
+
+fn last_of_the_chain(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  let v3 = resize([u32; 8], &from, v2) else { return 1000 }
+  return v3[0]
+}
+
+fn copied_before(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let kept = v0[24]
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  let v3 = resize([u32; 8], &from, v2) else { return 1000 }
+  return if v3[0] == kept then v3[0] else kept
+}
+
+fn a_block_of_its_own(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let w = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  drop(block = v2, from = &from)
+  return w[24]
+}
+
+fn read_where_it_only_grew(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  return v2[0] else v0[24]
+}
+
+fn each_turn_by_itself(from: &Memory.Source) -> u32 {
+  var last = alloc([u32; 25], &from) else { return 1000 }
+  for n in 0..3 {
+    let x = alloc([u32; 25], &from) else { return 1000 }
+    let y = longer(block = x, from = &from) else { return 1000 }
+    drop(block = y, from = &from)
+    last = alloc([u32; 25], &from) else { return 1000 }
+  }
+  return last[24]
+}

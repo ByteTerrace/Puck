@@ -1,0 +1,40 @@
+// A block that grows in place keeps the views from before, and one that is cut ends them, however many functions it went
+// through in between.
+module Blocks
+import Memory
+import Reserves
+
+fn longer(block: &[u32], more: u32 in 1..=64, from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; length(block) + more], &from, block) else { return none }
+  return made
+}
+
+fn cut(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; 8], &from, block) else { return none }
+  return made
+}
+
+fn after_two(kept: &Reserves.Reserve) -> u32 {
+  let v0 = alloc([u32; 25], &kept.source) else { return 1000 }
+  let v1 = longer(block = v0, more = 8, from = &kept.source) else { return 1000 }
+  let v2 = longer(block = v1, more = 8, from = &kept.source) else { return 1000 }
+  let v3 = cut(block = v2, from = &kept.source) else { return 1000 }
+  if (v3[5] else 1000) != 151 { return 4 }
+  return v0[24]  // says E019
+}
+
+// As it was drawn, with blocks of others between.
+fn among_others(kept: &Reserves.Reserve) -> u32 {
+  let v0 = alloc([u32; 25], &kept.source) else { return 1000 }
+  for i in 0..25 { v0[i] = i * 30 + 1 }
+  let v1 = longer(block = v0, more = 8, from = &kept.source) else { return 1000 }
+  let o1 = alloc([u32; 22], &kept.source) else { return 1000 }
+  for i in 0..22 { o1[i] = 0xFFFFFFFF }
+  let o2 = alloc([u32; 6], &kept.source) else { return 1000 }
+  for i in 0..6 { o2[i] = 0xFFFFFFFF }
+  let v2 = longer(block = v1, more = 5, from = &kept.source) else { return 1000 }
+  let v3 = cut(block = v2, from = &kept.source) else { return 1000 }
+  if (v3[5] else 1000) != 151 { return 4 }
+  if v0[24] != 721 { return 1 }  // says E019
+  return 0
+}
