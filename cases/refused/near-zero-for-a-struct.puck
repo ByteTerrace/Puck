@@ -49,3 +49,8 @@ module Grouped
 struct Out { a: u32 = 3 }
 // says T001 "must have type `Out`"
 struct P { b: Out = (0) }
+
+module Payload
+struct Out { a: u32 = 3 }
+// says T001 "must have type `Out`"
+enum Held { nothing some(Out) = 0 }
