@@ -234,12 +234,12 @@ positional fn receive(
 }
 
 positional fn parameters(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let call = s.code.calls.get(i.call) else { return }
+  let call = s.code.call_of(i)
   receive(&w, &s, s.code.defined(i), call.arguments.view(s.code.places.used()) else [], Seats.rbp, 16)
 }
 
 positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) {
-  let call = s.code.calls.get(i.call) else { return }
+  let call = s.code.call_of(i)
   let uses = s.code.used(i)
   let places = call.results.view(s.code.places.used()) else []
   let moves: &[Seats.Move] = s.room.zeros(length(uses))
@@ -258,7 +258,7 @@ positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) 
 }
 
 positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let call = s.code.calls.get(i.call) else { return }
+  let call = s.code.call_of(i)
   let uses = s.code.used(i)
   let arguments = call.arguments.view(s.code.places.used()) else []
   // The address to call is the last operand, and goes to r11 with the others.
@@ -388,7 +388,9 @@ positional fn settle_in(
   i: Lir.Ins,
 ) {
   if homes.slots == 0 or i.cold or not w.stays.is_entered(i.label) { return }
-  let loop = first(for one in s.code.loops.used() where one.head == n) else { return }
+  var found: Lir.Loop? = none
+  s.code.loops.each(do = (_, one) { if found == none and one.head == n { found = one } })
+  let loop = found else { return }
   if length(w.costs) == 0 { w.costs = s.room.zeros(s.code.regs.count) }
   if s.room.short { return }
   let costs = w.costs

@@ -300,14 +300,12 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
   let heads: &[u32] = room.zeros(values)
   let refs: &[Ref] = room.zeros(c.args.count)
   if room.short { return }
-  for n in 0..c.loops.count {
-    let one = c.loops.used()[n] else { break }
-    if c.ins.count == 0 { break }
-    for i in one.head..=min(one.end, (c.ins.count - 1)) {
+  c.loops.each(do = (_, one) {
+    for i in one.head..=min(one.end, sat(c.ins.count - 1)) {
       let d = to.depth[i] else { break }
       to.depth[i] = sat(d + 1) else { break }
     }
-  }
+  })
   // Backwards, each operand in front of those of its value: what an instruction reads before what it writes.
   var made: u32 = 0
   for j in 0..c.ins.count {

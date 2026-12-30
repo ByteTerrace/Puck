@@ -4,6 +4,8 @@
 /// is worth from a reading of the module that has it, which proves nothing. Of a function that code of a processor can
 /// call it says too what a call costs ([Pricing]), for which the module is built.
 raw module Asking
+import Alike
+import BitProofs
 import CommandLines
 import Alterations
 import Checkouts
@@ -24,11 +26,13 @@ import Passages
 import Paths
 import Pricing
 import Shell
+import Similar
 import Sourcing
 import Spans
 import Spellings
 import Symbols
 import Texts
+import TwinFunctions
 import Views
 
 const nowhere: u32 = Grammar.nowhere
@@ -67,12 +71,145 @@ export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if not a.book.open(&m, &scope) or not a.text.open(&m.system) { return 1 }
   a.lines = a.book.now.table.room.zeros(a.book.now.table.sources.count)
   m.lap("reading the programs")
-  let code = if is_source then show_source(&a, &m, asked) else answer(&a, &m, asked)
+  let code = if CommandLines.given(&typed, CommandLine.opt_alike) then alike(&a, &m, asked)
+      else if is_source then show_source(&a, &m, asked)
+      else answer(&a, &m, asked)
   m.lap("telling it")
   a.flush()
   a.text.arena.close()
   a.book.close(&m)
+  if CommandLines.given(&typed, CommandLine.opt_alike) { m.lap("writing the caches and closing the programs") }
   return code
+}
+
+positional fn say_reason(a: &Answer, first: bool, text: [u8]) -> bool {
+  if not first { a.say(" ") }
+  a.say(text)
+  return false
+}
+
+positional fn say_hit_reasons(
+  a: &Answer,
+  m: &Shell.Shell,
+  desk: &[u8],
+  own: Similar.Function,
+  f: Similar.Function,
+  hit: Similar.Hit,
+) {
+  a.say("    ")
+  var first = true
+  if hit.body { first = say_reason(&a, first, "Same body tokens.") }
+  if hit.steps { first = say_reason(&a, first, "Same instructions.") }
+  if hit.update { first = say_reason(&a, first, "Same loop update.") }
+  if hit.trials > 0 {
+    if not first { a.say(" ") }
+    first = false
+    a.say_count("Same results on ", hit.trials, " drawn inputs.")
+  }
+  if hit.words {
+    first = say_reason(
+      &a,
+      first,
+      if hit.same_types then "Same signature and similar words." else "Same name and result type.",
+    )
+  }
+  if length(hit.left) > 0 {
+    let answer = TwinFunctions.verdict(&m, &m.room, desk, own.behavior.code, f.behavior.code, hit.left, hit.right)
+    if any(for i in 0..length(hit.left) { hit.left[i] != (hit.right[i] else Grammar.nowhere) }) {
+      first = say_reason(&a, first, "Reordered arguments.")
+    }
+    if answer == "proved" {
+      first = say_reason(&a, first, "Proved equal.")
+    } else if answer != "open" {
+      first = say_reason(&a, first, "Differs on a counterexample.")
+    }
+  }
+  a.say("\n")
+}
+
+positional fn say_alike_scope(a: &Answer, own: Similar.Function, any_hits: bool) {
+  let b = own.behavior
+  if length(b.steps) == 0 {
+    if b.effects {
+      a.say("Compared by words and types only; this function has side effects.\n")
+    } else if b.size == 0 {
+      a.say("Compared by words and types only; this function has no lowered body.\n")
+    } else {
+      a.say("Compared by words and types only; this function is too short or has no inputs or result.\n")
+    }
+  } else if b.stopped > 0 {
+    a.say("Compared instructions, words and types; sampling stopped early for this function.\n")
+  } else if not b.supported {
+    a.say("Compared instructions, words and types; inputs or result are not supported for sampling.\n")
+  } else if length(b.draws) == 0 {
+    a.say("Compared instructions, words and types; sampled results did not vary.\n")
+  } else if b.limited {
+    a.say("Compared behavior, words and types in the declared argument order only.\n")
+  } else if not any_hits {
+    a.say("Compared lowered code only for similar parameter types and the same written result. Other functions supplied source evidence only.\n")
+  }
+}
+
+positional fn alike(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
+  let rows = stack(Lists.List(Similar.Function))
+  let spans = Alike.gather(&m, &a.book, &rows) else {
+    Shell.warn("puckc: cannot finish the comparison because a program or its index is incomplete\n")
+    return 1
+  }
+  let all = rows.used()
+  let query = first_position(for f in all where f.name == asked) else {
+    Shell.warn(m.room.joined([
+      "puckc: cannot compare `", asked, "` because no function has that qualified name in these paths\n"
+    ]))
+    return 1
+  }
+  if count(for f in all where f.name == asked) > 1 {
+    Shell.warn(m.room.joined([
+      "puckc: cannot compare `", asked, "` because several functions have that name. Give narrower paths\n"
+    ]))
+    return 1
+  }
+  if not Alike.compare(&m, &a.book, spans, all, u32(query)) {
+    Shell.warn("puckc: cannot finish comparing functions because lowering or reading the comparisons failed\n")
+    return 1
+  }
+  let own = all[query]
+  let hits = Similar.nearest(&m.room, all, u32(query), .both)
+  a.say(if length(hits) == 0 then "No similar functions found for " else "Possible matches for ")
+  a.say(asked)
+  a.say(".\n")
+  m.lap("ranking the matches")
+  let desk = if any(for hit in hits { length(hit.left) > 0 }) then BitProofs.desk_for(&m.room) else []
+  let t = &a.book.now.table
+  for hit in hits {
+    let f = all[hit.at] else { return 1 }
+    let at = first_position(for s in t.sources.used() where s.path == f.path) else { return 1 }
+    let pages = (t.sources.get(at) else Symbols.Source()).pages
+    let tree = &t.tree(u32(at))[0].tree
+    let page = first(for k in pages.at..pages.end() where (t.pages.get(k)
+        else Symbols.Page()).node == tree.parent(f.node) { k }) else { return 1 }
+    a.say("  ")
+    a.say(f.name)
+    a.say("  ")
+    a.say_where(page, tree.start(f.node))
+    a.say("\n    ")
+    a.say_lines(a.signature(page, f.node, 0), "    ")
+    a.say("\n")
+    let summary = Documents.first(a.said(page, f.node))
+    if summary != "" {
+      a.say("    ")
+      a.say(summary)
+      a.say("\n")
+    }
+    say_hit_reasons(&a, &m, desk, own, f, hit)
+  }
+  m.lap("proving and displaying the matches")
+  say_alike_scope(&a, own, length(hits) > 0)
+  if m.lacks() or m.room.short or a.text.room.short {
+    Shell.warn("puckc: cannot finish comparing functions because memory ran out\n")
+    return 1
+  }
+  return m.cache_judged(0)
 }
 
 // Says each declaration that [asked] names as its source has it.

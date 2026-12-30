@@ -339,6 +339,12 @@ export const opt_source: CommandLines.Option = CommandLines.Option(
   name = "--source",
   says = "Show the text of the declaration with its comment and tests, and the code that puckc edit takes for it.",
 )
+
+/// Suggests functions that may do the same work.
+export const opt_alike: CommandLines.Option = CommandLines.Option(
+  name = "--alike",
+  says = "Suggest up to five functions like Module.function, with standard library functions first.",
+)
 export const opt_edits: CommandLines.Option = CommandLines.Option(
   name = "--edits",
   value = "<file>",
@@ -987,10 +993,10 @@ export positional fn with_command(
     let command = stack(CommandLines.Command(
       name = verb_ask,
       operands = "<name> [<path>...]",
-      summary = "Show a declaration, its uses or its machine code.",
+      summary = "Show a declaration, its uses, similar functions or its machine code.",
       details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
       least = 1,
-      options = [opt_root, opt_and, opt_source, opt_code, opt_steps, opt_ran, opt_isa, arm64_code],
+      options = [opt_root, opt_and, opt_source, opt_alike, opt_code, opt_steps, opt_ran, opt_isa, arm64_code],
       rules = [
         wants(opt_isa, opt_code),
         wants(arm64_code, opt_code),
@@ -1228,6 +1234,11 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
     }
   }
   if name == verb_ask {
+    if CommandLines.given(&parsed, opt_alike) {
+      for o in stack([opt_source, opt_code, opt_steps]) {
+        if CommandLines.given(&parsed, o) { return conflict(opt_alike, o) }
+      }
+    }
     for o in stack([opt_code, opt_steps]) {
       if not CommandLines.given(&parsed, o) { continue }
       if CommandLines.given(&parsed, opt_source) { return conflict(opt_source, o) }
@@ -1613,6 +1624,10 @@ example {
   not accepts("run", ["a", "--export", "x=first", "--export", "x=second"])
   not accepts("ask", ["A", "--and", "b"])
   accepts("ask", ["A", "--source", "a"]) and not accepts("ask", ["A", "--source", "--code"])
+  accepts("ask", ["A.f", "--alike", "a", "--and", "b"])
+  accepts("ask", ["A.f", "--root", "a", "--alike"])
+  not accepts("ask", ["A.f", "--alike", "--source"])
+  not accepts("ask", ["A.f", "--alike", "--steps"]) and not accepts("ask", ["A.f", "--code", "--alike"])
   not accepts("ask", ["A", "--code", "--root", "a"])
   not accepts("check", ["a", "--platform", "linux"])
   not accepts("measure", ["--compare-runs", "a", "--judge", "b"])

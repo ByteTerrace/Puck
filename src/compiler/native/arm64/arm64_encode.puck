@@ -296,10 +296,7 @@ positional fn load_slot(w: &ArmPlaces.Work, r: u32, symbol: u32) {
 }
 
 positional fn calls(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let own = s.code.calls.get(i.call) else {
-    w.refused = true
-    return
-  }
+  let own = s.code.call_of(i)
   let arguments = places_of(&s, own.arguments)
   let results = places_of(&s, own.results)
   let uses = s.code.used(i)
@@ -1147,11 +1144,11 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       w.close(d, r)
     }
     params {
-      let own = s.code.calls.get(i.call) else { return }
+      let own = s.code.call_of(i)
       receive(&w, places_of(&s, own.arguments), s.code.defined(i), fp, w.frame.size)
     }
     leave {
-      let own = s.code.calls.get(i.call) else { return }
+      let own = s.code.call_of(i)
       // The registers of the caller come back behind these moves, which write none of them.
       send(&w, places_of(&s, own.results), s.code.used(i), fp, w.frame.size, ArmPlaces.Move())
       give_back(&w)

@@ -43,6 +43,7 @@ import Memory
 import Shortages
 import Sorts
 import Spans
+import IdLists
 import Texts
 import Views
 
@@ -162,6 +163,45 @@ workload(had: u32 in 0..32, item: u32) {
   let desk = stack(Supply)
   let list = stack(Lists.List(memory = stack([u32; 32]), count = had))
   desk.put(&list, item)
+}
+
+id Small: u8 with IdLists
+
+/// Appends [item] as in [IdLists.push]. Only a shortage marks [of] short. Like [grow], this faults outside [open] or
+/// [run] and leaves the table alone if [of] is already short.
+export positional fn put_row(
+  of: &Supply,
+  to: &IdLists.IdList(I, T),
+  item: T,
+) -> IdLists.Pushed(I) where I in id, T in zeroed {
+  if gives(&of) {
+    let pushed = to.push(item = item, from = &of.from)
+    if pushed != .no_room { return pushed }
+  }
+  of.mark_short()
+  return .no_room
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supply)
+  room.open(&arena.source)
+  let rows = stack(IdLists.IdList(Small, u8))
+  for k in 0..greatest(u8) {
+    match room.put_row(&rows, u8(k)) {
+      made(id) { rows.get(id) == k }
+      else { return false }
+    }
+  }
+  room.put_row(&rows, 0) == .no_ids and not room.short and rows.count() == greatest(u8)
+  let empty = stack(IdLists.IdList(Small, u8))
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  room.open(&spent.source)
+  room.put_row(&empty, 0) == .no_room and room.short and empty.is_empty()
+  rows.clear()
+  room.put_row(&rows, 0) == .no_room and rows.is_empty()
 }
 
 /// Appends [items] in order and returns their span, empty at the old end of [to] if growth fails. Empty input gives the

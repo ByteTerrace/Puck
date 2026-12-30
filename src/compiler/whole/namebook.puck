@@ -169,8 +169,11 @@ positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Lis
   let library = Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
   if Shell.is_folder(m.room.joined([root, "/src/node"])) {
     // The nodes of all systems lie together. The last one is the compiler.
-    let engine: [Systems.Program] = [.node, .host_windows, .host_linux, .host_web, .launcher, .channel, .puckc]
+    let engine: [Systems.Program] = [
+      .node, .host_windows, .host_linux, .host_web, .launcher, .channel, .system_memory, .net, .tools, .puckc
+    ]
     for which in engine {
+      if which == .tools and not Shell.is_folder(m.room.joined([root, "/tools"])) { continue }
       let paths = stack(Lists.List(Shell.Path))
       Systems.program(&m, root, which, &paths)
       m.room.push(&paths, library)
@@ -800,9 +803,14 @@ export positional fn add_all(
   }
 }
 
+/// Detaches the edition's trees before the owner closes the program.
+export positional fn detach(p: &Sourcing.Program) {
+  for k in 0..p.units.count { if let unit = &p.units.used()[k] { unit.file = 0 } }
+}
+
 /// Closes [p], whose trees are those of an [Edition].
 export positional fn let_go(p: &Sourcing.Program) {
-  for k in 0..p.units.count { if let unit = &p.units.used()[k] { unit.file = 0 } }
+  detach(&p)
   Sourcing.close(&p)
 }
 

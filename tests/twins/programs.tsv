@@ -1,0 +1,27 @@
+removal (run its parent) or day (run that tree)	arguments after files	diagnostic codes	parse gaps	source files	lowered functions	stopped draws	pairs	proved	refuted	open
+835680308f	src/std/collections/atomicbitsets.puck src/std/collections/bitwords.puck		0	788	48	0	1	1	0	0
+2f3b26a6ca	src/std/text/patternletters.puck src/std/text/patterntables.puck	N002,T032	0	954	26	0	0	0	0	0
+eee3cf18a2	src/aws src/azure src/net/native src/stub/win src/stub/gates.puck src/stub/faults.puck	E019	0	706	943	2	4	0	0	4
+3defc6c8c4	src/std/net/http.puck src/stub/channeldownloads.puck src/stub/win src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck		0	705	462	0	1	0	0	1
+42e1df07c1	src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck src/stub/win	E011,E017,E019,R001,R007,T040,T050,X011	0	509	0	0	0	0	0	0
+a274fa2662	src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck src/stub/win	E011,E017,E019,R001,R007,T040,T050,X011	0	510	0	0	0	0	0	0
+75bf0a5ce1	src/compiler/forms.puck src/compiler/instructions.puck src/compiler/checker/builtins.puck src/compiler/rules.puck src/compiler/grammar.puck src/compiler/kinds.puck src/compiler/words.puck src/compiler/said.puck src/compiler/operations.puck src/compiler/pir.puck src/compiler/machine.puck	E019	0	509	127	0	0	0	0	0
+996cc79826	src/compiler/unwinding.puck src/compiler/unwound.puck src/compiler/wasm_bytes.puck	S010	14	691	0	0	0	0	0	0
+6822ed801f	src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck src/stub/win	E017,E019,N010,R001,R007,S010,T011,T040,T050,X011	14	691	0	0	0	0	0	0
+516e6d5254	src/compiler/reused.puck src/compiler/notes.puck src/compiler/assembler.puck src/compiler/instructions.puck		0	494	111	0	0	0	0	0
+5dcc14180a	src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck src/stub/win	E017,E019,R001,R007,S010,T040,T050,X011	6	560	0	0	0	0	0	0
+a93df72223	src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck src/stub/win	E017,E019,N010,R001,R007,S010,T011,T040,T050,X011	16	692	0	0	0	0	0	0
+5d384ae9c5	src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck src/stub/win	E011,E017,E019,N010,T040,T050,X011	0	719	0	0	0	0	0	0
+1c33ba96b1	src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck src/host/win src/host/letters.puck	E017,T050,X011	0	963	0	0	0	0	0	0
+2263f2a001	src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck src/host/win src/host/letters.puck	X011	0	982	0	0	0	0	0	0
+43476a166a	src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck src/host/win src/system/win/stops.puck	T001,T041	0	984	14326	233	814	20	1	793
+767079a6c1	src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck src/host/win src/system/win/stops.puck		0	987	16288	237	1389	26	1	1362
+day-260a0fd450	src/std/collections/atomicbitsets.puck src/std/collections/bitwords.puck		0	163	48	0	1	1	0	0
+day-b24088fdb3	src/std/net/http.puck src/stub/channeldownloads.puck src/stub/win src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck		0	182	462	0	1	0	0	1
+31e67c0a98	src/node src/os src/gpu src/std		0	981	4179	219	102	10	0	92
+ef5151a81f	worlds/pinball worlds/slice	E014	0	797	113	1	0	0	0	0
+e6feb256d6	src/std/text/patternletters.puck		0	987	19	0	0	0	0	0
+af2fe3fcbe	src/compiler	E011,E017,E019,T040	0	510	1593	49	4	2	0	2
+day-1b952e3650	src/std/collections/atomicbitsets.puck src/std/collections/bitsets.puck		0	162	50	0	1	0	0	1
+day-ac045f88bf	src/std/text/patternletters.puck		0	192	19	0	0	0	0	0
+5d384ae9c5	src/stub/replays.puck src/stub/heads.puck src/stub/release.puck src/stub/cas.puck src/stub/terminal.puck src/stub/win src/stub/gates.puck src/stub/faults.puck src/stub/installs.puck src/stub/test-root/root.puck src/stub/channeldownloads.puck	E020,T011	0	719	600	0	0	0	0	0

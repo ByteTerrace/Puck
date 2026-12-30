@@ -48,14 +48,14 @@ export struct IdList without == {
 export enum Pushed {
   made(I)  /// The id of the new row.
   no_room  /// The source cannot grow the list.
-  no_ids  /// The id type has no number left.
+  no_ids  /// The list or the id type has no number left.
 } where I in id
 
 /// What [push_all] made. An empty input gives an empty range.
 export enum PushedRange {
   made(IdRanges.IdRange(I))  /// The ids in the order of the items.
   no_room  /// The source cannot grow the list.
-  no_ids  /// The id type has too few numbers left.
+  no_ids  /// The list or the id type has too few numbers left.
 } where I in id
 
 fn row_at(position: u32) -> Row? {
@@ -69,12 +69,25 @@ fn fill_list(of: &IdList(Row, u32), held: u32) {
   for k in 0..held { let _ = of.push(item = k, from = &bare) }
 }
 
-/// Appends [item] as a new row and gives its id, the next in order. Without changes it gives [Pushed.no_ids] if `I` has
-/// no number left, and else [Pushed.no_room] if [from] cannot grow the list. Growth can invalidate views that [row]
-/// gave.
+// Row zero counts towards the length of the list, so the last u32 names no row even where `I` has it.
+fn row_id(number: u32) -> I? where I in id {
+  if number == greatest(u32) { return none }
+  return I.named(number = number)
+}
+
+example {
+  let last: Row? = row_id(number = greatest(u32) - 1)
+  let past: Row? = row_id(number = greatest(u32))
+  last != none and past == none
+}
+
+/// Appends [item] as a new row and gives its id, the next in order. Without changes it gives [Pushed.no_ids] if the
+/// list or `I` has no number left, and else [Pushed.no_room] if [from] cannot grow the list. Growth can invalidate
+/// views that [row] gave.
 export fn push(to: &IdList(I, T), item: T, from: &Memory.Source) -> Pushed(I) where I in id, T in zeroed {
   let at = max(to.rows.count, 1)
-  let made = I.named(number = at) else { return .no_ids }
+  let next: I? = row_id(number = at)
+  let made = next else { return .no_ids }
   // An empty list goes the other way, which puts the row 0 in front.
   if to.rows.count == 0 or not to.rows.push(item) {
     if not push_grown(to = &to, item = item, from = &from) { return .no_room }
@@ -148,15 +161,16 @@ discrete fn push_grown(to: &IdList(I, T), item: T, from: &Memory.Source) -> bool
 }
 
 /// Appends [items] in order and gives an [IdRanges.IdRange], empty for no items. The list stays unchanged on
-/// [PushedRange.no_ids] if `I` has too few numbers left, or [PushedRange.no_room] if [from] cannot grow the list.
-/// Growth can invalidate views from [row].
+/// [PushedRange.no_ids] if the list or `I` has too few numbers left, or [PushedRange.no_room] if [from] cannot grow the
+/// list. Growth can invalidate views from [row].
 export fn push_all(to: &IdList(I, T), items: [T], from: &Memory.Source) -> PushedRange(I) where I in id, T in zeroed {
   if length(items) == 0 { return .made(IdRanges.IdRange()) }
   let count: u32 = length(items) else { return .no_ids }
   let at = max(to.rows.count, 1)
   // The last number first: a range that `I` has no numbers for changes nothing.
   let end: u32 = at + (count - 1) else { return .no_ids }
-  let last = I.named(number = end) else { return .no_ids }
+  let final_id: I? = row_id(number = end)
+  let last = final_id else { return .no_ids }
   let first = I.named(number = at) else { return .no_ids }
   let was_empty = to.rows.count == 0
   // Without memory, one step takes room for the row 0 and all of [items].
