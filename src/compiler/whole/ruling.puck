@@ -4,6 +4,7 @@
 ///
 /// Only the module `OperatorRules` can have some, and nobody else pays for this.
 raw module Ruling
+import Traces
 import Arenas
 import Crews
 import Edges
@@ -27,6 +28,9 @@ const desk_bytes: u64 = 1 << 27
 struct Task {
   lemmas: ptr
   by: ptr
+  trace: Traces.Trace
+  name: [u8]             // Where the rules stand, for the trace,
+  nth: u32               // and which of them this one is, from 1.
   terms: Lists.List(Rules.Term)
   is_short: bool
   own: Arenas.Arena
@@ -90,9 +94,15 @@ positional fn settled(
     let one = &task_at(tasks.get(nth) else 0)[0]
     one.lemmas = address(lemmas)
     one.by = address(by)
+    one.trace = crew.trace
+    one.nth = sat(nth + 1)
+    if crew.trace.book != 0 {
+      one.name = room.joined([Sourcing.place_of(&p, k, block, 0), " rule ", room.decimal(one.nth)])
+    }
     one.is_short = Rules.read(text = lines.read_part('\n'), to = &one.terms, from = &kept.source) != none
     if not one.is_short { room.push(&all, u64(address(one))) }
   }
+  Traces.phase(crew.trace, "rules")
   Crews.try_run(crew, address(work_on), all.used())
   let tree = &Sourcing.tree_of(p.units.get(k) else Sourcing.Unit())[0]
   var node = tree.child(block, .Block)
@@ -133,7 +143,9 @@ fn work_on(given: ptr) -> u32 {
   if one.own.open(by = &by, first = 1 << 16) {
     one.own.count_as(u32(Purposes.Purpose.lines))
     one.keeps.open(&one.own.source)
+    let begun = Traces.begin(one.trace)
     one.is_short = not RuleDomains.ask(one.terms.used(), &lemmas, &desk, &one.keeps, &one.domain)
+    Traces.end(one.trace, begun, Traces.Piece(stage = .rule, name = one.name))
   }
   desk.close()
   return 0

@@ -57,6 +57,7 @@ import Spans
 import StepKeys
 import Supplies
 import Texts
+import Views
 
 // What stands where a digest will be, in as many bytes.
 const mark: [u8] = "puckc puts a digest here, for > "
@@ -153,7 +154,7 @@ export positional fn fill_program(m: &Pir.Module, at: [u32], constants: &[u8], f
     if start == 0 { return false }
     let from = u64(start) - 1
     let to = &constants[from..from + length(digest)] else { return false }
-    for k in 0..length(to) { to[k] = digest[k] else { break } }
+    Views.copy(to = to, from = digest)
   }
   return true
 }
@@ -351,7 +352,7 @@ positional fn fill_in(
     if start == 0 { return false }
     let from = u64(start) - 1
     let to = &constants[from..from + length(digest)] else { return false }
-    for n in 0..length(to) { to[n] = digest[n] else { break } }
+    Views.copy(to = to, from = digest)
   }
   return not work.short and not room.short
 }

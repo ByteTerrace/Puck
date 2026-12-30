@@ -84,7 +84,7 @@ positional fn aimed(word: u32, by: i64) -> u32? {
 }
 
 positional fn push_word(n: &Notes, word: u32) {
-  for k in 0..4 { n.room.push(&n.bytes, wrap(u8((word >> (8 * k)) & 0xFF))) }
+  n.room.push_bytes(&n.bytes, word)
 }
 
 /// Writes the code of the notes to [Notes.bytes], and where it speaks of symbols to [Notes.fixups]. Returns `false` if

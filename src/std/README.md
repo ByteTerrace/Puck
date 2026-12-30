@@ -63,14 +63,16 @@ Which of two neighbours to take:
   constant, and `PatternTables.sealed` checks it there, also in a world, where `Patterns` runs only for the constant. A
   table that is loaded is checked once, where it is loaded.
 - [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, one
-  part by its number, the line and the column of a byte, a search for a text or a whole word, and numbers from digits and
-  to them. Of the numbers with a point, `decimal_steps` is for who counts in steps such as hundredths, and rounds nothing.
-  `rounded_fixed64` rounds a `fixed64` to so many places, `without_zeros` drops the zeros at the end, and
-  `decimal_fixed64` and `decimal_unit64` write the shortest text that reads back as the same number. A text with a
-  greatest length, such as a number, goes into a room of that length and cannot fail. One that grows is a
-  [list](collections/lists.puck) of bytes with a supply. A `Texts.Writer` is for a room whose size something else has
-  set, such as a line of a log, and says whether anything is missing.
-  [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and
+  part by its number, the line and the column of a byte, a search for a text, a whole word or the last place of a byte,
+  how often a part stands and the text with another in its place, and numbers from digits and to them. Of the numbers with
+  a point, `decimal_steps` is for who counts in steps such as hundredths, and rounds nothing. `rounded_fixed64` rounds a
+  `fixed64` to so many places, `without_zeros` drops the zeros at the end, and `decimal_fixed64` and `decimal_unit64`
+  write the shortest text that reads back as the same number. A text with a greatest length, such as a number, goes into a
+  room of that length and cannot fail. One that grows is a [list](collections/lists.puck) of bytes with a supply. A
+  `Texts.Writer` is for a room whose size something else has set, such as a line of a log, says whether anything is
+  missing, and with `keep` gives back where a piece stands.
+  [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, the second also how many units of UTF-16
+  a text in UTF-8 has, as editors count places, and
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
@@ -109,7 +111,7 @@ Which of two neighbours to take:
   are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
   worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
 - [Samples](maths/samples.puck) for what somebody measured several times: the middle, between which two numbers it
-  lies, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
+  lies, their mean and how far off it may be, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
   answers count.
   [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
 - [Binomial](maths/binomial.puck) for exact confidence intervals, trials without a miss and Fisher's exact test.
@@ -140,9 +142,9 @@ Which of two neighbours to take:
   [Headings](maths/headings.puck) are directions in the plane. [Rates](maths/rates.puck) divide a change per second among
   ticks without drift, and [Powers](maths/powers.puck) has logarithms and powers of numbers from 0 to 1.
 - For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, [Bits](maths/bits.puck) masks and
-  permutes, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and [Primes](maths/primes.puck) tests and
-  factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers in the memory of its caller, and
-  [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
+  permutes, also the bits of a square of 64 words, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and
+  [Primes](maths/primes.puck) tests and factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers
+  in the memory of its caller, and [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
 - For bodies in a world, start with [Boxes](physics/boxes.puck). [Broadphase](physics/broadphase.puck) finds the pairs that
   may touch, [Contacts](physics/contacts.puck) how far two convex solids are apart or in each other, by their
   [Supports](physics/supports.puck), and [Sweeps](physics/sweeps.puck) how far a sphere or a capsule gets.
@@ -194,7 +196,8 @@ Which of two neighbours to take:
   rewind or a correction. Rows that will not come a second time go by `drop_step`, or `drop_from` for all from a step
   on.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
-- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
+- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, which each
+  reach the other and in what order such groups come, what is
   reached from some of them, the shortest way from one to another, how many edges away each is, and an order with each
   behind what it leads to or in front of it. From a vertex to itself, `shortest_path` gives that vertex alone.
   Use `shortest_cycle` for a way back that takes at least one edge.

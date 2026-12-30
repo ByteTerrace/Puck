@@ -415,6 +415,20 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 
 /// The same, and writes the number of the program to [started] once it runs.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+  return run_program_costed(path = path, arguments = arguments, to = to, started = started, cost = stack(Cost))
+}
+
+/// What a program and those that it started cost. A member is `none` where the system does not tell it, which here is
+/// both, always.
+export struct Cost {
+  cpu_ns: u64? = none      /// their time on processors
+  peak_bytes: u64? = none  /// the most memory that one of them had
+}
+
+/// Does what [run_program_told] does, and leaves [cost] `none`. The page runs the program as a module of WebAssembly,
+/// not as a process of a system, and gets back its exit code alone, with no count of its time or memory.
+export fn run_program_costed(path: ptr, arguments: [u8], to: u64, started: ptr, cost: &Cost) -> u32? {
+  cost = Cost()
   let code = run_program_at(path = path, arguments = address(arguments), count = length(arguments), started = started)
   return code else none
 }

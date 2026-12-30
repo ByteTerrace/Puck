@@ -38,6 +38,7 @@
 /// It costs a digest of each text, one walk over what each leads to, and the walk over the tokens of a text that no
 /// command has seen yet ([SourceFacts]).
 raw module Verdicts
+import Traces
 import Assembling
 import CacheDigests
 import Commands
@@ -71,7 +72,7 @@ const file: [u8] = "/verdicts"
 const facts_form: u32 = 2
 const lies_form: u32 = 1
 const before_form: u32 = 1
-const stamp_form: u32 = 2
+const stamp_form: u32 = 3
 
 /// How many blocks of each sort a source has.
 export struct Counts {
@@ -108,7 +109,8 @@ export struct Book {
   trees: &[u64]                  /// the address of its [Files.File] where somebody read it, or 0,
   how: &[How]                    /// what becomes of it,
   counts: &[Counts]              /// the blocks of one that is known,
-  remarks: &[Remarks]            /// and what the check remarked on it,
+  remarks: &[Remarks]            /// what the check remarked on it,
+  halves: &[Halves]              /// and which of its blocks did not run both ways, also of one that was just checked,
   along: &[bool]                 /// whether it has to be read along with those that are checked,
   reached: &[bool]               /// and whether any of these leads to it.
   left: u32                      /// How many are asked.
@@ -130,6 +132,9 @@ export struct Book {
 
 /// The remarks on a source.
 export struct Remarks { all: [Remark] = [] }
+
+/// The blocks of a source that did not run both ways.
+export struct Halves { all: Lists.List(Examining.Half) }
 
 /// That a source has a page with a name, or one that implements that.
 export struct Home { name: Interners.Name? = none source: u32 = 0 is_own: bool = false }
@@ -166,12 +171,21 @@ positional fn count_of(v: &Book) -> u32 { return u32(min(length(v.sources), most
 // ---- The facts
 
 // A source of which nobody knows the facts.
-struct Unread { at: u32 = 0 text: [u8] = "" by: u64 = 0 file: u64 = 0 }
+struct Unread {
+  at: u32 = 0
+  text: [u8] = ""
+  by: u64 = 0
+  file: u64 = 0
+  path: [u8] = ""
+  trace: Traces.Trace = Traces.Trace()
+}
 
 fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
   let by = &view_from_pointer(&[Pages.System], ptr(own.by), 1)[0]
+  let begun = Traces.begin(own.trace)
   own.file = u64(Files.read(source = own.text, asked = .tree, by = &by))
+  Traces.end(own.trace, begun, Traces.Piece(stage = .file, name = own.path, amount = length(own.text)))
   return 0
 }
 
@@ -238,7 +252,7 @@ positional fn find_facts(m: &Shell.Shell, v: &Book, own: [u8]) {
         }
       }
     }
-    m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system))))
+    m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system)), path = one.path, trace = m.trace))
   }
   read_files(&m, &unread)
   for one in unread.used() {
@@ -499,6 +513,7 @@ export positional fn open(
   v.how = m.room.zeros(count)
   v.counts = m.room.zeros(count)
   v.remarks = m.room.zeros(count)
+  v.halves = m.room.zeros(count)
   v.along = m.room.zeros(count)
   v.reached = m.room.zeros(count)
   v.by_code = m.room.zeros(count)
@@ -672,6 +687,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
   for at in 0..count {
     v.along[at] = false else { break }
     v.reached[at] = false else { break }
+    if let had = &v.halves[at] { had.all.clear() }
   }
   for at in 0..count {
     let one = v.sources[at] else { break }
@@ -686,6 +702,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
             how = .known
             v.counts[at] = had.counts else { break }
             v.remarks[at] = Remarks(all = had.remarks) else { break }
+            if let to = &v.halves[at] { for half in had.halves { m.room.push(&to.all, half) } }
           }
         }
       }
@@ -728,7 +745,12 @@ positional fn found(m: &Shell.Shell, v: &Book, at: u32, marks: [bool], taken: [b
 }
 
 // What stands under a stamp.
-struct Verdict { counts: Counts = Counts() outside: [u8] = "" remarks: [Remark] = [] }
+struct Verdict {
+  counts: Counts = Counts()
+  outside: [u8] = ""
+  remarks: [Remark] = []
+  halves: [Examining.Half] = []
+}
 
 /// A remark on a source, in words and edits of its own ([Sourcing.say]).
 export struct Remark { said: Said.Mistake edits: [Said.Edit] = [] words: [u8] = "" }
@@ -758,6 +780,22 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
     room.push(&all, Remark(said = own.said, edits = edits, words = room.copy(words)))
   }
   one.remarks = all.used()
+  // A text can stand at another path the next time, so none is kept.
+  one.halves = p.list(items = one.halves, each = (half) {
+    let is = p.byte(u32(half.is))
+    if is > u32(Examining.Short.parted) { p.bytes.cut = true }
+    let line = p.long_text(half.line)
+    let block = p.long_text(half.block)
+    Examining.Half(
+      is = if is == 0 then .stacked else if is == 1 then .halted else .parted,
+      home = 0,
+      path = "",
+      line = room.copy(line),
+      block = room.copy(block),
+      done = p.long(half.done),
+      all = p.long(half.all),
+    )
+  })
 }
 
 // Passes the [count] bytes at [at].
@@ -787,6 +825,11 @@ export positional fn hand_over(m: &Shell.Shell, v: &Book, h: &Making.Making) {
   for at in 0..count_of(&v) {
     if how_of(&v, at) != .known { continue }
     let one = v.sources[at] else { break }
+    Traces.end(
+      m.trace,
+      Traces.begin(m.trace),
+      Traces.Piece(stage = .file, name = one.path, amount = length(one.text), is_kept = true),
+    )
     for remark in (v.remarks[at] else Remarks()).all {
       Sourcing.say(&p, one.path, one.text, remark.said, remark.edits, remark.words)
     }
@@ -819,7 +862,8 @@ positional fn read_trees(m: &Shell.Shell, v: &Book) {
     let is_unread = (v.reached[at] else false) and (v.trees[at] else 0) == 0
     if not is_unread { continue }
     let text = (v.sources[at] else Assembling.Source()).text
-    m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system))))
+    let path = (v.sources[at] else Assembling.Source()).path
+    m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system)), path = path, trace = m.trace))
   }
   read_files(&m, &unread)
   for one in unread.used() { v.trees[one.at] = one.file else { break } }
@@ -920,13 +964,17 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
   if not v.is_on or not v.keeps or v.unsettles { return }
   let own = v.stamps[at] else { return }
   let path = (v.sources[at] else Assembling.Source()).path
+  let halves = if let had = &v.halves[at] then had.all.used() else []
   let marks = reach(&m, &v, at)
   let remarks = stack(Lists.List(Remark))
   if is_right { for one in p.told.used() { if one.path == path { m.room.push(&remarks, remark_of(&m, one)) } } }
   if v.verifies {
     if let words = v.results.find(own) {
       let had = verdict_of(&m, words) else Verdict()
-      if not is_right or had.counts != counts or not are_same(had.remarks, remarks.used()) {
+      if not is_right
+          or had.counts != counts
+          or not are_same(had.remarks, remarks.used())
+          or not are_halves(had.halves, halves) {
         differs(&m, &v, "the check of", path)
       }
     }
@@ -955,7 +1003,7 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
   }
   let outside = from_outside(&m, &v, marks, taken_in(&m, &v), false)
   if outside == "" { return }
-  let one = stack(Verdict(counts = counts, outside = outside, remarks = remarks.used()))
+  let one = stack(Verdict(counts = counts, outside = outside, remarks = remarks.used(), halves = halves))
   let q = stack(Pens.Pen)
   q.write(&m.room.from)
   go(&q, &one, &m.room)
@@ -996,6 +1044,54 @@ positional fn are_same(a: [Remark], b: [Remark]) -> bool {
     if there.words != one.words { return false }
   }
   return true
+}
+
+// Whether [a] and [b] say the same of the blocks of one source, wherever that stands.
+positional fn are_halves(a: [Examining.Half], b: [Examining.Half]) -> bool {
+  if length(a) != length(b) { return false }
+  for k in 0..length(a) {
+    let one = a[k]
+    let other = b[k]
+    if one.is != other.is or one.line != other.line or one.block != other.block { return false }
+    if one.done != other.done or one.all != other.all { return false }
+  }
+  return true
+}
+
+/// Takes for each source that was checked those of its blocks that did not run both ways, out of [now], which are those
+/// of the program that [hand_over] filled.
+export positional fn take_halves(m: &Shell.Shell, v: &Book, now: [Examining.Half]) {
+  for one in now {
+    let to = &v.halves[(v.units.get(one.home) else most_sources)] else { continue }
+    m.room.push(
+      &to.all,
+      Examining.Half(
+        is = one.is,
+        home = 0,
+        path = "",
+        line = m.room.copy(one.line),
+        block = m.room.copy(one.block),
+        done = one.done,
+        all = one.all,
+      ),
+    )
+  }
+}
+
+/// The blocks that did not run both ways, of the sources that are known and of those that were checked, in the order of
+/// the sources.
+export positional fn all_halves(m: &Shell.Shell, v: &Book) -> [Examining.Half] {
+  let all = stack(Lists.List(Examining.Half))
+  for at in 0..count_of(&v) {
+    let path = (v.sources[at] else Assembling.Source()).path
+    let own = &v.halves[at] else { break }
+    for one in own.all.used() {
+      var half = one
+      half.path = path
+      m.room.push(&all, half)
+    }
+  }
+  return all.used()
 }
 
 /// Whether each source that was known still is after all that this command learned. If not, [decide] says which have to

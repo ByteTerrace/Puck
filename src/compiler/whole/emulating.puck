@@ -85,6 +85,6 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
 positional fn found(m: &Shell.Shell, word: [u8]) -> [u8] {
   if any(for c in word { c == '/' or c == '\\' }) { return word }
   let tail = Os.suffix
-  let has_tail = length(word) >= length(tail) and word[length(word) - length(tail)..] == tail
-  return m.find_program(if has_tail then word[0..length(word) - length(tail)] else word)
+  let stem = length(word) - length(tail) else { return m.find_program(word) }
+  return m.find_program(if Texts.ends_with(text = word, end = tail) then word[0..stem] else word)
 }
