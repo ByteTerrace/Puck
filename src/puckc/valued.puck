@@ -6,6 +6,7 @@
 /// In a line a slot and the place in a list stand in square brackets: `Meadow.flock[3].at = (1.5, 0, 2)`.
 module Valued
 import Arenas
+import Bits
 import Json
 import Layouts
 import Lists
@@ -39,9 +40,7 @@ positional fn number_at(h: Held, at: u32, bytes: u32) -> u64 {
 
 // The number whose lowest [bytes] bytes are [low], and whose sign is the highest bit of those.
 positional fn signed_of(low: u64, bytes: u32) -> i64 {
-  let shift: u32 in 0..=56 = clamp(64 - 8 * i64(bytes))
-  let high: i64 = wrap(low << shift)
-  return high >> shift
+  return Bits.signed(low, clamp(8 * i64(bytes), 8, 64))
 }
 
 positional fn is_taken(h: Held, at: u32, slot: u32) -> bool {

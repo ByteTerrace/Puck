@@ -8,6 +8,7 @@
 /// A register of a whole number of less than 8 bytes holds it with zeros above if it has no sign. One with a sign is
 /// right in its low 4 bytes, and what lies above those is not said.
 module Leaves
+import Bits
 import Chips
 import Features
 import Hidden
@@ -249,10 +250,10 @@ export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
 export positional fn extend(s: &Work, a: Lir.Arg, bytes: u32, signed: bool, size: u8) -> Lir.Arg {
   // A number stays one: a division by it takes no division instruction only while it is one.
   if a.is_immediate() and bytes >= 1 and bytes < 8 {
-    let mask = greatest(u64) >> ((64 - 8 * bytes) & 63)
-    let low = a.immediate() & mask
-    let is_below = signed and low > mask >> 1
-    return Lir.number(if is_below then low | ~mask else low)
+    let number = a.immediate()
+    return Lir.number(
+      if signed then wrap(Bits.signed(number, 8 * bytes)) else number & Bits.low_mask(count = 8 * bytes),
+    )
   }
   return s.make(Lir.Ins(op = .extend, size = size, signed = signed, number = i64(min(bytes, 8))), [a])
 }
