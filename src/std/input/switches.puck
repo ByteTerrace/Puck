@@ -238,8 +238,8 @@ positional fn stick(d: &GamepadReports.Device, b: [u8; 3], at: u32 in 0..=right_
   let n = &d.numbers
   // It has y up.
   return Controls.pair(
-    GamepadReports.calibrated(i32(x), n[at], n[at + 2], n[at + 4]),
-    -GamepadReports.calibrated(i32(y), n[at + 1], n[at + 3], n[at + 5]),
+    GamepadReports.calibrated(value = i32(x), middle = n[at], below = n[at + 2], above = n[at + 4]),
+    -GamepadReports.calibrated(value = i32(y), middle = n[at + 1], below = n[at + 3], above = n[at + 5]),
   )
 }
 
