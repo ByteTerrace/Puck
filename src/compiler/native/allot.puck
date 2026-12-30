@@ -179,8 +179,8 @@ positional fn wishes(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
   let agreed = lives.agreed.used()
   for at in 0..length(agreed) {
     let n = agreed[length(agreed) - 1 - at] else { break }
-    let i = c.ins.used()[n] else { continue }
-    let call = c.calls.get(i.call) else { continue }
+    let i = c.ins.used()[n] else { fault("missing instruction for a calling convention") }
+    let call = c.call_of(i)
     let arguments = call.arguments.view(c.places.used()) else []
     let results = call.results.view(c.places.used()) else []
     let defs = c.defined(i)

@@ -48,7 +48,8 @@ export positional fn parameters(s: &Leaves.Work) {
     s.expect(value, &to)
   }
   let l = stack(Chips.locator(s.chip))
-  let call = s.room.put(&s.code.calls, Lir.Call(arguments = places_for(&s, &l, kinds.used())))
+  let arguments = places_for(&s, &l, kinds.used())
+  let call = s.code.add_call(&s.room, Lir.Call(arguments = arguments)) else { return }
   s.put(Lir.Ins(op = .params, call = call), to.used(), [])
   for k in 0..entry.params.count { s.gather(wrap(entry.params.at + k)) }
 }
@@ -78,7 +79,7 @@ export positional fn leave(s: &Leaves.Work, step: Pir.Step) {
   let l = stack(Chips.locator(s.chip))
   for kind in takes.used() { let _ = l.take(.puck, kind) }
   let results = places_from(&s, &l, gives.used())
-  let call = s.room.put(&s.code.calls, Lir.Call(results = results))
+  let call = s.code.add_call(&s.room, Lir.Call(results = results)) else { return }
   s.put(Lir.Ins(op = .leave, call = call), [], uses.used())
 }
 

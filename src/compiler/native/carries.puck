@@ -712,11 +712,7 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
     now[n] = c.ins.count else { break }
     room.push(&c.ins, had[n])
   }
-  for k in 0..c.loops.count {
-    let one = &c.loops.used()[k] else { break }
-    one.head = now[one.head] else one.head
-    one.end = now[one.end] else one.end
-  }
+  c.move_loops(now)
 }
 
 /// Has the carries of [c] stay in the flag where they can, on a processor with [features]. Two long sums, one behind
@@ -735,8 +731,10 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply, features: Featur
   }
   let count = c.ins.count
   let t = stack(Turns)
-  for k in 0..c.loops.count {
-    let one = c.loops.used()[k] else { break }
+  let loops = c.loops.ids()
+  for k in 0..loops.count {
+    let id = loops.get_run(k) else { fault("missing loop id") }
+    let one = c.loop_of(id)
     if one.end > one.head and one.end < sat(count - 1) and is_sum(&w, &c, one, &t) { roll(&w, &c, &room, &t) }
     if room.short { return }
   }
@@ -776,7 +774,6 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let c = stack(Lir.Code)
-  c.loop = Lir.none_such
   let from = c.word(&room)
   let n = c.word(&room)
   let k = c.word(&room)
@@ -790,11 +787,12 @@ example {
   let next = c.word(&room)
   let out = c.label()
   let head = c.label()
-  let _ = c.add(&room, Lir.Ins(op = .params), [from, n], [])
+  let convention = c.add_call(&room, Lir.Call()) else { return false }
+  let _ = c.add(&room, Lir.Ins(op = .params, call = convention), [from, n], [])
   c.compare(&room, 8, n, Lir.number(0))
   c.jump_if(&room, .equal, out)
   let _ = c.add(&room, Lir.Ins(op = .moves), [k, carry], [Lir.number(0), Lir.number(0)])
-  let loop_ = c.open_loop(&room)
+  let loop = c.open_loop(&room) else { return false }
   c.bind(&room, head)
   let _ = c.add(&room, Lir.Ins(op = .shift), [place], [k, Lir.number(4)])
   let _ = c.add(&room, Lir.Ins(op = .load), [x], [from, place])
@@ -806,15 +804,15 @@ example {
   c.compare(&room, 8, next, n)
   let _ = c.add(&room, Lir.Ins(op = .moves), [k, carry], [next, two])
   c.jump_if(&room, .below, head)
-  c.close_loop(loop_)
+  c.close_loop(loop)
   c.bind(&room, out)
-  let _ = c.add(&room, Lir.Ins(op = .leave), [], [carry])
+  let _ = c.add(&room, Lir.Ins(op = .leave, call = convention), [], [carry])
   take(&c, &room, Features.isa1)
   many(c = &c, op = .raise) == 1 and many(c = &c, op = .count_down) == 1
   many(c = &c, op = .shift) == 0 and many(c = &c, op = .alu) == 0
   // The one in front of the loop is left, and behind it the carry is a value again.
   many(c = &c, op = .compare) == 1 and many(c = &c, op = .overflows) == 3
-  let turn = c.loops.used()[0] else Lir.Loop()
+  let turn = c.loop_of(loop)
   at(&c, turn.head).op == .label and at(&c, turn.end).cond == .unequal
   for i in (c.ins.used()[turn.head..turn.end] else []) {
     if i.op == .overflows { use(&c, i, 2).what == .flag and definition(&c, i, 1).what == .flag }

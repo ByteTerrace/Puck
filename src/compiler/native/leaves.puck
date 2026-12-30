@@ -311,8 +311,8 @@ export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.A
 
 /// Adds the call [call].
 export positional fn call(s: &Work, call: Lir.Call, defs: [Lir.Arg], uses: [Lir.Arg]) {
-  let number = s.room.put(&s.code.calls, call)
-  s.put(Lir.Ins(op = .call, clobber = .after, call = number), defs, uses)
+  let id = s.code.add_call(&s.room, call) else { return }
+  s.put(Lir.Ins(op = .call, clobber = .after, call = id), defs, uses)
 }
 
 /// The kind of the word in which a value of [kind] is handed over.

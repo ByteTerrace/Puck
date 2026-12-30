@@ -8,12 +8,14 @@
 ///
 /// All tables are lists by number, so each question of the back end is a look-up.
 module Lir
+import Arenas
 import Kinds
 import Lists
 import Notes
 import Operations
 import Spans
 import Supplies
+import Tables
 
 /// In place of a number: there is none.
 export const none_such: u32 = greatest(u32)
@@ -159,6 +161,12 @@ export enum Clobber: u8 {
   after = 2            /// As for a call: what lives beyond it may not be there; its operands and results may.
 }
 
+/// A loop of one function, in [Code.loops].
+export id LoopId: u32 with Tables
+
+/// The calling convention and target of one instruction, in [Code.calls].
+export id CallId: u32 with Tables
+
 /// One instruction.
 export struct Ins {
   op: Op = .nothing
@@ -185,7 +193,7 @@ export struct Ins {
   /// carry flag has ([BitOps]). With 1 and more than 8 [Ins.size] bytes, u0 and u1 are one vector of 16 or 32: whether
   /// any bit of it is set.
   tests: u8 = 0
-  call: u32 = 0
+  call: CallId? = none      /// Required for [Op.params], [Op.call] and [Op.leave].
   statement: u32 = 0       /// Where in the source it comes from, or 0.
   /// What was counted of it for the price model ([Tallying]), or [uncounted]. Of a [Op.jcc] and of the [Op.label] of a
   /// loop it is the number of [Notes.Mark.taken] and of [Notes.Mark.usual], of a [Op.table] that of
@@ -223,8 +231,8 @@ export struct Reg {
   like: u32 = 0            /// A value and 1 whose register would save a move, or 0.
 }
 
-/// A loop: the instructions from [head] to [end], which is the last, in the loop [parent], or [none_such].
-export struct Loop { head: u32 = 0 end: u32 = 0 parent: u32 = none_such }
+/// The instructions from [head] through [end]. Only an inner loop has a [parent].
+export struct Loop { head: u32 = 0 end: u32 = 0 parent: LoopId? = none }
 
 /// Whom a call calls, and where the convention has its operands.
 export struct Call {
@@ -240,17 +248,17 @@ export struct Code {
   ins: Lists.List(Ins)
   args: Lists.List(Arg)
   regs: Lists.List(Reg)
-  calls: Lists.List(Call)
+  calls: Tables.Table(CallId, Call)
   places: Lists.List(Operations.Place)
   buffers: Lists.List(u32)   /// The bytes of each buffer, a multiple of 16.
-  loops: Lists.List(Loop)
+  loops: Tables.Table(LoopId, Loop)
   ways: Lists.List(u32)      /// The labels of all tables, one table behind the other,
   /// and by way how often the jump through its table goes there, in parts of 2^31, or [Operations.unknown].
   often: Lists.List(u32)
   tables: u32                /// How many of those there are.
   labels: u32
   hides: bool                /// Whether the function has to do with secrets.
-  loop: u32 = none_such      /// The loop that instructions go to now.
+  loop: LoopId? = none       /// The innermost open loop, if any.
   cold: bool                 /// Whether they go behind the body,
   statement: u32             /// and where in the source they come from.
 }
@@ -313,19 +321,94 @@ export positional fn compare(c: &Code, room: &Supplies.Supply, size: u8, a: Arg,
   let _ = c.add(&room, Ins(op = .compare, size = size), [], [a, b])
 }
 
-/// A loop begins here. Returns its number.
-export positional fn open_loop(c: &Code, room: &Supplies.Supply) -> u32 {
-  let made = room.put(&c.loops, Loop(head = c.ins.count, parent = c.loop))
-  c.loop = made
-  return made
+/// Opens a loop here. A shortage returns `none` with the enclosing loop unchanged. Exhausting the ids faults.
+export positional fn open_loop(c: &Code, room: &Supplies.Supply) -> LoopId? {
+  let one = Loop(head = c.ins.count, parent = c.loop)
+  match room.put_row(&c.loops, one) {
+    made(id) {
+      c.loop = id
+      return id
+    }
+    no_room { return none }
+    no_ids { fault("no loop ids left in this function") }
+  }
 }
 
-/// The loop [number] ends with the last instruction.
-export positional fn close_loop(c: &Code, number: u32) {
-  if let one = &c.loops.used()[number] {
-    one.end = sat(c.ins.count - 1)
-    c.loop = one.parent
+/// Ends [loop] with the last instruction. Faults if [loop] is not the innermost open loop.
+export positional fn close_loop(c: &Code, loop: LoopId) {
+  if c.loop != loop { fault("closing a loop out of order") }
+  let row = c.loops.row(loop) else { fault("missing loop in this function") }
+  let one = &row[0] else { fault("empty loop row") }
+  one.end = sat(c.ins.count - 1)
+  c.loop = one.parent
+}
+
+/// Returns the loop of [id]. An id missing from this function is a fault.
+export positional fn loop_of(c: &Code, id: LoopId) -> Loop {
+  return c.loops.get(id) else fault("missing loop in this function")
+}
+
+/// Moves both ends of every loop to the new positions [now] of their instructions. An end outside the map stays where
+/// it was.
+export positional fn move_loops(c: &Code, now: [u32]) {
+  c.loops.each(do = (id, one) {
+    var moved = one
+    moved.head = now[one.head] else one.head
+    moved.end = now[one.end] else one.end
+    if not c.loops.set(id = id, item = moved) { fault("missing loop in this function") }
+  })
+}
+
+/// Records [call] for an entry, return or call. A shortage returns `none`. Exhausting the ids faults.
+export positional fn add_call(c: &Code, room: &Supplies.Supply, call: Call) -> CallId? {
+  match room.put_row(&c.calls, call) {
+    made(id) { return id }
+    no_room { return none }
+    no_ids { fault("no call ids left in this function") }
   }
+}
+
+/// Returns the calling convention of [i]. Faults if the instruction has no id or its row is missing.
+export positional fn call_of(c: &Code, i: Ins) -> Call {
+  let id = i.call else { fault("missing call id on a Lir instruction") }
+  return c.calls.get(id) else fault("missing call in this function")
+}
+
+example {
+  size(Ins) == 80 and size(Loop) == 12
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Code)
+  c.loop == none and Ins().call == none
+  let outer = c.open_loop(&room) else { return false }
+  c.bind(&room, c.label())
+  let inner = c.open_loop(&room) else { return false }
+  c.bind(&room, c.label())
+  c.loop == inner and c.loop_of(inner).parent == outer
+  c.close_loop(inner)
+  c.loop == outer and c.loop_of(outer).parent == none
+  let first = c.add_call(&room, Call(target = 7)) else { return false }
+  let i = Ins(op = .call, call = first)
+  let _ = c.add(&room, i, [], [])
+  c.close_loop(outer)
+  c.loop == none and c.call_of(i).target == 7 and i.call != Ins().call
+  c.move_loops([1, 3, 4])
+  c.loop_of(outer) == Loop(head = 1, end = 4)
+  c.loop_of(inner) == Loop(head = 3, end = 3, parent = outer)
+  not room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Code)
+  c.open_loop(&room) == none and room.short and c.loop == none and c.loops.is_empty()
+  room.open(&arena.source)
+  c.add_call(&room, Call()) == none and room.short and c.calls.is_empty()
 }
 
 // Whether [i] does no more than give what it defines: it writes no memory, orders nothing and cannot stop the program.

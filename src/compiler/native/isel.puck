@@ -1281,7 +1281,7 @@ positional fn traps(w: &Work, number: u32) -> bool {
 positional fn behind(w: &Work, step: Pir.Step) -> Behind {
   if w.s.code.cold { return .neither }
   if step.other != 0 and (step.answers == .apart or step.answers == .mostly) { return .other }
-  if w.s.code.loop == Lir.none_such {
+  if w.s.code.loop == none {
     if w.is_aside(step.region, step.other) { return .first }
     return if step.other != 0 and w.is_aside(step.other, step.region) then .other else .neither
   }
@@ -1406,7 +1406,7 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
     let way = if behind == .first then step.region else step.other
     // A way out of the loop goes on behind it, so there it stands, not behind all of the body: a search that ends on
     // an empty slot in every turn of a loop around it falls into what comes next.
-    if s.code.loop != Lir.none_such and not w.traps(way) and (w.exits[step.results.at] else .neither) == behind {
+    if s.code.loop != none and not w.traps(way) and (w.exits[step.results.at] else .neither) == behind {
       if w.in_region(w.loops, way) == 0 {
         s.room.push(&w.later, Later(region = way, from = other, done = done, inner = inner))
         return
@@ -1598,7 +1598,7 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
       s.code.bind(&s.room, past)
     }
   }
-  let in_loop = s.code.loop != Lir.none_such
+  let in_loop = s.code.loop != none
   var from = if in_loop then runs_for_table_in_loop else runs_for_table
   // The processor is asked only where it decides: what one does not have gets code of its own ([Leaves.has]).
   let may_differ = in_loop and left >= runs_for_table_behind_frequent and left < from
@@ -1812,7 +1812,7 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
   }
   at.head = s.code.label()
   let waits = w.later.count
-  let number = s.code.open_loop(&s.room)
+  let loop = s.code.open_loop(&s.room) else { return }
   let told = Tallying.turns(step)
   let _ = s.code.add(&s.room, Lir.Ins(op = .label, label = at.head, number = i64(step.number), told = told), [], [])
   w.region(&m, step.region, at)
@@ -1831,7 +1831,7 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
     w.later.truncate(waits)
     s.code.bind(&s.room, past)
   }
-  s.code.close_loop(number)
+  s.code.close_loop(loop)
 }
 
 // Ends a turn of a loop.
