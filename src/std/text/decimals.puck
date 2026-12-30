@@ -11,8 +11,9 @@
 ///
 /// Reading into bits takes the first 19 digits and one or two products (Mushtak and Lemire, Fast Number Parsing Without
 /// Fallback, 2022). Of a longer text the digits that are left out can matter. So both ends of what they can say are
-/// worked out, and where these differ, all digits are compared with what lies halfway between. Writing takes three
-/// products (Giulietti, The Schubfach Way to Render Doubles, 2020). Both read a table of the powers of ten.
+/// worked out, and where these differ, all digits are compared with what lies halfway between. Writing finds the
+/// interval of decimals that read back the same (Giulietti, The Schubfach Way to Render Doubles, 2020), usually from
+/// one product and the width of the interval. Both read a table of the powers of ten.
 module Decimals
 import AsciiWords
 import ByteWords
@@ -248,9 +249,46 @@ const tens: [u64; tens_in_word] = [for i in 0..tens_in_word {
 export positional fn whole_of(text: [u8], of: Decimal) -> u256? {
   if of.end == 0 { return none }
   if of.digits == 0 or (of.power == 0 and not of.is_cut) { return of.digits }
+  if let scale = tens[of.power] {
+    let head = mul_wide(of.digits, scale)
+    if not of.is_cut { return head }
+    // A plain number has no point, exponent or leading zeros. A cut leaves at
+    // least one digit after the first 19. Both positions fit since even the
+    // longest text leaves room in a word for 19 more. A changed power need
+    // not count the remaining digits, so check where they end.
+    let start = wrap(of.from + u64(of.is_negative) + most_digits)
+    if of.is_plain and of.end == wrap(start + u64(of.power)) {
+      let tail = all_digits(text, start, 0)
+      return head + tail.digits
+    }
+  }
   let all = stack(Apart)
   if not take_apart(text, of, &all) or any(for part in all.behind { part != 0 }) { return none }
   return all.front
+}
+
+property(size: u32 in 1..=Texts.longest_number, minus: bool) {
+  let text = stack([u8; Texts.longest_number + 3])
+  text[0] = '['
+  text[1] = '-'
+  for i in 0..size { text[2 + i] = '1' + u8(i % 9) }
+  text[2 + size] = ']'
+  var of = read(text, if minus then 1 else 2)
+  of.end == 2 + size
+  whole_of(text, of) == old_whole(text, of)
+  of.power = of.power - 1 else { return false }
+  whole_of(text, of) == old_whole(text, of)
+  of.power = of.power + 2 else { return false }
+  whole_of(text, of) == old_whole(text, of)
+}
+
+example {
+  whole("12345678901234567890000000000000000001") == 12345678901234567890000000000000000001
+  whole("12345678901234567890000000000000000000") == 12345678901234567890000000000000000000
+  whole("1234567890123456789.01e2") == 123456789012345678901
+  whole("1234567890123456789.01e1") == none
+  whole("1234567890123456789.01") == none
+  whole("1e19") == 10000000000000000000
 }
 
 workload(n: u32 in 1..=30, seed: u64) {
@@ -274,6 +312,10 @@ example {
   whole("1234567890.1234567890123e13") == 12345678901234567890123
   whole("0.00000000000000000000000001e26") == 1
   whole("1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000001") == none
+  let text = "[-12345678901234567891]"
+  var of = read(text, 1)
+  of.power = 3
+  whole_of(text, of) == 1234567890123456789100
 }
 
 // So many zeros that digits are left out behind them, however few stand in front. Twice as many as fit is a choice: at
@@ -326,7 +368,7 @@ workload few_digits(front: u32 in 1..=3, n: u32 in 1..=5, seed: u64) {
   fixed64_of(text, of)
 }
 
-// So many digits that only a division of 128 bits takes them.
+// So many digits that shifting them by [fixed_bits] can take more than a word.
 workload many_digits(n: u32 in 15..=18, seed: u64) {
   let text = stack([u8; 24])
   for i in 0..24 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
@@ -353,21 +395,59 @@ workload(n: u32 in 1..=17, seed: u64) {
   unit64_of(text, read(text, 0))
 }
 
+// Floor of 2^128 divided by each power of ten after 1. None divides 2^128 exactly.
+const reciprocals: [u128; tens_in_word] = [for i in 0..tens_in_word { greatest(u128) / tens[i] }]
+
+property(k: u32 in 1..tens_in_word) {
+  let by = tens[k]
+  let unit = 1u256 << bits(u128)
+  let product = u256(reciprocals[k]) * by
+  product < unit and product + by > unit
+}
+
 // The number [of] without its sign in steps of 2^-[point], rounded to the nearest and the even one of two, or `none` if
 // no `u64` holds it.
 positional fn steps_of(text: [u8], of: Decimal, point: u32 in 1..=unit_bits) -> u64? {
   if of.end == 0 { return none }
   if of.digits == 0 { return 0 }
-  let by = tens[0 - i64(of.power)] else { return long_steps(text, of, point) }
+  let places = 0 - i64(of.power)
+  let by = tens[places] else { return long_steps(text, of, point) }
   if of.is_cut { return long_steps(text, of, point) }
-  if of.digits >> (63 - point) == 0 {
-    // Nearly all numbers that somebody writes.
-    let all = of.digits << point
-    return nearer(all / by, all % by, by)
+  // The high word of the dividend alone says whether the quotient fits before rounding.
+  if of.digits >> (64 - point) >= by { return none }
+  if places == 0 { return of.digits << point }
+  // The reciprocal loses less than one in 2^128. The dividend is below 2^126,
+  // so before taking the whole steps we miss by less than a quarter of a step.
+  let factor = reciprocals[places]
+  let below = mul_wide(of.digits, wrap(u64(factor))) >> 64
+  let product = mul_wide(of.digits, u64(factor >> 64)) + below
+  let steps = wrap(u64(product >> (64 - point)))
+  // What remains is exact even in one word: less than 5/4 of 10^19. It can
+  // exceed the divisor, but never by half, so only two neighbours compete.
+  // The divisor is even. Adding the last bit tips just the odd ties up.
+  let rest = wrap((of.digits << point) - steps * by)
+  let is_up = wrap(rest + (steps & 1)) > by / 2
+  return steps + u64(is_up) else none
+}
+
+property(digits: u64, power: i32 in -i32(most_digits)..=0, point: u32 in 1..=unit_bits) {
+  let of = Decimal(digits = digits, power = power, end = 1)
+  steps_of("", of, point) == old_steps("", of, point)
+}
+
+example {
+  // Dividing an exact multiple with a reciprocal rounded down leaves the divisor.
+  for k in 1..tens_in_word {
+    let of = Decimal(digits = tens[k], power = -i32(k), end = 1)
+    steps_of("", of, unit_bits) == 1u64 << unit_bits
+    steps_of("", of, fixed_bits) == 1u64 << fixed_bits
   }
-  let all = u128(of.digits) << point
-  let steps: u64 = all / by else { return none }
-  return nearer(steps, all % by, by)
+  steps_of("4", read("4", 0), unit_bits) == none
+  steps_of("4.0", read("4.0", 0), unit_bits) == none
+  steps_of("5.0", read("5.0", 0), unit_bits) == none
+  unit("1.999999999999999999") == unit_from_raw(9223372036854775803)
+  fixed("0.0000076293945312499") == 0
+  fixed("0.0000076293945312501") == from_raw(1)
 }
 
 // [steps] or the next one, whichever is nearer to [steps] and [rest] / [by].
@@ -967,6 +1047,67 @@ const finer_bits = 19
 // The bits of what a number of 64 bits is of, with the one that goes without saying.
 const whole_bits = 53
 
+// The three products rounded as in [times].
+struct Interval { low: u64 middle: u64 high: u64 }
+
+// The half width is below 2^7, so eight bits hold it either way from the middle.
+const fraction_bits = bits(u64) - 8
+const fraction_mask: u64 = (1u64 << fraction_bits) - 1
+
+// In units of 2^-[fraction_bits], cut the middle and the half width down by less than one each.
+// At the lower end their errors subtract, at the upper they add. Within one unit either side
+// of an integer, ask [times] itself. Else neither the integer nor the bit for a remainder can
+// change: even at the lower end more than one unit remains, and [times] ignores less than 2^-63.
+positional fn interval(factor: u128, own: u64 in 1..1 << 54, up: u32 in 0..=6, is_nearer: bool) -> Interval {
+  let n = own << (up + 2)
+  let top = u64(factor >> 64)
+  let product = mul_wide(top, n) + (mul_wide(wrap(u64(factor)), n) >> 64)
+  let middle = rounded(product)
+  let base = u64(product >> 64)
+  let part = wrap(u64(product)) >> (64 - fraction_bits)
+  let width = top >> (64 - fraction_bits - 1 - up)
+  let low = i64(part) - i64(width >> u32(is_nearer))
+  let high = part + width
+  if wrap(u64(low + 1)) & fraction_mask <= 2 or (high + 1) & fraction_mask <= 2 {
+    return Interval(
+      low = times(factor, (own * 4 - (if is_nearer then 1 else 2)) << up),
+      middle = middle,
+      high = times(factor, (own * 4 + 2) << up),
+    )
+  }
+  return Interval(
+    low = wrap(base + u64(low >> fraction_bits)) | 1,
+    middle = middle,
+    high = wrap(base + (high >> fraction_bits)) | 1,
+  )
+}
+
+property(factor: u128, own: u64 in 1..1 << 54, up: u32 in 0..=6, is_nearer: bool) {
+  let span = interval(factor, own, up, is_nearer)
+  span.low == times(factor, (own * 4 - (if is_nearer then 1 else 2)) << up)
+  span.middle == times(factor, (own * 4) << up)
+  span.high == times(factor, (own * 4 + 2) << up)
+}
+
+example {
+  // Six times two thirds gives four. The two cuts together can put it one unit below.
+  let factor = (greatest(u128) / 3) * 2 + 1
+  interval(factor, 1, 0, false).high == 4
+  interval(factor, 2, 0, false).low == 4
+  interval(factor - 1, 1, 0, false).high == 3
+  interval(factor - 1, 2, 0, false).low == 3
+}
+
+// As in [times], a last word of one can come from rounding the power of ten up.
+positional fn rounded(product: u128) -> u64 {
+  return u64(product >> 64) | (if wrap(u64(product)) > 1 then 1 else 0)
+}
+
+example {
+  rounded(0) == 0 and rounded(1) == 0 and rounded(2) == 1
+  rounded((1u128 << 64) | 2) == 1 and rounded((2u128 << 64) | 2) == 3
+}
+
 /// Returns the shortest decimal that [bits_of] reads as the number with the bits [bits] of the format [as], without its
 /// sign, and the nearest one of these. Its digits do not end in 0, and of zero it is `Shortest()`. It is `none` of what
 /// is infinite or no number. The sign and any bits above those of the format are not read.
@@ -986,25 +1127,24 @@ export positional fn shortest_of(bits: u64, as: Format) -> Shortest? {
   let is_nearer = rest == 0 and field > 1
   let power = (twos * tens_of_two - (if is_nearer then tens_of_nearer else 0)) >> tens_bits
   let up: u32 = clamp(twos + ((-power * twos_of_ten_finer) >> finer_bits) + 1, 0, 6)
-  let there = bits_above(-power)
-  let low = times(there, wrap((own * 4 - (if is_nearer then 1 else 2)) << up))
-  let middle = times(there, wrap((own * 4) << up))
-  let high = times(there, wrap((own * 4 + 2) << up))
-  // Only an even number is read for what lies just halfway.
-  let from = u128(low) + (own & 1)
-  let to = u128(high) - (own & 1) else 0
-  let whole = middle / 4
+  let span = interval(bits_above(-power), own, up, is_nearer)
+  // Only an even number is read for what lies just halfway. Even the upper multiplier
+  // is below 2^62, so there is room in a word for 40 more. The factor is at least
+  // half of 2^128, so even for one the upper product gives at least three.
+  let from = wrap(span.low + (own & 1))
+  let to = wrap(span.high - (own & 1))
+  let whole = span.middle / 4
   let tenth = whole / 10
   if tenth != 0 {
-    let has_below = from <= 40 * u128(tenth)
-    let has_above = 40 * u128(tenth) + 40 <= to
+    let has_below = from <= wrap(40 * tenth)
+    let has_above = wrap(40 * tenth + 40) <= to
     if has_below != has_above {
       return without_zeros(Shortest(digits = tenth + (if has_above then 1 else 0), power = power + 1))
     }
   }
-  let has_below = from <= 4 * u128(whole)
-  let has_above = 4 * u128(whole) + 4 <= to
-  let part = middle & 3
+  let has_below = from <= 4 * whole
+  let has_above = wrap(4 * whole + 4) <= to
+  let part = span.middle & 3
   let is_up = if has_below != has_above then has_above else part == 3 or (part == 2 and whole & 1 == 1)
   return without_zeros(Shortest(digits = whole + (if is_up then 1 else 0), power = power))
 }
@@ -1075,40 +1215,140 @@ workload every_size(bits: u64 in 0..0x7FF0000000000000) { bits_text(bits, .doubl
 // Those of 32 bits, between 1 and 2^10.
 workload narrow(bits: u64 in 0x3F800000..0x44800000) { bits_text(bits, .single, stack([u8; Texts.longest_number])) }
 
+// The power of ten at the next power of two. A word of that many bits can have at most one fewer digit.
+positional fn places(n: u64) -> u32 in 1..=tens_in_word {
+  let guess: u32 in 0..tens_in_word = ((bits(u64) - lzcnt(n)) * tens_of_two) >> tens_bits
+  return max(1, guess + u32(n >= tens[guess]))
+}
+
+// Between these boundaries neither count changes.
+example {
+  for i in 0..bits(u64) {
+    let n = 1u64 << i
+    places(n) == digits_in(n = n) and places(n - 1) == max(1, digits_in(n = n - 1))
+  }
+  for n in tens {
+    places(n) == digits_in(n = n) and places(n - 1) == max(1, digits_in(n = n - 1))
+  }
+  places(greatest(u64)) == tens_in_word
+}
+
+// Enough room before the end of the digits for a sign, "0." and up to [plain_behind] minus one zeros.
+// An interior point pushes the end one byte further.
+const last_place: u32 = tens_in_word + plain_behind + 2
+
+const pairs: [u16; 100] = [for i in 0..100 { ('0' + i / 10) | (('0' + i % 10) << 8) }]
+
+// [at] counts from before the point. Only a word that straddles it needs to make a gap.
+positional fn put_eight(
+  to: &[u8; Texts.longest_number],
+  at: u32 in 0..=last_place - 8,
+  digits: u64,
+  gap: u32 in 0..=last_place,
+) {
+  if gap >= at + 8 {
+    store(u64, to[at..], digits)
+  } else if gap <= at {
+    store(u64, to[at + 1..], digits)
+  } else {
+    let low = (1u64 << (8 * (gap - at))) - 1
+    store(u64, to[at..], (digits & low) | wrap((digits & ~low) << 8))
+    to[at + 8] = u8(digits >> 56)
+  }
+}
+
 // [written], with the sign of zero as it is told.
 positional fn with_sign(of: Shortest, has_minus: bool, to: &[u8; Texts.longest_number]) -> [u8] {
-  let digits = Texts.decimal(of.digits, stack([u8; Texts.longest_number]))
-  var count: u32 in 1..=20 = clamp(length(digits))
-  // Where the point stands, from the first digit on.
-  let point = i64(of.power) + count
-  while count > 1 and digits[count - 1] == '0' bound 19 { count -= 1 }
-  let zeros = "000000000000000000000"
-  let w = stack(Texts.Writer(to = to))
-  if has_minus { w.write("-") }
   if of.digits == 0 {
-    w.write("0")
-  } else if point > 0 and point <= plain_front {
-    w.write(digits[0..min(point, count)] else "")
-    if point < count {
-      w.write(".")
-      w.write(digits[point..count])
-    } else {
-      w.write(zeros[0..point - count])
-    }
-  } else if point <= 0 and point > -plain_behind {
-    w.write("0.")
-    w.write(zeros[0..-point])
-    w.write(digits[0..count] else "")
-  } else {
-    w.write(digits[0..1] else "")
-    if count > 1 {
-      w.write(".")
-      w.write(digits[1..count])
-    }
-    w.write(if point > 0 then "e+" else "e-")
-    w.write_number(abs(point - 1))
+    to[0] = '-'
+    to[1] = '0'
+    return to[u32(not has_minus)..2]
   }
-  return w.to[0..w.used]
+  let size = places(of.digits)
+  let point = i64(of.power) + size
+  var digits = of.digits
+  var count = size
+  // [written] also takes digits with zeros at the end. The point stays where it was.
+  while count > 1 and digits % 10 == 0 bound tens_in_word - 1 {
+    digits /= 10
+    count -= 1
+  }
+  let exponent = point > plain_front or point <= -plain_behind
+  let front = if exponent then 1 else point
+  let first = last_place - count
+  let behind = if front > 0 and front < count then u32(count - front) else 0
+  let gap = last_place - behind
+  let upper = digits / eight_tens
+  let lower: u32 = digits % eight_tens
+  put_eight(&to, last_place - 8, AsciiWords.digits_of(lower), gap)
+  if upper != 0 {
+    let middle: u32 = upper % eight_tens
+    put_eight(&to, last_place - 16, AsciiWords.digits_of(middle), gap)
+    if upper >= eight_tens {
+      let high: u32 = upper / eight_tens
+      put_eight(&to, last_place - 24, u64(AsciiWords.four_digits_of(high)) << 32, gap)
+    }
+  }
+  var start = first
+  var end: u32 in last_place..=last_place + plain_front = last_place
+  if gap < last_place {
+    to[gap] = '.'
+    end += 1
+  } else if front <= 0 {
+    let zeros: u32 in 0..plain_behind = u32(-front)
+    start = first - zeros - 2
+    store(u64, to[first - 8..], ByteWords.eight_times('0'))
+    to[start + 1] = '.'
+  } else if front > count {
+    let zeros: u32 in 0..plain_front = u32(front - count)
+    for i in 0..zeros { to[last_place + i] = '0' }
+    end = last_place + zeros
+  }
+  if has_minus {
+    start -= 1
+    to[start] = '-'
+  }
+  if not exponent { return to[start..end] }
+  to[end] = 'e'
+  to[end + 1] = if point > 0 then '+' else '-'
+  var power: u32 = abs(point - 1)
+  let at = end + 2
+  // Every exponent of [shortest_of] has at most three digits.
+  if power < 10 {
+    to[at] = '0' + power
+    return to[start..at + 1]
+  }
+  if power < 1000 {
+    let hundreds = power / 100
+    let next = at + u32(hundreds != 0)
+    to[at] = '0' + hundreds
+    store(u16, to[next..], pairs[power % 100])
+    return to[start..next + 2]
+  }
+  let length = places(power)
+  let stop = at + length
+  for i in 0..length {
+    to[stop - 1 - i] = '0' + power % 10
+    power /= 10
+  }
+  return to[start..stop]
+}
+
+property(power: i32 in -25..=2) {
+  for digits in stack([1u64, 100000001, 10000000000000001, greatest(u64)]) {
+    let of = Shortest(digits = digits, power = power)
+    written(of, true, stack([u8; Texts.longest_number])) == old_text(of, true, stack([u8; Texts.longest_number]))
+  }
+}
+
+example {
+  let to = stack([u8; Texts.longest_number])
+  to[0] = '.'
+  put_eight(&to, 0, AsciiWords.digits_of(12345678), 0)
+  to[0..9] == ".12345678"
+  written(Shortest(digits = 1, power = least(i32)), true, &to) == "-1e-2147483648"
+  written(Shortest(digits = 1, power = 999), true, &to) == "-1e+999"
+  written(Shortest(digits = 1, power = -10), false, &to) == "1e-10"
 }
 
 positional fn doubled(text: [u8]) -> u64? { return bits_of(text, read(text, 0), .double) }
@@ -1224,4 +1464,223 @@ example {
 // Numbers between 1 and 2^10.
 workload(bits: u32 in 0x3F800000..0x44800000) {
   float32_text(float32_from_raw(bits), stack([u8; Texts.longest_number]))
+}
+
+// References for the properties below. Keep the three products, the separate copies of the digits,
+// the divisions and the walk over all digits independent of the paths under test.
+positional fn old_shortest(bits: u64, as: Format) -> Shortest? {
+  let shape = layout(as)
+  let rest = bits & ((1u64 << shape.bits) - 1)
+  let field: u32 = (bits >> shape.bits) & shape.beyond
+  if field == shape.beyond { return none }
+  if rest == 0 and field == 0 { return Shortest() }
+  let own: u64 in 1..1 << 54 = clamp(if field == 0 then rest else rest | (1u64 << shape.bits))
+  let twos = twos_of(field, as)
+  if twos <= 0 and twos > -whole_bits and own & ((1u64 << -twos) - 1) == 0 {
+    return without_zeros(Shortest(digits = own >> -twos))
+  }
+  let is_nearer = rest == 0 and field > 1
+  let power = (twos * tens_of_two - (if is_nearer then tens_of_nearer else 0)) >> tens_bits
+  let up: u32 = clamp(twos + ((-power * twos_of_ten_finer) >> finer_bits) + 1, 0, 6)
+  let there = bits_above(-power)
+  let low = times(there, wrap((own * 4 - (if is_nearer then 1 else 2)) << up))
+  let middle = times(there, wrap((own * 4) << up))
+  let high = times(there, wrap((own * 4 + 2) << up))
+  let from = u128(low) + (own & 1)
+  let to = u128(high) - (own & 1) else 0
+  let whole = middle / 4
+  let tenth = whole / 10
+  if tenth != 0 {
+    let has_below = from <= 40 * u128(tenth)
+    let has_above = 40 * u128(tenth) + 40 <= to
+    if has_below != has_above {
+      return without_zeros(Shortest(digits = tenth + (if has_above then 1 else 0), power = power + 1))
+    }
+  }
+  let has_below = from <= 4 * u128(whole)
+  let has_above = 4 * u128(whole) + 4 <= to
+  let part = middle & 3
+  let is_up = if has_below != has_above then has_above else part == 3 or (part == 2 and whole & 1 == 1)
+  return without_zeros(Shortest(digits = whole + (if is_up then 1 else 0), power = power))
+}
+
+positional fn old_text(of: Shortest, has_minus: bool, to: &[u8; Texts.longest_number]) -> [u8] {
+  let digits = Texts.decimal(of.digits, stack([u8; Texts.longest_number]))
+  var count: u32 in 1..=20 = clamp(length(digits))
+  let point = i64(of.power) + count
+  while count > 1 and digits[count - 1] == '0' bound 19 { count -= 1 }
+  let zeros = "000000000000000000000"
+  let w = stack(Texts.Writer(to = to))
+  if has_minus { w.write("-") }
+  if of.digits == 0 {
+    w.write("0")
+  } else if point > 0 and point <= plain_front {
+    w.write(digits[0..min(point, count)] else "")
+    if point < count {
+      w.write(".")
+      w.write(digits[point..count])
+    } else {
+      w.write(zeros[0..point - count])
+    }
+  } else if point <= 0 and point > -plain_behind {
+    w.write("0.")
+    w.write(zeros[0..-point])
+    w.write(digits[0..count] else "")
+  } else {
+    w.write(digits[0..1] else "")
+    if count > 1 {
+      w.write(".")
+      w.write(digits[1..count])
+    }
+    w.write(if point > 0 then "e+" else "e-")
+    w.write_number(abs(point - 1))
+  }
+  return w.to[0..w.used]
+}
+
+positional fn old_bits(text: [u8], power: i32, as: Format) -> u64? {
+  var of = read(text, 0)
+  of.power = power
+  if of.end == 0 { return none }
+  let shape = layout(as)
+  let near = nearest(of.digits, of.power, shape)
+  let is_up = of.is_cut and nearest(sat(of.digits + 1), of.power, shape) != near and is_past_half(text, of, near, as)
+  let own = sat(near + (if is_up then 1 else 0))
+  if own >> shape.bits >= shape.beyond { return none }
+  return own | (if of.is_negative then (u64(shape.beyond) + 1) << shape.bits else 0)
+}
+
+positional fn old_steps(text: [u8], of: Decimal, point: u32 in 1..=unit_bits) -> u64? {
+  if of.end == 0 { return none }
+  if of.digits == 0 { return 0 }
+  let by = tens[0 - i64(of.power)] else { return long_steps(text, of, point) }
+  if of.is_cut { return long_steps(text, of, point) }
+  if of.digits >> (63 - point) == 0 {
+    let all = of.digits << point
+    return nearer(all / by, all % by, by)
+  }
+  let all = u128(of.digits) << point
+  let steps: u64 = all / by else { return none }
+  return nearer(steps, all % by, by)
+}
+
+positional fn old_whole(text: [u8], of: Decimal) -> u256? {
+  if of.end == 0 { return none }
+  if of.digits == 0 or (of.power == 0 and not of.is_cut) { return of.digits }
+  let all = stack(Apart)
+  if not take_apart(text, of, &all) or any(for part in all.behind { part != 0 }) { return none }
+  return all.front
+}
+
+positional fn writers_agree(bits: u64, as: Format) -> bool {
+  let to = stack([u8; Texts.longest_number])
+  let value = float32_from_raw(wrap(u32(bits)))
+  let before = old_shortest(bits, as) else {
+    return shortest_of(bits, as) == none
+        and bits_text(bits, as, &to) == none
+        and (as == .double or float32_text(value, &to) == none)
+  }
+  let short = shortest_of(bits, as) else { return false }
+  let shape = layout(as)
+  let minus = (bits >> shape.bits) & (u64(shape.beyond) + 1) != 0
+  let expected = old_text(before, minus, stack([u8; Texts.longest_number]))
+  if short != before or bits_text(bits, as, &to) != expected { return false }
+  if as == .single and float32_text(value, &to) != expected { return false }
+  if written(short, minus, &to) != (if short.digits == 0 then "0" else expected) { return false }
+  let back = bits_of(expected, read(expected, 0), as) else { return false }
+  return back == bits and bits_text(back, as, &to) == expected
+}
+
+// Visit each exponent, even where a draw of the bits would miss one.
+property(field: u64 in 0..512) {
+  writers_agree(field << 52, .double)
+  writers_agree((field << 52) | (SplitMix64.at(seed = 0, index = field) >> 12), .double)
+}
+property(field: u64 in 512..1024) {
+  writers_agree(field << 52, .double)
+  writers_agree((field << 52) | (SplitMix64.at(seed = 0, index = field) >> 12), .double)
+}
+property(field: u64 in 1024..1536) {
+  writers_agree(field << 52, .double)
+  writers_agree((field << 52) | (SplitMix64.at(seed = 0, index = field) >> 12), .double)
+}
+property(field: u64 in 1536..2048) {
+  writers_agree(field << 52, .double)
+  writers_agree((field << 52) | (SplitMix64.at(seed = 0, index = field) >> 12), .double)
+}
+property(field: u64 in 0..256) {
+  writers_agree(field << 23, .single)
+  writers_agree((1u64 << 31) | (field << 23) | (SplitMix64.at(seed = 0, index = field) >> 41), .single)
+}
+
+property(digits: u64, power: i32, minus: bool) {
+  let of = Shortest(digits = digits, power = power)
+  written(of, minus, stack([u8; Texts.longest_number])) == old_text(
+        of,
+        minus and digits != 0,
+        stack([u8; Texts.longest_number]),
+      )
+}
+
+positional fn readers_agree(text: [u8], power: i32) -> bool {
+  var of = read(text, 0)
+  of.power = power
+  if whole_of(text, of) != old_whole(text, of)
+      or bits_of(text, of, .double) != old_bits(text, power, .double)
+      or bits_of(text, of, .single) != old_bits(text, power, .single) {
+    return false
+  }
+  if let size = old_steps(text, of, fixed_bits) {
+    if size <= greatest(i64) {
+      let steps = i64(size)
+      if fixed64_of(text, of) != from_raw(if of.is_negative then -steps else steps) { return false }
+    } else if fixed64_of(text, of) != none {
+      return false
+    }
+  } else if fixed64_of(text, of) != none {
+    return false
+  }
+  let size = old_steps(text, of, unit_bits) else { return unit64_of(text, of) == none }
+  let steps: i64 = (if of.is_negative then -i128(size) else i128(size)) else { return unit64_of(text, of) == none }
+  return unit64_of(text, of) == unit_from_raw(steps)
+}
+
+property(power: i32 in -far..=far) { readers_agree("-1234567890123456789", power) }
+
+example {
+  for text in stack([
+    "",
+    "-0",
+    "0e999",
+    "1",
+    "1.0",
+    "5e-324",
+    "1.7976931348623157e308",
+    "9007199254740993",
+    "16777217.0000000000001",
+    "1234567890123456789.1",
+    "12345678901234567890123456789",
+    "0.00000762939453125",
+    "0.000000000000000000108420217248550443400745280086994171142578125",
+    "1e99999999999999999999",
+    "281474976710656",
+    "140737488355327.99999",
+    "140737488355328",
+    "-2",
+    "2",
+  ]) {
+    readers_agree(text, read(text, 0).power)
+  }
+  let to = stack([u8; Texts.longest_number])
+  bits_text(1, .single, &to) == "1e-45" and bits_text(0x7F7FFFFF, .single, &to) == "3.4028235e+38"
+  bits_text(0x00800000, .single, &to) == "1.1754944e-38"
+  prints(0x0010000000000000, "2.2250738585072014e-308")
+  prints(0x3FF0000000000001, "1.0000000000000002")
+  prints(0x3FF0000000000000, "1") and prints(0x4000000000000000, "2")
+  prints(0x4024000000000000, "10") and prints(0x4059000000000000, "100")
+  // A single loses any bits above its sign on the way back.
+  not writers_agree(1u64 << 32, .single)
+  let empty = stack([u8; Texts.longest_number])
+  bits_text(0x7FF0000000000000, .double, &empty) == none and all(for c in empty { c == 0 })
+  float32_text(float32_from_raw(0x7FC00000), &empty) == none and all(for c in empty { c == 0 })
 }
