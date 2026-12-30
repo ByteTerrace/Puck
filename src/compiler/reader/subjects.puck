@@ -69,7 +69,7 @@ export struct Subject {
   worked: Lists.List(Worked)
   /// The reader runs no code. What the item that is read wants run stands here,
   wanted: Lists.List(Wanted)
-  /// Code run before it is known which open types its callees compare or hash.
+  /// Code run before it is known which types its callees compare, hash or store in an enum.
   constant_calls: Lists.List(Core.Code)
   answers: Lists.List(Answer)    /// what was run for it, in the order in which it asked,
   answered: Lists.List(Edges.End)
@@ -378,7 +378,14 @@ export positional fn holds(s: &Subject, type: u32, one: u32) -> bool depth Desks
   let is = s.row(type).is
   if is.of != 0 and (s.holds(is.of, one) else false) { return true }
   for number in s.types_in(is.by) { if number != 0 and (s.holds(number, one) else false) { return true } }
-  for given in s.types_in(is.given) { if (s.holds(given, one) else false) { return true } }
+  // In a named instance an open parameter can only come from its arguments. Following the expanded
+  // members too would search the same subtree twice at each level of F(F(T)) when looking for U.
+  if is.given != 0 and (is.form == .record or is.form == .choice) and s.row(one).is.form == .open {
+    return any(for given in s.types_in(is.given) { s.holds(given, one) else false })
+  }
+  if is.form != .record and is.form != .choice {
+    for given in s.types_in(is.given) { if (s.holds(given, one) else false) { return true } }
+  }
   if is.form != .record and is.form != .choice and is.form != .behaviour { return false }
   for part in s.listed(is.parts) { if part.type != 0 and (s.holds(part.type, one) else false) { return true } }
   return false

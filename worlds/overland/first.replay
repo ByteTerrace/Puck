@@ -1,0 +1,25 @@
+# Back up to the red sleeper, couple it, check the bridge view, cross the gangway and climb down beside the giant tyres.
+world overland
+seed 7
+
+1 gamepad 1
+25 stick 1 left 0 1
+215 stick 1 left 0 0
+228 holds overland 54ecc687b84ee778795bef89883a574e
+235 press 1 east
+238 release 1 east
+255 press 1 north
+258 release 1 north
+270 press 1 east
+273 release 1 east
+285 stick 1 left 0 1
+430 stick 1 left 0 0
+435 holds overland f9a74c6a5e6aa2a90467e860958025a1
+440 stick 1 left 1 0
+468 stick 1 left 0 0
+475 press 1 north
+478 release 1 north
+505 press 1 east
+508 release 1 east
+530 holds overland aaf7935a93997b9f02aa3cd4008e7a54
+550 end

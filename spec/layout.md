@@ -74,6 +74,8 @@ pool member and variant starts, in `room` and `stack`. Where nothing of the comp
 ([reference](lang.md#failure)). A type whose `none` is 0 starts as zeros, so "zeros are `none`" holds for it, and for
 each `T?` with a tag.
 
+For an enum that takes types or numbers, first fill each payload with the arguments of this instance. For example,
+`enum Found { there(T) gone } where T in any` takes two bytes as `Found(u8)` and eight as `Found(u32)`.
 For enums with payloads and optional values that keep a tag, store the one-byte tag at offset 0. Let `a` and
 `s` be the largest alignment and largest size among the payloads.
 Reserve `s` bytes at `round(1, a)`. For an end offset up to 8, size and

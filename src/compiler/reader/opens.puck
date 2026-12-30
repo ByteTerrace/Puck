@@ -11,7 +11,9 @@ import Amounts
 import Bounds
 import Core
 import Desks
+import Growable
 import Kinds
+import Maps
 import Types
 import Views
 
@@ -34,18 +36,22 @@ export positional fn is_one(desk: &Desks.Desk, one: u32, other: u32) -> bool {
 export positional fn closed(desk: &Desks.Desk, type: u32, with: [u32], node: u32) -> u32 {
   let _ = node
   if not is_open(&desk, type) { return type }
-  return nested_closed(&desk, type, with) else desk.unknown
+  let seen = stack(Maps.Map(u32, u32))
+  return nested_closed(&desk, type, with, &seen) else desk.unknown
 }
 
 positional fn nested_closed(
   desk: &Desks.Desk,
   type: u32,
   with: [u32],
+  seen: &Maps.Map(u32, u32),
 ) -> u32 depth Desks.most_nested bound greatest(u32) {
   var is = desk.row(type).is
   if is.form == .open { return with[is.count] else type }
   if desk.row(type).traits & .open == .none { return type }
-  if is.of != 0 { is.of = nested_closed(&desk, is.of, with) else desk.unknown }
+  let caches = is.form == .record or is.form == .choice
+  if caches { if let had = seen.get(type) { return had } }
+  if is.of != 0 { is.of = nested_closed(&desk, is.of, with, &seen) else desk.unknown }
   if is.form == .plain and is.marks & .follows != .none and not is_open(&desk, is.of) {
     // `secret_as(B, u32)`, where `B` is said now: a secret if that is one.
     let hides = desk.row(is.of).traits & .hides != .none
@@ -57,7 +63,7 @@ positional fn nested_closed(
     let was = Amounts.by(&desk, type)
     let now = stack([u32; 2])
     for k in 0..min(length(was), 2) {
-      now[k] = if was[k] == 0 then 0 else (nested_closed(&desk, was[k], with) else desk.unknown)
+      now[k] = if was[k] == 0 then 0 else (nested_closed(&desk, was[k], with, &seen) else desk.unknown)
     }
     if is.form == .measure {
       let made = Amounts.worked(&desk, Amounts.op_of(is), now[0], now[1], false)
@@ -71,9 +77,12 @@ positional fn nested_closed(
     let parts: &[Types.Part] = desk.room.zeros(length(was))
     for k in 0..min(length(parts), length(was)) {
       parts[k] = was[k]
-      parts[k].type = nested_closed(&desk, was[k].type, with) else desk.unknown
+      parts[k].type = nested_closed(&desk, was[k].type, with, &seen) else desk.unknown
+      if is.form == .choice and was[k].type != 0 and was[k].start == 0 {
+        parts[k].begins = if desk.row(parts[k].type).traits & .begins != .none then 1 else 0
+      }
       if was[k].by != 0 {
-        parts[k].by = nested_closed(&desk, was[k].by, with) else desk.unknown
+        parts[k].by = nested_closed(&desk, was[k].by, with, &seen) else desk.unknown
         if let count = Amounts.known(&desk, parts[k].by) {
           parts[k].by = 0
           let bytes = stack([u8; 32])
@@ -81,7 +90,7 @@ positional fn nested_closed(
           parts[k].start = desk.run(bytes)
         }
       }
-      if was[k].bits != 0 { parts[k].bits = nested_closed(&desk, was[k].bits, with) else desk.unknown }
+      if was[k].bits != 0 { parts[k].bits = nested_closed(&desk, was[k].bits, with, &seen) else desk.unknown }
     }
     if is.facts != 0 { is.facts = moved_facts(&desk, is.facts, was, parts) }
     is.parts = types.enter_parts(parts)
@@ -89,10 +98,16 @@ positional fn nested_closed(
   if is.given != 0 {
     let was = desk.types_in(is.given)
     let given: &[u32] = desk.room.zeros(length(was))
-    for k in 0..min(length(given), length(was)) { given[k] = nested_closed(&desk, was[k], with) else desk.unknown }
+    for k in 0..min(length(given), length(was)) {
+      given[k] = nested_closed(&desk, was[k], with, &seen) else desk.unknown
+    }
     is.given = desk.list_of(given)
   }
-  return desk.typed(is)
+  let made = desk.typed(is)
+  if caches and not Growable.put(into = &seen, key = type, value = made, from = &desk.room.from) {
+    desk.room.mark_short()
+  }
+  return made
 }
 
 // The [facts] of a struct with the members [was], which are the members [now]: a fact names an atom of a member by its

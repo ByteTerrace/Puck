@@ -1,0 +1,35 @@
+// The edit widens one payload. The array keeps the original layout.
+module Stock
+export enum Slot { empty full(T) } where T in any
+
+module Store
+import Stock
+
+state {
+  item: Stock.Slot(u64) = .empty
+  rows: [Stock.Slot(u16); 2] = .empty
+}
+
+migrate {
+  match old.item {
+    full(n) { item = .full(n) }
+    empty { item = .empty }
+  }
+}
+
+tick {
+  match rows[1] {
+    full(n) { item = .full(n) }
+    else { rows[1] = .full(27) }
+  }
+}
+
+example {
+  let own = stack(State)
+  own.item == .empty and own.rows[1] == .empty
+  tick(own = &own)
+  tick(own = &own)
+  own.item == .full(27) and own.rows[0] == .empty
+}
+
+world Depot { rate 60 Store() budget { cpu 64 KiB, gpu 1 MiB } }

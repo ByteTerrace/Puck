@@ -383,7 +383,7 @@ positional fn circle(c: &Writing.Writer, item: Item, open: &Lists.List(Open), no
   if row.state == .broken { return }
   row.state = .broken
   let name = c.s.text(row.name)
-  if row.sort == .choice or row.sort == .flags {
+  if row.sort == .flags or (row.sort == .choice and c.s.child(own, .Where) == nowhere) {
     c.s.tell(
       .N006,
       node,

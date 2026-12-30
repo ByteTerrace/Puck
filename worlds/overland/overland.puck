@@ -1,0 +1,108 @@
+/// Triggers or stick to drive, south to brake or jump, east for the other view. North uses the seat, side doors and
+/// furniture. West releases a pin at the joint.
+module Overland
+import Camera
+import Gamepads
+import Haptics
+import Rooms
+import Train
+import Walker
+
+input pad: Gamepads.Gamepad
+export state {
+  rig: Train.Rig
+  people: [Walker.Person; 1]
+  eyes: [Camera.Eye; 1]
+  home: Rooms.Home
+  prompt: Rooms.Offer
+  soles: fixed64x3 = (0, 0, 0)
+  right: fixed64x2 = (1, 0)
+  prev_car: u32 in 0..Train.cars? = 0
+  pulse: u32 in 0..=10 = 0
+  effects: Haptics.Effects
+}
+
+begin {
+  Train.start(&rig)
+  Camera.film(&eyes[0], people[0], rig, (0, 0), true)
+}
+
+tick {
+  let w = &people[0]
+  let eye = &eyes[0]
+  let was_driving = w.driving
+  let was_inside = w.car != none
+  let was = right
+  let gas = clamp(pad.right_trigger - pad.left_trigger - pad.push.y, -1, 1)
+  Train.drive(
+    &rig,
+    if w.driving then gas else 0,
+    if w.driving then pad.push.x else 0,
+    w.driving and pad.is_down(some = .south),
+  )
+  // Turn the viewer with the car they stand in, but never snap yaw when crossing into a rear-coupled car.
+  if let i = w.car {
+    if prev_car == i and not w.driving {
+      eye.yaw += Camera.offset(Train.inside(was, rig.units[i].frame.right), 0)
+    }
+  }
+  Walker.walk(&people[0], &rig, &home, pad, eye.yaw)
+  prompt = Walker.offer(w, rig, home)
+  var door: u32 in 0..Train.cars? = none
+  if prompt.action == Rooms.Action.board or prompt.action == Rooms.Action.leave { door = prompt.car }
+  Rooms.tend(&home, door)
+  let toggle = pad.is_pressed(some = .east)
+  if toggle { eye.first = not eye.first }
+  Camera.film(&eyes[0], w, rig, pad.right_stick, toggle or was_driving != w.driving or was_inside != (w.car != none))
+  soles = Walker.feet(w, rig)
+  prev_car = w.car
+  right = if let i = w.car then rig.units[i].frame.right else (1, 0)
+  pulse = if rig.knock == 18 then 10
+      else if rig.blocked then 7
+      else if w.used != Rooms.Action.idle or w.jumped then 4
+      else if w.step then 2
+      else sat(pulse - 1)
+  effects = Haptics.Effects(
+    low = u8(pulse * 22 + round(rig.work * 28)),
+    high = u8(pulse * 13),
+    light = if rig.block_timer > 0 then 0xe8453c else if rig.near != none then 0xffab23 else 0x14c4bb,
+  )
+}
+
+// Save at the pin while the train is still rolling, with the sleeper coupled by its rear end. Both copies must carry
+// the same passenger across without flipping the view, then keep their feet fixed on the moving floor.
+example {
+  let own = stack(State)
+  begin(own = &own, pad = Gamepads.Gamepad())
+  own.rig.units[Train.bunk].frame = Train.Frame(at = (0.16, Train.pin * 2 + 0.35), right = (-1, 0))
+  tick(own = &own, pad = Gamepads.Gamepad(left_trigger = 1))
+  own.rig.caught and own.effects.low > 150 and own.rig.count == 2 and own.rig.units[Train.bunk].toward_cab == 1
+  own.rig.speed = 9
+  tick(own = &own, pad = Gamepads.Gamepad(pressed = .north))
+  let yaw_before = own.eyes[0].yaw
+  own.people[0].at = (0, Train.pin - 0.12)
+  let saved = stack(State)
+  saved = own
+  for t in 0..16 {
+    let hand = if t < 8 then Gamepads.Gamepad(push = (0, 1)) else Gamepads.Gamepad()
+    tick(own = &own, pad = hand)
+    tick(own = &saved, pad = hand)
+    own.soles == saved.soles and own.rig.speed == saved.rig.speed
+  }
+  abs(own.eyes[0].yaw - yaw_before) < 0.05
+  let p = own.people[0].at
+  let at = own.soles
+  tick(own = &own, pad = Gamepads.Gamepad())
+  own.people[0].car == Train.bunk and own.soles != at and own.people[0].at == p
+}
+
+world overland {
+  rate 60
+  seat gamepad
+  Overland(pad = gamepad)
+  Picture(game = Overland)
+  Sound(game = Overland)
+  export haptics = Overland.effects
+  export sound = Sound.sound
+  budget { cpu 8 MiB, gpu 32 MiB }
+}

@@ -44,7 +44,7 @@ export enum Form: u8 {
   behaviour = 11       /// Takes `parts` and gives `of`.
   maybe = 12           /// One of `of`, or none.
   record = 13          /// A struct of `parts`. `given` are the types for those that its declaration leaves open.
-  choice = 14          /// An enum or a set of flags in numbers of a `kind`, with the variants `parts`.
+  choice = 14          /// An enum or flags with variants `parts`, arguments `given` and, for a family, `count` lanes.
   /// A function in a constant, which takes `parts` and gives `of`: a number, of an entry while the constant is made and
   /// then of the element that is called. What code reads has as its `name` the function that chooses.
   entry = 15
@@ -195,6 +195,12 @@ export struct Row {
   bytes: u32 = 0
   align: u32 = 1
   room: u32 = 0
+  /// How many [atoms] a value needs, saturated. A variant reserves atoms even when another variant is chosen.
+  atom_count: u32 = 1
+  /// A value that includes the atoms of an enum instance, even inside a record or an optional.
+  has_enum_instance: bool = false
+  /// An instance can grow too large inside a member, even when the outer type is a view.
+  has_large_enum: bool = false
   /// Of a `T?` that is one number the pattern that stands for `none`, as its bits ([Measures.range_none]); a value is
   /// stored as itself. `none` for every other type.
   none: u128? = none
@@ -208,6 +214,9 @@ export struct Row {
   spots: u32 = 0
   /// How many types stand in each other there, itself and a number among them.
   deep: u32 = 1
+  /// One bit for each open type it contains, and for each that an enum payload contains.
+  parameters: u64 = 0
+  payloads: u64 = 0
 }
 
 /// The most of these that a type of a program has: all who walk through one count on that.
@@ -740,6 +749,7 @@ positional fn know(t: &Table, row: &Row) {
     record { t.know_record(&row) }
     choice { t.know_choice(&row) }
   }
+  t.know_parts(&row, of)
   for one in t.types(it.by) { row.traits = row.traits | (t.row(one).traits & .open) }
   let leaves = t.found.used()
   row.leaves = t.placed_run(view_from_pointer([u8], address(leaves), size(leaves)))
@@ -751,13 +761,6 @@ positional fn know(t: &Table, row: &Row) {
   }
   row.offsets = t.enter_offsets(t.offsets.used())
   row.spots = t.enter_offsets(t.spots.used())
-  let inner = max(of.deep, max(for part in t.parts(it.parts) { t.row(part.type).deep }) else 1)
-  let is_around = it.form == .array
-      or it.form == .population
-      or it.form == .view
-      or it.form == .record
-      or it.form == .choice
-  row.deep = sat(inner + (if is_around then 1 else 0))
   let is_made = it.form == .record or it.form == .array or it.form == .population
   if not is_made {
     if any(for l in leaves where l.kind == .ptr) {
@@ -1020,6 +1023,7 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
     if row.without_equality == none { row.without_equality = part.without_equality }
     row.compared_opens = row.compared_opens | part.compared_opens
     holds = true
+    if p.by != 0 { some = some | (t.row(p.by).traits & .open) }
     some = some | part.traits | when(part.is.form == .array, .in_place)
     if let one = extent(part) { held.hold(one) } else { fits = false }
   }
@@ -1352,4 +1356,46 @@ example {
   let some_value = t.enter(Type(form = .maybe, of = t.enter(Type(form = .open))))
   t.row(some_value).none == none
   t.row(some_value).has(.packs)
+}
+
+// Count before making the list of atoms. Repeated payloads can make it much larger than the bytes in memory.
+positional fn know_parts(t: &Table, row: &Row, of: Row) {
+  let it = row.is
+  if it.form == .record { row.atom_count = 0 }
+  if it.form == .maybe { row.atom_count = sat(1 + of.atom_count) }
+  if it.form == .view and not row.says(.sized) { row.atom_count = 2 }
+  var inner = max(of.deep, 1)
+  row.has_large_enum = of.has_large_enum
+  row.has_enum_instance = (it.form == .choice and it.given != 0) or (it.form == .maybe and of.has_enum_instance)
+  if row.has(.open) {
+    row.parameters = if it.form == .open then row.compared_opens else of.parameters
+    row.payloads = of.payloads
+  }
+  for part in t.parts(it.parts) {
+    if part.type == 0 { continue }
+    let held = t.row(part.type)
+    inner = max(inner, held.deep)
+    row.has_large_enum = row.has_large_enum or held.has_large_enum
+    if it.form == .record or it.form == .choice {
+      sat(row.atom_count += held.atom_count)
+      row.has_enum_instance = row.has_enum_instance or held.has_enum_instance
+    }
+    if row.has(.open) {
+      row.parameters = row.parameters | held.parameters
+      row.payloads = row.payloads | held.payloads
+    }
+  }
+  let is_enum = it.form == .choice and not row.says(.optional)
+  if is_enum { row.payloads = row.parameters }
+  if row.has_enum_instance or is_enum {
+    if row.bytes == too_large or row.atom_count > most_atoms { row.has_large_enum = true }
+  }
+  // A walk also enters the inner type of an optional, even when its tag takes no extra bytes.
+  let is_around = it.form == .maybe
+      or it.form == .array
+      or it.form == .population
+      or it.form == .view
+      or it.form == .record
+      or it.form == .choice
+  row.deep = sat(inner + (if is_around then 1 else 0))
 }

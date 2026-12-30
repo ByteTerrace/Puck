@@ -2449,6 +2449,26 @@ positional fn named_payload(p: &Parser) {
   p.made.truncate(kept)
 }
 
+positional fn enum_value(p: &Parser) {
+  p.resume(2)
+  let one = p.mark()
+  let retired = p.next == .Name and p.accept_word("retired")
+  p.name("the value", "value")
+  if not retired and p.accept(.OpenParen) {
+    if p.kind == .Name and p.next == .Colon {
+      p.named_payload()
+    } else {
+      p.type_of(false)
+      if p.accept(.Assign) { p.expression() }
+    }
+    p.need(.CloseParen)
+  }
+  if p.accept(.Assign) { p.expression() }
+  p.lineage("the value's earlier name", true)
+  if not retired { p.another_name() }
+  p.close(one, if retired then .Retired else .EnumValue)
+}
+
 positional fn enumeration(p: &Parser, from: Mark) {
   let is_set = p.word == "flags"
   p.take()
@@ -2462,25 +2482,10 @@ positional fn enumeration(p: &Parser, from: Mark) {
       p.stray_for("an enum variant (`name` or `name = number`)")
       continue
     }
-    p.resume(2)
-    let one = p.mark()
-    let retired = p.next == .Name and p.accept_word("retired")
-    p.name("the value", "value")
-    if not retired and p.accept(.OpenParen) {
-      if p.kind == .Name and p.next == .Colon {
-        p.named_payload()
-      } else {
-        p.type_of(false)
-        if p.accept(.Assign) { p.expression() }
-      }
-      p.need(.CloseParen)
-    }
-    if p.accept(.Assign) { p.expression() }
-    p.lineage("the value's earlier name", true)
-    if not retired { p.another_name() }
-    p.close(one, if retired then .Retired else .EnumValue)
+    p.enum_value()
   }
   p.need(.CloseBrace)
+  if not is_set { p.wheres() }
   p.close(from, .Enum)
 }
 

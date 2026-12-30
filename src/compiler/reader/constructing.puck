@@ -548,7 +548,8 @@ export positional fn members(c: &Writing.Writer, state: &Members) -> Writing.Fou
   var made_type = type
   if length(opens) > 0 {
     if not Calling.members_say(&c, node, type, &state.seen) { return c.broken() }
-    made_type = Opens.closed(&c.s.desk, type, state.seen.given, node)
+    made_type = Typing.filled(&c.s, type, state.seen.given, node)
+    if not c.s.is_known(made_type) { return c.broken() }
   }
   let now = c.s.parts(made_type)
   let atoms = stack(Lists.List(u32))
@@ -673,6 +674,7 @@ export positional fn at_address(c: &Writing.Writer, node: u32, type: u32, given:
 
 /// What stands around the one part that a variant holds.
 export struct Holding {
+  infers: bool = false
   type: u32 = 0
   nth: u32 = 0
   one: u32 = nowhere        /// The part, which is read where [is_done] says nothing else,
@@ -682,9 +684,31 @@ export struct Holding {
   made: Writing.Found = Writing.Found()
 }
 
-/// Begins the variant that the name behind the dot in [node] names, of the enum [type], with the arguments [args] or
+/// Begins the variant that the name behind the dot in [node] names, of the enum [named], with the arguments [args] or
 /// none.
-export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Holding {
+export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, named: u32, want: u32) -> Holding {
+  let due = Settling.inner_of(&c, want)
+  let takes = c.s.kind(node) == .Select and Opens.is_open(&c.s.desk, named)
+  var type = if takes and Opens.is_one(&c.s.desk, named, due) then due else named
+  if c.s.kind(node) == .Select and c.s.row(named).is.form == .choice and c.s.row(named).is.count != 0 {
+    let base = c.s.first(node)
+    let what = Typing.meant(&c.s, base, if c.s.kind(base) == .Name then 1 else 3)
+    let m = &c.s.home_of(what.home)[0] else { return Holding(made = c.broken()) }
+    let own = m.declared.get(what.at) else { return Holding(made = c.broken()) }
+    type = if any(for it in m.declared.used() { it.node == own.node and it.type == due }) then due
+        else if args == nowhere then 0
+        else Calling.with_lanes(&c, m.declared.used(), own, args)
+    if type == 0 {
+      c.s.tell(
+        .T041,
+        node,
+        "The lane count of `{a}` is unknown\nhelp: Specify it in the result type.",
+        c.s.text(own.name),
+        "",
+      )
+      return Holding(made = c.broken())
+    }
+  }
   let state = stack(Holding(type = type))
   let d = &c.draft
   let is = c.s.row(type).is
@@ -702,6 +726,14 @@ export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, ty
     return state
   }
   let part = parts[nth]
+  state.infers = takes and type != due
+  if state.infers and part.type == 0 {
+    let seen = stack(Opens.Taking)
+    seen.begin(&c.s.desk, length(Calling.opens_of(&c, type)))
+    let _ = Calling.members_say(&c, node, type, &seen)
+    state.made = c.broken()
+    return state
+  }
   let atoms = d.atoms_of(type)
   if length(atoms) == 1 {
     // It is a number alone.
@@ -729,7 +761,8 @@ export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, ty
   }
   state.nth = u32(nth)
   state.one = c.s.first(c.s.first(args))
-  state.wants = Settling.wants_whole(&c, state.one, part.type)
+  state.wants = if state.infers and Opens.is_open(&c.s.desk, part.type) then 0
+      else Settling.wants_whole(&c, state.one, part.type)
   state.is_done = false
   return state
 }
@@ -737,10 +770,23 @@ export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, ty
 /// The variant, whose part gave [given].
 export positional fn variant(c: &Writing.Writer, state: &Holding, given: Writing.Found) -> Writing.Found {
   let d = &c.draft
-  let type = state.type
+  var type = state.type
+  var value = given
   let nth = state.nth
+  if state.infers {
+    let part = c.s.parts(type)[nth] else { return c.broken() }
+    value = Settling.value(&c, given, state.one)
+    if value.is == .constant { value = Constants.value_of(&c, value, state.one) }
+    if value.is == .broken { return c.broken() }
+    let seen = stack(Opens.Taking)
+    seen.begin(&c.s.desk, length(Calling.opens_of(&c, type)))
+    if value.is == .value { seen.reads(&c.s.desk, part.type, value.type, 2) }
+    if not Calling.members_say(&c, state.one, type, &seen) { return c.broken() }
+    type = Typing.filled(&c.s, type, seen.given, state.one)
+    if not c.s.is_known(type) { return c.broken() }
+  }
   let part = c.s.parts(type)[nth] else { return c.broken() }
-  let made = Settling.stored(&c, given, part.type, state.one)
+  let made = Settling.stored(&c, value, part.type, state.one)
   if made == nowhere { return c.broken() }
   let all = stack(Lists.List(u32))
   for k in 0..length(d.atoms_of(part.type)) { d.room.push(&all, d.atom(made, sat(u32(k)))) }
