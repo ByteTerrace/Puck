@@ -138,7 +138,7 @@ Which of two neighbours to take:
   [Headings](maths/headings.puck) are directions in the plane. [Rates](maths/rates.puck) divide a change per second among
   ticks without drift, and [Powers](maths/powers.puck) has logarithms and powers of numbers from 0 to 1.
 - For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, [Bits](maths/bits.puck) masks and
-  permutes, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and [Primes](maths/primes.puck) tests and
+  permutes, also the bits of a square of 64 words, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and [Primes](maths/primes.puck) tests and
   factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers in the memory of its caller, and
   [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
 - For bodies in a world, start with [Boxes](physics/boxes.puck). [Broadphase](physics/broadphase.puck) finds the pairs that

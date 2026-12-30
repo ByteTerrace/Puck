@@ -262,3 +262,56 @@ export fn reverse(x: u64) -> u64 {
 }
 
 identity(x: u64) { reverse(x = reverse(x = x)) => x via backwards(x) }
+
+/// Transposes the square of 64 by 64 bits whose rows are the words of [of], in place: bit `k` of word `i` changes
+/// places with bit `i` of word `k`, both counted from bit 0. So 64 numbers become 64 words with one bit of each, the
+/// lowest bits in word 0, and a second call brings the numbers back. The time is the same for every content, and no
+/// memory is taken.
+export positional fn transpose(of: &[u64; 64]) {
+  // Swap the two quarters off the diagonal of the whole square, then of each of its four quarters, down to single bits
+  // (Warren, Hacker's Delight, 7-3).
+  for stage in 0..levels {
+    let block_log2 = levels - 1 - stage
+    let far = 1u32 << block_log2
+    let mask = alternating_mask(block_log2 = block_log2)
+    // The 32 rows whose number has the bit `far` clear, each with the row that has it set.
+    for k in 0..32u32 {
+      let one = (((k & ~(far - 1)) << 1) & 63) | (k & (far - 1))
+      let other = one | far
+      let x = of[one]
+      let y = of[other] else { continue }
+      let moves = ((x >> far) ^ y) & mask
+      of[one] = x ^ (moves << far)
+      of[other] = y ^ moves else { continue }
+    }
+  }
+}
+
+// One bit goes to its mirror place, at the corners and off them, and the diagonal stays.
+example {
+  let square = stack([u64; 64])
+  square[0] = 1 << 63
+  square[5] = (1 << 5) | (1 << 9)
+  transpose(&square)
+  square[63] == 1 and square[0] == 0 and square[5] == 1 << 5 and square[9] == 1 << 5
+  count(for row in square where row != 0) == 3
+}
+
+// Bit by bit is the plain form, and twice is nothing.
+property(rows: [u64; 64]) {
+  let square = stack([u64; 64])
+  square = rows
+  transpose(&square)
+  for i in 0..64u32 {
+    for k in 0..64u32 { (square[i] >> k) & 1 == (rows[k] >> i) & 1 }
+  }
+  transpose(&square)
+  square == rows
+}
+
+workload(seed: u64) {
+  let square = stack([u64; 64])
+  for i in 0..64u64 { square[i] = wrap(seed * (2 * i + 1)) }
+  transpose(&square)
+}
+
