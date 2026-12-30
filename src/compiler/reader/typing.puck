@@ -1725,6 +1725,7 @@ positional fn called(
   if name == "bits" or name == "least" or name == "greatest" {
     let type = type_in(&s, one)
     let is = s.row(type).is
+    if name != "bits" { if let told_of = without_bounds(&s, one, name, type) { return told_of } }
     if is.form != .plain { return none }
     if name == "bits" { return Constant(number = r.whole(is.kind.width()), is_there = true) }
     let limits = s.limits(type)
@@ -1767,6 +1768,41 @@ positional fn called(
     if best.type == 0 { best.type = other.type }
   }
   return best
+}
+
+// Only a single number has a least and a greatest value: a `bool`, an address and a vector have none, nor has a type that
+// is made of others. Tells that of [type], which [node] writes for the function [name], and gives the broken constant; else
+// gives `none`, also for what says no type or one that is left open, which whoever asks tells.
+positional fn without_bounds(s: &Subjects.Subject, node: u32, name: [u8], type: u32) -> Constant? {
+  let is = s.row(type).is
+  match is.form {
+    none, special, open, exact, measure { return none }
+    else { }
+  }
+  if not s.is_known(type) { return none }
+  if is.form == .plain and is.lanes == 1 and is.kind.sort() != .other { return none }
+  let shown = told(&s, type)
+  if is.form == .plain and is.kind == .bool {
+    s.tell(.T006, node, "`{a}` is no number type, so it has no bounds\nhelp: Write `true` or `false`.", shown, "")
+  } else if is.form == .plain and is.kind.sort() != .other {
+    let lane = s.kept.joined([name, "(", is.kind.name(), ")"])
+    s.tell(
+      .T006,
+      node,
+      "`{a}` is no number type, so it has no bounds\nhelp: Write the bound of a lane, `{b}`.",
+      shown,
+      lane,
+    )
+  } else {
+    s.tell(
+      .T006,
+      node,
+      "`{a}` is no number type, so it has no bounds\nhelp: Give a number type, as in `{b}(u32)`.",
+      shown,
+      name,
+    )
+  }
+  return Constant(is_broken = true)
 }
 
 /// The type that the argument [node] is, as `T` in `bits(T)`, or 0 if it is none.

@@ -1,0 +1,24 @@
+/// Only a number type has a least and a greatest value. The others are refused where the type is written, whatever the
+/// bound would be taken for.
+module BoundsOfNoNumber
+
+struct Pair { a: u8 b: u8 }
+enum Phase { idle busy }
+const count: u32 = greatest(bool) + 3  // says T006 "`bool` is no number type, so it has no bounds"
+fn as_itself() -> bool { return greatest(bool) }  // says T006 "`bool` is no number type, so it has no bounds"
+fn as_number() -> i64 { return greatest(bool) + 3 }  // says T006 "`bool` is no number type"
+fn in_a_range(x: u8 in 0..=greatest(bool)) -> u8 { return x }  // says T006 "`bool` is no number type"
+fn in_a_length(t: &[u32; greatest(bool)]) -> u32 { return t[0] }  // says T006 "`bool` is no number type"
+fn in_an_arm(x: u8) -> u8 { return match x { (greatest(bool)) { 1 } else { 0 } } }  // says T006 "`bool` is no number"
+fn lane_as_number() -> i64 { return least(i16x2) }  // says T006 "`i16x2` is no number type"
+fn lane_as_itself() -> i16x2 { return least(i16x2) }  // says T006 "`i16x2` is no number type"
+fn of_an_enum() -> i64 { return greatest(Phase) }  // says T006 "`Phase` is no number type"
+fn of_a_struct() -> i64 { return least(Pair) }  // says T006 "`Pair` is no number type"
+fn of_a_view() -> i64 { return greatest([u8]) }  // says T006 "`[u8]` is no number type"
+fn of_an_array() -> i64 { return greatest([u8; 2]) }  // says T006 "is no number type"
+fn of_an_optional() -> i64 { return least(u8?) }  // says T006 "is no number type"
+fn of_an_address() -> u64 { return greatest(ptr) }  // says T006 "`ptr` is no number type"
+
+// Made for a vector here, and refused where the bound is written.
+fn most(like: TxN) -> TxN where T in integer, N in 1..=4 { return greatest(TxN) }  // says T006 "is no number type"
+fn made_for_a_vector() -> i16x2 { return most(like = i16x2(1)) }
