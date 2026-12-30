@@ -34,6 +34,7 @@ import Files
 import Grammar
 import Growable
 import JsonCode
+import Leads
 import Lists
 import Made
 import Maps
@@ -533,35 +534,15 @@ positional fn entered(p: &Program, to: &Maps.Map(u32, u32), name: u32, value: u3
 // Notes in [to] the names that the module at the node [node] declares. Where one is seen it wins over a module of the
 // same name (`spec/lang.md` §1), so it needs none.
 positional fn declarations(p: &Program, t: &Types.Table, tree: &Grammar.Tree, node: u32, to: &Maps.Map(u32, u32)) {
-  let end = tree.node(node).next
-  var id = sat(node + 1)
-  while id < end bound greatest(u32) {
-    if tree.kind(id) != .Import {
-      if let token = tree.name_token(id) { entered(&p, &to, t.enter_run(tree.tokens.text(token)), id) }
-    }
-    id = max(tree.node(id).next, (id + 1))
-  }
+  for token in Leads.declared(&tree, node, &p.room) { entered(&p, &to, t.enter_run(tree.tokens.text(token)), token) }
 }
 
 // The module that the node [id] names, or [nowhere], in a module that declares the names [own].
 positional fn named(names: &Names, own: &Maps.Map(u32, u32), t: &Types.Table, tree: &Grammar.Tree, id: u32) -> u32 {
-  let kind = tree.kind(id)
-  let first = tree.node(id).first
-  let next = tree.tokens.text(sat(first + 1))
-  if kind == .Module {
-    // The interface that it implements, if it does.
-    let skips: u32 = if tree.tokens.text(first) == "raw" then 3 else 2
-    if tree.tokens.text(sat(first + skips)) != "implements" { return nowhere }
-    let run = t.enter_run(tree.tokens.text(sat(sat(first + skips) + 1)))
-    return names.interfaces.get(run) else nowhere
-  }
-  // `input shift: Shift` names the module alone, for the input that its own state makes.
-  if kind == .NamedType and tree.kind(tree.parent(id)) == .Input and tree.node(id).end == sat(first + 1) {
-    return names.modules.get(t.enter_run(tree.tokens.text(first))) else nowhere
-  }
-  if kind != .Import and ((kind != .Name and kind != .NamedType) or next != ".") { return nowhere }
-  let run = t.enter_run(tree.tokens.text(if kind == .Import then sat(first + 1) else first))
-  if kind != .Import and own.get(run) != none { return nowhere }
+  let lead = Leads.lead_at(&tree, id) else { return nowhere }
+  let run = t.enter_run(tree.tokens.text(lead.token))
+  if lead.is_interface { return names.interfaces.get(run) else nowhere }
+  if lead.yields and own.get(run) != none { return nowhere }
   return names.modules.get(run) else nowhere
 }
 

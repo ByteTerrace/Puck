@@ -20,6 +20,7 @@ import Examining
 import Excerpts
 import Expectations
 import Hosting
+import Interners
 import JsonRooms
 import LineBooks
 import LinkChecks
@@ -361,7 +362,8 @@ positional fn reading(
   }
   // What is remarked on a world is said by its own reading alone, so it is not kept.
   let is_silent = not any(for one in w.program.told.used() { not Sourcing.has_told(&h.program, one) })
-  keep_all(&m, &v, &h, &told, are_held and hold and is_silent)
+  let held_with = if are_held then looked_into(&m, &v, &w) else []
+  keep_all(&m, &v, &h, &told, are_held and hold and is_silent, held_with)
   if holds_still {
     say(&m, &h.program, asked.json)
     if are_held { say_worlds(&m, &h.program, &w.program, asked.json) }
@@ -443,9 +445,36 @@ positional fn say_worlds(m: &Shell.Shell, p: &Sourcing.Program, w: &Sourcing.Pro
   w.messages = messages
 }
 
+// By source whether the declarations of [w] were held with it: each that declares a world or a node, each whose module
+// was read since one of them names it, and all that the reading of these looked into.
+positional fn looked_into(m: &Shell.Shell, v: &Verdicts.Book, w: &Worldmaking.Maker) -> [bool] {
+  let p = &w.program
+  let paths = stack(Interners.Interner)
+  for one in w.declaring.used() { if paths.intern(one.path, &m.room.from) == none { m.room.mark_short() } }
+  let seen: &[bool] = m.room.zeros(p.units.count)
+  for k in 0..p.units.count { if (p.units.get(k) else Sourcing.Unit()).is_along { Sourcing.looked_into(&p, k, seen) } }
+  for k in 0..p.units.count {
+    let is_seen = seen[k] else true
+    if is_seen and paths.intern((p.units.get(k) else Sourcing.Unit()).path, &m.room.from) == none {
+      m.room.mark_short()
+    }
+  }
+  let looked: &[bool] = m.room.zeros(length(v.sources))
+  for at in 0..length(looked) { looked[at] = paths.find((v.sources[at] else Assembling.Source()).path) != none }
+  return if m.lacks() then [] else looked
+}
+
 // Has [v] keep which of the sources that it asked for a check found right, and what was remarked on them. [plans_hold]
-// says that the worlds and nodes were held against their modules, and that nothing was said of any.
-positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, told: &Examining.Told, plans_hold: bool) {
+// says that the worlds and nodes were held against their modules, and that nothing was said of any, and [held_with] by
+// source with what.
+positional fn keep_all(
+  m: &Shell.Shell,
+  v: &Verdicts.Book,
+  h: &Making.Making,
+  told: &Examining.Told,
+  plans_hold: bool,
+  held_with: [bool],
+) {
   let p = &h.program
   // What was said of no source, as of memory that was not there, can be of any of them.
   let of_sources = count(for one in p.told.used() where not Sourcing.is_remark(one.said))
@@ -475,7 +504,7 @@ positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, to
       made.identities = sat(made.identities + own.identities)
       made.every = sat(made.every + own.every)
     }
-    Verdicts.keep(&m, &v, &p, at, made, is_right)
+    Verdicts.keep(&m, &v, &p, at, made, is_right, held_with)
   }
 }
 
