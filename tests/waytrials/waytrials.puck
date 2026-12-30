@@ -13,16 +13,21 @@
 /// [Making.program] copy the steps into the memory of the versions.
 raw module WayTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
 import Arenas
-import Binaries
+import Commands
 import Crews
+import Examining
+import Hosting
+import Lists
 import Making
+import Pages
 import Reserves
 import Shell
+import Trapping
 
 // A program whose passes and whose WebAssembly each have something to make.
 const sample: [u8] = "module Sample\nexport positional fn half(n: u32) -> u32 { return n / 2 }\nexample { half(4) == 2 }\n"
 
-// How often all three sorts of way run again behind the first time.
+// How often all ways run again behind the first time.
 const rounds: u32 = 3
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
@@ -35,7 +40,7 @@ fn command(start: ptr) -> u32 {
     Shell.say("the system gives no memory\n")
     return 1
   }
-  let why = tried(&h)
+  let why = tried(&m, &h)
   if why != "" {
     Shell.say(h.program.messages.used())
     Shell.say(why)
@@ -45,17 +50,32 @@ fn command(start: ptr) -> u32 {
   return if why == "" then 0 else 1
 }
 
-// Runs the ways and returns what did not hold, or nothing.
-positional fn tried(h: &Making.Making) -> [u8] {
-  let order = Making.Order(examples = true, runs_here = true, lines = true)
+// Runs the ways of a check as written, with what the passes make and as WebAssembly, and returns what did not hold, or
+// nothing. They run as those of a check do, through [Examining].
+positional fn tried(m: &Shell.Shell, h: &Making.Making) -> [u8] {
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  if not Trapping.open(&host) { return "no code runs here" }
+  let tries = Examining.Tries(passes = true, web = true)
+  h.program.effort = tries.effort
+  let ways = stack(Lists.List(Examining.Way))
+  Examining.ways_of(&m.room, tries, &ways)
+  if ways.count != 3 { return "the check does not ask for three ways" }
   Making.add(&h, "Sample.puck", sample, true)
-  if not Making.steps(&h, order) { return "no steps of the sample" }
-  Making.share_steps(&h)
-  if not round(&h, order) { return "a way of the first round failed" }
-  let before = held(&h)
-  for _ in 0..rounds { if not round(&h, order) { return "a way of a later round failed" } }
-  if h.program.wrong != 0 { return "a way told of something wrong" }
+  let s = stack(Examining.Session)
+  let told = stack(Examining.Told)
+  let crew = Commands.deep_crew(&m)
+  if not Examining.begin(&s, &h, crew, &told, host, &m.system, tries, ways.used()) { return "no steps of the sample" }
+  var before: u64 = 0
+  var is_right = true
+  for round in 0..=rounds {
+    for way in ways.used() {
+      if not Examining.go(&s, &h, crew, &told, host, &m.system, way) { is_right = false }
+    }
+    if round == 0 { before = held(&h) }
+  }
   let after = held(&h)
+  Examining.end(&s, &h)
+  if not is_right or h.program.wrong != 0 { return "a way told of something wrong" }
   if after != before {
     // The numbers are taken, so what their words take does not count.
     Shell.say("bytes in use behind the first round and behind the last: ")
@@ -66,26 +86,6 @@ positional fn tried(h: &Making.Making) -> [u8] {
     return "the ways leave something behind in what lasts"
   }
   return ""
-}
-
-// One way of each sort: as written, with what the passes make, and as WebAssembly.
-positional fn round(h: &Making.Making, order: Making.Order) -> bool {
-  return way(&h, order, false, false) and way(&h, order, true, false) and way(&h, order, false, true)
-}
-
-positional fn way(h: &Making.Making, order: Making.Order, polishes: bool, web: bool) -> bool {
-  if not Making.begin_way(&h, polishes) {
-    if not Making.polish(&h, stack([Making.runner]), Crews.Crew()) { return false }
-    Making.keep_polished(&h)
-  }
-  let places = stack([u32; 1])
-  var is_right = not web or Making.through_web(&h, stack([Making.runner]), [], places)
-  // Its name is made each time somebody asks, also where nothing lies there.
-  if web { let _ = Making.web_cell(&h, 1) }
-  let image = stack(Binaries.Image)
-  is_right = is_right and Making.program(&h, order, &image) and Making.entry_at(&h, Making.runner) != none
-  Making.end_way(&h)
-  return is_right
 }
 
 // What is in use of all that could keep something of a way.

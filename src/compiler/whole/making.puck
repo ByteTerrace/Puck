@@ -645,7 +645,11 @@ export positional fn share_steps(h: &Making) {
 /// made of them. Returns whether they are there. If not they are as written, and [polish] has to follow. What a way
 /// does to the steps, and to the names and tables with them, reaches no other: each has rows of its own.
 export positional fn begin_way(h: &Making, polishes: bool) -> bool {
-  if not h.is_shared { return not polishes }
+  if not h.is_shared {
+    // [end_way] goes back to these.
+    h.written = h.steps
+    return not polishes
+  }
   let is_there = not polishes or h.has_passed
   h.steps = if polishes and h.has_passed then h.passed else h.written
   h.is_polished = polishes and h.has_passed
@@ -662,22 +666,28 @@ export positional fn begin_way(h: &Making, polishes: bool) -> bool {
 
 /// Has the steps that [polish] made stay for the ways behind this one.
 export positional fn keep_polished(h: &Making) {
-  if not h.is_shared { return }
+  // Rows of the way would go with it, so they are never what a later one begins with.
+  if not h.is_shared or h.is_own { return }
   h.passed = h.steps
   h.has_passed = true
   let _ = own_steps(&h)
 }
 
 /// Gives back what a way made for itself, so that the next one can link a program and go through the web again. That is
-/// all of `way_room`: no view of it is good behind this, and [steps] is what the way began from.
+/// all of `way_room`, so each member of [h] that can show some of it is made anew here, whatever the way came to, and
+/// [steps] is what the way began from.
 export positional fn end_way(h: &Making) {
   forgets_linked(&h)
   if h.is_again { h.again.arena.close() }
   h.is_again = false
-  let fresh = stack(Printing.Press)
-  h.press = fresh
-  if h.is_own { h.steps = h.written }
-  if h.is_shared { h.is_polished = false }
+  let again = stack(Edited.Code)
+  h.again = again
+  let press = stack(Printing.Press)
+  h.press = press
+  let linked = stack(Pir.Module)
+  h.linked = linked
+  h.steps = h.written
+  h.is_polished = false
   h.is_own = false
   h.way.reset()
   h.way_room.open(&h.way.source)
