@@ -322,8 +322,9 @@ positional fn drawn(w: &Worldmaking.Maker, from: &Arenas.Arena, kernel: ptr, ver
       // The colour of a pixel goes by its column, and the left quarter is discarded.
       if k < 2 and is_kept { return wrong("a pixel that was discarded is kept") }
       if k >= 2 and not is_kept { return wrong("a pixel is not kept") }
-      // The depth is the one that the fragment gives, which lies behind the triangle.
-      if word(made, at + 16) != raw(float32(y) * 0.03125) { return wrong("a pixel has not its own depth") }
+      // The depth is the one that the fragment gives, which lies behind the triangle. A pixel that is not kept has none:
+      // no card reads it.
+      if is_kept and word(made, at + 16) != raw(float32(y) * 0.03125) { return wrong("a pixel has not its own depth") }
     }
     if word(made, results_from + 3 * result_bytes) == word(made, results_from + 5 * result_bytes) {
       return wrong("two pixels of a line have one colour")
