@@ -110,6 +110,8 @@ Which of two neighbours to take:
   lies, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
   answers count.
   [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
+- [Binomial](maths/binomial.puck) for exact confidence intervals, trials without a miss and Fisher's exact test.
+- [Designs](maths/designs.puck) for minimum pair coverage and orthogonal runs with known interaction aliases.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain

@@ -1,0 +1,283 @@
+/// Plans runs that vary several factors together. Use [cover] to exercise every pair of levels and [orthogonal] for
+/// balanced two-level experiments. Only the second guarantees equal counts.
+module Designs
+import Bits
+import Sorts
+import Views
+
+/// Maximum number of factors in a covering array.
+export const most_factors: u32 = 32
+/// Maximum number of levels per factor in a covering array.
+export const most_levels: u32 = 8
+/// Maximum number of runs in a covering array. Each bit of a word represents one run.
+export const most_runs: u32 = bits(u64)
+
+struct Factor { column: u32 levels: u32 in 1..=most_levels = 1 }
+
+// Katona (1973) and Kleitman and Spencer (1973) give the sharp binary bound
+// C(r - 1, floor(r / 2) - 1) for r runs. Take all sets of floor(r / 2) rows containing
+// the first row. Two distinct sets intersect, each has a row outside the other, and their
+// union misses at least one row. For 8 runs there are C(7,3) = 35, enough for [most_factors].
+const binary_limit: u32 = 8
+
+positional fn binary(factors: [Factor], out: &[u8]) -> u32? where length(factors) <= most_factors {
+  for runs: u32 in 4..=binary_limit {
+    var at: u32 = 0
+    for mask: u32 in 0..(1u32 << (runs - 1)) {
+      if popcount(mask) != runs / 2 - 1 { continue }
+      let factor = factors[at] else { return none }
+      let column = (mask << 1) | 1
+      for r in 0..runs {
+        out[r * length(factors) + factor.column] = u8((column >> r) & 1) else { return none }
+      }
+      at += 1
+      if at == length(factors) { return runs }
+    }
+  }
+  return none
+}
+
+struct Column { rows: [u64; most_levels] }
+
+// Only the groups containing this row have lost a free place. Each still needs at least
+// one free place per unseen level. At the last row in a group this requires full coverage.
+positional fn possible(
+  factors: [Factor],
+  columns: &[Column],
+  at: u32,
+  row: u32 in 0..most_runs,
+  levels: u32 in 1..=most_levels,
+) -> bool where length(factors) == length(columns) and at < length(columns) {
+  let bit = 1u64 << row
+  let later = wrap(0u64 - bit) ^ bit
+  for j in 0..at {
+    for v in 0..factors[j].levels {
+      let group = columns[j].rows[v]
+      if group & bit == 0 { continue }
+      let spaces = popcount(group & later)
+      if spaces < levels {
+        var missing: u32 = 0
+        for k in 0..levels {
+          if group & columns[at].rows[k] == 0 { missing += 1 }
+        }
+        if missing > spaces { return false }
+      }
+      break
+    }
+  }
+  return true
+}
+
+struct Search {
+  remaining: u32
+  columns: [Column; most_factors]
+  next: [u32; most_runs * most_factors]
+}
+
+// Try every completion with this many rows, one column at a time. Put one copy of each
+// pair of the two largest factors first by permuting rows. The extra rows are free.
+// For each further column, rename levels in order of first use. Neither restriction can
+// discard the last representative of a solution. Exhausting the budget proves nothing.
+positional fn search(
+  factors: [Factor],
+  runs: u32 in 1..=most_runs,
+  s: &Search,
+  out: &[u8],
+) -> bool? where length(factors) >= 2 and length(factors) <= most_factors {
+  let columns = &s.columns[0..length(factors)]
+  let next = &s.next[..]
+  let width = factors[1].levels
+  let pairs = factors[0].levels * width
+  var cell: u32 = 0
+  for _ in 0..s.remaining {
+    s.remaining = sat(s.remaining - 1)
+    let at = cell / runs
+    let row = cell % runs
+    let bit = 1u64 << row
+    let factor = factors[at] else { return none }
+    let v = next[cell] else { return none }
+    if v >= factor.levels or (at >= 2 and v > 0 and columns[at].rows[v - 1] == 0) {
+      next[cell] = 0
+      if cell == 0 { return false }
+      cell -= 1
+      let prior = next[cell] else { return none }
+      let previous = cell / runs
+      if prior == 0 or prior > most_levels or previous >= length(columns) { return none }
+      columns[previous].rows[prior - 1] = columns[previous].rows[prior - 1] & ~(1u64 << (cell % runs))
+      continue
+    }
+    next[cell] = v + 1
+    if row < pairs and ((at == 0 and v != row / width) or (at == 1 and v != row % width)) { continue }
+    columns[at].rows[v] = columns[at].rows[v] | bit
+    if at >= 2 and not possible(factors, columns, at, row, factor.levels) {
+      columns[at].rows[v] = columns[at].rows[v] ^ bit
+      continue
+    }
+    out[row * length(factors) + factor.column] = u8(v) else { return none }
+    cell += 1
+    if cell == runs * length(factors) { return true }
+  }
+  return none
+}
+
+/// Returns the minimum number of runs covering every pair of levels of distinct factors. Supply 2 to [most_factors]
+/// counts of 1 to [most_levels] levels. Writes zero-based levels to [out] in row order, one entry per factor in input
+/// order. Keep the two views disjoint. Returns `none` for invalid counts, short output, more than [most_runs] runs or
+/// an unfinished search. Discard [out] on failure. Binary factors use a direct construction. For mixed levels, [steps]
+/// bounds the number of candidate levels and backtracks across all sizes. Search can take exponential time. Pair
+/// coverage alone makes no promise about separating effects.
+export fn cover(levels: [u8], out: &[u8], steps: u32) -> u32? {
+  let n = length(levels)
+  if n < 2 or n > most_factors { return none }
+  let factors = stack([Factor; most_factors])[0..n]
+  for i in 0..n {
+    let size = levels[i]
+    if size == 0 or size > most_levels { return none }
+    factors[i] = Factor(column = u32(i), levels = size)
+  }
+  Sorts.sort(items = factors, room = stack([Factor; most_factors]), less = (a, b) { a.levels > b.levels })
+  if factors[0].levels == 2 and factors[n - 1].levels == 2 { return binary(factors, out) }
+  let budget = stack(Search)
+  budget.remaining = steps
+  for runs in factors[0].levels * factors[1].levels..=most_runs {
+    if runs * n > length(out) { return none }
+    let found = search(factors, runs, &budget, out) else { return none }
+    if found { return runs }
+  }
+  return none
+}
+
+example {
+  let out = stack([u8; most_runs * most_factors])
+  // Binary covering array numbers for 3, 4, 5 and 10 columns (Colbourn, Covering Array Tables, strength 2).
+  let flags = stack([2u8, 2, 2, 2, 2, 2, 2, 2, 2, 2])
+  cover(levels = flags[0..3], out = out, steps = 10000) == 4
+  cover(levels = flags[0..4], out = out, steps = 10000) == 5
+  cover(levels = flags[0..5], out = out, steps = 10000) == 6
+  cover(levels = flags, out = out, steps = 10000) == 6
+  cover(levels = flags, out = out[0..59], steps = 10000) == none
+  cover(levels = flags[0..1], out = out, steps = 10000) == none
+  cover(levels = stack([2u8, 0]), out = out, steps = 10000) == none
+  cover(levels = stack([3u8, 2]), out = out, steps = 0) == none
+  cover(levels = stack([3u8, 3, 3, 3]), out = out, steps = 10000) == 9
+}
+
+// Include a constant column so the mixed search must exhaust four rows before trying five.
+// In four rows every binary column needs two ones. Up to complement only three such columns exist.
+example {
+  let out = stack([u8; 64])
+  let levels = stack([2u8, 1, 2, 2, 2])
+  cover(levels = levels, out = out, steps = 10000) == 5
+  for i in 0..5 {
+    for j in i + 1..5 {
+      for a in 0..levels[i] {
+        for b in 0..levels[j] {
+          any(for r in 0..5 { out[5 * r + i] == a and out[5 * r + j] == b })
+        }
+      }
+    }
+  }
+}
+
+// Check the bits as well as the run count. Losing the common row removes the only 11
+// for two columns whose other set bits are disjoint.
+example {
+  let levels = stack([u8; most_factors])
+  Views.fill(to = levels, value = 2)
+  let plan = stack([u8; binary_limit * most_factors])
+  cover(levels = levels, out = plan, steps = 0) == binary_limit
+  for i in 0..most_factors {
+    for j in i + 1..most_factors {
+      var pairs: u32 = 0
+      for r in 0..binary_limit {
+        let a = plan[r * most_factors + i]
+        let b = plan[r * most_factors + j]
+        if a > 1 or b > 1 { return false }
+        pairs = pairs | (1u32 << (2 * a + b))
+      }
+      pairs == 15
+    }
+  }
+}
+
+// At the last row the mask of free places is empty, including for a full 64-bit column.
+example {
+  let plan = stack([u8; 3 * most_runs])
+  cover(levels = stack([8u8, 8, 1]), out = plan, steps = 10000) == most_runs
+  for r in 0..most_runs { 8 * plan[3 * r] + plan[3 * r + 1] == r and plan[3 * r + 2] == 0 }
+}
+
+workload flags() { cover(levels = stack([2u8, 2, 2, 2, 2, 2, 2, 2]), out = stack([u8; 64]), steps = 10000) }
+workload forms() { cover(levels = stack([3u8, 2, 2, 2, 2]), out = stack([u8; 64]), steps = 10000) }
+
+// ---- Orthogonal arrays
+
+/// Returns the interaction word for the subset of factors selected by [mask], bit zero first. Use the same [words] as
+/// in [orthogonal]. With level 0 coded as +1 and 1 as -1, two effects have identical columns exactly when their words
+/// agree. Zero is the intercept. For example, with words 1, 2 and 3 the first two factors' interaction aliases the
+/// third main effect. Returns `none` for more than 32 factors or a bit outside the list. Does not validate the design.
+export fn effect(words: [u32], mask: u32) -> u32? {
+  if length(words) > bits(u32) { return none }
+  var answer: u32 = 0
+  var left = mask
+  for _ in 0..popcount(mask) {
+    let word = words[tzcnt(left)] else { return none }
+    answer = answer ^ word
+    left = left ^ Bits.lowest_bit(x = left)
+  }
+  return answer
+}
+
+/// Writes a two-level orthogonal array in row order and returns its run count. Each factor's word selects independent
+/// binary columns by set bits. Its level is their parity. The highest bit used determines the number of independent
+/// columns d, and all 2^d settings run once. Unused bits below that bit or dependent generators repeat rows. Every pair
+/// of distinct nonzero words has rank two, so each level pair occurs 2^(d-2) times. Use [effect] to check aliases
+/// before attributing a response to a main effect. For a fit with an intercept, `Fits` has space for five more columns
+/// including interactions. Returns `none` without writing for fewer than two or more than 32 words, a duplicate, zero,
+/// a word wider than 16 bits or a short [out]. Keep [out] disjoint from [words].
+export fn orthogonal(words: [u32], out: &[u8]) -> u32? {
+  let n = length(words)
+  if n < 2 or n > bits(u32) { return none }
+  var used: u16 = 0
+  for i in 0..n {
+    let word = words[i]
+    if word == 0 or word > greatest(u16) or any(for j in 0..i { words[j] == word }) { return none }
+    used = used | u16(word)
+  }
+  let runs = 1u32 << Bits.bit_length(x = used)
+  if length(out) < runs * n { return none }
+  for r in 0..runs {
+    for i in 0..n { out[r * n + i] = u8(popcount(r & words[i]) & 1) else { return none } }
+  }
+  return runs
+}
+
+// Taguchi's L4(2^3), with levels numbered from zero.
+example {
+  let words = stack([1u32, 2, 3])
+  let out = stack([u8; 12])
+  orthogonal(words = words, out = out) == 4
+  out[..] == stack([0u8, 0, 0, 1, 0, 1, 0, 1, 1, 1, 1, 0])[..]
+  effect(words = words, mask = 3) == effect(words = words, mask = 4)
+  effect(words = words, mask = 7) == 0
+  effect(words = words, mask = 8) == none
+  orthogonal(words = words, out = out[0..11]) == none
+  orthogonal(words = stack([0u32, 1]), out = out) == none
+  orthogonal(words = stack([3u32, 3]), out = out) == none
+}
+
+// Count all four pairs separately for each pair of factors in a saturated L8.
+example {
+  let words = stack([1u32, 2, 3, 4, 5, 6, 7])
+  let out = stack([u8; 56])
+  orthogonal(words = words, out = out) == 8
+  for i in 0..7 {
+    for j in i + 1..7 {
+      for v in 0..4 {
+        count(for r in 0..8 where 2 * out[7 * r + i] + out[7 * r + j] == v) == 2
+      }
+    }
+  }
+}
+
+workload screening() { orthogonal(words = stack([1u32, 2, 4, 8, 7, 11, 13, 14]), out = stack([u8; 128])) }

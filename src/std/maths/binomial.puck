@@ -1,0 +1,251 @@
+/// Estimates a success probability from independent trials with the same probability of success. Use [interval] for a
+/// fixed sample size, [without_a_miss] to choose that size before testing and [fisher] to compare two groups. Stopping
+/// when a result looks significant can invalidate the confidence level.
+module Binomial
+import BigWords
+import Bits
+import Views
+
+/// Units per whole probability for both rates and confidence levels.
+export const million: u32 = 1000000
+/// Confidence level for 95% intervals, in millionths.
+export const usual: u32 = 950000
+/// Maximum number of trials in one interval or a run without a miss.
+export const most_trials: u32 = 100000
+
+/// The endpoints include both limits, in millionths.
+export struct Interval {
+  low: u32 in 0..=million    /// Lower confidence limit rounded outward.
+  high: u32 in 0..=million   /// Upper confidence limit rounded outward.
+}
+
+// Scale the modal probability to 10^26. Each adjacent ratio away from the mode is at most one.
+// Even before division a term fits in 128 bits (10^26 * 10^5 * 10^6). Each division loses less than
+// one unit, so even counting all remaining terms after one rounds to zero loses at most n² in total.
+const peak: u128 = 100000000000000000000000000
+struct Mass { below: u128 = 0 tail: u128 = 0 }
+
+// Add the terms to the right of the mode. Swapping successes and misses also gives the left half.
+positional fn side(s: &Mass, n: u32 in 1..=most_trials, k: u32, mode: u32, p: u32 in 1..million, reverse: bool) {
+  var term = peak
+  for i in mode..n {
+    term = wrap(term * ((n - i) * u64(p))) / ((i + 1) * u64(million - p))
+    if term == 0 { break }
+    let hits = if reverse then n - i - 1 else i + 1
+    if hits < k { s.below = wrap(s.below + term) } else { s.tail = wrap(s.tail + term) }
+  }
+}
+
+// Largest grid point with P(X >= k) <= alpha / 2. If division errors straddle the threshold,
+// widen outward by one grid step. This still puts us within two steps of the root. Indeed the
+// derivative of log(tail / below) is the difference of the two conditional means divided by
+// p(1-p), at least 4. Near the threshold (>= 0.5 ppm and <= 1/2), even one ppm changes the
+// probability by more than 10^-13, whereas n² / peak <= 10^-16.
+positional fn lower(n: u32 in 1..=most_trials, k: u32, alpha: u32 in 1..million) -> u32 in 0..=million {
+  if k == 0 { return 0 }
+  if n == 1 { return alpha / 2 }
+  var lo: u32 in 0..=million = 0
+  var hi: u32 in 0..=million = million
+  let error = u128(n) * n
+  let other = 2 * million - alpha
+  while lo + 1 < hi bound bits(u32) {
+    let p = (lo + hi) / 2
+    let mode = u32((u64(n + 1) * p) / million)
+    let s = stack(Mass)
+    if mode < k { s.below = peak } else { s.tail = peak }
+    side(&s, n, k, mode, p, false)
+    side(&s, n, k, n - mode, million - p, true)
+    if wrap(wrap(s.tail + error) * other) <= wrap(s.below * alpha) {
+      lo = p
+    } else if wrap(s.tail * other) > wrap(wrap(s.below + error) * alpha) {
+      hi = p
+    } else {
+      return p - 1
+    }
+  }
+  return lo
+}
+
+/// Returns a two-sided Clopper–Pearson interval for [hits] successes in [trials] trials (Biometrika 26, 1934).
+/// [confidence] is in millionths, for example [usual] for 95%. Inverts the exact binomial tails with half the error
+/// probability at each end. Each endpoint rounds outward by at most two millionths. Zero successes sets the lower limit
+/// to zero and no misses sets the upper limit to one. Returns `none` for zero or more than [most_trials] trials, too
+/// many successes or confidence outside (0, 1).
+export fn interval(hits: u32, trials: u32, confidence: u32) -> Interval? {
+  if trials == 0 or trials > most_trials or hits > trials or confidence == 0 or confidence >= million { return none }
+  let alpha = million - confidence
+  return Interval(low = lower(trials, hits, alpha), high = million - lower(trials, trials - hits, alpha))
+}
+
+// Clopper and Pearson, 1934, 95% limits for ten observations, refined to millionths.
+// For 0/10 the exact upper endpoint is 1 - (1/40)^(1/10).
+example {
+  interval(hits = 0, trials = 10, confidence = usual) == Interval(low = 0, high = 308498)
+  interval(hits = 10, trials = 10, confidence = usual) == Interval(low = 691502, high = million)
+  interval(hits = 5, trials = 10, confidence = usual) == Interval(low = 187086, high = 812914)
+  interval(hits = 1, trials = 1, confidence = 990000) == Interval(low = 5000, high = million)
+  interval(hits = 0, trials = 0, confidence = usual) == none
+  interval(hits = 2, trials = 1, confidence = usual) == none
+  interval(hits = 0, trials = most_trials + 1, confidence = usual) == none
+  interval(hits = 1, trials = 2, confidence = 0) == none
+  interval(hits = 1, trials = 2, confidence = million) == none
+}
+
+// Count every sequence of up to three trials at both sides of the reported lower endpoint.
+// Complementation uses the very same lower endpoint for the other end.
+example {
+  for n: u32 in 1..=3 {
+    for k: u32 in 1..=n {
+      let found = interval(hits = k, trials = n, confidence = usual) else { return false }
+      for step: u32 in 0..=1 {
+        let p = found.low + 2 * step
+        var tail: u128 = 0
+        for seq in 0..(1u32 << n) {
+          if popcount(seq) < k { continue }
+          var weight: u128 = 1
+          for i in 0..n { weight = wrap(weight * (if seq & (1u32 << i) == 0 then sat(million - p) else p)) }
+          tail = wrap(tail + weight)
+        }
+        var all: u128 = 1
+        for i in 0..n { all = wrap(all * million) }
+        (wrap(tail * 40) <= all) == (step == 0)
+      }
+    }
+  }
+}
+
+// The blocks kind in tools/fuzz found a missed read in two of 1,500 programs.
+// The all-clear case at the sample limit still allows about 37 finds per million.
+example {
+  let blocks = interval(hits = 2, trials = 1500, confidence = usual) else { return false }
+  blocks.low == 161 and blocks.high > 4800 and blocks.high < 4820
+  interval(hits = 0, trials = most_trials, confidence = usual) == Interval(low = 0, high = 37)
+}
+
+workload finds(hits: u32 in 0..=10) { interval(hits = hits, trials = 3000, confidence = usual) }
+
+const scale: u128 = 1000000000000000000000000000000
+
+/// Returns the least positive number of consecutive successes needed to claim a rate of at least [rate] with one-sided
+/// [confidence]. Both inputs use millionths. For example, 59 of 59 supports 95% at 95% confidence. Fix the count in
+/// advance and require every trial to succeed. Returns `none` for a rate above one, confidence outside (0, 1), more
+/// than [most_trials] trials (including certainty of success), or if rounding prevents proof of the minimum.
+export fn without_a_miss(rate: u32, confidence: u32) -> u32? {
+  if rate >= million or confidence == 0 or confidence >= million { return none }
+  // Enclose rate^n. The endpoints differ by at most n units of 10^-30.
+  let limit = (scale / million) * (million - confidence)
+  var low: u128 in 0..=scale = scale
+  var high: u128 in 0..=scale = scale
+  for n: u32 in 1..=most_trials {
+    low = low * rate / million
+    high = (high * rate + million - 1) / million
+    if high <= limit { return n }
+    if low <= limit { return none }
+  }
+  return none
+}
+
+example {
+  without_a_miss(rate = 950000, confidence = usual) == 59
+  without_a_miss(rate = 990000, confidence = usual) == 299
+  without_a_miss(rate = 999000, confidence = usual) == 2995
+  without_a_miss(rate = 500000, confidence = 875000) == 3
+  without_a_miss(rate = 0, confidence = usual) == 1
+  without_a_miss(rate = million, confidence = usual) == none
+  without_a_miss(rate = 1, confidence = 0) == none
+}
+
+workload(rate: u32 in 950000..=999000) { without_a_miss(rate = rate, confidence = usual) }
+
+/// Maximum total number of observations in both groups of [fisher].
+export const most_combined: u32 = 16000
+
+// Multiply by a ratio known to leave an integer. Each table counts a subset of the 2^n assignments.
+// The numerator factors need at most 28 extra bits, and the final scaling needs 62.
+positional fn advance(weight: &[u64], times: u64, over: u64 in 1..) -> bool {
+  return BigWords.multiply_add(a = weight, by = times, plus = 0, out = weight)
+      and BigWords.divide_word(a = weight, by = over, quotient = weight) == 0
+}
+
+// Multiply by C(n,k) via C(n,i) / C(n,i-1).
+positional fn choose(weight: &[u64], n: u32, k: u32) -> bool {
+  if k > n { return false }
+  for i in 1..=min(k, n - k) { if not advance(weight, n - i + 1, i) { return false } }
+  return true
+}
+
+// Move a success from group B to group A until one of their cells empties. At each step compare
+// C(a,x) C(b,y) with the original count. Exchanging the groups visits the other side of the table.
+positional fn tables(a: u32, x: u32, b: u32, y: u32, seen: [u64], tail: &[u64], all: &[u64]) -> bool {
+  if a > most_combined or b > most_combined or x > a or y > b or length(seen) > BigWords.most_words { return false }
+  let w = stack([u64; BigWords.most_words])[0..length(seen)]
+  Views.copy_items(to = w, from = seen)
+  for i in 0..min(a - x, y) {
+    let top = u64(a - x - i) * (y - i)
+    let bottom = (u64(x) + i + 1) * (u64(b - y) + i + 1)
+    if not advance(w, top, bottom) { return false }
+    let order = BigWords.compare(a = w, b = seen) else { return false }
+    if order <= 0 and not BigWords.add(a = tail, b = w, out = tail) { return false }
+    if not BigWords.add(a = all, b = w, out = all) { return false }
+  }
+  return true
+}
+
+/// Returns Fisher's two-sided exact p-value for [hits_a] of [trials_a] versus [hits_b] of [trials_b]. With both margins
+/// fixed, count all tables as likely as the observed table or less likely under equal rates. Rounds up to the next
+/// `unit64` step when necessary, so even a tiny probability stays positive. Use the result like `Samples.chance` with
+/// `Samples.certain` for multiple comparisons. Returns `none` for an empty group, too many hits or more than
+/// [most_combined] observations in total.
+export fn fisher(hits_a: u32, trials_a: u32, hits_b: u32, trials_b: u32) -> unit64 in 0..=1? {
+  let n = u64(trials_a) + trials_b
+  if trials_a == 0 or trials_b == 0 or hits_a > trials_a or hits_b > trials_b or n > most_combined { return none }
+  let size = (n + Bits.unit64_fraction) / BigWords.word_bits + 1
+  let seen = stack([u64; BigWords.most_words])[0..size]
+  let tail = stack([u64; BigWords.most_words])[0..size]
+  let all = stack([u64; BigWords.most_words])[0..size]
+  seen[0] = 1
+  if not choose(seen, trials_a, hits_a) or not choose(seen, trials_b, hits_b) { return none }
+  Views.copy_items(to = tail, from = seen)
+  Views.copy_items(to = all, from = seen)
+  if not tables(trials_a, hits_a, trials_b, hits_b, seen, tail, all)
+      or not tables(trials_b, hits_b, trials_a, hits_a, seen, tail, all) {
+    return none
+  }
+  let scaled = stack([u64; BigWords.most_words])[0..size]
+  if not BigWords.shift_left(a = tail, by = Bits.unit64_fraction, out = scaled) { return none }
+  if not BigWords.divide(n = scaled, d = all, quotient = tail, remainder = seen) { return none }
+  let rest = BigWords.significant(a = seen) else { return none }
+  let answer = u128(tail[0]) + (if rest == 0 then 0 else 1)
+  if answer > 1u128 << Bits.unit64_fraction { return none }
+  return unit_from_raw(i64(answer))
+}
+
+// Fisher, The Design of Experiments (1935), the lady tasting tea. Both perfect classifications
+// in opposite directions count, two of 70. With three correct in each group, 34 of 70 count.
+example {
+  let perfect = fisher(hits_a = 4, trials_a = 4, hits_b = 0, trials_b = 4) else { return false }
+  raw(perfect) == ((1i64 << Bits.unit64_fraction) + 34) / 35
+  let three = fisher(hits_a = 3, trials_a = 4, hits_b = 1, trials_b = 4) else { return false }
+  raw(three) == ((17i128 << Bits.unit64_fraction) + 34) / 35
+  fisher(hits_a = 0, trials_a = 7, hits_b = 0, trials_b = 10) == 1
+  fisher(hits_a = 1, trials_a = 0, hits_b = 1, trials_b = 3) == none
+  fisher(hits_a = 0, trials_a = most_combined, hits_b = 0, trials_b = 1) == none
+  let small = fisher(hits_a = 40, trials_a = 40, hits_b = 0, trials_b = 40) else { return false }
+  raw(small) == 1
+}
+
+// Distribute three successes over groups of three and four by trying all subsets.
+example {
+  let counts = stack([u32; 4])
+  for mask in 0..128u32 {
+    if popcount(mask) == 3 { counts[popcount(mask & 7)] += 1 else { return false } }
+  }
+  for x: u32 in 0..=3 {
+    let p = fisher(hits_a = x, trials_a = 3, hits_b = 3 - x, trials_b = 4) else { return false }
+    let tail = sum(for w in counts where w <= counts[x] { u64(w) })
+    raw(p) == ((u128(tail) << Bits.unit64_fraction) + 34) / 35
+    fisher(hits_a = 3 - x, trials_a = 4, hits_b = x, trials_b = 3) == p
+  }
+}
+
+workload(hits: u32 in 0..=15) { fisher(hits_a = hits, trials_a = 1500, hits_b = 4, trials_b = 3000) }
