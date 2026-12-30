@@ -5,6 +5,12 @@
 // puckc ask AtomicBits.wide --code prints "lock xor "
 // puckc ask AtomicBits.wide --code prints "lock and "
 // puckc ask AtomicBits.wide --code lacks "cmpxchg"
+// puckc ask AtomicBits.claims --code prints "lock cmpxchg"
+// puckc ask AtomicBits.claims --code lacks "lea "
+// puckc ask AtomicBits.change --code lacks "lea "
+// puckc ask AtomicBits.change --code --arm64 prints "ldaxr"
+// puckc ask AtomicBits.change --code --arm64 prints "stlxr"
+// puckc ask AtomicBits.change --code --arm64 prints "dmb ish"
 raw module AtomicBits
 
 export struct Was { both: u32 either: u32 other: u32 now: u32 }
@@ -53,4 +59,21 @@ example {
   let p = stack(8)
   claims(p = p, at = 63) and not claims(p = p, at = 63) and claims(p = p, at = 0)
   load(u64, p) == (1u64 << 63) | 1
+}
+
+struct Row { head: u64 words: [u64; 4] }
+
+// The retry needs both registers of the address even after the first load. The secret stays live across both changes.
+fn change(row: &Row, at: u32 in 0..4, mask: u64, key: secret u64) -> secret u64 {
+  let p = address(row.words[at])
+  let was = atomic_xor(u64, p, mask)
+  let changed = atomic_compare_exchange(u64, at = p, expected = was ^ mask, value = was)
+  return changed ^ key
+}
+
+property(at: u32 in 0..4, mask: u64, key: secret u64) {
+  let row = stack(Row(head = 1, words = [2, 3, 4, 5]))
+  let changed = change(row = &row, at = at, mask = mask, key = key)
+  reveal(changed ^ key) == (u64(at) + 2) ^ mask
+  row.head == 1 and row.words == [2u64, 3, 4, 5]
 }

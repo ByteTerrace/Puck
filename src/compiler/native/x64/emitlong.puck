@@ -591,8 +591,9 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let uses = c.used(i)
   let base = uses[0] else { return }
-  let value = uses[1] else { return }
-  let m = Seats.Mem(base = w.held(base))
+  let index = uses[1] else { return }
+  let value = uses[2] else { return }
+  let m = w.place(base, index, i.scale, i.disp)
   let mov = the_mov
   if i.member <= 1 {
     let changed = w.scratch()
@@ -608,7 +609,7 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     return
   }
   if i.member == 5 {
-    let from = w.held(uses[2] else Lir.Arg.absent)
+    let from = w.held(uses[3] else Lir.Arg.absent)
     w.get(Seats.rax, value)
     w.into(the_cmpxchg, i.size, m, from)
     w.put(d, Seats.rax)
