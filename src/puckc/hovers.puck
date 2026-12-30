@@ -75,7 +75,11 @@ export positional fn hover(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   // A function of the language that is called is worth what the whole call is.
   let asked = if word.place == .function and word.shows != "" then call_bytes(&tree, token)
       else Grammar.Span(place.start, place.end)
-  let worth = worth_around(&d, of, asked.start, asked.end, &r)
+  var worth = worth_around(&d, of, asked.start, asked.end, &r)
+  if goal.is_there and not goal.is_local and goal.member == "" {
+    let made = &OpenTexts.file_at(goal.file)[0].tree
+    if made.kind(goal.node) == .Constant { worth = of_constant(worth, says_type(&made, goal.node)) }
+  }
   if goal.is_local {
     r.push_all(&whole, "```puck\n")
     r.push_all(&whole, goal.member)
@@ -122,6 +126,30 @@ export positional fn hover(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   return true
 }
 
+// Whether the constant or the variable at [node] writes a type of its own, which stands in front of its value.
+positional fn says_type(tree: &Grammar.Tree, node: u32) -> bool {
+  let first = wrap(node + 1)
+  return first < tree.node(node).next and is_written_type(tree.kind(first))
+}
+
+// What is shown of a constant that is worth [one]. A number has a type only if one is written: without it the constant
+// fits wherever the number does, whatever type the check worked it out in. All other values keep their own.
+positional fn of_constant(one: Looks.Worth, is_written: bool) -> Looks.Worth {
+  var made = one
+  let front = one.range[0] else ' '
+  let is_number = one.type != "bool" and (front == '-' or (front >= '0' and front <= '9'))
+  if is_number and not is_written { made.type = "" }
+  return made
+}
+
+example {
+  of_constant(Looks.Worth(type = "u32", range = "7"), false).type == ""
+  of_constant(Looks.Worth(type = "u32", range = "-7"), false).type == ""
+  of_constant(Looks.Worth(type = "u32", range = "7"), true).type == "u32"
+  of_constant(Looks.Worth(type = "bool", range = "true"), false).type == "bool"
+  of_constant(Looks.Worth(type = "Pair"), false).type == "Pair"
+}
+
 // The bytes of the call that begins with the name [token], or those of the name where it begins none.
 positional fn call_bytes(tree: &Grammar.Tree, token: u32) -> Grammar.Span {
   for node in 1..sat(u32(length(tree.nodes))) {
@@ -154,21 +182,25 @@ positional fn component_type(
   return lane(Texts.trimmed(rest[0..Texts.end_of_part(rest, '=')]))
 }
 
-// The type of one lane of [type], such as `fixed64` of `fixed64x2`, or nothing for a type without lanes.
+// The type of one lane of [type], such as `fixed64` of `fixed64x2`, or nothing for a type without lanes. A range that
+// is declared behind it is left out.
 positional fn lane(type: [u8]) -> [u8] {
-  var k = length(type)
+  var k = Texts.find(text = type, part = " in ") else length(type)
+  let end = k
   while k > 0 bound greatest(u32) {
     let c = type[k - 1] else { break }
     if c < '0' or c > '9' { break }
     k -= 1
   }
-  if k == length(type) or k < 2 or (type[k - 1] else ' ') != 'x' { return "" }
+  if k == end or k < 2 or (type[k - 1] else ' ') != 'x' { return "" }
   return type[0..k - 1] else ""
 }
 
 example {
   lane("fixed64x2") == "fixed64" and lane("float32x16") == "float32"
   lane("u64") == "" and lane("x4") == "" and lane("") == ""
+  // As the type of a member is cut from its declaration, at the `=` of `..=`, and as a parameter says it.
+  lane("fixed64x2 in 0..") == "fixed64" and lane("u32x4 in 0..=9") == "u32" and lane("u32 in 0..=9") == ""
 }
 
 // Puts what the word [word] of the language means behind [to], as Markdown.
@@ -243,7 +275,7 @@ positional fn local_type(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, room: &
     let first = wrap(node + 1)
     if first >= whole.next { break }
     // With a type of its own the value comes second, and the type is what the variable says of itself.
-    if is_written_type(tree.kind(first)) { return tree.text_of(first) }
+    if says_type(&tree, node) { return tree.text_of(first) }
     value = last_part(&tree, node)
     is_let = kind == .Let
   }
