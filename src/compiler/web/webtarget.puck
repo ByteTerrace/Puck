@@ -16,6 +16,7 @@ import Depths
 import Edited
 import Evaluator
 import Indexes
+import Integers
 import Leaves
 import Lists
 import Merged
@@ -451,7 +452,7 @@ positional fn put_constants(p: &Plan, room: &Supplies.Supply, m: &Pir.Module, co
     by_symbol[table.name] = sat(at + 1) else { break }
   }
   room.push_all(&p.constants, m.data.used())
-  let cells: u32 = clamp((u64(p.constants.count) + (cell_bytes - 1)) / cell_bytes * cell_bytes)
+  let cells: u32 = clamp(Integers.align_down(x = u64(p.constants.count) + (cell_bytes - 1), to = u64(cell_bytes)))
   let cells_at: &[u32] = room.zeros(m.cells.count)
   for k in 0..length(cells_at) { cells_at[k] = clamp(cells + k * cell_bytes) }
   let end: u32 = clamp(cells + u64(m.cells.count) * cell_bytes)

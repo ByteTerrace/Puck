@@ -2,6 +2,7 @@
 /// what the note, the help and the edits say. Columns count UTF-16 units, as editors do.
 module Excerpts
 import Arenas
+import Columns
 import Lists
 import Pages
 import Purposes
@@ -9,7 +10,7 @@ import Said
 import Splices
 import Supplies
 import Texts
-import Utf8
+import Utf16
 
 const most_lines: u64 = 6
 const columns: u64 = 120
@@ -32,11 +33,7 @@ export struct Also { path: [u8] = "" source: [u8] = "" start: u32 = 0 edits: [Sa
 struct Line { start: u64 end: u64 }
 
 positional fn line_of(source: [u8], at: u64) -> Line {
-  var start = min(at, length(source))
-  while start > 0 bound greatest(u32) {
-    if source[start - 1] == '\n' { break }
-    start -= 1
-  }
+  let start = Texts.line_start(source, at)
   var end = min(start + Texts.end_of_part(source[start..], '\n'), length(source))
   while end > start bound greatest(u32) {
     if source[end - 1] != '\r' { break }
@@ -67,60 +64,27 @@ export positional fn write_steps(p: &Page, steps: u64, places: u32 in 0..=Texts.
   p.write(Texts.decimal_steps(steps, places, stack([u8; Texts.longest_number])))
 }
 
-// The least number that fills the five columns of a line's number.
-const fills_columns = 10000
+// The columns that the number of a line takes.
+const number_columns = 5
 
 // The number of a line in five columns, with a bar behind it.
 positional fn write_line_number(p: &Page, line: u64) {
   p.write("\n")
-  var bound_of: u64 = fills_columns
-  while bound_of > 1 and line < bound_of bound 5 {
-    p.write(" ")
-    bound_of /= 10
-  }
-  p.write_number(line)
+  let digits = Texts.decimal(line, stack([u8; Texts.longest_number]))
+  Columns.put_right(&p.room, &p.text, digits, number_columns)
   p.write(" | ")
-}
-
-// The least lead of a character of four bytes in UTF-8, which takes two UTF-16 units.
-const lead_of_four: u8 = 0xF0
-
-// How many UTF-16 units [text] has.
-positional fn units(text: [u8]) -> u64 {
-  var n: u64 = 0
-  for c in text { if not Utf8.is_tail(c) { sat(n += if c >= lead_of_four then 2 else 1) } }
-  return n
-}
-
-// The byte at which [count] units of [text] end.
-positional fn byte_at(text: [u8], count: u64) -> u64 {
-  var n: u64 = 0
-  for k in 0..length(text) {
-    let c = text[k]
-    if Utf8.is_tail(c) { continue }
-    if n >= count { return k }
-    n += if c >= lead_of_four then 2 else 1
-  }
-  return length(text)
 }
 
 // Writes the part of a line that is shown from its unit [from] on, without the blanks at its end.
 positional fn cut(p: &Page, line: [u8], from: u64) {
-  let first = byte_at(line, from)
-  let rest = line[first..] else ""
-  let end = byte_at(rest, columns)
-  let shown = rest[0..end] else rest
+  let first = Utf16.byte_of(line, from)
+  let rest = line[first..]
+  let end = Utf16.byte_of(rest, columns)
+  let shown = rest[0..end]
   if from > 0 { p.write("…") }
-  var n = length(shown)
   let is_cut = end < length(rest)
-  if not is_cut {
-    while n > 0 bound greatest(u32) {
-      let c = shown[n - 1]
-      if c != ' ' and c != '\t' and c != '\r' { break }
-      n -= 1
-    }
-  }
-  let left = shown[0..n]
+  // [line] is a part of one line, so what this takes away is spaces, tabs and `\r`.
+  let left = if is_cut then shown else Texts.trimmed_end(shown)
   for c in left { p.room.push(&p.text, if c == '\t' then ' ' else c) }
   if is_cut { p.write("…") }
 }
@@ -136,8 +100,8 @@ export positional fn show_span(p: &Page, source: [u8], start: u32, end: u32) {
   let at = Texts.position(source, start)
   let line = line_of(source, start)
   let text = source[line.start..line.end] else ""
-  let count = units(text)
-  let inside = units(source[start..end] else "")
+  let count = Utf16.units_of(text)
+  let inside = Utf16.units_of(source[start..end] else "")
   let left = sat(sat(count - at.column) + 1)
   let marked = max(min(inside, left), 1)
   let from = begin_of(count, at.column - min(at.column, 1), marked)
@@ -222,14 +186,14 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
   var rest = whole[above.start..sat(length(whole) - below_all)] else ""
   var line: u64 = first.line
   var shown: u64 = 0
-  let changed = units(source[above.start..start] else "")
+  let changed = Utf16.units_of(source[above.start..start] else "")
   var is_first = true
   while shown < most_lines bound 4096 {
     let n = Texts.end_of_part(rest, '\n')
     let text = rest[0..n]
     if Texts.trimmed(text) != "" {
       p.write_line_number(line)
-      let count = units(text)
+      let count = Utf16.units_of(text)
       cut(&p, text, if is_first then begin_of(count, min(changed, count), 1) else 0)
       shown += 1
     }

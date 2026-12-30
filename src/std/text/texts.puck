@@ -22,6 +22,7 @@ import AsciiWords
 import ByteWords
 import Multipliers
 import SplitMix64
+import Utf16
 import Utf8
 import Views
 
@@ -201,6 +202,45 @@ workload(nth: u32 in 0..=3, seed: u64) {
   let text = stack([u8; 64])
   for i in 0..64 { text[i] = if (SplitMix64.at(seed = seed, index = i) >> 32) % 8 == 0 then ',' else 'a' }
   nth_part(text, ',', nth)
+}
+
+/// Returns the next line and moves [r] past it. A line ends with `\n`, with `\r\n` or where the text does, and what is
+/// returned has neither of the two: one `\r` at the end of a line goes, also behind the last one, which has no `\n`.
+/// Any other `\r` stays. It goes through all lines as [read_part] does, and returns an empty one where nothing is left:
+///
+///     while r.rest != "" bound Views.most {
+///       let line = r.read_line()
+///     }
+///
+/// It takes time in step with the length of the line, and no memory.
+export fn read_line(r: &Cursor) -> [u8] {
+  let line = r.read_part('\n')
+  let n = length(line)
+  return if n > 0 and line[n - 1] == '\r' then line[0..n - 1] else line
+}
+
+// What the ends of lines are made of, and a letter.
+const line_marks: [u8; 4] = ['a', '\r', '\n', 'a']
+
+const line_bits = tzcnt(length(line_marks))
+
+// Every short text of them: the line ends in front of the first `\n`, without a `\r` there, and the rest is behind it.
+property(which: u32 in 0..1 << (most_near * line_bits), n: u32 in 0..=most_near) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = line_marks[(which >> (line_bits * i)) & (length(line_marks) - 1)] }
+  var feed = n
+  for i in 0..n { if text[i] == '\n' and feed == n { feed = i } }
+  var end = feed
+  if end > 0 and text[end - 1] == '\r' { end -= 1 }
+  let r = stack(Cursor(rest = text[0..n]))
+  r.read_line() == text[0..end]
+  r.rest == text[min(feed + 1, n)..n]
+}
+
+example {
+  let r = stack(Cursor(rest = "a\r\n\r\nb\rc\n\r\r\nd\r"))
+  r.read_line() == "a" and r.read_line() == "" and r.read_line() == "b\rc" and r.read_line() == "\r"
+  r.read_line() == "d" and r.rest == "" and r.read_line() == "" and r.rest == ""
 }
 
 /// Moves [r] past [prefix] and returns `true` if the text goes on with it, or returns `false` and leaves [r] where it
@@ -449,6 +489,43 @@ workload long(at: u32 in 2000..2040) {
   find(text = text, part = " t")
 }
 
+/// Returns the last place in [text] where [byte] stands, or `none` if it stands nowhere. So what stands behind the last
+/// dot of a name is all of it where there is none:
+///
+///     let from = if let at = Texts.last_position(name, '.') then at + 1 else 0
+///
+/// It takes time in step with the bytes behind the place that it finds, or with all of [text] where there is none, and
+/// no memory. The first place is `first_position(for c in text where c == byte)`.
+export positional fn last_position(text: [u8], byte: u8) -> u64? where result < length(text) {
+  var end = length(text)
+  while end >= ByteWords.size_of_word bound Views.most {
+    let found = ByteWords.marks_of(load(u64, text[end - ByteWords.size_of_word..]), byte)
+    if found != 0 { return end - ByteWords.size_of_word + (bits(u64) - 1 - lzcnt(found)) / ByteWords.byte_bits }
+    end -= ByteWords.size_of_word
+  }
+  while end > 0 bound ByteWords.size_of_word {
+    end -= 1
+    if text[end] == byte { return end }
+  }
+  return none
+}
+
+// The byte at any two places of a text of every length, and nowhere, against each place asked in turn.
+property(n: u32 in 0..=tried, at: u32 in 0..=tried, other: u32 in 0..=tried, byte: u8) {
+  let own = stack([u8; tried + 1])
+  for i in 0..tried + 1 { own[i] = if i == at or i == other then byte else byte ^ 1 }
+  var want: u32? = none
+  for i in 0..n { if own[i] == byte { want = i } }
+  let place = want else { return last_position(own[0..n], byte) == none }
+  last_position(own[0..n], byte) == u64(place)
+}
+
+example {
+  last_position("", 'a') == none and last_position("a", 'a') == 0 and last_position("b", 'a') == none
+  last_position("a.b.c", '.') == 3 and last_position(".a long name", '.') == 0
+  last_position("\0\0\0\0\0\0\0\0\0", 0) == 8
+}
+
 /// Returns the first place from [from] on where [word] stands in [text] as a whole word, or `none` if it does so
 /// nowhere: what lies on both sides of it is no byte of a name ([is_name_byte]). An empty [word] stands nowhere. To
 /// look in a list of words, take [has_word].
@@ -475,13 +552,21 @@ example {
 /// Returns whether [c] is a space, a tab or a byte that ends a line (`\r` or `\n`).
 export fn is_blank(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
 
-/// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at both its ends.
+/// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at both its ends. It takes time in step
+/// with what it takes away, and no memory. To keep the front, such as the indent of a line, take [trimmed_end].
 export positional fn trimmed(text: [u8]) -> [u8] {
+  let kept = trimmed_end(text)
+  var from: u64 = 0
+  while from < length(kept) and is_blank(c = kept[from]) bound greatest(u32) { from += 1 }
+  return kept[from..]
+}
+
+/// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at its end ([is_blank]). It takes time in
+/// step with what it takes away, and no memory.
+export positional fn trimmed_end(text: [u8]) -> [u8] {
   var end = length(text)
   while end > 0 and is_blank(c = text[end - 1]) bound greatest(u32) { end -= 1 }
-  var from: u64 = 0
-  while from < end and is_blank(c = text[from]) bound greatest(u32) { from += 1 }
-  return text[from..end]
+  return text[0..end]
 }
 
 // The blanks, and what somebody could take for one.
@@ -505,10 +590,21 @@ property(which: u32, n: u32 in 0..=most_near) {
   find(text = all, part = part) != none
 }
 
+// What is left is the front of the text up to its last byte that is no blank.
+property(which: u32, n: u32 in 0..=most_near) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = near_blanks[(which >> (near_bits * i)) & (length(near_blanks) - 1)] }
+  var want: u32 = 0
+  for i in 0..n { if not is_blank(c = text[i]) { want = i + 1 } }
+  trimmed_end(text[0..n]) == text[0..want]
+}
+
 example {
   trimmed(" \t a b\r\n") == "a b"
   trimmed("\n\r\t ") == "" and trimmed("") == ""
   trimmed("a") == "a" and trimmed("\0") == "\0" and trimmed("\u{A0}") == "\u{A0}"
+  trimmed_end(" \t a b \t\r\n") == " \t a b" and trimmed_end("\n\r\t ") == "" and trimmed_end("") == ""
+  trimmed_end("a") == "a" and trimmed_end("a\0") == "a\0" and trimmed_end("a\u{A0}") == "a\u{A0}"
 }
 
 // Whether two bytes are the same but for a capital. Most are the same.
@@ -652,6 +748,43 @@ property(n: u32 in 0..=tried, m: u32 in 0..=tried, capital: u32 in 0..tried, at:
   is_word_before(a = x[0..n], b = y[0..m]) == Views.is_less(a = small[0..n], b = y[0..m])
 }
 
+/// Returns how often [part] stands in [text], counted from the start and without overlaps: the next one is looked for
+/// behind the last, so `"aa"` stands twice in `"aaaaa"`. An empty [part] stands nowhere, though [find] gives 0 for one.
+/// These are the places that [write_replaced] replaces. It takes the time of [find] up to each of them, and no memory.
+export positional fn count_of(text: [u8], part: [u8]) -> u64 {
+  if part == "" { return 0 }
+  var rest = text
+  var found: u64 = 0
+  while true bound greatest(u32) {
+    let at = find(text = rest, part = part) else { break }
+    found += 1
+    rest = rest[at + length(part)..]
+  }
+  return found
+}
+
+example {
+  count_of("a b a b a", "a b") == 2 and count_of("aaaaa", "aa") == 2 and count_of("+", "+") == 1
+  count_of("", "a") == 0 and count_of("", "") == 0 and count_of("abc", "") == 0 and count_of("a", "ab") == 0
+}
+
+// Few letters, so that parts stand in many places and overlap, against a look at one place after the other.
+property(letters: u32, n: u32 in 0..=most_letters, which: u32, m: u32 in 1..=3) {
+  let text = stack([u8; most_letters])
+  let part = stack([u8; 3])
+  for i in 0..most_letters { text[i] = 'a' + ((letters >> i) & 1) }
+  for i in 0..3 { part[i] = 'a' + ((which >> i) & 1) }
+  var want: u64 = 0
+  var free: u32 = 0
+  for k in 0..n {
+    if k >= free and k + m <= n and all(for i in 0..m { text[k + i] == part[i] }) {
+      want += 1
+      free = k + m
+    }
+  }
+  count_of(text[0..n], part[0..m]) == want
+}
+
 // ---- Lines
 
 /// Returns the number of the line in which the byte [at] of [text] stands, from 1. An end of line (`\n`) stands in the
@@ -726,14 +859,12 @@ export struct Position { line: u32 column: u32 }
 
 /// Returns the line of [line_of] and the column of the byte [at] of [text]. A column is a unit of UTF-16, as editors
 /// and compilers count them. So a letter beyond that takes two, and a tab takes one: on a screen it can stand
-/// elsewhere.
+/// elsewhere. The column is 1 more than [Utf16.units_of] the line in front of [at], so `line_start` and [Utf16.byte_of]
+/// go back.
 export positional fn position(text: [u8], at: u64) -> Position {
   let above = text[0..min(at, length(text))]
-  var from = length(above)
-  while from > 0 and above[from - 1] != '\n' bound Views.most { from -= 1 }
-  var column: u32 = 1
-  for c in above[from..] { if not Utf8.is_tail(c) { sat(column += if c >= Utf8.lead_of_four then 2 else 1) } }
-  return Position(line = line_of(above, length(above)), column = column)
+  let units = Utf16.units_of(above[line_start(above, length(above))..])
+  return Position(line = line_of(above, length(above)), column = clamp(sat(units + 1)))
 }
 
 example {
@@ -742,6 +873,27 @@ example {
   line_of(text, 99) == 3 and line_of("", 0) == 1
   position(text, 1) == Position(line = 1, column = 2) and position(text, 2) == Position(line = 2, column = 1)
   position(text, 6) == Position(line = 3, column = 3) and position(text, 10) == Position(line = 3, column = 5)
+}
+
+// A letter of one unit, an end of line, a lead of two units and a tail.
+const column_kinds: [u8; 4] = ['a', '\n', 0xF0, 0x80]
+
+// The line and the column of each place in texts of a few kinds of letters, against counting both from the start.
+property(which: u32 in 0..1 << (most_near * 2), n: u32 in 0..=most_near, at: u32 in 0..=most_near + 1) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = column_kinds[(which >> (2 * i)) & 3] }
+  var line: u32 = 1
+  var column: u32 = 1
+  for i in 0..min(at, n) {
+    let c = text[i]
+    if c == '\n' {
+      line += 1
+      column = 1
+    } else {
+      sat(column += if c == 0x80 then 0 else if c == 0xF0 then 2 else 1)
+    }
+  }
+  position(text[0..n], at) == Position(line = line, column = column)
 }
 
 // ---- Words in one text
@@ -777,6 +929,9 @@ example {
 
 /// Returns [c] as a small letter if it is one of `A` to `Z`, and else [c].
 export fn lowercase(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
+
+/// Returns [c] as a capital if it is one of `a` to `z`, and else [c]. A byte of a letter past ASCII stays as it is.
+export fn uppercase(c: u8) -> u8 { return if c >= 'a' and c <= 'z' then c - ('a' - 'A') else c }
 
 /// Returns whether [c] is one of `0` to `9`.
 export fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
@@ -814,6 +969,7 @@ property(c: u8) {
   is_blank(c = c) == any(for d in " \t\r\n" where d == c)
   is_lower_hex(c = c) == any(for d in "0123456789abcdef" where d == c)
   lowercase(c = c) == (if is_large then c + 32 else c)
+  uppercase(c = c) == (if is_small then c - 32 else c)
 }
 
 // ---- Numbers from text
@@ -1479,6 +1635,109 @@ workload(which: u32 in 0..length(sealed)) {
   let text = stack([u8; size(u64)])
   let w = stack(Writer(to = stack([u8; 64])))
   w.write(text[0..sealed[which]])
+}
+
+/// Writes [text] as [write] does, and returns where it stands in the room, or `none` if not all of it fit. So a room
+/// holds several texts for a caller to keep, each as it is written:
+///
+///     let name = w.keep(word) else { return }
+///
+/// The view lies in the room, and shows what is written over it later, as after [clear]. [text] may be a part of what
+/// the writer holds, as with [write]. It takes the time of [write].
+export fn keep(w: &Writer, text: [u8]) -> [u8]? {
+  let from = w.used
+  let end = from + length(text)
+  w.write(text)
+  if end > w.used { return none }
+  return w.to[from..end]
+}
+
+// Texts that fit, one that fills the room, one that does not, and nothing in a full room.
+example {
+  let w = stack(Writer(to = stack([u8; 8])))
+  let first = w.keep("abc") else { return false }
+  let second = w.keep("de") else { return false }
+  first == "abc" and second == "de" and w.written() == "abcde"
+  w.keep("fgh") == "fgh" and w.keep("") == ""
+  w.keep("i") == none and w.keep("") == "" and w.missed == 1
+  w.clear()
+  w.keep("123456789") == none and w.missed == 1 and w.used == 8
+  w.clear()
+  w.keep("xy") == "xy" and first == "xy3"
+}
+
+// It writes what [write] writes, and gives the piece just where all of it went in.
+property(room: u32 in 0..=length(piece), used: u32 in 0..=length(piece), n: u32 in 0..=length(piece)) {
+  let to = stack([u8; length(piece)])
+  let start = min(used, room)
+  let w = stack(Writer(to = &to[0..room], used = start))
+  let kept = w.keep(piece[0..n]) else { return start + n > room and w.used == room and w.used + w.missed == start + n }
+  let all: [u8] = to
+  w.used == start + n and w.missed == 0 and kept == piece[0..n] and kept == (all[start..start + n] else "")
+}
+
+/// Writes [text] with [with] in place of each [part] of it, the ones that [count_of] counts: from the start and without
+/// overlaps, and what was put in is not searched again. An empty [part] stands nowhere, so [text] is written as it is.
+/// What does not fit is counted as with [write]: into a room of no bytes, `missed` says how long all of it would be.
+///
+/// Each of [text], [part] and [with] may be a part of what the writer holds. Where one of them reaches past `used`,
+/// what is written changes what is read after it.
+///
+/// It takes the time of [find] up to each [part] and of writing the result, and no memory. For a pattern in place of
+/// [part], see `Patterns.write_replaced`.
+export fn write_replaced(w: &Writer, text: [u8], part: [u8], with: [u8]) {
+  var rest = text
+  if part != "" {
+    while true bound greatest(u32) {
+      let at = find(text = rest, part = part) else { break }
+      w.write(rest[0..at])
+      w.write(with)
+      rest = rest[at + length(part)..]
+    }
+  }
+  w.write(rest)
+}
+
+// Whether [text] with [with] for [part] is written as [want], into a room of [room] bytes.
+fn replaces(text: [u8], part: [u8], with: [u8], want: [u8], room: u32 in 0..=16) -> bool {
+  let w = stack(Writer(to = stack([u8; 16])[0..room]))
+  w.write_replaced(text = text, part = part, with = with)
+  let n = min(u64(room), length(want))
+  return w.to[0..w.used] == want[0..n] and w.used + w.missed == length(want)
+}
+
+example {
+  replaces(text = "a-b-c", part = "-", with = "::", want = "a::b::c", room = 16)
+  replaces(text = "aaaaa", part = "aa", with = "b", want = "bba", room = 16)
+  replaces(text = "a.b", part = ".", with = "..", want = "a..b", room = 16)
+  replaces(text = "abab", part = "ab", with = "", want = "", room = 16)
+  replaces(text = "abc", part = "", with = "x", want = "abc", room = 16)
+  replaces(text = "", part = "", with = "x", want = "", room = 0)
+  replaces(text = "abc", part = "abcd", with = "x", want = "abc", room = 16)
+  replaces(text = "a-b", part = "-", with = "::", want = "a::b", room = 2)
+  replaces(text = "a-b", part = "-", with = "::", want = "a::b", room = 0)
+}
+
+// Few letters, against one letter after the other.
+property(letters: u32, n: u32 in 0..=7, which: u32, m: u32 in 1..=3, k: u32 in 0..=2, room: u32 in 0..=16) {
+  let text = stack([u8; 7])
+  let part = stack([u8; 3])
+  let other: [u8] = "xy"
+  for i in 0..7 { text[i] = 'a' + ((letters >> i) & 1) }
+  for i in 0..3 { part[i] = 'a' + ((which >> i) & 1) }
+  let want = stack(Writer(to = stack([u8; 16])))
+  var free: u32 = 0
+  for i in 0..n {
+    if i < free { continue }
+    if i + m <= n and all(for j in 0..m { text[i + j] == part[j] }) {
+      want.write(other[0..k])
+      free = i + m
+    } else {
+      want.write(text[i..i + 1])
+    }
+  }
+  let made = want.written() else { return false }
+  replaces(text = text[0..n], part = part[0..m], with = other[0..k], want = made, room = room)
 }
 
 /// Writes [value] as many bytes long as its type is, the lowest byte first, as Readers and Pens read it. Give it the

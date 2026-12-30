@@ -48,7 +48,7 @@ export positional fn open(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool 
     return false
   }
   m.trace = Traces.Trace(book = u64(address(b)))
-  Traces.joined(m.trace)
+  Traces.joined(m.trace, 0)
   m.traced = whole
   // Every line behind this one begins with a comma, whoever writes it.
   if is_first { let _ = Os.write(file = file, bytes = "[{\"ph\":\"M\",\"pid\":0,\"name\":\"trace_of_puckc\"}\n") }
@@ -84,7 +84,20 @@ positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {
     if k >= b.parts { break }
     let one = b.phases[k]
     let threads = Texts.decimal_steps(sat(one.worked * 10) / max(one.time, 1), 1, stack([u8; Texts.longest_number]))
-    Shell.warn(m.room.joined(["  ", one.name, ": ", seconds(&m, one.time), ", ", threads, " threads at work\n"]))
+    // A phase without pieces is told by itself. In one that has some, what its thread did beside them shows nowhere.
+    let beside = if one.pieces == 0 then ""
+        else m.room.joined([", ", seconds(&m, one.untold), " of the command's thread in no piece"])
+    Shell.warn(m.room.joined([
+      "  ",
+      one.name,
+      ": ",
+      seconds(&m, one.time),
+      ", ",
+      threads,
+      " threads at work",
+      beside,
+      "\n"
+    ]))
   }
   for k in 0..Traces.stages {
     let stage = Traces.Stage(u8(k)) else { continue }

@@ -37,10 +37,15 @@ import Spans
 import StepKeys
 import Supplies
 import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
 // The modules whose calls by address are not followed, and the functions of the threads that are handed a task.
+// `Clocks.` names a module that is gone, whose place `Traces` took. The digests of sources hang on this list, so it
+// stays as long as the seed is one that was made with it: a compiler without it gives other digests than its seed
+// does, and a seed is held byte for byte against the one that made it. It goes in the landing after the one whose
+// seed has `Traces`, which then takes a seed that is made twice.
 const unfollowed: [[u8]] = ["Crews.", "Clocks.", "Traces.", "Faults."]
 const threads: [u8] = "Crews."
 
@@ -92,17 +97,8 @@ export positional fn by_name(m: &Pir.Module, symbols: &[u32], room: &Supplies.Su
   Sorts.sort(
     items = &symbols,
     scratch = &spare,
-    less = (a, b) { precedes(Pir.text(of = &m, symbol = a), Pir.text(of = &m, symbol = b)) },
+    less = (a, b) { Views.is_less(a = Pir.text(of = &m, symbol = a), b = Pir.text(of = &m, symbol = b)) },
   )
-}
-
-positional fn precedes(a: [u8], b: [u8]) -> bool {
-  for k in 0..min(length(a), length(b)) {
-    let x = a[k] else { break }
-    let y = b[k] else { break }
-    if x != y { return x < y }
-  }
-  return length(a) < length(b)
 }
 
 /// Puts the code of the functions [from] of [m], and of all that they reach, into the key that is under way in [s].

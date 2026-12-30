@@ -35,7 +35,7 @@ export struct Shell {
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say who holds memory (`--memory`, [tell_memory]).
   tells_reveals: bool  /// Whether `link` lists each place where a secret becomes public (`--reveals`).
-  reports_cache: bool  /// Whether to say what was made and what was cached, and how long each phase took ([lap]),
+  reports_cache: bool  /// Whether to say what was made and what was cached,
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
   injects_cache_fault: bool
@@ -872,17 +872,11 @@ positional fn say_held(m: &Shell, title: [u8], now: u64, most: u64) {
 /// The nanoseconds of a clock that only goes forward.
 export fn now() -> u64 { return Os.now_ns() }
 
-/// Says how long the phase [name] took that ends now, if `--cache-report` asks for that.
+/// Tells the trace that the phase [name] ends now, if `--trace` asks for one. Nothing else says how long a phase took.
 export positional fn lap(m: &Shell, name: [u8]) {
-  if not m.reports_cache and m.trace.book == 0 { return }
+  if m.trace.book == 0 { return }
   let time = now()
   Traces.ended(m.trace, m.last, name)
-  if not m.reports_cache {
-    m.last = time
-    return
-  }
-  let took = Texts.decimal_steps(sat(time - m.last) / 100000, 1, stack([u8; Texts.longest_number]))
-  warn(m.room.joined([name, " took ", took, " ms\n"]))
   m.last = time
 }
 

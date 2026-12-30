@@ -12,6 +12,7 @@ import Purposes
 import Reserves
 import Sha256
 import Supplies
+import Texts
 import Types
 
 export struct Output {
@@ -84,15 +85,17 @@ export positional fn symbol(o: &Output, name: [u8]) -> u32 {
   return made
 }
 
+// The bytes of a digest that [digits] writes.
+const shown_bytes = 8
+
 /// Puts behind [to] sixteen digits that say what [bytes] are, and no other bytes.
 export positional fn digits(o: &Output, bytes: [u8], to: &Lists.List(u8)) {
   let digest = stack([u8; 32])
   Sha256.hash(data = bytes, out = &digest)
-  for k in 0..8 {
-    let all = "0123456789abcdef"
-    o.now.push(&to, all[digest[k] >> 4])
-    o.now.push(&to, all[digest[k] & 15])
-  }
+  let w = stack(Texts.Writer(to = stack([u8; 2 * shown_bytes])))
+  w.write_hex(digest[0..shown_bytes])
+  // The room is as long as the digits are, so what is written is there.
+  o.now.push_all(&to, w.written() else "")
 }
 
 positional fn made_shape(o: &Output, like: Pir.Shape, parts: [u32]) -> u32 {

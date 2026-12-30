@@ -10,6 +10,7 @@
 /// Each question is one look-up, but for [range_at], which searches the steps that have rows.
 module Proven
 import Bounds
+import Views
 
 /// What became of a check. A step that asks nothing is [unreached] too.
 export enum Outcome: u8 {
@@ -85,13 +86,7 @@ export positional fn range(of: &Facts, v: u32) -> Bounds.Range? {
 /// The same where the step [step] takes it, where more can be known: a question in front of it says so.
 export positional fn range_at(of: &Facts, step: u32, v: u32) -> Bounds.Range? {
   if not of.is_whole { return none }
-  var low: u64 = 0
-  var high = length(of.uses)
-  while low < high bound 64 {
-    let middle = (low + high) / 2
-    let one = of.uses[middle] else { break }
-    if one.step < step { low = middle + 1 } else { high = middle }
-  }
+  let low = Views.partition_point(items = of.uses, before = (one) { one.step < step })
   for at in low..length(of.uses) {
     let one = of.uses[at] else { break }
     if one.step != step { break }

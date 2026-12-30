@@ -253,7 +253,7 @@ positional fn write_within(s: &Cache, there: [u8], room: &Supplies.Supply, limit
   let digest = &all[0..Pens.digest_bytes] else { return "" }
   let now = stack([u8; Pens.digest_bytes])
   CacheDigests.hash(all[Pens.digest_bytes..], now)
-  for k in 0..length(digest) { digest[k] = now[k] else { break } }
+  Views.copy(to = digest, from = now)
   return all
 }
 

@@ -269,6 +269,72 @@ workload(least: u32 in 1..=64) {
   desk.reserve(&list, least)
 }
 
+/// Lengthens [to] to [count] elements as [Growable.extend_zeroed] does, the new ones **zero bytes**: not the defaults
+/// that their type declares. A list with as many elements is not changed. If it cannot grow, it stays as it was and
+/// [of] is marked short. Where the list has the room, no memory is asked for, also in a short supply or one that was
+/// never opened. Growth follows [Growable.reserve]. The time is that of the new elements, and of a copy where the list
+/// moves.
+///
+/// Do not use it for a type with a field whose default is not zero, such as `root: u32 = greatest(u32)` for "none":
+/// each new element would hold 0 there, which reads as the first one, and nothing refuses it. `where T in zeroed` rules
+/// out only a `T?` whose `none` is not zero. Append such elements with [push].
+export positional fn extend_zeroed(of: &Supply, to: &Lists.List(T), count: u64) where T in zeroed {
+  if count <= to.count { return }
+  of.reserve(&to, count)
+  // Without the room a shortage is on record, and with it the source is not asked.
+  if count <= length(to.memory) { let _ = Growable.extend_zeroed(of = &to, count = count, from = &of.from) }
+}
+
+// Lengthening zeroes what a longer list left behind. Nothing and no more elements change nothing, also in a supply that
+// was never opened. A short supply still fills the room that the list has.
+example {
+  let desk = stack(Supply)
+  let list = stack(Lists.List(memory = stack([7u32, 8, 9, 6]), count = 3))
+  list.truncate(1)
+  desk.extend_zeroed(&list, 0)
+  desk.extend_zeroed(&list, 1)
+  list.used() == stack([7u32])
+  desk.extend_zeroed(&list, 3)
+  list.used() == stack([7u32, 0, 0])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  desk.open(&arena.source)
+  let grown = stack(Lists.List(u32))
+  desk.extend_zeroed(&grown, 16)
+  grown.count == 16 and grown.get(0) == 0 and grown.get(15) == 0 and not desk.short
+  desk.extend_zeroed(&grown, 17)
+  grown.count == 16 and desk.short
+  desk.extend_zeroed(&list, 4)
+  list.used() == stack([7u32, 0, 0, 0])
+  desk.open(&arena.source)
+  desk.extend_zeroed(&list, greatest(u64))
+  list.count == 4 and desk.short
+}
+
+// The plain form appends zeros one at a time.
+property(had: u32 in 0..=20, count: u32 in 0..=40) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let made = stack(Lists.List(u32))
+  let want = stack(Lists.List(memory = stack([u32; 64])))
+  for k in 0..had {
+    desk.push(&made, k + 1)
+    let _ = want.push(k + 1)
+  }
+  desk.extend_zeroed(&made, count)
+  for _ in had..count { let _ = want.push(0) }
+  made.used() == want.used() and not desk.short
+}
+
+// Most lengthenings are by a few elements into room.
+workload(had: u32 in 0..=32, more: u32 in 1..=16) {
+  let desk = stack(Supply)
+  let list = stack(Lists.List(memory = stack([u32; 64]), count = had))
+  desk.extend_zeroed(&list, had + more)
+}
+
 /// Runs [work] with the supply's source and records a shortage where it returns `false`, for what grows from a source
 /// by itself, as a table beside another does:
 ///
@@ -578,7 +644,7 @@ property(value: u64, shift: u32 in 0..64) {
 }
 
 /// Puts all bytes of [item] behind [to], the lowest first. A shortage appends none of them.
-export positional fn push_bytes(of: &Supply, to: &Lists.List(u8), item: T) where T in u16, u32, u64 {
+export positional fn push_bytes(of: &Supply, to: &Lists.List(u8), item: T) where T in u16, u32, u64, u128, u256 {
   let width: u64 = size(T)
   let own = to
   if let free = &own.memory[own.count..own.count + width] {
@@ -609,6 +675,42 @@ example {
   text.count == 14
   desk.push_bytes(&text, 0x100Fu16)
   text.count == 16 and text.get(14) == 15 and text.get(15) == 16
+}
+
+// The wide types too: all 16 and all 32 bytes into a list that grows, and none where they do not fit.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.push_bytes(&text, (u128(0x100F0E0D0C0B0A09u64) << 64) | 0x0807060504030201u64)
+  text.count == 16
+  for k in 0..16u32 { text.get(k) == u8(k + 1) }
+  desk.push_bytes(&text, greatest(u256))
+  text.count == 48 and text.get(16) == 0xFF and text.get(47) == 0xFF and not desk.short
+  desk.push_bytes(&text, greatest(u256))
+  text.count == 48 and desk.short
+}
+
+// Byte by byte is the plain form, whether the list has the room or grows into it.
+property(low: u128, high: u128, had: u32 in 0..=40) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let made = stack(Lists.List(u8))
+  let want = stack(Lists.List(memory = stack([u8; 96])))
+  for k in 0..had {
+    desk.push(&made, u8(k))
+    let _ = want.push(u8(k))
+  }
+  let wide = (u256(high) << 128) | low
+  desk.push_bytes(&made, low)
+  desk.push_bytes(&made, wide)
+  for k in 0..16u32 { let _ = want.push(wrap(u8(low >> (8 * k)))) }
+  for k in 0..32u32 { let _ = want.push(wrap(u8(wide >> (8 * k)))) }
+  made.used() == want.used() and not desk.short
 }
 
 // A word into room.

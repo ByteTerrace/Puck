@@ -89,7 +89,7 @@ export const opt_within: CommandLines.Option = CommandLines.Option(
 )
 export const opt_cache_report: CommandLines.Option = CommandLines.Option(
   name = "--cache-report",
-  says = "Report cache hits, misses and phase times.",
+  says = "Report cache hits and misses.",
 )
 export const opt_cache_verify: CommandLines.Option = CommandLines.Option(
   name = "--cache-verify",

@@ -1126,17 +1126,12 @@ export positional fn carry(b: &Book, m: &Shell.Shell, to: &Edition, texts: [Symb
     // Who leads to a source that was edited.
     let near: &[bool] = m.room.zeros(t.sources.count)
     for at in changed.used() { near[at] = true else { break } }
-    var grows = true
-    while grows bound nowhere {
-      grows = false
-      for at in files {
-        let is_near = near[at] else true
-        if is_near { continue }
-        if any(for other in ((g.leads[at] else Spans.Span()).view(g.ways.used()) else []) { near[other] else false }) {
-          near[at] = true else { continue }
-          grows = true
-        }
-      }
+    // Those are what the edited ones reach with every way turned round.
+    let ways = stack(Graphs.Graph(ways = g.leads, ends = g.ways.used()))
+    let back = stack(Graphs.Graph)
+    if not back.reverse(of = &ways, from = &m.room.from) or not back.mark_reachable(marks = near, from = &m.room.from) {
+      m.room.mark_short()
+      continue
     }
     for at in files {
       let is_near = near[at] else false

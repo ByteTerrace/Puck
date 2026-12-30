@@ -237,7 +237,7 @@ positional fn take(
   if not m.goes_on { m.count = 0 }
   let at = m.count
   if length(bytes) > most_message - at { return too_long }
-  for i in 0..length(bytes) { if at + i < most_message { m.bytes[at + i] = bytes[i] } }
+  Views.copy(to = &m.bytes[at..], from = bytes)
   m.count = min(at + length(bytes), most_message)
   m.goes_on = not f.ends
   if m.goes_on { return 0 }
@@ -274,7 +274,7 @@ positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
       store(u32, out[10..14], load(u32, from + 4))
       store(u16, out[14..16], load(u16, from + 2))
       let some = write_front(front, datagram_frame, long)
-      for i in 0..some { out[10 - some + i] = front[i] }
+      Views.copy(to = &out[10 - some..10], from = front[0..some])
       if not c.send(out[10 - some..10 + long]) { return }
     }
     // Either end wakes it. The time only has it see that the program is to end.
@@ -321,7 +321,7 @@ positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
       at = next
     }
     let rest = room[min(at, count)..count]
-    for i in 0..length(rest) { room[i] = rest[i] }
+    Views.copy(to = room, from = rest)
     count = length(rest)
   }
   end(&c, goes_away)
