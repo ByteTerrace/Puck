@@ -5,8 +5,8 @@
 /// (`d_net.c` and the packets of `i_net.c`): eight bytes, and then the commands from one tic on that the other has not
 /// told to have. Who misses some asks for them.
 module Nets
+import Datagrams
 import Games
-import Mails
 
 /// How many commands are kept of each player.
 export const kept: u32 = 12
@@ -26,7 +26,7 @@ export struct Net {
   addresses: [u32; 4]
   ports: [u16; 4]
   port: u16 = usual_port
-  near: bool = true                    /// whether all of them are this one
+  loopback: bool = true                /// whether all of them are this one
   got: [bool; 4]                       // who answered to what is played
   own: [Games.Command; kept]
   all: [[Games.Command; kept]; 4]
@@ -60,11 +60,11 @@ export struct Asked {
 
 /// Begins a game with the machine that [text] names, after those before. A player calls this for each other.
 export positional fn meet(n: &Net, text: [u8]) {
-  let address = Mails.address_of(text)
+  let address = Datagrams.address_of(text)
   if address == 0 or n.count == 4 { return }
   n.addresses[n.count] = address
-  n.ports[n.count] = Mails.port_of(text, usual_port)
-  if address >> 24 != 127 { n.near = false }
+  n.ports[n.count] = Datagrams.port_of(text, usual_port)
+  if address >> 24 != 127 { n.loopback = false }
   n.count = min(n.count + 1, 4)
 }
 
@@ -100,7 +100,7 @@ positional fn head(to: &[u8; 104], what: u32, from: u32, tic: u32, player: u32, 
 }
 
 // Sends the machine [to] the commands that it has not told to have.
-positional fn tell(n: &Net, box: &Mails.Box, to: u32 in 0..4) {
+positional fn tell(n: &Net, batch: &Datagrams.Batch, to: u32 in 0..4) {
   let bytes = stack([u8; 104])
   let from = n.told[to]
   let count: u32 = u32(clamp(wrap(n.made - from), 0, i32(kept)))
@@ -117,12 +117,12 @@ positional fn tell(n: &Net, box: &Mails.Box, to: u32 in 0..4) {
     bytes[at + 6] = one.chat
     bytes[at + 7] = one.buttons
   }
-  box.add(address = n.addresses[to], port = n.ports[to], bytes = bytes[0..8 + count * 8])
+  batch.add(address = n.addresses[to], port = n.ports[to], bytes = bytes[0..8 + count * 8])
 }
 
 positional fn signed(x: u8) -> i8 { return wrap(i8(x)) }
 
-// Takes the commands of a letter that begin at [at].
+// Takes the commands of a datagram that begin at [at].
 positional fn command(text: [u8], at: u64 in 0..=1024) -> Games.Command {
   let own = text[at..at + 8] else { return Games.Command() }
   return Games.Command(
@@ -135,14 +135,14 @@ positional fn command(text: [u8], at: u64 in 0..=1024) -> Games.Command {
   )
 }
 
-/// Takes the letters [came]. Returns the player who left the game with one of them, or 4.
-export positional fn take(n: &Net, came: Mails.Box) -> u32 in 0..=4 {
+/// Takes the datagrams [came]. Returns the player who left the game with one of them, or 4.
+export positional fn take(n: &Net, came: Datagrams.Batch) -> u32 in 0..=4 {
   var gone: u32 in 0..=4 = 4
   for k in 0..came.count {
     let from = first(for i in 1..4 where i < n.count
-        and n.addresses[i] == came.letters[k].address
-        and n.ports[i] == came.letters[k].port) else { continue }
-    let text = came.letters[k].bytes[0..came.letters[k].length]
+        and n.addresses[i] == came.datagrams[k].address
+        and n.ports[i] == came.datagrams[k].port) else { continue }
+    let text = came.datagrams[k].bytes[0..came.datagrams[k].length]
     if length(text) < 8 { continue }
     let what = bswap(load(u32, text[0..4]))
     let count = u32(text[7])
@@ -180,10 +180,10 @@ export positional fn take(n: &Net, came: Mails.Box) -> u32 in 0..=4 {
 }
 
 /// Agrees with the others on what is played, which the first player says. Returns `true` once all know.
-export positional fn agree(n: &Net, came: Mails.Box, box: &Mails.Box, asked: &Asked) -> bool {
+export positional fn agree(n: &Net, came: Datagrams.Batch, batch: &Datagrams.Batch, asked: &Asked) -> bool {
   if n.console != 0 {
     for k in 0..came.count {
-      let text = came.letters[k].bytes[0..came.letters[k].length]
+      let text = came.datagrams[k].bytes[0..came.datagrams[k].length]
       if length(text) < 8 { continue }
       if bswap(load(u32, text[0..4])) & setup == 0 or text[6] != version { continue }
       asked = Asked(
@@ -200,9 +200,11 @@ export positional fn agree(n: &Net, came: Mails.Box, box: &Mails.Box, asked: &As
   }
   for k in 0..came.count {
     let from = first(for i in 1..4 where i < n.count
-        and n.addresses[i] == came.letters[k].address
-        and n.ports[i] == came.letters[k].port) else { continue }
-    if came.letters[k].length >= 8 and bswap(load(u32, came.letters[k].bytes[0..4])) & setup == 0 { n.got[from] = true }
+        and n.addresses[i] == came.datagrams[k].address
+        and n.ports[i] == came.datagrams[k].port) else { continue }
+    if came.datagrams[k].length >= 8 and bswap(load(u32, came.datagrams[k].bytes[0..4])) & setup == 0 {
+      n.got[from] = true
+    }
   }
   let settings = asked.skill
       | (u32(asked.deathmatch) << 6)
@@ -211,7 +213,7 @@ export positional fn agree(n: &Net, came: Mails.Box, box: &Mails.Box, asked: &As
   for i in 1..n.count {
     let bytes = stack([u8; 104])
     head(&bytes, setup, settings, asked.episode * 64 + asked.map, version, 0)
-    box.add(address = n.addresses[i], port = n.ports[i], bytes = bytes[0..8])
+    batch.add(address = n.addresses[i], port = n.ports[i], bytes = bytes[0..8])
   }
   n.begun = all(for i in 1..n.count { n.got[i] })
   return n.begun
@@ -244,7 +246,9 @@ export positional fn note(n: &Net, one: Games.Command) {
 }
 
 /// Tells all others.
-export positional fn tell_all(n: &Net, box: &Mails.Box) { for i in 1..n.count { if n.here[i] { tell(&n, &box, i) } } }
+export positional fn tell_all(n: &Net, batch: &Datagrams.Batch) {
+  for i in 1..n.count { if n.here[i] { tell(&n, &batch, i) } }
+}
 
 /// How many tics can be played now. The clocks of the machines go by that of the first player who is there.
 export positional fn ready(n: &Net, playing: [bool; 4]) -> u32 in 0..=2 {
@@ -270,18 +274,18 @@ export positional fn commands(n: &Net, to: &[Games.Command; 4]) {
 }
 
 /// Tells the others four times that the player leaves. Returns `false` once that is done.
-export positional fn leaves(n: &Net, box: &Mails.Box) -> bool {
+export positional fn leaves(n: &Net, batch: &Datagrams.Batch) -> bool {
   if not n.on or n.leaving >= 4 { return false }
   n.leaving += 1
   for i in 1..n.count {
     let bytes = stack([u8; 104])
     head(&bytes, exits, 0, u32(n.made & 255), n.console, 0)
-    if n.here[i] { box.add(address = n.addresses[i], port = n.ports[i], bytes = bytes[0..8]) }
+    if n.here[i] { batch.add(address = n.addresses[i], port = n.ports[i], bytes = bytes[0..8]) }
   }
   return true
 }
 
-// Two machines, whose letters get lost now and then, come to the same commands in the same tics.
+// Two machines, whose datagrams get lost now and then, come to the same commands in the same tics.
 property(seed: u64) {
   let a = stack(Net)
   let b = stack(Net)
@@ -289,8 +293,8 @@ property(seed: u64) {
   meet(&b, "127.0.0.1:1")
   begin(&a, 0)
   begin(&b, 1)
-  let from_a = stack(Mails.Box)
-  let from_b = stack(Mails.Box)
+  let from_a = stack(Datagrams.Batch)
+  let from_b = stack(Datagrams.Batch)
   var drawn = seed
   var sum_a: u64 = 0
   var sum_b: u64 = 0
@@ -303,15 +307,15 @@ property(seed: u64) {
     for k in 0..2 {
       let n = if k == 0 then &a else &b
       let came = if k == 0 then &from_b else &from_a
-      let box = if k == 0 then &from_a else &from_b
+      let out = if k == 0 then &from_a else &from_b
       drawn = wrap(drawn * 6364136223846793005 + 1442695040888963407)
       if (drawn >> 40) % 8 == 0 { came.count = 0 }
-      for i in 0..came.count { came.letters[i].port = if k == 0 then 2 else 1 }
-      let read = stack(Mails.Box)
+      for i in 0..came.count { came.datagrams[i].port = if k == 0 then 2 else 1 }
+      let read = stack(Datagrams.Batch)
       read = came
-      box = Mails.Box()
+      out = Datagrams.Batch()
       if not n.begun {
-        let _ = agree(&n, read, &box, if k == 0 then &asked_a else &asked_b)
+        let _ = agree(&n, read, &out, if k == 0 then &asked_a else &asked_b)
         continue
       }
       let _ = take(&n, read)
@@ -320,7 +324,7 @@ property(seed: u64) {
           note(&n, Games.Command(forward = wrap(i8(n.made * 3 + i32(k))), turn = wrap(i16(n.made * 77))))
         }
       }
-      tell_all(&n, &box)
+      tell_all(&n, &out)
       for i in 0..ready(&n, playing) {
         let cmds = stack([Games.Command; 4])
         commands(&n, &cmds)

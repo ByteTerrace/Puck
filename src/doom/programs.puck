@@ -6,7 +6,7 @@ module Programs
 import Actors
 import Automaps
 import Bars
-import Desks
+import Datagrams
 import Gamepads
 import Farewells
 import Finales
@@ -16,13 +16,13 @@ import Heads
 import Keys
 import Letters
 import Menus
-import Mails
 import MulCrc
 import Nets
 import Noises
 import Palettes
 import Pictures
 import Plates
+import PlayerDevices
 import Rounds
 import Saves
 import Sayings
@@ -637,8 +637,8 @@ positional fn tap(p: &Program, g: &Games.Game, of: &Wads.Files, key: u8) {
   let _ = Menus.respond(&g, &p.menu, &p.head, &of, Keys.Stroke(key = key, sign = key, goes_down = true))
 }
 
-// Lets the mouse and the pad stand for keys while a menu is open.
-positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.Desk) {
+// Lets the mouse and the gamepad stand for keys while a menu is open.
+positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: PlayerDevices.State) {
   let m = &p.menu
   if m.mouse_wait == 0 {
     wrap(m.mouse_y += clamp(d.moved.y, -200, 200))
@@ -658,15 +658,15 @@ positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.
     }
   }
   if m.pad_wait != 0 { return }
-  let push = d.pad.push
+  let push = d.gamepad.push
   let x = push.x
   let y = push.y
   let key = if y > 0.5 then Keys.down
       else if y < -0.5 then Keys.up
       else if x > 0.5 then Keys.right
       else if x < -0.5 then Keys.left
-      else if Gamepads.is_pressed(pad = d.pad, some = .south) then (if m.asks then u8('y') else Keys.enter)
-      else if Gamepads.is_pressed(pad = d.pad, some = .east) then (if m.asks then u8('n') else Keys.backspace)
+      else if Gamepads.is_pressed(gamepad = d.gamepad, some = .south) then (if m.asks then u8('y') else Keys.enter)
+      else if Gamepads.is_pressed(gamepad = d.gamepad, some = .east) then (if m.asks then u8('n') else Keys.backspace)
       else 0
   if key == 0 { return }
   m.pad_wait = 5
@@ -675,21 +675,21 @@ positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.
 
 const pad_start: u32 = 1 << 11
 const pad_select: u32 = 1 << 10
-positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.Desk) {
-  let shift = Desks.is_down(desk = d, key = 42) or Desks.is_down(desk = d, key = 54)
+positional fn take_devices(p: &Program, g: &Games.Game, of: &Wads.Files, d: PlayerDevices.State) {
+  let shift = PlayerDevices.is_down(devices = d, key = 42) or PlayerDevices.is_down(devices = d, key = 54)
   for place in 1..128 {
     let key = Keys.at_place(place)
     if key == 0 { continue }
     let sign = Keys.sign_of(key, shift)
-    let down = Desks.is_down(desk = d, key = place)
-    if Desks.is_struck(desk = d, key = place) {
+    let down = PlayerDevices.is_down(devices = d, key = place)
+    if PlayerDevices.is_struck(devices = d, key = place) {
       stroke(&p, &g, &of, Keys.Stroke(key = key, sign = sign, goes_down = true))
     }
     if not down and p.at_place[place] { stroke(&p, &g, &of, Keys.Stroke(key = key, sign = sign, goes_down = false)) }
     // A key that is up again already counts for one tic.
-    p.at_place[place] = down or Desks.is_struck(desk = d, key = place)
+    p.at_place[place] = down or PlayerDevices.is_struck(devices = d, key = place)
   }
-  let pressed = u32(d.pad.pressed)
+  let pressed = u32(d.gamepad.pressed)
   if pressed & pad_start != 0 {
     stroke(&p, &g, &of, Keys.Stroke(key = Keys.escape, sign = Keys.escape, goes_down = true))
   }
@@ -717,11 +717,11 @@ positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.D
     p.mouse_y = 0
     p.mouse_buttons = 0
   }
-  p.pad = u32(d.pad.buttons) | pressed
-  let push = d.pad.push
+  p.pad = u32(d.gamepad.buttons) | pressed
+  let push = d.gamepad.push
   p.stick_x = i32(floor(push.x * 65535))
   p.stick_y = i32(floor(push.y * 65535))
-  p.turn_x = i32(floor(d.pad.right_stick.x * 65535))
+  p.turn_x = i32(floor(d.gamepad.right_stick.x * 65535))
   if d.wheel != 0 { p.next_weapon = if d.wheel > 0 then -1 else 1 }
   if pressed & 0x40 != 0 { p.next_weapon = -1 }
   if pressed & 0x80 != 0 { p.next_weapon = 1 }
@@ -1148,17 +1148,17 @@ export positional fn turn(
   pwad: [u8],
   config: [u8],
   words: [u8],
-  d: Desks.Desk,
-  came: Mails.Box,
-  mail: &Mails.Box,
+  d: PlayerDevices.State,
+  came: Datagrams.Batch,
+  out: &Datagrams.Batch,
   to: &[u8; Pictures.frame_bytes],
   colors: &[u32; 256],
   states: &[u8; trace_bytes],
 ) {
-  mail = Mails.Box()
-  if g.over and Nets.leaves(&p.net, &mail) {
-    mail.port = p.net.port
-    mail.near = p.net.near
+  out = Datagrams.Batch()
+  if g.over and Nets.leaves(&p.net, &out) {
+    out.port = p.net.port
+    out.loopback = p.net.loopback
     return
   }
   let given = given_by(wad, pwad, config, words)
@@ -1176,13 +1176,13 @@ export positional fn turn(
   }
   if p.report.shows {
     say_report(p.report, &to, &colors)
-    if d.struck != u64x4(0) or d.clicked != 0 or d.pad.pressed != .none { g.over = true }
+    if d.struck != u64x4(0) or d.clicked != 0 or d.gamepad.pressed != .none { g.over = true }
     return
   }
   if p.net.on {
-    mail.port = p.net.port
-    mail.near = p.net.near
-    turn_with_others(&p, &k, &g, &of, d, came, &mail, &to, &colors)
+    out.port = p.net.port
+    out.loopback = p.net.loopback
+    turn_with_others(&p, &k, &g, &of, d, came, &out, &to, &colors)
     return
   }
   for part in 0..(if p.wish.is_timed then timed_tics else 1) {
@@ -1203,9 +1203,9 @@ positional fn turn_with_others(
   k: &Shelf,
   g: &Games.Game,
   of: &Wads.Files,
-  d: Desks.Desk,
-  came: Mails.Box,
-  mail: &Mails.Box,
+  d: PlayerDevices.State,
+  came: Datagrams.Batch,
+  out: &Datagrams.Batch,
   to: &[u8; Pictures.frame_bytes],
   colors: &[u32; 256],
 ) {
@@ -1233,7 +1233,7 @@ positional fn turn_with_others(
       respawn = w.respawn,
     )
     if d.struck[0] & 2 != 0 { g.over = true }
-    if not Nets.agree(&n, came, &mail, &asked) {
+    if not Nets.agree(&n, came, &out, &asked) {
       to = 0
       colors[0] = 0
       colors[1] = 0xC0C0C0
@@ -1260,7 +1260,7 @@ positional fn turn_with_others(
     line.write(" left the game")
     Heads.say(&g, &p.head, g.console, line.shortened())
   }
-  take_desk(&p, &g, &of, d)
+  take_devices(&p, &g, &of, d)
   if g.to_title {
     g.to_title = false
     begin_title(&p, &g)
@@ -1273,7 +1273,7 @@ positional fn turn_with_others(
       Nets.note(&n, own)
     }
   }
-  Nets.tell_all(&n, &mail)
+  Nets.tell_all(&n, &out)
   if not p.wipe.goes {
     for i in 0..Nets.ready(&n, g.playing) {
       let cmds = stack([Games.Command; 4])
@@ -1324,7 +1324,7 @@ positional fn trace(p: &Program, g: &Games.Game, states: &[u8; trace_bytes]) {
   if shows and i32(p.report.tics & 0x7FFFFFFF) != p.wish.traced { return }
   let to = stack(Texts.Writer(to = &states[p.trace_count..]))
   Traces.write(&g, &to, p.report.tics, shows)
-  p.trace_count = min(sat(p.trace_count + u32(min(to.used, trace_bytes))), trace_bytes)
+  p.trace_count = min(p.trace_count + u32(min(to.used, trace_bytes)), trace_bytes)
 }
 
 positional fn one_tic(
@@ -1332,36 +1332,36 @@ positional fn one_tic(
   k: &Shelf,
   g: &Games.Game,
   of: &Wads.Files,
-  d: Desks.Desk,
+  d: PlayerDevices.State,
   to: &[u8; Pictures.frame_bytes],
   colors: &[u32; 256],
 ) {
   if p.wipe.goes {
     // While one picture runs down before another nobody asks for the keys, and what is pressed then comes after it.
     for place in 1..128 {
-      if not Desks.is_struck(desk = d, key = place) or p.late_count >= 32 { continue }
+      if not PlayerDevices.is_struck(devices = d, key = place) or p.late_count >= 32 { continue }
       p.late[p.late_count] = place
       p.late_count = min(p.late_count + 1, 32)
     }
     p.late_clicked = p.late_clicked | d.clicked
-    p.late_pressed = p.late_pressed | d.pad.pressed
+    p.late_pressed = p.late_pressed | d.gamepad.pressed
   } else {
-    let shift = Desks.is_down(desk = d, key = 42) or Desks.is_down(desk = d, key = 54)
+    let shift = PlayerDevices.is_down(devices = d, key = 42) or PlayerDevices.is_down(devices = d, key = 54)
     for i in 0..p.late_count {
       let key = Keys.at_place(p.late[i])
       if key == 0 { continue }
       stroke(&p, &g, &of, Keys.Stroke(key = key, sign = Keys.sign_of(key, shift), goes_down = true))
-      let down = Desks.is_down(desk = d, key = p.late[i])
+      let down = PlayerDevices.is_down(devices = d, key = p.late[i])
       if not down { stroke(&p, &g, &of, Keys.Stroke(key = key, sign = Keys.sign_of(key, shift), goes_down = false)) }
       p.at_place[p.late[i]] = down
     }
     p.late_count = 0
     var all = d
     all.clicked = all.clicked | p.late_clicked
-    all.pad.pressed = all.pad.pressed | p.late_pressed
+    all.gamepad.pressed = all.gamepad.pressed | p.late_pressed
     p.late_clicked = 0
     p.late_pressed = .none
-    take_desk(&p, &g, &of, all)
+    take_devices(&p, &g, &of, all)
   }
   if p.held['q'] and g.demo_recording { end_record(&p, &g) }
   if g.to_title {
