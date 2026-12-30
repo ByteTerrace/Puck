@@ -743,8 +743,8 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 }
 
 /// Does what [run_program_into] does, and puts the number of the process into the `u32` at [started] once it runs,
-/// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
-/// this function returns.
+/// unless that is null: another thread can then call [ask_end], or [end_started] at any time. The number means that
+/// process until this function returns. Before the call [started] holds 0.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   return run_program_costed(path = path, arguments = arguments, to = to, started = started, cost = stack(Cost))
 }
@@ -775,6 +775,7 @@ export fn run_program_costed(path: ptr, arguments: [u8], to: u64, started: ptr, 
   }
   // More than that would be left out without a word.
   if length(rest) != 0 { return none }
+  if started != null and atomic_add(u32, started, 0) == unwanted { return none }
   // Only the launcher calls this, before starting any thread. The close-on-exec pipe reports an execv failure to the
   // parent.
   let ends = stack(8)
@@ -798,7 +799,10 @@ export fn run_program_costed(path: ptr, arguments: [u8], to: u64, started: ptr, 
   let failed = sys_read(fd = reader, bytes = ends, count = 1) == 1
   sys_close(fd = reader)
   if pid < 0 { return none }
-  if started != null and not failed { atomic_exchange(u32, started, u32(pid)) }
+  // Whichever of this and [end_started] comes second sees what the other left, and ends the process.
+  if started != null and not failed and atomic_exchange(u32, started, u32(pid)) == unwanted {
+    end_process(process = u32(pid))
+  }
   let status = stack(8)
   let usage = stack(rusage_bytes)
   var waited = sys_wait4(pid = pid, status = status, options = 0, usage = usage)
@@ -850,6 +854,17 @@ export fn ask_end(process: u32) -> bool { return signalled(process, sigterm) }
 
 /// Ends a process of this user at once. It saves nothing.
 export fn end_process(process: u32) { let _ = signalled(process, sigkill) }
+
+// What [end_started] leaves in place of the number of a process. No process has it.
+const unwanted: u32 = greatest(u32)
+
+/// Ends the program that [run_program_told] or [run_program_costed] runs with this [started], at once. If it has no
+/// process yet, it gets none, or the one that is being made is ended. So it can be called as soon as another thread is
+/// to make that call, and again until that returns, but not after. The thread that makes it has to live on until then.
+export fn end_started(started: ptr) {
+  let process = atomic_exchange(u32, started, unwanted)
+  if process != unwanted { end_process(process = process) }
+}
 
 positional fn signalled(process: u32, signal: i32) -> bool {
   // 0 and what is below it mean groups of processes.
