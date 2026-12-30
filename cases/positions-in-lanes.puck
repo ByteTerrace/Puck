@@ -30,6 +30,8 @@
 // puckc ask PositionsInLanes.may_stop --code lacks "vpmovmskb"
 // puckc ask PositionsInLanes.by_place --code lacks "vpmovmskb"
 // puckc ask PositionsInLanes.long_table --code lacks "vpmovmskb"
+// puckc ask PositionsInLanes.asked_again --code lacks "vpmovmskb"
+// puckc ask PositionsInLanes.asked_first --code lacks "vpmovmskb"
 module PositionsInLanes
 import SplitMix64
 import Utf8
@@ -75,6 +77,20 @@ export fn signs(block: [u8; 32]) -> u32 { return positions(for b in block where 
 /// A table that is only asked where the byte is small.
 export fn asked_behind(block: [u8; 32]) -> u32 {
   return positions(for b in block where b < 16 and look_up(table, b & 15) > 100)
+}
+
+/// What the loop itself asks for another turn, asked by the turn too: in the last turn it is no.
+export fn asked_again(text: [u8; 32]) -> u32 {
+  return positions(for i in 0..32 where (i + 1 < 32) == (text[i] == 7))
+}
+/// The same in front of an `and`.
+export fn asked_first(text: [u8; 32]) -> u32 { return positions(for i in 0..32 where i + 1 < 32 and text[i] == 7) }
+const sevens: [u8; 32] = [for _ in 0..32 { 7u8 }]
+
+// With a 7 everywhere the last turn decides.
+example {
+  asked_again(text = sevens) == 0x7FFFFFFF
+  asked_first(text = sevens) == 0x7FFFFFFF
 }
 /// Sums and differences on both sides of 0.
 export fn sums(block: [u8; 32], by: u8) -> u32 {
@@ -129,6 +145,8 @@ property(text: [u8; 64]) {
   short_table(block = half[0..32]) == bits_of(32, (i) { eight[half[i] / 32] })
   signs(block = half[0..32]) == bits_of(32, (i) { i32(half[i] % 16) * 15 - 120 > -7 })
   asked_behind(block = half[0..32]) == bits_of(32, (i) { half[i] < 16 and table[half[i] % 16] > 100 })
+  asked_again(text = half[0..32]) == bits_of(32, (i) { (i < 31) == (half[i] == 7) })
+  asked_first(text = half[0..32]) == bits_of(32, (i) { i < 31 and half[i] == 7 })
 }
 
 property(text: [u8; 64], by: u8) {

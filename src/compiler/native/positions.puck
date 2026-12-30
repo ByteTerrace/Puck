@@ -988,7 +988,7 @@ positional fn merged(c: &Edited.Code, w: &Work, which: Seen, a: Seen, b: Seen) -
 positional fn turn(c: &Edited.Code, w: &Work) -> bool {
   var walk = c.walk(w.body)
   let last = c.ends(w.body).last
-  // The question for another turn was asked already ([turns_of]).
+  // The question for another turn was asked already ([turns_of]), and only `next` reads its answer.
   let question = c.read_at(last, c.step(w.loop_).operands.count)
   while walk.at != last and walk.at != nowhere and not c.room.short bound nowhere {
     let at = walk.at
@@ -1002,7 +1002,9 @@ positional fn turn(c: &Edited.Code, w: &Work) -> bool {
     if op == .constant or op == .address or op == .yield { continue }
     if c.give_count(at) != 1 { return false }
     let v = c.result(at)
-    if not notes(&w, v, if v == question then known(true) else worked_out(&c, &w, at)) { return false }
+    // It holds in every turn but the last one, so it is noted as nothing: a turn that reads it stays as it is.
+    if v == question { continue }
+    if not notes(&w, v, worked_out(&c, &w, at)) { return false }
   }
   return not c.room.short
 }
@@ -1210,10 +1212,10 @@ positional fn tried(turn: [u8], masks: bool, b: u32) -> Lanewise.Trial {
     "  %end = const u64 32\n  %nil = const u8 0\n  %low = const u8 7\n",
     "  %less = const i32 -112\n  %naught = const i32 0\n",
     "  %last, %all = loop bound 32 ends carry(%i: u64 = %zero, %s: u32 = %none) -> (u64, u32) {\n",
-    "    %p = index %b, %i, 1\n    %v = load u8, %p + 0\n    %w = load u8, %p + 1\n", turn,
+    "    %p = index %b, %i, 1\n    %v = load u8, %p + 0\n    %w = load u8, %p + 1\n",
+    "    %next = add %i, %one\n    %more = lt %next, %end\n", turn,
     "    %r = if %c -> (u32) {\n      %h = wrap u32, %i\n      %j = prove %h, 0, 31\n      %k = shl.wrap %bit, %j\n      %o = or %s, %k\n",
-    "      yield %o\n    } else {\n      yield %s\n    }\n",
-    "    %next = add %i, %one\n    %more = lt %next, %end\n    next %next, %r while %more\n  }\n",
+    "      yield %o\n    } else {\n      yield %s\n    }\n", "    next %next, %r while %more\n  }\n",
     "  %word = convert u64, %all\n  return %word, %last\n}\n"
   ])
   let t = stack(Lanewise.Trying)
@@ -1247,3 +1249,7 @@ example {
   tried(read_by_some, false, 0) == .refused
   tried(read_by_all, false, 0) == .same
 }
+
+// What asks for another turn is no in the last turn. A turn that reads it for something else is not taken: with the
+// question as one that always holds, the bit of the last turn would be set.
+example { tried("    %c = or %more, %more\n", false, 0) == .refused }
