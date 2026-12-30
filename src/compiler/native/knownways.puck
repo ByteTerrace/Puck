@@ -11,6 +11,9 @@
 /// with a number and its jump, right behind a label. Moves and the step of a loop's counter may stand between these:
 /// who goes past the question makes them too. The step is left out where the way leaves the loop.
 ///
+/// A side of a branch inside a side of another reaches its question through places that only move values and jump on:
+/// those are gone past too, and their moves taken along, where a question behind them is answered.
+///
 /// No jump leads into a loop but to its first instruction: what a loop keeps in registers is read there ([Stays]).
 ///
 /// Functions that have to do with secrets stay as they are. The cost is a look at up to [most_seen] instructions for
@@ -258,13 +261,14 @@ positional fn label_at(w: &Work, c: &Lir.Code, n: u32) -> u32 {
   return made
 }
 
-// Has the jump at [at] make the moves and the step in front of the question [q] too, where there are any, to go on at the
-// instruction [to]. One that hangs on a condition cannot. Returns whether it goes past. The question makes the step
-// whichever way it goes, so making it is always right: it is left out only where [to] leaves the loop.
+// Has the jump at [at] make the moves and the step that stand from the instruction [start] up to the jump [jump] too,
+// to go on at the instruction [to]. One that hangs on a condition cannot. Returns whether it goes past. A question
+// makes its step whichever way it goes, so making it is always right: it is left out only where [to] leaves the loop.
 positional fn takes(
   w: &Work,
   c: &Lir.Code,
-  q: Question,
+  start: u32,
+  jump: u32,
   to: u32,
   at: u32?,
   first: u32,
@@ -272,10 +276,10 @@ positional fn takes(
 ) -> bool {
   var count: u32 = 0
   for k in first..w.copies.count { count = sat(count + ins(&c, (w.copies.get(k) else Copy()).moves).defines) }
-  var n = q.first
+  var n = start
   let mine = w.copies.count
-  let is_over = leaves(&w, &c, q.jump, to)
-  while n != q.jump bound greatest(u32) {
+  let is_over = leaves(&w, &c, jump, to)
+  while n != jump bound greatest(u32) {
     let i = ins(&c, n)
     if i.op == .moves or (i.op == .step and not is_over) {
       count = sat(count + i.defines)
@@ -293,8 +297,22 @@ positional fn takes(
   return true
 }
 
+// A place where values only move, the step may be made, and a jump that hangs on nothing goes on to [label]. A side of
+// a branch inside a side of another has its results handed on in such a place, on the way to where they are asked.
+struct Onward { first: u32 = 0 jump: u32 = 0 label: u32 = 0 }
+
+positional fn onward(w: &Work, c: &Lir.Code, at: u32) -> Onward? {
+  let from = placed(&w, &c, at)
+  if from == Lir.none_such { return none }
+  let n = acts(&w, &c, from, true)
+  let jump = ins(&c, n)
+  if n == Lir.none_such or jump.op != .jump { return none }
+  return Onward(first = from, jump = n, label = jump.label)
+}
+
 // Where a jump to [to0] can go at once that stands at [from], or a way that runs on behind that, to the instruction
-// [at]. [is_taken] says whether the jump there was taken.
+// [at]. [is_taken] says whether the jump there was taken. A place that only hands on is gone past if a question behind
+// it is answered, and else the jump goes to it as before.
 positional fn past(
   w: &Work,
   c: &Lir.Code,
@@ -306,21 +324,35 @@ positional fn past(
 ) -> u32 {
   var to = to0
   let first = w.copies.count
+  // Where the jump goes as far as questions were answered, and the moves that it takes along to there.
+  var gone = to0
+  var kept = first
+  let moved: u32? = if is_taken then none else at
   for _ in 0..most_passed {
-    let q = question(&w, &c, to) else { break }
+    let q = question(&w, &c, to) else {
+      let over = onward(&w, &c, to) else { break }
+      let next = placed(&w, &c, over.label)
+      if next == Lir.none_such or not reaches(&w, &c, from, next) { break }
+      if not takes(&w, &c, over.first, over.jump, next, moved, first, &room) { break }
+      to = over.label
+      continue
+    }
     let is = answer(&w, &c, from, is_taken, q, first) else { break }
     let next = if is then placed(&w, &c, q.label) else q.next
     if next == Lir.none_such or not reaches(&w, &c, from, next) { break }
-    if not takes(&w, &c, q, next, if is_taken then none else at, first, &room) { break }
+    if not takes(&w, &c, q.first, q.jump, next, moved, first, &room) { break }
     if is {
       to = q.label
-      continue
+    } else {
+      let had = c.labels
+      to = label_at(&w, &c, next)
+      if to >= had { room.push(&w.added, next) }
     }
-    let had = c.labels
-    to = label_at(&w, &c, next)
-    if to >= had { room.push(&w.added, next) }
+    gone = to
+    kept = w.copies.count
   }
-  return to
+  w.copies.truncate(kept)
+  return gone
 }
 
 /// Does that in [c].
@@ -645,11 +677,20 @@ example {
   made.end == .jump
 }
 
-// The number that [value] has at the return to which the code runs from [label] on, if a move gives it one on the way.
-// It follows the jumps that hang on nothing, and at the others goes straight on.
-positional fn given_from(c: &Lir.Code, label: u32, value: Lir.Arg) -> u64? {
-  var to = label
+// The number that [value] has at the return to which the code runs from the jump at the instruction [jump] on, if a
+// move gives it one on the way: one in front of the jump, or behind the labels that it goes to. It follows the jumps
+// that hang on nothing, and at the others goes straight on.
+positional fn given_from(c: &Lir.Code, jump: u32, value: Lir.Arg) -> u64? {
   var made: u64? = none
+  var back = jump
+  while back > 0 and ins(&c, back - 1).op == .moves bound greatest(u32) {
+    back -= 1
+    let i = ins(&c, back)
+    let k = first_position(for d in c.defined(i) where d == value) else { continue }
+    let given = c.used(i)[k] else { return none }
+    if made == none and given.is_immediate() { made = given.immediate() }
+  }
+  var to = ins(&c, jump).label
   for _ in 0..most_passed {
     let from = first(for k in 0..c.ins.count where ins(&c, k).op == .label and ins(&c, k).label == to { k }) else {
       return none
@@ -702,10 +743,51 @@ positional fn goes_to_a_jump_that_moves(is_asked: bool) -> u64? {
   stops(&c, &room)
   take(&c, &room)
   // The first jump of the code is that of the side with 0.
-  let jump = first(for i in c.ins.used() where i.op == .jump) else { return none }
-  return given_from(&c, jump.label, given)
+  let jump = first(for n in 0..c.ins.count where ins(&c, n).op == .jump { n }) else { return none }
+  return given_from(&c, jump, given)
 }
 
 example { goes_to_a_jump_that_moves(true) == 7 }
 
 example { goes_to_a_jump_that_moves(false) == 7 }
+
+// A side of a branch inside a side of another gives its number to a place that hands it on, with a jump of its own, to
+// where it is asked. Gives how many jumps still go to that place.
+positional fn handed_on(asked: bool) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 17]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let c = stack(Lir.Code)
+  let side = c.word(&room)
+  let inner = c.word(&room)
+  let value = c.word(&room)
+  let second = c.label()
+  let hands = c.label()
+  let join = c.label()
+  let away = c.label()
+  ask_zero(&c, &room, side, .equal, second)
+  give(&c, &room, inner, 1)
+  c.jump(&room, hands)
+  c.bind(&room, second)
+  give(&c, &room, inner, 0)
+  c.jump(&room, hands)
+  c.bind(&room, hands)
+  let _ = c.add(&room, Lir.Ins(op = .moves), [value], [inner])
+  c.jump(&room, join)
+  c.bind(&room, join)
+  if asked {
+    ask_zero(&c, &room, value, .equal, away)
+  }
+  stops(&c, &room)
+  c.bind(&room, away)
+  stops(&c, &room)
+  take(&c, &room)
+  return u32(count(for i in c.ins.used() where i.op == .jump and i.label == hands))
+}
+
+// Each side goes past the place that hands on to where its number leads. Where nothing is asked behind that place,
+// the jumps go there as before.
+example { handed_on(true) == 0 }
+
+example { handed_on(false) == 2 }

@@ -1,0 +1,108 @@
+// puckc check --passes
+// puckc ask ArmsThatLeave.walked --code prints 7 times "cmp "
+/// A side of a branch in an arm of a `match` says with a number where it goes: out of the loop, or on to what stands
+/// behind the `match`. It goes there at once, and nothing asks the number again. The interpreter runs the questions one
+/// after the other, so `check --each` compares the two.
+module ArmsThatLeave
+
+/// Where the walk stopped, after how many turns, and a sum of what it did.
+export struct Walk {
+  at: u32 = 0
+  turns: u32 = 0
+  sum: u64 = 0
+}
+
+export fn walked(code: [u8], lanes: &[u64], n: u32 in 0..=8) -> u32 {
+  var here: u32 = 0
+  for _ in 0..n {
+    let op = code[here] else { break }
+    let x = lanes[here] else { break }
+    var made: u64 = 0
+    match op {
+      0 { break }
+      1 {
+        here = wrap(here + 3)
+        continue
+      }
+      2 {
+        made = wrap(x + 1)
+        if made < x { break }
+      }
+      else { made = 7 }
+    }
+    lanes[here] = made else { break }
+    here = wrap(here + 1)
+  }
+  return here
+}
+
+// The same in a `while` with a chain of `if`, with more variables carried round.
+fn chained(code: [u8], stop: u32 in 0..=8) -> Walk {
+  var here: u32 = 0
+  var turns: u32 = 0
+  var sum: u64 = 0
+  while turns < stop bound 8 {
+    let op = code[here] else { break }
+    turns += 1
+    if op == 0 {
+      break
+    } else if op == 1 {
+      here = wrap(here + 3)
+      continue
+    } else if op == 2 {
+      if sum > 10 { break }
+      sum = wrap(sum * 2 + 1)
+    } else {
+      sum = wrap(sum + 7)
+    }
+    here = wrap(here + 1)
+  }
+  return Walk(at = here, turns = turns, sum = sum)
+}
+
+// The same with a `match` that gives a value.
+fn valued(code: [u8], stop: u32 in 0..=8) -> Walk {
+  var here: u32 = 0
+  var turns: u32 = 0
+  var sum: u64 = 0
+  while turns < stop bound 8 {
+    let op = code[here] else { break }
+    turns += 1
+    let step: u64 = match op {
+      0 { break }
+      1 {
+        here = wrap(here + 3)
+        continue
+      }
+      2 {
+        if sum > 10 { break }
+        sum + 1
+      }
+      else { 7 }
+    }
+    sum = wrap(sum + step)
+    here = wrap(here + 1)
+  }
+  return Walk(at = here, turns = turns, sum = sum)
+}
+
+example {
+  // Both additions of 7, a jump over two numbers, a doubling and the number that ends the walk.
+  let code = stack([3u8, 3, 1, 9, 9, 2, 0, 3])
+  let lanes = stack([0u64, 0, 0, 0, 0, 4, 0, 0])
+  walked(code = code, lanes = &lanes, n = 8) == 6
+  lanes[0] == 7 and lanes[1] == 7 and lanes[2] == 0 and lanes[5] == 5 and lanes[6] == 0
+  chained(code = code, stop = 8) == Walk(at = 5, turns = 4, sum = 14)
+  valued(code = code, stop = 8) == Walk(at = 5, turns = 4, sum = 14)
+}
+
+// The side of the arm that leaves the loop, and the one that goes on.
+example {
+  let code = stack([2u8, 2])
+  let full = stack([greatest(u64), 0])
+  walked(code = code, lanes = &full, n = 2) == 0 and full[0] == greatest(u64)
+  let room = stack([1u64, greatest(u64)])
+  walked(code = code, lanes = &room, n = 2) == 1 and room[0] == 2
+  chained(code = stack([3u8, 3, 2]), stop = 8) == Walk(at = 2, turns = 3, sum = 14)
+  valued(code = stack([3u8, 3, 2]), stop = 8) == Walk(at = 2, turns = 3, sum = 14)
+}
