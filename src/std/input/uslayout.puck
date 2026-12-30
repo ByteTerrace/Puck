@@ -1,0 +1,55 @@
+/// What the keys of the US layout write, by their places (`KEY_*` of `input-event-codes.h`), for a system that has no
+/// layouts of its own: the firmware of UEFI tells a character and not the key that wrote it, and a USB keyboard in the
+/// boot protocol tells the key and not what it writes.
+module UsLayout
+
+// What each place writes alone and with Shift, from place 0 on. A 0 is a key that writes nothing.
+const alone: [u8] = "\0\01234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./\0\0\0 "
+const shifted: [u8] = "\0\0!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0\0\0 "
+
+/// The first and the last place that write something.
+export const first_place: u32 = 2
+export const last_place: u32 = 57
+
+/// A key, and whether Shift is held with it.
+export struct Stroke { place: u8 = 0 with_shift: bool = false }
+
+/// Returns what the key at [place] writes, or 0 for one that writes nothing. Caps Lock is [with_shift] for the letters
+/// alone, which the caller decides.
+export fn scalar_of(place: u32, with_shift: bool) -> u32 in 0..128 {
+  let one = (if with_shift then shifted[place] else alone[place]) else 0
+  return one & 127
+}
+
+/// Whether the key at [place] writes a letter, which Caps Lock makes a capital.
+export fn is_letter(place: u32) -> bool {
+  let one = alone[place] else 0
+  return one >= 'a' and one <= 'z'
+}
+
+/// Returns the key that writes [scalar], or `none` if the layout has no such key.
+export fn stroke_of(scalar: u32) -> Stroke? {
+  if scalar == 0 or scalar >= 128 { return none }
+  if let place = first_position(for c in alone where c == scalar) { return Stroke(place = u8(place & 63)) }
+  if let place = first_position(for c in shifted where c == scalar) {
+    return Stroke(place = u8(place & 63), with_shift = true)
+  }
+  return none
+}
+
+example {
+  scalar_of(place = 30, with_shift = false) == 'a' and scalar_of(place = 30, with_shift = true) == 'A'
+  scalar_of(place = 2, with_shift = true) == '!' and scalar_of(place = 57, with_shift = false) == ' '
+  scalar_of(place = 43, with_shift = false) == '\\' and scalar_of(place = 53, with_shift = true) == '?'
+  scalar_of(place = 1, with_shift = false) == 0 and scalar_of(place = 200, with_shift = true) == 0
+  is_letter(place = 44) and not is_letter(place = 12)
+  stroke_of(scalar = 'q') == Stroke(place = 16) and stroke_of(scalar = '"') == Stroke(place = 40, with_shift = true)
+  stroke_of(scalar = ' ') == Stroke(place = 57) and stroke_of(scalar = 0xE9) == none and stroke_of(scalar = 0) == none
+}
+
+property(place: u32 in 0..64, with_shift: bool) {
+  let scalar = scalar_of(place = place, with_shift = with_shift)
+  let back = stroke_of(scalar = scalar) else { return scalar == 0 }
+  // The space bar writes the same with Shift and without.
+  back.place == place and (back.with_shift == with_shift or scalar == ' ')
+}

@@ -1,0 +1,132 @@
+/// The reports of a keyboard and a mouse in the boot protocol of HID (Device Class Definition for HID 1.11, appendix
+/// B), which every such device speaks without its descriptor being read. Bytes go in, and what changed comes out: a
+/// system layer moves the bytes and tells the changes.
+module BootReports
+
+// The place of the key (`KEY_*` of `input-event-codes.h`) for each usage of the page of the keyboard, from usage 0 on
+// (HID Usage Tables, section 10): the letters, the digits, the signs, the keys that write nothing, and the keypad up
+// to the key between the left Shift and Z of a keyboard that is not of the US and the key for a menu. A 0 is no key.
+const places: [u8; 102] = [
+  0, 0, 0, 0, 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44, 2,
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 28, 1, 14, 15, 57, 12, 13, 26, 27, 43, 43, 39, 40, 41, 51, 52, 53, 58, 59, 60, 61, 62,
+  63, 64, 65, 66, 67, 68, 87, 88, 99, 70, 119, 110, 102, 104, 111, 107, 109, 106, 105, 108, 103, 69, 98, 55, 74, 78, 96,
+  79, 80, 81, 75, 76, 77, 71, 72, 73, 82, 83, 86, 127
+]
+// The keys of the first byte of a report, from its lowest bit on, which are the usages 224 to 231: the left Control,
+// Shift, Alt and logo key, and the right ones.
+const held_places: [u8; 8] = [29, 42, 56, 125, 97, 54, 100, 126]
+// `ErrorRollOver`: more keys are down than the keyboard can tell, and it says this in the place of each.
+const roll_over: u8 = 1
+
+/// The bytes of a report of a keyboard.
+export const keyboard_bytes: u32 = 8
+
+/// Returns the place of the key with the usage [usage] of the page of the keyboard, or 0 for one that has none.
+export fn place_of(usage: u32) -> u32 in 0..256 {
+  if usage >= 224 and usage < 232 { return held_places[usage - 224] }
+  return places[usage] else 0
+}
+
+/// A key that went down or up.
+export struct Change { place: u8 = 0 down: bool = false }
+
+/// The most changes that one report can bring: eight keys in its first byte, six that go up and six that go down.
+export const changes_most: u32 = 20
+
+/// A keyboard, by its last report.
+export struct Keyboard { last: [u8; keyboard_bytes] }
+
+// Whether [usage] is one of the six keys of [report].
+positional fn has(report: [u8; keyboard_bytes], usage: u8) -> bool {
+  return any(for k in 2..keyboard_bytes where report[k] == usage)
+}
+
+/// Takes the report [report] of [k] and writes what changed to [to]: first the keys that are held with others, then
+/// those that went up, then those that went down. Returns how many changes that is. A report that is too short, or one
+/// that says that too many keys are down, changes nothing.
+export fn hear_keyboard(k: &Keyboard, report: [u8], to: &[Change; changes_most]) -> u32 in 0..=changes_most {
+  let now = stack([u8; keyboard_bytes])
+  for i in 0..keyboard_bytes { now[i] = report[i] else { return 0 } }
+  if has(now, roll_over) { return 0 }
+  var count: u32 in 0..=changes_most = 0
+  for bit in 0u32..8 {
+    let down = (now[0] >> bit) & 1 != 0
+    if down == ((k.last[0] >> bit) & 1 != 0) { continue }
+    to[count] = Change(place = held_places[bit], down = down) else { break }
+    count = min(count + 1, changes_most)
+  }
+  for i in 2..keyboard_bytes {
+    let usage = k.last[i]
+    let place = place_of(usage = usage)
+    if place == 0 or has(now, usage) { continue }
+    to[count] = Change(place = u8(place), down = false) else { break }
+    count = min(count + 1, changes_most)
+  }
+  for i in 2..keyboard_bytes {
+    let usage = now[i]
+    let place = place_of(usage = usage)
+    // A keyboard may tell a key twice in one report. It goes down once.
+    if place == 0 or has(k.last, usage) or any(for j in 2..i where now[j] == usage) { continue }
+    to[count] = Change(place = u8(place), down = true) else { break }
+    count = min(count + 1, changes_most)
+  }
+  for i in 0..keyboard_bytes { k.last[i] = now[i] }
+  return count
+}
+
+/// Lets go of all keys of [k], as when the keyboard is taken away, and writes them to [to]. Returns how many.
+export fn let_go(k: &Keyboard, to: &[Change; changes_most]) -> u32 in 0..=changes_most {
+  return hear_keyboard(k = &k, report = stack([u8; keyboard_bytes]), to = &to)
+}
+
+/// What a mouse did: the buttons that are down (bit 0 left, 1 right, 2 middle), and how far it went (+x right, +y to
+/// the player).
+export struct Moved { buttons: u8 in 0..8 = 0 x: i32 in -128..=127 = 0 y: i32 in -128..=127 = 0 }
+
+/// Reads the report [report] of a mouse, or returns `none` for one that is too short. What stands behind its first
+/// three bytes is the device's own.
+export fn hear_mouse(report: [u8]) -> Moved? {
+  let buttons = report[0] else { return none }
+  let x = report[1] else { return none }
+  let y = report[2] else { return none }
+  return Moved(buttons = buttons & 7, x = signed(x), y = signed(y))
+}
+
+// A byte as a number with a sign.
+positional fn signed(byte: u8) -> i32 in -128..=127 { return if byte >= 128 then i32(byte) - 256 else byte }
+
+example {
+  place_of(usage = 4) == 30 and place_of(usage = 0x1D) == 44 and place_of(usage = 0x27) == 11
+  place_of(usage = 0x28) == 28 and place_of(usage = 0x2C) == 57 and place_of(usage = 0x52) == 103
+  place_of(usage = 0x45) == 88 and place_of(usage = 0x46) == 99 and place_of(usage = 0x48) == 119
+  place_of(usage = 0x63) == 83 and place_of(usage = 0x64) == 86 and place_of(usage = 0x65) == 127
+  place_of(usage = 0xE0) == 29 and place_of(usage = 0xE5) == 54 and place_of(usage = 0xE7) == 126
+  place_of(usage = 0) == 0 and place_of(usage = 0x66) == 0 and place_of(usage = 0xFF) == 0
+}
+
+example {
+  let k = stack(Keyboard)
+  let to = stack([Change; changes_most])
+  // The left Shift and A go down.
+  hear_keyboard(k = &k, report = [2u8, 0, 4, 0, 0, 0, 0, 0], to = &to) == 2
+  to[0] == Change(place = 42, down = true) and to[1] == Change(place = 30, down = true)
+  // The same report again changes nothing.
+  hear_keyboard(k = &k, report = [2u8, 0, 4, 0, 0, 0, 0, 0], to = &to) == 0
+  // Shift goes up, B comes, and A moves to another place of the report.
+  hear_keyboard(k = &k, report = [0u8, 0, 5, 4, 0, 0, 0, 0], to = &to) == 2
+  to[0] == Change(place = 42, down = false) and to[1] == Change(place = 48, down = true)
+  // Too many keys: nothing is told, and nothing is forgotten.
+  hear_keyboard(k = &k, report = [0u8, 0, 1, 1, 1, 1, 1, 1], to = &to) == 0
+  hear_keyboard(k = &k, report = [0u8, 0, 4, 0], to = &to) == 0
+  // A goes up and the left arrow down.
+  hear_keyboard(k = &k, report = [0u8, 0, 5, 0x50, 0, 0, 0, 0], to = &to) == 2
+  to[0] == Change(place = 30, down = false) and to[1] == Change(place = 105, down = true)
+  let_go(k = &k, to = &to) == 2 and to[0] == Change(place = 48, down = false) and to[1].place == 105
+  let_go(k = &k, to = &to) == 0
+}
+
+example {
+  hear_mouse(report = [5u8, 3, 0xFE]) == Moved(buttons = 5, x = 3, y = -2)
+  hear_mouse(report = [0xF9u8, 0x80, 0x7F, 9]) == Moved(buttons = 1, x = -128, y = 127)
+  hear_mouse(report = [1u8, 2]) == none
+}
