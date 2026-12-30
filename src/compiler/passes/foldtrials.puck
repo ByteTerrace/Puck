@@ -6,6 +6,7 @@
 /// interpreter as written and behind the walks.
 module FoldTrials
 import Arenas
+import Bits
 import Kinds
 import Lists
 import OperatorRules
@@ -80,9 +81,14 @@ positional fn say_ref(s: &Sheet, code: u32) { refer(&s, &s.body, code) }
 
 // The number that [bits] are in [kind].
 positional fn number_of(kind: Kinds.Kind, bits: u128) -> i128 {
-  let unused = 128 - 8 * clamp(kind.bytes(), 1, 16)
   if not kind.is_signed() { return sat(i128(bits)) }
-  return wrap(i128(bits << unused)) >> unused
+  return Bits.signed(bits, 8 * clamp(kind.bytes(), 1, 16))
+}
+
+// The highest bit of a kind of signed numbers is its sign, and no number of an unsigned one is read as below zero.
+example {
+  number_of(.i8, 0x1FF) == -1 and number_of(.i8, 0x7F) == 127 and number_of(.u8, 0xFF) == 255
+  number_of(.i128, 1 << 127) == least(i128) and number_of(.u128, greatest(u128)) == greatest(i128)
 }
 
 positional fn low_bits(kind: Kinds.Kind, number: i128) -> u128 {
