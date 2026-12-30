@@ -1,5 +1,5 @@
-/// `if let x = &place` and `let x = &place else` ask whether an optional is there by the pattern of its own `none`. They
-/// once read a truth value at its first byte, which only an optional with a tag has.
+/// `if let x = &place` and `let x = &place else` ask whether an optional is there by the pattern of its own `none`.
+/// They once read a truth value at its first byte, which only an optional with a tag has.
 module OpenedInPlace
 id Loop: u32
 struct Row { a: bool? b: Loop? c: u32 in 0..=9? n: u32 in 1..=9? t: u32? }

@@ -1200,6 +1200,23 @@ positional fn has_second_set(parsed: &CommandLines.Parsed) -> bool {
   return false
 }
 
+// What `ask` refuses of the options that say what to show.
+positional fn ask_combinations(parsed: &CommandLines.Parsed) -> CommandLines.Problem {
+  if CommandLines.given(&parsed, opt_alike) {
+    for o in stack([opt_source, opt_code, opt_steps]) {
+      if CommandLines.given(&parsed, o) { return conflict(opt_alike, o) }
+    }
+  }
+  for o in stack([opt_code, opt_steps]) {
+    if not CommandLines.given(&parsed, o) { continue }
+    if CommandLines.given(&parsed, opt_source) { return conflict(opt_source, o) }
+    // Code is that of one program, which the paths name.
+    if CommandLines.given(&parsed, opt_root) { return conflict(o, opt_root) }
+    if CommandLines.given(&parsed, opt_and) { return conflict(o, opt_and) }
+  }
+  return CommandLines.Problem()
+}
+
 // What `puckc` asks of the options of a command beyond what one rule between two of them says.
 positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.Parsed) -> CommandLines.Problem {
   let name = command.name
@@ -1233,20 +1250,7 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       return refused("supply paths or", opt_self.name)
     }
   }
-  if name == verb_ask {
-    if CommandLines.given(&parsed, opt_alike) {
-      for o in stack([opt_source, opt_code, opt_steps]) {
-        if CommandLines.given(&parsed, o) { return conflict(opt_alike, o) }
-      }
-    }
-    for o in stack([opt_code, opt_steps]) {
-      if not CommandLines.given(&parsed, o) { continue }
-      if CommandLines.given(&parsed, opt_source) { return conflict(opt_source, o) }
-      // Code is that of one program, which the paths name.
-      if CommandLines.given(&parsed, opt_root) { return conflict(o, opt_root) }
-      if CommandLines.given(&parsed, opt_and) { return conflict(o, opt_and) }
-    }
-  }
+  if name == verb_ask { return ask_combinations(&parsed) }
   if name == verb_link {
     if n == 0 and not CommandLines.given(&parsed, opt_root) { return refused("supply paths or", opt_root.name) }
     let platform = CommandLines.value(&parsed, opt_platform) else ""
