@@ -11,7 +11,7 @@ fn small(a: i8) -> u16 { return wrap(a) else 65 }
 
 fn long(a: i64) -> u128 { return wrap(a) else 65 }
 
-fn signed(a: i32) -> i64 { return wrap(a) else 65 }
+fn signed(a: i64) -> i32 { return wrap(a) else 65 }
 
 fn sum(a: i32, b: i32) -> u64 { return wrap(a + b) else 65 }
 
@@ -21,7 +21,7 @@ example { asked(a = 7) == 7 }
 example { asked(a = least(i32)) == greatest(u64) - greatest(i32) }
 example { small(a = -1) == greatest(u16) }
 example { long(a = -2) == greatest(u128) - 1 }
-example { signed(a = -1) == -1 }
+example { signed(a = 4294967295) == -1 }
 example { sum(a = greatest(i32), b = 1) == 2147483648 }
 example { sum(a = -1, b = -1) == greatest(u64) - 1 }
 

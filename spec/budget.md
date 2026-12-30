@@ -46,9 +46,18 @@ has to say of it only tells how well it runs there:
 
 `BUD07` counts each function with all its values and buffers as if nothing shared a place, with 160 bytes for the call,
 and allows 512 KiB for a call with all that it calls. A thread has 768 KiB for the code of a world. A frame of the code
-shares places, so it is smaller. Nothing proves that for all code, so [`puckc states`](../src/puckc/README.md) holds each
-world of the checkout to it for every form of its code. Code that takes more than the 768 KiB all the same is a fault of the compiler,
-which says so (`BUD07`), and then the world has no plan there.
+shares places, so it is smaller. Nothing proves that for all code.
+
+A loop that runs on several cores has the host under its steps, with 4,096 bytes of stack. The count has no part of
+that: which loops run so the passes decide, and whether a world is admitted hangs on its source alone. What a thread
+has beside the count holds it. Through the calls of a world, at most 16 loops that may run on several cores stand
+inside each other, whether the passes split them or not, and `BUD07` refuses a world with more. One function adds one
+to those of what it calls from inside its loops, and a loop whose turns call a function that calls itself counts for
+nothing, since it stays as it is.
+
+[`puckc states`](../src/puckc/README.md) holds each world of the checkout, for every form of its code, to its count and
+the 64 KiB of 16 such loops. Code that takes more than the 768 KiB is a fault of the compiler, which says so (`BUD07`),
+and then the world has no plan there.
 
 ### Reading an estimate
 

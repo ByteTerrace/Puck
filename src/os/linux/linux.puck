@@ -1120,6 +1120,9 @@ export fn close(host: Host, window: &[u8; 65536]) {
   w.conn = null
 }
 
+// A window is drawn by a card of the system.
+export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+
 // Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as [host.now_ns] (1 us, and 30 us
 // at most on Steam Machine).
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {

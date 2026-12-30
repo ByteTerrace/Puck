@@ -1,0 +1,2 @@
+module Meter
+fn last(count: u32) -> u32 { return count }

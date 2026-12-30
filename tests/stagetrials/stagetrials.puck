@@ -1,0 +1,334 @@
+/// Trials of the stages of a frame program as machine code of the processor (`spec/frame.md` §4, target 3): the images
+/// that [Worldmaking] makes of a small world are mapped by the host's own loader ([Map]) and called, and every byte of
+/// what they leave behind is held against what the interpreter leaves of the same steps, as they were lowered and
+/// before the passes. So it tries the passes and the back end on a stage, and the loading, to the bit.
+///
+///     puckc link --root tests/stagetrials/stagetrials.puck tests/stagetrials src/compiler/*.puck src/compiler/cache src/compiler/checks src/compiler/link src/compiler/native src/compiler/passes src/compiler/prices src/compiler/prover src/compiler/reader src/compiler/shaders src/compiler/steps src/compiler/targets src/compiler/tests src/compiler/web src/compiler/worlds src/compiler/whole/{bodywork,codemaps,dividing,establishing,evaluating,inheriting,inspecting,leads,machines,made,nametable,reading,recalling,referents,replacing,sourcedigests,sourcefacts,sourcenames,sourcing,spreading,upholding,vetting,worldmaking}.puck src/host/store src/host/{faults,gates,map,pkm,plan,pool,team,terminal}.puck src/host/win/os.puck src/std --platform windows --out-file out/stagetrials.exe
+///     out/stagetrials.exe . out/stagetrials-store
+///
+/// run from the root of the checkout in a shell that expands `*` and `{..}`, such as Bash, ends with 0 if all held.
+/// Only these files are given: what `src/compiler/whole` and `src/host` hold beside them imports `src/puckc`, or has a
+/// name that a module there has too. The words are the checkout, whose `src/std` it reads, and a folder that it may
+/// fill. On Linux take `src/host/linux/os.puck` and `--platform linux`.
+///
+/// What machine code and interpreter share they cannot tell: a lowering that is wrong is wrong in both. So the trial
+/// also holds what a few words have to be. Mutation that it must catch: in `ProcessorStages.take`, have `discard` store
+/// 1 and not 0 to the mark that a pixel is kept. Then it says `WRONG: a pixel that was discarded is kept`.
+///
+/// It says how large each image is, which is what a world pays for each build.
+raw module StageTrials takes Arenas, ContentStore, Console, Environment, FramePrograms, Map, Pool, Program, StorePaths, Worldmaking, Bytes, Memory, Pages, DurableFiles, FileAccess, FileErrors, Os, StoreLocks, Services, Startup, Streams, Disk, Floats, Cpu, Team, Terminal, Threads, CodeMaps, Crews, Files, Inspecting, Polishing, SourceDigests, Sourcing, Swaps, Upholding, Versions, Faults, Gates, Boots, Shortages, Derivation, PresentBuffers, Holders, Types, Reserves, Clocks, CodeKeys, Waves, Comments, Spreading, Vetting, Workers, Dividing, Establishing, TickEnvs
+import Arenas
+import ContentStore
+import Console
+import Environment
+import FileSystem
+import FramePrograms
+import Interpreter
+import Lists
+import Map
+import Pir
+import Plan
+import Pool
+import Program
+import StorePaths
+import SystemErrors
+import Texts
+import Worldmaking
+
+// The stages, by the addresses that the loader gives for them.
+foreign puck {
+  fn run_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
+  fn run_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
+  fn run_kernel(frame: ptr, first: u32, count: u32, out: ptr)
+}
+
+// A kernel that calls what rounds and what takes the part above, and a pass with a vector of `shade` steps, a discard
+// and a depth of its own.
+const source: [u8] = """
+module StagePicture
+
+state { phase: fixed64 = 0.25 }
+
+pass dots: compute(4) {
+  kernel(i: element_index) -> float32 {
+    let n: i32 = sat(round(float32(i) * 1.5))
+    fract(float32(i) * 0.375 + shown(phase)) + float32(n)
+  }
+}
+
+pass lit: graphics(screen, depth, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, ink: float32x3, kind: i32) {
+    ((corner(i), dots[i], 1), (float32(i) * 0.5, dots[i], 0.25), i)
+  }
+  fragment(ink: float32x3, kind: i32) -> (color0, position) {
+    if ink.x < 0.25 { discard }
+    let wave = cos_turns((ink.x, ink.y + 0.25, ink.z + 0.5))
+    let part = smoothstep(0, 1, fract(wave * 1.5 + 0.5))
+    let turn = angle_turns((ink.x, ink.y + 0.5))
+    let glow = pow(ink.y + 0.5, 2.2) * exp(0 - ink.x) + turn * float32(kind) + sin_turns(ink.x)
+    ((part * (8 / screen_size.x), glow), (0, 0, ink.y * 0.25, 1))
+  }
+  draw 3
+}
+
+world stagepicture {
+  rate 60
+  StagePicture()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}
+"""
+
+// Where the parts lie in the memory of a trial, and how large a picture it draws.
+const frame_at: u32 = 0
+const shown_from: u32 = 64
+const words_from: u32 = 128
+const corners_from: u32 = 256
+const inputs_from: u32 = 512
+const results_from: u32 = 1024
+const memory_bytes = 2048
+const side: u32 = 8
+// The bytes of a corner and of the inputs of a pixel: the position or the coordinate, and two outputs.
+const corner_bytes: u32 = 48
+const result_bytes: u32 = 32
+// The elements of the kernel of [source]. The stages behind it are pushed this as where its results end.
+const elements: u32 = 4
+// The address of the first byte of the memory in the interpreter.
+const base: u64 = 4096
+// The rows of the frame program, which are the stages in their order.
+const kernel_row: u32 = 0
+const vertex_row: u32 = 1
+const pixel_row: u32 = 2
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 27) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not m.open(start, &why) { return m.end(1) }
+  let given = stack(Lists.List(Environment.Argument))
+  if not m.environment.arguments(&m.room, &given, &why) { return m.end(2) }
+  let checkout = (given.used()[0] else Environment.Argument(text = ".")).text
+  let store = (given.used()[1] else Environment.Argument(text = "out/stagetrials-store")).text
+  let w = stack(Worldmaking.Maker)
+  if not Worldmaking.open(&w, &m.system) { return m.end(refused("the system gives no memory")) }
+  if not composed(&m, &w, checkout) { return m.end(1) }
+  let is_right = tried(&m, &w, store)
+  Console.write(if is_right then "All held.\n" else "Not all held.\n")
+  return m.end(if is_right then 0 else 1)
+}
+
+positional fn refused(what: [u8]) -> u32 {
+  Console.write("WRONG: ")
+  Console.write(what)
+  Console.write("\n")
+  return 1
+}
+
+positional fn wrong(what: [u8]) -> bool {
+  let _ = refused(what)
+  return false
+}
+
+// Composes the world with its stages as machine code.
+positional fn composed(m: &Program.Program, w: &Worldmaking.Maker, checkout: [u8]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let found = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(m.room.joined([checkout, "/src/std"]), &m.room, &found, &why) {
+    return wrong("src/std of the checkout cannot be listed")
+  }
+  let math = m.room.joined([checkout, "/src/compiler/shader_math.puck"])
+  m.room.push(&found, FileSystem.Entry(path = math, kind = .file))
+  for one in found.used() {
+    if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+    let text = FileSystem.read_whole(one.path, &m.room, &why) else { return wrong("a source cannot be read") }
+    Worldmaking.add(&w, one.path, text, false)
+  }
+  Worldmaking.add(&w, "StagePicture.puck", source, true)
+  let order = stack(Worldmaking.Order(stages = true, keeps_stages = true))
+  if not Worldmaking.compose(&w, "stagepicture", order) {
+    Console.write(w.program.messages.used())
+    return wrong("the world is not composed")
+  }
+  if length(w.made.staged) == 0 { return wrong("there is no program of machine code") }
+  return true
+}
+
+// Keeps the images in the store, maps them as the launcher does, and draws.
+positional fn tried(m: &Program.Program, w: &Worldmaking.Maker, store: [u8]) -> bool {
+  StorePaths.set_root(at = address(m.room.joined([store, "\0"])))
+  if ContentStore.enter(create = true) == .unlocked { return wrong("the store cannot be joined") }
+  for image in w.images.used() {
+    let name = image.digest[0..32] else { return wrong("an image has no digest") }
+    if ContentStore.put(name = name, bytes = image.bytes) != .good { return wrong("an image cannot be kept") }
+  }
+  let program = w.made.staged
+  let at = address(program)
+  if FramePrograms.stage_of(program = at, i = 2) != 3 or w.lowered.count != 3 {
+    return wrong("the program has not the three stages of the world")
+  }
+  let rows = FramePrograms.rows_at(program = at)
+  let count = load(u32, at + (rows - 4))
+  let bytes = program[rows..] else { return wrong("the program is cut") }
+  let plan = stack(Plan.Plan)
+  if not Plan.of_stages(program = program, count = count, rows = bytes, plan = &plan) {
+    return wrong("the program has too many rows")
+  }
+  if not Pool.init(bytes = 1 << 24) { return wrong("there is no room for code") }
+  let handle = stack([u64; 1])
+  if Map.map(plan = &plan, out = address(handle)) != .none { return wrong("the images are not mapped") }
+  let mapping = ptr(handle[0])
+  let stages = stack([ptr; 3])
+  for row in 0u32..3 {
+    stages[row] = Map.export_address(mapping = mapping, code = row, ordinal = 0)
+    if stages[row] == null { return wrong("an image of a stage exports no function") }
+  }
+  say_sizes(&w, program)
+  // The interpreter takes its room from here, anew for each stage.
+  let from = stack(Arenas.Arena)
+  if not from.open(by = &m.system, first = 1 << 22) { return wrong("the system gives no memory") }
+  return drawn(&w, &from, stages[kernel_row], stages[vertex_row], stages[pixel_row])
+}
+
+// Says how large each image is that a row of [program] names.
+positional fn say_sizes(w: &Worldmaking.Maker, program: [u8]) {
+  for nth in 0u32..64 {
+    let at = FramePrograms.image_at(program = address(program), length = length(program), nth = nth)
+    if at == null { return }
+    let digest = view_from_pointer([u8], at, 32)
+    for image in w.images.used() {
+      if image.digest != digest { continue }
+      Console.write("an image of a stage: ")
+      Console.write_number(length(image.bytes))
+      Console.write(" bytes\n")
+    }
+  }
+}
+
+// Has [memory] begin with what every stage is given, its addresses counted from [from]. The word at byte 20, where the
+// next kernel's results begin (`spec/frame.md` §3), is 0 for the kernel and [elements] behind it.
+positional fn set_frame(memory: &[u8; memory_bytes], from: u64) {
+  set(memory, frame_at + 8, raw(float32(0.5)))
+  set(memory, frame_at + 12, raw(float32(8.0)))
+  set(memory, frame_at + 16, raw(float32(8.0)))
+  if let part = &memory[24..32] { store(u64, part, wrap(from + shown_from)) }
+  if let part = &memory[32..40] { store(u64, part, wrap(from + words_from)) }
+  // The phase is a `fixed64`, its low word first. Both ticks have the same.
+  for k in 0u32..8 { set(memory, shown_from + 8 * k, 16384) }
+}
+
+positional fn set(memory: &[u8; memory_bytes], at: u32, bits: u32) {
+  let part = &memory[at..at + 4] else { return }
+  store(u32, part, bits)
+}
+
+positional fn word(memory: &[u8; memory_bytes], at: u32) -> u32 {
+  let part = &memory[at..at + 4] else { return 0 }
+  return load(u32, part)
+}
+
+// The inputs of the pixels of the line [y], which the trial makes itself: the coordinate, a colour and a number that are
+// as the outputs of the vertex.
+positional fn set_inputs(memory: &[u8; memory_bytes], y: u32) {
+  for k in 0..side {
+    let at = inputs_from + k * corner_bytes
+    set(memory, at, raw(float32(k) + 0.5))
+    set(memory, at + 4, raw(float32(y) + 0.5))
+    set(memory, at + 8, raw(float32(0.5)))
+    set(memory, at + 12, raw(float32(1.0)))
+    set(memory, at + 16, raw(float32(k) * 0.125))
+    set(memory, at + 20, raw(float32(y) * 0.125))
+    set(memory, at + 24, raw(float32(0.25)))
+    set(memory, at + 32, 2)
+  }
+}
+
+// Runs the steps of the stage [row] in the interpreter over [memory] with the four numbers [given].
+positional fn interpreted(
+  w: &Worldmaking.Maker,
+  from: &Arenas.Arena,
+  row: u32,
+  memory: &[u8; memory_bytes],
+  given: [u64; 4],
+) -> bool {
+  let one = w.lowered.get(row) else { return false }
+  from.reset(0)
+  let r = stack(Interpreter.Run)
+  r.module = one.module
+  r.memory = memory
+  r.base = base
+  r.left = 1 << 24
+  if not Interpreter.open(r = &r, from = &from.source) { return false }
+  let symbol = Pir.find(of = &r.module, name = one.name) else { return false }
+  let at = first_position(for f in r.module.functions.used() where f.name == symbol) else { return false }
+  let own = r.arguments(4, &from.source) else { return false }
+  for k in 0..4 { own[k] = u128(given[k]) else { return false } }
+  return r.enter(u32(at), &from.source) == .none and r.go(&from.source) == .done
+}
+
+// Whether both memories hold the same bytes, but for the two addresses of the frame.
+positional fn same(made: &[u8; memory_bytes], meant: &[u8; memory_bytes]) -> bool {
+  return all(for k in 0..memory_bytes { (k >= 24 and k < 40) or made[k] == meant[k] })
+}
+
+// Draws with the machine code and with the interpreter, one stage after the other, and holds them against each other
+// and against what a few words have to be.
+positional fn drawn(w: &Worldmaking.Maker, from: &Arenas.Arena, kernel: ptr, vertex: ptr, pixels: ptr) -> bool {
+  let made = stack([u8; memory_bytes])
+  let meant = stack([u8; memory_bytes])
+  set_frame(made, u64(address(made)))
+  set_frame(meant, base)
+  // Each stage is interpreted first: machine code holds no address to the memory it is lent, so steps that leave it have
+  // to stop in the interpreter before the code of the same steps runs.
+  let frame = address(made)
+  if not interpreted(&w, &from, kernel_row, meant, [base, 0, u64(elements), base + words_from]) {
+    return wrong("the interpreter does not run the kernel")
+  }
+  run_kernel(at = kernel, frame = frame, first = 0, count = elements, out = frame + u64(words_from))
+  if not same(made, meant) { return wrong("the kernel gives other bytes than the interpreter") }
+  // `round` takes ties to the even number: 1.5 is 2 and 4.5 is 4.
+  let dots = stack([float32(0.25), float32(2.625), float32(3.0), float32(4.375)])
+  for k in 0..elements {
+    if word(made, words_from + 4 * k) != raw(dots[k]) { return wrong("an element of the kernel is off") }
+  }
+  set(made, frame_at + 20, elements)
+  set(meant, frame_at + 20, elements)
+  for nth in 0u32..3 {
+    let to = corners_from + nth * corner_bytes
+    if not interpreted(&w, &from, vertex_row, meant, [base, u64(nth), 0, base + to]) {
+      return wrong("the interpreter does not run the vertex")
+    }
+    run_vertex(at = vertex, frame = frame, vertex = nth, instance = 0, out = frame + u64(to))
+    if not same(made, meant) { return wrong("a vertex gives other bytes than the interpreter") }
+    if word(made, to + 32) != nth { return wrong("a vertex gives not its number") }
+    if word(made, to + 20) != raw(dots[nth]) { return wrong("a vertex reads not its element of the kernel") }
+  }
+  for y in 0..side {
+    set_inputs(made, y)
+    set_inputs(meant, y)
+    if not interpreted(&w, &from, pixel_row, meant, [base, base + inputs_from, base + results_from, u64(side)]) {
+      return wrong("the interpreter does not run the fragment")
+    }
+    run_pixels(
+      at = pixels,
+      frame = frame,
+      given = frame + u64(inputs_from),
+      out = frame + u64(results_from),
+      count = side,
+    )
+    if not same(made, meant) { return wrong("a line of pixels has other bytes than the interpreter") }
+    for k in 0..side {
+      let at = results_from + k * result_bytes
+      let is_kept = word(made, at + 20) != 0
+      // The colour of a pixel goes by its column, and the left quarter is discarded.
+      if k < 2 and is_kept { return wrong("a pixel that was discarded is kept") }
+      if k >= 2 and not is_kept { return wrong("a pixel is not kept") }
+      // The depth is the one that the fragment gives, which lies behind the triangle. A pixel that is not kept has none:
+      // no card reads it.
+      if is_kept and word(made, at + 16) != raw(float32(y) * 0.03125) { return wrong("a pixel has not its own depth") }
+    }
+    if word(made, results_from + 3 * result_bytes) == word(made, results_from + 5 * result_bytes) {
+      return wrong("two pixels of a line have one colour")
+    }
+  }
+  return true
+}

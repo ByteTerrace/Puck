@@ -1526,8 +1526,8 @@ positional fn nested_names(c: &Writing.Writer, node: u32) -> u32 depth Desks.mos
   return names
 }
 
-// The node of the value that the [arm] of a `match` gives, or [nowhere].
-positional fn value_of_arm(c: &Writing.Writer, arm: u32) -> u32 {
+/// The node of the value that the [arm] of a `match` gives, or [nowhere].
+export positional fn value_of_arm(c: &Writing.Writer, arm: u32) -> u32 {
   let body = c.s.part(arm, sat(c.s.count(arm) - 1))
   let last = c.s.part(body, sat(c.s.count(body) - 1))
   // A `match` can end an arm as it is.

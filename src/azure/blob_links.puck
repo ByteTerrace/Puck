@@ -11,6 +11,7 @@
 raw module BlobLinks
 import Base64
 import Credentials
+import Dates
 import Durations
 import Hmac
 import HttpRequests
@@ -20,6 +21,7 @@ import Lists
 import Secrets
 import Texts
 import TimeTexts
+import TimesOfDay
 import Urls
 import Uuids
 
@@ -35,7 +37,7 @@ const delete = 127
 
 // The signature of [text] under [key], both in Base64. What lies in the memory of the job is wiped with it.
 positional fn mac(j: &Jobs.Job, key: Secrets.Secret, text: [u8]) -> Secrets.Secret {
-  let own = Base64.decode(text = Secrets.reveal(key), to = &j.room.zeros(key.count), form = .plain) else ""
+  let own = Base64.decode(text = Secrets.disclosed(key), to = &j.room.zeros(key.count), form = .plain) else ""
   if own == "" { return Secrets.Secret() }
   let made = stack([u8; Hmac.mac_bytes])
   Hmac.mac_revealed(own, text, &made)
@@ -65,7 +67,7 @@ export positional fn sas(
 ) -> bool {
   j.clear()
   to = Credentials.Credential()
-  let r = stack(Texts.Cursor(rest = Secrets.reveal(signature)))
+  let r = stack(Texts.Cursor(rest = Secrets.disclosed(signature)))
   let _ = r.consume_prefix("?")
   if not is_signature(r.rest) {
     return j.fail(.wrong, ["a link: behind its `?` there have to be a `sig` and nothing foreign"])
@@ -137,7 +139,7 @@ fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u
   let handed = &view_from_pointer(&[Handed], own, 1)[0]
   let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
   let url = asked.message.url
-  let text = Secrets.reveal(handed.signature)
+  let text = Secrets.disclosed(handed.signature)
   // A second try finds it there already. Elsewhere in the address it would be the name of something.
   if not Texts.ends_with(text = url, end = text) {
     asked.message.url = j.room.joined([url, if Texts.find(text = url, part = "?") == none then "?" else "&", text])
@@ -153,19 +155,48 @@ fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u
       grant = grant,
     )
   }
-  let token = j.room.joined(["Bearer ", Secrets.reveal(Credentials.grant_at(grant)[0].value)])
+  let token = j.room.joined(["Bearer ", Secrets.disclosed(Credentials.grant_at(grant)[0].value)])
   Credentials.put_header(&j, &asked, "Authorization", token)
   if j.room.short { let _ = j.short() return 0 }
   return 1
 }
 
+// Azure Storage SAS `se` allows RFC 3339, date-only `YYYY-MM-DD` (midnight UTC), and minute-precision
+// `YYYY-MM-DDThh:mmZ` or `YYYY-MM-DDThh:mm±hh:mm`.
+positional fn sas_time(text: [u8]) -> Instants.Instant? {
+  if let at = TimeTexts.read_rfc3339(text = text) { return at }
+  if let day = TimeTexts.read_date(text = text) { return Instants.at_utc(day, TimesOfDay.TimeOfDay()) }
+  let len = length(text)
+  if len != 17 and len != 22 { return none }
+  let zone = text[16] else { return none }
+  if (len == 17 and zone != 'Z' and zone != 'z') or (len == 22 and zone != '+' and zone != '-') { return none }
+  let full = stack([u8; 25])
+  for i in 0..16 { full[i] = text[i] else { return none } }
+  full[16] = ':'
+  full[17] = '0'
+  full[18] = '0'
+  for i in 16..len { full[i + 3] = text[i] else { return none } }
+  return TimeTexts.read_rfc3339(text = full[0..len + 3])
+}
+
+example {
+  let day = Dates.date(year = 2027, month = 1, day = 1) else { return false }
+  sas_time("2027-01-01") == Instants.at_utc(day, TimesOfDay.TimeOfDay())
+  sas_time("2027-01-01T12:30Z") == TimeTexts.read_rfc3339(text = "2027-01-01T12:30:00Z")
+  sas_time("2027-01-01T12:30+02:00") == TimeTexts.read_rfc3339(text = "2027-01-01T10:30:00Z")
+  sas_time("2027-01-01T12:30:45.5Z") == TimeTexts.read_rfc3339(text = "2027-01-01T12:30:45.5Z")
+  for bad in stack(["", "2027-01-01T12:30", "2027-01-01T25:00Z", "2027-01-01 12:30Z", "2027-02-29"]) {
+    sas_time(bad) == none
+  }
+}
+
 /// Whether [who] is a link whose end is over by the clock of [j]. The service says so in words that nobody knows.
 export positional fn is_over(j: &Jobs.Job, who: &Credentials.Credential) -> bool {
   if who.applies != u64(address(apply_signature)) { return false }
-  let signature = Secrets.reveal(view_from_pointer(&[Handed], ptr(who.own), 1)[0].signature)
+  let signature = Secrets.disclosed(view_from_pointer(&[Handed], ptr(who.own), 1)[0].signature)
   let end = Urls.value_of(pairs = signature, name = "se") else { return false }
   let text = Urls.decode(text = end, form = false, to = &j.room.zeros(length(end))) else { return false }
-  let when = TimeTexts.read_rfc3339(text = text) else { return false }
+  let when = sas_time(text) else { return false }
   return not j.now().is_before(when)
 }
 
@@ -420,7 +451,7 @@ export positional fn sign(j: &Jobs.Job, at: &Place, t: &Terms, d: &DelegationKey
   put(&j, &all, "rsce", t.content_encoding)
   put(&j, &all, "rscl", t.content_language)
   put(&j, &all, "rsct", t.content_type)
-  put(&j, &all, "sig", Secrets.reveal(signature))
+  put(&j, &all, "sig", Secrets.disclosed(signature))
   if j.room.short {
     let _ = j.short()
     return Secrets.Secret()

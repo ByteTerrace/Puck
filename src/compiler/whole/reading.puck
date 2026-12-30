@@ -5,6 +5,10 @@
 ///
 /// Whatever is wrong with one function is told there, and the next one is read as if nothing was. Each item is read
 /// once, so it costs as much as the source is long, and what the code of constants takes to run.
+///
+/// Somebody can end a reading ([Crews.Watch]). It asks in front of each item, and of each function that is read, summed
+/// up or proved. What a constant runs, the reading of all tests of a module and the walks over a whole module between
+/// these go to their end first.
 module Reading
 import Traces
 import Answering
@@ -119,7 +123,8 @@ export struct Given {
   digits: &[u64]
 }
 
-/// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory.
+/// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory, or
+/// if somebody ended the work of [Given.crew]. Then [to] is good for nothing but [close].
 export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not to.kept.open(by = &by, first = first_bytes) { return false }
   if not to.code.open(by = &by, first = first_bytes) { return false }
@@ -174,7 +179,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   let items = Ordering.all(&c)
   if length(given.before) > 0 { c.older = Predecessor.read(&c.s, given.before) }
   to.machine.begin(c.s.desk.types, c.s.others, c.s.here, &by)
-  ordered(&c, &to.machine, &to.proving, items)
+  if not ordered(&c, &to.machine, &to.proving, items, given.crew) { return false }
   // What answers another world stands behind a signature, so all of those are known.
   Answering.place(&c)
   Formerly.all(&c)
@@ -203,6 +208,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
       &c.s.book,
       &to.work,
       given.effort,
+      given.crew,
     ) {
       return false
     }
@@ -221,8 +227,8 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
     if not Dividing.bodies(&c, given.crew, &by, given.cache, to.stamp, given.turn) { return false }
-  } else {
-    Establishing.bodies(&to.proving, &c, given.cache, to.stamp, given.turn)
+  } else if not Establishing.bodies(&to.proving, &c, given.cache, to.stamp, given.turn, given.crew) {
+    return false
   }
   Shading.all(&c)
   Cycles.all(&c)
@@ -354,7 +360,9 @@ positional fn bodies(
   for k in 0..c.s.m.functions.count {
     let f = c.s.m.functions.get(k) else { break }
     if f.state != .begun or f.node == nowhere or f.role == .test { continue }
-    if f.role != .plain or f.first != nowhere { read_body(&c, &machine, k) }
+    if f.role == .plain and f.first == nowhere { continue }
+    if not Crews.goes_on(crew) { return false }
+    read_body(&c, &machine, k)
   }
   for k in 0..c.s.m.functions.count {
     let f = c.s.m.functions.get(k) else { break }
@@ -367,20 +375,24 @@ positional fn bodies(
   return Spreading.all(&c, todo.used(), crew, &by, &stopped)
 }
 
-// Reads each item behind what it names, and then what stands behind all of them.
+// Reads each item behind what it names, and then what stands behind all of them. Returns `false` if somebody ended
+// that.
 positional fn ordered(
   c: &Writing.Writer,
   machine: &Machines.Machine,
   proving: &Establishing.Provers,
   items: [Ordering.Item],
-) {
+  crew: Crews.Crew,
+) -> bool {
   for item in items {
+    if not Crews.goes_on(crew) { return false }
     worked_out(&c, &machine, item)
     Establishing.constants(&proving, &c)
   }
   fed(&c, &machine)
   Establishing.constants(&proving, &c)
   Scripting.look(&c)
+  return true
 }
 
 // Whatever is broken was told, or it would only be missed by those who use it. This is what finds a mistake that the
@@ -558,12 +570,14 @@ export positional fn close(to: &Read) {
 }
 
 /// Reads the tests of the module [to], or with [lines_only] no other ones than its `identity` blocks. They can use
-/// modules that use this one, so all [others] have to be read by then. [digits] is what [Given.digits] was.
+/// modules that use this one, so all [others] have to be read by then. [digits] is what [Given.digits] was. Returns
+/// `false` as [all] does, where [crew] is the one whose work somebody can end.
 export positional fn tests(
   to: &Read,
   others: &[Modules.Shown],
   lines_only: bool,
   digits: &[u64],
+  crew: Crews.Crew,
   by: &Pages.System,
 ) -> bool {
   if to.is_too_deep { return true }
@@ -579,7 +593,7 @@ export positional fn tests(
   // Tests and their blocks are added after the module's summaries have been checked.
   if not Auditing.check_instances(c.s.desk.types, &c.s.m, first, &c.s.tree, &c.s.book, &to.work) { return false }
   Establishing.constants(&to.proving, &c)
-  Establishing.tests(&to.proving, &c)
+  if not Establishing.tests(&to.proving, &c, crew) { return false }
   keep_digits(&c)
   let tree = &c.s.tree
   let types = &c.s.desk.types[0] else { return false }

@@ -1,0 +1,8 @@
+/// `wrap` and `sat` are for integers. An end of `float32` is a float like every other, and no number of it is 0.
+module WrappedFloatEnds
+
+fn wrapped() -> float32 { return wrap(greatest(float32)) }  // says T019 "`wrap` and `sat` need an integer here"
+fn saturated() -> float32 { return sat(least(float32)) }  // says T019 "`wrap` and `sat` need an integer here"
+
+// A number past the greatest `float32` has no nearest one, so no help says to convert it.
+fn past() -> float32 { return 1000000000000000000000000000000000000000000 }  // says T002 "is outside the range"

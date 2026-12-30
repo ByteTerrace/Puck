@@ -14,7 +14,6 @@
 /// may not do something may not do it a second later either. This is the one rule for all services, and its numbers are
 /// those of `RetryOptions` and `DelayStrategy` in Azure.Core.
 module HttpRequests
-import Durations
 import Http
 import HttpMessages
 import Instants
@@ -23,6 +22,7 @@ import Lists
 import Surroundings
 import Texts
 import TimeTexts
+import TimesOfDay
 import Urls
 
 // Milliseconds.
@@ -180,17 +180,26 @@ export positional fn is_retryable(status: u32, why: Jobs.Why) -> bool {
   return why == .unreachable or why == .late
 }
 
-/// Returns the milliseconds that [response] asks to wait, or `none` if it does not say.
+// Parses a decimal delay of one or more digits, saturating counts that exceed u64.
+positional fn parse_delay(text: [u8]) -> u64? {
+  if text == "" { return none }
+  if let count = Texts.parse_digits(text = text) { return u64(min(count, greatest(u64))) }
+  return if all(for c in text { Texts.is_digit(c = c) }) then greatest(u64) else none
+}
+
+/// Returns the milliseconds [response] asks to wait, or `none` without a readable delay. A past date gives zero. A
+/// future date rounds up to the next millisecond. A delay too large for u64 milliseconds gives the largest u64.
 export positional fn retry_after(response: &Response, now: Instants.Instant) -> u64? {
   for name in stack(["retry-after-ms", "x-ms-retry-after-ms"]) {
-    if let some = Texts.parse_u64(text = header(&response, name)) { return some }
+    if let some = parse_delay(header(&response, name)) { return some }
   }
   let text = header(&response, "retry-after")
-  if text == "" { return none }
-  if let seconds = Texts.parse_u64(text = text) { return sat(seconds * second) }
-  let at = TimeTexts.read_http(text = text) else { return none }
-  if at.is_before(now) { return 0 }
-  return (at.since(now) else Durations.longest).whole_milliseconds()
+  if let seconds = parse_delay(text) { return sat(seconds * second) }
+  let at = TimeTexts.read_http(text = text, now = now) else { return none }
+  if at.second <= now.second { return 0 }
+  // HTTP gives whole seconds. Subtract only completed milliseconds so the next try cannot be early.
+  let elapsed = now.nanosecond / (TimesOfDay.nanoseconds_of_second / second)
+  return (at.second - now.second) * second - elapsed
 }
 
 example {
@@ -205,6 +214,32 @@ example {
   retry_after(&response, there) == none
   headers[0] = Http.Header(name = "x-ms-retry-after-ms", value = "20")
   retry_after(&response, there) == 20
+}
+
+example {
+  let headers = stack([Http.Header(name = "Retry-After", value = "Fri, 31 Dec 9999 23:59:59 GMT")])
+  let response = stack(Response(status = 503, headers = headers))
+  retry_after(&response, Instants.from_unix(0)) == Instants.last_unix * 1000
+  headers[0].value = "Thu, 01 Jan 1970 00:00:01 GMT"
+  retry_after(&response, Instants.from_unix_nanoseconds(999999999)) == 1
+  retry_after(&response, Instants.from_unix_nanoseconds(1000000)) == 999
+}
+
+example {
+  let headers = stack([Http.Header(name = "Retry-After", value = "007")])
+  let response = stack(Response(status = 503, headers = headers))
+  let now = Instants.from_unix(0)
+  retry_after(&response, now) == 7000
+  headers[0].value = "000"
+  retry_after(&response, now) == 0
+  headers[0].value = "9999999999999999999999999999999999999999"
+  retry_after(&response, now) == greatest(u64)
+  headers[0].value = "9999999999999999999999999999999999999999x"
+  retry_after(&response, now) == none
+  headers[0] = Http.Header(name = "retry-after-ms", value = "0050")
+  retry_after(&response, now) == 50
+  headers[0].value = "9999999999999999999999999999999999999999"
+  retry_after(&response, now) == greatest(u64)
 }
 
 // The longest that anybody waits between two tries.

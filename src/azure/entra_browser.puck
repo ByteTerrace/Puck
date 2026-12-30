@@ -59,7 +59,7 @@ positional fn address_of(
 ) -> [u8] {
   let query = stack(Lists.List(u8))
   let challenge = stack([u8; challenge_letters])
-  Pkce.challenge(Secrets.reveal(a.verifier), &challenge)
+  Pkce.challenge(Secrets.disclosed(a.verifier), &challenge)
   let pairs: [[u8]] = stack([
     "client_id",
     s.app.client,
@@ -140,7 +140,7 @@ positional fn take_answer(
   EntraTokens.put(&j, &form, "grant_type", "authorization_code")
   EntraTokens.put(&j, &form, "code", code)
   EntraTokens.put(&j, &form, "redirect_uri", a.redirect)
-  EntraTokens.put(&j, &form, "code_verifier", Secrets.reveal(a.verifier))
+  EntraTokens.put(&j, &form, "code_verifier", Secrets.disclosed(a.verifier))
   return EntraTokens.ask(&j, &s, &want, &form, EntraTokens.user_scope(&j, want.scope), a.nonce, &to)
 }
 
@@ -193,7 +193,7 @@ positional fn leave(j: &Jobs.Job, s: &EntraTokens.Setup, want: &Credentials.Want
       scope = want.scope,
       state = a.state,
       nonce = a.nonce,
-      verifier = Secrets.reveal(a.verifier),
+      verifier = Secrets.disclosed(a.verifier),
     ),
     indent = 0,
     more = &j.room,

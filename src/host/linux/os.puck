@@ -646,7 +646,9 @@ export fn working_directory(to: &[u8; path_room]) -> [u8]? {
 export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   let value = sys_getenv(name = name)
   if value == null or load(u8, value) == 0 { return none }
-  let text = Bytes.borrow_c_string(p = value)
+  // The length is asked with one byte more than fits, so a value that is too long is told and none comes cut.
+  let n = Bytes.c_string_length(text = value, limit = min(length(to), Views.most - 1) + 1)
+  let text = view_from_pointer([u8], value, n)
   Views.copy(to = to, from = text) else { return none }
   return to[0..length(text)]
 }

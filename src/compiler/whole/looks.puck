@@ -1,0 +1,586 @@
+/// What an editor's server knows a program by: the last whole check of it, which stays open. It says all that is wrong,
+/// what each name stands for, and what an expression is worth.
+///
+///     let h = &view_from_pointer(&[Looks.Held], arena.take(size(Looks.Held)), 1)[0]
+///     if not Looks.open(&h, &m.system) { return false }
+///     for one in files { Looks.add(&h, one.path, one.file, one.is_asked) }      // each a [Files.File] that was read
+///     let watch = stack(Crews.Watch())                 // any thread may call `Crews.end(&watch)`
+///     if Looks.hold(&h, Commands.deep_crew(&m), cache, &watch) == .whole { .. Looks.messages(&h) .. }
+///     Looks.close(&h)
+///
+/// It reads the program as `puckc check` does ([Sourcing]), worlds and nodes too ([Worldmaking]), and says the same in
+/// the same order. What only a run of the blocks finds, or the making of code, is not among it ([Examining]): a failed
+/// `example`, a line with `=>` that does not hold, a broken rule. And a world is held against its modules where nothing
+/// is wrong with these. `puckc check` holds it only where every block passed as well, so with a failed block this says
+/// more.
+///
+/// **A check that was ended says nothing.** [hold] is the one that says how it came out, and only behind [Came.whole]
+/// is there anything to ask. So nothing that was left out can be taken for right.
+///
+/// While somebody types, [look] checks one text against a check that is there, and what comes of it is asked the same
+/// questions. It says less than a check of all, so what it finds right is only ready for that.
+///
+/// One thread at a time asks [names] and [worth], which work something out. All others only read, and while they do
+/// another `Held` can be checked beside this one.
+///
+/// It takes the memory of the whole program, read and proved, until [close], and while worlds are held against their
+/// modules nearly as much again. [names] costs a few walks over a module, once. [worth] costs each time a walk over the
+/// nodes of the module and the proof of one function.
+raw module Looks
+import Arenas
+import Bounds
+import BuildCaches
+import Core
+import Crews
+import Effort
+import Establishing
+import Files
+import Lists
+import Modules
+import NameTable
+import Pages
+import Phrasing
+import Proven
+import Purposes
+import Reading
+import Said
+import Sourcing
+import Subjects
+import Supplies
+import Typing
+import Worldmaking
+
+const nowhere: u32 = Core.nowhere
+
+// The addresses that each arena here begins with.
+const first_bytes: u64 = 1 << 24
+
+/// How a check came out.
+export enum Came: u8 {
+  nothing = 0    /// There was none yet.
+  whole = 1      /// It came to its end, and whatever is wrong is among [messages] and [unplaced].
+  gave_way = 2   /// Somebody ended it.
+  failed = 3     /// It could not come to its end, for want of memory or for what [unplaced] says.
+  /// Of a [look] that the text takes more than its program has, and only [hold] can say what is wrong with it.
+  needs_whole = 4
+}
+
+/// What is wrong at a place of the source at [path], or only worth a remark. The runs of [said] lie in [words], and its
+/// edits in [edits] ([Excerpts.mends]).
+export struct Message {
+  path: [u8] = ""
+  said: Said.Mistake
+  words: [u8] = ""
+  edits: [Said.Edit] = []
+  is_remark: bool = false
+}
+
+/// A module or an interface of the program.
+export struct Part {
+  name: [u8] = ""
+  path: [u8] = ""        /// Of its file, or nothing where only its name is known.
+  file: u64 = 0          /// The address of its [Files.File], or 0 there,
+  node: u32 = 0          /// and its node in the tree of that.
+  is_interface: bool = false
+  is_asked: bool = false  /// Whether it was given to be checked,
+  is_read: bool = false  /// and whether it was read at all, since something names it.
+}
+
+/// What an expression, or the name of a constant, was found to be: the bytes of it, its type as a source writes it, or
+/// nothing for a number without one, and between which numbers it lies, as `0..=50` or `7`, or nothing where no more is
+/// known than the type says.
+export struct Worth { is_there: bool = false start: u32 = 0 end: u32 = 0 type: [u8] = "" range: [u8] = "" }
+
+/// A file that was added.
+export struct Lent {
+  path: [u8] = "" file: u64 = 0 is_asked: bool = false
+  has_plan: bool = false      // Whether it declares a world or a node.
+}
+
+/// The names of a module, once somebody asked.
+export struct Known { is_known: bool = false lines: [NameTable.Line] = [] }
+
+/// A program and its last whole check. It is large and stays where it is while it is open. It lies in memory of an
+/// arena, zeroed, since what it holds leads back to it.
+export struct Held {
+  by: ptr
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  program: Sourcing.Program
+  lent: Lists.List(Lent)
+  came: Came
+  holds_plans: bool             // Whether the worlds and nodes were held against their modules.
+  messages: Lists.List(Message)
+  unplaced: [u8]
+  known: &[Known]               // By the units of the program.
+}
+
+/// Returns `false` if the system gives no memory. In any case [close] has to follow. [by] has to stay until then.
+export positional fn open(h: &Held, by: &Pages.System) -> bool {
+  h.by = address(by)
+  h.program.lends_files = true
+  // Zeroed memory has none of the defaults of a struct, and checks that may do no work would leave all unjudged.
+  h.program.effort = Effort.Effort()
+  if not h.arena.open(by = &by, first = first_bytes) { return false }
+  h.arena.count_as(u32(Purposes.Purpose.checked))
+  h.room.open(&h.arena.source)
+  return Sourcing.open(&h.program, &by)
+}
+
+positional fn system(h: &Held) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], ptr(h.by), 1)
+}
+
+positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr(at), 1)
+}
+
+/// Takes the source at [path], which was read into the [Files.File] at the address [file]. Its modules, worlds and
+/// nodes are checked if [is_asked], and else read as far as others need them. The file stays the caller's, who keeps it
+/// open until [close].
+export positional fn add(h: &Held, path: [u8], file: u64, is_asked: bool) {
+  Sourcing.add_read(&h.program, path, file, is_asked)
+  if file != 0 { h.room.push(&h.lent, Lent(path = h.room.copy(path), file = file, is_asked = is_asked)) }
+}
+
+/// Has the program know that there is a module or an interface [name] somewhere, which nothing in it leads to: a
+/// message can propose it, and [parts] has it.
+export positional fn add_name(h: &Held, name: [u8], is_interface: bool) {
+  Sourcing.add_name(&h.program, name, is_interface)
+}
+
+/// Lists behind [to] the names of the files that the source at [path] takes with `file("..")`, which lie beside it.
+/// Whoever has them hands each to [put_beside] before [hold].
+export positional fn beside_names(h: &Held, path: [u8], to: &Lists.List([u8])) {
+  Sourcing.beside_names(&h.program, path, &to)
+}
+
+/// Takes a file that lies beside the source at [path], or that this names and is not there. Its [text] has to stay
+/// until [close].
+export positional fn put_beside(h: &Held, path: [u8], name: [u8], text: [u8], is_there: bool) {
+  Sourcing.put_beside(&h.program, path, name, text, is_there)
+}
+
+// ---- The check
+
+/// Checks all that was added, on the threads of [crew], until that is done or somebody ends [watch]. What [cache] has
+/// of the proofs of functions is not done again, and what is new goes there, each proof as it is done: one that was
+/// done before the end of a check is as good as any. It has to stay until [close], and [watch] until this returns. Once
+/// for each [Held], and from then on nothing may be added.
+///
+/// An end is noticed in front of the next item or function. One that comes behind the last look comes too late, and the
+/// check is whole.
+export positional fn hold(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache], watch: &Crews.Watch) -> Came {
+  if h.came != .nothing { return h.came }
+  var own = crew
+  own.watch = u64(address(watch))
+  let p = &h.program
+  let by = &system(&h)[0]
+  p.keeps_names = true
+  p.cache = cache
+  let is_read = Sourcing.read(&p, true, own, &by)
+  if not is_read { return stopped(&h, &watch, p.messages.used()) }
+  take_messages(&h, "")
+  h.unplaced = unplaced_of(&p)
+  let came = hold_plans(&h, own, cache, &watch)
+  return if came == .whole then settled(&h) else came
+}
+
+/// Checks the file at [path] as if it had the text of the [Files.File] at the address [file], against [of], which came
+/// out [Came.whole] and stays as it is. [to] is zeroed memory that nobody opened, and gets what came of it: all that is
+/// asked of a [Held] can be asked of it then, with the same numbers for the modules. [close] has to follow, before that
+/// of [of].
+///
+/// It reads the modules of this file and those that lead to it from its tests, and nothing else. So it says nothing of
+/// worlds and nodes, for which [is_right] is `false`, nor of the modules that name the file. A text without a mistake
+/// here can have one that only [hold] finds: what other modules learned of where views lie is taken as it was with the
+/// old text ([Sourcing.lend]).
+export positional fn look(
+  to: &Held,
+  of: &Held,
+  path: [u8],
+  file: u64,
+  crew: Crews.Crew,
+  cache: &[BuildCaches.Cache],
+  watch: &Crews.Watch,
+) -> Came {
+  if to.came != .nothing { return to.came }
+  let by = &system(&of)[0]
+  to.by = of.by
+  if not to.arena.open(by = &by, first = first_bytes) { return ends(&to, .failed, "") }
+  to.arena.count_as(u32(Purposes.Purpose.checked))
+  to.room.open(&to.arena.source)
+  if of.came != .whole or file == 0 { return ends(&to, .needs_whole, "") }
+  let p = &to.program
+  let lending = Sourcing.lend(&p, &of.program, path, file, &by)
+  if lending == .others { return ends(&to, .needs_whole, "") }
+  if lending == .no_memory { return ends(&to, .failed, "out of memory looking at a text\n") }
+  let tree = &file_at(file)[0].tree
+  let has_plan = any(for node in 0..u32(length(tree.nodes)) { tree.kind(node) == .World or tree.kind(node) == .Node })
+  to.room.push(&to.lent, Lent(path = to.room.copy(path), file = file, is_asked = true, has_plan = has_plan))
+  var own = crew
+  own.watch = u64(address(watch))
+  p.cache = cache
+  let is_read = Sourcing.read(&p, true, own, &by)
+  if not is_read and not Crews.goes_on(own) { return ends(&to, .gave_way, "") }
+  // Both are said of no place, so without this the text would look right.
+  if p.goes_round or p.lacks_file { return ends(&to, .needs_whole, "") }
+  if not is_read { return ends(&to, .failed, p.messages.used()) }
+  take_messages(&to, path)
+  to.unplaced = unplaced_of(&p)
+  return settled(&to)
+}
+
+// Takes what the program of [h] says of the file [path], or of all files for nothing.
+positional fn take_messages(h: &Held, path: [u8]) {
+  for one in h.program.told.used() {
+    if path != "" and one.path != path { continue }
+    h.room.push(
+      &h.messages,
+      Message(
+        path = one.path,
+        said = one.said,
+        words = one.words,
+        edits = one.all,
+        is_remark = Sourcing.is_remark(one.said),
+      ),
+    )
+  }
+}
+
+// Has [h] be whole, and ready to be asked.
+positional fn settled(h: &Held) -> Came {
+  let p = &h.program
+  h.known = h.room.zeros(p.units.count)
+  if h.room.short or p.room.short { return ends(&h, .failed, "out of memory checking the program\n") }
+  h.came = .whole
+  return .whole
+}
+
+// Has [h] say that its check came out as [how], which is not whole, for the reason [why], and nothing else.
+positional fn ends(h: &Held, how: Came, why: [u8]) -> Came {
+  h.messages.clear()
+  h.holds_plans = false
+  h.unplaced = h.room.copy(why)
+  h.came = how
+  return how
+}
+
+// Does [ends] for work that did not come to its end, for the reason [why] unless [watch] says that somebody ended it.
+positional fn stopped(h: &Held, watch: &Crews.Watch, why: [u8]) -> Came {
+  let was_ended = atomic_add(u32, address(watch.ended), 0) != 0
+  return if was_ended then ends(&h, .gave_way, "") else ends(&h, .failed, why)
+}
+
+// What [p] says of no place in a source. Where more is wrong than the messages count that is all of its text, as
+// `puckc check --json` has it.
+positional fn unplaced_of(p: &Sourcing.Program) -> [u8] {
+  let mistakes = count(for one in p.told.used() where not Sourcing.is_remark(one.said))
+  return if p.wrong > mistakes then p.messages.used() else p.notes.used()
+}
+
+// Finds which files declare a world or a node, and holds those that were asked against their modules, if nothing is
+// wrong with the program. The maker of worlds reads the sources once more, and what it says goes behind the messages.
+positional fn hold_plans(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache], watch: &Crews.Watch) -> Came {
+  let w = stack(Worldmaking.Maker)
+  w.program.lends_files = true
+  if not Worldmaking.open(&w, &system(&h)[0]) {
+    Worldmaking.close(&w)
+    return ends(&h, .failed, "out of memory checking the worlds\n")
+  }
+  for one in h.lent.used() {
+    Worldmaking.add_read(&w, one.path, file_at(one.file)[0].tree.tokens.source, one.file, one.is_asked)
+  }
+  for k in 0..h.lent.count {
+    if let one = &h.lent.used()[k] { one.has_plan = any(for said in w.declaring.used() { said.path == one.path }) }
+  }
+  var came = Came.whole
+  if h.program.wrong == 0 and any(for one in h.lent.used() { one.is_asked and one.has_plan }) {
+    for one in h.program.beside.used() {
+      Worldmaking.add_beside(&w, one.path, one.file.name, one.file.text, one.file.is_there)
+    }
+    w.program.cache = cache
+    // It says `false` for a world that is wrong as for an end. So the watch is asked, and that behind the last of it.
+    let hold = Worldmaking.declarations(&w, crew)
+    came = if hold or Crews.goes_on(crew) then take_plans(&h, &w.program) else stopped(&h, &watch, "")
+  }
+  Worldmaking.close(&w)
+  return came
+}
+
+// Takes what the reading [w] for worlds says and the program has not said, in memory of [h], since [w] goes.
+positional fn take_plans(h: &Held, w: &Sourcing.Program) -> Came {
+  let mistakes = count(for one in w.told.used() where not Sourcing.is_remark(one.said))
+  // Something without a place is that it could not be done, for want of memory or by a fault of the compiler.
+  if w.wrong > mistakes { return ends(&h, .failed, w.messages.used()) }
+  // Messages of one book have the same words, which are copied once.
+  var from: u64 = 0
+  var words: [u8] = ""
+  var edits: [Said.Edit] = []
+  for one in w.told.used() {
+    if Sourcing.has_told(&h.program, one) { continue }
+    let at = u64(address(one.words))
+    if at != from or length(words) != length(one.words) or length(edits) != length(one.all) {
+      words = h.room.copy(one.words)
+      edits = h.room.copy(one.all)
+      from = at
+    }
+    h.room.push(
+      &h.messages,
+      Message(
+        path = h.room.copy(one.path),
+        said = one.said,
+        words = words,
+        edits = edits,
+        is_remark = Sourcing.is_remark(one.said),
+      ),
+    )
+  }
+  h.holds_plans = true
+  return .whole
+}
+
+/// Gives back all memory of [h], and leaves the files open that were lent to it.
+export positional fn close(h: &Held) {
+  Sourcing.close(&h.program)
+  h.arena.close()
+}
+
+// ---- What it says
+
+/// What is wrong with the files that were asked and with what they need, in the order in which `puckc check` says it.
+/// It lasts until [close].
+export positional fn messages(h: &Held) -> [Message] { return h.messages.used() }
+
+/// What was said of no place in a source, as lines: why a check [Came.failed], a fault of the compiler itself, or what
+/// was left out for a mistake somewhere else. Of nothing there is nothing.
+export positional fn unplaced(h: &Held) -> [u8] { return h.unplaced }
+
+/// Whether the file at [path] was asked and checked to its end, with nothing wrong in it nor in what it names. For a
+/// file that nobody asked for, a world that was not held since something else is wrong, and before a check that came
+/// out [Came.whole] it is `false`, though no message says that something is wrong there.
+export positional fn is_right(h: &Held, path: [u8]) -> bool {
+  if h.came != .whole { return false }
+  let p = &h.program
+  if any(for one in h.messages.used() { one.path == path and not one.is_remark }) { return false }
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { return false }
+    if unit.path == path and not Sourcing.is_sound(&p, k) { return false }
+  }
+  for one in h.lent.used() { if one.path == path { return one.is_asked and (h.holds_plans or not one.has_plan) } }
+  return false
+}
+
+/// The modules and interfaces of the program, those too of which only the name is known, in memory of [room]. The
+/// number of each among them is what [names] and [worth] take. Worlds and nodes are none of these.
+export positional fn parts(h: &Held, room: &Supplies.Supply) -> [Part] {
+  let p = &h.program
+  let types = &Sourcing.table(&p)[0] else { return [] }
+  let all: &[Part] = room.zeros(p.units.count)
+  for k in 0..length(all) {
+    let unit = p.units.get(i64(k)) else { break }
+    all[k] = Part(
+      name = types.run(unit.name),
+      path = unit.path,
+      file = unit.file,
+      node = unit.node,
+      is_interface = unit.is_interface,
+      is_asked = unit.is_asked,
+      is_read = unit.read != 0,
+    )
+  }
+  return all
+}
+
+/// What each name in the module number [part] stands for, in the order of the text. It lasts until [close]. A name of
+/// which nobody can say has no row: one behind a mistake, or in a block of tests of a module that nobody asked for.
+export positional fn names(h: &Held, part: u32) -> [NameTable.Line] {
+  if h.came != .whole { return [] }
+  let own = &h.known[part] else { return [] }
+  if own.is_known { return own.lines }
+  own.is_known = true
+  let p = &h.program
+  let unit = p.units.get(part) else { return [] }
+  let read = &Sourcing.read_of(&p, part)[0] else { return [] }
+  let file = &Sourcing.file_of(&p, part)[0] else { return [] }
+  let tree = &file.tree
+  // What the compiler wrote behind the module is no part of the text.
+  let end = tree.tokens.token(sat(tree.node(unit.node).end - 1)).end
+  let bytes = stack(Lists.List(u8))
+  NameTable.write(&read.writer, end, &bytes, &h.room)
+  own.lines = NameTable.lines(bytes.used(), tree.tokens.source, &h.room)
+  return own.lines
+}
+
+// ---- What an expression is worth
+
+/// What is known of the smallest expression in the module number [part] that has all bytes from [start] to [end], with
+/// texts in memory of [room], or of the constant whose name stands there, also where it is declared. A name that stands
+/// for a variable has its type and no range, since nothing notes which of the values of the variable it was there. So
+/// has all of a function in which something is wrong.
+export positional fn worth(h: &Held, part: u32, start: u32, end: u32, room: &Supplies.Supply) -> Worth {
+  if h.came != .whole { return Worth() }
+  let read = &Sourcing.read_of(&h.program, part)[0] else { return Worth() }
+  let s = &read.writer.s
+  for one in names(&h, part) {
+    if one.start > start or one.end < end { continue }
+    if one.declared != 0 or one.member != "" or one.use != .reads { break }
+    let made = constant(&h, part, one, &room)
+    if made.is_there { return made }
+    break
+  }
+  if let line = declared_there(&s, start, end) { return constant(&h, part, line, &room) }
+  let node = around(&s, start, end) else { return Worth() }
+  let type = (s.notes[node] else Subjects.Noted()).type
+  let at = s.tree.span(node)
+  var made = Worth(is_there = true, start = at.start, end = at.end)
+  if let own = function_around(&s, node) {
+    // Of a function that is read for several types the last one stands there, which need not be the one that is meant.
+    if (s.m.functions.get(own) else Modules.Function()).first != nowhere { return Worth() }
+    made.range = range_text(&h, &read, own, node, type, &room)
+  }
+  made.type = room.copy(Typing.told(&s, type))
+  return made
+}
+
+// The constant whose own name has all bytes from [start] to [end], as a name that stands for it, or none.
+positional fn declared_there(s: &Subjects.Subject, start: u32, end: u32) -> NameTable.Line? {
+  for one in s.m.constants.used() {
+    if one.there != nowhere or one.node == nowhere { continue }
+    let token = s.tree.name_token(one.node) else { continue }
+    let at = s.tree.tokens.token(token)
+    if at.start > start or at.end < end { continue }
+    return NameTable.Line(start = at.start, end = at.end, use = .reads, name = s.text(one.name))
+  }
+  return none
+}
+
+// The smallest expression that has all bytes from [start] to [end] and whose type somebody noted. Of two with the same
+// bytes the inner one stands behind the other.
+positional fn around(s: &Subjects.Subject, start: u32, end: u32) -> u32? {
+  var best: u32? = none
+  var bytes = greatest(u32)
+  for node in s.node..max(s.node, s.tree.node(s.node).next) {
+    if (s.notes[node] else Subjects.Noted()).type == 0 { continue }
+    let at = s.tree.span(node)
+    let own = sat(at.end - at.start)
+    if at.start > start or at.end < end or own > bytes { continue }
+    best = node
+    bytes = own
+  }
+  return best
+}
+
+// The function that has the node [node] in its body.
+positional fn function_around(s: &Subjects.Subject, node: u32) -> u32? {
+  var best: u32? = none
+  var inner: u32 = 0
+  for k in 0..s.m.functions.count {
+    let f = s.m.functions.get(k) else { break }
+    // A version has the node of the function that it is one of, and what answers another world that of what it calls.
+    if f.node == nowhere or f.marks & .imported != .none or f.whole != nowhere or f.role == .chosen { continue }
+    if Modules.answers(f) or node < f.node or node >= s.tree.node(f.node).next { continue }
+    if best != none and f.node <= inner { continue }
+    best = k
+    inner = f.node
+  }
+  return best
+}
+
+// What the constant is worth that the name [line] in the module number [part] stands for.
+positional fn constant(h: &Held, part: u32, line: NameTable.Line, room: &Supplies.Supply) -> Worth {
+  let p = &h.program
+  let types = &Sourcing.table(&p)[0] else { return Worth() }
+  var at = part
+  if line.home != "" {
+    at = first(for k in 0..p.units.count where types.run((p.units.get(k) else Sourcing.Unit()).name) == line.home {
+      k
+    }) else {
+      return Worth()
+    }
+  }
+  let read = &Sourcing.read_of(&p, at)[0] else { return Worth() }
+  let s = &read.writer.s
+  for one in s.m.constants.used() {
+    if one.there != nowhere or one.state != .known or s.text(one.name) != line.name { continue }
+    var made = Worth(is_there = true, start = line.start, end = line.end)
+    if one.holds == .exact {
+      let digits = stack(s.m.exacts)
+      if digits.is_whole(one.exact) { made.range = bare(&room, Phrasing.text(&s, .i256, digits.end(one.exact))) }
+      return made
+    }
+    let type = if one.holds == .table then one.shown else one.type
+    made.type = room.copy(Typing.told(&s, type))
+    let is = s.row(type).is
+    if one.holds == .value and one.numbers.count == 1 and is.form == .plain and not is.kind.is_float() {
+      if let number = s.m.numbers.get(one.numbers.at) { made.range = bare(&room, Phrasing.text(&s, is.kind, number)) }
+    }
+    return made
+  }
+  return Worth()
+}
+
+// The text [said] without the backticks around it.
+positional fn bare(room: &Supplies.Supply, said: [u8]) -> [u8] {
+  let count = length(said)
+  if count >= 2 and said[0] == '`' and said[count - 1] == '`' { return room.copy(said[1..count - 1]) }
+  return room.copy(said)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  bare(&room, "`0..=50`") == "0..=50" and bare(&room, "7") == "7" and bare(&room, "`") == "`" and bare(&room, "") == ""
+}
+
+// Between which numbers the expression [node] of the type [type] lies in the function [at] of the module that [read]
+// has, if that says more than the type does.
+positional fn range_text(h: &Held, read: &Reading.Read, at: u32, node: u32, type: u32, room: &Supplies.Supply) -> [u8] {
+  let is = read.writer.s.row(type).is
+  if is.form != .plain or is.lanes != 1 or is.kind.is_float() { return "" }
+  let by = &system(&h)[0]
+  let work = stack(Arenas.Arena)
+  let provers = stack(Establishing.Provers)
+  var said: [u8] = ""
+  if work.open(by = &by, first = first_bytes) and Establishing.open(&provers, &by) {
+    work.count_as(u32(Purposes.Purpose.reading))
+    said = walked_text(&provers, &read, &work, at, node, type, &room)
+  }
+  Establishing.close(&provers)
+  work.close()
+  return said
+}
+
+// Does [range_text] with the prover [provers] and memory of [work]. Several steps can come of one node, and nothing says
+// which of them the author means. So it is the least range that has all of those that are of this type, and one of these
+// it is.
+positional fn walked_text(
+  provers: &Establishing.Provers,
+  read: &Reading.Read,
+  work: &Arenas.Arena,
+  at: u32,
+  node: u32,
+  type: u32,
+  room: &Supplies.Supply,
+) -> [u8] {
+  let s = &read.writer.s
+  let body = stack(Core.Body)
+  let facts = stack(Proven.Facts)
+  if not Establishing.knows(&provers, &read.writer, at, &work.source, &body, &facts) { return "" }
+  let row = s.row(type)
+  let kind = row.is.kind
+  var found = Bounds.nothing
+  for k in 0..u32(length(body.steps)) {
+    let step = body.step(k)
+    if step.node != node or step.value == nowhere or step.count != 1 or not facts.is_reached(k) { continue }
+    if s.row(body.value(step.value).type).same != row.same { continue }
+    let own = facts.range(step.value) else { return "" }
+    found = found.join(Phrasing.in_steps(&s, &body, step.value, own, kind))
+  }
+  // What is loose can lie outside of its type, and is cut or refused before anybody reads it as one of that.
+  let said = found.meet(Bounds.full(kind))
+  if said.is_empty() or s.limits(type).within(said) { return "" }
+  return bare(&room, Phrasing.shown(&s, kind, said))
+}

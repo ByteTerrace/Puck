@@ -231,9 +231,8 @@ positional fn read_options(m: &Shell.Shell, typed: &CommandLines.Parsed, o: &Opt
   o.has_replay = CommandLines.given(&typed, CommandLine.opt_replay)
   o.has_given = length(typed.forwarded) != 0
   for word in typed.forwarded { m.room.push_all(&o.given, m.room.joined([word, "\0"])) }
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
-  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+  let one = stack(CommandLines.items(&typed))
+  while one.next() bound CommandLines.most_words {
     if one.is_operand {
       let path = Shell.Path(text = m.room.copy(one.value))
       m.room.push(&o.words, path)
@@ -347,8 +346,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
   let sources = stack(Lists.List(Assembling.Source))
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, r.home, Systems.own, &paths)
-  if Assembling.gather(&m, paths.used(), &sources)
-      and make(&program, &m, sources.used(), true) == (m.read(r.host) else "") {
+  if Assembling.gather(&m, paths.used(), &sources) and make(&program, &m, sources.used()) == (m.read(r.host) else "") {
     w.find_program(&program)
   } else {
     Shell.warn("puckc: the host comes out otherwise now, so its functions have no names here\n")
@@ -398,7 +396,6 @@ positional fn answer_plans(m: &Shell.Shell, w: &Work, sources: [Assembling.Sourc
         target = .x64_wide,
         windows = Systems.own == .windows,
         crew = Commands.deep_crew(&m),
-        polishes = true,
         maps = true,
       ),
     )
@@ -432,9 +429,8 @@ positional fn put_scheduler(m: &Shell.Shell, w: &Worldmaking.Maker, name: [u8], 
 // A program that was made here with what its steps say of where they come from.
 struct Program { h: Making.Making map: CodeMaps.Map name: [u8] is_open: bool is_made: bool }
 
-// Makes the program of [sources] and returns its file, or nothing once it said why there is none. It goes through the
-// passes if [polishes] says so.
-positional fn make(p: &Program, m: &Shell.Shell, sources: [Assembling.Source], polishes: bool) -> [u8] {
+// Makes the program of [sources] and returns its file, or nothing once it said why there is none.
+positional fn make(p: &Program, m: &Shell.Shell, sources: [Assembling.Source]) -> [u8] {
   let h = &p.h
   if not Making.open(&h, &m.system) {
     let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
@@ -446,7 +442,6 @@ positional fn make(p: &Program, m: &Shell.Shell, sources: [Assembling.Source], p
   let order = stack(Making.Order(
     target = .x64,
     windows = Systems.own == .windows,
-    polishes = polishes,
     crew = Commands.deep_crew(&m),
     tells = true,
   ))
@@ -497,7 +492,7 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
-  let file = make(&program, &m, sources.used(), true)
+  let file = make(&program, &m, sources.used())
   if file == "" { return 1 }
   if o.is_self { program.name = "puckc" }
   l.own = m.room.joined([program.name, Shell.suffix])

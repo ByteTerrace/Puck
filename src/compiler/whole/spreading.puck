@@ -84,6 +84,8 @@ fn read_some(given: ptr) -> u32 {
   let base = Made.base(&main.s.m)
   let clean = c.s.book.mark()
   while true bound most {
+    // A body that is left undone here is told of as that ([Made.Made.is_done]).
+    if not Crews.goes_on(s.crew) { break }
     let nth = atomic_add(u32, address(s.next), 1)
     let one = todo[nth] else { break }
     c.s.worked.clear()
@@ -287,8 +289,8 @@ positional fn back(c: &Writing.Writer, base: Made.Base) {
 }
 
 /// Reads the bodies [todo] of the module of [c] on the cores of [crew], which take their memory from [by], and joins
-/// what they made in the order of [todo]. Says in [stopped] where the reader stopped. Returns `false` if there is no
-/// memory.
+/// what they made in the order of [todo]. Says in [stopped] where the reader stopped. Returns `false` if a body is left
+/// undone, since there is no memory or somebody ended the work ([Crews.goes_on]).
 export positional fn all(
   c: &Writing.Writer,
   todo: [Apart],
@@ -327,7 +329,7 @@ export positional fn all(
   var is_whole = true
   for k in 0..count {
     let made = &room[k] else { break }
-    // A core without memory left its bodies undone, which is no mistake of theirs.
+    // A core without memory, or one that was ended, left its bodies undone, which is no mistake of theirs.
     if not made.is_done {
       is_whole = false
       break

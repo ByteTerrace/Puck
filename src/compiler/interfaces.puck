@@ -962,28 +962,42 @@ positional fn some_told(p: &Pens.Pen, it: Told) -> Told {
 }
 
 positional fn some_function(p: &Pens.Pen, it: Function, asked: bool, count: u32) -> Function {
-  var one = Function(
-    name = p.string(it.name),
-    signature = p.string(it.signature),
-    takes = some_of(&p, it.takes, count),
-    gives = one_of(&p, it.gives, count),
-    effect = p.byte(it.effect),
-    positional = p.flag(it.positional),
-    extra = p.flag(it.extra),
-    names = names(&p, it.names),
-    outside = p.string(it.outside),
-    facts = some_facts(&p, it.facts),
-    keeping = p.byte(it.keeping),
-    keeps = it.keeps,
-    tells = p.list(items = it.tells, each = (t) { some_told(&p, t) }),
-    asker = 0,
+  var one = some_views(
+    &p,
+    it,
+    Function(
+      name = p.string(it.name),
+      signature = p.string(it.signature),
+      takes = some_of(&p, it.takes, count),
+      gives = one_of(&p, it.gives, count),
+      effect = p.byte(it.effect),
+      positional = p.flag(it.positional),
+      extra = p.flag(it.extra),
+      names = names(&p, it.names),
+      outside = p.string(it.outside),
+      facts = it.facts,
+      keeping = it.keeping,
+      keeps = it.keeps,
+      tells = it.tells,
+      asker = 0,
+    ),
   )
-  one.keeps = p.rows(count = if one.keeping == keeps_all then 0 else one.keeping, items = it.keeps, each = (k) {
-    Kept(of = p.byte(k.of), deep = p.byte(k.deep), into = p.byte(k.into), at = p.byte(k.at))
-  })
   if asked { one.asker = p.byte(it.asker) }
   one.formula = if p.flag(it.formula != 0) then p.word(it.formula) else 0
   need(&p, one.formula <= count)
+  return one
+}
+
+// [made] with what a caller has to know of the memory that the function [it] reaches, passed: the facts that are sure
+// of it, how many views it keeps, what it tells and which views those are. They stand in the bytes in this order.
+positional fn some_views(p: &Pens.Pen, it: Function, made: Function) -> Function {
+  var one = made
+  one.facts = some_facts(&p, it.facts)
+  one.keeping = p.byte(it.keeping)
+  one.tells = p.list(items = it.tells, each = (t) { some_told(&p, t) })
+  one.keeps = p.rows(count = if one.keeping == keeps_all then 0 else one.keeping, items = it.keeps, each = (k) {
+    Kept(of = p.byte(k.of), deep = p.byte(k.deep), into = p.byte(k.into), at = p.byte(k.at))
+  })
   return one
 }
 

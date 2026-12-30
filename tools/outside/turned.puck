@@ -1,0 +1,37 @@
+/// `turned`: puts the lines of a file in reverse order. The pipeline links and runs it with a `puckc` out of a release,
+/// on a machine without a checkout (`.github/workflows/package.yml`). It is the first program of `spec/system.md`.
+raw module Turned takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads, Turned
+import Console
+import Environment
+import FileSystem
+import Lists
+import Program
+import SystemErrors
+import Texts
+
+entry(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) or words.count != 2 {
+    Console.write_error("turned <from> <to>\n")
+    return p.end(2)
+  }
+  if turned(&p, words.used()[0].text else "", words.used()[1].text else "", &why) { return p.end(0) }
+  for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
+  return p.end(1)
+}
+
+positional fn turned(p: &Program.Program, from: [u8], to: [u8], why: &SystemErrors.Failure) -> bool {
+  let text = FileSystem.read(from, 1 << 26, &p.room, &why) else { return false }
+  let made = stack(Lists.List(u8))
+  var end = length(text)
+  while end > 0 bound greatest(u32) {
+    var at = end - 1
+    while at > 0 and (text[at - 1] else '\n') != '\n' bound greatest(u32) { at -= 1 }
+    p.room.push_all(&made, text[at..end] else "")
+    end = at
+  }
+  return FileSystem.write(to, made.used(), .stored, FileSystem.How(), &why)
+}

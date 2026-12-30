@@ -43,7 +43,8 @@ const each_look = Durations.milliseconds(250)
 // ---- The pipes
 
 // Takes what the CLI sends, writes it to the file [events] as it comes, and puts each line into [box].
-struct Ear { child: ptr events: FileSystem.File system: ptr box: Letters.Box failed: u32 }
+// [closing] is the letter that says the end, drafted ahead so that it is said without memory too.
+struct Ear { child: ptr events: FileSystem.File system: ptr box: Letters.Box failed: u32 closing: u64 }
 
 fn listen(given: ptr) -> u32 {
   let e = &view_from_pointer(&[Ear], given, 1)[0]
@@ -65,19 +66,19 @@ fn listen(given: ptr) -> u32 {
         let has_end = any(for c in rest.rest { c == '\n' })
         room.push_all(&line, rest.read_part('\n'))
         if not has_end { break }
-        Letters.post(&e.box, .message, line.used())
+        if not Letters.post(&e.box, .message, line.used()) { atomic_exchange(u32, address(e.failed), 1) }
         line.clear()
       }
     }
     if room.short { atomic_exchange(u32, address(e.failed), 1) }
     arena.close()
   }
-  Letters.post(&e.box, .closed, "")
+  Letters.put(&e.box, e.closing)
   return 0
 }
 
 // Writes what is put into [box] to the CLI, which can take its time to read it, and closes the pipe at the end.
-struct Mouth { child: ptr box: Letters.Box done: u32 }
+struct Mouth { child: ptr box: Letters.Box done: u32 closing: u64 }
 
 fn speak(given: ptr) -> u32 {
   let w = &view_from_pointer(&[Mouth], given, 1)[0]
@@ -159,7 +160,8 @@ positional fn hear(w: &Work) {
 // Has the CLI get what the talk wants to say.
 positional fn say(w: &Work) {
   if w.talk.out.count == 0 { return }
-  if not w.is_shut { Letters.post(&w.mouth.box, .message, w.talk.out.used()) }
+  // What gets no memory stays, and goes with the next turn of the loop.
+  if not w.is_shut and not Letters.post(&w.mouth.box, .message, w.talk.out.used()) { return }
   w.talk.out.clear()
 }
 
@@ -297,7 +299,11 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   Letters.open(&w.ear.box, &m.system)
   w.mouth.child = address(w.child)
   Letters.open(&w.mouth.box, &m.system)
-  let is_heard = Threads.start(work = address(listen), given = address(w.ear), stack = 1 << 20) == 0
+  w.ear.closing = Letters.draft(&w.ear.box, .closed, 0)
+  w.mouth.closing = Letters.draft(&w.mouth.box, .closed, 0)
+  let is_heard = w.ear.closing != 0
+      and w.mouth.closing != 0
+      and Threads.start(work = address(listen), given = address(w.ear), stack = 1 << 20) == 0
       and Threads.start(work = address(speak), given = address(w.mouth), stack = 1 << 20) == 0
   w.talk.more.open(&w.keep.source)
   w.talk.order = order
@@ -320,7 +326,7 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
       if over_since == none { over_since = now }
       // Without its input a CLI ends by itself.
       if not w.is_shut {
-        Letters.post(&w.mouth.box, .closed, "")
+        Letters.put(&w.mouth.box, w.mouth.closing)
         w.is_shut = true
       }
     } else {
@@ -352,7 +358,7 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
     Letters.wait(&w.ear.box, each_look.nanoseconds)
   }
   let code = Children.end(&w.child).code
-  if not w.is_shut { Letters.post(&w.mouth.box, .closed, "") }
+  if not w.is_shut { Letters.put(&w.mouth.box, w.mouth.closing) }
   // All of its processes are gone, so the pipes have an end and both threads come to theirs.
   let until = Time.timer().plus(Durations.seconds(5))
   while is_heard
@@ -374,8 +380,10 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
       " still ran a minute after the end of its turn, and was ended"
     ])
   }
-  if not is_heard { end.detail = "the system gives no thread" }
-  if atomic_add(u32, address(w.ear.failed), 0) != 0 { end.detail = "not all that the CLI sent could be written down" }
+  if not is_heard { end.detail = "the system gives no thread or no memory for it" }
+  if atomic_add(u32, address(w.ear.failed), 0) != 0 {
+    end.detail = "not all that the CLI sent could be written down and read"
+  }
   note(&m, ["ended with ", m.room.decimal(code), if end.detail == "" then "" else ": ", end.detail])
   publish(&m, &w)
   if not FileSystem.close(&events, &w.why) { end.detail = "not all that the CLI sent could be written down" }

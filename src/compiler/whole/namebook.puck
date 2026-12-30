@@ -127,13 +127,12 @@ export struct Book {
 /// Puts the programs that the words of a command name into [to]: the file of `--root`, and as paths the operands behind
 /// the first [skip], with `--and` between programs.
 export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, skip: u64, to: &Scope) {
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
+  let one = stack(CommandLines.items(&typed))
   var seen: u64 = 0
-  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+  while one.next() bound CommandLines.most_words {
     if one.is_operand {
       if seen >= skip { m.room.push(&to.paths, Shell.Path(text = m.room.copy(one.value))) }
-      sat(seen += 1)
+      seen += 1
     } else if one.name == CommandLine.opt_and.name {
       m.room.push(&to.paths, Shell.Path(text = CommandLine.opt_and.name))
     } else if one.name == CommandLine.opt_root.name {
@@ -747,7 +746,7 @@ positional fn who_is_wrong(p: &Sourcing.Program, e: &Edition, g: &Group, at: u32
   for k in 0..e.table.sources.count {
     let is_marked = marks[k] else false
     let path = (e.table.sources.get(k) else Symbols.Source()).path
-    if is_marked and k != at and any(for one in p.faulty.used() { one == path }) { return k }
+    if is_marked and k != at and any(for one in p.faulty.used() { one.path == path and not one.is_own }) { return k }
   }
   return nowhere
 }

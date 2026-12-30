@@ -47,6 +47,17 @@ positional fn made(p: &Pens.Pen, items: [Made]) -> [Made] {
   return p.list(items = items, each = (it) { Made(target = p.word(it.target), name = p.digest(it.name)) })
 }
 
+/// Writes or reads the rows [items] of a table, each the images of a code and what its imports are bound to. A frame
+/// program whose stages are machine code has such rows too (`spec/frame.md` §4).
+export positional fn codes(p: &Pens.Pen, items: [Code]) -> [Code] {
+  return p.list(items = items, each = (c) {
+    Code(
+      images = made(&p, c.images),
+      slots = p.list(items = c.slots, each = (s) { Slot(target = p.word(s.target), ordinal = p.word(s.ordinal)) }),
+    )
+  })
+}
+
 /// Writes [it] whole, or reads it whole. Returns `false` if there is no room, or if what is read is no code table.
 export positional fn pass(p: &Pens.Pen, it: &Table) -> bool {
   if p.raw_bytes(magic) != magic { return false }
@@ -56,12 +67,7 @@ export positional fn pass(p: &Pens.Pen, it: &Table) -> bool {
   it.before = p.digest(it.before)
   it.stack = p.long(it.stack)
   it.counted = p.long(it.counted)
-  it.codes = p.list(items = it.codes, each = (c) {
-    Code(
-      images = made(&p, c.images),
-      slots = p.list(items = c.slots, each = (s) { Slot(target = p.word(s.target), ordinal = p.word(s.ordinal)) }),
-    )
-  })
+  it.codes = codes(&p, it.codes)
   it.blocks = p.list(items = it.blocks, each = (k) { p.word(k) })
   it.frames = made(&p, it.frames)
   return p.is_whole() and it.processor != .none and zero == 0 and p.bytes.rest == ""

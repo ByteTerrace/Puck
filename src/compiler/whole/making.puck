@@ -46,6 +46,7 @@ import PirText
 import Polishing
 import Printing
 import Purposes
+import Reserves
 import Resources
 import Routines
 import Sha256
@@ -73,7 +74,6 @@ const first_bytes: u64 = 1 << 24
 export struct Order {
   target: Targets.Which = .x64
   windows: bool = true           /// Which system starts a program.
-  polishes: bool = false         /// Whether the steps go through the passes ([Polishing]).
   window: bool = false           /// Whether that has windows of its own and no console.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
   is_library: bool = false       /// Whether the roots are all that the asked module exports.
@@ -94,8 +94,8 @@ export struct Order {
   all_functions: bool = false  /// Ask for each plain function that needs no types or blocks from a caller.
   also: [u8] = ""                /// Another function that gets code, as `Module.name`.
   tells: bool = false            /// Whether the steps say where they come from ([Edited.place_of]).
-  /// Whether the steps go through the passes later ([polish]), which use the lines with `=>` of all modules as
-  /// [polishes] does.
+  /// Whether the steps go through the passes later ([polish]), which use the lines with `=>` of all modules. [make]
+  /// sends its steps through them, whatever stands here.
   lines: bool = false
   /// Whether each proof looks whether a step back left all as it found it, as `check --scribble` has it.
   checks_trials: bool = false
@@ -151,9 +151,16 @@ export struct Making {
   passed: Pir.Module               // what the passes made of them, for who runs them in several ways ([begin_way]).
   is_shared: bool                  // Whether somebody does,
   has_passed: bool                 // and whether [passed] is there.
-  again: Edited.Code               // What [through_web] works in, which holds steps until [close].
+  again: Edited.Code               // What [through_web] works in, which holds steps until [end_way].
   is_again: bool
+  way: Reserves.Reserve
+  /// What lasts as long as one way, also for who runs that way: [end_way] takes all of it back.
+  way_room: Supplies.Supply
+  is_own: bool                     // Whether the rows of [steps] lie in [way], where nobody else reads them.
 }
+
+// The addresses that a long list of a copy of the steps gets at least.
+const long_list_bytes: u64 = 1 << 28
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
 export positional fn open(h: &Making, by: &Pages.System) -> bool {
@@ -164,6 +171,9 @@ export positional fn open(h: &Making, by: &Pages.System) -> bool {
   if not h.noted.open(by = &by, first = first_bytes) { return false }
   h.noted.count_as(u32(Purposes.Purpose.sources))
   h.notes.open(&h.noted.source)
+  if not h.way.open(by = &by, long = long_list_bytes) { return false }
+  h.way.count_as(u32(Purposes.Purpose.steps))
+  h.way_room.open(&h.way.source)
   return Sourcing.open(&h.program, &by)
 }
 
@@ -209,7 +219,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   let p = &h.program
   if h.cache.is_open { h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1) }
   // The passes use the lines with `=>` of every module that the program has, also of one that it only names.
-  p.lines = order.polishes or order.lines
+  p.lines = order.lines
   p.checks_trials = order.checks_trials
   if is_guarded(order) { Sourcing.needs(&p, Guarding.asker) }
   if may_hear(order) { Sourcing.needs(&p, StopWords.hearer) }
@@ -293,7 +303,7 @@ positional fn all_proved(h: &Making) -> bool {
 /// Makes the steps of the program that [order] asks for and no code for any processor, for who runs them in the
 /// interpreter ([Examining]). Once for each [Making], in place of [make].
 export positional fn steps(h: &Making, order: Order) -> bool {
-  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let told = stack(Texts.Writer(to = room_for_telling(&h.room)))
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   if not order.examples { return true }
@@ -337,7 +347,10 @@ positional fn lines_hold(h: &Making, crew: Crews.Crew) -> bool {
 
 // Holds the steps to their rules behind a pass.
 positional fn verified(h: &Making, told: &Texts.Writer) -> bool {
-  if Verifier.verify(of = &h.steps, told = &told, from = &h.room.from) { return true }
+  // What it works in is not looked at behind it, so where a way runs, that goes with the way.
+  let holds = if h.is_own then Verifier.verify(of = &h.steps, told = &told, from = &h.way_room.from)
+      else Verifier.verify(of = &h.steps, told = &told, from = &h.room.from)
+  if holds { return true }
   return said(&h, "puckc bug optimizing code. Report with the smallest failing program. ", &told)
 }
 
@@ -348,6 +361,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   if not lines_hold(&h, how.crew) { return false }
   Traces.phase(how.crew.trace, "passes")
   let did = stack(Polishing.Polish)
+  // Where several ways run, what comes of this outlasts the way that had it made, so it lies with what lasts.
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
   h.untaken = h.room.joined([h.untaken, did.untaken])
@@ -361,7 +375,10 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
 // a back end makes a jump through a table of. Each way to code of a program comes through here.
 positional fn branched(h: &Making, told: &Texts.Writer) -> bool {
   if not h.is_polished { return true }
-  if not Polishing.ways(&h.steps, &h.versions.o.room, &system(&h)[0]) { return refuse(&h, no_memory) }
+  // New rows lie where those of the steps do.
+  let fits = if h.is_own then Polishing.ways(&h.steps, &h.way_room, &system(&h)[0])
+      else Polishing.ways(&h.steps, &h.versions.o.room, &system(&h)[0])
+  if not fits { return refuse(&h, no_memory) }
   return verified(&h, &told)
 }
 
@@ -378,7 +395,8 @@ positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.
   roots[0] = Pir.find(of = &h.steps, name = calls) else 0
   roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
   // Its tables grow with the steps, so they lie where those do.
-  return ByBlock.run(&h.steps, roots, &h.versions.o.room, &by, &told)
+  return if h.is_own then ByBlock.run(&h.steps, roots, &h.way_room, &by, &told)
+      else ByBlock.run(&h.steps, roots, &h.versions.o.room, &by, &told)
 }
 
 /// Makes what [order] asks for, once for each [Making]. Returns `false`, and tells why in the messages of
@@ -424,8 +442,8 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push_all(&all, digest)
   h.room.push(&all, u8(order.target))
   for one in stack([
-    order.windows, order.polishes, order.window, order.examples, order.is_library, order.shaders, order.keeps_on,
-    order.callers, order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials
+    order.windows, order.window, order.examples, order.is_library, order.shaders, order.keeps_on, order.callers,
+    order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials
   ]) {
     h.room.push(&all, u8(one))
   }
@@ -476,9 +494,12 @@ positional fn keeps(h: &Making, key: [u8]) {
 
 positional fn made(h: &Making, order: Order) -> bool {
   let by = &system(&h)[0]
-  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let told = stack(Texts.Writer(to = room_for_telling(&h.room)))
   let asked = stack(Asked)
-  if not prepare(&h, order, &asked, &told) { return false }
+  // What goes into a file goes through the passes, and these use the lines with `=>`.
+  var whole = order
+  whole.lines = true
+  if not prepare(&h, whole, &asked, &told) { return false }
   Traces.phase(order.crew.trace, "digests of the compiler's parts")
   // In the steps of the checker, where all that a part reaches is still a function of its own.
   if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
@@ -504,29 +525,22 @@ positional fn made(h: &Making, order: Order) -> bool {
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
   let calls = if deepens(order) then Deepening.first else if asked.hear != 0 then Hearing.first else begins(order)
-  if order.polishes {
-    let roots = stack([u32; 3])
-    roots[0] = Pir.find(of = &h.steps, name = calls) else 0
-    roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
-    // What a program for ISA 2 starts with.
-    roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
-    // The page calls what a module exports too.
-    let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
-    let how = Polishing.Order(
-      roots = asked_for,
-      apart = h.own.reach.apart.used(),
-      writes_over = true,
-      crew = order.crew,
-    )
-    let before = census(&h.steps)
-    if not passed(&h, how) { return false }
-    if h.counts_rows { count_rows(&h, before) }
-    Traces.phase(order.crew.trace, "verify the passes")
-    Polishing.forgets_code(&h.versions.o.m)
-    if not verified(&h, &told) { return false }
-    // The web takes its structs as they are, so what comes behind that for a processor comes here.
-    if row.way == .module and not branched(&h, &told) { return false }
-  }
+  let roots = stack([u32; 3])
+  roots[0] = Pir.find(of = &h.steps, name = calls) else 0
+  roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
+  // What a program for ISA 2 starts with.
+  roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
+  // The page calls what a module exports too.
+  let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
+  let how = Polishing.Order(roots = asked_for, apart = h.own.reach.apart.used(), writes_over = true, crew = order.crew)
+  let before = census(&h.steps)
+  if not passed(&h, how) { return false }
+  if h.counts_rows { count_rows(&h, before) }
+  Traces.phase(order.crew.trace, "verify the passes")
+  Polishing.forgets_code(&h.versions.o.m)
+  if not verified(&h, &told) { return false }
+  // The web takes its structs as they are, so what comes behind that for a processor comes here.
+  if row.way == .module and not branched(&h, &told) { return false }
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
@@ -564,18 +578,18 @@ export struct Entry {
 /// Once for each [Making], behind [steps] with the same [order].
 export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -> bool {
   let by = &system(&h)[0]
-  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   if h.pressed { return refuse(&h, "puckc bug linking twice. Report with a minimal program") }
   let origins = stack(Inspecting.Origins)
-  Inspecting.counted(&origins, &h.versions, &h.room)
-  Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
+  Inspecting.counted(&origins, &h.versions, &h.way_room)
+  Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
   if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.is_guarded = is_guarded(order)
   Traces.phase(order.crew.trace, "structs and jumps")
   // The code that runs here is that of a file: what [made] does to the steps in front of the linker happens here too.
   // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is.
-  Edited.own_rows(&h.versions.o.room, &h.steps)
+  if not own_steps(&h) { return false }
   if not shaped(&h, begins(order), &by, &told) { return false }
   let m = &h.linked
   Traces.phase(order.crew.trace, "link")
@@ -596,7 +610,7 @@ export positional fn forgets_linked(h: &Making) {
 /// Has the long loops of [steps] run on several cores, as those of the code of a world do ([Grains]). In front of
 /// [polish]. [program] makes no image then: a program that runs here has nobody who shares its loops.
 export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
-  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let told = stack(Texts.Writer(to = room_for_telling(&h.room)))
   h.press.is_shown = true
   // The split leaves out the code of the lines, so they are used in front of it.
   if not lines_hold(&h, crew) { return false }
@@ -611,11 +625,12 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
 /// Has the steps of [steps] go through the passes as those of a shipped program do, where the functions [names] are
 /// called from outside. In front of [program], and once for each [Making].
 export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool {
-  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   let roots = stack(Lists.List(u32))
-  for name in names { if let one = Pir.find(of = &h.steps, name = name) { h.room.push(&roots, one) } }
-  // Whoever tells of a failed block asks the versions for its code, so they keep theirs.
-  let how = Polishing.Order(roots = roots.used(), crew = crew)
+  for name in names { if let one = Pir.find(of = &h.steps, name = name) { h.way_room.push(&roots, one) } }
+  // Whoever tells of a failed block asks the versions for its code, so they keep theirs. Where ways share their steps,
+  // [begin_way] made a copy for the passes to write over.
+  let how = Polishing.Order(roots = roots.used(), writes_over = h.is_shared, crew = crew)
   if not passed(&h, how) { return false }
   return verified(&h, &told)
 }
@@ -634,7 +649,14 @@ export positional fn begin_way(h: &Making, polishes: bool) -> bool {
   let is_there = not polishes or h.has_passed
   h.steps = if polishes and h.has_passed then h.passed else h.written
   h.is_polished = polishes and h.has_passed
-  Edited.own_rows(&h.versions.o.room, &h.steps)
+  h.is_own = false
+  if is_there {
+    let _ = own_steps(&h)
+  } else {
+    // The copy that [polish] writes over is what the ways behind this one begin with.
+    Edited.own_rows(&h.versions.o.room, &h.steps)
+    if h.versions.o.room.short { let _ = refuse(&h, no_memory) }
+  }
   return is_there
 }
 
@@ -643,22 +665,28 @@ export positional fn keep_polished(h: &Making) {
   if not h.is_shared { return }
   h.passed = h.steps
   h.has_passed = true
-  Edited.own_rows(&h.versions.o.room, &h.steps)
+  let _ = own_steps(&h)
 }
 
-/// Gives back what a way made for itself, so that the next one can link a program and go through the web again.
+/// Gives back what a way made for itself, so that the next one can link a program and go through the web again. That is
+/// all of `way_room`: no view of it is good behind this, and [steps] is what the way began from.
 export positional fn end_way(h: &Making) {
   forgets_linked(&h)
   if h.is_again { h.again.arena.close() }
   h.is_again = false
   let fresh = stack(Printing.Press)
   h.press = fresh
+  if h.is_own { h.steps = h.written }
+  if h.is_shared { h.is_polished = false }
+  h.is_own = false
+  h.way.reset()
+  h.way_room.open(&h.way.source)
 }
 
 /// Puts the functions of the [text] behind the steps of [steps], and has [program] make code for those of the names
 /// [roots] beside what its first one reaches.
 export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
-  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let told = stack(Texts.Writer(to = room_for_telling(&h.room)))
   let behind = stack(Pir.Module)
   let room = &h.room
   if not PirText.read(source = text, to = &behind, told = &told, from = &room.from) {
@@ -668,6 +696,7 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
   Merging.module(&h.versions.o, &behind)
   if room.short or h.versions.o.room.short { return refuse(&h, no_memory) }
   h.steps = h.versions.o.m
+  h.is_own = false
   h.press.roots = roots
   return verified(&h, &told)
 }
@@ -678,29 +707,31 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
 /// ([web_place]).
 export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], places: &[u32]) -> bool {
   let by = &system(&h)[0]
-  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  // What is kept of the steps below may add names, which go where nobody else looks for one.
+  if not own_steps(&h) { return false }
+  let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   h.is_again = h.again.arena.open(by = &by, first = first_bytes)
   if not h.is_again { return refuse(&h, no_memory) }
   h.again.arena.count_as(u32(Purposes.Purpose.making))
   h.again.room.open(&h.again.arena.source)
-  h.again.rows.open(&h.kept.source)
+  h.again.rows.open(&h.way.source)
   let origins = stack(Inspecting.Origins)
-  Inspecting.counted(&origins, &h.versions, &h.room)
-  Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
+  Inspecting.counted(&origins, &h.versions, &h.way_room)
+  Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
   let kept = stack(Lists.List([u8]))
   let roots = stack(Lists.List(u32))
   for name in names {
     let one = Pir.find(of = &h.steps, name = name) else { continue }
-    h.room.push(&kept, name)
-    h.room.push(&roots, one)
+    h.way_room.push(&kept, name)
+    h.way_room.push(&roots, one)
   }
   if not Merged.keep_shared(&h.again, &h.steps, roots.used(), false) { return refuse(&h, no_memory) }
   // A page that is linked gets its `br_table` here, and so does the module that is read back.
   if not branched(&h, &told) { return false }
   if not Inspecting.web(&h.program, &origins, &h.versions, &h.steps, &by) { return false }
   let made = stack(WebTarget.Made)
-  let exports = WebTarget.numbered(&h.room, roots.used())
-  if not WebTarget.write(&h.room, &by, &h.steps, exports, WebTarget.Order(), &told, &made) {
+  let exports = WebTarget.numbered(&h.way_room, roots.used())
+  if not WebTarget.write(&h.way_room, &by, &h.steps, exports, WebTarget.Order(), &told, &made) {
     return said(&h, "", &told)
   }
   for k in 0..h.steps.cells.count {
@@ -710,24 +741,24 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   }
   let read = stack(Pir.Module)
   let written = stack(Edited.Written)
-  let ranges = WebTarget.ranges(&h.room, &made, &h.steps)
-  if not WebModules.read(&h.room, &h.again, &written, made.bytes, kept.used(), &h.steps, ranges, &read, &told) {
+  let ranges = WebTarget.ranges(&h.way_room, &made, &h.steps)
+  if not WebModules.read(&h.way_room, &h.again, &written, made.bytes, kept.used(), &h.steps, ranges, &read, &told) {
     return said(&h, "", &told)
   }
   h.steps = read
   h.again.hold(&h.steps)
   roots.clear()
-  for name in kept.used() { h.room.push(&roots, Merged.symbol_in(&h.room, &h.steps, name)) }
+  for name in kept.used() { h.way_room.push(&roots, Merged.symbol_in(&h.way_room, &h.steps, name)) }
   Merged.keep(&h.again, &h.steps, roots.used(), false)
   // Each stands in front of what the others call, so nothing reaches it from the first one.
   h.press.roots = kept.used()
-  return not h.room.short or refuse(&h, no_memory)
+  return not h.way_room.short or refuse(&h, no_memory)
 }
 
 /// The symbol of the cell that [through_web] says is at [place], or 0 where nothing reaches it.
 export positional fn web_cell(h: &Making, place: u32) -> u32 {
   if place == 0 { return 0 }
-  return Pir.find(of = &h.steps, name = WebModules.table_name(&h.room, place - 1)) else 0
+  return Pir.find(of = &h.steps, name = WebModules.table_name(&h.way_room, place - 1)) else 0
 }
 
 /// Where in the constants of the linked program that cell lies, from 1, or 0 where it lies nowhere.
@@ -766,10 +797,21 @@ struct Asked {
   hear: u32 = 0    // [Hearing.hears], by its symbol, or 0 where no handler is put in front of the program.
 }
 
-// Where a reason is written: in memory of [h], since what it keeps would show a buffer of the stack.
-positional fn room_for_telling(h: &Making) -> &[u8] {
-  let made: &[u8] = h.room.zeros(4096)
+// Where a reason is written: in memory of [room], since what it keeps would show a buffer of the stack.
+positional fn room_for_telling(room: &Supplies.Supply) -> &[u8] {
+  let made: &[u8] = room.zeros(4096)
   return made
+}
+
+// Has the rows of [steps] be a copy in the memory of the way, which the back ends can change where they lie. The
+// versions and the other ways keep what they read.
+positional fn own_steps(h: &Making) -> bool {
+  if h.is_own { return true }
+  // [end_way] goes back to these. Where ways share their steps, it has them already.
+  if not h.is_shared { h.written = h.steps }
+  Edited.own_rows(&h.way_room, &h.steps)
+  h.is_own = true
+  return not h.way_room.short or refuse(&h, no_memory)
 }
 
 // The module of the functions that shaders call, `src/compiler/shader_math.puck`.
@@ -1238,6 +1280,7 @@ export positional fn close(h: &Making) {
   if h.pressed { h.press.close() }
   if h.is_again { h.again.arena.close() }
   if h.begun { h.versions.close() }
+  h.way.close()
   Sourcing.close(&h.program)
   h.noted.close()
   h.kept.close()

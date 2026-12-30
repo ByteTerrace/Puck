@@ -149,7 +149,7 @@ export positional fn asked(t: &Talk, name: [u8]) -> [u8] { return pair(&t, t.que
 /// The same of a form in its body.
 export positional fn field(t: &Talk, name: [u8]) -> [u8] { return pair(&t, t.body, name) }
 
-/// Returns the seconds since 1970, as the stand-ins count them.
+/// The UTC moment by the clock of the stand-ins, to the second. For seconds since 1970 use [unix_now].
 export positional fn now(t: &Talk) -> Instants.Instant { return job_of(&t)[0].now() }
 
 // ---- What an answer has

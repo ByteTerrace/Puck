@@ -55,7 +55,8 @@ export struct Composed {
   stop: Stop
   plan: [u8]
   table: [u8]          /// what was made of it for one processor
-  frame: [u8]          /// the program of the frame, if anything is drawn
+  frame: [u8]          /// the program of the frame, if anything is drawn,
+  staged: [u8]         /// and the one whose stages are machine code, if the order has such
   layouts: [Laid]      /// those that the plan names
   dropped: [u8]        /// what the state loses of the running plan, each name with its length in 16 bits
   about: [u8]          /// Where it stops for no mistake of the world, what was found amiss.
@@ -69,15 +70,30 @@ export struct Laid { name: [u8] text: [u8] bytes: u32 }
 /// A part of the state that the passes of a module show: the member [member] of the module's own state, or of the
 /// module that the input [input] names. It lies at [offset] in what they read.
 export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 }
-/// A pass: its shaders and how often they run.
+/// A pass: its shaders and how often they run. Where the stages are made as machine code too, [stages] has their
+/// images.
 export struct Pass {
   vertex: [u8]
   fragment: [u8]
+  stages: Stages
   vertices: u32
   instances: u32
   mode: u32
   blend: u32
   clear: [u32]         /// The four numbers of a colour, or nothing.
+}
+
+/// The stages of a pass as machine code ([graphics_processor]): their images for every processor of the kind that the
+/// code table is for, those for processors with the upper instructions, which are the same ones where the code is the
+/// same, how many outputs the vertex has beside the position, and a bit for each of them that is whole numbers. Those
+/// of a kernel's fragment are zeros.
+export struct Stages {
+  vertex: [u8] = ""
+  fragment: [u8] = ""
+  vertex_upper: [u8] = ""
+  fragment_upper: [u8] = ""
+  outputs: u32 = 0
+  flat: u32 = 0
 }
 
 /// What was made of a module.
@@ -117,6 +133,9 @@ export struct Order {
   pictures: [u8]       /// and of the passes.
   processor: Processors.Processor  /// Whom the images are for,
   graphics: u32 = graphics_vulkan  /// and the shaders ([graphics_vulkan]).
+  /// Whether the passes have their stages as machine code too ([Pass.stages]). The code table then names a second frame
+  /// program, for a card that draws on the processors.
+  stages: bool = false
   before: [u8]
   before_table: [u8]   /// The digest of the code table of that plan for this processor, or nothing,
   before_before: [u8]  /// and of the one that this names as the table before it.
@@ -958,9 +977,11 @@ positional fn place(w: &Work) {
 const pass_operations: u64 = 5
 // The bits of 1 as a `float32`: a colour through which nothing is seen.
 const opaque: u32 = 0x3f800000
-/// Whom the shaders of a frame are for: a card that takes SPIR-V by Vulkan, or a page that takes WGSL.
+/// Whom the shaders of a frame are for: a card that takes SPIR-V by Vulkan, a page that takes WGSL, or a card that
+/// draws on the processors and takes machine code.
 export const graphics_vulkan: u32 = 1
 export const graphics_web: u32 = 2
+export const graphics_processor: u32 = Blueprints.processor
 
 // Where the member [member] of the state that [layout] describes lies in it.
 positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
@@ -983,11 +1004,26 @@ positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
   return at
 }
 
-// Makes the frame program of all passes, in the order of the instances, and says what is copied for them.
+// The row of the code table of a frame program for a stage: its image for every processor, and the one for the upper
+// instructions if that is another. A stage calls nothing outside of its image, so the row has no slots.
+positional fn stage(w: &Work, low: [u8], upper: [u8]) -> CodeTables.Code {
+  let two = upper != "" and upper != low
+  let images: &[CodeTables.Made] = w.supply.zeros(if two then 2 else 1)
+  if let first = &images[0] { first = CodeTables.Made(target = 1, name = low) }
+  if let second = &images[1] { second = CodeTables.Made(target = 2, name = upper) }
+  return CodeTables.Code(images = images, slots = [])
+}
+
+// Makes the frame program of all passes, in the order of the instances, and says what is copied for them. Where the order
+// has the stages as machine code too, it makes a second program of the same passes with these, and the code table names
+// both.
 positional fn show(w: &Work) {
   let plan = &w.plan
   let copies = stack(Lists.List(Blueprints.Copy))
   let passes = stack(Lists.List(Blueprints.Pass))
+  let outputs = stack(Lists.List(Blueprints.Outputs))
+  let stages = stack(Lists.List(CodeTables.Code))
+  let staged = stack(Lists.List(Blueprints.Pass))
   let frame = stack(Blueprints.Frame)
   var end: u64 = 0
   let instances = w.instances()
@@ -1016,18 +1052,27 @@ positional fn show(w: &Work) {
     for pass in sheet.passes {
       // All later ones draw over the first colour.
       if length(frame.clear) == 0 { frame.clear = pass.clear }
-      w.supply.push(
-        &passes,
-        Blueprints.Pass(
-          vertex = pass.vertex,
-          fragment = pass.fragment,
-          vertices = pass.vertices,
-          instances = pass.instances,
-          shown = if sheet.shown_bytes != 0 then clamp(from) else Blueprints.none,
-          mode = pass.mode,
-          blend = pass.blend,
-        ),
+      var one = Blueprints.Pass(
+        vertex = pass.vertex,
+        fragment = pass.fragment,
+        vertices = pass.vertices,
+        instances = pass.instances,
+        shown = if sheet.shown_bytes != 0 then clamp(from) else Blueprints.none,
+        mode = pass.mode,
+        blend = pass.blend,
       )
+      w.supply.push(&passes, one)
+      if not w.order.stages { continue }
+      // The digests of a pass of the second program are the images for every processor of its rows (`spec/frame.md` §4).
+      if length(pass.stages.vertex) != Pens.digest_bytes or length(pass.stages.fragment) != Pens.digest_bytes {
+        w.halt(.order, "a pass has no machine code of its stages")
+      }
+      w.supply.push(&outputs, Blueprints.Outputs(count = pass.stages.outputs, flat = pass.stages.flat))
+      w.supply.push(&stages, w.stage(pass.stages.vertex, pass.stages.vertex_upper))
+      if pass.mode != 2 { w.supply.push(&stages, w.stage(pass.stages.fragment, pass.stages.fragment_upper)) }
+      one.vertex = pass.stages.vertex
+      one.fragment = pass.stages.fragment
+      w.supply.push(&staged, one)
     }
   }
   plan.present = clamp(end)
@@ -1044,8 +1089,21 @@ positional fn show(w: &Work) {
   let p = stack(w.pen())
   if not Blueprints.pass_frame(&p, w.graphics, &frame) { w.supply.mark_short() }
   w.to.frame = w.written(&p)
-  let frames: &[CodeTables.Made] = w.supply.zeros(1)
+  // The programs of a table stand in the order of their targets, and that of machine code is the last.
+  let frames: &[CodeTables.Made] = w.supply.zeros(if w.order.stages then 2 else 1)
   if let one = &frames[0] { one = CodeTables.Made(target = w.graphics, name = w.digest(w.to.frame)) }
+  if w.order.stages {
+    // Its machine code is for the processor of the table that names it.
+    frame.passes = staged.used()
+    frame.processor = w.order.processor
+    frame.outputs = outputs.used()
+    frame.codes = stages.used()
+    let r = stack(w.pen())
+    if not Blueprints.pass_frame(&r, graphics_processor, &frame) { w.supply.mark_short() }
+    w.to.staged = w.written(&r)
+    if let one = &frames[1] { one = CodeTables.Made(target = graphics_processor, name = w.digest(w.to.staged)) }
+    frame.passes = passes.used()
+  }
   w.table.frames = frames
   // The plan has the same program for no card, with what the source says in the place of the shaders.
   for k in 0..passes.count {

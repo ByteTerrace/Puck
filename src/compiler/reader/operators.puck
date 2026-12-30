@@ -24,9 +24,6 @@ import Writing
 
 const nowhere: u32 = Writing.nowhere
 
-// The whole numbers that go into a formula of fixed-point numbers.
-const most_whole: i256 = (1 << 47) - 1
-
 // How many digits a decimal that is written in a formula has behind its point.
 const most_digits = 9
 
@@ -399,7 +396,9 @@ export positional fn constant_in(c: &Writing.Writer, number: Exacts.Number, type
     // Without a word a whole number goes there only where each one has a `float32` of its own (`spec/lang.md`,
     // Numbers), as a stored one does in [number_in]. `float32(..)` asks for the nearest one: [float_constant].
     let most = r.whole(most_float_whole)
-    if r.is_whole(number) and (r.compare(number, most.negated()) < 0 or r.compare(number, most) > 0) {
+    // Past the greatest number no `float32(..)` helps, so [float_constant] tells that instead.
+    let has_one = float32_of(&c, number) & float_size != float_endless
+    if has_one and r.is_whole(number) and (r.compare(number, most.negated()) < 0 or r.compare(number, most) > 0) {
       c.s.tell(
         .T002,
         node,
@@ -478,7 +477,7 @@ export positional fn number_in(c: &Writing.Writer, found: Writing.Found, type: u
     let signed = in_type(&c, found.value, c.s.plain(.i32))
     return c.draft.pure(Core.Step(op = .to_float, type = type), stack([signed]))
   }
-  if from.kind.is_integer() { beside(&c, found.value, Bounds.between(-most_whole, most_whole), to.kind, node) }
+  if from.kind.is_integer() { beside(&c, found.value, Draft.whole_in(to.kind), to.kind, node) }
   return rounded(&c, found.value, type, node)
 }
 
@@ -528,7 +527,11 @@ export positional fn rounded(c: &Writing.Writer, at: u32, type: u32, node: u32) 
   let base = bare(&c, type)
   if let number = c.draft.constant(at) {
     let r = &c.s.m.exacts
-    let known = constant(&c, r.divide(r.of(number), r.of(c.draft.unit(at))), type)
+    var known = constant(&c, r.divide(r.of(number), r.of(c.draft.unit(at))), type)
+    // A known number can lie past the ends too, as where an `else` answers for it: it stops there like any other.
+    let end = Bounds.only(c.draft.constant(known) else Edges.End())
+    let full = Bounds.full(to.kind)
+    if not end.within(full) { known = c.draft.number_in(type, Bounds.saturate(end, full).low, 0) }
     if type != base { fits(&c, known, type, node) }
     return known
   }
@@ -1174,8 +1177,11 @@ positional fn fixed(
   if b.is == .exact and not (is_scale and c.s.m.exacts.is_whole(b.exact)) and is_past_unit(&c, b.exact, type, y) {
     return c.broken()
   }
-  let one = in_fixed(&c, a, type, x)
-  let other = in_fixed(&c, b, type, y)
+  // So a whole number with a name is one of the type where a written one has to be, and as often as of a `fixed64`
+  // where it is a factor or a divisor.
+  let holds: Kinds.Kind = if is_scale then .fixed64 else kind_of(&c, type)
+  let one = in_part(&c, a, type, holds, x)
+  let other = in_part(&c, b, type, holds, y)
   if one == nowhere or other == nowhere { return c.broken() }
   let from = d.unit(one)
   let to = d.unit(other)
@@ -1584,14 +1590,20 @@ positional fn formula_of(c: &Writing.Writer, step: Core.Step, all: [u32], unit: 
   return found
 }
 
-/// [found] as a part of a formula of the type [type]: an exact number as it is, and a whole one within ±(2^47 − 1).
+/// [found] as a part of a formula of the type [type]: an exact number as it is, and a whole one that a number of that
+/// type can be: -2 to 1 beside a `unit64`, and within ±(2^47 − 1) beside a `fixed64`.
 export positional fn in_fixed(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
+  return in_part(&c, found, type, kind_of(&c, type), node)
+}
+
+// The same ([in_fixed]), where a whole number has to be one of those of the kind [holds] ([Draft.whole_in]).
+positional fn in_part(c: &Writing.Writer, found: Writing.Found, type: u32, holds: Kinds.Kind, node: u32) -> u32 {
   if dropped(&c, found, kind_of(&c, type), node) { return nowhere }
   if found.is == .exact {
     return if is_too_long(&c, node) then nowhere else in_formula(&c, found.exact, type)
   }
   if kind_of(&c, found.type).is_integer() {
-    beside(&c, found.value, Bounds.between(-most_whole, most_whole), kind_of(&c, type), node)
+    beside(&c, found.value, Draft.whole_in(holds), kind_of(&c, type), node)
   }
   return found.value
 }

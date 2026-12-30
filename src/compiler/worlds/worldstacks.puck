@@ -6,6 +6,10 @@
 /// no two shared a place, but for those that never have one. The frames that come of them share places, so they are
 /// smaller.
 ///
+/// A loop that runs on several cores has the host under its steps besides. That is no part of the count, since the
+/// passes decide which loops do: a thread has room for it beside the count, and [measure_splits] says from the same
+/// steps how many such loops can be inside each other.
+///
 /// It costs one walk over the steps and their operands.
 ///
 ///     let d = stack(Depths.Work)
@@ -20,6 +24,7 @@ import Lists
 import Memory
 import Pir
 import PirText
+import Processors
 import Supplies
 import Texts
 
@@ -106,6 +111,68 @@ export positional fn measure(m: &Pir.Module, to: &Depths.Work, from: &Memory.Sou
   return not to.room.short
 }
 
+/// Works out in [to] the most of [Linked.split_stack] that can lie under one another in a call of each function of [m],
+/// by its place in [Pir.Module.functions]: the bytes that the host takes under loops that run on several cores. [m] is
+/// the steps that the source means, in front of the passes, and every loop of it that may be split counts, whether the
+/// passes split it or not. Returns `false` if there is no memory, all of which comes from [from].
+///
+/// `Shares` splits no loop inside a split one of the same function, and none whose turns call a function that calls
+/// itself or a function of another image that may split a loop. So one function adds one loop to those of what it calls
+/// from inside a loop.
+export positional fn measure_splits(m: &Pir.Module, to: &Depths.Work, from: &Memory.Source) -> bool {
+  let room = stack(Supplies.Supply)
+  room.open(&from)
+  let rows: &[u32] = room.zeros(m.symbols.count)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.name < length(rows) { rows[f.name] = wrap(k + 1) }
+  }
+  let frames: &[Depths.Frame] = room.zeros(m.functions.count)
+  let calls = stack(Lists.List(Depths.Call))
+  for k in 0..length(frames) {
+    let f = m.functions.get(k) else { break }
+    let steps = f.steps.view(m.steps.used()) else []
+    let regions = f.regions.view(m.regions.used()) else []
+    // Whether a step stands in a loop. A region lies in one if a loop owns it or a region around it.
+    let looped: &[bool] = room.zeros(length(steps))
+    for r in 1..length(regions) {
+      var at: u32 = wrap(r)
+      for _ in 0..length(regions) {
+        let region = regions[at] else { break }
+        if (steps[region.owner] else Pir.Step()).op == .loop {
+          for n in regions[r].first..regions[r].end { looped[n] = true else { continue } }
+          break
+        }
+        if region.parent == 0 or region.parent == nowhere { break }
+        at = region.parent
+      }
+    }
+    let splits = (f.effect == .sim or f.effect == .present) and f.stage == .none
+    var own: u64 = 0
+    for n in 0..length(steps) {
+      let step = steps[n] else { break }
+      if splits and step.op == .loop { own = Linked.split_stack }
+      if step.op != .call { continue }
+      let row = rows[step.symbol] else 0
+      if row == 0 { continue }
+      // A loop whose turns call a function that calls itself stays as it is.
+      let is_under = splits and (looped[n] else false) and (m.functions.get(row - 1) else Pir.Function()).depth == 0
+      let above: u64 = if is_under then Linked.split_stack else 0
+      room.push(&calls, Depths.Call(from = k, to = wrap(row - 1), above = above))
+    }
+    frames[k] = Depths.Frame(unknown = own, depth = f.depth, is_counted = f.counted)
+  }
+  if room.short or not to.begin(&from, frames, calls.used()) { return false }
+  to.measure(frames)
+  return not to.room.short
+}
+
+// The stack that a thread has beside the most that a world is counted with holds the host under as many split loops as a
+// world may nest.
+example {
+  Processors.counted_most + Processors.split_levels_most * Linked.split_stack < Processors.stack_most
+}
+
 const sample: [u8] = """
 module m
 
@@ -137,4 +204,43 @@ example {
   d.stacks == expected
   let out = d.outside[1] else { return false }
   out.count == 1 and (d.all_outside.get(out.at) else Depths.Outside(symbol = 0, stack = 0)).stack == 427
+}
+
+const looping: [u8] = """
+module m
+
+fn @inner(%n: u32) -> (u32) effect sim {
+  %all = loop %i bound 4 carry(%s: u32 = %n) -> (u32) {
+    %t = add.wrap %s, %i
+    next %t
+  }
+  return %all
+}
+
+fn @outer(%n: u32) -> (u32) effect sim {
+  %all = loop %i bound 4 carry(%s: u32 = %n) -> (u32) {
+    %t = call @inner(%s) -> (u32)
+    next %t
+  }
+  return %all
+}
+
+fn @beside(%n: u32) -> (u32) effect sim {
+  %a = call @outer(%n) -> (u32)
+  %b = call @inner(%a) -> (u32)
+  return %b
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Pir.Module)
+  PirText.read(source = looping, to = &m, told = stack(Texts.Writer(to = stack([u8; 256]))), from = &arena.source)
+  let d = stack(Depths.Work)
+  measure_splits(&m, &d, &arena.source)
+  // A loop in a loop through a call is two, and what stands beside each other counts once.
+  let expected: [u64] = [Linked.split_stack, 2 * Linked.split_stack, 2 * Linked.split_stack]
+  d.stacks == expected
 }

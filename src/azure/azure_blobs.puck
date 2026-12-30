@@ -411,7 +411,7 @@ positional fn text_after(text: [u8], front: [u8]) -> [u8] {
 // Fills [t] with what the head of an answer says of the blob.
 positional fn describe(j: &Jobs.Job, response: &HttpRequests.Response, t: &Storage.Thing) {
   t.etag = HttpRequests.header(&response, "ETag")
-  t.modified = TimeTexts.read_http(text = HttpRequests.header(&response, "Last-Modified"))
+  t.modified = TimeTexts.read_http(text = HttpRequests.header(&response, "Last-Modified"), now = j.now())
   t.version = HttpRequests.header(&response, "x-ms-version-id")
   let all = stack(Lists.List(Storage.Pair))
   for one in response.headers {
@@ -539,6 +539,7 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let blobs = if is_read and d.name_of(0) == "EnumerationResults" then d.child(0, "Blobs") else Xml.nowhere
   if blobs == Xml.nowhere { return j.fail(.failed, ["listing a container: the answer is no list"]) }
   // Blobs and folders stand among each other in the order of their names.
+  let now = j.now()
   let all = d.nodes.used()
   let end = (all[blobs] else Xml.Node()).end
   var at = blobs + 1
@@ -557,7 +558,7 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
           // A list has the tags without the quotes that a header has.
           etag = if tag == "" or Texts.starts_with(text = tag, front = "\"") then tag
               else j.room.joined(["\"", tag, "\""]),
-          modified = TimeTexts.read_http(text = d.text_of(known, "Last-Modified")),
+          modified = TimeTexts.read_http(text = d.text_of(known, "Last-Modified"), now = now),
           kind = d.text_of(known, "Content-Type"),
           version = d.text_of(at, "VersionId"),
           // An account with a hierarchical namespace lists each folder as a blob without bytes too.
@@ -739,12 +740,29 @@ positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> 
   ))
   let pairs = BlobLinks.sign(&j, &at, &t, &d)
   if not Secrets.is_there(pairs) { return Secrets.Secret() }
-  let url = address_of(&j, &s, t.name, Secrets.reveal(pairs))
+  let url = address_of(&j, &s, t.name, Secrets.disclosed(pairs))
   if j.room.short {
     let _ = j.short()
     return Secrets.Secret()
   }
   return Secrets.lying(url)
+}
+
+// A key can cover this link yet end before the time we asked for. Keep the time the service gave it.
+positional fn take_expiry(kept: &Admissions.Grant, expiry: [u8], until: Instants.Instant) -> bool {
+  let end = TimeTexts.read_rfc3339(text = expiry) else { return false }
+  if end.is_before(until) { return false }
+  kept.expires = end
+  return true
+}
+
+example {
+  let kept = stack(Admissions.Grant(expires = Instants.from_unix(500)))
+  let until = Instants.from_unix(100)
+  take_expiry(&kept, "1970-01-01T00:01:40Z", until)
+  kept.expires == until
+  not take_expiry(&kept, "1970-01-01T00:01:39Z", until)
+  not take_expiry(&kept, "", Instants.first)
 }
 
 // Gets the key of a user delegation for this account, a kept one if that holds until [until].
@@ -769,10 +787,12 @@ positional fn delegation(
     j.room.joined([s.origin, " ", s.account, part]),
   )
   let kept = stack(Admissions.Grant)
-  let is_kept = Credentials.recall(&j, name, &kept) and not (kept.expires else Instants.first).is_before(until)
+  var is_kept = false
+  if Credentials.recall(&j, name, &kept) {
+    if let end = kept.expires { is_kept = not end.is_before(until) }
+  }
   if not is_kept {
     let end = until.later(now.plus(usual_key) else Instants.last)
-    kept.expires = end
     let body = stack(Lists.List(u8))
     let to = stack([u8; TimeTexts.longest])
     j.room.push_all(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?><KeyInfo>")
@@ -798,7 +818,7 @@ positional fn delegation(
     kept.value = Secrets.lying(q.response.body)
   }
   let answer = stack(Xml.Document)
-  let is_read = answer.read(Secrets.reveal(kept.value), &j.room)
+  let is_read = answer.read(Secrets.disclosed(kept.value), &j.room)
   d = BlobLinks.DelegationKey(
     object = answer.text_of(0, "SignedOid"),
     tenant = answer.text_of(0, "SignedTid"),
@@ -809,8 +829,7 @@ positional fn delegation(
     value = Secrets.lying(answer.text_of(0, "Value")),
   )
   if j.room.short { return j.short() }
-  let holds_until = TimeTexts.read_rfc3339(text = d.expiry) else Instants.first
-  if not is_read or not Secrets.is_there(d.value) or holds_until.is_before(until) {
+  if not is_read or not Secrets.is_there(d.value) or not take_expiry(&kept, d.expiry, until) {
     return j.fail(.failed, ["the service gave no key of a user delegation that holds as long as the link"])
   }
   if not is_kept {
@@ -825,7 +844,7 @@ positional fn delegation(
 // Has the clock of all jobs go by that of the service, which wrote [response], if they are [least] seconds apart or
 // more.
 positional fn learn_clock(j: &Jobs.Job, response: &HttpRequests.Response, least: u32) {
-  let theirs = TimeTexts.read_http(text = HttpRequests.header(&response, "Date")) else { return }
+  let theirs = TimeTexts.read_http(text = HttpRequests.header(&response, "Date"), now = j.now()) else { return }
   j.base_of()[0].learn_clock(theirs, least)
 }
 
@@ -841,7 +860,7 @@ export positional fn open_link(
 ) -> [u8]? {
   j.clear()
   to = Storage.Box()
-  let r = stack(Texts.Cursor(rest = Secrets.reveal(link)))
+  let r = stack(Texts.Cursor(rest = Secrets.disclosed(link)))
   let place = r.read_part('?')
   let url = stack(Urls.Url)
   if not Urls.read(text = place, to = &url) or url.fragment != "" {

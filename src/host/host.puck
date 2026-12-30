@@ -5,10 +5,12 @@ raw module Host
 import ChannelDownloads
 import ContentStore
 import FileAccess
+import FramePrograms
 import Os
 import Codes
 import Map
 import Plan
+import Processors
 import Readers
 import Release
 import RunRecords
@@ -161,12 +163,18 @@ export fn prepare_calls() -> bool {
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
 }
 
-/// Opens the code table [name] and the plan that it is of, and reads both into [plan]. Fetches from the channel what is
+/// Opens the code table [name] and the plan that it is of, and reads both into [plan]. A frame program whose stages are
+/// machine code stands for both: its rows are its code table (`spec/frame.md` §4). Fetches from the channel what is
 /// missing or damaged. On [HostTables.Refusal.none] the files stay open for [map_code].
 export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> HostTables.Refusal {
   let table = stack(Texts.Cursor)
   if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &table) != .got {
     return .unverified
+  }
+  if FramePrograms.is_program(program = address(table.rest), length = length(table.rest)) {
+    let refused = stages_of(program = table.rest, processor = Release.processor, plan = &plan)
+    if refused != .none { FileAccess.drop(file = table.rest) }
+    return refused
   }
   let file = stack(Texts.Cursor)
   let digest = Codes.plan_of_table(table = table.rest)[0..32] else { return .slot }
@@ -187,10 +195,65 @@ export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> HostTables.Refusal {
   return .slot
 }
 
+// Reads the frame program [program] into [plan], for a machine of [processor]. Refuses as [HostTables.Refusal.header]
+// bytes that are no whole program with machine code, and as [HostTables.Refusal.slot] one whose code is for another
+// processor.
+fn stages_of(program: [u8], processor: Processors.Processor, plan: &Plan.Plan) -> HostTables.Refusal {
+  let at = address(program)
+  let needs = stack(FramePrograms.Needs)
+  // What the world shows is the card's to ask: no field that a pass can have lies beyond this.
+  let fault = FramePrograms.check(
+    program = at,
+    length = length(program),
+    target = .processor,
+    fields = FramePrograms.nothing,
+    to = &needs,
+  )
+  if fault != .none { return .header }
+  if FramePrograms.processor_of(program = at) != u32(processor) { return .slot }
+  let rows = FramePrograms.rows_at(program = at)
+  let count = load(u32, at + (rows - 4))
+  let bytes = program[rows..] else { return .header }
+  return if Plan.of_stages(program = program, count = count, rows = bytes, plan = &plan) then .none else .header
+}
+
+// A program of one kernel maps the image of its row. What is cut, or is for another processor, is refused.
+example {
+  let bytes = stack([u8; 176])
+  let at = address(bytes)
+  let head = &FramePrograms.Program(at)
+  head.puck = 0x4B435550
+  head.frame = 0x044D5246
+  head.target = 3
+  head.passes = 1
+  let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = at, i = 0))
+  pass.vertices = 64
+  pass.instances = 1
+  pass.shown = FramePrograms.nothing
+  pass.mode = FramePrograms.is_kernel
+  let made_for = size(FramePrograms.Program) + size(FramePrograms.Pass)
+  store(u32, at + made_for, u32(Processors.Processor.x86_64))
+  let rows = FramePrograms.rows_at(program = at)
+  store(u32, at + (rows - 4), 1)
+  // One image, for ISA 1, with a digest that begins with 7, and no binding.
+  store(u32, at + rows, 1)
+  store(u32, at + (rows + 4), 1)
+  store(u8, at + (rows + 8), 7)
+  let whole = rows + 44
+  let plan = stack(Plan.Plan)
+  let program = bytes[0..whole] else { return false }
+  stages_of(program = program, processor = .x86_64, plan = &plan) == .none
+  plan.stages and plan.codes == 1 and length(plan.file) == 0 and length(plan.table) == whole
+  plan.code_of(0) == 0 and plan.code_of(1) == none
+  stages_of(program = program, processor = .arm64, plan = &plan) == .slot
+  let cut = bytes[0..whole - 1] else { return false }
+  stages_of(program = cut, processor = .x86_64, plan = &plan) == .header
+}
+
 /// Closes the files that [open_table] opened.
 export fn drop_files(plan: &Plan.Plan) {
-  FileAccess.drop(file = plan.file)
-  FileAccess.drop(file = plan.table)
+  if length(plan.file) > 0 { FileAccess.drop(file = plan.file) }
+  if length(plan.table) > 0 { FileAccess.drop(file = plan.table) }
 }
 
 /// Maps the images of [plan], which [open_table] opened ([Map.map]), and fetches once what is missing or damaged. On
@@ -322,8 +385,8 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 // release: frees a view returned by object(), saved() or edit().
 fn release(view: ptr) { if not Replays.is_lent(view = view) { Os.release(at = view) } }
 
-// map: maps the code table with this digest, and the plan that it names, and writes the handle to *handle. Retains the
-// views of both files on success. Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101
+// map: maps the code table with this digest, and the plan that it names, or the frame program with this digest whose
+// stages are machine code, and writes the handle to *handle. Retains the views of the files on success. Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101
 // if the code pool is full.
 fn map(table: ptr, handle: ptr) -> u32 {
   let read = stack(Plan.Plan)

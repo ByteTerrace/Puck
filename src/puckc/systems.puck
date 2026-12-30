@@ -168,7 +168,10 @@ export const programs: [Program] = [
 positional struct Whole { word: [u8] files: [u8] }
 
 const wholes: [Whole; Program] = [
-  puckc = ("puckc", ""),
+  puckc = (
+    "puckc",
+    "tests/looktrials tests/stagetrials tests/texttrials tests/waytrials src/host/map.puck src/host/pkm.puck src/host/plan.puck src/host/pool.puck src/host/team.puck"
+  ),
   channel = (
     "channel",
     "src/channel src/node/plans.puck src/node/players.puck src/node/refusals.puck src/host/channeldownloads.puck src/host/release.puck tests/twins"
@@ -194,7 +197,7 @@ const wholes: [Whole; Program] = [
   ),
   trials = (
     "trials",
-    "tests/agenttrials tests/checktrials tests/consoletrials tests/datagramtrials/peer.puck tests/datagramtrials/relay.puck tests/depthtrials tests/jumptrials tests/losstrials tests/nettrials tests/pages tests/rivals tests/systemtrials/childpromises.puck tests/systemtrials/hostcosts.puck tests/systemtrials/hoststops.puck tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck tests/threadtrials tools/fuzz/verdicts.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/node/places.puck src/node/plans.puck src/node/players.puck src/node/refusals.puck src/node/seats.puck src/node/stages.puck src/os/datagramsockets.puck src/os/linux/datagramsockets.puck src/os/web/datagramsockets.puck src/os/win/datagramsockets.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/compiler/traces.puck src/azure src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+    "tests/agenttrials tests/checktrials tests/consoletrials tests/datagramtrials/peer.puck tests/datagramtrials/relay.puck tests/depthtrials tests/edittrials tests/jumptrials tests/losstrials tests/nettrials tests/pages tests/rivals tests/systemtrials/childpromises.puck tests/systemtrials/hostcosts.puck tests/systemtrials/hoststops.puck tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck tests/threadtrials tools/fuzz/verdicts.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/node/places.puck src/node/plans.puck src/node/players.puck src/node/refusals.puck src/node/seats.puck src/node/stages.puck src/os/datagramsockets.puck src/os/linux/datagramsockets.puck src/os/web/datagramsockets.puck src/os/win/datagramsockets.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/compiler/traces.puck src/azure src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
   ),
   // Two worlds of one name are two programs.
   worlds = (

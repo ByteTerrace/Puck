@@ -1,0 +1,640 @@
+/// What an editor shows of the name under the pointer: how it is declared, what its comment says, and what is known of
+/// the value there. And where it is declared, and where it is used.
+raw module Hovers
+import Documents
+import FileNames
+import Goals
+import Grammar
+import Lists
+import Looks
+import OpenTexts
+import Remarks
+import Renaming
+import Supplies
+import TextChanges
+import Texts
+import Vocabulary
+
+const nowhere: u32 = greatest(u32)
+
+/// What the last check of its program knows of the smallest expression of the document [of] that has all bytes from
+/// [start] to [end] of its newest text, with texts in memory of [room]. Its places are of that text too. Nothing is
+/// there before a check, for bytes that changed since and for what the check says nothing of.
+export positional fn worth_around(
+  d: &OpenTexts.Desk,
+  of: u32,
+  start: u32,
+  end: u32,
+  room: &Supplies.Supply,
+) -> Looks.Worth {
+  let own = &d.document(of)[0] else { return Looks.Worth() }
+  let from = &d.held(own.program)[0] else { return Looks.Worth() }
+  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let name = tree.own_name(Goals.top_at(&tree, start), 1)
+  let parts = from.parts
+  for k in 0..length(parts) {
+    let part = parts[k]
+    if part.path != own.path or part.name != name or not part.is_read or part.file == 0 { continue }
+    let by = TextChanges.change_of(OpenTexts.text_at(part.file), OpenTexts.text_at(own.file))
+    let back = TextChanges.Change(start = by.start, end = by.now_end, now_end = by.end)
+    if TextChanges.is_touched(back, start, end) { return Looks.Worth() }
+    let had = TextChanges.place_before(by, start, end)
+    var found = Looks.worth(&from.looks, sat(u32(k)), had.start, had.end, &room)
+    // A number without a type has nothing to show.
+    if not found.is_there or (found.type == "" and found.range == "") { return Looks.Worth() }
+    let at = TextChanges.moved_start(by, found.start, found.end)
+    found.end = TextChanges.moved(by, found.end)
+    found.start = at
+    return found
+  }
+  return Looks.Worth()
+}
+
+// Writes what is known of [one]: its type, and between which numbers it lies.
+positional fn put_worth(r: &Supplies.Supply, to: &Lists.List(u8), one: Looks.Worth) {
+  r.push_all(&to, one.type)
+  if one.range == "" { return }
+  let is_one = Texts.find(text = one.range, part = "..") == none
+  if one.type != "" { r.push_all(&to, if is_one then " = " else " in ") }
+  r.push_all(&to, one.range)
+}
+
+/// Answers with what the byte [at] of the document [of] means.
+export positional fn hover(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
+  let r = &d.shell()[0].room
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let token = Goals.token_at(&tree, at)
+  if token == nowhere { return nothing(&d) }
+  let place = tree.tokens.token(token)
+  let whole = stack(Lists.List(u8))
+  let word = stack(Vocabulary.Word("", .inner, "", ""))
+  if not goal.is_there { find_word(&d, &tree, token, &word) }
+  // A function of the language that is called is worth what the whole call is.
+  let asked = if word.place == .function and word.shows != "" then call_bytes(&tree, token)
+      else Grammar.Span(place.start, place.end)
+  var worth = worth_around(&d, of, asked.start, asked.end, &r)
+  if goal.is_there and not goal.is_local and goal.member == "" {
+    let made = &OpenTexts.file_at(goal.file)[0].tree
+    if made.kind(goal.node) == .Constant { worth = of_constant(worth, says_type(&made, goal.node)) }
+  }
+  if goal.is_local {
+    r.push_all(&whole, "```puck\n")
+    r.push_all(&whole, goal.member)
+    let type = local_type(&d, of, &goal, &r)
+    if type != "" {
+      r.push_all(&whole, ": ")
+      r.push_all(&whole, type)
+    }
+    r.push_all(&whole, "\n```")
+  } else if goal.is_there {
+    put_goal(&r, &whole, &goal)
+    let kind = OpenTexts.file_at(goal.file)[0].tree.kind(goal.node)
+    let is_value = kind == .Function or kind == .Field or kind == .Member or kind == .Constant or kind == .Input
+    let is_here = place.start != goal.start or own.file != goal.file
+    let is_declared = not is_here and kind == .Constant and worth.start == place.start and worth.end == place.end
+    if is_value and (is_here or is_declared) and worth.range != "" {
+      r.push_all(&whole, if is_here then "\n\nHere: `" else "\n\nIt is `")
+      put_worth(&r, &whole, worth)
+      r.push_all(&whole, "`")
+    }
+  } else if word.shows != "" {
+    put_word(&r, &whole, word)
+    if word.place == .function and worth.is_there {
+      r.push_all(&whole, "\n\nHere: `")
+      put_worth(&r, &whole, worth)
+      r.push_all(&whole, "`")
+    }
+  } else if worth.is_there {
+    r.push_all(&whole, "```puck\n")
+    put_worth(&r, &whole, worth)
+    r.push_all(&whole, "\n```")
+  } else {
+    let type = component_type(&d, of, &tree, token, &r)
+    if type == "" { return nothing(&d) }
+    r.push_all(&whole, "```puck\n")
+    r.push_all(&whole, type)
+    r.push_all(&whole, "\n```")
+  }
+  d.reply.write(",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":")
+  d.reply.write_text(whole.used())
+  d.reply.write("},\"range\":")
+  d.reply.write_range(tree.tokens.source, place.start, place.end)
+  d.reply.write("}")
+  return true
+}
+
+// Whether the constant or the variable at [node] writes a type of its own, which stands in front of its value.
+positional fn says_type(tree: &Grammar.Tree, node: u32) -> bool {
+  let first = wrap(node + 1)
+  return first < tree.node(node).next and is_written_type(tree.kind(first))
+}
+
+// What is shown of a constant that is worth [one]. A number has a type only if one is written: without it the constant
+// fits wherever the number does, whatever type the check worked it out in. All other values keep their own.
+positional fn of_constant(one: Looks.Worth, is_written: bool) -> Looks.Worth {
+  var made = one
+  let front = one.range[0] else ' '
+  let is_number = one.type != "bool" and (front == '-' or (front >= '0' and front <= '9'))
+  if is_number and not is_written { made.type = "" }
+  return made
+}
+
+example {
+  of_constant(Looks.Worth(type = "u32", range = "7"), false).type == ""
+  of_constant(Looks.Worth(type = "u32", range = "-7"), false).type == ""
+  of_constant(Looks.Worth(type = "u32", range = "7"), true).type == "u32"
+  of_constant(Looks.Worth(type = "bool", range = "true"), false).type == "bool"
+  of_constant(Looks.Worth(type = "Pair"), false).type == "Pair"
+}
+
+// The bytes of the call that begins with the name [token], or those of the name where it begins none.
+positional fn call_bytes(tree: &Grammar.Tree, token: u32) -> Grammar.Span {
+  for node in 1..sat(u32(length(tree.nodes))) {
+    if tree.kind(node) == .Invoke and tree.node(node).first == token { return tree.span(node) }
+  }
+  let place = tree.tokens.token(token)
+  return Grammar.Span(place.start, place.end)
+}
+
+// The type of a component such as the `x` of `at.x`, where the check notes nothing at it, as at a place that is
+// written: that of one lane of what stands in front of the dot. Nothing if that is not known to have lanes.
+positional fn component_type(
+  d: &OpenTexts.Desk,
+  of: u32,
+  tree: &Grammar.Tree,
+  token: u32,
+  room: &Supplies.Supply,
+) -> [u8] {
+  if token < 2 or tree.tokens.text(sat(token - 1)) != "." { return "" }
+  let name = tree.tokens.text(token)
+  if name != "x" and name != "y" and name != "z" and name != "w" { return "" }
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, tree.tokens.token(sat(token - 2)).start, &goal)
+  if not goal.is_there { return "" }
+  if goal.is_local { return lane(local_type(&d, of, &goal, &room)) }
+  if goal.member == "" { return "" }
+  let declared = OpenTexts.file_at(goal.file)[0].tree.text_of(goal.node)
+  let colon = Texts.find(text = declared, part = ":") else { return "" }
+  let rest = declared[colon + 1..] else ""
+  return lane(Texts.trimmed(rest[0..Texts.end_of_part(rest, '=')]))
+}
+
+// The type of one lane of [type], such as `fixed64` of `fixed64x2`, or nothing for a type without lanes. A range that
+// is declared behind it is left out.
+positional fn lane(type: [u8]) -> [u8] {
+  var k = Texts.find(text = type, part = " in ") else length(type)
+  let end = k
+  while k > 0 bound greatest(u32) {
+    let c = type[k - 1] else { break }
+    if c < '0' or c > '9' { break }
+    k -= 1
+  }
+  if k == end or k < 2 or (type[k - 1] else ' ') != 'x' { return "" }
+  return type[0..k - 1] else ""
+}
+
+example {
+  lane("fixed64x2") == "fixed64" and lane("float32x16") == "float32"
+  lane("u64") == "" and lane("x4") == "" and lane("") == ""
+  // As the type of a member is cut from its declaration, at the `=` of `..=`, and as a parameter says it.
+  lane("fixed64x2 in 0..") == "fixed64" and lane("u32x4 in 0..=9") == "u32" and lane("u32 in 0..=9") == ""
+}
+
+// Puts what the word [word] of the language means behind [to], as Markdown.
+positional fn put_word(r: &Supplies.Supply, to: &Lists.List(u8), word: Vocabulary.Word) {
+  r.push_all(&to, "```puck\n")
+  r.push_all(&to, word.shows)
+  r.push_all(&to, "\n```")
+  if word.says == "" { return }
+  r.push_all(&to, "\n\n")
+  r.push_all(&to, word.says)
+}
+
+// Has [to] be what the token [token] means as a word of the language, where it declares and names nothing.
+positional fn find_word(d: &OpenTexts.Desk, tree: &Grammar.Tree, token: u32, to: &Vocabulary.Word) {
+  let text = tree.tokens.text(token)
+  let before = tree.tokens.text(sat(token - 1))
+  let is_called = tree.tokens.text(wrap(token + 1)) == "("
+  let callee = Renaming.called_with(&tree, token)
+  if callee != nowhere and tree.tokens.text(sat(callee - 2)) == "host" {
+    let shows = Vocabulary.find_host(&d.shell()[0].room, tree.tokens.text(callee))
+    to = Vocabulary.Word("", .function, shows, "")
+    return
+  }
+  if before == "." {
+    let is_hosts = is_called and tree.tokens.text(sat(token - 2)) == "host"
+    if not is_hosts and Vocabulary.find(text, .member, &to) { return }
+    to = Vocabulary.Word("", .function, if is_hosts then Vocabulary.find_host(&d.shell()[0].room, text) else "", "")
+    return
+  }
+  if is_called and Vocabulary.find(text, .function, &to) { return }
+  if Vocabulary.find(text, .statement, &to) or Vocabulary.find_type(text, &to) { return }
+  // What begins an item or a part of a world stands first in it, or behind `export`, `positional` and `raw`.
+  let top = Goals.top_at(&tree, tree.tokens.token(token).start)
+  let kind = tree.kind(top)
+  let is_first = any(for node in top..max(top, tree.node(top).next) { tree.node(node).first == token })
+      or before == "export"
+      or before == "positional"
+      or before == "raw"
+  let is_inside = (kind == .World or kind == .Node) and token != tree.node(top).first
+  if is_first and is_inside and Vocabulary.find(text, .world, &to) { return }
+  if is_first and Vocabulary.find(text, .item, &to) { return }
+  let _ = Vocabulary.find(text, .inner, &to)
+}
+
+/// Answers with nothing.
+export positional fn nothing(d: &OpenTexts.Desk) -> bool {
+  d.reply.write(",\"result\":null")
+  return true
+}
+
+// The type of the variable [goal], or nothing where nobody knows it. A variable has no range but what its type says:
+// nothing notes which of its values it has at a place.
+positional fn local_type(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, room: &Supplies.Supply) -> [u8] {
+  let tree = &OpenTexts.file_at(goal.file)[0].tree
+  let token = Goals.token_at(&tree, goal.start)
+  var value = nowhere
+  var is_let = false
+  for node in 0..sat(u32(length(tree.nodes))) {
+    let whole = tree.node(node)
+    if token < whole.first or token >= whole.end { continue }
+    if Goals.is_open_type(&tree, token) { return tree.tokens.text(wrap(token + 2)) }
+    let kind = tree.kind(node)
+    if kind != .Parameter and kind != .Let and kind != .Var { continue }
+    if (tree.own_token_of(id = node, kind = .Name, nth = if kind == .Parameter then 0 else 1) else nowhere) != token {
+      continue
+    }
+    // A parameter says what it is.
+    if kind == .Parameter {
+      let text = Texts.trimmed(tree.tokens.source[goal.end..tree.span(node).end] else "")
+      return if Texts.starts_with(text = text, front = ":") then Texts.trimmed(text[1..] else "") else text
+    }
+    let first = wrap(node + 1)
+    if first >= whole.next { break }
+    // With a type of its own the value comes second, and the type is what the variable says of itself.
+    if says_type(&tree, node) { return tree.text_of(first) }
+    value = last_part(&tree, node)
+    is_let = kind == .Let
+  }
+  let own = &d.document(of)[0] else { return "" }
+  if goal.file != own.file { return "" }
+  // What the variable is where something names it.
+  let all = stack(Lists.List(Goals.Use))
+  Goals.uses_in(&d, of, &goal, &room, &all)
+  for one in all.used() {
+    if one.start == goal.start { continue }
+    let worth = worth_around(&d, of, one.start, one.end, &room)
+    if worth.is_there and worth.start == one.start and worth.end == one.end { return worth.type }
+  }
+  // Of a `let` that nothing names, the type of what it is given.
+  if value != nowhere and is_let {
+    let span = tree.span(value)
+    let worth = worth_around(&d, of, span.start, span.end, &room)
+    if worth.is_there and worth.start == span.start and worth.end == span.end { return worth.type }
+  }
+  return ""
+}
+
+positional fn is_written_type(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .NamedType
+      or kind == .RangedType
+      or kind == .ArrayType
+      or kind == .ViewType
+      or kind == .ReferenceType
+      or kind == .MaybeType
+      or kind == .BehaviourType
+      or kind == .SecretType
+}
+
+positional fn last_part(tree: &Grammar.Tree, node: u32) -> u32 {
+  var last = node
+  var at = wrap(node + 1)
+  while at < tree.node(node).next bound nowhere {
+    last = at
+    at = tree.node(at).next
+  }
+  return last
+}
+
+// The word before the name of what holds items, with a space.
+positional fn word_of(kind: Grammar.SyntaxKind) -> [u8] {
+  if kind == .Interface { return "interface " }
+  if kind == .World { return "world " }
+  return if kind == .Node then "node " else "module "
+}
+
+/// Puts how [goal] is declared and what its comment says behind [to], for an editor that reads Markdown.
+export positional fn put_goal(r: &Supplies.Supply, to: &Lists.List(u8), goal: &Goals.Goal) {
+  let tree = &OpenTexts.file_at(goal.file)[0].tree
+  let kind = tree.kind(goal.node)
+  r.push_all(&to, "```puck\n")
+  if goal.member != "" {
+    r.push_all(&to, tree.tokens.source[tree.span(goal.node).start..tree.span(goal.node).end] else "")
+    r.push_all(&to, "\n```\nof `")
+    if goal.home != "" {
+      r.push_all(&to, goal.home)
+      r.push_all(&to, ".")
+    }
+    r.push_all(&to, goal.name)
+    r.push_all(&to, "`")
+  } else if goal.node == goal.top {
+    r.push_all(&to, word_of(kind))
+    r.push_all(&to, goal.home)
+    r.push_all(&to, "\n```")
+  } else {
+    if goal.home != "" {
+      r.push_all(&to, word_of(tree.kind(goal.top)))
+      r.push_all(&to, goal.home)
+      r.push_all(&to, "\n")
+    }
+    // What a world exports is no item of a module.
+    if kind == .Export { r.push_all(&to, "export ") }
+    r.push_all(&to, Documents.head(&tree, goal.node, 8))
+    r.push_all(&to, "\n```")
+  }
+  let said = Documents.said(&r, &tree, goal.node)
+  if said != "" {
+    r.push_all(&to, "\n\n")
+    put_comment(&r, &to, said)
+  }
+}
+
+// Whether [text] is a name, or several with dots between.
+positional fn is_path(text: [u8]) -> bool {
+  if text == "" { return false }
+  for c in text { if not Texts.is_name_byte(c = c) and c != '.' { return false } }
+  return true
+}
+
+/// Puts the comment [said] behind [to]: links as code, and examples of code as such.
+export positional fn put_comment(r: &Supplies.Supply, to: &Lists.List(u8), said: [u8]) {
+  var is_code = false
+  var k: u64 = 0
+  while k < length(said) bound greatest(u32) {
+    let c = said[k]
+    if c == '`' { is_code = not is_code }
+    // A bracket with a name in it is a link, and one for the web has its address behind it.
+    if c == '[' and not is_code {
+      let rest = said[k + 1..]
+      let end = Texts.end_of_part(rest, ']')
+      let name = rest[0..end]
+      let is_name = is_path(name)
+      if is_name and (rest[end + 1] else ' ') != '(' {
+        r.push(&to, '`')
+        r.push_all(&to, name)
+        r.push(&to, '`')
+        k = sat(k + end + 2)
+        continue
+      }
+    }
+    r.push(&to, c)
+    k += 1
+  }
+}
+
+positional fn write_location(d: &OpenTexts.Desk, path: [u8], file: u64, start: u32, end: u32) {
+  d.reply.write("{\"uri\":")
+  let known = &d.document(d.find_path(path))[0] else {
+    d.reply.write_text(FileNames.uri_of(d.disk, path, &d.shell()[0].room))
+    d.reply.write(",\"range\":")
+    d.reply.write_range(OpenTexts.text_at(file), start, end)
+    d.reply.write("}")
+    return
+  }
+  d.reply.write_text(known.uri)
+  d.reply.write(",\"range\":")
+  d.reply.write_range(OpenTexts.text_at(file), start, end)
+  d.reply.write("}")
+}
+
+/// Answers with where that is declared which the byte [at] of the document [of] names.
+export positional fn definition(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  if not goal.is_there { return nothing(&d) }
+  let path = goal.path
+  d.reply.write(",\"result\":")
+  write_location(&d, path, goal.file, goal.start, goal.end)
+  return true
+}
+
+/// Answers with all places that name what the byte [at] of the document [of] names, and, if [with_own], where that is
+/// declared.
+export positional fn references(d: &OpenTexts.Desk, of: u32, at: u32, with_own: bool) -> bool {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  // Of a text that nobody has checked nobody knows the uses, which is not that there are none.
+  if not goal.is_there or not Goals.is_known(&d, of) { return nothing(&d) }
+  let all = stack(Lists.List(Goals.Use))
+  let r = &d.shell()[0].room
+  Goals.uses(&d, of, &goal, &r, &all)
+  d.reply.write(",\"result\":[")
+  let has_own = with_own and goal.path != ""
+  if has_own { write_location(&d, goal.path, goal.file, goal.start, goal.end) }
+  var is_first = not has_own
+  for one in all.used() {
+    if one.start == goal.start and one.path == goal.path { continue }
+    if not is_first { d.reply.write(",") }
+    is_first = false
+    write_location(&d, one.path, one.file, one.start, one.end)
+  }
+  d.reply.write("]")
+  return true
+}
+
+/// Answers with the places in the document [of] that name what its byte [at] names.
+export positional fn highlight(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  if not goal.is_there or not Goals.is_known(&d, of) { return nothing(&d) }
+  let all = stack(Lists.List(Goals.Use))
+  let r = &d.shell()[0].room
+  Goals.uses_in(&d, of, &goal, &r, &all)
+  Goals.arguments_in(&d, of, &goal, &r, &all)
+  d.reply.write(",\"result\":[")
+  var is_first = true
+  if not goal.is_local and goal.path == own.path {
+    r.push(&all, Goals.Use(path = goal.path, file = goal.file, start = goal.start, end = goal.end, use = 2))
+  }
+  for one in all.used() {
+    if not is_first { d.reply.write(",") }
+    is_first = false
+    d.reply.write("{\"range\":")
+    d.reply.write_range(OpenTexts.text_at(own.file), one.start, one.end)
+    d.reply.write("}")
+  }
+  d.reply.write("]")
+  return true
+}
+
+/// Answers with the name at the byte [at] of the document [of] if it can get another one.
+export positional fn prepare(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let token = Goals.token_at(&tree, at)
+  if not goal.is_there or token == nowhere or goal.path == "" { return nothing(&d) }
+  // A save knows a world and its seats by their names, and nothing says what those were before.
+  if is_in_world(&goal) and not is_part(&goal) { return nothing(&d) }
+
+  // `state`, `begin` and `tick` are words.
+  if not is_name(tree.tokens.text(token)) { return nothing(&d) }
+  let place = tree.tokens.token(token)
+  d.reply.write(",\"result\":{\"range\":")
+  d.reply.write_range(tree.tokens.source, place.start, place.end)
+  d.reply.write(",\"placeholder\":")
+  d.reply.write_text(tree.tokens.text(token))
+  d.reply.write("}")
+  return true
+}
+
+// Whether the check of its program read the text of the document [of] as it is now, and found nothing wrong.
+positional fn is_right(d: &OpenTexts.Desk, of: u32) -> bool {
+  let own = &d.document(of)[0] else { return false }
+  let from = &d.held(own.program)[0] else { return false }
+  let now = OpenTexts.text_at(own.file)
+  let is_read = any(for one in from.entries.used() { one.path == own.path and OpenTexts.text_at(one.file) == now })
+  return is_read and Looks.is_right(&from.looks, own.path)
+}
+
+// Whether [text] can be the name of something.
+positional fn is_name(text: [u8]) -> bool {
+  if text == "" or not Texts.is_name_start(c = text[0] else ' ') { return false }
+  if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == text }) { return false }
+  if text == "state" or text == "begin" or text == "tick" { return false }
+  return all(for c in text { Texts.is_name_byte(c = c) })
+}
+
+/// Whether [goal] can get the name [now] by its uses in its own text alone: a variable that nobody calls by a name, or
+/// what a module keeps to itself. In both cases nothing around it may have that name.
+export positional fn is_quick(d: &OpenTexts.Desk, goal: &Goals.Goal, now: [u8]) -> bool {
+  if not is_name(now) { return false }
+  let at = d.find_path(goal.path)
+  let own = &d.document(at)[0] else { return false }
+  if own.file != goal.file or not is_right(&d, at) { return false }
+  let tree = &OpenTexts.file_at(goal.file)[0].tree
+  let top = Goals.top_at(&tree, goal.start)
+  if tree.kind(top) != .Module { return false }
+  if goal.is_local {
+    let token = Goals.token_at(&tree, goal.start)
+    for node in 0..sat(u32(length(tree.nodes))) {
+      if tree.kind(node) == .Parameter and tree.node(node).first == token { return false }
+    }
+  } else {
+    let item = Goals.item_at(&tree, goal.start)
+    let kind = tree.kind(item)
+    let is_kept = kind == .Function or kind == .Constant or kind == .Struct or kind == .Enum or kind == .Cell
+    // What implements an interface has the names of that.
+    if not is_kept or tree.is_exported(item) or tree.own_name(top, 2) == "implements" { return false }
+  }
+  let whole = tree.node(top)
+  for k in whole.first..max(whole.first, whole.end) { if tree.tokens.text(k) == now { return false } }
+  return true
+}
+
+positional fn is_in_world(goal: &Goals.Goal) -> bool {
+  let kind = OpenTexts.file_at(goal.file)[0].tree.kind(goal.top)
+  return not goal.is_local and (kind == .World or kind == .Node)
+}
+
+/// Whether [goal] is something that only an editor gives another name: a port, an instance or an export of a world.
+export positional fn is_part(goal: &Goals.Goal) -> bool {
+  let kind = OpenTexts.file_at(goal.file)[0].tree.kind(goal.node)
+  if goal.is_local or goal.member != "" { return false }
+  return kind == .Port or kind == .Instance or kind == .Export
+}
+
+// Whether a save has something under the name of the part [goal]: the state of an instance, or who asked a function.
+positional fn lasts(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal) -> bool {
+  let tree = &OpenTexts.file_at(goal.file)[0].tree
+  if tree.kind(goal.node) != .Export { return tree.kind(goal.node) != .Port }
+  let value = tree.child(goal.node, .Select)
+  if value == nowhere { return false }
+  let gives = stack(Goals.Goal)
+  let known = d.find_path(goal.path)
+  Goals.find(&d, if known == nowhere then of else known, sat(tree.span(value).end - 1), &gives)
+  return gives.is_there and OpenTexts.file_at(gives.file)[0].tree.kind(gives.node) == .Function
+}
+
+// Answers with the edits in all files that give [goal], which [is_part], the name [now].
+positional fn rename_part(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, now: [u8]) -> bool {
+  let tree = &OpenTexts.file_at(goal.file)[0].tree
+  let r = &d.shell()[0].room
+  let whole = tree.node(goal.top)
+  let is_taken = any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == now })
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  let is_sure = is_right(&d, of)
+  if is_taken or not is_name(now) or not is_sure {
+    let why = if not is_sure then "The text has a mistake or is not checked yet, so its names are not sure"
+        else r.joined(["`", now, if is_taken then "` stands here already" else "` is no name"])
+    d.reply.write(",\"error\":{\"code\":-32803,\"message\":")
+    d.reply.write_text(why)
+    d.reply.write("}")
+    return true
+  }
+  let all = stack(Lists.List(Goals.Use))
+  r.push(&all, Goals.Use(path = goal.path, file = goal.file, start = goal.start, end = goal.end))
+  Goals.uses(&d, of, &goal, &r, &all)
+  d.reply.write(",\"result\":{\"changes\":{")
+  for k in 0..all.count {
+    let one = all.get(k) else { break }
+    if any(for had in 0..k { (all.get(had) else Goals.Use()).path == one.path }) { continue }
+    let edits = stack(Lists.List(Remarks.Edit))
+    for use in all.used() {
+      if use.path != one.path or any(for had in edits.used() { had.start == use.start }) { continue }
+      r.push(&edits, Remarks.Edit(start = use.start, end = use.end, text = now))
+    }
+    // What a save has of it is found by the name that it had.
+    if one.path == goal.path and lasts(&d, of, &goal) {
+      let there = tree.child(goal.node, .Lineage)
+      let end = tree.span(if there == nowhere then goal.node else there).end
+      let was = OpenTexts.text_at(goal.file)[goal.start..goal.end] else ""
+      r.push(
+        &edits,
+        Remarks.Edit(start = end, end = end, text = r.joined([if there == nowhere then " from " else ", ", was])),
+      )
+    }
+    if k > 0 { d.reply.write(",") }
+    var uri = FileNames.uri_of(d.disk, one.path, &d.shell()[0].room)
+    if let known = &d.document(d.find_path(one.path))[0] { uri = known.uri }
+    d.reply.write_text(uri)
+    d.reply.write(":[")
+    Remarks.write_edits(&d.reply, OpenTexts.text_at(one.file), edits.used())
+    d.reply.write("]")
+  }
+  d.reply.write("}}")
+  return true
+}
+
+/// Answers with the edits that give what the byte [at] of the document [of] names the name [now], if that is [is_quick]
+/// or [is_part].
+export positional fn rename(d: &OpenTexts.Desk, of: u32, at: u32, now: [u8]) -> bool {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  if goal.is_there and is_part(&goal) { return rename_part(&d, of, &goal, now) }
+  if not is_quick(&d, &goal, now) { return nothing(&d) }
+  let r = &d.shell()[0].room
+  let all = stack(Lists.List(Goals.Use))
+  Goals.uses_in(&d, of, &goal, &r, &all)
+  if not goal.is_local {
+    r.push(&all, Goals.Use(start = goal.start, end = goal.end))
+    Goals.links_to(&d, of, &goal, &r, &all)
+  }
+  let edits = stack(Lists.List(Remarks.Edit))
+  for one in all.used() {
+    if any(for had in edits.used() { had.start == one.start }) { continue }
+    r.push(&edits, Remarks.Edit(start = one.start, end = one.end, text = now))
+  }
+  d.reply.write(",\"result\":{\"changes\":{")
+  d.reply.write_text(own.uri)
+  d.reply.write(":[")
+  Remarks.write_edits(&d.reply, OpenTexts.text_at(own.file), edits.used())
+  d.reply.write("]}}")
+  return true
+}

@@ -1,0 +1,24 @@
+// Every reader gets the value as it is: the place has the operand's type or one that holds all of it, or there is no
+// place that says a type. A `wrap` whose place says no type keeps the one that it has, so it is told.
+module IdleWraps
+import Bits
+
+struct Pair { low: u16 }
+
+const most: u64 = 5
+
+fn same(x: u16) -> u16 { return wrap(x) }  // says T057 suggestion "`u16` stays as it is"
+fn wider(x: u16) -> u32 { return wrap(x) }  // says T057 suggestion
+fn signed_wider(x: u16) -> i32 { return wrap(x) }  // says T057 suggestion
+fn in_front(a: i32) -> i64 { return wrap(a) else 65 }  // says T057 suggestion
+fn element(all: [u16; 4]) -> u32 { return u32(wrap(all[0])) }  // says T057 suggestion
+fn member(pair: Pair) -> u32 { return u32(wrap(pair.low)) }  // says T057 suggestion
+fn constant() -> u64 { return wrap(most) }  // says T057 suggestion
+fn bound_without_type(x: u16) -> bool { let y = wrap(x) return y == 3 }  // says T057 suggestion
+fn in_sum(x: u16, y: u32) -> u32 { return y % 7 + wrap(x) }  // says T057 suggestion
+fn as_argument(x: i32) -> i32 { return abs(wrap(x)) else 0 }  // says T057 suggestion
+fn maybe(x: u16) -> u32? { return wrap(x) }  // says T057 suggestion
+fn maybe_same(x: u16) -> u16? { return wrap(x) }  // says T057 suggestion
+fn chosen(c: bool, x: u16) -> u32 { return if c then wrap(x) else 0 }  // says T057 suggestion
+// A conversion truncates inside the outer `wrap`, so the inner one has nothing to cut.
+fn converted_behind(x: i32, y: u32) -> u32 { return wrap(y * 3 + u32(wrap(x))) }  // says T057 suggestion

@@ -1,0 +1,20 @@
+/// A comparison of a whole number is that of the numbers themselves, beside a decimal, a `fixed64` or a `unit64`: the
+/// whole number need not be one that the other type holds.
+module WholeComparedWithFixed
+fn below(n: u64) -> bool { return n < 0.5 }
+fn above(n: i64) -> bool { return 0.5 > n }
+fn within(n: u128) -> bool { return n <= 2.5 }
+fn lanes(v: u32x2) -> bool { return all(v < 0.5) }
+fn fixed_below(a: fixed64, n: u64) -> bool { return a < n }
+fn unit_below(u: unit64, n: u32) -> bool { return u < n }
+fn unit_is(u: unit64, n: u32) -> bool { return u == n }
+fn unit_is_not(u: unit64, n: u32) -> bool { return n != u }
+fn written(u: unit64) -> bool { return u < 6 and not (u == 6) }
+example { below(n = 0) and not below(n = 1) and not below(n = greatest(u64)) }
+example { above(n = 0) and above(n = least(i64)) and not above(n = 1) and not above(n = greatest(i64)) }
+example { within(n = 2) and not within(n = 3) and not within(n = greatest(u128)) }
+example { lanes(v = (0, 0)) and not lanes(v = (0, 1)) and not lanes(v = (4294967295, 0)) }
+example { fixed_below(a = 0.5, n = 1) and fixed_below(a = 0.5, n = greatest(u64)) and not fixed_below(a = 0.5, n = 0) }
+example { unit_below(u = 1.0, n = 6) and unit_below(u = 1.0, n = 4294967295) and not unit_below(u = 1.0, n = 1) }
+example { unit_is(u = 1.0, n = 1) and not unit_is(u = 1.0, n = 5) and unit_is_not(u = 1.0, n = 5) }
+example { written(u = 1.0) }

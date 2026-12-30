@@ -66,6 +66,11 @@ export fn target() -> u32 { return u32(FramePrograms.Target.vulkan) }
 
 export fn room() -> u32 in 0..=room_most { return size(Block) }
 
+// The picture is in the memory of a device.
+export fn memory() -> bool { return false }
+
+export fn lend(card: ptr, memory: ptr, bytes: u64) { }
+
 // Opens Vulkan and builds the first swapchain, unless the window has no size or the surface is lost. With free, frames
 // wait neither for the display nor for a present before them.
 export fn open(host: Host, card: ptr, os: &[u8; Device.os_room], free: bool) -> u32 {
@@ -176,7 +181,16 @@ export fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
   Swapchains.work(host = host, d = &g.device, s = &g.swapchains)
 }
 
-export fn make(host: Host, card: ptr, which: u32, program: ptr, count: u64, fields: u32, schema: [u8; 32]) -> bool {
+export fn make(
+  host: Host,
+  card: ptr,
+  which: u32,
+  program: ptr,
+  count: u64,
+  fields: u32,
+  schema: [u8; 32],
+  digest: [u8; 32],
+) -> bool {
   let g = &Block(card)
   let made = Drawing.prepare(
     host = host,

@@ -481,7 +481,8 @@ export positional fn total(c: &Writing.Writer, f: &Modules.Function, node: u32) 
     return
   }
   let made = Typing.constant(&c.s, part, .u32) else { return }
-  let number = if made.is_there and c.s.m.exacts.is_whole(made.number) then c.s.m.exacts.end(made.number).near() else 0
+  let is_count = made.is_there and not Typing.has_parts(&c.s, made.type) and c.s.m.exacts.is_whole(made.number)
+  let number = if is_count then c.s.m.exacts.end(made.number).near() else 0
   if number < 1 or number > greatest(u32) {
     c.s.tell(
       .R008,

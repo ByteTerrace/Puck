@@ -311,9 +311,10 @@ positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.P
     return own
   }
   own.start = Reckoning.start(&c, value, type)
-  // No run came of it. `0` alone gives none where that is right, for a struct and an array of structs.
+  // No run came of it. `0` alone gives none where that is right, for an array of what is neither a number nor a struct.
   let written = Typing.ungrouped(&c.s, value)
-  if own.start == 0 and not (c.s.kind(written) == .Number and c.s.word(written, 0) == "0") { c.lost_default = true }
+  let is_zero = c.s.kind(written) == .Number and c.s.word(written, 0) == "0"
+  if own.start == 0 and not (is_zero and row.is.form == .array) { c.lost_default = true }
   if own.bits != 0 and own.start != 0 { UsedBits.begins(&c, value, own) }
   return own
 }

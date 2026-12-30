@@ -1,0 +1,327 @@
+/// The list of a release of the compiler, `puckc-release.txt`: its channel, its sequence, and each file with whom it is
+/// for, its path, its SHA-256 and its size. [read] takes a whole list or none of it, [next_file] goes through its
+/// files, and [put_head] and [put_file] write one.
+///
+///     puckc-release 1
+///     channel <name>                            1 to 32 of [a-z0-9-]
+///     sequence <n>                              the number of the landing, 1 or more
+///     file <platform> <path> <hash> <size>      one or more, sorted by platform and path
+///     signer <hash>                             both or none
+///     signature <scheme> <digits>               over every byte through the LF of `signer`
+///
+/// It is written as a manifest of worlds is (`spec/release.md` §1), and there is no second way to write the same list.
+/// No release is signed yet. [read] takes the last two lines and does not verify them, so that a `puckc` of today can
+/// still read a release that is signed. [Head.has_signature] says that nobody looked.
+module CompilerReleases
+import Arenas
+import Lists
+import P384
+import Paths
+import Sha256
+import Supplies
+import Texts
+import Views
+
+/// The most bytes of a list, some ten times what a release has now.
+export const text_most: u64 = 1 << 20
+/// The most bytes of a path in it. A tar of the oldest kind takes 100, with the folder of the release in front.
+export const path_most: u64 = 88
+/// The most bytes of all files for one platform together, so that a list cannot ask for more than a disk has.
+export const bytes_most: u64 = 1 << 30
+
+const title: [u8] = "puckc-release 1\n"
+const channel_most = 32
+
+/// Whom a file is for.
+export enum Platform: u32 { all = 0 linux_x64 = 1 win_x64 = 2 }
+/// What a list calls them, by their numbers and in the order of a list.
+export const platforms: [[u8]] = ["all", "linux-x64", "win-x64"]
+
+/// Returns the platform that is called [name], or `none`.
+export positional fn platform_named(name: [u8]) -> Platform? {
+  for one in stack([Platform.all, .linux_x64, .win_x64]) { if platforms[u32(one)] == name { return one } }
+  return none
+}
+
+/// Why a list is not taken.
+export enum Refusal: u32 {
+  none = 0
+  byte = 1       /// A byte that is not printable ASCII or LF, or no LF at the end.
+  form = 2       /// A line that is not the one that has to stand there.
+  channel = 3
+  number = 4     /// A number with another spelling than its shortest, or a sequence of 0.
+  platform = 5
+  path = 6       /// A path that leads out of the folder or that a system does not take.
+  hash = 7
+  unsorted = 8   /// Files that are not in order, or two of one path for a platform.
+  too_large = 9
+  empty = 10     /// No file for one of the platforms.
+}
+
+/// Says [why] in words that go on behind "the list has".
+export positional fn words_of(why: Refusal) -> [u8] {
+  return match why {
+    none { "nothing wrong" }
+    byte { "a byte that is not printable ASCII, or no end of line at its end" }
+    form { "a line that does not belong there" }
+    channel { "no name of a channel" }
+    number { "a number that is not written as it has to be" }
+    platform { "a platform that nobody knows" }
+    path { "a path that no release may have" }
+    hash { "a hash that is not 64 lowercase hexadecimal digits" }
+    unsorted { "files out of order, or one of them twice" }
+    too_large { "more bytes than a release may have" }
+    empty { "no file for one of the platforms" }
+  }
+}
+
+/// What stands around the files.
+export struct Head {
+  channel: [u8]
+  sequence: u64
+  files: [u8]            /// The lines of the files, for [next_file].
+  has_signature: bool    /// Nobody has verified it.
+}
+
+/// One file of a release.
+export struct File { platform: Platform path: [u8] hash: [u8; Sha256.digest_bytes] size: u64 }
+
+/// Whether a file for [of] goes to a machine of [platform].
+export positional fn goes_to(of: Platform, platform: Platform) -> bool { return of == .all or of == platform }
+
+/// Whether [path] can be that of a file of a release: names with a `/` between them, which stay in the folder and which
+/// both systems take as they are. A blank would end the word.
+export positional fn is_path(path: [u8]) -> bool {
+  if length(path) > path_most { return false }
+  if any(for c in path { c <= ' ' or c > '~' }) { return false }
+  let rest = stack(Texts.Cursor(rest = path))
+  for _ in 0..=path_most {
+    let is_last = not any(for c in rest.rest { c == '/' })
+    if not Paths.is_fit(rest.read_part('/'), .windows) { return false }
+    if is_last { return true }
+  }
+  return false
+}
+
+example {
+  for path in stack(["puckc", "puckc.exe", "src/std/memory/memory.puck", "explain/T011.stack.puck", ".gitattributes"]) {
+    is_path(path)
+  }
+  for path in stack([
+    "",
+    "/",
+    "/puckc",
+    "puckc/",
+    "a//b",
+    "..",
+    "../a",
+    "a/../b",
+    "./a",
+    "a\\b",
+    "C:/a",
+    "a b",
+    "nul",
+    "a/NUL.txt",
+    "a.",
+    "caf\u{e9}",
+  ]) { not is_path(path) }
+  let long = stack([u8; path_most + 1])
+  for k in 0..=path_most { long[k] = 'a' }
+  is_path(long[0..path_most]) and not is_path(long)
+}
+
+positional fn is_channel(name: [u8]) -> bool {
+  return name != ""
+      and length(name) <= channel_most
+      and all(for c in name { (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' })
+}
+
+// A number in its one spelling: `007` would be a second name of 7.
+positional fn number(text: [u8]) -> u64? {
+  if length(text) > 1 and text[0] == '0' { return none }
+  return Texts.parse_u64(text = text)
+}
+
+/// Reads the next line of [rest], which stands behind the files that were read before, into [to]. Returns `false` at
+/// the end. It is for [Head.files] of a list that [read] took.
+export positional fn next_file(rest: &Texts.Cursor, to: &File) -> bool {
+  if rest.rest == "" { return false }
+  return file_in(rest.read_part('\n'), &to) == .none
+}
+
+positional fn file_in(line: [u8], to: &File) -> Refusal {
+  let words = stack(Texts.Cursor(rest = line))
+  if words.read_part(' ') != "file" { return .form }
+  let platform = platform_named(words.read_part(' ')) else { return .platform }
+  let path = words.read_part(' ')
+  if not is_path(path) { return .path }
+  let hash = stack([u8; Sha256.digest_bytes])
+  if not Texts.read_hex(text = words.read_part(' '), to = hash) { return .hash }
+  let size = number(words.rest) else { return .number }
+  to = File(platform = platform, path = path, hash = hash, size = size)
+  return .none
+}
+
+/// Reads the list [text] into [to], whose views borrow from it. With a refusal nothing in [to] is to be taken.
+export positional fn read(text: [u8], to: &Head) -> Refusal {
+  if length(text) > text_most { return .too_large }
+  if any(for c in text { c > '~' or (c < ' ' and c != '\n') }) { return .byte }
+  if text == "" or (text[sat(length(text) - 1)] else ' ') != '\n' { return .byte }
+  let rest = stack(Texts.Cursor(rest = text))
+  if not rest.consume_prefix(title) { return .form }
+  if not rest.consume_prefix("channel ") { return .form }
+  let channel = rest.read_part('\n')
+  if not is_channel(channel) { return .channel }
+  if not rest.consume_prefix("sequence ") { return .form }
+  let sequence = number(rest.read_part('\n')) else 0
+  if sequence == 0 { return .number }
+  let files = rest.rest
+  let why = files_in(&rest)
+  if why != .none { return why }
+  let own = files[0..length(files) - length(rest.rest)] else ""
+  if has_twin(own) { return .unsorted }
+  let has_signature = rest.rest != ""
+  if has_signature and not is_signature(rest.rest) { return .form }
+  to = Head(channel = channel, sequence = sequence, files = own, has_signature = has_signature)
+  return .none
+}
+
+// Reads the lines of the files, up to the first line that is none.
+positional fn files_in(rest: &Texts.Cursor) -> Refusal {
+  let one = stack(File)
+  let before = stack(File)
+  var count: u64 = 0
+  let bytes = stack([0u64, 0, 0])
+  while Texts.starts_with(text = rest.rest, front = "file ") bound text_most {
+    let why = file_in(rest.read_part('\n'), &one)
+    if why != .none { return why }
+    if count > 0 and not is_behind(&before, &one) { return .unsorted }
+    if one.size > bytes_most { return .too_large }
+    bytes[u32(one.platform)] = sat(bytes[u32(one.platform)] + one.size)
+    before = one
+    count += 1 else { return .too_large }
+  }
+  if rest.rest != "" and not Texts.starts_with(text = rest.rest, front = "signer ") { return .form }
+  for k in 1..3 { if sat(bytes[0] + bytes[k]) > bytes_most { return .too_large } }
+  if any(for k in 0..3 { bytes[k] == 0 }) { return .empty }
+  return .none
+}
+
+// Whether a file for one platform has the path of a file for all. One of the two would take the place of the other.
+positional fn has_twin(files: [u8]) -> bool {
+  let own = stack(File)
+  let common = stack(File)
+  let outer = stack(Texts.Cursor(rest = files))
+  while next_file(&outer, &own) bound text_most {
+    if own.platform == .all { continue }
+    let inner = stack(Texts.Cursor(rest = files))
+    while next_file(&inner, &common) bound text_most {
+      if common.platform != .all { break }
+      if common.path == own.path { return true }
+    }
+  }
+  return false
+}
+
+positional fn is_behind(before: &File, one: &File) -> bool {
+  if before.platform != one.platform { return u32(before.platform) < u32(one.platform) }
+  return Views.is_less(a = before.path, b = one.path)
+}
+
+// Whether [text] has the form of the last two lines of a signed list, and nothing behind them.
+positional fn is_signature(text: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = text))
+  if not rest.consume_prefix("signer ") { return false }
+  if not Texts.read_hex(text = rest.read_part('\n'), to = stack([u8; Sha256.digest_bytes])) { return false }
+  if not rest.consume_prefix("signature ecdsa-p384-sha384 ") { return false }
+  if not Texts.read_hex(text = rest.read_part('\n'), to = stack([u8; P384.signature_bytes])) { return false }
+  return rest.rest == ""
+}
+
+// ---- Writing
+
+/// Puts the lines in front of the files behind [to].
+export positional fn put_head(room: &Supplies.Supply, channel: [u8], sequence: u64, to: &Lists.List(u8)) {
+  for part in stack([title, "channel ", channel, "\nsequence "]) { room.push_all(&to, part) }
+  room.push_number(&to, sequence)
+  room.push(&to, '\n')
+}
+
+/// Puts the line of [one] behind [to]. Hand the files in their order, and [read] what came of it: that tells what is
+/// wrong with a path, an order or a size.
+export positional fn put_file(room: &Supplies.Supply, one: &File, to: &Lists.List(u8)) {
+  for part in stack(["file ", platforms[u32(one.platform)], " ", one.path, " ", room.hex(one.hash), " "]) {
+    room.push_all(&to, part)
+  }
+  room.push_number(&to, one.size)
+  room.push(&to, '\n')
+}
+
+// ---- Trials
+
+// What [read] says of the list of a small release in which the part [was] became [new].
+positional fn said_with(room: &Supplies.Supply, was: [u8], new: [u8], to: &Head) -> Refusal {
+  let made = stack(Lists.List(u8))
+  put_head(&room, "vnext", 154, &made)
+  let one = stack(File)
+  for nth in 0..4 {
+    one.platform = if nth < 2 then .all else if nth == 2 then .linux_x64 else .win_x64
+    one.path = stack(["explain/T011.puck", "src/std/cpu.puck", "puckc", "puckc.exe"])[nth]
+    one.size = u64(nth) + 7
+    Sha256.hash(data = one.path, out = &one.hash)
+    put_file(&room, &one, &made)
+  }
+  let text = made.used()
+  let at = Texts.find(text = text, part = was) else { return .form }
+  let front: [u8] = text[0..at]
+  let behind: [u8] = text[at + length(was)..]
+  return read(room.joined([front, new, behind]), &to)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let head = stack(Head)
+  said_with(&room, "vnext", "vnext", &head) == .none
+  head.channel == "vnext" and head.sequence == 154 and not head.has_signature
+  let rest = stack(Texts.Cursor(rest = head.files))
+  let one = stack(File)
+  var count: u32 = 0
+  while next_file(&rest, &one) bound 8 { count += 1 }
+  count == 4 and one.platform == .win_x64 and one.path == "puckc.exe" and one.size == 10
+  goes_to(.all, .win_x64) and goes_to(.win_x64, .win_x64) and not goes_to(.linux_x64, .win_x64)
+
+  // Each rule by a list that breaks it alone.
+  said_with(&room, "release 1", "release 2", &head) == .form
+  said_with(&room, "channel vnext\n", "", &head) == .form
+  said_with(&room, "vnext", "vNext", &head) == .channel
+  said_with(&room, "vnext", "", &head) == .channel
+  for wrong in stack(["0", "", "0154", "-1", "18446744073709551616"]) {
+    said_with(&room, "154", wrong, &head) == .number
+  }
+  said_with(&room, "file all explain", "file web explain", &head) == .platform
+  said_with(&room, "explain/", "../", &head) == .path
+  said_with(&room, "explain/", "ex plain/", &head) == .hash
+  said_with(&room, "explain/", "ex\tplain/", &head) == .byte
+  said_with(&room, "explain/", "zxplain/", &head) == .unsorted
+  said_with(&room, "file linux-x64 puckc ", "file linux-x64 src/std/cpu.puck ", &head) == .unsorted
+  said_with(&room, " 7\n", " 07\n", &head) == .number
+  said_with(&room, " 7\n", " 7 \n", &head) == .number
+  said_with(&room, " 7\n", " 7\n\n", &head) == .form
+  said_with(&room, " 7\n", " 1073741825\n", &head) == .too_large
+  said_with(&room, " 10\n", " 10", &head) == .byte
+  said_with(&room, " 10\n", " 10\nmore\n", &head) == .form
+  let whole = room.joined(["puckc.exe ", room.hex(one.hash), " 10\n"])
+  said_with(&room, room.joined(["file win-x64 ", whole]), "", &head) == .empty
+
+  // A signed list is read, and says that nobody verified it.
+  let digit = room.joined([room.hex(stack([u8; 32]))])
+  let six = room.joined([digit, digit, digit])
+  let signed = room.joined([" 10\nsigner ", digit, "\nsignature ecdsa-p384-sha384 ", six, "\n"])
+  said_with(&room, " 10\n", signed, &head) == .none and head.has_signature
+  said_with(&room, " 10\n", room.joined([" 10\nsigner ", digit, "\n"]), &head) == .form
+  said_with(&room, " 10\n", room.joined([signed, "\n"]), &head) == .form
+  not room.short
+}

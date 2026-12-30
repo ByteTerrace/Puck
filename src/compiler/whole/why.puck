@@ -1151,9 +1151,8 @@ export positional fn why(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     }
   }
   // The inputs of a replay for people, in the order of the words.
-  let at = stack([0u64])
-  let input = stack(CommandLines.Item)
-  while CommandLines.item(&typed, &at, &input) bound greatest(u32) {
+  let input = stack(CommandLines.items(&typed))
+  while input.next() bound CommandLines.most_words {
     if input.name != CommandLine.opt_data.name and input.name != CommandLine.opt_text.name { continue }
     m.room.push(&o.given, Shell.Path(text = m.room.copy(input.name)))
     m.room.push(&o.given, Shell.Path(text = m.room.copy(input.value)))

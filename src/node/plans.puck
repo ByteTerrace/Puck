@@ -379,7 +379,9 @@ fn coded(p: &Plan, name: [u8], processor: Processors.Processor, target: u32) -> 
   let blocks = p.blocks
   if r.entries() != length(blocks) { return .code }
   for i in 0..length(blocks) { blocks[i].code = r.word() }
-  // Sorted frame programs by GPU target, of which this node draws with one.
+  // Sorted frame programs by GPU target, of which this node draws with one. A plan can be opened again for another
+  // target, and one that has no program for it has none, not that of before.
+  p.frame = ""
   var last: u32 = 0
   let frames = r.entries()
   for i in 0..frames {
@@ -390,6 +392,24 @@ fn coded(p: &Plan, name: [u8], processor: Processors.Processor, target: u32) -> 
     if made_for == target { p.frame = program }
   }
   return ended(&r, 0, .none)
+}
+
+// A table with one frame program, for target 1, opened for that one and then for another.
+example {
+  let bytes = stack([u8; 144])
+  let at = address(bytes)
+  store(u64, at, table_magic)
+  store(u32, at + 8, u32(Processors.Processor.x86_64))
+  store(u32, at + 104, 1)
+  store(u32, at + 108, 1)
+  let p = stack(Plan)
+  p.table = bytes
+  p.spare = address(stack([u64; 8]))
+  p.spare_bytes = 64
+  p.coded(name = bytes[16..48], processor = .x86_64, target = 1) == .none
+  length(p.frame) == 32
+  p.coded(name = bytes[16..48], processor = .x86_64, target = 3) == .none
+  length(p.frame) == 0
 }
 
 fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {

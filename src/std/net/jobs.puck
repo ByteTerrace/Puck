@@ -18,7 +18,6 @@
 raw module Jobs
 import Arenas
 import Admissions
-import Durations
 import Heaps
 import Http
 import Instants
@@ -193,7 +192,7 @@ export positional fn tell(b: &Base) {
 
 // A copy of a secret in the heap. The lock is held.
 positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
-  let bytes = Secrets.reveal(s)
+  let bytes = Secrets.disclosed(s)
   if length(bytes) == 0 { return Secrets.Secret() }
   let own = alloc([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
   for i in 0..length(bytes) { own[i] = bytes[i] }
@@ -287,28 +286,51 @@ export positional fn base_of(j: &Job) -> &[Base] where length(result) == 1 {
 const most_ahead = 1000000000
 
 /// What time it is by the clock of the services, in whole seconds, since that is how they tell it.
-export positional fn now(j: &Job) -> Instants.Instant { return clock_of(&base_of(&j)[0]) }
+export positional fn now(j: &Job) -> Instants.Instant { return clock_of(&base_of(&j)[0], Surroundings.seconds()) }
 
 /// Returns the moment [seconds] from [now], as services say how long something holds. It is the last moment there is if
 /// that lies behind it.
 export positional fn in_seconds(j: &Job, seconds: u64) -> Instants.Instant {
-  let longer = if seconds > Durations.most_seconds then Durations.longest else Durations.seconds(seconds)
-  return now(&j).plus(longer) else Instants.last
+  return now(&j).plus_seconds(seconds) else Instants.last
 }
 
-positional fn clock_of(b: &Base) -> Instants.Instant {
+positional fn clock_of(b: &Base, seconds: u64) -> Instants.Instant {
   let ahead = clamp(b.ahead, -most_ahead, most_ahead)
-  let machine = i64(min(Surroundings.seconds(), Instants.last_unix))
+  let machine = i64(min(seconds, Instants.last_unix))
   return Instants.from_unix(min(machine + ahead, Instants.last_unix))
 }
 
-/// Has the clock of all jobs of [b] go by that of a service, which said that it is [theirs], if they are [least]
-/// seconds apart or more.
+// The displayed clock may already have reached a limit. Correct against the machine itself, or part
+// of a previous correction can survive even after the service gives the right time.
+positional fn adjust_clock(b: &Base, seconds: u64, theirs: Instants.Instant, least: u32) {
+  let off = theirs.unix_seconds() - clock_of(&b, seconds).unix_seconds()
+  if off <= -i64(least) or off >= i64(least) {
+    let machine = i64(min(seconds, Instants.last_unix))
+    b.ahead = clamp(theirs.unix_seconds() - machine, -most_ahead, most_ahead)
+  }
+}
+
+example {
+  let b = stack(Base)
+  let machine = 100
+  adjust_clock(&b, machine, Instants.last, 1)
+  clock_of(&b, machine) == Instants.from_unix(machine + most_ahead)
+  adjust_clock(&b, machine, Instants.from_unix(105), 1)
+  clock_of(&b, machine) == Instants.from_unix(105)
+  adjust_clock(&b, machine, Instants.from_unix(101), 5)
+  b.ahead == 5
+  adjust_clock(&b, machine, Instants.from_unix(100), 5)
+  b.ahead == 0
+  adjust_clock(&b, machine, Instants.first, 1)
+  b.ahead == -most_ahead
+}
+
+/// Corrects the clock shared by all jobs of [b] when it differs from [theirs] by at least [least] whole seconds.
+/// Ignores fractions of a second and limits the correction to a billion seconds either side of the machine clock.
 export positional fn learn_clock(b: &Base, theirs: Instants.Instant, least: u32) {
   // The second of two that found it wrong finds it right.
   lock(&b)
-  let off = theirs.unix_seconds() - clock_of(&b).unix_seconds()
-  if off <= -i64(least) or off >= i64(least) { b.ahead = sat(b.ahead + off) }
+  adjust_clock(&b, Surroundings.seconds(), theirs, least)
   unlock(&b)
 }
 

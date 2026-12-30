@@ -1,0 +1,400 @@
+/// What an editor asks of a text that its tree alone knows: what it declares, which lines fold, and how it should be
+/// written. So these are there at once, also for a text that is half written.
+raw module Outlines
+import FileNames
+import Files
+import Grammar
+import Lists
+import OpenTexts
+import Replies
+import Symbols
+import TextChanges
+import Texts
+
+const nowhere: u32 = greatest(u32)
+
+// The numbers of the protocol for what a symbol is.
+const is_module: u32 = 2
+const is_field: u32 = 8
+const is_enum: u32 = 10
+const is_interface: u32 = 11
+const is_function: u32 = 12
+const is_variable: u32 = 13
+const is_constant: u32 = 14
+const is_member: u32 = 22
+const is_struct: u32 = 23
+const is_event: u32 = 24
+
+positional fn sort_of(kind: Grammar.SyntaxKind) -> u32 {
+  if kind == .Module or kind == .World or kind == .Node { return is_module }
+  if kind == .Interface { return is_interface }
+  if kind == .Struct or kind == .State { return is_struct }
+  if kind == .Enum { return is_enum }
+  if kind == .EnumValue { return is_member }
+  if kind == .Field or kind == .Member { return is_field }
+  if kind == .Constant { return is_constant }
+  if kind == .Input or kind == .Cell or kind == .Random { return is_variable }
+  if kind == .Example or kind == .Identity or kind == .Pass { return is_event }
+  return is_function
+}
+
+// The name of the item [node] for the outline: of a block without one its word, and of a test what it begins with.
+positional fn name_of(tree: &Grammar.Tree, node: u32) -> [u8] {
+  let kind = tree.kind(node)
+  if kind != .Example and kind != .Identity { return tree.titled(node) }
+  return tree.own_name(node, 0)
+}
+
+positional fn open_symbol(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32, name: [u8], is_first: bool) {
+  let text = tree.tokens.source
+  let span = tree.span(node)
+  if not is_first { d.reply.write(",") }
+  d.reply.write("{\"name\":")
+  d.reply.write_text(if name == "" then "?" else name)
+  let kind = tree.kind(node)
+  // A test has no name, so the outline shows how it begins.
+  if kind == .Example or kind == .Identity {
+    let block = tree.child(node, .Block)
+    let from = if block == nowhere then span.start else tree.span(block).start
+    d.reply.write(",\"detail\":")
+    d.reply.write_text(first_words(text[from..span.end] else ""))
+  } else if kind == .Function {
+    let end = tree.child(node, .Block)
+    var start = span.start
+    if let at = tree.name_token(node) { start = tree.tokens.token(at).end }
+    let head = text[start..if end == nowhere then span.end else tree.span(end).start] else ""
+    d.reply.write(",\"detail\":")
+    d.reply.write_text(one_line(&d, head))
+  }
+  d.reply.write(",\"kind\":")
+  d.reply.write_number(sort_of(kind))
+  d.reply.write(",\"range\":")
+  d.reply.write_range(text, span.start, span.end)
+  d.reply.write(",\"selectionRange\":")
+  let is_part = kind == .EnumValue or kind == .Field or kind == .Member
+  let own = tree.own_token_of(id = node, kind = .Name, nth = 0) else tree.node(node).first
+  let place = tree.tokens.token(if is_part then own else (tree.name_token(node) else tree.node(node).first))
+  d.reply.write_range(text, max(place.start, span.start), clamp(place.end, span.start, max(span.start, span.end)))
+}
+
+// The first statement of a block, without what stands around it.
+positional fn first_words(block: [u8]) -> [u8] {
+  let rest = Texts.trimmed(block[1..] else "")
+  let end = Texts.end_of_part(rest, '\n')
+  let line = Texts.trimmed(rest[0..end])
+  return if Texts.ends_with(text = line, end = "}") then Texts.trimmed(line[0..length(line) - 1] else "") else line
+}
+
+/// [text] with one blank for each run of blanks and breaks.
+export positional fn one_line(d: &OpenTexts.Desk, text: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  let r = &d.shell()[0].room
+  var was = true
+  for c in text {
+    let is_blank = Texts.is_blank(c = c)
+    if not is_blank { r.push(&made, c) } else if not was { r.push(&made, ' ') }
+    was = is_blank
+  }
+  return Texts.trimmed(made.used())
+}
+
+/// Answers with what the text of the document [at] declares, each with what lies in it.
+export positional fn symbols(d: &OpenTexts.Desk, at: u32) -> bool {
+  d.reply.write(",\"result\":[")
+  let own = &d.document(at)[0] else {
+    d.reply.write("]")
+    return true
+  }
+  let tree = &OpenTexts.file_at(own.file)[0].tree
+  var is_first = true
+  var top: u32 = 1
+  while top < tree.node(0).next bound nowhere {
+    let kind = tree.kind(top)
+    if kind != .Module and kind != .Interface and kind != .World and kind != .Node {
+      top = tree.node(top).next
+      continue
+    }
+    open_symbol(&d, &tree, top, tree.own_name(top, 1), is_first)
+    is_first = false
+    d.reply.write(",\"children\":[")
+    var is_item = true
+    var item = Symbols.next_item(&tree, top, nowhere)
+    while item != nowhere bound nowhere {
+      let what = tree.kind(item)
+      let name = name_of(&tree, item)
+      if name != "" and what != .Import and what != .Error and what != .Missing and what != .Takes and what != .Raw {
+        open_symbol(&d, &tree, item, name, is_item)
+        is_item = false
+        d.reply.write(",\"children\":[")
+        var is_part = true
+        for part in item + 1..max(item + 1, tree.node(item).next) {
+          let has_parts = what == .State or what == .Struct or what == .Enum
+          if not has_parts or not Symbols.is_member(&tree, part) { continue }
+          open_symbol(&d, &tree, part, tree.own_name(part, 0), is_part)
+          is_part = false
+          d.reply.write("}")
+        }
+        d.reply.write("]}")
+      }
+      item = Symbols.next_item(&tree, top, item)
+    }
+    d.reply.write("]}")
+    top = tree.node(top).next
+  }
+  d.reply.write("]")
+  return true
+}
+
+// How many declarations an editor gets at most. Whoever wants another one goes on typing.
+const most_found: u32 = 200
+
+/// Answers with what the files of all programs declare whose name has the letters of [asked] in that order, those first
+/// whose name begins with it or has it as it is. A file of which the check of its program read no module is not looked
+/// in: such as what the library has and nothing of the program names.
+export positional fn find_symbols(d: &OpenTexts.Desk, asked: [u8]) -> bool {
+  d.reply.write(",\"result\":[")
+  let seen = stack(Lists.List(Place))
+  let r = &d.shell()[0].room
+  for k in 0..d.programs.count {
+    let from = &d.held(k)[0] else { continue }
+    let parts = from.parts
+    for one in from.entries.used() {
+      if any(for had in seen.used() { had.path == one.path }) { continue }
+      // A file of worlds alone has no module that could be read.
+      let has_modules = any(for part in parts { part.path == one.path })
+      if has_modules and not any(for part in parts { part.path == one.path and part.is_read }) { continue }
+      // Of an open text that is the newest one.
+      var file = one.file
+      if let own = &d.document(d.find_path(one.path))[0] { if own.file != 0 { file = own.file } }
+      r.push(&seen, Place(path = one.path, file = file))
+    }
+  }
+  var found: u32 = 0
+  for rank in 0..3 {
+    for one in seen.used() {
+      let tree = &OpenTexts.file_at(one.file)[0].tree
+      var uri: [u8] = ""
+      var top: u32 = 1
+      while top < tree.node(0).next and found < most_found bound nowhere {
+        let kind = tree.kind(top)
+        if kind != .Module and kind != .Interface and kind != .World and kind != .Node {
+          top = tree.node(top).next
+          continue
+        }
+        let home = tree.own_name(top, 1)
+        var item = top
+        while item != nowhere and found < most_found bound nowhere {
+          let name = if item == top then home else tree.titled(item)
+          let what = tree.kind(item)
+          let is_named = name != ""
+              and what != .Import
+              and what != .Error
+              and what != .Missing
+              and what != .Takes
+              and what != .Raw
+          if is_named and rank_of(name, asked) == rank {
+            if uri == "" { uri = FileNames.uri_of(d.disk, one.path, &d.shell()[0].room) }
+            if found > 0 { d.reply.write(",") }
+            put_found(&d, &tree, item, name, if item == top then "" else home, uri)
+            found += 1
+          }
+          item = Symbols.next_item(&tree, top, if item == top then nowhere else item)
+        }
+        top = tree.node(top).next
+      }
+    }
+  }
+  d.reply.write("]")
+  return true
+}
+
+struct Place { path: [u8] = "" file: u64 = 0 }
+
+// 0 if [name] begins with [asked], 1 if it has it somewhere, 2 if it has its letters in that order, and else 3.
+positional fn rank_of(name: [u8], asked: [u8]) -> u32 {
+  var k: u32 = 0
+  var ends: u32 = 0
+  for c in name {
+    let next = asked[k] else { break }
+    sat(ends += 1)
+    if Texts.lowercase(c = c) == Texts.lowercase(c = next) { sat(k += 1) }
+  }
+  if k < length(asked) { return 3 }
+  if ends == length(asked) { return 0 }
+  return if Texts.find(text = name, part = asked) != none then 1 else 2
+}
+
+positional fn put_found(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32, name: [u8], home: [u8], uri: [u8]) {
+  d.reply.write("{\"name\":")
+  d.reply.write_text(name)
+  d.reply.write(",\"kind\":")
+  d.reply.write_number(sort_of(tree.kind(node)))
+  if home != "" {
+    d.reply.write(",\"containerName\":")
+    d.reply.write_text(home)
+  }
+  d.reply.write(",\"location\":{\"uri\":")
+  d.reply.write_text(uri)
+  d.reply.write(",\"range\":")
+  let place = tree.tokens.token(tree.name_token(node) else tree.node(node).first)
+  d.reply.write_range(tree.tokens.source, place.start, place.end)
+  d.reply.write("}}")
+}
+
+positional fn is_folding(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .World
+      or kind == .Node
+      or kind == .Struct
+      or kind == .Enum
+      or kind == .State
+      or kind == .Interface
+      or kind == .Foreign
+      or kind == .Pass
+}
+
+/// Answers with the lines of the document [at] that fold: items, blocks, and comments of several lines.
+export positional fn folds(d: &OpenTexts.Desk, at: u32) -> bool {
+  d.reply.write(",\"result\":[")
+  let own = &d.document(at)[0] else {
+    d.reply.write("]")
+    return true
+  }
+  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let starts = d.shell()[0].room.line_starts(tree.tokens.source)
+  var is_first = true
+  var last = nowhere
+  for node in 1..max(1, tree.node(0).next) {
+    let kind = tree.kind(node)
+    let folds = kind == .Block or kind == .Match or kind == .List or is_folding(kind)
+    if not folds { continue }
+    let span = tree.span(node)
+    let first = Replies.line_in(starts, span.start)
+    let end = Replies.line_in(starts, sat(span.end - 1))
+    // The line with the closing brace stays.
+    if end <= first + 1 or first == last { continue }
+    last = first
+    put_fold(&d, first, sat(end - 1), "", is_first)
+    is_first = false
+  }
+  // Runs of lines that are only comments.
+  let text = tree.tokens.source
+  var from = nowhere
+  for k in 0..sat(length(starts) + 1) {
+    let begin = starts[k] else length(text)
+    let line = Texts.trimmed(text[min(begin, length(text))..(starts[sat(k + 1)] else length(text))] else "")
+    let is_comment = k < length(starts) and Texts.starts_with(text = line, front = "//")
+    let nth = sat(u32(k))
+    if is_comment {
+      if from == nowhere { from = nth }
+    } else {
+      if from != nowhere and nth > from + 1 {
+        put_fold(&d, from, sat(nth - 1), "comment", is_first)
+        is_first = false
+      }
+      from = nowhere
+    }
+  }
+  d.reply.write("]")
+  return true
+}
+
+positional fn put_fold(d: &OpenTexts.Desk, first: u32, end: u32, kind: [u8], is_first: bool) {
+  if not is_first { d.reply.write(",") }
+  d.reply.write("{\"startLine\":")
+  d.reply.write_number(first)
+  d.reply.write(",\"endLine\":")
+  d.reply.write_number(end)
+  if kind != "" {
+    d.reply.write(",\"kind\":\"")
+    d.reply.write(kind)
+    d.reply.write("\"")
+  }
+  d.reply.write("}")
+}
+
+/// Answers with the edit that writes the document [at] as `puckc format` does: only what differs, so that marks and
+/// cursors stay. A text with a mistake of the grammar stays as it is.
+export positional fn format(d: &OpenTexts.Desk, at: u32) -> bool {
+  d.reply.write(",\"result\":[")
+  let own = &d.document(at)[0] else {
+    d.reply.write("]")
+    return true
+  }
+  let text = OpenTexts.text_at(own.file)
+  let made = u64(Files.read(source = text, asked = .text, by = &d.shell()[0].system))
+  if made != 0 {
+    let file = &OpenTexts.file_at(made)[0]
+    if length(file.mistakes) == 0 and file.text != text { put_edits(&d, text, file.text) }
+    file.arena.close()
+  }
+  d.reply.write("]")
+  return true
+}
+
+// Writes the edits that make [now] of [was], line by line.
+positional fn put_edits(d: &OpenTexts.Desk, was: [u8], now: [u8]) {
+  let by = TextChanges.change_of(was, now)
+  d.reply.write("{\"range\":")
+  d.reply.write_range(was, by.start, by.end)
+  d.reply.write(",\"newText\":")
+  d.reply.write_text(now[by.start..by.now_end] else "")
+  d.reply.write("}")
+}
+
+// The words of a block that can be tried, or nothing.
+positional fn tried_word(kind: Grammar.SyntaxKind, tree: &Grammar.Tree, item: u32) -> [u8] {
+  return if kind == .Example or kind == .Identity then tree.own_name(item, 0) else ""
+}
+
+/// Answers with the blocks of the document [at] that can be tried: their places, their words and how they begin.
+export positional fn blocks(d: &OpenTexts.Desk, at: u32) -> bool { return put_blocks(&d, at, false) }
+
+/// Answers with a line above each of these that tries it.
+export positional fn lenses(d: &OpenTexts.Desk, at: u32) -> bool { return put_blocks(&d, at, true) }
+
+positional fn put_blocks(d: &OpenTexts.Desk, at: u32, as_lens: bool) -> bool {
+  d.reply.write(",\"result\":[")
+  let own = &d.document(at)[0] else {
+    d.reply.write("]")
+    return true
+  }
+  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let text = tree.tokens.source
+  let starts = d.shell()[0].room.line_starts(text)
+  var is_first = true
+  var top: u32 = 1
+  while top < tree.node(0).next bound nowhere {
+    var item = if tree.kind(top) == .Module then Symbols.next_item(&tree, top, nowhere) else nowhere
+    while item != nowhere bound nowhere {
+      let word = tried_word(tree.kind(item), &tree, item)
+      let span = tree.span(item)
+      if word != "" and word != "workload" {
+        if not is_first { d.reply.write(",") }
+        is_first = false
+        d.reply.write("{\"range\":")
+        d.reply.write_range(text, span.start, if as_lens then span.start else span.end)
+        if as_lens {
+          d.reply.write(",\"command\":{\"title\":\"Try this ")
+          d.reply.write(word)
+          d.reply.write("\",\"command\":\"puck.try\",\"arguments\":[")
+          d.reply.write_text(own.uri)
+          d.reply.write(",")
+          d.reply.write_number(Replies.line_in(starts, span.start))
+          d.reply.write("]}")
+        } else {
+          let block = tree.child(item, .Block)
+          let from = if block == nowhere then span.start else tree.span(block).start
+          d.reply.write(",\"word\":")
+          d.reply.write_text(word)
+          d.reply.write(",\"begins\":")
+          d.reply.write_text(first_words(text[from..span.end] else ""))
+        }
+        d.reply.write("}")
+      }
+      item = Symbols.next_item(&tree, top, item)
+    }
+    top = tree.node(top).next
+  }
+  d.reply.write("]")
+  return true
+}

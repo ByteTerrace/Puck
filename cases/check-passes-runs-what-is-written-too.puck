@@ -1,0 +1,15 @@
+// `check --passes` runs the machine code of the steps as they are written beside that of the passes. Here the passes take
+// out an array that each call keeps on the stack, so the code without them needs more stack than a test has and theirs
+// does not: what is said of it shows that both were asked for.
+// puckc check --passes --one-way prints "one way: Without the optimization passes: {..} kept example for its stack"
+module Deep
+
+fn kept(n: u32 in 0..=400) -> u32 depth 401 {
+  let all = stack([u32; 262144])
+  all[0] = n
+  let first = all[0]
+  if n == 0 { return first }
+  return wrap(kept(n = n - 1) + first)
+}
+
+example { kept(n = 400) == 80200 }

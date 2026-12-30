@@ -34,8 +34,10 @@ positional fn letter_at(at: u64) -> &[Letter] where length(result) == 1 {
   return view_from_pointer(&[Letter], ptr(at), 1)
 }
 
-// A letter with room for [bytes], or 0 if the system gives no memory.
-positional fn blank(box: &Box, sort: Sort, bytes: u64) -> u64 {
+/// A letter with room for [bytes] in [Letter.body], or 0 if the system gives no memory. Whoever fills it hands it to
+/// [put], or gives it back with [drop]. A thread that must still say something once memory has run out takes the letter
+/// for it ahead of time.
+export positional fn draft(box: &Box, sort: Sort, bytes: u64) -> u64 {
   let at = u64(Arenas.root(by = &Pages.System(box.by), first = bytes + 65536 else bytes, bytes = size(Letter)))
   if at == 0 { return 0 }
   let one = &letter_at(at)[0]
@@ -48,7 +50,8 @@ positional fn blank(box: &Box, sort: Sort, bytes: u64) -> u64 {
   return at
 }
 
-positional fn put(box: &Box, at: u64) {
+/// Puts the letter that [draft] gave into [box]. Any thread may do this. It does nothing with 0.
+export positional fn put(box: &Box, at: u64) {
   if at == 0 { return }
   lock(&box)
   if box.last == 0 { box.first = at } else { letter_at(box.last)[0].next = at }
@@ -58,12 +61,34 @@ positional fn put(box: &Box, at: u64) {
   Os.wake(at = address(box.bell), count = greatest(u32))
 }
 
-/// Puts [text] into [box] as a letter of the sort [sort]. Any thread may do this.
-export positional fn post(box: &Box, sort: Sort, text: [u8]) {
-  let at = blank(&box, sort, length(text))
-  if at == 0 { return }
-  Views.copy(to = &letter_at(at)[0].body, from = text) else { return }
-  put(&box, at)
+// Hands [to] a letter with [text], unless there is no memory for one. Returns whether it did.
+positional fn handed(box: &Box, sort: Sort, text: [u8], to: fn(at: u64)) -> bool {
+  let at = draft(&box, sort, length(text))
+  if at == 0 { return false }
+  Views.copy(to = &letter_at(at)[0].body, from = text) else {
+    drop(at)
+    return false
+  }
+  to(at = at)
+  return true
+}
+
+/// Puts [text] into [box] as a letter of the sort [sort]. Any thread may do this. Returns `false` if the system gives
+/// no memory: then nothing is in the box, and the caller says what is lost.
+export positional fn post(box: &Box, sort: Sort, text: [u8]) -> bool {
+  return handed(&box, sort, text, (at) { put(&box, at) })
+}
+
+// A system that was never given its functions has no memory to give: nothing goes into the box, and the one who posts
+// hears of it.
+example {
+  let system = stack(Pages.System)
+  let box = stack(Box)
+  open(&box, &system)
+  let calls = stack([u32; 1])
+  draft(&box, .message, 5) == 0
+  not handed(&box, .message, "reply", (at) { calls[0] = 1 })
+  calls[0] == 0
 }
 
 /// The next letter, which stays where it is, or nothing.

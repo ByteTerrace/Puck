@@ -1,0 +1,14 @@
+/// No whole number is a half, so asking whether one is says nothing about it (`R017`). Which of two is the greater does
+/// say something, and is taken.
+module Is
+// says R017 placeholder
+fn f(n: u32) -> bool { return n == 0.5 }
+module IsNot
+// says R017 placeholder
+fn f(n: u32) -> bool { return n != 0.5 }
+module OfARest
+// says R017 placeholder
+fn f(n: u32) -> bool { return n % 2 == 0.5 }
+module FractionFirst
+// says R017 placeholder
+fn f(n: i64) -> bool { return 1.5 == n }

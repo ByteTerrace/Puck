@@ -366,7 +366,7 @@ export positional fn fact_term(fact: [u8], nth: u32) -> FactTerm {
 
 /// Has the term [nth] of the fact in [fact] name the atom [atom].
 export positional fn move_fact_term(fact: &[u8], nth: u32, atom: u32) {
-  let at = sat(sat(2 + sat(nth * term_parts)) * fact_bytes)
+  let at: u64 = (2 + u64(nth) * term_parts) * fact_bytes
   Views.write_number(&fact, at, 8, u64(atom))
 }
 

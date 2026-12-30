@@ -3,7 +3,8 @@
 The [code table](plan.md#the-code-table) of a world names one frame program per GPU code target, and its
 [plan](plan.md#the-present-and-budget-sections) what all of them say.
 The [node](../src/node/frames.puck) draws it through [`Cards`](../src/gpu/cards.puck), which Vulkan implements as this
-page says, and a page of the web by [WebGPU](web.md#6-the-picture).
+page says, a page of the web by [WebGPU](web.md#6-the-picture), and
+[SoftwareCard](../src/gpu/software/card.puck), which draws on the processors, by the stages as machine code (§4).
 
 ## 1. The Vulkan executor
 
@@ -103,8 +104,9 @@ floating-point conversion.
 ```
 off  size    field
 0    8       magic 50 55 43 4B 46 52 4D 04 ("PUCKFRM", version 4; FRM05)
-8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3) or 2 (WGSL for a [page](../src/puckc/README.md#a-page-of-the-web))
-12   4       pass count N, 1 to 16
+8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3), 2 (WGSL for a [page](../src/puckc/README.md#a-page-of-the-web))
+             or 3 (machine code for a card that draws on the processors)
+12   4       pass count N, 1 to 32
 16   16      float32 clear[4] (linear RGBA)
      N passes, each:
        D vertex, D fragment
@@ -112,7 +114,45 @@ off  size    field
        u32 shown: where in the present block its fields begin, a multiple of 16, or 0xFFFFFFFF when it shows nothing
        u32 mode: 0 color, 1 depth, 2 compute
        u32 blend: 0 none, 1 over, 2 add
+     target 3 only, behind the passes:
+       u32 processor: 1 x86-64 or 2 arm64, that of the code table that names the program
+       N times {u32 outputs, u32 flat}
+       u32 n, {u32 k, {u32 isa, D image}[k], u32 0}[n]   the rows of a code table, one for each stage
 ```
+
+**Machine code.** Shaders are the same for every processor, and machine code is not. So a program of target 3 says
+which processor its stages are for, and the code table of a processor names it beside the program of shaders. The
+compiler makes it where it is asked for the stages; a card by Vulkan or WebGPU takes no notice of it.
+
+A card reads in a shader what a vertex hands to a fragment. A processor has no shader to read, so the program says it
+for each pass: `outputs` counts the outputs of the vertex beside its position, at most 8, and `flat` has a bit for each
+of them, from the lowest on, that is whole numbers. Both are zero for a kernel.
+
+Each stage is an [image](image.md) of its own with the stage as export 0. It has the effect `present`, calls nothing
+outside of itself and takes at most 512 KiB of stack with all that it calls; the compiler counts that in the machine
+code and refuses a stage that takes more (`BUD07`). The program has a row for each stage in the order of the passes,
+the vertex and then the fragment, or the kernel alone, in the bytes of a row of `codes` in a
+[code table](plan.md#the-code-table): the image for ISA 1, then that for ISA 2 where its code differs. A row binds
+nothing. The digests of a pass are the images for ISA 1 of its rows.
+[`host.map`](image.md#5-the-two-phase-map-hostmap) takes the digest of such a program as it takes that of a code table,
+and `host.export` the number of a row in the place of a block. It refuses (`PKM02`) bytes that are no whole program
+with machine code and (`PKM21`) code for another processor, and the card then draws the program before it on (`FRM10`).
+The rows are not in the plan of the world, which says of the picture only what the source says, so a world is the same
+under every card.
+
+| Stage | Signature | Arguments |
+|---|---|---|
+| vertex | `fn(ptr,u32,u32,ptr)->()` | the frame, the vertex, the instance, where the position and then the outputs go |
+| fragment | `fn(ptr,ptr,ptr,u32)->()` | the frame, inputs, results, how many pixels of a line (1 to 64) |
+| kernel | `fn(ptr,u32,u32,ptr)->()` | the frame, the first element, how many, where their words go |
+
+The frame is the 24 pushed bytes of §3, then the address of the `shown` words at byte 24 and that of the words of the
+kernels at byte 32. The position and each output of a vertex take 16 bytes. The inputs of a pixel are the coordinate
+(x, y, depth, one over `w`) and then one slot of 16 bytes for each output of the vertex, so `16 × (1 + outputs)` bytes
+lie between one pixel and the next. A result takes 32 bytes: the colour as `float32x4`, the depth, a `u32` that is 1
+where the pixel is kept, and 8 zero bytes. Element `k` of a kernel begins at `k` times the bytes of its result, at least
+4. A `shade` step is in radians, and a stage calls [Float32](../src/std/maths/float32.puck) for those that a processor
+has no instruction for.
 
 Both counts must be positive. In compute mode the vertex digest names the kernel.
 The fragment digest and blend are zero. The counts give elements (at most 65,535
@@ -219,6 +259,12 @@ whole frame.
 `puckc run <world> --frames n` requests a hidden window and unpaced
 presentation, reports timings and exits. The surface can require FIFO.
 A compositor can still show the window or pace the frames.
+
+A card that draws on the processors has no clock of a device. The time of a pass is that of its kernel or its
+vertices, plus what each band of lines took for it, added over the bands: the time of all processors together, which is
+more than the frame took where several of them draw. The frame as a whole is the time from its beginning to its end on
+the frame thread. With no window it keeps the last picture and stores it as a PPM file in the saves when it closes,
+with its digest in a line of the log that begins with `picture:`.
 
 Compare runs with the same pacing and instrumentation. Display waits
 can lower the GPU clock, and timestamps can change scheduling. With

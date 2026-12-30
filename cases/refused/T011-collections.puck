@@ -21,7 +21,6 @@ import PatternTerms
 import Rings
 import Secrets
 import Sets
-import Spaces
 import Supplies
 import Texts
 
@@ -105,9 +104,6 @@ fn pools(a: &BigIntegers.Pool, b: &BigIntegers.Pool) -> bool { return a == b }
 
 // says T011 "Grid" "equals"
 fn broadphase(a: &BroadPhase.Grid, b: &BroadPhase.Grid) -> bool { return a == b }
-
-// says T011 "Space" "equals"
-fn spaces(a: &Spaces.Space, b: &Spaces.Space) -> bool { return a == b }
 
 // says T011 "Secret" "equals"
 fn secrets(a: Secrets.Secret, b: Secrets.Secret) -> bool { return a == b }

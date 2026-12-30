@@ -1,0 +1,11 @@
+/// A whole number is compared with a decimal that no whole number is. The decimal has steps between two whole numbers,
+/// and the comparison is that of the numbers themselves.
+module WholeBesideDecimal
+fn is_nothing(n: u32) -> bool { return n < 0.5 }
+fn is_something(n: u32) -> bool { return 0.5 < n }
+fn is_below(n: i32) -> bool { return n <= -1.5 }
+example {
+  is_nothing(n = 0) and not is_nothing(n = 1) and not is_nothing(n = greatest(u32))
+  is_something(n = 1) and is_something(n = greatest(u32)) and not is_something(n = 0)
+  is_below(n = -2) and is_below(n = least(i32)) and not is_below(n = -1) and not is_below(n = 0)
+}

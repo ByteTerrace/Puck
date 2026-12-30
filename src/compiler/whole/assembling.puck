@@ -10,7 +10,9 @@
 /// Each world is read and made by itself ([Worldmaking]), so the cost is that of reading the program for each world.
 /// What the cache folder has of the proofs and the code of its functions is not made again ([Packs]).
 raw module Assembling
+import Arenas
 import CommandLines
+import Composing
 import CommandLine
 import Checkouts
 import Blueprints
@@ -357,15 +359,33 @@ export positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: 
 /// Fills [order] with what [asked] has the plan of the world or node [name] made for, and with the plan that runs as
 /// [name] ([resume]). All that a plan follows from beside its sources is here.
 export positional fn start(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], order: &Worldmaking.Order) {
+  aims(&asked, &order)
+  order.crew = Commands.deep_crew(&m)
+  resume(&m, name, &asked, folder, &order)
+}
+
+// What [order] has the plan made for, by what [asked] says.
+positional fn aims(asked: &Asked, order: &Worldmaking.Order) {
   order.target = if asked.is_web then .web else .x64_wide
   order.windows = asked.is_windows
-  order.crew = Commands.deep_crew(&m)
   order.through = asked.through
-  // What plays is made as fast as it can be.
-  order.polishes = asked.is_store
   // Who ships a world has to say what becomes of a state that no longer fits.
   order.cuts = asked.is_store
-  resume(&m, name, &asked, folder, &order)
+  // A release has the program for a machine with no card too (`spec/frame.md` §4). A page has no processor to run it,
+  // and a run draws with the card that it has.
+  order.stages = not asked.is_web and not asked.is_store
+}
+
+example {
+  let order = stack(Worldmaking.Order())
+  aims(&stack(Asked()), &order)
+  order.stages
+  aims(&stack(Asked(is_windows = true)), &order)
+  order.stages
+  aims(&stack(Asked(is_web = true)), &order)
+  not order.stages
+  aims(&stack(Asked(is_store = true)), &order)
+  not order.stages
 }
 
 /// Makes the plan of [one] by [order] ([start]), puts its files into [folder] and what leads to them under [Asked.out],
@@ -442,7 +462,7 @@ positional fn write(
   let objects = stack(Lists.List([u8]))
   for laid in w.made.layouts { m.room.push(&objects, m.room.copy(laid.text)) }
   for image in w.images.used() { m.room.push(&objects, m.room.copy(image.bytes)) }
-  if length(w.made.frame) != 0 { m.room.push(&objects, m.room.copy(w.made.frame)) }
+  frames_of(&m, &w.made, &objects)
   for bytes in objects.used() { if put(&m, folder, bytes) == "" { return false } }
   let plan = put(&m, folder, w.made.plan)
   let table = put(&m, folder, w.made.table)
@@ -463,6 +483,28 @@ positional fn write(
   if not lead(&m, m.room.joined([asked.out, "/w/", one.name]), plan) { return false }
   say(&m, w.made.plan, w.made.table, w.made.dropped, one, plan, m.room.hex(rules), folder)
   return true
+}
+
+// Puts the frame programs of [made] behind [to]: that of shaders and that of machine code, each where there is one.
+positional fn frames_of(m: &Shell.Shell, made: &Composing.Composed, to: &Lists.List([u8])) {
+  if length(made.frame) != 0 { m.room.push(&to, m.room.copy(made.frame)) }
+  if length(made.staged) != 0 { m.room.push(&to, m.room.copy(made.staged)) }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let made = stack(Composing.Composed)
+  let none_of_it = stack(Lists.List([u8]))
+  frames_of(&m, &made, &none_of_it)
+  none_of_it.count == 0
+  made.frame = "shaders"
+  made.staged = "machine code"
+  let both = stack(Lists.List([u8]))
+  frames_of(&m, &made, &both)
+  both.count == 2 and (both.used()[1] else "") == "machine code"
 }
 
 positional fn say(

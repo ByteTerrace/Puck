@@ -113,6 +113,10 @@ export const opt_out: CommandLines.Option = CommandLines.Option(
   kind = .text,
   says = "Use this directory for outputs and saves.",
 )
+export const opt_stdio: CommandLines.Option = CommandLines.Option(
+  name = "--stdio",
+  says = "Speak over standard input and output, which is what `language` does anyway.",
+)
 export const opt_out_file: CommandLines.Option = CommandLines.Option(
   name = "--out-file",
   value = "<file>",
@@ -169,6 +173,12 @@ export const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
   value = "web",
   kind = .choice,
   says = "Run WebAssembly code on this machine.",
+)
+export const opt_card: CommandLines.Option = CommandLines.Option(
+  name = "--card",
+  value = "software",
+  kind = .choice,
+  says = "Draw on the processors into memory, with no window, in place of the graphics card.",
 )
 export const opt_platform_web_check: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
@@ -644,6 +654,10 @@ export const opt_table: CommandLines.Option = CommandLines.Option(
   name = "--table",
   says = "Print a table with tabs and a row for each loop, which --fit reads.",
 )
+export const opt_places: CommandLines.Option = CommandLines.Option(
+  name = "--places",
+  says = "List each loop behind the count: where it is, and whether it runs in lanes or why not.",
+)
 export const opt_of: CommandLines.Option = CommandLines.Option(
   name = "--of",
   value = "<column>",
@@ -745,6 +759,7 @@ export const verb_mutate: [u8] = "mutate"
 export const verb_seed: [u8] = "seed"
 export const verb_worktree: [u8] = "worktree"
 export const verb_mcp: [u8] = "mcp"
+export const verb_language: [u8] = "language"
 export const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
 export const verb_loops: [u8] = "loops"
@@ -753,7 +768,8 @@ export const verb_loops: [u8] = "loops"
 export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
-  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_worktree, verb_mcp, verb_measure, verb_loops
+  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_worktree, verb_mcp, verb_language, verb_measure,
+  verb_loops
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -809,7 +825,7 @@ export positional fn with_command(
       options = [
         opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_web_run, opt_isa, opt_data,
         opt_text, opt_network, opt_find, opt_split_screen, opt_record, opt_verify_replay, opt_replay, opt_export,
-        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins
+        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_card
       ],
       notes = [noted(opt_isa, upper_on_web)],
     ))
@@ -998,7 +1014,7 @@ export positional fn with_command(
       summary = "Count the loops that run in lanes and say why the others do not.",
       details = "Counts the loops of the made code of these files. Defaults to the baseline target (Zen 2).",
       least = 1,
-      options = [opt_isa],
+      options = [opt_places, opt_isa],
     ))
     return does(command = command, shared = shared)
   }
@@ -1118,6 +1134,17 @@ export positional fn with_command(
     ))
     return does(command = command, shared = shared)
   }
+  if name == verb_language {
+    let command = stack(CommandLines.Command(
+      name = verb_language,
+      summary = "Answer an editor by the Language Server Protocol.",
+      details = "Reads and writes the protocol on standard input and output, until the editor says exit or closes the input.",
+      most = 0,
+      options = [opt_out, opt_stdio],
+      notes = [noted(opt_out, "The default is out/editor in the checkout.")],
+    ))
+    return does(command = command, shared = shared)
+  }
   if name == verb_measure {
     let command = stack(CommandLines.Command(
       name = verb_measure,
@@ -1201,11 +1228,10 @@ positional fn conflict(o: CommandLines.Option, other: CommandLines.Option) -> Co
 // Whether the second set of runs of `measure` stands behind the first: a `--judge` comes before `--compare-runs`, and
 // a file behind that.
 positional fn has_second_set(parsed: &CommandLines.Parsed) -> bool {
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
+  let one = stack(CommandLines.items(&parsed))
   var is_judged = false
   var is_split = false
-  while CommandLines.item(&parsed, &at, &one) bound greatest(u32) {
+  while one.next() bound CommandLines.most_words {
     if is_split { return is_judged and one.is_operand }
     if one.name == opt_judge.name { is_judged = true }
     if one.name == opt_compare_runs.name { is_split = true }
@@ -1297,6 +1323,13 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       if CommandLines.given(&parsed, opt_headless) { return conflict(opt_devices, opt_headless) }
       if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_devices, opt_ticks) }
       if Os.system == "web" { return refused("a page does not take", opt_devices.name) }
+    }
+    // The card on the processors is drawn with in frames, by a node of this system whose window it takes away.
+    if CommandLines.given(&parsed, opt_card) {
+      for o in stack([opt_headless, opt_ticks, opt_devices, opt_platform_web_run]) {
+        if CommandLines.given(&parsed, o) { return conflict(opt_card, o) }
+      }
+      if Os.system == "web" { return refused("a page does not take", opt_card.name) }
     }
   }
   if name == verb_states and CommandLines.given(&parsed, opt_one) and (CommandLines.given(&parsed, opt_keep) or n > 0) {
@@ -1436,15 +1469,14 @@ positional fn placed(
   let name = command.name
   let renames = name == verb_rename or name == verb_change or name == verb_move
   let skip: u64 = if name == verb_ask then 1 else if renames then 2 else 0
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
+  let one = stack(CommandLines.items(&parsed))
   var n: u64 = 0
   var group: u64 = 0
   var has_own = false
-  while CommandLines.item(&parsed, &at, &one) bound greatest(u32) {
+  while one.next() bound CommandLines.most_words {
     if one.is_operand {
       if name == verb_profile and has_own { return refused("put paths first", one.value) }
-      sat(n += 1)
+      n += 1
       continue
     }
     if one.name == opt_and.name {
@@ -1636,6 +1668,12 @@ example {
   not accepts("run", ["a", "--devices", "none", "--headless"])
   not accepts("run", ["a", "--devices", "pipe", "--ticks", "2"])
   not accepts("run", ["a", "--no-gamepads"])
+  accepts("run", ["a", "--card", "software"]) == (Os.system != "web")
+  accepts("run", ["a", "--card", "software", "--frames", "2"]) == (Os.system != "web")
+  not accepts("run", ["a", "--card", "vulkan"])
+  not accepts("run", ["a", "--card", "software", "--headless"])
+  not accepts("run", ["a", "--card", "software", "--ticks", "2"])
+  not accepts("run", ["a", "--card", "software", "--platform", "web"])
   accepts("run", ["a", "--data", "level="])
   not accepts("run", ["a", "--export", "level="])
   not accepts("run", ["a", "--data", "level=a", "--text", "level=b"])

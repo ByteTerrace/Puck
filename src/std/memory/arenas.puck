@@ -681,9 +681,9 @@ workload(bytes: u64 in 1..=2048) {
 }
 
 /// Rewinds [of] to byte offset [to] and invalidates views into the discarded bytes. Pass a saved [mark]. Zero empties
-/// the arena and would erase the header of a [root] arena. Offsets at or above the mark have no effect. The arena
-/// decommits whole system pages beyond the [kept] bytes above the new mark and clears all other discarded bytes. An
-/// arena opened with [over] clears the entire discarded region.
+/// the arena and would erase the header of a [root] arena. An offset at or above the mark moves nothing. The arena
+/// decommits whole system pages beyond the [kept] bytes above the new mark, also where an earlier reset kept more, and
+/// clears all other discarded bytes. An arena opened with [over] clears the entire discarded region.
 ///
 /// Ranges that begin above the new mark go back to the system. An arena that is emptied keeps the last one instead,
 /// which is the longest: what is filled and emptied in turns then finds room for as much as it once had.
@@ -700,23 +700,34 @@ workload(kept_bytes: u32 in 0..=256, bytes: u32 in 1..=4096) {
 }
 
 /// Does [reset], but keeps up to [spare] bytes above the new mark instead of [kept]. More of them suit an arena that is
-/// filled and emptied in turns: clearing a page takes less time than giving it back and taking a new one.
+/// filled and emptied in turns: clearing a page takes less time than giving it back and taking a new one. Fewer give
+/// back what an earlier reset kept, also where the mark stays.
 export fn reset_keeping(of: &Arena, to: u64, spare: u64) ends of since to {
   if of.ranges > 1 and to < of.below + of.used {
     if to == 0 { of.keep_last() } else { while of.ranges > 1 and to <= of.below bound greatest(u32) { of.go_back() } }
   }
-  // In a closed arena the mark is zero.
-  if to >= of.below + of.used { return }
+  // In a closed arena the mark is zero and nothing is ready, so nothing goes back.
+  if to >= of.below + of.used {
+    of.rewind(to = of.used, spare = spare)
+    return
+  }
   of.rewind(to = max(to - of.below, if of.ranges > 1 then head else 0), spare = spare)
 }
 
-// Scratch of up to 4 KB that is given back whole.
-workload(bytes: u32 in 1..=4096) {
+// What an earlier reset kept goes back when less is to be kept, though the mark stays where it is.
+example {
+  let bytes = stack([u8; 16384])
+  let system = stack(Pages.System)
   let arena = stack(Arena)
-  arena.over(stack([u8; 4096]))
-  let mark = arena.mark()
-  let _ = arena.take(bytes)
-  reset_keeping(of = &arena, to = mark, spare = kept)
+  arena.over(bytes)
+  arena.by = address(system)
+  let ready = arena.held()
+  let _ = arena.take(12000)
+  arena.reset(0)
+  arena.held() == ready
+  reset_keeping(of = &arena, to = 0, spare = 0)
+  arena.held() == 0
+  arena.by = null
 }
 
 // Gives back all ranges but the last, in which nothing stays either.
@@ -734,11 +745,11 @@ fn keep_last(of: &Arena) {
   of.below = 0
 }
 
-// Does [reset_keeping] within the last range, where [to] counts from its start.
+// Does [reset_keeping] within the last range, where [to] counts from its start and is the mark at most.
 fn rewind(of: &Arena, to: u64, spare: u64) {
   let base = of.base
   let used = of.used
-  if to >= used { return }
+  if to > used { return }
   if of.by != null {
     // A partial page must stay committed even if that leaves more than [spare] bytes above the mark.
     let ready = of.ready
@@ -891,8 +902,8 @@ example {
   arena.resize(at = address(more), had = 16, bytes = 32) == null
 }
 
-// A reset keeps pages for speed, and with [Pages.System.strict] only the one that the mark lies in. This system gives and
-// takes none, which [Arena.ready] does not tell.
+// A reset keeps pages for speed, and with [Pages.System.strict] only the one that the mark lies in, also where the mark
+// stays. This system gives and takes none, which [Arena.ready] does not tell.
 property(strict: bool, to: u32 in 0..=12000) {
   let bytes = stack([u8; 16384])
   let system = stack(Pages.System)
@@ -904,7 +915,7 @@ property(strict: bool, to: u32 in 0..=12000) {
   let _ = arena.take(12000)
   arena.reset(to)
   let page = Pages.page
-  arena.held() == (if strict and to < 12000 then min((to + (page - 1)) / page * page, ready) else ready)
+  arena.held() == (if strict then min((min(to, 12000) + (page - 1)) / page * page, ready) else ready)
   arena.by = null
 }
 

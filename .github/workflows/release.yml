@@ -1,0 +1,130 @@
+name: Release puckc
+
+# A release is made by hand: put a tag on the commit of a landing and push it.
+#
+#     git tag puckc-156 <commit>
+#     git push origin puckc-156
+#
+# The commit has to have these files. The tag names the landing, and the subject of the commit has to name the same one.
+# The release is there once all jobs of package.yml have passed for that commit, and `puckc update` finds it by the
+# address that does not change:
+#
+#     https://github.com/ByteTerrace/Puck/releases/latest/download/puckc-release.txt
+#
+# That a check of check.yml fails stops no release: the notes link to them. Nothing is signed yet.
+#
+# When a release is bad: in GitHub set the release before it as the latest one, and nobody else gets the bad one. Whoever
+# has it already gets the next landing, since `sequence` only goes up. Do not move a tag or replace a file.
+
+on:
+  push:
+    tags: ["puckc-[0-9]+"]
+
+permissions: {}
+
+concurrency:
+  cancel-in-progress: false
+  group: release-puckc
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  name:
+    name: Read the tag
+    outputs:
+      landing: ${{ steps.landing.outputs.landing }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        id: landing
+        name: Hold it against the releases that are there
+        run: |
+          landing=${GITHUB_REF_NAME#puckc-}
+          newest=$(gh release list --limit 1000 --json tagName --jq '[.[].tagName | select(test("^puckc-[0-9]+$")) | ltrimstr("puckc-") | tonumber] | max // 0')
+          if [ "$landing" -le "$newest" ]; then
+            echo "::error::Landing $newest is out already, and a release only goes up"
+            exit 1
+          fi
+          echo "landing=$landing" >> "$GITHUB_OUTPUT"
+    timeout-minutes: 5
+
+  package:
+    name: Package
+    needs: name
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package.yml
+    with:
+      landing: ${{ needs.name.outputs.landing }}
+
+  # The one job that can write, and it runs nothing of the repository. Give the environment a reviewer in the settings if
+  # each release is to wait for a click.
+  publish:
+    environment:
+      name: puckc-release
+    name: Publish
+    needs: [name, package]
+    permissions:
+      contents: write # A release belongs to the contents of a repository.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Take the release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      # It becomes visible, and the latest one, in one step behind the last upload, so nobody finds half of it.
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          LANDING: ${{ needs.name.outputs.landing }}
+        name: Publish it
+        run: |
+          cat > notes.md <<END
+          The Puck compiler for Windows and Linux on x64, with the standard library and the engine, as landing $LANDING left them.
+
+          Unpack the file for your system with \`tar -xf\` and call \`puckc help\`.
+
+          Made of $GITHUB_SHA. [What the checks said of it]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA/checks). It is not signed. \`puckc-release.txt\` has the SHA-256 of each file in it.
+          END
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "puckc $LANDING" --notes-file notes.md release/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+    timeout-minutes: 15
+
+  look:
+    name: Fetch it as an update does
+    needs: [name, publish]
+    permissions: {}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Take what checks it
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trial
+          path: trial
+      - env:
+          FROM: ${{ github.server_url }}/${{ github.repository }}/releases
+          LANDING: ${{ needs.name.outputs.landing }}
+        name: Take the latest list, and the files that it stands for
+        run: |
+          chmod +x trial/puckc-release
+          # What the latest one is can take a moment to be known everywhere.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl --fail --silent --show-error --location --output list.txt "$FROM/latest/download/puckc-release.txt" || true
+            if [ -s list.txt ] && [ "$(trial/puckc-release name list.txt)" = "$LANDING" ]; then break; fi
+            sleep 15
+          done
+          [ "$(trial/puckc-release name list.txt)" = "$LANDING" ]
+          for platform in linux-x64 win-x64; do
+            curl --fail --silent --show-error --location --output it.tar "$FROM/download/puckc-$LANDING/puckc-$LANDING-$platform.tar"
+            mkdir "$platform"
+            tar --extract --file it.tar --directory "$platform"
+            trial/puckc-release check list.txt "$platform" "$platform/puckc-$LANDING"
+          done
+    timeout-minutes: 15

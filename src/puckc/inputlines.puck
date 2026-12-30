@@ -9,7 +9,12 @@ import Pages
 /// What the thread works with. It stays where it is until the program ends. A line comes as [Letters.Sort.message]
 /// without its end, one that was too long as [Letters.Sort.tried] with nothing in it, and the end of the input as
 /// [Letters.Sort.closed].
-export struct Lines { box: Letters.Box most: u64 room: ptr }
+export struct Lines {
+  box: Letters.Box
+  most: u64
+  room: ptr
+  closing: u64     // The [Letters.Sort.closed] letter, drafted ahead so that the end is told without memory too.
+}
 
 /// Begins to read lines of at most [most] bytes into [to], which is all zeros. Returns `false` if the system gives no
 /// memory or no thread.
@@ -17,7 +22,10 @@ export positional fn begin(to: &Lines, most: u32, by: &Pages.System) -> bool {
   to.most = most
   to.room = Os.reserve(bytes = u64(most) + 1)
   Letters.open(&to.box, &by)
-  return to.room != null and Os.thread(start = address(listen), given = address(to), stack = 1 << 20)
+  to.closing = Letters.draft(&to.box, .closed, 0)
+  return to.room != null
+      and to.closing != 0
+      and Os.thread(start = address(listen), given = address(to), stack = 1 << 20)
 }
 
 fn listen(given: ptr) -> u32 {
@@ -26,13 +34,16 @@ fn listen(given: ptr) -> u32 {
   let bytes = stack([u8; 65536])
   var used: u64 = 0
   var is_long = false
-  while true unbounded {
+  var is_lost = false
+  while not is_lost unbounded {
     let count = Os.read(file = Os.input(), to = bytes) else 0
     if count == 0 { break }
     let some = bytes[0..count] else { break }
     for one in some {
       if one == '\n' {
-        if is_long { Letters.post(&l.box, .tried, "") } else { Letters.post(&l.box, .message, line[0..used] else "") }
+        is_lost = not (if is_long then Letters.post(&l.box, .tried, "")
+            else Letters.post(&l.box, .message, line[0..used] else ""))
+        if is_lost { break }
         used = 0
         is_long = false
       } else if used < length(line) {
@@ -43,7 +54,9 @@ fn listen(given: ptr) -> u32 {
       }
     }
   }
-  if used != 0 and not is_long { Letters.post(&l.box, .message, line[0..used] else "") }
-  Letters.post(&l.box, .closed, "")
+  if not is_lost and used != 0 and not is_long { is_lost = not Letters.post(&l.box, .message, line[0..used] else "") }
+  // A line that cannot be handed on ends the input: whoever waits for its answer must not wait for ever.
+  if is_lost { let _ = Os.warn(text = "puckc: no memory for a line of the input, which ends here\n") }
+  Letters.put(&l.box, l.closing)
   return 0
 }

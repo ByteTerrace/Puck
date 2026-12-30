@@ -329,7 +329,7 @@ export const rows: [Row; Group] = [
     "loops of src/std and of each world",
     "lanes.txt",
     "how many of the loops of each run in lanes",
-    "a program whose loops are not counted, or one with fewer loops in lanes and more that stay"
+    "a program whose loops are not counted, or a loop that left the lanes"
   )
 ]
 
