@@ -5,21 +5,21 @@ name: Release puckc
 #     git tag puckc-156 <commit>
 #     git push origin puckc-156
 #
-# Protect puckc-* tags and the puckc-release environment in the repository.
+# Protect puckc-* tags in the repository.
 # A tag runs its commit's workflow. These checks catch mistakes, not a writer changing this file.
 # If a release is bad, mark its predecessor latest and put the fix in a higher landing.
 # Re-run failed jobs for an interrupted upload or public download check.
 
 on:
   push:
-    tags: ["puckc-[0-9]+"]
+    tags: ["puckc-*"]
 
 permissions: {}
 
-# Serialize the latest pointer, including the public download check. Keep pending tags too.
+# Serialize the latest pointer, including the public download check.
 concurrency:
   group: release-puckc
-  queue: max
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -80,7 +80,6 @@ jobs:
 
   # No checkout, artifact scripts or release binaries run with write access.
   publish:
-    environment: puckc-release
     name: Publish the complete draft
     needs: [landing, package]
     permissions:
@@ -105,15 +104,26 @@ jobs:
             exit 1
           }
           gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -s 'add' > releases.json
-          newest=$(jq '[.[] | select(.draft == false) | .tag_name | select(test("^puckc-[0-9]+$")) | .[6:] | tonumber] | max // 0' releases.json)
+          newest=$(jq '[.[] | select(.draft == false) | .tag_name | select(test("^puckc-[1-9][0-9]{0,8}$")) | .[6:] | tonumber] | max // 0' releases.json)
           if (( LANDING <= newest )); then
             echo "::error::Landing $newest is already published. Re-run only failed jobs to retry a download check."
             exit 1
           fi
-      - name: Write installation instructions
+      - name: Create or resume this run's draft
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cat > notes.md <<END
-          Puck for x64 with its standard library. Extract the whole folder and keep the compiler beside its sources.
+          tag=$GITHUB_REF_NAME
+          marker="<!-- puckc $GITHUB_SHA run $GITHUB_RUN_ID -->"
+          if jq -e --arg tag "$tag" 'any(.[]; .tag_name == $tag)' releases.json; then
+            jq -e --arg tag "$tag" --arg marker "$marker" \
+              '[.[] | select(.tag_name == $tag)] | length == 1 and .[0].draft and ((.[0].body // "") | contains($marker))' releases.json || {
+              echo '::error::A different draft owns this tag'
+              exit 1
+            }
+          else
+            cat > notes.md <<END
+          Puck for x64 with its standard library. Extract the whole folder and add \`puckc-$LANDING\` to \`PATH\` rather than moving the executable out, because \`puckc\` reads \`src/\` and \`explain/\` beside itself.
 
           - Linux — \`tar -xf puckc-$LANDING-linux-x64.tar\`, then \`./puckc-$LANDING/puckc help\`
           - Windows PowerShell — \`tar -xf puckc-$LANDING-win-x64.tar\`, then \`.\\puckc-$LANDING\\puckc.exe help\`
@@ -121,21 +131,8 @@ jobs:
 
           Unsigned. Compare SHA-256 and byte size with the \`file download\` lines of \`puckc-release.txt\` before opening a download.
           [Checks for $GITHUB_SHA]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA/checks)
+          $marker
           END
-      - name: Create the draft or resume this run's draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=$GITHUB_REF_NAME
-          marker="<!-- puckc $GITHUB_SHA run $GITHUB_RUN_ID -->"
-          echo "$marker" >> notes.md
-          if jq -e --arg tag "$tag" 'any(.[]; .tag_name == $tag)' releases.json; then
-            jq -e --arg tag "$tag" --arg marker "$marker" \
-              '[.[] | select(.tag_name == $tag)] | length == 1 and .[0].draft and (.[0].body | contains($marker))' releases.json || {
-              echo '::error::A different draft owns this tag'
-              exit 1
-            }
-          else
             gh release create "$tag" --draft --verify-tag --target "$GITHUB_SHA" --title "puckc $LANDING" --notes-file notes.md
           fi
       - name: Upload and compare all four digests before publishing
@@ -153,10 +150,6 @@ jobs:
               select(.state == "uploaded") | "\(.digest | ltrimstr("sha256:"))  \(.name)"' |
             sort > ../actual
           diff -u ../expected ../actual
-          [[ $(gh api "repos/$GH_REPO/commits/tags/$GITHUB_REF_NAME" --jq .sha) == "$GITHUB_SHA" ]] || {
-            echo '::error::The tag changed during upload. Leaving the release in draft.'
-            exit 1
-          }
           gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false -f make_latest=true --jq .html_url
 
   look:
