@@ -663,6 +663,7 @@ The folder of a landing is what the next one is held against:
 | `puckc.exe` or `puckc` | The seed that it made, which that commit does not have |
 | What the table names under what a group keeps | What that group found |
 | `costs.txt` | What each group took |
+| `table.txt` | The table at the end, as it was said |
 | `landed` | The names of these, written once all groups have run, whatever their verdicts |
 
 All of that is looked for before anything is removed. A commit that is no ancestor of HEAD, or a file that `landed` names
