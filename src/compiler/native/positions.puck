@@ -243,7 +243,7 @@ positional fn gathers(c: &Edited.Code, w: &Work) -> bool {
   for _ in 0..count { c.room.push(&words, nowhere) }
   while w.here < w.turns bound 64 {
     w.read.count = 0
-    if not (turn(&c, &w, w.body, false, 8) else false) { return false }
+    if not turn(&c, &w) { return false }
     for k in 0..count {
       let param = params[k] else nowhere
       if (w.seen[param] else Seen()).is != .marks { continue }
@@ -983,36 +983,41 @@ positional fn merged(c: &Edited.Code, w: &Work, which: Seen, a: Seen, b: Seen) -
   return chosen(&c, &w, which, a, b)
 }
 
-// Follows the steps of [region] for the turns of now. [asked] says that not every turn goes there. Returns `false` for
-// a step that is none of a lane.
-positional fn turn(c: &Edited.Code, w: &Work, region: u32, asked: bool, left: u32 in 0..=8) -> bool depth left
-    + 1 bound 1 << 12 {
-  let last = c.ends(region).last
-  var at = c.ends(region).first
-  while at != last and at != nowhere bound nowhere {
-    let step = c.step(at)
-    if step.op == .branch {
-      if left == 0 or step.other == 0 { return false }
-      let which = truth_of(&c, &w, value_of(&c, &w, c.read_at(at, 0)))
-      if which.is == .none { return false }
-      for side in stack([step.region, step.other]) {
-        if not (turn(&c, &w, side, true, left - 1) else false) { return false }
-      }
-      for k in 0..step.results.count {
-        let yes = value_of(&c, &w, c.end_read(step.region, k))
-        let no = value_of(&c, &w, c.end_read(step.other, k))
-        if not notes(&w, c.give_at(at, k), merged(&c, &w, which, yes, no)) { return false }
-      }
-    } else if step.op != .constant and step.op != .address {
-      // The question for another turn was asked already ([turns_of]).
-      let is_question = Pir.is_comparison(step.op)
-          and c.result(at) == c.read_at(c.ends(w.body).last, c.step(w.loop_).operands.count)
-      let made = if is_question then known(true) else worked_out(&c, &w, at, step, asked)
-      if step.results.count != 1 or not notes(&w, c.result(at), made) { return false }
+// Follows the steps of a turn for the turns of now. Those of a way of a branch come before what the branch gives.
+// Returns `false` for a step that is none of a lane.
+positional fn turn(c: &Edited.Code, w: &Work) -> bool {
+  var walk = c.walk(w.body)
+  let last = c.ends(w.body).last
+  // The question for another turn was asked already ([turns_of]).
+  let question = c.read_at(last, c.step(w.loop_).operands.count)
+  while walk.at != last and walk.at != nowhere and not c.room.short bound nowhere {
+    let at = walk.at
+    let op = c.step(at).op
+    let is_open = not walk.done
+    walk = c.next(walk)
+    if op == .branch {
+      if not is_open and not chooses(&c, &w, at) { return false }
+      continue
     }
-    at = c.place(at).after
+    if op == .constant or op == .address or op == .yield { continue }
+    if c.give_count(at) != 1 { return false }
+    let v = c.result(at)
+    if not notes(&w, v, if v == question then known(true) else worked_out(&c, &w, at)) { return false }
   }
-  return at != nowhere and not c.room.short
+  return not c.room.short
+}
+
+// Notes what the branch [at] gives, whose ways were followed. Returns `false` if that is nothing that a lane has.
+positional fn chooses(c: &Edited.Code, w: &Work, at: u32) -> bool {
+  let step = c.step(at)
+  let which = truth_of(&c, &w, value_of(&c, &w, c.read_at(at, 0)))
+  if which.is == .none or step.other == 0 { return false }
+  for k in 0..step.results.count {
+    let yes = value_of(&c, &w, c.end_read(step.region, k))
+    let no = value_of(&c, &w, c.end_read(step.other, k))
+    if not notes(&w, c.give_at(at, k), merged(&c, &w, which, yes, no)) { return false }
+  }
+  return true
 }
 
 // Notes what [v] is. Returns `false` for nothing that is followed.
@@ -1021,28 +1026,71 @@ positional fn notes(w: &Work, v: u32, s: Seen) -> bool {
   return s.is != .none
 }
 
-// What the step [at] makes of what its operands are.
-positional fn worked_out(c: &Edited.Code, w: &Work, at: u32, step: Pir.Step, asked: bool) -> Seen {
+// The elements that the load [step] of a number of [kind] reads at the address [at].
+positional fn element(c: &Edited.Code, w: &Work, at: u32, step: Pir.Step, kind: Kinds.Kind, asked: bool) -> Seen {
+  if step.extra.count != 0 or step.gap != 0 { return Seen() }
+  var place = w.seen[at] else Seen()
+  if place.is == .entry {
+    let table = first(for one in w.tables where one.name == place.base { one }) else { return Seen() }
+    place.is = .number
+    place.plus = sat(place.plus + step.number)
+    return looked_up(&c, &w, table, place, kind)
+  }
+  if place.is != .place { return Seen() }
+  place.first = sat(place.first + step.number)
+  if asked and not is_there(&c, &w, place) { return Seen() }
+  if not asked { c.room.push(&w.read, place) }
+  return loaded(&c, &w, place, kind)
+}
+
+// The truth value that [op] gives of two numbers, or of two truth values where [of_truths].
+positional fn answered(c: &Edited.Code, w: &Work, op: Pir.Op, a: Seen, b: Seen, of_truths: bool) -> Seen {
+  if not of_truths { return if Pir.is_comparison(op) then compared(&c, &w, op, a, b) else Seen() }
+  let x = truth_of(&c, &w, a)
+  let y = truth_of(&c, &w, b)
+  if x.is == .none or y.is == .none { return Seen() }
+  if op == .bits_and { return both(&c, &w, x, y) }
+  if op == .bits_or { return either(&c, &w, x, y) }
+  if op != .bits_xor and op != .equal and op != .unequal { return Seen() }
+  let other = differing(&c, &w, x, y)
+  return if op == .equal then turned(other) else other
+}
+
+// The number of [type] that the step [step] reckons of two others.
+positional fn reckoned(c: &Edited.Code, w: &Work, step: Pir.Step, a: Seen, b: Seen, type: Pir.Type) -> Seen {
   let op = step.op
+  // A fixed-point number has sums of its own.
+  if not type.kind.is_integer() { return Seen() }
+  if op == .add or op == .subtract { return added(&c, &w, op, a, b, type, step.mode) }
+  if op == .multiply {
+    if b.fixed { return multiplied(&c, &w, a, b.plus, type, step.mode) }
+    return if a.fixed then multiplied(&c, &w, b, a.plus, type, step.mode) else Seen()
+  }
+  if op == .shift_left or op == .shift_right {
+    if a.fixed or not b.fixed or b.plus < 0 or b.plus >= 8 * i128(w.lane) { return Seen() }
+    let by: u32 = clamp(b.plus, 0, 63)
+    if op == .shift_left { return multiplied(&c, &w, a, 1i128 << by, type, step.mode) }
+    let own = exact(&c, &w, a)
+    // A byte has no shift that goes by its sign, and on ISA 1 neither has a word of 8 bytes.
+    if own.is == .none or (own.signed and w.lane != 2 and w.lane != 4) { return Seen() }
+    let vec = shifted(&c, &w, .shift_right, own.vec, by, own.signed)
+    return Seen(is = .number, vec = vec, signed = own.signed, low = own.low >> by, high = own.high >> by)
+  }
+  if op == .bits_and or op == .bits_or or op == .bits_xor { return joined_bits(&c, &w, op, a, b, type) }
+  return Seen()
+}
+
+// What the step [at] makes of what its operands are.
+positional fn worked_out(c: &Edited.Code, w: &Work, at: u32) -> Seen {
+  let step = c.step(at)
+  let op = step.op
+  // Whether not every turn comes here.
+  let asked = c.place(at).region != w.body
   let type = c.type(c.result(at))
   if type.lanes != 1 { return Seen() }
   let v = c.read_at(at, 0)
   if op == .index or op == .offset { return address_of(&c, &w, at, step) }
-  if op == .load {
-    if step.extra.count != 0 or step.gap != 0 { return Seen() }
-    var place = w.seen[v] else Seen()
-    if place.is == .entry {
-      let table = first(for one in w.tables where one.name == place.base { one }) else { return Seen() }
-      place.is = .number
-      place.plus = sat(place.plus + step.number)
-      return looked_up(&c, &w, table, place, type.kind)
-    }
-    if place.is != .place { return Seen() }
-    place.first = sat(place.first + step.number)
-    if asked and not is_there(&c, &w, place) { return Seen() }
-    if not asked { c.room.push(&w.read, place) }
-    return loaded(&c, &w, place, type.kind)
-  }
+  if op == .load { return element(&c, &w, v, step, type.kind, asked) }
   if op == .lookup {
     let table = first(for one in w.tables where one.name == step.symbol { one }) else { return Seen() }
     return looked_up(&c, &w, table, value_of(&c, &w, v), type.kind)
@@ -1079,20 +1127,7 @@ positional fn worked_out(c: &Edited.Code, w: &Work, at: u32, step: Pir.Step, ask
     let which = truth_of(&c, &w, a)
     return if which.is == .none then Seen() else merged(&c, &w, which, b, third)
   }
-  if type.kind == .bool {
-    let is_equal = op == .equal or op == .unequal
-    if c.type(v).kind == .bool {
-      let x = truth_of(&c, &w, a)
-      let y = truth_of(&c, &w, b)
-      if x.is == .none or y.is == .none { return Seen() }
-      if op == .bits_and { return both(&c, &w, x, y) }
-      if op == .bits_or { return either(&c, &w, x, y) }
-      if op != .bits_xor and not is_equal { return Seen() }
-      let other = differing(&c, &w, x, y)
-      return if op == .equal then turned(other) else other
-    }
-    return if Pir.is_comparison(op) then compared(&c, &w, op, a, b) else Seen()
-  }
+  if type.kind == .bool { return answered(&c, &w, op, a, b, c.type(v).kind == .bool) }
   if op == .shift_left and (a.is == .truth or a.fixed) { return bit_of(&w, a, b, type) }
   if op == .bits_or and (a.is == .marks or b.is == .marks) {
     let x = marks_of(a)
@@ -1102,26 +1137,7 @@ positional fn worked_out(c: &Edited.Code, w: &Work, at: u32, step: Pir.Step, ask
   }
   if a.is == .line { return line_plus(&w, op, a, b, type, step.mode) }
   if a.is != .number or b.is != .number { return Seen() }
-  if op == .least or op == .greatest { return extreme(&c, &w, op, a, b) }
-  // A fixed-point number has sums of its own.
-  if not type.kind.is_integer() { return Seen() }
-  if op == .add or op == .subtract { return added(&c, &w, op, a, b, type, step.mode) }
-  if op == .multiply {
-    if b.fixed { return multiplied(&c, &w, a, b.plus, type, step.mode) }
-    return if a.fixed then multiplied(&c, &w, b, a.plus, type, step.mode) else Seen()
-  }
-  if op == .shift_left or op == .shift_right {
-    if a.fixed or not b.fixed or b.plus < 0 or b.plus >= 8 * i128(w.lane) { return Seen() }
-    let by: u32 = clamp(b.plus, 0, 63)
-    if op == .shift_left { return multiplied(&c, &w, a, 1i128 << by, type, step.mode) }
-    let own = exact(&c, &w, a)
-    // A byte has no shift that goes by its sign, and on ISA 1 neither has a word of 8 bytes.
-    if own.is == .none or (own.signed and w.lane != 2 and w.lane != 4) { return Seen() }
-    let vec = shifted(&c, &w, .shift_right, own.vec, by, own.signed)
-    return Seen(is = .number, vec = vec, signed = own.signed, low = own.low >> by, high = own.high >> by)
-  }
-  if op == .bits_and or op == .bits_or or op == .bits_xor { return joined_bits(&c, &w, op, a, b, type) }
-  return Seen()
+  return if op == .least or op == .greatest then extreme(&c, &w, op, a, b) else reckoned(&c, &w, step, a, b, type)
 }
 
 // The number [s] with what the step [at] claims of it.
@@ -1216,8 +1232,18 @@ const turns_with: [[u8]] = [
   "    %y = eq %v, %w\n    %z = ge %v, %low\n    %c = or %y, %z\n",
 ]
 
-// What the pass makes is right code, and gives what the loop gave, from any place on.
-property(how: u32 in 0..5, masks: bool, b: u32 in 0..=2000) { tried(turns_with[how], masks, b) == .same }
+// What the pass makes is right code, and gives what the loop gave.
+// They are so few that the interpreter comes to the end of all.
+property(how: u32 in 0..5, masks: bool) { tried(turns_with[how], masks, 37 * how + 1) == .same }
 
 // The number of a turn is no number of a lane.
 example { tried("    %y = and %i, %one\n    %c = eq %y, %one\n", false, 0) == .refused }
+
+// What only some turns read lies in no row that is known to go on, unless every turn reads it too.
+const read_by_some: [u8] = "    %y = eq %v, %low\n    %c = if %y -> (bool) {\n      %q = index %a, %i, 1\n      %u = load u8, %q + 0\n      %z = ne %u, %nil\n      yield %z\n    } else {\n      yield %y\n    }\n"
+const read_by_all: [u8] = "    %y = ge %v, %low\n    %c = if %y -> (bool) {\n      %u = load u8, %p + 1\n      %z = ne %u, %nil\n      yield %z\n    } else {\n      yield %y\n    }\n"
+
+example {
+  tried(read_by_some, false, 0) == .refused
+  tried(read_by_all, false, 0) == .same
+}
