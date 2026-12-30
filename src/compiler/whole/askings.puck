@@ -113,6 +113,35 @@ positional fn function_of(m: &Shell.Shell, w: &Worldmaking.Maker, family: [u8], 
   return ""
 }
 
+// Puts into [to] the function that each of [asks] calls, by the name of its module and its own, as the worlds of the
+// sources [paths] export it. Returns `false`, and then says so in the book of [script], if these have a mistake.
+positional fn functions_of(
+  m: &Shell.Shell,
+  paths: [Shell.Path],
+  script: &ConsoleLines.Script,
+  asks: [Ask],
+  to: &Lists.List([u8]),
+) -> bool {
+  let plain = stack(Worldmaking.Maker)
+  if not Worldmaking.open(&plain, &m.system) { return false }
+  let is_right = Descriptions.read(&m, &plain, paths)
+  if is_right { for one in asks { m.room.push(&to, m.room.copy(function_of(&m, &plain, one.world, one.export))) } }
+  let is_whole = is_right and not any(for one in to.used() { one == "" })
+  if not is_whole {
+    let line = (asks[0] else Ask()).line
+    script.book.tell(
+      .N004,
+      line.start,
+      line.end,
+      "the sources of the worlds have a mistake, so no question can be tried until it is mended:\n{a}",
+      m.room.copy(plain.program.messages.used()),
+      "",
+    )
+  }
+  Worldmaking.close(&plain)
+  return is_whole
+}
+
 /// Finds for each of [asks] what goes to the node. Returns `false` if one cannot be asked, and then the book of
 /// [script] says why in most cases. [path] is what [Descriptions.note_sources] wrote.
 export positional fn answer(m: &Shell.Shell, path: [u8], script: &ConsoleLines.Script, asks: &[Ask]) -> bool {
@@ -131,24 +160,7 @@ export positional fn answer(m: &Shell.Shell, path: [u8], script: &ConsoleLines.S
   }
   // The names of the modules stand in the worlds, so these are read first.
   let modules = stack(Lists.List([u8]))
-  let plain = stack(Worldmaking.Maker)
-  if not Worldmaking.open(&plain, &m.system) { return false }
-  let is_right = Descriptions.read(&m, &plain, paths.used())
-  if is_right { for one in asks { m.room.push(&modules, m.room.copy(function_of(&m, &plain, one.world, one.export))) } }
-  if not is_right or any(for one in modules.used() { one == "" }) {
-    let line = (asks[0] else Ask()).line
-    script.book.tell(
-      .N004,
-      line.start,
-      line.end,
-      "the sources of the worlds have a mistake, so no question can be tried until it is mended:\n{a}",
-      m.room.copy(plain.program.messages.used()),
-      "",
-    )
-    Worldmaking.close(&plain)
-    return false
-  }
-  Worldmaking.close(&plain)
+  if not functions_of(&m, paths.used(), &script, asks, &modules) { return false }
   let seated = stack(Lists.List(Spot))
   let ports = seat(&m, asks, &seated)
   let spots = &seated.used()
