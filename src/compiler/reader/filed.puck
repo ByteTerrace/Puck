@@ -419,8 +419,9 @@ positional fn a_number(
   }
   let to = stack([u8; Texts.longest_number])
   if is.kind == .float32 {
-    let bits = Decimals.bits_of(r.text, own, Decimals.single) else { return r.outside(at, name, wants) }
-    w.put(&c, [JsonCode.plain_decimal(&c, Decimals.shortest_of(bits, Decimals.single), own.is_negative)])
+    let bits = Decimals.bits_of(r.text, own, .single) else { return r.outside(at, name, wants) }
+    let short = Decimals.shortest_of(bits, .single) else { return r.outside(at, name, wants) }
+    w.put(&c, [JsonCode.plain_decimal(&c, short, own.is_negative)])
     return own.end
   }
   if is.kind == .fixed64 {
