@@ -1,0 +1,153 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// A digest of all that a level is made of, after each tic of a demo, as `reference/reference.c` makes it of the
+/// released source. Two programs that write the same lines play the same game, and the first line that differs names
+/// the tic.
+///
+/// It is FNV-1a of 32 bits over words of 32 bits, the lowest byte first. A line has the tic, the digest of all words,
+/// and those of four parts: the random numbers and the time, the players, the things, and the sectors, lines and sides.
+module Traces
+import Games
+import States
+import Texts
+
+const basis: u32 = 2166136261
+
+struct Fold { all: u32 = basis part: u32 = basis shows: bool = false }
+
+positional fn fold(h: u32, w: u32) -> u32 {
+  var out = h
+  for i in 0..4 { out = wrap((out ^ ((w >> (i * 8)) & 255)) * 16777619) }
+  return out
+}
+
+positional fn word(f: &Fold, to: &Texts.Writer, group: [u8], name: [u8], nth: u32, w: i32) {
+  f.all = fold(f.all, wrap(u32(w)))
+  f.part = fold(f.part, wrap(u32(w)))
+  if not f.shows { return }
+  to.write(group)
+  to.write(" ")
+  to.write_number(nth)
+  to.write(" ")
+  to.write(name)
+  to.write(" ")
+  to.write_number(w)
+  to.write("\n")
+}
+
+positional fn end(f: &Fold) -> u32 {
+  let part = f.part
+  f.part = basis
+  return part
+}
+
+positional fn write_hex(to: &Texts.Writer, n: u32) {
+  to.write(" ")
+  for i in 0..8 { to.write(["0123456789abcdef"[(n >> (28 - i * 4)) & 15]]) }
+}
+
+/// Writes the line of the tic [tic] to [to], or with [shows] each word that is folded.
+export positional fn write(g: &Games.Game, to: &Texts.Writer, tic: u32, shows: bool) {
+  let f = stack(Fold(shows = shows))
+  let dices: [u8] = "dice"
+  word(&f, &to, dices, "play", 0, i32(g.play_dice.at))
+  word(&f, &to, dices, "other", 0, i32(g.other_dice.at))
+  word(&f, &to, dices, "leveltime", 0, g.level_time)
+  let dice = end(&f)
+
+  // The place of each thing in the chain, and one more.
+  let places = stack([u16; Games.things_most])
+  var count: u32 = 0
+  var k: u32 in 0..Games.thinkers_most = g.next[0]
+  for turn in 0..Games.thinkers_most {
+    if k == 0 { break }
+    if k < Games.things_most and g.things[k].alive {
+      count = min(count + 1, 65535)
+      places[k] = count
+    }
+    k = g.next[k]
+  }
+
+  let own: [u8] = "player"
+  for i in 0..4 {
+    if not g.playing[i] { continue }
+    let p = &g.players[i]
+    let mo = &g.things[p.thing]
+    let is_there = p.thing != 0
+    word(&f, &to, own, "place", i, if is_there then i32(places[p.thing]) - 1 else -1)
+    word(&f, &to, own, "x", i, if is_there then mo.x else 0)
+    word(&f, &to, own, "y", i, if is_there then mo.y else 0)
+    word(&f, &to, own, "z", i, if is_there then mo.z else 0)
+    word(&f, &to, own, "momx", i, if is_there then mo.mom_x else 0)
+    word(&f, &to, own, "momy", i, if is_there then mo.mom_y else 0)
+    word(&f, &to, own, "momz", i, if is_there then mo.mom_z else 0)
+    word(&f, &to, own, "angle", i, if is_there then wrap(i32(mo.angle)) else 0)
+    word(&f, &to, own, "playerstate", i, i32(u8(p.living)))
+    word(&f, &to, own, "health", i, p.health)
+    word(&f, &to, own, "armorpoints", i, p.armor)
+    word(&f, &to, own, "armortype", i, p.armor_type)
+    word(&f, &to, own, "readyweapon", i, i32(p.ready))
+    word(&f, &to, own, "pendingweapon", i, i32(p.pending))
+    for n in 0..9 { word(&f, &to, own, "weaponowned", i * 16 + n, if p.owned[n] then 1 else 0) }
+    for n in 0..4 { word(&f, &to, own, "ammo", i * 16 + n, p.ammo[n]) }
+    for n in 0..6 { word(&f, &to, own, "power", i * 16 + n, p.powers[n]) }
+    for n in 0..6 { word(&f, &to, own, "card", i * 16 + n, if p.cards[n] then 1 else 0) }
+    for n in 0..2 {
+      word(&f, &to, own, "sprite", i * 16 + n, p.overlays[n].state)
+      word(&f, &to, own, "spritetics", i * 16 + n, if p.overlays[n].state != 0 then p.overlays[n].tics else 0)
+    }
+    word(&f, &to, own, "killcount", i, p.kills)
+    word(&f, &to, own, "itemcount", i, p.items)
+    word(&f, &to, own, "secretcount", i, p.secrets)
+    word(&f, &to, own, "viewz", i, p.view_z)
+  }
+  let people = end(&f)
+
+  let thing: [u8] = "thing"
+  k = g.next[0]
+  var nth: u32 = 0
+  for turn in 0..Games.thinkers_most {
+    if k == 0 { break }
+    if k < Games.things_most and g.things[k].alive {
+      let mo = &g.things[k]
+      word(&f, &to, thing, "type", nth, mo.type)
+      word(&f, &to, thing, "x", nth, mo.x)
+      word(&f, &to, thing, "y", nth, mo.y)
+      word(&f, &to, thing, "z", nth, mo.z)
+      word(&f, &to, thing, "momx", nth, mo.mom_x)
+      word(&f, &to, thing, "momy", nth, mo.mom_y)
+      word(&f, &to, thing, "momz", nth, mo.mom_z)
+      word(&f, &to, thing, "angle", nth, wrap(i32(mo.angle)))
+      word(&f, &to, thing, "state", nth, mo.state)
+      word(&f, &to, thing, "tics", nth, mo.tics)
+      word(&f, &to, thing, "health", nth, mo.health)
+      word(&f, &to, thing, "flags", nth, wrap(i32(mo.flags)))
+      word(&f, &to, thing, "target", nth, i32(places[mo.target]) - 1)
+      wrap(nth += 1)
+    }
+    k = g.next[k]
+  }
+  word(&f, &to, thing, "count", 0, wrap(i32(nth)))
+  let things = end(&f)
+
+  let place: [u8] = "world"
+  for i in 0..g.sector_count {
+    let s = &g.sectors[i]
+    word(&f, &to, place, "floor", i, s.floor)
+    word(&f, &to, place, "ceiling", i, s.ceiling)
+    word(&f, &to, place, "light", i, s.light)
+  }
+  for i in 0..g.line_count { word(&f, &to, place, "special", i, g.lines[i].special) }
+  for i in 0..g.side_count {
+    word(&f, &to, place, "textureoffset", i, g.sides[i].across)
+    word(&f, &to, place, "rowoffset", i, g.sides[i].down)
+  }
+  if shows { return }
+  to.write_number(tic)
+  for n in stack([f.all, dice, people, things, f.part]) { write_hex(&to, n) }
+  to.write("\n")
+}
+
+example {
+  fold(basis, 0) == 0x4B95F515 and fold(basis, 1) == 0xFB69B604
+}

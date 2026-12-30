@@ -1,0 +1,1390 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// The program around the game: what the player's keys mean, the title and the demos that play while nobody does, the
+/// cheats, and which pictures lie over each other in a frame.
+module Programs
+import Actors
+import Automaps
+import Bars
+import Desks
+import Gamepads
+import Farewells
+import Finales
+import Fixeds
+import Games
+import Heads
+import Keys
+import Letters
+import Menus
+import Mails
+import MulCrc
+import Nets
+import Noises
+import Palettes
+import Pictures
+import Plates
+import Rounds
+import Saves
+import Sayings
+import Scenes
+import Settings
+import Sounds
+import States
+import Tallies
+import Texts
+import Traces
+import Wads
+import Wipes
+
+const unit: i32 = Fixeds.unit
+/// The room for a saved game, and for a demo that is recorded.
+export const save_bytes: u32 = 393216
+export const demo_bytes: u32 = 131072
+export const trace_bytes: u32 = 524288
+
+/// What the words of the start ask for.
+export struct Wish {
+  skill: i32 = -1
+  episode: i32 = 1
+  map: i32 = -1
+  demo: u64 = 0                /// the lump of a demo to play
+  alone: bool = false          /// whether nothing comes behind that demo
+  is_timed: bool = false       /// whether it plays as fast as it goes, and says what it came to
+  traces: bool = false         /// whether it writes a digest of each tic then, and draws nothing
+  traced: i32 = -1             /// the tic of which all words are written instead, or -1
+  records: bool = false
+  demo_most: u32 in 0..=demo_bytes = demo_bytes          /// how many bytes a demo that is recorded can have
+  classic: bool = false        /// whether only the keys of the time steer
+  new_chip: bool = false       /// whether the music has a chip with 18 voices, as `DMXOPTION=-opl3` said
+  no_noises: bool = false
+  no_music: bool = false
+  no_monsters: bool = false
+  fast: bool = false
+  respawn: bool = false
+  fight: i32 in 0..=2 = 0
+  load: i32 in -1..6 = -1
+  turbo: i32 in 0..=400 = 100
+  timer: i32 = 0               /// after how many tics a level ends where all fight all
+}
+
+export struct Program {
+  index: [u16; Wads.index_most]
+  begun: bool = false
+  works: bool = false          /// whether the data files are those of a game
+  wish: Wish = Wish()
+  settings: Settings.Settings
+  menu: Menus.Menu
+  head: Heads.Head
+  bar: Bars.Bar
+  automap: Automaps.Automap
+  tally: Tallies.Tally
+  finale: Finales.Finale
+  wipe: Wipes.Wipe
+  view: Scenes.View
+  // The keys that are held, and what the mouse and the pad did.
+  held: [bool; 256]
+  at_place: [bool; 128]
+  turn_held: i32 = 0
+  mouse_x: i32 = 0
+  mouse_y: i32 = 0
+  mouse_buttons: u32 = 0
+  pad: u32 = 0
+  stick_x: i32 = 0
+  stick_y: i32 = 0
+  turn_x: i32 = 0
+  carry: i32 = 0
+  next_weapon: i32 = 0
+  click_time: [i32; 2]
+  click_down: [bool; 2]
+  clicks: [i32; 2]
+  // How many letters of each cheat were typed, and the two digits behind one.
+  typed: [u8; 17]
+  numbers: [i32; 2]
+  // The title and what follows it.
+  page: u64 = 0
+  page_for: i32 = 0
+  sequence: i32 = -1
+  goes_on: bool = false
+  last_stage: Games.Stage = .demo_screen
+  shown_stage: i32 = 3         // The title, so a level or a demo that the words ask for runs down over black.
+  // The keys that were pressed while one picture ran down before another, in their order, and what else was.
+  late: [u8 in 0..128; 32]
+  late_count: u32 in 0..=32 = 0
+  late_clicked: u16 = 0
+  late_pressed: Gamepads.Buttons = .none
+  // What the last picture had, for what the next one draws again.
+  ground: [u8; Pictures.frame_bytes]     // what is around the view, and the size of view that it was made for
+  ground_for: i32 = -1
+  borders: u32 in 0..=3 = 0    // for how many more pictures the border is drawn over all else
+  had_menu: bool = false
+  had_automap: bool = false
+  was_full: bool = false
+  // Whether a page of help was over the last picture, and over the one before it. The bar is drawn anew one later.
+  was_covered: bool = false
+  was_covered_before: bool = false
+  fuzz: u32 in 0..50 = 0
+  palette: i32 = -1
+  report: Report = Report()
+  // How much [Traces] wrote of a timed demo.
+  trace_count: u32 in 0..=trace_bytes = 0
+  recorded: [u8; demo_bytes]
+  recorded_count: u32 = 0
+  /// Whether a demo is done that nobody took yet.
+  has_recorded: bool = false
+  has_ended_demo: bool = false
+  // Of each player's command, a number from the tic that it was made for, by which others find out if they differ.
+  checks: [[i16; Nets.kept]; 4]
+  net: Nets.Net
+}
+
+/// What stays when the game is started again: the saved games and what the player chose, as it stayed in files.
+export struct Shelf {
+  given: u64 = 0             /// the data and the words that the game was started with
+  saves: [[u8; save_bytes]; 6]
+  counts: [u32; 6]
+  has_choices: bool = false
+  noise_volume: i32 in 0..=15 = 8
+  music_volume: i32 in 0..=15 = 8
+  messages: bool = true
+  low: bool = false
+  size: i32 in 0..=8 = 6
+  mouse: i32 in 0..=9 = 5
+  gamma: u32 in 0..5 = 0
+  settings: u64 = 0          /// the settings that these choices were last taken from
+}
+
+/// What a timed demo came to: its tics, the digest of the game when it ended, and one of all frames that were drawn.
+export struct Report { shows: bool = false tics: u32 = 0 state: u64 = 0 pictures: u64 = 0 }
+
+// ---- The start
+
+// Puts what the player chose on the shelf, and takes it from there after a new start.
+positional fn put_choices(k: &Shelf, m: &Menus.Menu, g: &Games.Game) {
+  k.has_choices = true
+  k.noise_volume = g.noise_volume
+  k.music_volume = g.music_volume
+  k.messages = m.messages
+  k.low = m.low
+  k.size = m.size
+  k.mouse = m.mouse
+  k.gamma = m.gamma
+}
+positional fn take_choices(k: &Shelf, m: &Menus.Menu, g: &Games.Game) {
+  if not k.has_choices { return }
+  g.noise_volume = k.noise_volume
+  g.music_volume = k.music_volume
+  m.messages = k.messages
+  m.low = k.low
+  m.size = k.size
+  m.mouse = k.mouse
+  m.gamma = k.gamma
+}
+
+// Lets a file of settings have its say, once: what the menu chooses later stays.
+positional fn take_settings(k: &Shelf, m: &Menus.Menu, g: &Games.Game, s: &Settings.Settings, file: [u8]) {
+  let own = hash_of(file)
+  if not s.is_given or k.settings == own { return }
+  k.settings = own
+  if s.noise_volume >= 0 { g.noise_volume = min(s.noise_volume, 15) }
+  if s.music_volume >= 0 { g.music_volume = min(s.music_volume, 15) }
+  if s.messages >= 0 { m.messages = s.messages != 0 }
+  if s.low >= 0 { m.low = s.low != 0 }
+  if s.blocks >= 3 { m.size = clamp(s.blocks, 3, 11) - 3 }
+  if s.mouse >= 0 { m.mouse = min(s.mouse, 9) }
+  if s.gamma >= 0 { m.gamma = u32(min(s.gamma, 4)) }
+}
+positional fn hash_of(text: [u8]) -> u64 { return MulCrc.hash(data = text, seed = 1) }
+
+// A number that differs for other data or other words.
+positional fn given_by(wad: [u8], pwad: [u8], config: [u8], words: [u8]) -> u64 {
+  var h = hash(length(wad), hash(length(pwad), 1))
+  for file in stack([Wads.u32_at(wad, 4), Wads.u32_at(wad, 8), Wads.u32_at(pwad, 4), Wads.u32_at(pwad, 8)]) {
+    h = hash(file, h)
+  }
+  for c in words { h = hash(c, h) }
+  return max(hash(hash_of(config), h), 1)
+}
+
+// The word [nth] of the text, which has a blank between two of them.
+positional fn word_of(words: [u8], nth: u32) -> [u8] {
+  var left = words
+  for turn in 0..256 {
+    let begin = first_position(for c in left where c > ' ') else { return "" }
+    let own = left[begin..]
+    let end = first_position(for c in own where c <= ' ') else { return if turn == nth then own else "" }
+    if turn == nth { return own[0..end] }
+    left = own[end..]
+  }
+  return ""
+}
+positional fn number_of(word: [u8]) -> i32 {
+  if word == "" { return -1 }
+  var n: i32 = 0
+  for c in word {
+    if c < '0' or c > '9' { return -1 }
+    n = clamp(n, 0, 100000) * 10 + (c - '0')
+  }
+  return n
+}
+example {
+  word_of("  -warp 1 3", 2) == "3" and word_of("a", 1) == ""
+  number_of("12") == 12 and number_of("x") == -1
+}
+
+// Reads which program it is to play like: `-gameversion 1.9`, with the names that other ports use.
+positional fn read_version(words: [u8]) -> Games.Version? {
+  for i in 0..256 {
+    let word = word_of(words, i)
+    if word == "" { return none }
+    if word != "-gameversion" { continue }
+    let v = word_of(words, i + 1)
+    if v == "1.666" { return .v1_666 }
+    if v == "1.7" { return .v1_7 }
+    if v == "1.8" { return .v1_8 }
+    if v == "1.9" { return .v1_9 }
+    if v == "ultimate" { return .ultimate }
+    if v == "final" { return .final }
+    if v == "final2" { return .final_2 }
+    if v == "1.10" { return .released }
+  }
+  return none
+}
+
+// Reads what the words of the start ask for: `-warp`, `-skill`, `-episode`, `-playdemo`, `-timedemo`, `-record`,
+// `-nomonsters`, `-fast`, `-respawn`, `-deathmatch`, `-altdeath`, `-loadgame`, `-turbo`, `-nosound`, `-nosfx` and
+// `-nomusic`, `-timer`, `-avg` and `-maxdemo`, as the program of the time, and `-opl3`, which it had in the variable DMXOPTION.
+positional fn read_words(w: &Wish, words: [u8], second: bool) {
+  for i in 0..256 {
+    let word = word_of(words, i)
+    if word == "" { return }
+    let next = word_of(words, i + 1)
+    let n = number_of(next)
+    if word == "-nomonsters" { w.no_monsters = true }
+    if word == "-fast" { w.fast = true }
+    if word == "-opl3" { w.new_chip = true }
+    if word == "-nosfx" or word == "-nosound" { w.no_noises = true }
+    if word == "-nomusic" or word == "-nosound" { w.no_music = true }
+    if word == "-respawn" { w.respawn = true }
+    if word == "-deathmatch" { w.fight = 1 }
+    if word == "-altdeath" { w.fight = 2 }
+    if word == "-skill" and n >= 1 { w.skill = min(n, 5) - 1 }
+    if word == "-loadgame" and n >= 0 { w.load = min(n, 5) }
+    if word == "-turbo" { w.turbo = if next == "" then 200 else clamp(n, 10, 400) }
+    if word == "-timer" { w.timer = clamp(n, 0, 10000) * 60 * 35 }
+    if word == "-avg" and w.timer == 0 { w.timer = 20 * 60 * 35 }
+    if word == "-maxdemo" and n >= 0 { w.demo_most = u32(min(n, 128)) * 1024 }
+    if word == "-record" { w.records = true }
+    if word == "-classic" { w.classic = true }
+    if word == "-states" {
+      w.traces = true
+      w.traced = n
+    }
+    if word == "-episode" and n >= 1 {
+      w.episode = n
+      w.map = max(w.map, 1)
+    }
+    if word == "-warp" and n >= 0 {
+      if second {
+        w.map = n
+      } else {
+        w.episode = n
+        w.map = max(number_of(word_of(words, i + 2)), 1)
+      }
+    }
+    if word == "-playdemo" or word == "-timedemo" {
+      w.demo = Wads.name(next)
+      w.alone = true
+      w.is_timed = word == "-timedemo"
+    }
+  }
+}
+
+// Reads who else plays: `-net 1 10.0.0.2 10.0.0.3:5030` with the number of this player and where the others are, and
+// `-port 5030` with where this one is.
+positional fn read_net(n: &Nets.Net, words: [u8]) {
+  for i in 0..256 {
+    let word = word_of(words, i)
+    if word == "" { return }
+    let first = number_of(word_of(words, i + 1))
+    if word == "-port" and first > 0 and first < 65536 { n.port = first }
+    if word != "-net" or first < 1 or first > 4 { continue }
+    for k in 2..5 {
+      let other = word_of(words, i + k)
+      if (other[0] else '-') == '-' { break }
+      Nets.meet(&n, other)
+    }
+    Nets.begin(&n, u32(first) - 1)
+  }
+}
+
+positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, config: [u8], words: [u8]) {
+  p.begun = true
+  Wads.note_names(&p.index, &of)
+  p.works = Rounds.open(&g, &of, read_version(words))
+  Menus.begin(&p.menu)
+  for i in 0..6 { if k.counts[i] != 0 { Menus.set_name(&p.menu, i, Letters.until_zero(k.saves[i][0..24])) } }
+  take_choices(&k, &p.menu, &g)
+  Settings.read(&p.settings, config)
+  take_settings(&k, &p.menu, &g, &p.settings, config)
+  Scenes.size_view(&p.view, p.menu.size + 3, p.menu.low)
+  if not p.works { return }
+  g.playing[0] = true
+  let w = &p.wish
+  read_words(&w, words, g.mode == .commercial)
+  read_net(&p.net, words)
+  p.bar.color = p.net.console
+  g.no_monsters = w.no_monsters
+  g.fast_asked = w.fast
+  g.respawn_asked = w.respawn
+  g.deathmatch = w.fight
+  g.timer_asked = w.timer
+  if p.net.on { return }
+  if w.demo != 0 {
+    g.demo = Wads.find(&of, w.demo)
+    g.action = .play_demo
+  } else if w.load >= 0 {
+    g.slot = u32(w.load)
+    g.action = .load_game
+  } else if w.map >= 0 or w.skill >= 0 or w.records or w.fight != 0 {
+    g.next_skill = if w.skill >= 0 then u32(min(w.skill, 4)) else 2
+    g.next_episode = w.episode
+    g.next_map = max(w.map, 1)
+    let _ = Rounds.begin_game(&g, &of, g.next_skill, g.next_episode, g.next_map)
+    if w.records { begin_record(&p, &g) }
+  } else {
+    begin_title(&p, &g)
+  }
+}
+
+positional fn begin_title(p: &Program, g: &Games.Game) {
+  g.action = .nothing
+  p.sequence = -1
+  p.goes_on = true
+}
+
+// ---- Demos that are recorded
+
+positional fn record(p: &Program, n: i32) {
+  let at = p.recorded_count
+  if at < demo_bytes {
+    p.recorded[at] = wrap(n)
+    p.recorded_count = at + 1
+  }
+}
+positional fn begin_record(p: &Program, g: &Games.Game) {
+  p.recorded_count = 0
+  record(&p, i32(Rounds.demo_version(&g)))
+  record(&p, g.skill)
+  record(&p, g.episode)
+  record(&p, g.map)
+  record(&p, g.deathmatch)
+  record(&p, if g.respawn_asked then 1 else 0)
+  record(&p, if g.fast_asked then 1 else 0)
+  record(&p, if g.no_monsters then 1 else 0)
+  record(&p, wrap(g.console))
+  for i in 0..4 { record(&p, if g.playing[i] then 1 else 0) }
+  g.demo_recording = true
+  g.user_game = false
+  g.tic = 0
+}
+// Writes what a player does, and takes it as a demo will: with fewer steps for a turn.
+positional fn record_command(p: &Program, g: &Games.Game, cmd: &Games.Command) {
+  if p.recorded_count + 16 > p.wish.demo_most {
+    end_record(&p, &g)
+    return
+  }
+  record(&p, cmd.forward)
+  record(&p, cmd.side)
+  record(&p, i32(cmd.turn) >> 8)
+  record(&p, cmd.buttons)
+  cmd.turn = wrap(i16(wrap((i32(cmd.turn) >> 8) << 8)))
+}
+positional fn end_record(p: &Program, g: &Games.Game) {
+  record(&p, 0x80)
+  p.has_recorded = true
+  p.has_ended_demo = true
+  g.demo_recording = false
+  // The program of the time ended then.
+  g.over = true
+}
+
+// ---- The title
+
+positional fn show_page(p: &Program, g: &Games.Game, name: u64, long: i32) {
+  p.page = name
+  p.page_for = long
+  g.stage = .demo_screen
+}
+positional fn play_demo(g: &Games.Game, of: &Wads.Files, name: [u8]) {
+  g.demo = Wads.find(&of, Wads.name(name))
+  g.action = .play_demo
+}
+positional fn advance(p: &Program, g: &Games.Game, of: &Wads.Files) {
+  let second = g.mode == .commercial
+  g.players[g.console].living = .live
+  p.goes_on = false
+  g.user_game = false
+  g.paused = false
+  g.action = .nothing
+  p.sequence = (max(p.sequence, -1) + 1) % (if Games.shows_credits(&g) and g.version != .final_2 then 7 else 6)
+  match p.sequence {
+    0 {
+      show_page(&p, &g, Wads.name("TITLEPIC"), if second then 385 else 170)
+      Sounds.play(&g, if second then Noises.mus_dm2ttl else Noises.mus_intro, false)
+    }
+    1 { play_demo(&g, &of, "DEMO1") }
+    2 { show_page(&p, &g, Wads.name("CREDIT"), 200) }
+    3 { play_demo(&g, &of, "DEMO2") }
+    4 {
+      if second {
+        show_page(&p, &g, Wads.name("TITLEPIC"), 385)
+        Sounds.play(&g, Noises.mus_dm2ttl, false)
+      } else {
+        show_page(&p, &g, Wads.name(if Games.shows_credits(&g) then "CREDIT" else "HELP2"), 200)
+      }
+    }
+    5 { play_demo(&g, &of, "DEMO3") }
+    else { play_demo(&g, &of, "DEMO4") }
+  }
+}
+
+// ---- Cheats
+
+const GOD: u32 = 0
+const WEAPONS: u32 = 1
+const WEAPONS_KEYS: u32 = 2
+const MUSIC: u32 = 3
+const NO_CLIP: u32 = 4
+const NO_CLIP_SECOND: u32 = 5
+const POWER: u32 = 6             // and the five behind it
+const POWERS: u32 = 12
+const SAW: u32 = 13
+const PLACE: u32 = 14
+const LEVEL: u32 = 15
+const MAP: u32 = 16
+const cheats: [[u8]; 17] = [
+  "iddqd",
+  "idfa",
+  "idkfa",
+  "idmus",
+  "idspispopd",
+  "idclip",
+  "idbeholdv",
+  "idbeholds",
+  "idbeholdi",
+  "idbeholdr",
+  "idbeholda",
+  "idbeholdl",
+  "idbehold",
+  "idchoppers",
+  "idmypos",
+  "idclev",
+  "iddt",
+]
+
+// Gives the cheat [nth] a key, and returns whether it is complete then. As in the source each one waits for its next
+// letter, and a wrong one is not looked at again as the first of a new try. So after "idbeholdi" the word "idbehold"
+// is missed once, as it had begun with that last letter.
+positional fn typed(p: &Program, nth: u32 in 0..17, key: u8) -> bool {
+  let word = cheats[nth]
+  let more: u32 = if nth == MUSIC or nth == LEVEL then 2 else 0
+  let at = u32(p.typed[nth])
+  if at < length(word) {
+    p.typed[nth] = if word[at] == key then wrap(u8(at + 1)) else 0
+  } else {
+    p.numbers[u32(at - length(word)) & 1] = i32(key) - '0'
+    p.typed[nth] = wrap(u8(at + 1))
+  }
+  if p.typed[nth] < length(word) + more { return false }
+  p.typed[nth] = 0
+  return true
+}
+
+positional fn all_weapons(own: &Games.Player) {
+  own.armor = 200
+  own.armor_type = 2
+  for i in 0..9 { own.owned[i] = true }
+  for i in 0..4 { own.ammo[i] = own.ammo_most[i] }
+}
+
+positional fn cheat_music(p: &Program, g: &Games.Game) {
+  let own = &g.players[g.console]
+  let tens = p.numbers[0]
+  let ones = p.numbers[1]
+  if tens < 0 or tens > 9 or ones < 0 or ones > 9 { return }
+  own.message = Sayings.STSTR_MUS
+  if g.mode == .commercial {
+    let n = tens * 10 + ones
+    if n > 35 or n < 1 {
+      own.message = Sayings.STSTR_NOMUS
+    } else {
+      Sounds.play(&g, min(Noises.mus_runnin + u32(n) - 1, Noises.music_count - 1), true)
+    }
+  } else {
+    let n = (tens - 1) * 9 + ones - 1
+    if n > 31 or n < 0 { own.message = Sayings.STSTR_NOMUS } else { Sounds.play(&g, Noises.mus_e1m1 + u32(n), true) }
+  }
+}
+
+positional fn cheat_level(p: &Program, g: &Games.Game) {
+  let tens = p.numbers[0]
+  let ones = p.numbers[1]
+  if tens < 0 or tens > 9 or ones < 0 or ones > 9 { return }
+  let second = g.mode == .commercial
+  let map = if second then tens * 10 + ones else ones
+  let most = match g.mode { shareware { 1 } registered { 3 } else { 4 } }
+  if map < 1 or (second and map > 32) or (not second and (tens < 1 or tens > most)) { return }
+  g.players[g.console].message = Sayings.STSTR_CLEV
+  g.next_skill = g.skill
+  g.next_episode = if second then 1 else tens
+  g.next_map = map
+  g.action = .new_game
+}
+
+positional fn cheat(p: &Program, g: &Games.Game, sign: u8) {
+  let key = if sign >= 'A' and sign <= 'Z' then sign + 32 else sign
+  let own = &g.players[g.console]
+  let mo = &g.things[own.thing]
+  let is_released = g.version == .released
+  if not g.net_game and (g.skill != 4 or is_released) {
+    let second = g.mode == .commercial
+    if typed(&p, GOD, key) {
+      own.cheats = own.cheats ^ Games.CHEAT_GOD
+      let on = own.cheats & Games.CHEAT_GOD != 0
+      if on {
+        own.health = 100
+        mo.health = 100
+      }
+      own.message = if on then Sayings.STSTR_DQDON else Sayings.STSTR_DQDOFF
+    } else if typed(&p, WEAPONS, key) {
+      all_weapons(&own)
+      own.message = Sayings.STSTR_FAADDED
+    } else if typed(&p, WEAPONS_KEYS, key) {
+      all_weapons(&own)
+      for i in 0..6 { own.cards[i] = true }
+      own.message = Sayings.STSTR_KFAADDED
+    } else if typed(&p, MUSIC, key) {
+      cheat_music(&p, &g)
+    } else if ((is_released or not second) and typed(&p, NO_CLIP, key))
+        or ((is_released or second) and typed(&p, NO_CLIP_SECOND, key)) {
+      own.cheats = own.cheats ^ Games.CHEAT_NOCLIP
+      own.message = if own.cheats & Games.CHEAT_NOCLIP != 0 then Sayings.STSTR_NCON else Sayings.STSTR_NCOFF
+    }
+    for power in 0..6 {
+      if not typed(&p, POWER + power, key) { continue }
+      if own.powers[power] == 0 {
+        let _ = Actors.give_power(&g, g.console, power)
+      } else {
+        own.powers[power] = if power != Games.PW_STRENGTH then 1 else 0
+      }
+      own.message = Sayings.STSTR_BEHOLDX
+    }
+    if typed(&p, POWERS, key) {
+      own.message = Sayings.STSTR_BEHOLD
+    } else if typed(&p, SAW, key) {
+      own.owned[Games.WP_CHAINSAW] = true
+      own.powers[Games.PW_INVULNERABILITY] = 1
+      own.message = Sayings.STSTR_CHOPPERS
+    } else if typed(&p, PLACE, key) {
+      let text = stack([u8; 80])
+      var n = Letters.append_hex(&text, Letters.append(&text, 0, "ang=0x"), mo.angle)
+      n = Letters.append_hex(&text, Letters.append(&text, n, ";x,y=(0x"), wrap(mo.x))
+      n = Letters.append_hex(&text, Letters.append(&text, n, ",0x"), wrap(mo.y))
+      let _ = Letters.append(&text, n, ")")
+      Heads.say(&g, &p.head, g.console, Letters.until_zero(text))
+    }
+  }
+  if not g.net_game and typed(&p, LEVEL, key) { cheat_level(&p, &g) }
+}
+
+// ---- What the player does
+
+// Hands a key to the first that wants it: the menu, the messages, the cheats, the map, the end, and then the game.
+positional fn stroke(p: &Program, g: &Games.Game, of: &Wads.Files, s: Keys.Stroke) {
+  if Menus.respond(&g, &p.menu, &p.head, &of, s) { return }
+  if s.goes_down and s.key == Keys.f12 and g.stage == .level and (g.demo_playing or g.deathmatch == 0) {
+    for turn in 0..4 {
+      g.display = (g.display + 1) % 4
+      if g.playing[g.display] or g.display == g.console { break }
+    }
+    return
+  }
+  if g.action == .nothing and not p.wish.alone and (g.demo_playing or g.stage == .demo_screen) {
+    if s.goes_down { Menus.open(&p.menu) }
+    return
+  }
+  if g.stage == .level {
+    if s.goes_down {
+      if Heads.respond(&g, &p.head, p.settings, s.sign, p.held[Keys.alt]) { return }
+      cheat(&p, &g, s.sign)
+      if g.automap and g.deathmatch == 0 {
+        if typed(&p, MAP, if s.sign >= 'A' and s.sign <= 'Z' then s.sign + 32 else s.sign) {
+          p.automap.cheat = (p.automap.cheat + 1) % 3
+        }
+      }
+    }
+    if Automaps.respond(&g, &p.automap, &p.head, s) { return }
+  }
+  if g.stage == .finale and s.goes_down { if Finales.respond(&g, &p.finale) { return } }
+  if s.goes_down and s.key == Keys.pause {
+    g.send_pause = true
+    return
+  }
+  p.held[s.key] = s.goes_down
+}
+
+positional fn tap(p: &Program, g: &Games.Game, of: &Wads.Files, key: u8) {
+  let _ = Menus.respond(&g, &p.menu, &p.head, &of, Keys.Stroke(key = key, sign = key, goes_down = true))
+}
+
+// Lets the mouse and the pad stand for keys while a menu is open.
+positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.Desk) {
+  let m = &p.menu
+  if m.mouse_wait == 0 {
+    wrap(m.mouse_y += clamp(d.moved.y, -200, 200))
+    wrap(m.mouse_x += clamp(d.moved.x, -200, 200))
+    let key = if m.mouse_y > 60 then Keys.down
+        else if m.mouse_y < -60 then Keys.up
+        else if m.mouse_x > 60 then Keys.right
+        else if m.mouse_x < -60 then Keys.left
+        else if d.clicked & 1 != 0 then Keys.enter
+        else if d.clicked & 2 != 0 then Keys.backspace
+        else 0
+    if key != 0 {
+      m.mouse_x = 0
+      m.mouse_y = 0
+      m.mouse_wait = 5
+      tap(&p, &g, &of, key)
+    }
+  }
+  if m.pad_wait != 0 { return }
+  let push = d.pad.push
+  let x = push.x
+  let y = push.y
+  let key = if y > 0.5 then Keys.down
+      else if y < -0.5 then Keys.up
+      else if x > 0.5 then Keys.right
+      else if x < -0.5 then Keys.left
+      else if Gamepads.is_pressed(pad = d.pad, some = .south) then (if m.asks then u8('y') else Keys.enter)
+      else if Gamepads.is_pressed(pad = d.pad, some = .east) then (if m.asks then u8('n') else Keys.backspace)
+      else 0
+  if key == 0 { return }
+  m.pad_wait = 5
+  tap(&p, &g, &of, key)
+}
+
+const pad_start: u32 = 1 << 11
+const pad_select: u32 = 1 << 10
+positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.Desk) {
+  let shift = Desks.is_down(desk = d, key = 42) or Desks.is_down(desk = d, key = 54)
+  for place in 1..128 {
+    let key = Keys.at_place(place)
+    if key == 0 { continue }
+    let sign = Keys.sign_of(key, shift)
+    let down = Desks.is_down(desk = d, key = place)
+    if Desks.is_struck(desk = d, key = place) {
+      stroke(&p, &g, &of, Keys.Stroke(key = key, sign = sign, goes_down = true))
+    }
+    if not down and p.at_place[place] { stroke(&p, &g, &of, Keys.Stroke(key = key, sign = sign, goes_down = false)) }
+    // A key that is up again already counts for one tic.
+    p.at_place[place] = down or Desks.is_struck(desk = d, key = place)
+  }
+  let pressed = u32(d.pad.pressed)
+  if pressed & pad_start != 0 {
+    stroke(&p, &g, &of, Keys.Stroke(key = Keys.escape, sign = Keys.escape, goes_down = true))
+  }
+  if pressed & pad_select != 0 { stroke(&p, &g, &of, Keys.Stroke(key = Keys.tab, sign = Keys.tab, goes_down = true)) }
+  if p.menu.is_on {
+    steer_menu(&p, &g, &of, d)
+    p.mouse_buttons = 0
+    p.pad = 0
+    p.stick_x = 0
+    p.stick_y = 0
+    p.turn_x = 0
+    return
+  }
+  if d.clicked != 0 or pressed & 1 != 0 {
+    if g.action == .nothing and not p.wish.alone and (g.demo_playing or g.stage == .demo_screen) {
+      Menus.open(&p.menu)
+      return
+    }
+  }
+  p.mouse_x = wrap(clamp(d.moved.x, -4096, 4096) * 4 * (p.menu.mouse + 5) / 10)
+  p.mouse_y = wrap(-clamp(d.moved.y, -4096, 4096) * 4 * (p.menu.mouse + 5) / 10)
+  p.mouse_buttons = u32(d.buttons) | d.clicked
+  if not p.settings.has_mouse {
+    p.mouse_x = 0
+    p.mouse_y = 0
+    p.mouse_buttons = 0
+  }
+  p.pad = u32(d.pad.buttons) | pressed
+  let push = d.pad.push
+  p.stick_x = i32(floor(push.x * 65535))
+  p.stick_y = i32(floor(push.y * 65535))
+  p.turn_x = i32(floor(d.pad.right_stick.x * 65535))
+  if d.wheel != 0 { p.next_weapon = if d.wheel > 0 then -1 else 1 }
+  if pressed & 0x40 != 0 { p.next_weapon = -1 }
+  if pressed & 0x80 != 0 { p.next_weapon = 1 }
+}
+
+// The weapons in the order in which one goes from one to the next, and the key of each.
+const weapon_order: [u8 in 0..9; 9] = [0, 7, 1, 2, 8, 3, 4, 5, 6]
+const weapon_keys: [u8 in 0..8; 9] = [0, 0, 1, 2, 2, 3, 4, 5, 6]
+positional fn other_weapon(g: &Games.Game, by: i32) -> u32 in 0..8 {
+  let own = &g.players[g.console]
+  let now = if own.pending == Games.WP_NOCHANGE then own.ready else own.pending
+  let begin = first(for i in 0..9 where weapon_order[i] == now) else 0
+  var at: u32 in 0..9 = begin
+  for turn in 0..9 {
+    at = if by > 0 then (at + 1) % 9 else (at + 8) % 9
+    let w = weapon_order[at]
+    if w == Games.WP_SUPERSHOTGUN and g.mode != .commercial { continue }
+    if (w == Games.WP_PLASMA or w == Games.WP_BFG) and g.mode == .shareware { continue }
+    if w == Games.WP_FIST and own.owned[Games.WP_CHAINSAW] and own.powers[Games.PW_STRENGTH] == 0 { continue }
+    if own.owned[w] { break }
+  }
+  return weapon_keys[at]
+}
+
+// Whether a button was pressed twice in a short time, which means to use something.
+positional fn twice(p: &Program, nth: u32 in 0..2, down: bool) -> bool {
+  if down != p.click_down[nth] and p.click_time[nth] > 1 {
+    p.click_down[nth] = down
+    if down { wrap(p.clicks[nth] += 1) }
+    if p.clicks[nth] == 2 {
+      p.clicks[nth] = 0
+      return true
+    }
+    p.click_time[nth] = 0
+    return false
+  }
+  p.click_time[nth] = min(p.click_time[nth] + 1, 1000)
+  if p.click_time[nth] > 20 {
+    p.clicks[nth] = 0
+    p.click_down[nth] = false
+  }
+  return false
+}
+
+const turns: [i32; 3] = [640, 1280, 320]
+/// What the player at this machine does in this tic.
+export positional fn command(p: &Program, g: &Games.Game) -> Games.Command {
+  let keys = &p.settings.keys
+  let clicks = &p.settings.clicks
+  let fast = p.held[keys[Settings.to_run]] or p.pad & 0x10 != 0
+  let strafes = p.held[keys[Settings.to_strafe]] or p.mouse_buttons & clicks[Settings.click_strafe] != 0
+  let walk: i32 = (if fast then 50 else 25) * p.wish.turbo / 100
+  let sideways: i32 = (if fast then 40 else 24) * p.wish.turbo / 100
+  let right = p.held[keys[Settings.to_right]]
+  let left = p.held[keys[Settings.to_left]]
+  let dead: i32 = 8192
+  let most: i32 = 50 * p.wish.turbo / 100
+  p.turn_held = if right or left then min(p.turn_held + 1, 1000) else 0
+  let speed = turns[if p.turn_held < 6 then 2 else if fast then 1 else 0]
+  var forward: i32 = 0
+  var side: i32 = 0
+  var turn: i32 = 0
+  if strafes {
+    if right { side = side + sideways }
+    if left { side = side - sideways }
+  } else {
+    if right { turn = turn - speed }
+    if left { turn = turn + speed }
+  }
+  // Games of today have these keys, and the words can take them away.
+  let more = not p.wish.classic and not p.settings.is_given
+  if p.held[keys[Settings.to_front]] or (more and p.held['w']) { forward = forward + walk }
+  if p.held[keys[Settings.to_back]] or (more and p.held['s']) { forward = forward - walk }
+  if p.held[keys[Settings.step_right]] or (more and p.held['d']) { side = side + sideways }
+  if p.held[keys[Settings.step_left]] or (more and p.held['a']) { side = side - sideways }
+  // A stick that is pushed all the way runs, and the other one turns.
+  if abs(clamp(p.stick_y, -65535, 65535)) > dead { forward = forward - clamp(p.stick_y, -65535, 65535) * most / 65535 }
+  if abs(clamp(p.stick_x, -65535, 65535)) > dead {
+    side = side + clamp(p.stick_x, -65535, 65535) * 4 / 5 * most / 65535
+  }
+  if abs(clamp(p.turn_x, -65535, 65535)) > dead { turn = turn - clamp(p.turn_x, -65535, 65535) * 1280 / 65535 }
+  var cmd = Games.Command()
+  cmd.chat = Heads.next_sent(&p.head)
+  var buttons: u32 = 0
+  if p.held[keys[Settings.to_fire]] or p.mouse_buttons & clicks[Settings.click_fire] != 0 or p.pad & 0x200 != 0 {
+    buttons = Games.BT_ATTACK
+  }
+  if p.held[keys[Settings.to_use]] or (more and p.held['e']) or p.pad & 1 != 0 {
+    buttons = buttons | Games.BT_USE
+    p.clicks[0] = 0
+  }
+  if g.stage == .level and p.next_weapon != 0 {
+    buttons = buttons | Games.BT_CHANGE | (other_weapon(&g, p.next_weapon) << Games.BT_WEAPON_SHIFT)
+  } else if let key = first(for i in 0..8 where p.held['1' + i]) {
+    buttons = buttons | Games.BT_CHANGE | (key << Games.BT_WEAPON_SHIFT)
+  }
+  p.next_weapon = 0
+  let goes = p.mouse_buttons & clicks[Settings.click_front] != 0
+  if goes { forward = forward + walk }
+  if twice(&p, 0, goes) { buttons = buttons | Games.BT_USE }
+  if twice(&p, 1, strafes) { buttons = buttons | Games.BT_USE }
+  forward = wrap(forward + p.mouse_y)
+  if strafes { side = wrap(side + p.mouse_x * 2) } else { turn = wrap(turn - p.mouse_x * 8) }
+  p.mouse_x = 0
+  p.mouse_y = 0
+  // A byte, so what is faster than 127 goes around, as in the source.
+  cmd.forward = wrap(clamp(forward, -most, most))
+  cmd.side = wrap(clamp(side, -most, most))
+  if g.demo_recording {
+    // A demo keeps 256 directions, and what is lost now comes with the next tic.
+    let wanted: i32 = wrap(turn + p.carry)
+    turn = wrap(wanted + 128) & 0xFF00
+    p.carry = wrap(i16(wrap(wanted - turn)))
+  }
+  cmd.turn = wrap(i16(wrap(turn)))
+  if g.send_pause {
+    g.send_pause = false
+    buttons = Games.BT_SPECIAL | Games.BTS_PAUSE
+  }
+  if g.send_save {
+    g.send_save = false
+    buttons = Games.BT_SPECIAL | Games.BTS_SAVE | (g.slot << Games.BTS_SAVE_SHIFT)
+  }
+  cmd.buttons = wrap(buttons)
+  return cmd
+}
+
+// ---- A tic
+
+positional fn save_now(p: &Program, k: &Shelf, g: &Games.Game) {
+  let slot = min(g.slot, 5)
+  let name = stack([u8; 24])
+  for i in 0..24 { name[i] = p.menu.names[slot][i] }
+  k.counts[slot] = Saves.write(&g, &k.saves[slot], Letters.until_zero(name))
+  g.action = .nothing
+  g.players[g.console].message = Sayings.GGSAVED
+}
+
+positional fn load_now(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files) {
+  let slot = min(g.slot, 5)
+  g.action = .nothing
+  if k.counts[slot] == 0 { return }
+  if not Saves.read(&g, &of, &k.saves[slot]) { begin_title(&p, &g) }
+}
+
+// Does all that was asked for before this tic.
+positional fn act(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files) {
+  for turn in 0..16 {
+    match g.action {
+      nothing { return }
+      load_level { if not Rounds.begin_level(&g, &of) { begin_title(&p, &g) } }
+      new_game {
+        Rounds.begin_alone(&g)
+        if not Rounds.begin_game(&g, &of, g.next_skill, g.next_episode, g.next_map) { begin_title(&p, &g) }
+      }
+      load_game { load_now(&p, &k, &g, &of) }
+      save_game { save_now(&p, &k, &g) }
+      play_demo {
+        if not Rounds.begin_demo(&g, &of, g.demo) {
+          Rounds.end_demo(&g)
+          p.goes_on = true
+        }
+      }
+      completed { if Rounds.finish_level(&g) { Tallies.begin(&g, &p.tally) } }
+      victory { Finales.begin(&g, &p.finale, g.plutonia) }
+      world_done {
+        g.action = .nothing
+        if not Rounds.go_on(&g, &of) { begin_title(&p, &g) }
+      }
+    }
+  }
+}
+
+positional fn end_demo(p: &Program, g: &Games.Game) {
+  if p.wish.is_timed {
+    p.report.shows = true
+    p.report.tics = wrap(u32(g.tic))
+    p.report.state = Rounds.digest(&g)
+  }
+  Rounds.end_demo(&g)
+  g.demo_playing = false
+  if not p.wish.alone { p.goes_on = true } else if not p.wish.is_timed { g.over = true }
+}
+
+// Whether the end of this level tells a story before the next begins.
+positional fn tells_story(g: &Games.Game) -> bool {
+  if g.mode != .commercial { return false }
+  return match g.map { 6, 11, 20, 30 { true } 15, 31 { g.secret_exit } else { false } }
+}
+
+positional fn special_buttons(p: &Program, g: &Games.Game) {
+  for i in 0..4 {
+    let buttons = g.players[i].cmd.buttons
+    if not g.playing[i] or buttons & Games.BT_SPECIAL == 0 { continue }
+    match buttons & 127 & 3 {
+      Games.BTS_PAUSE { g.paused = not g.paused }
+      Games.BTS_SAVE {
+        g.slot = (buttons >> Games.BTS_SAVE_SHIFT) & 7
+        g.action = .save_game
+      }
+      else { }
+    }
+  }
+}
+
+/// One tic of all, with the commands [cmds] of the players for it.
+export positional fn turn_game(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, cmds: [Games.Command; 4]) {
+  if p.goes_on { advance(&p, &g, &of) }
+  Menus.turn(&p.menu)
+  for i in 0..4 {
+    if g.playing[i] and g.players[i].living == .reborn and g.stage == .level { Rounds.bring_back(&g, i) }
+  }
+  act(&p, &k, &g, &of)
+  let slot = wrap(u32(if p.net.on then p.net.tic else g.tic)) % Nets.kept
+  for i in 0..4 {
+    if not g.playing[i] { continue }
+    let own = &g.players[i]
+    own.cmd = cmds[i]
+    if g.demo_playing { if not Rounds.read_demo(&g, &of, i) { end_demo(&p, &g) } }
+    if g.demo_recording { record_command(&p, &g, &own.cmd) }
+    let t = if p.net.on then p.net.tic else g.tic
+    if own.cmd.forward > 50 and t & 31 == 0 and (t >> 5) & 3 == i32(i) { Heads.say_turbo(&g, &p.head, i) }
+    let is = p.checks[i][slot]
+    if p.net.on and g.net_game and not g.net_demo and p.net.tic > i32(Nets.kept) and is != own.cmd.consistency {
+      p.net.fails = true
+      p.net.is = own.cmd.consistency
+      p.net.should_be = is
+    }
+    p.checks[i][slot] = wrap(i16(wrap(if own.thing != 0 then g.things[own.thing].x else g.other_dice.at)))
+  }
+  special_buttons(&p, &g)
+  if g.view_begins {
+    g.view_begins = false
+    Bars.begin(&g, &p.bar)
+    Heads.begin(&p.head)
+  }
+  match g.stage {
+    level {
+      let waits = g.paused
+          or (not g.net_game and p.menu.is_on and not g.demo_playing and g.players[g.console].view_z != 1)
+      if not waits { Actors.turn(&g) }
+      Bars.turn(&g, &p.bar)
+      Automaps.turn(&g, &p.automap)
+      Heads.turn(&g, &p.head, p.menu.messages)
+    }
+    intermission {
+      if Tallies.turn(&g, &p.tally) {
+        g.action = .world_done
+        if g.secret_exit { g.players[g.console].did_secret = true }
+        if tells_story(&g) { Finales.begin(&g, &p.finale, g.plutonia) }
+      }
+    }
+    finale { if Finales.turn(&g, &p.finale) { g.action = .world_done } }
+    demo_screen {
+      wrap(p.page_for -= 1)
+      if p.page_for < 0 { p.goes_on = true }
+    }
+  }
+  wrap(g.tic += 1)
+  wrap(g.run += 1)
+}
+
+// ---- The frame
+
+const paused_for: i32 = 68
+// Makes the ground around a view of this size.
+positional fn make_ground(p: &Program, g: &Games.Game, of: &Wads.Files) {
+  let v = &p.view
+  let to = &p.ground
+  p.ground_for = v.blocks
+  let flat = Wads.lump_named(&of, if g.mode == .commercial then "GRNROCK" else "FLOOR7_2")
+  Pictures.tile(&to, flat, 0, 168)
+  for x in 0..v.full_wide / 8 {
+    Pictures.draw_named(&to, &of, v.x + x * 8, v.y - 8, "BRDR_T")
+    Pictures.draw_named(&to, &of, v.x + x * 8, v.y + v.tall, "BRDR_B")
+  }
+  for y in 0..v.tall / 8 {
+    Pictures.draw_named(&to, &of, v.x - 8, v.y + y * 8, "BRDR_L")
+    Pictures.draw_named(&to, &of, v.x + v.full_wide, v.y + y * 8, "BRDR_R")
+  }
+  Pictures.draw_named(&to, &of, v.x - 8, v.y - 8, "BRDR_TL")
+  Pictures.draw_named(&to, &of, v.x + v.full_wide, v.y - 8, "BRDR_TR")
+  Pictures.draw_named(&to, &of, v.x - 8, v.y + v.tall, "BRDR_BL")
+  Pictures.draw_named(&to, &of, v.x + v.full_wide, v.y + v.tall, "BRDR_BR")
+}
+
+// Draws what is around the view, and nothing in it, as the view keeps what is not drawn over.
+positional fn draw_border(p: &Program, g: &Games.Game, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  if p.view.full_wide == 320 { return }
+  if p.ground_for != p.view.blocks { make_ground(&p, &g, &of) }
+  let left = p.view.x
+  let right = p.view.x + p.view.full_wide
+  for y in 0..168 {
+    let is_beside = y >= p.view.y and y < p.view.y + p.view.tall
+    for x in 0..320 {
+      if is_beside and x >= left and x < right { continue }
+      to[y * 320 + x] = p.ground[y * 320 + x]
+    }
+  }
+}
+
+// Draws what the game shows. With [begins] it is the first picture that comes in over another.
+positional fn draw_stage(p: &Program, g: &Games.Game, of: &Wads.Files, to: &[u8; Pictures.frame_bytes], begins: bool) {
+  match g.stage {
+    level {
+      if g.automap {
+        Automaps.draw(&g, &p.automap, &of, &to)
+        if not p.had_automap { p.bar.is_new = true }
+      } else {
+        draw_border(&p, &g, &of, &to)
+      }
+      let is_full = p.view.tall == 200
+      if not is_full or g.automap {
+        Bars.draw(
+          &g,
+          &p.bar,
+          &of,
+          &to,
+          begins or (p.was_full and not is_full) or (p.was_covered_before and not p.was_covered),
+        )
+      }
+      p.was_full = is_full
+      if not g.automap { p.fuzz = Scenes.draw(&g, &p.view, &of, &to, g.display, p.fuzz) }
+      Heads.draw(&g, &p.head, &of, &to, g.plutonia)
+      // The source draws the border once more over the messages for three pictures, and while there is a menu.
+      if not g.automap {
+        if p.menu.is_on or p.had_menu or p.had_automap or p.shown_stage != i32(u8(Games.Stage.level)) {
+          p.borders = 3
+        }
+        if p.borders != 0 {
+          draw_border(&p, &g, &of, &to)
+          p.borders = min(sat(p.borders - 1), 3)
+        }
+      }
+      p.had_automap = g.automap
+    }
+    intermission { Tallies.draw(&g, &p.tally, &of, &to) }
+    finale { Finales.draw(&g, &p.finale, &of, &to) }
+    demo_screen { Pictures.draw(&to, 0, 0, Wads.lump(&of, Wads.find(&of, p.page))) }
+  }
+  if g.paused {
+    let y: i32 = if g.automap then 4 else p.view.y + 4
+    Pictures.draw_named(&to, &of, p.view.x + (p.view.full_wide - paused_for) / 2, y, "M_PAUSE")
+  }
+}
+
+/// Draws the frame: a number in [colors] for each point, and what these look like.
+export positional fn draw(
+  p: &Program,
+  g: &Games.Game,
+  of: &Wads.Files,
+  to: &[u8; Pictures.frame_bytes],
+  colors: &[u32; 256],
+) {
+  if p.view.blocks != p.menu.size + 3 or p.view.low != p.menu.low {
+    Scenes.size_view(&p.view, p.menu.size + 3, p.menu.low)
+    p.borders = 3
+  }
+  let stage = i32(u8(g.stage))
+  if p.wipe.goes {
+    Wipes.turn(&p.wipe, &to)
+  } else {
+    let new = g.new_picture or stage != p.shown_stage
+    g.new_picture = false
+    if new { Wipes.begin(&p.wipe, to) }
+    draw_stage(&p, &g, &of, &to, new)
+    p.had_menu = p.menu.is_on
+    p.was_covered_before = p.was_covered
+    p.shown_stage = stage
+    if new {
+      Wipes.set_end(&p.wipe, &to, &g.other_dice)
+      Wipes.turn(&p.wipe, &to)
+    }
+  }
+  Menus.draw(&g, &p.menu, &of, &to)
+  p.was_covered = Menus.covers(&p.menu)
+  let palette = (if g.stage == .level then i32(Bars.palette(&g)) else 0) + i32(p.menu.gamma) * 14
+  if palette != p.palette {
+    p.palette = palette
+    Palettes.read(&colors, &of, u32(palette) % 14, p.menu.gamma)
+  }
+}
+
+// The words for a player who gave no data file, or one that is none of a game.
+positional fn say_nothing_there(wad: [u8], to: &[u8; Pictures.frame_bytes], colors: &[u32; 256]) {
+  to = 0
+  colors[0] = 0
+  colors[1] = 0xC0C0C0
+  Plates.write(&to, 80, if wad == "" then "no data file" else "this is no data file of the game", 1)
+  Plates.write(&to, 100, "puckc run src/doom --data wad=doom1.wad", 1)
+}
+
+positional fn say_report(r: Report, to: &[u8; Pictures.frame_bytes], colors: &[u32; 256]) {
+  to = 0
+  colors[0] = 0
+  colors[1] = 0xC0C0C0
+  let line = stack(Texts.Writer(to = stack([u8; 64])))
+  line.write("timed ")
+  line.write_number(r.tics)
+  line.write(" gametics")
+  Plates.write(&to, 60, line.shortened(), 1)
+  say_digest(&to, 90, "state", r.state)
+  say_digest(&to, 110, "pictures", r.pictures)
+}
+positional fn say_digest(to: &[u8; Pictures.frame_bytes], y: u32 in 0..180, name: [u8], digest: u64) {
+  let line = stack(Texts.Writer(to = stack([u8; 64])))
+  line.write(name)
+  line.write(" ")
+  for i in 0..16 { line.write(["0123456789abcdef"[u32((digest >> (60 - i * 4)) & 15)]]) }
+  Plates.write(&to, y, line.shortened(), 1)
+}
+
+// Of a timed demo that many tics go by in one, each with its picture.
+const timed_tics: u32 = 16
+
+/// Takes what the player did, goes one tic on and draws the frame to [to], all from the data of the game [wad] and what
+/// changes it, [pwad], which may be nothing. [states] gets the digests of a timed demo if the words ask for them. The
+/// game starts again, as [words] say, once it was over and with other data or words.
+export positional fn turn(
+  p: &Program,
+  k: &Shelf,
+  g: &Games.Game,
+  wad: [u8],
+  pwad: [u8],
+  config: [u8],
+  words: [u8],
+  d: Desks.Desk,
+  came: Mails.Box,
+  mail: &Mails.Box,
+  to: &[u8; Pictures.frame_bytes],
+  colors: &[u32; 256],
+  states: &[u8; trace_bytes],
+) {
+  mail = Mails.Box()
+  if g.over and Nets.leaves(&p.net, &mail) {
+    mail.port = p.net.port
+    mail.near = p.net.near
+    return
+  }
+  let given = given_by(wad, pwad, config, words)
+  if given != k.given or g.over {
+    if p.works { put_choices(&k, &p.menu, &g) }
+    k.given = given
+    p = Program()
+    g = Games.Game()
+  }
+  let of = stack(Wads.Files(main = wad, extra = pwad, index = p.index))
+  if not p.begun { begin(&p, &k, &g, &of, config, words) }
+  if not p.works {
+    say_nothing_there(wad, &to, &colors)
+    return
+  }
+  if p.report.shows {
+    say_report(p.report, &to, &colors)
+    if d.struck != u64x4(0) or d.clicked != 0 or d.pad.pressed != .none { g.over = true }
+    return
+  }
+  if p.net.on {
+    mail.port = p.net.port
+    mail.near = p.net.near
+    turn_with_others(&p, &k, &g, &of, d, came, &mail, &to, &colors)
+    return
+  }
+  for part in 0..(if p.wish.is_timed then timed_tics else 1) {
+    if p.report.shows { return }
+    one_tic(&p, &k, &g, &of, d, &to, &colors)
+    if not p.wish.is_timed { continue }
+    if p.wish.traces {
+      trace(&p, &g, &states)
+      continue
+    }
+    p.report.pictures = MulCrc.hash(data = to[0..64000], seed = hash(colors[0], hash(colors[176], p.report.pictures)))
+  }
+}
+
+// Goes on in a game with others by as many tics as there are commands of all for.
+positional fn turn_with_others(
+  p: &Program,
+  k: &Shelf,
+  g: &Games.Game,
+  of: &Wads.Files,
+  d: Desks.Desk,
+  came: Mails.Box,
+  mail: &Mails.Box,
+  to: &[u8; Pictures.frame_bytes],
+  colors: &[u32; 256],
+) {
+  let n = &p.net
+  if n.fails {
+    to = 0
+    let line = stack(Texts.Writer(to = stack([u8; 64])))
+    line.write("consistency failure: ")
+    line.write_number(n.is)
+    line.write(" should be ")
+    line.write_number(n.should_be)
+    Plates.write(&to, 90, line.shortened(), 176)
+    if d.struck != u64x4(0) { g.over = true }
+    return
+  }
+  if not n.begun {
+    let w = &p.wish
+    let asked = stack(Nets.Asked)
+    asked = Nets.Asked(
+      skill = if w.skill >= 0 then u32(min(w.skill, 4)) else 2,
+      episode = u32(clamp(w.episode, 1, 3)),
+      map = u32(clamp(w.map, 1, 63)),
+      deathmatch = w.fight,
+      no_monsters = w.no_monsters,
+      respawn = w.respawn,
+    )
+    if d.struck[0] & 2 != 0 { g.over = true }
+    if not Nets.agree(&n, came, &mail, &asked) {
+      to = 0
+      colors[0] = 0
+      colors[1] = 0xC0C0C0
+      Plates.write(&to, 90, "waiting for the other players", 1)
+      return
+    }
+    g.console = n.console
+    g.display = n.console
+    g.deathmatch = asked.deathmatch
+    g.no_monsters = asked.no_monsters
+    g.respawn_asked = asked.respawn
+    g.net_game = true
+    for i in 0..4 { g.playing[i] = i < n.count }
+    let _ = Rounds.begin_game(&g, &of, asked.skill, asked.episode, i32(asked.map))
+    if w.records { begin_record(&p, &g) }
+    p.palette = -1
+  }
+  let gone = Nets.take(&n, came)
+  if gone < 4 {
+    g.playing[gone] = false
+    let line = stack(Texts.Writer(to = stack([u8; 64])))
+    line.write("Player ")
+    line.write_number(gone + 1)
+    line.write(" left the game")
+    Heads.say(&g, &p.head, g.console, line.shortened())
+  }
+  take_desk(&p, &g, &of, d)
+  if g.to_title {
+    g.to_title = false
+    begin_title(&p, &g)
+  }
+  if not p.wipe.goes {
+    for i in 0..Nets.wanted(&n) {
+      if not Nets.has_room(&n) { break }
+      var own = command(&p, &g)
+      own.consistency = p.checks[g.console][u32(n.made & 0x7FFFFFFF) % Nets.kept]
+      Nets.note(&n, own)
+    }
+  }
+  Nets.tell_all(&n, &mail)
+  if not p.wipe.goes {
+    for i in 0..Nets.ready(&n, g.playing) {
+      let cmds = stack([Games.Command; 4])
+      Nets.commands(&n, &cmds)
+      turn_game(&p, &k, &g, &of, cmds)
+      wrap(n.tic += 1)
+      if n.tic & 127 == 0 { n.marks[u32(n.tic & 0x7FFFFFFF) / 128 % 8] = Rounds.digest(&g) }
+      if n.fails { return }
+    }
+    Sounds.follow(&g)
+  }
+  draw(&p, &g, &of, &to, &colors)
+}
+
+/// Copies a demo that was recorded to [to] once it is done, also by leaving.
+export positional fn give_demo(p: &Program, g: &Games.Game, to: &[u8; demo_bytes]) {
+  if g.over and g.demo_recording { end_record(&p, &g) }
+  if not p.has_recorded { return }
+  p.has_recorded = false
+  to = p.recorded
+}
+
+/// Whether the player has left, and the others know.
+export positional fn is_over(p: &Program, g: &Games.Game) -> bool {
+  return g.over and (not p.net.on or p.net.leaving >= 4)
+}
+
+/// Writes to [to] what the program of the time left on the screen: the page of the data file, or what it said of a
+/// demo.
+export positional fn say_farewell(p: &Program, of: &Wads.Files, words: [u8], to: &[u8; Farewells.most]) {
+  to = 0
+  if not p.works or p.wish.is_timed { return }
+  if not p.has_ended_demo {
+    let page = Wads.lump_named(&of, "ENDOOM")
+    if length(page) == 4000 { Farewells.write(&to, page) }
+    return
+  }
+  let w = stack(Texts.Writer(to = &to[0..256]))
+  w.write("Demo ")
+  for i in 0..256 { if word_of(words, i) == "-record" { w.write(word_of(words, i + 1)) } }
+  w.write(".lmp recorded\n")
+}
+
+positional fn trace(p: &Program, g: &Games.Game, states: &[u8; trace_bytes]) {
+  if p.report.shows { return }
+  wrap(p.report.tics += 1)
+  let shows = p.wish.traced >= 0
+  if shows and i32(p.report.tics & 0x7FFFFFFF) != p.wish.traced { return }
+  let to = stack(Texts.Writer(to = &states[p.trace_count..]))
+  Traces.write(&g, &to, p.report.tics, shows)
+  p.trace_count = min(sat(p.trace_count + u32(min(to.used, trace_bytes))), trace_bytes)
+}
+
+positional fn one_tic(
+  p: &Program,
+  k: &Shelf,
+  g: &Games.Game,
+  of: &Wads.Files,
+  d: Desks.Desk,
+  to: &[u8; Pictures.frame_bytes],
+  colors: &[u32; 256],
+) {
+  if p.wipe.goes {
+    // While one picture runs down before another nobody asks for the keys, and what is pressed then comes after it.
+    for place in 1..128 {
+      if not Desks.is_struck(desk = d, key = place) or p.late_count >= 32 { continue }
+      p.late[p.late_count] = place
+      p.late_count = min(p.late_count + 1, 32)
+    }
+    p.late_clicked = p.late_clicked | d.clicked
+    p.late_pressed = p.late_pressed | d.pad.pressed
+  } else {
+    let shift = Desks.is_down(desk = d, key = 42) or Desks.is_down(desk = d, key = 54)
+    for i in 0..p.late_count {
+      let key = Keys.at_place(p.late[i])
+      if key == 0 { continue }
+      stroke(&p, &g, &of, Keys.Stroke(key = key, sign = Keys.sign_of(key, shift), goes_down = true))
+      let down = Desks.is_down(desk = d, key = p.late[i])
+      if not down { stroke(&p, &g, &of, Keys.Stroke(key = key, sign = Keys.sign_of(key, shift), goes_down = false)) }
+      p.at_place[p.late[i]] = down
+    }
+    p.late_count = 0
+    var all = d
+    all.clicked = all.clicked | p.late_clicked
+    all.pad.pressed = all.pad.pressed | p.late_pressed
+    p.late_clicked = 0
+    p.late_pressed = .none
+    take_desk(&p, &g, &of, all)
+  }
+  if p.held['q'] and g.demo_recording { end_record(&p, &g) }
+  if g.to_title {
+    g.to_title = false
+    begin_title(&p, &g)
+  }
+  if not p.wipe.goes {
+    let cmds = stack([Games.Command; 4])
+    let own = command(&p, &g)
+    for i in 0..4 { cmds[i] = if i == g.console then own else Games.Command() }
+    turn_game(&p, &k, &g, &of, cmds)
+    Sounds.follow(&g)
+  }
+  if not p.report.shows and not p.wish.traces { draw(&p, &g, &of, &to, &colors) }
+}
+
+/// Whether the player walks and looks around, so that the mouse is for that alone.
+export positional fn steers(p: &Program, g: &Games.Game) -> bool {
+  return p.works
+      and p.settings.has_mouse
+      and g.stage == .level
+      and not g.demo_playing
+      and not p.menu.is_on
+      and not g.paused
+      and not g.over
+}
