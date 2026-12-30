@@ -930,6 +930,9 @@ example {
 /// Returns [c] as a small letter if it is one of `A` to `Z`, and else [c].
 export fn lowercase(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
 
+/// Returns [c] as a capital if it is one of `a` to `z`, and else [c]. A byte of a letter past ASCII stays as it is.
+export fn uppercase(c: u8) -> u8 { return if c >= 'a' and c <= 'z' then c - ('a' - 'A') else c }
+
 /// Returns whether [c] is one of `0` to `9`.
 export fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
 
@@ -966,6 +969,7 @@ property(c: u8) {
   is_blank(c = c) == any(for d in " \t\r\n" where d == c)
   is_lower_hex(c = c) == any(for d in "0123456789abcdef" where d == c)
   lowercase(c = c) == (if is_large then c + 32 else c)
+  uppercase(c = c) == (if is_small then c - 32 else c)
 }
 
 // ---- Numbers from text
