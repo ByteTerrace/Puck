@@ -1,6 +1,6 @@
 /// Consecutive ids kept as a first id and a count, as returned by `IdLists.ids`, `IdLists.push_all` and
 /// `Interners.ids`. Use `IdLists.IdList` to keep the rows, `IdMaps.IdMap` for another value per id, and `IdSets.IdSet`
-/// for a selection with gaps. Include `IdRanges` behind `with` so [get] and [each] can make ids.
+/// for a selection with gaps. Include `IdRanges` behind `with` so [get], [last] and [each] can make ids.
 module IdRanges
 
 /// Consecutive ids as returned by `IdLists.push_all` and `IdLists.ids`. The range starts empty when zero-initialized.
@@ -39,6 +39,19 @@ workload(n: u32 in 100..=40000) {
   each(of = IdRange(start = Point.named(number = 1), count = n), do = (_) { wrap(met += 1) })
 }
 
+/// Returns the last id, or `none` where [get] has none for the last position.
+export fn last(of: IdRange(I)) -> I? where I in id {
+  if of.count == 0 { return none }
+  return of.get(of.count - 1)
+}
+
+/// Returns whether [id] is one of the ids of the range.
+export fn contains(of: IdRange(I), id: I) -> bool where I in id {
+  let first = of.start else { return false }
+  let at: u32 = u32(id.number) - u32(first.number) else { return false }
+  return at < of.count
+}
+
 /// Returns whether [IdRange.count] is zero.
 export fn is_empty(of: IdRange(I)) -> bool where I in id { return of.count == 0 }
 
@@ -53,4 +66,14 @@ example {
   // A number and a position that have no sum.
   let far = IdRange(start = Point.named(number = greatest(u32)), count = 2)
   far.get(0) == Point.named(number = greatest(u32)) and far.get(1) == none
+  // Its last position names no id.
+  far.last() == none
+  let four = Point.named(number = 4) else { return false }
+  let five = Point.named(number = 5) else { return false }
+  let seven = Point.named(number = 7) else { return false }
+  let eight = Point.named(number = 8) else { return false }
+  let some = IdRange(start = five, count = 3)
+  some.last() == seven and some.contains(five) and some.contains(seven)
+  not some.contains(four) and not some.contains(eight)
+  bare.last() == none and not bare.contains(five) and not IdRange(start = five).contains(five)
 }
