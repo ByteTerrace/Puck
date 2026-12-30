@@ -351,7 +351,7 @@ struct Reached {
 }
 
 positional fn enter(room: &Supplies.Supply, of: &Lists.List(u32), symbol: u32, number: u32) {
-  while of.count <= symbol and not room.short bound nowhere { room.push(&of, 0) }
+  room.extend_zeroed(&of, u64(symbol) + 1)
   let _ = of.set(index = symbol, item = number)
 }
 
