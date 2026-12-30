@@ -1496,6 +1496,50 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
 
 // ---- Workload inputs
 
+// Different growth paths, capacities, seeds and insertion orders still compare equal by contents.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let list_a = stack(Lists.List(u32))
+  let list_b = stack(Lists.List(u32))
+  reserve(of = &list_b, least = 40, from = &arena.source)
+  for i in 0..12u32 {
+    push(to = &list_a, item = i, from = &arena.source) and push(to = &list_b, item = i, from = &arena.source)
+  }
+  list_a.capacity() != list_b.capacity() and list_a.equals(&list_b)
+  push(to = &list_a, item = 99, from = &arena.source) and not list_a.equals(&list_b)
+  list_a.pop() == 99 and list_a.equals(&list_b)
+
+  let ring_a = stack(Rings.Ring(u32))
+  let ring_b = stack(Rings.Ring(u32))
+  reserve_ring(of = &ring_b, least = 32, from = &arena.source)
+  push_ring(to = &ring_a, item = 100, from = &arena.source) and ring_a.pop() == 100
+  for i in 0..10u32 {
+    push_ring(to = &ring_a, item = i, from = &arena.source) and push_ring(to = &ring_b, item = i, from = &arena.source)
+  }
+  ring_a.capacity() != ring_b.capacity() and ring_a.equals(&ring_b)
+
+  let map_a = stack(Maps.Map(u32, u32))
+  let map_b = stack(Maps.Map(u32, u32))
+  map_b.index.seed = 55
+  reserve_map(of = &map_b, least = 32, from = &arena.source)
+  for i in 0..10u32 {
+    put(into = &map_a, key = i, value = i * 3, from = &arena.source)
+    put(into = &map_b, key = 9 - i, value = (9 - i) * 3, from = &arena.source)
+  }
+  map_a.capacity() != map_b.capacity() and map_a.equals(&map_b)
+
+  let set_a = stack(Sets.Set(u32))
+  let set_b = stack(Sets.Set(u32))
+  set_b.index.seed = 77
+  reserve_set(of = &set_b, least = 32, from = &arena.source)
+  for i in 0..10u32 {
+    add(to = &set_a, key = i, from = &arena.source) == true
+    add(to = &set_b, key = 9 - i, from = &arena.source) == true
+  }
+  set_a.capacity() != set_b.capacity() and set_a.equals(&set_b)
+}
+
 // Gives [of] the keys from 0 up to [held], with storage from [from].
 fn fill_map(of: &Maps.Map(u32, u32), held: u32, from: &Memory.Source) {
   for i in 0..held { let _ = put(into = &of, key = i, value = i, from = &from) }

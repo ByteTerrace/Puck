@@ -34,7 +34,7 @@ import Views
 
 /// A table in caller-supplied memory. Copies share the slots but have separate counts. A change through one copy
 /// invalidates the others. Pass `&index` to share changes.
-export struct Index {
+export struct Index without == {
   /// Start with zeroed slots of length [slots_for], or an empty view before allocation. Each occupied slot packs a hash
   /// fragment and a number plus one. Leave the slots to the index. For [Growable] use a whole block from the same
   /// source or start empty. [Arenas.resize] can copy stack storage on growth.

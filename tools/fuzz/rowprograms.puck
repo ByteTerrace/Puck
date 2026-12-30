@@ -434,7 +434,7 @@ const shapes: [Shape] = [
     text = "BitWords.symmetric_difference_with(of = #a, other = #b) else { return 3 }\n  return 0",
     of = .words,
   ),
-  Shape(does = .set_equal, text = "return if BitWords.equal(a = #a, b = #b) then 1 else 2", of = .words),
+  Shape(does = .set_equal, text = "return if BitWords.equals(a = #a, b = #b) then 1 else 2", of = .words),
   Shape(does = .set_last, text = "return BitWords.last(of = #a) else 99999", of = .words),
   Shape(does = .set_previous, text = "return BitWords.previous(of = #a, before = #d * 97) else 99999", of = .words),
   Shape(does = .set_first_absent, text = "return BitWords.first_absent(of = #a) else 99999", of = .words),

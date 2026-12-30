@@ -151,7 +151,7 @@ export fn next(of: &IdSet(I), after: I) -> I? where I in id {
 
 /// Returns whether the sets have the same members, whatever each of them covers.
 export fn equals(a: &IdSet(I), b: &IdSet(I)) -> bool where I in id {
-  return BitWords.equal(a = a.words.used(), b = b.words.used())
+  return BitWords.equals(a = a.words.used(), b = b.words.used())
 }
 
 // Equal members in separate allocations, with an extra word in just one set.

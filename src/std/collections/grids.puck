@@ -93,7 +93,7 @@ const most_crossings: u32 = 4
 /// source also exists at the specified offset. Arrange straight paths so that repeated steps in one direction reach an
 /// edge or return to the starting cell. [trace] checks for a return to the start without tracking every visited cell
 /// and follows at most 2^30 steps per ray.
-export struct Shape {
+export struct Shape without == {
   /// One set bit per existing cell. Use [keep_only] to remove cells and update the shift tables together.
   cells: &[u64]
   /// Shift records in direction order. Each record starts with a word whose low 32 bits give the signed offset from
@@ -163,14 +163,14 @@ export fn column_of(of: Rectangle, cell: u32) -> u32 { return cell % of.columns 
 
 /// Returns whether the rectangle has a cell at [row] and [column]. This test returns `false` outside the rectangle,
 /// even if steps wrap at its edges.
-export fn in_bounds(of: Rectangle, row: u32, column: u32) -> bool { return row < of.rows and column < of.columns }
+export fn is_in_bounds(of: Rectangle, row: u32, column: u32) -> bool { return row < of.rows and column < of.columns }
 
 example {
   let map = Rectangle(rows = 9, columns = 19)
   map.row_of(72) == 3 and map.column_of(72) == 15 and map.cell(row = 3, column = 15) == 72
   map.row_of(171) == 9
-  map.in_bounds(row = 8, column = 18) and not map.in_bounds(row = 9, column = 0)
-  not map.in_bounds(row = 0, column = 19)
+  map.is_in_bounds(row = 8, column = 18) and not map.is_in_bounds(row = 9, column = 0)
+  not map.is_in_bounds(row = 0, column = 19)
 }
 
 // Words of a set on the largest rectangle.
@@ -1777,7 +1777,7 @@ example {
 }
 
 /// Returns whether both sets have the same cells, as `==` does.
-export fn equal(a: Grid(R, C), b: Grid(R, C)) -> bool where R in 1..=most_side, C in 1..=most_side {
+export fn equals(a: Grid(R, C), b: Grid(R, C)) -> bool where R in 1..=most_side, C in 1..=most_side {
   return a == b
 }
 
@@ -1820,9 +1820,9 @@ example {
   let a = stack(Grid(19, 19))
   let b = stack(Grid(19, 19))
   b.add(row = 18, column = 18)
-  a.is_subset(b) and not b.is_subset(a) and not a.intersects(b) and not a.equal(b)
+  a.is_subset(b) and not b.is_subset(a) and not a.intersects(b) and not a.equals(b)
   a.add(row = 18, column = 18)
-  a.equal(b) and a.intersects(b)
+  a.equals(b) and a.intersects(b)
   b.add(row = 0, column = 1)
   a.is_subset(b) and not b.is_subset(a) and a.intersection_count(b) == 1
   a.symmetric_difference_with(b)

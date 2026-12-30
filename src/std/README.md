@@ -222,8 +222,8 @@ Which of two neighbours to take:
   lock. `add` and `remove` tell which thread made the change.
 - [Sorts](collections/sorts.puck) for a stable order, in scratch space for as many elements again. `sort(items, scratch)` goes by
   the order that numbers, `bool` and enums have of their own, `sort(items, scratch, less)` by a rule, and
-  `sort_by_number(items, scratch, number)` by a `u64` that a block gives for each element. The first and the last are the
-  faster ones, and so is `sort_by_key` for keys with an ID each in rows of their own. If the
+  `sort_by_key(items, scratch, key)` by a `u64` that a block gives for each element. The first and the last are the
+  faster ones, and so is `sort_pairs` for keys with an ID each in rows of their own. If the
   checker cannot prove that the elements fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
 - [Grids](collections/grids.puck) for sets of cells on a grid: what is connected, near or in line. A `Grid(19, 19)` is

@@ -236,7 +236,7 @@ example {
 // ---- Two sets
 
 /// Returns whether the sets have the same members. `==` returns the same result.
-export fn equal(a: Set(N), b: Set(N)) -> bool where N in 1..=most {
+export fn equals(a: Set(N), b: Set(N)) -> bool where N in 1..=most {
   // Both lengths are fixed and equal, so the caller needs no test for missing words.
   return all(for i in 0..length(a.words) { a.words[i] == b.words[i] })
 }
@@ -247,9 +247,9 @@ property(number: u32 in 0..361) {
   let b = stack(Set(361))
   a.add_range(at = 0, count = 361)
   b = a
-  a.equal(b) and a == b
+  a.equals(b) and a == b
   b.flip(number)
-  not a.equal(b) and not b.equal(a) and a != b
+  not a.equals(b) and not b.equals(a) and a != b
 }
 
 /// Returns whether the sets have at least one member in common.
@@ -301,11 +301,11 @@ example {
   both.symmetric_difference_with(high)
   both.count() == 40 and both.last() == 39
   both.intersect_with(high)
-  both.is_empty() and not both.equal(low)
+  both.is_empty() and not both.equals(low)
   low.difference_with(high)
   low.count() == 40
   low.clear()
-  low.equal(both) and low == both
+  low.equals(both) and low == both
   // Sets of different sizes combine by their words.
   let small = stack(Set(64))
   small.add(63)
@@ -512,7 +512,7 @@ property(a: [u64; 3], b: [u64; 3], number: u32 in 0..130, probe: u32 in 0..256, 
   set.count_range(at = number, count = span) == there
   set.intersects_range(at = number, count = span) == (there != 0)
   set.contains_range(at = number, count = span) == (span == 0 or (end <= 130 and there == span))
-  set.equal(other) == eq_all
+  set.equals(other) == eq_all
   set.intersects(other) == (both != 0)
   set.is_subset(other) == sub_all
   set.intersection_count(other) == both

@@ -153,7 +153,7 @@ const said: [[u8]; Fault] = [
 export const deepest: u32 = 1024
 
 /// A place in a text of JSON, and what is allowed there.
-export struct Reader {
+export struct Reader without == {
   text: [u8]
   at: u64 = 0                 /// Where it goes on. Behind a fault it stays where it was.
   allows: Allows = .none
@@ -1541,7 +1541,7 @@ example {
 ///
 /// It takes no memory of its own. Where the room is too short it goes on without writing, so [used] says how much room
 /// all of it takes, and a second time it fits.
-export struct Writer {
+export struct Writer without == {
   to: &[u8]
   used: u64 = 0                 /// How many bytes were written, with those that did not fit.
   /// How many blanks a value stands further in than the one around it, each on a line of its own, or 0 for all in one

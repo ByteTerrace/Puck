@@ -54,7 +54,9 @@ import Views
 ///     if length(more) < ring.count { return false }
 ///     let count = ring.pop_into(more)
 ///     ring = Rings.Ring(memory = more, count = count)
-export struct Ring {
+///
+/// Compare elements with [equals].
+export struct Ring without == {
   /// Backing storage, including free slots that may contain removed elements. Read through [used] because the queue can
   /// start anywhere. For [Growable], start empty or use a whole allocation from the same source. When growing into an
   /// arena, [Arenas.resize] can also copy an existing stack array.
@@ -140,6 +142,52 @@ workload(head: u32 in 0..samples, held: u32 in 0..=samples) {
 
 /// Returns whether the ring holds no element.
 export fn is_empty(of: &Ring(T)) -> bool where T in any { return of.count == 0 }
+
+/// Returns whether both rings hold the same elements in order from oldest to newest, whatever their capacities or
+/// starting positions.
+export fn equals(a: &Ring(T), b: &Ring(T)) -> bool where T in any {
+  let n = a.count
+  if n != b.count { return false }
+  let left = a.memory
+  let right = b.memory
+  let cap_a = length(left)
+  let cap_b = length(right)
+  for i in 0..n {
+    let at_a = around(at = u64(a.head) + i, capacity = cap_a, width = 1)
+    let at_b = around(at = u64(b.head) + i, capacity = cap_b, width = 1)
+    if left[at_a] != right[at_b] { return false }
+  }
+  return true
+}
+
+example {
+  let bare = stack(Ring(u32))
+  let room_a = stack([u32; 4])
+  let room_b = stack([u32; 8])
+  for i in 0..8 { room_b[i] = 99 }
+  let a = stack(Ring(memory = room_a, head = 4))
+  let b = stack(Ring(memory = room_b, head = 5))
+  bare.equals(&a) and a.equals(&bare) and a.equals(&b) and b.equals(&a)
+  // Wrapped across the end of `a`, contiguous in `b`, with different unused slots behind both.
+  a.push(1) and a.push(2) and a.push(3) and a.pop() == 1 and a.push(4) and a.push(5)
+  b.push(9) and b.pop() == 9 and b.push(2) and b.push(3) and b.push(4) and b.push(5)
+  a.head != b.head and a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
+  // One more element, or a difference at the start, across the wrap, or at the end, breaks equality.
+  b.push(6) and not a.equals(&b) and not b.equals(&a)
+  b.drop_first(1)
+  not a.equals(&b)
+  b.clear()
+  b.push(2) and b.push(3) and b.push(4) and b.push(8)
+  not a.equals(&b) and not b.equals(&a)
+  b.set(index = 3, item = 5) and a.equals(&b)
+  b.set(index = 0, item = 7) and not a.equals(&b) and not b.equals(&a)
+  let ord_a = stack(Ring(memory = stack([Order; 2]), head = 1))
+  let ord_b = stack(Ring(memory = stack([Order; 5]), head = 3))
+  ord_a.push(Order(unit = 1)) and ord_a.push(Order(unit = 2))
+  ord_b.push(Order(unit = 1)) and ord_b.push(Order(unit = 2))
+  ord_a.equals(&ord_b)
+  ord_b.set(index = 1, item = Order(unit = 3)) and not ord_a.equals(&ord_b)
+}
 
 example {
   let ring = stack(Ring(memory = stack([u8; 2]), head = 1))

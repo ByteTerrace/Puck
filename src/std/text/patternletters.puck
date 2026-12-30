@@ -38,7 +38,7 @@ export positional struct Range { low: u32 high: u32 }
 
 /// A set of characters that is being put together, in room of the caller. Its ranges stand in order, and no two of them
 /// touch or lie over each other, so the room holds what the set is, however it was said.
-export struct Draft {
+export struct Draft without == {
   ranges: &[Range] = []
   count: u32 = 0       /// How many of [ranges] are used.
   is_full: bool = false   /// Whether a range did not fit. Then the set lacks it.
@@ -330,7 +330,7 @@ export fn size_of(draft: Draft) -> u32 {
 }
 
 /// The sets that a pattern names, each once.
-export struct Pool {
+export struct Pool without == {
   ranges: &[Range] = []        /// The ranges of all sets, one behind the other.
   used: u32 = 0
   sets: &[Spans.Span] = []     /// Where each set lies in [ranges].
@@ -428,7 +428,7 @@ example {
 const ascii = 128
 
 /// The letters of a pattern: the runs of characters that it cannot tell apart, and the letter of each.
-export struct Alphabet {
+export struct Alphabet without == {
   starts: &[u32] = []      /// The first character of each run, in order. The first is 0.
   of_run: &[u8] = []       /// The letter of each run.
   runs: u32 = 0

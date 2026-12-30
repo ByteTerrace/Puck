@@ -48,7 +48,7 @@ import Texts
 import Views
 
 /// A memory source and failure flag for one job. Initialize with [run] or [open] before requesting storage.
-export struct Supply {
+export struct Supply without == {
   /// Source for the active job. Check [short] before passing it to another allocator and call [mark_short] if that
   /// allocator fails.
   from: Memory.Source

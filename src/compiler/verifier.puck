@@ -2160,7 +2160,7 @@ fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
   let graph = stack(Graphs.Graph)
   join(c = &c, to = &graph, counts = (edge) { within(at = edge.from) and within(at = edge.to) })
   if c.supply.short { return }
-  let way = graph.shortest_path(start = from, goal = from, from = &c.supply.from) else {
+  let way = graph.shortest_cycle(start = from, from = &c.supply.from) else {
     c.supply.mark_short()
     return
   }

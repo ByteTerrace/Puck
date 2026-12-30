@@ -26,8 +26,8 @@ import Philox
 /// Pass `&list` to share one list or [used] to read its elements.
 ///
 /// The checker requires proof that [count] fits in [memory] after each assignment. To change both together, use `list =
-/// Lists.List(memory = more, count = n)`.
-export struct List {
+/// Lists.List(memory = more, count = n)`. Compare elements with [equals].
+export struct List without == {
   /// Backing storage, including unused slots starting at [count] that may still contain removed elements. Read through
   /// [used]. For [Growable], start empty or use a whole allocation from the same source. When growing into an arena,
   /// [Arenas.resize] can also copy an existing stack array.
@@ -47,6 +47,47 @@ export fn used(of: &List(T)) -> &[T] where T in any { return of.memory[0..of.cou
 
 /// Returns whether the list holds no element.
 export fn is_empty(of: &List(T)) -> bool where T in any { return of.count == 0 }
+
+/// Returns whether both lists hold the same elements in the same order, whatever their capacities.
+export fn equals(a: &List(T), b: &List(T)) -> bool where T in any {
+  let left = a.used()
+  let right = b.used()
+  return length(left) == length(right) and all(for i in 0..length(left) { left[i] == right[i] })
+}
+
+example {
+  let bare = stack(List(u32))
+  let room_a = stack([u32; 4])
+  let room_b = stack([u32; 8])
+  for i in 0..8 { room_b[i] = 99 }
+  let a = stack(List(memory = room_a))
+  let b = stack(List(memory = room_b))
+  bare.equals(&a) and a.equals(&bare) and a.equals(&b) and b.equals(&a)
+  a.push(7) and not a.equals(&b) and not b.equals(&a)
+  b.push(7) and a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a)
+  // Different values left in unused slots behind `count` do not affect equality.
+  a.push(9) and a.push(11) and a.pop() == 11
+  b.push(9) and b.push(22) and b.pop() == 22
+  room_a[2] != room_b[2] and a.equals(&b) and b.equals(&a)
+  // One more element, or a difference at the start or at the end, breaks equality.
+  a.push(5) and not a.equals(&b) and not b.equals(&a)
+  b.push(6) and not a.equals(&b) and not b.equals(&a)
+  b.set(index = 2, item = 5) and a.equals(&b) and a.equals(&a)
+  b.set(index = 0, item = 8) and not a.equals(&b) and not b.equals(&a)
+  a.clear()
+  not a.equals(&b)
+  b.clear()
+  a.equals(&b)
+  let big_a = stack(List(memory = stack([Big; 2])))
+  let big_b = stack(List(memory = stack([Big; 4])))
+  big_a.push(Big(a = 10, b = 20, c = 30)) and big_b.push(Big(a = 10, b = 20, c = 30))
+  big_a.equals(&big_b)
+  big_b.push(Big()) and not big_a.equals(&big_b)
+  let opt_a = stack(List(memory = stack([Maybe; 2])))
+  let opt_b = stack(List(memory = stack([Maybe; 3])))
+  opt_a.push(Maybe(target = 3)) and opt_b.push(Maybe(target = 3)) and opt_a.equals(&opt_b)
+  opt_b.set(index = 0, item = Maybe()) and not opt_a.equals(&opt_b)
+}
 
 example {
   let list = stack(List(memory = stack([7u32])))

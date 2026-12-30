@@ -13,7 +13,7 @@
 /// entire set. See [Maps] for key types, ordering, removal options and storage requirements. A set contains views and
 /// cannot be stored in state.
 ///
-/// [is_subset], [equal] and [intersects] compare two sets, and [intersect_with] and [difference_with] change one by
+/// [is_subset], [equals] and [intersects] compare two sets, and [intersect_with] and [difference_with] change one by
 /// another. None of them allocates.
 module Sets
 import Indexes
@@ -27,8 +27,8 @@ const example_slots = Indexes.slots_for(count = tried_most)
 const key_slots = Indexes.slots_for(count = tried_keys)
 
 /// A dense key list with a hash index for membership tests. Copies share storage. Pass the set by reference to modify
-/// it.
-export struct Set {
+/// it. Compare keys with [equals].
+export struct Set without == {
   /// Keys in iteration order. Use set operations to change the keys or their order.
   keys: Lists.List(K)
   /// Maps each key to its list position using [Indexes.Index.seed].
@@ -272,9 +272,30 @@ export fn is_subset(a: &Set(K), of: &Set(K)) -> bool where K in any {
   return true
 }
 
-/// Returns whether the sets hold the same keys, in any order.
-export fn equal(a: &Set(K), b: &Set(K)) -> bool where K in any {
+/// Returns whether the sets hold the same keys, in any order, whatever their capacities or seeds.
+export fn equals(a: &Set(K), b: &Set(K)) -> bool where K in any {
   return a.count() == b.count() and a.is_subset(of = &b)
+}
+
+example {
+  let bare = stack(Set(u32))
+  let a = stack(Set(u32))
+  a.keys = Lists.List(memory = stack([u32; 4]))
+  a.index.slots = stack([u64; 8])
+  a.index.seed = 1
+  let b = stack(Set(u32))
+  b.keys = Lists.List(memory = stack([u32; 8]))
+  b.index.slots = stack([u64; 16])
+  b.index.seed = 42
+  bare.equals(&a) and a.equals(&bare) and a.equals(&b) and b.equals(&a)
+  // Different insertion order, capacity, seed and unused key slots behind `count`.
+  a.add(1) == true and a.add(2) == true and a.add(9) == true and a.remove(9)
+  b.add(8) == true and b.add(2) == true and b.add(1) == true and b.swap_remove(8)
+  a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
+  // One more key or a different last key breaks equality.
+  b.add(3) == true and not a.equals(&b) and not b.equals(&a)
+  a.add(4) == true and not a.equals(&b) and not b.equals(&a)
+  a.remove(4) and a.add(3) == true and a.equals(&b)
 }
 
 /// Returns whether the sets have at least one key in common.
@@ -350,8 +371,8 @@ property(one: u32, two: u32, kind: u32 in 0..5, start: u32 in 0..tried_keys, see
 
   a.is_subset(of = &b) == (in_a & ~in_b == 0)
   b.is_subset(of = &a) == (in_b & ~in_a == 0)
-  a.equal(b = &b) == (in_a == in_b)
-  a.equal(b = &c) and c.equal(b = &a) and a.equal(b = &a)
+  a.equals(b = &b) == (in_a == in_b)
+  a.equals(b = &c) and c.equals(b = &a) and a.equals(b = &a)
   a.intersects(b = &b) == (in_a & in_b != 0)
   b.intersects(b = &a) == (in_a & in_b != 0)
 

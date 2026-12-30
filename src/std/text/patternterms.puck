@@ -57,7 +57,7 @@ export const empty_word: u32 = 1
 const words: u32 = 4
 
 /// Terms and states, in room that is taken once. Nothing here grows: what does not fit is said in [full].
-export struct Store {
+export struct Store without == {
   letters: u32 = 0      /// How many letters there are, from 1 to 256.
   terms: &[Term] = []
   count: u32 = 0

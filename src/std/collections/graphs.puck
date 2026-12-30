@@ -56,8 +56,8 @@ export struct Edge {
 }
 
 /// A directed graph with one vertex per span in [ways], numbered from zero. Keep both backing views alive while using
-/// the graph.
-export struct Graph {
+/// the graph. Compare graphs with [equals].
+export struct Graph without == {
   ways: [Spans.Span]  /// One span per vertex selecting its outgoing destinations in [ends].
   /// Destination vertex numbers grouped by source in traversal order.
   ends: [u32]
@@ -103,6 +103,40 @@ workload(seed: u64, count: u32 in 1..=sampled, at: u32 in 0..sampled) {
     return
   }
   outgoing(of = &graph, at = at)
+}
+
+/// Returns whether both graphs have the same vertices and outgoing edges in the same order, whatever their storage.
+export fn equals(a: &Graph, b: &Graph) -> bool {
+  return length(a.ways) == length(b.ways) and all(for k in 0..length(a.ways) { a.outgoing(k) == b.outgoing(k) })
+}
+
+example {
+  let a = stack(Graph(
+    ways = stack([Spans.Span(at = 0, count = 2), Spans.Span(at = 2, count = 1)]),
+    ends = stack([1u32, 0, 0]),
+  ))
+  // Different span positions and unused slots in `ends` still represent the same graph.
+  let b = stack(Graph(
+    ways = stack([Spans.Span(at = 2, count = 2), Spans.Span(at = 3, count = 1)]),
+    ends = stack([9u32, 8, 1, 0, 7]),
+  ))
+  a.equals(&b) and b.equals(&a) and a.equals(&a)
+  // One more vertex, one more edge, or a different last edge breaks equality.
+  let more = stack(Graph(
+    ways = stack([Spans.Span(at = 0, count = 2), Spans.Span(at = 2, count = 1), Spans.Span()]),
+    ends = stack([1u32, 0, 0]),
+  ))
+  not a.equals(&more) and not more.equals(&a)
+  let other = stack(Graph(
+    ways = stack([Spans.Span(at = 0, count = 2), Spans.Span(at = 2, count = 1)]),
+    ends = stack([1u32, 0, 1]),
+  ))
+  not a.equals(&other) and not other.equals(&a)
+  let longer = stack(Graph(
+    ways = stack([Spans.Span(at = 0, count = 2), Spans.Span(at = 2, count = 2)]),
+    ends = stack([1u32, 0, 0, 1]),
+  ))
+  not a.equals(&longer) and not longer.equals(&a)
 }
 
 /// Builds a graph of [count] vertices, returning `false` without replacing [to] if allocation fails. Supply [edges] in
@@ -294,17 +328,9 @@ workload(seed: u64, count: u32 in 1..=sampled, start: u32 in 0..sampled) {
   mark_reachable(of = &graph, marks = marks[0..count], from = &arena.source)
 }
 
-/// Returns a shortest path including both endpoints, an empty view if unreachable or `none` on resource failure. When
-/// [start] equals [goal], searches for the shortest nonempty cycle and includes the starting vertex twice. A self-loop
-/// therefore returns two equal entries.
-///
-/// Breadth-first search visits vertices in discovery order and follows outgoing edges in stored order. The first path
-/// found wins ties.
-///
-/// The result uses 4 bytes per vertex plus 4 to 16 bytes in [from]. The search releases another 4 bytes of scratch
-/// space per vertex. Allocation failure returns `none`. An unknown [start] or [goal] returns an empty view without
-/// allocating. If no path exists, the search releases both blocks.
-export fn shortest_path(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]? {
+// Breadth-first search for a shortest nonempty walk of at least one edge from [start] to [goal]. When [start] equals
+// [goal], this finds a shortest nonempty cycle.
+fn shortest_walk(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]? {
   let n: u32 in 0..=most_vertices = length(of.ways) else { return none }
   if start >= n or goal >= n { return [] }
   // The queue of the search, then the result. An arena starts the next block on a multiple of 16 bytes, so the queue
@@ -350,19 +376,26 @@ export fn shortest_path(of: &Graph, start: u32, goal: u32, from: &Memory.Source)
   return places[first..]
 }
 
-// An unknown end of the path takes nothing, so it needs no memory.
-example {
-  let graph = stack(Graph(ways = stack([Spans.Span(at = 0, count = 1), Spans.Span()]), ends = stack([1u32])))
-  let bare = stack(Arenas.Arena)
-  bare.over(stack([u8; 16])[0..0])
-  length(graph.shortest_path(start = 2, goal = 0, from = &bare.source) else [7]) == 0
-  length(graph.shortest_path(start = 0, goal = 2, from = &bare.source) else [7]) == 0
-  graph.shortest_path(start = 0, goal = 1, from = &bare.source) == none
-  // Vertex 1 has no outgoing edges. Reading a zeroed slot past the queue would invent a return path through 0.
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 32]))
-  length(graph.shortest_path(start = 1, goal = 1, from = &arena.source) else [7]) == 0
-  arena.in_use() == 0
+/// Returns a shortest path including both endpoints, an empty view if unreachable or `none` on resource failure. When
+/// [start] equals [goal], returns a single-element view containing [start]. Use [shortest_cycle] for a nonempty cycle
+/// back to [start].
+///
+/// Breadth-first search visits vertices in discovery order and follows outgoing edges in stored order. The first path
+/// found wins ties.
+///
+/// When [start] equals [goal], the result uses 4 bytes in [from] and no scratch space. Otherwise the result uses 4
+/// bytes per vertex plus 4 to 16 bytes in [from], and the search releases another 4 bytes of scratch space per vertex.
+/// Allocation failure returns `none`. An unknown [start] or [goal] returns an empty view without allocating. If no path
+/// exists, the search releases both blocks.
+export fn shortest_path(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]? {
+  let n: u32 in 0..=most_vertices = length(of.ways) else { return none }
+  if start >= n or goal >= n { return [] }
+  if start == goal {
+    let one = alloc([u32; 1], &from) else { return none }
+    one[0] = start
+    return one
+  }
+  return shortest_walk(of = &of, start = start, goal = goal, from = &from)
 }
 
 workload(seed: u64, count: u32 in 1..=sampled, start: u32, goal: u32) {
@@ -374,6 +407,51 @@ workload(seed: u64, count: u32 in 1..=sampled, start: u32, goal: u32) {
     return
   }
   shortest_path(of = &graph, start = start % count, goal = goal % count, from = &arena.source)
+}
+
+/// Returns a shortest nonempty cycle from [start] back to itself, an empty view if none exists or `none` on resource
+/// failure. The starting vertex appears at both ends, so a self-loop returns two equal entries.
+///
+/// Breadth-first search visits vertices in discovery order and follows outgoing edges in stored order. The first cycle
+/// found wins ties.
+///
+/// The result uses 4 bytes per vertex plus 4 to 16 bytes in [from]. The search releases another 4 bytes of scratch
+/// space per vertex. Allocation failure returns `none`. An unknown [start] returns an empty view without allocating. If
+/// no cycle exists, the search releases both blocks.
+export fn shortest_cycle(of: &Graph, start: u32, from: &Memory.Source) -> [u32]? {
+  return shortest_walk(of = &of, start = start, goal = start, from = &from)
+}
+
+// An unknown end of the path takes nothing, so it needs no memory.
+example {
+  let graph = stack(Graph(ways = stack([Spans.Span(at = 0, count = 1), Spans.Span()]), ends = stack([1u32])))
+  let bare = stack(Arenas.Arena)
+  bare.over(stack([u8; 16])[0..0])
+  length(graph.shortest_path(start = 2, goal = 0, from = &bare.source) else [7]) == 0
+  length(graph.shortest_path(start = 0, goal = 2, from = &bare.source) else [7]) == 0
+  length(graph.shortest_path(start = 2, goal = 2, from = &bare.source) else [7]) == 0
+  length(graph.shortest_cycle(start = 2, from = &bare.source) else [7]) == 0
+  graph.shortest_path(start = 0, goal = 1, from = &bare.source) == none
+  graph.shortest_path(start = 0, goal = 0, from = &bare.source) == none
+  graph.shortest_cycle(start = 0, from = &bare.source) == none
+  // Vertex 1 has no outgoing edges: [shortest_path] to itself gives `[1]`, while [shortest_cycle] finds none and
+  // releases both blocks. Reading a zeroed slot past the queue would invent a return path through 0.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32]))
+  length(graph.shortest_cycle(start = 1, from = &arena.source) else [7]) == 0
+  arena.in_use() == 0
+  (graph.shortest_path(start = 1, goal = 1, from = &arena.source) else []) == stack([1u32])
+}
+
+workload(seed: u64, count: u32 in 1..=sampled, start: u32) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  let graph = stack(Graph)
+  if not graph.build(edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source) {
+    return
+  }
+  shortest_cycle(of = &graph, start = start % count, from = &arena.source)
 }
 
 /// Returns all vertices in depth-first finishing order, or `none` on resource failure. Destinations precede their
@@ -467,7 +545,8 @@ example {
   (graph.postorder(from = &arena.source) else []) == stack([0u32])
   let labels = stack([0u32])
   graph.cycles(numbers = labels, from = &arena.source) == 1 and labels[0] == 1
-  (graph.shortest_path(start = 0, goal = 0, from = &arena.source) else []) == stack([0u32, 0])
+  (graph.shortest_path(start = 0, goal = 0, from = &arena.source) else []) == stack([0u32])
+  (graph.shortest_cycle(start = 0, from = &arena.source) else []) == stack([0u32, 0])
 }
 
 workload(seed: u64, count: u32 in 1..=sampled) {
@@ -620,7 +699,8 @@ example {
   rooms.build(edges = doors, count = 5, from = &arena.source)
   (rooms.postorder(from = &arena.source) else []) == stack([3u32, 2, 1, 0, 4])
   (rooms.shortest_path(start = 0, goal = 3, from = &arena.source) else []) == stack([0u32, 2, 3])
-  (rooms.shortest_path(start = 3, goal = 3, from = &arena.source) else []) == stack([3u32, 0, 2, 3])
+  (rooms.shortest_path(start = 3, goal = 3, from = &arena.source) else []) == stack([3u32])
+  (rooms.shortest_cycle(start = 3, from = &arena.source) else []) == stack([3u32, 0, 2, 3])
   length(rooms.shortest_path(start = 0, goal = 4, from = &arena.source) else [7]) == 0
 
   // A pregrouped graph bypasses [build]. The search skips invalid destinations.
@@ -640,7 +720,9 @@ example {
       and not graph.mark_reachable(marks = marks, from = &few.source)
       and not marks[1]
   graph.cycles(numbers = numbers, from = &few.source) == none
-  graph.postorder(from = &few.source) == none and graph.shortest_path(start = 0, goal = 1, from = &few.source) == none
+  graph.postorder(from = &few.source) == none
+      and graph.shortest_path(start = 0, goal = 1, from = &few.source) == none
+      and graph.shortest_cycle(start = 0, from = &few.source) == none
 }
 
 // The last vertex reaches the root. The middle vertex must pass that low link up to the root, the SCC loop must pop
@@ -654,7 +736,8 @@ example {
   let labels = stack([7u32, 7, 7, 7])
   graph.cycles(numbers = labels, from = &arena.source) == 1
   labels == stack([1u32, 1, 1, 7])
-  (graph.shortest_path(start = 0, goal = 0, from = &arena.source) else []) == stack([0u32, 2, 0])
+  (graph.shortest_path(start = 0, goal = 0, from = &arena.source) else []) == stack([0u32])
+  (graph.shortest_cycle(start = 0, from = &arena.source) else []) == stack([0u32, 2, 0])
   let second = stack(Graph)
   second.build(
     edges = stack([Edge(from = 0, to = 2), Edge(from = 0, to = 1), Edge(from = 1, to = 0)]),
@@ -874,6 +957,7 @@ example {
   let marks = stack([true])
   graph.mark_reachable(marks = marks[0..0], from = &arena.source)
   length(graph.shortest_path(start = 0, goal = 0, from = &arena.source) else [7]) == 0
+  length(graph.shortest_cycle(start = 0, from = &arena.source) else [7]) == 0
   length(graph.postorder(from = &arena.source) else [7]) == 0
   let numbers = stack([7u32])
   graph.cycles(numbers = numbers[0..0], from = &arena.source) == 0
@@ -940,6 +1024,7 @@ example {
     let away = stack([u32 in 0..most_vertices?; 5])
     graph.distances(starts = stack([0u32]), to = away, from = &source) and arena.in_use() == 0
     length(graph.shortest_path(start = 4, goal = 0, from = &source) else [7]) == 0 and arena.in_use() == 0
+    length(graph.shortest_cycle(start = 0, from = &source) else [7]) == 0 and arena.in_use() == 0
     // What stays is the result, up to the boundary on which the scratch block began.
     length(graph.shortest_path(start = 0, goal = 4, from = &source) else []) == 5
         and arena.in_use() == 2 * Memory.aligned
@@ -950,6 +1035,7 @@ example {
     not other.build(edges = edges, count = 5, from = &short) and tight.in_use() == 0
     not other.reverse(of = &graph, from = &short) and tight.in_use() == 0
     graph.shortest_path(start = 0, goal = 4, from = &short) == none and tight.in_use() == 0
+    graph.shortest_cycle(start = 0, from = &short) == none and tight.in_use() == 0
     graph.postorder(from = &short) == none and tight.in_use() == 0
     length(other.ways) == 0
   }
@@ -1027,14 +1113,26 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
       (if b == a or b == other then away[b] == 0 else if nearer == 0 then away[b] == none else away[b] == nearer)
     }
     for k in count..=tried { away[k] == 77 }
-    // Test shortest paths to another vertex and shortest cycles back to the source.
-    for goal in stack([other, a]) {
-      let way = graph.shortest_path(start = a, goal = goal, from = &arena.source) else { return false }
-      let steps = far[a * tried + goal] else { return false }
+    // Test shortest paths (including `start == goal`) and shortest nonempty cycles back to the source.
+    let self_path = graph.shortest_path(start = a, goal = a, from = &arena.source) else { return false }
+    length(self_path) == 1 and self_path[0] == a
+    let way = graph.shortest_path(start = a, goal = other, from = &arena.source) else { return false }
+    if other == a {
+      length(way) == 1 and way[0] == a
+    } else {
+      let steps = far[a * tried + other] else { return false }
       length(way) == (if steps == 0 then 0 else steps + 1)
-      if steps == 0 { continue }
-      way[0] == a and (way[steps] else tried) == goal
-      all(for k in 1..length(way) { (direct[way[k - 1] * tried + way[k]] else false) })
+      if steps != 0 {
+        way[0] == a and (way[steps] else tried) == other
+        all(for k in 1..length(way) { (direct[way[k - 1] * tried + way[k]] else false) })
+      }
+    }
+    let loop = graph.shortest_cycle(start = a, from = &arena.source) else { return false }
+    let cycle_steps = far[a * tried + a] else { return false }
+    length(loop) == (if cycle_steps == 0 then 0 else cycle_steps + 1)
+    if cycle_steps != 0 {
+      loop[0] == a and (loop[cycle_steps] else tried) == a
+      all(for k in 1..length(loop) { (direct[loop[k - 1] * tried + loop[k]] else false) })
     }
   }
   let sorted = graph.postorder(from = &arena.source) else { return false }

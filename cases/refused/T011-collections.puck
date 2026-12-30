@@ -1,0 +1,68 @@
+// Comparing collections and buffer-holding structs by `==` would compare unused slots, capacities, seeds or addresses.
+module CollectionComparisons
+import BigIntegers
+import BroadPhase
+import Graphs
+import Grids
+import Indexes
+import Interners
+import Json
+import Lists
+import Maps
+import Patterns
+import Rings
+import Secrets
+import Sets
+import Spaces
+import Texts
+
+// says T011 "List" "equals"
+fn lists(a: &Lists.List(u32), b: &Lists.List(u32)) -> bool { return a == b }
+
+// says T011 "List" "equals"
+fn list_hash(a: &Lists.List(u32)) -> u64 { return hash(a) }
+
+// says T011 "Ring" "equals"
+fn rings(a: &Rings.Ring(u32), b: &Rings.Ring(u32)) -> bool { return a == b }
+
+// says T011 "Map" "equals"
+fn maps(a: &Maps.Map(u32, u32), b: &Maps.Map(u32, u32)) -> bool { return a == b }
+
+// says T011 "Set" "equals"
+fn sets(a: &Sets.Set(u32), b: &Sets.Set(u32)) -> bool { return a != b }
+
+// says T011 "Index" "equals"
+fn indexes(a: &Indexes.Index, b: &Indexes.Index) -> bool { return a == b }
+
+// says T011 "Interner" "equals"
+fn interners(a: &Interners.Interner, b: &Interners.Interner) -> bool { return a == b }
+
+// says T011 "Graph" "equals"
+fn graphs(a: &Graphs.Graph, b: &Graphs.Graph) -> bool { return a == b }
+
+// says T011 "Shape" "equals"
+fn shapes(a: &Grids.Shape, b: &Grids.Shape) -> bool { return a == b }
+
+// says T011 "Writer" "equals"
+fn text_writers(a: &Texts.Writer, b: &Texts.Writer) -> bool { return a == b }
+
+// says T011 "Writer" "equals"
+fn json_writers(a: &Json.Writer, b: &Json.Writer) -> bool { return a == b }
+
+// says T011 "Reader" "equals"
+fn json_readers(a: &Json.Reader, b: &Json.Reader) -> bool { return a == b }
+
+// says T011 "Pool" "equals"
+fn pools(a: &BigIntegers.Pool, b: &BigIntegers.Pool) -> bool { return a == b }
+
+// says T011 "Grid" "equals"
+fn broadphase(a: &BroadPhase.Grid, b: &BroadPhase.Grid) -> bool { return a == b }
+
+// says T011 "Space" "equals"
+fn spaces(a: &Spaces.Space, b: &Spaces.Space) -> bool { return a == b }
+
+// says T011 "Secret" "equals"
+fn secrets(a: Secrets.Secret, b: Secrets.Secret) -> bool { return a == b }
+
+// says T011 "Pattern" "equals"
+fn patterns(a: &Patterns.Pattern, b: &Patterns.Pattern) -> bool { return a == b }

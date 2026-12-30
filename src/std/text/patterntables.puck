@@ -235,7 +235,7 @@ export struct Notes {
 /// from the first mark. The marks and the notes of runs that went further than their match lie in [Search.scratch]:
 /// `Patterns.scratch_for` and [room_for] say how many words that takes, and a search that is given so many does not
 /// fail for want of room. Nothing else may write into the scratch space between two calls.
-export struct Search {
+export struct Search without == {
   text: [u8]
   scratch: &[u64] = []
   /// Matches from this place on are asked for. Set back behind where the marks begin, it has them made again.

@@ -1082,7 +1082,7 @@ positional fn past(c: &Writing.Writer, of: u32, inward: &Graphs.Graph, cycle: Mo
   let to = stack(Lists.List(u8))
   c.work.push_all(&to, c.s.text(c.s.m.name))
   c.work.push_all(&to, ": ")
-  let way = inward.shortest_path(start = of, goal = of, from = &c.work.from) else []
+  let way = inward.shortest_cycle(start = of, from = &c.work.from) else []
   for k in 0..length(way) {
     if k != 0 { c.work.push_all(&to, " -> ") }
     c.work.push_all(&to, name_of(&c, at(&c, way[k])))
