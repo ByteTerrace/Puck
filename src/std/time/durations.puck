@@ -23,6 +23,11 @@ export struct Duration {
 export const most_seconds: u64 = greatest(u64) / nanoseconds_of_second
 /// The greatest whole count of milliseconds that fits in a [Duration].
 export const most_milliseconds: u64 = greatest(u64) / nanoseconds_of_millisecond
+
+/// The greatest whole count of minutes that fits in a [Duration].
+export const most_minutes: u32 = most_seconds / 60
+/// The greatest whole count of hours that fits in a [Duration].
+export const most_hours: u32 = most_seconds / 3600
 /// The longest there is.
 export const longest: Duration = Duration(nanoseconds = greatest(u64))
 
@@ -36,11 +41,11 @@ export positional fn seconds(count: u64 in 0..=most_seconds) -> Duration {
   return Duration(nanoseconds = count * nanoseconds_of_second)
 }
 
-/// A length of [count] whole minutes of 60 seconds each. The range ends at the last whole minute that fits.
-export positional fn minutes(count: u32 in 0..=most_seconds / 60) -> Duration { return seconds(u64(count) * 60) }
+/// A length of [count] whole minutes of 60 seconds each, from zero through [most_minutes].
+export positional fn minutes(count: u32 in 0..=most_minutes) -> Duration { return seconds(u64(count) * 60) }
 
-/// A length of [count] whole hours of 60 minutes each. The range ends at the last whole hour that fits.
-export positional fn hours(count: u32 in 0..=most_seconds / 3600) -> Duration { return seconds(u64(count) * 3600) }
+/// A length of [count] whole hours of 60 minutes each, from zero through [most_hours].
+export positional fn hours(count: u32 in 0..=most_hours) -> Duration { return seconds(u64(count) * 3600) }
 
 /// Returns the seconds of [of], without the part of one.
 export positional fn whole_seconds(of: Duration) -> u64 in 0..=most_seconds {
@@ -111,4 +116,13 @@ example {
   short.whole_milliseconds() == 0 and short.whole_seconds() == 0
   let start = Reading(nanoseconds = 0)
   start.plus(longest).since(start) == longest and start.since(start) == Duration()
+}
+
+property(count: u32 in 0..=most_minutes) { minutes(count).whole_seconds() == u64(count) * 60 }
+
+property(count: u32 in 0..=most_hours) { hours(count).whole_seconds() == u64(count) * 3600 }
+
+property(of: Duration) {
+  of.whole_seconds() == of.nanoseconds / nanoseconds_of_second
+  of.whole_milliseconds() == of.nanoseconds / nanoseconds_of_millisecond
 }
