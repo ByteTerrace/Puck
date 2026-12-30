@@ -1,0 +1,39 @@
+/// Input for TwinTrial. The two orders agree even at overflow. The rare change must give a counterexample.
+module TwinSample
+
+fn first(x: u32, y: u32) -> u32 {
+  let a = wrap(x * 17)
+  let b = y ^ 77
+  return wrap(a + b)
+}
+
+fn second(i: u32, j: u32) -> u32 {
+  let a = 77 ^ i
+  let b = wrap(17 * j)
+  return wrap(a + b)
+}
+
+fn shifted(x: u32) -> u32 { return wrap((x << 1) + 19) }
+
+fn added(x: u32) -> u32 { return wrap(x + x + 19) }
+
+fn wrong(x: u32) -> u32 { return wrap(x + x + 19 + u32(x == 1234567)) }
+
+fn left(values: [u32]) -> u32 {
+  var total: u32 = 0
+  for value in values { total = wrap((total + value) * 13) }
+  return total
+}
+
+fn right(values: [u32]) -> u32 {
+  var total: u32 = 1
+  for k in 0..length(values) { total = wrap(13 * (values[k] + total)) }
+  return total
+}
+
+example {
+  first(x = 1234567, y = 4) == second(i = 4, j = 1234567)
+  wrong(x = 1234567) != shifted(x = 1234567)
+  shifted(x = greatest(u32)) == added(x = greatest(u32))
+  left(values = []) != right(values = [])
+}
