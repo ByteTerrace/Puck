@@ -778,7 +778,7 @@ positional fn put_given(d: &OpenTexts.Desk, p: &Place, last: u32) {
   let whole = of.tokens.source[span.start..span.end] else ""
   if kind == .Script { put_words(&d, &p, .member, "script.", '1') }
   if kind == .Input { put_words(&d, &p, .member, "port.", '3') }
-  if Symbols.is_member(&of, goal.node) and Texts.find(text = whole, part = "; ..") != none {
+  if is_population(&of, goal.node) {
     put_words(&d, &p, .member, "flock.", '1')
   }
 }
@@ -1003,7 +1003,17 @@ positional fn put_fields(d: &OpenTexts.Desk, p: &Place, item: u32, top: u32, onl
   if state == nowhere { return }
   let home = tree.own_name(top, 1)
   put(&d, &p, Candidate(label = "State", sort = is_struct, order = '3', data = data_of(&r, home, "state", "")))
-  if not sees or only_types { return }
+  // The name of a population begins the type of the numbers of its members, as `flock.Id` does.
+  if only_types {
+    for node in sat(state + 1)..max(sat(state + 1), tree.node(state).next) {
+      if not is_population(&tree, node) { continue }
+      let name = tree.own_name(node, 0)
+      let data = data_of(&r, home, "state", name)
+      put(&d, &p, Candidate(label = name, sort = is_struct, order = '2', data = data))
+    }
+    return
+  }
+  if not sees { return }
   put(&d, &p, Candidate(label = "state", sort = is_variable, order = '3', data = data_of(&r, home, "state", "")))
   for node in sat(state + 1)..max(sat(state + 1), tree.node(state).next) {
     if not Symbols.is_member(&tree, node) { continue }
@@ -1014,6 +1024,29 @@ positional fn put_fields(d: &OpenTexts.Desk, p: &Place, item: u32, top: u32, onl
     let data = data_of(&r, home, "state", name)
     put(&d, &p, Candidate(label = name, sort = is_field, detail = detail, order = '2', data = data))
   }
+}
+
+// Whether the node [node] is a member that holds a population: its type ends in a capacity, as `[Sheep; ..=8]` does.
+positional fn is_population(tree: &Grammar.Tree, node: u32) -> bool {
+  if not Symbols.is_member(&tree, node) { return false }
+  let span = tree.span(node)
+  return Texts.find(text = tree.tokens.source[span.start..span.end] else "", part = "; ..") != none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let t = stack(Grammar.Parsed)
+  let source = "module M\nstate { flock: [u32; ..=4] dogs: [u32; 4] }"
+  if not Grammar.read(source = source, to = &t, from = &arena.source) or t.book.mistakes.count != 0 { return false }
+  let state = Goals.item_of(&t.tree, 1, "state")
+  let held = stack(Lists.List(u32))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  for n in sat(state + 1)..max(sat(state + 1), t.tree.node(state).next) {
+    if is_population(&t.tree, n) { room.push(&held, n) }
+  }
+  held.count == 1 and t.tree.own_name(held.get(0) else 0, 0) == "flock"
 }
 
 // Puts what can stand in the world or the node [top]: the words that begin a part, the names of its parts, and modules.
