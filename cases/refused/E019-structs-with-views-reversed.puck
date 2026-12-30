@@ -1,0 +1,20 @@
+/// Structs with views, by `Views.reverse`.
+module E31ReversedStructs
+import Arenas
+import Views
+struct Row { n: u32 in 0..=3 }
+struct Item { key: u32 = 0 v: &[u32] = [] }
+fn door() -> bool {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 64]))
+  let words = alloc([u32; 4], &kept.source) else { return false }
+  let all = stack([Item(key = 2, v = words), Item(key = 1)])
+  Views.reverse(items = all)
+  kept.reset(0)
+  let rows = alloc([Row; 4], &kept.source) else { return false }
+  // says E019 no edit "released by `kept.reset(0)`"
+  all[1].v[0] = 100 else { return false }
+  let n = rows[0].n
+  return n > 3
+}
+example { door() }
