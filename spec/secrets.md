@@ -33,8 +33,8 @@ fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
 - `if c then a else b` as a value runs both sides for a secret `c` and has no jump.
   `c and d` and `c or d` ask both. Each side can run where the other is meant:
   it reads no memory, writes nothing, calls nothing and cannot fail.
-- `a == b` of two arrays or views of secrets looks at all bytes and gives a secret.
-  Lengths and the counts of loops are public.
+- `a == b` of two arrays or views of secrets gives a secret. Of one length it looks at all bytes;
+  of two lengths it looks at none, since lengths and the counts of loops are public.
 - `erase(&v)` writes zeros over what a view shows, and no pass leaves them out.
   A buffer of the frame whose type holds a secret is erased before every return.
 - `fn f(bytes: [B]) where B in u8, secret u8` is written once and made twice,
