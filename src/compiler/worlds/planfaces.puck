@@ -10,6 +10,7 @@
 /// It costs one look-up for each type of a module and one for each name.
 module Planfaces
 import Amounts
+import Arenas
 import Desks
 import Drafts
 import Edges
@@ -156,19 +157,27 @@ positional fn unpassed(pen: &Pens.Pen) -> Unwritten { return if pen.short then .
 // An interface says as many start values as the type that it names has numbers, in memory: a number of 256 bits is four
 // words there, a `T?` or a payload has its tag beside what it holds. So each is read from the bytes that a state has
 // for it. What a variant holds begins as a value of its type does, with what that declares for its members. Only the
-// pass that measures the types knows how many numbers there are, so it goes over those in front. What begins as zeros
-// gets as many zeros. Costs a pass over the types for each type that says start values.
+// pass that measures the types knows how many numbers there are, so it goes over those in front, each once and with its
+// own start values. What begins as zeros gets as many zeros.
 positional fn start_values(s: &Subjects.Subject, f: &Face) -> Unwritten? {
   let all = f.types.used()
+  // Copies, since the pass changes what it goes over, and [finish] passes the types themselves.
+  let measured: &[Interfaces.Type] = s.kept.zeros(length(all))
+  if length(measured) < length(all) { return .no_room }
+  let pen = stack(Pens.Pen)
+  pen.write(&s.kept.from)
+  var done: u64 = 0
   for i in 0..length(all) {
     let of = all[i]
     let holds = of.form == .named and any(for v in of.variants where v.type != 0)
     if not holds and not any(for m in of.members where m.begins != 0) { continue }
-    let measured = stack(Interfaces.Interface)
-    measured.types = all[0..i]
-    let pen = stack(Pens.Pen)
-    pen.write(&s.kept.from)
-    if not Interfaces.pass(&pen, &measured) { return unpassed(&pen) }
+    for k in done..i {
+      let next = &measured[k] else { return .fault }
+      next = all[k] else { return .fault }
+      if not Interfaces.pass_type(&pen, &next, measured[0..k]) { return unpassed(&pen) }
+    }
+    done = i
+    let before = measured[0..i]
     // The row of the reader that this type was written from, whose parts have the values.
     let own = s.listed(s.row(f.numbers.get(i) else 0).is.parts)
     if holds {
@@ -176,7 +185,7 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> Unwritten? {
       for k in 0..min(length(ways), length(of.variants)) {
         var way = of.variants[k]
         if way.type != 0 {
-          let held = measured.types[way.type - 1] else { return .fault }
+          let held = before[way.type - 1] else { return .fault }
           // The `some` of a `T?` is no part of a row of the reader: it begins as its type does.
           way.lanes = if let part = own[k] then worded(&s, part, held.parts, 1)
               else or_zeros(&s, held.start, Interfaces.lanes(held.parts))
@@ -195,12 +204,12 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> Unwritten? {
         var at = one.type
         var times: u32 = 1
         for _ in 0..Views.most {
-          let part = measured.types[at] else { return .fault }
+          let part = before[at] else { return .fault }
           if part.form != .array { break }
           if one.begins == 2 { sat(times *= part.count) }
           at = part.of
         }
-        let element = measured.types[at] else { return .fault }
+        let element = before[at] else { return .fault }
         let part = own[k] else { return .fault }
         one.lanes = worded(&s, part, element.parts, times)
       }
@@ -209,6 +218,43 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> Unwritten? {
     all[i].members = members
   }
   return none
+}
+
+// The bytes that [start_values] keeps for [count] enums that each hold a number, or `none` where a variant got no start
+// value.
+fn kept_for(count: u32 in 1..=128) -> u64? {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let s = stack(Subjects.Subject)
+  s.kept.open(&arena.source)
+  let f = stack(Face)
+  let number = stack(Interfaces.Type)
+  number.form = .number
+  number.kind = 2
+  number.count = 1
+  let _ = put(&s, &f, number, 0)
+  for _ in 0..count {
+    let ways: &[Interfaces.Variant] = s.kept.zeros(1)
+    if let way = &ways[0] { way = Interfaces.Variant(name = "there", number = 0, type = 1) }
+    let made = stack(Interfaces.Type)
+    made.form = .named
+    made.kind = 2
+    made.marks = Interfaces.holds_values
+    made.variants = ways
+    let _ = put(&s, &f, made, 0)
+  }
+  let before = arena.in_use()
+  if start_values(&s, &f) != none or s.kept.short { return none }
+  for made in f.types.used() { for way in made.variants { if length(way.lanes) != 1 { return none } } }
+  return sat(arena.in_use() - before)
+}
+
+// Each type is measured once: twice the types take about twice the room. Measured again for each type behind it, they
+// take four times as much.
+example {
+  let few = kept_for(count = 32) else { return false }
+  let many = kept_for(count = 64) else { return false }
+  few > 0 and many < 3 * few
 }
 
 // The numbers [parts] of what the member or payload [of] begins with, read from the bytes: of its value, or of each of
