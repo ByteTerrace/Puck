@@ -18,7 +18,6 @@ import Crews
 import Making
 import Reserves
 import Shell
-import Texts
 
 // A program whose passes and whose WebAssembly each have something to make.
 const sample: [u8] = "module Sample\nexport positional fn half(n: u32) -> u32 { return n / 2 }\nexample { half(4) == 2 }\n"
@@ -58,21 +57,15 @@ positional fn tried(h: &Making.Making) -> [u8] {
   if h.program.wrong != 0 { return "a way told of something wrong" }
   let after = held(&h)
   if after != before {
+    // The numbers are taken, so what their words take does not count.
     Shell.say("bytes in use behind the first round and behind the last: ")
-    say_number(before)
+    Shell.say(h.room.decimal(before))
     Shell.say(", ")
-    say_number(after)
+    Shell.say(h.room.decimal(after))
     Shell.say("\n")
     return "the ways leave something behind in what lasts"
   }
   return ""
-}
-
-positional fn say_number(number: u64) {
-  let to = stack([u8; 32])
-  let w = stack(Texts.Writer(to = to))
-  w.write_number(number)
-  Shell.say(Texts.shortened(w = &w))
 }
 
 // One way of each sort: as written, with what the passes make, and as WebAssembly.
