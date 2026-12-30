@@ -260,6 +260,19 @@ example {
   not j.room.short
 }
 
+positional fn refresh_time(now: Instants.Instant, expires: Instants.Instant) -> Instants.Instant? {
+  let threshold = now.plus(half_life) else { return none }
+  if expires.is_before(threshold) { return none }
+  return now.midpoint(expires)
+}
+
+example {
+  let now = Instants.from_unix(0)
+  refresh_time(now, Instants.from_unix(7199)) == none
+  refresh_time(now, Instants.from_unix(7200)) == Instants.from_unix(3600)
+  refresh_time(now, Instants.from_unix(20000000000)) == Instants.from_unix(10000000000)
+}
+
 // Reads the token of [response]. The answers of all hosts have the same members, and their failures have not. [word] is
 // what the host gave its programs to show, which must not come back in a message.
 positional fn take(
@@ -289,10 +302,7 @@ positional fn take(
   if not now.is_before(expires) { return j.fail(.failed, [what, ": the token that it gave is over"]) }
   to.value = Secrets.lying(token)
   to.expires = expires
-  let life = expires.since(now) else Durations.longest
-  if life.nanoseconds >= half_life.nanoseconds {
-    to.refresh_at = now.plus(Durations.Duration(nanoseconds = life.nanoseconds / 2))
-  }
+  to.refresh_at = refresh_time(now, expires)
   return true
 }
 

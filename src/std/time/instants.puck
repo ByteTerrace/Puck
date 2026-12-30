@@ -143,8 +143,30 @@ export positional fn minus(at: Instant, before: Durations.Duration) -> Instant? 
 }
 
 // The nanoseconds from the day in front of the year 1 on.
-positional fn nanoseconds_of(at: Instant) -> u128 in 0..1 << 80 {
+positional fn nanoseconds_of(at: Instant) -> u128 in seconds_of_day * nanoseconds_of_second..end_second
+    * nanoseconds_of_second {
   return u128(at.second) * nanoseconds_of_second + at.nanosecond
+}
+
+/// Returns the moment halfway between [a] and [b], rounding down to the earlier nanosecond. Either order works, even if
+/// the full interval exceeds [Durations.longest].
+export positional fn midpoint(a: Instant, b: Instant) -> Instant {
+  let middle = (nanoseconds_of(a) + nanoseconds_of(b)) / 2
+  return Instant(second = middle / nanoseconds_of_second, nanosecond = middle % nanoseconds_of_second)
+}
+
+property(a: Instant, b: Instant) {
+  let middle = midpoint(a, b)
+  let twice = 2 * nanoseconds_of(middle)
+  let sum = nanoseconds_of(a) + nanoseconds_of(b)
+  (sum == twice or sum == twice + 1) and midpoint(b, a) == middle
+}
+
+example {
+  midpoint(first, first) == first and midpoint(last, last) == last
+  let epoch = from_unix(0)
+  midpoint(from_unix(-1), from_unix(1)) == epoch
+  midpoint(from_unix_nanoseconds(1), epoch) == epoch
 }
 
 /// Returns the elapsed time from [earlier] to [at]. Equal moments give zero. Returns `none` if [at] comes first or the
