@@ -1,19 +1,19 @@
 /// Trials of the stages of a frame program as machine code of the processor (`spec/frame.md` §4, target 3): the images
 /// that [Worldmaking] makes of a small world are mapped by the host's own loader ([Map]) and called, and every byte of
-/// what they leave behind is held against what the interpreter leaves of the same steps, as they were lowered and before
-/// the passes. So it tries the passes and the back end on a stage, and the loading, to the bit.
+/// what they leave behind is held against what the interpreter leaves of the same steps, as they were lowered and
+/// before the passes. So it tries the passes and the back end on a stage, and the loading, to the bit.
 ///
 ///     puckc link --root tests/stagetrials/stagetrials.puck tests/stagetrials src/compiler/*.puck src/compiler/cache src/compiler/checks src/compiler/link src/compiler/native src/compiler/passes src/compiler/prices src/compiler/prover src/compiler/reader src/compiler/shaders src/compiler/steps src/compiler/targets src/compiler/tests src/compiler/web src/compiler/worlds src/compiler/whole/{bodywork,codemaps,dividing,establishing,evaluating,inheriting,inspecting,machines,made,nametable,reading,recalling,referents,replacing,sourcedigests,sourcenames,sourcing,spreading,upholding,vetting,worldmaking}.puck src/host/store src/host/{faults,gates,map,pkm,plan,pool,team,terminal}.puck src/host/win/os.puck src/std --platform windows --out-file out/stagetrials.exe
 ///     out/stagetrials.exe . out/stagetrials-store
 ///
-/// run from the root of the checkout in a shell that expands `*` and `{..}`, such as Bash, ends with 0 if all held. Only
-/// these files are given: what `src/compiler/whole` and `src/host` hold beside them imports `src/puckc`, or has a name
-/// that a module there has too. The words are the checkout, whose `src/std` it reads, and
-/// a folder that it may fill. On Linux take `src/host/linux/os.puck` and `--platform linux`.
+/// run from the root of the checkout in a shell that expands `*` and `{..}`, such as Bash, ends with 0 if all held.
+/// Only these files are given: what `src/compiler/whole` and `src/host` hold beside them imports `src/puckc`, or has a
+/// name that a module there has too. The words are the checkout, whose `src/std` it reads, and a folder that it may
+/// fill. On Linux take `src/host/linux/os.puck` and `--platform linux`.
 ///
-/// What machine code and interpreter share they cannot tell: a lowering that is wrong is wrong in both. So the trial also
-/// holds what a few words have to be. Mutation that it must catch: in `ProcessorStages.take`, have `discard` store 1 and
-/// not 0 to the mark that a pixel is kept. Then it says `WRONG: a pixel that was discarded is kept`.
+/// What machine code and interpreter share they cannot tell: a lowering that is wrong is wrong in both. So the trial
+/// also holds what a few words have to be. Mutation that it must catch: in `ProcessorStages.take`, have `discard` store
+/// 1 and not 0 to the mark that a pixel is kept. Then it says `WRONG: a pixel that was discarded is kept`.
 ///
 /// It says how large each image is, which is what a world pays for each build.
 raw module StageTrials takes Arenas, ContentStore, Console, Environment, FramePrograms, Map, Pool, Program, StorePaths, Worldmaking, Bytes, Memory, Pages, DurableFiles, FileAccess, FileErrors, Os, StoreLocks, Services, Startup, Streams, Disk, Floats, Cpu, Team, Terminal, Threads, CodeMaps, Crews, Files, Inspecting, Polishing, SourceDigests, Sourcing, Swaps, Upholding, Versions, Faults, Gates, Boots, Shortages, Derivation, PresentBuffers, Holders, Types, Reserves, Clocks, CodeKeys, Waves, Comments, Spreading, Vetting, Workers, Dividing, Establishing, TickEnvs
@@ -90,6 +90,8 @@ const side: u32 = 8
 // The bytes of a corner and of the inputs of a pixel: the position or the coordinate, and two outputs.
 const corner_bytes: u32 = 48
 const result_bytes: u32 = 32
+// The elements of the kernel of [source]. The stages behind it are pushed this as where its results end.
+const elements: u32 = 4
 // The address of the first byte of the memory in the interpreter.
 const base: u64 = 4096
 // The rows of the frame program, which are the stages in their order.
@@ -202,7 +204,8 @@ positional fn say_sizes(w: &Worldmaking.Maker, program: [u8]) {
   }
 }
 
-// Has [memory] begin with what every stage is given, its addresses counted from [from].
+// Has [memory] begin with what every stage is given, its addresses counted from [from]. The word at byte 20, where the
+// next kernel's results begin (`spec/frame.md` §3), is 0 for the kernel and [elements] behind it.
 positional fn set_frame(memory: &[u8; memory_bytes], from: u64) {
   set(memory, frame_at + 8, raw(float32(0.5)))
   set(memory, frame_at + 12, raw(float32(8.0)))
@@ -269,40 +272,42 @@ positional fn same(made: &[u8; memory_bytes], meant: &[u8; memory_bytes]) -> boo
 
 // Draws with the machine code and with the interpreter, one stage after the other, and holds them against each other
 // and against what a few words have to be.
-positional fn drawn(
-  w: &Worldmaking.Maker,
-  from: &Arenas.Arena,
-  kernel: ptr,
-  vertex: ptr,
-  pixels: ptr,
-) -> bool {
+positional fn drawn(w: &Worldmaking.Maker, from: &Arenas.Arena, kernel: ptr, vertex: ptr, pixels: ptr) -> bool {
   let made = stack([u8; memory_bytes])
   let meant = stack([u8; memory_bytes])
   set_frame(made, u64(address(made)))
   set_frame(meant, base)
+  // Each stage is interpreted first: machine code holds no address to the memory it is lent, so steps that leave it have
+  // to stop in the interpreter before the code of the same steps runs.
   let frame = address(made)
-  run_kernel(at = kernel, frame = frame, first = 0, count = 4, out = frame + u64(words_from))
-  if not interpreted(&w, &from, kernel_row, meant, [base, 0, 4, base + words_from]) {
+  if not interpreted(&w, &from, kernel_row, meant, [base, 0, u64(elements), base + words_from]) {
     return wrong("the interpreter does not run the kernel")
   }
+  run_kernel(at = kernel, frame = frame, first = 0, count = elements, out = frame + u64(words_from))
   if not same(made, meant) { return wrong("the kernel gives other bytes than the interpreter") }
   // `round` takes ties to the even number: 1.5 is 2 and 4.5 is 4.
   let dots = stack([float32(0.25), float32(2.625), float32(3.0), float32(4.375)])
-  for k in 0u32..4 {
+  for k in 0..elements {
     if word(made, words_from + 4 * k) != raw(dots[k]) { return wrong("an element of the kernel is off") }
   }
+  set(made, frame_at + 20, elements)
+  set(meant, frame_at + 20, elements)
   for nth in 0u32..3 {
     let to = corners_from + nth * corner_bytes
-    run_vertex(at = vertex, frame = frame, vertex = nth, instance = 0, out = frame + u64(to))
     if not interpreted(&w, &from, vertex_row, meant, [base, u64(nth), 0, base + to]) {
       return wrong("the interpreter does not run the vertex")
     }
+    run_vertex(at = vertex, frame = frame, vertex = nth, instance = 0, out = frame + u64(to))
     if not same(made, meant) { return wrong("a vertex gives other bytes than the interpreter") }
     if word(made, to + 32) != nth { return wrong("a vertex gives not its number") }
+    if word(made, to + 20) != raw(dots[nth]) { return wrong("a vertex reads not its element of the kernel") }
   }
   for y in 0..side {
     set_inputs(made, y)
     set_inputs(meant, y)
+    if not interpreted(&w, &from, pixel_row, meant, [base, base + inputs_from, base + results_from, u64(side)]) {
+      return wrong("the interpreter does not run the fragment")
+    }
     run_pixels(
       at = pixels,
       frame = frame,
@@ -310,15 +315,6 @@ positional fn drawn(
       out = frame + u64(results_from),
       count = side,
     )
-    if not interpreted(
-      &w,
-      &from,
-      pixel_row,
-      meant,
-      [base, base + inputs_from, base + results_from, u64(side)],
-    ) {
-      return wrong("the interpreter does not run the fragment")
-    }
     if not same(made, meant) { return wrong("a line of pixels has other bytes than the interpreter") }
     for k in 0..side {
       let at = results_from + k * result_bytes
