@@ -1,7 +1,7 @@
 // What makes a comparison count: a check that came to its end, and every text compared as it is.
 
 // What says beside the messages of a check that it did not do all of its work.
-const cut = /puckc bug|out of memory|not tried as machine code| end, for want of |not held as ARM64 code|not run both ways| ran both ways for some of |--unjudged/;
+const cut = /puckc bug|out of memory|not tried as machine code| end, for want of |not held as ARM64 code|not run both ways| ran both ways for some of |not judged whole for memory/;
 
 // What `check` says of functions that it did not judge only since they call into a module with mistakes, which is what a
 // wrong program gets and no check that stopped.
@@ -45,6 +45,28 @@ function differences(want, shown, open) {
   return wrong;
 }
 
+// What an editor or `check --json` says of one place in a file, as one line.
+const keyed = (file, line, character, code, problem) => `${file}:${line}:${character} ${code} ${problem}`;
+
+/// The remarks in what `check --json` printed, as [keyed] has them. `read` gives the bytes of the file that a message
+/// names, by that name, and `named` the name that the file has in the key.
+function remarks_of_check(printed, read, named = name => name) {
+  const all = [];
+  for (const line of printed.split(/\r?\n/)) {
+    if (!line.startsWith('{"code"')) continue;
+    let one;
+    try { one = JSON.parse(line); } catch { continue; }  // a cut line confirms nothing
+    if (one.severity !== 'info') continue;
+    const front = read(one.path).subarray(0, one.start).toString().split('\n');
+    all.push(keyed(named(one.path), front.length, front.at(-1).length + 1, one.code, one.problem));
+  }
+  return all;
+}
+
+/// Of what an editor `shown` of right sources (`{ file, severity, line, character, code, problem }`), all that is wrong:
+/// whatever is not a remark, and each remark that no check in `said` (a set of [keyed] lines) says too.
+const unsaid = (shown, said) => shown.filter(x => x.severity !== 3 || !said.has(keyed(x.file, x.line, x.character, x.code, x.problem)));
+
 // The most servers that a test has side by side.
 const servers_at_once = 2;
 
@@ -55,4 +77,4 @@ async function pooled(items, at_once, work) {
   await Promise.all(Array.from({ length: at_once }, some));
 }
 
-module.exports = { unended, differences, servers_at_once, pooled };
+module.exports = { unended, differences, remarks_of_check, unsaid, servers_at_once, pooled };

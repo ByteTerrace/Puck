@@ -3,12 +3,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { after, test } = require('node:test');
+const { after, afterEach, test } = require('node:test');
 const { Editor, Text, asCode, folder } = require('./editor.js');
 
 const editor = new Editor({ triesOnSave: true });
 const sums = new Text(editor, 'src/sums.puck', '/// Sums.\nmodule Sums\n\n/// Adds [a] and 1.\nexport positional fn next(a: u32 in 0..=100) -> u32 in 1..=101 { return a + 1 }\n\n/// A pair.\nexport struct Pair { first: u32 = 0 second: u32 = 0 }\n\n/// Both of [of] together.\nexport fn both(of: &Pair) -> u32 { return sat(of.first + of.second) }\n');
 const counts = new Text(editor, 'src/counts.puck', 'module Counts\nimport Sums\n\n/// Twice 😀 what [n] is.\nexport positional fn twice(n: u32 in 0..=9) -> u32 {\n  let more = Sums.next(n)\n  return more * 2\n}\n\nexample { twice(1) == 4 }\n');
+// A test that fails leaves its changes behind, and the next one would be told of them as its own.
+const begun = [counts, sums].map(one => [one, one.text]);
+afterEach(async () => {
+  const changed = begun.filter(([one, text]) => one.text !== text);
+  for (const [one, text] of changed) one.put(one.text, text);
+  if (changed.length) await counts.right();
+});
 after(async () => { await editor.ask('shutdown'); editor.tell('exit'); assert.equal(await editor.ended, 0); fs.rmSync(folder, { recursive: true, force: true }); });
 
 test('a program without a mistake has none', async () => {

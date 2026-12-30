@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { unended, differences, servers_at_once, pooled } = require('./judge.js');
+const { unended, differences, remarks_of_check, unsaid, servers_at_once, pooled } = require('./judge.js');
 const { Session, programs, wrong_ferry } = require('./drawn.js');
 
 const run = (script, options = {}) => new Promise(done => execFile(process.execPath, ['-e', script], options, (error, stdout, stderr) => done({ error, stdout, stderr })));
@@ -41,6 +41,18 @@ test('a comparison fails where the check dies', async () => {
     const one = session({ folder, puckc: process.execPath, kept: folder, texts: new Map([['a.puck', 'module A\n']]), open: new Map([['a.puck', 1]]) });
     await assert.rejects(one.checked(), /check/);
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('of a right source only a remark that the check says too is let through', () => {
+  const printed = severity => JSON.stringify({ code: 'T019', path: 'a.puck', start: 9, severity, problem: 'x' });
+  const said = new Set(remarks_of_check(printed('info'), () => Buffer.from('// é\n  sat\n')));
+  const shown = { file: 'a.puck', severity: 3, line: 2, character: 4, code: 'T019', problem: 'x' };
+  assert.deepEqual(unsaid([shown], said), []);
+  for (const other of [{ severity: 1 }, { severity: 2 }, { line: 3 }, { character: 5 }, { code: 'T032' }, { problem: 'y' }, { file: 'b.puck' }]) {
+    assert.equal(unsaid([{ ...shown, ...other }], said).length, 1, JSON.stringify(other));
+  }
+  // An error of the check confirms nothing.
+  assert.deepEqual(remarks_of_check(printed('error'), () => Buffer.from('// é\n  sat\n')), []);
 });
 
 test('every open text is compared, and none is put back first', async () => {
