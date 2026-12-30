@@ -168,7 +168,7 @@ export const programs: [Program] = [
 positional struct Whole { word: [u8] files: [u8] }
 
 const wholes: [Whole; Program] = [
-  puckc = ("puckc", ""),
+  puckc = ("puckc", "tests/looktrials tests/waytrials"),
   channel = (
     "channel",
     "src/channel src/node/plans.puck src/node/players.puck src/node/refusals.puck src/host/channeldownloads.puck src/host/release.puck tests/twins"
