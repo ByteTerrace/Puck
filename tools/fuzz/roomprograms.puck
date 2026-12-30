@@ -1,289 +1,1198 @@
-/// Programs that ask a source for a block in place of another one, and read an old view of it behind that. The block
-/// grows and shrinks in an arena, a reserve or a heap, by `room` itself, by [Growable] or by a function of the program,
-/// and other blocks are taken between, which get what it gave back. A view that is still good shows what the block held
-/// when it was made. One that is over is read at most once, as the last thing: that line says `E019`, and a compiler
-/// that takes the program is wrong.
+/// Programs that exercise the memory lifetime check (`E019`) by combining orthogonal parts:
+///
+/// - Memory sources: arena, reserve, heap, nested arena backed by another arena, supply with unrelated heap bindings,
+///   local reserve lifecycle, and custom `raw` sources with keeping, freeing or silent policies.
+/// - Holders and boundaries: bare views, views in structs, lists and rows, declared `ends` on values, fields and marks,
+///   wrappers, aliased parameters and sibling choices.
+/// - Control flow: branches that join, correlated conditions, known-argument conditionals and loops around releases.
+/// - Callbacks: blocks handed to functions that run once, twice or optionally, end before, between or after runs,
+///   restore fields, store callback results or lend early and durable views.
+///
+/// Each program tracks a small state model of its views and sources: live views check their written values (and run in
+/// an `example` when backed by a stack buffer), while ended views carry `says E019` on the offending line. Only the
+/// helper declarations actually referenced by a drawn program are emitted, keeping each check small and fast.
 module RoomPrograms
 import Decisions
 import Lists
 import Supplies
 
-enum Kind: u8 { arena = 0 reserve = 1 heap = 2 }
+/// Controls which composable parts [draw_with] enables.
+export struct Knobs {
+  kinds: bool = true    /// Nested arenas, supplies, local reserves and custom `raw` sources.
+  holders: bool = true  /// Views in structs, lists and rows, declared `ends`, wrappers and aliases.
+  flow: bool = true     /// Branches that join, correlated conditions and loops around releases.
+  blocks: bool = true   /// Composable callback runners and captured views.
+  views: bool = true    /// Longer view chains, kin chains, shrink-by-1, failed-resize reads and RHS releases.
+}
 
-const kinds: [[u8]; 3] = ["Arenas.Arena", "Reserves.Reserve", "Heaps.Heap"]
-const imports: [[u8]; 3] = ["import Arenas\n", "import Reserves\n", "import Heaps\n"]
+/// Decodes a 5-bit mask (`1` kinds, `2` holders, `4` flow, `8` blocks, `16` views) into [Knobs].
+export positional fn knobs_from(mask: u32) -> Knobs {
+  return Knobs(
+    kinds = mask & 1 != 0,
+    holders = mask & 2 != 0,
+    flow = mask & 4 != 0,
+    blocks = mask & 8 != 0,
+    views = mask & 16 != 0,
+  )
+}
 
-// The most views, and the most elements of a block.
+enum Kind: u8 {
+  arena = 0
+  reserve = 1
+  heap = 2
+  nested = 3
+  supply_arena = 4
+  raw_keep = 5
+  raw_free = 6
+  reserve_local = 7
+}
+
+// The most views in `work`, and the most elements of a block.
 const most_views: u32 = 8
 const most_items: u32 = 64
 
-// What a view shows.
+// Bitmask of helper declarations referenced by the drawn program.
+const need_longer: u32 = 1 << 0
+const need_cut: u32 = 1 << 1
+const need_give_back: u32 = 1 << 2
+const need_drop_view: u32 = 1 << 3
+const need_peek: u32 = 1 << 4
+const need_end_a: u32 = 1 << 5
+const need_maybe_end: u32 = 1 << 6
+const need_rewind: u32 = 1 << 7
+const need_end_and_peek: u32 = 1 << 8
+const need_end_and_val: u32 = 1 << 9
+const need_take_one: u32 = 1 << 10
+const need_box: u32 = 1 << 11
+const need_pair: u32 = 1 << 12
+const need_box_fill: u32 = 1 << 13
+const need_box_drop: u32 = 1 << 14
+const need_box_close: u32 = 1 << 15
+const need_box_field: u32 = 1 << 16
+const need_box_clear: u32 = 1 << 17
+const need_box_two: u32 = 1 << 18
+const need_loop_list: u32 = 1 << 19
+const need_run_once: u32 = 1 << 20
+const need_run_twice: u32 = 1 << 21
+const need_run_end: u32 = 1 << 22
+const need_run_grow: u32 = 1 << 23
+const need_run_put: u32 = 1 << 24
+const need_held: u32 = 1 << 25
+const need_call_read: u32 = 1 << 26
+const need_restores: u32 = 1 << 27
+const need_keeps_first: u32 = 1 << 28
+const need_lends_two: u32 = 1 << 29
+const need_silent: u32 = 1 << 30
+
+// Bitmask of imported std modules referenced by the drawn program.
+const imp_arenas: u32 = 1 << 0
+const imp_growable: u32 = 1 << 1
+const imp_heaps: u32 = 1 << 2
+const imp_lists: u32 = 1 << 3
+const imp_memory: u32 = 1 << 4
+const imp_pages: u32 = 1 << 5
+const imp_reserves: u32 = 1 << 6
+const imp_supplies: u32 = 1 << 7
+
+// What a view in `work` shows.
 struct View {
-  count: u32 in 0..=most_items = 0  // Its elements, of which
-  sure: u32 in 0..=most_items = 0   // so many are proved to be there.
+  count: u32 in 0..=most_items = 0   // Its elements, of which
+  sure: u32 in 0..=most_items = 0    // so many are proved to be there.
   filled: u32 in 0..=most_items = 0  // So many of them hold a number, and those behind them 0.
-  is_given: bool = false            // Whether it has as many as the last number that the function is given.
+  born: u32 = 0                      // Step number at allocation, for mark/reset tracking.
+  source: u8 = 0                     // 0 = primary source, 1 = nested arena backed by `backing`.
+  kin: u8 = 0                        // Resize kin group; a shrink or freeing resize ends the whole group.
+  is_given: bool = false             // Whether its length is the unknown parameter `n`.
   is_over: bool = false
 }
 
 struct Program {
   room: Supplies.Supply
+  knobs: Knobs
   views: [View; most_views]
   count: u32 in 0..=most_views
   kind: Kind
   spread: u32
-  // The last number that the function is given: what is asked for by a number that nobody knows.
   given: u32 in 0..=most_items
-  others: u32               // The blocks that have nothing to do with these.
+  others: u32
+  step_no: u32
+  next_kin: u8
+  has_mark: bool
+  mark_born: u32
+  has_nested: bool
+  backing_born: u32
+  backing_over: bool
+  allow_e019: bool
+  work_said: bool
+  said_any: bool
+  needs: u32
+  imports: u32
 }
 
-const world_text: [u8] = """
-import Growable
-import Memory
-fn longer(block: &[u32], more: u32 in 1..=64, from: &Memory.Source) -> &[u32]? {
-  let made = room([u32; length(block) + more], &from, block) else { return none }
-  return made
-}
-fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {
-  let made = room([u32; count], &from, block) else { return none }
-  return made
-}
-fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_room(block = block, from = &from) }
-"""
-
-/// Draws a program from [d], and writes it to [to], in memory of [room].
+/// Draws a program from [d] with default [Knobs], and writes it to [to], in memory of [room].
 export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  draw_with(&d, &room, &to, Knobs())
+}
+
+/// Draws a program from [d] under [knobs], and writes it to [to], in memory of [room].
+export positional fn draw_with(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8), knobs: Knobs) {
   let p = stack(Program)
   p.room = room
-  p.kind = Kind(d.below(3))
+  p.knobs = knobs
+  p.kind = Kind(d.below(if knobs.kinds then 8 else 3))
   p.spread = 1 + d.below(50)
   p.given = d.below(most_items + 1)
-  p.room.push_all(&to, "/// Drawn by tools/fuzz.\nmodule Made\n")
-  p.room.push_all(&to, imports[u8(p.kind)])
-  p.room.push_all(&to, world_text)
-  p.room.push_all(&to, "\nfn work(kept: &")
-  p.room.push_all(&to, kinds[u8(p.kind)])
-  p.room.push_all(&to, ", n: u32 in 0..=64) -> u32 {\n")
-  begin_block(&p, &d, &to)
-  for _ in 0..most_views - 1 {
-    let group = d.open()
-    let is_last = not d.is_so(80)
-    if not is_last { draw_step(&p, &d, &to) }
-    d.close(group)
-    if is_last { break }
+  p.allow_e019 = d.is_so(65)
+
+  let is_raw = p.kind == .raw_keep or p.kind == .raw_free
+  match p.kind {
+    arena, nested, supply_arena { p.imports = p.imports | imp_arenas }
+    reserve, reserve_local { p.imports = p.imports | imp_reserves }
+    heap { p.imports = p.imports | imp_heaps }
+    raw_keep, raw_free { p.imports = p.imports | imp_memory }
   }
-  let uses_old = d.is_so(50)
-  for k in 0..p.count { if not p.views[k].is_over { read(&p, &d, &to, k) } }
-  let overs = count(for one in p.views[0..p.count] where one.is_over and one.count != 0)
-  if uses_old and overs != 0 {
-    let nth = d.below(max(overs, 1))
-    var seen: u32 = 0
-    for k in 0..p.count {
-      let one = p.views[k] else { break }
-      if not one.is_over or one.count == 0 { continue }
-      if seen == nth { read(&p, &d, &to, k) }
-      wrap(seen += 1)
+
+  let body = stack(Lists.List(u8))
+  draw_work(&p, &d, &body)
+
+  if knobs.holders {
+    let g1 = d.open()
+    if d.is_so(80) { draw_holder_probe(&p, &d, &body, 1) }
+    d.close(g1)
+    let g2 = d.open()
+    if d.is_so(60) { draw_holder_probe(&p, &d, &body, 2) }
+    d.close(g2)
+  }
+  if knobs.flow {
+    let g = d.open()
+    if d.is_so(75) { draw_flow_probe(&p, &d, &body) }
+    d.close(g)
+  }
+  if knobs.blocks {
+    let g1 = d.open()
+    if d.is_so(85) { draw_block_probe(&p, &d, &body, 1) }
+    d.close(g1)
+    let g2 = d.open()
+    if d.is_so(70) { draw_block_probe(&p, &d, &body, 2) }
+    d.close(g2)
+  }
+  if knobs.kinds and is_raw and p.allow_e019 {
+    let g = d.open()
+    draw_silent_probe(&p, &d, &body)
+    d.close(g)
+  }
+  if knobs.kinds and p.kind == .reserve_local {
+    let g = d.open()
+    draw_reserve_probe(&p, &d, &body)
+    d.close(g)
+  }
+  if knobs.kinds and p.kind == .supply_arena {
+    let g = d.open()
+    draw_supply_probe(&p, &d, &body)
+    d.close(g)
+  }
+
+  if knobs.views and p.allow_e019 {
+    let g = d.open()
+    if d.is_so(40) { draw_rhs_late_probe(&p, &d, &body) }
+    d.close(g)
+  }
+
+  // Executable arena/nested programs with no expected E019 also verify runtime values.
+  if not p.said_any and (p.kind == .arena or p.kind == .nested) {
+    say(&p, &body, "\nexample {\n  let kept = stack(Arenas.Arena)\n  kept.over(stack([u8; 16384]))\n")
+    say(&p, &body, "  work(kept = &kept, n = ")
+    num(&p, &body, p.given)
+    say(&p, &body, ", flag = false, turns = 2) == 0\n}\n")
+  }
+
+  // Emit header, only needed imports, only needed helper declarations, and the body.
+  say(&p, &to, "/// Drawn by tools/fuzz.\n")
+  say(&p, &to, if is_raw then "raw module Made\n" else "module Made\n")
+  if p.imports & imp_arenas != 0 { say(&p, &to, "import Arenas\n") }
+  if p.imports & imp_growable != 0 { say(&p, &to, "import Growable\n") }
+  if p.imports & imp_heaps != 0 { say(&p, &to, "import Heaps\n") }
+  if p.imports & imp_lists != 0 { say(&p, &to, "import Lists\n") }
+  if p.imports & imp_memory != 0 { say(&p, &to, "import Memory\n") }
+  if p.imports & imp_pages != 0 { say(&p, &to, "import Pages\n") }
+  if p.imports & imp_reserves != 0 { say(&p, &to, "import Reserves\n") }
+  if p.imports & imp_supplies != 0 { say(&p, &to, "import Supplies\n") }
+  emit_helpers(&p, &to, is_raw)
+  say(&p, &to, body.used())
+}
+
+// ---- Text and dependency helpers
+
+positional fn say(p: &Program, to: &Lists.List(u8), text: [u8]) { p.room.push_all(&to, text) }
+
+positional fn num(p: &Program, to: &Lists.List(u8), n: u32) { p.room.push_number(&to, n) }
+
+// In one piece the text would make a case of this file.
+positional fn mark_e019(p: &Program, to: &Lists.List(u8)) {
+  say(&p, &to, "  // ")
+  say(&p, &to, "says E019")
+  p.said_any = true
+}
+
+positional fn use_helper(p: &Program, bit: u32, imps: u32) {
+  p.needs = p.needs | bit
+  p.imports = p.imports | imps
+}
+
+positional fn emit_helpers(p: &Program, to: &Lists.List(u8), is_raw: bool) {
+  if is_raw {
+    if p.kind == .raw_keep {
+      say(
+        &p,
+        &to,
+        "struct KeepPool { source: Memory.Source = Memory.Source(take = null, resize = null, of = null, keeps = true) }\n",
+      )
+    } else {
+      say(
+        &p,
+        &to,
+        "struct FreePool { source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true) }\n",
+      )
     }
   }
-  p.room.push_all(&to, "  return 0\n}\n")
-  // The others need a system, so of them only the check says something.
-  if p.kind == .arena {
-    p.room.push_all(
-      &to,
-      "example {\n  let kept = stack(Arenas.Arena)\n  kept.over(stack([u8; 8192]))\n  work(kept = &kept, n = ",
-    )
-    p.room.push_number(&to, p.given)
-    p.room.push_all(&to, ") == 0\n}\n")
+  if p.needs & need_silent != 0 {
+    say(&p, &to, "struct SilentPool { source: Memory.Source at: u64 }\n")
+    say(&p, &to, "fn fake_take(of: &SilentPool, bytes: u64) -> ptr { return null }\n")
+    say(&p, &to, "fn fake_resize(of: &SilentPool, at: ptr, had: u64, bytes: u64) -> ptr { return null }\n")
+  }
+  if p.needs & need_longer != 0 {
+    say(&p, &to, "fn longer(block: &[u32], more: u32 in 1..=64, from: &Memory.Source) -> &[u32]? {\n")
+    say(&p, &to, "  let made = room([u32; length(block) + more], &from, block) else { return none }\n  return made\n}\n")
+  }
+  if p.needs & need_cut != 0 {
+    say(&p, &to, "fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {\n")
+    say(&p, &to, "  let made = room([u32; count], &from, block) else { return none }\n  return made\n}\n")
+  }
+  if p.needs & need_give_back != 0 {
+    say(&p, &to, "fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_room(block = block, from = &from) }\n")
+  }
+  if p.needs & need_drop_view != 0 { say(&p, &to, "fn drop_view(block: &[u32]) ends block { }\n") }
+  if p.needs & need_peek != 0 { say(&p, &to, "fn peek(v: [u32], at: u32) -> u32 { return v[at] else 1000 }\n") }
+  if p.needs & need_end_a != 0 { say(&p, &to, "fn end_a(a: &Arenas.Arena) { a.reset(0) }\n") }
+  if p.needs & need_maybe_end != 0 {
+    say(&p, &to, "fn maybe_end(a: &Arenas.Arena, yes: bool) { if yes { a.reset(0) } }\n")
+    if p.needs & need_box != 0 { say(&p, &to, "fn clear_if(b: &Box, keep: bool) { if not keep { b.v = [] } }\n") }
+  }
+  if p.needs & need_rewind != 0 { say(&p, &to, "fn rewind(a: &Arenas.Arena, m: u64) ends a since m { a.reset(m) }\n") }
+  if p.needs & need_end_and_peek != 0 {
+    say(&p, &to, "fn end_and_peek(a: &Arenas.Arena, v: [u32]) -> u32 {\n  a.reset(0)\n  return v[0] else 0\n}\n")
+  }
+  if p.needs & need_end_and_val != 0 {
+    say(&p, &to, "fn end_and_val(a: &Arenas.Arena) -> u32 {\n  a.reset(0)\n  return 7\n}\n")
+  }
+  if p.needs & need_take_one != 0 {
+    say(&p, &to, "fn take_one(a: &Arenas.Arena) -> [u32] { return room([u32; 4], &a.source) else [] }\n")
+  }
+  if p.needs & need_box != 0 {
+    if p.needs & need_box_clear != 0 {
+      say(&p, &to, "struct Box { pool: Arenas.Arena room: Supplies.Supply names: Lists.List([u32]) v: [u32] w: [u32] mv: &[u32] l: Lists.List(u32) }\n")
+    } else {
+      say(&p, &to, "struct Box { pool: Arenas.Arena v: [u32] w: [u32] mv: &[u32] l: Lists.List(u32) }\n")
+    }
+  }
+  if p.needs & need_pair != 0 {
+    say(&p, &to, "struct Pair { x: [u32] y: [u32] }\nfn save_pair(p: &Pair) { p.y = p.x }\nfn drop_x(p: &Pair) ends p.x { }\n")
+  }
+  if p.needs & need_box_fill != 0 {
+    say(&p, &to, "fn fill_box(b: &Box) { b.v = room([u32; 4], &b.pool.source) else [] }\n")
+    say(&p, &to, "fn get_v(b: &Box) -> [u32] { return b.v }\n")
+    say(&p, &to, "fn peek_box(b: &Box) -> u32 { return b.v[0] else 0 }\n")
+  }
+  if p.needs & need_box_drop != 0 { say(&p, &to, "fn drop_box(b: &Box) ends b { }\n") }
+  if p.needs & need_box_close != 0 {
+    say(&p, &to, "fn close_box(b: &Box, buf: &[u8]) {\n  b.pool.over(buf)\n  drop_box(b = &b)\n}\n")
+  }
+  if p.needs & need_box_field != 0 {
+    say(&p, &to, "fn drop_pool(b: &Box) ends b.pool { }\nfn drop_v(b: &Box) ends b.v { }\n")
+  }
+  if p.needs & need_box_clear != 0 {
+    say(&p, &to, "struct Three { a: Box b: Box c: Box pick: bool }\n")
+    say(&p, &to, "fn open_b(b: &Box, mem: &[u8]) { b.pool.over(mem) b.room.open(&b.pool.source) }\n")
+    say(&p, &to, "fn put_box(b: &Box, ext: [u32]) { b.room.push(&b.names, b.room.copy(ext)) b.v = b.room.copy(ext) }\n")
+    say(&p, &to, "fn see_box(b: &Box) -> u64 { return length(b.names.get(0) else []) + (b.v[0] else 0) }\n")
+    say(&p, &to, "fn close_clear(b: &Box) ends b {\n  b.pool.close()\n  let empty = stack(Box)\n  b = empty\n}\n")
+  }
+  if p.needs & need_box_two != 0 {
+    say(&p, &to, "fn alias_swap(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u32] {\n  p.x = []\n")
+    say(&p, &to, "  q.x = room([u32; 4], &a.source) else []\n  return p.x\n}\n")
+  }
+  if p.needs & need_loop_list != 0 { say(&p, &to, "struct LoopList { l: Lists.List(u32) s: Memory.Source }\n") }
+  if p.needs & need_run_once != 0 { say(&p, &to, "fn run_once(do: fn()) { do() }\n") }
+  if p.needs & need_run_twice != 0 { say(&p, &to, "fn run_twice(do: fn()) {\n  do()\n  do()\n}\n") }
+  if p.needs & need_run_end != 0 { say(&p, &to, "fn run_then_end(a: &Arenas.Arena, do: fn()) {\n  do()\n  a.reset(0)\n}\n") }
+  if p.needs & need_run_grow != 0 {
+    say(&p, &to, "fn run_then_grow(b: &Box, h: &Heaps.Heap, want: fn() -> bool) {\n  if not want() { return }\n")
+    say(&p, &to, "  b.mv = room([u32; 4], &h.source, b.mv) else { return }\n}\n")
+  }
+  if p.needs & need_run_put != 0 {
+    say(&p, &to, "fn run_put(b: &Box, do: fn() -> [u32]) {\n  b.v = do()\n  let _ = do()\n}\n")
+  }
+  if p.needs & need_held != 0 {
+    say(&p, &to, "fn held(b: &Box, do: fn()) -> u32 {\n  do()\n  let v = b.v\n  do()\n  return v[0] else 0\n}\n")
+  }
+  if p.needs & need_call_read != 0 {
+    say(&p, &to, "fn call_then_read(v: [u32], do: fn()) -> u32 {\n  do()\n  return v[0] else 0\n}\n")
+  }
+  if p.needs & need_restores != 0 {
+    say(&p, &to, "fn restores(b: &Box, do: fn()) {\n  let was = b.v\n  do()\n  b.v = was\n}\n")
+  }
+  if p.needs & need_keeps_first != 0 {
+    say(&p, &to, "fn keeps_first(a: &Arenas.Arena, b: &Box, do: fn(v: [u32]) -> [u32]) {\n  let v = b.v\n")
+    say(&p, &to, "  b.v = []\n  b.w = do(v = v)\n  a.reset(0)\n  let _ = do(v = [])\n}\n")
+  }
+  if p.needs & need_lends_two != 0 {
+    say(&p, &to, "fn lends_two(a: &Arenas.Arena, b: &Box, do: fn(v: [u32])) {\n  do(v = b.v)\n  b.v = []\n")
+    say(&p, &to, "  do(v = b.v)\n  a.reset(0)\n}\n")
+  }
+  if p.kind == .supply_arena {
+    say(&p, &to, "struct SupplyBox { heap: Heaps.Heap arena: Arenas.Arena s: Supplies.Supply l: Lists.List(u32) }\n")
+    say(&p, &to, "fn more_s(s: &Supplies.Supply, l: &Lists.List(u32)) { s.push(&l, 1) }\n")
+    say(&p, &to, "fn open_on_heap(sb: &SupplyBox) {\n  sb.s.open(&sb.heap.source)\n  more_s(s = &sb.s, l = &sb.l)\n}\n")
   }
 }
 
-// Begins the line that makes the next view.
-positional fn name_next(p: &Program, to: &Lists.List(u8)) {
-  p.room.push_all(&to, "  let v")
-  p.room.push_number(&to, p.count)
+positional fn is_freeing_kind(kind: Kind) -> bool { return kind == .heap or kind == .raw_free }
+
+positional fn is_arena_kind(kind: Kind) -> bool { return kind == .arena or kind == .nested or kind == .supply_arena }
+
+positional fn kept_type(kind: Kind) -> [u8] {
+  return match kind {
+    arena, nested, supply_arena { "Arenas.Arena" }
+    reserve, reserve_local { "Reserves.Reserve" }
+    heap { "Heaps.Heap" }
+    raw_keep { "KeepPool" }
+    raw_free { "FreePool" }
+  }
 }
 
-// What ends that line, and what a function takes a source by.
+// ---- Abstract state model for `work`
+
 const or_leave: [u8] = " else { return 1000 }\n"
 const kept_source: [u8] = "&kept.source"
 
-positional fn add(p: &Program, one: View) {
+positional fn add_view(p: &Program, one: View) {
   p.views[p.count] = one else { return }
   p.count = min(p.count + 1, most_views)
 }
 
-// Every view of the block that is there is over.
-positional fn end_all(p: &Program) { for k in 0..p.count { p.views[k].is_over = true } }
-
-// Writes a block that has nothing to do with the ones before, whose elements each hold a number.
-positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
-  let count = 1 + d.below(most_items / 2)
-  name_next(&p, &to)
-  p.room.push_all(&to, " = room([u32; ")
-  p.room.push_number(&to, count)
-  p.room.push_all(&to, "], ")
-  p.room.push_all(&to, kept_source)
-  p.room.push_all(&to, ")")
-  p.room.push_all(&to, or_leave)
-  p.room.push_all(&to, "  for i in 0..")
-  p.room.push_number(&to, count)
-  p.room.push_all(&to, " { v")
-  p.room.push_number(&to, p.count)
-  p.room.push_all(&to, "[i] = i * ")
-  p.room.push_number(&to, p.spread)
-  p.room.push_all(&to, " + 1 }\n")
-  add(&p, View(count = count, sure = count, filled = count))
+// Ends every view in [kin].
+positional fn end_kin(p: &Program, kin: u8) {
+  for k in 0..p.count { if p.views[k].kin == kin { p.views[k].is_over = true } }
 }
 
-// Writes a block that takes what was given back by then, and fills it.
+// Ends every view allocated from [src] at or after [since_born], plus nested views if backing ended.
+positional fn end_source(p: &Program, src: u8, since_born: u32) {
+  for k in 0..p.count {
+    if p.views[k].source == src and p.views[k].born >= since_born { p.views[k].is_over = true }
+  }
+  if src == 0 and p.has_nested and p.backing_born >= since_born {
+    p.backing_over = true
+    for k in 0..p.count { if p.views[k].source == 1 { p.views[k].is_over = true } }
+  }
+}
+
+positional fn name_next(p: &Program, to: &Lists.List(u8)) {
+  say(&p, &to, "  let v")
+  num(&p, &to, p.count)
+}
+
+positional fn src_expr(src: u8) -> [u8] { return if src == 1 then "&nested.source" else kept_source }
+
+// Writes a fresh block from [src], filling each element with `i * spread + 1`.
+positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), src: u8) {
+  if p.count >= most_views { return }
+  let count = 1 + d.below(most_items / 2)
+  p.step_no = wrap(p.step_no + 1)
+  p.next_kin = wrap(p.next_kin + 1)
+  name_next(&p, &to)
+  say(&p, &to, " = room([u32; ")
+  num(&p, &to, count)
+  say(&p, &to, "], ")
+  say(&p, &to, src_expr(src))
+  say(&p, &to, ")")
+  say(&p, &to, or_leave)
+  say(&p, &to, "  for i in 0..")
+  num(&p, &to, count)
+  say(&p, &to, " { v")
+  num(&p, &to, p.count)
+  say(&p, &to, "[i] = i * ")
+  num(&p, &to, p.spread)
+  say(&p, &to, " + 1 }\n")
+  add_view(
+    &p,
+    View(count = count, sure = count, filled = count, born = p.step_no, source = src, kin = p.next_kin),
+  )
+}
+
+// Writes an unrelated block that overwrites freed memory in executable arena runs.
 positional fn put_other(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   let count = 1 + d.below(most_items)
-  p.others += 1 else { return }
-  p.room.push_all(&to, "  let o")
-  p.room.push_number(&to, p.others)
-  p.room.push_all(&to, " = room([u32; ")
-  p.room.push_number(&to, count)
-  p.room.push_all(&to, "], ")
-  p.room.push_all(&to, kept_source)
-  p.room.push_all(&to, ")")
-  p.room.push_all(&to, or_leave)
-  p.room.push_all(&to, "  for i in 0..")
-  p.room.push_number(&to, count)
-  p.room.push_all(&to, " { o")
-  p.room.push_number(&to, p.others)
-  p.room.push_all(&to, "[i] = 0xFFFFFFFF }\n")
+  p.others = wrap(p.others + 1)
+  say(&p, &to, "  let o")
+  num(&p, &to, p.others)
+  say(&p, &to, " = room([u32; ")
+  num(&p, &to, count)
+  say(&p, &to, "], ")
+  say(&p, &to, kept_source)
+  say(&p, &to, ")")
+  say(&p, &to, or_leave)
+  say(&p, &to, "  for i in 0..")
+  num(&p, &to, count)
+  say(&p, &to, " { o")
+  num(&p, &to, p.others)
+  say(&p, &to, "[i] = 0xFFFFFFFF }\n")
 }
 
-// Writes that the block is asked for again, or given back.
+// ---- Main composable function `work`
+
+positional fn draw_work(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  say(&p, &to, "\nfn work(kept: &")
+  say(&p, &to, kept_type(p.kind))
+  say(&p, &to, ", n: u32 in 0..=64, flag: bool, turns: u32 in 0..=4) -> u32 {\n")
+
+  if p.kind == .nested {
+    p.step_no = wrap(p.step_no + 1)
+    p.has_nested = true
+    p.backing_born = p.step_no
+    say(&p, &to, "  let backing = room([u8; 4096], &kept.source) else { return 1000 }\n")
+    say(&p, &to, "  let nested = stack(Arenas.Arena)\n")
+    say(&p, &to, "  nested.over(backing)\n")
+  }
+
+  let first_src: u8 = if p.has_nested and d.is_so(65) then 1 else 0
+  begin_block(&p, &d, &to, first_src)
+
+  if is_arena_kind(p.kind) and d.is_so(55) {
+    p.step_no = wrap(p.step_no + 1)
+    p.has_mark = true
+    p.mark_born = p.step_no
+    say(&p, &to, "  let m0 = kept.mark()\n")
+    let next_src: u8 = if p.has_nested and not p.backing_over and d.is_so(50) then 1 else 0
+    begin_block(&p, &d, &to, next_src)
+  }
+
+  // For `nested`, reset outer arena directly so backing-memory propagation (M10) fires reliably.
+  var stop_early = false
+  if p.kind == .nested and p.allow_e019 and d.is_so(75) {
+    var nested_idx: u32 = 0
+    if p.views[0].source != 1 {
+      nested_idx = p.count
+      begin_block(&p, &d, &to, 1)
+    }
+    say(&p, &to, "  kept.reset(0)\n")
+    end_source(&p, 0, 0)
+    emit_read(&p, &d, &to, nested_idx, true)
+    p.work_said = true
+    stop_early = true
+  }
+
+  // For marked arenas, exercise mark-reset directly so pre-mark survival (M8, M59) and post-mark death (M9) fire often.
+  if not stop_early and p.has_mark and p.count >= 2 and d.is_so(45) {
+    if d.is_so(50) {
+      say(&p, &to, "  kept.reset(m0)\n")
+    } else {
+      use_helper(&p, need_rewind, imp_arenas)
+      say(&p, &to, "  rewind(a = &kept, m = m0)\n")
+    }
+    end_source(&p, 0, p.mark_born)
+    if p.allow_e019 and not p.work_said and p.views[1].is_over {
+      emit_read(&p, &d, &to, 1, true)
+      p.work_said = true
+    }
+    stop_early = true
+  }
+
+  // For `raw_keep`, `raw_free` and `heap`, draw an immediate grow (direct or via `longer`) for M26, M28, M56, M57.
+  if not stop_early and (p.kind == .raw_keep or is_freeing_kind(p.kind)) and d.is_so(85) {
+    let was = p.views[0]
+    let more = min(1 + d.below(8), most_items - was.count)
+    if more != 0 {
+      let count = min(was.count + more, most_items)
+      p.step_no = wrap(p.step_no + 1)
+      name_next(&p, &to)
+      let via_helper = is_freeing_kind(p.kind) and d.is_so(50)
+      if via_helper {
+        use_helper(&p, need_longer, imp_memory)
+        say(&p, &to, " = longer(block = v0, more = ")
+        num(&p, &to, more)
+        say(&p, &to, ", from = &kept.source)")
+      } else {
+        say(&p, &to, " = room([u32; ")
+        num(&p, &to, count)
+        say(&p, &to, "], &kept.source, v0)")
+      }
+      say(&p, &to, or_leave)
+      if is_freeing_kind(p.kind) {
+        end_kin(&p, was.kin)
+        stop_early = d.is_so(75)
+      }
+      let sure = if via_helper then 0u32 else count
+      add_view(&p, View(count = count, sure = sure, filled = was.filled, born = p.step_no, source = 0, kin = was.kin))
+      if p.kind == .raw_keep { emit_read(&p, &d, &to, 0, false) }
+    }
+  }
+
+  // For `views`, build a 2-step kin chain (grow then shrink) so kin propagation (M20) and shrink-by-1 (M60) fire reliably.
+  if not stop_early and p.knobs.views and p.count + 2 <= most_views and not is_freeing_kind(p.kind) and d.is_so(40) {
+    if let base_idx = p.count - 1 {
+      let was = p.views[base_idx]
+      let more = min(1 + d.below(8), most_items - was.count)
+      if not was.is_over and more != 0 and was.count + more >= 2 {
+        let c1 = min(was.count + more, most_items)
+        let mid_idx = p.count
+        p.step_no = wrap(p.step_no + 1)
+        name_next(&p, &to)
+        say(&p, &to, " = room([u32; ")
+        num(&p, &to, c1)
+        say(&p, &to, "], ")
+        say(&p, &to, src_expr(was.source))
+        say(&p, &to, ", v")
+        num(&p, &to, base_idx)
+        say(&p, &to, ")")
+        say(&p, &to, or_leave)
+        add_view(&p, View(count = c1, sure = c1, filled = was.filled, born = p.step_no, source = was.source, kin = was.kin))
+        let c2 = if d.is_so(65) then c1 - 1 else d.below(c1)
+        let via_cut = d.is_so(50)
+        p.step_no = wrap(p.step_no + 1)
+        name_next(&p, &to)
+        if via_cut {
+          use_helper(&p, need_cut, imp_memory)
+          say(&p, &to, " = cut(block = v")
+          num(&p, &to, mid_idx)
+          say(&p, &to, ", count = ")
+          num(&p, &to, c2)
+          say(&p, &to, ", from = ")
+          say(&p, &to, src_expr(was.source))
+          say(&p, &to, ")")
+        } else {
+          say(&p, &to, " = room([u32; ")
+          num(&p, &to, c2)
+          say(&p, &to, "], ")
+          say(&p, &to, src_expr(was.source))
+          say(&p, &to, ", v")
+          num(&p, &to, mid_idx)
+          say(&p, &to, ")")
+        }
+        say(&p, &to, or_leave)
+        end_kin(&p, was.kin)
+        let sure2 = if via_cut then 0u32 else c2
+        add_view(&p, View(count = c2, sure = sure2, filled = min(was.filled, c2), born = p.step_no, source = was.source, kin = was.kin))
+        if p.allow_e019 and not p.work_said and d.is_so(70) {
+          emit_read(&p, &d, &to, base_idx, true)
+          p.work_said = true
+          stop_early = true
+        }
+      }
+    }
+  }
+
+  let step_cap: u32 = if stop_early then 0 else if p.knobs.views then most_views - 1 else 2
+  for _ in 0..step_cap {
+    let group = d.open()
+    let is_last = not d.is_so(if p.knobs.views then 82 else 70)
+    if not is_last { draw_step(&p, &d, &to) }
+    d.close(group)
+    if is_last { break }
+  }
+
+  for k in 0..p.count { if not p.views[k].is_over { emit_read(&p, &d, &to, k, false) } }
+
+  if p.allow_e019 and not p.work_said {
+    let overs = count(for one in p.views[0..p.count] where one.is_over and one.count != 0)
+    let live_primary = count(for one in p.views[0..p.count] where not one.is_over and one.source == 0 and one.sure != 0)
+    if is_arena_kind(p.kind) and p.knobs.views and live_primary != 0 and d.is_so(if overs == 0 then 80 else 45) {
+      let nth = d.below(max(live_primary, 1))
+      var seen: u32 = 0
+      for k in 0..p.count {
+        let one = p.views[k] else { break }
+        if one.is_over or one.source != 0 or one.sure == 0 { continue }
+        if seen == nth {
+          if d.is_so(50) {
+            use_helper(&p, need_end_and_val, imp_arenas)
+            say(&p, &to, "  v")
+            num(&p, &to, k)
+            say(&p, &to, "[0] = end_and_val(a = &kept)")
+            mark_e019(&p, &to)
+            say(&p, &to, "\n")
+          } else {
+            use_helper(&p, need_end_and_peek, imp_arenas)
+            say(&p, &to, "  if end_and_peek(a = &kept, v = v")
+            num(&p, &to, k)
+            say(&p, &to, ") != 0 { return 99 }")
+            mark_e019(&p, &to)
+            say(&p, &to, "\n")
+          }
+          p.work_said = true
+          end_source(&p, 0, 0)
+          break
+        }
+        seen = wrap(seen + 1)
+      }
+    } else if overs != 0 {
+      let nth = d.below(max(overs, 1))
+      var seen: u32 = 0
+      for k in 0..p.count {
+        let one = p.views[k] else { break }
+        if not one.is_over or one.count == 0 { continue }
+        if seen == nth {
+          emit_read(&p, &d, &to, k, true)
+          p.work_said = true
+          break
+        }
+        seen = wrap(seen + 1)
+      }
+    }
+  }
+  say(&p, &to, "  return 0\n}\n")
+}
+
+// Draws one composable step inside `work`.
 positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   if p.count >= most_views { return }
   let last = p.count - 1 else { return }
   let was = p.views[last] else { return }
-  let how = d.below(10)
-  // Of a view that was cut to nothing nobody knows that it shows nothing.
-  let is_known = was.count != 0 and was.sure == was.count
+  let how = d.below(14)
+
   if how == 0 {
     put_other(&p, &d, &to)
     return
   }
   if was.is_over {
-    begin_block(&p, &d, &to)
+    let src: u8 = if p.has_nested and not p.backing_over and d.is_so(40) then 1 else 0
+    begin_block(&p, &d, &to, src)
     return
   }
-  if how == 1 {
-    // From some element on, or all of it.
-    let from = if d.is_so(50) and was.sure != 0 then d.below(was.sure) else 0
-    let is_plain = d.is_so(50)
-    p.room.push_all(&to, if is_plain then "  Growable.free_room(block = v" else "  give_back(block = v")
-    p.room.push_number(&to, last)
-    if from != 0 {
-      p.room.push_all(&to, "[")
-      p.room.push_number(&to, from)
-      p.room.push_all(&to, "..")
-      p.room.push_number(&to, was.sure)
-      p.room.push_all(&to, "]")
+
+  if (how == 10 or how == 11) and is_arena_kind(p.kind) {
+    let mode = if p.has_mark and d.is_so(55) then 0u32 else d.below(if p.knobs.flow then 6 else 4)
+    if mode == 0 and p.has_mark {
+      if d.is_so(50) {
+        say(&p, &to, "  kept.reset(m0)\n")
+      } else {
+        use_helper(&p, need_rewind, imp_arenas)
+        say(&p, &to, "  rewind(a = &kept, m = m0)\n")
+      }
+      end_source(&p, 0, p.mark_born)
+      return
     }
-    p.room.push_all(&to, ", from = ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ")\n")
-    end_all(&p)
-    if d.is_so(70) { put_other(&p, &d, &to) }
+    if mode == 1 {
+      use_helper(&p, need_maybe_end, imp_arenas)
+      say(&p, &to, "  maybe_end(a = &kept, yes = false)\n")
+      return
+    }
+    if mode == 2 {
+      if d.is_so(50) {
+        use_helper(&p, need_end_a, imp_arenas)
+        say(&p, &to, "  end_a(a = &kept)\n")
+      } else {
+        use_helper(&p, need_maybe_end, imp_arenas)
+        say(&p, &to, "  maybe_end(a = &kept, yes = true)\n")
+      }
+      end_source(&p, 0, 0)
+      return
+    }
+    if mode == 3 {
+      say(&p, &to, "  kept.reset(0)\n")
+      end_source(&p, 0, 0)
+      return
+    }
+    if mode == 4 and p.knobs.flow {
+      say(&p, &to, if d.is_so(50) then "  if flag { kept.reset(0) }\n" else "  if flag { } else { kept.reset(0) }\n")
+      end_source(&p, 0, 0)
+      return
+    }
+    if mode == 5 and p.knobs.flow and was.sure != 0 {
+      say(&p, &to, "  if flag { kept.reset(0) }\n")
+      say(&p, &to, "  if not flag { if v")
+      num(&p, &to, last)
+      say(&p, &to, "[0] == 999999 { return 55 } }\n")
+      end_source(&p, 0, 0)
+      return
+    }
     return
   }
+
+  if how == 12 and p.knobs.flow and p.allow_e019 and not p.work_said and was.sure != 0 and is_arena_kind(p.kind) {
+    say(&p, &to, "  for _ in 0..turns {\n")
+    say(&p, &to, "    if v")
+    num(&p, &to, last)
+    say(&p, &to, "[0] == 999999 { return 77 }")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n")
+    say(&p, &to, "    kept.reset(0)\n  }\n")
+    p.work_said = true
+    end_source(&p, 0, 0)
+    return
+  }
+
+  if how == 1 or how == 13 {
+    let from = if d.is_so(40) and was.sure != 0 then d.below(was.sure) else 0
+    let way = if d.is_so(50) then 0u32 else 1 + d.below(2)
+    if way == 0 {
+      use_helper(&p, need_drop_view, 0)
+      say(&p, &to, "  drop_view(block = v")
+      num(&p, &to, last)
+      say(&p, &to, ")\n")
+      p.views[last].is_over = true
+      if d.is_so(50) { put_other(&p, &d, &to) }
+      return
+    } else {
+      if way == 1 {
+        p.imports = p.imports | imp_growable
+        say(&p, &to, "  Growable.free_room(block = v")
+      } else {
+        use_helper(&p, need_give_back, imp_growable | imp_memory)
+        say(&p, &to, "  give_back(block = v")
+      }
+      num(&p, &to, last)
+      if from != 0 {
+        say(&p, &to, "[")
+        num(&p, &to, from)
+        say(&p, &to, "..")
+        num(&p, &to, was.sure)
+        say(&p, &to, "]")
+      }
+      say(&p, &to, ", from = ")
+      say(&p, &to, src_expr(was.source))
+      say(&p, &to, ")\n")
+    }
+    end_kin(&p, was.kin)
+    if d.is_so(50) { put_other(&p, &d, &to) }
+    return
+  }
+
+  let is_known = was.count != 0 and was.sure == was.count
   let grows = how < 6
   let more = min(1 + d.below(16), most_items - was.count)
   if grows and more == 0 { return }
-  let count = if grows then min(was.count + more, most_items) else d.below(max(was.count, 1))
-  var made = View(count = count, sure = count, filled = min(was.filled, count))
+  let shrink_to: u32 = if not grows and was.count >= 2 and p.knobs.views and d.is_so(65) then was.count - 1
+      else d.below(max(was.count, 1))
+  let count = if grows then min(was.count + more, most_items) else shrink_to
+  p.step_no = wrap(p.step_no + 1)
+  var made = View(
+    count = count,
+    sure = count,
+    filled = min(was.filled, count),
+    born = p.step_no,
+    source = was.source,
+    kin = was.kin,
+  )
   name_next(&p, &to)
-  // Whether the check can prove that the block gets no shorter.
   var is_proved = grows
+  let src = src_expr(was.source)
   if how == 5 or how == 9 {
-    // By a number that nobody knows, which the example has be large enough.
     made.count = p.given
     made.filled = min(was.filled, p.given)
     made.sure = 0
     made.is_given = true
-    // That is no less than itself.
     is_proved = was.is_given
-    p.room.push_all(&to, " = room([u32; n], ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ", v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ")")
+    say(&p, &to, " = room([u32; n], ")
+    say(&p, &to, src)
+    say(&p, &to, ", v")
+    num(&p, &to, last)
+    say(&p, &to, ")")
   } else if how == 4 {
     made.sure = 0
-    p.room.push_all(&to, " = longer(block = v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ", more = ")
-    p.room.push_number(&to, more)
-    p.room.push_all(&to, ", from = ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ")")
+    use_helper(&p, need_longer, imp_memory)
+    say(&p, &to, " = longer(block = v")
+    num(&p, &to, last)
+    say(&p, &to, ", more = ")
+    num(&p, &to, more)
+    say(&p, &to, ", from = ")
+    say(&p, &to, src)
+    say(&p, &to, ")")
   } else if how == 3 and is_known {
-    p.room.push_all(&to, " = room([u32; length(v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ") + ")
-    p.room.push_number(&to, more)
-    p.room.push_all(&to, "], ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ", v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ")")
+    say(&p, &to, " = room([u32; length(v")
+    num(&p, &to, last)
+    say(&p, &to, ") + ")
+    num(&p, &to, more)
+    say(&p, &to, "], ")
+    say(&p, &to, src)
+    say(&p, &to, ", v")
+    num(&p, &to, last)
+    say(&p, &to, ")")
   } else if how == 8 {
     made.sure = 0
-    p.room.push_all(&to, " = Growable.shrink_room(block = v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ", count = ")
-    p.room.push_number(&to, count)
-    p.room.push_all(&to, ", from = ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ")\n")
+    p.imports = p.imports | imp_growable
+    say(&p, &to, " = Growable.shrink_room(block = v")
+    num(&p, &to, last)
+    say(&p, &to, ", count = ")
+    num(&p, &to, count)
+    say(&p, &to, ", from = ")
+    say(&p, &to, src)
+    say(&p, &to, ")\n")
   } else if how == 7 {
     made.sure = 0
-    p.room.push_all(&to, " = cut(block = v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ", count = ")
-    p.room.push_number(&to, count)
-    p.room.push_all(&to, ", from = ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ")")
+    use_helper(&p, need_cut, imp_memory)
+    say(&p, &to, " = cut(block = v")
+    num(&p, &to, last)
+    say(&p, &to, ", count = ")
+    num(&p, &to, count)
+    say(&p, &to, ", from = ")
+    say(&p, &to, src)
+    say(&p, &to, ")")
   } else {
-    // The number that nobody knows is no greater than the most.
     is_proved = grows and (is_known or (was.is_given and count == most_items))
-    p.room.push_all(&to, " = room([u32; ")
-    p.room.push_number(&to, count)
-    p.room.push_all(&to, "], ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ", v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ")")
+    say(&p, &to, " = room([u32; ")
+    num(&p, &to, count)
+    say(&p, &to, "], ")
+    say(&p, &to, src)
+    say(&p, &to, ", v")
+    num(&p, &to, last)
+    say(&p, &to, ")")
   }
-  if how != 8 { p.room.push_all(&to, or_leave) }
-  if not is_proved or p.kind == .heap { end_all(&p) }
-  add(&p, made)
-  if d.is_so(50) { put_other(&p, &d, &to) }
+  if how != 8 {
+    if p.knobs.views and how != 4 and how != 7 and was.sure != 0 and d.is_so(35) {
+      say(&p, &to, " else { return v")
+      num(&p, &to, last)
+      say(&p, &to, "[0] }\n")
+    } else {
+      say(&p, &to, or_leave)
+    }
+  }
+  let src_frees = was.source == 0 and is_freeing_kind(p.kind)
+  if not is_proved or src_frees { end_kin(&p, was.kin) }
+  add_view(&p, made)
+  if d.is_so(40) { put_other(&p, &d, &to) }
 }
 
-// Writes that an element of the view [k] is asked for.
-positional fn read(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32) {
+// Writes a read of view [k], using direct indexing when bounds are proved or `peek` otherwise (avoiding T032).
+positional fn emit_read(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32, expect_e019: bool) {
   let one = p.views[k] else { return }
   if one.count == 0 { return }
   let at = d.below(max(one.count, 1))
   let value: u32 = if at < one.filled then wrap(at * p.spread + 1) else 0
-  p.room.push_all(&to, if at < one.sure then "  if v" else "  if (v")
-  p.room.push_number(&to, k)
-  p.room.push_all(&to, "[")
-  p.room.push_number(&to, at)
-  p.room.push_all(&to, if at < one.sure then "] != " else "] else 1000) != ")
-  p.room.push_number(&to, value)
-  p.room.push_all(&to, " { return ")
-  p.room.push_number(&to, k + 1)
-  p.room.push_all(&to, " }")
-  // In one piece the text would make a case of this file.
-  if one.is_over {
-    p.room.push_all(&to, "  // ")
-    p.room.push_all(&to, "says E019")
+  let via_call = at >= one.sure or (expect_e019 and d.is_so(35))
+  if via_call {
+    use_helper(&p, need_peek, 0)
+    say(&p, &to, "  if peek(v = v")
+    num(&p, &to, k)
+    say(&p, &to, ", at = ")
+    num(&p, &to, at)
+    say(&p, &to, ") != ")
+  } else {
+    say(&p, &to, "  if v")
+    num(&p, &to, k)
+    say(&p, &to, "[")
+    num(&p, &to, at)
+    say(&p, &to, "] != ")
   }
-  p.room.push_all(&to, "\n")
+  num(&p, &to, value)
+  say(&p, &to, " { return ")
+  num(&p, &to, k + 1)
+  say(&p, &to, " }")
+  if expect_e019 { mark_e019(&p, &to) }
+  say(&p, &to, "\n")
+}
+
+// ---- Composable side probes: holders, flow, blocks, and source policies
+
+positional fn draw_holder_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), id: u32) {
+  let which = d.below(8)
+  say(&p, &to, "\nfn check_holder_")
+  num(&p, &to, id)
+  if which == 0 {
+    let via_wrapper = d.is_so(60)
+    use_helper(&p, need_box | need_box_drop | (if via_wrapper then need_box_close else 0), imp_arenas | imp_lists)
+    say(&p, &to, "(b: &Box, buf: &[u8], ext: [u32]) -> u32 {\n  b.v = ext\n")
+    say(&p, &to, if via_wrapper then "  close_box(b = &b, buf = buf)\n" else "  drop_box(b = &b)\n")
+    if p.allow_e019 {
+      say(&p, &to, "  return ext[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return 0\n}\n")
+    }
+  } else if which == 1 {
+    let on_pool = d.is_so(45)
+    use_helper(&p, need_box | need_box_field | (if on_pool then need_box_fill else 0), imp_arenas | imp_lists)
+    say(&p, &to, "(b: &Box, ext: [u32]) -> u32 {\n")
+    if on_pool {
+      say(&p, &to, "  drop_pool(b = &b)\n")
+    } else {
+      say(&p, &to, "  b.v = ext\n  drop_v(b = &b)\n")
+    }
+    if p.allow_e019 {
+      say(&p, &to, "  return b.v[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return b.w[0] else 0\n}\n")
+    }
+  } else if which == 2 {
+    use_helper(&p, need_box | need_box_fill, imp_arenas | imp_lists)
+    if p.allow_e019 and d.is_so(50) {
+      // Read through callee taking `&Box` (M30).
+      say(&p, &to, "(b: &Box) -> u32 {\n  b.pool.reset(0)\n  return peek_box(b = &b)")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "(b: &Box) -> u32 {\n  b.pool.reset(0)\n  let got = get_v(b = &b)\n")
+      if p.allow_e019 {
+        say(&p, &to, "  return got[0] else 0")
+        mark_e019(&p, &to)
+        say(&p, &to, "\n}\n")
+      } else {
+        say(&p, &to, "  return length(got)\n}\n")
+      }
+    }
+  } else if which == 3 {
+    // Aliased parameters (`Twins`, M31): same Pair twice vs distinct Pairs.
+    use_helper(&p, need_pair | need_box_two, imp_arenas)
+    say(&p, &to, "(p0: &Pair, p1: &Pair, a: &Arenas.Arena) -> u32 {\n")
+    if p.allow_e019 {
+      say(&p, &to, "  let got = alias_swap(p = &p0, q = &p0, a = &a)\n  a.reset(0)\n  return got[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  let got = alias_swap(p = &p0, q = &p1, a = &a)\n  a.reset(0)\n  return got[0] else 0\n}\n")
+    }
+  } else if which == 4 {
+    // Sibling alternative (M34): put into chosen of three boxes, close and clear it, read all three after.
+    use_helper(&p, need_box | need_box_clear, imp_arenas | imp_lists | imp_supplies)
+    say(&p, &to, "(t: &Three, ext: [u32], c1: bool) -> u64 {\n")
+    say(&p, &to, "  let chosen = if c1 then &t.a else if t.pick then &t.b else &t.c\n")
+    say(&p, &to, "  put_box(b = &chosen, ext = ext)\n  let n = see_box(b = &chosen)\n  close_clear(b = &chosen)\n")
+    say(&p, &to, "  return wrap(n + see_box(b = &t.a) + see_box(b = &t.b) + see_box(b = &t.c))\n}\n")
+  } else if which == 5 {
+    use_helper(&p, need_pair, 0)
+    say(&p, &to, "(p: &Pair) -> u32 {\n  drop_x(p = &p)\n")
+    if p.allow_e019 {
+      say(&p, &to, "  return p.y[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return 0\n}\n")
+    }
+  } else if which == 6 {
+    use_helper(&p, need_box, imp_arenas | imp_growable | imp_lists)
+    say(&p, &to, "(b: &Box) -> u32 {\n  let view = b.l.used()\n")
+    say(&p, &to, "  Growable.free(of = &b.l, from = &b.pool.source)\n")
+    if p.allow_e019 {
+      say(&p, &to, "  return view[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return 0\n}\n")
+    }
+  } else {
+    // Known-argument side (M32): `keep = false` clears `b.v` so reading `b.v` after reset is valid.
+    use_helper(&p, need_box | need_box_fill | need_maybe_end, imp_arenas | imp_lists)
+    say(&p, &to, "(b: &Box) -> u32 {\n  b.pool.reset(0)\n  clear_if(b = &b, keep = false)\n  return b.v[0] else 0\n}\n")
+  }
+}
+
+positional fn draw_flow_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let which = d.below(5)
+  if which == 0 {
+    use_helper(&p, need_loop_list, imp_growable | imp_lists | imp_memory)
+    say(&p, &to, "\nfn check_refill(b: &LoopList, n: u32) {\n")
+    say(&p, &to, "  for _ in 0..n {\n    Growable.free(of = &b.l, from = &b.s)\n")
+    say(&p, &to, "    for _ in 0..n { let _ = Growable.push(to = &b.l, item = 1, from = &b.s) }\n  }\n}\n")
+  } else if which == 1 and p.knobs.holders {
+    use_helper(&p, need_pair, 0)
+    let in_loop = d.is_so(60)
+    say(&p, &to, "\nfn check_shown_join(p: &Pair, flag: bool, n: u32) -> u32 {\n")
+    say(&p, &to, if in_loop then "  for _ in 0..n { drop_x(p = &p) }\n" else "  if flag { drop_x(p = &p) }\n")
+    if p.allow_e019 {
+      say(&p, &to, "  return p.y[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return 0\n}\n")
+    }
+  } else if which == 2 and p.knobs.holders {
+    // Join of `spent` across loop back-edge (M2, M6, M12).
+    use_helper(&p, need_box | need_box_fill, imp_arenas | imp_lists)
+    say(&p, &to, "\nfn check_spent_join(b: &Box, n: u32) -> u32 {\n")
+    say(&p, &to, "  for _ in 0..n { b.pool.reset(0) }\n")
+    if p.allow_e019 {
+      say(&p, &to, "  return b.v[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return 0\n}\n")
+    }
+  } else if which == 3 {
+    say(&p, &to, "\nfn check_loop_buf(n: u32) -> u32 {\n  var prev: [u32] = []\n  var sum: u32 = 0\n")
+    say(&p, &to, "  for _ in 0..n {\n")
+    if p.allow_e019 {
+      say(&p, &to, "    sum = wrap(sum + (prev[0] else 0))")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n    let buf = stack([u32; 4])\n    prev = buf\n")
+    } else {
+      say(&p, &to, "    let buf = stack([u32; 4])\n    sum = wrap(sum + buf[0])\n")
+    }
+    say(&p, &to, "  }\n  return sum\n}\n")
+  } else if p.knobs.holders {
+    // Repeated condition splitting across two structs (M44): k == 0 picks `b0`, k > 0 resets `one`.
+    use_helper(&p, need_box | need_box_fill, imp_arenas | imp_lists)
+    say(&p, &to, "\nfn check_correlated(b0: &Box, b1: &Box) -> u32 {\n  fill_box(b = &b0)\n  let first = b0.v\n")
+    say(&p, &to, "  for k in 0..3u32 {\n    let one = if k == 0 then &b0 else &b1\n    if k > 0 { one.pool.reset(0) }\n  }\n")
+    say(&p, &to, "  return first[0] else 0\n}\n")
+  } else {
+    p.imports = p.imports | imp_arenas
+    say(&p, &to, "\nfn check_correlated(a: &Arenas.Arena, flag: bool) -> u32 {\n")
+    say(&p, &to, "  let v = room([u32; 4], &a.source) else { return 0 }\n")
+    say(&p, &to, "  if flag { a.reset(0) }\n  if not flag { return v[0] }\n  return 1\n}\n")
+  }
+}
+
+positional fn draw_block_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), id: u32) {
+  let which = d.below(10)
+  say(&p, &to, "\nfn check_block_")
+  num(&p, &to, id)
+  if which == 0 {
+    use_helper(&p, need_take_one | need_run_end, imp_arenas)
+    say(&p, &to, "(a: &Arenas.Arena) -> u32 {\n  let v = take_one(a = &a)\n  var got: u32 = 0\n")
+    say(&p, &to, "  run_then_end(a = &a, do = () { got = v[0] else 0 })\n  return got\n}\n")
+  } else if which == 1 {
+    use_helper(&p, need_box | need_run_grow, imp_arenas | imp_heaps | imp_lists)
+    say(&p, &to, "(h: &Heaps.Heap, flag: bool) -> u32 {\n  let b = stack(Box)\n")
+    say(&p, &to, "  b.mv = room([u32; 1], &h.source) else { return 0 }\n")
+    say(&p, &to, "  run_then_grow(b = &b, h = &h, want = () { flag })\n  return b.mv[0] else 0\n}\n")
+  } else if which == 2 {
+    use_helper(&p, need_take_one | need_run_once, imp_arenas)
+    say(&p, &to, "(a: &Arenas.Arena, fresh: [u32]) -> u32 {\n  var v = take_one(a = &a)\n  a.reset(0)\n")
+    say(&p, &to, "  run_once(do = () { v = fresh })\n  return v[0] else 0\n}\n")
+  } else if which == 3 {
+    let twice = p.allow_e019 and d.is_so(55)
+    use_helper(&p, need_take_one | (if twice then need_run_twice else need_run_once), imp_arenas)
+    say(&p, &to, "(a: &Arenas.Arena) -> u32 {\n  let v = take_one(a = &a)\n  var got: u32 = 0\n")
+    if twice {
+      say(&p, &to, "  run_twice(do = () {\n    got = v[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n    a.reset(0)\n  })\n")
+    } else {
+      say(&p, &to, "  run_once(do = () {\n    got = v[0] else 0\n    a.reset(0)\n  })\n")
+    }
+    say(&p, &to, "  return got\n}\n")
+  } else if which == 4 {
+    use_helper(&p, need_box | need_take_one | need_run_put, imp_arenas | imp_lists)
+    say(&p, &to, "(a: &Arenas.Arena, b: &Box) -> u32 {\n  b.v = take_one(a = &a)\n  var seen: [u32] = []\n")
+    say(&p, &to, "  run_put(b = &b, do = () {\n    seen = b.v\n    b.v\n  })\n  a.reset(0)\n")
+    if p.allow_e019 {
+      say(&p, &to, "  return seen[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return 0\n}\n")
+    }
+  } else if which == 5 {
+    use_helper(&p, need_box | need_take_one | need_held, imp_arenas | imp_lists)
+    say(&p, &to, "(a: &Arenas.Arena, b: &Box) -> u32 {\n")
+    if p.allow_e019 {
+      say(&p, &to, "  return held(b = &b, do = () { a.reset(0) b.v = take_one(a = &a) })")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return held(b = &b, do = () { b.v = take_one(a = &a) })\n}\n")
+    }
+  } else if which == 6 {
+    use_helper(&p, need_take_one | need_call_read, imp_arenas)
+    say(&p, &to, "(a: &Arenas.Arena) -> u32 {\n  let v = take_one(a = &a)\n")
+    if p.allow_e019 {
+      say(&p, &to, "  return call_then_read(v = v, do = () { a.reset(0) })")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return call_then_read(v = v, do = () { })\n}\n")
+    }
+  } else if which == 7 {
+    use_helper(&p, need_box | need_take_one | need_restores, imp_arenas | imp_lists)
+    say(&p, &to, "(a: &Arenas.Arena) -> u32 {\n  let b = stack(Box)\n  b.v = take_one(a = &a)\n")
+    say(&p, &to, "  restores(b = &b, do = () {\n    b.v = []\n")
+    if p.allow_e019 {
+      say(&p, &to, "    a.reset(0)\n  })\n  return b.v[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  })\n  return b.v[0] else 0\n}\n")
+    }
+  } else if which == 8 {
+    use_helper(&p, need_box | need_take_one | need_keeps_first, imp_arenas | imp_lists)
+    say(&p, &to, "(a: &Arenas.Arena) -> u32 {\n  let b = stack(Box)\n  b.v = take_one(a = &a)\n")
+    if p.allow_e019 {
+      say(&p, &to, "  keeps_first(a = &a, b = &b, do = (v) { v })\n  return b.w[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  var got: u32 = 0\n  keeps_first(a = &a, b = &b, do = (v) {\n    got = v[0] else 0\n    []\n  })\n")
+      say(&p, &to, "  return got\n}\n")
+    }
+  } else {
+    use_helper(&p, need_box | need_take_one | need_lends_two, imp_arenas | imp_lists)
+    say(&p, &to, "(a: &Arenas.Arena, b: &Box) -> u32 {\n  b.v = take_one(a = &a)\n  var seen: [u32] = []\n")
+    say(&p, &to, "  var got: u32 = 0\n  lends_two(a = &a, b = &b, do = (v) {\n    got = v[0] else 0\n    seen = v\n  })\n")
+    say(&p, &to, "  return wrap(got + (seen[0] else 0))\n}\n")
+  }
+}
+
+// RHS-releasing write (M41) or late-read call (M27).
+positional fn draw_rhs_late_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  if d.is_so(50) {
+    use_helper(&p, need_end_and_val, imp_arenas)
+    say(&p, &to, "\nfn check_rhs(a: &Arenas.Arena) -> u32 {\n  let z = room([u32; 4], &a.source) else { return 0 }\n")
+    say(&p, &to, "  z[0] = end_and_val(a = &a)")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n  return 1\n}\n")
+  } else {
+    use_helper(&p, need_end_and_peek, imp_arenas)
+    say(&p, &to, "\nfn check_late(a: &Arenas.Arena) -> u32 {\n  let z = room([u32; 4], &a.source) else { return 0 }\n")
+    say(&p, &to, "  return end_and_peek(a = &a, v = z)")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  }
+}
+
+positional fn draw_silent_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  use_helper(&p, need_silent, imp_memory)
+  let which = d.below(3)
+  say(&p, &to, "\nfn check_silent(sp: &SilentPool) {\n")
+  if which == 0 {
+    say(&p, &to, "  sp.source = Memory.Source(take = address(fake_take), resize = address(fake_resize), of = address(sp))")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  } else if which == 1 {
+    say(&p, &to, "  sp.source.take = address(fake_take)\n  sp.source.resize = address(fake_resize)")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  } else {
+    say(
+      &p,
+      &to,
+      "  sp.source = Memory.Source(take = address(fake_take), resize = address(fake_resize), of = address(sp), frees = true)",
+    )
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  }
+}
+
+positional fn draw_reserve_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_pages | imp_reserves
+  say(&p, &to, "\nfn check_reserve(sys: &Pages.System) -> u32 {\n  let r = stack(Reserves.Reserve)\n")
+  say(&p, &to, "  if not r.open(by = &sys, long = Pages.step) { return 0 }\n")
+  if p.allow_e019 and d.is_so(50) {
+    p.imports = p.imports | imp_supplies
+    say(&p, &to, "  let sup = stack(Supplies.Supply)\n  sup.open(&r.source)\n  let w: &[u32] = sup.zeros(4)\n")
+    say(&p, &to, "  r.reset()\n  let x = w[0] else 0")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n  r.close()\n  return x\n}\n")
+  } else {
+    say(&p, &to, "  r.reset()\n  let v = room([u32; 4], &r.source) else {\n    r.close()\n    return 0\n  }\n")
+    say(&p, &to, "  v[0] = 7\n  let x = v[0]\n  r.close()\n  return x\n}\n")
+  }
+}
+
+positional fn draw_supply_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let _ = d.is_so(50)
+  p.imports = p.imports | imp_arenas | imp_heaps | imp_lists | imp_supplies
+  say(&p, &to, "\nfn check_supply_arena(sb: &SupplyBox) -> u32 {\n")
+  say(&p, &to, "  sb.s.open(&sb.arena.source)\n  let v = sb.l.used()\n")
+  say(&p, &to, "  more_s(s = &sb.s, l = &sb.l)\n  return v[0] else 0\n}\n")
 }
