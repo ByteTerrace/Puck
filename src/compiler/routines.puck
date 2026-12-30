@@ -83,7 +83,7 @@ const signed_end: [[u8]] = [
 ]
 
 // rsi:rdi as a floating point number in xmm0. One rounding: the top 39 bits or more as a word, its last bit standing for
-// every bit below, then a power of two.
+// every bit below, then a power of two. The bits are left in eax too, the result register that a caller reads.
 const float_unsigned: [[u8]] = [
   "xorps xmm0, xmm0",
   "test rsi, rsi",
@@ -116,6 +116,7 @@ const float_unsigned: [[u8]] = [
   "js half",
   "cvtsi2ss xmm0, rcx",
   "mulss xmm0, xmm1",
+  "movd eax, xmm0",
   "ret",
   "half:",
   // The conversion takes a sign, so that a word with its top bit goes through half of itself.
@@ -126,6 +127,7 @@ const float_unsigned: [[u8]] = [
   "cvtsi2ss xmm0, rcx",
   "addss xmm0, xmm0",
   "mulss xmm0, xmm1",
+  "movd eax, xmm0",
   "ret",
 ]
 const float_size: [[u8]] = [
@@ -141,6 +143,7 @@ const float_sign: [[u8]] = [
   "and ebx, 0x80000000",
   "xor ecx, ebx",
   "movd xmm0, ecx",
+  "mov eax, ecx",
 ]
 
 // rsi:rdi divided by rcx:rdx, which is not zero, without signs. A divisor of one word takes one or two divisions of the
@@ -478,3 +481,17 @@ fn is_whole(name: [u8]) -> bool {
 
 // Every line is an instruction, and every jump leads somewhere.
 property(nth: u32 in 0..length(names)) { is_whole(name = names[nth]) }
+
+// A `float32` of two words, rounded once, ties to even. The caller of a routine reads the result register, so the bits
+// have to stand there.
+positional fn of_pair(high: u64, low: u64) -> u32 { return raw(float32((u128(high) << 64) | u128(low))) }
+positional fn of_signed_pair(high: u64, low: u64) -> u32 {
+  return raw(float32(wrap(i128((u128(high) << 64) | u128(low)))))
+}
+
+example {
+  of_pair(0, 2) == 0x40000000 and of_pair(1, 0) == 0x5F800000
+  of_pair(0, 0x8000008000000000) == 0x5F000000 and of_pair(0, 0x8000008000000001) == 0x5F000001
+  of_pair(1, 0x10000000000) == 0x5F800000 and of_pair(1, 0x10000000001) == 0x5F800001
+  of_signed_pair(0, 2) == 0x40000000 and of_signed_pair(greatest(u64), greatest(u64)) == 0xBF800000
+}

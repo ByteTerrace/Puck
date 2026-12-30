@@ -3,7 +3,7 @@
 /// helpers of the web, which are made of whole numbers too.
 ///
 /// The words that a routine takes lie in `x0` and the registers after it, in the order of its operands, and those that
-/// it gives lie there too. A `float32` comes back in `v0`. A routine may change every register that a call may change
+/// it gives lie there too, a `float32` as its bits in `w0`. A routine may change every register that a call may change
 /// (`spec/arm64.md` §2).
 module Arm64Routines
 import ArmEncode
@@ -486,9 +486,11 @@ export positional fn note(w: &Arm64Moves.Work, name: [u8]) -> u32? {
     return_now(&w)
   } else if name == "wide float32_u128" {
     float(&w)
+    w.i(fmov_ws, "dn", [0, 0])
     return_now(&w)
   } else if name == "wide float32_i128" {
     float_signed(&w)
+    w.i(fmov_ws, "dn", [0, 0])
     return_now(&w)
   } else {
     return none
