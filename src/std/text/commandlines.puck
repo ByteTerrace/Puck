@@ -795,23 +795,35 @@ export positional fn write_option(option: Option, to: &Texts.Writer) {
   to.write("\n")
 }
 
-/// Writes the help of the options of [command] into [to], each with what its rules and notes say of it.
+/// Writes the help of the options of [command] into [to], each with what its rules and notes say of it. A rule that one
+/// option [Relation.needs] another is said of the first. One that two exclude each other is said of both.
 export positional fn write_options(command: Command, to: &Texts.Writer) {
-  for option in command.options {
-    write_option(option, &to)
-    for rule in command.rules {
-      if rule.option != option.name { continue }
-      to.write(if rule.relation == .needs then "      Requires " else "      Not with ")
-      to.write(rule.other)
-      to.write(".\n")
-    }
-    for note in command.notes {
-      if note.option != option.name { continue }
-      to.write("      ")
-      to.write(note.says)
-      to.write("\n")
+  for option in command.options { write_ruled(command, option, &to) }
+}
+
+// Writes the help of [option] and below it what the rules and notes of [command] say of it.
+positional fn write_ruled(command: Command, option: Option, to: &Texts.Writer) {
+  write_option(option, &to)
+  for rule in command.rules {
+    if rule.option == option.name {
+      write_rule(rule.relation, rule.other, &to)
+    } else if rule.relation == .excludes and rule.other == option.name {
+      write_rule(.excludes, rule.option, &to)
     }
   }
+  for note in command.notes {
+    if note.option != option.name { continue }
+    to.write("      ")
+    to.write(note.says)
+    to.write("\n")
+  }
+}
+
+// Writes what an option has to do with the option [other].
+positional fn write_rule(relation: Relation, other: [u8], to: &Texts.Writer) {
+  to.write(if relation == .needs then "      Requires " else "      Not with ")
+  to.write(other)
+  to.write(".\n")
 }
 
 /// Writes how [command] of [program] is called, what it does and its details into [to].
@@ -835,11 +847,11 @@ export positional fn write_head(program: [u8], command: Command, to: &Texts.Writ
   }
 }
 
-// Writes the options that every command takes, and how a value is given.
-positional fn write_shared(shared: [Option], to: &Texts.Writer) {
+// Writes the options that every command takes, each with what [command] says of it, and how a value is given.
+positional fn write_shared(command: Command, shared: [Option], to: &Texts.Writer) {
   if length(shared) != 0 {
     to.write("Options for every command\n")
-    for option in shared { write_option(option, &to) }
+    for option in shared { write_ruled(command, option, &to) }
   }
   to.write(how_to_give)
 }
@@ -848,7 +860,7 @@ positional fn write_shared(shared: [Option], to: &Texts.Writer) {
 export positional fn write_help(program: [u8], command: Command, shared: [Option], to: &Texts.Writer) {
   write_head(program, command, &to)
   write_options(command, &to)
-  write_shared(shared, &to)
+  write_shared(command, shared, &to)
 }
 
 /// Writes the help of [line] into [to]: each command with its operands and summary, and the options of every command.
@@ -865,7 +877,7 @@ export positional fn write_line(line: CommandLine, to: &Texts.Writer) {
     to.write(command.summary)
     to.write("\n")
   }
-  write_shared(line.shared, &to)
+  write_shared(Command(), line.shared, &to)
 }
 
 /// Writes the help of the command [name] of [line] into [to], or that of the program if no command has that name. Give
@@ -878,6 +890,28 @@ export positional fn write_line_help(line: CommandLine, name: [u8], to: &Texts.W
     }
   }
   write_line(line, &to)
+}
+
+// The whole help of a command says each rule where it holds: of a shared option too, and of both that exclude.
+fn says_rules() -> bool {
+  let command = stack(Command(
+    name = "c",
+    summary = "Do.",
+    options = [Option(name = "--a", says = "A."), Option(name = "--b", says = "B.")],
+    rules = [
+      Rule(option = "--a", other = "--b", relation = .excludes),
+      Rule(option = "--a", other = "--s"),
+      Rule(option = "--b", other = "--s", relation = .excludes)
+    ],
+  ))
+  let page = stack(Texts.Writer(to = stack([u8; 400])))
+  write_help("p", command, [Option(name = "--s", says = "S.")], &page)
+  let text = page.written() else { return false }
+  return text == "p c\n  Do.\n  --a\n      A.\n      Not with --b.\n      Requires --s.\n  --b\n      B.\n      Not with --a.\n      Not with --s.\nOptions for every command\n  --s\n      S.\n      Not with --b.\nA value stands behind its option and a space. -h or --help shows help.\n"
+}
+
+example {
+  says_rules()
 }
 
 // ---- Trials
