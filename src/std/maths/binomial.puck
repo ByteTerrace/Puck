@@ -1,6 +1,6 @@
 /// Estimates a success probability from independent trials with the same probability of success. Use [interval] for a
-/// fixed sample size, [without_a_miss] to choose that size before testing and [fisher] to compare two groups. Stopping
-/// when a result looks significant can invalidate the confidence level.
+/// fixed sample size, [successes_needed] to choose that size before testing and [fisher] to compare two groups.
+/// Stopping when a result looks significant can invalidate the confidence level.
 module Binomial
 import BigWords
 import Bits
@@ -9,7 +9,7 @@ import Views
 /// Units per whole probability for both rates and confidence levels.
 export const million: u32 = 1000000
 /// Confidence level for 95% intervals, in millionths.
-export const usual: u32 = 950000
+export const percent_95: u32 = 950000
 /// Maximum number of trials in one interval or a run without a miss.
 export const most_trials: u32 = 100000
 
@@ -67,10 +67,10 @@ positional fn lower(n: u32 in 1..=most_trials, k: u32, alpha: u32 in 1..million)
 }
 
 /// Returns a two-sided Clopper–Pearson interval for [hits] successes in [trials] trials (Biometrika 26, 1934).
-/// [confidence] is in millionths, for example [usual] for 95%. Inverts the exact binomial tails with half the error
-/// probability at each end. Each endpoint rounds outward by at most two millionths. Zero successes sets the lower limit
-/// to zero and no misses sets the upper limit to one. Returns `none` for zero or more than [most_trials] trials, too
-/// many successes or confidence outside (0, 1).
+/// [confidence] is in millionths, for example [percent_95] for 95%. Inverts the exact binomial tails with half the
+/// error probability at each end. Each endpoint rounds outward by at most two millionths. Zero successes sets the lower
+/// limit to zero and no misses sets the upper limit to one. Returns `none` for zero or more than [most_trials] trials,
+/// too many successes or confidence outside (0, 1).
 export fn interval(hits: u32, trials: u32, confidence: u32) -> Interval? {
   if trials == 0 or trials > most_trials or hits > trials or confidence == 0 or confidence >= million { return none }
   let alpha = million - confidence
@@ -80,13 +80,18 @@ export fn interval(hits: u32, trials: u32, confidence: u32) -> Interval? {
 // Clopper and Pearson, 1934, 95% limits for ten observations, refined to millionths.
 // For 0/10 the exact upper endpoint is 1 - (1/40)^(1/10).
 example {
-  interval(hits = 0, trials = 10, confidence = usual) == Interval(low = 0, high = 308498)
-  interval(hits = 10, trials = 10, confidence = usual) == Interval(low = 691502, high = million)
-  interval(hits = 5, trials = 10, confidence = usual) == Interval(low = 187086, high = 812914)
+  most_trials == 100000
+  interval(hits = 0, trials = 10, confidence = percent_95) == Interval(low = 0, high = 308498)
+  interval(hits = 10, trials = 10, confidence = percent_95) == Interval(low = 691502, high = million)
+  interval(hits = 5, trials = 10, confidence = percent_95) == Interval(low = 187086, high = 812914)
   interval(hits = 1, trials = 1, confidence = 990000) == Interval(low = 5000, high = million)
-  interval(hits = 0, trials = 0, confidence = usual) == none
-  interval(hits = 2, trials = 1, confidence = usual) == none
-  interval(hits = 0, trials = most_trials + 1, confidence = usual) == none
+  // Low confidence puts the mode at k = 3, exercising the reversed half across the threshold.
+  interval(hits = 3, trials = 3, confidence = 100000) == Interval(low = 766309, high = million)
+  // Exact grid tie: P(X >= 2 | 0.5) = 0.25 = alpha / 2 widens outward by one grid step.
+  interval(hits = 2, trials = 2, confidence = 500000) == Interval(low = 499999, high = million)
+  interval(hits = 0, trials = 0, confidence = percent_95) == none
+  interval(hits = 2, trials = 1, confidence = percent_95) == none
+  interval(hits = 0, trials = most_trials + 1, confidence = percent_95) == none
   interval(hits = 1, trials = 2, confidence = 0) == none
   interval(hits = 1, trials = 2, confidence = million) == none
 }
@@ -96,7 +101,7 @@ example {
 example {
   for n: u32 in 1..=3 {
     for k: u32 in 1..=n {
-      let found = interval(hits = k, trials = n, confidence = usual) else { return false }
+      let found = interval(hits = k, trials = n, confidence = percent_95) else { return false }
       for step: u32 in 0..=1 {
         let p = found.low + 2 * step
         var tail: u128 = 0
@@ -115,14 +120,15 @@ example {
 }
 
 // The blocks kind in tools/fuzz found a missed read in two of 1,500 programs.
-// The all-clear case at the sample limit still allows about 37 finds per million.
+// The all-clear case at the sample limit still allows about 37 finds per million, and one hit still rounds low to 0.
 example {
-  let blocks = interval(hits = 2, trials = 1500, confidence = usual) else { return false }
+  let blocks = interval(hits = 2, trials = 1500, confidence = percent_95) else { return false }
   blocks.low == 161 and blocks.high > 4800 and blocks.high < 4820
-  interval(hits = 0, trials = most_trials, confidence = usual) == Interval(low = 0, high = 37)
+  interval(hits = 0, trials = most_trials, confidence = percent_95) == Interval(low = 0, high = 37)
+  interval(hits = 1, trials = most_trials, confidence = percent_95) == Interval(low = 0, high = 56)
 }
 
-workload finds(hits: u32 in 0..=10) { interval(hits = hits, trials = 3000, confidence = usual) }
+workload finds(hits: u32 in 0..=10) { interval(hits = hits, trials = 3000, confidence = percent_95) }
 
 const scale: u128 = 1000000000000000000000000000000
 
@@ -130,7 +136,7 @@ const scale: u128 = 1000000000000000000000000000000
 /// [confidence]. Both inputs use millionths. For example, 59 of 59 supports 95% at 95% confidence. Fix the count in
 /// advance and require every trial to succeed. Returns `none` for a rate above one, confidence outside (0, 1), more
 /// than [most_trials] trials (including certainty of success), or if rounding prevents proof of the minimum.
-export fn without_a_miss(rate: u32, confidence: u32) -> u32? {
+export fn successes_needed(rate: u32, confidence: u32) -> u32? {
   if rate >= million or confidence == 0 or confidence >= million { return none }
   // Enclose rate^n. The endpoints differ by at most n units of 10^-30.
   let limit = (scale / million) * (million - confidence)
@@ -146,16 +152,18 @@ export fn without_a_miss(rate: u32, confidence: u32) -> u32? {
 }
 
 example {
-  without_a_miss(rate = 950000, confidence = usual) == 59
-  without_a_miss(rate = 990000, confidence = usual) == 299
-  without_a_miss(rate = 999000, confidence = usual) == 2995
-  without_a_miss(rate = 500000, confidence = 875000) == 3
-  without_a_miss(rate = 0, confidence = usual) == 1
-  without_a_miss(rate = million, confidence = usual) == none
-  without_a_miss(rate = 1, confidence = 0) == none
+  successes_needed(rate = 950000, confidence = percent_95) == 59
+  successes_needed(rate = 990000, confidence = percent_95) == 299
+  successes_needed(rate = 999000, confidence = percent_95) == 2995
+  successes_needed(rate = 500000, confidence = 875000) == 3
+  successes_needed(rate = 500000, confidence = 984375) == 6
+  successes_needed(rate = 0, confidence = percent_95) == 1
+  successes_needed(rate = million, confidence = percent_95) == none
+  successes_needed(rate = 1, confidence = 0) == none
+  successes_needed(rate = 0, confidence = million) == none
 }
 
-workload(rate: u32 in 950000..=999000) { without_a_miss(rate = rate, confidence = usual) }
+workload(rate: u32 in 950000..=999000) { successes_needed(rate = rate, confidence = percent_95) }
 
 /// Maximum total number of observations in both groups of [fisher].
 export const most_combined: u32 = 16000
@@ -168,16 +176,22 @@ positional fn advance(weight: &[u64], times: u64, over: u64 in 1..) -> bool {
 }
 
 // Multiply by C(n,k) via C(n,i) / C(n,i-1).
-positional fn choose(weight: &[u64], n: u32, k: u32) -> bool {
-  if k > n { return false }
+positional fn choose(weight: &[u64], n: u32 in 1..=most_combined, k: u32) -> bool where k <= n {
   for i in 1..=min(k, n - k) { if not advance(weight, n - i + 1, i) { return false } }
   return true
 }
 
 // Move a success from group B to group A until one of their cells empties. At each step compare
 // C(a,x) C(b,y) with the original count. Exchanging the groups visits the other side of the table.
-positional fn tables(a: u32, x: u32, b: u32, y: u32, seen: [u64], tail: &[u64], all: &[u64]) -> bool {
-  if a > most_combined or b > most_combined or x > a or y > b or length(seen) > BigWords.most_words { return false }
+positional fn tables(
+  a: u32 in 1..=most_combined,
+  x: u32,
+  b: u32 in 1..=most_combined,
+  y: u32,
+  seen: [u64],
+  tail: &[u64],
+  all: &[u64],
+) -> bool where x <= a and y <= b and length(seen) <= BigWords.most_words {
   let w = stack([u64; BigWords.most_words])[0..length(seen)]
   Views.copy_items(to = w, from = seen)
   for i in 0..min(a - x, y) {
@@ -192,7 +206,7 @@ positional fn tables(a: u32, x: u32, b: u32, y: u32, seen: [u64], tail: &[u64], 
 }
 
 /// Returns Fisher's two-sided exact p-value for [hits_a] of [trials_a] versus [hits_b] of [trials_b]. With both margins
-/// fixed, count all tables as likely as the observed table or less likely under equal rates. Rounds up to the next
+/// fixed, counts all tables as likely as the observed table or less likely under equal rates. Rounds up to the next
 /// `unit64` step when necessary, so even a tiny probability stays positive. Use the result like `Samples.chance` with
 /// `Samples.certain` for multiple comparisons. Returns `none` for an empty group, too many hits or more than
 /// [most_combined] observations in total.
@@ -223,13 +237,22 @@ export fn fisher(hits_a: u32, trials_a: u32, hits_b: u32, trials_b: u32) -> unit
 // Fisher, The Design of Experiments (1935), the lady tasting tea. Both perfect classifications
 // in opposite directions count, two of 70. With three correct in each group, 34 of 70 count.
 example {
+  most_combined == 16000
   let perfect = fisher(hits_a = 4, trials_a = 4, hits_b = 0, trials_b = 4) else { return false }
   raw(perfect) == ((1i64 << Bits.unit64_fraction) + 34) / 35
   let three = fisher(hits_a = 3, trials_a = 4, hits_b = 1, trials_b = 4) else { return false }
   raw(three) == ((17i128 << Bits.unit64_fraction) + 34) / 35
+  // Asymmetric tie below the mode: counts are 20, 165, 330, 165 out of C(17, 3) = 680.
+  let tied = fisher(hits_a = 1, trials_a = 11, hits_b = 2, trials_b = 6) else { return false }
+  raw(tied) == ((35i128 << Bits.unit64_fraction) + 67) / 68
+  fisher(hits_a = 3, trials_a = 11, hits_b = 0, trials_b = 6) == tied
+  fisher(hits_a = 1, trials_a = 1, hits_b = 0, trials_b = 1) == 1
   fisher(hits_a = 0, trials_a = 7, hits_b = 0, trials_b = 10) == 1
   fisher(hits_a = 1, trials_a = 0, hits_b = 1, trials_b = 3) == none
+  fisher(hits_a = 0, trials_a = 3, hits_b = 0, trials_b = 0) == none
   fisher(hits_a = 0, trials_a = most_combined, hits_b = 0, trials_b = 1) == none
+  let limit = fisher(hits_a = 0, trials_a = 8001, hits_b = 1, trials_b = 7999) else { return false }
+  raw(limit) == ((7999i128 << Bits.unit64_fraction) + 15999) / 16000
   let small = fisher(hits_a = 40, trials_a = 40, hits_b = 0, trials_b = 40) else { return false }
   raw(small) == 1
 }

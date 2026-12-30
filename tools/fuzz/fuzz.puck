@@ -463,7 +463,7 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
   }
   if sample and not m.room.short {
     let trials = sat(end - first)
-    let rate = Binomial.interval(hits = wrong, trials = trials, confidence = Binomial.usual) else {
+    let rate = Binomial.interval(hits = wrong, trials = trials, confidence = Binomial.percent_95) else {
       Console.write_error("fuzz: cannot compute the find rate\n")
       return 2
     }
