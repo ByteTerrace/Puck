@@ -1,6 +1,9 @@
 /// A `Json.Value` is bytes of a text. What it is asked, and what is made of it, is what a reader of that text saw.
 module JsonValues
+import Arenas
 import Json
+import JsonRooms
+import Supplies
 
 struct In { v: Json.Value }
 
@@ -27,4 +30,36 @@ example {
 example {
   let v = Json.look("[\"0123456789012345678901234567890123456789012345678901234567890123456789\" /* ] */, 2]")
   v.element(1).whole() == 2 and v.written_as() == v.text
+}
+
+struct Out { v: Json.Value id: u32 = 7 }
+
+// Whether [text] goes out as a value, and the fault where it does not.
+positional fn written(text: [u8], to: &[u8]) -> Json.Fault {
+  let w = stack(Json.Writer(to = &to))
+  if not w.write(Out(v = Json.look(text))) { return w.fault }
+  return .none
+}
+
+// What the writer makes, the reader takes: bytes that are no such value are a fault.
+example {
+  let room = stack([u8; 100])
+  written("{]", room) == .name and written("tru", room) == .no_value and written("truex", room) == .behind
+  written("12abc", room) == .behind and written("{\"a\":1,\"a\":2}", room) == .repeated
+  written("[1,2,]", room) == .trailing
+      and written("[1 /* */]", room) == .comma
+      and written("\"\\ud800\"", room) == .surrogate
+  written("{\"a\":[1,\"x\",null]}", room) == .none and written(" 12", room) == .none and written("", room) == .none
+}
+
+// More names than the writer has room for is a fault, and `makes_room` gives the room for one more try.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let out = Out(v = Json.look("{\"a\":1,\"b\":2,\"c\":3}"))
+  let w = stack(Json.Writer(to = more.zeros(64), names = more.zeros(4)))
+  not w.write(out) and w.fault == .many
+  JsonRooms.makes_room(&w, &more) and w.write(out) and w.written() == "{\"v\":{\"a\":1,\"b\":2,\"c\":3},\"id\":7}"
 }

@@ -1550,6 +1550,10 @@ export struct Writer without == {
   deep: u32 = 0                 /// How many lists and objects are open, where there is an [indent].
   is_canonical: bool = false    /// Whether numbers are written as RFC 8785 asks for it.
   fault: Fault = .none          /// Why something could not be written at all, if so.
+  /// Room to compare the names in a [Value] that is written, as [Reader.names] has it. While it is empty that can be
+  /// [most_names] of them at once. JsonRooms gives as much as it takes.
+  names: &[u64] = []
+  unroomed: u64 = 0             /// How many bytes the values have whose names had no room.
 }
 
 /// Returns what was written, or `none` if it did not fit or something could not be written.
@@ -1566,6 +1570,7 @@ export positional fn clear(w: &Writer) {
   w.used = 0
   w.deep = 0
   w.fault = .none
+  w.unroomed = 0
 }
 
 /// Writes [piece] as it is at [at], and returns the place behind it. The pieces follow each other in the code that the
@@ -2630,12 +2635,25 @@ workload(key: u32) {
   put_key(&w, 0, false, key)
 }
 
-/// Writes [value] with the bytes that it has in its own text.
+/// Writes [value] with the bytes that it has in its own text, or `null` if it is not there. They are checked first, as
+/// a [Reader] that allows nothing checks them, so what is written is taken again. Where it would not be, the writer
+/// gets the reader's [Fault] and nothing is written: for a text that is no JSON there, a remark, a comma behind the
+/// last one, half of a surrogate pair, a name twice, or more names at once than [Writer.names] has room to compare.
+/// That takes a pass over the value. Whoever knows that its bytes are sound can [put] what [written_as] gives.
 export positional fn put_value(w: &Writer, at: u64, value: Value) -> u64 {
-  // Nobody looked at these, and they are not in the canonical form.
+  // These are not in the canonical form.
   if w.is_canonical { w.fault = .kind }
-  let bytes = written_as(value)
-  return put(&w, at, if bytes == "" then "null" else bytes)
+  if not is_there(value) { return put(&w, at, "null") }
+  let r = stack(Reader(text = value.text, most_deep = deepest, names = &w.names))
+  var end = pass(&r, value.at)
+  // A number or a word goes to the next byte that can follow a value.
+  if end != 0 and end != past_value(value.text, value.at) { end = stop(&r, .behind, end) }
+  if end == 0 {
+    if r.fault == .many { w.unroomed = sat(w.unroomed + length(written_as(value))) }
+    if w.fault == .none { w.fault = r.fault }
+    return at
+  }
+  return put(&w, at, value.text[value.at..end] else "")
 }
 
 workload(n: u32 in 0..=20, seed: u64) {

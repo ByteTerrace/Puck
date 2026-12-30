@@ -255,10 +255,20 @@ workload(is_canonical: bool) {
   writer(0, is_canonical, &more)
 }
 
-/// Gives [w] room that just fits what was written, if that did not fit. Returns whether it has to be written once more.
+/// Gives [w] room that just fits what was written, if that did not fit, and room for the names of a [Json.Value] that
+/// had more than it could compare. Returns whether it has to be written once more.
 export positional fn makes_room(w: &Json.Writer, more: &Supplies.Supply) -> bool {
-  if w.fault != .none or more.short or w.used <= length(w.to) { return false }
-  w.to = more.zeros(w.used)
+  if more.short { return false }
+  let unroomed = w.unroomed
+  if w.fault == .many and unroomed != 0 {
+    // A name has four bytes or more, each takes two words, and so does each of the objects that are open at once.
+    w.names = more.zeros(unroomed / 2 + 2 * u64(Json.deepest + 1))
+    // Nothing of those values was written.
+    w.to = more.zeros(sat(max(w.used, length(w.to)) + unroomed))
+  } else {
+    if w.fault != .none or w.used <= length(w.to) { return false }
+    w.to = more.zeros(w.used)
+  }
   w.clear()
   return not more.short
 }
