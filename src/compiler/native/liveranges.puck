@@ -382,3 +382,15 @@ example {
   find(&c, .x64, &room, &lives)
   not room.short and lives.is_live(id, points) and not lives.is_live(id, 3 * points + 1)
 }
+
+// Rewriting.tabled and Interners.find on x64 had one loop and two calls in 119 and 118 instructions.
+workload(more: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Lir.sample_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Lir.Code)
+  let _ = Lir.sample(&c, &room, more, true) else { return }
+  let lives = stack(Lives)
+  find(&c, .x64, &room, &lives)
+}

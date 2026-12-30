@@ -10,6 +10,7 @@
 ///
 /// Which registers there are, and in what order they are tried, the row of the processor says ([Chips]).
 module Allot
+import Arenas
 import BitWords
 import Chips
 import LiveRanges
@@ -346,6 +347,21 @@ export positional fn choose(
   if row.borrows { scan.relieve(&c, &lives, &room, &to, row) }
   if splits { scan.save(&c, &lives, &room, &to, row) }
   scan.lay(&c, &lives, &room, &to)
+}
+
+// Across 65 and 66 registers in Rewriting.tabled and Interners.find on x64, 3 and 6 read values got frame slots.
+workload(more: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Lir.sample_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Lir.Code)
+  let _ = Lir.sample(&c, &room, more, true) else { return }
+  let lives = stack(LiveRanges.Lives)
+  LiveRanges.find(&c, .x64, &room, &lives)
+  if room.short { return }
+  let homes = stack(Homes)
+  choose(&c, &lives, .x64, &room, &homes)
 }
 
 // ---- Registers to work in

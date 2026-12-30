@@ -476,6 +476,71 @@ export positional fn count_uses(
   }
 }
 
+/// Stack space for the sample and its passes through allocation and loop entry.
+export const sample_bytes: u32 = 1 << 17
+
+/// Builds a loop that updates fields of successive records, returning its bounds or `none` on shortage. Start with
+/// empty code. With [more], keep eleven words live across the calls instead of eight. With [trim], discard unused
+/// computations before the later passes see it.
+export positional fn sample(c: &Code, room: &Supplies.Supply, more: bool, trim: bool) -> Loop? {
+  // Each field gives one twice-read register. Of the base and the weights, five can survive the calls in
+  // registers on x86-64, leaving three or six in the frame.
+  let fields: u32 = 13
+  let weights = stack([Arg; 10])
+  let held: u32 = if more then 10 else 7
+  let word_bytes = size(u64)
+  let source = Arg.symbol(Address(at = 0))
+  let base = c.word(&room)
+  let _ = c.add(&room, Ins(op = .load), [base], [source, .absent])
+  for k in 0..held {
+    let weight = c.word(&room)
+    weights[k] = weight
+    let _ = c.add(&room, Ins(op = .load, disp = i32((k + 1) * word_bytes)), [weight], [source, .absent])
+  }
+  for target: u32 in 1..=2 {
+    let call = c.add_call(&room, Call(target = target)) else { return none }
+    let _ = c.add(&room, Ins(op = .call, clobber = .after, call = call), [], [])
+  }
+  let index = c.word(&room)
+  let _ = c.add(&room, Ins(op = .moves), [index], [number(0)])
+  let head = c.label()
+  let loop = c.open_loop(&room) else { return none }
+  c.bind(&room, head)
+  for k in 0..fields {
+    let offset = i32(k * word_bytes)
+    let value = c.word(&room)
+    let sum = c.word(&room)
+    let scaled = c.word(&room)
+    let result = c.word(&room)
+    let _ = c.add(&room, Ins(op = .load, disp = offset), [value], [base, index])
+    let _ = c.add(&room, Ins(op = .alu), [sum], [value, weights[k % held]])
+    let _ = c.add(&room, Ins(op = .multiply), [scaled], [sum, weights[(k + 1) % held]])
+    let skip = c.label()
+    c.compare(&room, 8, scaled, number(0))
+    c.jump_if(&room, .equal, skip)
+    let _ = c.add(&room, Ins(op = .alu), [result], [scaled, weights[(k + 2) % held]])
+    let _ = c.add(&room, Ins(op = .store, disp = offset), [], [base, index, result])
+    c.bind(&room, skip)
+  }
+  // Unused fields leave both the sum and the load that fed it dead.
+  let unused: u32 = if more then 1 else 2
+  for k in 0..unused {
+    let dead = c.word(&room)
+    let _ = c.add(&room, Ins(op = .load, disp = i32((fields + k) * word_bytes)), [dead], [base, index])
+    let _ = c.add(&room, Ins(op = .alu), [c.word(&room)], [dead, index])
+  }
+  let stride = (fields + unused) * word_bytes
+  let _ = c.add(&room, Ins(op = .step, number = stride), [index], [index])
+  c.compare(&room, 8, index, number(stride * fields))
+  c.jump_if(&room, .below, head)
+  c.close_loop(loop)
+  let leave = c.add_call(&room, Call()) else { return none }
+  let _ = c.add(&room, Ins(op = .leave, call = leave), [], [])
+  if trim { c.drop_unread(&room) }
+  if room.short { return none }
+  return c.loop_of(loop)
+}
+
 /// Leaves out each result that nothing reads, and each instruction that gives nothing else, such as the high words of a
 /// number of which only the low ones are asked. It goes from the last to the first, so that what only such a one reads
 /// goes with it.
@@ -529,6 +594,17 @@ example {
   first.op == .wide and c.defined(first) == [live, .absent]
   let second = c.ins.get(1) else { return false }
   second.op == .nothing and not room.short
+}
+
+// Rewriting.tabled and Interners.find on x64 had 65 and 66 registers, with 38 and 42 read once and 13 each read twice.
+workload(more: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; sample_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Code)
+  let _ = sample(&c, &room, more, false) else { return }
+  drop_unread(&c, &room)
 }
 
 /// The operands that [i] defines.

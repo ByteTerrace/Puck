@@ -17,6 +17,7 @@
 /// The registers that [Allot] gave to values are bits by point, as it left them. So all of this is one walk forward.
 module Stays
 import Allot
+import Arenas
 import BitWords
 import Lir
 import IdMaps
@@ -125,34 +126,50 @@ export positional fn open(s: &Stays, c: &Lir.Code, homes: &Allot.Homes, usable: 
   let starts: &[u32] = room.zeros(u64(c.regs.count()) + 2)
   if room.short { return false }
   for turn in 0..2 {
-    for j in 0..c.ins.count {
-      let k: u32 = if turn == 0 then j else sat(sat(c.ins.count - 1) - j)
-      let i = c.ins.used()[k] else { break }
+    for k in 0..c.ins.count {
+      let i = c.ins.used()[k] else { return false }
       for one in c.used(i) {
         let id = match one { value(x) { x } else { continue } }
         if homes.of.must_get(id).in_register { continue }
-        let v = (homes.whole.must_get(id) else id).number
-        let had = starts[v] else { return false }
-        if turn == 0 {
-          starts[v] = sat(had + 1) else { return false }
-          continue
-        }
-        starts[v] = sat(had - 1) else { return false }
-        s.uses[sat(had - 1)] = k else { return false }
+        let v = homes.whole.must_get(id) else id
+        let end = &starts[u64(v.number) + 1] else { return false }
+        if turn == 1 { s.uses[end] = k else { return false } }
+        end = end + 1 else { return false }
       }
     }
     if turn == 1 { break }
-    // Each count becomes the end of its part, which the second turn brings down to the start.
+    // Row v + 1 counts the reads of v. Start it at the sum of the earlier counts, so that writing
+    // those reads in order leaves it at the start of the next value.
     var sum: u32 = 0
     for v in 0..length(starts) {
-      sum = sat(sum + starts[v])
+      let count = starts[v]
       starts[v] = sum
+      sum = sum + count else { return false }
     }
     s.uses = room.zeros(sum)
     if room.short { return false }
   }
   s.starts = starts
   return true
+}
+
+// Rewriting.tabled and Interners.find on x64 had 3 and 6 read values assigned to the frame among 65 and 66 registers.
+workload(more: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Lir.sample_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Lir.Code)
+  let _ = Lir.sample(&c, &room, more, true) else { return }
+  let lives = stack(LiveRanges.Lives)
+  LiveRanges.find(&c, .x64, &room, &lives)
+  if room.short { return }
+  let homes = stack(Allot.Homes)
+  Allot.choose(&c, &lives, .x64, &room, &homes)
+  if room.short or homes.slots == 0 { return }
+  let row = Chips.row(.x64)
+  let usable = (Chips.set_of(row.generals) & (row.changed | homes.used)) | Chips.set_of(row.vectors)
+  open(stack(Stays), &c, &homes, usable, &room)
 }
 
 /// The next instruction behind the one at hand that reads the value [v], which [whole] named, or none.
