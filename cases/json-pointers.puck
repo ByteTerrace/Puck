@@ -25,8 +25,7 @@ positional fn found(n: u32 in 1..=600) -> bool {
   more.open(&arena.source)
   let tree = stack(JsonTrees.Tree)
   if not tree.read_from(t.shortened(), &more) { return false }
-  return Json.look(t.shortened()).at_pointer(p.shortened()).is_there()
-      and tree.find(0, p.shortened()) != none
+  return Json.look(t.shortened()).at_pointer(p.shortened()).is_there() and tree.find(0, p.shortened()) != none
 }
 
 example {
