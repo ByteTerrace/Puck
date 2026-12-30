@@ -165,7 +165,7 @@ export struct Program {
   /// knows a module and one that does not say the same of it.
   breaking: Lists.List([u8])
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
-  usable: &[bool] = []     // The same without the tests and comments of each.
+  broken: &[bool] = []     // Whether each unit is from a source of [breaking].
   again: bool              // Whether the tests of a module asked for something to be written.
   unjudged: Unjudged       // The functions of which the memory check could say nothing, since of mistakes.
   /// What is said of the program beside its messages, which have it too: what was not tried or judged since of
@@ -1790,46 +1790,45 @@ positional fn is_before(all: [Told], a: u32, b: u32) -> bool {
   return Views.is_less(a = x.path, b = y.path)
 }
 
-// Whether each module of the file [path] imports one with a mistake.
+// Whether each module of the file [path] comes to one with a mistake.
 positional fn is_cut(p: &Program, path: [u8]) -> bool {
   var is_there = false
   for k in 0..p.units.count {
     let unit = p.units.get(k) else { break }
     if unit.path != path { continue }
     is_there = true
-    let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return false }
-    if not names_broken(&p, k, &m) { return false }
+    if not is_hindered(&p, k) { return false }
   }
   return is_there
 }
 
-// Whether the module [m], which is the unit [k], names one that others cannot use.
-positional fn names_broken(p: &Program, k: u32, m: &Modules.Module) -> bool {
-  return any(for seen in m.sees.used() {
-    seen.at != nowhere and seen.at != k and not (p.usable[seen.at] else false)
-  })
+// Whether the unit [k] comes to one that others cannot use, by a name in its code or its tests, for which it needs no
+// `import`, or by the code of what it names.
+positional fn is_hindered(p: &Program, k: u32) -> bool {
+  if p.breaking.count == 0 { return false }
+  let marks: &[bool] = p.room.zeros(p.units.count)
+  looked_into(&p, k, marks)
+  return any(for at in 0..length(marks) { marks[at] and at != k and (p.broken[at] else true) })
 }
 
-// Works out which units are right, each behind those that it names.
+// Works out which units are right.
 positional fn judge(p: &Program) {
   p.sound = p.room.zeros(p.units.count)
-  p.usable = p.room.zeros(p.units.count)
+  p.broken = p.room.zeros(p.units.count)
+  for k in 0..p.units.count {
+    let path = (p.units.get(k) else Unit()).path
+    p.broken[k] = any(for one in p.breaking.used() { one == path }) else { break }
+  }
   for n in 0..p.order.count {
     let k = p.order.get(n) else { break }
     let unit = p.units.get(k) else { continue }
     if unit.is_lent {
-      // A lent one is as right as it was, and no more usable than that: who names it is left out with it.
-      let was = p.was_sound[k] else false
-      if let to = &p.sound[k] { to = was }
-      if let to = &p.usable[k] { to = was }
+      if let to = &p.sound[k] { to = p.was_sound[k] else false }
       continue
     }
-    let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
-    let is_usable = unit.read != 0
-        and not any(for one in p.breaking.used() { one == unit.path })
-        and not names_broken(&p, k, &m)
-    p.usable[k] = is_usable else { continue }
-    p.sound[k] = is_usable and not any(for one in p.faulty.used() { one == unit.path }) else { continue }
+    p.sound[k] = unit.read != 0
+        and not any(for one in p.faulty.used() { one == unit.path })
+        and not is_hindered(&p, k) else { continue }
   }
   p.notes.truncate(0)
   tell_left_out(&p)

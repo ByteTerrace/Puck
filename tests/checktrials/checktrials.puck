@@ -851,7 +851,12 @@ const faults: [Fault] = [
 // says that knows nothing, and either tells what is wrong with these themselves.
 positional fn try_faults(r: &Run) {
   let room = &r.program.room
-  let users = stack([with_two, edited(&r, with_two, "example {", "example {\n  own() == gone\n ")])
+  let users = stack([
+    with_two,
+    edited(&r, with_two, "example {", "example {\n  own() == gone\n "),
+    // It needs no `import` to name the other.
+    edited(&r, with_two, "import Other\n", "")
+  ])
   for k in 0..length(faults) {
     let fault = faults[k]
     let folder = room.joined(["faults/", room.decimal(k)])
@@ -880,7 +885,7 @@ positional fn try_faults(r: &Run) {
         is_same,
         both,
       )
-      if n == 0 {
+      if n != 1 {
         let line = room.joined(["leaves out 1 module: ", path(&r, room.joined([folder, "/", fault.out])), "\n"])
         let is_said = if fault.out == "" then not has(two.text, "leaves out") else has(two.text, line)
         let what: [u8] = if fault.out == "" then "  and nobody is left out" else "  and who names it is left out"
