@@ -9,9 +9,10 @@
 /// | compute | `fn(ptr,u32,u32,ptr)->()`: the frame, the first element, how many, one at least, and where their words go |
 ///
 /// The frame is what every pipeline is pushed (`spec/frame.md` §3), then the address of the `shown` words and that of
-/// the words that kernels worked out. An output of a vertex takes [slot] bytes, in the order of the locations behind the
-/// position. An input of a fragment takes the coordinate and one slot for each output of its vertex, whether it reads
-/// that or not. A result of a fragment takes [result] bytes: the colour, the depth, whether the pixel is kept, and zeros.
+/// the words that kernels worked out. An output of a vertex takes [slot] bytes, in the order of the locations behind
+/// the position. An input of a fragment takes the coordinate and one slot for each output of its vertex, whether it
+/// reads that or not. A result of a fragment takes [result] bytes: the colour, the depth, whether the pixel is kept,
+/// and zeros.
 ///
 /// What a shader has and a processor lacks is taken apart here, so a back end needs no step of its own for a stage:
 /// `push`, `shown` and `computed` become loads, `discard` a store of the mark that the pixel is not kept, `shade sqrt`
@@ -529,13 +530,69 @@ positional fn row_of(
   return if keeps(&c, &to, &m, &made) then made else f
 }
 
+// Keeps of [m] what the stage [symbol] reaches, and the functions of the library that a `shade` step can come to stand
+// for.
+positional fn keep_reached(c: &Edited.Code, m: &Pir.Module, symbol: u32) {
+  let roots = stack(Lists.List(u32))
+  c.room.push(&roots, symbol)
+  for name in functions {
+    let whole = stack(Texts.Writer(to = stack([u8; 64])))
+    whole.write(library)
+    whole.write(".")
+    whole.write(name)
+    let one = Pir.find(of = &m, name = whole.written() else "") else 0
+    if one != 0 and Pir.function(of = &m, symbol = one) != none { c.room.push(&roots, one) }
+  }
+  Merged.keep(&c, &m, roots.used(), false)
+}
+
+// Says of each symbol of [m] whether it is a function that gets the frame: one that only a shader runs and that is no
+// stage.
+positional fn card_functions(c: &Edited.Code, m: &Pir.Module) -> &[bool] {
+  let is_card: &[bool] = c.rows.zeros(m.symbols.count)
+  for one in m.functions.used() {
+    if one.effect == .gpu and one.stage == .none { is_card[one.name] = true else { break } }
+  }
+  return is_card
+}
+
+// Puts into [own] the two functions that the fragment or the kernel [f] becomes: the steps for one pixel or one element
+// under a name of its own, and [f] as a loop over them. The second is left out once there is no code.
+positional fn put_looped(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  w: &Work,
+  f: Pir.Function,
+  entry: [u8],
+  is_card: [bool],
+  own: &Lists.List(Pir.Function),
+) {
+  let name = stack(Texts.Writer(to = stack([u8; 256])))
+  name.write(entry)
+  name.write("'one")
+  let single = Pir.symbol(of = &m, name = name.written() else "", from = &c.rows.from) else 0
+  let role: Role = if f.stage == .fragment then .pixel else .element
+  var each = lowered(&c, &to, &m, &w, f, is_card, role)
+  each.name = single
+  var stride = slot
+  if role == .pixel {
+    stride = sat((w.outputs.count + 1) * slot)
+  } else {
+    let gives = (f.gives.get(m.outcomes.used(), 0) else Pir.Outcome()).type
+    stride = max(gives.kind.bytes() * u32(gives.lanes), 4)
+  }
+  c.rows.push(&own, each)
+  if single != 0 and w.why == "" { c.rows.push(&own, row_of(&c, &to, &m, &w, f, single, stride)) }
+}
+
 /// Has the stage [entry] of [m] be a function that a processor runs, with every function of [m] that only a shader runs
 /// and that the stage reaches, and drops all that it does not reach. [outputs] is what a card has to know of a vertex:
 /// a vertex says it, and a fragment is given that of the vertex of its pass, since its inputs lie that far apart.
 ///
 /// [m] has rows of its own ([Edited.own_rows]) and has the [functions] of the [library] that the stage calls. Returns
-/// `false` if there is no such stage, if it takes or gives what a card on the processors has no room for, or if there is
-/// no memory: then [told] says why, or nothing for want of memory, and nobody may go on with [m].
+/// `false` if there is no such stage, if it takes or gives what a card on the processors has no room for, or if there
+/// is no memory: then [told] says why, or nothing for want of memory, and nobody may go on with [m].
 export positional fn run(
   c: &Edited.Code,
   to: &Edited.Written,
@@ -551,24 +608,10 @@ export positional fn run(
     told.write(" is no stage of a pass.")
     return false
   }
-  // What the stage reaches, and what a `shade` step can come to stand for.
-  let roots = stack(Lists.List(u32))
-  c.room.push(&roots, symbol)
-  for name in functions {
-    let whole = stack(Texts.Writer(to = stack([u8; 64])))
-    whole.write(library)
-    whole.write(".")
-    whole.write(name)
-    let one = Pir.find(of = &m, name = whole.written() else "") else 0
-    if one != 0 and Pir.function(of = &m, symbol = one) != none { c.room.push(&roots, one) }
-  }
-  Merged.keep(&c, &m, roots.used(), false)
+  keep_reached(&c, &m, symbol)
   let w = stack(Work)
   if stage.stage == .fragment { w.outputs = outputs }
-  let is_card: &[bool] = c.rows.zeros(m.symbols.count)
-  for one in m.functions.used() {
-    if one.effect == .gpu and one.stage == .none { is_card[one.name] = true else { break } }
-  }
+  let is_card = card_functions(&c, &m)
   let written = c.rows.copy(m.functions.used())
   let own = stack(Lists.List(Pir.Function))
   for f in written {
@@ -583,23 +626,7 @@ export positional fn run(
       if f.stage == .vertex { outputs = w.outputs }
       continue
     }
-    // One pixel or one element under a name of its own, and the stage as a loop over them.
-    let name = stack(Texts.Writer(to = stack([u8; 256])))
-    name.write(entry)
-    name.write("'one")
-    let single = Pir.symbol(of = &m, name = name.written() else "", from = &c.rows.from) else 0
-    let role: Role = if f.stage == .fragment then .pixel else .element
-    var each = lowered(&c, &to, &m, &w, f, is_card, role)
-    each.name = single
-    var stride = slot
-    if role == .pixel {
-      stride = sat((w.outputs.count + 1) * slot)
-    } else {
-      let gives = (f.gives.get(m.outcomes.used(), 0) else Pir.Outcome()).type
-      stride = max(gives.kind.bytes() * u32(gives.lanes), 4)
-    }
-    c.rows.push(&own, each)
-    if single != 0 and w.why == "" { c.rows.push(&own, row_of(&c, &to, &m, &w, f, single, stride)) }
+    put_looped(&c, &to, &m, &w, f, entry, is_card, &own)
   }
   if w.why != "" {
     told.write(entry)
