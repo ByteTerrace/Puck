@@ -81,17 +81,24 @@ const most_step = 1 << 20
 
 // What a value of the turn is.
 enum Role: u8 {
-  none = 0      // Nothing that a block has: the loop stays.
-  counted = 1   // The number of the turn and [Plan.plus] more.
-  address = 2   // [Plan.base] and as many elements as the number of the turn, and [Plan.plus] bytes.
-  lane = 3      // A lane of a vector.
-  mask = 4      // A truth value of a lane.
-  asks = 5      // The condition for another turn.
+  none = 0        // Nothing that a block has: the loop stays.
+  counted = 1     // The number of the turn and [Plan.plus] more.
+  address = 2     // [Plan.base] and as many elements as the number of the turn, and [Plan.plus] bytes.
+  lane = 3        // A lane of a vector.
+  mask = 4        // A truth value of a lane.
+  asks = 5        // The condition for another turn.
+  lane_base = 6   // Start of the 16-byte lane containing the turn: `counter & ~15`.
+  nibble = 7      // A widened `u8` lane proved within `0..=15`; [Plan.base] holds the `u8` lane.
+  lane_offset = 8  // `lane_base + nibble` (or `|`); [Plan.base] holds the `u8` lane.
+  lookup_addr = 9  // `index(base, lane_offset, 1)`: 16-byte-lane shuffle lookup; [Plan.lookup] holds the `u8` lane.
+  perm_index = 10  // A widened `u8` lane proved within `0..p.lanes`; [Plan.base] holds the `u8` lane.
+  perm_addr = 11   // `index(base, perm_index, 1)`: full-vector byte permute; [Plan.lookup] holds the `u8` lane.
 }
 
 // A load or store: at [plus] bytes behind the element of the turn at [base].
-// It goes [down] where the turns take the row from its end.
-struct Access { base: u32 = 0 plus: i64 = 0 stores: bool = false down: bool = false }
+// It goes [down] where the turns take the row from its end. [shuffled] marks a 16-byte-lane lookup, which reads
+// arbitrary bytes within each 16-byte lane of [base] and therefore cannot share [base] with a store.
+struct Access { base: u32 = 0 plus: i64 = 0 stores: bool = false down: bool = false shuffled: bool = false }
 
 // What is carried and gathered over all turns: the [nth] value, by [op], in the step [step].
 struct Sum { nth: u32 = 0 op: Pir.Op = .add step: u32 = 0 other: u32 = 0 }
@@ -169,9 +176,11 @@ struct Plan {
   fills: bool           // Whether the loop may have turns enough for one block ([Edited.most_turns]).
   masks: bool           // Whether the processor has AVX-512,
   needs_masks: bool     // and whether the loop can only be taken where it does.
+  whole_lanes: bool     // A 16-byte shuffle whose trip count is not a known multiple of 16 cannot use a masked tail.
   role: &[u8]           // By value.
   base: &[u32]
   plus: &[i64]
+  lookup: &[u32]        // For [Role.lookup_addr], the `u8` lane index proved in `0..=15`.
   uses: &[u32]
   made: &[u32]          // By value what stands for it in a block, and 1.
   splat: &[u32]         // The same for a value that does not change.
@@ -274,7 +283,9 @@ positional fn can_be_masked(p: &Plan) -> bool { return not p.down and p.second =
 
 // Whether the processor that was asked about gets blocks of a loop that is taken. A block under a mask takes as many
 // turns as are left, and one without takes as many as a vector has lanes, so a loop that never has so many gets none.
-positional fn widens(p: &Plan) -> bool { return is_masked(&p) or (p.fills and not p.needs_masks) }
+positional fn widens(p: &Plan) -> bool {
+  return (is_masked(&p) and not p.whole_lanes) or (p.fills and not p.needs_masks)
+}
 
 // [v] without what is only proved of it.
 positional fn unproved(c: &Edited.Code, v: u32) -> u32 {
@@ -375,12 +386,14 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.role = c.room.zeros(c.values.count)
   p.base = c.room.zeros(c.values.count)
   p.plus = c.room.zeros(c.values.count)
+  p.lookup = c.room.zeros(c.values.count)
   p.uses = c.room.zeros(c.values.count)
   p.made = c.room.zeros(c.values.count)
   p.splat = c.room.zeros(c.values.count)
   p.ones = nowhere
   p.width = 0
   p.needs_masks = false
+  p.whole_lanes = false
   p.wraps = false
   p.down = false
   p.second = nowhere
@@ -403,10 +416,11 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     if not classifies(&c, &p) { return refused(&p, .step) }
     if not is_free(&c, &p) { return refused(&p, .overlap) }
   }
+  if p.whole_lanes and p.needs_masks { return refused(&p, .masks) }
   p.fills = true
   if let most = c.most_turns(at) { p.fills = most >= u64(p.lanes) }
   // A loop that neither has a whole block nor can have a mask stays on every processor.
-  if not p.fills and not can_be_masked(&p) { return refused(&p, .short) }
+  if not p.fills and not (can_be_masked(&p) and not p.whole_lanes) { return refused(&p, .short) }
   return true
 }
 
@@ -1100,6 +1114,20 @@ positional fn ends_of(c: &Edited.Code, params: [Pir.Param], v: u32, left: u32 in
     let two = ends_of(&c, params, c.read_at(at, 2), left - 1)
     return Ends(low = min(one.low, two.low), high = max(one.high, two.high))
   }
+  if op == .bits_and {
+    let a = ends_of(&c, params, x, left - 1)
+    let b = ends_of(&c, params, c.read_at(at, 1), left - 1)
+    if a.low >= 0 and b.low >= 0 { return Ends(low = 0, high = min(a.high, b.high)) }
+    return all
+  }
+  if op == .shift_right {
+    let a = ends_of(&c, params, x, left - 1)
+    let by = number_of(&c, c.read_at(at, 1)) else { return all }
+    if a.low >= 0 and by < u128(type.kind.bytes()) * 8 {
+      return Ends(low = a.low >> u32(by), high = a.high >> u32(by))
+    }
+    return all
+  }
   if op != .add and op != .subtract and op != .multiply and op != .least and op != .greatest and op != .clamp {
     return all
   }
@@ -1319,6 +1347,134 @@ positional fn held(c: &Edited.Code, p: &Plan, base: u32, index: u32, bytes: i64)
   return sat((room - ahead) * bytes)
 }
 
+// Static byte capacity proved behind [base] for the whole call, or `none` if unknown.
+positional fn static_bytes(c: &Edited.Code, p: &Plan, base: u32, left: u32 in 0..=4) -> u128? depth left + 1 {
+  let own = c.params(0)
+  let nth = Edited.place_in(own, base)
+  if nth != nowhere {
+    let said = p.params[nth] else { return none }
+    if said.holds > 0 and said.times == nowhere { return u128(said.holds) }
+    return none
+  }
+  let made = c.maker(base)
+  if made == nowhere { return none }
+  let step = c.step(made)
+  if step.op == .stack and step.extra.count == 0 and step.number > 0 { return u128(u64(step.number)) }
+  if step.op == .offset and step.extra.count == 0 {
+    if step.holds > 0 and step.operands.count == 1 { return u128(step.holds) }
+    if left > 0 and step.operands.count == 1 and step.number >= 0 {
+      let parent = static_bytes(&c, &p, c.read_at(made, 0), left - 1) else { return none }
+      let shift = u128(u64(step.number))
+      if parent >= shift { return parent - shift }
+    }
+  }
+  return none
+}
+
+// Dynamic byte count of [base] when [base] is a 1-byte-per-element slice, or `nowhere`.
+positional fn dynamic_bytes(c: &Edited.Code, p: &Plan, base: u32) -> u32 {
+  let own = c.params(0)
+  let nth = Edited.place_in(own, base)
+  if nth != nowhere {
+    let said = p.params[nth] else { return nowhere }
+    if said.holds == 1 and said.times != nowhere { return own[said.times] else nowhere }
+    return nowhere
+  }
+  let made = c.maker(base)
+  if made == nowhere { return nowhere }
+  let step = c.step(made)
+  if step.op == .offset and step.number == 0 and step.holds == 1 and step.operands.count == 2 {
+    return c.read_at(made, 1)
+  }
+  return nowhere
+}
+
+// Whether every byte read by vectorized loads from [base] (up to the loop's end) is proved within [base]'s allocation.
+// A scalar lookup indexed by `first[i] & 7` only touches bytes `0..8`, whereas a vectorized load reads whole 16-, 32-,
+// or 64-byte chunks; widening is only sound when [base] is proved to hold all bytes up to the loop's end.
+positional fn table_fits(c: &Edited.Code, p: &Plan, base: u32) -> bool {
+  if p.until == nowhere {
+    let count = c.step(p.loop_).number
+    if count <= 0 { return false }
+    let have = static_bytes(&c, &p, base, 4) else { return false }
+    return have >= u128(u64(count))
+  }
+  if let end = number_of(&c, p.until) {
+    if end == 0 { return false }
+    if let have = static_bytes(&c, &p, base, 4) {
+      if have >= end { return true }
+    }
+  }
+  let count = dynamic_bytes(&c, &p, base)
+  if count == nowhere { return false }
+  let room = below(&c, p.until, count) else { return false }
+  return room >= 0
+}
+
+// Whether the loop's initial counter is a constant multiple of 16 so every 16-byte lane of a vectorized block aligns
+// with `counter & ~15`. A masked tail may stop mid-lane and zero bytes of the lookup table, so unless the trip count
+// is also a known positive multiple of 16, sets [Plan.whole_lanes] to forbid a masked tail.
+positional fn lookup_aligned(c: &Edited.Code, p: &Plan) -> bool {
+  if p.down or p.second != nowhere or p.seeks { return false }
+  var start: u128 = 0
+  if p.place != nowhere {
+    start = number_of(&c, c.read_at(p.loop_, p.place)) else { return false }
+  }
+  if start % 16 != 0 { return false }
+  var exact = false
+  if p.until == nowhere {
+    let count = c.step(p.loop_).number
+    exact = count > 0 and u64(count) % 16 == 0
+  } else if let end = number_of(&c, p.until) {
+    exact = end > start and (end - start) % 16 == 0
+  }
+  if not exact { p.whole_lanes = true }
+  return true
+}
+
+// Whether [mask] clears exactly the low four bits of an unsigned integer of [bytes] bytes (`~15`).
+positional fn is_lane_mask(mask: u128, bytes: u32) -> bool {
+  if bytes == 4 { return mask == u128(greatest(u32)) - 15 }
+  if bytes == 8 { return mask == u128(greatest(u64)) - 15 }
+  return false
+}
+
+// Whether the `u8` lane [v] is proved to lie within `0..=15` (so `lanes.lookup` is valid on all targets).
+positional fn is_nibble_lane(c: &Edited.Code, p: &Plan, v: u32) -> bool {
+  if role_of(&p, v) != .lane or c.type(v).kind != .u8 { return false }
+  let ends = ends_of(&c, p.params, v, most_back)
+  return ends.low >= 0 and ends.high <= 15
+}
+
+// Whether the `u8` lane [v] is proved within `0..p.lanes` (for full-vector `lanes.permute`).
+positional fn is_perm_lane(c: &Edited.Code, p: &Plan, v: u32) -> bool {
+  if role_of(&p, v) != .lane or c.type(v).kind != .u8 or p.width != 1 { return false }
+  let ends = ends_of(&c, p.params, v, most_back)
+  return ends.low >= 0 and ends.high < i128(p.lanes)
+}
+
+// Whether the loop runs from 0 over exactly one full vector of [Plan.lanes] bytes, so `second[idx]` maps directly to
+// one `lanes.permute` over `second[0..p.lanes]` with no masked tail.
+positional fn perm_aligned(c: &Edited.Code, p: &Plan) -> bool {
+  if p.down or p.second != nowhere or p.seeks or p.width != 1 { return false }
+  var start: u128 = 0
+  if p.place != nowhere {
+    start = number_of(&c, c.read_at(p.loop_, p.place)) else { return false }
+  }
+  if start != 0 { return false }
+  var count: u128 = 0
+  if p.until == nowhere {
+    let n = c.step(p.loop_).number
+    if n <= 0 { return false }
+    count = u128(u64(n))
+  } else {
+    count = number_of(&c, p.until) else { return false }
+  }
+  if count != u128(p.lanes) { return false }
+  p.whole_lanes = true
+  return true
+}
+
 positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   let step = c.step(at)
   let op = step.op
@@ -1332,11 +1488,37 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     // A claim that the number is at most what another one says is the checker's proof that it lies within a length.
     let is_sure = (p.sure[a] else false) or step.operands.count == 2
     if is_sure { p.sure[r] = true else { return false } }
+    if role == .lookup_addr or role == .perm_addr { p.lookup[r] = p.lookup[a] else { return false } }
     return role != .none and c.give_count(at) == 1 and gives_role(&p, r, role, p.base[a] else 0, p.plus[a] else 0)
   }
   if op == .convert and role_of(&p, a) == .counted {
     if (p.sure[a] else false) { p.sure[r] = true else { return false } }
     return c.type(r).kind.bytes() >= c.type(a).kind.bytes() and gives_role(&p, r, .counted, 0, p.plus[a] else 0)
+  }
+  if op == .convert and is_nibble_lane(&c, &p, a) {
+    return c.type(r).kind.sort() == .unsigned and c.type(r).kind.bytes() >= 4 and gives_role(&p, r, .nibble, a, 0)
+  }
+  if op == .convert and is_perm_lane(&c, &p, a) {
+    return c.type(r).kind.sort() == .unsigned and c.type(r).kind.bytes() >= 4 and gives_role(&p, r, .perm_index, a, 0)
+  }
+  if op == .convert and (role_of(&p, a) == .nibble or role_of(&p, a) == .lane_offset or role_of(&p, a) == .perm_index) {
+    return c.type(r).kind.bytes() >= c.type(a).kind.bytes() and gives_role(&p, r, role_of(&p, a), p.base[a] else 0, 0)
+  }
+  if op == .bits_and and (role_of(&p, a) == .counted or role_of(&p, b) == .counted) {
+    let cnt = if role_of(&p, a) == .counted then a else b
+    let m = if role_of(&p, a) == .counted then b else a
+    if (p.plus[cnt] else 0) != 0 or (p.falls[cnt] else false) { return false }
+    let mask = number_of(&c, m) else { return false }
+    if is_lane_mask(mask, c.type(r).kind.bytes()) and lookup_aligned(&c, &p) {
+      return gives_role(&p, r, .lane_base, 0, 0)
+    }
+    return false
+  }
+  if (op == .add or op == .bits_or)
+      and ((role_of(&p, a) == .lane_base and role_of(&p, b) == .nibble)
+          or (role_of(&p, b) == .lane_base and role_of(&p, a) == .nibble)) {
+    let nib = if role_of(&p, a) == .nibble then a else b
+    return gives_role(&p, r, .lane_offset, p.base[nib] else 0, 0)
   }
   if op == .add and role_of(&p, a) == .counted {
     let more = number_of(&c, b) else { return false }
@@ -1352,6 +1534,23 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     return gives_role(&p, r, .counted, 0, sat((p.plus[a] else 0) + i64(more)))
   }
   if op == .index {
+    if step.shape == 0
+        and not is_inside(&c, &p, a)
+        and role_of(&p, b) == .lane_offset
+        and step.number == 1
+        and table_fits(&c, &p, a) {
+      p.lookup[r] = p.base[b] else { return false }
+      return gives_role(&p, r, .lookup_addr, a, 0)
+    }
+    if step.shape == 0
+        and not is_inside(&c, &p, a)
+        and (role_of(&p, b) == .perm_index or role_of(&p, b) == .nibble)
+        and step.number == 1
+        and perm_aligned(&c, &p)
+        and table_fits(&c, &p, a) {
+      p.lookup[r] = p.base[b] else { return false }
+      return gives_role(&p, r, .perm_addr, a, 0)
+    }
     if step.shape != 0 or is_inside(&c, &p, a) or role_of(&p, b) != .counted or step.number <= 0 {
       return refused(&p, .rows)
     }
@@ -1376,6 +1575,17 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   if op == .load or op == .store {
     let address = if op == .load then a else b
     let value = if op == .load then r else a
+    if op == .load
+        and (role_of(&p, address) == .lookup_addr or role_of(&p, address) == .perm_addr)
+        and step.number == 0
+        and step.extra.count == 0 {
+      if not fits_lane(&c, &p, value) or p.width != 1 { return false }
+      c.room.push(
+        &p.accesses,
+        Access(base = p.base[address] else 0, plus = 0, stores = false, down = false, shuffled = true),
+      )
+      return gives_role(&p, r, .lane, 0, 0)
+    }
     if role_of(&p, address) != .address or step.extra.count != 0 { return refused(&p, .rows) }
     if not fits_lane(&c, &p, value) { return false }
     // The blocks of a search read behind the turn that ends it, so each row has to be proved up to the end.
@@ -1476,7 +1686,7 @@ positional fn is_free(c: &Edited.Code, p: &Plan) -> bool {
     if not one.stores { continue }
     for other in all {
       if other.base == one.base and other.down == one.down {
-        if other.plus != one.plus { return false }
+        if other.shuffled or other.plus != one.plus { return false }
         continue
       }
       // One row that is gone through from both ends is two stretches of it, which have to be apart as two rows are.
@@ -1773,8 +1983,21 @@ positional fn block(
           row.op = .load_lanes
           got = put(&c, &p, row, [there, mask], type, region)
         }
-        // The element of the first turn lies last in a row that goes down.
-        if turned { got = put(&c, &p, Pir.Step(op = .lanes_reversed), [got], type, region) }
+        if role_of(&p, address) == .lookup_addr or role_of(&p, address) == .perm_addr {
+          let is_perm = role_of(&p, address) == .perm_addr
+          var idx = lanes_for(&c, &p, p.lookup[address] else nowhere)
+          if mask != nowhere {
+            let zero = number(&c, &p, type, 0, nowhere)
+            idx = put(&c, &p, Pir.Step(op = .select), [mask, idx, zero], type, region)
+          }
+          let top: i128 = if is_perm then i128(p.lanes) - 1 else 15
+          idx = claimed_lanes(&c, &p, idx, Ends(low = 0, high = top), region)
+          let look: Pir.Op = if is_perm then .lanes_permute else .lanes_lookup
+          got = put(&c, &p, Pir.Step(op = look), [got, idx], type, region)
+        } else if turned {
+          // The element of the first turn lies last in a row that goes down.
+          got = put(&c, &p, Pir.Step(op = .lanes_reversed), [got], type, region)
+        }
         stands(&p, r, got)
       } else {
         var value = lanes_for(&c, &p, a)
@@ -1913,7 +2136,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   }
   let lanes = word(&c, &p, u64(p.lanes))
   var full = turns
-  let masked = is_masked(&p)
+  let masked = is_masked(&p) and not p.whole_lanes
   if not masked {
     let whole = word(&c, &p, wrap(~(u64(p.lanes) - 1)))
     full = two(&c, &p, .bits_and, turns, whole, long, nowhere)
@@ -3017,7 +3240,151 @@ property(claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) 
   not claimed or tried_gathering("unit64", added_as_claimed, claim, holds, masks, first, turns) == .same
 }
 
-// ---- Trials of GF(2) 8x8 bit-matrix multiply (`bits.matrix`)
+// ---- Trials of 16-byte-lane table lookup
+
+// A loop that replaces each byte of `%a` with the byte of `%b` at `(i & ~15) + (a[i] & 15)` (or from `%a` itself if
+// [same]), using [join] (`add` or `or`) and a counter of [counter] (`u32` or `u64`). If [fixed_count] > 0, the loop
+// runs from 0 to that constant; otherwise from `%first` to `%until`. If [table_bytes] > 0, `%b` declares `ptr <bytes>`.
+positional fn lookup_of(
+  room: &Supplies.Supply,
+  counter: [u8],
+  join: [u8],
+  same: bool,
+  fixed_count: u32,
+  table_bytes: u32,
+) -> [u8] {
+  let mask: [u8] = if counter == "u32" then "4294967280" else "18446744073709551600"
+  let table: [u8] = if same then "%a" else "%b"
+  let holds: [u8] = if table_bytes > 0 then room.joined([" ", room.decimal(table_bytes)]) else ""
+  let head: [u8] = if fixed_count > 0
+      then room.joined([
+        "  %start = const ",
+        counter,
+        " 0\n  %end = const ",
+        counter,
+        " ",
+        room.decimal(fixed_count),
+        "\n",
+        "  %i.3 = loop bound ",
+        room.decimal(fixed_count),
+        " ends carry(%i: ",
+        counter,
+        " = %start) -> (",
+        counter,
+        ") {\n"
+      ])
+      else room.joined([
+        if counter == "u32" then "  %x = wrap u32, %first\n  %y = wrap u32, %until\n"
+            else "  %zero = const u64 0\n  %x = or %first, %zero\n  %y = or %until, %zero\n",
+        "  %i.3 = loop bound 4096 ends carry(%i: ", counter, " = %x) -> (", counter, ") {\n"
+      ])
+  let limit: [u8] = if fixed_count > 0 then "%end" else "%y"
+  return room.joined([
+    "module m\n\nfn @main(%a: ptr, %b: ptr", holds, ", %first: u64, %until: u64) -> (", counter,
+    ", u64) effect sim {\n", "  %one = const ", counter, " 1\n  %fifteen = const u8 15\n  %lane = const ", counter, " ",
+    mask, "\n", head,
+    "    %p = index %a, %i, 1\n    %v = load u8, %p + 0\n    %lo = and %v, %fifteen\n    %nib = convert ", counter,
+    ", %lo\n    %base = and %i, %lane\n    %off = ", join, " %base, %nib\n    %q = index ", table,
+    ", %off, 1\n    %w = load u8, %q + 0\n    store %w, %p + 0\n", "    %i.2 = add %i, %one\n    %more = lt %i.2, ",
+    limit, "\n    next %i.2 while %more\n  }\n", "  return %i.3, %until\n}\n"
+  ])
+}
+
+// Fixed 16, 32, and 64 byte lane lookups emit `lanes.lookup` only when the table is proved long enough; short tables,
+// raw pointers without a size, in-place overlap (`same = true`), and unaligned dynamic starts are refused.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let two = lookup_of(&room, "u32", "add", false, 32, 32)
+  let four = lookup_of(&room, "u32", "or", false, 64, 64)
+  let one = lookup_of(&room, "u64", "add", false, 16, 16)
+  let overlap = lookup_of(&room, "u32", "add", true, 64, 64)
+  let dynamic = lookup_of(&room, "u64", "add", false, 0, 64)
+  let short_tab = lookup_of(&room, "u32", "add", false, 32, 24)
+  let raw_tab = lookup_of(&room, "u32", "add", false, 64, 0)
+  emits_op(two, false, .lanes_lookup) and emits_op(two, true, .lanes_lookup)
+  emits_op(four, false, .lanes_lookup) and emits_op(four, true, .lanes_lookup)
+  not emits_op(one, false, .lanes_lookup) and emits_op(one, true, .lanes_lookup)
+  not emits_op(overlap, false, .lanes_lookup) and not emits_op(overlap, true, .lanes_lookup)
+  not emits_op(dynamic, false, .lanes_lookup) and not emits_op(dynamic, true, .lanes_lookup)
+  not emits_op(short_tab, false, .lanes_lookup) and not emits_op(short_tab, true, .lanes_lookup)
+  not emits_op(raw_tab, false, .lanes_lookup) and not emits_op(raw_tab, true, .lanes_lookup)
+}
+
+// Accepted 16, 32, and 64 byte lane lookups match scalar execution.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let two = lookup_of(&room, "u32", "add", false, 32, 32)
+  let one = lookup_of(&room, "u64", "add", false, 16, 16)
+  tries(two, false, 1200, 0, 32) == .same and tries(two, true, 1200, 0, 32) == .same
+  tries(one, false, 1200, 0, 16) == .refused and tries(one, true, 1200, 0, 16) == .same
+}
+
+// 64-byte lane lookup matches scalar execution; overlap, short tables, and raw pointers are refused.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let four = lookup_of(&room, "u32", "or", false, 64, 64)
+  let overlap = lookup_of(&room, "u32", "add", true, 64, 64)
+  let short_tab = lookup_of(&room, "u32", "add", false, 32, 24)
+  let raw_tab = lookup_of(&room, "u32", "add", false, 64, 0)
+  tries(four, false, 1200, 0, 64) == .same and tries(four, true, 1200, 0, 64) == .same
+  tries(overlap, false, 1200, 0, 64) == .refused and tries(overlap, true, 1200, 0, 64) == .refused
+  tries(short_tab, false, 1200, 0, 32) == .refused and tries(short_tab, true, 1200, 0, 32) == .refused
+  tries(raw_tab, false, 1200, 0, 64) == .refused and tries(raw_tab, true, 1200, 0, 64) == .refused
+}
+
+// Aligned fixed-count 16-byte-lane lookups match scalar execution across offsets (including runtime aliasing between
+// `%a` and `%b`, which falls back via the disjoint guard).
+property(masks: bool, use_or: bool, wide_idx: bool, lanes16: u32 in 1..=8, behind: i64 in -80..=80) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let count = lanes16 * 16
+  let source = lookup_of(&room, if wide_idx then "u64" else "u32", if use_or then "or" else "add", false, count, count)
+  let came = tries(source, masks, wrap(u32(trial_row + behind)), 0, count)
+  came == (if not masks and count < 32 then Trial.refused else .same)
+}
+
+// Non-multiple-of-16 fixed counts refuse a masked tail and still vectorize whole blocks with scalar tail when long
+// enough.
+property(masks: bool, turns: u32 in 1..=140) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = lookup_of(&room, "u32", "add", false, turns, turns)
+  let came = tries(source, masks, 1200, 0, turns)
+  let width: u32 = if masks then 64 else 32
+  let ok = turns >= width or (masks and turns % 16 == 0)
+  came == (if ok then Trial.same else .refused)
+}
+
+// ---- Trials of full-vector permute (`lanes.permute`) and GF(2) 8x8 bit-matrix multiply (`bits.matrix`)
+
+positional fn permute_of(room: &Supplies.Supply, count: u32 in 1..=64, same: bool, table_bytes: u32) -> [u8] {
+  let table: [u8] = if same then "%a" else "%b"
+  let holds: [u8] = if table_bytes > 0 then room.joined([" ", room.decimal(table_bytes)]) else ""
+  let mask = room.decimal(count - 1)
+  let limit = room.decimal(count)
+  return room.joined([
+    "module m\n\nfn @main(%a: ptr, %b: ptr", holds, ", %first: u64, %until: u64) -> (u32, u64) effect sim {\n",
+    "  %zero = const u32 0\n  %one = const u32 1\n  %end = const u32 ", limit, "\n  %mask = const u8 ", mask, "\n",
+    "  %i.3 = loop bound ", limit, " ends carry(%i: u32 = %zero) -> (u32) {\n",
+    "    %p = index %a, %i, 1\n    %v = load u8, %p + 0\n    %lo = and %v, %mask\n",
+    "    %idx = convert u32, %lo\n    %q = index ", table, ", %idx, 1\n    %w = load u8, %q + 0\n",
+    "    store %w, %p + 0\n    %i.2 = add %i, %one\n    %more = lt %i.2, %end\n    next %i.2 while %more\n  }\n",
+    "  return %i.3, %until\n}\n"
+  ])
+}
 
 positional fn bit_matrix_loop(room: &Supplies.Supply, count: u32) -> [u8] {
   let limit = room.decimal(count)
@@ -3050,13 +3417,52 @@ positional fn emits_op(source: [u8], masks: bool, want: Pir.Op) -> bool {
   return any(for at in c.order(0) { c.step(at).op == want })
 }
 
-// Widened `bits.matrix` emits `bits.matrix` and matches scalar execution on both ISA widths.
+// 32-byte and 64-byte full-vector permutes emit `lanes.permute` when the table is proved long enough and refuse short
+// tables, raw pointers, and overlap; `bits.matrix` widens to `u64x4`/`u64x8`.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let p32 = permute_of(&room, 32, false, 32)
+  let p64 = permute_of(&room, 64, false, 64)
+  let short32 = permute_of(&room, 32, false, 8)
+  let short64 = permute_of(&room, 64, false, 63)
+  let raw64 = permute_of(&room, 64, false, 0)
+  let overlap = permute_of(&room, 64, true, 64)
+  let bm8 = bit_matrix_loop(&room, 8)
+  emits_op(p32, false, .lanes_permute) and not emits_op(p32, true, .lanes_permute)
+  not emits_op(p64, false, .lanes_permute) and emits_op(p64, true, .lanes_permute)
+  not emits_op(short32, false, .lanes_permute) and not emits_op(short32, true, .lanes_permute)
+  not emits_op(short64, false, .lanes_permute) and not emits_op(short64, true, .lanes_permute)
+  not emits_op(raw64, false, .lanes_permute) and not emits_op(raw64, true, .lanes_permute)
+  not emits_op(overlap, true, .lanes_permute)
+  emits_op(bm8, false, .bit_matrix) and emits_op(bm8, true, .bit_matrix)
+}
+
+// Accepted full-vector permutes match scalar execution; short tables, raw pointers, and overlap are refused.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let p32 = permute_of(&room, 32, false, 32)
+  let p64 = permute_of(&room, 64, false, 64)
+  let short32 = permute_of(&room, 32, false, 8)
+  let short64 = permute_of(&room, 64, false, 63)
+  let raw64 = permute_of(&room, 64, false, 0)
+  let overlap = permute_of(&room, 64, true, 64)
+  tries(p32, false, 1200, 0, 32) == .same and tries(p64, true, 1200, 0, 64) == .same
+  tries(short32, false, 1200, 0, 32) == .refused and tries(short64, true, 1200, 0, 64) == .refused
+  tries(raw64, true, 1200, 0, 64) == .refused and tries(overlap, true, 1200, 0, 64) == .refused
+}
+
+// Widened `bits.matrix` matches scalar execution on both ISA widths.
 example {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 8192]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let bm8 = bit_matrix_loop(&room, 8)
-  emits_op(bm8, false, .bit_matrix) and emits_op(bm8, true, .bit_matrix)
   tries(bm8, false, 1200, 0, 8) == .same and tries(bm8, true, 1200, 0, 8) == .same
 }
