@@ -518,11 +518,11 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   return true
 }
 
-// A carried value and so much more, where only numbers were added to it on the way.
-struct Line { of: u32 = nowhere plus: i64 = 0 }
+/// A carried value and so much more, where only numbers were added to it on the way.
+export struct Line { of: u32 = nowhere plus: i64 = 0 }
 
-// What [v] is made of.
-positional fn line_of(c: &Edited.Code, v: u32) -> Line {
+/// What [v] is made of.
+export positional fn line_of(c: &Edited.Code, v: u32) -> Line {
   var found = Line(of = v)
   for _ in 0..8 {
     let maker = c.maker(found.of)
@@ -1347,12 +1347,18 @@ positional fn held(c: &Edited.Code, p: &Plan, base: u32, index: u32, bytes: i64)
   return sat((room - ahead) * bytes)
 }
 
-// Static byte capacity proved behind [base] for the whole call, or `none` if unknown.
-positional fn static_bytes(c: &Edited.Code, p: &Plan, base: u32, left: u32 in 0..=4) -> u128? depth left + 1 {
+/// Returns how many bytes can be read behind [base] during the whole call of a function with [params], or none if
+/// nothing says so. It goes back over [left] steps at most.
+export positional fn static_bytes(
+  c: &Edited.Code,
+  params: [Pir.Param],
+  base: u32,
+  left: u32 in 0..=4,
+) -> u128? depth left + 1 {
   let own = c.params(0)
   let nth = Edited.place_in(own, base)
   if nth != nowhere {
-    let said = p.params[nth] else { return none }
+    let said = params[nth] else { return none }
     if said.holds > 0 and said.times == nowhere { return u128(said.holds) }
     return none
   }
@@ -1363,7 +1369,7 @@ positional fn static_bytes(c: &Edited.Code, p: &Plan, base: u32, left: u32 in 0.
   if step.op == .offset and step.extra.count == 0 {
     if step.holds > 0 and step.operands.count == 1 { return u128(step.holds) }
     if left > 0 and step.operands.count == 1 and step.number >= 0 {
-      let parent = static_bytes(&c, &p, c.read_at(made, 0), left - 1) else { return none }
+      let parent = static_bytes(&c, params, c.read_at(made, 0), left - 1) else { return none }
       let shift = u128(u64(step.number))
       if parent >= shift { return parent - shift }
     }
@@ -1396,12 +1402,12 @@ positional fn table_fits(c: &Edited.Code, p: &Plan, base: u32) -> bool {
   if p.until == nowhere {
     let count = c.step(p.loop_).number
     if count <= 0 { return false }
-    let have = static_bytes(&c, &p, base, 4) else { return false }
+    let have = static_bytes(&c, p.params, base, 4) else { return false }
     return have >= u128(u64(count))
   }
   if let end = number_of(&c, p.until) {
     if end == 0 { return false }
-    if let have = static_bytes(&c, &p, base, 4) {
+    if let have = static_bytes(&c, p.params, base, 4) {
       if have >= end { return true }
     }
   }
@@ -2373,15 +2379,15 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
 
 // ---- Trials
 
-// What the pass does to a loop.
-enum Trial: u8 {
-  refused = 0   // It stays as it is.
-  same = 1      // It gives what it gave, and leaves the same in memory.
-  other = 2     // It does not.
-  astray = 3    // It ends otherwise than with a result.
-  broken = 4    // The verifier refuses what the pass made.
-  unread = 5    // The trial itself is wrong: its source is no right code, or takes more room.
-  stopped = 6   // Both end otherwise than with a result, and leave the same in memory.
+/// What a pass that puts lanes in the place of a loop does to it.
+export enum Trial: u8 {
+  refused = 0   /// It stays as it is.
+  same = 1      /// It gives what it gave, and leaves the same in memory.
+  other = 2     /// It does not.
+  astray = 3    /// It ends otherwise than with a result.
+  broken = 4    /// The verifier refuses what the pass made.
+  unread = 5    /// The trial itself is wrong: its source is no right code, or takes more room.
+  stopped = 6   /// Both end otherwise than with a result, and leave the same in memory.
 }
 
 const trial_bytes: u32 = 2048
@@ -2410,13 +2416,13 @@ positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.
   return Gave(all = gives[0], counted = gives[1])
 }
 
-// What the memory of a trial holds.
-enum Holds: u8 {
-  bytes = 0   // Bytes of any value, some of them an end.
-  ends = 1    // Words at the ends of the numbers of 8 bytes, but the least one, around 0 and at halves of a step.
-  small = 2   // Words from -100 to 100 in steps of 2^-16: the ends of that, around 0, halves and anywhere between.
-  short = 3   // The same from -32767 to 32767, whose steps are numbers of 32 bits with a sign.
-  narrow = 4  // Words from -2^50 to 2^50, which is 2^-12 as a `unit64`.
+/// What the memory of a trial holds.
+export enum Holds: u8 {
+  bytes = 0   /// Bytes of any value, some of them an end.
+  ends = 1    /// Words at the ends of the numbers of 8 bytes, but the least one, around 0 and at halves of a step.
+  small = 2   /// Words from -100 to 100 in steps of 2^-16: the ends of that, around 0, halves and anywhere between.
+  short = 3   /// The same from -32767 to 32767, whose steps are numbers of 32 bits with a sign.
+  narrow = 4  /// Words from -2^50 to 2^50, which is 2^-12 as a `unit64`.
 }
 
 // The word [k] of a memory that [holds] such words.
@@ -2441,25 +2447,52 @@ positional fn tries(source: [u8], masks: bool, b: u32, first: u64, until: u64) -
   return tries_over(source, masks, .bytes, b, first, until)
 }
 
+/// A function while it is tried what a pass makes of it: [opens] reads it, the pass changes [code], and [compares]
+/// holds what came of it against what was read.
+export struct Trying {
+  from: Arenas.Arena
+  room: Supplies.Supply
+  m: Pir.Module
+  body: Pir.Body
+  code: Edited.Code
+}
+
+/// How much memory the arena of a [Trying] takes, and as much that of its code.
+export const trying_bytes: u32 = 1 << 19
+
+/// Reads the module that [source] is as text into [t], whose two arenas have memory, and shows the code of its first
+/// function, which takes two addresses and two numbers and gives two. Returns `false` for a text that is no right code.
+export positional fn opens(t: &Trying, source: [u8]) -> bool {
+  t.room.open(&t.from.source)
+  t.code.room.open(&t.code.arena.source)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &t.m, told = &told, from = &t.from.source) { return false }
+  if not Verifier.verify(of = &t.m, told = &told, from = &t.from.source) { return false }
+  let f = t.m.functions.get(0) else { return false }
+  if not Pir.show(of = &t.m, function = f, to = &t.body) { return false }
+  t.code.read(&t.body)
+  return true
+}
+
 // The same over a memory that [holds] what is said.
 positional fn tries_over(source: [u8], masks: bool, holds: Holds, b: u32, first: u64, until: u64) -> Trial {
-  let from = stack(Arenas.Arena)
-  from.over(stack([u8; 1 << 19]))
-  let room = stack(Supplies.Supply)
-  room.open(&from.source)
-  let m = stack(Pir.Module)
+  let t = stack(Trying)
+  t.from.over(stack([u8; trying_bytes]))
+  t.code.arena.over(stack([u8; trying_bytes]))
+  if not opens(&t, source) { return .unread }
+  let _ = run(&t.code, masks, t.body.params, false)
+  return compares(&t, holds, b, first, until)
+}
+
+/// Holds the code of [t] against the function that was read, with a memory that [holds] what is said and the numbers
+/// [first] and [until]. The first row begins 512 bytes into it, and the second one [b] bytes.
+export positional fn compares(t: &Trying, holds: Holds, b: u32, first: u64, until: u64) -> Trial {
+  let c = &t.code
+  let m = &t.m
+  let from = &t.from
+  let room = &t.room
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return .unread }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .unread }
-  let c = stack(Edited.Code)
-  c.arena.over(stack([u8; 1 << 18]))
-  c.room.open(&c.arena.source)
-  let body = stack(Pir.Body)
-  let f = m.functions.get(0) else { return .unread }
-  if not Pir.show(of = &m, function = f, to = &body) { return .unread }
-  c.read(&body)
-  let _ = run(&c, masks, body.params, false)
-  if not any(for v in c.values.used() { v.type.lanes > 1 }) { return .refused }
+  if not any(for at in c.order(0) { any(for v in c.gives(at) { c.type(v).lanes > 1 }) }) { return .refused }
   // The choosing of instructions takes one number for all lanes, and the rules of PIR want one for each.
   for at in c.order(0) {
     if c.step(at).op != .vector or c.step(at).operands.count != 1 { continue }

@@ -13,6 +13,7 @@
 module WebTarget
 import Arenas
 import Depths
+import Edited
 import Evaluator
 import Indexes
 import Leaves
@@ -22,6 +23,7 @@ import ModuleHeads
 import Pages
 import Pir
 import PirText
+import Positions
 import Purposes
 import CodeNames
 import Spans
@@ -317,6 +319,30 @@ positional fn number_pointer(p: &Plan, room: &Supplies.Supply, body: &Pir.Body, 
   let _ = p.desk.signatures.add(&room, takes.used(), gives.used())
 }
 
+// Has the loops of [body], which shows the code of [f], that gather a bit for each element of a block work out all of
+// them at once ([Positions]). What [body] shows then lies in [c] and [written]. Returns `false` if there is no room.
+positional fn in_lanes(
+  c: &Edited.Code,
+  written: &Edited.Written,
+  m: &Pir.Module,
+  f: Pir.Function,
+  scratch: &Supplies.Supply,
+  body: &Pir.Body,
+) -> bool {
+  c.room.open(&scratch.from)
+  c.read(&body)
+  let _ = Positions.run(&c, false, body.params, m.tables.used(), m.data.used(), f.effect == .node)
+  if not c.changed { return not c.is_short() }
+  if c.is_short() or not c.write(0, &written) { return false }
+  body.steps = written.steps.used()
+  body.values = written.values.used()
+  body.regions = written.regions.used()
+  body.operands = written.operands.used()
+  body.numbers = c.numbers.used()
+  body.names = c.names.used()
+  return true
+}
+
 /// Writes the code of the function in the row [row] of [m] to [part], whose bytes are kept in [keep]. All else lies in
 /// [scratch], which the caller can take back afterwards. It changes nothing of the plan.
 export positional fn make(
@@ -338,6 +364,12 @@ export positional fn make(
   w.room.open(&scratch.from)
   w.asked = w.room.zeros(length(p.desk.helps))
   w.hides = Leaves.has_secrets(&m, p.desk.names, f, &body)
+  let c = stack(Edited.Code)
+  let written = stack(Edited.Written)
+  if not w.hides and Positions.may_run(&body) and not in_lanes(&c, &written, &m, f, &scratch, &body) {
+    part.short = true
+    return
+  }
   let code = stack(Lists.List(u8))
   WebCode.write(&w, f, &body, &code)
   part.refusal = w.refusal
