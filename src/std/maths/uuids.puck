@@ -66,7 +66,7 @@ positional fn lower(of: u128) -> u64 { return wrap(u64(of)) }
 
 /// Decodes 16 [bytes] in RFC order, first byte most significant, preserving every version and variant.
 export positional fn of_bytes(bytes: [u8; size_of_bytes]) -> u128 {
-  return Integers.u128_of(high = bswap(load(u64, bytes)), low = bswap(load(u64, bytes[half..])))
+  return Integers.u128_of(bswap(load(u64, bytes)), bswap(load(u64, bytes[half..])))
 }
 
 workload(seed: u64) {
@@ -120,8 +120,8 @@ property(one: [u8; size_of_bytes], other: [u8; size_of_bytes], same: u32 in 0..=
 /// bits and [low] as the lower 64 bits. Six version and variant bits are overwritten (RFC 9562, section 5.4).
 export positional fn version_4_of(high: u64, low: u64) -> u128 {
   return Integers.u128_of(
-    high = (high & ~version_mask) | (random_version << version_place),
-    low = (low & ~variant_mask) | (rfc_variant << variant_place),
+    (high & ~version_mask) | (random_version << version_place),
+    (low & ~variant_mask) | (rfc_variant << variant_place),
   )
 }
 
@@ -131,7 +131,7 @@ workload(high: u64, low: u64) { version_4_of(high, low) }
 /// variant bits are overwritten, so [put_bytes] returns the other 122 bits unchanged.
 export positional fn version_4(random: [u8; size_of_bytes]) -> u128 {
   let front = (bswap(load(u64, random)) & ~version_mask) | (random_version << version_place)
-  return Integers.u128_of(high = front, low = bswap(with_variant(load(u64, random[half..]))))
+  return Integers.u128_of(front, bswap(with_variant(load(u64, random[half..]))))
 }
 
 // Sets the RFC variant in the last eight bytes [loaded] as a load reads them.
@@ -178,7 +178,7 @@ export positional fn version_4_all(to: &[u128], random: [u8]) -> bool {
   let all = random[0..size_of_bytes * length(to)] else { return false }
   for i in 0..length(to) {
     let front = (bswap(load(u64, all[size_of_bytes * i..])) & ~version_mask) | (random_version << version_place)
-    to[i] = Integers.u128_of(high = front, low = bswap(with_variant(load(u64, all[size_of_bytes * i + half..]))))
+    to[i] = Integers.u128_of(front, bswap(with_variant(load(u64, all[size_of_bytes * i + half..]))))
   }
   return true
 }
@@ -257,7 +257,7 @@ example {
   version(greatest(u128)) == 15 and not is_version_4(greatest(u128))
 }
 
-workload(high: u64, low: u64) { is_version_4(Integers.u128_of(high = high, low = low)) }
+workload(high: u64, low: u64) { is_version_4(Integers.u128_of(high, low)) }
 
 // ---- Text
 
@@ -341,15 +341,12 @@ example {
   write(0x0123456789abcdeffedcba9876543210, &to) == "01234567-89ab-cdef-fedc-ba9876543210"
 }
 
-workload(high: u64, low: u64) { write(Integers.u128_of(high = high, low = low), &stack([u8; size_of_text])) }
+workload(high: u64, low: u64) { write(Integers.u128_of(high, low), &stack([u8; size_of_text])) }
 
 // Generate batches of UUIDs without restricting the version.
 positional fn draw_row(to: &[u128], seed: u64) {
   for i in 0..length(to) {
-    to[i] = Integers.u128_of(
-      high = SplitMix64.at(seed = seed, index = 2 * i),
-      low = SplitMix64.at(seed = seed, index = 2 * i + 1),
-    )
+    to[i] = Integers.u128_of(SplitMix64.at(seed = seed, index = 2 * i), SplitMix64.at(seed = seed, index = 2 * i + 1))
   }
 }
 
@@ -422,7 +419,7 @@ positional fn read_one(text: [u8; size_of_text]) -> u128? {
   let bytes = four | (four >> 16)
   let above = bytes << 32
   let made = (bytes & (low_half, 0, low_half, 0)) | (above.y, above.x, above.w, above.z)
-  return Integers.u128_of(high = bswap(made.x), low = bswap(made.z))
+  return Integers.u128_of(bswap(made.x), bswap(made.z))
 }
 
 /// Parses a 36-byte UUID of any version, accepting upper- or lowercase hexadecimal digits in groups of 8-4-4-4-12
@@ -488,7 +485,7 @@ example {
 
 workload(high: u64, low: u64) {
   let text = stack([u8; size_of_text])
-  let _ = write(Integers.u128_of(high = high, low = low), &text)
+  let _ = write(Integers.u128_of(high, low), &text)
   read(text)
 }
 
@@ -578,7 +575,7 @@ export positional fn guid(text: [u8], i: u32 in 0..4) -> u32 {
 
 /// Converts four words in Windows GUID memory order to a UUID, reversing [in_windows].
 export positional fn of_windows(guid: u32x4) -> u128 {
-  return Integers.u128_of(high = (u64(guid.x) << 32) | rotl(guid.y, 16), low = bswap(guid.z | (u64(guid.w) << 32)))
+  return Integers.u128_of((u64(guid.x) << 32) | rotl(guid.y, 16), bswap(guid.z | (u64(guid.w) << 32)))
 }
 
 identity(of: u128) { of_windows(in_windows(of)) == of }

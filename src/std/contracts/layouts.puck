@@ -658,7 +658,7 @@ export fn kept(facts: [u8], block: [u8]) -> bool {
     if length(head) < fact_head { return true }
     let low = load(u64, head)
     let high = load(u64, head[size(u64)..])
-    var sum: i128 = wrap(Integers.u128_of(high = high, low = low))
+    var sum: i128 = wrap(Integers.u128_of(high, low))
     let terms = min(load(u16, head[size(i128)..]), most_terms)
     rest = rest[fact_head..] else { return true }
     for k in 0..terms {
@@ -1341,7 +1341,7 @@ fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
 /// `none` where [part] is no such `T?`.
 export positional fn none_pattern(part: Type) -> u128? {
   if not part.folded { return none }
-  return Integers.u128_of(high = part.unsaid_high, low = part.unsaid_low)
+  return Integers.u128_of(part.unsaid_high, part.unsaid_low)
 }
 
 /// Returns what [stored] says, the bytes of [part], a `T?` of one number ([Type.folded]) of an opened layout: `none`,

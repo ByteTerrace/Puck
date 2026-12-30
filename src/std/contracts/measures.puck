@@ -180,7 +180,7 @@ property(bytes: u32 in 1..=16) {
 
 /// Returns how many bit patterns a type of [bytes] bytes has to spare for what is around it: 0 if it is spare, and then
 /// those from [extreme] up to the first number that is taken. [spare_at] says which each one is. [has_zero] says
-/// whether 0 is taken and [nearest] is the taken number that [nearer] keeps of all of them.
+/// whether 0 is taken and [nearest] is the taken number closest to [extreme].
 export fn spares(bytes: u32 in 1..=16, signed: bool, has_zero: bool, nearest: u128) -> u32 {
   let all = mask(bytes = bytes)
   let end = extreme(bytes = bytes, signed = signed)
@@ -191,50 +191,50 @@ export fn spares(bytes: u32 in 1..=16, signed: bool, has_zero: bool, nearest: u1
   return u32(min(total, greatest(u32)))
 }
 
-/// Returns which of the numbers [a] and [b] comes first on the way from [extreme] to the other end of the type.
-export fn nearer(bytes: u32 in 1..=16, signed: bool, a: u128, b: u128) -> u128 {
-  let all = mask(bytes = bytes)
-  let end = extreme(bytes = bytes, signed = signed)
-  let to_a: u128 = wrap(if signed then a - end else end - a) & all
-  let to_b: u128 = wrap(if signed then b - end else end - b) & all
-  return if to_b <= to_a then b else a
-}
-
-/// Bit patterns claimed by the live and retired variants of an enum without payloads: whether 0 is taken, and the taken
-/// number nearest to [extreme]. Begin with [taken], call [claim] for each variant number, and pass [has_zero] and
-/// [nearest] to [spares].
-export struct Taken { bytes: u32 in 1..=16 = 1 signed: bool = false has_zero: bool = false nearest: u128 = 0 }
+/// Bit patterns claimed by live and retired enum variants. Begin with [taken], call [claim] for each number and pass
+/// [has_zero] and [nearest] to [spares]. Until the first claim, [nearest] is the pattern farthest from [extreme].
+export struct Taken { all: u128 = 0 end: u128 = 0 has_zero: bool = false nearest: u128 = 0 }
 
 /// Begins tracking the numbers claimed by an enum of [bytes] bytes, with or without a sign ([signed]).
 export fn taken(bytes: u32 in 1..=16, signed: bool) -> Taken {
   let all = mask(bytes = bytes)
   let end = extreme(bytes = bytes, signed = signed)
-  // Begin at the other end of the type from the extreme.
-  return Taken(bytes = bytes, signed = signed, has_zero = false, nearest = if signed then wrap(end - 1) & all else 0)
+  return Taken(all = all, end = end, nearest = end ^ all)
 }
 
-/// Records [number] as a taken variant number in [of], updating [Taken.has_zero] and [Taken.nearest].
+/// Records [number] in the width of [of]. A retired variant still claims its number.
 export fn claim(of: &Taken, number: u128) {
-  let bits = number & mask(bytes = of.bytes)
+  let bits = number & of.all
   of.has_zero = of.has_zero or bits == 0
-  of.nearest = nearer(bytes = of.bytes, signed = of.signed, a = of.nearest, b = bits)
+  // Distance from the extreme flips the sign bit for a signed number and all bits for an unsigned one.
+  if bits ^ of.end < of.nearest ^ of.end { of.nearest = bits }
 }
 
-// Claiming a set of variant numbers in either order finds the same zero flag, extreme hit and spare count.
-property(bytes: u32 in 1..=16, signed: bool, a: u64, b: u64) {
+// A sign-extended -126 leaves -128 and -127 spare. Zero is spare only until claimed.
+example {
+  let used = stack(Taken)
+  used = taken(bytes = 1, signed = true)
+  used.claim(number = 255)
+  used.claim(number = 0xFFFFFFFFFFFFFF82)
+  used.nearest == 130
+  spares(bytes = 1, signed = true, has_zero = used.has_zero, nearest = used.nearest) == 3
+  used.claim(number = 0)
+  spares(bytes = 1, signed = true, has_zero = used.has_zero, nearest = used.nearest) == 2
+}
+
+// For signed numbers the smaller wins. Across zero that is the one with the larger bit pattern.
+property(bytes: u32 in 1..=16, signed: bool, a: u128, b: u128) {
   let all = mask(bytes = bytes)
   let end = extreme(bytes = bytes, signed = signed)
-  let first = stack(Taken)
-  first = taken(bytes = bytes, signed = signed)
-  first.claim(number = u128(a))
-  first.claim(number = u128(b))
-  let second = stack(Taken)
-  second = taken(bytes = bytes, signed = signed)
-  second.claim(number = u128(b))
-  second.claim(number = u128(a))
-  first.has_zero == ((u128(a) & all) == 0 or (u128(b) & all) == 0)
-  first.has_zero == second.has_zero and first.nearest == second.nearest
-  (first.nearest == end) == ((u128(a) & all) == end or (u128(b) & all) == end)
+  let x = a & all
+  let y = b & all
+  let used = stack(Taken)
+  used = taken(bytes = bytes, signed = signed)
+  used.claim(number = a)
+  used.claim(number = b)
+  used.has_zero == (x == 0 or y == 0)
+  used.nearest == (if signed and x & end == y & end then min(x, y) else max(x, y))
+  (used.nearest == end) == (x == end or y == end)
 }
 
 /// Returns the [spares] of a whole number of [bytes] bytes from [low] to [high].
@@ -277,7 +277,15 @@ example {
   spare_at(bytes = 1, signed = true, has_zero = true, nth = 1) == 129
   spare_at(bytes = 1, signed = true, has_zero = false, nth = 128) == 255
   spare_at(bytes = 1, signed = true, has_zero = false, nth = 129) == 1
-  nearer(bytes = 1, signed = false, a = 9, b = 200) == 200 and nearer(bytes = 1, signed = true, a = 5, b = 251) == 251
+  let used = stack(Taken)
+  used = taken(bytes = 1, signed = false)
+  used.claim(number = 9)
+  used.claim(number = 200)
+  used.nearest == 200
+  used = taken(bytes = 1, signed = true)
+  used.claim(number = 5)
+  used.claim(number = 251)
+  used.nearest == 251
   range_spares(bytes = 1, signed = false, low = 1, high = 9) == 247
   range_spares(bytes = 1, signed = false, low = 0, high = 255) == 0
 }

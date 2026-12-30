@@ -1,6 +1,7 @@
 /// Chooses the instructions for numbers of 128 bits, which are two words with the low one first, and for the steps that
 /// work with a carry. The quotient, and the product that stops at the ends, are routines of the compiler.
 module IselWide
+import Integers
 import IselRanges
 import IselWords
 import Kinds
@@ -257,7 +258,7 @@ positional fn parts_of(s: &Leaves.Work, a: Pair, b: Pair, from: IselRanges.Size,
 positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pair, sizes: Sizes) -> Pair {
   let is_first = signed and sizes.first == none
   if y.low.what == .number and y.high.what == .number {
-    let d = (u128(y.high.number) << 64) | u128(y.low.number)
+    let d = Integers.u128_of(y.high.number, y.low.number)
     if d != 0 {
       let plain = (sizes.first else IselRanges.Size()).most
       return by_number(&s, op, is_first or (signed and d >> 127 != 0), x, d, plain)

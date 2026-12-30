@@ -962,7 +962,7 @@ export fn learn(shape: &Shape, layout: &Layouts.Layout) {
 fn blank(shape: &Shape, to: &[u8]) {
   Views.clear(of = to)
   let own = stack([u8; 16])
-  store(u128, own, Integers.u128_of(high = shape.unsaid.high, low = shape.unsaid.low))
+  store(u128, own, Integers.u128_of(shape.unsaid.high, shape.unsaid.low))
   Views.copy(to = to, from = own[0..min(length(to), size(u128))])
 }
 
@@ -983,7 +983,7 @@ export fn unanswer(p: &Plan, state: &[u8]) {
 // and all of its bytes are then zero.
 fn says_none(shape: &Shape, value: [u8]) -> bool {
   return if length(value) > size(u128) then Views.is_zero(of = value)
-      else Layouts.low_bits(value) == Integers.u128_of(high = shape.unsaid.high, low = shape.unsaid.low)
+      else Layouts.low_bits(value) == Integers.u128_of(shape.unsaid.high, shape.unsaid.low)
 }
 
 // The type of what `some` of the optional with a tag [part] holds, among those of [layout].
@@ -1033,7 +1033,7 @@ export fn byte_at(d: Declined, k: u32) -> u8 {
   if k < d.at { return 0 }
   let past = k - d.at
   if past >= d.size { return 0 }
-  return wrap(u8(Integers.u128_of(high = d.pattern.high, low = d.pattern.low) >> (8 * min(past, 15))))
+  return wrap(u8(Integers.u128_of(d.pattern.high, d.pattern.low) >> (8 * min(past, 15))))
 }
 
 // What an answer says of who goes over, of which the value is of the type [type] of [layout] and, where it has a tag,
@@ -1063,8 +1063,8 @@ fn leads_over(gives: &Gives, answer: [u8]) -> bool {
   let there = rest[0..gives.bytes] else { return false }
   let number = Layouts.low_bits(there)
   if gives.truth { return number == 1 }
-  return number != Integers.u128_of(high = gives.own.high, low = gives.own.low)
-      and number != Integers.u128_of(high = gives.under.high, low = gives.under.low)
+  return number != Integers.u128_of(gives.own.high, gives.own.low)
+      and number != Integers.u128_of(gives.under.high, gives.under.low)
 }
 
 // Returns whether [answer], the bytes that the function of [one] has given, takes a player of [seat] along. Bytes that

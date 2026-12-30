@@ -6,6 +6,7 @@
 module Summaries
 import Abodes
 import Core
+import Integers
 import Lists
 import Modules
 import Supplies
@@ -204,8 +205,8 @@ export positional fn row_of(of: Said) -> Modules.Kept {
   return Modules.Kept(words = words, more = more, below = (of.what.below, of.by.below))
 }
 export positional fn said(of: Modules.Kept) -> Said {
-  let what = Entry(outer = (u128(of.more.x) << 64) | of.words.x, rest = of.words.y, below = of.below.x)
-  let by = Entry(outer = (u128(of.more.y) << 64) | of.words.z, rest = of.words.w, below = of.below.y)
+  let what = Entry(outer = Integers.u128_of(of.more.x, of.words.x), rest = of.words.y, below = of.below.x)
+  let by = Entry(outer = Integers.u128_of(of.more.y, of.words.z), rest = of.words.w, below = of.below.y)
   return Said(what = what, by = by)
 }
 
