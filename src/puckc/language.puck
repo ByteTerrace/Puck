@@ -76,7 +76,7 @@ struct Source {
 positional fn more(s: &Source) -> bool {
   let held = sat(s.count - s.start)
   if s.start > 0 {
-    let _ = Views.copy_within(items = s.bytes, to = 0, from = i64(s.start), count = i64(held))
+    Views.copy_within(items = s.bytes, to = 0, from = s.start, count = held) else { return false }
     s.start = 0
     s.count = held
   }
