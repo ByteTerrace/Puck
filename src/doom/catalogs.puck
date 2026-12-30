@@ -206,7 +206,7 @@ positional fn read_textures(c: &Catalog, of: &Wads.Files) {
       t.wide = wrap(Wads.u16_at(list, at + 12))
       t.tall = wrap(Wads.u16_at(list, at + 14))
       t.mask = if t.wide == 0 then 0 else wrap((0x8000u16 >> (lzcnt(t.wide) & 15)) - 1)
-      t.first = u16(used) else 0
+      t.first = u16(used)
       for k in 0..count {
         if used >= patches_most { break }
         let from = at + 22 + u64(k) * 10
@@ -260,7 +260,7 @@ positional fn read_sprites(c: &Catalog, of: &Wads.Files) {
       most = max(most, put(&c, used, wrap(name >> 32), own, false))
       if name >> 48 != 0 { most = max(most, put(&c, used, wrap(name >> 48), lump, true)) }
     }
-    c.sprites[s].count = u16(most) else 0
+    c.sprites[s].count = u16(most)
     used = min(used + most, frames_most)
   }
 }

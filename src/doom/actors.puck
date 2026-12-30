@@ -3084,7 +3084,7 @@ positional fn turn_player(g: &Games.Game, p: u32 in 0..4) {
   if own.powers[Games.PW_STRENGTH] != 0 { wrap(own.powers[Games.PW_STRENGTH] += 1) }
   if own.powers[Games.PW_INVISIBILITY] == 1 { mo.flags = mo.flags & ~States.MF_SHADOW }
   let ends: [u32] = [Games.PW_INVULNERABILITY, Games.PW_INVISIBILITY, Games.PW_INFRARED, Games.PW_IRONFEET]
-  for k in ends { if (own.powers[k] else 0) != 0 { wrap(own.powers[k % 6] -= 1) } }
+  for k in ends { if own.powers[k] != 0 { wrap(own.powers[k % 6] -= 1) } }
   if own.damage_count != 0 { wrap(own.damage_count -= 1) }
   if own.bonus_count != 0 { wrap(own.bonus_count -= 1) }
   let strong = own.powers[Games.PW_INVULNERABILITY]

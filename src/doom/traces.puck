@@ -43,7 +43,7 @@ positional fn end(f: &Fold) -> u32 {
 
 positional fn write_hex(to: &Texts.Writer, n: u32) {
   to.write(" ")
-  for i in 0..8 { to.write(["0123456789abcdef"[(n >> (28 - i * 4)) & 15]]) }
+  to.write(Texts.hexadecimal(value = n, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
 }
 
 /// Writes the line of the tic [tic] to [to], or with [shows] each word that is folded.

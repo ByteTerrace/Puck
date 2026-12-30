@@ -37,7 +37,21 @@ export state {
 }
 
 tick {
-  Programs.turn(&program, &shelf, &game, wad, pwad, config, words, player, received, &datagrams, &points, &colors, &states)
+  Programs.turn(
+    &program,
+    &shelf,
+    &game,
+    wad,
+    pwad,
+    config,
+    words,
+    player,
+    received,
+    &datagrams,
+    &points,
+    &colors,
+    &states,
+  )
   if program.works and not program.wish.is_timed {
     let files = stack(Wads.Files(main = wad, extra = pwad, index = program.index))
     Mixers.turn(

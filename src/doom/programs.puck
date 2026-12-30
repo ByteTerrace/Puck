@@ -218,13 +218,8 @@ positional fn word_of(words: [u8], nth: u32) -> [u8] {
   return ""
 }
 positional fn number_of(word: [u8]) -> i32 {
-  if word == "" { return -1 }
-  var n: i32 = 0
-  for c in word {
-    if c < '0' or c > '9' { return -1 }
-    n = clamp(n, 0, 100000) * 10 + (c - '0')
-  }
-  return n
+  let n = Texts.parse_digits(text = word) else { return -1 }
+  return i32(min(n, 1000000))
 }
 example {
   word_of("  -warp 1 3", 2) == "3" and word_of("a", 1) == ""
@@ -1130,7 +1125,7 @@ positional fn say_digest(to: &[u8; Pictures.frame_bytes], y: u32 in 0..180, name
   let line = stack(Texts.Writer(to = stack([u8; 64])))
   line.write(name)
   line.write(" ")
-  for i in 0..16 { line.write(["0123456789abcdef"[u32((digest >> (60 - i * 4)) & 15)]]) }
+  line.write(Texts.hexadecimal(value = digest, least = 16, capitals = false, to = stack([u8; Texts.longest_number])))
   Plates.write(&to, y, line.shortened(), 1)
 }
 
