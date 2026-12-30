@@ -57,17 +57,26 @@ export positional fn read(more: &Supplies.Supply, text: [u8], dialect: Dialect) 
     m.why = "the message is no UTF-8"
     return m
   }
-  // RFC 8259 only asks that no object has a name twice, and lets a text have half of a surrogate pair.
-  let whole = stack(Json.Reader(text = text, allows = .repeated_names | .halves))
-  if not whole.check() {
+  // RFC 8259 lets a text have half of a surrogate pair. A name twice it only asks against, but [of] takes one of the two,
+  // and whoever read the message before may have taken the other (RFC 7493).
+  let whole = stack(Json.Reader(text = text, allows = .halves))
+  if not JsonRooms.check(&whole, &more) {
+    // What is JSON and refused all the same is no parse error.
+    match whole.fault {
+      repeated, many { m.fault = invalid_request }
+      room { m.fault = internal_error }
+      else { }
+    }
+    let front = if m.fault == parse_error then "the message is no JSON: " else "the message is refused: "
     let why = whole.message(stack([u8; 200]))
-    m.why = more.joined(["the message is no JSON: ", why])
+    m.why = more.joined([front, why])
     return m
   }
   return of(&more, Json.look(text), dialect)
 }
 
-/// Takes [v], the value of a text that is JSON, as a message.
+/// Takes [v], the value of a text that is JSON, as a message. Whoever has a text of a stranger asks [JsonRooms.check]
+/// first, without [Json.Allows.repeated_names]: of two members with one name this takes the first and says nothing.
 export positional fn of(more: &Supplies.Supply, v: Json.Value, dialect: Dialect) -> Message {
   let m = stack(Message(fault = invalid_request))
   if v.kind() != .object {
@@ -322,4 +331,30 @@ example {
   result(&little, "1", long, .standard) == none and little.short
   request(&little, "1", "m", "", .standard) == none and notification(&little, "m", "", .standard) == none
   error(&little, "1", 1, "m", "", .standard) == none
+}
+
+// A name that stands twice is refused, since another reader could take the other one. A message can have more names
+// than a reader compares without memory.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  for twice in stack([
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\",\"id\":2}",
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"meth\\u006fd\":\"a\",\"method\":\"b\"}",
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\",\"params\":{\"name\":\"x\",\"name\":\"y\"}}",
+  ]) {
+    let m = read(&more, twice, .standard)
+    m.kind == .wrong and m.fault == invalid_request and m.why != ""
+  }
+  let line = stack(Lists.List(u8))
+  more.push_all(&line, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\",\"params\":{")
+  for i in 0..2100 {
+    more.push_all(&line, if i == 0 then "\"k" else ",\"k")
+    more.push_number(&line, i)
+    more.push_all(&line, "\":0")
+  }
+  more.push_all(&line, "}}")
+  read(&more, line.used(), .standard).kind == .request
 }
