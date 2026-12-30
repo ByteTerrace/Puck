@@ -206,8 +206,8 @@ positional fn number(text: [u8]) -> u32? {
 }
 
 positional fn find_byte(text: [u8], byte: u8, from: u64) -> u64 {
-  for k in from..length(text) { if text[k] == byte { return k } }
-  return length(text)
+  // No caller asks from behind the end of [text], from where this would give [from] back and not the length.
+  return sat(from + Texts.end_of_part(text[from..] else "", byte))
 }
 
 /// Finds the field [name], as `instance.field`. Returns `false` if there is none, and [Found.wrong] says why.
@@ -319,8 +319,7 @@ positional fn find_member(r: &Supplies.Supply, a: &Area, prefix: [u8], index: [u
     if nth != nowhere {
       let one = field(&a, a.layout.root, nth)
       let of = type_at(&a, one.type)
-      var last: u64 = 0
-      for k in 0..length(prefix) { if prefix[k] == '.' { last = k + 1 } }
+      let last = if let at = Texts.last_position(prefix, '.') then at + 1 else 0
       let names = stack(Readers.Reader)
       names = from_text(&a, of.from)
       if of.kind == .handle and names.string() == prefix[last..] {

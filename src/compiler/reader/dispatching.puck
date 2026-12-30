@@ -11,6 +11,8 @@
 /// In a constant such a place holds the number of one of [Modules.Module.functions].
 module Dispatching
 import Calling
+import Growable
+import Sets
 import Writing
 import Core
 import Desks
@@ -271,9 +273,14 @@ export positional fn write(c: &Writing.Writer, at: u32) {
   let node = own.node
   let way = d.begin_way(Core.Step(op = .choose, node = node), stack([(args[0] else nowhere)]))
   let rows = stack(Lists.List(Core.Way))
+  // Each function is called in one place, whichever elements have it.
+  let placed = stack(Sets.Set(u32))
   for k in 0..length(calls) {
-    // Each function is called in one place, whichever elements have it.
-    if any(for m in 0..k { calls[m] == calls[k] }) { continue }
+    let is_new = Growable.add(to = &placed, key = calls[k], from = &d.room.from) else {
+      d.room.mark_short()
+      break
+    }
+    if not is_new { continue }
     let region = d.enter(way)
     var from = k
     while from < length(calls) bound nowhere {

@@ -12,6 +12,7 @@
 ///
 /// The steps are written into [Edited.Code], the form that the passes work on.
 module Lowered
+import Bits
 import Bounds
 import Core
 import Edges
@@ -414,10 +415,7 @@ positional fn resized_whole(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
   return l.of_one(if keeps then .convert else .wrap, x, to)
 }
 
-positional fn lane_mask(kind: Kinds.Kind) -> u128 {
-  let size = 8 * min(kind.bytes(), 16)
-  return if size >= 128 then greatest(u128) else (1u128 << size) - 1
-}
+positional fn lane_mask(kind: Kinds.Kind) -> u128 { return Bits.low_mask(count = 8 * min(kind.bytes(), 16)) }
 
 // A truth value as the number 1 or 0, or the other way round.
 positional fn of_truth(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
