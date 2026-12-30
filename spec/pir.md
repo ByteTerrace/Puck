@@ -419,6 +419,12 @@ And it takes a loop that looks for the first turn in which something holds and e
 block of turns compares all its lanes, and the loop as it was begins at the turn that the lowest mark of the first
 block with one names. Such a loop stores nothing, and its questions ask whether what the turn loads is some number or
 is not, never about the counter; the last of them may be one that steps only choose by. The blocks read elements of the row behind the place, up to where the loop counts to.
+[Positions](../src/compiler/native/positions.puck) takes a loop of 8, 16, 32 or 64 turns that sets a bit for each turn in
+which a condition holds, as `positions(for ..)` is, and works out all of them in a few steps without a loop, also for
+ARM64 and WebAssembly: the condition gives a truth value in each lane, and `lanes.marks` or, for 64 bytes and more on
+ISA 2, a comparison into a mask gives the bits. A lane is as wide as an element, and values that a turn works out in
+more bits are followed by between which numbers they lie. A look-up in a table takes a number below 16. It stands in
+front of the other passes for loops.
 [Sidewise](../src/compiler/native/sidewise.puck) does `and`, `or` and `xor` of the four words of a number of 256 bits
 in one step: one read of each row, the operator on vectors of four words, and one write.
 
