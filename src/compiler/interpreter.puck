@@ -11,12 +11,10 @@
 /// no entry does: lanes, floating point, atomic steps, what is counted, and calls of functions that leave something
 /// open or count their depth. [Run.plain] says how many steps went that way.
 ///
-/// Nobody is called while code runs. What a caller wants to know lies in tables that the run fills and the caller reads
-/// afterwards, each only if it gives room for it:
+/// Nobody is called while code runs. What a caller wants to know lies in a table that the run fills and the caller
+/// reads afterwards, if it gives room for it:
 ///
-///     Run.calls    how often each function was called
 ///     Run.seen     what each branch, loop, quotient, mask, truth value and cleared buffer did, a [Seen] for each step
-///     Run.claims   the least and the greatest number that each `prove` met
 ///
 /// Where the run needs an answer it stops with the question, and [answer] lets it go on.
 module Interpreter
@@ -109,9 +107,6 @@ positional fn counted_down(n: u32, turns: u32) -> u32 bound 5001 {
 
 example { counted_down(5000, 0) == 5000 }
 
-/// The least and the greatest of the numbers that a `prove` met, and how many they were.
-export struct Claim { least: i128 = 0 greatest: i128 = 0 times: u64 = 0 }
-
 /// What is known of a function. The first call of it makes the code.
 export struct Size {
   cycle: u32           // The cycle of calls that it is on, or 0, and that of those with a proved depth.
@@ -169,16 +164,11 @@ export struct Run {
   /// The parts of [memory] that the code may reach, or nothing for all of it. An access that is not within one of them
   /// ends the run as one to memory that is not there.
   lent: [Spans.Span]
-  /// The tables that the caller gave room for, one element for each function, step or byte.
-  calls: &[u64]
+  /// The table that the caller gave room for, one element for each step.
   seen: &[Seen]
-  claims: &[Claim]
   asks_processor: bool         /// Whether a step asked something of the processor, which has no answer here.
   meets_sha: bool              /// Whether a step ran that is an SHA instruction as machine code,
   meets_aes: bool              /// and whether one that is an AES instruction.
-  /// For each step that calls through an address the row of the function that lay there, from 1, or [Pir.nowhere] where
-  /// it was not always the same one. It has room if [seen] has.
-  led: &[u32]
   foresight: Foresight.Tables  // With entries only where [seen] has some.
   /// How much a time counts in [seen].
   weight: u64
@@ -268,7 +258,7 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   for k in 0..m.functions.count {
     // A name that somebody leaves open is looked up among what the caller handed over.
     let is_open = any(for one in m.openings.used() { one.name == (m.functions.get(k) else Pir.Function()).name })
-    r.apart[k] = r.sizes[k].cycle != 0 or (r.watched[k] else false) or length(r.calls) != 0 or is_open else {
+    r.apart[k] = r.sizes[k].cycle != 0 or (r.watched[k] else false) or is_open else {
       return false
     }
   }
@@ -300,7 +290,6 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
   about.tables_end = cells_at
   about.apart = r.apart
   about.told = length(r.seen) != 0
-  about.claims = length(r.claims) != 0
   return r.maker.make(&b, &about, &size.made, &from)
 }
 
@@ -1252,14 +1241,6 @@ positional fn saw_turns(r: &Run, at: u32, turns: u64) {
   r.saw(at, turns)
 }
 
-// The current step calls the function in the row [there] through its address.
-positional fn saw_led(r: &Run, there: u32) {
-  r.saw(r.now.at, 1)
-  let at = u64(r.first()) + r.now.at
-  let had = r.led[at] else { return }
-  r.led[at] = if had == 0 or had == there + 1 then there + 1 else Pir.nowhere else { return }
-}
-
 // A condition held or not, by which a jump goes if [jumps].
 positional fn saw_condition(r: &Run, at: u32, held: bool, jumps: bool) {
   r.guess(at, held, jumps)
@@ -1409,10 +1390,7 @@ positional fn works(r: &Run) -> Stop {
   r.known(step, 2, &c)
   let type = (r.body.values[step.results.at] else Pir.Value()).type
   let proved = step.extra.view(r.body.numbers) else []
-  if step.op == .prove {
-    r.claim(&a)
-    if step.operands.count > 1 and not is_below(&a, step.number, &b) { return .refused }
-  }
+  if step.op == .prove and step.operands.count > 1 and not is_below(&a, step.number, &b) { return .refused }
   // The carry of a sum is the value behind it.
   let more = if step.op.has_carry() then 1 else 0
   let out = &r.scratch[3 * u64(r.widest)..][0..type.lanes + more] else { return .full }
@@ -1467,16 +1445,6 @@ positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known
 // Whether [a] and [less] more are at most [b], each one whole number.
 positional fn is_below(a: &Evaluator.Known, less: i64, b: &Evaluator.Known) -> bool {
   return Evaluator.number(a.type.kind, a.bits_at(0)) + i256(less) <= Evaluator.number(b.type.kind, b.bits_at(0))
-}
-
-positional fn claim(r: &Run, a: &Evaluator.Known) {
-  let claim = &r.claims[u64(r.first()) + r.now.at] else { return }
-  for lane in a.lanes {
-    let x: i128 = Evaluator.number(a.type.kind, lane) else { continue }
-    claim.least = if claim.times == 0 then x else min(claim.least, x)
-    claim.greatest = if claim.times == 0 then x else max(claim.greatest, x)
-    wrap(claim.times += 1)
-  }
 }
 
 // A step that has its numbers with it, or one that has to do with memory.
@@ -1666,7 +1634,6 @@ positional fn leads(r: &Run, from: &Memory.Source) -> Stop {
     return r.calls_to(r.addresses[step.symbol] else 0, &from)
   }
   if op == .call_pointer {
-    if length(r.led) != 0 { if let there = r.function_at(x) { r.saw_led(there) } }
     return r.calls_to(x, &from)
   }
   if op == .leave { return r.returns(&from) }
@@ -1814,8 +1781,6 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
     if not r.prepare(f, &size, &from) { return .full }
   }
   if r.handing.count != size.lanes { return .unknown }
-  let calls = r.calls[function] else 0
-  if length(r.calls) != 0 { r.calls[function] = wrap(calls + 1) else { return .unknown } }
   let depth = r.frames.count
   if let last = &r.frames.used()[depth - 1] { last = r.now }
   let end: u32 = r.end + size.made.words else { return .full }

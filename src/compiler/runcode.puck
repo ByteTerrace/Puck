@@ -224,7 +224,6 @@ export struct About {
   /// By the row of a function whether a call of it goes another way than by [How.call]. A function past these does too.
   apart: [bool]
   told: bool           /// Whether what a step does is counted, so that each that says something goes another way.
-  claims: bool         /// Whether the numbers of claims are.
 }
 
 const nowhere: u32 = Pir.nowhere
@@ -685,7 +684,7 @@ positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory
           or op == .call
           or op == .split
           or op == .stack)
-  if is_told or (about.claims and op == .prove) {
+  if is_told {
     m.puts_stay(op, k, &from)
     return
   }
