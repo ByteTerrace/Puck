@@ -216,6 +216,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if order.shaders { Sourcing.needs(&p, shader_math) }
   Traces.phase(order.crew.trace, "read")
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
+  Traces.phase(order.crew.trace, "open the steps")
   if p.wrong > 0 and not order.keeps_on { return false }
   let root = root_of(&h, order) else {
     // Where every module has something wrong, that is told.
@@ -228,6 +229,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.versions.crew = order.crew
   h.versions.tells = order.tells
   h.versions.checks_trials = order.checks_trials
+  Traces.phase(order.crew.trace, "what is asked")
   asks(&h, order, &asked)
   if let dot = first_position(for c in order.also where c == '.') {
     let _ = asks_of(&h, order.also[0..dot], order.also[dot + 1..])
@@ -886,7 +888,10 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
       // not stop the compiler when a world is made of it.
       if order.callers or not order.workloads {
         asks_world(&h, k, &m)
-        writes_face(&h, k)
+        let begun = Traces.begin(order.crew.trace)
+        let bytes = writes_face(&h, k)
+        let name: [u8] = if let types = &Sourcing.table(&p)[0] then types.run(unit.name) else ""
+        Traces.end(order.crew.trace, begun, Traces.Piece(stage = .face, name = name, amount = bytes))
       }
     }
     return
@@ -943,11 +948,12 @@ positional fn asks_world(h: &Making, k: u32, m: &Modules.Module) {
 }
 
 // Writes the interface and the layout of the unit [k] as a world writes them, so that no module passes a check that a
-// world would refuse ([Worldmaking.face_of] tells where one cannot be written).
-positional fn writes_face(h: &Making, k: u32) {
+// world would refuse ([Worldmaking.face_of] tells where one cannot be written). Returns how many bytes the two are.
+positional fn writes_face(h: &Making, k: u32) -> u64 {
   let face = stack(Lists.List(u8))
   let state = stack(Lists.List(u8))
   let _ = Worldmaking.face_of(&h.program, k, &face, &state)
+  return u64(face.count) + u64(state.count)
 }
 
 // Asks for the code of each stage of a shader in the asked modules, which nothing on a processor calls, so the linker

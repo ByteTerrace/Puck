@@ -29,11 +29,14 @@ struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 trace: Traces.
 // What a thread runs that [together] starts, which has a lane of the trace as long as it is there.
 fn join_started(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Crew], given, 1)[0]
-  Traces.joined(c.trace)
+  Traces.joined(c.trace, mark_of(&c))
   works_through(&c)
-  Traces.left(c.trace)
+  Traces.left(c.trace, mark_of(&c))
   return leaves(&c)
 }
+
+// What the trace tells this crew by: where its threads meet, which no other crew that works now has.
+positional fn mark_of(c: &Crew) -> u64 { return u64(address(c)) }
 
 positional fn works_through(c: &Crew) {
   let all = view_from_pointer([u64], c.given, min(c.count, most_tasks))
@@ -84,7 +87,7 @@ positional fn together_on(m: &Shell.Shell, stack: u64, task: ptr, given: [u64]) 
   }
   if threads == 1 { return }
   Traces.end(c.trace, done, Traces.Piece(stage = .wait, name = "for the others"))
-  Traces.rejoined(c.trace, begun, told, threads)
+  Traces.rejoined(c.trace, begun, told, threads, mark_of(&c))
 }
 
 fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
