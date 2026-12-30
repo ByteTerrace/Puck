@@ -455,7 +455,17 @@ positional fn try_halves(m: &Program.Program, b: &Bench, name: [u8], of: [u8], t
   let whole = behind(counted(&m, &b, name, ticks[0], name, "--fresh\0"), end)
   let _ = counted(&m, &b, name, ticks[1], split, "--fresh\0")
   let halves = behind(counted(&m, &b, name, ticks[1], split, ""), end)
-  expect(&m, &b, says, whole != "" and whole == halves, m.room.joined([whole, " ", halves]))
+  let is_same = whole != "" and whole == halves
+  expect(&m, &b, says, is_same, m.room.joined([whole, " ", halves]))
+  // Where the states differ, the saves are what tells why.
+  if not is_same { return }
+  // Those of the crowd take 3 GB.
+  for out in stack([name, split]) {
+    let path = m.room.joined([b.folder, "/", out])
+    let _ = FileSystem.remove_all(path, &m.room, &b.why)
+    let is_gone = FileSystem.kind_of(path, stack(SystemErrors.Failure)) == .absent
+    expect(&m, &b, m.room.joined(["rows: what `", out, "` left is taken away"]), is_gone, b.why.path)
+  }
 }
 
 // The worlds of a folder of `tests/edits`, where something once kept an edit away for ever, and what it saves: another
