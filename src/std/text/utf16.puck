@@ -2,6 +2,9 @@
 ///
 /// Both ways refuse ill-formed text, a surrogate without its other half among it: a letter put in its place would name
 /// another file. Neither ends the text with a NUL.
+///
+/// Editors and compilers count places in units of UTF-16 also where the text is UTF-8: [units_of] counts them and
+/// [byte_of] goes back, both without a copy in UTF-16.
 module Utf16
 import ByteWords
 import Utf8
@@ -28,6 +31,36 @@ const wide_units: u64 = ByteWords.quarter_ones * (greatest(u16) - ByteWords.top 
 
 // How many units a scalar has at most.
 const longest: u32 = 2
+
+// Whether a letter begins at [byte], and how many units it takes there.
+positional fn units_at(byte: u8) -> u32 in 0..=longest {
+  if Utf8.is_tail(byte) { return 0 }
+  return if byte >= Utf8.lead_of_four then 2 else 1
+}
+
+/// Returns how many units of UTF-16 the UTF-8 [text] has: as many as [from_utf8] writes for it. It refuses nothing. In
+/// ill-formed text, too, each byte from 0xF0 on counts two, a tail (0x80 to 0xBF) none and every other byte one. It
+/// takes time in step with [text], and no memory.
+export positional fn units_of(text: [u8]) -> u64 {
+  var units: u64 = 0
+  for c in text { sat(units += units_at(c)) }
+  return units
+}
+
+/// Returns the place in [text] that lies [unit] units of UTF-16 from its start: the first byte that is no tail and has
+/// at least so many of [units_of] in front of it, or the length of [text] if there is none. So a [unit] between the two
+/// surrogates of a letter gives the place behind that letter, and one past the end of [text] its length. It takes time
+/// in step with the bytes in front of that place, and no memory.
+export positional fn byte_of(text: [u8], unit: u64) -> u64 where result <= length(text) {
+  var units: u64 = 0
+  for k in 0..length(text) {
+    let c = text[k]
+    if Utf8.is_tail(c) { continue }
+    if units >= unit { return k }
+    sat(units += units_at(c))
+  }
+  return length(text)
+}
 
 /// Returns the scalar of the two surrogates [high] and [low]. Only their lower bits count.
 export fn joined(high: u32, low: u32) -> u32 in from_pairs..Utf8.scalar_end {
@@ -314,4 +347,38 @@ property(drawn: [u8; 6], halves: bool) {
   }
   let units = from_name(text = text, to = stack([u16; 6])) else { return true }
   to_name(units = units, to = stack([u8; 18])) == text
+}
+
+// The places of [mixed], a unit between two surrogates, and past the end.
+example {
+  units_of("") == 0 and byte_of("", 0) == 0 and byte_of("", 1) == 0
+  units_of(mixed) == most_units and byte_of(mixed, greatest(u64)) == length(mixed)
+  for i in 0..u32(length(mixed_bytes)) {
+    units_of(mixed[0..mixed_bytes[i]]) == mixed_units[i]
+    byte_of(mixed, mixed_units[i]) == mixed_bytes[i]
+  }
+  byte_of(mixed, 4) == 10 and byte_of(mixed, 7) == length(mixed)
+  // Ill-formed: tails count nothing and begin nothing.
+  units_of([0x80, 'a', 0xF0, 0xFF]) == 5 and byte_of([0x80, 'a'], 0) == 1
+}
+
+// Of well-formed text they are the units that [from_utf8] writes, and the places between its letters.
+property(text: [u8; 3 * at_once], n: u32 in 0..=3 * at_once, at: u32 in 0..=3 * at_once) {
+  let all = text[0..n]
+  let written = from_utf8(text = all, to = stack([u16; 3 * at_once])) else { return true }
+  if units_of(all) != length(written) { return false }
+  let place = min(at, n)
+  if place < n and Utf8.is_tail(all[place] else 0) { return true }
+  let front = units_of(all[0..place])
+  byte_of(all, front) == place
+}
+
+// Of any bytes, the place is the first that fits.
+property(text: [u8; 2 * at_once], n: u32 in 0..=2 * at_once, unit: u32 in 0..=4 * at_once + 1) {
+  let all = text[0..n]
+  var want = n
+  for k in 0..n {
+    if not Utf8.is_tail(all[k] else 0) and units_of(all[0..k]) >= unit and want == n { want = k }
+  }
+  byte_of(all, unit) == want
 }

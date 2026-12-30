@@ -22,6 +22,7 @@ import AsciiWords
 import ByteWords
 import Multipliers
 import SplitMix64
+import Utf16
 import Utf8
 import Views
 
@@ -821,14 +822,12 @@ export struct Position { line: u32 column: u32 }
 
 /// Returns the line of [line_of] and the column of the byte [at] of [text]. A column is a unit of UTF-16, as editors
 /// and compilers count them. So a letter beyond that takes two, and a tab takes one: on a screen it can stand
-/// elsewhere.
+/// elsewhere. The column is 1 more than [Utf16.units_of] the line in front of [at], so `line_start` and [Utf16.byte_of]
+/// go back.
 export positional fn position(text: [u8], at: u64) -> Position {
   let above = text[0..min(at, length(text))]
-  var from = length(above)
-  while from > 0 and above[from - 1] != '\n' bound Views.most { from -= 1 }
-  var column: u32 = 1
-  for c in above[from..] { if not Utf8.is_tail(c) { sat(column += if c >= Utf8.lead_of_four then 2 else 1) } }
-  return Position(line = line_of(above, length(above)), column = column)
+  let units = Utf16.units_of(above[line_start(above, length(above))..])
+  return Position(line = line_of(above, length(above)), column = clamp(sat(units + 1)))
 }
 
 example {
@@ -837,6 +836,27 @@ example {
   line_of(text, 99) == 3 and line_of("", 0) == 1
   position(text, 1) == Position(line = 1, column = 2) and position(text, 2) == Position(line = 2, column = 1)
   position(text, 6) == Position(line = 3, column = 3) and position(text, 10) == Position(line = 3, column = 5)
+}
+
+// A letter of one unit, an end of line, a lead of two units and a tail.
+const column_kinds: [u8; 4] = ['a', '\n', 0xF0, 0x80]
+
+// The line and the column of each place in texts of a few kinds of letters, against counting both from the start.
+property(which: u32 in 0..1 << (most_near * 2), n: u32 in 0..=most_near, at: u32 in 0..=most_near + 1) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = column_kinds[(which >> (2 * i)) & 3] }
+  var line: u32 = 1
+  var column: u32 = 1
+  for i in 0..min(at, n) {
+    let c = text[i] else 0
+    if c == '\n' {
+      line += 1
+      column = 1
+    } else {
+      sat(column += if c == 0x80 then 0 else if c == 0xF0 then 2 else 1)
+    }
+  }
+  position(text[0..n], at) == Position(line = line, column = column)
 }
 
 // ---- Words in one text
