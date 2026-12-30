@@ -1912,6 +1912,11 @@ const always_exact = 100000000000000000
 // would else have one form, and one signature.
 positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let own = Decimals.read(digits, 0)
+  // What follows a number would be left out without a word.
+  if own.end != length(digits) {
+    w.fault = .number
+    return at
+  }
   let bits = Decimals.bits_of(digits, own, .double) else {
     w.fault = .outside
     return at
@@ -1926,6 +1931,15 @@ positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let is_short = own.digits < always_exact and not own.is_cut
   if not (is_rounded and is_short) and (own.is_cut or without_zeros(again) != without_zeros(own)) { w.fault = .outside }
   return put(&w, at, text)
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 40]), is_canonical = true))
+  w.used = w.put_number(0, "10.0")
+  w.written() == "10"
+  w.clear()
+  w.used = w.put_number(0, "10abc")
+  w.written() == none and w.fault == .number
 }
 
 struct Same { digits: u64 power: i32 }
@@ -2594,15 +2608,29 @@ positional fn says(raw: [u8], name: [u8], allows: Allows) -> bool {
 ///     let id: u32 = v.member("id").whole() else { return none }
 export positional fn whole(v: Value) -> i128? {
   let own = Decimals.read(v.text, v.at)
+  // Nobody looked at the text before, so more may stick to the digits.
+  if past_value(v.text, own.end) != own.end { return none }
   let size: u128 = Decimals.whole_of(v.text, own) else { return none }
   let number: i128 = (if own.is_negative then 0 - i256(size) else i256(size)) else { return none }
   return number
 }
 
+example {
+  whole(look("12")) == 12 and whole(look("12 ")) == 12 and whole(look("[12]").element(0)) == 12
+  whole(look("12abc")) == none and whole(look("12\"")) == none and whole(look("12{}")) == none
+  whole(look("{\"a\":3600bad}").member("a")) == none
+}
+
 workload(value: u32) { whole(look(Texts.decimal(value, stack([u8; Texts.longest_number])))) }
 
 /// Returns the `fixed64` nearest to the number that [v] is, or `none` if it is none or lies outside.
-export positional fn fixed(v: Value) -> fixed64? { return Decimals.fixed64_of(v.text, Decimals.read(v.text, v.at)) }
+export positional fn fixed(v: Value) -> fixed64? {
+  let own = Decimals.read(v.text, v.at)
+  if past_value(v.text, own.end) != own.end { return none }
+  return Decimals.fixed64_of(v.text, own)
+}
+
+example { fixed(look("[1.5]").element(0)) == 1.5 and fixed(look("1.5x")) == none and fixed(look("2e1a")) == none }
 
 workload(value: fixed64 in -1000..=1000) {
   fixed(look(Texts.decimal_fixed64(value, stack([u8; Texts.longest_number]))))

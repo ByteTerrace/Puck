@@ -443,16 +443,17 @@ positional fn place_of(t: &Tree, at: u32) -> u64 {
 }
 
 /// Returns the whole part of the number that [at] is, also if it is written as a text, or `none`. Services write their
-/// seconds in all these ways. A number has any form that JSON has, so `1.5e3` is 1500 and `3599.9` is 3599. A text has
-/// digits and perhaps a point with more digits behind it, and nothing else. It is `none` too for what is below zero,
-/// has zeros in front, or has a whole part that no `u64` holds, and for an exponent behind more than 19 digits that
-/// leave a fraction, from 10^19 on.
+/// seconds in all these ways. A number has any form that JSON has, so `1.5e3` is 1500, `3599.9` is 3599 and `-0` is 0.
+/// A text has digits and perhaps a point with more digits behind it, and nothing else. It is `none` too for what is
+/// below zero, has zeros in front, or has a whole part that no `u64` holds, and for an exponent behind more than 19
+/// digits that leave a fraction, from 10^19 on.
 export positional fn amount(t: &Tree, at: u32) -> u64? {
   let kind = kind(&t, at)
   if kind != .number and kind != .text { return none }
   let own = text_at(&t, at)
   let number = Decimals.read(own, 0)
-  if number.end == 0 or number.end != length(own) or number.is_negative { return none }
+  if number.end == 0 or number.end != length(own) { return none }
+  if number.is_negative { return if kind == .number and number.digits == 0 then 0 else none }
   // Without an exponent the whole part stands there as it is.
   if not any(for c in own where c | 0x20 == 'e') { return Texts.parse_u64(text = Texts.nth_part(own, '.', 0)) }
   if kind == .text { return none }
@@ -473,6 +474,15 @@ example {
   let t = &own.tree
   t.read_from("{\"a\":1234567890123456789.5e0,\"b\":12e1,\"c\":5e0}", &own.more)
   t.amount_of("a") == 1234567890123456789 and t.amount_of("b") == 120 and t.amount_of("c") == 5
+}
+
+// Nothing is below zero but what is less than zero.
+example {
+  let own = stack(Tried)
+  begin(&own, stack([u8; 4096]))
+  let t = &own.tree
+  t.read_from("{\"a\":-0,\"b\":-0.0e9,\"c\":-0.5,\"d\":\"-0\"}", &own.more)
+  t.amount_of("a") == 0 and t.amount_of("b") == 0 and t.amount_of("c") == none and t.amount_of("d") == none
 }
 
 // A time of a token however a service writes it, and nothing that is no number.
