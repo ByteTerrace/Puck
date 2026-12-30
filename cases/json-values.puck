@@ -1,0 +1,30 @@
+/// A `Json.Value` is bytes of a text. What it is asked, and what is made of it, is what a reader of that text saw.
+module JsonValues
+import Json
+
+struct In { v: Json.Value }
+
+positional fn anchor() { }
+
+// A `}` or a `"` in a remark ends nothing, and a member in a remark is none.
+example {
+  let in_ = stack(In)
+  let text = "{\"v\":{\"a\":1 /* } \" ,\"b\":2 */,// ]\n\"b\":3}}"
+  let r = stack(Json.Reader(text = text, allows = .comments))
+  r.read(&in_)
+  in_.v.member("b").whole() == 3
+  in_.v.written_as() == "{\"a\":1 /* } \" ,\"b\":2 */,// ]\n\"b\":3}"
+}
+
+// Remarks stand wherever blanks do, also in front of the value and behind a number.
+example {
+  let v = Json.look(" /* [ */ [1/* , */, // 2,\n3,] ")
+  v.kind() == .list and v.element(0).written_as() == "1" and v.element(1).whole() == 3
+  not v.element(2).is_there() and v.written_as() == "[1/* , */, // 2,\n3,]"
+}
+
+// A remark behind the first block of 64 bytes.
+example {
+  let v = Json.look("[\"0123456789012345678901234567890123456789012345678901234567890123456789\" /* ] */, 2]")
+  v.element(1).whole() == 2 and v.written_as() == v.text
+}
