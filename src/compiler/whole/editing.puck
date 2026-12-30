@@ -146,7 +146,7 @@ positional fn read_edits(room: &Supplies.Supply, text: [u8], to: &Lists.List(Edi
     if is_end { break }
     if not is_head {
       // An author on Windows can send lines that end as they do there. Sources have none of these.
-      let own = if Texts.ends_with(text = line, end = "\r") then line[0..sat(length(line) - 1)] else line
+      let own = Texts.without_end(text = line, end = "\r") else line
       if is_open {
         room.push_all(&body, own)
         room.push(&body, '\n')

@@ -292,6 +292,31 @@ export fn ends_with(text: [u8], end: [u8]) -> bool {
   return length(end) <= length(text) and text[length(text) - length(end)..] == end
 }
 
+/// Returns [text] without [end], or `none` if [text] does not end with it. It is what [ends_with] asks, and says with
+/// its result where the end begins: the length of what it returns and of [end] is that of [text].
+export fn without_end(text: [u8], end: [u8]) -> [u8]? where length(result) + length(end) == length(text) {
+  let at = length(text) - length(end) else { return none }
+  if text[at..] != end { return none }
+  return text[0..at]
+}
+
+// Every text of up to four of two letters, and every end of up to three.
+property(a: u32 in 0..16, b: u32 in 0..8, n: u32 in 0..=4, m: u32 in 0..=3) {
+  let text = stack([u8; 4])
+  for i in 0..4u32 { text[i] = if (a >> i) & 1 == 1 then 'b' else 'a' }
+  let end = stack([u8; 3])
+  for i in 0..3u32 { end[i] = if (b >> i) & 1 == 1 then 'b' else 'a' }
+  let is_there = m <= n and all(for i in 0..m { (text[n - m + i] else 0) == end[i] })
+  let part = without_end(text = text[0..n], end = end[0..m]) else { return not is_there }
+  is_there and part == text[0..sat(n - m)]
+}
+
+example {
+  (without_end(text = "a.puck", end = ".puck") else "") == "a" and without_end(text = "a.puck", end = ".md") == none
+  (without_end(text = ".puck", end = ".puck") else "?") == "" and without_end(text = "ck", end = ".puck") == none
+  (without_end(text = "a", end = "") else "") == "a" and (without_end(text = "", end = "") else "?") == ""
+}
+
 /// Returns how many bytes [a] and [b] have in common at their start.
 export fn shared_prefix_length(a: [u8], b: [u8]) -> u64 {
   let n = min(length(a), length(b))

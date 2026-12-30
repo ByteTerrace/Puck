@@ -99,8 +99,8 @@ export positional fn before(m: &Shell.Shell, path: [u8]) -> [Shell.Path] {
 
 // The path of the program that the one at [path] corrects, or [path] if it corrects none.
 positional fn case_of(m: &Shell.Shell, path: [u8]) -> [u8] {
-  if not Texts.ends_with(text = path, end = corrected) { return path }
-  return m.room.joined([path[0..sat(length(path) - length(corrected))], ".puck"])
+  let stem = Texts.without_end(text = path, end = corrected) else { return path }
+  return m.room.joined([stem, ".puck"])
 }
 
 /// Whether the file at [path] is judged here: a page, or a program that says something of itself or stands beside one.
