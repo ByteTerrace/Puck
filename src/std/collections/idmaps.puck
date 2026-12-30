@@ -29,7 +29,8 @@ export struct IdMap without == {
 } where I in id, T in any
 
 /// Ensures that [of] has a row for each id up to [last], returning `false` without changes if [from] cannot grow it.
-/// New rows are zero bytes. It never has fewer rows afterwards: [follow] does that.
+/// New rows are zero bytes. It never has fewer rows afterwards: [follow] does that. The greatest `u32` never gets a
+/// row, because slot 0 counts towards the length too.
 export fn cover(of: &IdMap(I, T), last: I, from: &Memory.Source) -> bool where I in id, T in zeroed {
   let end = u64(last.number) + 1
   if end <= of.rows.count { return true }
@@ -189,7 +190,8 @@ example {
   b.is_empty() and a.equals(&b)
 }
 
-/// Drops all values and keeps the memory, so that [of] covers no id.
+/// Drops all values and keeps the memory, so that [of] covers no id. Before it takes values again, call [follow] or
+/// [cover].
 export fn clear(of: &IdMap(I, T)) where I in id, T in any {
   of.rows.clear()
   of.covered = none
@@ -226,6 +228,8 @@ example {
   let spent = stack(Arenas.Arena)
   spent.over(stack([u8; 1]))
   let far = Key.named(number = 1000) else { return false }
+  let farthest = Key.named(number = greatest(u32)) else { return false }
+  not map.cover(last = farthest, from = &arena.source) and map.covered == first
   not map.cover(last = far, from = &spent.source) and map.count() == 1 and map.covered == first
   // What it covers past the list's last row goes.
   let fifth = Key.named(number = 5) else { return false }
