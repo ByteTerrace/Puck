@@ -327,7 +327,7 @@ workload few_digits(front: u32 in 1..=3, n: u32 in 1..=5, seed: u64) {
   fixed64_of(text, of)
 }
 
-// So many digits that only a division of 128 bits takes them.
+// So many digits that shifting them by [fixed_bits] can take more than a word.
 workload many_digits(n: u32 in 15..=18, seed: u64) {
   let text = stack([u8; 24])
   for i in 0..24 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
@@ -354,21 +354,59 @@ workload(n: u32 in 1..=17, seed: u64) {
   unit64_of(text, read(text, 0))
 }
 
+// Floor of 2^128 divided by each power of ten after 1. None divides 2^128 exactly.
+const reciprocals: [u128; tens_in_word] = [for i in 0..tens_in_word { greatest(u128) / tens[i] }]
+
+property(k: u32 in 1..tens_in_word) {
+  let by = tens[k]
+  let unit = 1u256 << bits(u128)
+  let product = u256(reciprocals[k]) * by
+  product < unit and product + by > unit
+}
+
 // The number [of] without its sign in steps of 2^-[point], rounded to the nearest and the even one of two, or `none` if
 // no `u64` holds it.
 positional fn steps_of(text: [u8], of: Decimal, point: u32 in 1..=unit_bits) -> u64? {
   if of.end == 0 { return none }
   if of.digits == 0 { return 0 }
-  let by = tens[0 - i64(of.power)] else { return long_steps(text, of, point) }
+  let places = 0 - i64(of.power)
+  let by = tens[places] else { return long_steps(text, of, point) }
   if of.is_cut { return long_steps(text, of, point) }
-  if of.digits >> (63 - point) == 0 {
-    // Nearly all numbers that somebody writes.
-    let all = of.digits << point
-    return nearer(all / by, all % by, by)
+  // The high word of the dividend alone says whether the quotient fits before rounding.
+  if of.digits >> (64 - point) >= by { return none }
+  if places == 0 { return of.digits << point }
+  // The reciprocal loses less than one in 2^128. The dividend is below 2^126,
+  // so before taking the whole steps we miss by less than a quarter of a step.
+  let factor = reciprocals[places]
+  let below = mul_wide(of.digits, wrap(u64(factor))) >> 64
+  let product = mul_wide(of.digits, u64(factor >> 64)) + below
+  let steps = wrap(u64(product >> (64 - point)))
+  // What remains is exact even in one word: less than 5/4 of 10^19. It can
+  // exceed the divisor, but never by half, so only two neighbours compete.
+  // The divisor is even. Adding the last bit tips just the odd ties up.
+  let rest = wrap((of.digits << point) - steps * by)
+  let is_up = wrap(rest + (steps & 1)) > by / 2
+  return steps + u64(is_up) else none
+}
+
+property(digits: u64, power: i32 in -i32(most_digits)..=0, point: u32 in 1..=unit_bits) {
+  let of = Decimal(digits = digits, power = power, end = 1)
+  steps_of("", of, point) == old_steps("", of, point)
+}
+
+example {
+  // Dividing an exact multiple with a reciprocal rounded down leaves the divisor.
+  for k in 1..tens_in_word {
+    let of = Decimal(digits = tens[k], power = -i32(k), end = 1)
+    steps_of("", of, unit_bits) == 1u64 << unit_bits
+    steps_of("", of, fixed_bits) == 1u64 << fixed_bits
   }
-  let all = u128(of.digits) << point
-  let steps: u64 = all / by else { return none }
-  return nearer(steps, all % by, by)
+  steps_of("4", read("4", 0), unit_bits) == none
+  steps_of("4.0", read("4.0", 0), unit_bits) == none
+  steps_of("5.0", read("5.0", 0), unit_bits) == none
+  unit("1.999999999999999999") == unit_from_raw(9223372036854775803)
+  fixed("0.0000076293945312499") == 0
+  fixed("0.0000076293945312501") == from_raw(1)
 }
 
 // [steps] or the next one, whichever is nearer to [steps] and [rest] / [by].
