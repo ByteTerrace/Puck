@@ -12,6 +12,7 @@ import Auditing
 import BuildCaches
 import Chances
 import Bodywork
+import Comparables
 import Conforming
 import Core
 import Crews
@@ -19,6 +20,7 @@ import Cycles
 import Declaring
 import Dividing
 import Effects
+import Effort
 import Inheriting
 import Predecessor
 import Entering
@@ -28,10 +30,12 @@ import Grammar
 import Lists
 import Machines
 import Made
+import Maps
 import Modules
 import Ordering
 import Pages
 import Preparing
+import Purposes
 import Establishing
 import Recalling
 import Reckoning
@@ -40,6 +44,7 @@ import Said
 import Scripting
 import Shading
 import Signing
+import Spans
 import Spreading
 import Subjects
 import Summaries
@@ -47,7 +52,7 @@ import Tests
 import Types
 import Travelling
 import Typing
-import Wholes
+import BigIntegers
 import Writing
 
 // How often an item is read again for code that it wanted run, each time for what hangs on the last.
@@ -74,11 +79,14 @@ export struct Read {
   /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
   lies: Summaries.Shapes
   seen_lies: u32             // How many of its rows came from other modules.
+  is_too_deep: bool          // Whether it is nested too deep for any walk over it ([Entering.all]).
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
 /// The [types] are those of the process, and the [book] has what was told of the text by now.
 export struct Given {
+  effort: Effort.Effort = Effort.Effort()  /// How hard the checks look.
+  checks_trials: bool = false              /// Whether the proofs check themselves ([Writing.Writer.checks_trials]).
   tree: Grammar.Tree
   node: u32
   book: Said.Book
@@ -87,7 +95,8 @@ export struct Given {
   here: u32
   /// Whether what its constants ask is proved. Who only calls it needs no more than its heads.
   proves: bool = true
-  is_wrong: bool = false    /// Whether a mistake in its text was told, so that something may be missing here.
+  /// Whether a mistake was told of its text or of what it names, so that something may be missing here.
+  is_wrong: bool = false
   crew: Crews.Crew = Crews.Crew()  /// The threads on which bodies are read, none for one after the other.
   /// What a reading before this one asked to have written behind the module ([JsonCode]), and the types that have a
   /// name there.
@@ -114,6 +123,9 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not to.kept.open(by = &by, first = first_bytes) { return false }
   if not to.code.open(by = &by, first = first_bytes) { return false }
   if not to.work.open(by = &by, first = first_bytes) { return false }
+  to.kept.count_as(u32(Purposes.Purpose.checked))
+  to.code.count_as(u32(Purposes.Purpose.bodies))
+  to.work.count_as(u32(Purposes.Purpose.reading))
   let c = &to.writer
   c.s.kept.open(&to.kept.source)
   c.s.code.open(&to.code.source)
@@ -133,6 +145,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.beside = given.beside
   if given.notes { c.s.notes = c.s.kept.zeros(length(given.tree.nodes)) }
   if given.proves and not to.proving.open(&by) { return false }
+  c.checks_trials = given.checks_trials
   c.function = nowhere
   c.fails = nowhere
   c.nobody = nowhere
@@ -140,13 +153,21 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   room_for_digits(&c, given.digits)
   c.s.desk.unknown = c.s.typed(Types.Type(form = .special, name = c.s.run("unknown")))
   c.s.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
+  c.s.m.is_broken = given.is_wrong
+  c.s.m.lacks_text = given.is_wrong
   c.s.see(given.others)
   c.s.speak()
   let node = given.node
   c.s.m.is_interface = c.s.kind(node) == .Interface
   c.s.node = node
   Conforming.begin(&c.s, node)
-  Entering.all(&c, node)
+  if not Entering.all(&c, node) {
+    to.is_too_deep = true
+    c.s.m.is_broken = true
+    keep_digits(&c)
+    to.proving.rest()
+    return has_room(&c.s) and not c.work.short
+  }
   Scripting.place(&c)
   let items = Ordering.all(&c)
   if length(given.before) > 0 { c.older = Predecessor.read(&c.s, given.before) }
@@ -164,15 +185,25 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     c.s.m.stops = stopped.what
     c.s.m.stops_at = stopped.node
   }
-  if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
+  if not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
-    let t = &given.types[0] else { return false }
     let tree = &c.s.tree
-    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work) {
+    if not Auditing.summaries(
+      given.types,
+      &c.s.m,
+      given.others,
+      &tree,
+      &c.s.kept,
+      &to.lies,
+      &c.s.book,
+      &to.work,
+      given.effort,
+    ) {
       return false
     }
+    if not checked_constants(&c.s) { return false }
   }
   if let cache = &given.cache[0] {
     if cache.is_open {
@@ -205,11 +236,25 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   return has_room(&c.s) and not c.work.short
 }
 
+// The calls of constants need the same summaries as calls in function bodies, including through a named callback.
+positional fn checked_constants(s: &Subjects.Subject) -> bool {
+  let types = &s.desk.types[0] else { return false }
+  for code in s.constant_calls.used() {
+    let body = stack(Core.Body)
+    if not s.m.core.show(code, &body) { return false }
+    Comparables.check(&types, &s.m, &body, &s.tree, &s.book)
+    Comparables.check_instances(&s.desk, &s.m, &body, &s.tree, &s.book)
+    if s.desk.room.short { return false }
+  }
+  s.constant_calls.clear()
+  return true
+}
+
 // Puts the digits of the numbers without a type into [words], which has room for those of one more item.
 positional fn room_for_digits(c: &Writing.Writer, words: &[u64]) {
   let had = c.s.m.exacts.pool
   for k in 0..min(had.used, min(length(words), length(had.words))) { words[k] = had.words[k] else { break } }
-  c.s.m.exacts.pool = Wholes.Pool(words = words, used = had.used, full = had.full)
+  c.s.m.exacts.pool = BigIntegers.Pool(words = words, used = had.used, full = had.full)
 }
 
 // Keeps with the module the digits that its declarations have, and no room for more.
@@ -217,7 +262,7 @@ positional fn keep_digits(c: &Writing.Writer) {
   let had = c.s.m.exacts.pool
   let words: &[u64] = c.s.kept.zeros(had.used)
   for k in 0..min(length(words), length(had.words)) { words[k] = had.words[k] else { break } }
-  c.s.m.exacts.pool = Wholes.Pool(words = words, used = had.used, full = had.full)
+  c.s.m.exacts.pool = BigIntegers.Pool(words = words, used = had.used, full = had.full)
 }
 
 // Notes what the function [at] gives as a number that a type can take, if it does nothing but work that out: types
@@ -342,10 +387,22 @@ positional fn nothing_silent(s: &Subjects.Subject) {
     let m = &s.home_of(k)[0] else { continue }
     if m.is_broken { return }
   }
-  let say = "Checking this declaration failed without a diagnostic"
-  for one in s.m.declared.used() { if one.state == .broken { s.stop(one.node, say) } }
-  for one in s.m.constants.used() { if one.state == .broken { s.stop(one.node, say) } }
-  for one in s.m.functions.used() { if one.state == .broken { s.stop(one.node, say) } }
+  for one in s.m.declared.used() { if one.state == .broken { untold_stop(&s, one.node, one.name) } }
+  // Who makes such a struct is not told that it lacks the member, so a mistake has to have been told of the default.
+  for one in s.m.declared.used() {
+    if one.state == .known and one.type != 0 and s.row(one.type).is.marks & .unsaid != .none {
+      untold_stop(&s, one.node, one.name)
+    }
+  }
+  for one in s.m.constants.used() { if one.state == .broken { untold_stop(&s, one.node, one.name) } }
+  // A function that lacks a part of its code is not judged for memory, which is said to be for a mistake that was told.
+  for one in s.m.functions.used() {
+    if one.state == .broken or one.is_wrong { untold_stop(&s, one.node, one.name) }
+  }
+}
+
+positional fn untold_stop(s: &Subjects.Subject, node: u32, name: u32) {
+  s.stop(node, s.kept.joined(["Checking `", s.text(name), "` failed without a diagnostic"]))
 }
 
 positional fn has_room(s: &Subjects.Subject) -> bool {
@@ -362,7 +419,7 @@ export positional fn settle(to: &Read, by: &Pages.System) {
   to.machine.close()
   to.proving.close()
   to.work.close()
-  // What was committed ahead of what the module holds goes back: there are hundreds of modules. A [reset] to the mark
+  // What was committed ahead of what the module holds goes back: there are hundreds of modules. A `reset` to the mark
   // itself gives nothing back, so it goes past the mark by a block first.
   let mark = to.kept.in_use()
   let _: &[u8] = to.writer.s.kept.zeros(1)
@@ -375,6 +432,7 @@ export positional fn settle(to: &Read, by: &Pages.System) {
 positional fn packs(to: &Read, by: &Pages.System) {
   let fresh = stack(Arenas.Arena)
   if not fresh.open(by = &by, first = first_bytes) { return }
+  fresh.count_as(u32(Purposes.Purpose.bodies))
   let room = stack(Supplies.Supply)
   room.open(&fresh.source)
   let had = &to.writer.s.m.core
@@ -417,6 +475,72 @@ export positional fn bare(to: &Read) {
   to.code.close()
 }
 
+/// Keeps of the module of [to] what the way from its steps to a program reads, in memory of [room], and gives back the
+/// rest of it, which is nearly all: behind [bare] and [settle], where no more is read, checked or tried of it.
+///
+/// What stays is what the module is, and these rows. The check for secrets in the code asks its functions and their
+/// parameters what they take and give ([Inspecting]), and so does the writer of WebAssembly of what others call. The
+/// functions that lifetimes did not judge whole are found by what each of them keeps ([Auditing.halves]). Which modules
+/// it names says which messages go behind the others. All else is empty behind this: what its names stand for, its
+/// types, constants, claims, scripts and tests, and the words of its messages. Without memory for the copy all stays,
+/// and it returns `false`.
+export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
+  let m = &to.writer.s.m
+  let functions = stack(Lists.List(Modules.Function))
+  let _ = room.put_all(&functions, m.functions.used())
+  let params = stack(Lists.List(Modules.Param))
+  let _ = room.put_all(&params, m.params.used())
+  // Of what the functions keep, only the rows that say what was not judged whole are asked from here on, and only of
+  // the module's own functions ([Auditing.halves]). That is few of them, and most rows are those of imported ones.
+  let kept = stack(Lists.List(Modules.Kept))
+  for k in 0..functions.count {
+    let row = &functions.used()[k] else { break }
+    let at = kept.count
+    if row.marks & .imported == .none {
+      let own = row.keeps.view(m.kept.used()) else []
+      for n in 0..length(own) {
+        let one = own[n..n + 1] else { break }
+        if Summaries.gaps(one) != .none { let _ = room.put_all(&kept, one) }
+      }
+    }
+    row.keeps = Spans.between(at = at, end = kept.count)
+  }
+  let sees = stack(Lists.List(Modules.Seen))
+  let _ = room.put_all(&sees, m.sees.used())
+  if room.short { return false }
+  m.functions = functions
+  m.params = params
+  m.kept = kept
+  m.sees = sees
+  let named = stack(Maps.Map(u32, u32))
+  m.named = named
+  m.meanings = Lists.List(memory = [])
+  m.declared = Lists.List(memory = [])
+  m.constants = Lists.List(memory = [])
+  m.cycles = Lists.List(memory = [])
+  m.claims = Lists.List(memory = [])
+  m.terms = Lists.List(memory = [])
+  m.ends = Lists.List(memory = [])
+  m.inputs = Lists.List(memory = [])
+  m.randoms = Lists.List(memory = [])
+  m.scripts = Lists.List(memory = [])
+  m.passes = Lists.List(memory = [])
+  m.shown = Lists.List(memory = [])
+  m.cells = Lists.List(memory = [])
+  m.tests = Lists.List(memory = [])
+  m.asked = Lists.List(memory = [])
+  m.numbers = Lists.List(memory = [])
+  m.bytes = Lists.List(memory = [])
+  m.exacts.pool = BigIntegers.Pool(words = [])
+  to.stamp = ""
+  to.whole = ""
+  let lies = stack(Summaries.Shapes)
+  to.lies = lies
+  to.seen_lies = 0
+  to.kept.close()
+  return true
+}
+
 /// What the module of [to] learned of where views lie, beside what it was given. It goes with [close].
 export positional fn learned(to: &Read) -> [Summaries.Lies] { return to.lies.rows.used()[to.seen_lies..] else [] }
 
@@ -429,21 +553,33 @@ export positional fn close(to: &Read) {
   to.kept.close()
 }
 
-/// Reads the tests of the module [to]. They can use modules that use this one, so all [others] have to be read by then.
-/// [digits] is what [Given.digits] was.
-export positional fn tests(to: &Read, others: &[Modules.Shown], digits: &[u64], by: &Pages.System) -> bool {
+/// Reads the tests of the module [to], or with [lines_only] no other ones than its `identity` blocks. They can use
+/// modules that use this one, so all [others] have to be read by then. [digits] is what [Given.digits] was.
+export positional fn tests(
+  to: &Read,
+  others: &[Modules.Shown],
+  lines_only: bool,
+  digits: &[u64],
+  by: &Pages.System,
+) -> bool {
+  if to.is_too_deep { return true }
   let c = &to.writer
+  c.lines_only = lines_only
   c.s.see(others)
   room_for_digits(&c, digits)
   Establishing.anew(&to.proving)
   // The numbers in the types of all tests are worked out before the first one is read.
   prepared(&c, &to.machine, c.s.node)
+  let first = c.s.m.functions.count
   Tests.all(&c, c.s.node)
+  // Tests and their blocks are added after the module's summaries have been checked.
+  if not Auditing.check_instances(c.s.desk.types, &c.s.m, first, &c.s.tree, &c.s.book, &to.work) { return false }
   Establishing.constants(&to.proving, &c)
   Establishing.tests(&to.proving, &c)
   keep_digits(&c)
   let tree = &c.s.tree
   let types = &c.s.desk.types[0] else { return false }
+  if not checked_constants(&c.s) { return false }
   Effects.isolated(&types, &c.s.m, &tree, &c.s.book)
   return has_room(&c.s) and not c.work.short
 }
@@ -488,12 +624,7 @@ positional fn worked_out(c: &Writing.Writer, machine: &Machines.Machine, item: O
 export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
-  // Without the state before there is nothing for a `migrate` to take over, and nobody knows what it reads.
-  if f.role == .migrate and c.older == 0 {
-    if let own = &c.s.m.functions.used()[at] { own.state = .known }
-    return
-  }
   // One that answers has the node of the function that it stands for, whose numbers were worked out with that.
-  if f.role != .chosen and f.first == nowhere and not Answering.answers(f) { prepared(&c, &machine, f.node) }
+  if f.role != .chosen and f.first == nowhere and not Modules.answers(f) { prepared(&c, &machine, f.node) }
   Bodywork.written(&c, at)
 }

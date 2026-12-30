@@ -1,0 +1,221 @@
+/// Third person lowers only the near wall indoors. Outside, a five-ray frustum sweep shortens the boom before any
+/// corner of the lens can reach a car, tyre, rack, rock or dune.
+module Camera
+import Angles
+import Boxes
+import Cameras
+import Land
+import Lattices
+import Rooms
+import Train
+import Vectors
+import Walker
+
+export struct Eye {
+  spot: fixed64x3 = (0, 0, 0)
+  yaw: fixed64 = -0.084
+  pitch: fixed64 = 0.056
+  far: fixed64 = 21
+  first: bool = false
+  look: fixed64 = 0
+  elevation: fixed64 = 0
+  lift: fixed64 in 0..=0.18 = 0
+}
+
+/// Signed shortest turn to face the same way as the room.
+export positional fn offset(right: fixed64x2, yaw: fixed64) -> fixed64 {
+  let angle = Angles.from_vector(v = right) else 0unit64
+  return Lattices.part(fixed64(angle) - yaw + 0.5) - 0.5
+}
+
+// Clip one ray from [start] by ([d], [dz]) against rocks, vehicles and sand.
+// When [room_car] is set (indoors cutaway), ignore that car and its coupled neighbours so the boom never slams into
+// the next car's bulkhead while crossing a gangway. When [driving] is true, ignore hits starting inside the focus car.
+positional fn ray_clip(
+  start: fixed64x3,
+  d: fixed64x2,
+  dz: fixed64,
+  r: Train.Rig,
+  room_car: u32 in 0..Train.cars?,
+  driving: bool,
+) -> fixed64 {
+  let origin: fixed64x2 = (start.x, start.y)
+  var part: fixed64 = 1
+  for rock in Land.rocks {
+    let walls = Boxes.around(center = (rock.x, rock.y), half = fixed64x2(rock.z + 0.4))
+    if let cut = walls.clip_segment(from = origin, by = d) {
+      let e = fixed64(cut.entry)
+      if e > 0.005 { part = min(part, e) }
+    }
+  }
+  for i in 0..Train.cars {
+    if let rc = room_car {
+      if i == rc or r.units[rc].ends[0] == i or r.units[rc].ends[1] == i { continue }
+    }
+    let a = Train.local(r.units[i].frame, origin)
+    let b = Train.inside(r.units[i].frame.right, d)
+    let deck_a = Train.deck(r.units[i], a)
+    let height = start.z - deck_a
+    let change = dz + deck_a - Train.deck(r.units[i], a + b)
+    let min_entry: fixed64 = if driving then 0.03 else 0
+    for side in 0..2 {
+      let luggage = Train.rack(i, side == 0).expanded(by = (0.14, 0.14, 0.14))
+      if let hit = luggage.clip_segment3(from = (a, height), by = (b, change)) {
+        let e = fixed64(hit.entry)
+        if e >= min_entry { part = min(part, e) }
+      }
+    }
+    if i == 0 {
+      let bridge = Train.bridge_top().expanded(by = (0.14, 0.14, 0.14))
+      if let hit = bridge.clip_segment3(from = (a, height), by = (b, change)) {
+        let e = fixed64(hit.entry)
+        if e >= min_entry { part = min(part, e) }
+      }
+    }
+    // Full-height car envelope (down to sand so camera never ducks beneath the belly to the far side) plus giant wheels.
+    let hull = Boxes.around(center = (0, 0, 0.25), half = (Train.side + 0.22, Train.end + 0.2, 2.7))
+    if let hit = hull.clip_segment3(from = (a, height), by = (b, change)) {
+      let e = fixed64(hit.entry)
+      if e >= min_entry { part = min(part, e) }
+    }
+    let steps = Boxes.around(center = (0, 0, -1.1), half = (Train.side + 0.58, 0.95, 1.2))
+    if let hit = steps.clip_segment3(from = (a, height), by = (b, change)) {
+      let e = fixed64(hit.entry)
+      if e >= min_entry { part = min(part, e) }
+    }
+    for end_i in 0..2 {
+      let wy: fixed64 = if end_i == 0 then -Train.axle else Train.axle
+      let wheels = Boxes.around(
+        center = (0, wy, -0.58),
+        half = (Train.width + 0.12, Train.tyre + 0.14, Train.tyre + 0.28),
+      )
+      if let hit = wheels.clip_segment3(from = (a, height), by = (b, change)) {
+        let e = fixed64(hit.entry)
+        if e >= min_entry { part = min(part, e) }
+      }
+    }
+  }
+  for i in 1..=24 {
+    let t: fixed64 = fixed64(i) / 24
+    if t > part { break }
+    if Land.sand(origin + d * t) + 0.38 > start.z + dz * t {
+      part = max(0, t - 0.045)
+      break
+    }
+  }
+  return part
+}
+
+positional fn shorten(
+  eye: Eye,
+  r: Train.Rig,
+  length_out: fixed64,
+  skip_car: u32 in 0..Train.cars?,
+  driving: bool,
+) -> fixed64 {
+  let cam = Cameras.Camera(turn = eye.yaw)
+  let ground = Cameras.along(cam, (0, 1))
+  let right = Cameras.along(cam, (1, 0))
+  let tilt = Angles.sincos(turns = unit64(clamp(eye.pitch, -0.24, 0.24)))
+  let d = ground * (length_out * tilt.y)
+  let dz = length_out * tilt.x
+  var part = ray_clip(eye.spot, d, dz, r, skip_car, driving)
+  // Sweep four near-plane corner offsets so the lens frustum never pokes into a car corner, tyre or rock wall.
+  for k in 0..4 {
+    let sx: fixed64 = if k % 2 == 0 then -0.36 else 0.36
+    let sz: fixed64 = if k < 2 then -0.24 else 0.24
+    let start: fixed64x3 = (eye.spot.x + right.x * sx, eye.spot.y + right.y * sx, eye.spot.z + sz)
+    part = min(part, ray_clip(start, d, dz, r, skip_car, driving))
+  }
+  let margin = if part < 0.999 then 0.36 / max(length_out, 1) else 0
+  return length_out * max(0.05, part - margin)
+}
+
+/// Right stick looks freely on foot. Only the driver returns to the direction of travel, or frames the rear socket
+/// while reversing and docking.
+export positional fn film(e: &Eye, w: Walker.Person, r: Train.Rig, stick: fixed64x2 in -1..=1, changed: bool) {
+  let feet = Walker.feet(w, r)
+  let room = w.car != none and not w.driving
+  let base_pitch = if room then 0.105fixed64 else if w.driving then 0.054fixed64 else 0.044fixed64
+  if changed { e.elevation = 0 e.look = 0 e.lift = 0 }
+  e.elevation = clamp(e.elevation + stick.y * 0.005, -0.172, 0.154)
+  let raw_pitch = clamp(e.elevation + (if e.first then 0 else base_pitch + e.lift), -0.17, 0.22)
+  e.pitch = if not e.first and (room or w.driving) then max(raw_pitch, if room then 0.075 else 0.028) else raw_pitch
+  var backs = false
+  var dock_gap: fixed64 = 0
+  if w.driving {
+    backs = r.speed < -0.05 or (r.speed <= 0.35 and r.near != none)
+    let head = r.units[0].frame.at
+    let tail_at = r.units[r.tail].frame.at
+    let tp = Train.tail_pin(r)
+    var focus = (head + tail_at) / 2
+    var focus_z = (r.units[0].ride.position.x + r.units[r.tail].ride.position.x) / 2 + 2.45
+    if backs {
+      focus = tp
+      focus_z = r.units[r.tail].ride.position.x + 2.15
+      if let j = r.near {
+        let sp = Train.place(r.units[j].frame, (0, Train.pin * Train.end_sign(r.near_end)))
+        dock_gap = min(Vectors.distance(a = tp, b = sp), 16)
+        focus = Vectors.mix(a = tp, b = sp, t = 0.44)
+        focus_z = (r.units[r.tail].ride.position.x + r.units[j].ride.position.x) / 2 + 2.05
+      }
+    }
+    let middle: fixed64x3 = (focus, focus_z)
+    e.look = if stick.x == 0 then e.look * 0.94 else clamp(e.look + stick.x * 0.009, -0.5, 0.5)
+    let align_right = if backs then Train.tail_right(r) else r.units[0].frame.right
+    let side_off: fixed64 = if e.first then 0 else if e.lift > 0.04 then 0 else if backs then -0.085 else -0.075
+    let turn = offset(align_right, e.yaw - e.look - side_off)
+    let yaw_rate: fixed64 = if e.first or changed then 1 else if backs then 0.12 else 0.086
+    e.yaw += turn * yaw_rate
+    if e.first {
+      e.spot = feet + (0, 0, 1.85)
+      e.pitch += r.units[0].ride.position.z * 0.14
+    } else {
+      e.spot = if changed then middle else e.spot + (middle - e.spot) * 0.145
+    }
+  } else {
+    if w.used == Rooms.Action.stand { e.yaw += offset(r.units[0].frame.right, e.yaw) }
+    if w.used == Rooms.Action.leave {
+      let side_turn: fixed64 = if Train.local(r.units[0].frame, w.at).x >= 0 then -0.09 else 0.09
+      e.yaw += side_turn
+    }
+    e.yaw += stick.x * 0.009
+    let height: fixed64 = if w.sleeping then 0.48 else if e.first then 1.65 else 1.12
+    e.spot = feet + (0, 0, height)
+  }
+  let drive_len: fixed64 = if backs then clamp(20.5 + dock_gap * 0.72, 20.5, 32) else 21 + fixed64(r.count - 1) * 5.2
+  let length_out: fixed64 = if w.driving then drive_len else if room then 7 else 7.4
+  let skip: u32 in 0..Train.cars? = if room then w.car else none
+  var want = if e.first then 0 else shorten(e, r, length_out, skip, w.driving)
+  // In the narrow pass smoothly raise the camera over the slot instead of snapping or letting the boom clip a rock.
+  if w.driving and not e.first {
+    let cramped = want < 12
+    e.lift = clamp(e.lift + (if cramped then 0.012 else -0.008), 0, 0.16)
+    if cramped {
+      e.pitch = clamp(e.elevation + base_pitch + e.lift, 0.04, 0.23)
+      want = shorten(e, r, length_out, none, true)
+    }
+  } else {
+    e.lift = 0
+  }
+  e.far = if changed then want else min(want, e.far + 0.32)
+}
+
+// Standing right beside a car's boarding ladder and looking past its rear corner must keep the camera outside the hull
+// and giant wheel fenders, and never duck underneath the chassis.
+example {
+  let r = stack(Train.Rig)
+  Train.start(&r)
+  let w = stack(Walker.Person(car = none, driving = false, at = (3.75, 0), high = Land.sand((3.75, 0))))
+  let e = stack(Eye(yaw = 0.06, pitch = 0.044))
+  film(&e, w, r, (0, 0), false)
+  let cam = Cameras.Camera(turn = e.yaw)
+  let ground = Cameras.along(cam, (0, 1))
+  let tilt = Angles.sincos(turns = unit64(clamp(e.pitch, -0.24, 0.24)))
+  let pos: fixed64x2 = (e.spot.x + ground.x * e.far * tilt.y, e.spot.y + ground.y * e.far * tilt.y)
+  let loc = Train.local(r.units[0].frame, pos)
+  let z = e.spot.z + e.far * tilt.x - Train.deck(r.units[0], loc)
+  let in_hull = abs(loc.x) < Train.side and abs(loc.y) < Train.end and z < Train.roof
+  let in_wheel = abs(loc.x) < Train.width and abs(abs(loc.y) - Train.axle) < Train.tyre and z < 0.45
+  not in_hull and not in_wheel
+}

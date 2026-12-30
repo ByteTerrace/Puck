@@ -4,8 +4,8 @@ import Arenas
 
 struct Desk { a: Arenas.Arena text: [u8] other: [u8] row: [[u8]; 3] }
 
-positional fn put(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
-positional fn put_at(d: &Desk, at: u32 in 0..3) { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+positional fn put(d: &Desk) { d.text = alloc([u8; 4], &d.a.source) else { return } }
+positional fn put_at(d: &Desk, at: u32 in 0..3) { d.row[at] = alloc([u8; 4], &d.a.source) else { return } }
 positional fn copy(d: &Desk) { d.other = d.text }
 positional fn pick(d: &Desk, i: u32 in 0..3) { d.row[1] = d.row[i] }
 
@@ -13,7 +13,7 @@ export positional fn after_the_end(d: &Desk) -> u8 {
   put(&d)
   d.a.reset(0)
   copy(&d)
-  return d.other[0] else 0  // says E019 "gave its memory back"
+  return d.other[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(0)`"
 }
 
 // The same from an element of a row by a number that is not known.
@@ -21,7 +21,7 @@ export positional fn from_a_row(d: &Desk) -> u8 {
   put_at(&d, 2)
   d.a.reset(0)
   pick(&d, 2)
-  return d.row[1][0] else 0  // says E019 "gave its memory back"
+  return d.row[1][0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(0)`"
 }
 
 // A copy of a view whose memory is still there is good.
@@ -36,7 +36,7 @@ export positional fn of_the_same(x: &Desk, y: &Desk, c: bool) -> u8 {
   put(&x)
   x.a.reset(0)
   copy(if c then &x else &y)
-  return x.other[0] else 0  // says E019 "gave its memory back"
+  return x.other[0] else 0  // says E019 "This view outlives the memory released by `x.a.reset(0)`"
 }
 
 export positional fn of_the_other(x: &Desk, y: &Desk, c: bool) -> u8 {

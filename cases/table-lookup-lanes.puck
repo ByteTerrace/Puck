@@ -1,0 +1,83 @@
+// Vectorised table lookups (`lanes.lookup` / `vpshufb` and `lanes.permute` / `vpermb`) only widen when the table is
+// proved large enough for every byte a vector load reads; short tables stay scalar so they never read past their end.
+// puckc check --passes
+// puckc ask TableLookupLanes.small32 --code lacks "vpshufb"
+// puckc ask TableLookupLanes.small32 --code --isa upper lacks "vpermb"
+// puckc ask TableLookupLanes.small32 --code --isa upper lacks "vpshufb"
+// puckc ask TableLookupLanes.small64 --code lacks "vpshufb"
+// puckc ask TableLookupLanes.small64 --code --isa upper lacks "vpermb"
+// puckc ask TableLookupLanes.small_lane --code lacks "vpshufb"
+// puckc ask TableLookupLanes.small_lane --code --isa upper lacks "vpshufb"
+// puckc ask TableLookupLanes.compose32 --code prints "vpblendvb ymm"
+// puckc ask TableLookupLanes.compose64 --code --isa upper prints "vpermb zmm"
+// puckc ask TableLookupLanes.compose_lanes --code prints "vpshufb ymm"
+// puckc ask TableLookupLanes.compose_lanes --code --isa upper prints "vpshufb zmm"
+module TableLookupLanes
+
+// Short 8-byte tables: index fits in 0..8, but a 32- or 64-byte load would read past the end of `table`.
+export fn small32(table: [u8; 8], first: [u8; 32], out: &[u8; 32]) {
+  for i in 0..32 { out[i] = table[first[i] & 7] }
+}
+
+export fn small64(table: [u8; 8], first: [u8; 64], out: &[u8; 64]) {
+  for i in 0..64 { out[i] = table[first[i] & 7] }
+}
+
+// Short 24-byte table in a 32-byte 16-byte-lane lookup: scalar accesses stay in 0..8 and 16..24, but a 32-byte load
+// would read bytes 24..32 past the end of `table`.
+export fn small_lane(table: [u8; 24], first: [u8; 32], out: &[u8; 32]) {
+  for i in 0..32 {
+    let at = (i / 16) * 16 + (first[i] & 7)
+    out[i] = table[at]
+  }
+}
+
+// Full 32-byte table: widens to `lanes.permute` (emulated with `vpermq` + `vpshufb` + `vpblendvb` on ISA 1).
+export fn compose32(first: [u8; 32], second: [u8; 32], out: &[u8; 32]) {
+  for i in 0..32 { out[i] = second[first[i] & 31] }
+}
+
+// Full 64-byte table: widens to `vpermb zmm` on ISA 2.
+export fn compose64(first: [u8; 64], second: [u8; 64], out: &[u8; 64]) {
+  for i in 0..64 { out[i] = second[first[i] & 63] }
+}
+
+// Full 64-byte four-lane table: widens to `vpshufb ymm` on ISA 1 and `vpshufb zmm` on ISA 2.
+export fn compose_lanes(first: [u8; 64], second: [u8; 64], out: &[u8; 64]) {
+  for i in 0..64 {
+    let at = (i / 16) * 16 + (first[i] & 15)
+    out[i] = second[at]
+  }
+}
+
+example {
+  let t8 = stack([10u8, 20, 30, 40, 50, 60, 70, 80])
+  let f32 = stack([u8; 32])
+  let o32 = stack([u8; 32])
+  for i in 0..32 { f32[i] = wrap(u8(i * 7)) }
+  small32(table = t8, first = f32, out = &o32)
+  o32[0] == 10 and o32[1] == 80
+
+  let t24 = stack([u8; 24])
+  for i in 0..24 { t24[i] = wrap(u8(i + 1)) }
+  small_lane(table = t24, first = f32, out = &o32)
+  o32[0] == 1 and o32[16] == 17
+}
+
+property(a: [u8; 64], b: [u8; 64]) {
+  let a32 = stack([u8; 32])
+  let b32 = stack([u8; 32])
+  let o32 = stack([u8; 32])
+  for i in 0..32 {
+    a32[i] = a[i]
+    b32[i] = b[i]
+  }
+  compose32(first = a32, second = b32, out = &o32)
+  let o64 = stack([u8; 64])
+  let ol = stack([u8; 64])
+  compose64(first = a, second = b, out = &o64)
+  compose_lanes(first = a, second = b, out = &ol)
+  all(for i in 0..32 { o32[i] == b32[a32[i] & 31] }) and all(for i in 0..64 {
+        o64[i] == b[a[i] & 63] and ol[i] == b[(i / 16) * 16 + (a[i] & 15)]
+      })
+}

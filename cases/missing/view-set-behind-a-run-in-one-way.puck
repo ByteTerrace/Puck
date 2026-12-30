@@ -1,0 +1,19 @@
+// Missing: of a member that a function sets in one way alone it says that what lay there at the call may lie there still,
+// though its block emptied that on every way.
+module ViewSetBehindARunInOneWay
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn renews(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  a.reset(0)
+  if p { d.taken = some(a = &a) }
+}
+fn emptied_or_renewed(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  renews(a = &a, d = &d, p = p, do = () { d.taken = [] })
+  return d.taken[0] else 1  // says E019
+}

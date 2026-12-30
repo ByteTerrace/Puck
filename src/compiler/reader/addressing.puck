@@ -55,6 +55,16 @@ export positional fn type_of(c: &Writing.Writer, around: u32, own: Builtins.Buil
     )
     return c.s.desk.unknown
   }
+  if row.is.marks & .id != .none {
+    c.s.tell(
+      .T031,
+      node,
+      "Bytes are not read as `{a}`, an id\nhelp: Load the number and have the module of the id convert it.",
+      Typing.told(&c.s, type),
+      "",
+    )
+    return c.s.desk.unknown
+  }
   if row.is.form == .record {
     c.s.tell(
       .N008,
@@ -219,7 +229,8 @@ const cell_bytes: i64 = 64
 const most_moves: u32 = 16
 
 /// Tells `E020` at [node] if a cell begins at the address [at], or so many bytes before it, and [bytes] of [type] go
-/// past its end. Only an address of which this function shows that is known: one that it was given, or read, can be any.
+/// past its end. Only an address of which this function shows that is known: one that it was given, or read, can be
+/// any.
 export positional fn in_cell(c: &Writing.Writer, at: u32, bytes: i64, type: u32, node: u32) -> bool {
   let d = &c.draft
   var end = bytes
@@ -269,6 +280,17 @@ export positional fn view(c: &Writing.Writer, node: u32, type: u32, taken: [Writ
   // How many there are has said for itself what is wrong with it.
   if many == nowhere {
     if not d.is_dead { c.s.missed(size.node) }
+    return c.broken()
+  }
+  // Bytes at an address are taken as they are, so nothing has written a `none` there.
+  if c.s.row(is.of).traits & .fills != .none {
+    c.s.tell(
+      .T031,
+      node,
+      "Bytes at an address are not read as `{a}`\nnote: Zeros there are not the `none` of a `T?` in it.\nhelp: Count the range from 1, or read the numbers and check them.\nplaceholder: [u8]",
+      Typing.told(&c.s, is.of),
+      "",
+    )
     return c.broken()
   }
   let writes = is.marks & .writes != .none

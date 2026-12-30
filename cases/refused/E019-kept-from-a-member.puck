@@ -1,0 +1,58 @@
+// Beside `cases/kept-from-a-member.puck`: what a block kept of a member is over once another run gives back the memory,
+// though that run empties the member ahead of it.
+module KeptFromAMember
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn runs(d: &Desk, do: fn(), more: fn(v: [u32])) {
+  more(v = d.taken)
+  do()
+}
+
+fn emptied_in_the_block(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  runs(
+    d = &d,
+    do = () {
+      d.taken = []
+      a.reset(0)
+    },
+    more = (w) { was = w },
+  )
+  return was[0] else 1  // says E019
+}
+
+fn ends(a: &Arenas.Arena, d: &Desk) {
+  d.taken = []
+  a.reset(0)
+}
+fn emptied_by_a_call(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  runs(d = &d, do = () { ends(a = &a, d = &d) }, more = (w) { was = w })
+  return was[0] else 1  // says E019
+}
+
+fn kept_in_the_other_member(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  runs(d = &d, do = () { ends(a = &a, d = &d) }, more = (w) { d.other = w })
+  return d.other[0] else 1  // says E019
+}
+
+fn lends(d: &Desk, do: fn(v: [u32])) {
+  do(v = d.taken)
+  do(v = d.other)
+}
+fn by_one_block(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  d.other = []
+  lends(d = &d, do = (w) {
+    if length(w) != 0 { was = w } else { ends(a = &a, d = &d) }
+  })
+  return was[0] else 1  // says E019
+}

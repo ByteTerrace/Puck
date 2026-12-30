@@ -1,0 +1,20 @@
+// `let (a, b) = s` gives the members that the source writes, also of a struct that keeps a script.
+module Lifts
+struct Car { floor: u32 = 0 open: bool = false }
+state { cars: [Car; 2] seen: u32 = 0 }
+script ride(car: &Car) {
+  wait 1
+  car.floor = 3
+  car.open = true
+}
+tick {
+  let (floor, open) = cars[0]
+  if open { seen = floor } else if not cars[0].ride.running { cars[0].ride() }
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.seen == 0 and own.cars[0].ride.running
+  for i in 0..3 { tick(own = &own) }
+  own.seen == 3
+}

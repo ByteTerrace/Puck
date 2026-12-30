@@ -54,7 +54,9 @@ import Views
 ///     if length(more) < ring.count { return false }
 ///     let count = ring.pop_into(more)
 ///     ring = Rings.Ring(memory = more, count = count)
-export struct Ring {
+///
+/// Compare elements with [equals].
+export struct Ring without == {
   /// Backing storage, including free slots that may contain removed elements. Read through [used] because the queue can
   /// start anywhere. For [Growable], start empty or use a whole allocation from the same source. When growing into an
   /// arena, [Arenas.resize] can also copy an existing stack array.
@@ -98,17 +100,22 @@ example {
   around(at = 0, capacity = 1, width = 1) == 0 and around(at = 1, capacity = 1, width = 1) == 0
 }
 
-// The rest of a transfer starts at slot zero.
-fn first_part(memory: &[T], from: u64, count: u64) -> &[T] where T in any where from <= 2 * length(memory)
+// The part of a transfer that lies before the end of storage. The rest starts at slot zero. A [start] at the end gives
+// an empty part, so a position that has reached the end is wrapped by [around] first.
+//
+// A [start] and a [count] of slots have 32 bits, as [Ring.head] and [Ring.count] have. To the ranges of the compiler
+// the length of `rest`, a difference, can be below zero, and with an unbounded `u64` on either side it takes 128 bits.
+fn first_part(memory: &[T], start: u32, count: u32) -> &[T] where T in any where start <= length(memory)
     and length(result) <= count {
-  let rest = &memory[around(at = from, capacity = length(memory), width = 0)..]
+  let rest = &memory[start..]
   return &rest[0..min(count, length(rest))]
 }
 
 // Split [count] slots at the physical boundary. The starting position [from] may itself have wrapped.
-fn places(memory: &[T], from: u64, count: u64) -> Parts(T) where T in any where from <= 2 * length(memory)
+fn places(memory: &[T], from: u64, count: u32) -> Parts(T) where T in any where from <= 2 * length(memory)
     and count <= length(memory) {
-  let first = first_part(memory = memory, from = from, count = count)
+  let start = around(at = from, capacity = length(memory), width = 0)
+  let first = first_part(memory = memory, start = start, count = count)
   return Parts(first = first, second = &memory[0..count - length(first)])
 }
 
@@ -133,6 +140,77 @@ workload(head: u32 in 0..samples, held: u32 in 0..=samples) {
   used(of = &ring)
 }
 
+/// Returns whether the ring holds no element.
+export fn is_empty(of: &Ring(T)) -> bool where T in any { return of.count == 0 }
+
+/// Returns whether both rings hold the same elements in order from oldest to newest, whatever their capacities or
+/// starting positions. Elements must support `==` in generic code.
+export fn equals(a: &Ring(T), b: &Ring(T)) -> bool where T in any {
+  let n = a.count
+  if n != b.count { return false }
+  let left = a.memory
+  let right = b.memory
+  let cap_a = length(left)
+  let cap_b = length(right)
+  for i in 0..n {
+    let at_a = around(at = u64(a.head) + i, capacity = cap_a, width = 1)
+    let at_b = around(at = u64(b.head) + i, capacity = cap_b, width = 1)
+    if left[at_a] != right[at_b] { return false }
+  }
+  return true
+}
+
+example {
+  let bare = stack(Ring(u32))
+  let room_a = stack([u32; 4])
+  let room_b = stack([u32; 8])
+  for i in 0..8 { room_b[i] = 99 }
+  let a = stack(Ring(memory = room_a, head = 4))
+  let b = stack(Ring(memory = room_b, head = 2))
+  bare.equals(&a) and a.equals(&bare) and a.equals(&b) and b.equals(&a)
+  // Wrapped across the end of `a`, contiguous in `b`.
+  a.push(1) and a.push(2) and a.push(3) and a.pop() == 1 and a.push(4) and a.push(5)
+  b.push(9) and b.pop() == 9 and b.push(2) and b.push(3) and b.push(4) and b.push(5)
+  length(a.used().second) == 1 and length(b.used().second) == 0
+  a.head != b.head and a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
+  // One more element, or a difference at the start, across the wrap, or at the end, breaks equality.
+  b.push(6) and not a.equals(&b) and not b.equals(&a)
+  b.drop_first(1)
+  not a.equals(&b)
+  b.clear()
+  b.push(2) and b.push(3) and b.push(4) and b.push(8)
+  not a.equals(&b) and not b.equals(&a)
+  b.set(index = 3, item = 5) and a.equals(&b)
+  b.set(index = 0, item = 7) and not a.equals(&b) and not b.equals(&a)
+  // Even with the same head and capacity, the slots outside the queue can differ.
+  a.drop_first(1)
+  b.drop_first(1)
+  let c = stack(Ring(memory = stack([5u32, 99, 3, 4]), head = 2, count = 3))
+  room_a[1] != c.memory[1] and a.equals(&c) and c.equals(&a) and a.equals(&b)
+  let ord_a = stack(Ring(memory = stack([Order; 2]), head = 1))
+  let ord_b = stack(Ring(memory = stack([Order; 5]), head = 3))
+  ord_a.push(Order(unit = 1)) and ord_a.push(Order(unit = 2))
+  ord_b.push(Order(unit = 1)) and ord_b.push(Order(unit = 2))
+  ord_a.equals(&ord_b)
+  ord_b.set(index = 1, item = Order(unit = 3)) and not ord_a.equals(&ord_b)
+}
+
+example {
+  let ring = stack(Ring(memory = stack([u8; 2]), head = 1))
+  ring.is_empty() and ring.push(0) and not ring.is_empty()
+  ring.pop() == 0 and ring.is_empty()
+}
+
+/// Returns how many elements the ring can hold in its present storage, those that it holds included.
+export fn capacity(of: &Ring(T)) -> u32 where T in any { return u32(length(of.memory)) }
+
+example {
+  let ring = stack(Ring(memory = stack([u8; 3]), head = 2, count = 1))
+  ring.capacity() == 3 and ring.push(1) and ring.capacity() == 3
+  let bare = stack(Ring(u32))
+  bare.capacity() == 0
+}
+
 /// Returns writable views of free slots in insertion order. Removing elements preserves these positions even when the
 /// last element leaves. Take new views after any insertion or [clear].
 ///
@@ -150,13 +228,14 @@ workload(head: u32 in 0..samples, held: u32 in 0..=samples) {
   unused(of = &ring)
 }
 
-/// Adds the next [count] slots to the queue without copying. Fill that many slots of [unused] in order, first part then
-/// second. Returns `false` without changes if too few are free. It cannot check which slots you filled or undo writes
-/// through the views.
-export fn commit(of: &Ring(T), count: u32) -> bool where T in any {
-  let held = u64(of.count) + count
-  if held > length(of.memory) { return false }
-  of.count = held
+/// Adds the next [count] slots to the queue without copying, returning `false` without changes if too few are free.
+/// Fill that many slots of [unused] in order, first part then second. It cannot check which slots you filled or undo
+/// writes through the views.
+export fn commit(of: &Ring(T), count: u64) -> bool where T in any {
+  // The free slots in 32 bits: the difference itself would be compared with [count] in 128.
+  let free = u32(length(of.memory) - of.count)
+  if count > free { return false }
+  of.count = of.count + u32(count)
   return true
 }
 
@@ -174,6 +253,18 @@ example {
   length(ring.unused().first) == 4
 }
 
+// The lengths of the parts go in as they are, and any count can be asked for.
+example {
+  let ring = stack(Ring(memory = stack([u8; 4]), head = 3))
+  ring.commit(length(ring.unused().first)) and ring.count == 1
+  not ring.commit(greatest(u64)) and ring.count == 1
+  ring.commit(length(ring.unused().first)) and ring.count == 4
+  ring.drop_first(length(ring.used().first))
+  ring.count == 3 and ring.head == 0
+  ring.drop_first(greatest(u64))
+  ring.count == 0 and ring.head == 3
+}
+
 workload(held: u32 in 0..=samples - batch, n: u32 in 1..=batch) {
   let ring = stack(Ring(memory = stack([i16; samples]), count = held))
   commit(of = &ring, count = n)
@@ -189,7 +280,7 @@ fn slot(head: u32, count: u32, capacity: u64, index: i64) -> u64? where head <= 
 }
 
 /// Returns the element at [index], or `none` for a negative or out-of-range index. Index zero is the oldest.
-export fn get(of: Ring(T), index: i64) -> T? where T in any {
+export fn get(of: &Ring(T), index: i64) -> T? where T in any {
   let at = slot(head = of.head, count = of.count, capacity = length(of.memory), index = index) else { return none }
   return of.memory[at]
 }
@@ -197,15 +288,15 @@ export fn get(of: Ring(T), index: i64) -> T? where T in any {
 // Read across a wrap in a short queue.
 workload(at: u32 in 0..held_half) {
   let ring = stack(Ring(memory = stack([u32; short_queue]), head = short_queue - held_half / 2, count = held_half))
-  get(of = ring, index = at)
+  get(of = &ring, index = at)
 }
 
 /// Returns the newest element, or `none` if the ring is empty.
-export fn last(of: Ring(T)) -> T? where T in any { return of.get(i64(of.count) - 1) }
+export fn last(of: &Ring(T)) -> T? where T in any { return of.get(i64(of.count) - 1) }
 
 workload(head: u32 in 0..short_queue, held: u32 in 0..=short_queue) {
   let ring = stack(Ring(memory = stack([u32; short_queue]), head = head, count = held))
-  last(of = ring)
+  last(of = &ring)
 }
 
 /// Replaces the element at [index], returning `false` without changes if the index is out of range.
@@ -248,7 +339,7 @@ export fn push_or_overwrite(to: &Ring(T), item: T) -> T? where T in any {
   if length(memory) == 0 { return item }
   let head = around(at = to.head, capacity = length(memory), width = 1)
   let oldest = memory[head]
-  to.head = next_head(head = to.head, count = 1, capacity = length(memory))
+  to.head = around(at = head + 1, capacity = length(memory), width = 1)
   memory[head] = item
   return oldest
 }
@@ -277,7 +368,8 @@ export fn push_all(to: &Ring(T), items: [T]) -> bool where T in any {
   let own = to
   let held = u64(own.count) + length(items)
   if held > length(own.memory) { return false }
-  let first = first_part(memory = own.memory, from = u64(own.head) + own.count, count = length(items))
+  let start = around(at = u64(own.head) + own.count, capacity = length(own.memory), width = 0)
+  let first = first_part(memory = own.memory, start = start, count = length(items))
   to = Ring(memory = own.memory, head = own.head, count = held)
   Views.copy_items(to = first, from = items[0..length(first)])
   Views.copy_items(to = own.memory, from = items[length(first)..])
@@ -295,7 +387,7 @@ export fn pop(from: &Ring(T)) -> T? where T in any {
   let memory = from.memory
   if from.count == 0 { return none }
   let head = around(at = from.head, capacity = length(memory), width = 1)
-  from.head = next_head(head = from.head, count = 1, capacity = length(memory))
+  from.head = around(at = head + 1, capacity = length(memory), width = 1)
   from.count = from.count - 1
   return memory[head]
 }
@@ -317,9 +409,10 @@ export fn pop_into(from: &Ring(T), to: &[T]) -> u32 where T in any where result 
   let memory = own.memory
   let n = min(own.count, length(to))
   if n == 0 { return 0 }
-  let first = first_part(memory = memory, from = own.head, count = n)
+  let start = around(at = own.head, capacity = length(memory), width = 1)
+  let first = first_part(memory = memory, start = start, count = n)
   let ahead = length(first)
-  let head = next_head(head = own.head, count = n, capacity = length(memory))
+  let head = around(at = start + n, capacity = length(memory), width = 1)
   from = Ring(memory = memory, head = head, count = own.count - n)
   Views.copy_items(to = to, from = first)
   Views.copy_items(to = &to[ahead..], from = memory[0..n - ahead])
@@ -359,8 +452,8 @@ fn next_head(head: u32, count: u32 in 1.., capacity: u32) -> u64 where head <= c
 }
 
 /// Discards up to [count] oldest elements in constant time.
-export fn drop_first(from: &Ring(T), count: u32) where T in any {
-  let gone = min(count, from.count)
+export fn drop_first(from: &Ring(T), count: u64) where T in any {
+  let gone = u32(min(count, from.count))
   if gone == 0 { return }
   from.head = next_head(head = from.head, count = gone, capacity = length(from.memory))
   from.count = from.count - gone
@@ -477,7 +570,7 @@ property(steps: [u32; 64], capacity: u32 in 0..=9, start: u32 in 0..=9) {
       let filled = min(n, free)
       ring.commit(filled)
       for i in 0..filled { list.push(i) }
-      not ring.commit(greatest(u32))
+      not ring.commit(greatest(u32)) and not ring.commit(greatest(u64))
     } else if kind < 8 {
       same(ring.pop(), list.remove(0))
     } else if kind == 8 {

@@ -88,8 +88,35 @@ export positional fn list(
   know_all(&i, &r, &i.inner.used(), named, true)
   i.own = r.zeros(i.items.count)
   i.filters = any(for at in i.tied.used() { Domains.is_loose(i.items.get(at) else Domains.Item()) })
-  i.turns = not i.filters and not any(for one in i.items.used() { one.chooses })
+  i.turns = counts_through(&i)
   return ""
+}
+
+// Whether made code can count through all inputs of [i] ([Domains.Inputs.turns]).
+positional fn counts_through(i: &Domains.Inputs) -> bool {
+  if i.tied.count > 0 or any(for leaf in i.leaves.used() { leaf.points }) { return false }
+  return all(for one in i.items.used() { is_digit(&i, one) })
+}
+
+// Whether the numbers of [one] are a digit: the one at `k` of them is the first and `k`.
+positional fn is_digit(i: &Domains.Inputs, one: Domains.Item) -> bool {
+  if one.many or one.chooses or one.tag != Domains.nowhere or one.kind.bytes() > 8 { return false }
+  if not one.closed { return true }
+  let first = Domains.known(&i, one, 0)
+  return all(for k in 0..one.known.count { Domains.known(&i, one, k) == wrap(first + k) })
+}
+
+example {
+  let i = stack(Domains.Inputs)
+  i.known = Lists.List(memory = stack([u256; 4]))
+  i.known.push(5) and i.known.push(6) and i.known.push(9)
+  is_digit(&i, Domains.Item(kind = .u8, span = 255))
+  is_digit(&i, Domains.Item(kind = .u8, closed = true, known = Spans.Span(count = 2)))
+  not is_digit(&i, Domains.Item(kind = .u8, closed = true, known = Spans.Span(count = 3)))
+  not is_digit(&i, Domains.Item(kind = .bool, span = 1, chooses = true))
+  not is_digit(&i, Domains.Item(many = true))
+  not is_digit(&i, Domains.Item(kind = .u256, span = 3))
+  not is_digit(&i, Domains.Item(kind = .u8, tag = 0))
 }
 
 // ---- Where things lie
@@ -130,10 +157,10 @@ positional fn spot(t: &Types.Table, type: u32, kind: Kinds.Kind, at: u32, tag: u
   )
 }
 
-// Notes in [Inputs.atoms] that the next number that a value is made of is the item [item].
+// Notes in [Domains.Inputs.atoms] that the next number that a value is made of is the item [item].
 positional fn atom(i: &Domains.Inputs, r: &Supplies.Supply, item: u32) { r.push(&i.atoms, item) }
 
-// Whether something is there, which [own] says of what lies behind it.
+// Whether something is there, which `own` says of what lies behind it.
 positional fn flag(type: u32, at: u32, tag: u32, named: u256) -> Domains.Item {
   return Domains.Item(type = type, kind = .bool, at = at, tag = tag, named = named, span = 1, chooses = true)
 }
@@ -260,8 +287,11 @@ positional fn spots(
   if is.form == .maybe {
     let own = to.count
     atom(&i, &r, own)
-    r.push(&to, flag(type, at, tag, named))
+    // A `T?` that is one number has no byte that says whether it is there, and its value lies where it does.
+    r.push(&to, flag(type, if row.none == none then at else Domains.nowhere, tag, named))
     spots(&i, &r, &t, &to, is.of, sat(at + row.room), own, 1)
+    // The flag of one that is stored so says which pattern is its `none`. A `T?` around a `T?` has one of each.
+    if let pattern = row.none { if let item = &to.used()[own] { item.pattern = pattern } }
     return
   }
   atom(&i, &r, to.count)
@@ -288,7 +318,7 @@ positional fn hand_over(
   let all = stack(Lists.List(Lowered.Piece))
   let inner = if is_maybe then row.is.of else type
   l.pieces_of(inner, if is_maybe then sat(at + row.room) else at, &all)
-  if kinds.count != all.count and not (is_maybe and kinds.count == sat(all.count + 1)) { return false }
+  if kinds.count != all.count and not (is_maybe and kinds.count == (all.count + 1)) { return false }
   for k in 0..kinds.count {
     let kind = kinds.get(k) else { break }
     let piece = if k < all.count then (all.get(k) else Lowered.Piece()).at else at
@@ -342,7 +372,7 @@ positional fn fact(i: &Domains.Inputs, r: &Supplies.Supply, from: u32, plus: i25
 }
 
 // Notes what the struct whose facts are [facts] says of the items [to]. Its member `k` begins with the number at
-// [firsts] of it in [Inputs.atoms]. A fact is read as [Types.Type.facts] has it.
+// [firsts] of it in [Domains.Inputs.atoms]. A fact is read as [Types.Type.facts] has it.
 positional fn note(
   i: &Domains.Inputs,
   r: &Supplies.Supply,

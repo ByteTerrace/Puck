@@ -1,0 +1,572 @@
+/// Whether somebody can watch a replay that a stranger gave him and keep his store as it was (`spec/release.md` §4),
+/// and whether one that was played with data he does not have is refused, while `puckc why` has it ([misses_data]).
+/// `puckc states` asks this too, since no build and no run of an author shows it: only a host that nobody follows plays
+/// a replay apart from the worlds of the store.
+///
+/// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
+/// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them. The last one
+/// names rules whose plan lies in the store too, but no release goes back to that plan, so nothing of it may run.
+///
+/// The host also plays the replay of worlds that begin others ([plays_bottles]), and ends with 0 only where that holds.
+raw module Watched
+import Apart
+import CacheDigests
+import Checkouts
+import Identities
+import Lists
+import Os
+import Paths
+import Readers
+import RunRecords
+import Saves
+import Shell
+import Stores
+import Systems
+import Texts
+import Wrongs
+
+const seed: [u8] = "7"
+const text: [u8] = """
+world left
+world right
+world dungeon
+seed 7
+1 blur
+60 end
+
+"""
+
+// A replay that is watched: its name, and whether the host takes it.
+positional struct Try { name: [u8] is_taken: bool }
+// The place of the commands among the lists of a tick (`spec/input.md` §2).
+const commands_at: u32 = 2
+const tries: [Try] = [
+  ("junk", false), ("cut", false), ("numbers", false), ("flags", false), ("unfit", false), ("text", true),
+  ("left", true), ("dungeon", true), ("stranger", true)
+]
+
+/// Tries it with a store of its own under the checkout at [home]. Says what went wrong, and returns whether nothing
+/// did.
+export positional fn leaves_nothing(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
+  let mark = m.arena.mark()
+  let first = tried(&m, home)
+  let second = if first == "" then misses_data(&m, home) else first
+  let third = if second == "" then plays_bottles(&m, home) else second
+  let fourth = if third == "" then quits_early(&m, home) else third
+  let fifth = if fourth == "" then keeps_every_record(&m, home) else fourth
+  let why = if fifth == "" then counts_who_left(&m, home) else fifth
+  let is_good = why == ""
+  if is_good {
+    Shell.say("a replay that somebody watches leaves nothing in his store, and does not play without its data\n")
+  } else if Os.times_asked() == 0 {
+    let _ = wrong.add(&m, ["watching a replay: ", why])
+  }
+  m.arena.reset(mark)
+  return is_good
+}
+
+// Returns what went wrong, or nothing.
+positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let told = stack(Lists.List(u8))
+  let world = m.room.joined([home, "/cases/keyed.puck"])
+  if play(&m, world, m.room.joined([root, "/made"]), true, &told) != 0 { return "the worlds did not play" }
+  let folder = m.room.joined([root, "/files/"])
+  Shell.make_folders(folder)
+  let left = recorded(&m, told.used(), "left")
+  let dungeon = recorded(&m, told.used(), "dungeon")
+  if left == "" or dungeon == "" { return "the worlds recorded nothing" }
+  let theirs = m.room.joined([root, "/theirs"])
+  let other = m.room.joined([theirs, "/keyed.puck"])
+  let text_of = m.read(world) else ""
+  let at = Texts.find(text = text_of, part = "sat(rests + 1)") else { return "the world has no such line" }
+  let changed = m.room.joined([text_of[0..at], "sat(rests + 2)", text_of[at + 14..]])
+  if not m.write(other, changed, false) { return m.room.joined(["cannot write `", other, "`: ", m.why()]) }
+  if play(&m, other, theirs, false, stack(Lists.List(u8))) != 0 { return "the worlds of a stranger did not play" }
+  if play(&m, world, m.room.joined([root, "/own"]), false, stack(Lists.List(u8))) != 0 {
+    return "the worlds did not play"
+  }
+  let store = store_of(&m, m.room.joined([root, "/own"]))
+  let stranger = given(&m, store_of(&m, theirs), store)
+  if stranger.rules == "" { return "the stranger has no world of this name" }
+  let first = size(Identities.ReplayHead)
+  let all = stack([
+    m.room.joined(["no replay, but what somebody wants kept"]),
+    left[0..length(left) - min(length(left), 5)],
+    with_byte(&m, left, first, 2),
+    with_byte(&m, left, first + size(u64), 128),
+    with_command(&m, left, first + size(u64) + 1),
+    text,
+    left,
+    dungeon,
+    m.room.joined(["world left\nrules left ", stranger.rules, "\nseed 7\n60 end\n"])
+  ])
+  if not m.write(m.room.joined([store, "/log.txt"]), long_log(&m), false) {
+    return m.room.joined(["cannot write the log of `", store, "`: ", m.why()])
+  }
+  let before = held(&m, store)
+  if before == "" { return "there is no store" }
+  for k in 0..length(tries) {
+    let one = tries[k]
+    if all[k] == "" { return m.room.joined(["there is nothing to play for the one called `", one.name, "`"]) }
+    let file = m.room.joined([folder, one.name, ".replay"])
+    if not m.write(file, all[k], false) { return m.room.joined(["cannot write `", file, "`: ", m.why()]) }
+    let code = launched(&m, store, file, "", "100") else { return "cannot start the host" }
+    if Os.times_asked() != 0 { return "ended as asked" }
+    // The node ends with 4 if it does not play what it is given, and the host with another number.
+    if (code == 0) != one.is_taken or (code == 4) != (one.name == "unfit") {
+      return m.room.joined(["the host ends with ", m.room.decimal(code), " for the one called `", one.name, "`"])
+    }
+    if held(&m, store) != before {
+      return m.room.joined(["the one called `", one.name, "` changed the store `", store, "`"])
+    }
+  }
+  let log = m.read(m.room.joined([store, "/log.txt"])) else ""
+  let refusal = m.room.joined([" of the plan ", stranger.plan, ", which is neither this release's"])
+  if Texts.find(text = log, part = refusal) == none { return "the host took a plan that no release goes back to" }
+  return switched(&m, store, m.room.joined([folder, "left.replay"]), stranger.plan)
+}
+
+// Has the host go over to a [plan] that no release goes back to, which it refuses, and then the author's host, to which
+// nothing says what code it has. That one leaves the question to the node, whose record has to name that plan and not
+// only the one that the world has. Returns what went wrong, or nothing.
+positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> [u8] {
+  Shell.remove(m.room.joined([store, "/code/x86-64/", plan]))
+  let to = m.room.joined(["--switch\0", "20\0", plan, "\0"])
+  Shell.remove(m.room.joined([store, RunRecords.file]))
+  let refused = launched(&m, store, file, to, "100") else { return "cannot start the host" }
+  if refused != 1 or not names_refused(&m, store, plan) {
+    return m.room.joined(["the host ends with ", m.room.decimal(refused), " and does not name the plan it refuses"])
+  }
+  let more = m.room.joined(["--follow\0", to])
+  Shell.remove(m.room.joined([store, RunRecords.file]))
+  let code = launched(&m, store, file, more, "100") else { return "cannot start the host" }
+  if code != 4 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for a plan without code"]) }
+  return if names_refused(&m, store, plan) then "" else "the node does not name the plan that has no code"
+}
+
+// Whether a record of [store] says that the [plan] was refused, or that another was for what is wrong with it.
+positional fn names_refused(m: &Shell.Shell, store: [u8], plan: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    let named = if record.of_plan == "" then record.digest else record.of_plan
+    if record.kind == .refused and Texts.starts_with(text = named, front = plan) { return true }
+  }
+  return false
+}
+
+// Plays the replay that lies beside the harbor by the host, which `puckc run` never does: it names four worlds, and
+// these begin others when asked. Then one with another state, which the host has to tell by its code. Returns what went
+// wrong, or nothing.
+positional fn plays_bottles(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let out = m.room.joined([root, "/harbor"])
+  let all = stack(Lists.List(Shell.Path))
+  let folder = m.room.joined([home, "/worlds/harbor"])
+  for word in stack([folder, "--fresh", "--headless", "--ticks", "1", "--seed", seed, "--out", out]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  if Apart.play(&m, all.used(), stack(Lists.List(u8))) != 0 { return "the harbor did not play" }
+  let store = store_of(&m, out)
+  let file = m.room.joined([folder, "/ebb.replay"])
+  let words = "--devices\0none\0--cores\02\0"
+  Shell.remove(m.room.joined([store, RunRecords.file]))
+  let code = launched(&m, store, file, words, "1200") else { return "cannot start the host" }
+  if Os.times_asked() != 0 { return "ended as asked" }
+  if code != 0 {
+    return m.room.joined(["the host ends with ", m.room.decimal(code), " for the replay of the harbor"])
+  }
+  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
+  var held_count: u32 = 0
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    if record.kind == .held and record.verdict == .same { sat(held_count += 1) }
+  }
+  if held_count != 4 {
+    return m.room.joined(["the host held ", m.room.decimal(held_count), " of the 4 states of the harbor"])
+  }
+  let text_of = m.read(file) else ""
+  let at = Texts.find(text = text_of, part = "holds tide ") else { return "the replay of the harbor has no such line" }
+  let after = sat(at + 43)      // Past `holds tide ` and the 32 digits of the state.
+  let past = text_of[after..] else { return "the replay of the harbor says no state there" }
+  let other = m.room.joined([root, "/files/parted.replay"])
+  let changed = m.room.joined([text_of[0..at], "holds tide 00000000000000000000000000000000", past])
+  if not m.write(other, changed, false) { return m.room.joined(["cannot write `", other, "`: ", m.why()]) }
+  let parted = launched(&m, store, other, words, "1200") else { return "cannot start the host" }
+  return if parted == 1 then ""
+      else m.room.joined(["the host ends with ", m.room.decimal(parted), " for a replay that does not hold"])
+}
+
+// Plays by the host a replay whose world the players quit before its `holds`. The code has to say that it does not hold,
+// and has not to where the ticks that are asked for end before the world does. Returns what went wrong, or nothing.
+positional fn quits_early(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let out = m.room.joined([root, "/early"])
+  let all = stack(Lists.List(Shell.Path))
+  let folder = m.room.joined([home, "/worlds/gloves"])
+  for word in stack([folder, "--fresh", "--headless", "--ticks", "1", "--seed", seed, "--out", out]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  if Apart.play(&m, all.used(), stack(Lists.List(u8))) != 0 { return "the gloves did not play" }
+  let store = store_of(&m, out)
+  let file = m.room.joined([root, "/files/early.replay"])
+  // Back and start held quit the gloves at tick 69.
+  let early = m.room.joined([
+    "world gloves\nseed 7\n\n1 gamepad 1 steam\n10 press 1 back\n10 press 1 start\n",
+    "100 holds gloves 00000000000000000000000000000000\n100 end\n",
+  ])
+  if not m.write(file, early, false) { return m.room.joined(["cannot write `", file, "`: ", m.why()]) }
+  let words = "--devices\0none\0"
+  let quit = launched(&m, store, file, words, "1200") else { return "cannot start the host" }
+  if Os.times_asked() != 0 { return "ended as asked" }
+  if quit != 1 {
+    return m.room.joined(["the host ends with ", m.room.decimal(quit), " for a world that quits before a `holds`"])
+  }
+  let short = launched(&m, store, file, words, "50") else { return "cannot start the host" }
+  return if short == 0 then ""
+      else m.room.joined(["the host ends with ", m.room.decimal(short), " for ticks that end before a `holds`"])
+}
+
+// A world that stops at its tick 3100, which the replay of [many_holds] does not come to.
+const fuse: [u8] = """
+module Fuse
+state { ticks: u32 = 0 }
+tick {
+  wrap(ticks += 1)
+  if ticks == 3100 { fault("the fuse burnt") }
+}
+world fuse {
+  rate 60
+  Fuse()
+  budget { cpu 64 KiB, gpu 0 }
+}
+
+"""
+
+// How many `holds` [many_holds] has, one a tick. What the node says of them for people fills the log.
+const holds_many: u32 = 3000
+
+// A replay of [fuse] that asks in each tick what its world holds, and ends at `3200`.
+positional fn many_holds(m: &Shell.Shell) -> [u8] {
+  let all = stack(Lists.List(u8))
+  m.room.push_all(&all, "world fuse\nseed 7\n")
+  for k in 1..=holds_many { m.room.push_all(&all, m.room.joined([m.room.decimal(k), " holds fuse\n"])) }
+  m.room.push_all(&all, "3200 end\n")
+  return all.used()
+}
+
+// Plays the [fuse] by `puckc run` with the replay [file] for [ticks] at most, and returns how it ends.
+positional fn burn(m: &Shell.Shell, root: [u8], file: [u8], ticks: [u8], told: &Lists.List(u8)) -> u32 {
+  let all = stack(Lists.List(Shell.Path))
+  let world = m.room.joined([root, "/fuse.puck"])
+  let out = m.room.joined([root, "/fuse"])
+  for word in stack([world, "--fresh", "--headless", "--replay", file, "--out", out, "--ticks", ticks]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  return Apart.play(&m, all.used(), &told)
+}
+
+// Every `holds` has its record, however many there are and however full the log is by then, and a world that stops
+// afterwards still fails the run of so many ticks. A record that cannot be written fails the run. Returns what went
+// wrong, or nothing.
+positional fn keeps_every_record(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let world = m.room.joined([root, "/fuse.puck"])
+  let asking = m.room.joined([root, "/files/asking.replay"])
+  let asked = many_holds(&m)
+  if not m.write(world, fuse, false) or not m.write(asking, asked, false) { return "cannot write the fuse" }
+  let told = stack(Lists.List(u8))
+  if burn(&m, root, asking, "3050", &told) != 0 { return "a replay of very many states does not play" }
+  let made = Stores.with_states(&m, asked, Stores.lines_of(&m, told.used(), "held "))
+  if made.why != "" { return made.why }
+  let store = store_of(&m, m.room.joined([root, "/fuse"]))
+  let saying = m.room.joined([root, "/files/saying.replay"])
+  if not m.write(saying, made.text, false) { return "cannot write the replay with its states" }
+  // The world stops behind the last `holds`, after the log is full.
+  if burn(&m, root, saying, "3200", stack(Lists.List(u8))) != 1 {
+    return "a world that stops after the log is full does not fail the run"
+  }
+  let log = m.read(m.room.joined([store, "/log.txt"])) else ""
+  let full: [u8] = "the log is full"
+  let first = Texts.find(text = log, part = full) else { return "a full log does not say that it is" }
+  if Texts.find(text = log[first + length(full)..] else "", part = full) != none {
+    return "a full log says more than once that it is"
+  }
+  if Texts.find(text = Saves.records_of(&m, store), part = " stopped fuse ") == none {
+    return "there is no record of a world that stopped after the log was full"
+  }
+  // By the host, which holds each state.
+  let code = launched(&m, store, saying, "--devices\0none\0", "3050") else { return "cannot start the host" }
+  if Os.times_asked() != 0 { return "ended as asked" }
+  if code != 0 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for very many states"]) }
+  var same: u32 = 0
+  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    if record.kind == .held and record.verdict == .same { sat(same += 1) }
+  }
+  if same != holds_many { return m.room.joined(["the host held ", m.room.decimal(same), " of very many states"]) }
+  // A folder where the file of the records belongs keeps them from being written.
+  let place = m.room.joined([store, RunRecords.file])
+  Shell.remove(place)
+  Shell.make_folders(m.room.joined([place, "/"]))
+  let lost = launched(&m, store, saying, "--devices\0none\0", "3050") else { return "cannot start the host" }
+  Shell.remove_folder(place)
+  return if lost == 1 then ""
+      else m.room.joined(["the host ends with ", m.room.decimal(lost), " for records that cannot be written"])
+}
+
+// Three worlds that a question starts, which answer after one, four and seven seconds and leave.
+const sleepers: [u8] = """
+module Nap
+export script brief(who: asker in 0..8) -> u32 {
+  wait 1 second
+  return 1
+}
+export script middle(who: asker in 0..8) -> u32 {
+  wait 4 seconds
+  return 4
+}
+export script long(who: asker in 0..8) -> u32 {
+  wait 7 seconds
+  return 7
+}
+world nap {
+  rate 60
+  Nap()
+  export brief = Nap.brief
+  export middle = Nap.middle
+  export long = Nap.long
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Sleepers
+import Nap
+input first: Nap.brief
+input second: Nap.middle
+input third: Nap.long
+state { asked: [bool; 3] = false answered: u32 = 0 }
+tick {
+  if let _ = first.answer { answered = sat(answered + 1) }
+  if let _ = second.answer { answered = sat(answered + 1) }
+  if let _ = third.answer { answered = sat(answered + 1) }
+  if not asked[0] and not first.waits and first.ask() { asked[0] = true }
+  if not asked[1] and not second.waits and second.ask() { asked[1] = true }
+  if not asked[2] and not third.waits and third.ask() { asked[2] = true }
+}
+world sleepers {
+  rate 60
+  port first from new nap.brief
+  port second from new nap.middle
+  port third from new nap.long
+  Sleepers(first = first, second = second, third = third)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+"""
+
+// What the worlds of a name hold is said over all that began, also over those that left before the end: after three
+// seconds one of them has, and after ten all have. Returns what went wrong, or nothing.
+positional fn counts_who_left(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let world = m.room.joined([root, "/sleepers.puck"])
+  if not m.write(world, sleepers, false) { return "cannot write the sleepers" }
+  for ticks in stack(["180", "600"]) {
+    let all = stack(Lists.List(Shell.Path))
+    let out = m.room.joined([root, "/sleepers"])
+    for word in stack([world, "--fresh", "--ticks", ticks, "--seed", seed, "--out", out]) {
+      m.room.push(&all, Shell.Path(text = word))
+    }
+    let told = stack(Lists.List(u8))
+    if Apart.play(&m, all.used(), &told) != 0 { return "the sleepers did not play" }
+    var counted: u64 = 0
+    let lines = stack(Texts.Cursor(rest = told.used()))
+    while length(lines.rest) > 0 bound greatest(u32) {
+      let record = RunRecords.read(lines.read_part('\n')) else { continue }
+      if record.kind == .ended and record.world == "nap" { counted = record.worlds }
+    }
+    if counted != 3 {
+      return m.room.joined([
+        "after ",
+        ticks,
+        " ticks what the sleepers hold is said over ",
+        m.room.decimal(counted),
+        " of 3 worlds"
+      ])
+    }
+  }
+  return ""
+}
+
+// Runs the host of [store] with the replay [file] and [more] words, each with a zero behind it, for [ticks] at most.
+positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8], ticks: [u8]) -> u32? {
+  let program = m.room.joined([store, Stores.host_name, Systems.suffix_of(Systems.own), "\0"])
+  let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0", more, "--ticks\0", ticks, "\0"])
+  return Os.run_program(path = address(program), arguments = arguments)
+}
+
+// The store of the run in [out].
+positional fn store_of(m: &Shell.Shell, out: [u8]) -> [u8] {
+  let stores = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([out, "/run"]), true, &stores) { return "" }
+  return (stores.get(0) else Shell.Path()).text
+}
+
+// The plan of the world `left` of a store and the rules of that, as text.
+struct Named { plan: [u8] = "" rules: [u8] = "" }
+
+// Puts all that leads to the worlds of the store [from] into the store [to].
+positional fn given(m: &Shell.Shell, from: [u8], to: [u8]) -> Named {
+  var named = Named()
+  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([from, "/edit"])) else ""))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.nth_part(line, ' ', 0) == "left" { named.plan = Texts.nth_part(line, ' ', 1) }
+  }
+  for folder in stack(["/objects", "/rules", "/code"]) {
+    let files = stack(Lists.List(Shell.Path))
+    if not m.list_all(m.room.joined([from, folder]), "", &files) { return Named() }
+    for file in files.used() {
+      let bytes = m.read(file.text) else ""
+      let path = m.room.joined([to, (file.text[length(from)..] else "")])
+      if folder == "/rules" and (bytes[0..64] else "") == named.plan { named.rules = Paths.name_of(file.text) }
+      if not Shell.is_file(path) and not m.write(path, bytes, false) { return Named() }
+    }
+  }
+  return named
+}
+
+// Plays a replay of a world with data in a store that has other data. It has to be refused, since the world would only see
+// none and come to another state. Where the data is given it plays. Returns what went wrong, or nothing.
+positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let file = m.room.joined([root, "/files/given.replay"])
+  let told = stack(Lists.List(u8))
+  if give(&m, home, "/given", ["--text", "map=#..#", "--record", "--ticks", "30"], &told) != 0 {
+    return "the world with data did not play"
+  }
+  if not m.write(file, recorded(&m, told.used(), "level"), false) {
+    return m.room.joined(["cannot write `", file, "`"])
+  }
+  let world = m.room.joined([home, "/cases/given-data.puck"])
+  let out = m.room.joined([root, "/given"])
+  let asked = m.room.joined(["why\0", world, "\0Level.walls\0--tick\0", "9\0--replay\0", file, "\0--out\0", out, "\0"])
+  if Texts.find(text = said(&m, asked), part = "Level.walls = 2 after tick 9 ") == none {
+    return "`puckc why` does not have the data that the replay names"
+  }
+  let made = said(&m, m.room.joined(["replay\0", recorded_at(told.used(), "level"), "\0"]))
+  if Texts.find(text = made, part = "\n# played with the data map, whose SHA-256 is 6dfb532e") == none {
+    return "`puckc replay` does not say which data the replay had"
+  }
+  if give(&m, home, "/other", ["--text", "map=###", "--headless", "--replay", file], &told) == 0 {
+    return "a replay plays without its data"
+  }
+  if Os.times_asked() != 0 { return "ended as asked" }
+  // The refused play has let go of its store.
+  if give(&m, home, "/other", ["--text", "map=###", "--headless", "--ticks", "2"], &told) != 0 {
+    return "a store does not play again behind a replay that it refused"
+  }
+  if give(&m, home, "/same", ["--text", "map=#..#", "--headless", "--replay", file], &told) != 0 {
+    return "a replay does not play with its data"
+  }
+  // A text names no data. What the store has a line for and cannot read is what the player can give again, so the node
+  // ends as for one in bytes, and the host shows its line.
+  let store = store_of(&m, m.room.joined([root, "/same"]))
+  let lines = m.read(m.room.joined([store, "/data"])) else ""
+  Shell.remove(m.room.joined([store, "/objects/", (lines[length("map ")..][0..64] else "")]))
+  let words = m.room.joined([root, "/files/words.replay"])
+  if not m.write(words, "world level\nseed 7\n30 end\n", false) {
+    return m.room.joined(["cannot write `", words, "`"])
+  }
+  let code = launched(&m, store, words, "", "100") else { return "cannot start the host" }
+  return if code == 4 then ""
+      else m.room.joined(["the host ends with ", m.room.decimal(code), " for a text whose data cannot be read"])
+}
+
+positional fn give(m: &Shell.Shell, home: [u8], out: [u8], more: [[u8]; 5], told: &Lists.List(u8)) -> u32 {
+  let all = stack(Lists.List(Shell.Path))
+  let world = m.room.joined([home, "/cases/given-data.puck"])
+  for word in stack([world, "--fresh", "--out", m.room.joined([home, "/out/watched", out])]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  for word in more { m.room.push(&all, Shell.Path(text = word)) }
+  return Apart.play(&m, all.used(), &told)
+}
+
+positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told: &Lists.List(u8)) -> u32 {
+  let all = stack(Lists.List(Shell.Path))
+  for word in stack([world, "--fresh", "--ticks", "30", "--seed", seed, "--out", out]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  if records { m.room.push(&all, Shell.Path(text = "--record")) }
+  return Apart.play(&m, all.used(), &told)
+}
+
+// What the command of `puckc` with these words says, each of which has a zero behind it.
+positional fn said(m: &Shell.Shell, words: [u8]) -> [u8] {
+  let log = m.room.joined([Checkouts.home(&m), "/out/watched/said.txt"])
+  Shell.remove(log)
+  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  let arguments = m.room.joined([words, m.held()])
+  let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = arguments, to = file)
+  if file != 0 { Os.close(file = file) }
+  return m.read(log) else ""
+}
+
+// The replay in bytes of the world [name] that a run told of, or nothing.
+positional fn recorded(m: &Shell.Shell, told: [u8], name: [u8]) -> [u8] {
+  return m.read(recorded_at(told, name)) else ""
+}
+
+// Where that lies, or nothing.
+positional fn recorded_at(told: [u8], name: [u8]) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = told))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let record = RunRecords.read(rest.read_part('\n')) else { continue }
+    if record.kind == .recorded and record.world == name { return record.file }
+  }
+  return ""
+}
+
+// The replay [from] with another byte at [at]: the first of a number of a tick, or the flags.
+positional fn with_byte(m: &Shell.Shell, from: [u8], at: u64, byte: u8) -> [u8] {
+  let all: &[u8] = m.room.copy(from)
+  all[at] = byte else { return "" }
+  return all
+}
+
+// The replay [from] of a world without seats with a command for one of them in the tick whose lists begin at [at]. The
+// host finds nothing wrong with that, since it knows no seats, so the node has to say why it does not play.
+positional fn with_command(m: &Shell.Shell, from: [u8], at: u64) -> [u8] {
+  let r = stack(Readers.Reader)
+  r.open(from[at..] else "")
+  Identities.skip_lists(r = &r, from = 0, to = commands_at)
+  let count = r.half()
+  if r.cut or count != 0 { return "" }
+  let rest = length(r.rest)
+  return m.room.joined([from[0..sat(sat(length(from) - rest) - size(u16))], "\u{1}\0\u{7}\0\0\0", r.rest])
+}
+
+// A log so long that the host moves it aside when it starts (`spec/release.md` §4), so that every trial sees that.
+positional fn long_log(m: &Shell.Shell) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for _ in 0..4096 { m.room.push_all(&all, "a line of the log of an earlier run\n") }
+  return all.used()
+}
+
+// The files of [store] with the digests of what they hold, but for the log, the records and those moved aside.
+positional fn held(m: &Shell.Shell, store: [u8]) -> [u8] {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list_all(store, "", &files) { return "" }
+  let all = stack(Lists.List(u8))
+  for file in files.used() {
+    if Texts.ends_with(text = file.text, end = "/log.txt") { continue }
+    if Texts.ends_with(text = file.text, end = "/log-before.txt") { continue }
+    if Texts.ends_with(text = file.text, end = RunRecords.file) { continue }
+    if Texts.ends_with(text = file.text, end = "/records-before.txt") { continue }
+    let digest = m.room.hex(CacheDigests.digest(&m.room, m.read(file.text) else ""))
+    m.room.push_all(&all, m.room.joined([file.text, " ", digest, "\n"]))
+  }
+  return all.used()
+}

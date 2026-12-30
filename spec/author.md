@@ -14,7 +14,7 @@ function puckc { bootstrap/seed/puckc.exe @args }
 
 In a Linux shell use `puckc() { bootstrap/seed/puckc "$@"; }`.
 
-Where [several agents share a machine](../src/puckc/README.md#several-agents-on-one-machine), set `PUCK_CACHE_AT` to a
+Where [several agents share a machine](../src/puckc/README.md#several-agents-on-one-machine), give each command `--cache-at` with a
 folder outside the worktrees, so that they build on what each other made.
 
 `check` tries the blocks of a module once and takes them as passing as long as nothing that they reach changes.

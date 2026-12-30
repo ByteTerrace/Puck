@@ -25,3 +25,12 @@ example {
   read(from = &from) == 8
   read(from = &from) == 9
 }
+
+// Two that are both missing are the same, and nobody looks at what they would show.
+fn front_of(bytes: [u8], n: u32) -> [u8]? {
+  if n > length(bytes) { return none }
+  return bytes[0..n]
+}
+example { front_of(bytes = "abc", n = 4) == front_of(bytes = "abc", n = 5) }
+example { front_of(bytes = "abc", n = 0) != front_of(bytes = "abc", n = 4) }
+example { front_of(bytes = "abc", n = 2) == front_of(bytes = "abd", n = 2) }

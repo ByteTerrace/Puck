@@ -8,6 +8,7 @@
 /// History Length Branch Prediction, 2006). Four tables know a jump by the last 5, 14, 40 and 112 ways that any jumps
 /// went, and the longest one that knows it says what comes. `base` is what the jump alone suggests.
 module Foresight
+import Multipliers
 import SplitMix64
 
 const lengths: [u32] = [5, 14, 40, 112]
@@ -32,18 +33,22 @@ positional fn put(tag: u32, useful: u32, counter: u32) -> u32 {
 }
 
 // The place of a jump in a table with the past that this looks at, and its tag, which is not 0.
-struct Spot { at: u64 tag: u32 in 0..=0xFFFF }
+struct Spot { at: u64 tag: u32 in 0..=greatest(u16) }
+
+// The multipliers of the mix 13 of David Stafford, as [SplitMix64] has them.
+const first_mix: u64 = 0xBF58476D1CE4E5B9
+const second_mix: u64 = 0x94D049BB133111EB
 
 positional fn spot(t: &Tables, k: u64 in 0..length(lengths), step: u32) -> Spot {
   let long = lengths[k]
   let seen = t.past & (greatest(u128) >> (128 - long))
   let low: u64 = wrap(u64(seen))
   let high = u64(seen >> 64)
-  var h = wrap((low ^ wrap(u64(step) * 0x9E3779B97F4A7C15)) * 0xBF58476D1CE4E5B9)
+  var h = wrap((low ^ wrap(u64(step) * Multipliers.golden)) * first_mix)
   h = h ^ (h >> 31)
-  h = wrap((h ^ wrap(high + k)) * 0x94D049BB133111EB)
+  h = wrap((h ^ wrap(high + k)) * second_mix)
   h = h ^ (h >> 29)
-  return Spot(at = rows * k + h % rows, tag = u32((h >> 32) & 0xFFFF) | 1)
+  return Spot(at = rows * k + h % rows, tag = u32((h >> 32) & greatest(u16)) | 1)
 }
 
 /// Whether it was foreseen that the condition of the jump [step] holds, or does not, as [held] says now.
@@ -98,7 +103,7 @@ positional fn missed(count: u32, way: fn(nth: u32) -> bool) -> u32 {
   for k in 0..count {
     let held = way(nth = k)
     let is_right = t.foresees(false, 1, held)
-    if not is_right and 2 * u64(k) >= count { sat(missed += 1) }
+    if not is_right and 2 * u64(k) >= count { missed += 1 }
     t.push(held)
   }
   return missed

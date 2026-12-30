@@ -2,11 +2,14 @@
 module Bodywork
 import Answering
 import Bodies
+import Branches
 import Core
 import Dispatching
 import JsonCode
 import Keeping
+import Modules
 import Said
+import StandIns
 import Starting
 import Writing
 
@@ -16,7 +19,9 @@ const nowhere: u32 = Core.nowhere
 export positional fn written(c: &Writing.Writer, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
-  if Answering.answers(f) {
+  // It says something of one body, on whichever thread that is written.
+  c.s.lacks_before = false
+  if Modules.answers(f) {
     Answering.write(&c, at)
     return
   }
@@ -45,15 +50,20 @@ export positional fn written(c: &Writing.Writer, at: u32) {
   // No code has a number without a type, so those of this function go when it is written.
   let digits = c.s.m.exacts.pool.used
   let told = c.s.book.mistakes.count
+  let spared = c.kept_whole
   Starting.begin(&c, at, f)
   match f.role {
     tick { Bodies.whole_tick(&c, block) }
     script { Bodies.script(&c, at, block) }
-    else { Bodies.block(&c, block) }
+    else {
+      Bodies.block(&c, block)
+      Branches.tells_unreached(&c, at, block)
+    }
   }
   let d = &c.draft
   if not d.is_dead {
-    if f.gives == 0 or f.role == .script {
+    // A script with an answer that can end without one is told here, as a function is: `Launches.ends_body` leaves it open.
+    if f.gives == 0 {
       if f.role != .tick { Keeping.ends(&c, block) }
       d.give_back([])
     } else {
@@ -65,13 +75,20 @@ export positional fn written(c: &Writing.Writer, at: u32) {
         "",
       )
       let end = sat(c.s.tree.span(block).end - 1)
-      c.s.book.more(end, end, "\nplaceholder:  return 0 ")
+      c.s.book.c = StandIns.giving(&c.s, f.gives)
+      c.s.book.more(end, end, "\nplaceholder:  {c} ")
     }
   }
   Starting.keep(&c, at)
   let new = c.s.book.mistakes.used()[told..] else []
-  // Code with a part that is broken lacks steps, also where the mistake was told in a module that this one uses.
-  let is_wrong = d.is_broken or any(for one in new { not Said.remarks(one) })
-  if let own = &c.s.m.functions.used()[at] { own.is_wrong = is_wrong }
+  // Code with a part that is broken lacks steps, also where the mistake was told in a module that this one uses. Some
+  // mistakes take nothing from it ((`Standalones.leaves_unused`)).
+  let is_wrong = d.is_broken or count(for one in new where not Said.remarks(one)) > sat(c.kept_whole - spared)
+  // Where only the state before is missing, the code is not there to run either, and no mistake took it away.
+  let is_awaiting = d.is_broken and c.s.lacks_before and not any(for one in new where not Said.remarks(one))
+  if let own = &c.s.m.functions.used()[at] {
+    own.is_wrong = is_wrong and not is_awaiting
+    own.awaits_before = is_awaiting
+  }
   c.s.m.exacts.pool.used = digits
 }

@@ -1,0 +1,67 @@
+/// A function that runs its block once gives back what that took. The block reads what its last run left only if there
+/// is one, and a variable that nobody reads again holds nothing that can be misused. The other side is
+/// `cases/refused/E019-blocks-that-run-twice.puck`.
+module BlocksThatRunOnce
+import Arenas
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn once(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn hands_on(a: &Arenas.Arena, do: fn()) { once(a = &a, do = do) }
+fn runs_it(a: &Arenas.Arena, do: fn()) { once(a = &a, do = () { do() }) }
+fn lent(a: &Arenas.Arena, do: fn(v: [u32])) {
+  let v = some(a = &a, n = 4)
+  do(v = v)
+  a.reset(0)
+}
+
+fn reads_first(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  once(a = &a, do = () {
+    sum = was[0] else 9
+    was = some(a = &a, n = 1)
+  })
+  return sum
+}
+fn by_another(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  hands_on(a = &a, do = () {
+    sum = was[0] else 9
+    was = some(a = &a, n = 1)
+  })
+  was = []
+  runs_it(a = &a, do = () {
+    sum = sum + (was[0] else 1) else 0
+    was = some(a = &a, n = 1)
+  })
+  return sum
+}
+// The variable has what is over when the next turn hands it on, and nobody reads it.
+fn never_read(a: &Arenas.Arena, n: u32) -> u32 {
+  var was: [u32] = []
+  var sum: u32 = 0
+  for _ in 0..n {
+    lent(a = &a, do = (v) {
+      was = some(a = &a, n = 1)
+      sum = wrap(sum + (v[0] else 0))
+    })
+  }
+  return sum
+}
+
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  reads_first(a = &a) == 9
+  by_another(a = &a) == 10
+  never_read(a = &a, n = 3) == 12
+}

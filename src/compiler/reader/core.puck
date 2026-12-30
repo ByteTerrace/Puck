@@ -86,6 +86,7 @@ export enum Op {
   trailing_zeros     /// or from the bottom.
   deposit            /// Puts the low bits of the first at the set bits of the second.
   gather             /// Puts the bits of the first at the set bits of the second together.
+  bit_matrix         /// Multiplies each byte of a `u64` by an 8x8 GF(2) bit-matrix.
   multiply_carryless  /// Multiplies two words without carries.
   checksum           /// Takes eight bytes into a CRC-32C.
   carry              /// Works out the word and the carry of [Step.sort] of two words, and what is carried in.
@@ -109,7 +110,9 @@ export enum Op {
   select             /// The second if the first holds, else the third. Both are there.
   hash               /// Hashes the first, from the second as the seed.
   rank               /// A word that has the order of the type.
-  bytes_of           /// How many bytes the type [Step.number] takes, which hangs on what is left open.
+  /// How many bytes the type [Step.number] takes, which hangs on what is left open. For a [Step.sort] of 1 it is the
+  /// greatest number of that id type.
+  bytes_of
   amount             /// The number of a type that is one, which hangs on what is left open.
   positions          /// Which steps of a loop held, as bits.
   // ---- Values of several
@@ -142,7 +145,7 @@ export enum Op {
   is_same            /// Whether as many elements at two places are the same as the third says.
   pack               /// Puts chosen elements of a block at the front of another one.
   look_up            /// The element of a constant table that the operands say, in the column [Step.number].
-  room               /// Asks the source at the first for as many elements as the second says.
+  alloc              /// Asks the source at the first for as many elements as the second says.
   erase              /// Writes zeros over all that a view shows, which stays.
   reveal             /// Gives a secret as a public value.
   // ---- Addresses, which only a raw module has
@@ -157,7 +160,9 @@ export enum Op {
   keep_stores        /// Counts as a reader of all that an address leads to.
   machine            /// A step of the processor that [Step.number] names among those of [Pir.Op].
   // ---- Calls
-  call               /// Calls the function [Step.number].
+  /// Calls the function [Step.number]. A [Step.sort] of 1 says that the source writes something around the result, so
+  /// that the call is no tail call.
+  call
   call_block         /// Calls what the parameter [Step.number] is.
   given_block        /// Whether a call hands over something for the parameter [Step.number].
   turns_left         /// Whether the loop [Step.number] may turn once more, by its `bound`.
@@ -182,7 +187,9 @@ export enum Op {
   leave              /// Goes behind the construct [Step.to], or out of the function, with what that gives.
   again              /// Begins the next turn of the loop [Step.to].
   answer             /// Ends a block with what it gives.
-  fault              /// Ends the program with a message.
+  /// Ends the program with the words of the run [Step.number]. A value that it gives stands for one that is due, and
+  /// nothing gets to what reads it.
+  fault
   /// Ends the tick of a script. When it goes on it does so behind this step, with nothing but what the state kept.
   wait
   /// Goes on behind the [wait] with the [Step.number] that the operand is, or behind this step for the number 1. For
@@ -195,6 +202,133 @@ export enum Op {
   // ---- Notes
   note               /// Says that the operand is what the name [Step.number] stands for now.
 }
+
+/// The name of each [Op], for who says which one it was.
+export const op_names: [[u8]; Op] = [
+  nothing = "nothing",
+  add = "add",
+  subtract = "subtract",
+  multiply = "multiply",
+  divide = "divide",
+  remainder = "remainder",
+  scale = "scale",
+  quotient = "quotient",
+  negate = "negate",
+  absolute = "absolute",
+  least = "least",
+  greatest = "greatest",
+  clamp = "clamp",
+  shift_left = "shift_left",
+  shift_right = "shift_right",
+  bits_and = "bits_and",
+  bits_or = "bits_or",
+  bits_xor = "bits_xor",
+  complement = "complement",
+  wrap = "wrap",
+  saturate = "saturate",
+  round = "round",
+  round_wrap = "round_wrap",
+  to_nearest = "to_nearest",
+  to_floor = "to_floor",
+  root = "root",
+  whole_root = "whole_root",
+  raw = "raw",
+  to_float = "to_float",
+  rotate_left = "rotate_left",
+  rotate_right = "rotate_right",
+  swap_bytes = "swap_bytes",
+  count_ones = "count_ones",
+  leading_zeros = "leading_zeros",
+  trailing_zeros = "trailing_zeros",
+  deposit = "deposit",
+  gather = "gather",
+  bit_matrix = "bit_matrix",
+  multiply_carryless = "multiply_carryless",
+  checksum = "checksum",
+  carry = "carry",
+  vector = "vector",
+  lane = "lane",
+  lane_at = "lane_at",
+  insert = "insert",
+  total = "total",
+  every = "every",
+  some = "some",
+  direction = "direction",
+  equal = "equal",
+  unequal = "unequal",
+  less = "less",
+  at_most = "at_most",
+  greater = "greater",
+  at_least = "at_least",
+  select = "select",
+  hash = "hash",
+  rank = "rank",
+  bytes_of = "bytes_of",
+  amount = "amount",
+  positions = "positions",
+  make = "make",
+  variant = "variant",
+  member = "member",
+  element = "element",
+  whole = "whole",
+  holding = "holding",
+  stack = "stack",
+  stack_many = "stack_many",
+  text = "text",
+  table = "table",
+  cell = "cell",
+  state = "state",
+  input = "input",
+  holder = "holder",
+  clock = "clock",
+  load = "load",
+  store = "store",
+  copy = "copy",
+  begin = "begin",
+  fill = "fill",
+  move_elements = "move_elements",
+  is_same = "is_same",
+  pack = "pack",
+  look_up = "look_up",
+  alloc = "alloc",
+  erase = "erase",
+  reveal = "reveal",
+  offset = "offset",
+  address = "address",
+  place_at = "place_at",
+  read = "read",
+  write = "write",
+  exchange = "exchange",
+  read_acquire = "read_acquire",
+  write_release = "write_release",
+  keep_stores = "keep_stores",
+  machine = "machine",
+  call = "call",
+  call_block = "call_block",
+  given_block = "given_block",
+  turns_left = "turns_left",
+  call_at = "call_at",
+  call_host = "call_host",
+  draw = "draw",
+  play = "play",
+  check = "check",
+  assume = "assume",
+  trust = "trust",
+  branch = "branch",
+  choose = "choose",
+  attempt = "attempt",
+  loop = "loop",
+  leave = "leave",
+  again = "again",
+  answer = "answer",
+  fault = "fault",
+  wait = "wait",
+  goes_on = "goes_on",
+  shade = "shade",
+  sample = "sample",
+  discard = "discard",
+  note = "note",
+]
 
 /// When the number that a step gives is one of the type of the step. Nobody has to ask for a check of one that is.
 export enum Holds {
@@ -217,7 +351,7 @@ export positional fn holds(op: Op, kind: Kinds.Kind) -> Holds {
     // The ends of a `unit64` are not where a quotient or a root of such ends.
     quotient, root { if kind == .unit64 then .no else .always }
     // Steps on the bits of numbers that were asked to be of the type before.
-    complement, rotate_left, rotate_right, swap_bytes, deposit, gather { .always }
+    complement, rotate_left, rotate_right, swap_bytes, deposit, gather, bit_matrix { .always }
     count_ones, leading_zeros, trailing_zeros, multiply_carryless, checksum, carry { .always }
     // Truth values and what counts something in a type that has all of it.
     every, some, equal, unequal, less, at_most, greater, at_least, is_same { .always }
@@ -226,7 +360,7 @@ export positional fn holds(op: Op, kind: Kinds.Kind) -> Holds {
     load, read, read_acquire, exchange, look_up, input, reveal, draw { .always }
     call, call_block, call_at, call_host, play, machine, shade, sample { .always }
     // Values of several, whose parts were asked one by one, and places.
-    make, variant, member, element, whole, holding, stack, stack_many, text, table, cell, state, holder, room, pack,
+    make, variant, member, element, whole, holding, stack, stack_many, text, table, cell, state, holder, alloc, pack,
         offset, address, place_at {
       .always
     }
@@ -245,7 +379,6 @@ export positional fn takes_loose(op: Op) -> bool {
     vector, lane, lane_at, insert, total, equal, unequal, less, at_most, greater, at_least, offset { true }
     // In a `wrap` only the low bits of these count.
     bits_or, bits_xor, shift_left { true }
-    // A loop counts to an end that can be one more than its type has.
     check, assume, trust, note, loop, leave, again, answer, nothing { true }
     else { false }
   }
@@ -269,7 +402,7 @@ export positional fn is_quiet(op: Op) -> bool {
 /// Whether what a later step reads from memory can be another number behind a step that does [op].
 export positional fn may_write(op: Op) -> bool {
   return match op {
-    store, copy, begin, fill, move_elements, pack, room, erase, write, exchange, write_release, machine { true }
+    store, copy, begin, fill, move_elements, pack, alloc, erase, write, exchange, write_release, machine { true }
     call, call_block, call_at, call_host, draw, play, wait, goes_on, shade { true }
     else { false }
   }
@@ -322,7 +455,7 @@ export enum Check {
   /// asked while the program runs, and one that does not hold ends it, or goes to its `else`.
   turns
   calls              /// The function [Step.number], which counts its calls, can be called once more.
-  trips              /// The first, how often a loop without a `bound` turns, is no more than such a loop may.
+  trips              /// The distance between the ends of a loop is at most [Step.number].
   /// The first, so many ticks, is at most 4294967295, and the second is above zero: how long a `wait` lasts.
   lasts
 }
@@ -333,39 +466,51 @@ export positional fn may_end(own: Step) -> bool {
   return own.asks == .turns or own.asks == .calls or (own.asks == .holds and own.other != 0)
 }
 
-/// Which row of the module a number of a step is, if it is one. Whoever puts the code of a body behind that of others
-/// has to number these anew.
+/// What a number of a step names, if it names something outside of the code. Whoever puts the code of a body behind
+/// that of others has to number the rows of the module anew, and whoever keeps a result under what the code says takes
+/// what is named, since the number is that of one program ([Recalling]).
 export enum Named: u8 {
   none = 0
   function = 1
   function_after = 2  /// One more than the number of a function, and 0 for no function.
   constant = 3
+  type = 4            /// The number of a type,
+  types = 5           /// of a run that lists types,
+  text = 6            /// of a run of bytes,
+  node = 7            /// or a node of the tree.
 }
 
-/// What [Step.number] and [Step.other] of a step are.
-export struct Numbers { number: Named = .none other: Named = .none }
+/// What [Step.number], [Step.other] and [Step.type] of a step are.
+export struct Numbers { number: Named = .none other: Named = .none type: Named = .type }
 
-/// The one place that knows which steps hold the number of a row. It names every op, so that a new one says here.
+/// The one place that knows which numbers of a step name something. It names every op, so that a new one says here.
 export positional fn numbers(s: Step) -> Numbers {
   return match s.op {
-    call, play { Numbers(number = .function) }
+    play { Numbers(number = .function) }
+    call { Numbers(number = .function, other = .types) }
     address { Numbers(number = .function_after) }
     table, look_up { Numbers(number = .constant) }
+    equal, unequal, less, at_most, greater, at_least, is_same, hash, rank, bytes_of { Numbers(number = .type) }
+    holder, pack { Numbers(other = .type) }
+    text, draw, note, fault { Numbers(number = .text) }
+    attempt { Numbers(other = .node) }
     check {
-      if s.asks == .calls then Numbers(number = .function)
-          else if s.asks == .claim or s.asks == .falls then Numbers(other = .function)
-          else Numbers()
+      match s.asks {
+        calls { Numbers(number = .function) }
+        claim, falls { Numbers(other = .function, type = .types) }
+        holds, turns { Numbers(other = .text) }
+        else { Numbers() }
+      }
     }
     nothing, add, subtract, multiply, divide, remainder, scale, quotient, negate, absolute, least, greatest, clamp,
         shift_left, shift_right, bits_and, bits_or, bits_xor, complement, wrap, saturate, round, round_wrap, to_nearest,
         to_floor, root, whole_root, raw, to_float, rotate_left, rotate_right, swap_bytes, count_ones, leading_zeros,
-        trailing_zeros, deposit, gather, multiply_carryless, checksum, carry, vector, lane, lane_at, insert, total,
-        every, some, direction, equal, unequal, less, at_most, greater, at_least, select, hash, rank, bytes_of, amount,
-        positions, make, variant, member, element, whole, holding, stack, stack_many, text, cell, state, input, holder,
-        clock, load, store, copy, begin, fill, move_elements, is_same, pack, room, erase, reveal, offset, place_at,
-        read, write, exchange, read_acquire, write_release, keep_stores, machine, call_block, given_block, turns_left,
-        call_at, call_host, draw, assume, trust, branch, choose, attempt, loop, leave, again, answer, fault, wait,
-        goes_on, shade, sample, discard, note { Numbers() }
+        trailing_zeros, deposit, gather, bit_matrix, multiply_carryless, checksum, carry, vector, lane, lane_at, insert,
+        total, every, some, direction, select, amount, positions, make, variant, member, element, whole, holding, stack,
+        stack_many, cell, state, input, clock, load, store, copy, begin, fill, move_elements, alloc, erase, reveal,
+        offset, place_at, read, write, exchange, read_acquire, write_release, keep_stores, machine, call_block,
+        given_block, turns_left, call_at, call_host, assume, trust, branch, choose, loop, leave, again, answer, wait,
+        goes_on, shade, sample, discard { Numbers() }
   }
 }
 
@@ -390,12 +535,19 @@ export struct Step {
   /// Of a [Op.call] the first of its [Body.handed]. Of a [Op.check] that goes to an [Op.attempt] where in the operands
   /// the values begin that the second region of that begins with, as many as that takes.
   extra: u32 = 0
+  /// Which of the first 64 operands, by their bits, the source reads under a name with a written type, so that somebody
+  /// chose their width there.
+  said: u64 = 0
 }
+
+/// A counted loop whose last operand is included. Its [Step.sort] adds one turn to the distance between the ends.
+export const inclusive: u8 = 1
 
 /// More that is said of a step.
 export flags Traits: u8 {
   none = 0
-  /// A [Op.loop] counts: its first parameter goes from its first operand on up to before the second one.
+  /// A [Op.loop] counts: its first parameter goes from its first operand up to the last operand. Only a loop of sort
+  /// [inclusive] visits that end.
   counts = 1
   /// It is not in the source, so nothing is told of it.
   made = 2
@@ -439,9 +591,18 @@ export struct Value {
   next: u32 = nowhere     /// and the next one of the same value.
   /// Whether its number may lie outside of its type, as that of a sum. What is stored or handed over never does.
   is_loose: bool = false
-  is_said: bool = false   /// Whether the source gives it a name with this type, so that somebody chose its width.
+  is_said: bool = false   /// Whether the source says its type, so that somebody chose its width.
+  holds_cut: bool = false  /// Whether a step that cuts to a type is among those whose width it takes.
+  /// While the code is read, what the name with a written type stands for is a second row of the value that it was
+  /// given: that one is [said_of] of the row, and the row [said_as] of it. No step reads the second row once the code
+  /// is kept ([Step.said]).
+  said_as: u32 = nowhere
+  said_of: u32 = nowhere
   /// Whether it is a choice between numbers without a type, which in another choice goes as such a number does.
   is_bare: bool = false
+  /// Whether it is inside a `T?` or what one variant of an enum holds, in a variable whose members stand apart. Where
+  /// that is not there it is no number, so nothing is claimed of it: what the prover knows holds only while it is.
+  is_held: bool = false
 }
 
 /// A region: steps that run one after another.
@@ -593,6 +754,7 @@ export positional fn machine(op: Op) -> Pir.Op {
     trailing_zeros { .trailing_zeros }
     deposit { .deposit }
     gather { .gather }
+    bit_matrix { .bit_matrix }
     multiply_carryless { .multiply_carryless }
     checksum { .checksum }
     equal { .equal }
@@ -629,6 +791,3 @@ export positional fn mirrored(op: Op) -> Op {
     else { op }
   }
 }
-
-/// The kind of the one number that [type] is.
-export positional fn kind_of(type: Pir.Type) -> Kinds.Kind { return type.kind }

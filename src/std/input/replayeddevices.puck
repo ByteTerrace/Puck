@@ -11,6 +11,7 @@ import Crcs
 import PlayerDevices
 import Devices
 import Drivers
+import Focus
 import Gamepads
 import GamepadModels
 import GamepadReports
@@ -96,6 +97,9 @@ const switch_period = 15000
 const steam_period = 9000
 const usual_period = 4000
 
+// How often one is asked what it is to be told, after each report.
+const asks_most = 8
+
 // Lets each gamepad send the reports that come until [at], as often as such a device does.
 positional fn report(r: &Replay, ring: &Devices.Ring, at: u64) {
   for k in 0..ReplayFiles.gamepads_most {
@@ -124,8 +128,8 @@ positional fn does(r: &Replay, ring: &Devices.Ring, state: &Devices.Connected, s
       if s.up { let _ = put(&ring, .key, u16(min(s.number, Controls.keys_end - 1)), 0, at) }
     }
     click {
-      if s.down { let _ = put(&ring, .pointer_button, u16(min(s.number, 16)), 1, at) }
-      if s.up { let _ = put(&ring, .pointer_button, u16(min(s.number, 16)), 0, at) }
+      if s.down { let _ = put(&ring, .pointer_button, u16(min(s.number, Focus.clicks)), 1, at) }
+      if s.up { let _ = put(&ring, .pointer_button, u16(min(s.number, Focus.clicks)), 0, at) }
     }
     mouse { let _ = put(&ring, .pointer, u16(Devices.Pointer.motion), Controls.pair(x, y), at) }
     point { let _ = put(&ring, .pointer, u16(Devices.Pointer.place), Controls.pair(x, y), at) }
@@ -138,7 +142,7 @@ positional fn does(r: &Replay, ring: &Devices.Ring, state: &Devices.Connected, s
     touch, pen {
       let phase: Devices.Phase = if s.down then .begin else if s.up then .end else .move
       let sort: PlayerDevices.Sort = if s.act == .pen then .pen else .finger
-      let code = Devices.contact_code(sort = sort, id = min(s.number, 63), phase = phase)
+      let code = Devices.contact_code(sort = sort, id = min(s.number, PlayerDevices.contact_ids - 1), phase = phase)
       if s.force != 1 {
         let _ = put(&ring, .force, code, i32(clamp(floor(s.force * PlayerDevices.whole), 0, PlayerDevices.whole)), at)
       }
@@ -259,7 +263,7 @@ positional fn sends(p: &Played, ring: &Devices.Ring, at: u64) {
   Drivers.hear(&p.device, &ring, out[0..count], time, now)
   // Nobody is there who takes what it is told, and nobody misses it.
   let to = stack([u8; GamepadReports.report_most])
-  for k in 0..8 {
+  for k in 0..asks_most {
     let want = Drivers.wants(&p.device, now, &to)
     if want == .nothing { break }
     match want { ask(n) { if n != 0 { Drivers.answer(&p.device, "", now) } } else { } }
@@ -306,6 +310,8 @@ positional fn trigger_of(value: u16, low: u32 in 0..=greatest(u16), high: u32 in
 
 // So many steps of its gyroscope are a turn in a second, 16 for each degree, and so many of the other sensor are 1 g.
 const degrees = 360
+// Its clock counts thirds of a microsecond.
+const dualsense_ticks = 3
 const dualsense_turn = 16 * degrees
 const dualsense_pull = 8192
 // How long a report of it is through a cable and through the air, where a checksum of four bytes ends it and what comes
@@ -365,7 +371,7 @@ positional fn compose_dualsense(
     store(i16, &out[at + 15 + k * 2..][0..2], turned[k])
     store(i16, &out[at + 21 + k * 2..][0..2], pulled[k])
   }
-  store(u32, &out[at + 27..][0..4], wrap(p.micros * 3))
+  store(u32, &out[at + 27..][0..4], wrap(p.micros * dualsense_ticks))
   put_finger(&out, at + 32, r.touch)
   put_finger(&out, at + 36, r.touch_too)
   out[at + 52] = 0x07         // 75 percent, and no charger.
@@ -521,6 +527,8 @@ positional fn put_sensors(
 // How long the reports of the Steam Controller of 2015 and of a Deck are, and that of the one of 2026, and what that
 // begins with.
 const first_bytes = 64
+// The fourth byte of a report of the one of 2015 and of a Deck says this length.
+const valve_length: u8 = 60
 const second_bytes = 54
 const second_whole: u8 = 0x42
 
@@ -531,7 +539,7 @@ positional fn compose_first(
   let r = p.now
   out[0] = 1
   out[2] = 1
-  out[3] = 60
+  out[3] = valve_length
   store(u32, &out[4..8], p.packet)
   let raw = low_bits(&p)
   for k in 0u32..3 { out[8 + k] = u8((raw >> (k * 8)) & 0xFF) }
@@ -605,7 +613,7 @@ positional fn compose_deck(
   let r = p.now
   out[0] = 1
   out[2] = 9
-  out[3] = 60
+  out[3] = valve_length
   store(u32, &out[4..8], p.packet)
   let raw = low_bits(&p)
       | bit(has(&p, .right_stick), 26)
@@ -734,7 +742,7 @@ property(seed: u64, second: bool, deck: bool) {
 
 // Every gamepad says the same of the same turn: around y to the left, and with its far edge up around x. 250 reports of
 // 4 ms.
-example {
+property(k: u32 in 0..5) {
   let t = stack(Trial)
   let products = stack([
     GamepadModels.dualsense, GamepadModels.switch_pro, GamepadModels.steam, GamepadModels.triton, GamepadModels.deck
@@ -742,30 +750,27 @@ example {
   let vendors = stack([
     GamepadModels.sony, GamepadModels.nintendo, GamepadModels.valve, GamepadModels.valve, GamepadModels.valve
   ])
-  for k in 0..5 {
-    t = Trial()
-    t.begins(vendor = vendors[k], product = products[k], is_bluetooth = false)
-    t.step()
-    t.state.rest(player = 0, now = 0)
-    // The gamepad of Nintendo measures how often it tells, and that of 2015 says that it does so each 9 ms.
-    let is_apart = k == 1 or k == 2
-    t.played.device.period = 4000
-    t.played.rate = (0, 0.25, 0)
-    for i in 0..250 { t.step() }
-    let slot = &t.state.entries[0]
-    let devices = t.state.devices_of(player = 0, now = 0, moves = true)
-    let turned = devices.motion.turned
-    abs(turned.y - 0.25) < 0.002 and abs(turned.x) < 0.001 and abs(turned.z) < 0.001
-    abs(devices.motion.pull.y - 1) < 0.01 and abs(devices.motion.pull.x) < 0.01
-    // As a control it goes to the left.
-    Controls.lower(last_turning(slot = &slot)) < -16000
-    t.state.rest(player = 0, now = 0)
-    t.played.rate = (0.1, 0, 0)
-    for i in 0..100 { t.step() }
-    let lifted = t.state.devices_of(player = 0, now = 0, moves = true).motion.turned
-    abs(lifted.x - 0.04) < 0.001 and abs(lifted.y) < 0.001
-    is_apart or t.state.entries[0].device == 1
-  }
+  t.begins(vendor = vendors[k], product = products[k], is_bluetooth = false)
+  t.step()
+  t.state.rest(player = 0, now = 0)
+  // The gamepad of Nintendo measures how often it tells, and that of 2015 says that it does so each 9 ms.
+  let is_apart = k == 1 or k == 2
+  t.played.device.period = 4000
+  t.played.rate = (0, 0.25, 0)
+  for i in 0..250 { t.step() }
+  let slot = &t.state.entries[0]
+  let devices = t.state.devices_of(player = 0, now = 0, moves = true)
+  let turned = devices.motion.turned
+  abs(turned.y - 0.25) < 0.002 and abs(turned.x) < 0.001 and abs(turned.z) < 0.001
+  abs(devices.motion.pull.y - 1) < 0.01 and abs(devices.motion.pull.x) < 0.01
+  // As a control it goes to the left.
+  Controls.lower(last_turning(slot = &slot)) < -16000
+  t.state.rest(player = 0, now = 0)
+  t.played.rate = (0.1, 0, 0)
+  for i in 0..100 { t.step() }
+  let lifted = t.state.devices_of(player = 0, now = 0, moves = true).motion.turned
+  abs(lifted.x - 0.04) < 0.001 and abs(lifted.y) < 0.001
+  is_apart or t.state.entries[0].device == 1
 }
 fn last_turning(slot: &Devices.Slot) -> i32 {
   var sum: i32 = 0

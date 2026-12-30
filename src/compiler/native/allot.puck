@@ -10,14 +10,18 @@
 ///
 /// Which registers there are, and in what order they are tried, the row of the processor says ([Chips]).
 module Allot
+import Arenas
+import BitWords
 import Chips
 import LiveRanges
 import Lir
+import IdMaps
+import IdRanges
 import Lists
 import Operations
 import Supplies
 
-/// Where a value lives: in register [register], or at [slot] bytes into the slots of the frame.
+/// Where a virtual register lives, in physical register [register] or [slot] bytes into the frame slots.
 export struct Home { in_register: bool = false register: u8 = 0 slot: u32 = 0 }
 
 /// A register that a value keeps across a call that is rarely made: it waits in its slot while that runs.
@@ -25,10 +29,10 @@ export struct Save { register: u8 = 0 bytes: u8 = 8 slot: u32 = 0 next: u32 = 0 
 
 /// The places of all values.
 export struct Homes {
-  of: &[Home]
+  of: IdMaps.IdMap(Lir.RegId, Home)
   slots: u32           /// The bytes that the slots take.
   used: u64            /// The registers that are used.
-  whole: &[u32]        /// By value the one that it became one with, or itself.
+  whole: IdMaps.IdMap(Lir.RegId, Lir.RegId?)        /// By value the one that it became one with, or none for itself.
   taken: &[u64]        /// By register [words] words with a bit for each point at which it holds a value,
   words: u64           /// or at which an instruction writes it by itself, but for calls that are rarely made.
   /// By instruction how many registers are left there beside what it works in, below 0 where it has too few. Empty if
@@ -38,34 +42,33 @@ export struct Homes {
   saves: Lists.List(Save)
 }
 
-const no_wish: u8 = 255
 // How many bits a number of a register has: `Homes.used` and what an instruction loses name one with each.
 const registers: u32 = 64
 // How many classes of priority there are: four for each power of two.
 const classes: u32 = 256
+
 // Points that are counted beside those of a value, so that the shortest ones do not all come ahead of everything.
 const spare_points: u64 = 64
 
 struct Scan {
-  of: &[u32]           // By value the one that it has become a part of, and 1, or 0 for one that stands for itself.
-  wish: &[u8]          // By value the register that a convention has for it, or [no_wish],
-  partner: &[u32]      // and a value and 1 whose register would save a move, or 0.
+  of: IdMaps.IdMap(Lir.RegId, Lir.RegId?)  // Parent in the forest of moves, or none at a root.
+  wish: IdMaps.IdMap(Lir.RegId, u8?)  // Physical register of the convention, if any.
+  partner: IdMaps.IdMap(Lir.RegId, Lir.RegId?)  // A value whose register would save a move.
+  next: IdMaps.IdMap(Lir.RegId, Lir.RegId?)  // Next in a priority class, then among values starting together.
   taken: &[u64]        // By register [words] words with a bit for each point at which it holds something.
   words: u64
 }
 
 // The value that [v] has become a part of.
-positional fn root(s: &Scan, v: u32) -> u32 {
+positional fn root(s: &Scan, v: Lir.RegId) -> Lir.RegId {
   var at = v
   while true bound greatest(u32) {
-    let up = s.of[at] else { break }
-    if up == 0 { break }
-    let above = s.of[up - 1] else { break }
-    if above == 0 { return up - 1 }
-    s.of[at] = above else { break }
-    at = above - 1
+    let up = s.of.must_get(at) else { return at }
+    let above = s.of.must_get(up) else { return up }
+    s.of.must_set(id = at, item = above)
+    at = above
   }
-  return at
+  fault("cycle among coalesced registers")
 }
 
 // Whether a stretch of the value whose first is [a] meets one of that at [b].
@@ -117,36 +120,31 @@ positional fn merged(lives: &LiveRanges.Lives, x: u32, y: u32) -> Chain {
 }
 
 // Has `second` be a part of `first` if both can lie in one place: then their stretches are one chain.
-positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32, second: u32) {
+positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: Lir.RegId, second: Lir.RegId) {
   let a = s.root(first)
   let b = s.root(second)
   if a == b { return }
-  let one = c.regs.used()[a] else { return }
-  let other = c.regs.used()[b] else { return }
+  let one = c.regs.must_get(a)
+  let other = c.regs.must_get(b)
   if one.vector != other.vector or one.bytes != other.bytes { return }
-  let x = lives.first[a] else { return }
-  let y = lives.first[b] else { return }
+  let x = lives.first.must_get(a)
+  let y = lives.first.must_get(b)
   if x == 0 or y == 0 { return }
   if meet(lives.segments.used(), x, y) {
-    if (s.partner[a] else 1) == 0 { s.partner[a] = wrap(b + 1) else { return } }
-    if (s.partner[b] else 1) == 0 { s.partner[b] = wrap(a + 1) else { return } }
+    let pa = s.partner.must_row(a)
+    if pa[0] == none { pa[0] = b }
+    let pb = s.partner.must_row(b)
+    if pb[0] == none { pb[0] = a }
     return
   }
   let both = merged(&lives, x, y)
-  lives.first[a] = both.head else { return }
-  lives.last[a] = both.tail else { return }
-  let weight = lives.weight[b] else { return }
-  let had = lives.weight[a] else { return }
-  lives.weight[a] = sat(had + weight) else { return }
-  if (s.wish[a] else 0) == no_wish {
-    let wish = s.wish[b] else no_wish
-    s.wish[a] = wish else { return }
-  }
-  if (s.partner[a] else 1) == 0 {
-    let partner = s.partner[b] else 0
-    s.partner[a] = partner else { return }
-  }
-  s.of[b] = wrap(a + 1) else { return }
+  lives.first.must_set(id = a, item = both.head)
+  lives.last.must_set(id = a, item = both.tail)
+  let weight = lives.weight.must_row(a)
+  weight[0] = sat(weight[0] + lives.weight.must_get(b))
+  let pa = s.partner.must_row(a)
+  if pa[0] == none { pa[0] = s.partner.must_get(b) }
+  s.of.must_set(id = b, item = a)
 }
 
 // Joins what the moves of the loops join, the innermost first, then what the others do.
@@ -161,16 +159,20 @@ positional fn coalesce(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
       for o in 0..length(defs) {
         let d = defs[o] else { break }
         let u = uses[o] else { break }
-        if d.what == .value and u.what == .value { s.join(&c, &lives, d.value, u.value) }
+        let first = match d { value(id) { id } else { continue } }
+        let second = match u { value(id) { id } else { continue } }
+        s.join(&c, &lives, first, second)
       }
     }
   }
 }
 
 positional fn want(s: &Scan, a: Lir.Arg, place: Operations.Place) {
-  if a.what != .value or not place.in_register or place.number >= registers { return }
-  let at = s.root(a.value)
-  if (s.wish[at] else 0) == no_wish { s.wish[at] = wrap(u8(place.number)) else { return } }
+  if not place.in_register or place.number >= registers { return }
+  let id = a.register() else { return }
+  let at = s.root(id)
+  let wish = s.wish.must_row(at)
+  if wish[0] == none { wish[0] = wrap(u8(place.number)) }
 }
 
 // Has what a call, the entry or the return move to a register of the convention wish for that one.
@@ -178,8 +180,8 @@ positional fn wishes(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
   let agreed = lives.agreed.used()
   for at in 0..length(agreed) {
     let n = agreed[length(agreed) - 1 - at] else { break }
-    let i = c.ins.used()[n] else { continue }
-    let call = c.calls.get(i.call) else { continue }
+    let i = c.ins.used()[n] else { fault("missing instruction for a calling convention") }
+    let call = c.call_of(i)
     let arguments = call.arguments.view(c.places.used()) else []
     let results = call.results.view(c.places.used()) else []
     let defs = c.defined(i)
@@ -197,81 +199,75 @@ positional fn wishes(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
   }
 }
 
-// The bits of the word [word] that stand for the points from [from] up to [to], which reach into it.
-positional fn points_in(word: u64, from: u32, to: u32) -> u64 {
-  let start = word * 64
-  var made = greatest(u64)
-  if u64(from) > start { made = made << ((u64(from) - start) & 63) }
-  if u64(to) < start + 64 { made = made & (greatest(u64) >> ((start + 64 - u64(to)) & 63)) }
-  return made
-}
-
 positional fn is_free(s: &Scan, segments: [LiveRanges.Segment], register: u8, chain: u32) -> bool {
   let row = sat(u64(register) * s.words)
+  let end = sat(row + s.words)
+  let taken = &s.taken[row..end] else { return false }
+  let points = length(taken) * BitWords.word_bits
   var at = chain
   while at != 0 bound greatest(u32) {
     let one = segments[at - 1] else { return false }
     at = one.next
-    for word in u64(one.from) / 64..(u64(one.to) + 63) / 64 {
-      if (s.taken[row + word] else greatest(u64)) & points_in(word, one.from, one.to) != 0 { return false }
-    }
+    // A point that the row has no bit for counts as taken.
+    if u64(one.to) > points { return false }
+    if BitWords.intersects_range(of = taken, at = one.from, count = sat(one.to - one.from)) { return false }
   }
   return true
 }
 
 positional fn take(s: &Scan, register: u8, from: u32, to: u32) {
   let row = sat(u64(register) * s.words)
-  for word in u64(from) / 64..(u64(to) + 63) / 64 {
-    let had = s.taken[row + word] else { break }
-    s.taken[row + word] = had | points_in(word, from, to) else { break }
-  }
+  let end = sat(row + s.words)
+  let taken = &s.taken[row..end] else { return }
+  BitWords.add_range(to = taken, at = from, count = sat(to - from)) else { return }
 }
 
 // Gives the value [v] a register if one is free for all its stretches.
-positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes, row: Chips.Row, v: u32) {
-  let own = c.regs.used()[v] else { return }
-  let chain = lives.first[v] else { return }
+positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes, row: Chips.Row, v: Lir.RegId) {
+  let own = c.regs.must_get(v)
+  let chain = lives.first.must_get(v)
   let order = if own.vector then row.vectors else row.generals
   let segments = lives.segments.used()
-  var chosen: u8 = no_wish
+  var picked: u8? = none
   // The register of the convention, then that of a value that a move joins it to.
-  var wish = s.wish[v] else no_wish
+  var wish: u8? = s.wish.must_get(v)
   for _ in 0..2 {
-    if wish < registers and any(for k in order { k == wish }) and s.is_free(segments, wish, chain) {
-      chosen = wish
-      break
+    if let r = wish {
+      if any(for k in order { k == r }) and s.is_free(segments, r, chain) {
+        picked = r
+        break
+      }
     }
-    let other = s.partner[v] else { break }
-    if other == 0 { break }
-    let home = to.of[s.root(other - 1)] else { break }
+    let other = s.partner.must_get(v) else { break }
+    let home = to.of.must_get(s.root(other))
     if not home.in_register { break }
     wish = home.register
   }
-  if chosen == no_wish {
+  if picked == none {
     for k in order {
       if s.is_free(segments, k, chain) {
-        chosen = k
+        picked = k
         break
       }
     }
   }
-  if chosen >= registers { return }
+  let chosen = picked else { return }
   var at = chain
   while at != 0 bound greatest(u32) {
     let one = segments[at - 1] else { break }
     at = one.next
     s.take(chosen, one.from, one.to)
   }
-  if let home = &to.of[v] { home = Home(in_register = true, register = chosen) }
+  to.of.must_set(id = v, item = Home(in_register = true, register = chosen))
   to.used = to.used | (1u64 << (chosen & 63))
 }
 
 // The class of a value that costs [weight] in the frame and needs [covered] points: a greater one goes first.
-positional fn class_of(weight: u32, covered: u64) -> u32 {
+positional fn class_of(weight: u32, covered: u64) -> u32 in 0..classes {
   let density = (u64(weight) << 32) / sat(covered + spare_points)
   if density < 4 { return u32(density) }
   let top = 63 - lzcnt(density)
-  return min(u32(sat(top * 4) + ((density >> (sat(top - 2) & 63)) & 3)), classes - 1)
+  return min(u32((top * 4) + ((density >> ((top - 2) & 63)) & 3)), classes - 1)
 }
 
 /// Chooses the places of the values of [c], whose stretches are [lives], on [chip].
@@ -282,24 +278,21 @@ export positional fn choose(
   room: &Supplies.Supply,
   to: &Homes,
 ) {
-  let count = c.regs.count
   let scan = stack(Scan)
-  scan.of = room.zeros(count)
-  scan.wish = room.zeros(count)
-  scan.partner = room.zeros(count)
+  room.follow(&scan.of, &c.regs)
+  room.follow(&scan.wish, &c.regs)
+  room.follow(&scan.partner, &c.regs)
+  room.follow(&scan.next, &c.regs)
+  room.follow(&to.of, &c.regs)
   scan.words = (u64(c.ins.count) * LiveRanges.points + 128) / 64
   scan.taken = room.zeros(scan.words * registers)
-  let of: &[Home] = room.zeros(count)
   // The values of each class, in a chain.
-  let heads: &[u32] = room.zeros(classes)
-  let next: &[u32] = room.zeros(count)
+  let heads = stack([Lir.RegId?; classes])
   if room.short { return }
-  to.of = of
-  for v in 0..count {
-    let own = c.regs.used()[v] else { break }
-    scan.wish[v] = own.wish else { break }
-    scan.partner[v] = own.like else { break }
-  }
+  let regs = c.regs.items()
+  let partners = scan.partner.items()
+  if length(regs) != length(partners) { fault("a row beside the registers has another length than they") }
+  for k in 0..length(regs) { partners[k] = regs[k].like }
   scan.coalesce(&c, &lives)
   scan.wishes(&c, &lives)
   let lost = lives.lost.used()
@@ -315,33 +308,60 @@ export positional fn choose(
       scan.take(register, one.from, one.to)
     }
   }
-  for j in 0..count {
-    let v: u32 = sat(sat(count - 1) - j)
-    if (scan.of[v] else 1) != 0 { continue }
-    var at = lives.first[v] else { continue }
-    if at == 0 { continue }
+  // Push newest first, so ties in a priority class go to the oldest value.
+  let ids = c.regs.ids()
+  let firsts = lives.first.items()
+  let parents = scan.of.items()
+  let weights = lives.weight.items()
+  let nexts = scan.next.items()
+  if length(firsts) != ids.count
+      or length(parents) != ids.count
+      or length(weights) != ids.count
+      or length(nexts) != ids.count {
+    fault("a row beside the registers has another length than they")
+  }
+  for j in 0..ids.count {
+    let k = ids.count - 1 - j
+    var at = firsts[k]
+    if at == 0 or parents[k] != none { continue }
+    let v = ids.get(k) else { break }
     var covered: u64 = 0
     while at != 0 bound greatest(u32) {
       let one = lives.segments.used()[at - 1] else { break }
-      covered = sat(covered + u64(sat(one.to - one.from)))
+      covered = (covered + u64(sat(one.to - one.from)))
       at = one.next
     }
-    let of_class = class_of(lives.weight[v] else 0, covered)
-    next[v] = heads[of_class] else { continue }
-    heads[of_class] = wrap(v + 1) else { continue }
+    let of_class = class_of(weights[k], covered)
+    nexts[k] = heads[of_class]
+    heads[of_class] = v
   }
   let row = Chips.row(chip)
   for j in 0..classes {
-    var chain = heads[classes - 1 - j] else { continue }
-    while chain != 0 bound greatest(u32) {
-      let v = chain - 1
-      chain = next[v] else 0
+    var chain: Lir.RegId? = heads[classes - 1 - j]
+    while true bound greatest(u32) {
+      let v = chain else { break }
+      chain = scan.next.must_get(v)
       scan.give(&c, &lives, &to, row, v)
     }
   }
   if row.borrows { scan.relieve(&c, &lives, &room, &to, row) }
   if splits { scan.save(&c, &lives, &room, &to, row) }
   scan.lay(&c, &lives, &room, &to)
+}
+
+// Across 65 and 66 registers in Rewriting.tabled and Interners.find on x64, 3 and 6 read values got frame slots.
+workload(more: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Lir.sample_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Lir.Code)
+  let _ = Lir.sample(&c, &room, more, true) else { return }
+  let lives = stack(LiveRanges.Lives)
+  LiveRanges.find(&c, .x64, &room, &lives)
+  if room.short { return }
+  let homes = stack(Homes)
+  choose(&c, &lives, .x64, &room, &homes)
 }
 
 // ---- Registers to work in
@@ -357,8 +377,8 @@ const per_word: u32 = 64 / LiveRanges.points
 
 // Whether [a] is a general value that has no register.
 positional fn waits(s: &Scan, c: &Lir.Code, to: &Homes, a: Lir.Arg) -> bool {
-  if a.what != .value or (c.regs.used()[a.value] else Lir.Reg()).vector { return false }
-  return not (to.of[s.root(a.value)] else Home(in_register = true)).in_register
+  let id = a.register() else { return false }
+  return not c.regs.must_get(id).vector and not to.of.must_get(s.root(id)).in_register
 }
 
 // How many registers the encoder needs for [i] beside those of its values.
@@ -373,14 +393,14 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
       for k in 0..length(defs) {
         let d = defs[k] else { break }
         let u = uses[k] else { break }
-        if s.waits(&c, &to, d) and s.waits(&c, &to, u) and s.root(d.value) != s.root(u.value) { return 1 }
+        if s.waits(&c, &to, d) and s.waits(&c, &to, u) and s.root(d.require_id()) != s.root(u.require_id()) { return 1 }
       }
       return 0
     }
     else { }
   }
   var made: i32 = 0
-  for d in defs { if s.waits(&c, &to, d) { made = sat(made + 1) } }
+  for d in defs { if s.waits(&c, &to, d) { made = (made + 1) } }
   // The first operand of a sum goes where the result does, and the second one is read in its slot.
   let is_sum = i.op == .alu
       or i.op == .multiply
@@ -389,11 +409,14 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
       or i.op == .negate
       or i.op == .invert
   if is_sum and i.takes == 0 { return made }
-  if i.op == .compare and i.takes == 0 { return if s.waits(&c, &to, uses[0] else Lir.Arg()) then 1 else 0 }
+  if i.op == .compare and i.takes == 0 { return if s.waits(&c, &to, uses[0] else Lir.Arg.absent) then 1 else 0 }
   for k in 0..length(uses) {
     if not s.waits(&c, &to, uses[k]) { continue }
-    if any(for j in 0..k { uses[j].what == .value and s.root(uses[j].value) == s.root(uses[k].value) }) { continue }
-    made = sat(made + 1)
+    let cur = uses[k].require_id()
+    if any(for j in 0..k { if let prev = uses[j].register() then s.root(prev) == s.root(cur) else false }) {
+      continue
+    }
+    made = (made + 1)
   }
   return made
 }
@@ -449,7 +472,7 @@ export positional fn strain_through(to: &Homes, c: &Lir.Code, lives: &LiveRanges
   var all: u64 = 0
   for n in first..sat(last + 1) {
     if (to.spare[n] else 1) > 0 or (c.ins.used()[n] else Lir.Ins(cold = true)).cold { continue }
-    all = sat(all + 2 * u64(lives.cost_at(n)))
+    all = (all + 2 * u64(lives.cost_at(n)))
   }
   return all
 }
@@ -465,6 +488,8 @@ export positional fn takes_through(to: &Homes, first: u32, last: u32) {
 // Adds [by] to what is to spare where the value with the stretches [chain] is, whose register is taken or given back.
 positional fn shifts(s: &Scan, segments: [LiveRanges.Segment], spare: &[i32], chain: u32, register: u8, by: i32) {
   let row = sat(u64(register) * s.words)
+  let last = sat(row + s.words)
+  let taken = &s.taken[row..last] else { return }
   var at = chain
   var next: u64 = 0
   while at != 0 bound greatest(u32) {
@@ -476,10 +501,11 @@ positional fn shifts(s: &Scan, segments: [LiveRanges.Segment], spare: &[i32], ch
       spare[n] = sat(had + by) else { break }
     }
     next = end
-    for word in u64(one.from) / 64..(u64(one.to) + 63) / 64 {
-      let had = s.taken[row + word] else { break }
-      let bits = points_in(word, one.from, one.to)
-      s.taken[row + word] = if by < 0 then had | bits else had & ~bits else { break }
+    let count = sat(one.to - one.from)
+    if by < 0 {
+      BitWords.add_range(to = taken, at = one.from, count = count) else { continue }
+    } else {
+      BitWords.remove_range(from = taken, at = one.from, count = count)
     }
   }
 }
@@ -494,18 +520,33 @@ positional fn relieve(
   to: &Homes,
   row: Chips.Row,
 ) {
-  let count = c.regs.count
   let generals = Chips.set_of(row.generals)
+  let ids = c.regs.ids()
+  let firsts = lives.first.items()
+  let parents = s.of.items()
+  let regs = c.regs.items()
+  let homes = to.of.items()
+  let weights = lives.weight.items()
+  let nexts = s.next.items()
+  if length(firsts) != ids.count
+      or length(parents) != ids.count
+      or length(regs) != ids.count
+      or length(homes) != ids.count
+      or length(weights) != ids.count
+      or length(nexts) != ids.count {
+    fault("a row beside the registers has another length than they")
+  }
   var is_full = true
-  for v in 0..count {
-    if (lives.first[v] else 0) == 0 or not s.waits(&c, &to, Lir.Arg(what = .value, value = v)) { continue }
+  for index in 0..ids.count {
+    if firsts[index] == 0 { continue }
+    let v = ids.get(index) else { break }
+    if not s.waits(&c, &to, Lir.Arg.value(v)) { continue }
     is_full = false
     break
   }
   if is_full { return }
   let costs: &[u32] = room.zeros(c.ins.count)
   let spare: &[i32] = room.zeros(c.ins.count)
-  let next: &[u32] = room.zeros(count)
   if room.short { return }
   to.spare = spare
   for n in 0..c.ins.count {
@@ -518,43 +559,44 @@ positional fn relieve(
     var changed = false
     // First who loses one, then who gets one.
     for turn in 0..2 {
-      let heads = stack([u32; classes])
-      for v in 0..count {
-        let chain = lives.first[v] else { break }
-        if chain == 0 or (s.of[v] else 1) != 0 or (c.regs.used()[v] else Lir.Reg()).vector { continue }
-        let home = to.of[v] else { break }
-        let weight = u64(lives.weight[v] else 0)
+      let heads = stack([Lir.RegId?; classes])
+      for index in 0..ids.count {
+        let chain = firsts[index]
+        if chain == 0 or parents[index] != none or regs[index].vector { continue }
+        let home = homes[index]
+        let weight = u64(weights[index])
         if home.in_register != (turn == 0) { continue }
         if home.in_register and (generals >> (home.register & 63)) & 1 == 0 { continue }
-        var of_class: u32 = 0
+        var of_class: u32 in 0..classes = 0
         if turn == 0 {
           let gain = strain(segments, spare, costs, chain, 0)
           if gain <= own_cost * weight { continue }
           of_class = class_of(sat(u32(gain)), weight)
         } else {
           if weight == 0 { continue }
-          of_class = class_of(sat(u32(weight)), 0)
+          of_class = class_of(u32(weight), 0)
         }
-        next[v] = heads[of_class] else { continue }
-        heads[of_class] = wrap(v + 1) else { continue }
+        let v = ids.get(index) else { break }
+        nexts[index] = heads[of_class]
+        heads[of_class] = v
       }
       for j in 0..classes {
-        var at = heads[classes - 1 - j] else { break }
-        while at != 0 bound greatest(u32) {
-          let v = at - 1
-          at = next[v] else 0
-          let chain = lives.first[v] else { break }
-          let weight = own_cost * u64(lives.weight[v] else 0)
+        var at: Lir.RegId? = heads[classes - 1 - j]
+        while true bound greatest(u32) {
+          let v = at else { break }
+          at = s.next.must_get(v)
+          let chain = lives.first.must_get(v)
+          let weight = own_cost * u64(lives.weight.must_get(v))
           if turn == 0 {
             if strain(segments, spare, costs, chain, 0) <= weight { continue }
-            let home = to.of[v] else { break }
-            s.shifts(segments, spare, chain, home.register, 1)
-            to.of[v] = Home() else { break }
+            let home = to.of.must_row(v)
+            s.shifts(segments, spare, chain, home[0].register, 1)
+            home[0] = Home()
             changed = true
           } else {
             if strain(segments, spare, costs, chain, 1) >= weight { continue }
             s.give(&c, &lives, &to, row, v)
-            let home = to.of[v] else { break }
+            let home = to.of.must_get(v)
             if home.in_register { s.shifts(segments, spare, chain, home.register, -1) }
           }
         }
@@ -586,13 +628,21 @@ positional fn save(
   let sizes: &[u8] = room.zeros(registers)
   if room.short { return }
   let segments = lives.segments.used()
-  for v in 0..c.regs.count {
-    if (s.of[v] else 1) != 0 { continue }
-    let home = to.of[v] else { continue }
+  let parents = s.of.items()
+  let homes = to.of.items()
+  let regs = c.regs.items()
+  let firsts = lives.first.items()
+  let count = length(parents)
+  if length(homes) != count or length(regs) != count or length(firsts) != count {
+    fault("a row beside the registers has another length than they")
+  }
+  for index in 0..count {
+    if parents[index] != none { continue }
+    let home = homes[index]
     if not home.in_register or (row.changed >> (home.register & 63)) & 1 == 0 { continue }
-    let bytes = max((c.regs.used()[v] else Lir.Reg()).bytes, 8)
+    let bytes = max(regs[index].bytes, 8)
     var is_placed = false
-    var at = lives.first[v] else { continue }
+    var at = firsts[index]
     while at != 0 bound greatest(u32) {
       let one = segments[at - 1] else { break }
       at = one.next
@@ -602,7 +652,7 @@ positional fn save(
       while low < high bound 32 {
         let middle = low + (high - low) / 2
         let n = calls.used()[middle] else { break }
-        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = sat(middle + 1) } else { high = middle }
+        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = (middle + 1) } else { high = middle }
       }
       for k in low..calls.count {
         let n = calls.used()[k] else { break }
@@ -636,32 +686,43 @@ struct Slot { at: u32 = 0 chain: u32 = 0 }
 // no stretch of one meets a stretch of another, also where one lives in a hole of the other: the stack of a call counts
 // against the budget of a world.
 positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Supplies.Supply, to: &Homes) {
-  let count = c.regs.count
   let points = u64(c.ins.count) + 1
   // By instruction the values that begin there.
-  let first: &[u32] = room.zeros(points)
-  let next: &[u32] = room.zeros(count)
+  let first: &[Lir.RegId?] = room.zeros(points)
   if room.short { return }
-  for j in 0..count {
-    let v: u32 = sat(sat(count - 1) - j)
-    if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register { continue }
-    let head = lives.first[v] else { continue }
+  let ids = c.regs.ids()
+  let parents = s.of.items()
+  let homes = to.of.items()
+  let firsts = lives.first.items()
+  let nexts = s.next.items()
+  if length(parents) != ids.count
+      or length(homes) != ids.count
+      or length(firsts) != ids.count
+      or length(nexts) != ids.count {
+    fault("a row beside the registers has another length than they")
+  }
+  for j in 0..ids.count {
+    let k = ids.count - 1 - j
+    if parents[k] != none or homes[k].in_register { continue }
+    let head = firsts[k]
     if head == 0 { continue }
-    let begins = lives.segments.used()[head - 1] else { continue }
+    let v = ids.get(k) else { break }
+    let begins = lives.segments.used()[head - 1] else { fault("missing live range") }
     let at = begins.from / LiveRanges.points
-    next[v] = first[at] else { continue }
-    first[at] = wrap(v + 1) else { continue }
+    let prior: Lir.RegId? = first[at] else { fault("live range outside function") }
+    nexts[k] = prior
+    first[at] = v
   }
   // The slots of 8, 16, 32 and 64 bytes.
   let kept = stack([Lists.List(Slot); 4])
   for at in 0..points {
     let now = u64(at) * LiveRanges.points
-    var chain = first[at] else 0
-    while chain != 0 bound greatest(u32) {
-      let v = chain - 1
-      chain = next[v] else 0
-      let bytes = (c.regs.used()[v] else Lir.Reg()).bytes
-      let own = lives.first[v] else { continue }
+    var chain: Lir.RegId? = first[at] else { continue }
+    while true bound greatest(u32) {
+      let v = chain else { break }
+      chain = s.next.must_get(v)
+      let bytes = c.regs.must_get(v).bytes
+      let own = lives.first.must_get(v)
       let list = &kept[size_class(bytes)]
       var slot: u32 = 0
       var found = false
@@ -687,17 +748,22 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
         to.slots = sat(to.slots + max(u32(bytes), 8))
         room.push(&list, Slot(at = slot, chain = own))
       }
-      if let home = &to.of[v] { home = Home(slot = slot) }
+      to.of.must_set(id = v, item = Home(slot = slot))
     }
   }
-  to.whole = room.zeros(count)
   to.taken = s.taken
   to.words = s.words
-  for v in 0..count {
-    let whole = s.root(v)
-    to.whole[v] = whole else { return }
-    if whole == v { continue }
-    let home = to.of[whole] else { continue }
-    to.of[v] = home else { continue }
+  // Flatten the forest once. Roots keep no parent, so later walks through them still terminate.
+  if length(parents) != ids.count or length(homes) != ids.count {
+    fault("a row beside the registers has another length than they")
   }
+  for k in 0..ids.count {
+    let v = ids.get(k) else { break }
+    let whole = s.root(v)
+    if whole != v {
+      parents[k] = whole
+      homes[k] = to.of.must_get(whole)
+    }
+  }
+  to.whole = s.of
 }

@@ -1,18 +1,23 @@
 /// Reads a module of WebAssembly back into PIR, so that a machine without a browser can run what [WebTarget] wrote: the
 /// x86 back end makes machine code of it. `puckc check` can try every block that way, and `puckc states` plays the
-/// worlds on images that went through WebAssembly.
+/// worlds on images that went through WebAssembly. Whatever is written for a page is read too ([holds]), so that a
+/// fault of the writer is told where the module is made and not by the browser of a player.
 ///
 /// It holds the sections to the rules of the specification (WebAssembly 3.0, chapters 3 and 5), and [WebReader] the
 /// functions. What a browser would refuse is refused here, and so is what this compiler never writes.
 module WebModules
+import Arenas
 import Edited
 import Graphs
 import Integers
 import Lists
 import Merged
 import ModuleHeads
+import Pages
 import Pir
+import Purposes
 import Readers
+import Sorts
 import Spans
 import Supplies
 import Texts
@@ -78,7 +83,7 @@ positional fn read_imports(
       let one = of.externals.get(nth) else Pir.External()
       if one.convention == .puck {
         w.must(library == "m" and name == room.decimal(slot), "unexpected module import")
-        slot = sat(slot + 1)
+        slot = (slot + 1)
       } else {
         let is_same = library == Pir.text(of = &of, symbol = one.library)
             and name == Pir.text(of = &of, symbol = one.symbol)
@@ -186,7 +191,7 @@ positional fn read_section(
       let is_right = count == w.functions.count - min(w.others, w.functions.count)
       w.must(is_right, "the function count differs from the declaration")
       for k in 0..clamp(count, 0, w.functions.count) {
-        let own = &w.functions.used()[sat(w.others + k)] else { break }
+        let own = &w.functions.used()[(w.others + k)] else { break }
         own.code = WebBytes.text_of(&s)
       }
     }
@@ -200,9 +205,9 @@ positional fn read_section(
 }
 
 /// Reads the module of WebAssembly [bytes] to [m], which holds nothing. Its exports get the [names] in their order, and
-/// what it takes from others is what [of] does, the module that it was written of. The work is done in [c] and [to],
-/// and [room] keeps the rows. Returns `false` with what is wrong in [told], which a browser would refuse too, or which
-/// this compiler never writes.
+/// what it takes from others is what [of] does, the module that it was written of. Something begins in its constants at
+/// each of [ranges] ([WebTarget.ranges]). The work is done in [c] and [to], and [room] keeps the rows. Returns `false`
+/// with what is wrong in [told], which a browser would refuse too, or which this compiler never writes.
 export positional fn read(
   room: &Supplies.Supply,
   c: &Edited.Code,
@@ -210,10 +215,27 @@ export positional fn read(
   bytes: [u8],
   names: [[u8]],
   of: &Pir.Module,
+  ranges: [Spans.Span],
   m: &Pir.Module,
   told: &Texts.Writer,
 ) -> bool {
   let w = stack(WebReader.Work)
+  return take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &told)
+}
+
+// [read], where [w] says whether the module is wanted or only the answer.
+positional fn take(
+  w: &WebReader.Work,
+  room: &Supplies.Supply,
+  c: &Edited.Code,
+  to: &Edited.Written,
+  bytes: [u8],
+  names: [[u8]],
+  of: &Pir.Module,
+  ranges: [Spans.Span],
+  m: &Pir.Module,
+  told: &Texts.Writer,
+) -> bool {
   m.name = Merged.symbol_in(&room, &m, Pir.text(of = &of, symbol = of.name))
   let b = stack(Readers.Reader(rest = bytes))
   w.must(b.take(length(WebBytes.first_bytes)) == WebBytes.first_bytes, "missing WebAssembly header")
@@ -243,9 +265,9 @@ export positional fn read(
   }
   w.must(not b.cut and w.functions.count > 0 and w.globals == length(WebBytes.globals), "incomplete module")
   w.must(parts.exports.count == length(names), "the exported functions differ from the declaration")
-  if w.refusal == "" { read_code(&w, &room, &c, &to, &m, names, &parts) }
+  if w.refusal == "" { read_code(&w, &room, &c, &to, &m, names, ranges, &parts) }
   if room.short or c.room.short or c.rows.short {
-    told.write("out of memory checking WebAssembly")
+    told.write(no_memory)
     return false
   }
   if w.refusal == "" { return true }
@@ -261,6 +283,46 @@ export positional fn read(
   return false
 }
 
+/// Whether a browser takes the module of WebAssembly [bytes], which was written of [of] and shows [exports] functions,
+/// with something in its constants at each of [ranges] ([WebTarget.ranges]). If not, [told] says what is wrong
+/// ([read]). What it reads is given back, so it takes its memory from [by].
+export positional fn holds(
+  by: &Pages.System,
+  bytes: [u8],
+  exports: u64,
+  of: &Pir.Module,
+  ranges: [Spans.Span],
+  told: &Texts.Writer,
+) -> bool {
+  let c = stack(Edited.Code)
+  let kept = stack(Arenas.Arena)
+  let is_open = c.arena.open(by = &by, first = 1 << 22) and kept.open(by = &by, first = 1 << 22)
+  var is_right = false
+  if is_open {
+    c.arena.count_as(u32(Purposes.Purpose.making))
+    kept.count_as(u32(Purposes.Purpose.making))
+    let room = stack(Supplies.Supply)
+    room.open(&kept.source)
+    c.room.open(&c.arena.source)
+    c.rows.open(&kept.source)
+    // Nobody asks for them again, so each only needs a name of its own.
+    let names: &[[u8]] = room.zeros(exports)
+    for k in 0..length(names) { names[k] = room.joined(["export ", room.decimal(k)]) }
+    let to = stack(Edited.Written)
+    let m = stack(Pir.Module)
+    let w = stack(WebReader.Work)
+    w.only_judges = true
+    is_right = take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &told)
+  } else {
+    told.write(no_memory)
+  }
+  c.arena.close()
+  kept.close()
+  return is_right
+}
+
+const no_memory: [u8] = "out of memory checking WebAssembly"
+
 positional fn put_bytes(room: &Supplies.Supply, m: &Pir.Module, name: [u8], bytes: [u8], count: u32) -> u32 {
   let symbol = Merged.symbol_in(&room, &m, name)
   let words: u32 = clamp((u64(count) + 7) / 8, 1, 1 << 28)
@@ -271,9 +333,50 @@ positional fn put_bytes(room: &Supplies.Supply, m: &Pir.Module, name: [u8], byte
   return symbol
 }
 
-/// The name of the table that has the constants of a module, and behind them, from the first multiple of 64 on, its
-/// cells.
-export const memory_name: [u8] = "memory"
+/// The name of the table that begins at the byte [at] of the constants of a module, behind which lie its cells.
+export positional fn table_name(room: &Supplies.Supply, at: u32) -> [u8] {
+  return room.joined(["memory ", room.decimal(at)])
+}
+
+// Puts the [bytes] of the constants into [m], as they lie in the module, and zero for its cells behind them. Each
+// of the [ranges] is a table of its own there, so what is made of the code says which of them it
+// reads, and not where that lies.
+positional fn put_constants(
+  w: &WebReader.Work,
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  bytes: [u8],
+  ranges: [Spans.Span],
+) {
+  // The place where the whole begins is a multiple of what any of them is.
+  while m.data.count % 64 != 0 and not room.short bound 64 { room.push(&m.data, 0) }
+  let base = m.data.count
+  room.push_all(&m.data, bytes)
+  // One byte more than there are, so that a table with nothing in it at the very end has a place too.
+  let last = sat(w.need + 1)
+  while m.data.count < sat(base + last) and not room.short bound greatest(u32) { room.push(&m.data, 0) }
+  let order = room.copy(ranges)
+  let spare = room.copy(ranges)
+  if length(order) > length(spare) {
+    room.mark_short()
+    return
+  }
+  // Of two that begin at one place only the last has something in it.
+  Sorts.sort(items = &order, scratch = &spare, less = (a, b) { a.at < b.at or (a.at == b.at and a.count < b.count) })
+  let ats = stack(Lists.List(u32))
+  let symbols = stack(Lists.List(u32))
+  for k in 0..length(order) {
+    let one = order[k]
+    if (order[k + 1] else Spans.Span(at = nowhere)).at == one.at { continue }
+    let count = clamp(one.count, 1, max(sat(last - one.at), 1))
+    let symbol = Merged.symbol_in(&room, &m, table_name(&room, one.at))
+    room.push(&m.tables, Pir.Table(name = symbol, type = WebReader.byte, count = count, at = sat(base + one.at)))
+    room.push(&ats, one.at)
+    room.push(&symbols, symbol)
+  }
+  w.starts = ats.used()
+  w.tables = symbols.used()
+}
 
 positional fn read_code(
   w: &WebReader.Work,
@@ -282,9 +385,10 @@ positional fn read_code(
   to: &Edited.Written,
   m: &Pir.Module,
   names: [[u8]],
+  ranges: [Spans.Span],
   parts: &Parts,
 ) {
-  w.memory = put_bytes(&room, &m, memory_name, parts.constants, w.need)
+  put_constants(&w, &room, &m, parts.constants, ranges)
   for k in 0..length(w.stops) {
     let why = WebReader.why_stops[WebReader.Stop(u8(k))]
     w.stops[k] = put_bytes(&room, &m, room.joined(["why ", room.decimal(k)]), why, u32(length(why)))
@@ -322,8 +426,8 @@ positional fn read_code(
   let callers = stack(Graphs.Graph)
   let stacks: &[bool] = room.zeros(w.functions.count)
   for k in 0..length(stacks) { stacks[k] = (w.functions.get(k) else WebReader.Function()).stacks }
-  let is_told = callers.join(edges = w.edges.used(), count = w.functions.count, from = &room.from)
-      and callers.spread(marks = &stacks, from = &room.from)
+  let is_told = callers.build(edges = w.edges.used(), count = w.functions.count, from = &room.from)
+      and callers.mark_reachable(marks = &stacks, from = &room.from)
   if not is_told { room.mark_short() }
   for k in 0..length(stacks) { if let own = &w.functions.used()[k] { own.stacks = stacks[k] } }
   if w.refusal != "" { return }
@@ -371,6 +475,7 @@ positional fn put_export(
   c.renew(&to)
   let f = w.functions.get(at) else WebReader.Function()
   w.must(at >= w.others and at < w.first_twin, "an export names a function outside this module")
+  if w.only_judges { return }
   let made = stack(Pir.Function)
   made = Pir.begin(of = &m)
   made.name = Merged.symbol_in(&room, &m, name)
@@ -387,7 +492,7 @@ positional fn put_export(
   c.set_params(w.here, params.used())
   made.params.count = params.count
   if f.stacks {
-    let bytes = Integers.align_up(x = sat(u64(w.stack) + 16), to = 16) else greatest(u64)
+    let bytes = Integers.align_up(x = (u64(w.stack) + 16), to = 16) else greatest(u64)
     let none = w.constant(&c, 0, WebReader.long)
     let low = w.put_row(&c, Pir.Step(op = .stack, number = wrap(bytes)), stack([none]), WebReader.address)
     let end = w.put_row(&c, Pir.Step(op = .offset, number = wrap(bytes)), stack([low]), WebReader.address)

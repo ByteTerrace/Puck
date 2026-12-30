@@ -112,7 +112,7 @@ tick {
   was_down = is_down
   if view == .none { return }
   wrap(ticks += 1)
-  history.add(tick = court.clock, entry = Past(off = court.off, pairs = court.pairs, is_back = court.is_back))
+  history.add(step = court.clock, entry = Past(off = court.off, pairs = court.pairs, is_back = court.is_back))
   for i in 0..traced { traces[i][ticks % steps] = if i < court.balls then court.at[i] else fixed64x2(100) }
   match view {
     none { }
@@ -135,11 +135,11 @@ tick {
     journal { says = (court.left, court.clock, court.round) }
     loom {
       says = (woven.found.tick, woven.found.number, woven.found.bit)
-      waits = woven.loom.woven
+      waits = woven.loom.recorded
       for row in 0..CourtLoom.rows {
         weft[row] = 0
         for k in 0..CourtLoom.threads {
-          let word = woven.loom.cloth[row][k]
+          let word = woven.loom.rows[row][k]
           let bits: u32 = if word == 0 then 0 else 1 + 2 * u32((word >> 1) & 1)
           weft[row][k / 16] = weft[row][k / 16] | (bits << (k % 16 * 2))
         }

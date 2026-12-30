@@ -1,0 +1,1936 @@
+/// The classes of characters of Unicode 18.0.0, made from the files of the Unicode Character Database in `unicode/`,
+/// which stand beside this module with their license (`unicode/LICENSE.txt`). No table here is written by hand: the
+/// constants read the files while the module is checked.
+///
+/// ## What the classes mean
+///
+/// They are those of the Unicode Technical Standard #18, Unicode Regular Expressions, in the compatibility properties
+/// of its Annex C:
+///
+/// | class | what it is |
+/// |---|---|
+/// | `\d` | `\p{Nd}`, the decimal digits |
+/// | `\s` | `\p{White_Space}` |
+/// | `\w` | `\p{Alphabetic}`, `\p{M}`, `\p{Nd}`, `\p{Pc}` and `\p{Join_Control}` together |
+///
+/// `\p{..}` takes a general category by its short or long name (`L`, `Letter`, `Lu`, `Uppercase_Letter`), also behind
+/// `gc=` or `General_Category=`, which take nothing else, and `L&` for `LC`; `Alphabetic`, `White_Space`,
+/// `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by each name that `PropertyValueAliases.txt` gives it, such
+/// as `Greek` and `Grek`, also behind `sc=` or `Script=`; and a block behind `In`, `blk=` or `Block=`. `Unknown`
+/// (`Zzzz`) is the script of the code points that have none, and `No_Block` the block of those in none.
+/// `Katakana_Or_Hiragana` (`Hrkt`) is a value of the property that no code point has. Names are compared as UAX #44 has
+/// it, so case, spaces, `-` and `_` do not count. A `is` in front is not left out: .NET reads `IsGreek` as a block, so
+/// it is refused and not read as the script.
+///
+/// Left out: the short names of blocks, the property `Script_Extensions`, for a script is the property `Script`, and
+/// every other property of the database.
+///
+/// Two letters differ only in case if the simple case folding of `CaseFolding.txt` (status C and S) gives one for both.
+/// The full folding (F), which changes the length of a text, is not done, nor that of the Turkic languages (T).
+///
+/// Also not done, as the standard allows: no normalization, so a letter with a combining mark is two scalar values, and
+/// a set holds scalar values, not what a reader sees as one character.
+///
+/// A surrogate is no scalar value and stands in no text of UTF-8. The tables hold what the database says of it, so a
+/// set may hold it, and nothing matches it.
+///
+/// ## The tables
+///
+/// One byte for each code point, in two stages: the code point's block of 256 names one of the blocks that differ, so a
+/// lookup is two loads, with a shift and an addition between them and no question about the number that the first one
+/// gives. Some 166 blocks differ, and 4,352 bytes for the first stage and 256 for each block are 47 KB of the
+/// [table_bytes] that are reserved. Blocks of 256 make this smallest: with 128 the first stage would need two bytes for
+/// each entry. The byte has the general category in its low five bits and three properties that are no category above
+/// them. So a class of these is a mask ([digit], [space], [word]), and `\p{L}` is five of its bits.
+///
+/// Scripts and blocks are not in that byte: they are one table of ranges with their names, made from their files in the
+/// same way. The names of each script stand in one short text made of `PropertyValueAliases.txt`.
+module PatternClasses
+import PatternLetters
+import Texts
+
+// ---- The files
+
+const category_file: [u8] = file("unicode/DerivedGeneralCategory.txt")
+const property_file: [u8] = file("unicode/PropList.txt")
+const folding_file: [u8] = file("unicode/CaseFolding.txt")
+const script_file: [u8] = file("unicode/Scripts.txt")
+const block_file: [u8] = file("unicode/Blocks.txt")
+const alias_file: [u8] = file("unicode/PropertyValueAliases.txt")
+
+// One past the last code point.
+const code_points: u32 = 0x110000
+
+// ---- A line of a file
+
+// What a line says: nothing, that code points have what stands behind the first `;`, or what cannot be read.
+enum What: u8 { blank = 0 entry = 1 bad = 2 }
+
+struct Line {
+  what: What = .blank
+  low: u32 = 0
+  high: u32 = 0
+  rest: [u8] = ""      // What stands behind the first `;`, without the comment and the blanks around it,
+  from: u64 = 0        // and the place in the text where that begins.
+  next: u64 = 0        // Where the next line begins.
+}
+
+// A number in hexadecimal digits, and where it ends.
+struct Code { value: u32 end: u64 }
+
+positional fn digit_of(c: u8) -> u32 {
+  if c >= '0' and c <= '9' { return c - '0' }
+  if c >= 'A' and c <= 'F' { return c - 'A' + 10 }
+  return 16
+}
+
+// The code point at [from] of [text], or `none` if there is none or it lies past the last one.
+positional fn code_at(text: [u8], from: u64) -> Code? {
+  var value: u32 = 0
+  var end = from
+  // A code point has six digits at most, and a seventh is one too many.
+  for i in 0..7 {
+    let found = digit_of(text[sat(from + i)] else 0)
+    if found >= 16 { break }
+    value = sat(sat(value * 16) + found)
+    end = sat(end + 1)
+  }
+  if end == from or value >= code_points { return none }
+  return Code(value = value, end = end)
+}
+
+// What stands from [at] on, and nothing behind the end.
+positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
+
+// The constants below are made by running these functions while the module is checked. They scan byte by byte and call
+// nothing of the library, so that a constant takes the steps of this loop alone: a constant may take only so many.
+
+// Whether [c] is a blank within a line of these files.
+positional fn is_blank(c: u8) -> bool { return c == ' ' or c == '\t' or c == '\r' }
+
+// The first place from [from] up to before [to] where [text] has [wanted], or [to].
+positional fn place_in(text: [u8], from: u64, to: u64, wanted: u8) -> u64 {
+  var at = from
+  while at < to and (text[at] else 0) != wanted bound greatest(u32) { at = (at + 1) }
+  return at
+}
+
+// The first place from [from] up to before [to] that holds no blank, or [to].
+positional fn past_blanks(text: [u8], from: u64, to: u64) -> u64 {
+  var at = from
+  while at < to and is_blank(text[at] else 0) bound greatest(u32) { at = (at + 1) }
+  return at
+}
+
+// The place behind the last byte in front of [to] that is no blank, or [from].
+positional fn before_blanks(text: [u8], from: u64, to: u64) -> u64 {
+  var at = to
+  while at > from and is_blank(text[(at - 1)] else 0) bound greatest(u32) { at = (at - 1) }
+  return at
+}
+
+// The line of [text] that begins at [at].
+positional fn line_at(text: [u8], at: u64) -> Line {
+  let end = place_in(text, at, length(text), '\n')
+  let next = sat(end + 1)
+  let comment = place_in(text, at, end, '#')
+  let first = past_blanks(text, at, comment)
+  let last = before_blanks(text, first, comment)
+  if first >= last { return Line(next = next) }
+  let low = code_at(text, first) else { return Line(what = .bad, next = next) }
+  var high = low.value
+  var after = low.end
+  if (text[after] else 0) == '.' and (text[(after + 1)] else 0) == '.' {
+    let second = code_at(text, (after + 2)) else { return Line(what = .bad, next = next) }
+    high = second.value
+    after = second.end
+  }
+  let semicolon = past_blanks(text, after, last)
+  if semicolon >= last or (text[semicolon] else 0) != ';' or high < low.value { return Line(what = .bad, next = next) }
+  let from = past_blanks(text, (semicolon + 1), last)
+  return Line(what = .entry, low = low.value, high = high, rest = text[from..last] else "", from = from, next = next)
+}
+
+/// Returns the number of the first line of [text] that is not blank, not a comment and not `code; ...` or `code..code;
+/// ...`, from 1, or `none` if each line is one of these.
+export fn first_bad_line(text: [u8]) -> u32? {
+  var at: u64 = 0
+  var number: u32 = 0
+  while at < length(text) bound greatest(u32) {
+    let line = line_at(text, at)
+    number = (number + 1)
+    if line.what == .bad { return number }
+    at = line.next
+  }
+  return none
+}
+
+example {
+  first_bad_line(text = "# a comment\n\n0041..005A ; Lu # letters\n00AA;Lo\n") == none
+  first_bad_line(text = "0041 ; Lu\n00AA Lo\n") == 2
+  first_bad_line(text = "110000 ; Cn\n") == 1
+  first_bad_line(text = "005A..0041 ; Lu\n") == 1
+  first_bad_line(text = "0041.. ; Lu\n") == 1
+  let line = line_at("0370..0373    ; Greek # L&   [4]\n", 0)
+  line.what == .entry and line.low == 0x370 and line.high == 0x373 and line.rest == "Greek"
+}
+
+// ---- Categories and properties
+
+// The general categories by their short and long names, in the order that gives each its number. `Cn` is 0, which is
+// what a table of zeros says.
+const short_names: [[u8]] = [
+  "Cn",
+  "Lu",
+  "Ll",
+  "Lt",
+  "Lm",
+  "Lo",
+  "Mn",
+  "Me",
+  "Mc",
+  "Nd",
+  "Nl",
+  "No",
+  "Zs",
+  "Zl",
+  "Zp",
+  "Cc",
+  "Cf",
+  "Co",
+  "Cs",
+  "Pd",
+  "Ps",
+  "Pe",
+  "Pc",
+  "Po",
+  "Sm",
+  "Sc",
+  "Sk",
+  "So",
+  "Pi",
+  "Pf",
+]
+const long_names: [[u8]] = [
+  "Unassigned",
+  "Uppercase_Letter",
+  "Lowercase_Letter",
+  "Titlecase_Letter",
+  "Modifier_Letter",
+  "Other_Letter",
+  "Nonspacing_Mark",
+  "Enclosing_Mark",
+  "Spacing_Mark",
+  "Decimal_Number",
+  "Letter_Number",
+  "Other_Number",
+  "Space_Separator",
+  "Line_Separator",
+  "Paragraph_Separator",
+  "Control",
+  "Format",
+  "Private_Use",
+  "Surrogate",
+  "Dash_Punctuation",
+  "Open_Punctuation",
+  "Close_Punctuation",
+  "Connector_Punctuation",
+  "Other_Punctuation",
+  "Math_Symbol",
+  "Currency_Symbol",
+  "Modifier_Symbol",
+  "Other_Symbol",
+  "Initial_Punctuation",
+  "Final_Punctuation",
+]
+
+/// How many general categories there are. A set of them and of the properties is a mask: the bit of a category is its
+/// number, and the properties stand behind them.
+export const categories: u32 = 30
+
+// The bits of an entry of the table above its category, and where they stand in a mask.
+const other_alphabetic_bit: u8 = 32     // `Other_Alphabetic`, `Other_Uppercase` or `Other_Lowercase`.
+const white_space_bit: u8 = 64
+const join_control_bit: u8 = 128
+const category_bits: u8 = 31
+const property_shift: u32 = 5
+
+const lu: u64 = 1 << 1
+const ll: u64 = 1 << 2
+const lt: u64 = 1 << 3
+const lm: u64 = 1 << 4
+const lo: u64 = 1 << 5
+const mn: u64 = 1 << 6
+const me: u64 = 1 << 7
+const mc: u64 = 1 << 8
+const nd: u64 = 1 << 9
+const nl: u64 = 1 << 10
+const no: u64 = 1 << 11
+const zs: u64 = 1 << 12
+const zl: u64 = 1 << 13
+const zp: u64 = 1 << 14
+const cc: u64 = 1 << 15
+const cf: u64 = 1 << 16
+const co: u64 = 1 << 17
+const cs: u64 = 1 << 18
+const pd: u64 = 1 << 19
+const ps: u64 = 1 << 20
+const pe: u64 = 1 << 21
+const pc: u64 = 1 << 22
+const po: u64 = 1 << 23
+const sm: u64 = 1 << 24
+const sc: u64 = 1 << 25
+const sk: u64 = 1 << 26
+const so: u64 = 1 << 27
+const pi: u64 = 1 << 28
+const pf: u64 = 1 << 29
+const other_alphabetic: u64 = 1 << 30
+const white_space: u64 = 1 << 31
+const join_control: u64 = 1 << 32
+
+const letters: u64 = lu | ll | lt | lm | lo
+const marks: u64 = mn | me | mc
+
+/// `\p{Alphabetic}`, which the database derives from the letters, `Nl` and three properties.
+export const alphabetic: u64 = letters | nl | other_alphabetic
+/// `\d`.
+export const digit: u64 = nd
+/// `\s`.
+export const space: u64 = white_space
+/// `\w`.
+export const word: u64 = alphabetic | marks | nd | pc | join_control
+
+// Every category but `Cn`.
+const assigned: u64 = (1 << 30) - 2
+
+// A set of the table by its short and long names.
+struct Group { short: [u8] long: [u8] mask: u64 }
+
+// The values of `General_Category` beside the categories themselves: the groups, and the other names that
+// `PropertyValueAliases.txt` gives a value (`punct`, `digit`, `cntrl`, `Combining_Mark`).
+const category_groups: [Group] = [
+  Group(short = "L", long = "Letter", mask = letters),
+  Group(short = "LC", long = "Cased_Letter", mask = lu | ll | lt),
+  Group(short = "L&", long = "Cased_Letter", mask = lu | ll | lt),
+  Group(short = "M", long = "Mark", mask = marks),
+  Group(short = "M", long = "Combining_Mark", mask = marks),
+  Group(short = "N", long = "Number", mask = nd | nl | no),
+  Group(short = "P", long = "Punctuation", mask = pd | ps | pe | pc | po | pi | pf),
+  Group(short = "punct", long = "Punctuation", mask = pd | ps | pe | pc | po | pi | pf),
+  Group(short = "S", long = "Symbol", mask = sm | sc | sk | so),
+  Group(short = "Z", long = "Separator", mask = zs | zl | zp),
+  Group(short = "C", long = "Other", mask = 1 | cc | cf | co | cs),
+  Group(short = "digit", long = "Decimal_Number", mask = nd),
+  Group(short = "cntrl", long = "Control", mask = cc)
+]
+
+// The properties that are no `General_Category`, so that `gc=` does not take them.
+const properties: [Group] = [
+  Group(short = "Alpha", long = "Alphabetic", mask = alphabetic),
+  Group(short = "WSpace", long = "White_Space", mask = white_space),
+  Group(short = "space", long = "White_Space", mask = white_space),
+  Group(short = "Join_C", long = "Join_Control", mask = join_control),
+  Group(short = "Assigned", long = "Assigned", mask = assigned)
+]
+
+// ---- Spans, the lines of the two files of the table as numbers
+
+// A span is its first code point, its last one and the bits that they have, in one number.
+const code_bits = 21
+const code_mask: u64 = (1 << code_bits) - 1
+
+// The category file has 4,202 lines of data and the property file 482 of the five properties that are read. A file with
+// more than there is room for fails the trial that counts them.
+const most_category_spans: u32 = 4608
+const most_property_spans: u32 = 512
+
+positional fn span_of(low: u32, high: u32, bits: u8) -> u64 {
+  return u64(low) | (u64(high) << code_bits) | (u64(bits) << (2 * code_bits))
+}
+
+// Each constant that reads a file reads a part of it, so that none takes more steps than one constant may. A part has
+// the lines that begin in its stretch of [part_bytes].
+const part_bytes: u64 = 65536
+
+// How many parts the files take, and how many lines of data one part can give at most.
+const category_parts: u32 = 5
+const property_parts: u32 = 3
+const folding_parts: u32 = 2
+const script_parts: u32 = 4
+const block_parts: u32 = 1
+const most_part: u32 = 2048
+
+// Where the first line that begins at the place [from] or behind it begins.
+positional fn line_from(text: [u8], from: u64) -> u64 {
+  if from == 0 { return 0 }
+  if from >= length(text) { return length(text) }
+  return sat(place_in(text, (from - 1), length(text), '\n') + 1)
+}
+
+// Whether two views hold the same bytes, asked byte by byte.
+positional fn is_same(a: [u8], b: [u8]) -> bool {
+  if length(a) != length(b) { return false }
+  for i in 0..length(a) { if a[i] != b[i] { return false } }
+  return true
+}
+
+// The number of the category of the short name [name], or `none`.
+positional fn category_called(name: [u8]) -> u32? {
+  for i in 0..categories { if is_same(short_names[i], name) { return i } }
+  return none
+}
+
+// Puts the span of each line of the part [part] of [text], a file of general categories, into [to]. Returns how many
+// there are, or `none` if a line cannot be read, names no category or finds no room.
+positional fn gather_categories(to: &[u64], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
+  var count: u32 = 0
+  while at < end bound greatest(u32) {
+    let line = line_at(text, at)
+    at = line.next
+    if line.what == .blank { continue }
+    if line.what == .bad { return none }
+    let number = category_called(line.rest) else { return none }
+    to[count] = span_of(line.low, line.high, sat(u8(number))) else { return none }
+    count = (count + 1)
+  }
+  return count
+}
+
+// The bit of the property [name] in an entry, or `none` for a property that the table does not hold.
+positional fn property_bit(name: [u8]) -> u8? {
+  if is_same(name, "Other_Alphabetic") or is_same(name, "Other_Uppercase") or is_same(name, "Other_Lowercase") {
+    return other_alphabetic_bit
+  }
+  if is_same(name, "White_Space") { return white_space_bit }
+  if is_same(name, "Join_Control") { return join_control_bit }
+  return none
+}
+
+// Does the same as [gather_categories] for the file of properties.
+positional fn gather_properties(to: &[u64], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
+  var count: u32 = 0
+  while at < end bound greatest(u32) {
+    let line = line_at(text, at)
+    at = line.next
+    if line.what == .blank { continue }
+    if line.what == .bad { return none }
+    if let bit = property_bit(line.rest) {
+      to[count] = span_of(line.low, line.high, bit) else { return none }
+      count = (count + 1)
+    }
+  }
+  return count
+}
+
+// Puts what [from] has in front of its zeros behind the [count] numbers in [to], and returns how many there are then.
+positional fn append(to: &[u64], count: u32, from: [u64]) -> u32 {
+  var made = count
+  for one in from {
+    if one == 0 { break }
+    to[made] = one else { break }
+    made = (made + 1)
+  }
+  return made
+}
+
+const category_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 0)
+  made
+}
+const category_part_1: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 1)
+  made
+}
+const category_part_2: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 2)
+  made
+}
+const category_part_3: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 3)
+  made
+}
+const category_part_4: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 4)
+  made
+}
+
+const property_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_properties(made, property_file, 0)
+  made
+}
+const property_part_1: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_properties(made, property_file, 1)
+  made
+}
+const property_part_2: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_properties(made, property_file, 2)
+  made
+}
+
+const category_spans: [u64; most_category_spans] = {
+  let made = stack([u64; most_category_spans])
+  var count: u32 = 0
+  count = append(made, count, category_part_0)
+  count = append(made, count, category_part_1)
+  count = append(made, count, category_part_2)
+  count = append(made, count, category_part_3)
+  count = append(made, count, category_part_4)
+  made
+}
+
+const property_spans: [u64; most_property_spans] = {
+  let made = stack([u64; most_property_spans])
+  var count: u32 = 0
+  count = append(made, count, property_part_0)
+  count = append(made, count, property_part_1)
+  count = append(made, count, property_part_2)
+  made
+}
+
+// ---- The table
+
+const block_size: u32 = 256
+const block_count: u32 = code_points / block_size
+// The table is made in constants one after the other, so that none takes more steps than one may: what each block is,
+// the bytes of the blocks that a span covers in part, the two stages one behind the other, and then each stage alone,
+// which is what a lookup reads. The number of a block has its range where it is stored, so no lookup asks about it.
+
+// Room for the blocks that differ, some 166 in Unicode 18.0.0. An entry of the first stage is a byte.
+const most_distinct: u32 = 192
+// Room for the blocks that a span covers in part, 161 in Unicode 18.0.0.
+const most_mixed: u32 = 192
+
+/// How many bytes the table has: the first stage and the room of the second.
+export const table_bytes: u32 = block_count + most_distinct * block_size
+
+// What the spans say of one block: the bits of those that cover all of it, and for a block that a span covers in part,
+// its place among those and one more.
+struct Surveyed {
+  bits: u8 = 0
+  place: u8 in 0..=most_mixed = 0
+}
+
+// Writes for each block of [to] what the spans of [first] and [second] say of it. Spans of one code point have bits of
+// their own each, so they are put together by `|`. Returns how many blocks are covered in part, or `none` if there is
+// no room.
+positional fn survey(to: &[Surveyed], first: [u64], second: [u64]) -> u32? {
+  var mixed: u32 in 0..=most_mixed = 0
+  for list in 0..2 {
+    let spans = if list == 0 then first else second
+    for span in spans {
+      if span == 0 { continue }
+      let low = u32(span & code_mask)
+      let high = u32((span >> code_bits) & code_mask)
+      let bits = u8((span >> (2 * code_bits)) & 0xFF)
+      for b in (low + block_size - 1) / block_size..(high + 1) / block_size {
+        let had = to[b] else { return none }
+        to[b] = Surveyed(bits = had.bits | bits, place = had.place) else { return none }
+      }
+      for end in 0..2 {
+        let b = (if end == 0 then low else high) / block_size
+        if low <= b * block_size and high >= b * block_size + block_size - 1 { continue }
+        let had = to[b] else { return none }
+        if had.place != 0 { continue }
+        if mixed >= most_mixed { return none }
+        mixed = mixed + 1
+        to[b] = Surveyed(bits = had.bits, place = u8(mixed)) else { return none }
+      }
+    }
+  }
+  return mixed
+}
+
+// Writes into [to] the bytes of the blocks that are covered in part, one behind the other in the order of their places,
+// from [surveyed_blocks] and the spans of [first] and [second].
+positional fn fill_mixed(to: &[u8], first: [u64], second: [u64]) -> bool {
+  for b in 0..block_count {
+    let one = surveyed_blocks[b]
+    let place = u32(one.place)
+    if place == 0 { continue }
+    let from = (place - 1) * block_size
+    for c in 0..block_size { to[from + c] = one.bits else { return false } }
+  }
+  for list in 0..2 {
+    let spans = if list == 0 then first else second
+    for span in spans {
+      if span == 0 { continue }
+      let low = u32(span & code_mask)
+      let high = u32((span >> code_bits) & code_mask)
+      let bits = u8((span >> (2 * code_bits)) & 0xFF)
+      for end in 0..2 {
+        let b = (if end == 0 then low else high) / block_size
+        let one = surveyed_blocks[b] else { return false }
+        let place = u32(one.place)
+        if place == 0 { continue }
+        let from = (place - 1) * block_size
+        for c in max(low, b * block_size)..=min(high, b * block_size + block_size - 1) {
+          let at = from + c % block_size
+          to[at] = to[at] | bits else { return false }
+        }
+      }
+    }
+  }
+  return true
+}
+
+// The number that the bytes of a block give. Equal blocks give one number.
+positional fn mark_of(block: [u8]) -> u64 {
+  var mark: u64 = 0
+  for byte in block { mark = hash(byte, mark) }
+  return mark
+}
+
+// Makes the table in [to] from [surveyed_blocks] and the bytes [mixed] of the blocks covered in part: the
+// first stage, then the blocks that differ. Returns how many differ, or `none` if there is no room for them.
+positional fn pack(to: &[u8], mixed: [u8]) -> u32? {
+  // For a byte the block that is all of it, and one more.
+  let uniform = stack([u16; 256])
+  // A number that each block that differs gives, so that a block is compared byte by byte only with those of its own.
+  let marks_of_blocks = stack([u64; most_distinct])
+  var distinct: u32 = 0
+  for b in 0..block_count {
+    let one = surveyed_blocks[b]
+    let place = u32(one.place)
+    let own = one.bits
+    var found: u32? = none
+    var mark: u64 = 0
+    if place == 0 {
+      let known = uniform[own]
+      if known != 0 { found = (u32(known) - 1) }
+    } else {
+      let from = (place - 1) * block_size
+      mark = mark_of(mixed[from..from + block_size] else "")
+      for d in 0..distinct {
+        if (marks_of_blocks[d] else 0) != mark { continue }
+        let at = block_count + d * block_size
+        var is_equal = true
+        for k in 0..block_size {
+          if (to[at + k] else 0) != (mixed[from + k] else 0) {
+            is_equal = false
+            break
+          }
+        }
+        if is_equal {
+          found = d
+          break
+        }
+      }
+    }
+    if found == none {
+      if distinct >= most_distinct { return none }
+      let at = block_count + distinct * block_size
+      for c in 0..block_size {
+        let byte = if place == 0 then own else (mixed[(place - 1) * block_size + c] else 0)
+        to[at + c] = byte else { return none }
+      }
+      if place == 0 {
+        uniform[own] = u16(distinct + 1)
+        mark = mark_of(to[at..at + block_size] else "")
+      }
+      marks_of_blocks[distinct] = mark else { return none }
+      found = distinct
+      distinct = (distinct + 1)
+    }
+    to[b] = sat(u8(found else 0)) else { return none }
+  }
+  return distinct
+}
+
+const surveyed_blocks: [Surveyed; block_count] = {
+  let made = stack([Surveyed; block_count])
+  let _ = survey(made, category_spans, property_spans)
+  made
+}
+
+const mixed_bytes: [u8; most_mixed * block_size] = {
+  let made = stack([u8; most_mixed * block_size])
+  let _ = fill_mixed(made, category_spans, property_spans)
+  made
+}
+
+// The two stages as [pack] writes them.
+const packed: [u8; table_bytes] = {
+  let made = stack([u8; table_bytes])
+  let _ = pack(made, mixed_bytes)
+  made
+}
+
+// The first stage: the number of the block that each block of code points has.
+const block_of: [u8 in 0..most_distinct; block_count] = {
+  let made = stack([u8 in 0..most_distinct; block_count])
+  for b in 0..block_count {
+    let number = u32(packed[b])
+    if number < most_distinct { made[b] = u8(number) }
+  }
+  made
+}
+
+// The second stage: the blocks that differ, and room behind them.
+const block_entries: [u8; most_distinct * block_size] = {
+  let made = stack([u8; most_distinct * block_size])
+  for at in 0..most_distinct * block_size { made[at] = packed[block_count + at] }
+  made
+}
+
+/// Returns the entry of the code point [c]: its general category in the low five bits and its properties above them. A
+/// number past the last code point reads as `Cn` with none.
+export fn entry_of(c: u32) -> u8 {
+  if c >= code_points { return 0 }
+  return block_entries[u32(block_of[c / block_size]) * block_size + c % block_size]
+}
+
+/// Returns the number of the general category of the code point [c], its place in the list `Cn`, `Lu`, `Ll`, `Lt`,
+/// `Lm`, `Lo`, `Mn`, `Me`, `Mc`, `Nd`, `Nl`, `No`, `Zs`, `Zl`, `Zp`, `Cc`, `Cf`, `Co`, `Cs`, `Pd`, `Ps`, `Pe`, `Pc`,
+/// `Po`, `Sm`, `Sc`, `Sk`, `So`, `Pi`, `Pf`.
+export fn category_of(c: u32) -> u32 { return entry_of(c = c) & category_bits }
+
+// Whether an entry is in the set [mask].
+positional fn is_in(entry: u8, mask: u64) -> bool {
+  return (mask >> (entry & category_bits)) & 1 != 0 or (mask >> categories) & (entry >> property_shift) != 0
+}
+
+/// Returns whether the code point [c] is in the set [mask], such as [word].
+export positional fn has(c: u32, mask: u64) -> bool { return is_in(entry_of(c = c), mask) }
+
+// How the code points of a block stand to a set.
+enum Holds: u8 { none_of = 0 all_of = 1 some_of = 2 }
+
+// The runs of equal entries that each block that differs has, one behind the other, in the order of the blocks. A run
+// is its start within the block on top of its entry, in one number, and it lasts to the start of the next run or to
+// the end of the block. `block_run_ends` has where the runs of each block begin, and one more at the end.
+// Room for those runs: Unicode 18.0.0 has between 4,301 and 4,608, and more is a fault of the constant, not a wrong table.
+const most_block_runs: u32 = 4608
+
+const block_run_ends: [u32; most_distinct + 1] = {
+  let made = stack([u32; most_distinct + 1])
+  var total: u32 = 0
+  for d in 0..most_distinct {
+    made[d] = total
+    for c in 0..block_size {
+      let at = d * block_size + c
+      if c == 0 or block_entries[at] != block_entries[at - 1] { total += 1 }
+    }
+  }
+  made[most_distinct] = total
+  made
+}
+
+const block_runs: [u16; most_block_runs] = {
+  let made = stack([u16; most_block_runs])
+  let _ = put_block_runs(made)
+  made
+}
+
+// Writes the runs of [block_entries] into [to], as [block_run_ends] counts them. It faults if they do not fit.
+positional fn put_block_runs(to: &[u16]) -> bool {
+  var at: u32 = 0
+  for d in 0..most_distinct {
+    for c in 0..block_size {
+      let i = d * block_size + c
+      if c == 0 or block_entries[i] != block_entries[i - 1] {
+        to[at] = (u16(c) << 8) | u16(block_entries[i]) else { fault("the runs of the blocks do not fit") }
+        at += 1
+      }
+    }
+  }
+  return true
+}
+
+// The entries that each block that differs has, as a set of the 256 values an entry can have: four words, one bit for
+// each value. Only which values occur matters, so a block is judged by these words, not by its 256 entries.
+const block_values: [u64; most_distinct * 4] = {
+  let made = stack([u64; most_distinct * 4])
+  for d in 0..most_distinct {
+    for c in 0..block_size {
+      let v = u32(block_entries[d * block_size + c])
+      made[d * 4 + v / 64] = made[d * 4 + v / 64] | (1u64 << (v % 64))
+    }
+  }
+  made
+}
+
+/// Puts the code points of the set [mask] into [to]. It goes once over the blocks that differ and once over the first
+/// stage, and reads single code points only in the blocks that are partly in the set.
+export fn add_set(to: &PatternLetters.Draft, mask: u64) {
+  // Which of the 256 values an entry can have are in the set: one bit for each, as [block_values] has them.
+  let inside = stack([u64; 4])
+  for v in 0..block_size {
+    if is_in(u8(v), mask) { inside[v / 64] = inside[v / 64] | (1u64 << (v % 64)) }
+  }
+  let holds = stack([Holds; most_distinct])
+  for d in 0..most_distinct {
+    var touches: bool = false
+    var covers: bool = true
+    for w in 0..4 {
+      let present = block_values[d * 4 + w]
+      if present & inside[w] != 0 { touches = true }
+      if present & ~inside[w] != 0 { covers = false }
+    }
+    holds[d] = if not touches then .none_of else if covers then .all_of else .some_of
+  }
+  // Where the run of code points of the set that goes on began.
+  var start: u32? = none
+  let at_set = stack(PatternLetters.begin_rising(to = &to))
+  for b in 0..block_count {
+    let block = u32(block_of[b])
+    let how = holds[block]
+    let first = b * block_size
+    if how == .all_of {
+      if start == none { start = first }
+    } else if how == .none_of {
+      if let low = start {
+        PatternLetters.add_rising(to = &to, at = &at_set, low = low, high = (first - 1))
+        start = none
+      }
+    } else {
+      // A block that is partly in the set goes by its runs of equal entries, where the set can only change.
+      let run_end = block_run_ends[block + 1]
+      for k in block_run_ends[block]..run_end {
+        let one = block_runs[k] else { break }
+        let at = u32(one >> 8)
+        let v = u32(one & 0xFF)
+        if (inside[v / 64] >> (v % 64)) & 1 != 0 {
+          if start == none { start = first + at }
+        } else if let low = start {
+          PatternLetters.add_rising(to = &to, at = &at_set, low = low, high = sat(first + at - 1))
+          start = none
+        }
+      }
+    }
+  }
+  if let low = start { PatternLetters.add_rising(to = &to, at = &at_set, low = low, high = code_points - 1) }
+  PatternLetters.end_rising(to = &to, at = &at_set)
+}
+
+// ---- Case
+
+// Room for the entries of the folding: 1,533 lines of status C and S in Unicode 18.0.0 give at most twice as many.
+const most_folds: u32 = 4096
+// The most letters that one folding has, with room to spare: four in Unicode 18.0.0, such as the iota.
+const most_alike: u32 = 8
+
+// Puts into [to] what each line of status C or S in the part [part] of [text], a file of case folding, folds to and the
+// letter that folds, in one number. Returns how many there are, or `none` if a line cannot be read or finds no room.
+positional fn gather_folds(to: &[u64], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
+  var count: u32 = 0
+  while at < end bound greatest(u32) {
+    let line = line_at(text, at)
+    at = line.next
+    if line.what == .blank { continue }
+    if line.what == .bad { return none }
+    // What stands behind the first `;` is the status, another `;` and what the letter folds to.
+    let rest = line.rest
+    let status = rest[0] else { return none }
+    if status == 'F' or status == 'T' { continue }
+    if status != 'C' and status != 'S' { return none }
+    let semicolon = place_in(rest, 1, length(rest), ';')
+    let target = code_at(rest, past_blanks(rest, sat(semicolon + 1), length(rest))) else { return none }
+    to[count] = (u64(target.value) << code_bits) | u64(line.low) else { return none }
+    count = (count + 1)
+  }
+  return count
+}
+
+// The gaps of Shell's method that Ciura found to take the fewest comparisons (2001).
+const gaps: [u64] = [1750, 701, 301, 132, 57, 23, 10, 4, 1]
+
+positional fn put_wide(to: &[u64], at: u64, value: u64) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// Sorts [items] from the least, by Shell's method, which takes no other room.
+positional fn order(items: &[u64]) {
+  for gap in gaps {
+    for i in gap..length(items) {
+      let one = items[i]
+      var at: u64 = i
+      while at >= gap bound greatest(u32) {
+        let before = items[sat(at - gap)] else { break }
+        if before <= one { break }
+        if not put_wide(items, at, before) { break }
+        at = sat(at - gap)
+      }
+      if not put_wide(items, at, one) { break }
+    }
+  }
+}
+
+example {
+  let items = stack([u64; 6])
+  for i in 0..6 { items[i] = 6 - i }
+  order(items)
+  items[0] == 1 and items[5] == 6
+}
+
+// Makes the table of the folds [first] and [second] in [to]: for each letter that another one differs from in case
+// alone, one entry of the letter and the next such letter, in the order of the letters. The last one of a kind leads
+// back to the first. Returns how many entries there are, or `none` if there is no room.
+positional fn build_folds(to: &[u64], first: [u64], second: [u64]) -> u32? {
+  // What a letter folds to and the letter, so that sorting puts those of one kind together.
+  let pairs = stack([u64; most_folds])
+  var count: u32 = 0
+  for list in 0..2 {
+    let folded = if list == 0 then first else second
+    for pair in folded {
+      if pair == 0 { break }
+      let target = pair >> code_bits
+      pairs[count] = pair else { return none }
+      count = (count + 1)
+      pairs[count] = (target << code_bits) | target else { return none }
+      count = (count + 1)
+    }
+  }
+  let items = &pairs[0..count] else { return none }
+  order(items)
+  var kept: u64 = 0
+  for i in 0..length(items) {
+    let one = items[i]
+    if kept > 0 and items[(kept - 1)] == one { continue }
+    items[kept] = one else { return none }
+    kept += 1
+  }
+  var begins: u64 = 0
+  for i in 0..kept {
+    let one = items[i] else { return none }
+    let kind = one >> code_bits
+    if i > 0 and items[(i - 1)] >> code_bits != kind { begins = i }
+    var next = items[(i + 1)] else 0
+    if (i + 1) >= kept or next >> code_bits != kind { next = items[begins] else { return none } }
+    to[i] = ((one & code_mask) << code_bits) | (next & code_mask) else { return none }
+  }
+  let made = &to[0..kept] else { return none }
+  order(made)
+  return u32(kept)
+}
+
+const fold_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_folds(made, folding_file, 0)
+  made
+}
+const fold_part_1: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_folds(made, folding_file, 1)
+  made
+}
+
+const folds: [u64; most_folds] = {
+  let made = stack([u64; most_folds])
+  let _ = build_folds(made, fold_part_0, fold_part_1)
+  made
+}
+
+// The entry at [i] of the folding, 0 past the last.
+positional fn fold_at(i: u32) -> u64 { return folds[i] else 0 }
+
+/// Returns the next letter that differs from the code point [c] in case alone, or `none` if there is none. Asked again
+/// for what it gave, it comes back to [c] behind all of them.
+export fn next_case(c: u32) -> u32? {
+  var low: u32 = 0
+  var high = most_folds
+  while low < high bound bits(u32) {
+    let middle = low + (high - low) / 2
+    let entry = fold_at(middle)
+    let code = u32((entry >> code_bits) & code_mask)
+    if entry != 0 and code == c { return u32(entry & code_mask) }
+    // The room behind the last entry is zeros.
+    if entry != 0 and code < c { low = (middle + 1) } else { high = middle }
+  }
+  return none
+}
+
+// A set of so few ranges and letters is closed by looking up each of its letters, which takes some twelve steps each,
+// and a larger one by going once over the folding and merging what it finds.
+const most_few_ranges: u32 = 16
+const most_few_letters: u32 = 128
+
+/// Puts beside each letter of [to] the letters that differ from it in case alone.
+export fn close_cases(to: &PatternLetters.Draft) {
+  if to.count <= most_few_ranges and PatternLetters.size_of(draft = to) <= most_few_letters {
+    // The ranges as they are now, since the set grows below them.
+    let own = stack([PatternLetters.Range; most_few_ranges])
+    let count = to.count
+    for i in 0..count { own[i] = to.ranges[i] else { return } }
+    for i in 0..count {
+      let one = own[i] else { return }
+      for c in one.low..=one.high bound most_few_letters { add_alike(&to, c) }
+    }
+    return
+  }
+  // A larger set goes once over the folding, and the case partners of its letters are put in at the end by one merge:
+  // [PatternLetters.add] for each would move the ranges behind it, which is the square of the set.
+  let partners = stack([u32; most_folds])
+  var count: u32 = 0
+  for i in 0..most_folds {
+    let entry = folds[i]
+    if entry == 0 { break }
+    let code = u32((entry >> code_bits) & code_mask)
+    if PatternLetters.contains(draft = to, c = code) {
+      count = gather_alike(partners, count, code) else {
+        to.is_full = true
+        return
+      }
+    }
+  }
+  let spare = stack([u32; most_folds])
+  let items = &partners[0..count] else { return }
+  Sorts.sort(items = items, scratch = spare)
+  PatternLetters.add_letters(to = &to, items = items)
+}
+
+// Puts into [to], from [at] on, the case partners of the code point [c], and returns how many entries there are then, or
+// `none` if [to] has no room for them: the caller then says the set lacks them, and nothing is put in silently.
+positional fn gather_alike(to: &[u32], at: u32, c: u32) -> u32? {
+  var count = at
+  var other = next_case(c = c) else c
+  var turns: u32 = 0
+  while other != c and turns < most_alike bound most_alike {
+    to[count] = other else { return none }
+    count = (count + 1)
+    other = next_case(c = other) else c
+    turns = (turns + 1)
+  }
+  return count
+}
+
+// Puts beside the code point [c] in [to] the letters that differ from it in case alone.
+positional fn add_alike(to: &PatternLetters.Draft, c: u32) {
+  var other = next_case(c = c) else c
+  var turns: u32 = 0
+  while other != c and turns < most_alike bound most_alike {
+    PatternLetters.add(to = &to, low = other, high = other)
+    other = next_case(c = other) else c
+    turns = (turns + 1)
+  }
+}
+
+// A few letters, and a set that holds them among more than are looked up one by one, give the same other cases.
+example {
+  let few = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 64])))
+  PatternLetters.add(to = &few, low = 'k', high = 'k')
+  close_cases(to = &few)
+  PatternLetters.size_of(draft = few) == 3
+  PatternLetters.contains(draft = few, c = 'K') and PatternLetters.contains(draft = few, c = 0x212A)
+  let many = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  PatternLetters.add(to = &many, low = 0x41, high = 0x240)
+  close_cases(to = &many)
+  let parts = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  for at: u32 in 0..8 {
+    let part = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 128])))
+    PatternLetters.add(to = &part, low = 0x41 + at * 64, high = 0x80 + at * 64)
+    close_cases(to = &part)
+    for i in 0..part.count {
+      let one = part.ranges[i] else { return false }
+      PatternLetters.add(to = &parts, low = one.low, high = one.high)
+    }
+  }
+  parts.count == many.count and not many.is_full
+  PatternLetters.size_of(draft = parts) == PatternLetters.size_of(draft = many)
+  for i in 0..many.count {
+    let one = many.ranges[i] else { return false }
+    PatternLetters.contains(draft = parts, c = one.low) and PatternLetters.contains(draft = parts, c = one.high)
+  }
+}
+
+/// Puts beside each letter of ASCII in [to] the other case of it, and nothing from outside of ASCII.
+export fn close_ascii_cases(to: &PatternLetters.Draft) {
+  let apart: u32 = 'a' - 'A'
+  for upper in u32('A')..=u32('Z') {
+    let lower = (upper + apart)
+    if PatternLetters.contains(draft = to, c = upper) { PatternLetters.add(to = &to, low = lower, high = lower) }
+    if PatternLetters.contains(draft = to, c = lower) { PatternLetters.add(to = &to, low = upper, high = upper) }
+  }
+}
+
+// ---- Scripts and blocks
+//
+// The lines of `Scripts.txt` and `Blocks.txt` become one table: the ranges of the scripts in the order of their code
+// points and those of the blocks behind them, each with the number of its name, and the names one behind the other. A
+// binary carries that table and not the two files, and a name is looked up in it without reading a line.
+
+// A range of the table in one number: its first code point on top, so that sorting puts ranges in the order of their
+// code points, its last one below that and a number below both. While a file is read the number is the place in the
+// file where the name stands, and in the table it is the number of the name. The place takes 18 bits, so a file can
+// have 256 KiB, and `Scripts.txt` has 191.
+const low_shift: u32 = 39
+const high_shift: u32 = 18
+const number_mask: u64 = (1 << high_shift) - 1
+
+positional fn listed_of(low: u32, high: u32, number: u64) -> u64 {
+  return ((u64(low) & code_mask) << low_shift) | ((u64(high) & code_mask) << high_shift) | (number & number_mask)
+}
+
+positional fn low_of(range: u64) -> u32 { return u32((range >> low_shift) & code_mask) }
+
+positional fn high_of(range: u64) -> u32 { return u32((range >> high_shift) & code_mask) }
+
+// Puts the range of each line of the part [part] of [text], a file of scripts or of blocks, into [to] with the place of
+// its name. Returns how many there are, or `none` if a line cannot be read, names at a place past what a range can say
+// or finds no room.
+positional fn gather_listed(to: &[u64], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
+  var count: u32 = 0
+  while at < end bound greatest(u32) {
+    let line = line_at(text, at)
+    at = line.next
+    if line.what == .blank { continue }
+    if line.what == .bad or line.from > number_mask { return none }
+    to[count] = listed_of(line.low, line.high, line.from) else { return none }
+    count = (count + 1)
+  }
+  return count
+}
+
+// The name that stands at [from] of [text]: up to a comment or the end of the line, without the blanks behind it.
+positional fn name_at(text: [u8], from: u64) -> [u8] {
+  // One walk that stops at either: a search for a `#` alone would go on to the end of a file that has none behind.
+  var end = from
+  while end < length(text) bound greatest(u32) {
+    let c = text[end]
+    if c == '#' or c == '\n' { break }
+    end = (end + 1)
+  }
+  return text[from..before_blanks(text, from, end)] else ""
+}
+
+example {
+  name_at("0000; Basic Latin\r\n0080; x", 6) == "Basic Latin"
+  name_at("0041..005A ; Latin # L& [26]\n", 13) == "Latin"
+}
+
+// Room in the tables for the ranges, the names and the bytes of the names: Unicode 18.0.0 has 999 ranges of 177 scripts
+// with 1,504 bytes of names, and 353 blocks with 5,218. A file that has more fails the trial that counts them.
+const most_script_ranges: u32 = 1280
+const most_script_names: u32 = 256
+const most_script_bytes: u32 = 2048
+const most_block_ranges: u32 = 512
+const most_block_names: u32 = 512
+const most_block_bytes: u32 = 8192
+// Room for the lines of each file while they are put in order: 2,321 of scripts and 353 of blocks.
+const most_script_lines: u32 = 4096
+const most_block_lines: u32 = 512
+
+// Whether the name of the number [n] is [name], byte by byte.
+positional fn is_listed(begins: [u32], spelled: [u8], n: u32, name: [u8]) -> bool {
+  let begin = begins[n] else { return false }
+  let end = begins[(n + 1)] else { return false }
+  if u64(end) != (u64(begin) + length(name)) { return false }
+  for i in 0..length(name) { if (spelled[(u64(begin) + i)] else 0) != name[i] { return false } }
+  return true
+}
+
+// The number of [name] among the first [names] names, or `none` if it is not one of them.
+positional fn number_among(begins: [u32], spelled: [u8], names: u32, name: [u8]) -> u32? {
+  for n in 0..names { if is_listed(begins, spelled, n, name) { return n } }
+  return none
+}
+
+// Gives each line of [lines] the number of its name, in place of where the name stands in [text]. The names go into
+// [spelled] in the order in which the file first says them, and where each begins into [begins], with where the last one
+// ends behind them. The lines stand as the file has them, where those of one name follow each other, so a name is mostly
+// that of the line before. Returns `false` if there is no room.
+positional fn number_lines(lines: &[u64], text: [u8], begins: &[u32], spelled: &[u8]) -> bool {
+  var names: u32 = 0
+  var number: u32 = 0
+  for i in 0..length(lines) {
+    let one = lines[i]
+    let name = name_at(text, one & number_mask)
+    if names == 0 or not is_listed(begins, spelled, number, name) {
+      if let known = number_among(begins, spelled, names, name) {
+        number = known
+      } else {
+        let begin = begins[names] else { return false }
+        for k in 0..length(name) { spelled[(u64(begin) + k)] = name[k] else { return false } }
+        begins[(names + 1)] = sat(u32((u64(begin) + length(name)))) else { return false }
+        number = names
+        names = (names + 1)
+      }
+    }
+    lines[i] = (one & ~number_mask) | u64(number)
+  }
+  return true
+}
+
+// Puts the ranges of [lines], which have the numbers of their names, into [to] in the order of their code points, those
+// of one name that touch as one. It puts [lines] in that order. Returns `false` if there is no room.
+positional fn join_ranges(to: &[u64], lines: &[u64]) -> bool {
+  order(lines)
+  var count: u32 = 0
+  for one in lines {
+    let number = one & number_mask
+    let low = low_of(one)
+    let high = high_of(one)
+    if count > 0 {
+      let before = to[(count - 1)] else { return false }
+      if before & number_mask == number and sat(high_of(before) + 1) == low {
+        to[(count - 1)] = listed_of(low_of(before), high, number) else { return false }
+        continue
+      }
+    }
+    to[count] = one else { return false }
+    count = (count + 1)
+  }
+  return true
+}
+
+const script_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, script_file, 0)
+  made
+}
+const script_part_1: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, script_file, 1)
+  made
+}
+const script_part_2: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, script_file, 2)
+  made
+}
+const script_part_3: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, script_file, 3)
+  made
+}
+const block_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, block_file, 0)
+  made
+}
+
+// The tables are made in several constants, since one value may take 4,194,304 steps to work out and `Scripts.txt` has
+// 196 KB. The parts above read the file, a stretch of it each. The names are numbered in one constant for each table
+// that needs them, which reads nothing but the names, and the ranges are put in order in another, which reads nothing of
+// the file. `Blocks.txt` has 12 KB, and its tables are made apart from those of the scripts.
+
+// Numbers the lines of the scripts, which [to] gets, and puts their names into [begins] and [spelled].
+positional fn number_scripts(to: &[u64], begins: &[u32], spelled: &[u8]) -> bool {
+  var count: u32 = 0
+  count = append(to, count, script_part_0)
+  count = append(to, count, script_part_1)
+  count = append(to, count, script_part_2)
+  count = append(to, count, script_part_3)
+  let lines = &to[0..count] else { return false }
+  return number_lines(lines, script_file, begins, spelled)
+}
+
+// Puts the ranges of the scripts into [to].
+positional fn range_scripts(to: &[u64]) -> bool {
+  let held = stack([u64; most_script_lines])
+  let count = append(held, 0, script_numbered)
+  let lines = &held[0..count] else { return false }
+  return join_ranges(to, lines)
+}
+
+// Does for the blocks what [number_scripts] does.
+positional fn number_blocks(to: &[u64], begins: &[u32], spelled: &[u8]) -> bool {
+  let count = append(to, 0, block_part_0)
+  let lines = &to[0..count] else { return false }
+  return number_lines(lines, block_file, begins, spelled)
+}
+
+// Puts the ranges of the blocks into [to].
+positional fn range_blocks(to: &[u64]) -> bool {
+  let held = stack([u64; most_block_lines])
+  if not number_blocks(held, stack([u32; most_block_names + 1]), stack([u8; most_block_bytes])) { return false }
+  let count = used_ranges(held)
+  let lines = &held[0..count] else { return false }
+  return join_ranges(to, lines)
+}
+
+// How many ranges a table of them holds: the room behind them is zeros, and no range is 0.
+positional fn used_ranges(ranges: [u64]) -> u32 { return count(for one in ranges where one != 0) }
+
+// How many names a table of their beginnings holds: the first begins at 0, and where each one ends is above it.
+positional fn used_names(begins: [u32]) -> u32 { return count(for one in begins where one != 0) }
+
+const script_numbered: [u64; most_script_lines] = {
+  let made = stack([u64; most_script_lines])
+  let _ = number_scripts(made, stack([u32; most_script_names + 1]), stack([u8; most_script_bytes]))
+  made
+}
+const script_begins: [u32; most_script_names + 1] = {
+  let made = stack([u32; most_script_names + 1])
+  let _ = number_scripts(stack([u64; most_script_lines]), made, stack([u8; most_script_bytes]))
+  made
+}
+const script_spelled: [u8; most_script_bytes] = {
+  let made = stack([u8; most_script_bytes])
+  let _ = number_scripts(stack([u64; most_script_lines]), stack([u32; most_script_names + 1]), made)
+  made
+}
+const script_ranges: [u64; most_script_ranges] = {
+  let made = stack([u64; most_script_ranges])
+  let _ = range_scripts(made)
+  made
+}
+const block_begins: [u32; most_block_names + 1] = {
+  let made = stack([u32; most_block_names + 1])
+  let _ = number_blocks(stack([u64; most_block_lines]), made, stack([u8; most_block_bytes]))
+  made
+}
+const block_spelled: [u8; most_block_bytes] = {
+  let made = stack([u8; most_block_bytes])
+  let _ = number_blocks(stack([u64; most_block_lines]), stack([u32; most_block_names + 1]), made)
+  made
+}
+const block_ranges: [u64; most_block_ranges] = {
+  let made = stack([u64; most_block_ranges])
+  let _ = range_blocks(made)
+  made
+}
+
+// Puts into [to] the code points that none of the first [count] of [ranges] holds, which stand in the order of their
+// code points.
+positional fn add_gaps(to: &PatternLetters.Draft, ranges: [u64], count: u32) {
+  var next: u32 = 0
+  let at = stack(PatternLetters.begin_rising(to = &to))
+  for i in 0..count {
+    let range = ranges[i] else { break }
+    let low = low_of(range)
+    if low > next { PatternLetters.add_rising(to = &to, at = &at, low = next, high = (low - 1)) }
+    next = sat(high_of(range) + 1)
+  }
+  if next < code_points { PatternLetters.add_rising(to = &to, at = &at, low = next, high = code_points - 1) }
+  PatternLetters.end_rising(to = &to, at = &at)
+}
+
+// Puts into [to] the code points that [ranges] give the name [name], one of those that [begins] and [spelled] hold, or
+// with the name [unnamed] those that they give none. Returns `false` if [name] is neither.
+positional fn add_of(
+  to: &PatternLetters.Draft,
+  name: [u8],
+  unnamed: [u8],
+  ranges: [u64],
+  begins: [u32],
+  spelled: [u8],
+) -> bool {
+  let count = used_ranges(ranges)
+  if is_name(name, unnamed) {
+    add_gaps(&to, ranges, count)
+    return true
+  }
+  for n in 0..used_names(begins) {
+    let begin = begins[n] else { return false }
+    let end = begins[sat(n + 1)] else { return false }
+    if not is_name(name, spelled[begin..end] else "") { continue }
+    let at = stack(PatternLetters.begin_rising(to = &to))
+    for i in 0..count {
+      let range = ranges[i] else { break }
+      if range & number_mask != u64(n) { continue }
+      PatternLetters.add_rising(to = &to, at = &at, low = low_of(range), high = high_of(range))
+    }
+    PatternLetters.end_rising(to = &to, at = &at)
+    return true
+  }
+  return false
+}
+
+// ---- The names of the scripts
+//
+// A line `sc ; Latn ; Latin` of `PropertyValueAliases.txt` gives the names of one value of `Script`: the short one of
+// ISO 15924, the long one, which `Scripts.txt` writes, and others behind them. Each such line becomes its names with a
+// `;` between them and a `\n` behind them, and a binary carries those and not the file.
+
+// Room for the names of the scripts, one line behind the other. A file that has more fails the trial that counts them.
+const most_alias_bytes: u32 = 8192
+// How many parts the file of aliases takes.
+const alias_parts: u32 = 3
+
+positional fn put_name_byte(to: &[u8], at: u32, value: u8) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// Puts into [to] the names of each line of the property `sc` in the part [part] of [text], a file of aliases. Returns
+// how many bytes they are, or `none` if they find no room.
+positional fn gather_aliases(to: &[u8], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
+  var count: u32 = 0
+  while at < end bound greatest(u32) {
+    let line_end = place_in(text, at, length(text), '\n')
+    let line = text[at..line_end] else ""
+    at = sat(line_end + 1)
+    let comment = place_in(line, 0, length(line), '#')
+    var semicolon = place_in(line, 0, comment, ';')
+    let property = line[0..before_blanks(line, 0, semicolon)] else ""
+    if not is_same(property, "sc") { continue }
+    while semicolon < comment bound greatest(u32) {
+      let first = past_blanks(line, sat(semicolon + 1), comment)
+      semicolon = place_in(line, first, comment, ';')
+      let name = line[first..before_blanks(line, first, semicolon)] else ""
+      for c in name {
+        if not put_name_byte(to, count, c) { return none }
+        count = sat(count + 1)
+      }
+      if not put_name_byte(to, count, if semicolon < comment then ';' else '\n') { return none }
+      count = sat(count + 1)
+    }
+  }
+  return count
+}
+
+// Puts what [from] has in front of its zeros behind the [count] bytes in [to], and returns how many there are then.
+positional fn append_names(to: &[u8], count: u32, from: [u8]) -> u32 {
+  var made = count
+  for c in from {
+    if c == 0 { break }
+    if not put_name_byte(to, made, c) { break }
+    made = sat(made + 1)
+  }
+  return made
+}
+
+const alias_part_0: [u8; most_alias_bytes] = {
+  let made = stack([u8; most_alias_bytes])
+  let _ = gather_aliases(made, alias_file, 0)
+  made
+}
+const alias_part_1: [u8; most_alias_bytes] = {
+  let made = stack([u8; most_alias_bytes])
+  let _ = gather_aliases(made, alias_file, 1)
+  made
+}
+const alias_part_2: [u8; most_alias_bytes] = {
+  let made = stack([u8; most_alias_bytes])
+  let _ = gather_aliases(made, alias_file, 2)
+  made
+}
+
+const script_aliases: [u8; most_alias_bytes] = {
+  let made = stack([u8; most_alias_bytes])
+  var count: u32 = 0
+  count = append_names(made, count, alias_part_0)
+  count = append_names(made, count, alias_part_1)
+  count = append_names(made, count, alias_part_2)
+  made
+}
+
+// The long name of the script that [name] is a name of, as [is_name] compares, or `none`. [aliases] has the lines that
+// [gather_aliases] made, and zeros behind them.
+positional fn script_called(aliases: [u8], name: [u8]) -> [u8]? {
+  var rest = aliases
+  while (rest[0] else 0) != 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    var names = line
+    while names != "" bound greatest(u32) {
+      let one = Texts.end_of_part(names, ';')
+      if is_name(name, names[0..one]) { return Texts.nth_part(line, ';', 1) }
+      names = names[min(one + 1, length(names))..]
+    }
+    rest = rest[min(end + 1, length(rest))..]
+  }
+  return none
+}
+
+// Puts the code points of the script [name], or with [is_block] of the block of that name, into [to], or returns
+// `false` if no script or block is called so. `Unknown` is the script, and `No_Block` the block, of what no line of the
+// file names.
+positional fn add_listed(to: &PatternLetters.Draft, name: [u8], is_block: bool) -> bool {
+  if is_block { return add_of(&to, name, "No_Block", block_ranges, block_begins, block_spelled) }
+  let long = script_called(script_aliases, name) else { return false }
+  // `Scripts.txt` has no line for a value that no code point has, such as `Hrkt`, and its set stays as it was.
+  let _ = add_of(&to, long, "Unknown", script_ranges, script_begins, script_spelled)
+  return true
+}
+
+// ---- Classes by name
+
+/// A class that has a letter of its own in a pattern.
+export enum Class: u8 {
+  digit = 0    /// `\d`
+  blank = 1    /// `\s`
+  word = 2     /// `\w`
+}
+
+/// Puts the characters of [of] into [to], beside what that holds.
+export fn add(to: &PatternLetters.Draft, of: Class) {
+  match of {
+    digit { add_set(to = &to, mask = digit) }
+    blank { add_set(to = &to, mask = space) }
+    word { add_set(to = &to, mask = word) }
+  }
+}
+
+/// Puts into [to] what [of] is within ASCII, for a caller who reads what it matched with a parser of ASCII: the digits
+/// `0` to `9`, the blanks from the tab to the carriage return and the space, and `[0-9A-Z_a-z]`.
+export fn add_ascii(to: &PatternLetters.Draft, of: Class) {
+  match of {
+    digit { PatternLetters.add(to = &to, low = '0', high = '9') }
+    blank {
+      PatternLetters.add(to = &to, low = '\t', high = '\r')
+      PatternLetters.add(to = &to, low = ' ', high = ' ')
+    }
+    word {
+      PatternLetters.add(to = &to, low = '0', high = '9')
+      PatternLetters.add(to = &to, low = 'A', high = 'Z')
+      PatternLetters.add(to = &to, low = '_', high = '_')
+      PatternLetters.add(to = &to, low = 'a', high = 'z')
+    }
+  }
+}
+
+positional fn past_separators(name: [u8], from: u64) -> u64 {
+  var at = from
+  while at < length(name) bound greatest(u32) {
+    let c = name[at]
+    if c != ' ' and c != '_' and c != '-' { break }
+    at += 1
+  }
+  return at
+}
+
+// Whether two names are one as UAX #44 compares names: case, spaces, `-` and `_` do not count.
+positional fn is_name(given: [u8], name: [u8]) -> bool {
+  var i: u64 = 0
+  var k: u64 = 0
+  while true bound greatest(u32) {
+    i = past_separators(given, i)
+    k = past_separators(name, k)
+    if i >= length(given) or k >= length(name) { return i >= length(given) and k >= length(name) }
+    if Texts.lowercase(c = given[i]) != Texts.lowercase(c = name[k]) { return false }
+    i = (i + 1)
+    k = (k + 1)
+  }
+  return false
+}
+
+example {
+  is_name("uppercase letter", "Uppercase_Letter") and is_name("Latin1Supplement", "Latin-1 Supplement")
+  not is_name("Lu", "Ll") and not is_name("L", "Lu") and not is_name("", "L") and is_name("_", "")
+}
+
+// The place behind the `In` that [name] begins with, as [is_name] reads it, or `none` if it does not begin so.
+positional fn behind_in(name: [u8]) -> u64? {
+  let first = past_separators(name, 0)
+  let second = past_separators(name, sat(first + 1))
+  if Texts.lowercase(c = name[first] else 0) != 'i' or Texts.lowercase(c = name[second] else 0) != 'n' { return none }
+  return sat(second + 1)
+}
+
+example {
+  behind_in("InThai") == 2 and behind_in("_ In-Thai") == 4 and behind_in("i_nThai") == 3
+  behind_in("Thai") == none and behind_in("I") == none and behind_in("") == none
+}
+
+// Puts the value of `General_Category` that is called [name] into [to], or returns `false`.
+positional fn add_category(to: &PatternLetters.Draft, name: [u8]) -> bool {
+  for i in 0..categories {
+    if is_name(name, short_names[i]) or is_name(name, long_names[i]) {
+      add_set(to = &to, mask = 1u64 << i)
+      return true
+    }
+  }
+  for group in category_groups {
+    if is_name(name, group.short) or is_name(name, group.long) {
+      add_set(to = &to, mask = group.mask)
+      return true
+    }
+  }
+  return false
+}
+
+// Puts the property that is called [name] and is no `General_Category` into [to], or returns `false`.
+positional fn add_property(to: &PatternLetters.Draft, name: [u8]) -> bool {
+  for group in properties {
+    if is_name(name, group.short) or is_name(name, group.long) {
+      add_set(to = &to, mask = group.mask)
+      return true
+    }
+  }
+  return false
+}
+
+/// Puts into [to] the code points that `\p{name}` names, as the head of this module says, or returns `false` if no such
+/// name is known.
+export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
+  let equals = Texts.end_of_part(name, '=')
+  if equals < length(name) {
+    let property = name[0..equals]
+    let value = from_on(name, (equals + 1))
+    if is_name(property, "gc") or is_name(property, "General_Category") { return add_category(&to, value) }
+    if is_name(property, "sc") or is_name(property, "Script") { return add_listed(&to, value, false) }
+    if is_name(property, "blk") or is_name(property, "Block") { return add_listed(&to, value, true) }
+    return false
+  }
+  if add_category(&to, name) or add_property(&to, name) { return true }
+  if is_name(name, "Any") {
+    PatternLetters.add(to = &to, low = 0, high = code_points - 1)
+    return true
+  }
+  if is_name(name, "ASCII") {
+    PatternLetters.add(to = &to, low = 0, high = 0x7F)
+    return true
+  }
+  if add_listed(&to, name, false) { return true }
+  let block = behind_in(name) else { return false }
+  return add_listed(&to, from_on(name, block), true)
+}
+
+// The names of scripts and blocks, with the separators that UAX #44 leaves out anywhere in them.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  add_named(to = &draft, name = " InBasicLatin")
+  add_named(to = &draft, name = "_InBasicLatin")
+  add_named(to = &draft, name = "-in_basic-latin ")
+  add_named(to = &draft, name = "I n Basic Latin")
+  PatternLetters.size_of(draft = draft) == 128
+  add_named(to = &draft, name = " s c = Gr_eek ")
+  add_named(to = &draft, name = "_Script=Greek")
+  add_named(to = &draft, name = "b-lk= Basic_Latin")
+  add_named(to = &draft, name = "Block =basic-latin")
+  not add_named(to = &draft, name = "Basic_Latin")
+}
+
+// The code points that have no script or no block are a class of their own, and `L&` is `LC`.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Script=Unknown")
+  PatternLetters.contains(draft = draft, c = 0x2FE0) and PatternLetters.contains(draft = draft, c = 0x10FFFF)
+  not PatternLetters.contains(draft = draft, c = 0x41) and not draft.is_full
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Block=No_Block")
+  PatternLetters.contains(draft = draft, c = 0x2FE0) and PatternLetters.contains(draft = draft, c = 0x2FEF)
+  not PatternLetters.contains(draft = draft, c = 0x2FF0) and not PatternLetters.contains(draft = draft, c = 0x10FFFF)
+  not PatternLetters.contains(draft = draft, c = 0) and not draft.is_full
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "L&")
+  PatternLetters.contains(draft = draft, c = 0x41) and PatternLetters.contains(draft = draft, c = 0x1C5)
+  not PatternLetters.contains(draft = draft, c = 0x4E00)
+  not add_named(to = &draft, name = "No_Block")
+  not add_named(to = &draft, name = "sc=No_Block")
+}
+
+// A script is one set by its short name, its long name and the others, behind `sc=` or not.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Latin")
+  let latin = PatternLetters.size_of(draft = draft)
+  let short: [[u8]] = ["Latn", "sc=Latn", "Script=latn", " s c = LA-tn ", "_la_TN"]
+  for name in short {
+    PatternLetters.clear(draft = &draft)
+    add_named(to = &draft, name = name)
+    PatternLetters.size_of(draft = draft) == latin
+  }
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Grek")
+  add_named(to = &draft, name = "Cyrl")
+  add_named(to = &draft, name = "Hani")
+  add_named(to = &draft, name = "Qaac")
+  PatternLetters.contains(draft = draft, c = 0x3B1) and PatternLetters.contains(draft = draft, c = 0x430)
+  PatternLetters.contains(draft = draft, c = 0x20000) and PatternLetters.contains(draft = draft, c = 0x2C81)
+  not PatternLetters.contains(draft = draft, c = 0x41)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Zyyy")
+  PatternLetters.contains(draft = draft, c = '1') and not PatternLetters.contains(draft = draft, c = 0x300)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Zinh")
+  PatternLetters.contains(draft = draft, c = 0x300) and not PatternLetters.contains(draft = draft, c = '1')
+  let inherited = PatternLetters.size_of(draft = draft)
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Qaai")
+  PatternLetters.size_of(draft = draft) == inherited
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Script=Zzzz")
+  PatternLetters.contains(draft = draft, c = 0x2FE0) and not PatternLetters.contains(draft = draft, c = 0x41)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "sc=Hrkt")
+  add_named(to = &draft, name = "Katakana_Or_Hiragana")
+  draft.count == 0 and not draft.is_full
+}
+
+// Neither a name that is near that of a script, nor a script under a property that is another one.
+property(nth: u32 in 0..10) {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  let unknown = stack([
+    "Latnn",
+    "Lat",
+    "Xxxx",
+    "sc=Xxxx",
+    "IsLatn",
+    "InLatn",
+    "blk=Latn",
+    "gc=Latn",
+    "scx=Latn",
+    "sc=",
+  ])
+  not add_named(to = &draft, name = unknown[nth])
+}
+
+// `gc=` takes the values of `General_Category` and no property beside them.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  add_named(to = &draft, name = "gc=L")
+  add_named(to = &draft, name = "gc=Cased_Letter")
+  add_named(to = &draft, name = "General_Category=Nd")
+  add_named(to = &draft, name = "gc=punct")
+  add_named(to = &draft, name = "gc=digit")
+  add_named(to = &draft, name = "gc=cntrl")
+  add_named(to = &draft, name = "gc=Combining_Mark")
+  add_named(to = &draft, name = "White_Space")
+  add_named(to = &draft, name = "Assigned")
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  not add_named(to = &draft, name = "gc=White_Space")
+  not add_named(to = &draft, name = "gc=space")
+  not add_named(to = &draft, name = "gc=Alphabetic")
+  not add_named(to = &draft, name = "gc=Join_Control")
+  not add_named(to = &draft, name = "gc=Assigned")
+  not add_named(to = &draft, name = "gc=Any")
+  not add_named(to = &draft, name = "gc=ASCII")
+}
+
+// ---- Trials
+//
+// The module `PatternClassesTrials` holds the tables against files that they were not made from.
+
+// Every line of each file can be read, the parts of a file give all of it, and there is room for all of it. The
+// interpreter gives one block a bound of steps, a property's inputs all together too, so the work lies in several.
+example {
+  first_bad_line(text = category_file) == none
+  length(category_file) <= u64(category_parts) * part_bytes
+}
+
+// Every part of the categories gives its lines, the first three here and the others below.
+example {
+  let spans = stack([u64; most_part])
+  for part in 0..3 { gather_categories(spans, category_file, part) != none }
+}
+
+// The table holds all 4,202: a part ends at its first zero, so what was lost from one is missing here.
+example {
+  let spans = stack([u64; most_part])
+  for part in 3..category_parts { gather_categories(spans, category_file, part) != none }
+  used_ranges(category_spans) == 4202
+}
+
+example {
+  first_bad_line(text = property_file) == none
+  length(property_file) <= u64(property_parts) * part_bytes
+}
+
+example {
+  let spans = stack([u64; most_part])
+  var told: u32 = 0
+  for part in 0..property_parts {
+    let given = gather_properties(spans, property_file, part) else { return false }
+    told = sat(told + given)
+  }
+  told == 482
+}
+
+example {
+  first_bad_line(text = folding_file) == none
+  length(folding_file) <= u64(folding_parts) * part_bytes
+  let spans = stack([u64; most_part])
+  var folding: u32 = 0
+  for part in 0..folding_parts {
+    let given = gather_folds(spans, folding_file, part) else { return false }
+    folding = sat(folding + given)
+  }
+  folding == 1533
+}
+
+example {
+  let entries = stack([u64; most_folds])
+  let folded = build_folds(entries, fold_part_0, fold_part_1) else { return false }
+  folded > 1533 and folded <= 3066
+}
+
+example {
+  first_bad_line(text = script_file) == none and first_bad_line(text = block_file) == none
+  length(script_file) <= u64(script_parts) * part_bytes and length(block_file) <= u64(block_parts) * part_bytes
+  length(script_file) <= number_mask and length(block_file) <= number_mask
+}
+
+example {
+  let spans = stack([u64; most_part])
+  var scripted: u32 = 0
+  for part in 0..script_parts {
+    let given = gather_listed(spans, script_file, part) else { return false }
+    scripted = sat(scripted + given)
+  }
+  scripted == 2321
+  gather_listed(spans, block_file, 0) == 353
+}
+
+example {
+  used_ranges(script_ranges) == 999 and used_names(script_begins) == 177
+  used_ranges(block_ranges) == 353 and used_names(block_begins) == 353
+  range_scripts(stack([u64; most_script_ranges]))
+  range_blocks(stack([u64; most_block_ranges]))
+}
+
+// There is room for the blocks that are mixed and for those that differ.
+example {
+  let blocks = stack([Surveyed; block_count])
+  let covered = survey(blocks, category_spans, property_spans) else { return false }
+  covered > 100 and covered <= most_mixed
+  let bytes = stack([u8; most_mixed * block_size])
+  fill_mixed(bytes, category_spans, property_spans)
+  let made = stack([u8; table_bytes])
+  let differ = pack(made, mixed_bytes) else { return false }
+  differ > 100 and differ <= most_distinct
+}
+
+// Whether each script of `Scripts.txt` from the number [from] up to before [to] is written there as the long name that
+// the aliases give it.
+positional fn are_long_names(from: u32, to: u32) -> bool {
+  for n in from..to {
+    let begin = script_begins[n] else { return false }
+    let end = script_begins[sat(n + 1)] else { return false }
+    let name = script_spelled[begin..end] else ""
+    if (script_called(script_aliases, name) else "") != name { return false }
+  }
+  return true
+}
+
+// A name is found by reading the aliases from their beginning, so all of them are too many steps for one block.
+example { are_long_names(0, 90) }
+
+example { are_long_names(90, used_names(script_begins)) }
+
+// The names of the scripts are of the same version, there is room for them, and none of them is also a name that is
+// asked for first. Beside the scripts of `Scripts.txt` the property has `Unknown` and `Katakana_Or_Hiragana`.
+example {
+  Texts.find(text = alias_file, part = "PropertyValueAliases-18.0.0") != none
+  length(alias_file) <= u64(alias_parts) * part_bytes
+  let held = stack([u8; most_alias_bytes])
+  for part in 0..alias_parts { gather_aliases(held, alias_file, part) != none }
+  count(for c in script_aliases where c == '\n') == used_names(script_begins) + 2
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 4096])))
+  var rest: [u8] = script_aliases
+  var shadowed: u32 = 0
+  while (rest[0] else 0) != 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    var names = rest[0..end]
+    while names != "" bound greatest(u32) {
+      let one = Texts.end_of_part(names, ';')
+      let name = names[0..one]
+      if add_category(&draft, name) or add_property(&draft, name) or is_name(name, "Any") or is_name(name, "ASCII") {
+        sat(shadowed += 1)
+      }
+      names = names[min(one + 1, length(names))..]
+    }
+    rest = rest[min(end + 1, length(rest))..]
+  }
+  shadowed == 0
+}
+
+// Characters that are known, each with its line in `UnicodeData.txt`.
+example {
+  category_of(c = 0x0041) == 1     // Line 66: `Lu`.
+  category_of(c = 0x0061) == 2     // Line 98: `Ll`.
+  category_of(c = 0x0030) == 9     // Line 49: `Nd`.
+  category_of(c = 0x0660) == 9     // Line 1600: `Nd`.
+  category_of(c = 0x005F) == 22    // Line 96: `Pc`.
+  category_of(c = 0x212A) == 1     // Line 7675: `Lu`.
+  category_of(c = 0x3000) == 12    // Line 11304: `Zs`.
+  category_of(c = 0x4E00) == 5 and category_of(c = 0x9FFF) == 5   // Lines 12374 and 12375, the two ends of a range of `Lo`.
+  category_of(c = 0xD800) == 18 and category_of(c = 0xE000) == 17  // Lines 15341 and 15347: `Cs` and `Co`.
+  category_of(c = 0x1F600) == 27   // Line 39036: `So`.
+  category_of(c = 0x10FFFD) == 17  // Line 41341: `Co`.
+  category_of(c = 0x10FFFF) == 0 and category_of(c = 0x0378) == 0 and category_of(c = code_points) == 0
+  has(0x200D, word) and not has(0x200D, alphabetic) and has(0x0345, alphabetic)
+  has(0x0041, word) and has(0x005F, word) and not has(0x0020, word) and has(0x3000, space) and not has(0x200B, space)
+}
+
+// The classes of `\d`, `\s` and `\w`.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  add(to = &draft, of = .digit)
+  PatternLetters.size_of(draft = draft) == 770
+  PatternLetters.clear(draft = &draft)
+  add(to = &draft, of = .blank)
+  PatternLetters.size_of(draft = draft) == 25 and draft.count == 10
+  PatternLetters.clear(draft = &draft)
+  add(to = &draft, of = .word)
+  draft.count == 817 and PatternLetters.size_of(draft = draft) == 162226
+  not draft.is_full
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Greek")
+  PatternLetters.contains(draft = draft, c = 0x03B1) and not PatternLetters.contains(draft = draft, c = 0x0041)
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "InBasicLatin")
+  PatternLetters.size_of(draft = draft) == 128
+  not add_named(to = &draft, name = "Nothing_Of_The_Kind")
+  not add_named(to = &draft, name = "gc=Greek")
+}
+
+// Letters that differ in case alone, each with its lines in `CaseFolding.txt`. `next_case` goes round a group by the
+// numbers of its letters, the one that the others fold to among them, whether it has a line of its own or not.
+example {
+  // Lines 74 and 963: `K` and the Kelvin sign fold to `k`.
+  next_case(c = 0x4B) == 0x6B and next_case(c = 0x6B) == 0x212A and next_case(c = 0x212A) == 0x4B
+  // Lines 82 and 187: `S` and the long s fold to `s`.
+  next_case(c = 0x53) == 0x73 and next_case(c = 0x73) == 0x17F and next_case(c = 0x17F) == 0x53
+  // Lines 735 and 1668: the capital sharp s and a ligature of Unicode 18.0.0 fold to the sharp s.
+  next_case(c = 0xDF) == 0x1E9E and next_case(c = 0x1E9E) == 0x1DF95 and next_case(c = 0x1DF95) == 0xDF
+  // Lines 326 and 336: the capital and the final sigma fold to the small one.
+  next_case(c = 0x3A3) == 0x3C2 and next_case(c = 0x3C2) == 0x3C3 and next_case(c = 0x3C3) == 0x3A3
+  // Lines 701 and 733: the long s with a dot above, U+1E9B, is one with the s with a dot above.
+  next_case(c = 0x1E60) == 0x1E61 and next_case(c = 0x1E61) == 0x1E9B and next_case(c = 0x1E9B) == 0x1E60
+  // Lines 296, 317 and 919: four of the iota.
+  next_case(c = 0x345) == 0x399 and next_case(c = 0x399) == 0x3B9 and next_case(c = 0x3B9) == 0x1FBE
+  next_case(c = 0x1FBE) == 0x345
+  // Line 71: `I` folds to `i`. Lines 72, 146 and 147 have status T or F, which are not taken, so the dotted capital I
+  // and the dotless small i are alone.
+  next_case(c = 0x49) == 0x69 and next_case(c = 0x69) == 0x49
+  next_case(c = 0x130) == none and next_case(c = 0x131) == none
+  // A digit, a Hebrew letter and an ideograph have no case.
+  next_case(c = 0x31) == none and next_case(c = 0x5D0) == none and next_case(c = 0x4E00) == none
+}
+
+// The letters that differ in case alone come round, whatever the code point.
+property(c: u32 in 0..0x20000) {
+  var at = c
+  var turns: u32 = 0
+  while turns < most_alike bound most_alike {
+    at = next_case(c = at) else c
+    turns = (turns + 1)
+    if at == c { break }
+  }
+  at == c
+}

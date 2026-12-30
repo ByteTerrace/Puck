@@ -1,4 +1,5 @@
-// With `plant`, changing 100000 to 100001 first shows at 130000. Halving loses the difference.
+// The example still passes when min becomes max. Mutation testing distinguishes them at zero.
+// puckc mutate fails "`cap` for `x = 0`"
 module Smaller
 fn cap(x: u32) -> u32 { return min(x, 100000) }
 example { cap(x = 130000) > 0 }

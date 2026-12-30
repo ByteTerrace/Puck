@@ -121,7 +121,7 @@ positional fn signed(p: &Sourcing.Program, m: &Modules.Module, at: u32, given: u
   let f = m.functions.get(at) else { return Signed() }
   let params: &[u32] = room.zeros(f.params.count)
   for k in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + k)) else { break }
+    let param = m.params.get((i64(f.params.at) + k)) else { break }
     params[k] = param.type else { break }
   }
   if given == 0 { return Signed(params = params, gives = f.gives) }
@@ -140,7 +140,7 @@ positional fn declares(types: &Types.Table, of: Signed) -> bool {
   return any(for type in of.params { types.row(type).traits & .hides != .none })
 }
 
-// Whether the function at [at] takes, gives or holds a secret. An imported one is asked in its own module.
+// Whether the function at `at` takes, gives or holds a secret. An imported one is asked in its own module.
 positional fn hides(p: &Sourcing.Program, from: Origin, room: &Supplies.Supply) -> bool {
   if from.function == nowhere { return false }
   let types = &Sourcing.table(&p)[0] else { return true }
@@ -203,7 +203,7 @@ export positional fn takes(
   maker.takes_types(&types, of.params, if f.role == .test then 0 else of.gives)
 }
 
-// The words that the function [symbol] of [m] takes and gives, if its steps say of none of them that it is a secret or
+// The words that the function `symbol` of `m` takes and gives, if its steps say of none of them that it is a secret or
 // leads to one. Else, or where there is no such function, nobody knows what a source declared of it.
 struct Undeclared { takes: Promising.Plain gives: Promising.Plain }
 
@@ -213,7 +213,7 @@ positional fn undeclared(m: &Pir.Module, rows: [u32], symbol: u32) -> Undeclared
   if any(for one in (f.params.view(m.params.used()) else []) { one.secret or one.hides != 0 }) { return none }
   var made = Undeclared(takes = Promising.Plain(), gives = Promising.Plain())
   for k in 0..f.params.count {
-    let value = m.values.get(sat(i64(f.values.at) + k)) else { return none }
+    let value = m.values.get((i64(f.values.at) + k)) else { return none }
     made.takes = with_words(made.takes, value.type)
   }
   for one in (f.gives.view(m.outcomes.used()) else []) {
@@ -305,7 +305,7 @@ positional fn tell(p: &Sourcing.Program, name: [u8], found: Lastcheck.Finding) -
 // How many words a value of [type] is where a function takes or gives it.
 positional fn words_in(type: Pir.Type) -> u32 {
   let bytes: u32 = type.kind.bytes()
-  return sat(max(u32(type.lanes), 1) * (if bytes >= 32 then 4 else if bytes >= 16 then 2 else 1))
+  return (max(u32(type.lanes), 1) * (if bytes >= 32 then 4 else if bytes >= 16 then 2 else 1))
 }
 
 // Says to [maker] how many words the function [symbol] of the steps [m] takes and gives in all, for what is said next.
@@ -317,7 +317,7 @@ positional fn count_words(maker: &Promising.Maker, m: &Pir.Module, rows: [u32], 
   if f.values.count < f.params.count { return }
   var takes: u32 = 0
   for k in 0..f.params.count {
-    let value = m.values.get(sat(i64(f.values.at) + k)) else { return }
+    let value = m.values.get((i64(f.values.at) + k)) else { return }
     takes = sat(takes + words_in(value.type))
   }
   var gives: u32 = 0
@@ -438,7 +438,7 @@ positional fn holds(
   // Some encoders count from the stack pointer of the entry, others from a frame pointer under it.
   let above = cpu.frame_under
   for x in piece.told {
-    if x.mark == .buffer { maker.buffers(sat(-i64(x.number >> 32) - above), i64(x.number & 0xFFFFFFFF)) }
+    if x.mark == .buffer { maker.buffers((-i64(x.number >> 32) - above), i64(x.number & 0xFFFFFFFF)) }
     // The encoder of x86-64 has one byte for the number, and the last one stands for all behind it.
     if x.mark == .reaches and x.number < 253 { maker.names(x.at, wrap(u32(x.number))) }
     if x.mark == .hidden {

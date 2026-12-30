@@ -1,0 +1,46 @@
+// Beside `cases/stored-elsewhere-then-emptied.puck`: a function puts what the first run gave into another member. Though
+// it empties the member that it came from ahead of the last run, that memory is over once the function gives it back.
+module StoredElsewhereThenEmptied
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn stores_the_first(a: &Arenas.Arena, d: &Desk, do: fn() -> [u32]) {
+  d.other = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+}
+fn stored_elsewhere(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  stores_the_first(a = &a, d = &d, do = () { d.taken })
+  return d.other[0] else 1  // says E019
+}
+
+fn behind_an_early_return(a: &Arenas.Arena, d: &Desk, q: bool, do: fn() -> [u32]) {
+  if q { return }
+  d.other = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+}
+fn known(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  behind_an_early_return(a = &a, d = &d, q = false, do = () { d.taken })
+  return d.other[0] else 1  // says E019
+}
+
+fn gives_the_first(a: &Arenas.Arena, d: &Desk, do: fn() -> [u32]) -> [u32] {
+  let first = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+  return first
+}
+fn given(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  let v = gives_the_first(a = &a, d = &d, do = () { d.taken })
+  return v[0] else 1  // says E019
+}

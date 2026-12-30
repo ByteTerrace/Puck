@@ -8,10 +8,10 @@ pass most: graphics(screen) {
 pass vertices: graphics(screen) {
   vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
   fragment() -> color0 { (1, 1, 1, 1) }
-  draw 2147483648  // says R008 placeholder "`1..=2147483647`"
+  draw 2147483648  // says R008 "`1..=2147483647`"
 }
 pass instances: graphics(screen) {
   vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
   fragment() -> color0 { (1, 1, 1, 1) }
-  draw 3, instances = 2147483648  // says R008 placeholder "`1..=2147483647`"
+  draw 3, instances = 2147483648  // says R008 "`1..=2147483647`"
 }

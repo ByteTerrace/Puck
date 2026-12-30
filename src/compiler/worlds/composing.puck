@@ -30,6 +30,7 @@ import LayoutWriter
 import Layouts
 import Linked
 import Lists
+import Measures
 import Modimage
 import Memory
 import Pens
@@ -47,7 +48,6 @@ export enum Stop: u32 {
   room = 1             /// there was no more memory
   order = 2            /// the order is none, or does not go with the world, or an interface cannot be read
   wrong = 3            /// a mistake, which it has told
-  refused = 4          /// the state of the running plan does not go into the new one
 }
 
 /// What was composed.
@@ -58,11 +58,6 @@ export struct Composed {
   frame: [u8]          /// the program of the frame, if anything is drawn
   layouts: [Laid]      /// those that the plan names
   dropped: [u8]        /// what the state loses of the running plan, each name with its length in 16 bits
-  /// If it is refused: the number of the LAY code, what is said of it, the member, and the key that is missing there.
-  code: u32
-  said: [u8]
-  member: [u8]
-  key: [u8]
   about: [u8]          /// Where it stops for no mistake of the world, what was found amiss.
 }
 
@@ -70,7 +65,6 @@ export struct Composed {
 export struct Laid { name: [u8] text: [u8] bytes: u32 }
 
 // ---- What was made of the modules
-
 
 /// A part of the state that the passes of a module show: the member [member] of the module's own state, or of the
 /// module that the input [input] names. It lies at [offset] in what they read.
@@ -106,7 +100,7 @@ export struct Sheet {
   shown_bytes: u32     /// which is so many bytes.
   functions: [Modimage.Counted]   /// Those in the image for every processor.
   more: [Modimage.Counted]        /// Those in the other one, if that has code of its own.
-  counted: [Modimage.Counted]     /// All of them, as they are counted for every processor ([StackCounts]).
+  counted: [Modimage.Counted]     /// All of them, as they are counted for every processor.
   kept: u32                       /// For whoever keeps its steps, one more than their number there.
 }
 
@@ -137,48 +131,6 @@ positional fn functions(p: &Pens.Pen, items: [Modimage.Counted]) -> [Modimage.Co
       }))
   })
 }
-
-/// Writes or reads a sheet, for one that is cached.
-export positional fn pass_sheet(p: &Pens.Pen, it: &Sheet) {
-  it = Sheet(
-    name = p.string(it.name),
-    implements = p.string(it.implements),
-    binding = p.digest(it.binding),
-    raw = p.flag(it.raw),
-    uses = p.strings(it.uses),
-    state = p.long_text(it.state),
-    image = p.digest(it.image),
-    upper = p.digest(it.upper),
-    tick = p.word(it.tick),
-    begin = p.word(it.begin),
-    migrate = p.word(it.migrate),
-    migrated = p.long_text(it.migrated),
-    imports = p.list(items = it.imports, each = (i) {
-      Modimage.Import(kind = p.word(i.kind), binding = p.digest(i.binding), ordinal = p.word(i.ordinal))
-    }),
-    passes = p.list(items = it.passes, each = (s) {
-      Pass(
-        vertex = p.digest(s.vertex),
-        fragment = p.digest(s.fragment),
-        vertices = p.word(s.vertices),
-        instances = p.word(s.instances),
-        mode = p.word(s.mode),
-        blend = p.word(s.blend),
-        clear = p.list(items = s.clear, each = (lane) { p.word(lane) }),
-      )
-    }),
-    shown = p.list(items = it.shown, each = (f) {
-      Shown(input = p.word(f.input), member = p.word(f.member), offset = p.word(f.offset), bytes = p.word(f.bytes))
-    }),
-    shown_bytes = p.word(it.shown_bytes),
-    functions = functions(&p, it.functions),
-    more = functions(&p, it.more),
-    counted = functions(&p, it.counted),
-    kept = 0,
-  )
-}
-
-// ---- The work
 
 // What has a name in the world, and where in the arena it lies.
 struct Place { name: [u8] at: u32 }
@@ -350,21 +302,18 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
 // Tells that the declared interface [binding], which the module [by] imports, has no instance.
 positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
   let known = w.world.known
-  // An implementer can have the very bytes of what it implements, and says its name in them.
   var name: [u8] = ""
   for i in 0..length(known) {
     w.world.open(i)
-    if w.world.is_unreadable {
-      let unread: [u8] = known[i].name
-      w.halt(.order, w.supply.joined(["cannot read the interface of `", unread, "`"]))
-    }
+    let unread: [u8] = w.world.unreadable
+    if unread != "" { w.halt(.order, w.supply.joined(["cannot read the interface of `", unread, "`"])) }
     let one = &known[i]
     if one.bytes != "" and w.digest(one.bytes) == binding { name = one.face.module }
   }
   let could = stack(Lists.List([u8]))
   for i in 0..length(known) {
     let one = &known[i]
-    if one.name != name and one.face.module == name { w.supply.push(&could, one.name) }
+    if name != "" and one.implements == name { w.supply.push(&could, one.name) }
   }
   let first = could.used()[0] else {
     w.halt(.order, w.supply.joined(["`", by, "` needs interface `", name, "`"]))
@@ -502,8 +451,22 @@ const line: u64 = 64
 positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, count, draft, "", &w.supply.from)
+  // What no one has given yet is `none`, which need not be zeros: then the descriptor says what the members begin with.
+  if made.fault == .none {
+    let image = w.empty(made.text)
+    if length(image) != 0 { LayoutWriter.state(&made, count, draft, image, &w.supply.from) }
+  }
   if made.fault == .room { w.supply.mark_short() } else if made.fault != .none { w.halt(.wrong, "") }
   return made.text
+}
+
+// The bytes that a value of the layout [text] begins with where not all of them are zeros, or nothing.
+positional fn empty(w: &Work, text: [u8]) -> [u8] {
+  let opened = stack(Layouts.Layout)
+  let types: &[Layouts.Type] = w.supply.zeros(length(text) / 4)
+  if opened.open(types = types, text = text) != .none { return "" }
+  let image: &[u8] = w.supply.zeros(opened.bytes)
+  return if Layouts.begins_none(types = opened.types, text = opened.text, block = image) then image else ""
 }
 
 // ---- The world's own part
@@ -561,7 +524,36 @@ positional fn start(w: &Work, types: [Interfaces.Type], type: u32) -> [u8] {
   let of = types[type] else { return "" }
   let image: &[u8] = w.supply.zeros(of.bytes)
   Interfaces.write_value(image, of.parts, of.start)
+  w.elements(types, type, image)
   return image
+}
+
+// Puts what the elements of each array in [to], a value of the type [type], begin as: an array has no numbers of its
+// own, and `none` in one need not be zeros.
+positional fn elements(w: &Work, types: [Interfaces.Type], type: u32, to: &[u8]) depth 64 bound greatest(u32) {
+  let of = types[type] else { return }
+  if of.form == .array {
+    let element = types[of.of] else { return }
+    let one: &[u8] = w.supply.zeros(element.bytes)
+    Interfaces.write_value(one, element.parts, element.start)
+    w.elements(types, of.of, one)
+    if Views.is_zero(of = one) { return }
+    let stride = max(Measures.Extent(bytes = element.bytes, align = max(element.align, 1)).stride(), 1)
+    for k in 0..of.count {
+      let into = &to[sat(u64(k) * stride)..] else { return }
+      Views.copy(to = into, from = one) else { return }
+    }
+    return
+  }
+  if not Interfaces.is_record(of.form) { return }
+  for k in 0..length(of.members) {
+    let member = of.members[k].type
+    let held = types[member] else { continue }
+    if held.form != .array and not Interfaces.is_record(held.form) { continue }
+    let from = Interfaces.member_at(types, type, k)
+    let into = &to[from..from + held.bytes] else { continue }
+    w.elements(types, member, into)
+  }
 }
 
 // The world's own part under way: its members, and what the plan says of them. Until all members are there each place
@@ -602,23 +594,23 @@ positional fn furnish(w: &Work) {
     sat(one.offset += at)
     sat(one.players += at)
     w.enter_by(&o, &one, from.seats.used()[i].from else "")
-    sat(next += 1)
+    next += 1
   }
   for i in 0..o.ports.count {
     if let one = &o.ports.used()[i] { one.offset = all[next].at else 0 }
-    sat(next += 1)
+    next += 1
   }
   for i in 0..o.asks.count {
     if let one = &o.asks.used()[i] { one.offset = all[next].at else 0 }
-    sat(next += 1)
+    next += 1
   }
   for i in 0..o.answers.count {
     if let one = &o.answers.used()[i] { one.offset = all[next].at else 0 }
-    sat(next += 1)
+    next += 1
   }
   for i in 0..o.data.count {
     if let one = &o.data.used()[i] { one.offset = all[next].at else 0 }
-    sat(next += 1)
+    next += 1
   }
   w.plan.seats = o.seats.used()
   w.plan.ports = o.ports.used()
@@ -842,8 +834,10 @@ positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives
   let of = types[gives] else { return Drafts.Part() }
   let type = if of.form == .optional then of.of else gives
   let value = d.type(types, type)
-  let one = d.optional(tag, value, w.start(types, type), types[type].begins else false)
-  return if of.form == .optional then d.optional(tag, one, "", true) else one
+  let folds = Interfaces.none_of(types, type) != none
+  let one = d.optional(tag, value, w.start(types, type), types[type].begins else false, folds)
+  let twice = Interfaces.none_around(types, type, 2) != none
+  return if of.form == .optional then d.optional(tag, one, "", true, twice) else one
 }
 
 // Makes the optional struct of what a question says: the parameters of the function without who asks, and without the
@@ -871,7 +865,7 @@ positional fn question(
     let type = f.takes[own[k]] else Blueprints.none
     if let to = &image[members[k].at..] { Views.copy(to = to, from = w.start(types, type)) else { break } }
   }
-  return d.optional(tag, record, image, begins)
+  return d.optional(tag, record, image, begins, false)
 }
 
 // Finds where the parts of the state lie that others read.
@@ -974,9 +968,15 @@ positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
   let types: &[Layouts.Type] = w.supply.zeros(length(layout) / 4)
   let why = opened.open(types = types, text = layout)
   let at = opened.offset_of(member = member) else {
-    w.halt(.order, w.supply.joined([
-      "the ", w.supply.decimal(length(layout)), "-byte layout has no member ", w.supply.decimal(member),
-    ]))
+    w.halt(
+      .order,
+      w.supply.joined([
+        "the ",
+        w.supply.decimal(length(layout)),
+        "-byte layout has no member ",
+        w.supply.decimal(member)
+      ]),
+    )
     return 0
   }
   if why != .none { w.halt(.order, "cannot read the layout") }
@@ -1091,6 +1091,34 @@ positional fn arena(w: &Work, plan: &Blueprints.Plan) -> [u8] {
   return all
 }
 
+// Tells why the state of the running plan does not go into the new one: at the line that seats the module, or for what
+// the world holds itself at the export, or else at the name of the world. A field that the same source declares is shown.
+positional fn tell_refused(w: &Work, code: Said.Code, it: &Derivation.Derived) {
+  let c = &w.world
+  let instances = w.instances()
+  var at = c.own_name()
+  var module: [u8] = ""
+  // The blocks of a plan are the world's own and then those of the instances, so number 0 has no instance.
+  if let one = instances[wrap(it.block - 1)] {
+    at = c.name_span(one.at)
+    module = w.world.known[one.module].name else ""
+  } else if let shared = first(for e in c.world.exports.used() where e.name == it.field) {
+    at = c.name_span(shared.at)
+  }
+  if not w.refuse(code, at, "{a}\nhelp: {b}", [it.said, it.help]) or module == "" { return }
+  let tree = stack(c.tree)
+  for unit in c.parts(&tree, 0, .Module) {
+    if tree.declared(unit) != module { continue }
+    for block in c.parts(&tree, unit, .State) {
+      for field in c.parts(&tree, block, .Field) {
+        if tree.own_name(field, 0) != it.field { continue }
+        c.book.d = it.field
+        c.more(c.name_span(field), "\nplace: `{d}` is declared here")
+      }
+    }
+  }
+}
+
 // Derives the program that takes a state [before] to the plan, for a state from the arena [from].
 positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Blueprints.Migration {
   let derived = stack(Derivation.Derived)
@@ -1098,13 +1126,7 @@ positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Bluepr
   if not Derivation.derive(before = before, after = after, cuts = w.cuts, to = &derived, from = &w.supply.from) {
     w.supply.mark_short()
   }
-  if derived.refused != 0 and not w.is_stopped() {
-    w.halt(.refused, "")
-    w.to.code = derived.refused
-    w.to.said = derived.said
-    w.to.member = derived.member
-    w.to.key = derived.key
-  }
+  if let code = derived.refused { w.tell_refused(code, &derived) }
   w.to.dropped = derived.dropped.used()
   let program = stack(w.pen())
   let _ = program.word(derived.steps)
@@ -1138,7 +1160,7 @@ positional fn renamed(w: &Work) {
       let is_like = was.bytes != 0 and was.layout == (blocks[i + 1].layout else "")
       if kind != module and (not is_like or any(for m in w.world.known where m.name == kind)) { continue }
       if gone == Blueprints.none { gone = k }
-      sat(could += 1)
+      could += 1
     }
     let key = before[gone].key else { continue }
     if gone < length(taken) { taken[gone] = true }
@@ -1147,8 +1169,8 @@ positional fn renamed(w: &Work) {
       could,
       length(one.was) != 0,
       [
-        "Instance `{a}` may replace `{b}`\nnote: `{b}` loses state.\nhelp: Use `from {b}` to rename `{b}`.",
-        one.key, key
+        "Instance `{a}` may replace `{b}`\nnote: `{b}` loses state.\nhelp: Use `from {b}` to rename `{b}`.", one.key,
+        key
       ],
     )
   }
@@ -1172,8 +1194,8 @@ positional fn renamed(w: &Work) {
       gone.count,
       length(one.was) != 0,
       [
-        "Export `{a}` may replace `{b}`\nnote: `{b}` loses replies.\nhelp: Use `from {b}` to rename `{b}`.",
-        one.name, key
+        "Export `{a}` may replace `{b}`\nnote: `{b}` loses replies.\nhelp: Use `from {b}` to rename `{b}`.", one.name,
+        key
       ],
     )
   }
@@ -1264,9 +1286,9 @@ const page_digest: u64 = 16
 // The most bytes that the blocks of a plan get as their surroundings, and that the input of a tick takes.
 positional fn running(w: &Work, plan: &Blueprints.Plan) -> u64 {
   var all: u64 = least_input
-  for i in 1..length(plan.blocks) { sat(all += surroundings + 8 * length(plan.blocks[i].inputs)) }
-  for one in plan.seats { sat(all += seat_input + player_input * max(one.places, 1) + w.layout_of(one.layout).bytes) }
-  for one in plan.ports { sat(all += link_input + port_input + one.bytes) }
+  for i in 1..length(plan.blocks) { all += surroundings + 8 * length(plan.blocks[i].inputs) }
+  for one in plan.seats { all += seat_input + player_input * max(one.places, 1) + w.layout_of(one.layout).bytes }
+  for one in plan.ports { all += link_input + port_input + one.bytes }
   for one in plan.asks {
     sat(all += link_input)
     sat(all += sat(u64(one.places) * (answer_input + w.layout_of(one.answer).bytes)))

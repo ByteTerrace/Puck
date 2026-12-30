@@ -153,15 +153,15 @@ const said: [[u8]; Fault] = [
 export const deepest: u32 = 1024
 
 /// A place in a text of JSON, and what is allowed there.
-export struct Reader {
+export struct Reader without == {
   text: [u8]
   at: u64 = 0                 /// Where it goes on. Behind a fault it stays where it was.
   allows: Allows = .none
   most_deep: u32 in 0..=deepest = 64   /// How many lists and objects can stand in each other.
   most_long: u64 = Views.most          /// How many bytes [text] can have.
-  /// Room for the texts that have escapes in them. All others are shown where they lie in [text].
-  room: &[u8] = []
-  used: u64 = 0               /// How many bytes of [room] are taken.
+  /// Buffer for texts that have escapes in them. All others are shown where they lie in [text].
+  buffer: &[u8] = []
+  used: u64 = 0               /// How many bytes of [buffer] are taken.
   /// Room to compare the names of objects, two words for each name and for each object that is open at once. While it
   /// is empty that can be [most_names] of them. JsonRooms gives as much as it takes.
   names: &[u64] = []
@@ -297,7 +297,7 @@ positional fn in_next_line(text: [u8], at: u64) -> u64 {
   let block = text[at..][0..33] else { return 0 }
   if block[0] != ',' { return 0 }
   let others = positions(for b in block[1..33] where look_up(blanks, b & 15) != b)
-  return if others == 0 then 0 else sat(at + 1 + tzcnt(others))
+  return if others == 0 then 0 else (at + 1 + tzcnt(others))
 }
 
 // The same for what stands apart from the value before it, or is wrong, in what [closes] ends.
@@ -425,7 +425,7 @@ positional fn in_last(text: [u8], at: u64, is_wide: bool) -> Plain {
 }
 
 /// Reads the text that begins with the `"` at [at], which is no blank. One without escapes is shown where it lies, and
-/// any other is written into [Reader.room].
+/// any other is written into [Reader.buffer].
 export positional fn read_text(r: &Reader, at: u64) -> Text {
   let end = short_text(r.text, at)
   if end != 0 { return Text(text = r.text[at + 1..end] else "", end = end + 1) }
@@ -485,7 +485,7 @@ positional fn is_utf8(r: &Reader, own: [u8], from: u64) -> bool {
 positional fn with_escapes(r: &Reader, from: u64, first: u64) -> Text {
   let all = r.text
   let start = r.used
-  let to = &r.room[min(start, length(r.room))..]
+  let to = &r.buffer[min(start, length(r.buffer))..]
   var used: u64 = 0
   var part = from
   var at = first
@@ -521,7 +521,7 @@ export struct Escaped { scalar: u32 in 0..Utf8.scalar_end = 0 end: u64 = 0 }
 /// Reads the escape that begins with the `\` at [at].
 export positional fn escape(r: &Reader, at: u64) -> Escaped {
   let c = r.text[at + 1] else { return Escaped(end = stop(&r, .ended, length(r.text))) }
-  let behind = sat(at + 2)
+  let behind = (at + 2)
   if c != 'u' {
     let meant: u8 = match c {
       '"', '\\', '/' { c }
@@ -535,15 +535,15 @@ export positional fn escape(r: &Reader, at: u64) -> Escaped {
     return Escaped(scalar = meant, end = behind)
   }
   let first = four_digits(r.text, behind) else { return Escaped(end = stop(&r, .escape, at)) }
-  if not Utf8.is_surrogate(first) { return Escaped(scalar = first, end = sat(at + 6)) }
+  if not Utf8.is_surrogate(first) { return Escaped(scalar = first, end = (at + 6)) }
   // The first half has to be one, and the second one to follow.
   let mark = r.text[at + 6..at + 8] else ""
-  let second = four_digits(r.text, sat(at + 8)) else 0
+  let second = four_digits(r.text, (at + 8)) else 0
   if first >= Utf16.seconds or mark != "\\u" or second < Utf16.seconds or second >= Utf16.seconds_end {
-    if r.allows & .halves != .none { return Escaped(scalar = Utf8.replacement, end = sat(at + 6)) }
+    if r.allows & .halves != .none { return Escaped(scalar = Utf8.replacement, end = (at + 6)) }
     return Escaped(end = stop(&r, .surrogate, at))
   }
-  return Escaped(scalar = Utf16.joined(high = first, low = second), end = sat(at + 12))
+  return Escaped(scalar = Utf16.joined(high = first, low = second), end = (at + 12))
 }
 
 // A letter behind the slash, or a character by its number.
@@ -640,7 +640,7 @@ positional fn stops_in(word: u64) -> u64 {
 export positional fn past_word(r: &Reader, at: u64, word: u64, n: u32 in 1..=8) -> u64 {
   let eight = r.text[at..][0..8] else { return 0 }
   if (load(u64, eight) ^ word) << (64 - 8 * n) != 0 { return 0 }
-  return behind_colon(&r, sat(at + n))
+  return behind_colon(&r, (at + n))
 }
 
 // A name that is mostly the one that is expected.
@@ -655,14 +655,14 @@ workload(turn: u32 in 0..10) {
 export positional fn past_words(r: &Reader, at: u64, first: u64, last: u64, n: u32 in 9..=16) -> u64 {
   let all = r.text[at..][0..16] else { return 0 }
   if load(u64, all) != first or load(u64, all[n - 8..]) != last { return 0 }
-  return behind_colon(&r, sat(at + n))
+  return behind_colon(&r, (at + n))
 }
 
 /// Does that for one of any length, which begins with [first].
 export positional fn past_long(r: &Reader, at: u64, first: u64, front: [u8]) -> u64 {
   let eight = r.text[at..][0..8] else { return 0 }
   if load(u64, eight) != first or (r.text[at..at + length(front)] else "") != front { return 0 }
-  return behind_colon(&r, sat(at + length(front)))
+  return behind_colon(&r, (at + length(front)))
 }
 
 workload(seed: u64) {
@@ -709,11 +709,11 @@ export positional fn read_whole(r: &Reader, at: u64) -> Whole {
   if let eight = text[first..][0..8] {
     let word = load(u64, eight)
     let n = ByteWords.place_of(~AsciiWords.marks_of_digits(word) & ByteWords.eight_times(ByteWords.top))
-    let c = byte(&r, sat(first + n))
+    let c = byte(&r, (first + n))
     let is_plain = c != '.' and c | 0x20 != 'e' and (n == 1 or eight[0] != '0')
     if n > 0 and n < 8 and is_plain {
       let size = AsciiWords.eight_digits(AsciiWords.behind_zeros(word, n)) else 0
-      return Whole(size = size, is_negative = is_negative, end = sat(first + n))
+      return Whole(size = size, is_negative = is_negative, end = (first + n))
     }
   }
   var size: u64 = 0
@@ -1000,11 +1000,11 @@ positional fn marked(word: u64, number: u32) -> u64 { return (wrap(word * Multip
 /// table that is entered by a hash promises: names with the same hash can be made for any that is as fast.
 export fn each_twice(
   all: &[u64],
-  room: &[u64],
+  scratch: &[u64],
   is_before: fn(a: u32, b: u32) -> bool,
   twice: fn(a: u32, b: u32),
-) where length(all) <= length(room) {
-  Sorts.sort(items = all, room = room)
+) where length(all) <= length(scratch) {
+  Sorts.sort(items = all, scratch = scratch)
   var from: u64 = 0
   while from < length(all) bound Views.most {
     let top = all[from] & high_half
@@ -1013,7 +1013,11 @@ export fn each_twice(
     if end - from > 1 {
       let own = &all[from..end]
       // Those that are the same stay in the order of their numbers.
-      Sorts.sort(items = own, room = &room[from..end], less = (a, b) { is_before(a = wrap(u32(a)), b = wrap(u32(b))) })
+      Sorts.sort(
+        items = own,
+        scratch = &scratch[from..end],
+        less = (a, b) { is_before(a = wrap(u32(a)), b = wrap(u32(b))) },
+      )
       for i in 1..length(own) {
         let a: u32 = wrap(u32(own[i - 1]))
         let b: u32 = wrap(u32(own[i]))
@@ -1031,7 +1035,7 @@ example {
   var told: u32 = 0
   each_twice(
     all = all,
-    room = stack([u64; 5]),
+    scratch = stack([u64; 5]),
     is_before = (a, b) { (names[a] else 0) < (names[b] else 0) },
     twice = (a, b) { told = wrap(told * 100 + a * 10 + b) },
   )
@@ -1077,7 +1081,7 @@ positional fn end_object(r: &Reader, names: &Names) -> bool {
   var first = nowhere
   each_twice(
     all = own,
-    room = room,
+    scratch = room,
     is_before = (a, b) { is_said_before(name_at(r.text, a), name_at(r.text, b), r.allows) },
     twice = (_, b) { first = min(first, b) },
   )
@@ -1146,7 +1150,7 @@ positional fn last_in(to: &Lists.List(Entry(T)), memory: &[u64]) -> bool where T
   let room = &memory[half..half + length(all)]
   for i in 0..length(all) { words[i] = numbered(all[i].name, i) }
   var is_twice = false
-  each_twice(all = words, room = room, is_before = (a, b) { is_entry_before(all, a, b) }, twice = (_, _) {
+  each_twice(all = words, scratch = room, is_before = (a, b) { is_entry_before(all, a, b) }, twice = (_, _) {
     is_twice = true
   })
   if not is_twice { return true }
@@ -1272,8 +1276,8 @@ property(text: [u8], other: [u8], seed: u64) {
   let x = spelled(text, seed, &a)
   let from = if seed % 3 == 0 then other else if seed % 3 == 1 then text else text[0..length(text) / 2]
   let y = spelled(from, seed >> 7, &b)
-  let one = stack(Reader(text = x, room = stack([u8; 400])))
-  let two = stack(Reader(text = y, room = stack([u8; 400])))
+  let one = stack(Reader(text = x, buffer = stack([u8; 400])))
+  let two = stack(Reader(text = y, buffer = stack([u8; 400])))
   let own = one.read_text(0)
   let its = two.read_text(0)
   own.end == length(x) and its.end == length(y)
@@ -1450,7 +1454,7 @@ workload(n: u32 in 0..=20, seed: u64) {
 // The end of the value at [at] if that is short, and else of what of it can be shown.
 positional fn end_of(text: [u8], at: u64) -> u64 where result >= at {
   let c = text[at] else { return at }
-  if c == '"' { return max(sat(text_end(text, sat(at + 1)) + 1), at) }
+  if c == '"' { return max((text_end(text, (at + 1)) + 1), at) }
   if c == '{' or c == '[' { return at + 1 }
   let rest = text[at..]
   return at
@@ -1537,7 +1541,7 @@ example {
 ///
 /// It takes no memory of its own. Where the room is too short it goes on without writing, so [used] says how much room
 /// all of it takes, and a second time it fits.
-export struct Writer {
+export struct Writer without == {
   to: &[u8]
   used: u64 = 0                 /// How many bytes were written, with those that did not fit.
   /// How many blanks a value stands further in than the one around it, each on a line of its own, or 0 for all in one
@@ -1858,7 +1862,7 @@ property(text: [u8], n: u32 in 0..=80) {
   end == plain.used
   let own = plain.written() else { return not Utf8.valid(bytes = text) }
   if let there = w.to[0..end] { there == own }
-  let r = stack(Reader(text = own, room = stack([u8; 100])))
+  let r = stack(Reader(text = own, buffer = stack([u8; 100])))
   let back = r.read_text(0)
   back.end == end and back.text == text
 }
@@ -1983,11 +1987,11 @@ export positional fn next(of: &Items) -> bool {
   at = blanks_end(text, at + 1)
   if of.is_object {
     if (text[at] else 0) != '"' { return false }
-    let end = text_end(text, sat(at + 1))
+    let end = text_end(text, (at + 1))
     of.name = text[at + 1..end] else ""
-    at = blanks_end(text, sat(end + 1))
+    at = blanks_end(text, (end + 1))
     if (text[at] else 0) != ':' { return false }
-    at = blanks_end(text, sat(at + 1))
+    at = blanks_end(text, (at + 1))
   }
   if (text[at] else ']') == ']' { return false }
   of.value = Value(text = text, at = at)
@@ -2344,10 +2348,10 @@ workload(n: u32 in 0..=20, seed: u64) {
   written_as(look(own))
 }
 
-/// Returns the text that [v] is, or `none` if it is none, or none that is right, or if [room] is too short for one with
-/// escapes. Without these it is shown where it lies.
-export positional fn text_of(v: Value, room: &[u8]) -> [u8]? {
-  let r = stack(Reader(text = v.text, room = &room))
+/// Returns the text that [v] is, or `none` if it is none, or none that is right, or if [buffer] is too short for one
+/// with escapes. Without these it is shown where it lies.
+export positional fn text_of(v: Value, buffer: &[u8]) -> [u8]? {
+  let r = stack(Reader(text = v.text, buffer = &buffer))
   if kind(v) != .text { return none }
   let own = r.read_text(v.at)
   if own.end == 0 { return none }
@@ -2460,8 +2464,9 @@ workload(value: u32) { key_of(Texts.decimal(value, stack([u8; Texts.longest_numb
 /// A value with a name. A list of these is an object whose names nobody knows before.
 export struct Entry { name: [u8] value: T } where T in any
 
-/// A value that may be missing, of a type of which there is no `T?` as it holds views: nothing or one in [of]. In JSON
-/// it is that value or `null`, and a member of this type may be left out.
+/// An optional member for values that hold views. [of] contains zero or one value.
+///
+/// In JSON it is that value or `null`, and a member of this type may be left out.
 export struct Perhaps { of: [T] = [] } where T in any
 
 /// Returns the text of the member [name] of the object at [at], which says what the others are. It can stand anywhere
@@ -2630,31 +2635,103 @@ property(a: u32 in 0..Utf8.scalar_end, b: u32 in 0..Utf8.scalar_end) {
   is_name_before(x[0..one.length], y[0..other.length]) == is_before
 }
 
-/// Returns which of [count] things is number [nth] in the order of [is_before], or `none` if two are alike. It compares
-/// each with all others, since there is no room to sort them in.
-export positional fn next_of(count: u64, nth: u64, is_before: fn(a: u64, b: u64) -> bool) -> u64? where result < count {
-  for i in 0..count bound Views.most {
-    var before: u64 = 0
+/// So many names of one object are sorted. Of more, each place is found by a walk over all of them.
+export const most_sorted: u64 = 2048
+
+/// Returns which of [count] things is number [nth] in the order of [is_before], or `none` if two are alike. It is asked
+/// for each [nth] from 0 on, with what it gave for the one before as [last], and with the same [order]. Up to half as
+/// many things as [order] has places are sorted at the first of these, in one half of it with the other one as room,
+/// and two that are alike are told there. Of more, each call walks over all of them, and tells of two where their turn
+/// comes.
+export positional fn next_in_order(
+  order: &[u32],
+  count: u64,
+  nth: u64,
+  last: u64,
+  is_before: fn(a: u64, b: u64) -> bool,
+) -> u64? where result < count {
+  let half = length(order) / 2
+  if count > half {
+    var best: u64 = 0
+    var is_found = false
     var is_alone = true
-    for k in 0..count bound Views.most {
-      if is_before(a = k, b = i) {
-        before = before + 1
-      } else if k != i and not is_before(a = i, b = k) {
+    for i in 0..count bound Views.most {
+      if nth != 0 and not is_before(a = last, b = i) { continue }
+      if not is_found or is_before(a = i, b = best) {
+        best = i
+        is_found = true
+        is_alone = true
+      } else if not is_before(a = best, b = i) {
         is_alone = false
       }
     }
-    if not is_alone { return none }
-    if before == nth { return i }
+    if is_found and is_alone and best < count { return best }
+    return none
   }
-  return none
+  let places = &order[0..count]
+  if nth == 0 {
+    for i in 0..count { places[i] = wrap(u32(i)) }
+    Sorts.sort(items = places, scratch = &order[half..half + count], less = (a, b) { is_before(a = a, b = b) })
+    // Those that are alike stand beside each other now.
+    for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
+  }
+  let one = places[nth] else { return none }
+  if one >= count { return none }
+  return one
 }
 
-/// Returns the place in [all] of the entry whose name is number [nth] in the canonical order, or `none` if two have the
-/// same.
-export positional fn next_entry(all: [Entry(T)], nth: u64) -> u64? where T in any where result < length(all) {
-  return next_of(length(all), nth, (a, b) {
-    if a >= length(all) or b >= length(all) { false } else { is_name_before(all[a].name, all[b].name) }
-  })
+workload(n: u32 in 1..=20, seed: u64) {
+  let keys = stack([u64; 20])
+  for i in 0..n { keys[i] = hash(i, seed) }
+  next_in_order(stack([u32; 40]), n, 0, 0, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+}
+
+// The last two stand in the other order by their bytes in UTF-8.
+const tried_names: [[u8]; 6] = ["b", "a", "ab", "", "\u{10000}", "\u{E000}"]
+
+// Which of [names] is number [nth] in the canonical order, by a plain search, if no two are alike.
+positional fn searched(names: [[u8]], nth: u64) -> u64? {
+  return first_position(for one in names where count(for other in names where is_name_before(other, one)) == nth)
+}
+
+// Whether [next_in_order] with [order] gives what that search does, or `none` at some place if [is_twice].
+positional fn is_as_searched(names: [[u8]], order: &[u32], is_twice: bool) -> bool {
+  var last: u64 = 0
+  for nth in 0..length(names) {
+    let one = next_in_order(&order, length(names), nth, last, (a, b) {
+      if a >= length(names) or b >= length(names) { false } else { is_name_before(names[a], names[b]) }
+    }) else { return is_twice }
+    if not is_twice and one != (searched(names, nth) else length(names)) { return false }
+    last = one
+  }
+  return not is_twice
+}
+
+// Sorted, and by walks for want of places.
+property(picks: u32 in 0..7776, n: u32 in 0..=5) {
+  let names = stack([[u8]; 5])
+  var left = picks
+  for i in 0..5 {
+    names[i] = tried_names[left % 6]
+    left /= 6
+  }
+  let all = names[0..n]
+  let is_twice = any(for i in 0..length(all) { any(for k in 0..i { all[k] == all[i] }) })
+  is_as_searched(all, stack([u32; 10]), is_twice) and is_as_searched(all, stack([u32; 2]), is_twice)
+}
+
+example {
+  let order = stack([u32; 6])
+  // A name that is there twice behind the first one.
+  let twice: [[u8]] = ["a", "b", "b"]
+  is_as_searched(twice, order, true) and is_as_searched(twice, stack([u32; 2]), true)
+  next_in_order(order, 3, 0, 0, (a, b) {
+    if a >= 3 or b >= 3 { false } else { is_name_before(twice[a] else "", twice[b] else "") }
+  }) == none
+  is_as_searched([], order, false)
+  // UTF-16 has the scalar with four bytes of UTF-8 first.
+  let units: [[u8]] = ["\u{E000}", "\u{10000}"]
+  searched(units, 0) == 1 and is_as_searched(units, order, false)
 }
 
 /// Returns whether the digits of [a] come before those of [b] in the canonical order of names.
@@ -2665,8 +2742,9 @@ export positional fn is_number_before(a: T, b: T) -> bool where T in integer {
 
 example {
   let keys: [u32] = [10, 9, 1]
-  next_of(3, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 2
-  next_of(3, 2, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 1
+  let order = stack([u32; 6])
+  next_in_order(order, 3, 0, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 2
+  next_in_order(order, 3, 2, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 1
 }
 
 workload(a: u32, b: u32) { is_number_before(a, b) }
@@ -2762,7 +2840,7 @@ property(seed: u64, first: u32 in 0..=60, second: u32 in 0..=60) {
     at = sat(at + n)
     Texts.trimmed(text[begun..at] else "") == (values[found] else "")
     begun = at
-    found = sat(found + 1)
+    found = (found + 1)
   }
   found == 7
 }

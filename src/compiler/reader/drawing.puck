@@ -228,7 +228,7 @@ positional fn kernel_head(c: &Writing.Writer, f: &Modules.Function) {
   }
   if let own = &c.s.m.passes.used()[f.of_pass] {
     own.elements = n
-    own.words = sat(is.lanes * (is.kind.bytes() / 4))
+    own.words = (is.lanes * (is.kind.bytes() / 4))
   }
   param(&c, c.s.first(params), index_type(&c, n))
 }
@@ -507,7 +507,7 @@ export positional fn all(c: &Writing.Writer) {
       return
     }
     pass.first_word = clamp(words, 0, greatest(u32))
-    sat(words += u64(pass.elements) * pass.words)
+    words += u64(pass.elements) * pass.words
     var frame = pass.kernel != nowhere or pass.first_word != 0
     for own in stack([pass.kernel, pass.vertex, pass.fragment]) {
       if own != nowhere { bare_constants(&c, own) }
@@ -647,34 +647,36 @@ positional fn note(c: &Writing.Writer, from: Core.Step, member: u32, node: u32, 
   c.s.work.push(&read, Modules.Snapped(input = input, member = member, type = type))
 }
 
-// Whether [a] lies in front of [b]. The state has no input, and one more than none is 0.
-positional fn earlier(a: Modules.Snapped, b: Modules.Snapped) -> bool {
-  let x = wrap(a.input + 1)
-  let y = wrap(b.input + 1)
+// Whether [a] lies in front of [b]: by the places of their inputs, and then by the members.
+positional fn earlier(c: &Writing.Writer, a: Modules.Snapped, b: Modules.Snapped) -> bool {
+  let x = rank(&c, a.input)
+  let y = rank(&c, b.input)
   return x < y or (x == y and a.member < b.member)
 }
 
+// The state has no input and comes first.
+positional fn rank(c: &Writing.Writer, input: u32) -> u32 {
+  let own = c.s.m.inputs.get(input) else { return 0 }
+  return wrap(own.place + 1)
+}
+
 positional fn lay_out(c: &Writing.Writer, read: &Lists.List(Modules.Snapped)) {
-  // A module shows its passes a few dozen members at most, so each is put where it belongs one after the other.
-  for k in 1..max(read.count, 1) {
-    var at = k
-    while at > 0 bound greatest(u32) {
-      let one = read.get(at) else { break }
-      let before = read.get(at - 1) else { break }
-      if not earlier(one, before) { break }
-      let _ = read.set(index = at - 1, item = one)
-      let _ = read.set(index = at, item = before)
-      at -= 1
-    }
-  }
+  c.s.work.sort(items = read.used(), less = (a, b) { earlier(&c, a, b) })
   var offset: u64 = 0
   for one in read.used() {
     let row = c.s.row(one.type)
     let align: u64 = max(row.align, 4)
-    let at = sat(sat(offset + (align - 1)) / align * align)
-    offset = sat(at + row.bytes)
+    let at = ((offset + (align - 1)) / align * align)
+    offset = (at + row.bytes)
     if offset > greatest(u32) {
-      c.s.tell(.R013, c.s.node, "The shader snapshot exceeds 4294967295 bytes", "", "")
+      c.s.book.number = greatest(u32)
+      c.s.tell(
+        .R013,
+        c.s.node,
+        "The shader snapshot takes at least {a} bytes, and can take {number}\nnote: A shader reads it by offsets of 32 bits.\nhelp: Read fewer or smaller fields of the state in shaders.",
+        c.s.kept.decimal(offset),
+        "",
+      )
       return
     }
     var own = one

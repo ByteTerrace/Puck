@@ -19,6 +19,7 @@ source -> tree -> READER -> core -> PROVER -> facts -> CHECKS -> STEPS -> PIR ->
 | Passes | [`passes`](passes) | PIR | better PIR |
 | Targets | [`targets`](targets), [`native`](native), [`web`](web), [`shaders`](shaders) | PIR only | code |
 | Link | [`link`](link) | code | a program or a module of a running one |
+| Prices | [`prices`](prices) | linked code | what it takes on a processor, and whether a line with `=>` pays |
 | Tests | [`tests`](tests) | blocks | inputs for properties, and the smallest one that fails |
 | Worlds | [`worlds`](worlds) | world files | the plan of a node |
 | Whole | [`whole`](whole) | everything | the order of it all, the store, and the commands |
@@ -59,6 +60,24 @@ The order of memory is what PIR says, and not what one processor happens to do.
 
 A mistake is told where it is met, with a code, a place, a sentence and where possible a fix. What it is about is *broken*
 from there on, and nothing is told of what only follows from that. So one function can tell several mistakes.
+
+This holds across modules. A mistake takes the code of the functions that it breaks and of no others: constants of other
+modules still run what is whole, and what a whole function does with memory is still summed up for its callers. Of a
+function that lacks a part, or calls one that does, nobody knows that. The memory check says nothing of such a function
+and names it in one line.
+
+## Prices
+
+The price model runs linked machine code on a model of the pipelines of a processor ([`costs.puck`](prices/costs.puck),
+[`pipelines.puck`](prices/pipelines.puck)), with the times of [`cores.puck`](cores.puck). [`weighed.puck`](prices/weighed.puck)
+makes each side of a line with `=>` a function, passes and links it and has both priced
+([reference](../../spec/lang.md#what-the-arrow-changes)).
+
+## Lines with `=>`
+
+[`upholding.puck`](whole/upholding.puck) decides which lines hold and marks their functions.
+[`swaps.puck`](passes/swaps.puck) takes their right sides in front of the passes, where they pay.
+What came of that shows in the steps and the code that `puckc ask` shows ([what a program uses](../puckc/README.md#what-a-program-uses)).
 
 ## Tests
 

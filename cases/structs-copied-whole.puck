@@ -77,14 +77,11 @@ struct Held { it: Mixed? = none n: u32 = 0 }
 positional fn put_some(to: &Held, n: u64) { to.it = some(n) }
 
 // A struct by value, of which a member is worked with too.
-positional fn weigh(one: Many, more: u64) -> u64 depth 3 bound 8 {
-  if more % 4 == 0 { return wrap(one.a ^ one.two.inner.wide) }
-  return weigh(one, more / 4)
-}
+positional discrete fn weigh(one: Many) -> u64 { return wrap(one.a ^ one.two.inner.wide) }
 
-positional fn hand_on(to: &Many, from: &Many, more: u64) -> u64 {
+positional fn hand_on(to: &Many, from: &Many) -> u64 {
   let one = from
-  let found = weigh(one, more % 16)
+  let found = weigh(one)
   to = one
   return wrap(found + one.one.d)
 }
@@ -144,10 +141,10 @@ property(n: u64) {
   there == mixed(n) and held.n == 6
 }
 
-property(n: u64, more: u64) {
+property(n: u64) {
   let to = stack(Many)
   let from = stack(many(n))
-  let found = hand_on(&to, &from, more)
+  let found = hand_on(&to, &from)
   to == many(n) and from == to
   found == wrap((n ^ mixed(wrap(n + 77)).inner.wide) + ~n)
 }

@@ -7,7 +7,6 @@
 module WholePrograms
 import Decisions
 import Lists
-import Sheets
 import Supplies
 import WholeTypes
 
@@ -108,7 +107,7 @@ export struct Program {
   is_branching: bool                // Whether the turn that is drawn is one branch after the other, with calls in them.
   is_open: bool                     // Whether it calls functions with an open type,
   is_apart: bool                    // and whether these are in another module.
-  is_far: bool                      // Whether the example calls `all` through a function that calls itself.
+  is_far: bool                      // Whether the example calls `all` through a `discrete` function.
   variables: Lists.List(Variable)
   places: Lists.List(Place)
   changes: Lists.List(Change)
@@ -121,7 +120,7 @@ export struct Program {
   turns: [u32; 3]                   // The turn that each loop is in,
   around: u32                       // and the loop around the step that is drawn, or [no_loop].
   sum: u32
-  sheet: Sheets.Sheet
+  sheet: Lists.List(u8)
 }
 
 const most_held: u32 = 256
@@ -141,7 +140,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
   p.calls = Lists.List(memory = [])
   p.values = Lists.List(memory = [])
   p.cells = 0
-  p.sheet.begin(room)
+  p.sheet = Lists.List(memory = [])
   p.is_apart = open and p.drawn.is_so(60)
   p.is_far = not p.drawn.is_so(25)
   let is_even = p.is_turning and p.drawn.is_so(60)
@@ -751,8 +750,8 @@ positional fn write_open(p: &Program, front: [u8]) {
   for one in functions {
     let is_part = one.does == .handed or one.does == .traded or one.does == .picked_open
     if not is_done(&p, one.does, greatest(u32)) and not (is_deep and is_part) { continue }
-    p.sheet.put(front)
-    p.sheet.put(one.text)
+    p.room.push_all(&p.sheet, front)
+    p.room.push_all(&p.sheet, one.text)
   }
 }
 
@@ -772,14 +771,15 @@ const closed: [Open] = [
 ]
 
 // Writes [text] with [number] for each `#`.
-positional fn write_numbered(to: &Sheets.Sheet, text: [u8], number: u32) {
+positional fn write_numbered(p: &Program, text: [u8], number: u32) {
   var from: u64 = 0
   for i in 0..length(text) {
     if text[i] != '#' { continue }
-    to.count(text[from..i] else "", number)
+    p.room.push_all(&p.sheet, text[from..i] else "")
+    p.room.push_number(&p.sheet, number)
     from = i + 1
   }
-  to.put(text[from..])
+  p.room.push_all(&p.sheet, text[from..])
 }
 
 // Writes the functions of the struct [of] that the steps call.
@@ -787,22 +787,22 @@ positional fn write_closed(p: &Program, of: u32) {
   let one = p.changes.get(of) else Change()
   let is_by_value = is_done(&p, .changed, of) or is_done(&p, .twice, of) or is_done(&p, .often, of)
   if is_by_value {
-    write_numbered(&p.sheet, "fn change#(one: S#) -> S# {\n  var own = one\n  own", of)
+    write_numbered(&p, "fn change#(one: S#) -> S# {\n  var own = one\n  own", of)
     write_path(&p, WholeTypes.Type(sort = .whole, of = of), one.at, one.type)
-    p.sheet.put(" = ")
+    p.room.push_all(&p.sheet, " = ")
     write_cells(&p, one.type, one.value)
-    p.sheet.put("\n  return own\n}\n")
+    p.room.push_all(&p.sheet, "\n  return own\n}\n")
   }
   if is_done(&p, .changed_in, of) {
-    write_numbered(&p.sheet, "fn change_in#(one: &S#) { one", of)
+    write_numbered(&p, "fn change_in#(one: &S#) { one", of)
     write_path(&p, WholeTypes.Type(sort = .whole, of = of), one.at, one.type)
-    p.sheet.put(" = ")
+    p.room.push_all(&p.sheet, " = ")
     write_cells(&p, one.type, one.value)
-    p.sheet.put(" }\n")
+    p.room.push_all(&p.sheet, " }\n")
   }
   let is_parted = is_done(&p, .parted, of)
   for each in closed {
-    if is_done(&p, each.does, of) or (is_parted and each.does == .passed) { write_numbered(&p.sheet, each.text, of) }
+    if is_done(&p, each.does, of) or (is_parted and each.does == .passed) { write_numbered(&p, each.text, of) }
   }
 }
 
@@ -821,7 +821,8 @@ positional fn write_path(p: &Program, from: WholeTypes.Type, at: u32, to: WholeT
     for i in 0..length(members) {
       let cells = p.types.cells_of(members[i])
       if left < cells {
-        p.sheet.count(".m", wrap(u32(i)))
+        p.room.push_all(&p.sheet, ".m")
+        p.room.push_number(&p.sheet, i)
         type = members[i]
         break
       }
@@ -837,10 +838,12 @@ positional fn write_place(p: &Program, at: u32, type: WholeTypes.Type) {
   let one = p.variables.get(number) else Variable()
   let behind = sat(at - one.at)
   let cells = max(one.cells, 1)
-  p.sheet.count("v", number)
+  p.room.push_all(&p.sheet, "v")
+  p.room.push_number(&p.sheet, number)
   if one.rows != 0 {
-    p.sheet.count("[", behind / cells)
-    p.sheet.put("]")
+    p.room.push_all(&p.sheet, "[")
+    p.room.push_number(&p.sheet, behind / cells)
+    p.room.push_all(&p.sheet, "]")
   }
   write_path(&p, WholeTypes.Type(sort = .whole, of = one.of), behind % cells, type)
 }
@@ -850,40 +853,48 @@ positional fn write_steps(p: &Program, first: u32, end: u32, level: u32 in 0..=2
   var at = first
   while at < end bound 4096 {
     let one = p.steps.get(at) else { return }
-    for _ in 0..=level { p.sheet.put("  ") }
+    for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
     if level < 2 and one.does == .repeated {
       let is_asked = any(for it in p.steps.used() where it.asks == .turn and it.loop == level)
-      if is_asked { p.sheet.count("for i", level) } else { p.sheet.put("for _") }
-      p.sheet.count(" in 0..", max(one.times, 1))
-      p.sheet.put(" {\n")
+      if is_asked {
+        p.room.push_all(&p.sheet, "for i")
+        p.room.push_number(&p.sheet, level)
+      } else {
+        p.room.push_all(&p.sheet, "for _")
+      }
+      p.room.push_all(&p.sheet, " in 0..")
+      p.room.push_number(&p.sheet, max(one.times, 1))
+      p.room.push_all(&p.sheet, " {\n")
       write_steps(&p, at + 1, one.end, level + 1)
-      for _ in 0..=level { p.sheet.put("  ") }
-      p.sheet.put("}")
+      for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
+      p.room.push_all(&p.sheet, "}")
     } else if level < 2 and one.does == .divided {
-      p.sheet.put("if ")
+      p.room.push_all(&p.sheet, "if ")
       write_question(&p, one)
-      p.sheet.put(" {\n")
+      p.room.push_all(&p.sheet, " {\n")
       write_steps(&p, at + 1, one.middle, level + 1)
-      for _ in 0..=level { p.sheet.put("  ") }
-      p.sheet.put("} else {\n")
+      for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
+      p.room.push_all(&p.sheet, "} else {\n")
       write_steps(&p, one.middle, one.end, level + 1)
-      for _ in 0..=level { p.sheet.put("  ") }
-      p.sheet.put("}")
+      for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
+      p.room.push_all(&p.sheet, "}")
     } else {
       write_step(&p, one)
     }
-    p.sheet.put("\n")
+    p.room.push_all(&p.sheet, "\n")
     at = max(one.end, at + 1) else { return }
   }
 }
 
 positional fn write_question(p: &Program, one: Step) {
   if one.asks != .turn {
-    p.sheet.put(if one.asks == .d then "d" else "c")
+    p.room.push_all(&p.sheet, if one.asks == .d then "d" else "c")
     return
   }
-  p.sheet.count("i", one.loop)
-  p.sheet.count(" == ", one.when)
+  p.room.push_all(&p.sheet, "i")
+  p.room.push_number(&p.sheet, one.loop)
+  p.room.push_all(&p.sheet, " == ")
+  p.room.push_number(&p.sheet, one.when)
 }
 
 // How each step is spelled. In it `A`, `B` and `C` are the places of the step, `R` is its variable with rows, `T` how
@@ -928,23 +939,26 @@ positional fn write_step(p: &Program, one: Step) {
   let whole = one.type
   if one.does == .put {
     write_place(&p, one.a, one.type)
-    p.sheet.put(" = ")
+    p.room.push_all(&p.sheet, " = ")
     write_cells(&p, one.type, one.value)
     return
   }
   if one.does == .members or one.does == .shifted {
     write_place(&p, one.a, whole)
-    p.sheet.count(" = S", one.of)
-    p.sheet.put("(")
+    p.room.push_all(&p.sheet, " = S")
+    p.room.push_number(&p.sheet, one.of)
+    p.room.push_all(&p.sheet, "(")
     for i in 0..length(p.types.members_of(one.of)) {
-      p.sheet.count(if i == 0 then "m" else ", m", wrap(u32(i)))
-      p.sheet.put(" = ")
+      p.room.push_all(&p.sheet, if i == 0 then "m" else ", m")
+      p.room.push_number(&p.sheet, i)
+      p.room.push_all(&p.sheet, " = ")
       let own: u32 = wrap(u32(i))
       let is_other = one.does == .members and i < 32 and (one.k >> i) & 1 == 1
       write_place(&p, if is_other then one.c else one.b, whole)
-      p.sheet.count(".m", if one.does == .shifted then beside(&p, one, own) else own)
+      p.room.push_all(&p.sheet, ".m")
+      p.room.push_number(&p.sheet, if one.does == .shifted then beside(&p, one, own) else own)
     }
-    p.sheet.put(")")
+    p.room.push_all(&p.sheet, ")")
     return
   }
   let text = (first(for it in spellings where it.does == one.does) else Spelling(does = .copied, text = "")).text
@@ -952,27 +966,28 @@ positional fn write_step(p: &Program, one: Step) {
     let c = text[i]
     let is_in_word = i > 0 and text[i - 1] != ' ' and text[i - 1] != '&'
     if c == '#' {
-      p.sheet.count("", one.of)
+      p.room.push_number(&p.sheet, one.of)
     } else if c == '~' {
-      p.sheet.count("", one.end)
+      p.room.push_number(&p.sheet, one.end)
     } else if c == 'E' {
-      p.sheet.put(if one.times >= 2 then "break" else "continue")
+      p.room.push_all(&p.sheet, if one.times >= 2 then "break" else "continue")
     } else if c == '@' {
-      if p.is_apart { p.sheet.put("Rows.") }
+      if p.is_apart { p.room.push_all(&p.sheet, "Rows.") }
     } else if is_in_word or c < 'A' or c > 'Z' {
-      p.sheet.put(text[i..=i])
+      p.room.push_all(&p.sheet, text[i..=i])
     } else if c == 'A' or c == 'B' or c == 'C' {
       write_place(&p, if c == 'A' then one.a else if c == 'B' then one.b else one.c, whole)
     } else if c == 'D' {
       write_place(&p, one.c, WholeTypes.Type(sort = .whole, of = (p.variables.get(one.l) else Variable()).of))
     } else if c == 'R' or c == 'P' {
-      p.sheet.count("v", if c == 'R' then one.row else one.l)
+      p.room.push_all(&p.sheet, "v")
+      p.room.push_number(&p.sheet, if c == 'R' then one.row else one.l)
     } else if c == 'Q' {
       write_question(&p, one)
     } else {
       let number = if c == 'T' then one.times else if c == 'L' then one.l else one.k
       let is_argument = number == by_argument and (c == 'T' or one.does == .wrapped)
-      if is_argument { p.sheet.put("k") } else { p.sheet.count("", number) }
+      if is_argument { p.room.push_all(&p.sheet, "k") } else { p.room.push_number(&p.sheet, number) }
     }
   }
 }
@@ -988,35 +1003,46 @@ positional fn write_side(p: &Program, side: Side, call: Call, number: u32, after
     let type = WholeTypes.Type(sort = .whole, of = one.of)
     let rows = if after and one.is_left then 0 else max(one.rows, 1)
     for row in 0..rows {
-      p.sheet.count(if after then ", is" else if v == 0 and row == 0 then "v" else ", v", v)
-      if one.rows != 0 { p.sheet.count("_", row) }
-      p.sheet.put(if after then "" else "_in")
-      p.sheet.put(if side == .parameters then ": " else " = ")
+      p.room.push_all(&p.sheet, if after then ", is" else if v == 0 and row == 0 then "v" else ", v")
+      p.room.push_number(&p.sheet, v)
+      if one.rows != 0 {
+        p.room.push_all(&p.sheet, "_")
+        p.room.push_number(&p.sheet, row)
+      }
+      p.room.push_all(&p.sheet, if after then "" else "_in")
+      p.room.push_all(&p.sheet, if side == .parameters then ": " else " = ")
       let is_lent = one.comes_lent and not after
-      if is_lent { p.sheet.put("&") }
+      if is_lent { p.room.push_all(&p.sheet, "&") }
       if side == .names {
-        p.sheet.count(if after then "is" else "v", v)
-        if one.rows != 0 { p.sheet.count("_", row) }
-        p.sheet.put(if after then "" else "_in")
+        p.room.push_all(&p.sheet, if after then "is" else "v")
+        p.room.push_number(&p.sheet, v)
+        if one.rows != 0 {
+          p.room.push_all(&p.sheet, "_")
+          p.room.push_number(&p.sheet, row)
+        }
+        p.room.push_all(&p.sheet, if after then "" else "_in")
       } else if side == .parameters {
         p.types.write_name(&p.sheet, type)
       } else if is_lent {
-        p.sheet.count("at", number)
-        p.sheet.count("_", v)
+        p.room.push_all(&p.sheet, "at")
+        p.room.push_number(&p.sheet, number)
+        p.room.push_all(&p.sheet, "_")
+        p.room.push_number(&p.sheet, v)
       } else {
         write_cells(&p, type, sat((if after then call.after else call.before) + row_at(one, row)))
       }
     }
     if v + 1 == p.variables.count and not after {
       if side == .names {
-        p.sheet.put(", c = c, d = d, k = k")
+        p.room.push_all(&p.sheet, ", c = c, d = d, k = k")
         continue
       }
-      p.sheet.put(if side == .parameters then ", c: bool, d: bool, k: u32 in 0..4" else ", c = ")
+      p.room.push_all(&p.sheet, if side == .parameters then ", c: bool, d: bool, k: u32 in 0..4" else ", c = ")
       if side == .arguments {
-        p.sheet.put(if call.c then "true, d = " else "false, d = ")
-        p.sheet.put(if call.d then "true" else "false")
-        p.sheet.count(", k = ", call.k)
+        p.room.push_all(&p.sheet, if call.c then "true, d = " else "false, d = ")
+        p.room.push_all(&p.sheet, if call.d then "true" else "false")
+        p.room.push_all(&p.sheet, ", k = ")
+        p.room.push_number(&p.sheet, call.k)
       }
     }
   }
@@ -1034,110 +1060,129 @@ positional fn write_checks(p: &Program, v: u32, row: u32, at: u32, type: WholeTy
     return
   }
   let whole = WholeTypes.Type(sort = .whole, of = variable.of)
-  p.sheet.count("  if v", v)
+  p.room.push_all(&p.sheet, "  if v")
+  p.room.push_number(&p.sheet, v)
   if variable.rows != 0 {
-    p.sheet.count("[", row)
-    p.sheet.put("]")
+    p.room.push_all(&p.sheet, "[")
+    p.room.push_number(&p.sheet, row)
+    p.room.push_all(&p.sheet, "]")
   }
   write_path(&p, whole, at, type)
-  p.sheet.count(" != is", v)
-  if variable.rows != 0 { p.sheet.count("_", row) }
+  p.room.push_all(&p.sheet, " != is")
+  p.room.push_number(&p.sheet, v)
+  if variable.rows != 0 {
+    p.room.push_all(&p.sheet, "_")
+    p.room.push_number(&p.sheet, row)
+  }
   write_path(&p, whole, at, type)
-  p.sheet.count(" { bad = bad | ", 1u32 << min(v, 15))
-  p.sheet.put(" }\n")
+  p.room.push_all(&p.sheet, " { bad = bad | ")
+  p.room.push_number(&p.sheet, 1u32 << min(v, 15))
+  p.room.push_all(&p.sheet, " }\n")
 }
 
-// Writes a function that calls itself once and then `all`. The compiler does not take such a one into the example, where
-// it would work out a part of the answer from the literals and leave no code to try.
+// Writes a `discrete` function that calls `all`. The compiler does not take such a one into the example, where it
+// would work out a part of the answer from the literals and leave no code to try.
 positional fn write_far(p: &Program) {
-  p.sheet.put("fn far(")
+  p.room.push_all(&p.sheet, "discrete fn far(")
   write_side(&p, .parameters, Call(), 0, false)
   write_side(&p, .parameters, Call(), 0, true)
-  p.sheet.put(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return far(")
+  p.room.push_all(&p.sheet, ") -> u32 {\n  return all(")
   write_side(&p, .names, Call(), 0, false)
   write_side(&p, .names, Call(), 0, true)
-  p.sheet.put(", deep = deep - 1) }\n  return all(")
-  write_side(&p, .names, Call(), 0, false)
-  write_side(&p, .names, Call(), 0, true)
-  p.sheet.put(")\n}\n")
+  p.room.push_all(&p.sheet, ")\n}\n")
 }
 
 positional fn write(p: &Program) {
   if p.is_apart {
-    p.sheet.put("/// Functions that leave the type open.\nmodule Rows\n")
+    p.room.push_all(&p.sheet, "/// Functions that leave the type open.\nmodule Rows\n")
     write_open(&p, "export ")
-    p.sheet.put("\n")
+    p.room.push_all(&p.sheet, "\n")
   }
-  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
-  if p.is_apart { p.sheet.put("import Rows\n") } else { write_open(&p, "") }
+  p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
+  if p.is_apart { p.room.push_all(&p.sheet, "import Rows\n") } else { write_open(&p, "") }
   p.types.write_types(&p.sheet)
   for k in 0..p.types.shapes.count { write_closed(&p, k) }
-  p.sheet.put("fn all(")
+  p.room.push_all(&p.sheet, "fn all(")
   write_side(&p, .parameters, Call(), 0, false)
   write_side(&p, .parameters, Call(), 0, true)
-  p.sheet.put(") -> u32 {\n")
+  p.room.push_all(&p.sheet, ") -> u32 {\n")
   for v in 0..p.variables.count {
     let one = p.variables.get(v) else Variable()
-    p.sheet.count(if one.is_lent then "  let v" else "  var v", v)
+    p.room.push_all(&p.sheet, if one.is_lent then "  let v" else "  var v")
+    p.room.push_number(&p.sheet, v)
     if one.is_lent {
-      p.sheet.put(if one.rows == 0 then " = stack(S" else " = stack([S")
-      p.sheet.count("", one.of)
-      if one.rows != 0 { p.sheet.count("; ", one.rows) }
-      p.sheet.put(if one.rows == 0 then ")\n" else "])\n")
+      p.room.push_all(&p.sheet, if one.rows == 0 then " = stack(S" else " = stack([S")
+      p.room.push_number(&p.sheet, one.of)
+      if one.rows != 0 {
+        p.room.push_all(&p.sheet, "; ")
+        p.room.push_number(&p.sheet, one.rows)
+      }
+      p.room.push_all(&p.sheet, if one.rows == 0 then ")\n" else "])\n")
     } else {
-      p.sheet.count(" = v", v)
-      p.sheet.put("_in\n")
+      p.room.push_all(&p.sheet, " = v")
+      p.room.push_number(&p.sheet, v)
+      p.room.push_all(&p.sheet, "_in\n")
     }
     if not one.is_lent { continue }
     for row in 0..max(one.rows, 1) {
-      p.sheet.count("  v", v)
+      p.room.push_all(&p.sheet, "  v")
+      p.room.push_number(&p.sheet, v)
       if one.rows != 0 {
-        p.sheet.count("[", row)
-        p.sheet.put("]")
+        p.room.push_all(&p.sheet, "[")
+        p.room.push_number(&p.sheet, row)
+        p.room.push_all(&p.sheet, "]")
       }
-      p.sheet.count(" = v", v)
-      if one.rows != 0 { p.sheet.count("_", row) }
-      p.sheet.put("_in\n")
+      p.room.push_all(&p.sheet, " = v")
+      p.room.push_number(&p.sheet, v)
+      if one.rows != 0 {
+        p.room.push_all(&p.sheet, "_")
+        p.room.push_number(&p.sheet, row)
+      }
+      p.room.push_all(&p.sheet, "_in\n")
     }
   }
   if is_done(&p, .wrapped, greatest(u32)) {
-    p.sheet.put("  var u: u32 = 0\n")
+    p.room.push_all(&p.sheet, "  var u: u32 = 0\n")
   } else {
-    p.sheet.put("  let u: u32 = 0\n")
+    p.room.push_all(&p.sheet, "  let u: u32 = 0\n")
   }
   write_steps(&p, 0, p.steps.count, 0)
-  p.sheet.put("  var bad: u32 = 0\n")
+  p.room.push_all(&p.sheet, "  var bad: u32 = 0\n")
   for v in 0..p.variables.count {
     let one = p.variables.get(v) else Variable()
     if one.is_left { continue }
     for row in 0..max(one.rows, 1) { write_checks(&p, v, row, 0, WholeTypes.Type(sort = .whole, of = one.of)) }
   }
-  p.sheet.put("  return wrap(bad * 256 + u)\n}\n")
+  p.room.push_all(&p.sheet, "  return wrap(bad * 256 + u)\n}\n")
   if p.is_far { write_far(&p) }
-  p.sheet.put("\nexample {\n")
+  p.room.push_all(&p.sheet, "\nexample {\n")
   for number in 0..p.calls.count {
     let call = p.calls.get(number) else Call()
     for v in 0..p.variables.count {
       let one = p.variables.get(v) else Variable()
       if not one.comes_lent { continue }
       for part in 0..2 {
-        p.sheet.count(if part == 0 then "  let at" else "  at", number)
-        p.sheet.count("_", v)
+        p.room.push_all(&p.sheet, if part == 0 then "  let at" else "  at")
+        p.room.push_number(&p.sheet, number)
+        p.room.push_all(&p.sheet, "_")
+        p.room.push_number(&p.sheet, v)
         if part == 0 {
-          p.sheet.count(" = stack(S", one.of)
-          p.sheet.put(")\n")
+          p.room.push_all(&p.sheet, " = stack(S")
+          p.room.push_number(&p.sheet, one.of)
+          p.room.push_all(&p.sheet, ")\n")
         } else {
-          p.sheet.put(" = ")
+          p.room.push_all(&p.sheet, " = ")
           write_cells(&p, WholeTypes.Type(sort = .whole, of = one.of), sat(call.before + one.at))
-          p.sheet.put("\n")
+          p.room.push_all(&p.sheet, "\n")
         }
       }
     }
-    p.sheet.put(if p.is_far then "  far(" else "  all(")
+    p.room.push_all(&p.sheet, if p.is_far then "  far(" else "  all(")
     write_side(&p, .arguments, call, number, false)
     write_side(&p, .arguments, call, number, true)
-    p.sheet.count(if p.is_far then ", deep = 1) == " else ") == ", call.sum)
-    p.sheet.put("\n")
+    p.room.push_all(&p.sheet, ") == ")
+    p.room.push_number(&p.sheet, call.sum)
+    p.room.push_all(&p.sheet, "\n")
   }
-  p.sheet.put("}\n")
+  p.room.push_all(&p.sheet, "}\n")
 }

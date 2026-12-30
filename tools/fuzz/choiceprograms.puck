@@ -8,7 +8,6 @@
 module ChoicePrograms
 import Decisions
 import Lists
-import Sheets
 import SplitMix64
 import Supplies
 import WideNumbers
@@ -90,7 +89,7 @@ export struct Program {
   count: u32 in 0..=most_row
   held: [u32; 1024]                 // and what each node gave.
   desk: WideNumbers.Desk
-  sheet: Sheets.Sheet
+  sheet: Lists.List(u8)
 }
 
 // ---- Numbers. Each lies in 64 bits, with its sign carried on if it has one.
@@ -406,13 +405,18 @@ positional fn draw_whole(p: &Program) -> u32 {
 // ---- Writing
 
 positional fn put_name(p: &Program, at: u32) {
-  if at == p.lent { p.sheet.count("own", p.lent_as) } else { p.sheet.put(names[at] else "k") }
+  if at == p.lent {
+    p.room.push_all(&p.sheet, "own")
+    p.room.push_number(&p.sheet, p.lent_as)
+  } else {
+    p.room.push_all(&p.sheet, names[at] else "k")
+  }
 }
 
 positional fn put_wide(p: &Program, type: WideNumbers.Type, a: u64) {
   let all = stack([u32; 8])
   spread(all, type, a)
-  WideNumbers.write(&p.sheet, all, type)
+  WideNumbers.write(&p.room, &p.sheet, all, type)
 }
 
 positional fn spell_part(p: &Program, at: u32, level: u32 in 0..=20) depth 42 - level - level bound 100000 {
@@ -423,9 +427,9 @@ positional fn spell_part(p: &Program, at: u32, level: u32 in 0..=20) depth 42 - 
       or one.does == .fitted
       or one.does == .smaller
       or one.does == .greater
-  if not is_whole { p.sheet.put("(") }
+  if not is_whole { p.room.push_all(&p.sheet, "(") }
   spell(&p, at, level)
-  if not is_whole { p.sheet.put(")") }
+  if not is_whole { p.room.push_all(&p.sheet, ")") }
 }
 
 positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level - level bound 100000 {
@@ -434,50 +438,50 @@ positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level
   let to = &p.sheet
   match one.does {
     name { put_name(&p, one.a) }
-    constant { to.count("", one.k) }
+    constant { p.room.push_number(&to, one.k) }
     sum, difference, product {
       spell_part(&p, one.a, level + 1)
       p.is_front = false
-      to.put(if one.does == .sum then " + " else if one.does == .difference then " - " else " * ")
+      p.room.push_all(&to, if one.does == .sum then " + " else if one.does == .difference then " - " else " * ")
       spell_part(&p, one.b, level + 1)
     }
     smaller, greater {
       p.is_front = false
-      to.put(if one.does == .smaller then "min(" else "max(")
+      p.room.push_all(&to, if one.does == .smaller then "min(" else "max(")
       spell(&p, one.a, level + 1)
-      to.put(", ")
+      p.room.push_all(&to, ", ")
       spell(&p, one.b, level + 1)
-      to.put(")")
+      p.room.push_all(&to, ")")
     }
     opposite {
       p.is_front = false
-      to.put("-")
+      p.room.push_all(&to, "-")
       spell_part(&p, one.a, level + 1)
     }
     quotient {
       spell_part(&p, one.a, level + 1)
-      to.put(" / ")
+      p.room.push_all(&to, " / ")
       put_name(&p, one.b)
     }
     element {
-      to.put("v[")
+      p.room.push_all(&to, "v[")
       put_name(&p, one.a)
-      to.put("]")
+      p.room.push_all(&to, "]")
     }
     fitted {
-      WideNumbers.write_name(&to, "", one.type)
-      to.put("(")
+      WideNumbers.write_name(&p.room, &to, "", one.type)
+      p.room.push_all(&to, "(")
       put_name(&p, one.a)
-      to.put(")")
+      p.room.push_all(&to, ")")
     }
     choice {
       let is_match = one.is_match != p.flips
       // Statements run in front of all of the expression, so nothing of it may stand before them.
       let is_front = p.is_front and is_match
       if is_match {
-        to.put("match ")
+        p.room.push_all(&to, "match ")
         put_name(&p, one.a)
-        to.put(" {")
+        p.room.push_all(&to, " {")
       }
       for i in one.first..one.end {
         let way = p.ways.get(i) else { break }
@@ -485,64 +489,74 @@ positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level
         p.is_front = is_front
         if is_match {
           if is_last {
-            to.put(" else {")
+            p.room.push_all(&to, " else {")
           } else {
-            to.count(" ", way.from)
-            if way.to != way.from { to.count(", ", way.to) }
-            to.put(" {")
+            p.room.push_all(&to, " ")
+            p.room.push_number(&to, way.from)
+            if way.to != way.from {
+              p.room.push_all(&to, ", ")
+              p.room.push_number(&to, way.to)
+            }
+            p.room.push_all(&to, " {")
           }
           let was = p.lent
           let was_as = p.lent_as
           if way.lent != nowhere and was == nowhere and is_front {
-            to.count("\n let own", i)
-            to.put(" = ")
+            p.room.push_all(&to, "\n let own")
+            p.room.push_number(&to, i)
+            p.room.push_all(&to, " = ")
             put_name(&p, way.lent)
-            to.put("\n")
+            p.room.push_all(&to, "\n")
             p.lent = way.lent
             p.lent_as = i
           }
-          to.put(" ")
+          p.room.push_all(&to, " ")
           p.is_front = is_front and node(&p, way.gives).does == .choice
           spell(&p, way.gives, level + 1)
           p.lent = was
           p.lent_as = was_as
-          to.put(" }")
+          p.room.push_all(&to, " }")
         } else {
           if not is_last {
-            to.put(if i == one.first then "if " else " else if ")
+            p.room.push_all(&to, if i == one.first then "if " else " else if ")
             put_name(&p, one.a)
-            to.count(" == ", way.from)
+            p.room.push_all(&to, " == ")
+            p.room.push_number(&to, way.from)
             if way.to != way.from {
-              to.put(" or ")
+              p.room.push_all(&to, " or ")
               put_name(&p, one.a)
-              to.count(" == ", way.to)
+              p.room.push_all(&to, " == ")
+              p.room.push_number(&to, way.to)
             }
-            to.put(" then ")
+            p.room.push_all(&to, " then ")
           } else {
-            to.put(" else ")
+            p.room.push_all(&to, " else ")
           }
           let is_choice = node(&p, way.gives).does == .choice
           if is_choice { spell_part(&p, way.gives, level + 1) } else { spell(&p, way.gives, level + 1) }
         }
       }
       p.is_front = false
-      if is_match { to.put(" }") }
+      if is_match { p.room.push_all(&to, " }") }
     }
   }
 }
 
 positional fn put_params(p: &Program) {
   let to = &p.sheet
-  to.put("(")
+  p.room.push_all(&to, "(")
   for i in 0..params {
     let at = (p.turn + i) % params
-    to.put(names[at])
-    WideNumbers.write_name(&to, ": ", p.types[at])
-    to.put(", ")
+    p.room.push_all(&to, names[at])
+    WideNumbers.write_name(&p.room, &to, ": ", p.types[at])
+    p.room.push_all(&to, ", ")
   }
-  WideNumbers.write_name(&to, "v: [", p.row)
-  if p.row_length != 0 { to.count("; ", p.row_length) }
-  to.put("]")
+  WideNumbers.write_name(&p.room, &to, "v: [", p.row)
+  if p.row_length != 0 {
+    p.room.push_all(&to, "; ")
+    p.room.push_number(&to, p.row_length)
+  }
+  p.room.push_all(&to, "]")
 }
 
 positional fn write_one(p: &Program, name: [u8], whole: u32, can_fail: bool) {
@@ -550,41 +564,45 @@ positional fn write_one(p: &Program, name: [u8], whole: u32, can_fail: bool) {
   let is_choice = node(&p, whole).does == .choice
   // An `if` needs brackets in front of an `else`, and a `match` may have them.
   let has_brackets = is_choice and p.form != .low and (node(&p, whole).is_match == p.flips or p.form == .asked)
-  to.put(name)
+  p.room.push_all(&to, name)
   put_params(&p)
   if p.form == .asked {
-    to.put(") -> bool {\n  return ")
+    p.room.push_all(&to, ") -> bool {\n  return ")
   } else {
-    WideNumbers.write_name(&to, ") -> ", p.result)
-    to.put(" {\n  ")
-    if p.form == .named { WideNumbers.write_name(&to, "let all: ", p.result) } else { to.put("return ") }
-    if p.form == .named { to.put(" = ") }
+    WideNumbers.write_name(&p.room, &to, ") -> ", p.result)
+    p.room.push_all(&to, " {\n  ")
+    if p.form == .named {
+      WideNumbers.write_name(&p.room, &to, "let all: ", p.result)
+    } else {
+      p.room.push_all(&to, "return ")
+    }
+    if p.form == .named { p.room.push_all(&to, " = ") }
   }
-  if p.form == .low { to.put("wrap(") }
-  if has_brackets { to.put("(") }
+  if p.form == .low { p.room.push_all(&to, "wrap(") }
+  if has_brackets { p.room.push_all(&to, "(") }
   p.is_front = true
   spell(&p, whole, 0)
-  if has_brackets { to.put(")") }
-  if p.form == .low { to.put(")") }
+  if has_brackets { p.room.push_all(&to, ")") }
+  if p.form == .low { p.room.push_all(&to, ")") }
   if p.form == .asked {
-    to.put(" < ")
-    to.put(names[p.other] else "a")
+    p.room.push_all(&to, " < ")
+    p.room.push_all(&to, names[p.other] else "a")
   }
-  if can_fail { to.put(if p.form == .named then " else { return 77 }" else " else 77") }
-  if p.form == .named { to.put("\n  return all") }
-  to.put("\n}\n")
+  if can_fail { p.room.push_all(&to, if p.form == .named then " else { return 77 }" else " else 77") }
+  if p.form == .named { p.room.push_all(&to, "\n  return all") }
+  p.room.push_all(&to, "\n}\n")
 }
 
 positional fn put_handed(p: &Program) {
-  p.sheet.put("(")
+  p.room.push_all(&p.sheet, "(")
   for i in 0..params {
     let name = names[(p.turn + i) % params]
-    p.sheet.put(name)
-    p.sheet.put(" = ")
-    p.sheet.put(name)
-    p.sheet.put(", ")
+    p.room.push_all(&p.sheet, name)
+    p.room.push_all(&p.sheet, " = ")
+    p.room.push_all(&p.sheet, name)
+    p.room.push_all(&p.sheet, ", ")
   }
-  p.sheet.put("v = v")
+  p.room.push_all(&p.sheet, "v = v")
 }
 
 // ---- The model
@@ -697,7 +715,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.nodes = Lists.List(memory = [])
   p.ways = Lists.List(memory = [])
   p.lent = nowhere
-  p.sheet.begin(room)
+  p.sheet = Lists.List(memory = [])
   let sort = p.drawn.below(20)
   let type = draw_type(&p)
   p.form = if sort < 11 then .returned else if sort < 16 then .named else if sort < 18 then .low else .asked
@@ -736,24 +754,26 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     // The low bits are of a type, which nothing but numbers does not have.
     if not is_typed(&p, whole, 0) { whole = joined(&p, .sum, whole, draw_name(&p)) }
   }
-  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n\n")
+  p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n\n")
   p.flips = false
   write_one(&p, "fn one", whole, can_fail)
   p.flips = true
   write_one(&p, "fn two", whole, can_fail)
-  p.sheet.put("fn far")
+  p.room.push_all(&p.sheet, "discrete fn far")
   put_params(&p)
-  p.sheet.put(", is_two: bool, deep: u32 in 0..2) -> ")
-  if p.form == .asked { p.sheet.put("bool") } else { WideNumbers.write_name(&p.sheet, "", p.result) }
-  p.sheet.put(" depth deep + 1 {\n  if deep > 0 { return far")
+  p.room.push_all(&p.sheet, ", is_two: bool) -> ")
+  if p.form == .asked {
+    p.room.push_all(&p.sheet, "bool")
+  } else {
+    WideNumbers.write_name(&p.room, &p.sheet, "", p.result)
+  }
+  p.room.push_all(&p.sheet, " {\n  return if is_two then two")
   put_handed(&p)
-  p.sheet.put(", is_two = is_two, deep = deep - 1) }\n  return if is_two then two")
+  p.room.push_all(&p.sheet, ") else one")
   put_handed(&p)
-  p.sheet.put(") else one")
-  put_handed(&p)
-  p.sheet.put(")\n}\n\nexample {\n")
+  p.room.push_all(&p.sheet, ")\n}\n\nexample {\n")
   for _ in 0..12 { draw_call(&p, min(whole, most_nodes - 1), is_exact) }
-  p.sheet.put("}\n")
+  p.room.push_all(&p.sheet, "}\n")
 }
 
 // Whether a name stands in the node [at], other than one to choose by.
@@ -821,28 +841,30 @@ positional fn draw_call(p: &Program, whole: u32 in 0..most_nodes, is_exact: bool
     answer[0] = 77
   }
   for call in 0..2 {
-    p.sheet.put(if p.is_far then "  far(" else if call == 0 then "  one(" else "  two(")
+    p.room.push_all(&p.sheet, if p.is_far then "  far(" else if call == 0 then "  one(" else "  two(")
     for k in 0..params {
       let i = (p.turn + k) % params
-      p.sheet.put(names[i])
-      p.sheet.put(" = ")
+      p.room.push_all(&p.sheet, names[i])
+      p.room.push_all(&p.sheet, " = ")
       put_wide(&p, p.types[i], p.given[i])
-      p.sheet.put(", ")
+      p.room.push_all(&p.sheet, ", ")
     }
-    p.sheet.put("v = [")
+    p.room.push_all(&p.sheet, "v = [")
     for i in 0..p.count {
-      if i != 0 { p.sheet.put(", ") }
+      if i != 0 { p.room.push_all(&p.sheet, ", ") }
       put_wide(&p, p.row, p.elements[i])
     }
-    p.sheet.put("]")
-    if p.is_far { p.sheet.put(if call == 0 then ", is_two = false, deep = 1" else ", is_two = true, deep = 1") }
-    p.sheet.put(") == ")
-    if p.form == .asked {
-      p.sheet.put(if is_less then "true" else "false")
-    } else {
-      WideNumbers.write(&p.sheet, answer, p.result)
+    p.room.push_all(&p.sheet, "]")
+    if p.is_far {
+      p.room.push_all(&p.sheet, if call == 0 then ", is_two = false" else ", is_two = true")
     }
-    p.sheet.put("\n")
+    p.room.push_all(&p.sheet, ") == ")
+    if p.form == .asked {
+      p.room.push_all(&p.sheet, if is_less then "true" else "false")
+    } else {
+      WideNumbers.write(&p.room, &p.sheet, answer, p.result)
+    }
+    p.room.push_all(&p.sheet, "\n")
   }
   p.drawn.close(group)
 }

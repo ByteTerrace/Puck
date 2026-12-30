@@ -1,7 +1,7 @@
 module Main
 struct Car { floor: u32 = 0 }
 state { cars: [Car; 2] n: u32 = 0 }
-// says E018 "Nothing starts script `ride`" "as in `cars[i].ride(...)`"
+// says E018 "Nothing starts script `ride`" "Nothing starts script `ride`"
 script ride(car: &Car) {
   car.floor = 1
   wait 2

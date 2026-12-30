@@ -1,0 +1,6 @@
+# What `several-cores.puck` holds, played on one core, on two and on four.
+world shared
+seed 7
+
+6    holds shared a728298c485b5f3711de878ac7691bcd
+6    end

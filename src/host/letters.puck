@@ -1,0 +1,100 @@
+/// What one thread has to say to another: it puts letters into a [Box], so whoever does long work can look meanwhile
+/// whether something came. The module is raw because threads share the box by its address.
+raw module Letters
+import Arenas
+import Os
+import Pages
+import Views
+
+/// What a letter is about.
+export enum Sort: u8 { message = 0 closed = 1 tried = 2 bell = 3 }
+
+/// A message, or what another thread has to say. It lies at the start of an arena of its own, which whoever [take]s it
+/// closes.
+export struct Letter { arena: Arenas.Arena body: &[u8] next: u64 sort: Sort }
+
+/// The letters that nobody took yet, in the order in which they came. It stays where it is as long as threads know it.
+export struct Box {
+  by: ptr      // The [Pages.System] that letters come from.
+  lock: u32
+  first: u64
+  last: u64
+  bell: u32    // Counts what was put into it.
+}
+
+/// Opens [box], which is empty, with memory from [by].
+export positional fn open(box: &Box, by: &Pages.System) { box.by = address(by) }
+
+positional fn lock(box: &Box) {
+  while atomic_exchange(u32, address(box.lock), 1) != 0 unbounded { Os.sleep_ms(milliseconds = 0) }
+}
+positional fn unlock(box: &Box) { let _ = atomic_exchange(u32, address(box.lock), 0) }
+
+positional fn letter_at(at: u64) -> &[Letter] where length(result) == 1 {
+  return view_from_pointer(&[Letter], ptr(at), 1)
+}
+
+// A letter with room for [bytes], or 0 if the system gives no memory.
+positional fn blank(box: &Box, sort: Sort, bytes: u64) -> u64 {
+  let at = u64(Arenas.root(by = &Pages.System(box.by), first = bytes + 65536 else bytes, bytes = size(Letter)))
+  if at == 0 { return 0 }
+  let one = &letter_at(at)[0]
+  one.sort = sort
+  let room = alloc([u8; bytes], &one.arena.source) else {
+    one.arena.close()
+    return 0
+  }
+  one.body = room
+  return at
+}
+
+positional fn put(box: &Box, at: u64) {
+  if at == 0 { return }
+  lock(&box)
+  if box.last == 0 { box.first = at } else { letter_at(box.last)[0].next = at }
+  box.last = at
+  unlock(&box)
+  let _ = atomic_add(u32, address(box.bell), 1)
+  Os.wake(at = address(box.bell), count = greatest(u32))
+}
+
+/// Puts [text] into [box] as a letter of the sort [sort]. Any thread may do this.
+export positional fn post(box: &Box, sort: Sort, text: [u8]) {
+  let at = blank(&box, sort, length(text))
+  if at == 0 { return }
+  Views.copy(to = &letter_at(at)[0].body, from = text) else { return }
+  put(&box, at)
+}
+
+/// The next letter, which stays where it is, or nothing.
+export positional fn next(box: &Box) -> [Letter] where length(result) <= 1 {
+  lock(&box)
+  let at = box.first
+  unlock(&box)
+  return view_from_pointer([Letter], ptr(at), if at == 0 then 0 else 1)
+}
+
+/// Takes the next letter out of [box] and returns its address for [read] and [drop], or 0.
+export positional fn take(box: &Box) -> u64 {
+  lock(&box)
+  let at = box.first
+  if at != 0 {
+    box.first = letter_at(at)[0].next
+    if box.first == 0 { box.last = 0 }
+  }
+  unlock(&box)
+  return at
+}
+
+/// The letter that [take] gave.
+export positional fn read(at: u64) -> &[Letter] where length(result) == 1 { return letter_at(at) }
+
+/// Gives back what [take] gave.
+export positional fn drop(at: u64) { letter_at(at)[0].arena.close() }
+
+/// Waits until there is a letter, for at most [timeout] ns.
+export positional fn wait(box: &Box, timeout: u64) {
+  let heard = atomic_add(u32, address(box.bell), 0)
+  if length(next(&box)) != 0 { return }
+  let _ = Os.wait_u32(at = address(box.bell), expected = heard, timeout = timeout)
+}

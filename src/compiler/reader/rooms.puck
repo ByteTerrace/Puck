@@ -11,7 +11,7 @@ import Modules
 import Naming
 import Opens
 import Operators
-import Relied
+import StandIns
 import Subjects
 import Types
 import Typing
@@ -38,16 +38,16 @@ export positional fn can_begin(c: &Writing.Writer, type: u32, node: u32, around:
 }
 
 /// The same for what a source of memory gives, which is all zeros.
-export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32) -> bool {
+export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32, name: [u8]) -> bool {
   let row = c.s.row(type)
   if row.traits & .has_zero != .none and row.traits & .peopled == .none { return true }
   if row.is.form == .open {
     c.s.tell(
       .T049,
       node,
-      "`room` fills elements with zeros, which `{a}` may exclude\nhelp: Use `where {a} in zeroed`.",
+      "`{b}` fills elements with zeros, which `{a}` may exclude\nhelp: Use `where {a} in zeroed`.",
       c.s.text(row.is.name),
-      "",
+      name,
     )
     return false
   }
@@ -56,11 +56,10 @@ export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32) -
   c.s.tell(
     .A003,
     node,
-    if could
-        then "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Use `{c}?` to start with `none`."
-        else "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Allow zero in each member.",
+    if could then "{a} excludes zero\nnote: `{b}` fills with zeros.\nhelp: Use `{c}?` to start with `none`."
+        else "{a} excludes zero\nnote: `{b}` fills with zeros.\nhelp: Allow zero in each member.",
     c.s.kept.joined(["`", c.s.book.c, "`"]),
-    "",
+    name,
   )
   return false
 }
@@ -69,25 +68,25 @@ export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32) -
 export positional fn can_erase(c: &Writing.Writer, type: u32) -> bool { return erases(&c, type) else false }
 
 positional fn erases(c: &Writing.Writer, type: u32) -> bool depth Writing.most_nested bound greatest(u32) {
-  let is = c.s.row(type).is
-  if is.form == .plain { return (is.kind.is_integer() or is.kind == .bool) and is.low == 0 }
+  let row = c.s.row(type)
+  let is = row.is
+  if is.form == .plain { return (is.kind.is_integer() or is.kind == .bool) and row.traits & .has_zero != .none }
   if is.form == .open { return is.marks & (.zeroed | .number) == .zeroed }
   if is.form == .array { return erases(&c, is.of) else false }
   // Zeros have to be a value of the struct: whoever reads it again learns what its `where` says.
-  return is.form == .record and c.s.row(type).traits & .has_zero != .none
+  return is.form == .record
+      and row.traits & .has_zero != .none
       and all(for one in c.s.parts(type) { erases(&c, one.type) else false })
 }
 
 /// Whether [found], which stands at [node], is a source of memory that can be asked. If not, it is told.
-export positional fn is_source(c: &Writing.Writer, found: Writing.Found, node: u32) -> bool {
-  let is = c.s.row(found.type).is
-  let is_one = is.form == .record and c.s.text(is.name) == Relied.source and c.s.text(is.home) == Relied.memory
-  if found.is == .place and found.writes and is_one { return true }
+export positional fn is_source(c: &Writing.Writer, found: Writing.Found, node: u32, name: [u8]) -> bool {
+  if found.is == .place and found.writes and Naming.is_source_type(&c, found.type) { return true }
   c.s.tell(
     .T001,
     node,
-    "`room` needs a `&Memory.Source`\nhelp: Pass the source member, as in `&arena.source`.\nplaceholder: {}.source",
-    "",
+    "`{a}` needs a `&Memory.Source`\nhelp: Pass the source member, as in `&arena.source`.\nplaceholder: {}.source",
+    name,
     "",
   )
   return false
@@ -143,8 +142,7 @@ export positional fn no_type_there(c: &Writing.Writer, node: u32, one: u32) -> W
   c.s.tell(
     .T001,
     if one == nowhere then node else one,
-    if name == "size" then "`size` needs a type or a value in memory"
-        else "`{a}` needs a type here, as in `{a}(u32)`",
+    if name == "size" then "`size` needs a type or a value in memory" else "`{a}` needs a type here, as in `{a}(u32)`",
     name,
     "",
   )
@@ -194,13 +192,7 @@ export positional fn no_script(c: &Writing.Writer, node: u32) {
 
 /// Tells that [node] is no number that an arm can take.
 export positional fn no_arm_number(c: &Writing.Writer, node: u32) {
-  c.s.tell(
-    .T030,
-    node,
-    "`{}` is not a constant integer\nhelp: Use a constant or test the condition with `if`.",
-    "",
-    "",
-  )
+  c.s.tell(.T030, node, "`{}` is not a constant integer\nhelp: Use a constant or test the condition with `if`.", "", "")
 }
 
 /// Tells that the variant [name] holds nothing, for which [node] gives a value or a name.
@@ -215,21 +207,20 @@ export positional fn holds_nothing(c: &Writing.Writer, node: u32, name: [u8]) {
   )
 }
 
-/// Tells that the variant [node] needs one value without a name, which [args] do not give.
-export positional fn payload(c: &Writing.Writer, node: u32, args: u32) {
+/// Tells that the variant [node] needs one value of [type] without a name, which [args] do not give.
+export positional fn payload(c: &Writing.Writer, node: u32, args: u32, type: u32) {
   if args == nowhere or c.s.count(args) == 0 {
+    c.s.book.c = StandIns.value(&c.s, type)
     c.s.tell(
-      .T039, node, "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}(0)", "", ""
+      .T039,
+      node,
+      "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}({c})",
+      "",
+      "",
     )
     return
   }
-  c.s.tell(
-    .T039,
-    args,
-    "A variant takes one unnamed value\nhelp: Use a struct to group several values.",
-    "",
-    "",
-  )
+  c.s.tell(.T039, args, "A variant takes one unnamed value\nhelp: Use a struct to group several values.", "", "")
 }
 
 /// Whether a variant of the enum [type] has the number [number].

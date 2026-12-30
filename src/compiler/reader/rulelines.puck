@@ -16,10 +16,11 @@
 ///
 /// The block is a constant with a line of text for each rule, in which each name is the one letter that [Rules.read]
 /// knows it by. It is text and no list of terms, since a compiler that is made by an older one can number its
-/// operations another way. The words mean the same to both.
+/// operations another way. The words mean the same to both. A compiler reads its own rules from the text while it is
+/// compiled, with its own numbers (`RuleTerms`).
 ///
-/// Each line is read by itself, so it costs as much as the block is long, but for the order, which takes a few steps for
-/// each two of the at most 64 parts of its sides.
+/// Each line is read by itself, so it costs as much as the block is long, but for the order, which takes a few steps
+/// for each two of the at most 64 parts of its sides.
 module RuleLines
 import Desks
 import Edges
@@ -81,7 +82,7 @@ struct Row { node: u32 of: Given size: u32 }
 
 // ---- Mistakes
 
-/// Why a block of `rules` or a line of it is none.
+// Why a block of `rules` or a line of it is none.
 enum Unruly: u8 {
   elsewhere = 0
   none_there = 1
@@ -133,7 +134,7 @@ positional fn wrong(s: &Subjects.Subject, node: u32, why: Unruly, a: [u8], b: [u
       "The left side of a rule is an operation\nnote: A name or a number alone stands in all code.\nhelp: Write what is done with it, as in `x + 0`."
     }
     too_long {
-      "This side has {a} names, numbers and operations, and a rule has room for 64\nhelp: Make two rules of it."
+      "This side has more than {a} names, numbers and operations, which is all that a rule has room for\nhelp: Make two rules of it."
     }
     too_turned {
       "The left side has {a} operators whose operands can trade places, and a rule can have 6\nnote: Both orders of each are tried.\nhelp: Make two rules of it."
@@ -225,7 +226,9 @@ positional fn named(s: &Subjects.Subject, node: u32) -> &[Named]? {
       is_right = false
     }
     let whole = s.tree.node(at)
-    let is_constant = any(for token in whole.first..max(whole.first, whole.end) { s.tree.tokens.text(token) == "const" })
+    let is_constant = any(for token in whole.first..max(whole.first, whole.end) {
+      s.tree.tokens.text(token) == "const"
+    })
     all[k] = Named(text = text, letter = 0, is_constant = is_constant)
     let first = text[0] else 0
     if length(text) == 1 and is_letter(first, all[k].is_constant) { all[k].letter = first }
@@ -331,7 +334,7 @@ positional fn side(s: &Subjects.Subject, l: &Line, node: u32, side: Side) -> Giv
   let rows = l.rows[u8(side)].used()
   if length(rows) > Rules.most {
     // One that goes too deep to be read is one of these too.
-    if s.book.mistakes.count == told { wrong(&s, node, .too_long, s.work.decimal(length(rows)), "") }
+    if s.book.mistakes.count == told { wrong(&s, node, .too_long, s.work.decimal(Rules.most), "") }
     return none
   }
   if found.sort == .broken { return none }
@@ -422,12 +425,12 @@ positional fn joined(l: &Line, a: Given, b: Given) -> Given? {
 }
 
 // Notes what the condition [node] says of types for all that comes after it.
-positional fn note(s: &Subjects.Subject, l: &Line, node: u32) depth Desks.most_nested bound greatest(u32) {
+positional fn note(s: &Subjects.Subject, l: &Line, node: u32) depth Rules.most bound greatest(u32) {
   let at = ungrouped(&s, node)
   let kind = s.kind(at)
   if kind == .Binary and s.own(at) == "and" {
-    note(&s, &l, s.part(at, 0)) else { return }
-    note(&s, &l, s.part(at, 1)) else { return }
+    note(&s, &l, s.part(at, 0))
+    note(&s, &l, s.part(at, 1))
     return
   }
   if kind == .Binary and s.own(at) == "==" {
@@ -461,11 +464,18 @@ positional fn asked(s: &Subjects.Subject, l: &Line, node: u32, word: [u8]) -> u3
 
 // ---- What an expression gives
 
+// The walks of a side call each other. [given] goes no further than the first of its names, numbers and operations that
+// is one too many for a rule ([Rules.most]), so no more are open at once than [given] and [gives] of each up to that
+// one, and no walk of a side that was read through goes deeper than it has of them.
+const most_walking: u32 = 2 * Rules.most + 2
+
 // Goes through [node], and tells the first thing in it that no rule can say.
-positional fn given(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth Desks.most_nested bound greatest(u32) {
+positional fn given(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth most_walking bound greatest(u32) {
   let at = ungrouped(&s, node)
   let rows = &l.rows[u8(l.side)]
   let nth = s.work.put(&rows, Row(node = at, of = Given(sort = .number), size = 1))
+  // That the side is too long, [side] tells.
+  if rows.count > Rules.most { return none }
   let found = gives(&s, &l, at) else { return none }
   let row = &rows.used()[nth] else { return none }
   row.of = found
@@ -473,7 +483,7 @@ positional fn given(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth D
   return found
 }
 
-positional fn gives(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth Desks.most_nested bound greatest(u32) {
+positional fn gives(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth most_walking bound greatest(u32) {
   let kind = s.kind(node)
   if kind == .Name { return name(&s, &l, node) }
   let word = if kind == .Binary then s.own(node) else s.word(node, 0)
@@ -900,13 +910,12 @@ positional fn nearer(s: &Subjects.Subject, left: [RuleOrder.Part], right: [RuleO
 }
 
 // Whether two expressions are written the same, but for the parentheses around them.
-positional fn is_written(s: &Subjects.Subject, a: u32, b: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+positional fn is_written(s: &Subjects.Subject, a: u32, b: u32) -> bool depth Rules.most bound greatest(u32) {
   let x = ungrouped(&s, a)
   let y = ungrouped(&s, b)
   if s.kind(x) != s.kind(y) or s.own(x) != s.own(y) or s.count(x) != s.count(y) { return false }
   for k in 0..s.count(x) {
-    let is_same = is_written(&s, s.part(x, k), s.part(y, k)) else false
-    if not is_same { return false }
+    if not is_written(&s, s.part(x, k), s.part(y, k)) { return false }
   }
   return true
 }
@@ -949,7 +958,7 @@ positional fn says(
   one: u32,
   other: u32,
   below: bool,
-) -> bool depth Desks.most_nested bound greatest(u32) {
+) -> bool depth Rules.most bound greatest(u32) {
   if asks == nowhere { return false }
   let at = ungrouped(&s, asks)
   if s.kind(at) != .Binary { return false }
@@ -957,19 +966,16 @@ positional fn says(
   let first = s.part(at, 0)
   let second = s.part(at, 1)
   if sign == "and" {
-    let is_first = says(&s, first, one, other, below) else false
-    return is_first or (says(&s, second, one, other, below) else false)
+    return says(&s, first, one, other, below) or says(&s, second, one, other, below)
   }
   for turn in 0..2 {
     let left = if turn == 0 then first else second
     let right = if turn == 0 then second else first
-    let is_one = is_written(&s, left, one) else false
-    if not is_one { continue }
+    if not is_written(&s, left, one) { continue }
     let less = if turn == 0 then "<" else ">"
     let least = if turn == 0 then ">=" else "<="
     if other != nowhere {
-      let is_other = is_written(&s, right, other) else false
-      if is_other and sign == (if below then less else least) { return true }
+      if is_written(&s, right, other) and sign == (if below then less else least) { return true }
       continue
     }
     let end = literal(&s, right) else { continue }

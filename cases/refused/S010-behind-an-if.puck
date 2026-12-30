@@ -1,4 +1,5 @@
 module Chosen
+// says R011
 fn found(v: [u32], k: u32) -> u32? { return if k < 5 then v[k] else none }
 fn f(v: [u32], k: u32) -> u32 {
   // says S010 fix "around the one value that it is for"

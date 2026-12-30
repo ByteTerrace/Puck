@@ -27,6 +27,7 @@ import Secrets
 import Supplies
 import Texts
 import Uuids
+import Views
 
 /// Why something did not work, as far as a caller can do something about it.
 export enum Why {
@@ -61,11 +62,23 @@ export struct Base {
   ahead: i64                         /// How many seconds the clock of the services is ahead of that of the machine.
   agent: [u8]                        /// What requests say of who sends them.
   spare: Lists.List(u64)             // The addresses of jobs that were closed.
-  word: u32                          // The lock: 0 free, 1 taken, 2 taken and others wait.
+  word: u32                          // The lock: [unlocked], [taken] or [awaited].
   file: [u8]                         /// Where grants are kept that last longer than the program, or nothing.
   is_open_file: bool                 /// Whether that file may be unsealed, where the system seals nothing.
   turns: u32                         // Counts what happens to grants, for those who wait for one.
 }
+
+// What the lock of a base holds: nobody has it, one has it, or one has it and others wait.
+const unlocked = 0
+const taken = 1
+const awaited = 2
+// The first memory that the arena of a job takes, in bytes, and the one for what lasts as long as the job.
+const first_block = 1 << 20
+const first_lasting = 1 << 18
+// No clock says a later second than this one.
+const latest_seconds = 1 << 40
+// The longest name that a service gives a mistake and that is kept.
+const code_bytes = 64
 
 const claims_bytes: u32 = 2048
 // The room for a variable of the system.
@@ -87,8 +100,8 @@ export struct Job {
   until: u64                         /// The nanosecond of [Surroundings.now] at which the work has to be done, or 0.
   why: Why                           /// Why the last call did not work.
   status: u32                        /// The status that the service answered then, or 0.
-  code: [u8; 64]                     // What the service calls it.
-  code_count: u32 in 0..=64
+  code: [u8; code_bytes]             // What the service calls it.
+  code_count: u32 in 0..=code_bytes
   text: [u8; reason_bytes]
   claims: [u8; claims_bytes]                 // What a service wants the user to show before it goes on.
   claims_count: u32 in 0..=claims_bytes
@@ -114,7 +127,7 @@ export fn open_base() -> &[Base] {
 }
 
 positional fn start_base(b: &Base) -> bool {
-  if not Surroundings.give_memory(&b.system) or not b.arena.open(by = &b.system, first = 1 << 20) { return false }
+  if not Surroundings.give_memory(&b.system) or not b.arena.open(by = &b.system, first = first_block) { return false }
   b.room.open(&b.arena.source)
   b.heap.open(&b.system)
   b.shelf = Admissions.Shelf(rows = Lists.List(memory = []))
@@ -153,15 +166,15 @@ positional fn put_setting(b: &Base, name: [u8], value: [u8]) {
 
 /// Takes the lock of [b], for a few steps in memory and never for a request.
 export positional fn lock(b: &Base) {
-  if atomic_compare_exchange(u32, at = address(b.word), expected = 0, value = 1) == 0 { return }
-  while atomic_exchange(u32, address(b.word), 2) != 0 unbounded {
-    Surroundings.wait(address(b.word), 2, Surroundings.second)
+  if atomic_compare_exchange(u32, at = address(b.word), expected = unlocked, value = taken) == unlocked { return }
+  while atomic_exchange(u32, address(b.word), awaited) != unlocked unbounded {
+    Surroundings.wait(address(b.word), awaited, Surroundings.second)
   }
 }
 
 /// Lets go of the lock.
 export positional fn unlock(b: &Base) {
-  if atomic_exchange(u32, address(b.word), 0) == 2 { Surroundings.wake(address(b.word)) }
+  if atomic_exchange(u32, address(b.word), unlocked) == awaited { Surroundings.wake(address(b.word)) }
 }
 
 /// Lets go of the lock, waits until another thread calls [tell], for [milliseconds] at most, and takes the lock again.
@@ -182,7 +195,7 @@ export positional fn tell(b: &Base) {
 positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
   let bytes = Secrets.reveal(s)
   if length(bytes) == 0 { return Secrets.Secret() }
-  let own = room([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
+  let own = alloc([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
   for i in 0..length(bytes) { own[i] = bytes[i] }
   return Secrets.lying(own)
 }
@@ -221,7 +234,7 @@ export positional fn open(b: &Base) -> &[Job] {
     if not start(&own[0], &b) { return [] }
     return own
   }
-  let made = room([Job; 1], &b.arena.source) else {
+  let made = alloc([Job; 1], &b.arena.source) else {
     unlock(&b)
     return []
   }
@@ -234,12 +247,12 @@ positional fn start(j: &Job, b: &Base) -> bool {
   j.base = address(b)
   j.until = 0
   if not Surroundings.give_memory(&j.system)
-      or not j.arena.open(by = &j.system, first = 1 << 20)
-      or not j.lasting.open(by = &j.system, first = 1 << 18) {
+      or not j.arena.open(by = &j.system, first = first_block)
+      or not j.lasting.open(by = &j.system, first = first_lasting) {
     return false
   }
   j.room.open(&j.arena.source)
-  let room = room([u8; Http.buffer_bytes], &j.lasting.source) else { return false }
+  let room = alloc([u8; Http.buffer_bytes], &j.lasting.source) else { return false }
   j.connection.initialize(&room)
   clear(&j)
   return true
@@ -278,8 +291,8 @@ export positional fn now(j: &Job) -> u64 { return clock_of(&base_of(&j)[0]) }
 
 positional fn clock_of(b: &Base) -> u64 {
   let ahead = b.ahead
-  let now = i64(min(Surroundings.seconds(), 1 << 40))
-  return u64(clamp(now + clamp(ahead, -most_ahead, most_ahead), 0, 1 << 41))
+  let now = i64(min(Surroundings.seconds(), latest_seconds))
+  return u64(clamp(now + clamp(ahead, -most_ahead, most_ahead), 0, 2 * latest_seconds))
 }
 
 /// Has the clock of all jobs of [b] go by that of a service, which said that it is the second [theirs], if they are
@@ -287,7 +300,7 @@ positional fn clock_of(b: &Base) -> u64 {
 export positional fn learn_clock(b: &Base, theirs: u64, least: u32) {
   // The second of two that found it wrong finds it right.
   lock(&b)
-  let off = i64(min(theirs, 1 << 40)) - i64(min(clock_of(&b), 1 << 40))
+  let off = i64(min(theirs, latest_seconds)) - i64(min(clock_of(&b), latest_seconds))
   if off <= -i64(least) or off >= i64(least) { b.ahead = sat(b.ahead + off) }
   unlock(&b)
 }
@@ -340,18 +353,18 @@ export positional fn file(j: &Job, path: [u8], most: u64) -> [u8]? {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
   if file == 0 { return none }
   let size = Surroundings.size_of(file) else greatest(u64)
-  let own = if size <= most then bytes_of(&j, file, size) else ""
+  let own = if size <= most then bytes_of(j = &j, file = file, size = size) else ""
   Surroundings.close_file(file)
   if length(own) != size { return none }
   return own
 }
 
 /// Returns the first [size] bytes of the open [file], or fewer if it has not as many or there is no room for them.
-export positional fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
+export fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
   let to: &[u8] = j.room.zeros(size)
   var count: u64 = 0
   while count < length(to) bound greatest(u32) {
-    let got = Surroundings.read_file(file, count, &to[count..]) else 0
+    let got = Surroundings.read_file(file = file, place = count, to = &to[count..]) else 0
     if got == 0 { break }
     count = min(sat(count + got), length(to))
   }
@@ -439,10 +452,10 @@ positional fn is_key_letter(c: u8) -> bool {
 export positional fn note(j: &Job, status: u32, code: [u8]) {
   j.status = status
   j.code_count = 0
-  for c in code[0..min(length(code), 64)] {
+  for c in code[0..min(length(code), code_bytes)] {
     let at = j.code_count
     j.code[at] = c else { return }
-    j.code_count = min(at + 1, 64)
+    j.code_count = min(at + 1, code_bytes)
   }
 }
 
@@ -476,8 +489,8 @@ export positional fn random(j: &Job, to: &[u8]) -> bool {
 export positional fn new_uuid(j: &Job) -> [u8] {
   let bytes = stack([u8; Uuids.size_of_bytes])
   if not random(&j, bytes) { return "" }
-  let made = Uuids.version_4(bytes) else {
-    // A source that gives zeros is broken.
+  // Chance does not give 128 zeros, and a source that is broken does.
+  if Views.is_zero(of = bytes) {
     let _ = fail(&j, .unsupported, ["the system gives zeros for random numbers"])
     return ""
   }
@@ -486,7 +499,7 @@ export positional fn new_uuid(j: &Job) -> [u8] {
     let _ = short(&j)
     return ""
   }
-  return Uuids.write(made, to)
+  return Uuids.write(Uuids.version_4(bytes), to)
 }
 
 /// Notes why the connection of [j] did not work with [host]. Once the time of [limit] is over that is the reason,

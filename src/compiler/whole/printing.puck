@@ -1,25 +1,29 @@
-/// The steps of a whole program as a file that Windows or Linux starts, for x86-64 or ARM64, by the linker of
-/// `link`: the linker, the last check, and the writer of the file. The file comes out of [made] alone, and only
-/// behind the check.
+/// The steps of a whole program as a file that Windows or Linux starts, for x86-64 or ARM64, by the linker of `link`:
+/// the linker, the last check, and the writer of the file. The file comes out of [made] alone, and only behind the
+/// check.
 ///
 ///     press.open(which, windows, wider, crew, &by)
 ///     let file = press.made(&steps, &program, &origins, &versions, window, &cache, &by, &told)
 ///     press.close()
 ///
-/// A program for the upper target of x86-64 begins with the guard that its steps have then ([Guarding]).
+/// A program for the upper target of x86-64 begins with the guard that its steps have then ([Guarding]), but for one
+/// that only runs here.
 ///
-/// The steps go to the target as the versions made them: no pass from PIR to PIR stands between. What [cache] has of
+/// The steps go to the target as the versions made them: no pass from PIR to PIR stands between. What `cache` has of
 /// the code of a function is not made again, and is checked like code that is new. A closed one has nothing.
 raw module Printing
 import Binaries
 import BuildCaches
 import Crews
+import Depths
+import Edited
 import Elffile
 import Guarding
 import Inspecting
 import Linked
 import Lists
 import Merged
+import Os
 import OwnCode
 import Pages
 import Pefile
@@ -36,18 +40,27 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-// The stack that the system itself takes on the way into a program, and the most that is reserved for one.
+// The stack that the system itself takes on the way into a program, and the most that any thread of one is given: what
+// puckc gives its own threads and runs tests on. A program that can take more is not made. Windows is asked for what the
+// program takes. Linux gives what its user set for all programs, which is mostly far less.
 const way_in: u64 = 1 << 16
-const most_stack: u64 = 1 << 30
+const most_stack: u64 = Os.deep_stack
 
 export struct Press {
   linker: Placing.Linker
   linked: Linked.Program
-  own: Lists.List(u8)      // Which digests of its own code the program has.
   windows: bool
   who: Resources.Identity  /// What a file for Windows says of itself. Set it before [made]; all empty says nothing.
   is_wide: bool
-  roots: [[u8]] = []       /// Functions that have code beside those that the first one reaches. Set it before [link_up].
+  is_guarded: bool         /// Whether a program for the upper target begins with the guard. Set it before [link_up].
+  /// Whether the code only runs in this process and goes nowhere, as the loops of [Measuring] that hand secrets over as
+  /// if they were none. Then nobody holds it to what is declared of them. Set it before [link_up].
+  stays_here: bool = false
+  /// Whether the code is only looked at. Then no image is made of it, so it may ask for what no program has: whoever
+  /// runs the loops of a world on several cores. Set it before [link_up].
+  is_shown: bool = false
+  /// Functions that have code beside those that the first one reaches. Set it before [link_up].
+  roots: [[u8]] = []
 }
 
 /// Opens [p] for programs of the target [which]. Returns `false` if the system gives no memory.
@@ -61,6 +74,7 @@ export positional fn open(
 ) -> bool {
   p.windows = windows
   p.is_wide = Targets.is_above(which)
+  p.is_guarded = p.is_wide
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
   let goal = Linked.Goal(
     which = if p.is_wide then Targets.row(which).base else which,
@@ -95,25 +109,27 @@ export positional fn link_up(
 ) -> bool {
   let l = &p.linker
   m = steps
+  // The linker adds names. A table of names that [m] shares with [steps] would be written where [steps] looks a name up,
+  // and growing it can give back what [steps] still shows.
+  Edited.own_names(&l.room, &m)
   put_exit(&p, &m)
-  if not OwnCode.fill(&m, &by, &l.room, &p.own) {
-    told.write("out of memory computing code digests")
-    return false
-  }
   let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
   l.first = Merged.symbol_in(&l.room, &m, begins)
   l.prepare(&m)
-  if p.is_wide { guarded(&p, &m) }
+  if p.is_guarded { guarded(&p, &m) }
   let first = stack(Lists.List(u32))
   l.room.push(&first, start)
   for name in p.roots { l.room.push(&first, Merged.symbol_in(&l.room, &m, name)) }
   if not Placing.link(&l, &m, first.used(), p.is_wide, &p.linked, &cache, &told, &by) { return false }
+  // A program is linked once, so no code is made behind this.
+  l.settle()
   // Nothing of the program goes out before its bytes hold what was declared.
-  if not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
+  if not p.stays_here and not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
+  if p.is_shown { return true }
   return Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told)
 }
 
-/// Makes the file of the program of [linked]. Returns `none`, and tells why, where there is none. The file can be read
+/// Makes the file of the program of `linked`. Returns `none`, and tells why, where there is none. The file can be read
 /// until [close].
 export positional fn made(
   p: &Press,
@@ -126,10 +142,28 @@ export positional fn made(
   cache: &BuildCaches.Cache,
   by: &Pages.System,
   told: &Texts.Writer,
+  own: &OwnCode.Digests,
+  room: &Supplies.Supply,
 ) -> &[u8]? {
   let m = stack(Pir.Module)
   let image = stack(Binaries.Image)
   if not link_up(&p, &steps, &s, &o, &v, begins, &cache, &by, &told, &m, &image) { return none }
+  if not fits_a_stack(&p, &m, &told) { return none }
+  // The digests of the parts are of the code as it was linked, and they are in the file before that of all of it.
+  let code = stack(OwnCode.Made)
+  code = OwnCode.Made(
+    low = p.linker.low.used(),
+    low_at = p.linker.low_at.used(),
+    wide = p.linker.wide.used(),
+    wide_at = p.linker.wide_at.used(),
+    names = p.linker.names,
+  )
+  let parts = &p.linked.tables.used()
+  if not OwnCode.fill(&m, &code, &own, &by, p.linked.tables_at.used(), &parts, &room) {
+    told.write("out of memory taking the digests of the code")
+    return none
+  }
+  image.constants = parts
   let file = write(&p, &image, window, &told) else { return none }
   if not OwnCode.waits(&m) { return file }
   // The digest is of all of the file, so it is there first without that.
@@ -187,13 +221,42 @@ positional fn put_exit(p: &Press, m: &Pir.Module) {
   room.push(&m.externals, one)
 }
 
-// A program has as much stack as the linker found that it takes, where Windows would give it 1 MiB. Linux gives what
-// its user set for all programs.
-positional fn deepen(p: &Press, file: &[u8]) {
+// The most stack that a function of the program takes with all that it calls.
+positional fn deepest(p: &Press) -> u64 {
   var most: u64 = 0
   for one in p.linked.functions.used() { most = max(most, one.stack) }
-  // Up to whole pages, never down. A program that would take more than the most is given that and faults past it.
-  let asked = (min(sat(most + way_in), most_stack) + Pages.page - 1) / Pages.page * Pages.page
+  return most
+}
+
+// Whether every chain of calls of the program fits a thread. Where one does not, [told] says which function begins the
+// largest, what it takes and what most of that comes from.
+positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bool {
+  let most = p.deepest()
+  if sat(most + way_in) <= most_stack { return true }
+  for one in p.linked.functions.used() {
+    if one.stack != most { continue }
+    told.write("R008 `")
+    told.write(Pir.text(of = &m, symbol = one.piece.name))
+    told.write("` and what it calls take ")
+    told.write_number(most)
+    told.write(" bytes of stack, and a thread of a program has at most ")
+    told.write_number(most_stack - way_in)
+    if one.recurses != Depths.nowhere {
+      told.write("\nnote: Most of it comes from `")
+      told.write(Pir.text(of = &m, symbol = one.recurses))
+      told.write("`, which calls itself.")
+    }
+    told.write("\nhelp: Take large buffers from a source, such as an arena over pages, or lower the depth.")
+    return false
+  }
+  return false
+}
+
+// A program has as much stack as the linker found that it takes, where Windows would give it 1 MiB ([fits_a_stack] held
+// that to [most_stack]). Linux gives what its user set for all programs.
+positional fn deepen(p: &Press, file: &[u8]) {
+  // Up to whole pages, never down.
+  let asked = (min(sat(p.deepest() + way_in), most_stack) + Pages.page - 1) / Pages.page * Pages.page
   // The reserve of the stack stands 72 bytes into the optional header, which is 24 behind the place that the word at
   // 0x3C names (PE Format, "Optional Header Windows-Specific Fields").
   let header: u32 = Views.read_number(file, 0x3C, 4, 0u32)

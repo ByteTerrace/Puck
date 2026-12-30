@@ -1,0 +1,9 @@
+/// `f` gives 1.
+module Endless
+fn f(a: bool) -> u32 {
+  var v = a and a
+  if v { v = v and v }
+  if v { return 1 }
+  return 2
+}
+example { f(a = true) == 1 }

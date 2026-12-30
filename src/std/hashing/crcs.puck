@@ -48,6 +48,8 @@ export positional fn end(state: u64, kind: Kind) -> u64 { return state ^ all_one
 
 // So many bits are folded over at a time where there are many: 64 bytes.
 const far_bits = 512
+// And so many where one sum is brought into the next.
+const near_bits = 128
 
 // The remainder of x^[n], a power of x, as a word whose lowest bit is that of x^63.
 positional fn power(n: u32 in 0..=2 * far_bits, polynomial: u64, is_short: bool) -> u64 {
@@ -68,14 +70,14 @@ positional fn fold_by(by: u32 in 1..=far_bits, polynomial: u64, is_short: bool) 
   return Fold(first = power(by + 63, polynomial, is_short), second = power(by - 1, polynomial, is_short))
 }
 const ieee_far = fold_by(far_bits, ieee, true)
-const ieee_near = fold_by(128, ieee, true)
+const ieee_near = fold_by(near_bits, ieee, true)
 const castagnoli_far = fold_by(far_bits, castagnoli, true)
-const castagnoli_near = fold_by(128, castagnoli, true)
+const castagnoli_near = fold_by(near_bits, castagnoli, true)
 const nvme_far = fold_by(far_bits, nvme, false)
-const nvme_near = fold_by(128, nvme, false)
+const nvme_near = fold_by(near_bits, nvme, false)
 
 // How many bytes a turn takes, and from how many on it is worth it.
-const stride: u64 = 64
+const stride: u64 = far_bits / bits(u8)
 
 positional fn moved(x: u128, by: Fold) -> u128 { return clmul(wrap(u64(x)), by.first) ^ clmul(u64(x >> 64), by.second) }
 

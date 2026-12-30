@@ -1,0 +1,87 @@
+/// `u8(x) else y` is right where x is never a `u8` too, and gives y ("Failure" in spec/lang.md). It was refused with
+/// R001, whose range counted what never came. Without an `else` it stays refused.
+module ConversionsThatNeverFitBeforeAnElse
+
+fn above_u8(a: u8) -> u8 { return u8(i128(greatest(u8)) + 1 + a) else 4 }
+fn below_u8(a: u8) -> u8 { return u8(i128(least(u8)) - 1 - a) else 4 }
+example {
+  above_u8(a = 0) == 4
+  above_u8(a = 255) == 4
+  below_u8(a = 0) == 4
+  below_u8(a = 255) == 4
+}
+
+fn above_i8(a: u8) -> i8 { return i8(i128(greatest(i8)) + 1 + a) else 4 }
+fn below_i8(a: u8) -> i8 { return i8(i128(least(i8)) - 1 - a) else 4 }
+example {
+  above_i8(a = 0) == 4
+  above_i8(a = 255) == 4
+  below_i8(a = 0) == 4
+  below_i8(a = 255) == 4
+}
+
+fn above_u16(a: u8) -> u16 { return u16(i128(greatest(u16)) + 1 + a) else 4 }
+fn below_u16(a: u8) -> u16 { return u16(i128(least(u16)) - 1 - a) else 4 }
+example {
+  above_u16(a = 0) == 4
+  above_u16(a = 255) == 4
+  below_u16(a = 0) == 4
+  below_u16(a = 255) == 4
+}
+
+fn above_i16(a: u8) -> i16 { return i16(i128(greatest(i16)) + 1 + a) else 4 }
+fn below_i16(a: u8) -> i16 { return i16(i128(least(i16)) - 1 - a) else 4 }
+example {
+  above_i16(a = 0) == 4
+  above_i16(a = 255) == 4
+  below_i16(a = 0) == 4
+  below_i16(a = 255) == 4
+}
+
+fn above_u32(a: u8) -> u32 { return u32(i128(greatest(u32)) + 1 + a) else 4 }
+fn below_u32(a: u8) -> u32 { return u32(i128(least(u32)) - 1 - a) else 4 }
+example {
+  above_u32(a = 0) == 4
+  above_u32(a = 255) == 4
+  below_u32(a = 0) == 4
+  below_u32(a = 255) == 4
+}
+
+fn above_i32(a: u8) -> i32 { return i32(i128(greatest(i32)) + 1 + a) else 4 }
+fn below_i32(a: u8) -> i32 { return i32(i128(least(i32)) - 1 - a) else 4 }
+example {
+  above_i32(a = 0) == 4
+  above_i32(a = 255) == 4
+  below_i32(a = 0) == 4
+  below_i32(a = 255) == 4
+}
+
+fn above_u64(a: u8) -> u64 { return u64(i128(greatest(u64)) + 1 + a) else 4 }
+fn below_u64(a: u8) -> u64 { return u64(i128(least(u64)) - 1 - a) else 4 }
+example {
+  above_u64(a = 0) == 4
+  above_u64(a = 255) == 4
+  below_u64(a = 0) == 4
+  below_u64(a = 255) == 4
+}
+
+fn above_i64(a: u8) -> i64 { return i64(i128(greatest(i64)) + 1 + a) else 4 }
+fn below_i64(a: u8) -> i64 { return i64(i128(least(i64)) - 1 - a) else 4 }
+example {
+  above_i64(a = 0) == 4
+  above_i64(a = 255) == 4
+  below_i64(a = 0) == 4
+  below_i64(a = 255) == 4
+}
+
+fn named(x: i32 in -5..=-1) -> u8 {
+  let y = u8(x) else { return 9 }
+  return y
+}
+fn known() -> u8 { return u8(300) else 3 }
+fn least_by(b: i32 in -2147483648..=-2147483648, c: i32 in -1..=-1) -> i32 { return b / c else 69 }
+example {
+  named(x = -5) == 9
+  known() == 3
+  least_by(b = least(i32), c = -1) == 69
+}

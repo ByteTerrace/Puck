@@ -33,6 +33,7 @@ import Modules
 import Pages
 import Premises
 import Proof
+import Purposes
 import Recurrences
 import Relations
 import Results
@@ -45,12 +46,16 @@ import Whereabouts
 const nowhere: u32 = Core.nowhere
 
 // How many constructs can be open at once. The parser lets nothing stand deeper than 100 in each other.
-const most_deep: u32 = 2400
+const most_deep: u32 = Proof.most_deep
 
 /// Opens [k] for walks. Returns `false` if the system gives no memory.
 export positional fn open(k: &Proof.Knowledge, by: &Pages.System) -> bool {
   if not k.arena.open(by = &by, first = 1 << 20) or not k.lasting.open(by = &by, first = 1 << 20) { return false }
+  k.arena.count_as(u32(Purposes.Purpose.reading))
+  k.lasting.count_as(u32(Purposes.Purpose.reading))
   k.desk.open(&k.lasting.source)
+  // Its memory can have held something else.
+  let _ = took_difference(&k)
   return true
 }
 
@@ -61,6 +66,23 @@ export positional fn rest(k: &Proof.Knowledge) { k.arena.reset_keeping(to = 0, s
 export positional fn close(k: &Proof.Knowledge) {
   k.arena.close()
   k.lasting.close()
+}
+
+/// Whether some step back since this was asked last did not find all as it was, which [Proof.Knowledge.is_checked]
+/// looks for: after a `go_back` or a trial of a loop what is known differed from what was known at the mark. A proof of
+/// such a walk can rest on a guess that was given up.
+export positional fn took_difference(k: &Proof.Knowledge) -> bool {
+  let differs = k.differs or k.r.differs or k.c.differs
+  k.differs = false
+  k.r.differs = false
+  k.c.differs = false
+  return differs
+}
+
+example {
+  let k = stack(Proof.Knowledge)
+  k.c.differs = true
+  took_difference(&k) and not took_difference(&k)
 }
 
 /// Walks the code [body] of the function [f] of a module whose functions say [heads], and fills [to]. What lies in the
@@ -80,9 +102,12 @@ export positional fn walk(
   k.room.open(&k.arena.source)
   k.fails = Lists.List(memory = [])
   k.uses = Lists.List(memory = [])
+  k.fitting = Lists.List(memory = [])
   k.opened = Lists.List(memory = [])
   k.ways = Lists.List(memory = [])
   k.takens = Lists.List(memory = [])
+  k.taken_last = Lists.List(memory = [])
+  k.by_atom = Lists.List(memory = [])
   k.trusted = Lists.List(memory = [])
   k.looked = k.room.zeros(Whereabouts.most_kept_columns)
   k.products = Lists.List(memory = [])
@@ -90,6 +115,7 @@ export positional fn walk(
   k.shares = Lists.List(memory = [])
   k.open_choices = Lists.List(memory = [])
   k.is_asking = false
+  k.following = Lists.List(memory = [])
   k.facts = Lists.List(memory = [])
   k.terms = Lists.List(memory = [])
   k.ranges = Lists.List(memory = [])
@@ -103,11 +129,12 @@ export positional fn walk(
   k.parts = Lists.List(memory = [])
   k.turning = Lists.List(memory = [])
   k.found = Lists.List(memory = [])
-  k.differs = false
   k.r.is_checked = k.is_checked
   k.c.is_checked = k.is_checked
   k.is_whole = false
   k.is_cut = false
+  k.is_cut_off = false
+  k.is_passed = false
   k.is_void = false
   k.body = body
   k.f = f
@@ -125,6 +152,7 @@ export positional fn walk(
   // What no walk comes by can be any number. Zeros would say that it is 0.
   for v in 0..length(body.values) { k.made[v] = Bounds.any else { continue } }
   k.r.begin(k.room, &k.body, types)
+  Meetings.finds_reads(&k)
   k.c.begin(types, k.room, length(body.values), is_raw)
   // Behind the construct that made it, where a script can go on, a number still is one of its type.
   for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
@@ -214,6 +242,13 @@ positional fn holds_all_asked(k: &Proof.Knowledge) {
 }
 
 positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
+  // Only now, when nothing more is asked of the walk. A `widens` check reads of a sum where its parts can put it: one
+  // that they put outside of its type is the exact number of them and has no width, whatever else is known of it
+  // (`Rulings.cut_in`). Code is made for all that is known.
+  for v in k.fitting.used() {
+    let limits = Proof.limits(&k, k.body.value(v).type)
+    if let noted = &k.made[v] { noted = noted.meet(limits) }
+  }
   to.ranges = k.made
   to.numbers = k.numbers
   to.uses = k.uses.used()
@@ -223,6 +258,12 @@ positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
   to.fails = k.fails.used()
   to.counted = k.counted_turns
   to.is_void = k.is_void
+  to.is_cut = k.is_cut
+  var cuts: Proven.Cuts = .none
+  if k.is_cut_off { cuts = cuts | .joined }
+  if k.r.is_spent { cuts = cuts | .spent }
+  if k.is_passed { cuts = cuts | .choices }
+  to.cuts = cuts
   // A list that did not grow lacks what was to come into it, and that can be the one check that fails.
   to.is_short = k.room.short or k.r.room.short or k.c.room.short
   to.is_whole = k.is_whole and not to.is_short
@@ -426,7 +467,9 @@ positional fn holds_types(k: &Proof.Knowledge, at: u32, own: Core.Step) {
 // number is stored by itself, so it stops there in the middle of a formula too: only a `sat` around it says so
 // (`spec/arithmetic.md` Â§1).
 positional fn goes_past(k: &Proof.Knowledge, own: Core.Step) {
-  if own.op == .check or own.op == .assume or own.op == .note or own.op == .nothing { return }
+  // A check that no `else` answers for is told by itself.
+  if own.op == .check and own.to == nowhere { return }
+  if own.op == .assume or own.op == .note or own.op == .nothing { return }
   // What a `sat` or a `wrap` of a fixed-point number becomes.
   if (own.op == .round or own.op == .round_wrap) and Proof.kind_of(&k, own.type) == .unit64 { return }
   for v in k.body.reads(own) {
@@ -443,8 +486,9 @@ positional fn goes_past(k: &Proof.Knowledge, own: Core.Step) {
 
 // Between which numbers the step [own] needs its operand [nth], which has the type [has].
 positional fn due_limits(k: &Proof.Knowledge, own: Core.Step, nth: u32, has: u32) -> Bounds.Range {
-  // An index is any number that a view can have.
-  if own.op == .element and nth == 1 { return Bounds.full(.u64) }
+  // An index is any number that a view can have, and what goes into a product without carries or a CRC is a word.
+  let is_word = own.op == .multiply_carryless or own.op == .bit_matrix or (own.op == .checksum and nth == 1)
+  if is_word or (own.op == .element and nth == 1) { return Bounds.full(.u64) }
   let type = due_type(&k, own, nth, has)
   return if type == has or Proof.is_number(&k, type) then Proof.limits(&k, type) else Bounds.any
 }
@@ -460,9 +504,16 @@ positional fn due_type(k: &Proof.Knowledge, own: Core.Step, nth: u32, has: u32) 
       return types.atoms(own.type)[first + nth] else has
     }
     leave { return if nth == 0 and k.f.gives != 0 then k.f.gives else has }
+    // The seed is a word, as the hash is, and each part of a sum with a carry one as its first result.
+    hash { return if nth == 1 then own.type else has }
+    carry { return if nth < 2 then (types.atoms(own.type)[0] else has) else has }
     // `p << 4` works in the type of `p`, though the number may still have that of what it was made of.
     shift_left { return if nth == 0 then own.type else has }
     call {
+      // A variable that a block changes goes in as the variable that comes out, whatever its first value was made of.
+      let carried = Recurrences.carried_by(&k, own)
+      let before = sat(own.operands.count - carried)
+      if nth >= before { return k.body.value(sat(sat(own.value + sat(own.count - carried)) + (nth - before))).type }
       let f = Proof.callee(&k, own)
       var left = nth
       for one in 0..f.params.count {
@@ -667,12 +718,13 @@ positional fn tries(
         one.least = Edges.most
         one.is_met = false
         one.is_open = one.is_open or one.has_moved or trial >= Recurrences.patient
+        one.may_stop = trial < Recurrences.patient
         one.has_moved = false
       }
     }
     let has_moved = walked(&k, at, own, found, known, held, true)
     Recurrences.cut(&k, lengths)
-    if k.is_checked and digest != Recurrences.digest(&k, found) { k.differs = true }
+    looks_behind_trial(&k, found, digest)
     // What stayed is so. With the numbers as close as that says, more of the other guesses can hold.
     if not has_moved and (is_closer or not Recurrences.comes_closer(&k, found)) { return true }
     if not has_moved { is_closer = true }
@@ -687,6 +739,65 @@ positional fn tries(
     if let one = &k.moving.used()[nth] { one.next = Bounds.nothing }
   }
   return false
+}
+
+// Notes whether what [Recurrences.digest] takes in is what it was [before] a trial of the loop of [found].
+positional fn looks_behind_trial(k: &Proof.Knowledge, found: Proof.Found, before: u64) {
+  if k.is_checked and before != Recurrences.digest(&k, found) { k.differs = true }
+}
+
+// A row that a way wrote in place stays behind a cut, which takes back only what was added.
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  k.is_checked = true
+  let found = stack(Proof.Found)
+  k.room.push(&k.facts, Proof.Kept())
+  let before = Recurrences.digest(&k, found)
+  let lengths = Recurrences.lengths_of(&k)
+  k.room.push(&k.facts, Proof.Kept())
+  Recurrences.cut(&k, lengths)
+  looks_behind_trial(&k, found, before)
+  not took_difference(&k)
+  if let row = &k.facts.used()[0] { row.stays = false }
+  looks_behind_trial(&k, found, before)
+  took_difference(&k)
+}
+
+// Of the relations, a change that the log has is taken back, and one that was written past it is seen.
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.r.room.open(&k.arena.source)
+  k.r.is_checked = true
+  let atom = k.r.new_atom(Bounds.any)
+  let first = k.r.mark()
+  k.r.renew(atom, Bounds.exactly(3))
+  k.r.go_back(first)
+  not took_difference(&k)
+  let second = k.r.mark()
+  let _ = k.r.same.set(index = atom, item = 7)
+  k.r.go_back(second)
+  took_difference(&k)
+}
+
+// The same of memory. What was seen stays to be told when another walk begins.
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  k.c.is_checked = true
+  k.c.begin(k.types, k.room, 1, false)
+  let first = k.c.mark()
+  k.c.places(0, 5)
+  k.c.go_back(first)
+  not took_difference(&k)
+  let second = k.c.mark()
+  let _ = k.c.of_value.set(index = 0, item = 5)
+  k.c.go_back(second)
+  k.c.begin(k.types, k.room, 1, false)
+  took_difference(&k)
 }
 
 // Another tick is played behind a `wait`: nothing is as it was, and what goes on was read anew from the state.

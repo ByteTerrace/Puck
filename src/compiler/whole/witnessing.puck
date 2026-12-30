@@ -1,153 +1,523 @@
-/// `puckc states` on the new compiler: plays the worlds of the checkout as that of the old one does, for as long and with
-/// the same seed, and holds the states that they end in against `spec/states.txt`. This is what says that the new
-/// compiler may take the place of the old one.
+/// `puckc states`: plays every world of the checkout and names those that end in another state than `spec/states.txt`
+/// says, once with their machine code, once with each form of what a page would run of them, which goes through
+/// WebAssembly and back ([WebReader]), and once with each tick played twice. A mistake in what the worlds use is a
+/// number like any other, and only this comparison hears it. Then it plays each `*.replay` that lies beside a world and
+/// holds it to the states that it says itself (`spec/input.md` §10). It also asks whether each world is one for every
+/// code that is made of it, which compares each replay tick by tick in every form ([OneWorld]), saves into worlds that
+/// run ([Followed]), and looks at what a replay leaves that somebody watches ([Watched]). Of worlds that are asked for
+/// by name [OneWorld] compares what concerns them and names the rest, and the last two are not run, which is said.
 ///
-///     puckc states [<world>..]
+/// The runs that need nothing of each other go side by side, as many as the cores hold ([Apart.Pool]), and what is said
+/// of them stands in the order in which they were asked for.
 ///
-/// The worlds are played as machine code, as both forms of WebAssembly and back, and once more as code for every x86-64
-/// with each tick played twice. Then each `*.replay` beside a world is held to the states that it says, in all forms but
-/// the last.
-///
-/// Not yet: `--keep`, `--one`, and what is asked of all worlds together, of saves into worlds that run and of a replay that
-/// somebody watches.
+/// It takes minutes and says much, so what was wrong stands once more at its end, with whether `spec/states.txt` was
+/// written. That all worlds can be composed together is asked first, since the rest would be played for nothing. `puckc
+/// states pinball` plays that world and its replays alone.
 raw module Witnessing
+import Apart
+import CommandLine
+import CommandLines
+import Arenas
 import Checkouts
+import Cpu
+import Followed
 import Lists
+import OneWorld
 import Os
+import Overwriting
 import Paths
-import Performing
 import ReplayFiles
 import Shell
 import Stores
+import Supplies
 import Texts
+import Watched
+import Wrongs
 
-// Ten minutes at 60 ticks a second, as `puckc states` plays them.
+// Ten minutes at 60 ticks a second.
 const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
+const head: [u8] = "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is. Where several worlds have one name, one line says one digest over all of them and how many they are: `puckc states --keep` writes this.\n"
 
-// A way of playing a world: the folder of its stores, how it is said, what `run` is given behind `--end`, or nothing,
-// and whether each tick is played twice.
-positional struct Form { folder: [u8] said: [u8] words: [u8] }
+// What a page would run of a world: the target of the test, and how it is said. Most browsers take the first
+// form, and those with wide arithmetic the second, which has code of its own.
+positional struct Form { word: [u8] said: [u8] }
+const forms: [Form] = [("web", " as WebAssembly"), ("wide", " as WebAssembly with wide arithmetic")]
+// The code for every x86-64, while the node runs its ticks a second time, as after a fault. The worlds play in this form too,
+// and their replays do not.
+const twice: Form = ("low", " as code for every x86-64 with each tick played twice")
 
-// The last is for worlds alone and not for their replays.
-const forms: [Form] = [
-  ("own", "", ""),
-  ("web", " as WebAssembly", "--platform web"),
-  ("wide", " as WebAssembly with wide arithmetic", "--platform web --isa upper"),
-  ("low", " as code for every x86-64 with each tick played twice", "--isa baseline --verify-replay")
-]
-const replay_forms: u64 = 3
+/// `puckc states`.
+export positional fn states(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 { return compared(&m, &typed) }
 
-/// Does `puckc states` with the words behind its name. Returns the exit code.
-export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+// Says where what the runs said lies, if any went. It stands in front of what was wrong in short, behind which nothing
+// else is said: whoever reads that takes each line for something that is wrong (`Landings.put_in_short`).
+positional fn say_folder(m: &Shell.Shell) {
+  let home = Checkouts.home(&m)
+  if home == "" { return }
+  let folder = Apart.said_folder(&m, home)
+  let files = stack(Lists.List(Shell.Path))
+  if not Shell.is_folder(folder) or not m.list(folder, false, &files) or files.count == 0 { return }
+  Shell.say(m.room.joined(["What each run side by side said lies in `", m.shown(folder), "`\n"]))
+}
+
+// Says where what the runs said lies, and ends the command, which somebody asked to stop.
+positional fn stopped(m: &Shell.Shell) -> u32 {
+  say_folder(&m)
+  return ended()
+}
+
+// All of `puckc states`. Returns the exit code.
+positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let keep = CommandLines.given(&typed, CommandLine.opt_keep)
+  let only_one = CommandLines.given(&typed, CommandLine.opt_one)
   let names = stack(Lists.List(Shell.Path))
-  for word in words {
-    if Texts.starts_with(text = word.text, front = "-") {
-      return Checkouts.refuse(first = "unknown `states` option `", second = word.text, third = "`")
-    }
-    m.room.push(&names, Shell.Path(text = Paths.name_of(word.text)))
+  for k in 0..typed.operands {
+    let word = CommandLines.operand(&typed, k) else ""
+    m.room.push(&names, Shell.Path(text = m.room.copy(Paths.name_of(word))))
   }
   let home = Checkouts.home(&m)
   if home == "" {
-    return Checkouts.refuse(first = "`states` needs a checkout to run the worlds", second = "", third = "")
+    return Checkouts.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
+  }
+  // What a world ends with stays while all else that its run took is given back.
+  let kept_arena = stack(Arenas.Arena)
+  let wrong = stack(Wrongs.Wrong)
+  if not kept_arena.open(by = &m.system, first = 1 << 20) {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  wrong.kept.open(&kept_arena.source)
+  if let part = CommandLines.value(&typed, CommandLine.opt_states_part) {
+    return OneWorld.try_part(&m, &wrong, home, part)
+  }
+  // Before anything is composed or played, what the runs of the last time said goes.
+  let said = Apart.said_folder(&m, home)
+  if not m.clear(said) { return 1 }
+  if only_one {
+    let has_plans = OneWorld.has_plans(&m, &wrong, home, OneWorld.Asked(reach = .all))
+    let is_one = OneWorld.holds(&m, &wrong, home, OneWorld.Asked(reach = .all)) and has_plans
+    say_folder(&m)
+    wrong.say_again()
+    return if is_one then 0 else 1
   }
   let folders = stack(Lists.List(Shell.Path))
   let there = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([home, "/worlds"]), true, &there) { return 1 }
   m.sort_paths(&there.used())
   for folder in there.used() {
-    if names.count != 0 and not any(for one in names.used() { one.text == Paths.name_of(folder.text) }) { continue }
+    let name = Paths.name_of(folder.text)
+    if names.count != 0 and not any(for one in names.used() { one.text == name }) { continue }
     let sources = stack(Lists.List(Shell.Path))
     if not m.list_all(folder.text, ".puck", &sources) { return 1 }
-    if sources.count != 0 { m.room.push(&folders, folder) }
+    if sources.count == 0 {
+      Shell.say(m.room.joined(["worlds/", name, " has no sources and is passed over\n"]))
+      continue
+    }
+    m.room.push(&folders, folder)
   }
-  let file = m.read(m.room.joined([home, "/spec/states.txt"])) else ""
+  for one in names.used() {
+    if any(for folder in folders.used() { Paths.name_of(folder.text) == one.text }) { continue }
+    return Checkouts.refuse(first = "no folder of worlds/ with sources is called `", second = one.text, third = "`")
+  }
+  let whole = names.count == 0
+  let asked = OneWorld.Asked(reach = if whole then OneWorld.Reach.all else .these, names = names.used())
+  if not OneWorld.has_plans(&m, &wrong, home, asked) {
+    say_folder(&m)
+    Shell.say("The worlds have no common plan for all systems: what is wrong stands above. Nothing was played")
+    Shell.say(if keep then ", and spec/states.txt stays as it is\n" else "\n")
+    return 1
+  }
+  let now = stack(Lists.List(Shell.Path))
+  let out = m.room.joined([home, "/out/states"])
+  // All that follows has one build cache, whatever the folders of its stores, which each child run is told of: a plan is
+  // made once and taken by each run with the same sources, and proofs and code of functions that two plans share are made
+  // once. It begins empty, so the first world compiles from nothing. What comes behind it takes from the
+  // cache, and a wrong one shows as another state. The checkout has its own, so two can do this at a time.
+  m.shared = m.room.joined([out, "/cache"])
+  if not m.clear(m.shared) { return 1 }
+  let pages = stack([Lists.List(Shell.Path); length(forms) + 1])
+  let is_whole = play(&m, folders.used(), out, said, &wrong, &now, &pages)
+  if Os.times_asked() != 0 { return stopped(&m) }
+  let pending = stack(Lists.List(Overwriting.Rewrite))
+  let replay_ways = ways_of(keep = keep)
+  let replays_hold = play_replays(&m, folders.used(), out, said, replay_ways, keep, &wrong, &pending)
+  if Os.times_asked() != 0 { return stopped(&m) }
+  let is_one = OneWorld.holds(&m, &wrong, home, asked)
+  if Os.times_asked() != 0 { return stopped(&m) }
+  let leaves_nothing = not whole or Watched.leaves_nothing(&m, &wrong, home)
+  let takes_saves = not whole or Followed.holds(&m, &wrong, home)
+  if Os.times_asked() != 0 { return stopped(&m) }
+  if not whole {
+    Shell.say("not run for worlds asked for by name: a watched replay, and saves into a world that `puckc run` plays. ")
+    Shell.say("`puckc states` without names runs all.\n")
+  }
+  if Cpu.is_there() and Cpu.isa_level() < 2 {
+    Shell.say("This processor has nothing of ISA 2, so no world ran as code for it\n")
+  }
+  m.sort_paths(&now.used())
+  let file = m.room.joined([home, "/spec/states.txt"])
   let was = stack(Lists.List(Shell.Path))
-  let rest = stack(Texts.Cursor(rest = file))
+  let rest = stack(Texts.Cursor(rest = m.read(file) else ""))
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = rest.read_part('\n')
     if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }
   }
-  let out = m.room.joined([home, "/out/states"])
-  var wrong: u32 = 0
-  var same: u32 = 0
-  for form in forms {
-    let place = m.room.joined([out, "/", form.folder])
-    for folder in folders.used() {
-      let all = stack(Lists.List(Shell.Path))
-      m.room.push(&all, folder)
-      for word in how { m.room.push(&all, Shell.Path(text = word)) }
-      m.room.push(&all, Shell.Path(text = place))
-      add_form(&m, form, &all)
-      let told = stack(Lists.List(u8))
-      let code = Performing.play_with(&m, all.used(), &told)
-      if Os.times_asked() != 0 { return 1 }
-      if code != 0 {
-        Shell.say(m.room.joined([Paths.name_of(folder.text), " did not play to its end", form.said, "\n"]))
-        wrap(wrong += 1)
-        continue
+  for one in now.used() {
+    let before = Stores.found(was.used(), Stores.world_of(one.text))
+    if before == one.text { continue }
+    if before == "" {
+      wrong.differs(&m, [Stores.world_of(one.text), " is new: `", one.text, "`"])
+    } else {
+      wrong.differs(
+        &m,
+        [Stores.world_of(one.text), " ends in another state: `", before, "` before, now `", one.text, "`"],
+      )
+    }
+  }
+  if whole and is_whole {
+    for one in was.used() {
+      if Stores.found(now.used(), Stores.world_of(one.text)) == "" {
+        wrong.differs(&m, [Stores.world_of(one.text), " is gone"])
       }
-      let lines = stack(Texts.Cursor(rest = told.used()))
-      while length(lines.rest) > 0 bound greatest(u32) {
-        let one = Stores.shortened(&m, lines.read_part('\n')) else { continue }
-        let before = Stores.found(was.used(), Stores.world_of(one))
-        if before == one {
-          wrap(same += 1)
-          Shell.say(m.room.joined(["same", form.said, ": ", one, "\n"]))
-        } else {
-          wrap(wrong += 1)
-          Shell.say(m.room.joined(["differs", form.said, ": `", before, "` before, now `", one, "`\n"]))
+    }
+  }
+  // The same worlds with what a page would run of them. Which of the two is right nobody knows, so none is kept.
+  var apart: u32 = 0
+  for k in 0..length(pages) {
+    for one in pages[k].used() {
+      let native = Stores.found(now.used(), Stores.world_of(one.text))
+      if native == one.text { continue }
+      wrap(apart += 1)
+      let _ = wrong.add(
+        &m,
+        [
+          Stores.world_of(one.text),
+          " ends",
+          (forms[k] else twice).said,
+          " in another state: `",
+          one.text,
+          "`, not `",
+          native,
+          "`"
+        ],
+      )
+    }
+  }
+  var is_kept = false
+  if keep and is_whole and apart == 0 and replays_hold {
+    // Those that did not play now stay as they are, if only some were asked for.
+    if not whole {
+      for one in was.used() { if Stores.found(now.used(), Stores.world_of(one.text)) == "" { m.room.push(&now, one) } }
+      m.sort_paths(&now.used())
+    }
+    let all = stack(Lists.List(u8))
+    m.room.push_all(&all, head)
+    for one in now.used() {
+      m.room.push_all(&all, one.text)
+      m.room.push(&all, '\n')
+    }
+    let known = Shell.version(file)
+    let was_text = m.read(file) else ""
+    let new_text = all.used()
+    if new_text != was_text {
+      wrong.kept.push(
+        &pending,
+        Overwriting.Rewrite(
+          path = wrong.kept.copy(file),
+          was = wrong.kept.copy(was_text),
+          now = wrong.kept.copy(new_text),
+          known = known,
+        ),
+      )
+    }
+    is_kept = Overwriting.write_all(&m, &pending.used())
+  }
+  let is_good = is_whole and apart == 0 and is_one and leaves_nothing and takes_saves and replays_hold
+  say_folder(&m)
+  if keep {
+    Shell.say(if is_kept then "spec/states.txt is written\n"
+        else "spec/states.txt stays as it is: nothing is kept while a world does not play or ends apart\n")
+    wrong.say_again()
+    return if is_good and is_kept then 0 else 1
+  }
+  if wrong.differ != 0 { Shell.say("`puckc states --keep` writes the states of now, if they are meant\n") }
+  if wrong.differ != 0 or not is_good {
+    wrong.say_again()
+    return 1
+  }
+  wrong.say_again()
+  if whole { Shell.say("all ") }
+  Shell.say_number(now.count)
+  Shell.say(if whole then " worlds end in" else " asked for, and each ends in")
+  Shell.say(" the state that spec/states.txt says, as machine code, as both forms of WebAssembly, and with each tick played twice\n")
+  return 0
+}
+
+// A replay, and the folder of the worlds that it plays.
+struct Tape { folder: [u8] = "" file: [u8] = "" goes_on: bool = false }
+
+// What names the runs with [form], or those with this processor's code, whose word is nothing.
+positional fn way_name(form: Form) -> [u8] { return if form.word == "" then "own" else form.word }
+
+// This processor's code, and then each of the [forms].
+positional fn replayed_form(n: u32) -> Form { return if n == 0 then Form("", "") else (forms[n - 1] else Form("", "")) }
+
+// In how many ways each replay is played: with this processor's code, and with each of the [forms] behind it where that
+// says something new. [OneWorld.holds] plays each of these files with the code of every form and compares the chain and
+// the state of each tick with this processor's, which says more than their last states. The text of a replay is read by
+// the host and the node, which are this processor's code in every form, so no form reads it in another way. To [keep]
+// writes states before that comparison counts, so then they are played here too.
+fn ways_of(keep: bool) -> u32 in 1.. { return if keep then length(forms) + 1 else 1 }
+example { ways_of(keep = false) == 1 and ways_of(keep = true) == 3 }
+
+// Plays each replay beside the worlds in [folders], in the first [ways] of them side by side, and returns whether all come
+// to the states that they say. To [keep] writes the states of now into them. What the players do stays as somebody wrote
+// it.
+positional fn play_replays(
+  m: &Shell.Shell,
+  folders: [Shell.Path],
+  out: [u8],
+  said: [u8],
+  ways: u32,
+  keep: bool,
+  wrong: &Wrongs.Wrong,
+  pending: &Lists.List(Overwriting.Rewrite),
+) -> bool {
+  let tapes = stack(Lists.List(Tape))
+  for folder in folders {
+    let files = stack(Lists.List(Shell.Path))
+    if not m.list_all(folder.text, ".replay", &files) { return false }
+    m.sort_paths(&files.used())
+    for file in files.used() {
+      let goes_on = ReplayFiles.goes_on(m.read(file.text) else "")
+      m.room.push(&tapes, Tape(folder = folder.text, file = file.text, goes_on = goes_on))
+    }
+  }
+  // Each run has a store of its own: with `--fresh` none takes anything from a run before it, and two of one world in
+  // one store would refuse each other.
+  let pool = stack(Apart.Pool)
+  pool.open(&m)
+  for tape in tapes.used() {
+    if tape.goes_on { continue }
+    let own = tape_name(&m, tape.folder, tape.file)
+    for n in 0..ways {
+      let form = replayed_form(n)
+      let place = m.room.joined([out, "/replays/", way_name(form), "/", own])
+      let all = stack(Lists.List(Shell.Path))
+      for word in stack([tape.folder, "--fresh", "--headless", "--replay", tape.file, "--out", place]) {
+        m.room.push(&all, Shell.Path(text = word))
+      }
+      if form.word != "" {
+        for word in OneWorld.form_words(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) }
+      }
+      let log = m.room.joined([said, "/", way_name(form), "-", own, ".txt"])
+      pool.hand(&m, Apart.run_words(&m, all.used()), log, Apart.few_cores, none)
+    }
+  }
+  var is_good = true
+  var next: u32 = 0
+  for tape in tapes.used() {
+    let mark = m.arena.mark()
+    if tape.goes_on {
+      is_good = wrong.add(&m, [m.shown(tape.file), " has no `end`, so it would be played for ever"])
+    } else {
+      if not play_replay(&m, tape.file, &pool, next, ways, keep, &wrong, &pending) { is_good = false }
+      wrap(next += ways)
+    }
+    m.arena.reset(mark)
+    if Os.times_asked() != 0 {
+      pool.stop()
+      return false
+    }
+  }
+  is_good = pool.finish(&m) and is_good
+  if is_good {
+    Shell.say_number(tapes.count)
+    Shell.say(" replays come to the states that they say, as machine code")
+    Shell.say(if ways == 1 then "\n" else " and as both forms of WebAssembly\n")
+  }
+  return is_good
+}
+
+// What the replay [file] of the world in [folder] is called among all replays, for its store and for what its runs say.
+// Two files have two names, also two of one name in folders of one world: their runs go side by side.
+positional fn tape_name(m: &Shell.Shell, folder: [u8], file: [u8]) -> [u8] {
+  let below = file[length(folder)..] else ""
+  return m.room.joined([Paths.name_of(folder), below])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  tape_name(&m, "w/marks", "w/marks/night.replay") == "marks/night.replay"
+  tape_name(&m, "w/marks", "w/marks/late/night.replay") == "marks/late/night.replay"
+}
+
+// Why a run of a replay did not play, or nothing for one that did: it ended with [code], handed on the states [held] and
+// said [told]. A run that ends badly and came to no `holds` compared nothing, so it says nothing against what the
+// replay says.
+positional fn unplayed(code: u32, held: [u8], told: [u8]) -> [u8] {
+  if code == 0 or held != "" { return "" }
+  let rest = stack(Texts.Cursor(rest = told))
+  var last: [u8] = ""
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = Texts.trimmed(rest.read_part('\n'))
+    if line != "" { last = line }
+  }
+  if last == "" { return "the run ended and said nothing" }
+  return if Texts.starts_with(text = last, front = "puckc: ") then (last[7..] else "") else last
+}
+
+example {
+  unplayed(1, "", "puckc: paths under `a` exceed the system limit\n") == "paths under `a` exceed the system limit"
+  unplayed(1, "", "seed 7\nthe world stopped\r\n\n") == "the world stopped"
+  unplayed(3, "", "") == "the run ended and said nothing"
+  // One that came to a state, and one that ended well, was played.
+  unplayed(1, "held 1 a\n", "puckc: after tick 1") == ""
+  unplayed(0, "", "seed 7\n") == ""
+}
+
+// Holds the runs of the replay [file], which are the jobs of [pool] from [first] on, one for each of [ways], to what it
+// says.
+positional fn play_replay(
+  m: &Shell.Shell,
+  file: [u8],
+  pool: &Apart.Pool,
+  first: u32,
+  ways: u32,
+  keep: bool,
+  wrong: &Wrongs.Wrong,
+  pending: &Lists.List(Overwriting.Rewrite),
+) -> bool {
+  var native: [u8] = ""
+  var is_same = true
+  for n in 0..ways {
+    let k: u32 = wrap(first + n)
+    if not pool.until_over(&m, k) { return false }
+    // Behind a form that differs the others say nothing more.
+    if not is_same { continue }
+    let told = stack(Lists.List(u8))
+    let code = pool.hear_job(&m, k, &told)
+    let held = Stores.lines_of(&m, told.used(), "held ")
+    if n == 0 { native = held }
+    // 1 is also what a run gives whose replay says something else, which `--keep` is for.
+    let why = unplayed(code, held, told.used())
+    if why != "" {
+      is_same = wrong.add(&m, [m.shown(file), " could not be played", replayed_form(n).said, ": ", why])
+      continue
+    }
+    if held == native and (code == 0 or (keep and code == 1)) { continue }
+    is_same = wrong.add(&m, [m.shown(file), " does not come to what it says", replayed_form(n).said])
+  }
+  if not is_same { return false }
+  let known = Shell.version(file)
+  let text = m.read(file) else ""
+  let made = Stores.with_states(&m, text, native)
+  if made.why != "" { return wrong.add(&m, [m.shown(file), ": ", made.why]) }
+  let now = made.text
+  if now == text { return true }
+  if keep {
+    wrong.kept.push(
+      &pending,
+      Overwriting.Rewrite(
+        path = wrong.kept.copy(file),
+        was = wrong.kept.copy(text),
+        now = wrong.kept.copy(now),
+        known = known,
+      ),
+    )
+    return true
+  }
+  let _ = wrong.add(&m, [m.shown(file), " does not say yet what its worlds hold: `puckc states --keep` writes it"])
+  return false
+}
+
+// Which form the runs number [n] of the worlds have: this processor's code, each of the [forms], and then [twice].
+positional fn played_form(n: u32) -> Form { return if n == 0 then Form("", "") else (forms[n - 1] else twice) }
+
+// Plays the worlds of each of [folders] in each form, side by side, with stores under [out]. Puts a line for each world
+// behind [now], and those of the other forms behind [pages], in memory that stays. A form behind one in which a world
+// does not come to its end counts for nothing. Returns whether all came to their end.
+positional fn play(
+  m: &Shell.Shell,
+  folders: [Shell.Path],
+  out: [u8],
+  said: [u8],
+  wrong: &Wrongs.Wrong,
+  now: &Lists.List(Shell.Path),
+  pages: &[Lists.List(Shell.Path)],
+) -> bool {
+  // This processor's code, each of the [forms], and [twice]: one more than [pages] has.
+  let ways: u32 = length(forms) + 2
+  let pool = stack(Apart.Pool)
+  pool.open(&m)
+  for n in 0..ways {
+    let form = played_form(n)
+    let place = if form.word == "" then out else m.room.joined([out, "/", form.word])
+    for i in 0..length(folders) {
+      let folder = folders[i].text
+      // The first run makes the host, which all others take, so it runs alone and with all cores.
+      let is_first = n == 0 and i == 0
+      let behind: u32? = if is_first then none else 0
+      let cores = if is_first then pool.most else Apart.few_cores
+      let log = m.room.joined([said, "/", way_name(form), "-", Paths.name_of(folder), ".txt"])
+      pool.hand(&m, Apart.run_words(&m, played(&m, folder, place, form)), log, cores, behind)
+    }
+  }
+  var is_whole = true
+  var k: u32 = 0
+  for n in 0..ways {
+    let counts = is_whole
+    for folder in folders {
+      let is_there = pool.until_over(&m, k)
+      if not is_there or Os.times_asked() != 0 {
+        pool.stop()
+        return false
+      }
+      let mark = m.arena.mark()
+      if counts {
+        let told = stack(Lists.List(u8))
+        if pool.hear_job(&m, k, &told) != 0 {
+          let _ = wrong.add(&m, [Paths.name_of(folder.text), " did not play to its end", played_form(n).said])
+          is_whole = false
+        } else if n == 0 {
+          keep_ends(&m, told.used(), &wrong, &now)
+        } else if let page = &pages[n - 1] {
+          keep_ends(&m, told.used(), &wrong, &page)
         }
       }
+      m.arena.reset(mark)
+      wrap(k += 1)
     }
   }
-  var replays: u32 = 0
-  for folder in folders.used() {
-    let files = stack(Lists.List(Shell.Path))
-    if not m.list_all(folder.text, ".replay", &files) { return 1 }
-    m.sort_paths(&files.used())
-    for replay in files.used() {
-      wrap(replays += 1)
-      if not holds(&m, folder.text, replay.text, out) { wrap(wrong += 1) }
-      if Os.times_asked() != 0 { return 1 }
-    }
-  }
-  Shell.say_number(replays)
-  Shell.say(" replays were played\n")
-  Shell.say_number(same)
-  Shell.say(" plays end in the state that spec/states.txt says, ")
-  Shell.say_number(wrong)
-  Shell.say(" plays or replays do not\n")
-  return if wrong == 0 then 0 else 1
+  return pool.finish(&m) and is_whole
 }
 
-// Whether the replay [file] of the world in [folder] comes to the states that it says in every form, with its stores
-// under [out]. Says which does not.
-positional fn holds(m: &Shell.Shell, folder: [u8], file: [u8], out: [u8]) -> bool {
-  let text = m.read(file) else ""
-  if ReplayFiles.goes_on(text) {
-    Shell.say(m.room.joined([m.shown(file), " has no `end`, so it would be played for ever\n"]))
-    return false
-  }
-  for k in 0..replay_forms {
-    let form = forms[k] else { break }
-    let place = m.room.joined([out, "/replays/", form.folder])
-    let all = stack(Lists.List(Shell.Path))
-    for word in stack([folder, "--fresh", "--headless", "--replay", file, "--out", place]) {
-      m.room.push(&all, Shell.Path(text = word))
+// Puts a line for each world that [told] tells of behind [to], in memory that stays.
+positional fn keep_ends(m: &Shell.Shell, told: [u8], wrong: &Wrongs.Wrong, to: &Lists.List(Shell.Path)) {
+  let rest = stack(Texts.Cursor(rest = told))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    if let one = Stores.shortened(&m, rest.read_part('\n')) {
+      wrong.kept.push(&to, Shell.Path(text = wrong.kept.copy(one)))
     }
-    add_form(&m, form, &all)
-    let told = stack(Lists.List(u8))
-    let code = Performing.play_with(&m, all.used(), &told)
-    let held = Stores.lines_of(&m, told.used(), "held ")
-    if code == 0 and Stores.with_states(&m, text, held) == text { continue }
-    Shell.say(m.room.joined([m.shown(file), " does not come to what it says", form.said, "\n"]))
-    return false
   }
-  return true
 }
 
-// Puts what `run` is given for [form] behind [to].
-positional fn add_form(m: &Shell.Shell, form: Form, to: &Lists.List(Shell.Path)) {
-  let rest = stack(Texts.Cursor(rest = form.words))
-  while length(rest.rest) > 0 bound 8 { m.room.push(&to, Shell.Path(text = rest.read_part(' '))) }
+// Whoever asks for the end with Ctrl+C means all the worlds, and one that ended early is no finding.
+positional fn ended() -> u32 {
+  return Checkouts.refuse(first = "ended as asked, before every world was compared", second = "", third = "")
+}
+
+// What `puckc run` is given for the world in [folder], with its store under [out].
+positional fn played(m: &Shell.Shell, folder: [u8], out: [u8], form: Form) -> [Shell.Path] {
+  let all = stack(Lists.List(Shell.Path))
+  m.room.push(&all, Shell.Path(text = folder))
+  for word in how { m.room.push(&all, Shell.Path(text = word)) }
+  m.room.push(&all, Shell.Path(text = out))
+  if form.word != "" {
+    for word in OneWorld.form_words(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) }
+  }
+  if form.word == twice.word { m.room.push(&all, Shell.Path(text = "--verify-replay")) }
+  return all.used()
 }

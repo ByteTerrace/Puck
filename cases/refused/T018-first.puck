@@ -2,9 +2,9 @@
 module Main
 struct Boat { cargo: u32 = 0 moored: bool = false }
 fn with_a_block(boats: [Boat]) -> bool {
-  return first(for b in boats { b.moored }) else false  // says T018 "Put the condition after `where`. The block gives the result."
+  return first(for b in boats { b.moored }) else false  // says T018 "`first` needs a `where` condition"
 }
 fn with_neither(boats: [Boat]) -> u32 {
-  let boat = first(for b in boats) else { return 0 }  // says T018 "Put the condition after `where`."
+  let boat = first(for b in boats) else { return 0 }  // says T018 "`first` needs a `where` condition"
   return boat.cargo
 }

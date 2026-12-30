@@ -43,6 +43,27 @@ const least_middle = 512
 const most_middle = 3583
 const least_way = 128
 const most_way = 2400
+// The bytes of a piece of its memory with a stick and with the sensors, and of the mark before the player's own.
+const stick_bytes = 9
+const sensor_bytes = 24
+const own_mark = 2
+// A report has its buttons and sticks in so many bytes, and behind them some samples of the sensors, of so many each.
+const samples_at = 13
+const samples = 3
+const sample_bytes = 12
+// The reports over which the time between two is taken.
+const period_weight = 64
+// The battery tells its charge in quarters.
+const full_level = 4
+const percent_a_level = 25
+// The command of the cable that holds the gamepad to it, which has no answer.
+const keeps_to_cable = 4
+// The number of the report that carries a command.
+const with_command: u8 = 0x01
+// So often the motors are still told after they rest, as a report can be lost.
+const stops_told: u8 = 3
+// The ring around the home button has 16 brightnesses, which are so far apart in the 256 of a light.
+const ring_step = 17
 positional fn space(d: &GamepadReports.Device) -> u64 { return if d.is_bluetooth then air_space else cable_space }
 
 // The commands: it says who it is, what its reports hold, a piece of its memory, its lamps, its light, its sensors and
@@ -62,10 +83,12 @@ const only_rumbles: u8 = 0x10
 enum Sort { cable asks reads lamps light }
 positional struct Way { sort: Sort what: u16 value: u8 = 0 needs: bool = false }
 const steps: [Way] = [
-  (.cable, 1), (.cable, 2), (.cable, 3), (.cable, 2), (.cable, 4), (.asks, tells_itself), (.reads, left_own, 11),
-  (.reads, left_made, 9), (.reads, right_own, 11), (.reads, right_made, 9), (.reads, sensors_own, 26),
-  (.reads, sensors_made, 24), (.asks, runs_sensors, 1, true), (.asks, sets_reports, full, true),
-  (.asks, runs_motors, 1, true), (.lamps, sets_lamps), (.light, sets_light), (.cable, 4)
+  (.cable, 1), (.cable, 2), (.cable, 3), (.cable, 2), (.cable, keeps_to_cable), (.asks, tells_itself),
+  (.reads, left_own, own_mark + stick_bytes), (.reads, left_made, stick_bytes),
+  (.reads, right_own, own_mark + stick_bytes), (.reads, right_made, stick_bytes),
+  (.reads, sensors_own, own_mark + sensor_bytes), (.reads, sensors_made, sensor_bytes), (.asks, runs_sensors, 1, true),
+  (.asks, sets_reports, full, true), (.asks, runs_motors, 1, true), (.lamps, sets_lamps), (.light, sets_light),
+  (.cable, keeps_to_cable)
 ]
 const all_steps: u32 = 18
 // Where the gamepad keeps how its sticks and sensors are: as the player has set them, behind two bytes that say that,
@@ -118,7 +141,7 @@ export positional fn hear(d: &GamepadReports.Device, ring: &Devices.Ring, bytes:
   if bytes[0] == reply { hear_reply(&d, bytes) }
   let is_full = bytes[0] == full and length(bytes) >= air_bytes
   // An answer has the buttons and sticks too. One that comes before the first whole report is no sign that it runs.
-  if (not is_full and (bytes[0] != reply or not d.has_clock)) or length(bytes) < 13 { return false }
+  if (not is_full and (bytes[0] != reply or not d.has_clock)) or length(bytes) < samples_at { return false }
   let right = bytes[3]
   let shared = bytes[4]
   let left = bytes[5]
@@ -132,17 +155,17 @@ export positional fn hear(d: &GamepadReports.Device, ring: &Devices.Ring, bytes:
   d.now.left = stick(&d, bytes[6..9], 0)
   d.now.right = stick(&d, bytes[9..12], right_at)
   let level = bytes[2] >> 5
-  d.now.power = if level > 4 then .unknown
+  d.now.power = if level > full_level then .unknown
       else if bytes[2] & 0x10 != 0 then .charging
-      else if bytes[2] & 1 != 0 and level == 4 then .charged
+      else if bytes[2] & 1 != 0 and level == full_level then .charged
       else .battery
-  d.now.charge = u8(min(level, 4) * 25)
+  d.now.charge = u8(min(level, full_level) * percent_a_level)
   d.teller.tell(&ring, d.now, time)
   if not is_full { return true }
   // It has no clock that says much, so the time between its reports is measured over many of them.
   if d.has_clock {
     let took = clamp(i64(wrap(time - d.clock)), least_period, most_period)
-    d.period = clamp((i64(d.period) * 63 + took) / 64, least_period, most_period)
+    d.period = clamp((i64(d.period) * (period_weight - 1) + took) / period_weight, least_period, most_period)
   }
   d.has_clock = true
   d.clock = time
@@ -155,27 +178,41 @@ export positional fn hear(d: &GamepadReports.Device, ring: &Devices.Ring, bytes:
     }
     return true
   }
-  for k in 0u32..3 {
-    let sample = bytes[13 + k * 12..][0..12] else { return true }
+  for k in 0u32..samples {
+    let sample = bytes[samples_at + k * sample_bytes..][0..sample_bytes] else { return true }
     let n = &d.numbers
-    let px = part(load(i16, sample[0..2]), 0, 4, n[pulls_at])
-    let py = part(load(i16, sample[2..4]), 0, 4, n[pulls_at + 1])
-    let pz = part(load(i16, sample[4..6]), 0, 4, n[pulls_at + 2])
+    let px = part(load(i16, sample[0..2]), 0, span_pull, n[pulls_at])
+    let py = part(load(i16, sample[2..4]), 0, span_pull, n[pulls_at + 1])
+    let pz = part(load(i16, sample[4..6]), 0, span_pull, n[pulls_at + 2])
     // 936 degrees in a second over the span, which are 2.6 turns.
-    let gx = part(load(i16, sample[6..8]), n[bias_at], 26, n[spans_at])
-    let gy = part(load(i16, sample[8..10]), n[bias_at + 1], 26, n[spans_at + 1])
-    let gz = part(load(i16, sample[10..12]), n[bias_at + 2], 26, n[spans_at + 2])
+    let gx = part(load(i16, sample[6..8]), n[bias_at], span_turn_tenths, n[spans_at])
+    let gy = part(load(i16, sample[8..10]), n[bias_at + 1], span_turn_tenths, n[spans_at + 1])
+    let gz = part(load(i16, sample[10..12]), n[bias_at + 2], span_turn_tenths, n[spans_at + 2])
     // The gamepad has x to its front, y to the left and z up.
     let rate: fixed64x3 in -16..=16 = clamp((-gy / 10, gz / 10, -gx / 10), -16, 16)
-    d.take_motion(&ring, rate, clamp((-py, pz, -px), -16, 16), d.period / 3, wrap(time - (2 - k) * (d.period / 3)))
+    d.take_motion(
+      &ring,
+      rate,
+      clamp((-py, pz, -px), -16, 16),
+      d.period / samples,
+      wrap(time - (samples - 1 - k) * (d.period / samples)),
+    )
   }
   return true
 }
 
 // What [part] gives, a turn ten times as large, is no more than this.
 const widest = 160
+// What the span of the accelerometer stands for, in g, and that of the gyroscope, in tenths of a turn in a second.
+const span_pull = 4
+const span_turn_tenths = 26
 
-positional fn part(value: i32, bias: i32, times: i32 in 1..=26, span: i32) -> fixed64 in -widest..=widest {
+positional fn part(
+  value: i32,
+  bias: i32,
+  times: i32 in 1..=span_turn_tenths,
+  span: i32,
+) -> fixed64 in -widest..=widest {
   if span == 0 { return 0 }
   return clamp(fixed64((i64(value) - bias) * times) / fixed64(span), -widest, widest)
 }
@@ -201,8 +238,8 @@ positional fn stick(d: &GamepadReports.Device, b: [u8; 3], at: u32 in 0..=right_
   let n = &d.numbers
   // It has y up.
   return Controls.pair(
-    GamepadReports.calibrated(i32(x), n[at], n[at + 2], n[at + 4]),
-    -GamepadReports.calibrated(i32(y), n[at + 1], n[at + 3], n[at + 5]),
+    GamepadReports.calibrated(value = i32(x), middle = n[at], below = n[at + 2], above = n[at + 4]),
+    -GamepadReports.calibrated(value = i32(y), middle = n[at + 1], below = n[at + 3], above = n[at + 5]),
   )
 }
 
@@ -224,7 +261,11 @@ positional fn hear_reply(d: &GamepadReports.Device, bytes: [u8]) {
   if length(bytes) < 20 or bytes[13] & was_done == 0 { return }
   if step.sort != .reads {
     if step.sort == .cable or bytes[14] != step.what { return }
-    if step.what == tells_itself { if let own = bytes[19..][0..6] { for k in 0..6 { d.name[k] = own[k] } } }
+    if step.what == tells_itself {
+      if let own = bytes[19..][0..GamepadReports.address_bytes] {
+        for k in 0..GamepadReports.address_bytes { d.name[k] = own[k] }
+      }
+    }
     goes_on(&d)
     return
   }
@@ -237,8 +278,8 @@ positional fn hear_reply(d: &GamepadReports.Device, bytes: [u8]) {
 
 positional fn take_piece(d: &GamepadReports.Device, from: u16, data: [u8]) {
   let is_own = from == left_own or from == right_own or from == sensors_own
-  if is_own and (length(data) < 2 or data[0] != own_first or data[1] != own_second) { return }
-  let rest = if is_own then (data[2..] else "") else data
+  if is_own and (length(data) < own_mark or data[0] != own_first or data[1] != own_second) { return }
+  let rest = if is_own then (data[own_mark..] else "") else data
   if from == left_own or from == left_made {
     if from == left_made and d.flags & has_left != 0 { return }
     if take_stick(&d, 0, rest) and is_own { d.flags = d.flags | has_left }
@@ -254,7 +295,7 @@ positional fn take_piece(d: &GamepadReports.Device, from: u16, data: [u8]) {
 // Six numbers in three pairs: above, middle and below for the left stick, and middle, below and above for the right
 // one. Those that no stick has are not taken.
 positional fn take_stick(d: &GamepadReports.Device, at: u32 in 0..=right_at, data: [u8]) -> bool {
-  if length(data) < 9 { return false }
+  if length(data) < stick_bytes { return false }
   let (ax, ay) = twelve(data[0..3])
   let (bx, by) = twelve(data[3..6])
   let (cx, cy) = twelve(data[6..9])
@@ -280,7 +321,7 @@ positional fn take_stick(d: &GamepadReports.Device, at: u32 in 0..=right_at, dat
 // For each axis what a sensor says at rest and at a known pull or turn. Spans that are far from the usual ones are not
 // taken.
 positional fn take_sensors(d: &GamepadReports.Device, data: [u8]) -> bool {
-  if length(data) < 24 { return false }
+  if length(data) < sensor_bytes { return false }
   let n = stack([i16; 12])
   for k in 0..12 { n[k] = load(i16, data[k * 2..][0..2]) }
   for k in 0..3 {
@@ -326,7 +367,7 @@ export positional fn wants(
         out[0] = cable_asks
         out[1] = u8(step.what & 0xFF)
         // The last one has no answer.
-        if step.what == 4 { goes_on(&d) }
+        if step.what == keeps_to_cable { goes_on(&d) }
       }
       asks { command(&d, &out, step.what, step.value) }
       reads {
@@ -343,7 +384,7 @@ export positional fn wants(
   // Another program can put a gamepad on a cable back to what it was. It hears nothing then until it is told again.
   if not d.is_bluetooth and d.has_clock and wrap(now - d.heard) > quiet_time and wrap(now - d.wrote) > quiet_time {
     out[0] = cable_asks
-    out[1] = 4
+    out[1] = keeps_to_cable
     d.wrote = now
     return .write(count)
   }
@@ -363,7 +404,7 @@ export positional fn wants(
     light_up(&d, &out)
     return .write(count)
   }
-  if shakes { d.ends = 3 } else { d.ends = sat(d.ends - 1) }
+  if shakes { d.ends = stops_told } else { d.ends = sat(d.ends - 1) }
   if d.stale and d.left_turn != lamps_of(&d) {
     d.left_turn = lamps_of(&d)
     command(&d, &out, sets_lamps, lamps_of(&d))
@@ -406,7 +447,7 @@ positional fn head(d: &GamepadReports.Device, out: &[u8; GamepadReports.report_m
 }
 
 positional fn command(d: &GamepadReports.Device, out: &[u8; GamepadReports.report_most], what: u16, value: u8) {
-  head(&d, &out, 1)
+  head(&d, &out, with_command)
   out[10] = u8(what & 0xFF)
   out[11] = value
 }
@@ -420,7 +461,7 @@ positional fn lamps_of(d: &GamepadReports.Device) -> u8 {
 // The ring around the home button holds one brightness of 16.
 positional fn light_up(d: &GamepadReports.Device, out: &[u8; GamepadReports.report_most]) {
   command(&d, &out, sets_light, 1)
-  out[12] = u8(((GamepadReports.brightness(d.haptics.light) + 8) / 17) << 4)
+  out[12] = u8(((GamepadReports.brightness(d.haptics.light) + ring_step / 2) / ring_step) << 4)
 }
 
 // ---- Rumbling

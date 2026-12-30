@@ -1,0 +1,139 @@
+/// A function that is handed blocks takes what they all change, and hands all of it on with any of them, also with one
+/// that changes nothing itself. What is changed is the same whichever of them goes on.
+module AHandedBlockThatChangesNothing
+
+fn once(f: fn(x: u64) -> u64, v: u64) -> u64 { return f(x = v) }
+
+// ---- One of two that were handed is handed on
+
+fn then_first(g: fn(x: u64) -> u64, h: fn(x: u64) -> u64, v: u64) -> u64 {
+  let a = h(x = v)
+  return wrap(a * 3 + once(f = g, v = v))
+}
+fn then_second(g: fn(x: u64) -> u64, h: fn(x: u64) -> u64, v: u64) -> u64 {
+  let a = h(x = v)
+  return wrap(a * 3 + once(f = h, v = v))
+}
+// Only the second of them changes something, and the first goes on.
+fn beside_a_change(k: fn(x: u64) -> u64, v: u64) -> u64 {
+  var t: u64 = 1
+  let a = then_first(
+    g = k,
+    h = (x) {
+      t = wrap(t + x)
+      x
+    },
+    v = v,
+  )
+  return wrap(a + t)
+}
+example { beside_a_change(k = (x) { wrap(x + 1) }, v = 1) == 7 }
+
+// Each of them changes a variable of its own.
+fn first_of_two(v: u64) -> u64 {
+  var t: u64 = 10
+  var u: u64 = 20
+  let a = then_first(
+    g = (x) {
+      t = wrap(t + x)
+      x
+    },
+    h = (x) {
+      u = wrap(u + x * 2)
+      x
+    },
+    v = v,
+  )
+  return wrap(a * 10000 + t * 100 + u)
+}
+example { first_of_two(v = 1) == 41122 }
+fn second_of_two(v: u64) -> u64 {
+  var t: u64 = 10
+  var u: u64 = 20
+  let a = then_second(
+    g = (x) {
+      t = wrap(t + x)
+      x
+    },
+    h = (x) {
+      u = wrap(u + x * 2)
+      x
+    },
+    v = v,
+  )
+  return wrap(a * 10000 + t * 100 + u)
+}
+example { second_of_two(v = 1) == 41024 }
+
+// ---- On a cycle of calls
+
+// Two levels below the first call `g` and `h` each.
+fn walk(g: fn(x: u64) -> u64, h: fn(x: u64) -> u64, n: u32 in 0..=5) -> u64 bound n + 1 {
+  let a = g(x = 1)
+  let b = h(x = 100)
+  if n == 0 { return wrap(a + b) }
+  return walk(g = h, h = h, n = n - 1)
+}
+fn walk_behind(g: fn(x: u64) -> u64, h: fn(x: u64) -> u64, n: u32 in 0..=5) -> u64 depth n + 1 {
+  let a = g(x = 1)
+  let b = h(x = 100)
+  if n == 0 { return wrap(a + b) }
+  let below = walk_behind(g = h, h = h, n = n - 1)
+  return wrap(below + 0)
+}
+
+// The second changes `u`, and it goes on in both places.
+fn mid(f: fn(x: u64) -> u64, n: u32 in 0..=5) -> u64 {
+  var u: u32 = 0
+  let _ = walk(
+    g = f,
+    h = (x) {
+      u = wrap(u32(x) else 0)
+      x
+    },
+    n = n,
+  )
+  return u64(u)
+}
+fn second_goes_round(n: u32 in 0..=5) -> u64 {
+  var t: u64 = 0
+  let u = mid(
+    f = (x) {
+      t = wrap(t + x)
+      x
+    },
+    n = n,
+  )
+  return wrap(t * 10000 + u)
+}
+example { second_goes_round(n = 2) == 10100 }
+
+// The one that goes on changes nothing, and what was changed before the cycle turned stays changed.
+fn quiet(f: fn(x: u64) -> u64, n: u32 in 0..=5) -> u64 { return walk(g = f, h = (x) { x }, n = n) }
+fn quiet_goes_round(n: u32 in 0..=5) -> u64 {
+  var t: u64 = 0
+  let r = quiet(
+    f = (x) {
+      t = wrap(t + x)
+      x
+    },
+    n = n,
+  )
+  return wrap(t * 10000 + r)
+}
+example { quiet_goes_round(n = 2) == 10101 }
+fn quiet_behind(f: fn(x: u64) -> u64, n: u32 in 0..=5) -> u64 {
+  return walk_behind(g = f, h = (x) { x }, n = n)
+}
+fn quiet_goes_round_behind(n: u32 in 0..=5) -> u64 {
+  var t: u64 = 0
+  let r = quiet_behind(
+    f = (x) {
+      t = wrap(t + x)
+      x
+    },
+    n = n,
+  )
+  return wrap(t * 10000 + r)
+}
+example { quiet_goes_round_behind(n = 2) == 10101 }

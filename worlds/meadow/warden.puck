@@ -277,7 +277,7 @@ tick {
   }
   most_copies = max(most_copies, look.copies)
   now = look
-  log.add(tick = looks, entry = look)
+  log.add(step = looks, entry = look)
   books = shown.books
 }
 

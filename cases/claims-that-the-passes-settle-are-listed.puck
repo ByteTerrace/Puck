@@ -1,0 +1,17 @@
+/// A claim over a number that breaks it is settled by the passes without a word, since nothing gets to its place. Were
+/// the claim wrong, code that runs would go with it. So the passes keep each one, and `puckc ask --steps` lists them
+/// behind the steps of the function whose walk settled them. Here [f1] goes into [g] with a `q` of 1, so the side that
+/// indexes by `q - 2` stands there with all the bits of a word for its index.
+// puckc ask ClaimsThatThePassesSettle.g --steps prints "g: the passes settled 1 claim that a value breaks:"
+// puckc ask ClaimsThatThePassesSettle.g --steps prints "a claim of 0..=2 is settled over 18446744073709551615"
+// puckc ask ClaimsThatThePassesSettle.f1 --steps lacks "the passes settled"
+module ClaimsThatThePassesSettle
+
+const table: [u8; 4] = [10, 11, 12, 13]
+
+fn f1(p: u128, q: u128 in 1..=4) -> u8 { return if min(p, q) >= 2 then table[q - 2] else 7 }
+
+export fn g(p: u128) -> u8 { return f1(p = p, q = 1) }
+
+property(p: u128) { g(p = p) == 7 }
+property(q: u8 in 2..=4) { f1(p = 9, q = u128(q)) == 8 + q }

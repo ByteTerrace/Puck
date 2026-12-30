@@ -1,9 +1,12 @@
 /// What the instructions of WebAssembly on vectors of 128 bits do, said on words: a vector is two of them, the low one
 /// first. [WebReader] calls these in the place of such an instruction, so that what it has to give stands here once
-/// more, and in another way than any processor works it out. Each has the name that [WebRules] has for its
-/// instruction. So do the few on words that PIR has no step for. The others are what these share. They are written as
-/// [WebHelps] says.
+/// more, and in another way than any processor works it out. Each has the name that [WebRules] has for its instruction.
+/// So do the few on words that PIR has no step for. The others are what these share. They are written as [WebHelps]
+/// says.
 module WebLanes
+import Arenas
+import Indexes
+import Supplies
 import Texts
 import WebHelps
 import WebRules
@@ -57,6 +60,8 @@ fn v128.xor llll ll _
 g0 g2 ^ g1 g3 ^
 fn v128.bitselect llllll ll _
 g0 g4 & g2 g4 -1 ^ & | g1 g5 & g3 g5 -1 ^ & |
+fn v128.any_true ll i _
+g0 g1 | 0 !=
 fn ones_in l l _
 g0 g0 1 >>u 0x5555555555555555 & - s0
 g0 0x3333333333333333 & g0 2 >>u 0x3333333333333333 & + s0
@@ -303,19 +308,50 @@ example { WebHelps.is_right(lines) }
 // Each is the twin of an instruction or a part of one, and takes what that takes: a vector is two words. A shuffle has
 // its lanes as one more vector.
 example {
-  all(for rule in WebRules.all { has_no_other(rule) })
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let helps = WebHelps.list(&room, lines)
+  let names = stack(Indexes.Index(slots = []))
+  WebHelps.by_name(&room, helps, &names)
+  not room.short and all(for rule in WebRules.all { has_no_other(rule, helps, &names) })
+}
+
+// An instruction on vectors needs a twin, unless [WebReader] has it itself: without either it cannot read a module that
+// has the instruction.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let helps = WebHelps.list(&room, lines)
+  let names = stack(Indexes.Index(slots = []))
+  WebHelps.by_name(&room, helps, &names)
+  not room.short and all(for rule in WebRules.all { is_read(rule, helps, &names) })
+}
+
+// The instructions on vectors that [WebReader] has itself.
+const read_itself: [WebRules.Op] = [
+  .v128_load, .v128_store, .v128_const, .i32x4_extract_lane, .i64x2_extract_lane, .i64x2_replace_lane
+]
+
+positional fn is_read(rule: WebRules.Rule, helps: [WebHelps.Help], names: &Indexes.Index) -> bool {
+  let takes_one = any(for letter in rule.takes { letter == 'v' })
+  if not takes_one and not any(for letter in rule.gives { letter == 'v' }) { return true }
+  if any(for op in read_itself { op == rule.op }) { return true }
+  return WebHelps.place(helps, &names, rule.name) < length(helps)
 }
 
 // Whether the function with the name of an instruction, if there is one, takes and gives what that does.
-positional fn has_no_other(rule: WebRules.Rule) -> bool {
-  let line = WebHelps.find(lines, rule.name) else { return true }
+positional fn has_no_other(rule: WebRules.Rule, helps: [WebHelps.Help], names: &Indexes.Index) -> bool {
+  let one = helps[WebHelps.place(helps, &names, rule.name)] else { return true }
   let takes = stack(Texts.Writer(to = stack([u8; 32])))
   let gives = stack(Texts.Writer(to = stack([u8; 32])))
   put_words(&takes, rule.takes)
   if rule.op == .i8x16_shuffle { put_words(&takes, "v") }
   put_words(&gives, rule.gives)
-  return Texts.nth_part(line, ' ', 2) == takes.shortened()
-      and Texts.nth_part(line, ' ', 3) == (if rule.gives == "" then "_" else gives.shortened())
+  return one.takes == takes.shortened() and one.gives == gives.shortened()
 }
 
 positional fn put_words(to: &Texts.Writer, letters: [u8]) {

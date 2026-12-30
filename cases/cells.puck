@@ -34,7 +34,9 @@ example {
   own.boxes[0] = Box(gold = 1)
   let later = own.boxes[0].cells.add(Cell(mark = 6)) else { return false }
   own.boxes[0].cells[id] == none
-  later.slot == id.slot and later.generation == 2
+  // The new one is in the place of the first and is not it.
+  own.boxes[0].cells.slot(later) == own.boxes[0].cells.slot(id) and later != id
+  own.boxes[0].cells.slot(none) == none
   own.boxes = Box()
   own.boxes[0].cells.count + own.boxes[1].cells.count == 0
   own.boxes[0].gold == 3

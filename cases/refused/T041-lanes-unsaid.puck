@@ -1,0 +1,8 @@
+// Nobody guesses how many lanes a struct has: a name alone does not say it, nor does a member that has none of them.
+module Unsaid
+struct Rows { at: [u32xN; 2] n: u32 = 1 } where N in 2..=3
+fn a() -> u64 { return size(Rows) }  // says T040 placeholder "`Rows` needs a lane count"
+fn b() -> u32 { let r = stack(Rows) return r.n }  // says T040 placeholder "`Rows` needs a lane count"
+fn c() -> u32 { let r = stack(Rows(n = 5)) return r.n }  // says T041 placeholder "The lane count of `Rows` is unknown"
+fn d() -> u32 { let r = Rows(n = 5) return r.n }  // says T041 placeholder "The lane count of `Rows` is unknown"
+const e: u64 = size(Rows)  // says T040 placeholder "`Rows` needs a lane count"

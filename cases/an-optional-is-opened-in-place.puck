@@ -1,0 +1,47 @@
+/// `if let x = &place` and `let x = &place else` ask whether an optional is there by the pattern of its own `none`.
+/// They once read a truth value at its first byte, which only an optional with a tag has.
+module OpenedInPlace
+id Loop: u32
+struct Row { a: bool? b: Loop? c: u32 in 0..=9? n: u32 in 1..=9? t: u32? }
+
+fn number_of(row: &Row) -> u32 {
+  if let x = &row.b { return x.number }
+  return 0
+}
+
+fn or_else(row: &Row) -> u32 {
+  let x = &row.c else { return 77 }
+  return x
+}
+
+// Changes what is there, and leaves alone what is not.
+fn change(row: &Row) {
+  if let x = &row.a { x = not x }
+  if let x = &row.c { x = 9 }
+  if let x = &row.n { x = 9 }
+  if let x = &row.t { x = 5 }
+}
+
+example {
+  let row = stack(Row)
+  row.a = false
+  row.b = Loop.named(number = 256) else { return false }
+  row.c = 0
+  row.n = 8
+  row.t = 0
+  number_of(row = &row) == 256 and or_else(row = &row) == 0
+  change(row = &row)
+  row.a == true and row.c == 9 and row.n == 9 and row.t == 5
+}
+
+example {
+  let row = stack(Row)
+  row.a = none
+  row.b = none
+  row.c = none
+  row.n = none
+  row.t = none
+  number_of(row = &row) == 0 and or_else(row = &row) == 77
+  change(row = &row)
+  row.a == none and row.c == none and row.n == none and row.t == none
+}

@@ -1,0 +1,383 @@
+/// Holds what `Folds` makes of the left side of each rule of [OperatorRules.table] against the left side as it is
+/// written. The rules are proved by themselves (`whole/ruling.puck`). What is tried here is that `Folds` applies them
+/// only where they hold: what it tells a rule of types, constants, ranges and uses comes from the steps of a function.
+///
+/// Each function has the steps of one left side, with types, constants, ranges and modes that are drawn. It runs in the
+/// interpreter as written and behind the walks.
+module FoldTrials
+import Arenas
+import Kinds
+import Lists
+import OperatorRules
+import Polishing
+import Rules
+import RunTrials
+import SplitMix64
+import Steps
+import Supplies
+
+const kinds: [Kinds.Kind] = [.bool, .u8, .i8, .u16, .i16, .u32, .i32, .u64, .i64, .u128, .i128]
+
+// How many rules there are, one on each line.
+const rows: u32 = count_rows()
+
+fn count_rows() -> u32 {
+  var count: u32 = 0
+  for byte in OperatorRules.table { if byte == '\n' { wrap(count += 1) } }
+  return count
+}
+
+// The text of the rule [nth].
+fn row(nth: u32) -> [u8] {
+  var line: u32 = 0
+  var start: u32 = 0
+  for k in 0..u32(length(OperatorRules.table)) {
+    if OperatorRules.table[k] != '\n' { continue }
+    if line == nth { return OperatorRules.table[start..k] else "" }
+    wrap(line += 1)
+    start = k + 1
+  }
+  return ""
+}
+
+// Behind which numbers a step is named: `%n` and its number, the parameter of a letter `%p`, and that behind a claim
+// `%q`.
+const of_param: u32 = 1000
+const of_claim: u32 = 2000
+
+const most_params: u32 = 8
+
+// A function that is being written.
+struct Sheet {
+  room: Supplies.Supply
+  terms: Lists.List(Rules.Term)
+  head: Lists.List(u8)          // The parameters,
+  body: Lists.List(u8)          // and the steps.
+  chance: SplitMix64.Stream
+  names: u32
+  seen: [bool; 26]              // Of each letter whether it was met,
+  of: [Kinds.Kind; 26]          // of which type,
+  refers: [u32; 26]             // for a value what names it,
+  holds: [i128; 26]             // and for a constant its number.
+  params: u32 in 0..=most_params
+  given: [u64; most_params]
+  last: i128                    // The constant drawn last.
+  failed: bool
+}
+
+positional fn draw(s: &Sheet, below: u32 in 1..) -> u32 in 0..below { return s.chance.next_below(below) }
+
+positional fn say(s: &Sheet, text: [u8]) { s.room.push_all(&s.body, text) }
+
+positional fn refer(s: &Sheet, to: &Lists.List(u8), code: u32) {
+  let letter: [u8] = if code >= of_claim then "%q" else if code >= of_param then "%p" else "%n"
+  s.room.push_all(&to, letter)
+  let number = if code >= of_claim then code - of_claim else if code >= of_param then code - of_param else code
+  s.room.push_number(&to, number)
+}
+
+positional fn say_ref(s: &Sheet, code: u32) { refer(&s, &s.body, code) }
+
+// The number that [bits] are in [kind].
+positional fn number_of(kind: Kinds.Kind, bits: u128) -> i128 {
+  let unused = 128 - 8 * clamp(kind.bytes(), 1, 16)
+  if not kind.is_signed() { return sat(i128(bits)) }
+  return wrap(i128(bits << unused)) >> unused
+}
+
+positional fn low_bits(kind: Kinds.Kind, number: i128) -> u128 {
+  let all: u128 = wrap(number)
+  return all & (greatest(u128) >> (128 - 8 * clamp(kind.bytes(), 1, 16)))
+}
+
+// A number of [kind] of the sort that rules ask for: a small one, a power of two, one beside it, one that goes with the
+// last constant, one at an end, or any.
+positional fn drawn(s: &Sheet, kind: Kinds.Kind) -> i128 {
+  let roll = s.chance.next()
+  let way = roll & 15
+  let small = i128((roll >> 4) % 5) - 1
+  let end = 8 * clamp(kind.bytes(), 1, 16) - 1
+  let bit = 1i128 << ((roll >> 8) % (end + 1))
+  let one = if way < 2 then small
+      else if way < 4 then i128((roll >> 8) % 74) - 9
+      else if way == 4 then -1
+      else if way == 5 then bit
+      else if way == 6 then wrap(bit - 1)
+      else if way == 7 then wrap(-bit)
+      else if way == 8 then s.last
+      else if way == 9 then wrap(s.last + small)
+      else if way == 10 then 1i128 << (s.last & 63)
+      else if way == 11 then 127 - i128(lzcnt(wrap(u128(s.last))))
+      else if way == 12 then wrap((1i128 << end) - 1 - small)
+      else if way == 13 then wrap((1i128 << end) + 1 + small)
+      else if way == 14 then wrap(s.last + bit)
+      else wrap(i128(u128(s.chance.next()) << ((roll >> 8) % 65)))
+  let made = low_bits(kind, one)
+  return number_of(kind, if kind == .bool then made & 1 else made)
+}
+
+// A step that gives the constant [number] of [kind]. There is none where the type has no such number.
+positional fn constant(s: &Sheet, kind: Kinds.Kind, number: i128) -> u32 {
+  let fits = if kind == .bool then number == 0 or number == 1 else number_of(kind, low_bits(kind, number)) == number
+  if not fits { s.failed = true }
+  wrap(s.names += 1)
+  let name = s.names
+  say(&s, "  ")
+  say_ref(&s, name)
+  say(&s, " = const ")
+  say(&s, kind.name())
+  say(&s, " ")
+  if kind == .bool { say(&s, if number == 0 then "false" else "true") } else { s.room.push_number(&s.body, number) }
+  say(&s, "\n")
+  return name
+}
+
+// The parameter of the letter [letter], which is drawn with what is known of it and with the number that it gets.
+positional fn parameter(s: &Sheet, letter: u32 in 0..26, kind: Kinds.Kind) -> u32 {
+  if s.params >= most_params {
+    s.failed = true
+    return 0
+  }
+  let nth = s.params
+  if nth != 0 { s.room.push_all(&s.head, ", ") }
+  refer(&s, &s.head, of_param + letter)
+  s.room.push_all(&s.head, ": ")
+  s.room.push_all(&s.head, kind.name())
+  var number = drawn(&s, kind)
+  var code = of_param + letter
+  if kind != .bool and kind.bytes() <= 8 and draw(&s, 2) == 0 {
+    // Between two numbers from 0 on.
+    let one = max(drawn(&s, kind), 0)
+    let other = max(drawn(&s, kind), 0)
+    let low = min(one, other)
+    let high = max(one, other)
+    s.room.push_all(&s.head, " in ")
+    s.room.push_number(&s.head, low)
+    s.room.push_all(&s.head, " to ")
+    s.room.push_number(&s.head, high)
+    let way = draw(&s, 4)
+    number = if way == 0 then low else if way == 1 then high else min(max(number, low), high)
+    // A divisor needs a claim in writing.
+    if draw(&s, 2) == 0 {
+      code = of_claim + letter
+      say(&s, "  ")
+      say_ref(&s, code)
+      say(&s, " = prove ")
+      say_ref(&s, of_param + letter)
+      say(&s, ", ")
+      s.room.push_number(&s.body, low)
+      say(&s, ", ")
+      s.room.push_number(&s.body, high)
+      say(&s, "\n")
+    }
+  }
+  s.given[nth] = wrap(low_bits(kind, number))
+  s.params = nth + 1
+  return code
+}
+
+// The type that the first letter from [k] on has that was met, or [main] or any.
+positional fn side_kind(s: &Sheet, k: u32, main: Kinds.Kind) -> Kinds.Kind {
+  let whole = s.terms.get(k) else { return main }
+  for at in k..wrap(k + whole.size) {
+    let term = s.terms.get(at) else { break }
+    if term.is != .value { continue }
+    let letter = u32(clamp(term.number, 0, 25))
+    if s.seen[letter] { return s.of[letter] }
+  }
+  return if draw(&s, 2) == 0 then main else kinds[draw(&s, 11)]
+}
+
+// Writes the steps of the term at [k], which gives a [kind], and returns what names its value.
+positional fn emit(
+  s: &Sheet,
+  k: u32,
+  kind: Kinds.Kind,
+  main: Kinds.Kind,
+  deep: u32 in 0..=8,
+) -> u32 depth 9 bound 4096 {
+  let term = s.terms.get(k) else {
+    s.failed = true
+    return 0
+  }
+  if deep == 0 or s.failed {
+    s.failed = true
+    return 0
+  }
+  let letter = u32(clamp(term.number, 0, 25))
+  let is_met = s.seen[letter]
+  if term.is == .value {
+    if is_met {
+      if s.of[letter] != kind { s.failed = true }
+      return s.refers[letter]
+    }
+    s.seen[letter] = true
+    s.of[letter] = kind
+    let code = parameter(&s, letter, kind)
+    s.refers[letter] = code
+    return code
+  }
+  if term.is == .constant {
+    if is_met { return constant(&s, kind, s.holds[letter]) }
+    let number = drawn(&s, kind)
+    s.seen[letter] = true
+    s.of[letter] = kind
+    s.holds[letter] = number
+    s.last = number
+    return constant(&s, kind, number)
+  }
+  if term.is == .number { return constant(&s, kind, term.number) }
+  if term.is == .type {
+    if kind != term.kind { s.failed = true }
+    let from = kinds[draw(&s, 11)]
+    let child = emit(&s, sat(k + 1), from, main, deep - 1)
+    wrap(s.names += 1)
+    let name = s.names
+    say(&s, "  ")
+    say_ref(&s, name)
+    say(&s, " = convert ")
+    say(&s, kind.name())
+    say(&s, ", ")
+    say_ref(&s, child)
+    say(&s, "\n")
+    return name
+  }
+  if term.is != .step {
+    s.failed = true
+    return 0
+  }
+  var op = term.op
+  let first: u32 = sat(k + 1)
+  let below = s.terms.get(first) else {
+    s.failed = true
+    return 0
+  }
+  var of = kind
+  if op.is_comparison() { of = side_kind(&s, first, main) }
+  if op == .raw { of = below.kind }
+  let second: u32 = wrap(first + below.size)
+  var one = emit(&s, first, if op == .select then .bool else of, main, deep - 1)
+  var two: u32 = 0
+  var three: u32 = 0
+  if term.parts > 1 { two = emit(&s, second, of, main, deep - 1) }
+  if term.parts > 2 {
+    let third = wrap(second + (s.terms.get(second) else term).size)
+    three = emit(&s, third, of, main, deep - 1)
+  }
+  // Of two that can trade places either can be first.
+  if term.parts == 2 and (op.trades() or op.is_comparison()) and draw(&s, 2) == 0 {
+    op = op.mirrored()
+    let kept = one
+    one = two
+    two = kept
+  }
+  let name_of = first(for it in Steps.all where it.op == op { it.text }) else {
+    s.failed = true
+    return 0
+  }
+  let form = first(for it in Steps.all where it.op == op { it.form }) else { return 0 }
+  let mode: [u8] = if op == .add or op == .subtract or op == .multiply then modes[draw(&s, 3)]
+      else if op == .shift_left then modes[draw(&s, 2)]
+      else ""
+  wrap(s.names += 1)
+  let name = s.names
+  say(&s, "  ")
+  say_ref(&s, name)
+  say(&s, " = ")
+  say(&s, name_of)
+  say(&s, mode)
+  say(&s, " ")
+  if (form[1] else 0) == 't' {
+    say(&s, kind.name())
+    say(&s, ", ")
+  }
+  say_ref(&s, one)
+  if term.parts > 1 {
+    say(&s, ", ")
+    say_ref(&s, two)
+  }
+  if term.parts > 2 {
+    say(&s, ", ")
+    say_ref(&s, three)
+  }
+  say(&s, "\n")
+  return name
+}
+
+const modes: [[u8]] = ["", ".wrap", ".sat"]
+
+// The type of what the left side from [k] on gives, which is [main] where no operation of it says another.
+positional fn whole_kind(s: &Sheet, k: u32, main: Kinds.Kind) -> Kinds.Kind {
+  let whole = s.terms.get(k) else { return main }
+  for at in k..wrap(k + whole.size) {
+    let term = s.terms.get(at) else { break }
+    if term.op.is_comparison() { return .bool }
+    if term.op == .raw { return .i64 }
+    if term.is != .step or term.op == .select { return main }
+  }
+  return main
+}
+
+// Tries the rule [nth] on a left side that [seed] says.
+positional fn tried(nth: u32, seed: u64) -> RunTrials.Came {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let s = stack(Sheet)
+  s.room.open(&from.source)
+  s.chance.seed = seed
+  if Rules.read(text = row(nth = nth), to = &s.terms, from = &from.source) != none { return .unread }
+  let main = kinds[draw(&s, 11)]
+  // The first term is the rule itself, and the left side stands behind it.
+  let gives = whole_kind(&s, 1, main)
+  let root = emit(&s, 1, gives, main, 8)
+  if s.failed { return .invalid }
+  let text = stack(Lists.List(u8))
+  s.room.push_all(&text, "module m\n\nfn @main(")
+  s.room.push_all(&text, s.head.used())
+  s.room.push_all(&text, ") -> (")
+  s.room.push_all(&text, gives.name())
+  s.room.push_all(&text, ") effect pure {\n")
+  s.room.push_all(&text, s.body.used())
+  s.room.push_all(&text, "  return ")
+  refer(&s, &text, root)
+  s.room.push_all(&text, "\n}\n")
+  if s.room.short { return .unread }
+  return RunTrials.held(
+    text.used(),
+    s.given[0..s.params],
+    seed,
+    Polishing.Order(),
+    RunTrials.Stages(pairs = false, forks = false),
+  )
+}
+
+// A function that the verifier refuses, or that has no value for its numbers, says nothing. A failing input names the
+// line of the rule in the table, from 0 on.
+property(rule: u32 in 0..rows, seed: u64) {
+  for k in 0..12 {
+    let came = tried(rule, SplitMix64.at(seed = seed, index = k))
+    came == .same or came == .invalid or came == .silent
+  }
+}
+
+// Enough of the functions have values, so that the comparisons above compare something, and the walk applies rules.
+example {
+  count(for k: u32 in 0..200 where tried(k % rows, u64(k)) == .same) > 40
+  adds_left(nothing_added) == 0
+}
+
+const nothing_added: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32) effect pure {
+  %z = const u32 0
+  %r = add %x, %z
+  return %r
+}
+"""
+
+// How many sums the walks leave of [source].
+positional fn adds_left(source: [u8]) -> u32? {
+  let order = Polishing.Order()
+  return RunTrials.left_of(source, .add, order, RunTrials.Stages(pairs = false, forks = false))
+}

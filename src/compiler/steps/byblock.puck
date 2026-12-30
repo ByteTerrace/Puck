@@ -12,14 +12,12 @@
 /// One walk over all steps, and then the walks of [Blocks] and [InPlace] over each function that they change.
 module ByBlock
 import Blocks
-import BuildCaches
-import CachedSteps
 import Edited
 import InPlace
-import Inliner
 import Lists
 import Pages
 import Pir
+import Purposes
 import Supplies
 import Texts
 import Verifier
@@ -52,7 +50,7 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   if from.short { return false }
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
-    rows[f.name] = sat(k + 1) else { continue }
+    rows[f.name] = (k + 1) else { continue }
   }
   for one in roots { stays[one] = true else { continue } }
   let shaded = stack(Lists.List(u32))
@@ -67,7 +65,7 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   var next: u32 = 0
   while next < shaded.count bound greatest(u32) {
     let symbol = shaded.get(next) else { break }
-    next = sat(next + 1)
+    next = (next + 1)
     let row = rows[symbol] else { continue }
     if row == 0 { continue }
     let f = m.functions.get(row - 1) else { continue }
@@ -83,16 +81,15 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   if from.short { return false }
   let c = stack(Edited.Code)
   if not c.arena.open(by = &by, first = 1 << 26) { return false }
+  c.arena.count_as(u32(Purposes.Purpose.polishing))
   c.room.open(&c.arena.source)
   c.rows.open(&from.from)
   c.hold(&m)
-  // Nothing of it is taken from an earlier build.
-  let cache = stack(BuildCaches.Cache)
   let made = stack(Edited.Written)
   let work = stack(Blocks.Work)
   let straight = stack(Lists.List(InPlace.Straight))
   InPlace.find(&c, &made, &m, rows, &from, &straight)
-  Blocks.run(&c, &made, &m, stays, &work, &stack(Inliner.Work), &stack(CachedSteps.Keys), &cache)
+  Blocks.run(&c, &made, &m, stays, &work)
   InPlace.finish(&c, &made, &m, &work, straight.used())
   let is_done = not c.is_short()
   c.arena.close()

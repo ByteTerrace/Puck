@@ -16,6 +16,7 @@ import Memory
 import Modules
 import Secrecies
 import SecretShapes
+import Spans
 import Summaries
 import Supplies
 import Types
@@ -40,10 +41,7 @@ const most_steps: u32 = 16
 
 /// Memory that the step [at] showed to all by its operand [by]: the [Revealed.places] of [of]. Somebody can read it by
 /// that from behind the step [first] to in front of the step [until].
-export struct Shown { at: u32 = 0 of: Run = Run() by: u32 = 0 first: u32 = 0 until: u32 = 0 }
-
-/// Some of [Revealed.places].
-export struct Run { at: u32 = 0 count: u32 = 0 }
+export struct Shown { at: u32 = 0 of: Spans.Span = Spans.Span() by: u32 = 0 first: u32 = 0 until: u32 = 0 }
 
 /// How a value was met on the way back to where memory comes from: with the way [path] behind it, in the search [turn].
 export struct Met { turn: u32 = 0 path: u128 = 0 is_whole: bool = false is_twice: bool = false }
@@ -109,7 +107,7 @@ positional fn find(r: &Revealed, root: u32, path: u128, is_whole: bool) {
   r.room.push(&r.places, Origin(root = root, path = path, is_whole = is_whole))
 }
 
-// Whether the value [v] was met with nothing less than [one] in this search. A value that is met by a second way counts
+// Whether the value `v` was met with nothing less than [one] in this search. A value that is met by a second way counts
 // as a whole from then on, so a search in a loop comes to its end.
 positional fn was_met(r: &Revealed, one: &Waiting) -> bool {
   let had = &r.met[one.value] else { return true }
@@ -230,7 +228,7 @@ positional fn from_step(r: &Revealed, types: &Types.Table, m: &Modules.Module, b
   let step = b.step(of)
   let nth = sat(one.value - step.value)
   match step.op {
-    stack, stack_many, text, table, cell, state, input, room { find(&r, one.value, one.path, one.is_whole) }
+    stack, stack_many, text, table, cell, state, input, alloc { find(&r, one.value, one.path, one.is_whole) }
     member {
       wait_behind(&r, b.read(step, 0), min(u128(step.number) + 1, some_member), one)
     }
@@ -267,7 +265,7 @@ positional fn origins(
   v: u32,
   path: u128,
   is_whole: bool,
-) -> Run {
+) -> Spans.Span {
   let first = r.places.count
   r.turn = sat(r.turn + 1)
   r.waiting.clear()
@@ -286,14 +284,14 @@ positional fn origins(
       constant, unset, none { }
     }
   }
-  return Run(at = first, count = sat(r.places.count - first))
+  return Spans.between(at = first, end = r.places.count)
 }
 
-positional fn places_of(r: &Revealed, of: Run) -> [Origin] {
-  return r.places.used()[of.at..][0..of.count] else []
+positional fn places_of(r: &Revealed, of: Spans.Span) -> [Origin] {
+  return of.view(r.places.used()) else []
 }
 
-positional fn meets(r: &Revealed, a: Run, b: Run) -> bool {
+positional fn meets(r: &Revealed, a: Spans.Span, b: Spans.Span) -> bool {
   return any(for one in places_of(&r, a) { any(for other in places_of(&r, b) { is_along(one, other) }) })
 }
 
@@ -379,22 +377,24 @@ positional fn note(
   }
   let f = m.functions.get(step.number) else Modules.Function()
   let rows = Summaries.rows(&m, others, step.number)
+  // Nobody can say what such a function shows, and nothing is told that would rest on it.
+  if Summaries.is_lost(rows) or (not Summaries.is_read(rows) and Summaries.is_stopped(others, f)) { return }
   // Of a function of another module that has no code here, as that of an interface, nobody knows what it shows.
   let is_unknown = f.code.regions.count == 0 and not Summaries.is_read(rows)
   var k: u32 = 0
   var nth: u32 = 0
   for param in (f.params.view(m.params.used()) else []) {
     let own = nth
-    nth = sat(nth + 1)
+    nth = (nth + 1)
     if types.row(param.type).is.form == .behaviour { continue }
     let v = b.read(step, k)
-    k = sat(k + 1)
+    k = (k + 1)
     if v == nowhere or not can_hide(&types, param.type) { continue }
     var told = told_of(rows, own)
     if is_unknown { told = Told(param = own, itself = true, beyond = true) }
     if not told.itself and not told.beyond { continue }
     let of = origins(&r, &types, &m, &b, v, 0, told.beyond)
-    r.room.push(&r.shown, Shown(at = at, of = of, by = sat(k - 1)))
+    r.room.push(&r.shown, Shown(at = at, of = of, by = (k - 1)))
   }
 }
 
@@ -535,7 +535,7 @@ positional fn follow(
   }
 }
 
-// Marks what the `else` of the check [step] begins with where that can read what [one] says.
+// Marks what the `else` of the check `step` begins with where that can read what [one] says.
 positional fn follow_else(r: &Revealed, types: &Types.Table, b: &Core.Body, at: u32, one: &Shown) -> bool {
   let step = b.step(at)
   if step.op != .check or step.to == nowhere { return false }
@@ -582,7 +582,7 @@ positional fn watch(r: &Revealed, types: &Types.Table, m: &Modules.Module, b: &C
 
 // ---- What a function asks
 
-/// Works out what the function of [body] shows and how long that can be read. All comes from [from], and `false` says
+/// Works out what the function of `body` shows and how long that can be read. All comes from [from], and `false` says
 /// that this had not enough.
 export positional fn open(
   r: &Revealed,
@@ -623,7 +623,7 @@ positional fn look(
 }
 
 // Whether what is shown can still be read behind the step [at], where a secret is written into [to].
-positional fn is_read_behind(r: &Revealed, at: u32, to: Run) -> bool {
+positional fn is_read_behind(r: &Revealed, at: u32, to: Spans.Span) -> bool {
   return any(for one in r.shown.used() {
     at > one.first and at < one.until and at != one.at and meets(&r, one.of, to)
   })
@@ -665,7 +665,7 @@ positional fn is_written_by(r: &Revealed, types: &Types.Table, m: &Modules.Modul
   for param in (f.params.view(m.params.used()) else []) {
     if types.row(param.type).is.form == .behaviour { continue }
     let v = b.read(step, k)
-    k = sat(k + 1)
+    k = (k + 1)
     if v == nowhere or not can_hide(&types, param.type) { continue }
     let type = SecretShapes.put_in(&types, param.type, given)
     if not SecretShapes.writes(&types, type) or SecretShapes.behind(&types, param.type, given) == 0 { continue }

@@ -120,7 +120,7 @@ positional fn is_end(notes: [Assembler.Note], placed: [Assembler.Placed], at: u3
   var all: u32 = 0
   for k in u64(at)..min(length(notes), length(placed)) {
     let n = notes[k]
-    if n.what == .jump or n.what == .align { return false }
+    if n.what == .jump { return false }
     sat(all += placed[k].size)
     if all > most { return false }
     if not Notes.goes_on(n) { return n.row == ret }
@@ -164,7 +164,6 @@ positional fn round(w: &Work, notes: &[Assembler.Note]) -> bool {
       if (w.wanted[own.label] else true) { dead = false }
       continue
     }
-    if own.what == .align { continue }
     if dead {
       w.gone[i] = true else { break }
       changed = true
@@ -241,7 +240,7 @@ positional fn behind(w: &Work, notes: [Assembler.Note], at: u32) -> u32 {
     if (w.gone[i] else true) { continue }
     if notes[i].what != .bind or (w.wanted[notes[i].label] else true) { return i }
   }
-  return sat(u32(length(notes)))
+  return u32(length(notes))
 }
 
 // Whether [label] stands behind the note [at], with no instruction between.
@@ -249,7 +248,7 @@ positional fn binds(w: &Work, notes: [Assembler.Note], at: u32, label: u32) -> b
   for i: u32 in sat(at + 1)..length(notes) {
     if (w.gone[i] else true) { continue }
     if notes[i].what == .bind and notes[i].label == label { return true }
-    if notes[i].what != .bind and notes[i].what != .align { return false }
+    if notes[i].what != .bind { return false }
   }
   return false
 }
@@ -257,7 +256,7 @@ positional fn binds(w: &Work, notes: [Assembler.Note], at: u32, label: u32) -> b
 // Whether the note [at] is an instruction that is still there.
 positional fn stands(w: &Work, notes: [Assembler.Note], at: u32) -> bool {
   let what = (notes[at] else Assembler.Note()).what
-  return what != .bind and what != .align and not (w.gone[at] else true)
+  return what != .bind and not (w.gone[at] else true)
 }
 
 // Where the jump at [at] ends: behind each `jmp` that stands alone at its label.

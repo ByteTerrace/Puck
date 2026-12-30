@@ -10,7 +10,7 @@
 /// Nearly all ends are numbers of `i256`. [near] gives such a one, for whoever compares an end with a number of those.
 /// No end is made of that again: one that goes past `i256` would seem to stop there.
 module Edges
-import BigIntegers
+import BigWords
 import Kinds
 import Pir
 
@@ -49,12 +49,6 @@ export positional fn positive(bits: u256) -> End {
 /// The number of [kind] that has the bits [bits]. Only for `u256` these are not the number itself.
 export positional fn read(kind: Kinds.Kind, bits: i256) -> End {
   return if kind == .u256 then positive(wrap(u256(bits))) else of(bits)
-}
-
-/// The number [number], or no end where that is the first or the last one of `i256`: for whoever works with those
-/// numbers alone, and stops there.
-export positional fn stopped(number: i256) -> End {
-  return if number == greatest(i256) then most else if number == least(i256) then least else of(number)
 }
 
 /// 2 to the power of [by].
@@ -131,7 +125,7 @@ export positional fn times(a: End, b: End) -> End {
   let made = stack([u64; words])
   write(a, x)
   write(b, y)
-  let fits = BigIntegers.multiply(a = x, b = y, out = made)
+  let fits = BigWords.multiply(a = x, b = y, out = made)
   return number(made, fits, is_below)
 }
 
@@ -162,7 +156,7 @@ export positional fn quotient(a: End, b: End) -> End {
   let rest = stack([u64; words])
   write(a, x)
   write(b, y)
-  let fits = BigIntegers.divide(n = x, d = y, quotient = made, remainder = rest)
+  let fits = BigWords.divide(n = x, d = y, quotient = made, remainder = rest)
   return number(made, fits, is_below)
 }
 
@@ -235,14 +229,14 @@ export positional fn decimal(a: End, to: &[u8; most_digits]) -> [u8] {
   let is_below = a.near() < 0
   if is_below { to[0] = '-' }
   let start: u64 = if is_below then 1 else 0
-  let count = BigIntegers.write_decimal(a = from, out = &to[start..most_digits]) else 0
+  let count = BigWords.write_decimal(a = from, out = &to[start..most_digits]) else 0
   return to[0..start + count] else ""
 }
 
 /// The end that has the decimal digits [text], if there is one.
 export positional fn parsed(text: [u8]) -> End? {
   let to = stack([u64; words])
-  if not BigIntegers.read_decimal(text = text, out = to) { return none }
+  if not BigWords.read_decimal(text = text, out = to) { return none }
   let made = number(to, true, false)
   if made.is_far() { return none }
   return made
@@ -255,7 +249,7 @@ export positional fn joined(op: Pir.Op, a: End, b: End) -> End {
   let y = b.laps - (if b.at < 0 then 1 else 0)
   let at = if op == .bits_and then a.at & b.at else if op == .bits_or then a.at | b.at else a.at ^ b.at
   let above = if op == .bits_and then x & y else if op == .bits_or then x | y else x ^ y
-  return stop(at, sat(above + (if at < 0 then 1 else 0)))
+  return stop(at, (above + (if at < 0 then 1 else 0)))
 }
 
 /// The least number of one bits alone that is not below [a].
@@ -263,12 +257,6 @@ export positional fn ones(a: End) -> End {
   if a.near() <= 0 { return End() }
   if a.laps == 0 { return positive(greatest(u256) >> min(lzcnt(a.bits()), 255)) }
   return if a.laps == 1 and a.at < 0 then positive(greatest(u256)) else most
-}
-
-/// How many bits [a] has without its sign: those of the number that counts from zero, or from -1 downward.
-export positional fn length_of(a: End) -> u32 in 0..=257 {
-  if a.laps == 0 { return 256 - u32(lzcnt(if a.at < 0 then ~a.bits() else a.bits())) }
-  return if a.laps == 1 and a.at < 0 then 256 else 257
 }
 
 example {
@@ -288,7 +276,6 @@ example {
   of(5).ones() == of(7) and half.ones() == full and of(0).ones() == of(0) and full.more(1).ones() == most
   of(-12).decimal(stack([u8; most_digits])) == "-12" and of(0).decimal(stack([u8; most_digits])) == "0"
   parsed(full.plus(full).decimal(stack([u8; most_digits]))) == full.plus(full) and parsed("12x") == none
-  half.length_of() == 256 and of(-1).length_of() == 0 and of(least(i256)).length_of() == 255
 }
 
 property(a: i256, b: i256) {

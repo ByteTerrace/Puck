@@ -41,7 +41,7 @@ Do not bend: stop, show the smallest program, and mend the cause.
 A limit may bound time. It does not turn "not checked" into "accepted".
 When a part resists for long, the design is telling you something. Change the design, not the part.
 When a fault turns up, look for its kind and not only its place: what else rests on the same idea?
-A check lands with a planted fault that it catches, and a pass with a case that fails when the pass
+A check lands with a mutation test that it catches, and a pass with a case that fails when the pass
 does nothing. A check that compared nothing has failed.
 
 ## Owning and handing out work

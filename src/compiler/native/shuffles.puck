@@ -7,11 +7,12 @@
 /// Costs a few look-ups for each move.
 module Shuffles
 import Arenas
+import Indexes
 import Lists
 import Supplies
 
-/// The places of a move by numbers of the caller: two places are the same if their numbers are. [from] is 0 for what
-/// no move writes, such as a number.
+/// The places of a move by numbers of the caller: two places are the same if their numbers are. [from] is 0 for what no
+/// move writes, such as a number.
 export struct Pair { to: u64 = 0 from: u64 = 0 }
 
 /// One move of the order that was found. With [ring] other than 0 the next [ring] moves, from this one on, are a ring:
@@ -20,39 +21,19 @@ export struct Act { move: u32 = 0 ring: u32 = 0 }
 
 struct Work {
   pairs: [Pair]
-  table: &[u32]          // By the number of a place, as [enter] scatters it, the move that writes it and 1.
+  table: Indexes.Index   // By the number of a place the first move that writes it.
   readers: &[u32]        // By move how many others still read the place that it writes.
   done: &[bool]
 }
 
-// Numbers of places lie close together, so they are spread by a multiplication (Knuth, TAOCP Vol. 3 §6.4).
-const spread: u64 = 0x9E3779B97F4A7C15
-
 // The move that writes the place [key] and 1, or 0.
 positional fn writer_of(w: &Work, key: u64) -> u32 {
   if key == 0 { return 0 }
-  let count = length(w.table)
-  if count == 0 { return 0 }
-  var at = (wrap(key * spread) >> 32) % count
-  for _ in 0..count {
-    let one = w.table[at] else { return 0 }
-    if one == 0 or (w.pairs[one - 1] else Pair()).to == key { return one }
-    at = (at + 1) % count
+  let pairs = w.pairs
+  let found = w.table.find(hash = (seed) { hash(key, seed) }, same = (n) { (pairs[n] else Pair()).to == key }) else {
+    return 0
   }
-  return 0
-}
-
-positional fn enter(w: &Work, k: u32, key: u64) {
-  let count = length(w.table)
-  if count == 0 { return }
-  var at = (wrap(key * spread) >> 32) % count
-  for _ in 0..count {
-    if (w.table[at] else 1) == 0 {
-      w.table[at] = wrap(k + 1) else { return }
-      return
-    }
-    at = (at + 1) % count
-  }
+  return wrap(found + 1)
 }
 
 /// Puts into [acts] the order in which the moves [pairs] are made. One that moves nothing is left out.
@@ -64,13 +45,25 @@ export positional fn order(pairs: [Pair], room: &Supplies.Supply, acts: &Lists.L
   }
   let w = stack(Work)
   w.pairs = pairs
-  w.table = room.zeros(2 * u64(count))
+  let places = Indexes.slots_for(count = u64(count)) else {
+    room.mark_short()
+    return
+  }
+  w.table = Indexes.Index(slots = room.zeros(places))
   w.readers = room.zeros(count)
   w.done = room.zeros(count)
   if room.short { return }
   for k in 0..count {
     let one = pairs[k]
-    if one.to == one.from { w.done[k] = true else { return } } else { w.enter(k, one.to) }
+    if one.to == one.from {
+      w.done[k] = true else { return }
+    } else {
+      let _ = w.table.find_or_insert(
+        hash = (seed) { hash(one.to, seed) },
+        number = k,
+        same = (n) { (pairs[n] else Pair()).to == one.to },
+      )
+    }
   }
   for k in 0..count {
     if (w.done[k] else true) { continue }
@@ -116,8 +109,13 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let acts = stack(Lists.List(Act))
-  let pairs = stack([Pair(to = 2, from = 1), Pair(to = 3, from = 2), Pair(to = 4, from = 1), Pair(to = 5, from = 6),
-      Pair(to = 6, from = 5)])
+  let pairs = stack([
+    Pair(to = 2, from = 1),
+    Pair(to = 3, from = 2),
+    Pair(to = 4, from = 1),
+    Pair(to = 5, from = 6),
+    Pair(to = 6, from = 5)
+  ])
   order(pairs, &room, &acts)
   let all = acts.used()
   length(all) == 5 and all[0].move == 1 and all[1].move == 0 and all[2].move == 2

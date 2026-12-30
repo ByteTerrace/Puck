@@ -1,0 +1,13 @@
+module Optional
+
+fn down(value: T?, n: u32 in 0..=5) -> T? bound n + 1 where T in any {
+  if n == 0 { return value }
+  return down(value = value, n = n - 1)
+}
+
+example {
+  let inner: bool? = none
+  let outer: bool?? = inner
+  down(value = outer, n = 5) != none
+  (down(value = outer, n = 5) else true) == none
+}

@@ -1,0 +1,94 @@
+/// A block gives back what its last run took and takes new memory for the same place. The function that runs it is
+/// right as long as it reads what lies there now, or holds only what stays. The other side is
+/// `cases/refused/E019-held-over-runs.puck`.
+module HeldOverRuns
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn renew(d: &Desk, a: &Arenas.Arena) {
+  a.reset(0)
+  d.n = sat(d.n + 1)
+  d.taken = some(a = &a, n = d.n)
+}
+
+// Looked up behind each run,
+fn anew(d: &Desk, do: fn()) -> u32 {
+  do()
+  do()
+  let v = d.taken
+  return v[0] else 0
+}
+fn zeros(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return anew(d = &d, do = () {
+    a.reset(0)
+    d.taken = alloc([u32; 2], &a.source) else []
+  })
+}
+fn in_turns(d: &Desk, n: u32, do: fn()) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n {
+    do()
+    let v = d.taken
+    sum = wrap(sum * 10 + (v[0] else 0))
+  }
+  return sum
+}
+// or read before the next one.
+fn between(d: &Desk, do: fn()) -> u32 {
+  do()
+  let v = d.taken
+  let one = v[0] else 0
+  do()
+  return one
+}
+fn hands_on(d: &Desk, do: fn()) -> u32 { return anew(d = &d, do = do) }
+fn runs_it(d: &Desk, do: fn()) -> u32 { return anew(d = &d, do = () { do() }) }
+
+// What it holds over a run stays where the block gives nothing back,
+fn held(d: &Desk, do: fn()) -> u32 {
+  do()
+  let v = d.taken
+  do()
+  return v[0] else 0
+}
+fn stays(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return held(d = &d, do = () {
+    d.n = sat(d.n + 1)
+    d.taken = some(a = &a, n = d.n)
+  })
+}
+// and what lay there at the call is of another arena.
+fn before(d: &Desk, do: fn()) -> u32 {
+  let v = d.taken
+  do()
+  do()
+  return v[0] else 0
+}
+fn of_another(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &b, n = 7)
+  return before(d = &d, do = () { a.reset(0) d.taken = alloc([u32; 2], &a.source) else [] })
+}
+
+example {
+  let memory = stack([u8; 256])
+  let more = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(memory)
+  b.over(more)
+  let d = stack(Desk)
+  zeros(a = &a, d = &d) == 0
+  anew(d = &d, do = () { renew(d = &d, a = &a) }) == 2
+  in_turns(d = &d, n = 3, do = () { renew(d = &d, a = &a) }) == 345
+  between(d = &d, do = () { renew(d = &d, a = &a) }) == 6
+  hands_on(d = &d, do = () { renew(d = &d, a = &a) }) == 9
+  runs_it(d = &d, do = () { renew(d = &d, a = &a) }) == 11
+  stays(a = &a, d = &d) == 12
+  of_another(a = &a, b = &b, d = &d) == 7
+}

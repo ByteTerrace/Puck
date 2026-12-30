@@ -6,6 +6,7 @@
 module Shapes
 import Cars
 import Cameras
+import Vectors
 
 export positional fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
 export positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
@@ -13,8 +14,8 @@ export positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
 }
 export positional fn long3(a: float32x3) -> float32 { return sqrt(dot3(a, a)) }
 export positional fn unit3(a: float32x3) -> float32x3 { return a / max(long3(a), 0.00001) }
-export positional fn long2(a: float32x2) -> float32 { return sqrt(a.x * a.x + a.y * a.y) }
-export positional fn unit2(a: float32x2) -> float32x2 { return a / max(long2(a), 0.00001) }
+
+export positional fn unit2(a: float32x2) -> float32x2 { return a / max(Vectors.magnitude(v = a), 0.00001) }
 export positional fn mix1(a: float32, b: float32, t: float32) -> float32 { return a + (b - a) * t }
 
 /// What a vertex stage returns for a triangle that is not to be seen.
@@ -40,7 +41,12 @@ export positional fn within(p: Pose, at: float32x3) -> float32x3 {
 }
 
 /// A corner: where it is, and which way its plane looks.
-export struct Corner { at: float32x3 normal: float32x3 }
+export struct Corner {
+  at: float32x3
+  normal: float32x3
+  /// A place on its plane, the same for all of the plane's corners. So they agree in [is_kept].
+  on: float32x3
+}
 
 /// Whether a plane belongs to the line of ink, or for the solid itself whether it can be seen.
 export positional fn is_kept(at: float32x3, normal: float32x3, eye: float32x3, is_ink: bool) -> bool {
@@ -110,7 +116,7 @@ export positional fn box_corner(half: float32x3, top: float32x2, i: u32) -> Corn
     c = box_point(half, top, cut, if is_top then k + 2 else k + 1, ring)
   }
   let k = i % 3
-  return Corner(at = if k == 0 then a else if k == 1 then b else c, normal = unit3(cross3(b - a, c - a)))
+  return Corner(at = if k == 0 then a else if k == 1 then b else c, normal = unit3(cross3(b - a, c - a)), on = a)
 }
 
 // ---- Round things
@@ -159,6 +165,30 @@ export struct Bent { at: float32x3 normal: float32x3 middle: float32x3 faces: fl
 
 /// Corner [i] of [round_corners] of a round thing around (0, 0, 0).
 export positional fn round_corner(half: float32, radius: float32x2, along: u32, shape: u32, i: u32) -> Bent {
+  // A tapered curl and a closed halo lie in the xz plane.
+  if shape == 4 or shape == 5 {
+    let q = square(i % 6)
+    let strip = i / (round_sides * 6)
+    let seg = i % (round_sides * 6) / 6
+    let t = float32(seg + q.x) / float32(u32(round_sides))
+    let turn = if shape == 4 then t * 0.82 - 0.25 else t
+    let ring = -float32(strip + q.y) / 5
+    let r = radius.x * (if shape == 4 then 1 - t * 0.65 else 1)
+    let tube = radius.y * (if shape == 4 then 1 - t * 0.8 else 1)
+    let normal: float32x3 = (cos_turns(turn) * cos_turns(ring), sin_turns(ring), sin_turns(turn) * cos_turns(ring))
+    let center: float32x3 = (cos_turns(turn) * r, 0, sin_turns(turn) * half)
+    let at = center + normal * tube
+    let mt = (float32(seg) + 0.5) / float32(u32(round_sides))
+    let a = if shape == 4 then mt * 0.82 - 0.25 else mt
+    let b = -(float32(strip) + 0.5) / 5
+    let faces: float32x3 = (cos_turns(a) * cos_turns(b), sin_turns(b), sin_turns(a) * cos_turns(b))
+    let middle: float32x3 = (
+      cos_turns(a) * radius.x * (if shape == 4 then 1 - mt * 0.65 else 1),
+      0,
+      sin_turns(a) * half
+    )
+    return Bent(at = at, normal = normal, middle = middle + faces * radius.y, faces = faces, skin = (0, 0, 0))
+  }
   let strip = i / (round_sides * 6)
   let seg = i % (round_sides * 6) / 6
   let q = square(i % 6)
@@ -250,6 +280,7 @@ export positional fn bar_corner(a: float32x3, b: float32x3, radius: float32x2, i
     return Corner(
       at = (if q.y == 1 then b else a) + out * (if q.y == 1 then radius.y else radius.x),
       normal = side * cos_turns(middle) + up * sin_turns(middle),
+      on = a + (side * cos_turns(middle) + up * sin_turns(middle)) * radius.x,
     )
   }
   let t = (i - bar_sides * 6) / 3
@@ -257,11 +288,12 @@ export positional fn bar_corner(a: float32x3, b: float32x3, radius: float32x2, i
   let k = i % 3
   let middle = if is_end then b else a
   let normal = if is_end then way else -way
-  if k == 0 { return Corner(at = middle, normal = normal) }
+  if k == 0 { return Corner(at = middle, normal = normal, on = middle) }
   let turn = float32((t + k) % bar_sides) / 6
   return Corner(
     at = middle + (side * cos_turns(turn) + up * sin_turns(turn)) * (if is_end then radius.y else radius.x),
     normal = normal,
+    on = middle,
   )
 }
 
@@ -279,7 +311,7 @@ export positional fn stone_corner(radius: float32, tall: float32, twist: float32
   let n = if k < 3 or k < 6 then unit3(cross3(b - a, c - a)) else unit3(cross3(c - a, d - a))
   let out = if n.z < 0 then -n else n
   let p = match k { 0 { a } 1 { b } 2 { c } 3 { a } 4 { b } 5 { c } 6 { a } 7 { c } else { d } }
-  return Corner(at = p, normal = out)
+  return Corner(at = p, normal = out, on = p)
 }
 positional fn stone_point(radius: float32, tall: float32, twist: float32, ring: u32, k: u32) -> float32x3 {
   if ring == 2 { return (0, 0, tall * 1.05) }

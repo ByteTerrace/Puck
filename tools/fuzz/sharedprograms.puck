@@ -6,7 +6,6 @@ module SharedPrograms
 import Decisions
 import Lists
 import RoomPrograms
-import Sheets
 import Supplies
 
 // Where a number lies. The first five are members, the others are in a view or a row, at a place that may not be there.
@@ -101,7 +100,7 @@ export struct Step {
   end: u32 = 0
 }
 
-// One that [stays] a call calls itself.
+// One that [stays] a call says `discrete`.
 export struct Function { first: u32 = 0 end: u32 = 0 stays: bool = false }
 
 struct Member { name: [u8] bits: u32 cell: u32 }
@@ -164,9 +163,9 @@ export struct Program {
   // The model
   cell: [u64; 192]
   gave: u32
-  own_ones: Sheets.Sheet    // The functions of [Does.borrow].
-  body: Sheets.Sheet
-  sheet: Sheets.Sheet
+  own_ones: Lists.List(u8)    // The functions of [Does.borrow].
+  body: Lists.List(u8)
+  sheet: Lists.List(u8)
 }
 
 // ---- Drawing
@@ -420,7 +419,7 @@ positional fn draw_steps(p: &Program, count: u32 in 0..=9, level: u32 in 0..=2) 
 // ---- Writing
 
 positional fn put_base(p: &Program, one: Base) {
-  p.body.put(match one {
+  p.room.push_all(&p.body, match one {
     p { "p" }
     q { "q" }
     s { "s" }
@@ -442,13 +441,13 @@ positional fn put_place(p: &Program, one: Place) {
   let to = &p.body
   if is_member(one.base) {
     let name = members[one.member].name
-    to.put(".")
-    to.put(if one.base == .s and length(name) > 5 then name[5..] else name)
+    p.room.push_all(&to, ".")
+    p.room.push_all(&to, if one.base == .s and length(name) > 5 then name[5..] else name)
     return
   }
-  to.put("[")
+  p.room.push_all(&to, "[")
   put_at(&p, one)
-  to.put("]")
+  p.room.push_all(&to, "]")
 }
 
 // The same, where a name says already which place of a view it is.
@@ -458,8 +457,9 @@ positional fn put_own(p: &Program, one: Place, x: u32) {
     return
   }
   put_base(&p, one.base)
-  p.body.count("[x", x)
-  p.body.put("]")
+  p.room.push_all(&p.body, "[x")
+  p.room.push_number(&p.body, x)
+  p.room.push_all(&p.body, "]")
 }
 
 // The place in a view.
@@ -467,70 +467,82 @@ positional fn put_at(p: &Program, one: Place) {
   let to = &p.body
   let place: At = if one.at == .turn and not p.is_in_loop then .k else one.at
   match place {
-    number { to.count("", one.n) }
+    number { p.room.push_number(&to, one.n) }
     turn {
       put_turn(&p)
-      to.put(" % 8")
+      p.room.push_all(&to, " % 8")
     }
-    k { to.put("k % 8") }
-    local { to.count("r", one.n % locals) to.put(" % 8") }
+    k { p.room.push_all(&to, "k % 8") }
+    local {
+      p.room.push_all(&to, "r")
+      p.room.push_number(&to, one.n % locals)
+      p.room.push_all(&to, " % 8")
+    }
   }
 }
 
 // The turn of the loop around it.
-positional fn put_turn(p: &Program) { p.body.count("i", p.loops) }
+positional fn put_turn(p: &Program) {
+  p.room.push_all(&p.body, "i")
+  p.room.push_number(&p.body, p.loops)
+}
 
 // A view is read through a function, which does not know at which places the program would never get there.
 positional fn put_read(p: &Program, one: Place) {
   let to = &p.body
   if is_there(one.base) {
-    to.put("u64(")
+    p.room.push_all(&to, "u64(")
     put_place(&p, one)
   } else {
-    to.put(if one.base == .y then "byte_at(v = " else "word_at(v = ")
+    p.room.push_all(&to, if one.base == .y then "byte_at(v = " else "word_at(v = ")
     put_base(&p, one.base)
-    to.put(", i = ")
+    p.room.push_all(&to, ", i = ")
     put_at(&p, one)
   }
-  to.put(")")
+  p.room.push_all(&to, ")")
 }
 
 positional fn put_value(p: &Program, one: Value) {
   let to = &p.body
   match one.form {
-    number { to.count("", one.n) }
-    k { to.put("u64(k)") }
-    j { to.put("u64(j)") }
-    local { to.count("r", one.n % locals) }
+    number { p.room.push_number(&to, one.n) }
+    k { p.room.push_all(&to, "u64(k)") }
+    j { p.room.push_all(&to, "u64(j)") }
+    local {
+      p.room.push_all(&to, "r")
+      p.room.push_number(&to, one.n % locals)
+    }
     turn {
-      to.put("u64(")
-      if p.is_in_loop { put_turn(&p) } else { to.put("k") }
-      to.put(")")
+      p.room.push_all(&to, "u64(")
+      if p.is_in_loop { put_turn(&p) } else { p.room.push_all(&to, "k") }
+      p.room.push_all(&to, ")")
     }
     place { put_read(&p, one.one) }
     more {
-      to.put("wrap(")
+      p.room.push_all(&to, "wrap(")
       put_read(&p, one.one)
-      p.body.count(" + ", one.n)
-      p.body.put(")")
+      p.room.push_all(&p.body, " + ")
+      p.room.push_number(&p.body, one.n)
+      p.room.push_all(&p.body, ")")
     }
     crossed {
-      to.put("(")
+      p.room.push_all(&to, "(")
       put_read(&p, one.one)
-      p.body.count(" ^ r", one.n % locals)
-      p.body.put(")")
+      p.room.push_all(&p.body, " ^ r")
+      p.room.push_number(&p.body, one.n % locals)
+      p.room.push_all(&p.body, ")")
     }
     both {
-      to.put("wrap(")
+      p.room.push_all(&to, "wrap(")
       put_read(&p, one.one)
-      p.body.put(" + ")
+      p.room.push_all(&p.body, " + ")
       put_read(&p, one.two)
-      p.body.put(")")
+      p.room.push_all(&p.body, ")")
     }
   }
 }
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..1 + min(level, 6) { p.body.put("  ") } }
+positional fn indent(p: &Program, level: u32) { for _ in 0..1 + min(level, 6) { p.room.push_all(&p.body, "  ") } }
 
 // Writes that the place [one] gets [value], and before that what it holds already if it [adds]. A value for a view gets
 // a name first, because behind the question whether the place is there nothing asks it again.
@@ -539,46 +551,57 @@ positional fn put_store(p: &Program, one: Place, value: Value, at: u32, level: u
   let bits = bits_of(one)
   let x = if kept == nowhere then at else sat(at + 1000)
   if not is_there(one.base) {
-    to.count(if kept == nowhere then "let u" else "let n", at)
-    to.put(" = ")
-    if kept != nowhere { to.count("t", kept) } else { put_value(&p, value) }
-    to.put("\n")
+    p.room.push_all(&to, if kept == nowhere then "let u" else "let n")
+    p.room.push_number(&to, at)
+    p.room.push_all(&to, " = ")
+    if kept != nowhere {
+      p.room.push_all(&to, "t")
+      p.room.push_number(&to, kept)
+    } else {
+      put_value(&p, value)
+    }
+    p.room.push_all(&to, "\n")
     indent(&p, level)
-    to.count("let x", x)
-    to.put(" = ")
+    p.room.push_all(&to, "let x")
+    p.room.push_number(&to, x)
+    p.room.push_all(&to, " = ")
     put_at(&p, one)
-    to.put("\n")
+    p.room.push_all(&to, "\n")
     indent(&p, level)
-    to.count("if x", x)
-    to.put(" < length(")
+    p.room.push_all(&to, "if x")
+    p.room.push_number(&to, x)
+    p.room.push_all(&to, " < length(")
     put_base(&p, one.base)
-    to.put(") { ")
+    p.room.push_all(&to, ") { ")
   }
   put_own(&p, one, x)
-  to.count(if bits == 64 and not adds then " = u" else " = wrap(u", bits)
-  to.put("(")
+  p.room.push_all(&to, if bits == 64 and not adds then " = u" else " = wrap(u")
+  p.room.push_number(&to, bits)
+  p.room.push_all(&to, "(")
   if adds {
-    to.put("u64(")
+    p.room.push_all(&to, "u64(")
     put_own(&p, one, x)
-    to.put(") + ")
+    p.room.push_all(&to, ") + ")
   }
   if not is_there(one.base) {
-    to.count(if kept == nowhere then "u" else "n", at)
+    p.room.push_all(&to, if kept == nowhere then "u" else "n")
+    p.room.push_number(&to, at)
   } else if kept != nowhere {
-    to.count("t", kept)
+    p.room.push_all(&to, "t")
+    p.room.push_number(&to, kept)
   } else {
     put_value(&p, value)
   }
-  to.put(if bits == 64 and not adds then ")" else "))")
-  to.put(if is_there(one.base) then "\n" else " }\n")
+  p.room.push_all(&to, if bits == 64 and not adds then ")" else "))")
+  p.room.push_all(&to, if is_there(one.base) then "\n" else " }\n")
 }
 
 positional fn put_question(p: &Program, one: Step) {
-  p.body.put("if ")
+  p.room.push_all(&p.body, "if ")
   put_value(&p, one.value)
-  p.body.put(if one.is_equal then " == " else " < ")
+  p.room.push_all(&p.body, if one.is_equal then " == " else " < ")
   put_value(&p, one.other)
-  p.body.put(" {")
+  p.room.push_all(&p.body, " {")
 }
 
 positional fn write_steps(p: &Program, first: u32, end: u32, level: u32 in 0..=2) depth 6 - level - level bound 200000 {
@@ -597,17 +620,19 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
   match one.does {
     put { put_store(&p, one.place, one.value, at, level, nowhere, false) }
     take {
-      to.count("r", one.n % locals)
-      to.put(" = ")
+      p.room.push_all(&to, "r")
+      p.room.push_number(&to, one.n % locals)
+      p.room.push_all(&to, " = ")
       put_read(&p, one.place)
-      p.body.put("\n")
+      p.room.push_all(&p.body, "\n")
     }
     add { put_store(&p, one.place, one.value, at, level, nowhere, true) }
     put_back {
-      to.count("let t", at)
-      to.put(" = ")
+      p.room.push_all(&to, "let t")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, " = ")
       put_read(&p, one.other.one)
-      to.put("\n")
+      p.room.push_all(&to, "\n")
       indent(&p, level)
       put_store(&p, one.place, one.value, at, level, nowhere, false)
       indent(&p, level)
@@ -615,25 +640,27 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
     }
     ask {
       put_question(&p, one)
-      to.put("\n")
+      p.room.push_all(&to, "\n")
       if level < 2 { write_steps(&p, sat(at + 1), one.mid, level + 1) }
       if one.mid < one.end {
         indent(&p, level)
-        to.put("} else {\n")
+        p.room.push_all(&to, "} else {\n")
         if level < 2 { write_steps(&p, one.mid, one.end, level + 1) }
       }
       indent(&p, level)
-      to.put("}\n")
+      p.room.push_all(&to, "}\n")
     }
     loop {
       let outer = p.loops
       p.loops = min(outer + 1, 9)
-      to.count("for i", p.loops)
+      p.room.push_all(&to, "for i")
+      p.room.push_number(&to, p.loops)
       if one.is_equal {
-        to.put(": u32 in 0..k % 7 {\n")
+        p.room.push_all(&to, ": u32 in 0..k % 7 {\n")
       } else {
-        to.count(": u32 in 0..", 1 + one.n % 6)
-        to.put(" {\n")
+        p.room.push_all(&to, ": u32 in 0..")
+        p.room.push_number(&to, 1 + one.n % 6)
+        p.room.push_all(&to, " {\n")
       }
       let before = p.is_in_loop
       p.is_in_loop = true
@@ -641,40 +668,42 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       p.is_in_loop = before
       p.loops = outer
       indent(&p, level)
-      to.put("}\n")
+      p.room.push_all(&to, "}\n")
     }
     leave, next, give {
       put_question(&p, one)
       if one.does == .give {
-        to.count(" return ", one.n)
+        p.room.push_all(&to, " return ")
+        p.room.push_number(&to, one.n)
       } else {
-        to.put(if one.does == .leave then " break" else " continue")
+        p.room.push_all(&to, if one.does == .leave then " break" else " continue")
       }
-      to.put(" }\n")
+      p.room.push_all(&to, " }\n")
     }
     call {
       if one.is_equal {
         put_store(&p, one.place, one.other, at, level, nowhere, false)
         indent(&p, level)
       }
-      let stays = (p.made[one.n] else Function()).stays
-      to.count("r", one.n % locals)
-      to.count(" = f", one.n)
-      to.put("(p = &")
+      p.room.push_all(&to, "r")
+      p.room.push_number(&to, one.n % locals)
+      p.room.push_all(&to, " = f")
+      p.room.push_number(&to, one.n)
+      p.room.push_all(&to, "(p = &")
       put_base(&p, one.to)
-      to.put(", q = &")
+      p.room.push_all(&to, ", q = &")
       put_base(&p, one.from)
-      to.put(", s = &")
+      p.room.push_all(&to, ", s = &")
       put_base(&p, one.part)
-      to.put(if one.part == .s then ", v = &" else ".part, v = &")
+      p.room.push_all(&to, if one.part == .s then ", v = &" else ".part, v = &")
       put_base(&p, one.view)
-      to.put(", w = &")
+      p.room.push_all(&to, ", w = &")
       put_base(&p, one.second)
-      to.put(", y = &")
+      p.room.push_all(&to, ", y = &")
       put_base(&p, one.bytes)
-      to.put(", k = wrap(u32(")
+      p.room.push_all(&to, ", k = wrap(u32(")
       put_value(&p, one.value)
-      to.put(if stays then ")), j = k, deep = 1)\n" else ")), j = k)\n")
+      p.room.push_all(&to, ")), j = k)\n")
       if one.is_equal {
         indent(&p, level)
         put_store(&p, one.place, one.other, sat(at + 2000), level, nowhere, false)
@@ -682,37 +711,42 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
     }
     copy {
       put_base(&p, one.to)
-      to.put(" = ")
+      p.room.push_all(&to, " = ")
       put_base(&p, one.from)
-      to.put("\n")
+      p.room.push_all(&to, "\n")
     }
     copy_part {
       put_base(&p, one.to)
-      to.put(if one.to == .s then " = " else ".part = ")
+      p.room.push_all(&to, if one.to == .s then " = " else ".part = ")
       put_base(&p, one.from)
-      to.put(if one.from == .s then "\n" else ".part\n")
+      p.room.push_all(&to, if one.from == .s then "\n" else ".part\n")
     }
     sweep { write_sweep(&p, one) }
     keep { write_keep(&p, one, at) }
     borrow {
       let r = one.other.n % locals
-      to.count("r", r)
-      to.count(" = own", at)
-      to.put("(given = ")
+      p.room.push_all(&to, "r")
+      p.room.push_number(&to, r)
+      p.room.push_all(&to, " = own")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, "(given = ")
       put_base(&p, one.view)
-      to.put(", n = wrap(u32(")
+      p.room.push_all(&to, ", n = wrap(u32(")
       put_value(&p, one.value)
-      to.count(")), big = r", r)
-      to.put(" % 4 != 0)\n")
+      p.room.push_all(&to, ")), big = r")
+      p.room.push_number(&to, r)
+      p.room.push_all(&to, " % 4 != 0)\n")
       write_own(&p, one, at)
     }
     widths {
       let r = one.other.n % locals
-      to.count("r", r)
-      to.count(" = own", at)
-      to.put("(n = wrap(u32(")
+      p.room.push_all(&to, "r")
+      p.room.push_number(&to, r)
+      p.room.push_all(&to, " = own")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, "(n = wrap(u32(")
       put_value(&p, one.value)
-      to.put(")))\n")
+      p.room.push_all(&to, ")))\n")
       write_widths(&p, one.widths, at)
     }
     either {
@@ -721,22 +755,27 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       if is_there(whole.base) {
         put_place(&p, whole)
         let bits = bits_of(whole)
-        to.count(if bits == 64 then " = u" else " = wrap(u", bits)
-        to.count("(if r", one.n % locals)
-        to.count(" % 2 == ", (one.n / 3) % 2)
-        to.put(" then ")
+        p.room.push_all(&to, if bits == 64 then " = u" else " = wrap(u")
+        p.room.push_number(&to, bits)
+        p.room.push_all(&to, "(if r")
+        p.room.push_number(&to, one.n % locals)
+        p.room.push_all(&to, " % 2 == ")
+        p.room.push_number(&to, (one.n / 3) % 2)
+        p.room.push_all(&to, " then ")
         put_value(&p, one.value)
-        to.put(" else ")
+        p.room.push_all(&to, " else ")
         put_read(&p, whole)
-        to.put(if bits == 64 then ")\n" else "))\n")
+        p.room.push_all(&to, if bits == 64 then ")\n" else "))\n")
       } else {
-        to.count("if r", one.n % locals)
-        to.count(" % 2 == ", (one.n / 3) % 2)
-        to.put(" {\n")
+        p.room.push_all(&to, "if r")
+        p.room.push_number(&to, one.n % locals)
+        p.room.push_all(&to, " % 2 == ")
+        p.room.push_number(&to, (one.n / 3) % 2)
+        p.room.push_all(&to, " {\n")
         indent(&p, level + 1)
         put_store(&p, whole, one.value, at, level + 1, nowhere, false)
         indent(&p, level)
-        to.put("}\n")
+        p.room.push_all(&to, "}\n")
       }
       indent(&p, level)
       put_both_reads(&p, one, 1, 9)
@@ -745,9 +784,11 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       let outer = p.loops
       let before = p.is_in_loop
       p.loops = min(outer + 1, 9)
-      to.count("for i", p.loops)
-      to.count(": u32 in 0..", 1 + one.n % 6)
-      to.put(" {\n")
+      p.room.push_all(&to, "for i")
+      p.room.push_number(&to, p.loops)
+      p.room.push_all(&to, ": u32 in 0..")
+      p.room.push_number(&to, 1 + one.n % 6)
+      p.room.push_all(&to, " {\n")
       p.is_in_loop = true
       indent(&p, level + 1)
       put_store(&p, one.place, one.value, at, level + 1, nowhere, true)
@@ -756,73 +797,85 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       p.is_in_loop = before
       p.loops = outer
       indent(&p, level)
-      to.put("}\n")
+      p.room.push_all(&to, "}\n")
       indent(&p, level)
       put_both_reads(&p, one, 1, 9)
     }
     few {
       put_both_reads(&p, Step(other = Value(one = one.place), n = one.n), 0, level)
-      to.put("for e in 0..min(min(length(")
+      p.room.push_all(&to, "for e in 0..min(min(length(")
       put_base(&p, one.view)
-      to.put("), length(")
+      p.room.push_all(&to, "), length(")
       put_base(&p, one.second)
-      to.count(")), ", most_few(one))
-      to.put(") { if ")
+      p.room.push_all(&to, ")), ")
+      p.room.push_number(&to, most_few(one))
+      p.room.push_all(&to, ") { if ")
       put_base(&p, one.second)
-      to.count("[e] & 1 == ", (one.n / 2) % 2)
-      to.put(" { ")
+      p.room.push_all(&to, "[e] & 1 == ")
+      p.room.push_number(&to, (one.n / 2) % 2)
+      p.room.push_all(&to, " { ")
       put_base(&p, one.view)
-      to.count("[e] = ", one.value.n)
-      to.put(" } }\n")
+      p.room.push_all(&to, "[e] = ")
+      p.room.push_number(&to, one.value.n)
+      p.room.push_all(&to, " } }\n")
       indent(&p, level)
       put_both_reads(&p, Step(other = Value(one = one.place), n = one.n), 1, 9)
     }
     build {
       put_base(&p, one.to)
-      to.put(if one.to == .s then " = Part(x = wrap(u32(" else ".part = Part(x = wrap(u32(")
+      p.room.push_all(&to, if one.to == .s then " = Part(x = wrap(u32(" else ".part = Part(x = wrap(u32(")
       put_read(&p, one.place)
-      to.put(")), y = wrap(u8(")
+      p.room.push_all(&to, ")), y = wrap(u8(")
       put_read(&p, one.value.one)
-      to.put(")), z = ")
+      p.room.push_all(&to, ")), z = ")
       put_read(&p, one.value.two)
-      to.put(")\n")
+      p.room.push_all(&to, ")\n")
     }
     hold {
-      to.count("let b", at)
-      to.put(" = stack(Box)\n")
+      p.room.push_all(&to, "let b")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, " = stack(Box)\n")
       indent(&p, level)
-      to.count("b", at)
-      to.put(" = ")
+      p.room.push_all(&to, "b")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, " = ")
       put_base(&p, one.from)
-      to.put("\n")
+      p.room.push_all(&to, "\n")
       indent(&p, level)
       put_store(&p, one.place, one.value, at, level, nowhere, false)
       indent(&p, level)
       put_base(&p, one.to)
-      to.count(" = b", at)
-      to.put("\n")
+      p.room.push_all(&to, " = b")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, "\n")
     }
     four {
       let from = one.n % 5
-      to.count("let g", at)
-      to.put(": u32x4 = (")
+      p.room.push_all(&to, "let g")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, ": u32x4 = (")
       for i in 0..4u32 {
-        if i != 0 { to.put(", ") }
+        if i != 0 { p.room.push_all(&to, ", ") }
         put_base(&p, one.from)
-        to.count(".row[", from + i)
-        to.put("]")
+        p.room.push_all(&to, ".row[")
+        p.room.push_number(&to, from + i)
+        p.room.push_all(&to, "]")
       }
-      to.put(")\n")
+      p.room.push_all(&to, ")\n")
       indent(&p, level)
       // As they are, or something is worked out with them, so that a compiler does not take each word by itself.
-      to.count("let l", at)
-      to.count(if works_of(one) == 1 then " = wrap(g" else " = g", at)
-      to.put(match works_of(one) { 0 { "\n" } 1 { " + u32x4(k))\n" } 2 { " ^ u32x4(k)\n" } })
+      p.room.push_all(&to, "let l")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, if works_of(one) == 1 then " = wrap(g" else " = g")
+      p.room.push_number(&to, at)
+      p.room.push_all(&to, match works_of(one) { 0 { "\n" } 1 { " + u32x4(k))\n" } 2 { " ^ u32x4(k)\n" } })
       if one.is_equal {
         indent(&p, level)
-        to.count("let v", at)
-        to.count(" = l", at)
-        to.put(" ^ u32x4(j)\n")
+        p.room.push_all(&to, "let v")
+        p.room.push_number(&to, at)
+        p.room.push_all(&to, " = l")
+        p.room.push_number(&to, at)
+        p.room.push_all(&to, " ^ u32x4(j)\n")
       }
       for i in 0..4u32 {
         if not one.is_equal and i == breaks_of(one) {
@@ -831,16 +884,20 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
         }
         indent(&p, level)
         put_base(&p, one.to)
-        to.count(".row[", place_of(one) + i)
-        to.count("] = l", at)
-        to.put(lanes[lane_of(one, i)])
+        p.room.push_all(&to, ".row[")
+        p.room.push_number(&to, place_of(one) + i)
+        p.room.push_all(&to, "] = l")
+        p.room.push_number(&to, at)
+        p.room.push_all(&to, lanes[lane_of(one, i)])
         if one.is_equal {
           // The words of another row between them, each with its own.
           indent(&p, level)
           put_base(&p, if one.to == .p then .q else .p)
-          to.count(".row[", second_of(one) + i)
-          to.count("] = v", at)
-          to.put(lanes[i])
+          p.room.push_all(&to, ".row[")
+          p.room.push_number(&to, second_of(one) + i)
+          p.room.push_all(&to, "] = v")
+          p.room.push_number(&to, at)
+          p.room.push_all(&to, lanes[i])
         }
       }
     }
@@ -866,7 +923,7 @@ positional fn write_sweep(p: &Program, one: Step) {
   let text = sweep_texts[one.n % sweeps] else { return }
   for c in text {
     if not is_code {
-      if c == '#' { is_code = true } else { p.room.push(&p.body.text, c) }
+      if c == '#' { is_code = true } else { p.room.push(&p.body, c) }
       continue
     }
     is_code = false
@@ -875,12 +932,15 @@ positional fn write_sweep(p: &Program, one: Step) {
       'b' { put_base(&p, one.second) }
       'c' { put_base(&p, one.bytes) }
       'm' { put_place(&p, one.place) }
-      'n' { to.count("", one.value.n) }
-      'r' { to.count("r", one.value.n % locals) }
+      'n' { p.room.push_number(&to, one.value.n) }
+      'r' {
+        p.room.push_all(&to, "r")
+        p.room.push_number(&to, one.value.n % locals)
+      }
       else { }
     }
   }
-  to.put("\n")
+  p.room.push_all(&to, "\n")
 }
 
 // The ways to write one place in each turn. In a text `#a` is a view of numbers with 32 bits, `#c` one of bytes, `#x` and
@@ -890,7 +950,7 @@ const keep_texts: [[u8]] = [
   "for e in 0..length(#a) { wrap(#x += #a[e]) }",
   "for e in 0..length(#a) { #a[length(#a) - 1 - e] = #x wrap(#x += 3) }",
   "for e: u32 in 0..k % 9 { wrap(#x += e) #z = wrap(#z * 3 + #x) }",
-  "for e: u32 in 0..k % 9 { wrap(#x += 1) #r = wrap(#r * 3 + past_at(v = #a, i = #n, deep = 1)) }",
+  "for e: u32 in 0..k % 9 { wrap(#x += 1) #r = wrap(#r * 3 + past_at(v = #a, i = #n)) }",
   "for e: u32 in 0..k % 9 { if #n < length(#a) { wrap(#a[#n] += e + 1) } wrap(#x += e) }",
   "for e: u32 in 0..k % 9 { let t: u32 = wrap(e * 5 + k) % 16 if t < length(#a) { #a[t] = #x } wrap(#x += e) }",
   "let u#i = #a[0..min(length(#a), k % 32)] for e in 0..length(u#i) { wrap(#x += u#i[length(u#i) - 1 - e]) }",
@@ -909,7 +969,7 @@ positional fn write_keep(p: &Program, one: Step, at: u32) {
   let text = keep_texts[one.n % keeps] else { return }
   for c in text {
     if not is_code {
-      if c == '#' { is_code = true } else { p.room.push(&p.body.text, c) }
+      if c == '#' { is_code = true } else { p.room.push(&p.body, c) }
       continue
     }
     is_code = false
@@ -921,14 +981,17 @@ positional fn write_keep(p: &Program, one: Step, at: u32) {
       't' { put_place(&p, small_of(one)) }
       'b' { put_base(&p, one.to) }
       'o' { put_base(&p, if one.to == .p then .q else .p) }
-      'n' { to.count("", one.value.n) }
-      'u' { to.count("", one.value.n % 4) }
-      'r' { to.count("r", one.value.n % locals) }
-      'i' { to.count("", at) }
+      'n' { p.room.push_number(&to, one.value.n) }
+      'u' { p.room.push_number(&to, one.value.n % 4) }
+      'r' {
+        p.room.push_all(&to, "r")
+        p.room.push_number(&to, one.value.n % locals)
+      }
+      'i' { p.room.push_number(&to, at) }
       else { }
     }
   }
-  to.put("\n")
+  p.room.push_all(&to, "\n")
 }
 
 // How a function chooses a view of the rows `a` and `b` of its frame, and how it reads there. Nothing behind the choice
@@ -937,7 +1000,7 @@ positional fn write_keep(p: &Program, one: Step, at: u32) {
 const choice_texts: [[u8]] = [
   "    let v: [u32] = if which == 0 then a else b\n",
   "    var v: [u32] = given\n    if which == 1 { v = a[n % 8..] } else if n % 8 > 4 { v = b }\n",
-  "    let two = stack(Rows(a = a, b = b, which = which))\n    let v = chosen(o = &two, deep = 1)\n",
+  "    let two = stack(Rows(a = a, b = b, which = which))\n    let v = chosen(o = &two)\n",
   "    let v: [u32] = if which == 0 then a[2..7] else b[1..8]\n",
   "    var v: [u32] = b\n    if n % 3 == 0 { v = a } else if which == 0 { v = given }\n",
 ]
@@ -953,82 +1016,112 @@ positional fn read_of(one: Step) -> u32 {
 
 positional fn write_own(p: &Program, one: Step, at: u32) {
   let to = &p.own_ones
-  to.count("fn own", at)
-  to.put("(given: [u32], n: u32, big: bool) -> u64 {\n")
-  to.count("  var made: u32 = ", one.other.n)
-  to.put("\n  if big {\n")
+  p.room.push_all(&to, "fn own")
+  p.room.push_number(&to, at)
+  p.room.push_all(&to, "(given: [u32], n: u32, big: bool) -> u64 {\n")
+  p.room.push_all(&to, "  var made: u32 = ")
+  p.room.push_number(&to, one.other.n)
+  p.room.push_all(&to, "\n  if big {\n")
   if choice_of(one) == 5 {
-    to.put("    let rows = stack([Part; 4])\n    rows[1].x = n\n    rows[2].x = 3\n    let o = &rows[n % 4]\n")
-    to.put("    turn_part(o = &o, by = n, deep = 1)\n    turn_part(o = &rows[1], by = 5, deep = 1)\n")
-    to.put("    made = wrap(o.x * 3 + u32(o.y))\n")
+    p.room.push_all(
+      &to,
+      "    let rows = stack([Part; 4])\n    rows[1].x = n\n    rows[2].x = 3\n    let o = &rows[n % 4]\n",
+    )
+    p.room.push_all(&to, "    turn_part(o = &o, by = n)\n    turn_part(o = &rows[1], by = 5)\n")
+    p.room.push_all(&to, "    made = wrap(o.x * 3 + u32(o.y))\n")
   } else {
-    to.put("    let a = stack([u32; 8])\n    let b = stack([u32; 8])\n    let _ = put_row(to = &a, by = n, deep = 1)\n")
-    to.count("    let which = put_row(to = &b, by = wrap(n + ", one.other.n)
-    to.put("), deep = 1)\n")
-    to.put(choice_texts[choice_of(one)] else "")
-    to.put(read_texts[read_of(one)] else "")
+    p.room.push_all(
+      &to,
+      "    let a = stack([u32; 8])\n    let b = stack([u32; 8])\n    let _ = put_row(to = &a, by = n)\n",
+    )
+    p.room.push_all(&to, "    let which = put_row(to = &b, by = wrap(n + ")
+    p.room.push_number(&to, one.other.n)
+    p.room.push_all(&to, ")\n")
+    p.room.push_all(&to, choice_texts[choice_of(one)] else "")
+    p.room.push_all(&to, read_texts[read_of(one)] else "")
   }
-  to.put("  }\n  return wrap(made * 5)\n}\n")
+  p.room.push_all(&to, "  }\n  return wrap(made * 5)\n}\n")
 }
 
 // The bytes of number `i`, of [bytes] each, of the row [name].
-positional fn put_number(to: &Sheets.Sheet, name: [u8], bytes: u32, back: bool, all: [u8]) {
-  to.put(name)
-  to.count("[", bytes)
-  to.put(" * ")
+positional fn put_number(p: &Program, to: &Lists.List(u8), name: [u8], bytes: u32, back: bool, all: [u8]) {
+  p.room.push_all(&to, name)
+  p.room.push_all(&to, "[")
+  p.room.push_number(&to, bytes)
+  p.room.push_all(&to, " * ")
   if back {
-    to.put("(")
-    to.put(all)
-    to.put(" - 1 - i)")
+    p.room.push_all(&to, "(")
+    p.room.push_all(&to, all)
+    p.room.push_all(&to, " - 1 - i)")
   } else {
-    to.put("i")
+    p.room.push_all(&to, "i")
   }
-  to.put("..]")
+  p.room.push_all(&to, "..]")
 }
 
 positional fn write_widths(p: &Program, one: Widths, at: u32) {
   let to = &p.own_ones
-  to.count("fn turns", at)
-  to.count("(to: &[u8; ", one.to * one.most)
-  to.count("], from: [u8; ", one.from * one.most)
-  to.count("], n: u32 in 0..=", one.most)
-  to.put(", deep: u32 in 0..2) depth deep + 1 {\n  if deep > 0 {\n")
-  to.count("    turns", at)
-  to.put("(to = &to, from = from, n = n, deep = deep - 1)\n    return\n  }\n")
-  if one.is_known { to.count("  let all: u32 = ", one.most) } else { to.put("  let all = n") }
-  to.put("\n  for i in 0..all {\n")
-  to.count("    let x = load(u", one.from * 8)
-  to.put(", ")
-  put_number(&to, "from", one.from, one.from_back, "all")
-  to.put(")\n")
-  if one.how >= 2 {
-    to.count("    let was = load(u", one.to * 8)
-    to.put(", ")
-    put_number(&to, "to", one.to, one.to_back, "all")
-    to.put(")\n")
+  p.room.push_all(&to, "discrete fn turns")
+  p.room.push_number(&to, at)
+  p.room.push_all(&to, "(to: &[u8; ")
+  p.room.push_number(&to, one.to * one.most)
+  p.room.push_all(&to, "], from: [u8; ")
+  p.room.push_number(&to, one.from * one.most)
+  p.room.push_all(&to, "], n: u32 in 0..=")
+  p.room.push_number(&to, one.most)
+  p.room.push_all(&to, ") {\n")
+  if one.is_known {
+    p.room.push_all(&to, "  let all: u32 = ")
+    p.room.push_number(&to, one.most)
+  } else {
+    p.room.push_all(&to, "  let all = n")
   }
-  to.put(if one.how == 4 then "    if was & 1 == 1 { " else "    ")
-  to.count("store(u", one.to * 8)
-  to.put(", ")
-  put_number(&to, "to", one.to, one.to_back, "all")
+  p.room.push_all(&to, "\n  for i in 0..all {\n")
+  p.room.push_all(&to, "    let x = load(u")
+  p.room.push_number(&to, one.from * 8)
+  p.room.push_all(&to, ", ")
+  put_number(&p, &to, "from", one.from, one.from_back, "all")
+  p.room.push_all(&to, ")\n")
+  if one.how >= 2 {
+    p.room.push_all(&to, "    let was = load(u")
+    p.room.push_number(&to, one.to * 8)
+    p.room.push_all(&to, ", ")
+    put_number(&p, &to, "to", one.to, one.to_back, "all")
+    p.room.push_all(&to, ")\n")
+  }
+  p.room.push_all(&to, if one.how == 4 then "    if was & 1 == 1 { " else "    ")
+  p.room.push_all(&to, "store(u")
+  p.room.push_number(&to, one.to * 8)
+  p.room.push_all(&to, ", ")
+  put_number(&p, &to, "to", one.to, one.to_back, "all")
   let is_cut = one.to < one.from
-  to.put(match one.how { 2 { ", wrap(was + " } 3 { ", was ^ " } else { ", " } })
-  to.count(if not is_cut then "u" else if one.how == 1 then "sat(u" else "wrap(u", one.to * 8)
-  to.put(if is_cut then "(x))" else "(x)")
-  to.put(if one.how == 2 then "))" else ")")
-  to.put(if one.how == 4 then " }\n  }\n}\n" else "\n  }\n}\n")
+  p.room.push_all(&to, match one.how { 2 { ", wrap(was + " } 3 { ", was ^ " } else { ", " } })
+  p.room.push_all(&to, if not is_cut then "u" else if one.how == 1 then "sat(u" else "wrap(u")
+  p.room.push_number(&to, one.to * 8)
+  p.room.push_all(&to, if is_cut then "(x))" else "(x)")
+  p.room.push_all(&to, if one.how == 2 then "))" else ")")
+  p.room.push_all(&to, if one.how == 4 then " }\n  }\n}\n" else "\n  }\n}\n")
 
-  to.count("fn own", at)
-  to.count("(n: u32) -> u64 {\n  let row = stack([u8; ", 2 * widest_row)
-  to.count("])\n  for i: u32 in 0..", 2 * widest_row)
-  to.put(" { row[i] = wrap(u8(wrap(wrap(n + i) * 0x9E3779B1) >> 24)) }\n")
-  to.count("  turns", at)
-  to.count("(to = &row[", one.to_at)
-  to.count("..", one.to_at + one.to * one.most)
-  to.count("], from = row[", one.from_at)
-  to.count("..", one.from_at + one.from * one.most)
-  to.count("], n = ", one.most - min(one.less, one.most))
-  to.put(", deep = 1)\n  var made: u32 = 0\n  for x in row { made = wrap(made * 31 + x) }\n  return made\n}\n")
+  p.room.push_all(&to, "fn own")
+  p.room.push_number(&to, at)
+  p.room.push_all(&to, "(n: u32) -> u64 {\n  let row = stack([u8; ")
+  p.room.push_number(&to, 2 * widest_row)
+  p.room.push_all(&to, "])\n  for i: u32 in 0..")
+  p.room.push_number(&to, 2 * widest_row)
+  p.room.push_all(&to, " { row[i] = wrap(u8(wrap(wrap(n + i) * 0x9E3779B1) >> 24)) }\n")
+  p.room.push_all(&to, "  turns")
+  p.room.push_number(&to, at)
+  p.room.push_all(&to, "(to = &row[")
+  p.room.push_number(&to, one.to_at)
+  p.room.push_all(&to, "..")
+  p.room.push_number(&to, one.to_at + one.to * one.most)
+  p.room.push_all(&to, "], from = row[")
+  p.room.push_number(&to, one.from_at)
+  p.room.push_all(&to, "..")
+  p.room.push_number(&to, one.from_at + one.from * one.most)
+  p.room.push_all(&to, "], n = ")
+  p.room.push_number(&to, one.most - min(one.less, one.most))
+  p.room.push_all(&to, ")\n  var made: u32 = 0\n  for x in row { made = wrap(made * 31 + x) }\n  return made\n}\n")
 }
 
 // What that returns: a byte after the other, so that no loop here is like the one that is tried.
@@ -1079,12 +1172,15 @@ positional fn lane_of(one: Step, i: u32 in 0..4) -> u32 in 0..4 {
 positional fn put_both_reads(p: &Program, one: Step, nth: u32 in 0..=1, level: u32) {
   let to = &p.body
   let r = (one.n + nth) % locals
-  to.count("r", r)
-  to.count(" = wrap(r", r)
-  to.count(" * ", 3 + 2 * nth)
-  to.put(" + ")
+  p.room.push_all(&to, "r")
+  p.room.push_number(&to, r)
+  p.room.push_all(&to, " = wrap(r")
+  p.room.push_number(&to, r)
+  p.room.push_all(&to, " * ")
+  p.room.push_number(&to, 3 + 2 * nth)
+  p.room.push_all(&to, " + ")
   put_read(&p, one.other.one)
-  to.put(")\n")
+  p.room.push_all(&to, ")\n")
   if level < 9 { indent(&p, level) }
 }
 
@@ -1097,18 +1193,14 @@ positional fn write_function(p: &Program, k: u32) {
   p.is_in_loop = false
   p.loops = 0
   p.own = k
-  p.body.count("fn f", k)
-  p.body.put(parameters)
-  if own.stays {
-    // It calls itself first, so that it stays a call and does not know what its names lead to.
-    p.body.count(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return f", k)
-    p.body.put("(p = &p, q = &q, s = &s, v = &v, w = &w, y = &y, k = k, j = j, deep = deep - 1) }\n")
-  } else {
-    p.body.put(") -> u32 {\n")
-  }
-  p.body.put("  var r0: u64 = k\n  var r1: u64 = 1\n  var r2: u64 = j\n")
+  p.room.push_all(&p.body, if own.stays then "discrete fn f" else "fn f")
+  p.room.push_number(&p.body, k)
+  p.room.push_all(&p.body, parameters)
+  // A `discrete` one does not know what its names lead to.
+  p.room.push_all(&p.body, ") -> u32 {\n")
+  p.room.push_all(&p.body, "  var r0: u64 = k\n  var r1: u64 = 1\n  var r2: u64 = j\n")
   write_steps(&p, own.first, own.end, 0)
-  p.body.put("  return low(x = wrap(r0 + r1 * 5 + r2 * 25))\n}\n")
+  p.room.push_all(&p.body, "  return low(x = wrap(r0 + r1 * 5 + r2 * 25))\n}\n")
 }
 
 const world_text: [u8] = """
@@ -1129,22 +1221,18 @@ fn low(x: u64) -> u32 { return wrap(u32(x ^ (x >> 32))) }
 fn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + low(x = x)) }
 fn word_at(v: [u32], i: u64) -> u64 { return u64(v[i] else 9) }
 fn byte_at(v: [u8], i: u64) -> u64 { return u64(v[i] else 9) }
-fn past_at(v: [u32], i: u64, deep: u32 in 0..2) -> u64 depth deep + 1 {
-  if deep > 0 { return past_at(v = v, i = i, deep = deep - 1) }
+discrete fn past_at(v: [u32], i: u64) -> u64 {
   return u64(v[i] else 9)
 }
 struct Rows { a: [u32] b: [u32] which: u32 }
-fn chosen(o: &Rows, deep: u32 in 0..2) -> [u32] depth deep + 1 {
-  if deep > 0 { return chosen(o = &o, deep = deep - 1) }
+discrete fn chosen(o: &Rows) -> [u32] {
   return if o.which == 0 then o.a else o.b
 }
-fn put_row(to: &[u32; 8], by: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {
-  if deep > 0 { return put_row(to = &to, by = by, deep = deep - 1) }
+discrete fn put_row(to: &[u32; 8], by: u32) -> u32 {
   for i: u32 in 0..8 { to[i] = wrap(by * 7 + i) }
   return by & 1
 }
-fn turn_part(o: &Part, by: u32, deep: u32 in 0..2) depth deep + 1 {
-  if deep > 0 { turn_part(o = &o, by = by, deep = deep - 1) }
+discrete fn turn_part(o: &Part, by: u32) {
   o.y = wrap(u8(o.x * 3 + by))
   o.x = wrap(o.x + by)
 }
@@ -1207,24 +1295,6 @@ property(a: [u32; 24], n: u32 in 0..=24, c: [u8; 40], m: u32 in 0..=40, ends: bo
   all(for i in 0..n { u[i] == v[i] }) and all(for i in 0..m { z[i] == y[i] })
 }
 """
-const ends_text_deep: [u8] = """
-property(a: [u32; 24], n: u32 in 0..=24, c: [u8; 40], m: u32 in 0..=40, ends: bool, k: u32, j: u32) {
-  let one = stack(World)
-  let two = stack(World)
-  fill(w = &one)
-  fill(w = &two)
-  let v = view_from_pointer(&[u32], address(a) + (if ends then 24 - n else 0) * 4, n)
-  let y = view_from_pointer(&[u8], address(c) + (if ends then 40 - m else 0), m)
-  let u = &two.all[8..8 + n]
-  let z = &two.bytes[20..20 + m]
-  for i in 0..n { u[i] = v[i] }
-  for i in 0..m { z[i] = y[i] }
-  let p = &one.boxes[0]
-  let q = &two.boxes[0]
-  f0(p = &p, q = &p, s = &p.part, v = &v, w = &v, y = &y, k = k, j = j, deep = 1) == f0(p = &q, q = &q, s = &q.part, v = &u, w = &u, y = &z, k = k, j = j, deep = 1)
-  all(for i in 0..n { u[i] == v[i] }) and all(for i in 0..m { z[i] == y[i] })
-}
-"""
 
 positional fn filled(p: &Program, at: u32) -> u32 { return wrap(at * p.spread + p.start) % max(p.under, 1) }
 
@@ -1232,12 +1302,12 @@ positional fn filled(p: &Program, at: u32) -> u32 { return wrap(at * p.spread + 
 export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room = room
   p.steps = Lists.List(memory = [])
-  p.sheet.begin(room)
-  p.body.begin(room)
-  p.own_ones.begin(room)
+  p.sheet = Lists.List(memory = [])
+  p.body = Lists.List(memory = [])
+  p.own_ones = Lists.List(memory = [])
   // One name for a block, and another one for what a source gives in place of it.
   if p.drawn.is_so(20) {
-    RoomPrograms.draw(&p.drawn, &p.sheet)
+    RoomPrograms.draw(&p.drawn, &p.room, &p.sheet)
     return
   }
   p.is_far = not p.drawn.is_so(25)
@@ -1262,18 +1332,23 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   // Only a raw module may take views by an address. Other threads may see what one does, so a compiler leaves much there
   // as it is written, and most programs are none.
   let is_raw = p.drawn.is_so(15)
-  p.sheet.put(if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n"
-      else "/// Drawn by tools/fuzz.\nmodule Made\n")
-  p.sheet.put(world_text)
-  p.sheet.count("fn first(at: u32 in 0..200) -> u32 { return wrap(at * ", p.spread)
-  p.sheet.count(" + ", p.start)
-  p.sheet.count(") % ", p.under)
-  p.sheet.put(" }\n")
-  p.sheet.put(p.own_ones.text.used())
-  p.sheet.put(p.body.text.used())
+  p.room.push_all(
+    &p.sheet,
+    if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n" else "/// Drawn by tools/fuzz.\nmodule Made\n",
+  )
+  p.room.push_all(&p.sheet, world_text)
+  p.room.push_all(&p.sheet, "fn first(at: u32 in 0..200) -> u32 { return wrap(at * ")
+  p.room.push_number(&p.sheet, p.spread)
+  p.room.push_all(&p.sheet, " + ")
+  p.room.push_number(&p.sheet, p.start)
+  p.room.push_all(&p.sheet, ") % ")
+  p.room.push_number(&p.sheet, p.under)
+  p.room.push_all(&p.sheet, " }\n")
+  p.room.push_all(&p.sheet, p.own_ones.used())
+  p.room.push_all(&p.sheet, p.body.used())
   draw_calls(&p)
-  p.sheet.put(if p.is_far then "example { far(o = 0, deep = 1) == 0 }\n" else "example { all(o = 0) == 0 }\n")
-  if is_raw { p.sheet.put(if p.made[0].stays then ends_text_deep else ends_text) }
+  p.room.push_all(&p.sheet, if p.is_far then "example { far(o = 0) == 0 }\n" else "example { all(o = 0) == 0 }\n")
+  if is_raw { p.room.push_all(&p.sheet, ends_text) }
 }
 
 // Draws the calls, one after the other in the same world. `all` returns the number of the first one that gives something
@@ -1281,7 +1356,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
 positional fn draw_calls(p: &Program) {
   let to = &p.sheet
   for i in 0..cells { p.cell[i] = cut(filled(&p, i), bits_in(i)) }
-  to.put("fn all(o: u32) -> u32 {\n  let w = stack(World)\n  fill(w = &w)\n")
+  p.room.push_all(&to, "fn all(o: u32) -> u32 {\n  let w = stack(World)\n  fill(w = &w)\n")
   for number: u32 in 1..=6 {
     let group = p.drawn.open()
     let is_last = not p.drawn.is_so(80)
@@ -1289,16 +1364,17 @@ positional fn draw_calls(p: &Program) {
     p.drawn.close(group)
     if is_last { break }
   }
-  to.put("  return 0\n}\n")
+  p.room.push_all(&to, "  return 0\n}\n")
   if p.is_far {
-    to.put("fn far(o: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
-    to.put("  if deep > 0 { return far(o = o, deep = deep - 1) }\n  return all(o = o)\n}\n")
+    p.room.push_all(&to, "discrete fn far(o: u32) -> u32 {\n")
+    p.room.push_all(&to, "  return all(o = o)\n}\n")
   }
 }
 
 positional fn put_box(p: &Program, one: u32) {
-  p.sheet.count("w.boxes[", one)
-  p.sheet.put("]")
+  p.room.push_all(&p.sheet, "w.boxes[")
+  p.room.push_number(&p.sheet, one)
+  p.room.push_all(&p.sheet, "]")
 }
 
 // Draws a view of numbers and puts it into the call. [near] is one that it can lie over in part.
@@ -1307,27 +1383,31 @@ positional fn draw_part(p: &Program, near: View) -> View {
   let q = p.drawn.below(34)
   if q >= 32 {
     // No memory at all.
-    to.put("[]")
+    p.room.push_all(&to, "[]")
     return View()
   }
   if q % 8 < 2 {
     let box = p.drawn.below(2)
     let from = p.drawn.below(4)
     let count = p.drawn.below(9 - from)
-    to.put("&")
+    p.room.push_all(&to, "&")
     put_box(&p, box)
-    to.count(".row[", from)
-    to.count("..", from + count)
-    to.put("]")
+    p.room.push_all(&to, ".row[")
+    p.room.push_number(&to, from)
+    p.room.push_all(&to, "..")
+    p.room.push_number(&to, from + count)
+    p.room.push_all(&to, "]")
     return View(first = box * box_cells + row_cell + from, count = count)
   }
   let is_near = near.count != 0 and near.first >= all_cell and p.drawn.is_so(70)
   let from = if is_near then min(near.first - all_cell + p.drawn.below(3), all_count) else p.drawn.below(20)
   let most = max(all_count - min(from, all_count), 1)
   let count = min(if p.drawn.is_so(50) then p.drawn.below(41) else p.drawn.below(8), most)
-  to.count("&w.all[", from)
-  to.count("..", from + count)
-  to.put("]")
+  p.room.push_all(&to, "&w.all[")
+  p.room.push_number(&to, from)
+  p.room.push_all(&to, "..")
+  p.room.push_number(&to, from + count)
+  p.room.push_all(&to, "]")
   return View(first = all_cell + from, count = count)
 }
 
@@ -1339,50 +1419,57 @@ positional fn draw_call(p: &Program, number: u32 in 1..=6) {
   let two = if p.drawn.is_so(60) then one else 1 - one
   names.p = one * box_cells
   names.q = two * box_cells
-  to.put("  if f0(p = &")
+  p.room.push_all(&to, "  if f0(p = &")
   put_box(&p, one)
-  to.put(", q = &")
+  p.room.push_all(&to, ", q = &")
   put_box(&p, two)
   let part = p.drawn.below(5)
   names.s = if part < 2 then names.p + part_cell else if part < 4 then names.q + part_cell else spare_cell
-  to.put(", s = &")
+  p.room.push_all(&to, ", s = &")
   if part < 4 {
     put_box(&p, if part < 2 then one else two)
-    to.put(".part, v = ")
+    p.room.push_all(&to, ".part, v = ")
   } else {
-    to.put("w.spare, v = ")
+    p.room.push_all(&to, "w.spare, v = ")
   }
   names.v = draw_part(&p, View())
-  to.put(", w = ")
+  p.room.push_all(&to, ", w = ")
   names.w = draw_part(&p, names.v)
-  to.put(", y = &")
+  p.room.push_all(&to, ", y = &")
   if p.drawn.is_so(40) {
     put_box(&p, two)
-    to.put(".small")
+    p.room.push_all(&to, ".small")
     names.y = View(first = names.q + small_cell, count = 8)
   } else {
     let from = p.drawn.below(9)
     let count = if p.drawn.is_so(40) then p.drawn.below(72) else p.drawn.below(10)
-    to.count("w.bytes[", from)
-    to.count("..", from + count)
-    to.put("]")
+    p.room.push_all(&to, "w.bytes[")
+    p.room.push_number(&to, from)
+    p.room.push_all(&to, "..")
+    p.room.push_number(&to, from + count)
+    p.room.push_all(&to, "]")
     names.y = View(first = bytes_cell + from, count = count)
   }
   names.k = p.drawn.below(12)
   names.j = p.drawn.below(6)
-  to.count(if is_open then ", k = wrap(o + " else ", k = ", names.k)
-  to.count(if is_open then "), j = wrap(o + " else ", j = ", names.j)
+  p.room.push_all(&to, if is_open then ", k = wrap(o + " else ", k = ")
+  p.room.push_number(&to, names.k)
+  p.room.push_all(&to, if is_open then "), j = wrap(o + " else ", j = ")
+  p.room.push_number(&to, names.j)
   p.gave = 0
   p.run_function(&names, 0)
-  let is_deep = (p.made[0]).stays
-  to.put(if is_open then ")" else "")
-  to.count(if is_deep then ", deep = 1) != " else ") != ", p.gave)
-  to.count(" { return ", 2 * number)
+  p.room.push_all(&to, if is_open then ")" else "")
+  p.room.push_all(&to, ") != ")
+  p.room.push_number(&to, p.gave)
+  p.room.push_all(&to, " { return ")
+  p.room.push_number(&to, 2 * number)
   var h: u32 = 0
   for i in 0..cells { h = wrap(h * 31 + low(p.cell[i])) }
-  to.count(" }\n  if seen(w = &w) != ", h)
-  to.count(" { return ", 2 * number + 1)
-  to.put(" }\n")
+  p.room.push_all(&to, " }\n  if seen(w = &w) != ")
+  p.room.push_number(&to, h)
+  p.room.push_all(&to, " { return ")
+  p.room.push_number(&to, 2 * number + 1)
+  p.room.push_all(&to, " }\n")
 }
 
 // ---- The model
@@ -1765,10 +1852,9 @@ positional fn run_own(p: &Program, given: View, n: u32, big: bool, one: Step) ->
     x[1] = n
     x[2] = 3
     let at = n % 4
-    // Each call does it twice, once in the call of itself.
-    for k in 0..4u32 {
-      let to = if k < 2 then at else 1
-      let by = if k < 2 then n else 5
+    for k in 0..2u32 {
+      let to = if k == 0 then at else 1
+      let by = if k == 0 then n else 5
       y[to] = wrap(x[to] * 3 + by) & 255
       x[to] = wrap(x[to] + by)
     }

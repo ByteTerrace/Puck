@@ -50,7 +50,15 @@ export const block_bytes: u64 = 16
 export const nonce_bytes: u64 = 12
 export const tag_bytes: u64 = 16
 
-const most_rounds = 14
+// The words of each length of key and the bytes that they are, and how many more rounds there are than words (FIPS 197,
+// 5).
+const short_words = 4
+const long_words = 8
+const short_key: u64 = 4 * short_words
+const long_key: u64 = 4 * long_words
+const more_rounds = 6
+
+const most_rounds = long_words + more_rounds
 const most_words = 4 * (most_rounds + 1)
 const slices = 8 * (most_rounds + 1)
 
@@ -81,7 +89,7 @@ positional fn made(key: &Key, bytes: [secret u8], fast: bool) -> bool {
   let count = length(bytes)
   // What a longer key left behind the shorter schedule would give the longer one away.
   wipe(&key)
-  if count != 16 and count != 32 { return false }
+  if count != short_key and count != long_key { return false }
   key.fast = fast
   key.expand(bytes)
   return true
@@ -117,24 +125,24 @@ export positional fn wipe(key: &Key) {
 }
 
 positional fn expand(to: &Key, bytes: [secret u8]) {
-  let count: u32 in 4..=8 = if length(bytes) == 16 then 4 else 8
+  let count: u32 in short_words..=long_words = if length(bytes) == short_key then short_words else long_words
   for i in 0..count { to.words[i] = load(u32, bytes[i * 4..]) else { return } }
   // The constant of FIPS 197, 5.2: a byte that doubles in the field.
   var constant: u32 in 0..256 = 1
-  for k in 0..3 * count + 28 {
+  for k in 0..3 * count + 4 * (more_rounds + 1) {
     let i = k + count
     var word = to.words[i - 1]
     if i % count == 0 {
       word = rotr(boxed(word = word, fast = to.fast), 8) ^ constant
       constant = ((constant << 1) & greatest(u8)) ^ (if constant >= ByteWords.top then field else 0)
-    } else if count == 8 and i % 8 == 4 {
+    } else if count == long_words and i % long_words == 4 {
       word = boxed(word = word, fast = to.fast)
     }
     to.words[i] = to.words[k] ^ word
   }
-  to.rounds = count + 6
+  to.rounds = count + more_rounds
   if to.fast {
-    for i in 1..count + 6 {
+    for i in 1..count + more_rounds {
       store(secret u32x4, to.back[4 * i..], aes_inverse_mix(key = load(u32x4, to.words[4 * i..][0..4])))
     }
   } else {
@@ -544,7 +552,7 @@ const at_once: u64 = 8
 // it runs over into the others. A counter is no secret, so this is no part of what holds one.
 positional fn counters(now: u128, to: &[u8; at_once * block_bytes]) {
   let x = as_words(now)
-  let is_near = wrap(u32(now)) <= greatest(u32) - 7
+  let is_near = wrap(u32(now)) <= greatest(u32) - u32(at_once - 1)
   for nth in 0..at_once {
     store(
       u32x4,
@@ -569,13 +577,13 @@ fn stream(s: Key, first: u128, from: [secret u8], to: &[secret u8]) {
     counters(wrap(first + at), counted)
     let key = load(u32x4, s.words[0..4])
     var a = load(u32x4, counted) ^ key
-    var b = load(u32x4, counted[16..]) ^ key
-    var c = load(u32x4, counted[32..]) ^ key
-    var d = load(u32x4, counted[48..]) ^ key
-    var e = load(u32x4, counted[64..]) ^ key
-    var f = load(u32x4, counted[80..]) ^ key
-    var g = load(u32x4, counted[96..]) ^ key
-    var h = load(u32x4, counted[112..]) ^ key
+    var b = load(u32x4, counted[block_bytes..]) ^ key
+    var c = load(u32x4, counted[2 * block_bytes..]) ^ key
+    var d = load(u32x4, counted[3 * block_bytes..]) ^ key
+    var e = load(u32x4, counted[4 * block_bytes..]) ^ key
+    var f = load(u32x4, counted[5 * block_bytes..]) ^ key
+    var g = load(u32x4, counted[6 * block_bytes..]) ^ key
+    var h = load(u32x4, counted[7 * block_bytes..]) ^ key
     for i in 1..s.rounds {
       let k = load(u32x4, s.words[4 * i..][0..4])
       a = aes_round(state = a, key = k)
@@ -589,13 +597,37 @@ fn stream(s: Key, first: u128, from: [secret u8], to: &[secret u8]) {
     }
     let last = load(u32x4, s.words[4 * s.rounds..][0..4])
     store(secret u32x4, room, load(u32x4, rest) ^ aes_last_round(state = a, key = last))
-    store(secret u32x4, room[16..], load(u32x4, rest[16..]) ^ aes_last_round(state = b, key = last))
-    store(secret u32x4, room[32..], load(u32x4, rest[32..]) ^ aes_last_round(state = c, key = last))
-    store(secret u32x4, room[48..], load(u32x4, rest[48..]) ^ aes_last_round(state = d, key = last))
-    store(secret u32x4, room[64..], load(u32x4, rest[64..]) ^ aes_last_round(state = e, key = last))
-    store(secret u32x4, room[80..], load(u32x4, rest[80..]) ^ aes_last_round(state = f, key = last))
-    store(secret u32x4, room[96..], load(u32x4, rest[96..]) ^ aes_last_round(state = g, key = last))
-    store(secret u32x4, room[112..], load(u32x4, rest[112..]) ^ aes_last_round(state = h, key = last))
+    store(secret u32x4, room[block_bytes..], load(u32x4, rest[block_bytes..]) ^ aes_last_round(state = b, key = last))
+    store(
+      secret u32x4,
+      room[2 * block_bytes..],
+      load(u32x4, rest[2 * block_bytes..]) ^ aes_last_round(state = c, key = last),
+    )
+    store(
+      secret u32x4,
+      room[3 * block_bytes..],
+      load(u32x4, rest[3 * block_bytes..]) ^ aes_last_round(state = d, key = last),
+    )
+    store(
+      secret u32x4,
+      room[4 * block_bytes..],
+      load(u32x4, rest[4 * block_bytes..]) ^ aes_last_round(state = e, key = last),
+    )
+    store(
+      secret u32x4,
+      room[5 * block_bytes..],
+      load(u32x4, rest[5 * block_bytes..]) ^ aes_last_round(state = f, key = last),
+    )
+    store(
+      secret u32x4,
+      room[6 * block_bytes..],
+      load(u32x4, rest[6 * block_bytes..]) ^ aes_last_round(state = g, key = last),
+    )
+    store(
+      secret u32x4,
+      room[7 * block_bytes..],
+      load(u32x4, rest[7 * block_bytes..]) ^ aes_last_round(state = h, key = last),
+    )
     rest = rest[at_once * block_bytes..]
     room = &room[at_once * block_bytes..]
     wrap(at += at_once)
@@ -700,6 +732,9 @@ fn reduced(low: secret u128, high: secret u128, middle: secret u128) -> Element 
   )
 }
 
+// How many blocks are added up before the sum is brought back: one for each power of the key that is kept.
+const blocks_a_sum: u64 = 4
+
 // The tag so far, [from], with the first [count] blocks of [data]: each of them times the power of the key [by] that
 // the blocks behind it leave it, added up before the sum is brought back once. A function that holds a secret is
 // called where it is named, so the products stand here and not in one of their own.
@@ -707,7 +742,7 @@ fn taken(
   from: Element,
   by: [secret u64; 8],
   data: [u8],
-  count: u64 in 1..=4,
+  count: u64 in 1..=blocks_a_sum,
   fast: bool,
 ) -> Element where length(data) >= block_bytes * count {
   var low: secret u128 = 0
@@ -772,7 +807,7 @@ fn absorbed(from: Element, by: [secret u64; 8], data: [u8], fast: bool) -> Eleme
   var all = from
   var rest = data
   while length(rest) >= block_bytes bound Views.most {
-    let count = min(length(rest) / block_bytes, 4)
+    let count = min(length(rest) / block_bytes, blocks_a_sum)
     all = taken(from = all, by = by, data = rest, count = count, fast = fast)
     rest = rest[block_bytes * count..]
   }
@@ -797,7 +832,7 @@ fn tag_of(s: Key, nonce: [u8; nonce_bytes], extra: [u8], data: [u8]) -> Element 
   let cover = stack([secret u8; block_bytes])
   store(secret u64, cover, load(u64, nonce))
   store(secret u32, cover[8..], load(u32, nonce[8..]))
-  cover[15] = 1
+  cover[block_bytes - 1] = 1
   s.one(block = cover, back = false)
   let over = read(cover)
   return Element(low = all.low ^ over.low, high = all.high ^ over.high)
@@ -892,8 +927,8 @@ positional fn is(bytes: [u8], words: [u32]) -> bool {
 }
 
 // Has [key] be the first [bytes] of the published [words].
-fn keyed(key: &Key, words: [u32], bytes: u64 in 0..=32, fast: bool) {
-  let own = stack([secret u8; 32])
+fn keyed(key: &Key, words: [u32], bytes: u64 in 0..=long_key, fast: bool) {
+  let own = stack([secret u8; long_key])
   fill(own, words)
   let _ = key.made(own[0..bytes], fast)
 }
@@ -1049,8 +1084,8 @@ positional fn seventh(to: &[u8]) { for i in 0..length(to) { to[i] = u8((i * 7) &
 // The first eight bytes of the SHA-256 of [bytes], as people write it.
 positional fn sum(bytes: [u8]) -> u64 {
   let out = stack([u8; Sha256.digest_bytes])
-  // [Sha256.hash] can come to instructions that not every processor has, and then all that calls it is tried in the
-  // interpreter alone where they are missing.
+  // [Sha256.hash] asks the processor which way to take. The sum is worked out by the software, so that a block that
+  // calls this tries AES and runs the same way of SHA-256 on every processor.
   Sha256.hash_software(data = bytes, out = out)
   return bswap(load(u64, out))
 }
@@ -1059,7 +1094,8 @@ positional fn sum(bytes: [u8]) -> u64 {
 // 64 bits, or all, one below their greatest number, so that they run over at the third block: with 33 bytes in the rest
 // behind whole blocks, with 49 where blocks go one at a time, with 200 where eight do. The numbers are the sums of what
 // OpenSSL 3.6.5 made with the keys 0x00..0F and 0x00..1F.
-struct Counted { bytes: u64 in 0..=200 over: u32 of_128: u64 of_256: u64 }
+const longest_counted: u64 = 200
+struct Counted { bytes: u64 in 0..=longest_counted over: u32 of_128: u64 of_256: u64 }
 const counts: [Counted] = [
   Counted(bytes = 0, over = 0, of_128 = 0xe3b0c44298fc1c14, of_256 = 0xe3b0c44298fc1c14),
   Counted(bytes = 1, over = 0, of_128 = 0x01ba4719c80b6fe9, of_256 = 0xbbeebd879e1dff69),
@@ -1081,8 +1117,8 @@ const counts: [Counted] = [
 example {
   let key = stack(Key)
   let counter = stack([u8; block_bytes])
-  let text = stack([u8; 200])
-  let room = stack([u8; 200])
+  let text = stack([u8; longest_counted])
+  let room = stack([u8; longest_counted])
   seventh(text)
   for way in 0..4 {
     let is_short = way < 2

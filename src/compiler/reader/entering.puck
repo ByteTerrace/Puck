@@ -13,6 +13,7 @@ import Lists
 import Modules
 import Naming
 import Opening
+import Pir
 import Rooms
 import Texts
 import Typing
@@ -20,27 +21,48 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
-// How deep a node can stand below its module: statements and expressions nest up to 100 deep (spec/lang.md), and
-// the declaration of a function, its body and the line stand around them.
-const most_levels: u32 = 104
+// Statements and expressions nest up to so deep (spec/lang.md): each walk over a program goes a call deeper for each
+// level, and has its stack for so many.
+const deepest: u32 = 100
+// How deep a node can stand below its module: the declaration of a function, its body and the line stand around those.
+const most_levels: u32 = deepest + 4
 
-struct Open { at: u32 = 0 next: u32 = 0 kind: Grammar.SyntaxKind = .File level: u32 = 0 }
+// A node that is open where [nesting] stands. Of a block it has the line that the walk is in too.
+struct Open {
+  at: u32 = 0
+  next: u32 = 0
+  kind: Grammar.SyntaxKind = .File
+  level: u32 = 0
+  line: u32 = 0             // The line,
+  line_next: u32 = 0        // the node behind it,
+  is_leaving: bool = false  // whether it may leave, with lines behind it,
+  leaving: u32 = 0          // how many lines of the block so far do, this one included,
+  around: u32 = 0           // and how many of the blocks around it, in front of the line that the block stands in.
+  is_test: bool = false     // Whether each line of the block may end it, as a line of a test.
+  arms: u32 = 0             // Of a `match` how many arms it has,
+  asked: u32 = 0            // and how many of them the walk has met.
+  links: u32 = 0            // How many `else if` and arms of a `match` it stands behind,
+  under: u32 = 0            // and how many lines that may leave, up to the line that it is in.
+}
 
-/// Enters all that the module [node] declares.
-export positional fn all(c: &Writing.Writer, node: u32) {
+/// Enters all that the module [node] declares. Returns `false`, and enters nothing, where a walk of the module would go
+/// deeper than its stack, which is told. Nothing of such a module may be read.
+export positional fn all(c: &Writing.Writer, node: u32) -> bool {
   // What a reading before this one wrote speaks of types by these names.
   JsonCode.name_types(&c, c.s.derived_types)
-  nesting(&c, node)
+  if not nesting(&c, node) { return false }
   var part = c.s.first(node)
   while part != nowhere bound nowhere {
     enter(&c, part)
     part = c.s.after(node, part)
   }
+  return true
 }
 
-// Tells the first node of the module that stands too deep. Operators that follow each other and `else if` add no
-// level. Costs one walk over the nodes of the module.
-positional fn nesting(c: &Writing.Writer, node: u32) {
+// Returns `false` once it told the first node of the module that stands too deep, or the first `else if`, arm or line
+// that may leave behind too many others. Operators that follow each other and `else if` add no level. Costs one walk over
+// the nodes of the module, and for each `return`, `break` and `continue` one look at what is open.
+positional fn nesting(c: &Writing.Writer, node: u32) -> bool {
   let open = stack(Lists.List(Open))
   for at in node..c.s.tree.node(node).next {
     while open.count > 0 and (open.last() else Open()).next <= at bound nowhere { let _ = open.pop() }
@@ -52,29 +74,109 @@ positional fn nesting(c: &Writing.Writer, node: u32) {
             or ((kind == .If or kind == .Conditional) and next == above.next))
     let level = if is_chain then above.level else sat(above.level + 1)
     if level > most_levels {
+      c.s.book.number = deepest
       c.s.tell(
         .R013,
         at,
-        "Nesting exceeds 100 levels\nnote: Blocks and expressions count.\nhelp: Move part into a function.",
+        "More than {number} statements and expressions stand one inside another here\nnote: A block, a statement and an operand inside another each count one, and `a + b + c` or `else if` add none. Each walk over a program goes a call deeper for each, with stack for so many.\nnote: Nothing else in this module is checked until this is mended.\nhelp: Give an inner part a name with `let`, or move it into a function.",
         "",
         "",
       )
-      return
+      return false
     }
-    c.s.work.push(&open, Open(at = at, next = next, kind = kind, level = level))
+    var one = Open(at = at, next = next, kind = kind, level = level, links = above.links)
+    one.under = if above.kind == .Block then sat(above.around + above.leaving) else above.under
+    var behind: u32 = if is_chain and kind != .Binary then 1 else 0
+    if kind == .Match { one.arms = arms_of(&c, at) }
+    if kind == .Arm or kind == .Otherwise {
+      if let choice = &open.used()[sat(open.count - 1)] {
+        behind = Pir.arm_depth(choice.asked, choice.arms)
+        choice.asked = sat(choice.asked + 1)
+      }
+    }
+    if behind != 0 {
+      one.links = sat(one.links + behind)
+      if sat(one.links + one.under) > Pir.most_leaving {
+        too_many(&c, at)
+        return false
+      }
+    }
+    if kind == .Block {
+      one.is_test = above.kind == .Example
+      for back in 0..open.count {
+        let outer = open.used()[open.count - 1 - back] else { break }
+        if outer.kind != .Block { continue }
+        one.around = sat(outer.around + sat(outer.leaving - (if outer.is_leaving then 1u32 else 0)))
+        break
+      }
+      one.under = one.around
+    }
+    var is_test_line = false
+    if above.kind == .Block {
+      if let block = &open.used()[sat(open.count - 1)] {
+        block.line = at
+        block.line_next = next
+        block.is_leaving = false
+        is_test_line = block.is_test
+      }
+    }
+    c.s.work.push(&open, one)
+    if is_test_line or kind == .Return or kind == .Break or kind == .Continue {
+      if not leaves(&c, &open, kind == .Break or kind == .Continue) { return false }
+    }
   }
+  return true
+}
+
+// How many arms the `match` [node] has.
+positional fn arms_of(c: &Writing.Writer, node: u32) -> u32 {
+  var count: u32 = 0
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    let kind = c.s.kind(part)
+    if kind == .Arm or kind == .Otherwise { count = sat(count + 1) }
+    part = c.s.after(node, part)
+  }
+  return count
+}
+
+// Counts for each block in [open] the line that the walk is in as one that may leave it, if lines stand behind it:
+// down to the first loop for a `break` or a `continue`, as [in_loop] says, since no line around that is left. Returns
+// `false` and tells so where that is one line too many.
+positional fn leaves(c: &Writing.Writer, open: &Lists.List(Open), in_loop: bool) -> bool {
+  for back in 0..open.count {
+    let block = &open.used()[open.count - 1 - back] else { break }
+    if in_loop and (block.kind == .For or block.kind == .While) { break }
+    // The block that was just opened has no line yet.
+    if block.kind != .Block or block.line == 0 or block.is_leaving or block.line_next >= block.next { continue }
+    block.is_leaving = true
+    block.leaving = sat(block.leaving + 1)
+    if sat(sat(block.around + block.leaving) + block.links) > Pir.most_leaving {
+      too_many(&c, block.line)
+      return false
+    }
+  }
+  return true
 }
 
 positional fn enter(c: &Writing.Writer, node: u32) {
   match c.s.kind(node) {
     Raw { c.s.m.is_raw = true }
     Import { imported(&c, node) }
-    Struct {
-      if Families.is_one(&c.s, node) { Families.enter(&c.s, node) } else { declared(&c, node, .record) }
+    Struct, Enum {
+      if Families.is_one(&c.s, node) {
+        Families.enter(&c.s, node)
+      } else if c.s.kind(node) == .Struct {
+        declared(&c, node, .record)
+      } else {
+        declared(
+          &c,
+          node,
+          if c.s.word(node, if c.s.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice,
+        )
+      }
     }
-    Enum {
-      declared(&c, node, if c.s.word(node, if c.s.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice)
-    }
+    Id { declared(&c, node, .id) }
     State { state(&c, node) }
     Constant, Rules {
       // One whose value a file has is written again behind the module, and says nothing from then on.
@@ -318,6 +420,7 @@ export positional fn marks_of(c: &Writing.Writer, node: u32) -> Modules.Marks {
   var marks: Modules.Marks = .none
   if c.s.tree.is_exported(node) { marks = marks | .exported }
   if c.s.tree.is_positional(node) { marks = marks | .positional }
+  if c.s.tree.is_discrete(node) { marks = marks | .discrete }
   if c.s.tree.is_extra(node) { marks = marks | .extra }
   return marks
 }
@@ -490,4 +593,16 @@ positional fn led_by(c: &Writing.Writer, given: u32, first: u32) -> u32 {
   let words = sat(c.s.tree.node(type).end - c.s.tree.node(type).first)
   let is_name = c.s.kind(type) == .NamedType and words > 1 and c.s.word(type, words - 1) == "Id"
   return if is_name and next != nowhere and c.s.kind(c.s.first(next)) == .ReferenceType then next else nowhere
+}
+
+// Tells the `else if`, the arm or the line at [at] that is one too many behind each other.
+positional fn too_many(c: &Writing.Writer, at: u32) {
+  c.s.book.number = Pir.most_leaving
+  c.s.tell(
+    .R013,
+    at,
+    "This is one more than the {number} `else if`, arms of a `match` and lines that may leave their block that can stand one behind another\nnote: Counted are each `else if`, each arm of a `match` in front of the one that this stands in (beyond 129 arms, the bits of their count), and the lines with a `return`, a `break`, a `continue` or a condition of a test that have lines behind them, in this block and in the blocks around it. The compiled code puts what follows each of them one level deeper.\nnote: Nothing else in this module is checked until this is mended.\nhelp: Move a run of them into a function of its own, or write them as one `match` or a table.",
+    "",
+    "",
+  )
 }

@@ -473,7 +473,7 @@ positional fn put_away(s: &State, one: Kept) -> bool {
 // Takes the word [word] of the frame for a secret, since what it holds is not known. Returns whether that was more.
 positional fn lose(s: &State, word: u32) -> bool {
   if word >= most_words { return false }
-  let at = sat(word * word_bytes)
+  let at = (word * word_bytes)
   let had = s.bytes[at / row_bits]
   let all = had | (whole_word << (at % row_bits))
   s.bytes[at / row_bits] = all
@@ -490,16 +490,15 @@ positional fn shut(s: &State, word: u32) {
 const whole_word: u64 = 0xFF
 
 positional fn is_read_only(promise: &Promise, shape: u8) -> bool {
-  return shape < mixed and promise.read_only[shape / row_bits] & (1u64 << (shape % row_bits)) != 0
+  return shape < mixed and BitWords.contains(of = promise.read_only, number = shape)
 }
 
 positional fn is_buffer(promise: &Promise, word: u32) -> bool {
-  let row = promise.buffers[word / row_bits] else { return false }
-  return row & (1u64 << (word % row_bits)) != 0
+  return BitWords.contains(of = promise.buffers, number = word)
 }
 
 positional fn begins_at(promise: &Promise, word: u32) -> bool {
-  return (promise.starts[word / row_bits] else 0) & (1u64 << (word % row_bits)) != 0
+  return BitWords.contains(of = promise.starts, number = word)
 }
 
 // The first word of the buffer in which the word [word] lies, or none for one that lies in none.
@@ -507,8 +506,8 @@ positional fn first_word(promise: &Promise, word: u32) -> u32? {
   if not is_buffer(&promise, word) { return none }
   var at = word
   while at > 0 and not begins_at(&promise, at) bound greatest(u32) {
-    if not is_buffer(&promise, sat(at - 1)) { break }
-    at = sat(at - 1)
+    if not is_buffer(&promise, (at - 1)) { break }
+    at = (at - 1)
   }
   return at
 }
@@ -541,20 +540,20 @@ positional fn holds_secret(promise: &Promise, s: &State, from: i64, is_loose: bo
   let first = byte_of(from) else { return true }
   var start = first / 8
   if not is_buffer(&promise, start) {
-    if first % 8 != 0 or start == 0 or not is_buffer(&promise, sat(start - 1)) {
+    if first % 8 != 0 or start == 0 or not is_buffer(&promise, (start - 1)) {
       return any_secret(&s, first, 8, is_open)
     }
     // Right behind a buffer, as the address of an empty view.
     if not is_loose { return false }
-    start = sat(start - 1)
+    start = (start - 1)
   }
   var word = if is_loose then (first_word(&promise, start) else start) else start
   let begin = word
   while word < most_words bound greatest(u32) {
     if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { break }
-    let low = if is_loose then sat(word * 8) else max(sat(word * 8), first)
-    if any_secret(&s, low, sat(sat(sat(word * 8) + 8) - low), is_open) { return true }
-    word = sat(word + 1)
+    let low = if is_loose then (word * 8) else max((word * 8), first)
+    if any_secret(&s, low, sat(((word * 8) + 8) - low), is_open) { return true }
+    word = (word + 1)
   }
   return false
 }
@@ -572,8 +571,8 @@ positional fn anywhere(promise: &Promise, s: &State, count: u32, at: i64, is_own
   var shape = s.stray
   for k in 0..most_kept {
     let one = s.kept[k]
-    if one.word == 0 or not is_buffer(&promise, sat(one.word - 1)) { continue }
-    if is_own and not is_one_buffer(&promise, at_of(sat(one.word - 1)), at) { continue }
+    if one.word == 0 or not is_buffer(&promise, (one.word - 1)) { continue }
+    if is_own and not is_one_buffer(&promise, at_of((one.word - 1)), at) { continue }
     shape = if shape == 0 then blurred(one.shape) else met(shape, blurred(one.shape))
   }
   made.shape = shape
@@ -741,7 +740,7 @@ positional fn byte_of(at: i64) -> u32 in 0..most_bytes? {
 }
 
 // The address of the word [word] of those that are followed.
-positional fn at_of(word: u32) -> i64 { return sat((i64(word) - i64(words_below)) * word_bytes) }
+positional fn at_of(word: u32) -> i64 { return ((i64(word) - i64(words_below)) * word_bytes) }
 
 // Whether one of the [count] bytes from [from] on may be secret. Past the end a byte counts as a secret, which is the
 // careful side. For an address that `reveal` gave, which [is_open] says, what was revealed is none.
@@ -792,7 +791,7 @@ positional fn spoil(promise: &Promise, s: &State) -> bool {
     is_one = is_one or one != 0
     s.open[k] = s.open[k] & ~one
     for j in 0..8 {
-      let at = sat(sat(u64(k) * 8) + j)
+      let at = ((u64(k) * 8) + j)
       s.bytes[at] = s.bytes[at] | bytes_of(one >> (8 * j))
     }
   }
@@ -806,7 +805,7 @@ positional fn is_kept(promise: &Promise, s: &State, is_open: bool) -> bool {
     let held = promise.buffers[k] else { break }
     let one = if is_open then held & ~s.open[k] else held
     for j in 0..8 {
-      let at = sat(sat(u64(k) * 8) + j)
+      let at = ((u64(k) * 8) + j)
       if s.bytes[at] & bytes_of(one >> (8 * j)) != 0 { return true }
     }
   }
@@ -824,7 +823,7 @@ positional fn spoil_from(promise: &Promise, s: &State, from: i64, is_loose: bool
   while word < most_words bound greatest(u32) {
     if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { break }
     let _ = lose(&s, word)
-    word = sat(word + 1)
+    word = (word + 1)
   }
   return true
 }
@@ -846,7 +845,7 @@ positional fn spoil_hidden(promise: &Promise, s: &State, from: i64, count: u32, 
       s.bytes[word / 8] = s.bytes[word / 8] | (u64(hidden) << (8 * (word % 8)))
       shut(&s, word)
     }
-    word = sat(word + 1)
+    word = (word + 1)
   }
   return true
 }
@@ -861,7 +860,7 @@ positional fn room_of(promise: &Promise, at: i64) -> Room {
   var word = first
   while word < most_words bound greatest(u32) {
     if not is_buffer(&promise, word) or (word != first and begins_at(&promise, word)) { break }
-    word = sat(word + 1)
+    word = (word + 1)
   }
   return Room(from = sat(first * word_bytes), bytes = sat(sat(word - first) * word_bytes))
 }
@@ -908,7 +907,7 @@ positional fn is_laid_like(promise: &Promise, at: i64, shape: u8, there: i64) ->
   let room = room_of(&promise, at)
   if at - at_of(room.from / word_bytes) != there { return false }
   for k in 0..room.bytes {
-    let is = covered(promise.stretches, shape, k, sat(i64(k) + 1))
+    let is = covered(promise.stretches, shape, k, (i64(k) + 1))
     // Behind the thing the buffer has only what fills its last word.
     if is.part and not is.whole { continue }
     if is.whole == is_shown(&promise, sat(room.from + k)) { return false }
@@ -939,7 +938,7 @@ positional fn filled(promise: &Promise, s: &State, reach: Reach, from: i64, is_l
     // Of many things from a known place on it is the same bytes of each, to the end of the buffer.
     if one.every > 0 and not is_loose {
       let room = room_of(&promise, from)
-      let end = sat(i64(room.from) + room.bytes)
+      let end = (i64(room.from) + room.bytes)
       var at = sat(i64(begin) + one.from)
       while at < end bound most_bytes {
         let count = clamp(min(sat(one.to - one.from), sat(end - at)), 0, i64(most_bytes))
@@ -958,7 +957,7 @@ positional fn filled(promise: &Promise, s: &State, reach: Reach, from: i64, is_l
       s.has_far = true
       continue
     }
-    if one.every == 0 { mark(&s, first, sat(sat(last - first) + 1), true) }
+    if one.every == 0 { mark(&s, first, (sat(last - first) + 1), true) }
   }
   if is_many and not spoil_from(&promise, &s, from, is_loose) and not spoil(&promise, &s) {
     mark(&s, begin, word_bytes, true)
@@ -968,12 +967,12 @@ positional fn filled(promise: &Promise, s: &State, reach: Reach, from: i64, is_l
 // The rows of [all] that belong to one call, of which [first] is one more than the first, or none for 0.
 positional fn rows_of(all: [Reach], first: u32) -> [Reach] {
   if first == 0 { return [] }
-  let from = sat(first - 1)
+  let from = (first - 1)
   let own = all[from] else { return [] }
   var end = first
   while end < length(all) bound greatest(u32) {
     if all[end].next != own.next { break }
-    end = sat(end + 1)
+    end = (end + 1)
   }
   return all[from..end]
 }
@@ -988,11 +987,8 @@ positional fn reach_of(all: [Reach], hand: u32) -> Reach? {
 positional fn may_hide(promise: &Promise, from: i64, to: i64) -> bool {
   if length(promise.shown) == 0 { return true }
   let first = byte_of(from) else { return true }
-  for k in 0..clamp(sat(to - from), 0, i64(most_bytes)) {
-    let at = sat(first + wrap(u32(k)))
-    if at < most_bytes and BitWords.contains(of = promise.shown, number = at) { return false }
-  }
-  return true
+  let count = wrap(u32(clamp(sat(to - from), 0, i64(most_bytes))))
+  return not BitWords.intersects_range(of = promise.shown, at = first, count = count)
 }
 
 // Whether two shapes hide the same bytes of a thing, or of each of many.
@@ -1032,7 +1028,7 @@ positional fn agrees(promise: &Promise, reach: Reach, shape: u8, from: i64, is_l
   // And all that is secret there the callee knows for that.
   for k in 0..clamp(reach.bytes, 0, i64(greatest(i32))) {
     let at = sat(from + k)
-    if covered(of, shape, at, sat(at + 1)).part and not covered(of, reach.shape, k, sat(k + 1)).part { return false }
+    if covered(of, shape, at, sat(at + 1)).part and not covered(of, reach.shape, k, (k + 1)).part { return false }
   }
   return true
 }
@@ -1046,7 +1042,7 @@ struct Loaded {
   is_own: bool = false
   is_open: bool = false
   copied: Copied = Copied()         // Where from, if an index chose it.
-  parts: u64 = 0xFFFFFFFFFFFFFFFF   // Which of the bytes, if some of them are secret.
+  parts: u64 = greatest(u64)        // Which of the bytes, if some of them are secret.
 }
 
 // Whether what lies behind the address [from] of the frame may be secret. [is_own] says whether that was made from the
@@ -1072,7 +1068,7 @@ positional fn may_hide_some(promise: &Promise, from: i64) -> bool {
   while word < most_words bound greatest(u32) {
     if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { return false }
     if ((promise.shown[word / 8] else 0) >> (8 * (word % 8))) & 0xFF != 0xFF { return true }
-    word = sat(word + 1)
+    word = (word + 1)
   }
   return false
 }
@@ -1173,7 +1169,7 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
       // It may have gone over an address that was put away in a buffer.
       for k in 0..most_kept {
         let one = s.kept[k]
-        if one.word == 0 or not is_buffer(&promise, sat(one.word - 1)) { continue }
+        if one.word == 0 or not is_buffer(&promise, (one.word - 1)) { continue }
         s.kept[k] = Kept(
           word = one.word,
           shape = beside_unknown(one.shape),
@@ -1200,17 +1196,17 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
   let had_secret = any_secret(&s, first, count, to.is_open)
   let is_word = count == 8 and first % 8 == 0
   let low = first / 8
-  let high = sat(first + count - 1) / 8
+  let high = (first + count - 1) / 8
   if i.loads {
     made.secret = had_secret
     if had_secret and i.is_copy {
       made.parts = 0
-      for k in 0..count { if any_secret(&s, sat(first + k), 1, to.is_open) { made.parts = made.parts | (1u64 << k) } }
+      for k in 0..count { if any_secret(&s, (first + k), 1, to.is_open) { made.parts = made.parts | (1u64 << k) } }
     }
     var is_seen = false
     for word in low..=high {
       var one = Kept()
-      if let k = place_of(&s, sat(word + 1)) { one = s.kept[k] }
+      if let k = place_of(&s, (word + 1)) { one = s.kept[k] }
       made.shape = if is_seen then met(made.shape, one.shape) else one.shape
       made.at = one.at
       made.is_own = one.is_own
@@ -1235,7 +1231,7 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
   if i.stores {
     for k in 0..count {
       let is_one = is_secret and (parts >> k) & 1 != 0
-      let place = sat(first + k)
+      let place = (first + k)
       if is_one and not may_hide(&promise, sat(to.at + k), sat(sat(to.at + k) + 1)) {
         found = Finding(at = at, why = .stored)
       }
@@ -1262,9 +1258,9 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
           is_loose = s.varies & bit(by) != 0
         }
       }
-      let begin = sat(word * 8)
-      let is_whole = first <= begin and sat(first + count) >= sat(begin + 8) and not i.loads and not i.is_sparse
-      if let k = place_of(&s, sat(word + 1)) {
+      let begin = (word * 8)
+      let is_whole = first <= begin and (first + count) >= (begin + 8) and not i.loads and not i.is_sparse
+      if let k = place_of(&s, (word + 1)) {
         let one = s.kept[k]
         s.kept[k] = Kept()
         if not is_whole {
@@ -1273,15 +1269,15 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
           } else if is_hiding(one.shape) {
             // What is left of an address of secret memory is found again as a secret.
             for b in 0..8 {
-              let byte = sat(begin + b)
-              if byte < first or byte >= sat(first + count) { mark(&s, byte, 1, true) }
+              let byte = (begin + b)
+              if byte < first or byte >= (first + count) { mark(&s, byte, 1, true) }
             }
           }
         }
       }
       if shape != 0 {
         let kept = Kept(
-          word = sat(word + 1),
+          word = (word + 1),
           shape = shape,
           varies = is_loose,
           is_own = is_own,
@@ -1317,7 +1313,7 @@ positional fn wipe(s: &State, from: i64, to: i64) {
   var at = max(sat(from + lowest), 0)
   while at < end bound greatest(u32) {
     mark(&s, wrap(u32(at)), 1, false)
-    at = sat(at + 1)
+    at = (at + 1)
   }
 }
 
@@ -1346,7 +1342,7 @@ positional fn shows_none(promise: &Promise, s: &State, one: Handed, reach: Reach
   let is_run = (one.is_loose or reach.is_many) and is_buffer(&promise, here)
   let begin: u32 = if one.is_loose then sat(first * word_bytes) else from
   var at = begin
-  let end: u32 = if is_run then most_bytes else sat(from + wrap(u32(clamp(reach.bytes, 0, i64(most_bytes)))))
+  let end: u32 = if is_run then most_bytes else (from + wrap(u32(clamp(reach.bytes, 0, i64(most_bytes)))))
   while at < min(end, most_bytes) bound most_bytes {
     let word = at / word_bytes
     let is_past = is_run
@@ -1356,8 +1352,8 @@ positional fn shows_none(promise: &Promise, s: &State, one: Handed, reach: Reach
     if any_secret(&s, at, 1, one.is_open) {
       let k = i64(at - begin) % reach.bytes
       // Between the members lies what nobody reads.
-      let is_member = reach.members == 0 or covered(promise.stretches, reach.members, k, sat(k + 1)).part
-      if is_member and not covered(promise.stretches, reach.shape, k, sat(k + 1)).part { return false }
+      let is_member = reach.members == 0 or covered(promise.stretches, reach.members, k, (k + 1)).part
+      if is_member and not covered(promise.stretches, reach.shape, k, (k + 1)).part { return false }
     }
     at += 1
   }
@@ -1477,11 +1473,11 @@ positional fn take_call(promise: &Promise, index: &Index, s: &State, found: &Fin
   for k: u32 in 0..most_slots {
     let own = 1u64 << k
     if operands & own == 0 { continue }
-    let from = sat(top + sat(k * 8))
+    let from = (top + (k * 8))
     if one.slots & own != 0 and any_secret(&s, from, 8, false) { found = Finding(at = at, why = .handed) }
     // An address of secret memory that lies there goes only where the callee knows it for that.
     var lies = Kept()
-    if let j = place_of(&s, sat(from / 8 + 1)) { lies = s.kept[j] }
+    if let j = place_of(&s, (from / 8 + 1)) { lies = s.kept[j] }
     let what = Handed(
       shape = lies.shape,
       from = lies.at,
@@ -1513,7 +1509,7 @@ positional fn take_call(promise: &Promise, index: &Index, s: &State, found: &Fin
   for k: u32 in 0..most_slots {
     let own = 1u64 << k
     if (one.slot_leads | one.slot_fills) & own == 0 { continue }
-    let j = place_of(&s, sat(sat(top + sat(k * 8)) / 8 + 1)) else { continue }
+    let j = place_of(&s, ((top + (k * 8)) / 8 + 1)) else { continue }
     let lies = s.kept[j]
     let what = Handed(
       shape = lies.shape,
@@ -1556,19 +1552,12 @@ positional fn take_call(promise: &Promise, index: &Index, s: &State, found: &Fin
   }
   if has_stack {
     // The words of the operands and all below them were the callee's, which may have put anything there.
-    for k in 0..most_bytes / row_bits {
-      let begin: u32 = sat(k * row_bits)
-      if sat(begin + row_bits) <= top {
-        s.bytes[k] = greatest(u64)
-      } else if begin < top {
-        s.bytes[k] = s.bytes[k] | ((1u64 << (sat(top - begin) & 63)) - 1)
-      }
-    }
-    for k: u32 in 0..most_slots { if operands & (1u64 << k) != 0 { put_word(&s, sat(top / 8 + k), true) } }
+    BitWords.add_range(to = s.bytes, at = 0, count = min(top, most_bytes))
+    for k: u32 in 0..most_slots { if operands & (1u64 << k) != 0 { put_word(&s, (top / 8 + k), true) } }
     for k: u32 in 0..most_slots {
       let own = 1u64 << k
       if (one.secret_answers | one.public_answers) & own == 0 { continue }
-      put_word(&s, sat(top / 8 + k), one.secret_answers & own != 0)
+      put_word(&s, (top / 8 + k), one.secret_answers & own != 0)
     }
   }
   if shown.shape != 0 {
@@ -1587,7 +1576,7 @@ positional fn take_call(promise: &Promise, index: &Index, s: &State, found: &Fin
       s.at[k] = 0
       continue
     }
-    if put_away(&s, Kept(word = sat(top / word_bytes + sat(k - first_slot) + 1), shape = back.shape)) { continue }
+    if put_away(&s, Kept(word = (top / word_bytes + (k - first_slot) + 1), shape = back.shape)) { continue }
   }
 }
 
@@ -1603,7 +1592,7 @@ positional fn reveal_there(promise: &Promise, s: &State, one: Kept) -> bool {
   while word < most_words bound greatest(u32) {
     if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { break }
     BitWords.set(of = s.open, number = word, on = true)
-    word = sat(word + 1)
+    word = (word + 1)
   }
   return true
 }
@@ -1611,8 +1600,8 @@ positional fn reveal_there(promise: &Promise, s: &State, one: Kept) -> bool {
 // Has a callee leave something in the word [word] of the frame.
 positional fn put_word(s: &State, word: u32, secret: bool) {
   if word >= most_words { return }
-  if let k = place_of(&s, sat(word + 1)) { s.kept[k] = Kept() }
-  mark(&s, sat(word * 8), 8, secret)
+  if let k = place_of(&s, (word + 1)) { s.kept[k] = Kept() }
+  mark(&s, (word * 8), 8, secret)
 }
 
 // Takes [s] behind the instruction [i] at [at], and says where that goes too far away. A pair is two copies, one behind
@@ -1895,14 +1884,14 @@ positional fn fill_index(to: &Index, promise: &Promise, length: u32, room: &Supp
   let all = promise.calls
   let count = length(all)
   if count == 0 { return length(promise.reaches) == 0 and length(promise.backs) == 0 }
-  let calls: &[u32] = room.zeros(sat(u64(length) + 1))
+  let calls: &[u32] = room.zeros((u64(length) + 1))
   let reaches: &[u32] = room.zeros(count)
   let backs: &[u32] = room.zeros(count)
   if room.short { return false }
   for k in 0..count {
     let next = all[k].next
     if (calls[next] else 1) != 0 { return false }
-    calls[next] = sat(u32(k + 1)) else { return false }
+    calls[next] = u32(k + 1) else { return false }
   }
   if not index_rows(calls, promise.reaches, reaches) or not index_rows(calls, promise.backs, backs) { return false }
   to = Index(calls = calls, reaches = reaches, backs = backs)
@@ -1919,7 +1908,7 @@ positional fn index_rows(calls: [u32], all: [Reach], to: &[u32]) -> bool {
     if own == last { continue }
     last = own
     if (to[own - 1] else 1) != 0 { return false }
-    to[own - 1] = sat(u32(k + 1)) else { return false }
+    to[own - 1] = u32(k + 1) else { return false }
   }
   return true
 }
@@ -1947,7 +1936,7 @@ export positional fn check(
   if not is_clear { return false }
   // One more than the number of the block that begins at a byte.
   let begins: &[u32] = supply.zeros(length)
-  let starts: &[u32] = supply.zeros(sat(u64(length) + 1))
+  let starts: &[u32] = supply.zeros((u64(length) + 1))
   // By byte how many jumps lead there.
   let leads: &[u32] = supply.zeros(length)
   // By byte one more than the home of the instruction there, or that behind the last where two are said of one.
@@ -1958,7 +1947,7 @@ export positional fn check(
   }
   var nth: u32 = 0
   for one in promise.homes {
-    nth = sat(nth + 1)
+    nth = (nth + 1)
     let had = homes[one.at] else { continue }
     homes[one.at] = if had == 0 then nth else greatest(u32)
   }
@@ -2010,7 +1999,7 @@ export positional fn check(
       return false
     }
   }
-  let states = room([State; count], &from) else {
+  let states = alloc([State; count], &from) else {
     found = Finding(why = .memory)
     return false
   }

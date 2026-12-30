@@ -67,7 +67,7 @@ positional fn room_of(
     if times > 0 {
       room.high = min(room.high, Integers.floor_divide(a = sat(0 - rest), b = max(times, 1)))
     } else {
-      room.low = max(room.low, sat(0 - Integers.floor_divide(a = sat(0 - rest), b = max(sat(0 - times), 1))))
+      room.low = max(room.low, sat(0 - Integers.floor_divide(a = sat(0 - rest), b = max((0 - times), 1))))
     }
   }
   return room
@@ -81,7 +81,7 @@ export positional fn tighten(i: &Domains.Inputs, all: &[Domains.Item]) {
       let room = room_of(&i, all, [], 0, wrap(u32(k)), Placed())
       if room.low > room.high { continue }
       all[k].low = Domains.bits_of(room.low)
-      all[k].span = Domains.bits_of(sat(i256(room.high) - room.low))
+      all[k].span = Domains.bits_of((i256(room.high) - room.low))
     }
   }
 }
@@ -112,7 +112,7 @@ positional fn agrees(i: &Domains.Inputs, all: [Domains.Item], values: [u256], fr
   for k in 0..wrap(u32(length(values))) {
     let one = all[sat(from + k)] else { break }
     if one.facts == 0 or is_right(&i, values, from, one, true) { continue }
-    if Domains.is_given(all, values, from, sat(from + k)) { return false }
+    if Domains.is_given(all, values, from, (from + k)) { return false }
   }
   return true
 }
@@ -159,7 +159,7 @@ positional fn draw_in(
 ) -> u256 {
   var own = one
   own.low = Domains.bits_of(room.low)
-  own.span = Domains.bits_of(sat(i256(room.high) - room.low))
+  own.span = Domains.bits_of((i256(room.high) - room.low))
   if one.many { return wrap(own.low + Dealing.next(&d, wrap(u32(own.span) + 1))) }
   return Dealing.draw(&i, &r, &d, own)
 }
@@ -183,7 +183,7 @@ positional fn settle(
   return agrees(&i, all, values, from)
 }
 
-// Puts the number of each item into [Inputs.values], or how many elements a view has.
+// Puts the number of each item into [Domains.Inputs.values], or how many elements a view has.
 positional fn read_values(i: &Domains.Inputs, from: &Domains.Input) {
   for k in 0..i.items.count {
     let one = i.items.get(k) else { break }
@@ -193,7 +193,7 @@ positional fn read_values(i: &Domains.Inputs, from: &Domains.Input) {
   }
 }
 
-// Has [to] be as [Inputs.values] say. What a view has more than before is drawn.
+// Has [to] be as [Domains.Inputs.values] say. What a view has more than before is drawn.
 export positional fn put_values(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dealing.Dice, to: &Domains.Input) {
   var is_moved = false
   for at in i.tied.used() {
@@ -252,7 +252,7 @@ export positional fn meet(
   return allows(&i, &to)
 }
 
-/// Whether [now] is an input that the facts allow. Its numbers are in [Inputs.values] then.
+/// Whether [now] is an input that the facts allow. Its numbers are in [Domains.Inputs.values] then.
 export positional fn allows(i: &Domains.Inputs, now: &Domains.Input) -> bool {
   if i.facts.count == 0 { return true }
   read_values(&i, &now)
@@ -270,8 +270,8 @@ export positional fn allows(i: &Domains.Inputs, now: &Domains.Input) -> bool {
 
 // ---- All that they allow
 
-// Has [Inputs.walk] go on to the next numbers that the facts allow for the first [upto] of [Inputs.tied], or to the
-// first ones. The last of them turns fastest. Returns `false` behind the last.
+// Has [Domains.Inputs.walk] go on to the next numbers that the facts allow for the first [upto] of
+// [Domains.Inputs.tied], or to the first ones. The last of them turns fastest. Returns `false` behind the last.
 positional fn go_on(i: &Domains.Inputs, upto: u32, is_first: bool) -> bool {
   if upto == 0 { return is_first }
   var place = if is_first then 0 else upto - 1
@@ -285,7 +285,7 @@ positional fn go_on(i: &Domains.Inputs, upto: u32, is_first: bool) -> bool {
     if next <= room.high {
       i.walk[at] = Domains.bits_of(next) else { return false }
       if place + 1 >= upto { return true }
-      place = sat(place + 1)
+      place = (place + 1)
       is_new = true
     } else {
       if place == 0 { return false }
@@ -296,7 +296,8 @@ positional fn go_on(i: &Domains.Inputs, upto: u32, is_first: bool) -> bool {
   return false
 }
 
-// Has [Inputs.walk] be the numbers at [place] among all that the facts allow. From one place to the next is one step.
+// Has [Domains.Inputs.walk] be the numbers at [place] among all that the facts allow. From one place to the next is
+// one step.
 export positional fn walk_to(i: &Domains.Inputs, place: u64) {
   if i.walked == 0 or i.walked - 1 > place {
     let _ = go_on(&i, i.tied.count, true)

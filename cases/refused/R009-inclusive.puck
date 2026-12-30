@@ -1,0 +1,26 @@
+module Inclusive
+fn short() {
+  // says R009 "This loop takes 3 turns"
+  for i: u8 in 253..=255 bound 2 { }
+}
+fn too_many() {
+  // says R009 "This range has more than 4294967295 turns"
+  for i: u32 in 0..=greatest(u32) bound greatest(u32) { }
+}
+fn after() -> u8 in 0..=254 {
+  var seen: u8 = 0
+  for i: u8 in 253..=255 {
+    if i == 254 { continue }
+    seen = i
+  }
+  // says R015
+  return seen
+}
+fn inside(last: u8) -> u8 {
+  for i in 0..=last {
+    if i == 3 { continue }
+    // says R001
+    return i + 1
+  }
+  return 0
+}

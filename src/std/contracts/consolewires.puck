@@ -6,27 +6,29 @@ import Views
 /// The bytes before what a message holds.
 export const front_bytes: u32 = 5
 const count_bytes: u32 = 4
+// The most bytes that a message holds.
+const most_held = 1 << 30
 
 /// Writes what goes before the [count] bytes of a message of the kind [kind].
-export positional fn put_front(to: &[u8; front_bytes], kind: u8, count: u32 in 0..=1 << 30) {
+export positional fn put_front(to: &[u8; front_bytes], kind: u8, count: u32 in 0..=most_held) {
   store(u32, to, count + 1)
   to[count_bytes] = kind
 }
 
-/// Reads a message into [room]. [some] puts what came next into the bytes of [room] from [from] to before [end], at
+/// Reads a message into [buffer]. [some] puts what came next into the bytes of [buffer] from [from] to before [end], at
 /// least one, and returns how many, or a number below 1 once nothing more comes. Returns the kind as a byte with what
 /// stands behind it, or nothing if no more comes and for a message that is empty or has no place: that is not read.
-export positional fn receive(room: &[u8], some: fn(from: u64, end: u64) -> i64) -> [u8] {
-  if not filled(length(room), 0, count_bytes, some) { return "" }
-  let count = u64(load(u32, room) else 0)
-  if count == 0 or not filled(length(room), count_bytes, count_bytes + count, some) { return "" }
-  return room[count_bytes..count_bytes + count] else ""
+export positional fn receive(buffer: &[u8], some: fn(from: u64, end: u64) -> i64) -> [u8] {
+  if not filled(length(buffer), 0, count_bytes, some) { return "" }
+  let count = u64(load(u32, buffer) else 0)
+  if count == 0 or not filled(length(buffer), count_bytes, count_bytes + count, some) { return "" }
+  return buffer[count_bytes..count_bytes + count] else ""
 }
 
 positional fn filled(room: u64, from: u64, end: u64, some: fn(from: u64, end: u64) -> i64) -> bool {
   if end > room { return false }
   var at = from
-  while at < end bound 1 << 30 {
+  while at < end bound most_held {
     let got: u64 = some(from = at, end = end) else { return false }
     if got == 0 or got > end - at { return false }
     at = sat(at + got)

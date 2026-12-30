@@ -6,7 +6,7 @@
 /// written.
 module OrderPrograms
 import Decisions
-import Sheets
+import Lists
 import Supplies
 import Texts
 
@@ -54,7 +54,7 @@ export struct Program {
   start: u32
   backs: [bool; 3]          // Those of the loop that is written or run.
   cell: [u64; cells]
-  sheet: Sheets.Sheet
+  sheet: Lists.List(u8)
 }
 
 positional fn cut(p: &Program, x: u64) -> u64 { return if p.bits >= 64 then x else x & ((1u64 << min(p.bits, 63)) - 1) }
@@ -123,33 +123,43 @@ positional fn draw_loop(p: &Program, l: &Loop) {
 
 // ---- Writing
 
-positional fn put_type(p: &Program) { p.sheet.count("u", p.bits) }
+positional fn put_type(p: &Program) {
+  p.room.push_all(&p.sheet, "u")
+  p.room.push_number(&p.sheet, p.bits)
+}
 
-positional fn put_element(p: &Program) { if p.fields == 1 { put_type(&p) } else { p.sheet.put("Element") } }
+positional fn put_element(p: &Program) {
+  if p.fields == 1 { put_type(&p) } else { p.room.push_all(&p.sheet, "Element") }
+}
 
-positional fn put_number(p: &Program, x: u64) { p.sheet.put(Texts.decimal(x, stack([u8; Texts.longest_number]))) }
+positional fn put_number(p: &Program, x: u64) {
+  p.room.push_all(&p.sheet, Texts.decimal(x, stack([u8; Texts.longest_number])))
+}
 
 positional fn put_place(p: &Program, row: u32, field: u32) {
   put_element_of(&p, row)
-  if p.fields > 1 { p.sheet.count(".f", field) }
+  if p.fields > 1 {
+    p.room.push_all(&p.sheet, ".f")
+    p.room.push_number(&p.sheet, field)
+  }
 }
 
 positional fn put_element_of(p: &Program, row: u32) {
-  p.sheet.put(names[row] else "p")
+  p.room.push_all(&p.sheet, names[row] else "p")
   let goes_back = p.backs[row] else false
-  p.sheet.put(if goes_back then "[n - 1 - i]" else "[i]")
+  p.room.push_all(&p.sheet, if goes_back then "[n - 1 - i]" else "[i]")
 }
 
 positional fn put_leaf(p: &Program, one: Leaf, field: u32) {
   if one.row < 3 {
     put_place(&p, one.row, (field + one.shift) % max(p.fields, 1))
   } else if one.row == 3 {
-    p.sheet.put("k")
+    p.room.push_all(&p.sheet, "k")
   } else {
     put_type(&p)
-    p.sheet.put("(")
+    p.room.push_all(&p.sheet, "(")
     put_number(&p, written(&p, one, field))
-    p.sheet.put(")")
+    p.room.push_all(&p.sheet, ")")
   }
 }
 
@@ -179,117 +189,128 @@ positional fn between(op: Op) -> [u8] {
 
 positional fn put_made(p: &Program, s: Statement, field: u32) {
   let to = &p.sheet
-  to.put(front(s.two))
-  to.put(front(s.one))
+  p.room.push_all(&to, front(s.two))
+  p.room.push_all(&to, front(s.one))
   put_leaf(&p, s.leaves[0], field)
-  to.put(between(s.one))
+  p.room.push_all(&to, between(s.one))
   put_leaf(&p, if s.odd == field then s.other else s.leaves[1], field)
-  to.put(")")
-  to.put(between(s.two))
+  p.room.push_all(&to, ")")
+  p.room.push_all(&to, between(s.two))
   put_leaf(&p, s.leaves[2], field)
-  to.put(")")
+  p.room.push_all(&to, ")")
 }
 
 positional fn write_statement(p: &Program, s: Statement) {
   let to = &p.sheet
   if s.asks {
-    to.put("    if ")
+    p.room.push_all(&to, "    if ")
     put_place(&p, s.asked, 0)
-    to.put(" % 2 == 1 {\n")
+    p.room.push_all(&to, " % 2 == 1 {\n")
   }
   if s.way == .whole or p.fields == 1 {
-    to.put("    ")
+    p.room.push_all(&to, "    ")
     put_element_of(&p, s.row)
-    to.put(" = ")
+    p.room.push_all(&to, " = ")
     if p.fields == 1 {
       put_made(&p, s, 0)
     } else {
-      to.put("Element(")
+      p.room.push_all(&to, "Element(")
       for f in 0..p.fields {
-        to.count(if f == 0 then "f" else ", f", f)
-        to.put(" = ")
+        p.room.push_all(&to, if f == 0 then "f" else ", f")
+        p.room.push_number(&to, f)
+        p.room.push_all(&to, " = ")
         put_made(&p, s, f)
       }
-      to.put(")")
+      p.room.push_all(&to, ")")
     }
-    to.put("\n")
+    p.room.push_all(&to, "\n")
   } else {
     for f in 0..p.fields {
       if s.way == .one and f != s.field { continue }
-      to.put("    ")
+      p.room.push_all(&to, "    ")
       put_place(&p, s.row, f)
-      to.put(" = ")
+      p.room.push_all(&to, " = ")
       put_made(&p, s, f)
-      to.put("\n")
+      p.room.push_all(&to, "\n")
     }
   }
-  if s.asks { to.put("    }\n") }
+  if s.asks { p.room.push_all(&to, "    }\n") }
 }
 
 positional fn write_loop(p: &Program, number: u32, l: &Loop) {
   let to = &p.sheet
-  to.count("fn run", number)
+  p.room.push_all(&to, "discrete fn run")
+  p.room.push_number(&to, number)
   for text in stack(["(p: &[", "], q: &[", "], r: &["]) {
-    to.put(text)
+    p.room.push_all(&to, text)
     put_element(&p)
   }
-  to.put("], k: ")
+  p.room.push_all(&to, "], k: ")
   put_type(&p)
-  to.put(", deep: u32 in 0..2) depth deep + 1 {\n  if deep > 0 {\n")
-  to.count("    run", number)
-  to.put("(p = &p, q = &q, r = &r, k = k, deep = deep - 1)\n    return\n  }\n")
-  to.put("  let n = min(length(p), length(q), length(r))\n  for i in 0..n {\n")
+  p.room.push_all(&to, ") {\n")
+  p.room.push_all(&to, "  let n = min(length(p), length(q), length(r))\n  for i in 0..n {\n")
   p.backs = l.backs
   for k in 0..l.count { write_statement(&p, l.all[k]) }
-  to.put("  }\n}\n")
+  p.room.push_all(&to, "  }\n}\n")
 }
 
 positional fn write_world(p: &Program) {
   let to = &p.sheet
   if p.fields > 1 {
-    to.put("struct Element {\n")
+    p.room.push_all(&to, "struct Element {\n")
     for f in 0..p.fields {
-      to.count("  f", f)
-      to.put(": ")
+      p.room.push_all(&to, "  f")
+      p.room.push_number(&to, f)
+      p.room.push_all(&to, ": ")
       put_type(&p)
-      to.put("\n")
+      p.room.push_all(&to, "\n")
     }
-    to.put("}\n")
+    p.room.push_all(&to, "}\n")
   }
-  to.put("fn first(at: u64 in 0..4000) -> u64 { return wrap((at + ")
+  p.room.push_all(&to, "fn first(at: u64 in 0..4000) -> u64 { return wrap((at + ")
   put_number(&p, p.start)
-  to.put(") * 11400714819323198485) >> 7 }\nfn fill(row: &[")
+  p.room.push_all(&to, ") * 11400714819323198485) >> 7 }\nfn fill(row: &[")
   put_element(&p)
-  to.put("; 300], from: u64 in 0..2000) {\n  for i: u64 in 0..300 {\n    let at = from + i * 4\n")
+  p.room.push_all(&to, "; 300], from: u64 in 0..2000) {\n  for i: u64 in 0..300 {\n    let at = from + i * 4\n")
   for f in 0..p.fields {
-    to.put("    row[i]")
-    if p.fields > 1 { to.count(".f", f) }
-    to.put(" = wrap(")
+    p.room.push_all(&to, "    row[i]")
+    if p.fields > 1 {
+      p.room.push_all(&to, ".f")
+      p.room.push_number(&to, f)
+    }
+    p.room.push_all(&to, " = wrap(")
     put_type(&p)
-    to.count("(first(at = at + ", f)
-    to.put(")))\n")
+    p.room.push_all(&to, "(first(at = at + ")
+    p.room.push_number(&to, f)
+    p.room.push_all(&to, ")))\n")
   }
-  to.put("  }\n}\nfn seen(h: u32, row: &[")
+  p.room.push_all(&to, "  }\n}\nfn seen(h: u32, row: &[")
   put_element(&p)
-  to.put("; 300]) -> u32 {\n  var all = h\n  for i in 0..300 {\n")
+  p.room.push_all(&to, "; 300]) -> u32 {\n  var all = h\n  for i in 0..300 {\n")
   for f in 0..p.fields {
-    to.put("    all = with(h = all, x = row[i]")
-    if p.fields > 1 { to.count(".f", f) }
-    to.put(")\n")
+    p.room.push_all(&to, "    all = with(h = all, x = row[i]")
+    if p.fields > 1 {
+      p.room.push_all(&to, ".f")
+      p.room.push_number(&to, f)
+    }
+    p.room.push_all(&to, ")\n")
   }
-  to.put("  }\n  return all\n}\nfn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }\n")
+  p.room.push_all(
+    &to,
+    "  }\n  return all\n}\nfn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }\n",
+  )
 }
 
 /// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
 export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room = room
-  p.sheet.begin(room)
+  p.sheet = Lists.List(memory = [])
   let size = p.drawn.below(10)
   p.bits = if size < 3 then 64 else if size < 7 then 32 else if size < 9 then 16 else 8
   let many = p.drawn.below(10)
   p.fields = if many < 4 then 2 else if many < 7 then 1 else if many < 9 then 4 else 3
   p.start = p.drawn.below(50)
-  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
+  p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
   write_world(&p)
   p.count = 1 + p.drawn.below(most_loops)
   for k in 0..p.count {
@@ -300,11 +321,11 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   }
   for i in 0..cells { p.cell[i] = cut(&p, wrap((u64(i) + p.start) * 0x9E3779B97F4A7C15) >> 7) }
   let to = &p.sheet
-  to.put("fn all(o: u32) -> u32 {\n  let one = stack([")
+  p.room.push_all(&to, "fn all(o: u32) -> u32 {\n  let one = stack([")
   put_element(&p)
-  to.put("; 300])\n  let two = stack([")
+  p.room.push_all(&to, "; 300])\n  let two = stack([")
   put_element(&p)
-  to.put("; 300])\n  fill(row = &one, from = 0)\n  fill(row = &two, from = 1200)\n")
+  p.room.push_all(&to, "; 300])\n  fill(row = &one, from = 0)\n  fill(row = &two, from = 1200)\n")
   for number: u32 in 1..=6 {
     let group = p.drawn.open()
     let is_last = not p.drawn.is_so(80)
@@ -312,8 +333,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.drawn.close(group)
     if is_last { break }
   }
-  to.put("  return o\n}\nfn far(o: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
-  to.put("  if deep > 0 { return far(o = o, deep = deep - 1) }\n  return all(o = o)\n}\nexample { far(o = 0, deep = 1) == 0 }\n")
+  p.room.push_all(&to, "  return o\n}\ndiscrete fn far(o: u32) -> u32 {\n")
+  p.room.push_all(&to, "  return all(o = o)\n}\nexample { far(o = 0) == 0 }\n")
 }
 
 // Draws a view and puts it into the call. One in three lies near the first one, up to four elements away or right over it.
@@ -323,9 +344,11 @@ positional fn draw_view(p: &Program, count: u32 in 0..=300, near: View) -> View 
   let own = near.first % most_elements
   let from = if is_near then min(sat(own + p.drawn.below(9) - 4), room) else p.drawn.below(room % most_elements + 1)
   let buffer = if is_near then min(near.first / most_elements, 1) else p.drawn.below(2)
-  p.sheet.count(if buffer == 0 then "&one[" else "&two[", from)
-  p.sheet.count("..", from + count)
-  p.sheet.put("]")
+  p.room.push_all(&p.sheet, if buffer == 0 then "&one[" else "&two[")
+  p.room.push_number(&p.sheet, from)
+  p.room.push_all(&p.sheet, "..")
+  p.room.push_number(&p.sheet, from + count)
+  p.room.push_all(&p.sheet, "]")
   return View(first = buffer * most_elements + from, count = count)
 }
 
@@ -338,17 +361,18 @@ positional fn draw_call(p: &Program, number: u32) {
       else if size < 4 then p.drawn.below(60)
       else if size < 5 then p.drawn.below(301)
       else 257 + p.drawn.below(44)
-  to.count("  run", which)
-  to.put("(p = ")
+  p.room.push_all(&to, "  run")
+  p.room.push_number(&to, which)
+  p.room.push_all(&to, "(p = ")
   let first = draw_view(&p, count, View())
-  to.put(", q = ")
+  p.room.push_all(&to, ", q = ")
   let second = draw_view(&p, count, first)
-  to.put(", r = ")
+  p.room.push_all(&to, ", r = ")
   let third = draw_view(&p, count, first)
-  to.put(", k = ")
+  p.room.push_all(&to, ", k = ")
   let k = draw_number(&p)
   put_number(&p, k)
-  to.put(", deep = 1)\n")
+  p.room.push_all(&to, ")\n")
   run(&p, &p.loops[which], stack([first, second, third]), k)
   var h: u32 = 0
   for r: u32 in 0..2 * most_elements {
@@ -357,9 +381,11 @@ positional fn draw_call(p: &Program, number: u32) {
       h = wrap(h * 31 + wrap(u32(x ^ (x >> 32))))
     }
   }
-  to.count("  if seen(h = seen(h = 0, row = &one), row = &two) != ", h)
-  to.count(" { return ", number)
-  to.put(" }\n")
+  p.room.push_all(&to, "  if seen(h = seen(h = 0, row = &one), row = &two) != ")
+  p.room.push_number(&to, h)
+  p.room.push_all(&to, " { return ")
+  p.room.push_number(&to, number)
+  p.room.push_all(&to, " }\n")
 }
 
 // ---- The model

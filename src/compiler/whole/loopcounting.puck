@@ -1,0 +1,155 @@
+/// `puckc loops <path>...`: how many loops of the code of these files run in lanes, and why the others take one turn
+/// after the other ([Lanewise]).
+///
+/// The loops are those of the made code, behind the passes: a loop that was put into two callers counts in each, and
+/// those of the tests do not count. They are judged for Zen 2, or for Zen 4 with `--isa upper`.
+///
+/// The first line is `<in lanes> of <all> loops run in lanes`, which `puckc land` holds from one landing to the next.
+/// Behind it stands a line for each reason, and with a step that has no lanes the name of the step.
+///
+/// Costs what `ask --code` costs in front of the choosing of instructions, and one more walk over each loop.
+raw module LoopCounting
+import Assembling
+import Checkouts
+import CodeNames
+import CommandLine
+import CommandLines
+import Commands
+import Examining
+import Lanewise
+import Leaves
+import LineBooks
+import Lists
+import Making
+import Pir
+import Shell
+import Steps
+import Systems
+import Targets
+import Texts
+import Wider
+
+// The reasons of a loop that stays, in the order in which they are told.
+const reasons: [Lanewise.Stays] = [
+  .inner, .ending, .counter, .carried, .order, .step, .widths, .product, .long, .rows, .overlap, .short, .masks,
+  .secret, .node
+]
+
+// What is said behind the count of the loops that stay for [why].
+positional fn words_of(why: Lanewise.Stays) -> [u8] {
+  return match why {
+    none { "run in lanes" }
+    inner { "a turn has a branch or a loop of its own" }
+    ending { "may end the program in a turn, or has no bound to end by" }
+    counter { "the turns are not counted by one" }
+    carried { "something carried is not gathered by one operator" }
+    order { "what is gathered hangs on the order of the turns" }
+    step { "a step has no lanes" }
+    widths { "values of several widths, or vectors" }
+    product { "a product of fixed-point numbers is not shown to fit a lane" }
+    long { "a value has more than 64 bits, as a product with a unit64 has" }
+    rows { "does not go through rows element by element" }
+    overlap { "a turn writes what another one reads or writes" }
+    short { "never has as many turns as a block" }
+    masks { "only a processor with AVX-512 takes it" }
+    secret { "the function has to do with secrets" }
+    node { "code of a node" }
+  }
+}
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn loops(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  Checkouts.put_operands(&m, &typed, 0, &paths)
+  let upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  h.program.lines_known = LineBooks.of(&m)
+  for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
+  let which: Targets.Which = if upper then .x64_wide else .x64
+  let order = stack(Making.Order(
+    target = which,
+    windows = Systems.own == .windows,
+    polishes = true,
+    examples = true,
+    crew = Commands.deep_crew(&m),
+    workloads = true,
+    callers = true,
+    tells = true,
+  ))
+  let worlds = stack(Lists.List(Assembling.Named))
+  if not Assembling.worlds_of(&m, sources.used(), &worlds) {
+    return Checkouts.refuse(first = "out of memory", second = "", third = "")
+  }
+  let code = counted(&m, &h, order, any(for one in worlds.used() { not one.is_node }), which)
+  Making.close(&h)
+  return code
+}
+
+// Makes the steps of [h] behind the passes and says what becomes of their loops.
+positional fn counted(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  order: Making.Order,
+  shares: bool,
+  which: Targets.Which,
+) -> u32 {
+  if not Making.steps(&h, order) or (shares and not Making.share(&h, order.crew)) {
+    Shell.say(h.program.messages.used())
+    return CommandLine.failed
+  }
+  // Each function stays one, so that the loops of one that nothing here calls are counted too.
+  let kept = stack(Lists.List([u8]))
+  for one in h.steps.functions.used() {
+    let name = Pir.text(of = &h.steps, symbol = one.name)
+    if Texts.find(text = name, part = "'test") == none { m.room.push(&kept, m.room.copy(name)) }
+  }
+  if not Making.polish(&h, kept.used(), order.crew) {
+    Shell.say(h.program.messages.used())
+    return CommandLine.failed
+  }
+  let bench = stack(Wider.Bench)
+  if not Wider.open(&bench, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  let found = stack(Lists.List(Lanewise.Judged))
+  let names = CodeNames.index(&m.room, &h.steps)
+  var is_whole = true
+  for f in h.steps.functions.used() {
+    let name = Pir.text(of = &h.steps, symbol = f.name)
+    if Texts.find(text = name, part = "'test") != none { continue }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &h.steps, function = f, to = &body) {
+      is_whole = false
+      break
+    }
+    let hides = Leaves.has_secrets(&h.steps, names, f, &body)
+    if not Wider.judge(&bench, Targets.row(which).features, f, hides, &body, &m.room, &found) {
+      is_whole = false
+      break
+    }
+  }
+  Wider.close(&bench)
+  if not is_whole { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  told(&m, found.used())
+  return CommandLine.success
+}
+
+positional fn told(m: &Shell.Shell, found: [Lanewise.Judged]) {
+  var goes: u64 = 0
+  for one in found { if one.stays == .none { wrap(goes += 1) } }
+  Shell.say(m.room.joined([m.room.decimal(goes), " of ", m.room.decimal(length(found)), " loops run in lanes\n"]))
+  for why in reasons {
+    var count: u64 = 0
+    for one in found { if one.stays == why { wrap(count += 1) } }
+    if count == 0 { continue }
+    Shell.say(m.room.joined(["  ", m.room.decimal(count), " stay: ", words_of(why), "\n"]))
+    if why != .step { continue }
+    // Which steps have none, each with its count.
+    for row in Steps.all {
+      var of: u64 = 0
+      for one in found { if one.stays == .step and one.op == row.op { wrap(of += 1) } }
+      if of != 0 { Shell.say(m.room.joined(["    ", m.room.decimal(of), " at `", row.text, "`\n"])) }
+    }
+  }
+}

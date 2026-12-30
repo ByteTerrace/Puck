@@ -1,5 +1,5 @@
-/// What the place of an expression makes of what it gives: what waited for a type is made, what lies in memory is
-/// read, a number is stored as the place has it, and views and arrays show their elements.
+/// What the place of an expression makes of what it gives: what waited for a type is made, what lies in memory is read,
+/// a number is stored as the place has it, and views and arrays show their elements.
 module Settling
 import Calling
 import Constants
@@ -13,6 +13,7 @@ import Kinds
 import Lists
 import Operators
 import Rooms
+import Scripting
 import Shading
 import Types
 import Typing
@@ -148,7 +149,7 @@ export positional fn untyped(c: &Writing.Writer, found: Writing.Found, node: u32
     // The bits that `~` turns are those of a width, which its operand does not say here.
     Unary {
       if c.s.own(at) == "~" {
-        let _ = Operators.complement(&c, Operators.exact(Exacts.Number()), at, c.s.first(at))
+        let _ = Operators.complement(&c, Operators.exact(Exacts.Number()), at, c.s.first(at), 0)
       } else {
         no_type(&c, at)
       }
@@ -219,7 +220,7 @@ export positional fn nothing_of(c: &Writing.Writer, type: u32, node: u32) -> Wri
   let d = &c.draft
   let types = d.atoms_of(type)
   let all = stack(Lists.List(u32))
-  for one in types { d.room.push(&all, d.number(one, 0)) }
+  for one in types { d.room.push(&all, d.unheld(one)) }
   return Operators.value(&c, d.make(type, all.used()), type)
 }
 
@@ -265,7 +266,7 @@ export positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
 }
 
 /// Whether elements of the type [from] can be shown as those of [to].
-export positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool depth 64 bound greatest(u32) {
+export positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool bound 64 {
   if from == to or c.s.row(from).same == c.s.row(to).same { return true }
   let a = c.s.row(from).is
   let b = c.s.row(to).is
@@ -364,34 +365,13 @@ export positional fn place(c: &Writing.Writer, at: u32, type: u32, writes: bool)
   return Writing.Found(is = .place, type = type, value = at, writes = writes, written = sat(c.draft.writes + 1))
 }
 
-/// Tells `T049` if a value of [type] has no size that is known, as an optional value of an open type has none, and
-/// returns whether it has none. A place can be named, and no value is read of it.
-export positional fn is_packed(c: &Writing.Writer, type: u32, node: u32) -> bool {
-  if c.s.row(type).traits & (.packs | .in_place) != .packs { return false }
-  c.s.tell(
-    .T049,
-    node,
-    "This optional value depends on an open parameter\nhelp: Specify the type or number first.\nplaceholder: u32",
-    "",
-    "",
-  )
-  return true
-}
-
 /// What lies at the place [found]. What holds an array stays there.
 export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   if found.is == .made {
-    c.s.tell(
-      .T011,
-      node,
-      "This struct needs storage\nhelp: Assign it directly to its destination.",
-      "",
-      "",
-    )
+    c.s.tell(.T011, node, "This struct needs storage\nhelp: Assign it directly to its destination.", "", "")
     return c.broken()
   }
   if found.is != .place { return found }
-  if is_packed(&c, found.type, node) { return c.broken() }
   if found.written != 0 and found.written != sat(c.draft.writes + 1) and c.draft.maker(found.value).op != .table {
     // Whoever works out several parts one after the other reads each in its turn.
     c.s.stop(node, "A read moved past a possible write to the same location")
@@ -509,13 +489,14 @@ export positional fn opened(c: &Writing.Writer, found: Writing.Found, node: u32)
   let of = c.s.row(found.type).is.of
   let _ = d.check(.given, stack([d.atom(found.value, 0)]), found.type, node, c.fails)
   let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, sat(u32(k) + 1))) }
+  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
   let made = Operators.value(&c, d.make(of, all.used()), of)
   // What a snapshot showed as a `T?` is read in the stored types, and a number of it becomes a shader's here.
   return if c.shades and c.s.row(of).is.form == .plain then Shading.payload(&c, found.value, made, node) else made
 }
 
-/// Notes that an `else` stands behind [node], in the construct [at]. If nothing there can fail, it is told ([Establishing]).
+/// Notes that an `else` stands behind [node], in the construct [at]. If nothing there can fail, it is told
+/// ([Establishing]).
 export positional fn surely(c: &Writing.Writer, at: u32, node: u32) {
   let own = &c.draft.steps.used()[at] else { return }
   own.other = node
@@ -538,20 +519,33 @@ export positional fn in_own(c: &Writing.Writer, found: Writing.Found, node: u32)
 
 /// Leaves the loop [at] where [asked] does not hold.
 export positional fn leave_unless(c: &Writing.Writer, at: u32, asked: u32, node: u32) {
-  let d = &c.draft
-  if asked == nowhere { return }
-  if let known = d.constant(asked) { if known != Edges.End() { return } }
-  leaves_unless(&c, at, asked, node)
+  leave_marked(&c, at, asked, node, Writing.Found(is = .nothing))
 }
 
 /// The same where the condition is known too.
 export positional fn leaves_unless(c: &Writing.Writer, at: u32, asked: u32, node: u32) {
+  leaves_marked(&c, at, asked, node, Writing.Found(is = .nothing))
+}
+
+/// As [leave_unless], and where it leaves, the script [marks] is marked as running first. What stands behind the loop
+/// may end that script, and the end is written only if the mark is still there (see `Stirring.over`). With `.nothing`
+/// for [marks] no script is marked.
+export positional fn leave_marked(c: &Writing.Writer, at: u32, asked: u32, node: u32, marks: Writing.Found) {
+  let d = &c.draft
+  if asked == nowhere { return }
+  if let known = d.constant(asked) { if known != Edges.End() { return } }
+  leaves_marked(&c, at, asked, node, marks)
+}
+
+// The test that both write: one way goes on, and the other marks [marks] and leaves the loop [at].
+positional fn leaves_marked(c: &Writing.Writer, at: u32, asked: u32, node: u32, marks: Writing.Found) {
   let d = &c.draft
   let test = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([asked]))
   let _ = d.enter(test)
   d.leave(test, [])
   d.end()
   let _ = d.enter(test)
+  if marks.is != .nothing { Scripting.mark(&c, marks) }
   d.leave(at, [])
   d.end()
   let _ = d.close(test, [])
@@ -648,8 +642,8 @@ export positional fn begins_condition(c: &Writing.Writer) -> Writing.Sense {
   return sense
 }
 
-/// What the condition says that [node] gave as [given]: a truth value, or [nowhere]. [sense] is what
-/// [begins_condition] gave.
+/// What the condition says that [node] gave as [given]: a truth value, or [nowhere]. [sense] is what [begins_condition]
+/// gave.
 export positional fn condition(c: &Writing.Writer, sense: Writing.Sense, given: Writing.Found, node: u32) -> u32 {
   let found = value(&c, given, node)
   c.sense = sense
@@ -657,11 +651,7 @@ export positional fn condition(c: &Writing.Writer, sense: Writing.Sense, given: 
 }
 
 // The same of [given], whose value is there.
-export positional fn condition_of(
-  c: &Writing.Writer,
-  given: Writing.Found,
-  node: u32,
-) -> u32 {
+export positional fn condition_of(c: &Writing.Writer, given: Writing.Found, node: u32) -> u32 {
   let bool_type = c.s.plain(.bool)
   let found = load(&c, settled(&c, given, bool_type, node), node)
   if is_wrong(&c, found) { return nowhere }
@@ -766,7 +756,10 @@ export positional fn stored(
   }
   var own = load(&c, found, node)
   if own.is == .broken { return nowhere }
-  if own.is == .value and not c.is_constant and c.s.row(own.type).traits & .entries != .none {
+  // A constant takes an element of its own module. That of another one has functions that this one has no number of.
+  if own.is == .value
+      and c.s.row(own.type).traits & .entries != .none
+      and (not c.is_constant or Constants.is_lent(&c, own)) {
     Dispatching.no_value(&c, node)
     return nowhere
   }
@@ -782,8 +775,14 @@ export positional fn stored(
   if is.form == .maybe {
     let from = c.s.row(own.type).is
     if own.is == .value and own.type == type { return own.value }
-    if own.is == .value and from.form == .maybe {
+    // A value that is itself of what may be none here is there, whatever it holds: a `T?` where a `T??` is due.
+    if own.is == .value and from.form == .maybe and not goes_to(&c, own.type, is.of) {
       if goes_to(&c, from.of, is.of) { return retyped(&c, own.value, type) }
+      // Inside an `else`, unwrap one layer of a nested optional (`T??` -> `T?`).
+      if c.fails != nowhere and c.s.row(from.of).is.form == .maybe and (from.of == type or goes_to(&c, from.of, type)) {
+        let opened = asked(&c, own, node)
+        return if opened.type == type then opened.value else retyped(&c, opened.value, type)
+      }
       Operators.mismatch(&c, own, type, node)
       return nowhere
     }

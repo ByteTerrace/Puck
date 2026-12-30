@@ -1,0 +1,50 @@
+// Beside `cases/stored-behind-an-early-return.puck`: the function writes over the member between two runs, and the last
+// run puts there again what lay there at the call. So that lies there when the function gives it back.
+module PutBackByTheLastRun
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn stores(a: &Arenas.Arena, d: &Desk, do: fn() -> [u32]) {
+  d.taken = do()
+  let _ = do()
+  a.reset(0)
+}
+fn from_another_member(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  d.other = d.taken
+  stores(a = &a, d = &d, do = () {
+    d.taken = d.other
+    let nothing: [u32] = []
+    nothing
+  })
+  return d.taken[0] else 1  // says E019
+}
+
+fn stores_or_returns(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) {
+  if p { return }
+  d.taken = do()
+  let _ = do()
+  a.reset(0)
+}
+fn behind_an_early_return(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  d.other = d.taken
+  stores_or_returns(a = &a, d = &d, p = p, do = () {
+    d.taken = d.other
+    let nothing: [u32] = []
+    nothing
+  })
+  return d.taken[0] else 1  // says E019
+}
+fn from_what_the_run_before_gave(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  stores_or_returns(a = &a, d = &d, p = p, do = () {
+    let had = d.taken
+    d.taken = had
+    had
+  })
+  return d.taken[0] else 1  // says E019
+}

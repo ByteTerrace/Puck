@@ -2,16 +2,16 @@
 /// on the stack and ask for no other memory, and the few long ones move on by themselves.
 ///
 ///     let buffer = stack(Buffers.Buffer)
-///     buffer.over(room = stack([u8; 1024]), next = &heap.source)
+///     buffer.over(memory = stack([u8; 1024]), next = &heap.source)
 ///     let names = stack(Lists.List(Name))
 ///     if not Growable.push(to = &names, item = name, from = &buffer.source) { return none }
 ///     ...
 ///     Growable.free(of = &names, from = &buffer.source)
 ///
-/// Whatever takes memory from a [Memory.Source] can take it here: `room`, and all that [Growable] lets grow. Each block
-/// comes from the buffer if it fits into what is left of it, and else from the next source. A block that outgrows the
-/// buffer moves there with its bytes. Views of it are then invalid, as with a heap, since the buffer can give its old
-/// place away.
+/// Whatever takes memory from a [Memory.Source] can take it here: `alloc`, `resize`, and all that [Growable] lets grow.
+/// Each block comes from the buffer if it fits into what is left of it, and else from the next source. A block that
+/// outgrows the buffer moves there with its bytes. Views of it are then invalid, as with a heap, since the buffer can
+/// give its old place away.
 ///
 /// Blocks in the next source belong to that source. In a heap each has to be freed, as the last line above does, which
 /// is right for a block in the buffer too. In an arena they stay until its next reset. The next source never gets an
@@ -33,7 +33,7 @@ import SplitMix64
 
 /// A buffer, and the source that gives what does not fit into it.
 export struct Buffer {
-  /// Pass this source to `room`. It points back to the buffer, so keep the buffer at a fixed address.
+  /// Pass this source to `alloc` or `resize`. It points back to the buffer, so keep the buffer at a fixed address.
   source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
   /// The blocks that lie in the buffer.
   first: Arenas.Arena
@@ -41,10 +41,10 @@ export struct Buffer {
   next: Memory.Source
 }
 
-/// Opens [of] over the zeroed bytes of [room], which can be none, and has it go on in [next]. The allocator of [next]
+/// Opens [of] over the zeroed bytes of [memory], which can be none, and has it go on in [next]. The allocator of [next]
 /// must stay open at its address for as long as [of] is used.
-export fn over(of: &Buffer, room: &[u8], next: &Memory.Source) {
-  of.first.over(room)
+export fn over(of: &Buffer, memory: &[u8], next: &Memory.Source) {
+  of.first.over(memory)
   of.next = next
   // Tables hash their keys from the same secret wherever they lie.
   of.source = Memory.Source(
@@ -56,12 +56,12 @@ export fn over(of: &Buffer, room: &[u8], next: &Memory.Source) {
   )
 }
 
-/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`, in the buffer if they fit there. Returns `null` if
+/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `alloc`, in the buffer if they fit there. Returns `null` if
 /// the next source has no memory either.
 export fn take(of: &Buffer, bytes: u64) -> ptr {
   let at = of.first.take(bytes)
   if at != null { return at }
-  let block = room([u8; bytes], &of.next) else { return null }
+  let block = alloc([u8; bytes], &of.next) else { return null }
   return address(block)
 }
 
@@ -69,18 +69,19 @@ export fn take(of: &Buffer, bytes: u64) -> ptr {
 /// block, and a new size of zero frees the block. On failure the function returns `null` and leaves the block intact.
 ///
 /// The first min([had], [bytes]) bytes keep their values and any new bytes are zero. A block in the buffer stays there
-/// while it fits, and grows in place if it is the last one. `room` uses this operation to resize views.
+/// while it fits, and grows in place if it is the last one. `resize` uses this operation to resize views.
 export fn resize(of: &Buffer, at: ptr, had: u64, bytes: u64) -> ptr {
   if had == 0 { return of.take(bytes) }
   if wrap(u64(at) - u64(of.first.base)) >= of.first.most {
     let block = view_from_pointer(&[u8], at, had) else { return null }
-    let same = room([u8; bytes], &of.next, block) else { return null }
+    let same = resize([u8; bytes], &of.next, block) else { return null }
     return address(same)
   }
   let own = of.first.resize(at = at, had = had, bytes = bytes)
   if own != null { return own }
-  // Only a block that grows is refused, so all of its bytes move.
-  let block = room([u8; bytes], &of.next) else { return null }
+  // Only a live block of the buffer that grows moves on; any other refusal is an invalid request.
+  if bytes <= had or not of.first.holds(at = at, bytes = had) { return null }
+  let block = alloc([u8; bytes], &of.next) else { return null }
   Bytes.copy(to = address(block), from = at, count = had)
   let _ = of.first.resize(at = at, had = had, bytes = 0)
   return address(block)
@@ -94,7 +95,7 @@ property(seed: u64, bytes: u32 in 0..=2048, steps: u32 in 0..=200) {
   let next = stack(Watch)
   next.watch(room = stack([u8; 16384]), buffer = bytes_here)
   let buffer = stack(Buffer)
-  buffer.over(room = bytes_here, next = &next.source)
+  buffer.over(memory = bytes_here, next = &next.source)
   let list = stack(Lists.List(u32))
   let map = stack(Maps.Map(u32, u32))
   let ring = stack(Rings.Ring(u32))
@@ -136,7 +137,7 @@ example {
   let next = stack(Arenas.Arena)
   next.over(stack([u8; 96]))
   let buffer = stack(Buffer)
-  buffer.over(room = stack([u8; 64]), next = &next.source)
+  buffer.over(memory = stack([u8; 64]), next = &next.source)
   let list = stack(Lists.List(u32))
   for i in 0..16u32 { Growable.push(to = &list, item = i, from = &buffer.source) }
   // The list fills the buffer, and nothing else was asked for memory.
@@ -163,7 +164,7 @@ example {
   let next = stack(Arenas.Arena)
   next.over(stack([u8; 96]))
   let buffer = stack(Buffer)
-  buffer.over(room = stack([u8; 32]), next = &next.source)
+  buffer.over(memory = stack([u8; 32]), next = &next.source)
   let ring = stack(Rings.Ring(u32))
   for i in 0..8u32 { Growable.push_ring(to = &ring, item = i, from = &buffer.source) }
   ring.pop() == 0 and ring.push(8) and buffer.first.in_use() == 32
@@ -207,9 +208,30 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))
   let buffer = stack(Buffer)
-  buffer.over(room = stack([u8; 8]), next = &arena.source)
+  buffer.over(memory = stack([u8; 8]), next = &arena.source)
   let text = stack(Lists.List(u8))
   Growable.push_all(to = &text, items = "abcdefgh", from = &buffer.source)
   Growable.push_all(to = &text, items = text.used(), from = &buffer.source)
   text.used() == "abcdefghabcdefgh"
+}
+
+// A refused shrink, double release or grow of a block no longer in the buffer must not allocate or write in `next`.
+example {
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 256]))
+  let live = alloc([u8; 32], &next.source) else { return false }
+  for i in 0..32 { live[i] = 0xAB }
+  let used_before = next.in_use()
+
+  let buffer = stack(Buffer)
+  buffer.over(memory = stack([u8; 64]), next = &next.source)
+  let b = buffer.take(32)
+  if b == null { return false }
+  for i in 0..32 { store(u8, b + i, 0x55) }
+  buffer.resize(at = b, had = 32, bytes = 0) != null
+  // Second release and grow of the already-freed block must both fail without touching `next`.
+  buffer.resize(at = b, had = 32, bytes = 0) == null
+  buffer.resize(at = b, had = 32, bytes = 16) == null
+  buffer.resize(at = b, had = 32, bytes = 64) == null
+  next.in_use() == used_before and all(for x in live { x == 0xAB })
 }

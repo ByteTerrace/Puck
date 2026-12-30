@@ -1,0 +1,48 @@
+/// The packs of the build cache ([BuildCaches]) as a command has them: one file in the cache folder for each thing that
+/// is built, named by the digest of the compiler and of what the thing is.
+///
+///     Packs.open(&m, &w.cache, m.cache_in(out), ["world", "Pond", "windows"])
+///     .. make it ..
+///     Packs.close(&m, &w.cache)
+///
+/// Any number of commands can use one folder at once. A pack takes the place of the one before in one step, and says
+/// itself whether it is whole, so who reads it has one of them or nothing. Where two build one thing at once, the pack
+/// is that of the one that ended last, and what only the other had is made again.
+raw module Packs
+import BuildCaches
+import CacheDigests
+import OwnCode
+import Shell
+
+/// Opens [cache] with what the last build of [thing] left in [folder]. It stays closed where there is no folder, where
+/// this `puckc` has no digest of itself and where the system gives no memory.
+export positional fn open(m: &Shell.Shell, cache: &BuildCaches.Cache, folder: [u8], thing: [[u8]]) {
+  let own = OwnCode.digest_of(OwnCode.program, "")
+  if own == "" or folder == "" or not cache.open(by = &m.system) { return }
+  var name: [u8] = ""
+  // Each word has its length in front, so two lists of words have two names.
+  for word in thing { name = m.room.joined([name, m.room.decimal(length(word)), " ", word]) }
+  cache.compiler = m.room.copy(own)
+  cache.verifies = m.verifies_cache
+  cache.injects_fault = m.needs_cache_fault()
+  let digest = CacheDigests.digest(&m.room, m.room.joined([own, name]))
+  cache.path = m.room.joined([folder, "/", m.room.hex(digest)])
+  if cache.begin(name) { cache.read(m.read_cached(cache.path) else "") }
+}
+
+/// Writes what is new, notes in [m] what a comparison found, and gives back the memory of [cache]. With
+/// `--cache-report` it says how much of [what] was taken and how much made.
+export positional fn close(m: &Shell.Shell, cache: &BuildCaches.Cache, what: [u8]) {
+  if not cache.is_open { return }
+  if cache.fault_injected or cache.differed { m.cache_differs(cache.fault_injected) }
+  if m.reports_cache {
+    Shell.warn(
+      m.room.joined(
+        ["cache: ", what, ": ", m.room.decimal(cache.taken), " results taken, ", m.room.decimal(cache.made), " made\n"],
+      ),
+    )
+  }
+  let bytes = cache.write(&m.room)
+  if bytes != "" { m.write_cached(cache.path, bytes) }
+  cache.close()
+}

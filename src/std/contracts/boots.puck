@@ -1,11 +1,12 @@
 /// Defines and validates the boot header, world entries, and scheduled switches. The host passes the node a pointer to
 /// the boot record (spec/abi.md §1), which stays read-only until the node returns.
 raw module Boots
+import GamepadSources
 import Identities
 import Views
 
 /// Expected boot record version; nodes reject any other.
-export const version: u32 = 7
+export const version: u32 = 8
 /// Boot flag that has the node record what the players do, as a replay for each world.
 export const records: u32 = 1
 /// Boot flag that lets each world adopt composer plans.
@@ -21,6 +22,11 @@ export const paused: u32 = 32
 /// Boot flag that has the node run what it could have to run again after a fault, and compare: see `--twice` of `puckc
 /// run`.
 export const twice: u32 = 64
+
+/// What the node's `run` returns where a replay as a text says of a world another state than it holds, and nobody
+/// follows the run. The host ends with the code that `puckc run` has for that. 1 to 5 mean other things (`spec/abi.md`
+/// §1).
+export const replay_parted: u32 = 6
 
 /// How many worlds a boot record can hold, which is how many places a node has.
 export const worlds_most: u32 = Identities.worlds_most
@@ -45,6 +51,7 @@ export struct Boot {
   /// frames that the window draws without waiting for the display before the node ends, or 0 until quit
   frames: u64
   replay: [u8; 32]     /// digest of the text whose players play all worlds, or zeros for live devices
+  gamepads: GamepadSources.Source      /// which gamepads the window takes
 }
 /// World entry following the boot header.
 export struct Entry {
@@ -96,6 +103,7 @@ export fn is_valid(boot: &Boot) -> bool {
       or boot.reason > in_place
       or boot.given > given_most
       or boot.zero != 0
+      or not GamepadSources.is_valid(&boot.gamepads)
       or boot.flags & ~(records | following | networked | beside | apart | paused | twice) != 0 {
     return false
   }
@@ -161,7 +169,7 @@ example {
 }
 
 // Each of these alone makes the record invalid.
-property(kind: u32 in 0..=17) {
+property(kind: u32 in 0..=21) {
   let room = stack([u64; tried_bytes / size(u64)])
   try(room = room)
   let boot = &Boot(address(room))
@@ -188,6 +196,16 @@ property(kind: u32 in 0..=17) {
   if kind == 15 { boot.given = 2 }
   if kind == 16 { boot.given = given_most + 1 }
   if kind == 17 { boot.zero = 1 }
+  let source = &boot.gamepads
+  if kind == 18 { source.kind = u32(GamepadSources.Kind.stand) + 1 }
+  // A stand-in without a name, a name where none goes, and one that is no UTF-8.
+  if kind == 19 { source.kind = u32(GamepadSources.Kind.stand) }
+  if kind == 20 { source.count = 1 }
+  if kind == 21 {
+    source.kind = u32(GamepadSources.Kind.stand)
+    source.count = 1
+    source.name[0] = 0xFF
+  }
   not boot.is_valid()
 }
 

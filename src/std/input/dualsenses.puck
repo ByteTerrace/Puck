@@ -48,6 +48,32 @@ const write_time: u64 = 30000000
 const degrees = 360
 // The light of the connection ends some 3.4 seconds after the gamepad came. Its clock counts thirds of a microsecond.
 const light_ends: u32 = 10200000
+// A trigger that pushes back has so many zones along its way.
+const trigger_zones = 10
+// The calibration has so many numbers of 16 bits, and the driver keeps so many of what it makes of them.
+const calibration_numbers = 17
+const kept_numbers = 13
+// What a report to the gamepad says that it sets: in its first byte, in its second and in its 39th.
+const sets_motors: u8 = 0x01
+const sets_haptics: u8 = 0x02
+const sets_right_trigger: u8 = 0x04
+const sets_left_trigger: u8 = 0x08
+const sets_mute_lamp: u8 = 0x01
+const sets_power_save: u8 = 0x02
+const sets_light: u8 = 0x04
+const lets_go_of_lights: u8 = 0x08
+const sets_player_lamps: u8 = 0x10
+const sets_light_setup: u8 = 0x02
+const sets_finer_motors: u8 = 0x04
+// The setup of the light that puts it out, the microphone among what saves power, and the lamps at once.
+const light_out: u8 = 0x02
+const microphone_off: u8 = 0x10
+const lamps_at_once: u8 = 0x20
+// The ways in which a trigger pushes back.
+const pushes_not: u8 = 0x05
+const pushes_as_gun: u8 = 0x25
+const pushes_stiffly: u8 = 0x21
+const pushes_shaking: u8 = 0x26
 // The usual scales: 1/16 of a degree in a second and 1/8,192 g for each step. No sensor that is right is off by more than
 // [most_bias] at rest.
 const usual_turn = 16
@@ -96,8 +122,8 @@ const third_bits: [Bit] = [
 
 positional fn stick(x: u8, y: u8) -> i32 {
   return Controls.pair(
-    GamepadReports.calibrated(x, middle, middle, middle - 1),
-    GamepadReports.calibrated(y, middle, middle, middle - 1),
+    GamepadReports.calibrated(value = x, middle = middle, below = middle, above = middle - 1),
+    GamepadReports.calibrated(value = y, middle = middle, below = middle, above = middle - 1),
   )
 }
 
@@ -131,8 +157,8 @@ export positional fn hear(d: &GamepadReports.Device, ring: &Devices.Ring, bytes:
   d.now.left = stick(bytes[1], bytes[2])
   d.now.right = stick(bytes[3], bytes[4])
   d.now.buttons = buttons_of(is_edge = d.is_edge, a = bytes[5], b = bytes[6], c = bytes[7])
-  d.now.left_trigger = GamepadReports.pulled(bytes[8], rests_to, pulled_whole)
-  d.now.right_trigger = GamepadReports.pulled(bytes[9], rests_to, pulled_whole)
+  d.now.left_trigger = GamepadReports.pulled(value = bytes[8], low = rests_to, high = pulled_whole)
+  d.now.right_trigger = GamepadReports.pulled(value = bytes[9], low = rests_to, high = pulled_whole)
   d.teller.tell(&ring, d.now, time)
   return true
 }
@@ -154,8 +180,8 @@ positional fn state(d: &GamepadReports.Device, ring: &Devices.Ring, b: [u8; whol
   d.now.buttons = buttons
   d.now.left = stick(b[0], b[1])
   d.now.right = stick(b[2], b[3])
-  d.now.left_trigger = GamepadReports.pulled(b[4], rests_to, pulled_whole)
-  d.now.right_trigger = GamepadReports.pulled(b[5], rests_to, pulled_whole)
+  d.now.left_trigger = GamepadReports.pulled(value = b[4], low = rests_to, high = pulled_whole)
+  d.now.right_trigger = GamepadReports.pulled(value = b[5], low = rests_to, high = pulled_whole)
   d.now.touch = touch(bytes = b[32..36])
   d.now.touch_too = touch(bytes = b[36..40])
   let charge = u8(min((b[52] & 15) * 10 + 5, 100))
@@ -271,7 +297,7 @@ export positional fn answer(d: &GamepadReports.Device, bytes: [u8], now: u64) {
       if not d.is_edge and version != 0 and version < newer { d.flags = d.flags | is_old }
     }
   } else {
-    for k in 0..6 { d.name[k] = report[6 - k] }
+    for k in 0..GamepadReports.address_bytes { d.name[k] = report[GamepadReports.address_bytes - k] }
   }
   d.tries = 0
   d.due = 0
@@ -281,10 +307,10 @@ export positional fn answer(d: &GamepadReports.Device, bytes: [u8], now: u64) {
 // The factory has measured each gamepad: what its gyroscope says at rest and at two speeds, and what it feels of
 // gravity both ways along each axis. Numbers that are far from the usual ones are not taken, as SDL does.
 positional fn calibrate(d: &GamepadReports.Device, b: [u8; calibration_bytes]) {
-  let at = stack([i16; 17])
-  for k in 0..17 { at[k] = load(i16, b[1 + k * 2..][0..2]) }
+  let at = stack([i16; calibration_numbers])
+  for k in 0..calibration_numbers { at[k] = load(i16, b[1 + k * 2..][0..2]) }
   let speed = i32(at[9]) + at[10]
-  let n = stack([i32; 13])
+  let n = stack([i32; kept_numbers])
   n[3] = speed
   var is_good = true
   for k in 0..3 {
@@ -305,7 +331,7 @@ positional fn calibrate(d: &GamepadReports.Device, b: [u8; calibration_bytes]) {
         and abs(usual_span - span) * 2 <= abs(span)
   }
   if not is_good { return }
-  for k in 0..13 { d.numbers[k] = n[k] }
+  for k in 0..kept_numbers { d.numbers[k] = n[k] }
 }
 
 /// Stops the motors and lets go of the triggers, for a gamepad that somebody else will have.
@@ -336,31 +362,30 @@ positional fn compose(
     out[0] = 2
   }
   if begins {
-    out[at + 1] = 0x08
-    out[at + 38] = 0x02
-    out[at + 41] = 0x02
+    out[at + 1] = lets_go_of_lights
+    out[at + 38] = sets_light_setup
+    out[at + 41] = light_out
   } else {
     let f = d.haptics
     let is_muted = d.flags & muted != 0
-    out[at] = 0x02 | 0x04 | 0x08
-    out[at + 1] = 0x01 | 0x02 | 0x04 | 0x10
+    out[at] = sets_haptics | sets_right_trigger | sets_left_trigger
+    out[at + 1] = sets_mute_lamp | sets_power_save | sets_light | sets_player_lamps
     if d.flags & is_old == 0 {
-      out[at + 38] = 0x04
+      out[at + 38] = sets_finer_motors
       out[at + 2] = f.high
       out[at + 3] = f.low
     } else {
       // Older ones go twice as hard for the same number.
-      out[at] = out[at] | 0x01
+      out[at] = out[at] | sets_motors
       out[at + 2] = f.high / 2
       out[at + 3] = f.low / 2
     }
     out[at + 8] = if is_muted then 1 else 0
-    out[at + 9] = if is_muted then 0x10 else 0
+    out[at + 9] = if is_muted then microphone_off else 0
     push_back(&out[at + 10..][0..11], f.right_pull)
     push_back(&out[at + 21..][0..11], f.left_pull)
     let number = if f.number != 0 then f.number else u8(min(u32(d.player) + 1, 7))
-    // With 0x20 the lamps change at once.
-    out[at + 43] = lamps[(number - 1) & 7] | 0x20
+    out[at + 43] = lamps[(number - 1) & 7] | lamps_at_once
     out[at + 44] = u8((f.light >> 16) & 0xFF)
     out[at + 45] = u8((f.light >> 8) & 0xFF)
     out[at + 46] = u8(f.light & 0xFF)
@@ -375,10 +400,10 @@ const lamps: [u8; 8] = [0x04, 0x0A, 0x15, 0x1B, 0x1F, 0x11, 0x0E, 0x00]
 positional fn push_back(out: &[u8; 11], pull: Haptics.Trigger) {
   let strength = pull.strength
   match pull.pull {
-    free { out[0] = 0x05 }
+    free { out[0] = pushes_not }
     gun {
       let is_good = pull.from >= 2 and pull.from <= 7 and pull.to > pull.from and pull.to <= 8 and strength != 0
-      out[0] = if is_good then 0x25 else 0x05
+      out[0] = if is_good then pushes_as_gun else pushes_not
       if not is_good { return }
       let zones = (1u32 << pull.from) | (1u32 << pull.to)
       out[1] = u8(zones & 0xFF)
@@ -388,7 +413,7 @@ positional fn push_back(out: &[u8; 11], pull: Haptics.Trigger) {
     stiff, shake, curve {
       var zones: u32 = 0
       var strengths: u32 = 0
-      for zone in 0u32..10 {
+      for zone in 0u32..trigger_zones {
         let own = if pull.pull == .curve then u32(min((pull.curve >> (zone * 4)) & 15, 8))
             else if zone >= pull.from then strength
             else 0
@@ -397,7 +422,7 @@ positional fn push_back(out: &[u8; 11], pull: Haptics.Trigger) {
         strengths = strengths | (((own - 1) & 7) << (zone * 3))
       }
       let is_good = zones != 0 and (pull.pull != .shake or pull.rate != 0)
-      out[0] = if not is_good then 0x05 else if pull.pull == .shake then 0x26 else 0x21
+      out[0] = if not is_good then pushes_not else if pull.pull == .shake then pushes_shaking else pushes_stiffly
       if not is_good { return }
       store(u16, &out[1..3], u16(zones & 0xFFFF))
       store(u32, &out[3..7], strengths)

@@ -65,20 +65,6 @@ positional fn has_members(kind: Grammar.SyntaxKind) -> bool {
   return kind == .Struct or kind == .Enum or kind == .State
 }
 
-/// The node of the module or interface [name] in the [Files.File] at the address [file].
-export positional fn node_of(file: u64, name: [u8]) -> u32 {
-  let tree = &tree_at(file)[0].tree
-  let end = tree.node(0).next
-  var at: u32 = 1
-  while at < end bound nowhere {
-    if tree.own_name(at, 1) == name { return at }
-    at = tree.node(at).next
-  }
-  return 0
-}
-
-// ---- Links
-
 // Puts the parameters of [item] behind [to], and those of the blocks that it takes.
 positional fn put_params(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Offer), goal: Goal) {
   let whole = tree.node(item)
@@ -238,7 +224,7 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
   var at: u32 = 0
   while at <= length(path) bound nowhere {
     let rest = path[at..]
-    var end = wrap(at + wrap(u32(length(rest))))
+    var end: u32 = wrap(at + wrap(u32(length(rest))))
     for k in 0..length(rest) {
       if rest[k] == '.' {
         end = wrap(at + wrap(u32(k)))
@@ -365,7 +351,7 @@ positional fn path_end(text: [u8], from: u32) -> u32 {
   while at < length(text) bound nowhere {
     if not Texts.is_name_start(c = text[at]) { break }
     while at < length(text) and Texts.is_name_byte(c = text[at]) bound nowhere { at = wrap(at + 1) }
-    if at >= length(text) or text[at] != '.' or not Texts.is_name_start(c = text[sat(at + 1)] else 0) { break }
+    if at >= length(text) or text[at] != '.' or not Texts.is_name_start(c = text[(at + 1)] else 0) { break }
     at = wrap(at + 1)
   }
   return at
@@ -439,7 +425,7 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
     }
     if b == '[' {
       let end = path_end(text, wrap(at + 1))
-      if end > at + 1 and (text[end] else 0) == ']' and (text[sat(end + 1)] else 0) != '(' {
+      if end > at + 1 and (text[end] else 0) == ']' and (text[(end + 1)] else 0) != '(' {
         follow(&c, &room, token, wrap(start + at + 1), text[at + 1..end] else "")
         at = wrap(end + 1)
         continue
@@ -458,7 +444,7 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
           or before == '-')
           and not (Texts.is_name_byte(c = after) or after == '/' or after == '`')
       if is_doc and is_apart and is_code_name(name) { bare(&c, &room, token, wrap(start + at), name) }
-      at = max(end, sat(at + 1))
+      at = max(end, (at + 1))
       continue
     }
     if Texts.is_name_byte(c = b) {

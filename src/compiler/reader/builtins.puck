@@ -4,8 +4,7 @@
 ///
 ///     rows[Meaning.at].does == .load       // What `load` stands for before a `(`.
 ///
-/// `u32(x)` and the other conversions are no rows here, since [Kinds] has their names. [converts] gives what a row for
-/// one of them would say.
+/// `u32(x)` and the other conversions are no rows here, since [Kinds] has their names.
 module Builtins
 import Kinds
 import Pir
@@ -42,7 +41,7 @@ export enum Does: u8 {
   carry = 26     /// Adds or subtracts with a carry.
   ask = 27       /// Asks which processor this is.
   query = 28     /// Goes over a loop alone.
-  grant = 29     /// Has a source of memory give room.
+  grant = 29     /// Has a source of memory allocate or resize a block.
   hash = 30      /// Makes a word of all bytes of a value.
   swap_if = 31   /// Changes a number that threads share if it is another one.
   square = 32    /// Gives the square root as a number of the same type.
@@ -62,6 +61,8 @@ export enum Does: u8 {
   reveal = 46     /// Gives a secret as a value that all may know.
   stamp = 47      /// Reads the time-stamp counter of the processor.
   cycles = 48     /// Reads the counter of the cycles that the core ran.
+  fail = 49       /// Ends the program with words, and gives nothing.
+  bit_matrix = 50  /// Multiplies bytes by an 8x8 GF(2) bit-matrix.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -143,7 +144,8 @@ export const rows: [Row] = [
   Row(text = "floor", is = BuiltIn(does = .whole, op = .floor)),
   Row(text = "length", is = BuiltIn(does = .length, stays = true, reads = true)),
   Row(text = "stack", is = BuiltIn(does = .stack)),
-  Row(text = "room", is = BuiltIn(does = .grant, takes = 2, more = true)),
+  Row(text = "alloc", is = BuiltIn(does = .grant, takes = 2)),
+  Row(text = "resize", is = BuiltIn(does = .grant, takes = 3)),
   Row(text = "size", is = BuiltIn(does = .size)),
   Row(text = "load", is = BuiltIn(does = .load, takes = 2)),
   Row(text = "store", is = BuiltIn(does = .store, takes = 3)),
@@ -166,6 +168,7 @@ export const rows: [Row] = [
   Row(text = "keep_stores", is = BuiltIn(does = .keep, op = .keep_stores, is_raw = true)),
   Row(text = "erase", is = BuiltIn(does = .erase, op = .erase)),
   Row(text = "reveal", is = BuiltIn(does = .reveal, op = .reveal)),
+  Row(text = "fault", is = BuiltIn(does = .fail)),
   Row(text = "time_stamp", is = BuiltIn(does = .stamp, op = .stamp, takes = 0, is_raw = true)),
   Row(text = "core_cycles", is = BuiltIn(does = .cycles, op = .stamp, takes = 0, is_raw = true)),
   Row(text = "xcr0", is = BuiltIn(does = .ask, op = .enabled_state, takes = 0)),
@@ -198,6 +201,7 @@ export const rows: [Row] = [
   Row(text = "bswap", is = BuiltIn(does = .swap)),
   Row(text = "deposit", is = BuiltIn(does = .spread, op = .deposit, takes = 2)),
   Row(text = "extract", is = BuiltIn(does = .spread, op = .gather, takes = 2)),
+  Row(text = "bit_matrix", is = BuiltIn(does = .bit_matrix, op = .bit_matrix, takes = 2)),
   Row(text = "mul_wide", is = BuiltIn(does = .product, takes = 2)),
   Row(text = "clmul", is = BuiltIn(does = .carryless, takes = 2)),
   Row(text = "crc32", is = BuiltIn(does = .checksum, takes = 2)),
@@ -231,11 +235,6 @@ export const rows: [Row] = [
 
 /// The row [at], or that of none.
 export positional fn row(at: u32) -> BuiltIn { return rows[if at < length(rows) then at else 0].is }
-
-/// What the name of [kind] does before a `(`.
-export positional fn converts(kind: Kinds.Kind) -> BuiltIn {
-  return BuiltIn(does = .convert, kind = kind, passes = true, stays = true, reads = true)
-}
 
 /// The name that the value [nth] of a call of the row [at] has there, or no text if it has none.
 export positional fn word(at: u32, nth: u32) -> [u8] {

@@ -5,8 +5,8 @@ import Arenas
 
 struct Desk { a: Arenas.Arena text: [u8] row: [[u8]; 3] }
 
-positional fn put(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
-positional fn put_at(d: &Desk, at: u32 in 0..3) { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+positional fn put(d: &Desk) { d.text = alloc([u8; 4], &d.a.source) else { return } }
+positional fn put_at(d: &Desk, at: u32 in 0..3) { d.row[at] = alloc([u8; 4], &d.a.source) else { return } }
 positional fn churn(d: &Desk) {
   put(&d)
   d.a.reset(0)
@@ -19,14 +19,14 @@ positional fn churn_at(d: &Desk, at: u32 in 0..3) {
 export positional fn own_view(d: &Desk, text: [u8]) -> u8 {
   d.text = text
   churn(&d)
-  return d.text[0] else 0  // says E019 "gave its memory back"
+  return d.text[0] else 0  // says E019 "This view outlives the memory released by `churn(&d)`"
 }
 
 // The same in a row, by a number that the function which is called does not know.
 export positional fn own_element(d: &Desk, text: [u8]) -> u8 {
   d.row[1] = text
   churn_at(&d, 1)
-  return d.row[1][0] else 0  // says E019 "gave its memory back"
+  return d.row[1][0] else 0  // says E019 "This view outlives the memory released by `churn_at(&d, 1)`"
 }
 
 // A view that is put there after the call is good.

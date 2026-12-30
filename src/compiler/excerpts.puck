@@ -4,6 +4,7 @@ module Excerpts
 import Arenas
 import Lists
 import Pages
+import Purposes
 import Said
 import Splices
 import Supplies
@@ -50,6 +51,7 @@ export struct Page { arena: Arenas.Arena room: Supplies.Supply text: Lists.List(
 /// Opens [p] with nothing on it. Returns `false` if the system gives no memory.
 export positional fn open(p: &Page, by: &Pages.System) -> bool {
   if not p.arena.open(by = &by, first = 1 << 24) { return false }
+  p.arena.count_as(u32(Purposes.Purpose.making))
   p.room.open(&p.arena.source)
   return true
 }
@@ -65,10 +67,13 @@ export positional fn write_steps(p: &Page, steps: u64, places: u32 in 0..=Texts.
   p.write(Texts.decimal_steps(steps, places, stack([u8; Texts.longest_number])))
 }
 
+// The least number that fills the five columns of a line's number.
+const fills_columns = 10000
+
 // The number of a line in five columns, with a bar behind it.
 positional fn write_line_number(p: &Page, line: u64) {
   p.write("\n")
-  var bound_of: u64 = 10000
+  var bound_of: u64 = fills_columns
   while bound_of > 1 and line < bound_of bound 5 {
     p.write(" ")
     bound_of /= 10
@@ -77,10 +82,13 @@ positional fn write_line_number(p: &Page, line: u64) {
   p.write(" | ")
 }
 
+// The least lead of a character of four bytes in UTF-8, which takes two UTF-16 units.
+const lead_of_four: u8 = 0xF0
+
 // How many UTF-16 units [text] has.
 positional fn units(text: [u8]) -> u64 {
   var n: u64 = 0
-  for c in text { if not Utf8.is_tail(c) { sat(n += if c >= 0xF0 then 2 else 1) } }
+  for c in text { if not Utf8.is_tail(c) { sat(n += if c >= lead_of_four then 2 else 1) } }
   return n
 }
 
@@ -91,7 +99,7 @@ positional fn byte_at(text: [u8], count: u64) -> u64 {
     let c = text[k]
     if Utf8.is_tail(c) { continue }
     if n >= count { return k }
-    sat(n += if c >= 0xF0 then 2 else 1)
+    n += if c >= lead_of_four then 2 else 1
   }
   return length(text)
 }
@@ -120,7 +128,7 @@ positional fn cut(p: &Page, line: [u8], from: u64) {
 // The unit from which a long line is shown, so that [column] can be seen.
 positional fn begin_of(count: u64, column: u64, length: u64) -> u64 {
   if count <= columns or sat(column + length) <= columns { return 0 }
-  return min(sat(column - columns / 3), sat(count - columns))
+  return min(sat(column - columns / 3), (count - columns))
 }
 
 /// Writes the first line of the bytes [start]..[end] and marks them.
@@ -137,7 +145,7 @@ export positional fn show_span(p: &Page, source: [u8], start: u32, end: u32) {
   cut(&p, text, from)
   p.write("\n      | ")
   let blanks = sat(sat(at.column - 1) - from)
-  for _ in 0..min(if from > 0 then sat(blanks + 1) else blanks, 2 * columns) { p.write(" ") }
+  for _ in 0..min(if from > 0 then (blanks + 1) else blanks, 2 * columns) { p.write(" ") }
   for _ in 0..min(marked, columns) { p.write("^") }
 }
 
@@ -226,7 +234,7 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
       shown += 1
     }
     is_first = false
-    sat(line += 1)
+    line += 1
     if n >= length(rest) { break }
     rest = rest[n + 1..]
   }

@@ -1,0 +1,14 @@
+// An edit holds the worlds of a file against their modules, also where one of those stands in another file and no module
+// names it. The check of this file alone does not have that one.
+// puckc change Lamp.bent "(k: u32, by: u32 = 2)" cases/edited-with/shade.puck
+module Lamp
+export state { light: u32 = 0 }
+fn bent(k: u32) -> u32 { return k / 2 }
+tick { light = bent(k = light) }
+world lamp {
+  rate 60
+  Lamp()
+  Shade(over = Lamp)  // says N004
+  export dark = Shade.dark
+  budget { cpu 64 KiB, gpu 0 }
+}

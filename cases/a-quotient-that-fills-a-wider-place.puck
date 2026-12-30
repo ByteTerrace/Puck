@@ -1,0 +1,173 @@
+/// A place takes the exact quotient, and only the final value has to fit ("Exact width" in spec/lang.md). So the least
+/// number by -1 goes where a wider type is due, and `0 - b / c` where the difference fits. It was refused with R003.
+module AQuotientThatFillsAWiderPlace
+
+fn whole_i8_i16(b: i8, c: i8 in ..=-1) -> i16 { return b / c }
+fn less_i8_i16(b: i8, c: i8 in ..=-1) -> i16 { return 1 - b / c }
+example {
+  whole_i8_i16(b = least(i8), c = -1) == -i16(least(i8))
+  whole_i8_i16(b = least(i8), c = -2) == 1i16 << (bits(i8) - 2)
+  whole_i8_i16(b = least(i8), c = least(i8)) == 1
+  whole_i8_i16(b = greatest(i8), c = -1) == least(i8) + 1
+  whole_i8_i16(b = 7, c = -2) == -3
+  less_i8_i16(b = least(i8), c = -1) == least(i8) + 1
+  less_i8_i16(b = -7, c = -2) == -2
+}
+
+fn whole_i8_i64(b: i8, c: i8 in ..=-1) -> i64 { return b / c }
+fn less_i8_i64(b: i8, c: i8 in ..=-1) -> i64 { return 1 - b / c }
+example {
+  whole_i8_i64(b = least(i8), c = -1) == -i64(least(i8))
+  whole_i8_i64(b = least(i8), c = -2) == 1i64 << (bits(i8) - 2)
+  whole_i8_i64(b = least(i8), c = least(i8)) == 1
+  whole_i8_i64(b = greatest(i8), c = -1) == least(i8) + 1
+  whole_i8_i64(b = 7, c = -2) == -3
+  less_i8_i64(b = least(i8), c = -1) == least(i8) + 1
+  less_i8_i64(b = -7, c = -2) == -2
+}
+
+fn whole_i16_i32(b: i16, c: i16 in ..=-1) -> i32 { return b / c }
+fn less_i16_i32(b: i16, c: i16 in ..=-1) -> i32 { return 1 - b / c }
+example {
+  whole_i16_i32(b = least(i16), c = -1) == -i32(least(i16))
+  whole_i16_i32(b = least(i16), c = -2) == 1i32 << (bits(i16) - 2)
+  whole_i16_i32(b = least(i16), c = least(i16)) == 1
+  whole_i16_i32(b = greatest(i16), c = -1) == least(i16) + 1
+  whole_i16_i32(b = 7, c = -2) == -3
+  less_i16_i32(b = least(i16), c = -1) == least(i16) + 1
+  less_i16_i32(b = -7, c = -2) == -2
+}
+
+fn whole_i32_i64(b: i32, c: i32 in ..=-1) -> i64 { return b / c }
+fn less_i32_i64(b: i32, c: i32 in ..=-1) -> i64 { return 1 - b / c }
+example {
+  whole_i32_i64(b = least(i32), c = -1) == -i64(least(i32))
+  whole_i32_i64(b = least(i32), c = -2) == 1i64 << (bits(i32) - 2)
+  whole_i32_i64(b = least(i32), c = least(i32)) == 1
+  whole_i32_i64(b = greatest(i32), c = -1) == least(i32) + 1
+  whole_i32_i64(b = 7, c = -2) == -3
+  less_i32_i64(b = least(i32), c = -1) == least(i32) + 1
+  less_i32_i64(b = -7, c = -2) == -2
+}
+
+fn whole_i64_i128(b: i64, c: i64 in ..=-1) -> i128 { return b / c }
+fn less_i64_i128(b: i64, c: i64 in ..=-1) -> i128 { return 1 - b / c }
+example {
+  whole_i64_i128(b = least(i64), c = -1) == -i128(least(i64))
+  whole_i64_i128(b = least(i64), c = -2) == 1i128 << (bits(i64) - 2)
+  whole_i64_i128(b = least(i64), c = least(i64)) == 1
+  whole_i64_i128(b = greatest(i64), c = -1) == least(i64) + 1
+  whole_i64_i128(b = 7, c = -2) == -3
+  less_i64_i128(b = least(i64), c = -1) == least(i64) + 1
+  less_i64_i128(b = -7, c = -2) == -2
+}
+
+fn whole_i128_i256(b: i128, c: i128 in ..=-1) -> i256 { return b / c }
+fn less_i128_i256(b: i128, c: i128 in ..=-1) -> i256 { return 1 - b / c }
+example {
+  whole_i128_i256(b = least(i128), c = -1) == -i256(least(i128))
+  whole_i128_i256(b = least(i128), c = -2) == 1i256 << (bits(i128) - 2)
+  whole_i128_i256(b = least(i128), c = least(i128)) == 1
+  whole_i128_i256(b = greatest(i128), c = -1) == least(i128) + 1
+  whole_i128_i256(b = 7, c = -2) == -3
+  less_i128_i256(b = least(i128), c = -1) == least(i128) + 1
+  less_i128_i256(b = -7, c = -2) == -2
+}
+
+fn whole_i32_i256(b: i32, c: i32 in ..=-1) -> i256 { return b / c }
+fn less_i32_i256(b: i32, c: i32 in ..=-1) -> i256 { return 1 - b / c }
+example {
+  whole_i32_i256(b = least(i32), c = -1) == -i256(least(i32))
+  whole_i32_i256(b = least(i32), c = -2) == 1i256 << (bits(i32) - 2)
+  whole_i32_i256(b = least(i32), c = least(i32)) == 1
+  whole_i32_i256(b = greatest(i32), c = -1) == least(i32) + 1
+  whole_i32_i256(b = 7, c = -2) == -3
+  less_i32_i256(b = least(i32), c = -1) == least(i32) + 1
+  less_i32_i256(b = -7, c = -2) == -2
+}
+
+fn whole_i8_u8(b: i8 in ..=0, c: i8 in ..=-1) -> u8 { return b / c }
+fn less_i8(b: i8 in ..=0, c: i8 in ..=-1) -> i8 { return 0 - b / c }
+fn cut_i8(b: i8, c: i8 in ..=-1) -> i8 { return wrap(b / c) }
+example {
+  whole_i8_u8(b = least(i8), c = -1) == 1u8 << (bits(i8) - 1)
+  whole_i8_u8(b = least(i8), c = -2) == 1u8 << (bits(i8) - 2)
+  less_i8(b = least(i8), c = -1) == least(i8)
+  less_i8(b = -7, c = -2) == -3
+  cut_i8(b = least(i8), c = -1) == least(i8)
+  cut_i8(b = 7, c = -2) == -3
+}
+
+fn whole_i16_u16(b: i16 in ..=0, c: i16 in ..=-1) -> u16 { return b / c }
+fn less_i16(b: i16 in ..=0, c: i16 in ..=-1) -> i16 { return 0 - b / c }
+fn cut_i16(b: i16, c: i16 in ..=-1) -> i16 { return wrap(b / c) }
+example {
+  whole_i16_u16(b = least(i16), c = -1) == 1u16 << (bits(i16) - 1)
+  whole_i16_u16(b = least(i16), c = -2) == 1u16 << (bits(i16) - 2)
+  less_i16(b = least(i16), c = -1) == least(i16)
+  less_i16(b = -7, c = -2) == -3
+  cut_i16(b = least(i16), c = -1) == least(i16)
+  cut_i16(b = 7, c = -2) == -3
+}
+
+fn whole_i32_u32(b: i32 in ..=0, c: i32 in ..=-1) -> u32 { return b / c }
+fn less_i32(b: i32 in ..=0, c: i32 in ..=-1) -> i32 { return 0 - b / c }
+fn cut_i32(b: i32, c: i32 in ..=-1) -> i32 { return wrap(b / c) }
+example {
+  whole_i32_u32(b = least(i32), c = -1) == 1u32 << (bits(i32) - 1)
+  whole_i32_u32(b = least(i32), c = -2) == 1u32 << (bits(i32) - 2)
+  less_i32(b = least(i32), c = -1) == least(i32)
+  less_i32(b = -7, c = -2) == -3
+  cut_i32(b = least(i32), c = -1) == least(i32)
+  cut_i32(b = 7, c = -2) == -3
+}
+
+fn whole_i64_u64(b: i64 in ..=0, c: i64 in ..=-1) -> u64 { return b / c }
+fn less_i64(b: i64 in ..=0, c: i64 in ..=-1) -> i64 { return 0 - b / c }
+fn cut_i64(b: i64, c: i64 in ..=-1) -> i64 { return wrap(b / c) }
+example {
+  whole_i64_u64(b = least(i64), c = -1) == 1u64 << (bits(i64) - 1)
+  whole_i64_u64(b = least(i64), c = -2) == 1u64 << (bits(i64) - 2)
+  less_i64(b = least(i64), c = -1) == least(i64)
+  less_i64(b = -7, c = -2) == -3
+  cut_i64(b = least(i64), c = -1) == least(i64)
+  cut_i64(b = 7, c = -2) == -3
+}
+
+fn whole_i128_u128(b: i128 in ..=0, c: i128 in ..=-1) -> u128 { return b / c }
+fn less_i128(b: i128 in ..=0, c: i128 in ..=-1) -> i128 { return 0 - b / c }
+fn cut_i128(b: i128, c: i128 in ..=-1) -> i128 { return wrap(b / c) }
+example {
+  whole_i128_u128(b = least(i128), c = -1) == 1u128 << (bits(i128) - 1)
+  whole_i128_u128(b = least(i128), c = -2) == 1u128 << (bits(i128) - 2)
+  less_i128(b = least(i128), c = -1) == least(i128)
+  less_i128(b = -7, c = -2) == -3
+  cut_i128(b = least(i128), c = -1) == least(i128)
+  cut_i128(b = 7, c = -2) == -3
+}
+
+fn whole_i256_u256(b: i256 in ..=0, c: i256 in ..=-1) -> u256 { return b / c }
+fn less_i256(b: i256 in ..=0, c: i256 in ..=-1) -> i256 { return 0 - b / c }
+fn cut_i256(b: i256, c: i256 in ..=-1) -> i256 { return wrap(b / c) }
+example {
+  whole_i256_u256(b = least(i256), c = -1) == 1u256 << (bits(i256) - 1)
+  whole_i256_u256(b = least(i256), c = -2) == 1u256 << (bits(i256) - 2)
+  less_i256(b = least(i256), c = -1) == least(i256)
+  less_i256(b = -7, c = -2) == -3
+  cut_i256(b = least(i256), c = -1) == least(i256)
+  cut_i256(b = 7, c = -2) == -3
+}
+
+// Other places than what a function gives.
+struct Kept { at: i64 }
+fn of(a: i64) -> i64 { return a }
+fn in_places(b: i32, c: i32 in ..=-1, due: i64) -> bool {
+  let named: i64 = b / c
+  var changed: i64 = 0
+  changed = b / c
+  let kept = Kept(at = b / c)
+  let row = stack([0i64])
+  row[0] = b / c
+  return named == due and changed == due and kept.at == due and row[0] == due and of(a = b / c) == due
+}
+example { in_places(b = least(i32), c = -1, due = 2147483648) }

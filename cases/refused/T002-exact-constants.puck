@@ -5,5 +5,5 @@ fn all() -> u32 {
   return page * page  // says T002 "outside the range of `u32`"
 }
 fn below(v: u32) -> u32 {
-  return min(v, page - 65537)  // says T002 "outside the range of `u32`"
+  return min(v, page - 65537)  // says R001 "`min(v, page - 65537)` may fall outside the range of `u32`"
 }

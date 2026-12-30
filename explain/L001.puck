@@ -1,2 +1,5 @@
 module Odd
-fn f(a: u8, b: u8) -> bool { return a # b } // says L001
+fn f(a: u8, b: u8) -> bool {
+  let same = a == b #  // says L001
+  return same
+}

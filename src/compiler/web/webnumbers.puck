@@ -8,6 +8,18 @@ import WebRules
 
 const least_fixed: i64 = -greatest(i64)
 
+// The bits below the point of a `unit64`, and by how many these are more than those of a `fixed64`.
+const unit_fraction: i64 = Kinds.fraction(of = .unit64)
+const fraction_apart: i64 = unit_fraction - Kinds.fraction(of = .fixed64)
+
+// A `float32` has its exponent above 23 bits, and counts it from 127.
+const real_bias = 127
+const real_mantissa_bits = 23
+
+// The bits of the `float32` 32767.0, the greatest `snorm16`, and of -1.0.
+const snorm16_most: u32 = 0x46FFFE00
+const minus_one_real = 0xBF800000
+
 // The instruction for a step on numbers of 32 and 64 bits and on a `float32`, and that for whole numbers with a sign
 // where it is another one. `unreachable` is none.
 positional struct Plain {
@@ -103,10 +115,10 @@ export positional fn sum(
   let stops = step.mode == .saturate or (fixed and step.mode == .proved)
   let own = (w.value_type(w.operand(step, 0))).kind
   if fixed and step.op == .multiply {
-    let shift = i64(if own != other then 62 else i64(kind.fraction()))
+    let shift = i64(if own != other then unit_fraction else i64(kind.fraction()))
     let is_known = x.low.known or y.low.known
     let factor = if x.low.known then x.low.number else y.low.number
-    if is_known and factor != 0 and factor < 1 << 63 and factor & sat(factor - 1) == 0 {
+    if is_known and factor != 0 and factor < 1 << 63 and factor & (factor - 1) == 0 {
       // Times a power of two.
       let more = i64(tzcnt(factor)) - shift
       w.get_long(if x.low.known then y.low else x.low, if x.low.known then other else own)
@@ -117,7 +129,7 @@ export positional fn sum(
     }
     w.get_long(x.low, own)
     w.get_long(y.low, other)
-    w.long(if own != other then 62 else i64(kind.fraction()))
+    w.long(if own != other then unit_fraction else i64(kind.fraction()))
     w.help("mul_round")
     if kind == .fixed32 { hold(&w, kind) } else { above_least(&w, kind) }
     return
@@ -251,13 +263,7 @@ export positional fn choose(w: &WebDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: W
 }
 
 /// [x] if [holds], else [y].
-export positional fn pick(
-  w: &WebDesk.Work,
-  kind: Kinds.Kind,
-  x: WebDesk.Lane,
-  y: WebDesk.Lane,
-  holds: WebDesk.Slot,
-) {
+export positional fn pick(w: &WebDesk.Work, kind: Kinds.Kind, x: WebDesk.Lane, y: WebDesk.Lane, holds: WebDesk.Slot) {
   w.get(x.low)
   w.get(y.low)
   w.get(holds)
@@ -484,10 +490,10 @@ export positional fn convert(w: &WebDesk.Work, op: Pir.Op, from: Kinds.Kind, to:
     if from == .snorm16 {
       w.help("unfold")
     } else if from == .unit64 {
-      w.long(46)
+      w.long(fraction_apart)
       w.help("near")
     } else if to == .unit64 {
-      w.long(46)
+      w.long(fraction_apart)
       w.help("raise_s")
     }
     if to == .fixed32 { hold(&w, to) }
@@ -552,14 +558,14 @@ positional fn to_real(w: &WebDesk.Work, from: Kinds.Kind, x: WebDesk.Lane) {
       else if from.has_sign() then .f32_convert_i64_s
       else .f32_convert_i64_u)
   if from.is_fixed() {
-    w.real(sat(127 - from.fraction()) << 23)
+    w.real((real_bias - from.fraction()) << real_mantissa_bits)
     w.op(.f32_mul)
   } else if from == .snorm16 {
-    w.real(0x46FFFE00)
+    w.real(snorm16_most)
     w.op(.f32_div)
     // Not below -1.
     let made = w.scratch(.f32)
-    let end = WebDesk.Slot(type = .f32, known = true, number = 0xBF800000)
+    let end = WebDesk.Slot(type = .f32, known = true, number = minus_one_real)
     w.set(made)
     w.get(made)
     w.get(end)

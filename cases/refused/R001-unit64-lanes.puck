@@ -2,7 +2,7 @@
 // A lane of a formula is one of numbers, and a name without a type takes it no more than that.
 module Main
 fn lane(a: fixed64, v: unit64x2) -> fixed64 {
-  let s = (v * 3).x  // says R001 placeholder "For the whole number write `(fixed64(v) * 3).x`"
+  let s = (v * 3).x  // says R001 placeholder "`(v * 3).x` may fall outside `unit64`"
   return a * s
 }
 fn index(a: fixed64, v: unit64x2, n: u32 in 0..2) -> fixed64 {
@@ -11,6 +11,6 @@ fn index(a: fixed64, v: unit64x2, n: u32 in 0..2) -> fixed64 {
   return a * s
 }
 fn opposite(a: fixed64, v: unit64x2) -> fixed64 {
-  let s = (-v).x  // says R001 placeholder "Cannot prove that `(-v).x` fits `unit64`"
+  let s = (-v).x  // says R001 placeholder "`(-v).x` may fall outside `unit64`"
   return a * s
 }

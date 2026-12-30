@@ -1,0 +1,363 @@
+/// The constant tables of the program: the bytes of texts, the numbers of constants and of their columns, and the names
+/// of cells. Each has one table however often it is read.
+///
+/// A table that there is already is found by its hash.
+module ConstantTables
+import Edges
+import Growable
+import Indexes
+import Kinds
+import Lists
+import Modules
+import Output
+import Pir
+import Supplies
+import Types
+import Views
+
+const nowhere: u32 = greatest(u32)
+
+/// The table of a constant, or of one of its columns, that has code by now.
+export struct Tabled { home: u32 = 0 constant: u32 = 0 column: u32 = 0 symbol: u32 = 0 }
+
+/// The bytes of a run as a table.
+export struct Written { run: u32 = 0 symbol: u32 = 0 }
+
+export struct Tables {
+  numbers: Lists.List(Tabled)
+  numbers_index: Indexes.Index
+  texts: Lists.List(Written)
+  texts_index: Indexes.Index
+}
+
+/// In the place of a run: what is said where a check fails that was to be proved, and so has no words of its own.
+export const unproved: u32 = greatest(u32)
+
+/// The table of the bytes of the run [run]. Two programs give it one name, which its bytes say.
+export positional fn text_table(t: &Tables, o: &Output.Output, run: u32) -> u32 {
+  if let at = t.texts_index.find(
+    hash = (seed) { hash(run, seed) },
+    same = (n) { (t.texts.get(n) else Written()).run == run },
+  ) {
+    return (t.texts.get(at) else Written()).symbol
+  }
+  let bytes: [u8] = if run == unproved then "a check of the compiler does not hold" else o.text(run)
+  let name = stack(Lists.List(u8))
+  o.now.push_all(&name, "'text")
+  o.digits(bytes, &name)
+  let made = o.symbol(name.used())
+  bytes_table(&o, made, bytes)
+  let next: u32 in 0..=Indexes.most = t.texts.count else { return made }
+  o.room.push(&t.texts, Written(run = run, symbol = made))
+  let _ = Growable.find_or_insert(
+    into = &t.texts_index,
+    hash = (seed) { hash(run, seed) },
+    number = next,
+    same = (n) { (t.texts.get(n) else Written()).run == run },
+    from = &o.room.from,
+  )
+  return made
+}
+
+positional fn bytes_table(o: &Output.Output, name: u32, bytes: [u8]) {
+  let at = o.m.data.count
+  o.room.push_all(&o.m.data, bytes)
+  // A table has one number at least.
+  if length(bytes) == 0 { o.room.push(&o.m.data, 0) }
+  o.room.push(
+    &o.m.tables,
+    Pir.Table(
+      name = name,
+      type = Pir.single(kind = .u8),
+      count = max(u32(min(length(bytes), greatest(u32))), 1),
+      at = at,
+    ),
+  )
+}
+
+/// The table of the constant [at] of the module [home]: all of it for a [column] of 0, for [nowhere] the bytes to which
+/// the addresses in it lead, and else what lies at the byte `column - 1` of each element, as numbers of [type].
+export positional fn table(t: &Tables, o: &Output.Output, home: u32, at: u32, column: u32, type: Pir.Type) -> u32 {
+  let m = &(o.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
+  let own = m.constants.get(at) else { return 0 }
+  if own.there != nowhere {
+    let there = first_position(for one in o.others where one.own == own.home or one.name == own.home) else { return 0 }
+    return table_of(&t, &o, u32(there), own.there, column, type)
+  }
+  return table_of(&t, &o, home, at, column, type)
+}
+
+positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column: u32, type: Pir.Type) -> u32 {
+  let key = Tabled(home = home, constant = at, column = column)
+  if let had = t.numbers_index.find(
+    hash = (seed) { hash(column, hash(at, hash(home, seed))) },
+    same = (n) { is_of(t.numbers.get(n) else Tabled(), key) },
+  ) {
+    return (t.numbers.get(had) else Tabled()).symbol
+  }
+  let m = &(o.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
+  let own = m.constants.get(at) else { return 0 }
+  let types = &o.types[0] else { return 0 }
+  let name = stack(Lists.List(u8))
+  if home != o.root {
+    o.now.push_all(&name, o.text(o.name_of(home)))
+    o.now.push_all(&name, ".")
+  }
+  o.now.push_all(&name, o.text(own.name))
+  if own.name == 0 {
+    o.now.push_all(&name, "'const")
+    o.now.push_number(&name, at)
+  }
+  if column == nowhere {
+    o.now.push_all(&name, "'text")
+  } else if column > 0 {
+    o.now.push_all(&name, "'")
+    o.now.push_number(&name, column - 1)
+  }
+  let made = o.symbol(name.used())
+  notes(&t, &o, Tabled(home = home, constant = at, column = column, symbol = made))
+  let numbers = own.numbers.view(m.numbers.used()) else []
+  // All of an array of numbers is its numbers, and so is an element of rows that are arrays.
+  var cell = own.type
+  while types.row(cell).is.form == .array bound Types.most_deep { cell = types.row(cell).is.of }
+  let first = o.m.data.count
+  if column == 0 {
+    // All of it as it lies in memory: each element is numbers of one kind.
+    let kind = types.row(cell).is.kind
+    for number in numbers { put_number(&o, kind, number) }
+    let cells = cells_of(kind)
+    o.room.push(
+      &o.m.tables,
+      Pir.Table(
+        name = made,
+        type = Pir.single(kind = cells.kind),
+        count = u32(clamp((length(numbers) * cells.each), 1, greatest(u32))),
+        at = first,
+      ),
+    )
+    return made
+  }
+  // The elements as they would lie in memory, where each address is where among the bytes of the table it leads.
+  let width = max(numbers_in(&types, cell), 1)
+  let count = u32(min(length(numbers) / width, greatest(u32)))
+  let size = types.row(cell).bytes
+  let image: &[u8] = o.now.zeros(u64(count) * size)
+  if length(image) != u64(count) * size { return made }
+  let addresses = stack(Lists.List(u32))
+  for row in 0..count {
+    let _ = lays(&types, cell, numbers, sat(u64(row) * width), &image, sat(row * size), row, &addresses, &o.now)
+  }
+  let bytes = stack(Lists.List(u8))
+  for k in 0..addresses.count {
+    let slot = addresses.get(k) else 0
+    let number = number_at(image, slot, .i64)
+    puts(&image, slot, 8, Edges.of(placed(&o, home, number, &bytes)))
+  }
+  if column == nowhere {
+    bytes_table(&o, made, bytes.used())
+    return made
+  }
+  for row in 0..count {
+    let from = u64(row) * size + (column - 1)
+    for k in 0..type.kind.bytes() { o.room.push(&o.m.data, image[(from + k)] else 0) }
+  }
+  o.room.push(
+    &o.m.tables,
+    Pir.Table(name = made, type = Pir.single(kind = type.kind), count = max(count, 1), at = first),
+  )
+  return made
+}
+
+// ---- How known numbers lie in memory
+
+/// The number that says that a value of the enum [type] is its variant [nth].
+export positional fn number_of_variant(t: &Types.Table, type: u32, nth: u32) -> Edges.End {
+  let is = t.row(type).is
+  let part = t.parts(is.parts)[nth] else Types.Part()
+  return if is.marks & .numbered == .none then Edges.of(nth) else Types.number_of(.i256, t.run(part.number))
+}
+
+/// How many numbers a value of [type] is made of: one for each lane of each of its atoms.
+export positional fn numbers_in(t: &Types.Table, type: u32) -> u64 {
+  var all: u64 = 0
+  for one in t.atoms(type) { all = (all + max(t.row(one).is.lanes, 1)) }
+  return all
+}
+
+/// Writes into [image], which is zeros, at [at] the value of [type] whose numbers begin at [from] of [numbers], and
+/// returns where those of the next value begin. Of an enum they are its tag and the numbers of EVERY variant, and only
+/// those of the one that the tag says are written: the variants lie in one place. Where an address lies, its number is
+/// written in 8 bytes and the byte is put behind [addresses]. An [entry] that is not [nowhere] is what stands where a
+/// function is called.
+export positional fn lays(
+  t: &Types.Table,
+  type: u32,
+  numbers: [Edges.End],
+  from: u64,
+  image: &[u8],
+  at: u32,
+  entry: u32,
+  addresses: &Lists.List(u32),
+  room: &Supplies.Supply,
+) -> u64 depth Types.most_deep + 1 bound 1 << 20 {
+  if type == 0 { return from }
+  let row = t.row(type)
+  let is = row.is
+  var next = from
+  if is.form == .record {
+    let parts = t.parts(is.parts)
+    let offsets = t.types(row.offsets)
+    for k in 0..length(parts) {
+      let there = sat(at + (offsets[k] else 0))
+      next = lays(&t, parts[k].type, numbers, next, &image, there, entry, &addresses, &room)
+    }
+    return next
+  }
+  if is.form == .choice and row.traits & .holds != .none {
+    let tag = numbers[min(next, greatest(u32))] else Edges.End()
+    next = sat(next + 1)
+    puts(&image, at, 1, tag)
+    let parts = t.parts(is.parts)
+    for k in 0..u32(min(length(parts), greatest(u32))) {
+      let held = parts[k].type
+      if held == 0 { continue }
+      if number_of_variant(&t, type, k) != tag {
+        next = sat(next + numbers_in(&t, held))
+        continue
+      }
+      next = lays(&t, held, numbers, next, &image, sat(at + row.room), entry, &addresses, &room)
+    }
+    return next
+  }
+  if row.none != none {
+    // For each `?` whether something is there, and then what is there, make one: the value itself, or the pattern of
+    // `none` of the outermost `?` that has nothing.
+    var of = type
+    var empty: u128? = none
+    var layers: u64 = 0
+    for _ in 0..Types.most_deep {
+      let one = t.row(of)
+      if one.is.form != .maybe { break }
+      let flag = numbers[min(sat(next + layers), greatest(u32))] else Edges.End()
+      if empty == none and flag == Edges.End() { empty = one.none }
+      layers = sat(layers + 1)
+      of = one.is.of
+    }
+    let value = numbers[min(sat(next + layers), greatest(u32))] else Edges.End()
+    let made = if empty == none then value else Edges.of(i256(empty else 0))
+    puts(&image, at, min(row.bytes, 16), made)
+    return sat(next + numbers_in(&t, type))
+  }
+  if is.form == .maybe {
+    let flag = numbers[min(next, greatest(u32))] else Edges.End()
+    next = sat(next + 1)
+    puts(&image, at, 1, flag)
+    // What is not there is zeros.
+    if flag == Edges.End() { return sat(next + numbers_in(&t, is.of)) }
+    return lays(&t, is.of, numbers, next, &image, sat(at + row.room), entry, &addresses, &room)
+  }
+  if is.form == .view {
+    let atoms = t.atoms(type)
+    for k in 0..u32(min(length(atoms), 2)) {
+      next = lays(&t, atoms[k], numbers, next, &image, sat(at + 8 * k), entry, &addresses, &room)
+    }
+    return next
+  }
+  let is_address = is.form == .reference or is.form == .owner
+  if is_address { room.push(&addresses, at) }
+  let kind: Kinds.Kind = if is_address then .u64
+      else if is.form == .tag then .u8
+      else if is.form == .entry or is.form == .measure then .u32
+      else is.kind
+  let size = kind.bytes()
+  for lane in 0..max(u32(is.lanes), 1) {
+    var number = numbers[min(next, greatest(u32))] else Edges.End()
+    if is.form == .entry and entry != nowhere { number = Edges.of(entry) }
+    puts(&image, sat(at + lane * size), size, number)
+    next = sat(next + 1)
+  }
+  return next
+}
+
+// The low [size] bytes of [number] at [at] of [image].
+positional fn puts(image: &[u8], at: u32, size: u32, number: Edges.End) {
+  let bits = number.bits()
+  for k in 0..min(size, 32) {
+    let to = u64(at) + k
+    if to >= length(image) { return }
+    image[to] = wrap(u8(bits >> (8 * k)))
+  }
+}
+
+/// The number of [kind] that lies at [at] of [image].
+export positional fn number_at(image: [u8], at: u32, kind: Kinds.Kind) -> Edges.End {
+  let size = min(max(kind.bytes(), 1), 32)
+  var bits = Views.read_number(image, at, size, 0u256)
+  if kind.is_signed() and size < 32 and (bits >> (8 * size - 1)) & 1 != 0 {
+    bits = bits | (greatest(u256) << (8 * size))
+  }
+  return Edges.of(wrap(i256(bits)))
+}
+
+// PIR has no table of numbers of 256 bits: each is four words there, the lowest first.
+struct Cells { kind: Kinds.Kind = .u64 each: u32 = 1 }
+
+positional fn cells_of(kind: Kinds.Kind) -> Cells {
+  return if kind.bytes() == 32 then Cells(kind = .u64, each = 4) else Cells(kind = kind, each = 1)
+}
+
+positional fn is_of(one: Tabled, key: Tabled) -> bool {
+  return one.home == key.home and one.constant == key.constant and one.column == key.column
+}
+
+positional fn notes(t: &Tables, o: &Output.Output, one: Tabled) {
+  let next: u32 in 0..=Indexes.most = t.numbers.count else { return }
+  o.room.push(&t.numbers, one)
+  let _ = Growable.find_or_insert(
+    into = &t.numbers_index,
+    hash = (seed) { hash(one.column, hash(one.constant, hash(one.home, seed))) },
+    number = next,
+    same = (n) { is_of(t.numbers.get(n) else Tabled(), one) },
+    from = &o.room.from,
+  )
+}
+
+// Puts the number [number] of [kind] behind the bytes of the tables.
+positional fn put_number(o: &Output.Output, kind: Kinds.Kind, number: Edges.End) {
+  let bits = number.bits()
+  for k in 0..max(kind.bytes(), 1) { o.room.push(&o.m.data, wrap(u8(bits >> (8 * k)))) }
+}
+
+// Puts what the address [number] in a constant leads to behind [to], and returns where that begins.
+positional fn placed(o: &Output.Output, home: u32, number: Edges.End, to: &Lists.List(u8)) -> u32 {
+  let at = to.count
+  let near = number.near()
+  if near > 0 {
+    o.now.push_all(&to, o.text(u32(clamp(near, 0, greatest(u32)))))
+    return at
+  }
+  if near == 0 { return at }
+  let m = &(o.others[home] else Modules.Shown(name = 0)).module[0] else { return at }
+  let own = m.constants.get(-1 - clamp(near, -greatest(u32), -1)) else { return at }
+  let types = &o.types[0] else { return at }
+  while to.count % 16 != 0 bound 16 { o.now.push(&to, 0) }
+  let from = to.count
+  let kind = types.row(types.atoms(own.type)[0] else 0).is.kind
+  for one in (own.numbers.view(m.numbers.used()) else []) {
+    let bits = one.bits()
+    for k in 0..max(kind.bytes(), 1) { o.now.push(&to, wrap(u8(bits >> (8 * k)))) }
+  }
+  return from
+}
+
+/// The name of the cell that the module [home] calls [name].
+export positional fn cell(o: &Output.Output, home: u32, name: u32) -> u32 {
+  let to = stack(Lists.List(u8))
+  o.now.push_all(&to, o.text(o.name_of(home)))
+  o.now.push_all(&to, ".")
+  o.now.push_all(&to, o.text(name))
+  let made = o.symbol(to.used())
+  // A module has a handful of cells.
+  if not any(for had in o.m.cells.used() { had == made }) { o.room.push(&o.m.cells, made) }
+  return made
+}

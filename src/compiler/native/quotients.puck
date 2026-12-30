@@ -1,0 +1,165 @@
+/// How a whole number is divided by a constant without a division: the least work that gives the quotient of each
+/// number that the dividend can be.
+///
+/// With `m = floor(2^n / c) + 1` the product `x * m` is `x * 2^n / c` and `x * (m * c - 2^n) / c` more. So its bits
+/// from `n` on are the quotient of an `x` from 0 to `high` if `high * (m * c - 2^n) < 2^n`, and one less than the
+/// quotient of a number below 0 that is at least `-below` if `below * (m * c - 2^n) <= 2^n` (Granlund and Montgomery,
+/// Division by Invariant Integers using Multiplication, 1994). The fewer numbers there are, the smaller is the least
+/// `m`, and with it the product: of a dividend in a few bits it fits one word.
+module Quotients
+import Bits
+
+/// The most bits of a number whose square root in an `f64` says the whole number nearest to the root, and the one below
+/// it. The square of x + 1 / 2 is 1 / 4 from every whole number, so the root of one below 2^50 lies more than 2^-28
+/// from x + 1 / 2, and further from the next whole number above it. The `f64` of a root below 2^25 is at most 2^-29
+/// off.
+export const exact_root_bits = 50
+
+/// The most bits of a number for which the whole part of that root is the nearest whole number or one less. The number
+/// and its root lose less than one part in 2^52 each, together less than 1 / 4 of 1 in a root of 50 bits.
+export const near_root_bits = 100
+
+/// From this number on the whole number nearest to the root is 2^63 - 1 or more: the square of that is this number
+/// and 1. The upper word alone says whether a number is less.
+export const past_word_root: u128 = (1 << 126) - (1 << 64)
+
+const word_most: u64 = greatest(u64)
+const signed_most: u64 = 0x7FFFFFFFFFFFFFFF
+
+/// What gives the quotient.
+export enum Way: u8 {
+  nothing = 0          /// It is 0.
+  itself = 1           /// It is the dividend.
+  shift = 2            /// Its bits from [Plan.shift] on, of one below 0 with `c - 1` added first.
+  /// The product with [Plan.factor], which fits a word, from bit [Plan.shift] on, and 1 more for a dividend below 0.
+  product = 3
+  /// The upper word of the product with [Plan.factor] from bit [Plan.shift] on, and 1 more for a dividend below 0. The
+  /// lowest [Plan.before] bits of the dividend go first.
+  upper = 4
+  /// The same with a factor of 2^64 more, for a dividend without a sign.
+  mean = 5
+}
+
+export struct Plan { way: Way = .nothing before: u32 in 0..64 = 0 factor: u64 = 0 shift: u32 in 0..64 = 0 }
+
+struct Factor { factor: u64 shift: u32 in 0..128 }
+
+// The least `m` for a dividend from `-below` to [high], with its `n`, or `none` where it has more than 64 bits. [c] is no
+// power of two.
+positional fn least_factor(c: u64 in 1.., high: u64, below: u64) -> Factor? {
+  let first = 63 - lzcnt(c)
+  // The `m` for the greatest power of two below [c], and how much `m * c` is more than that.
+  var factor: u64 = 1
+  var over: u64 = wrap(c - (1u64 << first))
+  for n in first..128 {
+    let scale = 1u128 << n
+    if u128(over) * high < scale and u128(over) * below <= scale { return Factor(factor = factor, shift = n) }
+    // Twice as many need twice the factor, or one less.
+    let less = sat(c - over)
+    let is_less = over > less
+    if factor >> 63 != 0 and not (is_less and factor == 1 << 63) { return none }
+    factor = wrap(factor * 2 - (if is_less then 1 else 0))
+    over = if is_less then over - less else wrap(over * 2)
+  }
+  return none
+}
+
+// The plan of the factor [found] for dividends of at most [most], of which the lowest [before] bits go first.
+positional fn by_factor(found: Factor, most: u64, below: u64, before: u32 in 0..64) -> Plan {
+  let factor = found.factor
+  let n = found.shift
+  let fits: u64 = if below == 0 then word_most else signed_most
+  if u128(factor) * most <= fits { return Plan(way = .product, before = before, factor = factor, shift = min(n, 63)) }
+  if n >= 64 { return Plan(way = .upper, before = before, factor = factor, shift = n - 64) }
+  // The same product further up, whose bits from 64 on are a word of their own.
+  return Plan(way = .upper, before = before, factor = wrap(factor << ((64 - n) & 63)))
+}
+
+/// How the dividends from `-below` to [high] are divided by [c].
+export positional fn plan(c: u64 in 1.., high: u64, below: u64) -> Plan {
+  let most = max(high, below)
+  if c > most { return Plan(way = .nothing) }
+  if c == 1 { return Plan(way = .itself) }
+  if Bits.is_power_of_two(x = c) { return Plan(way = .shift, shift = u32(tzcnt(c))) }
+  if let found = least_factor(c, high, below) { return by_factor(found, most, below, 0) }
+  // Without its zeros at the end [c] divides a dividend without as many of its lowest bits, which leaves room.
+  let zeros = u32(tzcnt(c)) & 63
+  if zeros > 0 and below == 0 {
+    if let found = least_factor(max(c >> zeros, 1), high >> zeros, 0) {
+      return by_factor(found, high >> zeros, 0, zeros)
+    }
+  }
+  // Where the factor `floor(2^(64 + n) / c) + 1` has 65 bits, `n` is the place of the top bit of [c].
+  let log = u32(63 - lzcnt(c)) & 63
+  let whole: u64 = wrap(u64((1u128 << (64 + log)) / c))
+  return Plan(way = .mean, factor = wrap(whole * 2 + 1), shift = log)
+}
+
+// The quotient that [how] gives of [x], or `none` where a product does not fit the word that it is made in.
+positional fn followed(how: Plan, c: u64 in 1.., x: i128 in -(1i128 << 63)..1i128 << 64) -> i128? {
+  let from = x >> how.before
+  let one: i128 = if x < 0 then 1 else 0
+  let made = i256(from) * how.factor
+  return match how.way {
+    nothing { 0 }
+    itself { x }
+    shift { (if x < 0 then x + (c - 1) else x) >> how.shift }
+    product {
+      if x < 0 and made < -(1i256 << 63) { return none }
+      if made >= 1i256 << 64 { return none }
+      wrap(i128(made >> how.shift)) + one
+    }
+    upper { wrap(i128(made >> (64 + how.shift))) + one }
+    mean { wrap(i128((made + (i256(from) << 64)) >> (65 + how.shift))) }
+  }
+}
+
+example {
+  // Of 1 to 3 the third takes a product of a few bits.
+  plan(3, 3, 0) == Plan(way = .product, factor = 3, shift = 3)
+  plan(3, 0xFFFFFFFF, 0) == Plan(way = .product, factor = 0xAAAAAAAB, shift = 33)
+  plan(3, 0x7FFFFFFF, 0x80000000) == Plan(way = .product, factor = 0x2AAAAAAB, shift = 31)
+  plan(7, word_most, 0) == Plan(way = .mean, factor = 0x2492492492492493, shift = 2)
+  plan(14, word_most, 0) == Plan(way = .upper, before = 1, factor = 0x4924924924924925, shift = 1)
+}
+
+// Any dividend that a plan is for, and the ends of these, beside any constant.
+property(c: u64 in 1.., high: u64, below: u64 in 0..=1 << 63, x: u64) {
+  let is_below = below > 0
+  let top = if is_below then min(high, signed_most) else high
+  let how = plan(c, top, below)
+  let one = min(x, top)
+  // The first and the last number of a quotient are where a factor that is too small or too great goes wrong.
+  let last = one - one % c
+  let others = stack([u64; 5])
+  others[0] = top
+  others[1] = one
+  others[2] = last
+  others[3] = sat(last - 1)
+  others[4] = top - top % c
+  let far = min(x, below)
+  all(for k in 0..5 { followed(how, c, others[k]) == i128(others[k]) / c })
+      and followed(how, c, -i128(below)) == -i128(below) / c
+      and followed(how, c, -i128(far)) == -i128(far) / c
+      and followed(how, c, -i128(far - far % c)) == -i128(far - far % c) / c
+}
+
+// Each dividend of a short range.
+property(c: u64 in 1..=80, high: u64 in 0..=200, below: u64 in 0..=200) {
+  let how = plan(c, high, below)
+  all(for x in -i128(below)..=i128(high) { followed(how, c, x) == x / c })
+}
+
+// A constant that is one from a power of two, which has the factor of the most bits or the fewest.
+property(n: u32 in 1..64, high: u64, below: u64 in 0..=1 << 63, x: u64) {
+  let top = if below > 0 then min(high, signed_most) else high
+  all(for k in 0..3 {
+    let c = max((1u64 << n) - 1 + k, 1)
+    let how = plan(c, top, below)
+    let one = i128(min(x, top))
+    let far = -i128(min(x, below))
+    followed(how, c, one) == one / c
+        and followed(how, c, i128(top)) == i128(top) / c
+        and followed(how, c, far) == far / c
+  })
+}

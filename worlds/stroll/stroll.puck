@@ -54,6 +54,7 @@ import Histories
 import Springs
 import SplitMix64
 import Paints
+import Vectors
 input told: Bindings.Given
 
 /// How far the input goes back, and how many can follow. The node hashes the whole state after each tick, so all that
@@ -311,7 +312,7 @@ tick {
   wish.seal = seal(me, now)
   wish.tiny = small
   wish.covered = is_covered
-  past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
+  past.add(step = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
   state.walk_line()
   state.walk_again()
   state.models()
@@ -583,7 +584,7 @@ property(wishes: [Wish], at: u32 in 0..8) {
     wish.door = wish.door % 4
     own.ticks = wrap(own.ticks + 1)
     own.me = walked(from = own.me, wish = wish)
-    own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
+    own.past.add(step = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
     own.walk_line()
     own.walk_again()
   }
@@ -799,8 +800,8 @@ positional fn place(own: &State, lamp: u32 in 0..lamps) {
   own.me = walked(from = own.me, wish = wish)
   own.near = lamp
   wish.seal = seal(own.me, wrap(u32(own.burning[0])))
-  let _ = own.past.drop_latest()
-  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
+  own.past.drop_latest()
+  own.past.add(step = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
 }
 
 example {
@@ -1020,7 +1021,6 @@ property(seed: u64) {
 
 // ---- Paint
 
-fn length_of(of: float32x2) -> float32 { return sqrt(of.x * of.x + of.y * of.y) }
 const ends: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 
 const outline: float32x3 = Paints.ink
@@ -1066,7 +1066,7 @@ positional fn bay(x: float32) -> float32 { return abs(fract(x / 2.25) - 0.5) * 2
 positional fn coast(p: float32x2, grain: float32, boat: float32) -> float32x3 {
   let x = p.x
   let y = p.y + 5.5
-  let sun = length_of(of = (p - (-2.87, -5.016)) * (1, 0.61))
+  let sun = Vectors.magnitude(v = (p - (-2.87, -5.016)) * (1, 0.61))
   var c = wash((0.34, 0.675, 0.755), (1, 0.804, 0.556), clamp(1 - abs(x + 2.8) * 0.19 + y * 0.27, 0, 1))
   if sun < 0.24 { c = (1, 1, 0.85) }
   let hill = abs(fract(x * 0.63) - 0.5) * 0.44 + abs(fract(x * 1.35) - 0.5) * 0.21 + grain * 0.073
@@ -1150,7 +1150,7 @@ positional fn bench(p: float32x2, c: float32x3, cutaway: bool, waiting: bool, pr
     if proof and r > 0 { body = if bad then carmine else jade }
     if r < 0 and waiting {
       body = wash(teal, outline, 0.37)
-      let dial = length_of(of = (x, y * 0.61))
+      let dial = Vectors.magnitude(v = (x, y * 0.61))
       if abs(dial - 0.61) < 0.023 or abs(dial - 0.51) < 0.011 { body = bronze }
       if (x < 0.027 and y < 0 and y > -0.68) or (abs(y - p.x) < 0.045 and y > 0 and y < 0.32) { body = cream }
       if dial < 0.09 { body = gold }
@@ -1238,15 +1238,15 @@ pass lamps_on_clay: graphics(screen, blend = over) {
     let y = q.y
     let shake: float32 = if is_caught then sin_turns(caught.x * 3.5) * 0.035 * (1 - caught.x) else 0
     let face = (q.x + shake, (y + 0.42) * 0.61)
-    let r = length_of(of = face)
-    let foot = length_of(of = (q.x, y * 1.56))
+    let r = Vectors.magnitude(v = face)
+    let foot = Vectors.magnitude(v = (q.x, y * 1.56))
     let ray = abs(q.x - y * 0.48)
     var c = violet
     let age = float32(flags >> 2) / 24
     if age < 1 and abs(r - 0.2 - age * 0.26) < 0.034 * (1 - age) + 0.004 { return (gleam, 1) }
     if ray < 0.09 and y > 0 and y < 0.81 {
       c = violet
-    } else if length_of(of = (q.x - 0.39, (y - 0.8) * 0.9)) < 0.156 {
+    } else if Vectors.magnitude(v = (q.x - 0.39, (y - 0.8) * 0.9)) < 0.156 {
       c = violet
     } else if foot < 0.216 {
       c = outline
@@ -1275,7 +1275,7 @@ pass lamps_on_clay: graphics(screen, blend = over) {
           c = if is_caught and fract(caught.x * 3) > 0.5 then gold else gleam
         }
         let hand = (sin_turns(at - 0.12), -cos_turns(at - 0.12))
-        if length_of(of = face - hand * 0.124) < 0.045 { c = if open then outline else cream }
+        if Vectors.magnitude(v = face - hand * 0.124) < 0.045 { c = if open then outline else cream }
         if r < 0.031 { c = if open then gleam else bronze }
       }
     }
@@ -1299,14 +1299,14 @@ pass keeper: graphics(screen) {
     let on_board = p + (g * 0.02, g * 0.03)
     let q = (on_board + (0, 0.45)) / 0.72
     let h = q + (0.49, if awake then 0.61 else 0.24)
-    let lid = length_of(of = (h.x, h.y * 0.6))
-    let body = length_of(of = (q.x - 0.195, (q.y - 0.287) * 1.23))
-    let wing = length_of(of = (q.x - 0.433, (q.y - 0.23) * 1.69))
+    let lid = Vectors.magnitude(v = (h.x, h.y * 0.6))
+    let body = Vectors.magnitude(v = (q.x - 0.195, (q.y - 0.287) * 1.23))
+    let wing = Vectors.magnitude(v = (q.x - 0.433, (q.y - 0.23) * 1.69))
     let face = on_board - (0, 0.72)
-    let clock = length_of(of = face)
-    let bell = length_of(of = (abs(face.x) - 0.45, face.y + 0.42))
+    let clock = Vectors.magnitude(v = face)
+    let bell = Vectors.magnitude(v = (abs(face.x) - 0.45, face.y + 0.42))
     let hour = fract(abs(face) * 2.4)
-    let eye = length_of(of = (h.x + 0.125, (h.y + 0.066) * 0.6))
+    let eye = Vectors.magnitude(v = (h.x + 0.125, (h.y + 0.066) * 0.6))
     let mouth = h.x + 0.834
     let beak = abs(h.y - 0.17 + mouth * 0.13)
     var c = teal
@@ -1367,8 +1367,8 @@ pass travellers: graphics(screen, blend = over) {
           float32(latest(past.entries[step].walker.pace.position.x)),
           float32(latest(past.entries[step].walker.pace.position.y))
         )
-    let when = if live then wrap(u32(latest(ticks))) else latest(past.ticks[step])
-    let stride = sin_turns(float32(when % 27) / 27) * min(1, length_of(of = pace) * 35)
+    let when = if live then wrap(u32(latest(ticks))) else latest(past.steps[step])
+    let stride = sin_turns(float32(when % 27) / 27) * min(1, Vectors.magnitude(v = pace) * 35)
     let tiny = if live then latest(small) else latest(past.entries[step].wish.tiny)
     let covered = if live then latest(is_covered) else latest(past.entries[step].wish.covered)
     let wrong = not live and (latest(cracks) >> k) & 1 != 0
@@ -1379,7 +1379,7 @@ pass travellers: graphics(screen, blend = over) {
   }
   fragment(p: float32x2, kind: u32, gait: float32) -> color0 {
     if kind == 3 {
-      if length_of(of = p) > 1 { discard }
+      if Vectors.magnitude(v = p) > 1 { discard }
       return (cream, 1)
     }
     let g = tooth(p)
@@ -1390,16 +1390,16 @@ pass travellers: graphics(screen, blend = over) {
     let back = abs(x - y * 0.86)
     let dark: float32x3 = if kind == 0 then (0.54, 0.034, 0.008) else teal
     let bright: float32x3 = if kind == 0 then (1, 0.136, 0.006) else (0.069, 0.41, 0.404)
-    let head = length_of(of = (x, y + 0.483))
-    let hat = length_of(of = (x + 0.017, (y + 0.59) * 1.27))
-    let brim = length_of(of = (x, (y + 0.547 + x * 0.106) * 4.6))
-    let pom = length_of(of = (x + 0.08, y + 0.782))
-    let boot = length_of(of = (side - 0.096, (y + 0.044 + (if x > 0 then gait else -gait) * 0.056) * 0.7))
+    let head = Vectors.magnitude(v = (x, y + 0.483))
+    let hat = Vectors.magnitude(v = (x + 0.017, (y + 0.59) * 1.27))
+    let brim = Vectors.magnitude(v = (x, (y + 0.547 + x * 0.106) * 4.6))
+    let pom = Vectors.magnitude(v = (x + 0.08, y + 0.782))
+    let boot = Vectors.magnitude(v = (side - 0.096, (y + 0.044 + (if x > 0 then gait else -gait) * 0.056) * 0.7))
     let hem = 0.234 + (y + 0.15) * 0.38 - side
     var c = violet
     if y > -0.07 and y < 0.68 and back < 0.127 + y * 0.2 {
       c = violet
-    } else if length_of(of = (x - 0.66, y - 0.73)) < 0.233 {
+    } else if Vectors.magnitude(v = (x - 0.66, y - 0.73)) < 0.233 {
       c = violet
     } else if boot < 0.07 {
       c = outline
@@ -1471,7 +1471,7 @@ pass evidence: graphics(screen) {
   }
   fragment(p: float32x2, part: u32, bits: u32) -> color0 {
     if part == 4 {
-      let r = length_of(of = p)
+      let r = Vectors.magnitude(v = p)
       if abs(r - 0.79) > 0.026 and abs(r - 0.96) > 0.013 { discard }
       return (jade, 1)
     }
@@ -1483,7 +1483,7 @@ pass evidence: graphics(screen) {
       )
       let off = vein(p) - vein(who / room)
       // It opens around them, so that they are seen.
-      let gap = length_of(of = (p * room - who + (0, 0.62)) * (1, 0.6))
+      let gap = Vectors.magnitude(v = (p * room - who + (0, 0.62)) * (1, 0.6))
       if gap < 0.62 { discard }
       let inner = abs(p * room)
       if inner.x < 1.62 and inner.y < 1.55 and bits < 4 and (latest(cracks) >> (bits + 1)) & 1 == 0 { discard }
@@ -1491,7 +1491,7 @@ pass evidence: graphics(screen) {
       return (if off < 0.012 then outline else carmine, 1)
     }
     if part == 5 {
-      let far = length_of(of = p)
+      let far = Vectors.magnitude(v = p)
       if far > 1 or far < 0.8 or fract((p.x + p.y) * 3) < 0.2 { discard }
       return (carmine, 1)
     }
@@ -1518,7 +1518,7 @@ pass laid_over: graphics(screen, blend = over) {
         float32(latest(past.entries[at].walker.pace.position.x)),
         float32(latest(past.entries[at].walker.pace.position.y))
       )
-      let speed = length_of(of = pace)
+      let speed = Vectors.magnitude(v = pace)
       let x = -0.95 + (float32(n) + end.x * 0.4) * 1.9 / 256
       let high = min(speed * 5, 0.3)
       let mark = latest(past.entries[at].wish.strike)
@@ -1539,7 +1539,7 @@ pass laid_over: graphics(screen, blend = over) {
         float32(latest(past.entries[at].walker.pos.y))
       )
       let is: float32x2 = (float32(latest(train[nth].pos.x)), float32(latest(train[nth].pos.y)))
-      let off = length_of(of = due - is)
+      let off = Vectors.magnitude(v = due - is)
       let size: float32 = if off > 0 then 0.06 else 0.02
       let ink: float32x4 = if off > 0 then (1, 0.1, 0.1, 1) else (0.5, 1, 0.6, 0.8)
       return (((due + end * size - shown(me.eye.position) * 0.06) / (5.8, 5.5), 0, 1), ink)

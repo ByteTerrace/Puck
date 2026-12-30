@@ -6,7 +6,7 @@ Folders group related sources. Name files after their modules.
 Keep calls of the host and the OS outside this tree: [`src/system`](../system/README.md) has files, arguments and output.
 Its `Startup.open_memory`, and `Os.open_memory` of [the host](../host/win/os.puck), supply system function addresses to
 [Pages](memory/pages.puck).
-Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
+Pass a [memory source](../../spec/lang.md#memory-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
 [Contracts](contracts/) say what two programs hand each other, such as the host and
@@ -14,6 +14,8 @@ the node, or the compiler and the node: both sides take it from there. Such are 
 [table of the host](contracts/hosttables.puck), [what a tick gets](contracts/tickenvs.puck), the
 [digests of a plan](contracts/plandigests.puck), the [draw words](contracts/origins.puck), what a
 [frame program](contracts/frameprograms.puck) is and the [head of a module](contracts/moduleheads.puck) of WebAssembly.
+A program that stops itself is [told with these words](contracts/stopwords.puck), and what a run says of its worlds as data
+is [a record](contracts/runrecords.puck).
 A plan has its [bytes](contracts/blueprints.puck), the [bytes of the code table](contracts/codetables.puck) of each of the
 [processors](contracts/processors.puck), its [layouts](contracts/layouts.puck) with the
 [sizes in them](contracts/measures.puck), and the [migrations](contracts/migrations.puck) from another one. A run has the
@@ -48,6 +50,16 @@ Which of two neighbours to take:
   known to fit needs an `else`. [Bytes](memory/bytes.puck) takes pointers without lengths in `raw` code, and nothing checks them.
 - `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
   [Supplies](collections/supplies.puck) for a copy in new memory.
+- [Patterns](text/patterns.puck) for what one literal or a cursor cannot find: regular expressions in the style of RE#,
+  with `&` for what two patterns both match, `~(...)` for what one does not, `_` for any letter and lookarounds. A match
+  is the leftmost and longest one, and no pattern takes more than time in step with the text. `read` takes all memory
+  from the source of the caller, matching takes none, and `make_whole` makes all states ahead, for where each machine has
+  to give the same answer. The classes such as `\w` and `\p{Greek}` and the folding of case are those of Unicode. The
+  terms and the machine under it read letters that are small numbers, apart from text.
+  [PatternTables](text/patterntables.puck) matches by a written table, also in a world's tick, with nothing raw. For a
+  table that is built into a program, `Patterns.table_words` and `Patterns.table_into` make it of the pattern's text in a
+  constant, and `PatternTables.sealed` checks it there, also in a world, where `Patterns` runs only for the constant. A
+  table that is loaded is checked once, where it is loaded.
 - [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, one
   part by its number, the line and the column of a byte, a search for a text or a whole word, and numbers from digits and
   to them. Of the numbers with a point, `decimal_steps` is for who counts in steps such as hundredths, and rounds nothing.
@@ -60,6 +72,9 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
+- [CommandLines](text/commandlines.puck) for the arguments of a program: its commands, options and operands are declared
+  once, as structs, and from that come their typed values, the refusal that says what is wrong with which word, and the
+  help. It takes no memory and prints nothing. The program gets its words from [`src/system`](../system/README.md).
 - [Columns](text/columns.puck) for tables that people read in a terminal: texts at the left or the right end of so many
   columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
@@ -69,6 +84,8 @@ Which of two neighbours to take:
   [JsonMessages](text/jsonmessages.puck) has what each of these takes for messages of 44 to 300 bytes.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
+- [JsonRpc](text/jsonrpc.puck) reads and writes the messages of JSON-RPC 2.0, also for a server that leaves out the
+  version.
 - For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled
   up, for `positions`, `look_up` and `pack`. [ByteWords](memory/bytewords.puck) takes eight bytes as one number, for views
   that are shorter than a block, and marks those of them that somebody looks for. [AsciiWords](text/asciiwords.puck)
@@ -90,8 +107,11 @@ Which of two neighbours to take:
   are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
   worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
 - [Samples](maths/samples.puck) for what somebody measured several times: the middle, between which two numbers it
-  lies, whether two rows of numbers are apart by more than chance, and which of many such answers count.
+  lies, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
+  answers count.
   [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
+- [Binomial](maths/binomial.puck) for exact confidence intervals, trials without a miss and Fisher's exact test.
+- [Designs](maths/designs.puck) for minimum pair coverage and orthogonal runs with known interaction aliases.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
@@ -119,8 +139,8 @@ Which of two neighbours to take:
   ticks without drift, and [Powers](maths/powers.puck) has logarithms and powers of numbers from 0 to 1.
 - For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, [Bits](maths/bits.puck) masks and
   permutes, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and [Primes](maths/primes.puck) tests and
-  factors 64 bits. [BigIntegers](maths/bigintegers.puck) calculates with long numbers in the memory of its caller, and
-  [Wholes](maths/wholes.puck) with signed ones as if they were small.
+  factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers in the memory of its caller, and
+  [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
 - For bodies in a world, start with [Boxes](physics/boxes.puck). [Broadphase](physics/broadphase.puck) finds the pairs that
   may touch, [Contacts](physics/contacts.puck) how far two convex solids are apart or in each other, by their
   [Supports](physics/supports.puck), and [Sweeps](physics/sweeps.puck) how far a sphere or a capsule gets.
@@ -128,14 +148,17 @@ Which of two neighbours to take:
   [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
   [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one. [Rivers](physics/rivers.puck) lets water run over
   a map of heights, forwards and back.
-- [Pasts](collections/pasts.puck) for what a world has to remember so that its steps can be taken back.
+- [UndoLogs](collections/undologs.puck) for what a state has to remember so that its steps can be undone:
+  `UndoLogs.UndoLog(16, 512, 32)` has 16 lanes of 512 words and places for 2048 steps. A step pushes up to 64 bits at a
+  time, and the oldest steps go as their room is needed.
 - [Datagrams](datagrams.puck) for datagrams between games on several machines.
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
   compiler calls for a population, and no author needs it.
 - [Cpu](cpu.puck) says what the processor and the system can run. It is for the node and the host, not for a world.
-- [Uuids](maths/uuids.puck) for names that nobody hands out: UUIDs of version 4 from the random bytes that you give it,
-  one or a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
+- [Uuids](maths/uuids.puck) for names that nobody hands out: a UUID is a `u128` in the order of RFC 9562, so it
+  compares, hashes and sorts as any number. It makes those of version 4 from the random bytes that you give it, one or
+  a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
@@ -145,7 +168,15 @@ Which of two neighbours to take:
   `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
-  already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
+  already lies in numbered places, such as texts, and an [interner](collections/interners.puck) gives each text an id,
+  its name, so that a name is taken for no other number. Compare contents with `a.equals(&b)`. Order matters for
+  lists, rings and interners. Maps and sets can have their keys in different orders.
+- [IdLists](collections/idlists.puck) gives each pushed row a typed id, starting at 1: declare
+  `export id Value: u32 with IdLists`. Use [IdRanges](collections/idranges.puck) to walk consecutive ids (add `IdRanges`
+  behind `with`), [IdMaps](collections/idmaps.puck) for another value per id (no `with` needed), and
+  [IdSets](collections/idsets.puck) for membership at one bit per id (add `IdSets` behind `with` to walk members).
+  `IdLists.write` and `IdLists.read` turn an id into text and back.
+  Rows that die one by one in a state belong in a population.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A `Queues.Queue(Order, 8)` holds up to eight orders. Its `pop` moves the others up and restores the last slot
   so the bytes and hash of a queue started with its defaults depend only on what still waits. A ring has any size,
@@ -155,12 +186,16 @@ Which of two neighbours to take:
   without a copy between. Work that has to stay known once it is done is a list and the index of the next
   one, and what is found by its number is an array.
 - For what happened last, a [history](collections/histories.puck) in a state: `Histories.History(Summary, 256)` keeps the
-  last 256 entries, and finds one by its tick.
-- For what should be the same twice, a [loom](collections/looms.puck): `Looms.Loom(64, 256)` lays the second time of a
-  tick over the first. What does not vanish names the tick, the word and the bit, as after a rewind or a correction.
+  last 256 entries, and finds one by its step, a counter of the caller's such as the tick.
+- For what should be the same twice, a [state diff](collections/statediffs.puck): `StateDiffs.StateDiff(64, 256)` lays
+  the second time of a step over the first. What does not cancel names the step, the word and the bit, as after a
+  rewind or a correction. Rows that will not come a second time go by `drop_step`, or `drop_from` for all from a step
+  on.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
-  reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.
+  reached from some of them, the shortest way from one to another, how many edges away each is, and an order with each
+  behind what it leads to or in front of it. From a vertex to itself, `shortest_path` gives that vertex alone.
+  Use `shortest_cycle` for a way back that takes at least one edge.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.
@@ -178,6 +213,7 @@ Which of two neighbours to take:
   [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
+  [GamepadSources](input/gamepadsources.puck) is which gamepads a window was told to take.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, which rows
   changed, or which places are taken, of which `first_absent` gives the first free one. `BitSets.Set(361)` lies in state
   and takes a number of the type `u32 in 0..361` without a check. They go over their numbers up and down, take or ask
@@ -186,14 +222,16 @@ Which of two neighbours to take:
   There a number that may have no word needs an `else`.
 - [Atomic bit sets](collections/atomicbitsets.puck) for the same sets where several threads change and walk them without a
   lock. `add` and `remove` tell which thread made the change.
-- [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
-  the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
-  `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the
-  faster ones, and so is `sort_by_key` for keys with an ID each in rows of their own. If the
+- [Sorts](collections/sorts.puck) for a stable order, in scratch space for as many elements again. `sort(items, scratch)` goes by
+  the order that numbers, `bool` and enums have of their own, `sort(items, scratch, less)` by a rule, and
+  `sort_by_key(items, scratch, key)` by a `u64` that a block gives for each element. The first and the last are the
+  faster ones, and so is `sort_pairs` for keys with an ID each in rows of their own. If the
   checker cannot prove that the elements fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
-- [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
-  [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
+- [Grids](collections/grids.puck) for sets of cells on a grid: what is connected, near or in line. A `Grid(19, 19)` is
+  a board of up to 128 by 128 cells that lies in saved state. A `Shape` is laid out as the program runs, for any size,
+  holes, hexagons and wrapping edges. On an 8×8 grid in a `u64` the module also gives what is seen along rows, columns
+  and diagonals.
 - For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that

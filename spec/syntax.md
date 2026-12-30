@@ -66,6 +66,19 @@ such a line unless it proves it, or has at most 65536 inputs to try. The line
 What the operators themselves can become, such as `x * a => x << log(a) when power(a)`, stands in
 the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no other module.
 
+## Ids
+
+```puck
+module Values
+
+/// Names a row in an id list.
+export id Value: u32 with IdLists
+```
+
+An [id](lang.md#ids) is a number that names a row. Any module can read `v.number`, compare ids with `==`, hash them
+and rank them. Only the declaring module and those behind `with` can make one with `Value.named(number = n)`.
+`id` is a word only in front of an item, and a name everywhere else.
+
 ## What differs from what you know
 
 | Not | But |
@@ -78,9 +91,11 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 | `switch (op) { case 0: case 1: f(); break; default: g(); }` | `match op { 0, 1 { f() } 0x40..=0x7F { h() } else { g() } }`, where one arm runs |
 | `null`, `nil`, `Some(x)`, exceptions | `none` in a `T?`, and plain `x` |
 | `@discardableResult`, `(void)f()` | `-> bool extra` behind a result that callers may leave, and `let _ = f()` for any other |
-| `x!`, `x?.y`, `x ?? 0` | `x else 0`, `let y = x else { return }`, `if let y = x { ... }` |
+| `x!`, `x?.y`, `x ?? 0` | `x else 0`, `let y = x else { return }`, `if let y = x { ... }`, and `if let y = x then y.a else 0` as a value |
 | `f(1, 2)` | `f(a = 1, b = 2)`, in the order of the declaration. The one before the dot and a last single one go without |
 | `struct S { a: u32, b: u32 }`, `S { a: 1 }` | members without commas, `S(a = 1, b = 2)` |
+| struct without equality or hashing | `struct S without == { a: u32 }` |
+| an enum with a type parameter | `enum Found { there(T) gone } where T in any`, then `Found.there(7u32)` or `let x: Found(u32) = .gone` ([a type left open](lang.md#a-type-left-open)) |
 | `[]T`, `Vec<T>`, `&mut T` | `[T]` to read, `&[T]` to write, `&T` for one thing to change |
 | `List<u32>` | `Lists.List(u32)` |
 | `template<class T, int N>`, `[T; N]` by a const generic | `struct Queue { items: [T; N] } where T in any, N in 1..=4096`, then `Queue(Order, 32)` ([numbers that types take](lang.md#a-number-that-a-type-takes)) |
@@ -124,8 +139,9 @@ fn low(n: u64) -> u32? {
 
 - `let a = stack(S)` makes a thing in place, and `a` stands for it. What holds
   arrays is not returned, and is passed by its address: `&a` for a function to fill.
-- `T?` holds numbers, truth values, enums and structs of these. A function can
-  give `[T]?`, but no `T?` of a struct with a view in it.
+- An [open type](lang.md#a-type-left-open) can itself be optional. A list of `u32?` gives `u32??` from
+  `get`. The first `if let` finds the row and the second finds the number. A view inside an optional
+  still depends on the lifetime of its memory.
 - A view stays valid as long as its memory does. A function cannot return a
   view of its own `stack`, and none is used after `arena.reset(mark)`. A
   function that gives memory back says `ends of` or `ends of since to`.

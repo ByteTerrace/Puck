@@ -1,0 +1,11 @@
+module Lamps
+export struct Box { item: T } where T in any
+
+state {
+  previous: bool? = none
+  dial: Box(u32 in 1..=9?) = Box(item = none)
+  set_dial: Box(u32 in 1..=9?) = Box(item = 5)
+}
+tick { previous = true }
+
+world Lights { rate 60 Lamps() budget { cpu 64 KiB, gpu 1 MiB } }

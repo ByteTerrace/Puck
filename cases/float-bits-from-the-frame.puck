@@ -2,7 +2,7 @@
 /// its bits were read with all 8, so that a hash had in it what an earlier call left above them.
 module FloatBits
 
-// Asks itself, so that it stays a call, and leaves words with high bits on the stack.
+// Calls itself twice at each level, so that many frames leave words with high bits on the stack.
 fn dirt(n: u64, d: u32 in 0..=4) -> u64 depth d + 1 {
   if d == 0 { return n }
   let a = wrap(n * 0x9E3779B97F4A7C15)
@@ -16,7 +16,7 @@ fn dirt(n: u64, d: u32 in 0..=4) -> u64 depth d + 1 {
 fn of(x: T) -> u64 where T in any { return hash(x) }
 
 // The hash begins with the choice that `one` is, which waits in the frame until the call is over.
-fn held(v: float32, n: u64, d: u32 in 0..=4) -> u64 depth d + 1 {
+discrete fn held(v: float32, n: u64, d: u32 in 0..=4) -> u64 bound d + 1 {
   let one = if v == 0.0 then 0.0 else v
   let a = dirt(n = n, d = 2)
   let h = of(x = v)

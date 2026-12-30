@@ -7,9 +7,12 @@
 /// one is worked out, or a function for several numbers of lanes, `N` stands for a number of lanes.
 module Families
 import Core
+import Exacts
+import Grammar
 import Modules
 import Naming
 import Subjects
+import Typing
 
 const nowhere: u32 = Core.nowhere
 
@@ -43,8 +46,10 @@ positional fn nested_lanes(s: &Subjects.Subject, node: u32, part: u32) -> bool d
   let word = word_of(&s, part)
   let whole = s.tree.node(node)
   if any(for at in whole.first..max(whole.first, whole.end) { has_lanes(s.tree.tokens.text(at), word) }) { return true }
-  if number(&s, s.first(part)) < 1 or number(&s, s.part(part, 1)) > most { return false }
-  if s.kind(node) != .Struct {
+  let low = number(&s, s.first(part)) else { return false }
+  let end = number(&s, s.part(part, 1)) else { return false }
+  if low < 1 or end > most { return false }
+  if s.kind(node) != .Struct and s.kind(node) != .Enum {
     return not any(for at in node..max(node, whole.next) {
       s.kind(at) == .Where and at != part and not is_range(&s, at)
     })
@@ -57,7 +62,9 @@ positional fn nested_lanes(s: &Subjects.Subject, node: u32, part: u32) -> bool d
     var one = s.first(around)
     while one != nowhere bound nowhere {
       let own = s.child(one, .Where)
-      let is_it = s.kind(one) == .Struct and one != node and s.tree.declared(one) == s.word(at, 0)
+      let is_it = (s.kind(one) == .Struct or s.kind(one) == .Enum)
+          and one != node
+          and s.tree.declared(one) == s.word(at, 0)
       if is_it and own != nowhere and is_range(&s, own) and (nested_lanes(&s, one, own) else false) { return true }
       one = s.after(around, one)
     }
@@ -71,10 +78,12 @@ positional fn has_lanes(text: [u8], word: [u8]) -> bool {
   return from > 1 and text[from..] == word and text[from - 1] == 'x'
 }
 
-/// The number that [node] writes with one digit, or 9 for any other.
-export positional fn number(s: &Subjects.Subject, node: u32) -> u32 {
-  let text = if s.kind(node) == .Number then s.word(node, 0) else ""
-  return if length(text) == 1 and text[0] >= '0' and text[0] <= '9' then text[0] - '0' else 9
+/// The number that [node] is, if it is a whole constant: digits of any base, the name of a constant, also of another
+/// module, and what operators make of these. One below 0 counts as 0, and one above a `u32` as its greatest.
+export positional fn number(s: &Subjects.Subject, node: u32) -> u32? {
+  let known = Typing.quiet_constant_of_all(&s, node) else { return none }
+  if not known.is_there or not Exacts.is_whole(&s.m.exacts, known.number) { return none }
+  return u32(clamp(s.m.exacts.end(known.number).near(), 0, greatest(u32)))
 }
 
 /// The numbers of lanes that a clause allows: from [low] to [high].
@@ -83,12 +92,28 @@ export struct Lanes { low: u32 = 0 high: u32 = 0 }
 /// The lanes that the clause [part] allows, or none if these are no numbers of lanes, which is told.
 export positional fn lanes_of(s: &Subjects.Subject, part: u32) -> Lanes? {
   let first = s.first(part)
-  let low = number(&s, first)
-  let end = number(&s, s.part(part, 1))
+  let low = number(&s, first) else { return unknown_lanes(&s, part) }
+  let end = number(&s, s.part(part, 1)) else { return unknown_lanes(&s, part) }
   let high = if s.tree.tokens.text(s.tree.node(first).end) == ".." then sat(end - 1) else end
   if low >= 1 and high <= most and low <= high { return Lanes(low = low, high = high) }
-  s.tell(.T040, part, "Lane counts must fit `1..=4`\nhelp: Use a nonempty range.", "", "")
-  s.book.more(s.tree.span(first).start, s.tree.span(part).end, "\nplaceholder: 2..=3")
+  return out_of_range(&s, part)
+}
+
+// Tells what is wrong with an end of the clause [part] that is no number. One that names a constant has no value only
+// where the constant is not worked out yet, as behind a struct: what such a family allows is what is said then.
+positional fn unknown_lanes(s: &Subjects.Subject, part: u32) -> Lanes? {
+  if any(for end in stack([s.first(part), s.part(part, 1)]) {
+    s.kind(end) == .Name and s.meaning(s.name(end, 0)).means == .constant
+  }) {
+    return out_of_range(&s, part)
+  }
+  s.tell(
+    .T040,
+    part,
+    "A lane count must be a whole constant that is known here\nhelp: Use digits. A function takes a named constant too.",
+    "",
+    "",
+  )
   return none
 }
 
@@ -104,7 +129,8 @@ export positional fn enter(s: &Subjects.Subject, node: u32) {
     return
   }
   let word = word_of(&s, part)
-  let has_one = any(for at in node..s.tree.node(node).next { s.kind(at) == .Member and is_in(&s, s.first(at), word) })
+  let member: Grammar.SyntaxKind = if s.kind(node) == .Enum then .EnumValue else .Member
+  let has_one = any(for at in node..s.tree.node(node).next { s.kind(at) == member and is_in(&s, s.first(at), word) })
   if not has_one {
     s.tell(
       .T040,
@@ -120,7 +146,7 @@ export positional fn enter(s: &Subjects.Subject, node: u32) {
       Modules.Declared(
         name = name,
         node = node,
-        sort = .record,
+        sort = if s.kind(node) == .Enum then .choice else .record,
         is_exported = s.tree.is_exported(node),
         is_positional = s.tree.is_positional(node),
         lanes = k,
@@ -143,4 +169,10 @@ export positional fn is_in(s: &Subjects.Subject, node: u32, name: [u8]) -> bool 
     }
   }
   return false
+}
+
+positional fn out_of_range(s: &Subjects.Subject, part: u32) -> Lanes? {
+  s.tell(.T040, part, "Lane counts must fit `1..=4`\nhelp: Use a nonempty range.", "", "")
+  s.book.more(s.tree.span(s.first(part)).start, s.tree.span(part).end, "\nplaceholder: 2..=3")
+  return none
 }

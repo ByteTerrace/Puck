@@ -1,0 +1,22 @@
+module ScriptsWithAnswers
+state { n: u32 = 0 m: u32 = 0 }
+script after_wait() -> u32 {
+  wait 5
+  return 1
+}
+script both_ways() -> u32 {
+  if n == 77 { return 4 } else { return 5 }
+}
+script loop_then_return() -> u32 {
+  for k in 0..3 { if k == n { return 4 } }
+  return 0
+}
+script wait_in_loop() -> u32 {
+  for k in 0..3 { wait 2 }
+  return 2
+}
+script no_answer() {
+  wait 5
+  m = 1
+}
+tick { if n == 0 { after_wait() both_ways() loop_then_return() wait_in_loop() no_answer() } }

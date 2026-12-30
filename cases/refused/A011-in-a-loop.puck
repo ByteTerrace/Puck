@@ -21,7 +21,7 @@ positional fn count(rows: &[Row], lines: [u32]) -> u32 {
     let said = lines[k] else 0
     if said != 0 { line = said }
     let one = find(rows[k].op) else {
-      return true  // says T001 "needs `u32`"
+      return true  // says T001 "This value must have type `u32` but has type `bool`"
     }
     line = one.x
   }

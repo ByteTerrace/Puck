@@ -1,7 +1,7 @@
 module Limits
 export const limit = 3
 fn bytes(a: [T]) -> u64 where T in zeroed {
-  return length(a) * size(T)  // says T049
+  return length(a) * size(T)
 }
 
 module Uses

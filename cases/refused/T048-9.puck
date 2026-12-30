@@ -1,5 +1,5 @@
 module Walks
 fn clear(depths: &[u32]) {
-  // says T048 placeholder
+  // says T048
   for d in &depths { }
 }

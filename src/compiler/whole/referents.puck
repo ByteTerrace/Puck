@@ -1,0 +1,97 @@
+/// What a name in a source stands for where the grammar does not say it: which module has the `f` that `x.f(...)`
+/// calls, for the type of `x` says that. It is all that `SourceDigests` takes of the reader. It follows from the source
+/// and is no proof, so a compiler that proves more finds the same.
+///
+/// [list] reads it off what the reading of a module noted at its nodes ([Subjects.Noted]):
+///
+///     let all: &[Referents.Referent] = room.zeros(tokens_of_the_module)
+///     Referents.list(&read.writer.s, limit, all)
+module Referents
+import Grammar
+import Subjects
+
+const nowhere: u32 = Grammar.nowhere
+
+/// What a name stands for.
+export enum Is: u8 {
+  plain = 0     /// Nobody noted it: the grammar says it, or nobody came there.
+  variable = 1  /// In front of a `(`: a variable, and no function of the same name,
+  item = 2      /// or no variable, though there is one.
+  variant = 3   /// In an arm of a `match`: a variant, and no constant.
+  member = 4    /// Behind a dot in front of a `(`: a member, or what the language has there.
+  led = 5       /// Behind a dot: a function or a script of the module [Referent.home].
+}
+
+/// What the name at one token stands for.
+export struct Referent {
+  is: Is = .plain
+  home: [u8] = ""   /// Of one that is [Is.led] the name of that module.
+}
+
+/// Puts into [to] what the names in the module that [s] read stand for, each by its token counted from the first one of
+/// the module. [limit] is the node behind the last one that the author wrote: what a compiler writes behind a module is
+/// no part of its source.
+export positional fn list(s: &Subjects.Subject, limit: u32, to: &[Referent]) {
+  let first = s.tree.node(s.node).first
+  for node in s.node..max(s.node, limit) {
+    let kind = s.kind(node)
+    if kind == .Name and is_callee(&s, node) {
+      let at = s.tree.node(node).first
+      let call = noted(&s, s.tree.parent(node))
+      // A word of the language is called even where a variable has the name, so both count there.
+      let is = if call.name != 0 then Is.item
+          else if s.spoken(s.name(node, 0)).means == .nothing then Is.variable
+          else Is.plain
+      to[wrap(at - first)] = Referent(is = is) else { continue }
+    } else if kind == .Select and is_callee(&s, node) {
+      let at = wrap(s.tree.node(node).end - 1)
+      let one = selected(&s, node)
+      to[wrap(at - first)] = one else { continue }
+    } else if kind == .Match {
+      variants(&s, node, first, to)
+    }
+  }
+}
+
+positional fn is_callee(s: &Subjects.Subject, node: u32) -> bool {
+  let above = s.tree.parent(node)
+  return s.kind(above) == .Invoke and s.first(above) == node
+}
+
+positional fn noted(s: &Subjects.Subject, node: u32) -> Subjects.Noted { return s.notes[node] else Subjects.Noted() }
+
+// What the name behind the dot of the callee [node] stands for.
+positional fn selected(s: &Subjects.Subject, node: u32) -> Referent {
+  let call = noted(&s, s.tree.parent(node))
+  let front = s.first(node)
+  let of = noted(&s, front)
+  // A body for several types can lead to a module for each, and then nothing says which.
+  if call.several or of.several { return Referent() }
+  // What another world answers is declared in no module by the name that the input has.
+  if of.type != 0 and s.is_asked(of.type) { return Referent(is = .member) }
+  if call.name != 0 and call.home != 0 { return Referent(is = .led, home = s.text(call.home)) }
+  if of.type != 0 {
+    let home = s.type_home(of.type)
+    return if home == 0 then Referent(is = .member) else Referent(is = .led, home = s.text(home))
+  }
+  // A variant by the name of its enum.
+  if s.kind(front) == .Name and s.declared(s.name(front, 0)).means == .type { return Referent(is = .member) }
+  return Referent()
+}
+
+// The names in the arms of the `match` [node], where what it looks at has variants.
+positional fn variants(s: &Subjects.Subject, node: u32, first: u32, to: &[Referent]) {
+  let type = noted(&s, s.first(node)).type
+  if s.row(type).is.form != .choice { return }
+  var arm = s.after(node, s.first(node))
+  while arm != nowhere bound nowhere {
+    if s.kind(arm) == .Arm {
+      var one = s.first(arm)
+      while one != nowhere and s.kind(one) == .Name bound nowhere {
+        to[wrap(s.tree.node(one).first - first)] = Referent(is = .variant) else { return }
+        one = s.after(arm, one)
+      }
+    }
+    arm = s.after(node, arm)
+  }
+}

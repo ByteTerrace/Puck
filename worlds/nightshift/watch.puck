@@ -227,7 +227,7 @@ example {
 
 /// Reads a sample by tick, starting at one.
 export fn sample(own: &State, who: asker in 0..8, number: u32) -> Entry? {
-  return own.history.of_tick(number)
+  return own.history.exact_step(number)
 }
 
 fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
@@ -867,7 +867,7 @@ tick {
     burning = count(for n in lamps.fuel where n == 2),
     pos = keeper.pos,
   )
-  history.add(tick = last.number, entry = last)
+  history.add(step = last.number, entry = last)
   sat(ticks += 1)
 }
 

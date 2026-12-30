@@ -2,6 +2,10 @@
 
 // puckc check --each --fix fails "incompatible options"
 // puckc check --update-cases --fix fails "incompatible options"
+// puckc check --update-cases --each fails "incompatible options"
+// puckc check --each --unjudged fails "incompatible options"
+// puckc ask Shop.price --code --root shop.puck fails "incompatible options"
+// puckc run --joins fails "only the host of a page takes `--joins`"
 // puckc check --links --fix fails "incompatible options"
 // puckc check --links --json fails "incompatible options"
 // puckc run --isa upper fails "missing option `--platform`"
@@ -11,10 +15,9 @@
 // puckc run --frseh fails "Try `--fresh`"
 // puckc check --root --fix fails "missing value"
 // puckc page --serve-existing fails "extra folders require a build"
-// puckc proofs --passes --unknown fails "unknown option"
-// puckc edits --kind comnet fails "Try `comment`"
+// puckc run a --cache-verify --unknown fails "unknown option"
 // puckc why --tick 1 fails "a field or comparison is required"
 // puckc link --platform windows --product P --company C --version bad fails "expected four numbers"
-// puckc measure --decisions a.json --lines fails "incompatible options"
+// puckc measure a --json --table fails "incompatible options"
 // puckc check --worker pipe fails "missing option `--each`"
 module UnmatchedOptions

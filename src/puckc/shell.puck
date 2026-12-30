@@ -9,6 +9,7 @@ import Lists
 import Os
 import Pages
 import Paths
+import Purposes
 import SystemErrors
 import Supplies
 import Texts
@@ -31,24 +32,31 @@ export struct Shell {
   arena: Arenas.Arena
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
-  tells_memory: bool  /// Whether to say after each phase what memory holds.
+  tells_memory: bool  /// Whether to say who holds memory (`--memory`, [tell_memory]).
   tells_reveals: bool  /// Whether `link` lists each place where a secret becomes public (`--reveals`).
   reports_cache: bool  /// Whether to say what was made and what was cached, and how long each phase took ([lap]),
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
   injects_cache_fault: bool
-  lessens: bool       /// Whether blocks are tried as on a processor with neither ISA 2 nor SHA instructions.
+  cache_wrong: bool    /// Whether something that was cached was not what was made again,
+  cache_fault_found: bool  /// and whether [cache_differs] reported the fault injected by `--cache-fault`.
+  unsettles_cache: bool  /// Whether no reading of `check` settles what the cache knows.
+  lessens: bool       /// Whether `check` takes the processor for one of ISA 1 without SHA instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
-  tries_passes: bool  /// Whether the interpreter also runs what the passes make of the blocks.
-  invites: bool       /// Whether blocks have the copies too that the price model puts in the place of calls.
+  /// Whether the interpreter also runs what the passes make of the blocks, and the processor what is written.
+  tries_passes: bool
   scribbles: bool     /// Whether the memory below the stack is overwritten behind each instruction of a block.
   last: u64           /// When the last phase ended.
   most: u32           /// The threads that the command may work on, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder of a cache that several checkouts share, or nothing ([cache_in]).
   /// Whether the command takes what is cached and puts nothing there, as one does that works on a copy which goes.
   only_reads_cache: bool
+  guards: bool        /// Whether closed arenas are never handed out again (`--guard`, [Arenas.guard]).
+  hashes: [u8]        /// The number of `--hashes` in digits, or nothing.
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
+  lines: ptr      /// The lines with `=>` that are known (`LineBooks`), or `null` as long as nobody asked.
+  trials: ptr     /// What is known of the blocks that ran (`TrialBooks`), or `null` as long as nobody asked.
   kept: ptr       /// The programs that stay read and checked between commands, or `null`.
   within: [u8]    /// The folder outside of which the command writes nothing but the cache, or nothing for no limit.
   running: u64          /// The file that keeps other runs from the store that this one plays, or 0.
@@ -58,22 +66,48 @@ export struct Shell {
 export fn open(m: &Shell, start: ptr) -> bool {
   Os.open_memory(to = &m.system)
   let word = stack([u8; 1024])
-  let number = Os.variable(name = "PUCK_HASHES", to = &word) else ""
-  m.system.secret = Texts.parse_u64(text = number) else 0
-  let guard = Os.variable(name = "PUCK_GUARD", to = &word) else ""
-  if guard == "1" and not Arenas.guard(by = &m.system) { return false }
-  let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
-  m.tells_memory = map == "1"
-  m.use_cache(Os.variable(name = "PUCK_CACHE", to = &word) else "")
-  let processor = Os.variable(name = "PUCK_PROCESSOR", to = &word) else ""
-  m.lessens = processor == "least"
+  // These are read ahead of every arena, so that what is given back was counted when it was taken. [arguments] comes
+  // later, as it needs memory. Whether the words are right is looked at once they are read by the declaration of their
+  // command. That takes none of these names for a value, which may not begin with `--`, and behind a `--` all words are
+  // operands, so what is taken here is what the declaration takes.
+  m.tells_memory = false
+  m.guards = false
+  m.lessens = false
+  var hashes: u64 = 0
+  var digits: u64 = 0
+  let kept = stack([u8; 20])
+  var before: u32 = 0
+  for nth in 1..=most_arguments {
+    let one = Os.argument(start = start, index = nth, to = &word) else { break }
+    if one == "--" { break }
+    if before == 1 {
+      hashes = Texts.parse_u64(text = one) else 0
+      if length(one) <= length(kept) {
+        Views.copy(to = &kept[0..length(one)], from = one)
+        digits = length(one)
+      }
+    }
+    if before == 2 { m.lessens = one == CommandLine.opt_processor.value }
+    before = 0
+    if one == CommandLine.opt_memory.name { m.tells_memory = true }
+    if one == CommandLine.opt_guard.name { m.guards = true }
+    if one == CommandLine.opt_hashes.name { before = 1 }
+    if one == CommandLine.opt_processor.name { before = 2 }
+  }
+  m.system.counts = m.tells_memory
+  m.system.secret = hashes
+  if m.guards and not Arenas.guard(by = &m.system) { return false }
   m.last = now()
   m.start = start
   m.most = 0
   m.shared = ""
+  m.lines = null
   m.only_reads_cache = false
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
+  m.hashes = ""
+  m.arena.count_as(u32(Purposes.Purpose.command))
   m.room.open(&m.arena.source)
+  m.hashes = m.room.copy(kept[0..min(digits, length(kept))])
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)
   return true
@@ -89,7 +123,7 @@ export positional fn work_in(m: &Shell, path: [u8]) -> bool {
 }
 
 // The most arguments that a command takes.
-const most_arguments: u32 = CommandLine.most_words
+const most_arguments: u32 = CommandLines.most_words
 
 /// The arguments of the command behind the name of the program, or `none` once it said why it does not take them.
 export positional fn arguments(m: &Shell) -> [Path]? {
@@ -130,29 +164,84 @@ export positional fn hold(m: &Shell, number: [u8]) -> bool {
   return true
 }
 
-/// Has the command do with the cache what [word] says, behind `PUCK_CACHE=` or `--cache-`: `report`, `verify`, which
-/// reports too, or `fault`, which does both. Another word says nothing, and none takes back what one before it said.
+/// Has the command do with the cache what [word] says, behind `--cache-`: `report`, `verify`, which reports too, or
+/// `fault`, which does both, or `unsettled`. Another word says nothing, and none takes back what one before it said.
 export positional fn use_cache(m: &Shell, word: [u8]) {
   m.injects_cache_fault = m.injects_cache_fault or word == "fault"
+  m.unsettles_cache = m.unsettles_cache or word == "unsettled"
   m.verifies_cache = m.verifies_cache or m.injects_cache_fault or word == "verify"
   m.reports_cache = m.reports_cache or m.verifies_cache or word == "report"
 }
 
-/// The arguments with which another `puckc` has the same cores as this one, writes where this one may and does the same
-/// with the same cache, each with a NUL behind it.
-export positional fn held(m: &Shell) -> [u8] {
-  let cores = if m.most == 0 then "" else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
+/// Whether the next comparison still needs to inject a fault for `--cache-fault`.
+export positional fn needs_cache_fault(m: &Shell) -> bool { return m.injects_cache_fault and not m.cache_fault_found }
+
+/// Reports a mismatch between a cached result and a fresh one. Set [injected] when `--cache-fault` caused it.
+export positional fn cache_differs(m: &Shell, injected: bool) {
+  if injected { m.cache_fault_found = true }
+  m.cache_wrong = true
+  warn(if injected then "puckc: the changed byte of a cached result was found, as it has to be\n"
+      else "puckc: a cached result is not what its sources give. It was made again. Report a minimal program\n")
+}
+
+/// The exit code of a command that would end with [code], once it has made all that it compares with what was cached.
+export positional fn cache_judged(m: &Shell, code: u32) -> u32 {
+  if m.cache_wrong { return max(code, CommandLine.failed) }
+  if not m.needs_cache_fault() { return code }
+  warn("puckc: nothing that was cached was compared, so no byte of it was changed\n")
+  return max(code, CommandLine.failed)
+}
+
+/// The arguments with which another `puckc` has the same cores as this one, writes where this one may, is told and
+/// guards as this one is and does the same with the same cache, each with a NUL behind it. A command that starts
+/// `puckc` hands it these, or [held_places] where its own words say how many cores it has.
+export positional fn held(m: &Shell) -> [u8] { return m.held_besides("") }
+
+/// The same without what [line], the words of a command as one text, says itself: an option stands once.
+export positional fn held_besides(m: &Shell, line: [u8]) -> [u8] {
+  let cores = if m.most == 0 or is_said(line, CommandLine.opt_cores.name) then ""
+      else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
+  let within = if m.within == "" or is_said(line, CommandLine.opt_within.name) then ""
+      else m.room.joined(["--within\0", m.within, "\0"])
+  return m.room.joined([cores, within, m.settings_besides(line), m.cache_besides(line)])
+}
+
+/// Those of them that are not the cores.
+export positional fn held_places(m: &Shell) -> [u8] {
   let within = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
-  return m.room.joined([cores, within, m.held_cache()])
+  return m.room.joined([within, m.held_settings(), m.held_cache()])
+}
+
+/// Those of them that say how it works and tells of itself: `--memory`, `--guard`, `--hashes` and `--processor`.
+export positional fn held_settings(m: &Shell) -> [u8] { return m.settings_besides("") }
+
+positional fn is_said(line: [u8], name: [u8]) -> bool { return Texts.find(text = line, part = name) != none }
+
+positional fn settings_besides(m: &Shell, line: [u8]) -> [u8] {
+  let memory: [u8] = if m.tells_memory and not is_said(line, CommandLine.opt_memory.name) then "--memory\0" else ""
+  let guard: [u8] = if m.guards and not is_said(line, CommandLine.opt_guard.name) then "--guard\0" else ""
+  let hashes = if m.hashes == "" or is_said(line, CommandLine.opt_hashes.name) then ""
+      else m.room.joined(["--hashes\0", m.hashes, "\0"])
+  let is_least = m.lessens and not is_said(line, CommandLine.opt_processor.name)
+  let processor: [u8] = if is_least then "--processor\0least\0" else ""
+  return m.room.joined([memory, guard, hashes, processor])
 }
 
 /// Those of them that are of the cache.
-export positional fn held_cache(m: &Shell) -> [u8] {
-  let does: [u8] = if m.injects_cache_fault then "--cache-fault\0"
-      else if m.verifies_cache then "--cache-verify\0"
-      else if m.reports_cache then "--cache-report\0"
+export positional fn held_cache(m: &Shell) -> [u8] { return m.cache_besides("") }
+
+positional fn cache_besides(m: &Shell, line: [u8]) -> [u8] {
+  let does: [u8] = if m.injects_cache_fault then CommandLine.opt_cache_fault.name
+      else if m.verifies_cache then CommandLine.opt_cache_verify.name
+      else if m.reports_cache then CommandLine.opt_cache_report.name
       else ""
-  return if m.shared == "" then does else m.room.joined([does, "--cache-at\0", m.shared, "\0"])
+  let unsettled = CommandLine.opt_cache_unsettled.name
+  let told = m.room.joined([
+    if does == "" or is_said(line, does) then "" else m.room.joined([does, "\0"]),
+    if not m.unsettles_cache or is_said(line, unsettled) then "" else m.room.joined([unsettled, "\0"])
+  ])
+  if m.shared == "" or is_said(line, CommandLine.opt_cache_at.name) { return told }
+  return m.room.joined([told, "--cache-at\0", m.shared, "\0"])
 }
 
 /// The folder of the build cache of a command that writes to the folder [out], or nothing if there is none: the shared
@@ -165,6 +254,14 @@ export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
 /// The value of the variable [name] of the environment, or nothing.
 export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
   let there = Os.variable(name = ended(name, stack([u8; 1024])), to = stack([u8; 1 << 17])) else { return "" }
+  return m.room.copy(there)
+}
+
+/// The name of the variable number [nth], from 0 on, among those of the environment whose names begin with [front], or
+/// nothing behind the last. Its value stays unread.
+export positional fn variable_named(m: &Shell, front: [u8], nth: u32) -> [u8] {
+  // A unit of UTF-16 takes three bytes at most, and Windows gives at most 256 of them here.
+  let there = Os.variable_named(start = m.start, front = front, nth = nth, to = stack([u8; 768])) else { return "" }
   return m.room.copy(there)
 }
 
@@ -298,6 +395,50 @@ export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
 // After how many seconds [read_cached] notes once more that somebody took a file.
 const mark_after: u64 = 21600
 
+const mapped = "/proc/self/maps"
+const most_mapped = "/proc/sys/vm/max_map_count"
+
+/// Says which limit was met where the system gave no memory, if that is the one on how many parts the memory of a
+/// process can have: Linux refuses more of it then however much is free. It takes no memory itself.
+export fn say_limit() {
+  let count = lines_in(mapped)
+  let most = number_in(most_mapped)
+  if most == 0 or count + most / 64 < most { return }
+  warn("puckc: the memory of this process has ")
+  warn(Texts.decimal(count, stack([u8; Texts.longest_number])))
+  warn(" parts, and `vm.max_map_count` allows ")
+  warn(Texts.decimal(most, stack([u8; Texts.longest_number])))
+  warn("\n")
+}
+
+// How many lines the file at [path] has, or 0 if there is none. Those of the system do not say how long they are.
+positional fn lines_in(path: [u8]) -> u32 {
+  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if file == 0 { return 0 }
+  let part = stack([u8; 4096])
+  var count: u32 = 0
+  while true bound greatest(u32) {
+    let got = Os.read(file = file, to = &part) else 0
+    if got == 0 { break }
+    count = sat(count + count(for byte in part[0..min(got, length(part))] where byte == '\n'))
+  }
+  Os.close(file = file)
+  return count
+}
+
+// The number that the file at [path] begins with, or 0.
+positional fn number_in(path: [u8]) -> u32 {
+  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if file == 0 { return 0 }
+  let part = stack([u8; 64])
+  let got = Os.read(file = file, to = &part) else 0
+  Os.close(file = file)
+  let text: [u8] = part[0..min(got, length(part))]
+  let digits = first_position(for byte in text where not Texts.is_digit(c = byte)) else length(text)
+  let number = Texts.parse_u64(text = text[0..digits] else "") else 0
+  return clamp(number)
+}
+
 /// Notes that a command takes the file at [path] from the cache, so that [unused] knows. The time of reading would not
 /// do, as many systems do not keep it.
 export positional fn mark(path: [u8]) {
@@ -387,10 +528,12 @@ export positional fn write_program(m: &Shell, path: [u8], bytes: [u8], aside: [u
 }
 
 /// The same for a file of the cache, which says itself whether it is whole, with a digest that who reads it looks at.
-/// So nobody waits until it lies on the disk, or for who reads what is there. If it cannot be written, it is made again
-/// another time.
+/// So nobody waits until it lies on the disk, or for who reads what is there. If it cannot be written, as where Windows
+/// lets nobody take the place of a file that another command reads just then, the command goes on and says so: the one
+/// before stays whole, and what is missing is made again another time.
 export positional fn write_cached(m: &Shell, path: [u8], bytes: [u8]) {
-  if not m.only_reads_cache { let _ = m.placed(path, bytes, false, false, 0, "") }
+  if m.only_reads_cache or m.placed(path, bytes, false, false, 0, "") { return }
+  warn(m.room.joined(["puckc: `", path, "` could not be written, so it is made again next time: ", m.why(), "\n"]))
 }
 
 /// The same for a file that has to be there: it waits for who reads the one before, and returns whether it is written.
@@ -656,7 +799,7 @@ export positional fn sort_paths(m: &Shell, paths: &[Path]) {
 
 /// [path] from the root on, without `.` and `..`, with `/` between its parts.
 export positional fn whole(m: &Shell, path: [u8]) -> [u8] {
-  let to: &[u8] = m.room.zeros(sat(sat(length(m.here) + length(path)) + 2))
+  let to: &[u8] = m.room.zeros(((length(m.here) + length(path)) + 2))
   return Paths.whole(path = path, here = m.here, to = &to) else ""
 }
 
@@ -691,6 +834,32 @@ export positional fn say_number(number: u64) { say(Texts.decimal(number, stack([
 
 /// Writes [text] to where the command says what went wrong.
 export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }
+
+/// Says to where the command says what went wrong how much the arenas have committed for each purpose ([Purposes]) and
+/// the most that each had, if `--memory` asks for that. [of] says whose memory it is. The highest values of the
+/// purposes need not be of the same moment, so their sum is no less than the most that all had at once.
+export positional fn tell_memory(m: &Shell, of: [u8]) {
+  if not m.tells_memory { return }
+  warn(m.room.joined(["memory of ", of, ", committed now and at most:\n"]))
+  var now: u64 = 0
+  var highest: u64 = 0
+  for k in 0..Purposes.numbers {
+    let purpose = Purposes.Purpose(k) else { continue }
+    let held = m.system.committed.now[k]
+    let most = m.system.committed.highest[k]
+    now = sat(now + held)
+    highest = sat(highest + most)
+    if most != 0 { m.say_held(Purposes.title(purpose), held, most) }
+  }
+  m.say_held("all together", now, highest)
+}
+
+// One line of [tell_memory], in MiB with one place behind the point.
+positional fn say_held(m: &Shell, title: [u8], now: u64, most: u64) {
+  let first = Texts.decimal_steps(sat(now * 10) / (1 << 20), 1, stack([u8; Texts.longest_number]))
+  let last = Texts.decimal_steps(sat(most * 10) / (1 << 20), 1, stack([u8; Texts.longest_number]))
+  warn(m.room.joined(["  ", title, ": ", first, " MiB, ", last, " MiB\n"]))
+}
 
 /// The nanoseconds of a clock that only goes forward.
 export fn now() -> u64 { return Os.now_ns() }

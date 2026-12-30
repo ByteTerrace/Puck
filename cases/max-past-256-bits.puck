@@ -1,0 +1,17 @@
+// Before `else`, `max` and `min` are exact past 256 bits, as the product alone is.
+module Wide
+fn most(a: u128, b: u128, c: u128) -> u128 {
+  let t: u128 = max(a * b * a, c) else { return 0 }
+  return t
+}
+fn least_of(a: u128, b: u128, c: u128) -> u128 {
+  let t: u128 = min(a * b * a, c) else { return 0 }
+  return t
+}
+example {
+  most(a = 3, b = 4, c = 5) == 36
+  most(a = greatest(u128), b = greatest(u128), c = 5) == 0
+  most(a = greatest(u128), b = 1, c = 5) == 0
+  least_of(a = greatest(u128), b = greatest(u128), c = 5) == 5
+  least_of(a = 3, b = 4, c = 100) == 36
+}

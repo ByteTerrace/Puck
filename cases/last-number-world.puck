@@ -1,0 +1,25 @@
+// puckc run --headless --fresh --ticks 6 --out out/own prints "Lights.answer = 762"
+module Lights
+export state {
+  lit: [u8; 256] = 0
+  turns: u32 = 0
+  answer: u32 = 0
+}
+begin {
+  for i: u8 in 0..=255 {
+    lit[i] = 1
+    wrap(turns += 1)
+  }
+  light(last = 255)
+}
+script light(last: u8) {
+  var total: u32 = 0
+  for i in 253..=last {
+    wait 1
+    wrap(total += i)
+    if i == last { continue }
+  }
+  if turns == 256 and all(for x in lit { x == 1 }) { answer = total }
+}
+tick { }
+world lights { rate 60 Lights() budget { cpu 64 KiB, gpu 1 MiB } }

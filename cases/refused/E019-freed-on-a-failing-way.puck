@@ -1,0 +1,89 @@
+// Beside `cases/freed-on-a-failing-way.puck`: here the block that is given back can still be seen.
+module FreedOnAFailingWayRefused
+import Arenas
+import Growable
+import Memory
+
+struct Desk { first: [u32] second: [u32] n: u32 }
+
+fn put_first(d: &Desk, block: [u32]) -> bool {
+  if d.n != 0 { return false }
+  d.first = block
+  d.n = 1
+  return true
+}
+fn put_second(d: &Desk, block: [u32]) -> bool {
+  if d.n != 1 { return false }
+  d.second = block
+  d.n = 2
+  return true
+}
+fn put_either(d: &Desk, block: [u32]) -> bool {
+  return put_first(d = &d, block = block) or put_second(d = &d, block = block)
+}
+
+// The block is kept and used behind the free.
+fn used_behind(d: &Desk, a: &Arenas.Arena) -> u32 {
+  let own = alloc([u32; 4], &a.source) else { return 0 }
+  if not put_either(d = &d, block = own) {
+    Growable.free_block(block = own, from = &a.source)
+    return own[0]  // says E019
+  }
+  return 0
+}
+
+// It is stored and freed on one way.
+fn freed_where_stored(d: &Desk, from: &Memory.Source) {
+  let own = alloc([u32; 4], &from) else { return }
+  if put_either(d = &d, block = own) { Growable.free_block(block = own, from = &from) }
+}
+fn reads_the_first(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  freed_where_stored(d = &d, from = &a.source)
+  return d.first[0] else 0  // says E019
+}
+
+fn freed_always(d: &Desk, from: &Memory.Source) -> bool {
+  let own = alloc([u32; 4], &from) else { return false }
+  let is_put = put_either(d = &d, block = own)
+  Growable.free_block(block = own, from = &from)
+  return is_put
+}
+fn reads_behind_it(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  let _ = freed_always(d = &d, from = &a.source)
+  return d.first[0] else 0  // says E019
+}
+
+// What says `false` can have stored it all the same, and `and` asks what is behind that.
+fn put_and_ask(d: &Desk, block: [u32]) -> bool { return put_first(d = &d, block = block) and d.n == 0 }
+fn freed_where_refused(d: &Desk, from: &Memory.Source) {
+  let own = alloc([u32; 4], &from) else { return }
+  if not put_and_ask(d = &d, block = own) { Growable.free_block(block = own, from = &from) }
+}
+fn reads_what_was_refused(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  freed_where_refused(d = &d, from = &a.source)
+  return d.first[0] else 0  // says E019
+}
+
+fn freed_twice(a: &Arenas.Arena) {
+  let own = alloc([u32; 4], &a.source) else { return }
+  Growable.free_block(block = own, from = &a.source)
+  Growable.free_block(block = own, from = &a.source)  // says E019
+}
+
+// The longer block that is given back lies where the stored one does.
+fn grown_and_freed(d: &Desk, from: &Memory.Source) {
+  let own = alloc([u32; 4], &from) else { return }
+  if not put_first(d = &d, block = own) { return }
+  let longer = resize([u32; 8], &from, own) else { return }
+  if not put_second(d = &d, block = longer) { return }
+  let longest = resize([u32; 16], &from, longer) else { return }
+  if not put_either(d = &d, block = longest) { Growable.free_block(block = longest, from = &from) }
+}
+fn reads_the_shorter(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  grown_and_freed(d = &d, from = &a.source)
+  return d.first[0] else 0  // says E019
+}

@@ -1,0 +1,71 @@
+// Beside `cases/lent-and-put-in-a-member.puck`: a function hands its block a view of a buffer of its own, and the block
+// puts that into a member, which is still there when the function has returned.
+module LentAndPutInAMember
+import Arenas
+
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+
+fn lend(n: u32, do: fn(v: [u32])) {
+  let v = stack([n, n])
+  do(v = v)
+}
+fn in_a_member() -> u32 {
+  let d = stack(Desk)
+  lend(n = 4, do = (v) { d.taken = v })  // says E011
+  return d.taken[0] else 1
+}
+fn in_a_struct() -> u32 {
+  let d = stack(Desk)
+  lend(n = 4, do = (v) { d = Desk(taken = v[0..1] else []) })  // says E011
+  return d.taken[0] else 1
+}
+fn in_a_row(i: u32 in 0..=1) -> u32 {
+  let row = stack([Desk; 2])
+  lend(n = 4, do = (v) { row[i].taken = v })  // says E011
+  return row[0].taken[0] else 1
+}
+fn on_one_way(p: bool) -> u32 {
+  let d = stack(Desk)
+  lend(n = 4, do = (v) {  // says E011
+    d.taken = v
+    if p { d.taken = [] }
+  })
+  return d.taken[0] else 1
+}
+
+fn hands_on(n: u32, do: fn(v: [u32])) { lend(n = n, do = do) }
+fn handed_on() -> u32 {
+  let d = stack(Desk)
+  hands_on(n = 4, do = (v) { d.taken = v })  // says E011
+  return d.taken[0] else 1
+}
+
+// What the block takes from an arena of the function around is there behind the call, and it holds the view.
+fn in_a_block_of_an_arena() -> u32 {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  let row = stack([[Desk]; 1])
+  lend(n = 4, do = (v) {  // says E011
+    if let one = alloc([Desk; 2], &a.source) {
+      one[0].taken = v
+      row[0] = one
+    }
+  })
+  return row[0][0].taken[0] else 1
+}
+
+// It hands over its own buffer or what the caller gave it.
+fn lends_either(p: bool, w: [u32], n: u32, do: fn(v: [u32])) {
+  let v = stack([n, n])
+  do(v = if p then v else w)
+}
+fn either_in_a_member(p: bool, w: [u32]) -> u32 {
+  let d = stack(Desk)
+  lends_either(p = p, w = w, n = 4, do = (v) { d.taken = v })  // says E011
+  return d.taken[0] else 1
+}
+fn either_in_a_variable(p: bool, w: [u32]) -> u32 {
+  var kept: [u32] = []
+  lends_either(p = p, w = w, n = 4, do = (v) { kept = v })  // says E011
+  return kept[0] else 1
+}

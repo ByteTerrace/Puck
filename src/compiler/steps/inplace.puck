@@ -15,7 +15,7 @@
 module InPlace
 import Blocks
 import Edited
-import Inliner
+import PutBack
 import Lists
 import Pir
 import StructCopies
@@ -128,9 +128,11 @@ export positional fn finish(
       for at in c.order(0) {
         let step = c.step(at)
         if step.op != .call { continue }
-        if not any(
-          for one in straight { one.caller == f.name and one.callee == step.symbol and one.mark == step.mark }
-        ) { continue }
+        if not any(for one in straight {
+          one.caller == f.name and one.callee == step.symbol and one.mark == step.mark
+        }) {
+          continue
+        }
         let gives = (w.all[step.symbol] else Blocks.Own()).gives
         if gives != 0 and writes_there(&c, at, gives) { changes = true }
       }
@@ -140,7 +142,7 @@ export positional fn finish(
     let had = c.steps.count
     if not holds_secret(&c, &w, f.name) { let _ = StructCopies.run(&c, f.effect == .node, piece) }
     if changes or c.steps.count != had {
-      Inliner.write(&c, &made, &m, k)
+      PutBack.write(&c, &made, &m, k)
       c.tidy(&m, false)
     }
   }

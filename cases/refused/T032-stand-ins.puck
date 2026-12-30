@@ -1,0 +1,25 @@
+// What an edit puts in for the author to choose is a value of the type of its place.
+module Wrong
+struct Pair { left: u32 right: Kind }
+enum Kind { closed open(u32) }
+enum Held { some(Pair) }
+positional struct Row { a: bool = false b: u8 in 3..=9 c: [u8] }
+state { least: u32 in 5..=9 }  // says A003 placeholder "`least` needs an initial value"
+fn pick(n: u32) -> Kind? { if n == 1 { return .closed } return none }
+fn view(n: u32) -> [u8]? { if n == 1 { return "a" } return none }
+fn one(n: u32) -> Pair? { if n == 1 { return Pair(left = 1, right = .closed) } return none }
+fn far(n: u32) -> fixed64 in 0.5..=2? { if n == 1 { return 1 } return none }
+fn kind(n: u32) -> Kind { return pick(n = n) }  // says T032 placeholder "This value may be `none`"
+fn text(n: u32) -> [u8] { return view(n = n) }  // says T032 placeholder
+fn half(n: u32) -> fixed64 in 0.5..=2 { return far(n = n) }  // says T032 placeholder
+fn pair(n: u32) -> u32 {
+  let x = one(n = n)  // says T032 placeholder
+  return n
+}
+fn ends(n: u32) -> bool { if n == 1 { return true } }  // says A007 placeholder "`ends` can end without a result"
+fn takes(p: Pair, on: bool) -> u32 { return if on then p.left else 0 }
+fn calls() -> u32 { return takes(p = Pair(left = 1, right = .closed)) }  // says T018 placeholder "an argument for `on`"
+fn makes() -> u32 { return takes(p = Pair(), on = true) }  // says T021 placeholder "an initial value for `left`"
+fn rows() -> bool { return Row(true).a }  // says T021 placeholder "an initial value for `b`"
+fn holds() -> Held { return .some }  // says T039 placeholder "This variant needs a value"
+// edits mend it

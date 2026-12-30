@@ -1,6 +1,6 @@
 /// Reads the tables that [Unwinding] writes as the systems do, and finds the caller from any instruction of a function.
-/// The [Emitter] asks for each instruction whether that is the frame that it follows on the ways through the code, so
-/// no function is made whose tables tell something else.
+/// [Handmade] and `Readback`, which holds what `Encode` writes, ask for each instruction whether that is the frame that
+/// they follow on the ways through the code, so no function of x86-64 is made whose tables tell something else.
 ///
 /// For Windows it does what `RtlVirtualUnwind` does with a table of version 1: behind the steps that make a frame it
 /// looks whether the instructions from there on are the end of a function, and else undoes what the table says. Of
@@ -14,6 +14,26 @@ import Unwinding
 
 const none_such: i64 = -1
 const rbp: u8 = 5
+
+// The numbers that DWARF has for rbp and rsp (AMD64 psABI 1.0, §3.7).
+const dwarf_rbp: u8 = 6
+const dwarf_rsp: u8 = 7
+
+// The instructions that the end of a function has (Intel SDM Vol. 2): `add` to rsp with REX.W, by a number of one byte
+// or of four, `pop`, `ret`, and `jmp` by a distance of one byte or of four.
+const rex: u8 = 0x40                     // a REX prefix without its bits
+const rex_w: u8 = rex | 8
+const add_short: u8 = 0x83
+const add_long: u8 = 0x81
+const to_rsp: u8 = 0xC4                  // ModR/M: a register, `add`, and rsp
+const pop_first: u8 = 0x58
+const pop_last: u8 = 0x5F
+const ret: u8 = 0xC3
+const jmp_short: u8 = 0xEB
+const jmp_long: u8 = 0xE9
+
+// What the sign of a byte below zero puts above it in 4 bytes.
+const sign_above: u32 = 0xFFFFFF00
 
 /// Where the caller's things lie, in bytes above rsp: the return address, and each register that is not in its place,
 /// the vector registers behind the general ones.
@@ -58,7 +78,7 @@ export positional fn begin(
 ) {
   t.steps = steps
   t.code = code
-  t.told.register = 7
+  t.told.register = dwarf_rsp
   t.told.bytes = 8
   t.kept = t.told
   if length(steps) == 0 { return }
@@ -68,7 +88,7 @@ export positional fn begin(
     steps = steps,
     changes = changes,
     offset = offset,
-    size = sat(u32(length(code))),
+    size = u32(length(code)),
     origin = origin,
     rows = &t.rows,
     data = &t.data,
@@ -114,7 +134,9 @@ positional fn word(t: &Trial, row: Unwinding.Row, past: u32) -> u32 {
   return made
 }
 
-positional fn is_chained(t: &Trial, row: Unwinding.Row) -> bool { return (info(&t, row, 0) >> 3) & 4 != 0 }
+positional fn is_chained(t: &Trial, row: Unwinding.Row) -> bool {
+  return (info(&t, row, 0) >> 3) & Unwinding.chain_info != 0
+}
 
 // The row that the last of its codes names, if it is chained, or itself.
 positional fn first_of(t: &Trial, row: Unwinding.Row) -> Unwinding.Row {
@@ -143,37 +165,37 @@ positional fn ends(t: &Trial, row: Unwinding.Row, at: u32, to: &Found) -> bool {
   let made = stack(Found)
   clear(&made)
   // add rsp, by a number of one byte or four
-  if byte(&t, place) == 0x48 and byte(&t, place + 2) == 0xC4 {
-    if byte(&t, place + 1) == 0x83 {
+  if byte(&t, place) == rex_w and byte(&t, place + 2) == to_rsp {
+    if byte(&t, place + 1) == add_short {
       bytes = byte(&t, place + 3)
       place = min(place + 4, far)
-    } else if byte(&t, place + 1) == 0x81 {
+    } else if byte(&t, place + 1) == add_long {
       for k: u32 in 0..4 { bytes = bytes | (i64(byte(&t, place + 3 + k)) << (8 * k)) }
       place = min(place + 7, far)
     }
   }
   for _ in 0..=Unwinding.most_steps {
-    let high = byte(&t, place) & 0xF0 == 0x40
+    let high = byte(&t, place) & 0xF0 == rex
     let own = byte(&t, if high then place + 1 else place)
-    if own < 0x58 or own > 0x5F { break }
+    if own < pop_first or own > pop_last { break }
     made.saved[(own & 7) | (if high and byte(&t, place) & 1 != 0 then 8 else 0)] = bytes
-    sat(bytes += 8)
+    bytes += 8
     place = min(place + (if high then 2 else 1), far)
   }
   made.back = bytes
   let last = byte(&t, place)
-  if last == 0xC3 {
+  if last == ret {
     to = made
     return true
   }
-  if last != 0xEB and last != 0xE9 { return false }
+  if last != jmp_short and last != jmp_long { return false }
   var by: u32 = byte(&t, place + 1)
-  if last == 0xEB {
-    if by >= 128 { by = by | 0xFFFFFF00 }
+  if last == jmp_short {
+    if by >= 128 { by = by | sign_above }
   } else {
     for k: u32 in 1..4 { by = by | (u32(byte(&t, place + 1 + k)) << (8 * k)) }
   }
-  let next: u32 = wrap(place + (if last == 0xEB then 2 else 5))
+  let next: u32 = wrap(place + (if last == jmp_short then 2 else 5))
   if not leaves(&t, row, wrap(origin.code + offset + wrap(next + by))) { return false }
   to = made
   return true
@@ -194,16 +216,18 @@ positional fn undo(t: &Trial, row: Unwinding.Row, behind: u32, to: &Found) {
       let code = info(&t, now, at + 1)
       let (does, own) = (code & 15, code >> 4)
       let half = u32(info(&t, now, at + 2)) | (u32(info(&t, now, at + 3)) << 8)
-      k += if does == 0 or does == 2 then 1 else if does == 1 and own != 0 then 3 else 2
+      k += if does == Unwinding.push_nonvol or does == Unwinding.alloc_small then 1
+          else if does == Unwinding.alloc_large and own != 0 then 3
+          else 2
       if not done { continue }
-      if does == 0 {
+      if does == Unwinding.push_nonvol {
         to.saved[own] = bytes
         sat(bytes += 8)
-      } else if does == 1 {
+      } else if does == Unwinding.alloc_large {
         sat(bytes += if own == 0 then 8 * half else word(&t, now, at + 2))
-      } else if does == 2 {
+      } else if does == Unwinding.alloc_small {
         sat(bytes += 8 * (u32(own) + 1))
-      } else if does == 8 {
+      } else if does == Unwinding.save_xmm128 {
         to.saved[16 + own] = 16 * half
       }
     }
@@ -217,7 +241,7 @@ positional fn undo(t: &Trial, row: Unwinding.Row, behind: u32, to: &Found) {
 // Finds the caller from the instruction at [at] by the table of Windows. The places asked for rise. Returns whether an
 // end of the function told it, which says nothing of vector registers: they have what the caller had there again.
 positional fn by_rows(t: &Trial, at: u32, to: &Found) -> bool {
-  let place = origin.code + offset + (at & 0x3FFFFFFF)
+  let place = origin.code + offset + (at & (far - 1))
   while (t.rows.get(t.row) else Unwinding.Row(end = greatest(u32))).end <= place bound greatest(u32) { sat(t.row += 1) }
   let row = t.rows.get(t.row) else Unwinding.Row(begin = greatest(u32))
   // A function that is in no table has the return address on top.
@@ -250,27 +274,28 @@ positional fn read_to(t: &Trial, at: u32) -> bool {
     let was = t.frames
     let one = t.frames.byte()
     let low = one & 63
-    if one >> 6 == 1 or (one >= 2 and one <= 4) {
-      let by = if one >> 6 == 1 then low
-          else if one == 2 then t.frames.byte()
-          else if one == 3 then t.frames.half()
+    let advances = one >> 6 == Unwinding.cfa_advance_loc >> 6
+    if advances or (one >= Unwinding.cfa_advance_loc1 and one <= Unwinding.cfa_advance_loc4) {
+      let by = if advances then low
+          else if one == Unwinding.cfa_advance_loc1 then t.frames.byte()
+          else if one == Unwinding.cfa_advance_loc2 then t.frames.half()
           else t.frames.word()
       if t.at + u64(by) > at {
         t.frames = was
         return true
       }
       sat(t.at += by)
-    } else if one >> 6 == 2 {
+    } else if one >> 6 == Unwinding.cfa_offset >> 6 {
       t.told.words[general(low)] = clamp(t.frames.leb(32))
-    } else if one >> 6 == 3 {
+    } else if one >> 6 == Unwinding.cfa_restore >> 6 {
       t.told.words[general(low)] = 0
-    } else if one == 0x0A {
+    } else if one == Unwinding.cfa_remember_state {
       t.kept = t.told
-    } else if one == 0x0B {
+    } else if one == Unwinding.cfa_restore_state {
       t.told = t.kept
-    } else if one >= 0x0C and one <= 0x0E {
-      if one != 0x0E { t.told.register = t.frames.byte() }
-      if one != 0x0D { t.told.bytes = clamp(t.frames.leb(32)) }
+    } else if one >= Unwinding.cfa_def_cfa and one <= Unwinding.cfa_def_cfa_offset {
+      if one != Unwinding.cfa_def_cfa_offset { t.told.register = t.frames.byte() }
+      if one != Unwinding.cfa_def_cfa_register { t.told.bytes = clamp(t.frames.leb(32)) }
     } else {
       return false
     }
@@ -298,7 +323,7 @@ export positional fn holds(t: &Trial, at: u32, part: u32, stands: u32, back: boo
 
   if not read_to(&t, at) { return false }
   // rbp points at its own place in the frame.
-  let is_based = t.told.register == 6
+  let is_based = t.told.register == dwarf_rbp
   if is_based and not any(for k in 0..min(stands, length(own)) { own[k].does == .base }) { return false }
   let base: i64 = if is_based then t.known.saved[rbp] else 0
   let above: i64 = sat(base + t.told.bytes)

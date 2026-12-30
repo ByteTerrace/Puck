@@ -325,8 +325,6 @@ const lines: [[u8]] = [
   "fabs Fd,Fn 000_11110_zz_1_000001_10000_nnnnn_ddddd >",
   "fneg Fd,Fn 000_11110_zz_1_000010_10000_nnnnn_ddddd >",
   "fsqrt Fd,Fn 000_11110_zz_1_000011_10000_nnnnn_ddddd >",
-  "fcvt Dd,Sn 000_11110_00_1_000101_10000_nnnnn_ddddd >",
-  "fcvt Sd,Dn 000_11110_01_1_000100_10000_nnnnn_ddddd >",
   "frintn Fd,Fn 000_11110_zz_1_001000_10000_nnnnn_ddddd >",
   "frintp Fd,Fn 000_11110_zz_1_001001_10000_nnnnn_ddddd >",
   "frintm Fd,Fn 000_11110_zz_1_001010_10000_nnnnn_ddddd >",
@@ -377,9 +375,7 @@ const lines: [[u8]] = [
   "umin Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_01101_1_nnnnn_ddddd >",
   "add Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10000_1_nnnnn_ddddd >",
   "sub Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_10000_1_nnnnn_ddddd >",
-  "cmtst Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10001_1_nnnnn_ddddd >",
   "cmeq Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_10001_1_nnnnn_ddddd >",
-  "mla Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10010_1_nnnnn_ddddd >",
   "mul Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10011_1_nnnnn_ddddd >",
   "addp Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10111_1_nnnnn_ddddd >",
   "mov Vd.b,Vn.b 0_q_0_01110_10_1_mmmmm_00011_1_nnnnn_ddddd > ~nm",
@@ -389,58 +385,21 @@ const lines: [[u8]] = [
   "orn Vd.b,Vn.b,Vm.b 0_q_0_01110_11_1_mmmmm_00011_1_nnnnn_ddddd >",
   "eor Vd.b,Vn.b,Vm.b 0_q_1_01110_00_1_mmmmm_00011_1_nnnnn_ddddd >",
   "bsl Vd.b,Vn.b,Vm.b 0_q_1_01110_01_1_mmmmm_00011_1_nnnnn_ddddd >",
-  "bit Vd.b,Vn.b,Vm.b 0_q_1_01110_10_1_mmmmm_00011_1_nnnnn_ddddd >",
-  "bif Vd.b,Vn.b,Vm.b 0_q_1_01110_11_1_mmmmm_00011_1_nnnnn_ddddd >",
-  "fmaxnm Vd.f,Vn.f,Vm.f 0_q_0_01110_0_z_1_mmmmm_11000_1_nnnnn_ddddd >",
-  "fminnm Vd.f,Vn.f,Vm.f 0_q_0_01110_1_z_1_mmmmm_11000_1_nnnnn_ddddd >",
-  "fadd Vd.f,Vn.f,Vm.f 0_q_0_01110_0_z_1_mmmmm_11010_1_nnnnn_ddddd >",
-  "fsub Vd.f,Vn.f,Vm.f 0_q_0_01110_1_z_1_mmmmm_11010_1_nnnnn_ddddd >",
-  "fmul Vd.f,Vn.f,Vm.f 0_q_1_01110_0_z_1_mmmmm_11011_1_nnnnn_ddddd >",
-  "fcmeq Vd.f,Vn.f,Vm.f 0_q_0_01110_0_z_1_mmmmm_11100_1_nnnnn_ddddd >",
-  "fcmge Vd.f,Vn.f,Vm.f 0_q_1_01110_0_z_1_mmmmm_11100_1_nnnnn_ddddd >",
-  "fcmgt Vd.f,Vn.f,Vm.f 0_q_1_01110_1_z_1_mmmmm_11100_1_nnnnn_ddddd >",
-  "fmax Vd.f,Vn.f,Vm.f 0_q_0_01110_0_z_1_mmmmm_11110_1_nnnnn_ddddd >",
-  "fmin Vd.f,Vn.f,Vm.f 0_q_0_01110_1_z_1_mmmmm_11110_1_nnnnn_ddddd >",
-  "fdiv Vd.f,Vn.f,Vm.f 0_q_1_01110_0_z_1_mmmmm_11111_1_nnnnn_ddddd >",
   // One vector (C4.1.97.14), and all its lanes together (C4.1.97.15).
   "rev64 Vd.t,Vn.t 0_q_0_01110_zz_10000_00000_10_nnnnn_ddddd >",
   "rev32 Vd.t,Vn.t 0_q_1_01110_zz_10000_00000_10_nnnnn_ddddd >",
   "rev16 Vd.t,Vn.t 0_q_0_01110_zz_10000_00001_10_nnnnn_ddddd >",
-  "saddlp Vd.l,Vn.t 0_q_0_01110_zz_10000_00010_10_nnnnn_ddddd >",
   "uaddlp Vd.l,Vn.t 0_q_1_01110_zz_10000_00010_10_nnnnn_ddddd >",
-  "cls Vd.t,Vn.t 0_q_0_01110_zz_10000_00100_10_nnnnn_ddddd >",
   "clz Vd.t,Vn.t 0_q_1_01110_zz_10000_00100_10_nnnnn_ddddd >",
   "cnt Vd.b,Vn.b 0_q_0_01110_00_10000_00101_10_nnnnn_ddddd >",
   "mvn Vd.b,Vn.b 0_q_1_01110_00_10000_00101_10_nnnnn_ddddd > ~",
   "not Vd.b,Vn.b 0_q_1_01110_00_10000_00101_10_nnnnn_ddddd >",
   "rbit Vd.b,Vn.b 0_q_1_01110_01_10000_00101_10_nnnnn_ddddd >",
-  "cmgt Vd.t,Vn.t,=#0 0_q_0_01110_zz_10000_01000_10_nnnnn_ddddd >",
-  "cmge Vd.t,Vn.t,=#0 0_q_1_01110_zz_10000_01000_10_nnnnn_ddddd >",
-  "cmeq Vd.t,Vn.t,=#0 0_q_0_01110_zz_10000_01001_10_nnnnn_ddddd >",
-  "cmle Vd.t,Vn.t,=#0 0_q_1_01110_zz_10000_01001_10_nnnnn_ddddd >",
   "cmlt Vd.t,Vn.t,=#0 0_q_0_01110_zz_10000_01010_10_nnnnn_ddddd >",
   "abs Vd.t,Vn.t 0_q_0_01110_zz_10000_01011_10_nnnnn_ddddd >",
   "neg Vd.t,Vn.t 0_q_1_01110_zz_10000_01011_10_nnnnn_ddddd >",
   "xtn Vd.h,Vn.w 0_0_0_01110_zz_10000_10010_10_nnnnn_ddddd >",
-  "xtn2 Vd.T,Vn.w 0_1_0_01110_zz_10000_10010_10_nnnnn_ddddd >",
-  "sqxtun Vd.h,Vn.w 0_0_1_01110_zz_10000_10010_10_nnnnn_ddddd >",
-  "sqxtun2 Vd.T,Vn.w 0_1_1_01110_zz_10000_10010_10_nnnnn_ddddd >",
-  "sqxtn Vd.h,Vn.w 0_0_0_01110_zz_10000_10100_10_nnnnn_ddddd >",
-  "sqxtn2 Vd.T,Vn.w 0_1_0_01110_zz_10000_10100_10_nnnnn_ddddd >",
-  "uqxtn Vd.h,Vn.w 0_0_1_01110_zz_10000_10100_10_nnnnn_ddddd >",
-  "uqxtn2 Vd.T,Vn.w 0_1_1_01110_zz_10000_10100_10_nnnnn_ddddd >",
-  "frintn Vd.f,Vn.f 0_q_0_01110_0_z_10000_11000_10_nnnnn_ddddd >",
-  "frintm Vd.f,Vn.f 0_q_0_01110_0_z_10000_11001_10_nnnnn_ddddd >",
-  "fabs Vd.f,Vn.f 0_q_0_01110_1_z_10000_01111_10_nnnnn_ddddd >",
-  "fneg Vd.f,Vn.f 0_q_1_01110_1_z_10000_01111_10_nnnnn_ddddd >",
-  "fcvtzs Vd.f,Vn.f 0_q_0_01110_1_z_10000_11011_10_nnnnn_ddddd >",
-  "fcvtzu Vd.f,Vn.f 0_q_1_01110_1_z_10000_11011_10_nnnnn_ddddd >",
-  "scvtf Vd.f,Vn.f 0_q_0_01110_0_z_10000_11101_10_nnnnn_ddddd >",
-  "ucvtf Vd.f,Vn.f 0_q_1_01110_0_z_10000_11101_10_nnnnn_ddddd >",
-  "fsqrt Vd.f,Vn.f 0_q_1_01110_1_z_10000_11111_10_nnnnn_ddddd >",
-  "smaxv Zd,Vn.t 0_q_0_01110_zz_11000_01010_10_nnnnn_ddddd >",
   "umaxv Zd,Vn.t 0_q_1_01110_zz_11000_01010_10_nnnnn_ddddd >",
-  "sminv Zd,Vn.t 0_q_0_01110_zz_11000_11010_10_nnnnn_ddddd >",
   "uminv Zd,Vn.t 0_q_1_01110_zz_11000_11010_10_nnnnn_ddddd >",
   "addv Zd,Vn.t 0_q_0_01110_zz_11000_11011_10_nnnnn_ddddd >",
   // Products that are twice as wide (C4.1.97.16), and the carry-less one (C7.2.247).
@@ -448,10 +407,7 @@ const lines: [[u8]] = [
   "smull2 Vd.w,Vn.T,Vm.T 0_1_0_01110_zz_1_mmmmm_1100_00_nnnnn_ddddd >",
   "umull Vd.w,Vn.h,Vm.h 0_0_1_01110_zz_1_mmmmm_1100_00_nnnnn_ddddd >",
   "umull2 Vd.w,Vn.T,Vm.T 0_1_1_01110_zz_1_mmmmm_1100_00_nnnnn_ddddd >",
-  "pmull Vd.1q,Vn.1d,Vm.1d 0_0_0_01110_11_1_mmmmm_1110_00_nnnnn_ddddd >",
-  "pmull2 Vd.1q,Vn.2d,Vm.2d 0_1_0_01110_11_1_mmmmm_1110_00_nnnnn_ddddd >",
   // Lanes and general registers (C4.1.97.4).
-  "dup Vd.x,Gn 0_q_0_01110000_xxxxx_0_0000_1_nnnnn_ddddd >",
   "dup Vd.x,Xn 0_q_0_01110000_xxxxx_0_0001_1_nnnnn_ddddd > /x8",
   "dup Vd.x,Wn 0_q_0_01110000_xxxxx_0_0001_1_nnnnn_ddddd >",
   "mov Wd,Gn 0_0_0_01110000_xxxxx_0_0111_1_nnnnn_ddddd ~x4",
@@ -465,27 +421,17 @@ const lines: [[u8]] = [
   "umov Xd,Gn 0_1_0_01110000_xxxxx_0_0111_1_nnnnn_ddddd",
   "ins Gd,Xn 0_1_0_01110000_xxxxx_0_0011_1_nnnnn_ddddd > /x8",
   "ins Gd,Wn 0_1_0_01110000_xxxxx_0_0011_1_nnnnn_ddddd >",
-  "ins Gd,gn 0_1_1_01110000_xxxxx_0_iiii_1_nnnnn_ddddd >",
   // Lanes in another order (C4.1.97.6, C4.1.97.5, C4.1.97.2).
   "uzp1 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_001_10_nnnnn_ddddd >",
-  "trn1 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_010_10_nnnnn_ddddd >",
-  "zip1 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_011_10_nnnnn_ddddd >",
   "uzp2 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_101_10_nnnnn_ddddd >",
-  "trn2 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_110_10_nnnnn_ddddd >",
-  "zip2 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_111_10_nnnnn_ddddd >",
   "ext Vd.b,Vn.b,Vm.b,#i 0_q_1_01110_00_0_mmmmm_0_iiii_0_nnnnn_ddddd >",
   "tbl Vd.b,Tn,Vm.b 0_q_0_01110_00_0_mmmmm_0_00_0_00_nnnnn_ddddd >",
-  "tbl Vd.b,Tn*2,Vm.b 0_q_0_01110_00_0_mmmmm_0_01_0_00_nnnnn_ddddd >",
   // Shifts of lanes by a constant (C4.1.97.21).
   "sshr Vd.i,Vn.i,}i 0_q_0_011110_iiiiiii_00000_1_nnnnn_ddddd > /lane",
   "ushr Vd.i,Vn.i,}i 0_q_1_011110_iiiiiii_00000_1_nnnnn_ddddd > /lane",
   "shl Vd.i,Vn.i,{i 0_q_0_011110_iiiiiii_01010_1_nnnnn_ddddd > /lane",
-  "shrn Vd.i,Vn.j,}i 0_0_0_011110_iiiiiii_10000_1_nnnnn_ddddd > /lane",
-  "shrn2 Vd.I,Vn.j,}i 0_1_0_011110_iiiiiii_10000_1_nnnnn_ddddd > /lane",
   "sshll Vd.j,Vn.i,{i 0_0_0_011110_iiiiiii_10100_1_nnnnn_ddddd > /lane",
-  "sshll2 Vd.j,Vn.I,{i 0_1_0_011110_iiiiiii_10100_1_nnnnn_ddddd > /lane",
   "ushll Vd.j,Vn.i,{i 0_0_1_011110_iiiiiii_10100_1_nnnnn_ddddd > /lane",
-  "ushll2 Vd.j,Vn.I,{i 0_1_1_011110_iiiiiii_10100_1_nnnnn_ddddd > /lane",
   // The rounds of AES (C4.1.97.9).
   "aese Vd.16b,Vn.16b 01001110_00_10100_00100_10_nnnnn_ddddd >",
   "aesd Vd.16b,Vn.16b 01001110_00_10100_00101_10_nnnnn_ddddd >",
@@ -493,8 +439,51 @@ const lines: [[u8]] = [
   "aesimc Vd.16b,Vn.16b 01001110_00_10100_00111_10_nnnnn_ddddd >",
 ]
 
+/// The registers with a place of their own: 31 is zero or the stack pointer, as the instruction says, and 30 takes the
+/// return address.
+export const zero_register: u32 = 31
+export const link_register: u32 = 30
+
+/// The options of an extended register that take all its bits, of 32 and of 64 (Arm ARM C1.2.3).
+export const uxtw: u32 = 2
+export const uxtx: u32 = 3
+
+/// Fields of the encodings (Arm ARM C6.2): what `Lh` shifts the number of `add` and `sub` by, which is also the bits of
+/// that number, the bits that `movz`, `movn` and `movk` set at once, and the low bits of the distance in `adr` and
+/// `adrp`, which stand apart from the rest.
+export const sum_shift = 12
+export const move_part_bits = 16
+export const immlo_bits = 2
+
+/// The bytes of one instruction, and of the page that `adrp` counts in.
+export const instruction_bytes = 4
+export const adrp_page_bits = 12
+export const adrp_page_bytes = 1 << adrp_page_bits
+
+/// `FPCR` as `mrs` and `msr` name it: op0 3, op1 3, CRn 4, CRm 4, op2 0 (Arm ARM C5.2.8).
+export const fpcr_bits: u32 = 0x5A20
+
+/// Of a `float32` (IEEE 754): the bits of its fraction, and what its exponent holds for 2 to the 0.
+export const float_fraction_bits: u32 = 23
+export const float_exponent_bias: u32 = 127
+
+// The fields `d`, `n`, `m` and `a` come first among the letters: the registers that a row can write.
+const register_letters = 4
+
+// The condition `al`. It and `nv` above it hold whatever the flags say.
+const always_condition: u32 = 14
+
+// Where `N` and `immr` stand in the 13 bits of a logical immediate, above `imms` (Arm ARM C3.5.3).
+const run_n = 12
+const run_immr = 6
+
+// `adr` and `adrp` hold 21 bits with a sign: what they say lies below this on both sides.
+const adr_reach = 1 << 20
+
 /// The letters of the fields, each at the number that [field] and [with] know it by.
 export const letters: [u8] = "dnmairsfqzcohvxl"
+
+const field_count: u32 = length(letters)
 
 /// When a row holds, beyond its bits.
 export enum Holds: u8 {
@@ -523,8 +512,8 @@ export struct Row {
 
 // The number of the field with [letter], or 16.
 positional fn slot(letter: u8) -> u32 in 0..=16 {
-  for k in 0..16 { if letters[k] == letter { return k } }
-  return 16
+  for k in 0..field_count { if letters[k] == letter { return k } }
+  return field_count
 }
 
 // The bits of [pattern] that hold a digit if [digits], and of these only the ones if [ones], or else those of the field
@@ -591,7 +580,7 @@ positional fn parsed(line: [u8]) -> Row {
         names = true
       } else {
         let at = slot(c)
-        if at < 4 { r.writes = r.writes | (1u8 << (at & 3)) }
+        if at < register_letters { r.writes = r.writes | (1u8 << (at & 3)) }
       }
     }
   }
@@ -600,7 +589,7 @@ positional fn parsed(line: [u8]) -> Row {
   let general = kind == 'R' or kind == 'P' or kind == 'X' or kind == 'W'
   if not names and general {
     let at = slot(operands[1] else ' ')
-    if at < 4 { r.writes = 1u8 << (at & 3) }
+    if at < register_letters { r.writes = 1u8 << (at & 3) }
   }
   return r
 }
@@ -610,9 +599,9 @@ export const rows: [Row] = [for i in 0..length(lines) { parsed(lines[i]) }]
 
 // By row and field the bits of the field.
 positional fn mask_at(k: u32) -> u32 {
-  return bits_of(Texts.nth_part(lines[k / 16] else "", ' ', 2), letters[k % 16], false, false)
+  return bits_of(Texts.nth_part(lines[k / field_count] else "", ' ', 2), letters[k % field_count], false, false)
 }
-const masks: [u32] = [for k in 0..length(lines) * 16 { mask_at(k) }]
+const masks: [u32] = [for k in 0..length(lines) * field_count { mask_at(k) }]
 
 /// The name of the [row], as the manual writes it.
 export positional fn name_of(row: u16) -> [u8] { return Texts.nth_part(lines[row] else "", ' ', 0) }
@@ -623,18 +612,19 @@ export positional fn operands_of(row: u16) -> [u8] {
   return if operands == "-" then "" else operands
 }
 
-/// The row whose line begins with [text], a name and the operands with a space between them, or the last row and one.
+/// The row whose line begins with [text], a name and the operands with a space between them. A name that no row has is
+/// a fault, so that a constant of one fails the build and no word of another instruction is ever written for it.
 export positional fn row_of(text: [u8]) -> u16 {
   for i in 0..length(lines) {
     let line = lines[i]
     let end = length(text)
     if Texts.starts_with(text = line, front = text) and (line[end] else ' ') == ' ' { return wrap(i) }
   }
-  return wrap(length(lines))
+  fault("the table of ARM64 has no instruction by this name")
 }
 
 /// The bits of the field [letter] in the [row].
-export positional fn mask_of(row: u16, letter: u8) -> u32 { return masks[u64(row) * 16 + slot(letter)] else 0 }
+export positional fn mask_of(row: u16, letter: u8) -> u32 { return masks[u64(row) * field_count + slot(letter)] else 0 }
 
 /// What the field [letter] of [word] holds, which is an instruction of the [row], or 0 if the row has no such field.
 export positional fn field(row: u16, word: u32, letter: u8) -> u32 {
@@ -666,12 +656,6 @@ export positional fn begin(row: u16) -> u32 {
   return r.bits
 }
 
-/// Whether [value] fits the field as a number without a sign.
-export positional fn fits(row: u16, letter: u8, value: u64) -> bool {
-  let bits = bits_in(row, letter)
-  return bits >= 32 or value < (1u64 << bits)
-}
-
 /// Whether it fits with one.
 export positional fn fits_signed(row: u16, letter: u8, value: i64) -> bool {
   let bits = bits_in(row, letter)
@@ -697,16 +681,16 @@ export positional fn aimed(word: u32, by: i64, at: u64) -> u32? {
   let row = read(word, true) else { return none }
   let name = name_of(row)
   if name == "b" or name == "bl" {
-    if by % 4 != 0 or not fits_signed(row, 'i', by / 4) { return none }
-    return with(row, word, 'i', low_bits(by / 4))
+    if by % instruction_bytes != 0 or not fits_signed(row, 'i', by / instruction_bytes) { return none }
+    return with(row, word, 'i', low_bits(by / instruction_bytes))
   }
-  let place: i64 = sat(i64(at % 4096) + by)
-  let below: i64 = ((place % 4096) + 4096) % 4096
+  let place: i64 = sat(i64(at % adrp_page_bytes) + by)
+  let below: i64 = ((place % adrp_page_bytes) + adrp_page_bytes) % adrp_page_bytes
   if name == "adrp" or name == "adr" {
-    let far: i64 = if name == "adrp" then (place - below) / 4096 else by
-    if far < -(1 << 20) or far >= 1 << 20 { return none }
+    let far: i64 = if name == "adrp" then (place - below) / adrp_page_bytes else by
+    if far < -adr_reach or far >= adr_reach { return none }
     let low = low_bits(far)
-    return with(row, with(row, word, 'l', low & 3), 'i', (low >> 2) & 0x7FFFF)
+    return with(row, with(row, word, 'l', low & 3), 'i', (low >> immlo_bits) & 0x7FFFF)
   }
   if name == "add" { return with(row, word, 'i', low_bits(below)) }
   if row == row_of("ldr Xd,[n+U*8]") {
@@ -735,15 +719,15 @@ positional fn holds(r: Row, i: u16, word: u32) -> bool {
   let c = field(i, word, 'c')
   return match r.holds {
     always { true }
-    stack { d == 31 or n == 31 }
+    stack { d == zero_register or n == zero_register }
     same { n == m }
     left {
       let s = field(i, word, 's')
       let last: u32 = if word >> 31 != 0 then 63 else 31
       s != last and s + 1 == field(i, word, 'r')
     }
-    set { c < 14 }
-    same_set { n == m and n != 31 and c < 14 }
+    set { c < always_condition }
+    same_set { n == m and n != zero_register and c < always_condition }
     doubleword { field(i, word, 'x') & 15 == 8 }
     word { field(i, word, 'x') & 7 == 4 }
     lane { field(i, word, 'i') >> 3 != 0 }
@@ -765,11 +749,11 @@ export positional fn read(word: u32, plain: bool) -> u16? {
 /// in a part of 2, 4, 8, 16, 32 or 64 bits, turned to the right, and that part again and again (Arm ARM C3.5.3).
 /// Returns `none` for bits that stand for nothing.
 export positional fn run_of(coded: u32, wide: bool) -> u64? {
-  let high = (coded >> 12) & 1
-  let turned = (coded >> 6) & 63
-  let length_bits = (high << 6) | (~coded & 63)
+  let high = (coded >> run_n) & 1
+  let turned = (coded >> run_immr) & 63
+  let length_bits = (high << run_immr) | (~coded & 63)
   if length_bits == 0 or (high == 1 and not wide) { return none }
-  let level: u32 = sat(31 - lzcnt(length_bits))
+  let level: u32 = (31 - lzcnt(length_bits))
   if level == 0 { return none }
   let size: u32 = 1u32 << level
   let most = size - 1
@@ -809,8 +793,8 @@ export positional fn run_for(number: u64, wide: bool) -> u32? {
   for by in 0..size {
     let there = if by == 0 then one else ((one >> by) | (one << (size - by))) & width
     if there != part { continue }
-    let fixed: u32 = if size == 64 then 0x1000 else (~(2 * size - 1)) & 63
-    return fixed | (by << 6) | sat(count - 1)
+    let fixed: u32 = if size == 64 then 1 << run_n else (~(2 * size - 1)) & 63
+    return fixed | (by << run_immr) | sat(count - 1)
   }
   return none
 }

@@ -17,6 +17,9 @@ import Terminal
 import Texts
 import Views
 
+// How often [replace_head] tries again when another process changes the record.
+const record_tries = 64
+
 const goes_on = "; running the installed release\n"
 
 positional fn refuse_update(text: [u8]) { Terminal.say_failure(text = text, after = goes_on) }
@@ -101,7 +104,7 @@ fn get_head(channel: [u8], known: [u8], head: &Texts.Cursor) -> ChannelDownloads
   let pages = Os.reserve(bytes = ChannelDownloads.text_most)
   if pages == null { return .store_failed }
   let room = view_from_pointer(&[u8], pages, ChannelDownloads.text_most)
-  return ChannelDownloads.download_channel_head(channel = channel, known = known, room = &room, head = &head)
+  return ChannelDownloads.download_channel_head(channel = channel, known = known, to = &room, head = &head)
 }
 
 fn refuse(text: [u8], after: [u8]) { Terminal.say_name(before = text, name = "", after = after) }
@@ -110,7 +113,7 @@ fn say_verdict(verdict: Release.Refusal, after: [u8]) {
   let code = u32(verdict)
   if verdict == .store {
     Terminal.say_failure(text = "refused: the store could not keep an object the head needs", after = after)
-  } else if code < 100 {
+  } else if code < Release.rel_codes_end {
     Terminal.say_number(before = if code < 10 then "refused REL0" else "refused REL", number = code, after = after)
   } else {
     refuse(
@@ -154,7 +157,7 @@ fn replace_head(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [
   }
   let fresh = stack(Installs.Record)
   var replaced = Installs.Replaced.changed
-  for attempt in 0..64 {
+  for attempt in 0..record_tries {
     if fresh.read() != .whole {
       replaced = .refused
       break
@@ -271,7 +274,7 @@ fn list(to: &Installs.List) -> bool {
 fn give(worlds: [Installs.World], text: [u8], after: [u8], make: bool) -> bool {
   let lines = stack(Texts.Cursor(rest = text))
   let plan = stack([u8; 32])
-  while true bound 1048576 {
+  while true bound ChannelDownloads.text_most {
     let name = Release.next_plan(r = &lines, kind = "world", plan = plan) else { break }
     let family = stack([u8; 64])
     Views.copy(to = family, from = name) else { return false }
@@ -357,10 +360,10 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
     }
   }
   // Allow retrying an interrupted first install of the same manifest without resetting an active record.
-  // The 264-byte slice covers channel, server, and the five 32-byte digests laid out contiguously.
+  // The slice covers channel, server, and the five digests, which lie behind each other.
   if current.sequence == r.sequence
       and current.attempts == 0
-      and Bytes.equal(a = address(current.channel), b = address(r.channel), count = 264) {
+      and Bytes.equals(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes) {
     return true
   }
   Terminal.refuse(

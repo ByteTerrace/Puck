@@ -1,6 +1,6 @@
 module Paint
 pass paint: graphics(screen) {
-  // says E013 placeholder
+  // says E013 placeholder, A007
   vertex(i: vertex_index) -> position { discard }
   fragment -> color0 { (1, 0, 0, 1) }
   draw 3

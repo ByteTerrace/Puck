@@ -1,0 +1,23 @@
+// Node code says `unbounded` of a cycle of tail calls, as of a `while`. No test can call such a function (`X002`), and
+// `check` makes no image, so the lines below have the code made: it is linked, and each cycle is shown.
+// puckc build
+// puckc ask TailCallsNode.served --code prints 1 time "call served'loop"
+// puckc ask TailCallsNode.served --code prints 1 time "  call "
+// puckc ask TailCallsNode.taken --code prints "'loop"
+raw module TailCallsNode
+
+export fn served(left: u32, sum: u64) -> u64 unbounded {
+  if left == 0 { return sum }
+  return served(left = left - 1, sum = wrap(sum + 1))
+}
+
+// The same of two functions with other parameters.
+export fn taken(left: u32, sum: u64) -> u64 unbounded {
+  if left == 0 { return sum }
+  return stepped(left = left - 1, sum = sum, step = 2)
+}
+
+fn stepped(left: u32, sum: u64, step: u64) -> u64 unbounded {
+  if left == 0 { return sum }
+  return taken(left = left - 1, sum = wrap(sum + step))
+}

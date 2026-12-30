@@ -18,7 +18,6 @@ import Edges
 import Lists
 import Modules
 import Naming
-import Operators
 import Sha256
 import Spans
 import Types
@@ -50,6 +49,8 @@ export const wakes: [u8] = "'wake"
 const until_name: [u8] = "'until"
 
 const end_name: [u8] = "'end"
+// How the name of a counter begins that the source does not name. Behind it stands its loop.
+const unnamed: [u8] = "'turn"
 
 // How many waits have a number in one byte.
 const most_waits: u32 = 254
@@ -95,7 +96,7 @@ export positional fn find(c: &Writing.Writer, nth: u32) {
     }
   }
   let count = sat(c.rests.count - waits)
-  for k in 0..count { keep(&c, own.node, scope, sat(waits + k)) }
+  for k in 0..count { keep(&c, own.node, scope, (waits + k)) }
   // Only what it keeps somewhere asks for the type of a variable.
   for k in scope..max(scope, c.scopes.count) {
     let name = c.scopes.get(k) else { break }
@@ -112,7 +113,14 @@ export positional fn find(c: &Writing.Writer, nth: u32) {
     row.needs = Spans.between(at = needs, end = c.needs.count)
   }
   if count > most_waits {
-    c.s.tell(.R013, own.node, "A script allows at most 254 waits\nhelp: Move part to another script.", "", "")
+    c.s.book.number = most_waits
+    c.s.tell(
+      .R013,
+      own.node,
+      "This script has {a} `wait`s, and a script can have {number}\nnote: Which `wait` a script stands at is one byte of the state.\nhelp: Move some of them into another script, or wait in a loop.",
+      c.s.kept.decimal(count),
+      "",
+    )
   }
 }
 
@@ -173,13 +181,25 @@ positional fn variables(c: &Writing.Writer, script: u32, node: u32) {
   }
 }
 
-// The counter of the `for` [node], and where it ends if that is no number of the source.
+// The counter of the `for` [node], and where it ends if that is no number of the source. A loop over elements counts its
+// position, and asks for what it goes over again, so that has no end to keep.
 positional fn counter(c: &Writing.Writer, node: u32) {
   let end = c.s.tree.node(node).next
-  let name = c.s.name(node, 1)
   let last = ends_of(&c, node).b
-  declared(&c, name, node, node, end, if last == nowhere then .unsaid else .counter)
+  let name = counter_of(&c, node)
+  declared(&c, name, node, node, end, .counter)
   if last != nowhere and not is_number(&c, last) { declared(&c, name, node, node, end, .end) }
+}
+
+/// Whether the `for` [node] goes over what holds elements or members, and not over numbers.
+export positional fn goes_over(c: &Writing.Writer, node: u32) -> bool { return ends_of(&c, node).b == nowhere }
+
+/// The name of the variable that holds the counter of the `for` [node]. One that the source does not name, with `_`,
+/// and the position in a loop over elements, whose name is that of the element, get a name of their own that no source
+/// can write.
+export positional fn counter_of(c: &Writing.Writer, node: u32) -> u32 {
+  if not goes_over(&c, node) and c.s.word(node, 1) != "_" { return c.s.name(node, 1) }
+  return c.s.run(c.s.kept.joined([unnamed, c.s.kept.decimal(node)]))
 }
 
 // Whether [node] is a number that says no type.
@@ -309,9 +329,7 @@ positional fn keep(c: &Writing.Writer, script: u32, scope: u32, at: u32) {
 
 // Whether something can still read or write [one] once the script goes on behind [wait].
 positional fn is_kept(c: &Writing.Writer, script: u32, wait: u32, one: Writing.Scoped) -> bool {
-  if one.sort != .variable and one.sort != .parameter and (one.sort != .unsaid or c.s.kind(one.node) == .For) {
-    return true
-  }
+  if one.sort != .variable and one.sort != .parameter and one.sort != .unsaid { return true }
   // What a condition reads is read whenever that is asked.
   let from = if asks(&c, wait) then wait else c.s.tree.node(wait).next
   for node in script..max(script, one.end) {
@@ -339,9 +357,10 @@ positional fn is_again(c: &Writing.Writer, script: u32, wait: u32, from: u32, no
     let over = c.s.tree.parent(at)
     if over <= from or over == nowhere { break }
     let kind = c.s.kind(over)
-    // A `for` works out its ends once. An `until` asks its condition at each `wait` in its body.
+    // A `for` over numbers works out its ends once, and one over elements asks for them again in each turn. An `until`
+    // asks its condition at each `wait` in its body.
     let part = if kind == .While then over
-        else if kind == .For then at
+        else if kind == .For then (if goes_over(&c, over) then over else at)
         else if kind == .Until and at == c.s.part(over, 1) then c.s.first(over)
         else nowhere
     if part != nowhere and part <= node and node < c.s.tree.node(part).next { return true }
@@ -353,7 +372,14 @@ positional fn is_again(c: &Writing.Writer, script: u32, wait: u32, from: u32, no
 // What the member is called that keeps [one], beside those from [from] on.
 positional fn member(c: &Writing.Writer, one: Writing.Scoped, from: u32) -> u32 {
   let line = stack(Lists.List(u8))
-  for byte in c.s.text(one.name) { c.s.kept.push(&line, if byte == '\'' then '_' else byte) }
+  // The state calls a counter without a name by what it is, since where its loop stands is no part of the script. The
+  // position in a loop over elements is called after the element.
+  let counts = one.sort == .counter or one.sort == .end
+  let word = if counts then c.s.word(one.node, 1) else ""
+  let is_position = counts and goes_over(&c, one.node) and word != "_" and word != "("
+  let said = if is_position then word else if word == "_" or word == "(" then "turn" else c.s.text(one.name)
+  for byte in said { c.s.kept.push(&line, if byte == '\'' then '_' else byte) }
+  if is_position { c.s.kept.push_all(&line, "_at") }
   if one.sort == .end { c.s.kept.push_all(&line, if is_reached(&c, one.node) then "_last" else "_end") }
   while any(for k in from..max(from, c.stays.count) {
     c.s.text((c.stays.get(k) else Writing.Keep()).name) == line.used()
@@ -389,7 +415,12 @@ export positional fn field(c: &Writing.Writer, nth: u32) -> Types.Part {
     let one = c.scopes.get(at) else { break }
     // A variable that nobody keeps says nothing here, and may be of the struct that this is a member of.
     let is_idle = one.sort == .variable and not is_held(&c, own.waits.at, own.waits.count, at)
-    if let row = &c.scopes.used()[at] { row.type = if is_idle then 0 else type_of(&c, own, one) }
+    let counts = one.sort == .counter or one.sort == .end
+    let range = if counts then counting(&c, own, one) else 0
+    if let row = &c.scopes.used()[at] {
+      row.type = if is_idle then 0 else type_of(&c, own, one)
+      row.ranged = range
+    }
   }
   let places = stack(Lists.List(Types.Part))
   c.work.push(&places, Types.Part(name = c.s.run("none"), number = c.s.limit(Edges.of(idle))))
@@ -476,14 +507,33 @@ positional fn holding(c: &Writing.Writer, name: u32, number: u32, parts: [Types.
   return Types.Part(name = name, type = type, number = number)
 }
 
-// Whether the state can keep a value of [type].
-positional fn can_keep(c: &Writing.Writer, type: u32) -> bool { return c.s.row(type).traits & .kept == .kept }
+/// Whether a script can keep a value of [type] across a `wait`: what the state holds as a member of the struct that the
+/// script keeps there. A `T?` is kept where `T` is.
+export positional fn can_keep(c: &Writing.Writer, type: u32) -> bool {
+  return c.s.row(type).traits & .kept == .kept
+}
+
+/// The type of the counter of the `for` [node] with the range that its ends say, or [type] where the state keeps none.
+export positional fn counted_range(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  let own = c.s.m.scripts.get(c.script) else { return type }
+  let range = first(for one in (own.scope.view(c.scopes.used()) else []) where one.node == node
+      and one.sort == .counter {
+    one.ranged
+  })
+      else 0
+  return if range == 0 then type else range
+}
 
 // The type with which the state keeps [one], a name in the script [own], or 0 if the source does not say it.
 positional fn type_of(c: &Writing.Writer, own: Modules.Script, one: Writing.Scoped) -> u32 {
   if one.sort == .unsaid { return 0 }
   if one.sort == .tick { return c.s.plain(.u64) }
-  if one.sort == .counter or one.sort == .end { return counting(&c, own, one) }
+  // A count is kept as any number of its type, as a position is: an edit that moves the range then carries it as it
+  // is, and the script asks where it goes on whether it lies in the range.
+  if one.sort == .counter or one.sort == .end {
+    let range = counting(&c, own, one)
+    return if range == 0 then 0 else c.s.plain(c.s.row(range).is.kind)
+  }
   let type = Typing.said(&c.s, c.s.first(one.node), .local)
   return if c.s.is_known(type) and can_keep(&c, type) then type else 0
 }
@@ -493,6 +543,8 @@ struct Rough { type: u32 = 0 is_known: bool = false range: Bounds.Range = Bounds
 
 // The type of the counter of a loop with the range of its two ends, or that of where it ends.
 positional fn counting(c: &Writing.Writer, own: Modules.Script, one: Writing.Scoped) -> u32 {
+  // A position counts as far as what has elements says how many it has.
+  if goes_over(&c, one.node) { return c.s.plain(.u64) }
   let ends = ends_of(&c, one.node)
   let first = rough(&c, own, one.node, ends.a)
   let last = rough(&c, own, one.node, ends.b)
@@ -536,7 +588,8 @@ positional fn rough(c: &Writing.Writer, own: Modules.Script, loop_: u32, node: u
     if not is_there or one.name != name { continue }
     // Those before the loop were looked at before it.
     is_found = true
-    type = one.type
+    // An outer counter lies in its range, whatever the state keeps it as.
+    type = if one.sort == .counter then one.ranged else one.type
   }
   if not is_found {
     let state = first(for one in c.s.m.declared.used() where one.sort == .state { one.node }) else nowhere
@@ -593,13 +646,10 @@ positional fn said(c: &Writing.Writer, node: u32) -> [u8] {
 /// The number of the place where the script [own] stands while it waits at [node], or 0 if nothing can go on there.
 export positional fn number(c: &Writing.Writer, own: Modules.Script, node: u32) -> u32 {
   let nth = first_position(for one in (own.waits.view(c.rests.used()) else []) where one.node == node) else { return 0 }
-  return sat(first_wait + u32(nth))
+  return (first_wait + u32(nth))
 }
 
 /// The `wait` [nth] of the script [own].
 export positional fn stand_at(c: &Writing.Writer, own: Modules.Script, nth: u32) -> Writing.Stand {
   return c.rests.get(i64(own.waits.at) + i64(nth) - i64(first_wait)) else Writing.Stand()
 }
-
-/// The type of one number that [type] is, as a loop counts in.
-export positional fn bare(c: &Writing.Writer, type: u32) -> u32 { return Operators.bare(&c, type) }

@@ -4,7 +4,7 @@ state {
   count: u32 = 0
 }
 fn on(own: &State, x: u32, y: u32) -> bool {
-  // says S001 no edit "Bind it first" "let on = own.lit[y][x] else false"
+  // says S001 no edit "Bind it first" "let on = own.lit[y][x] else false", R011, R011
   if own.lit[y][x] else false { return true }
   return false
 }

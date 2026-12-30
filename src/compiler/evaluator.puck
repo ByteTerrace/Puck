@@ -5,6 +5,7 @@ module Evaluator
 import Integers
 import Kinds
 import Pir
+import Sha256Words
 
 /// The most lanes that a value has.
 export const most_lanes: u32 = 64
@@ -76,6 +77,9 @@ export positional fn is_known(kind: Kinds.Kind) -> bool {
   let sort = kind.sort()
   return kind == .bool or sort == .unsigned or sort == .signed or sort == .fixed
 }
+
+// Every other bit, from the lowest on.
+const even_places: u64 = 0x5555555555555555
 
 /// Works out [step], whose result is of [type], for its operands [a], [b] and [c], and puts the bits of each lane into
 /// [to]. [proved] are the two numbers of an `Op.prove`. Returns how many lanes there are, or 0 where it has no answer.
@@ -153,7 +157,7 @@ export fn evaluate(
       continue
     }
     if op == .lanes_spread {
-      out[k] = deposit(wrap(u64(a.bits_at(k))), 0x5555555555555555)
+      out[k] = deposit(wrap(u64(a.bits_at(k))), even_places)
       continue
     }
     if op == .lanes_reversed {
@@ -286,6 +290,14 @@ positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &
     out[0] = made else { return false }
     return true
   }
+  if op == .lanes_permute {
+    for k in 0..length(out) {
+      let raw = by.lanes[k] else { return false }
+      if raw >= u128(length(of.lanes)) { return false }
+      out[k] = of.lanes[u64(raw)] else { return false }
+    }
+    return true
+  }
   if op == .lanes_squeeze {
     var place: u32 = 0
     for k in 0..length(out) { out[k] = 0 }
@@ -370,10 +382,6 @@ positional fn paired(of: &Known, by: &Known, kind: Kinds.Kind, out: &[u128]) -> 
   return true
 }
 
-positional fn turned(x: u32, a: u32 in 0..32, b: u32 in 0..32) -> u32 { return rotr(x, a) ^ rotr(x, b) }
-positional fn first_part(x: u32) -> u32 { return turned(x, 7, 18) ^ (x >> 3) }
-positional fn second_part(x: u32) -> u32 { return turned(x, 17, 19) ^ (x >> 10) }
-
 // The steps of SHA-256 (`spec/pir.md` §3.6).
 positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) -> bool {
   let w = stack([u32; 12])
@@ -385,16 +393,16 @@ positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) 
   }
   let made = stack([u32; 4])
   if op == .sha_first {
-    for k in 0..4 { made[k] = wrap(w[k] + first_part(w[k + 1])) }
+    for k in 0..4 { made[k] = wrap(w[k] + Sha256Words.stretched_early(w[k + 1])) }
   } else if op == .sha_second {
-    for k in 0..4 { made[k] = wrap(w[k] + second_part(if k < 2 then w[k + 6] else made[k - 2])) }
+    for k in 0..4 { made[k] = wrap(w[k] + Sha256Words.stretched_late(if k < 2 then w[k + 6] else made[k - 2])) }
   } else {
     // The places of a to h in turn: each round puts what it makes in that of `h` and of `d`.
     let s = stack([w[7], w[6], w[3], w[2], w[5], w[4], w[1], w[0]])
     for k in 0..2 {
       let (a, b, c, d) = (s[0], s[1], s[2], s[3])
       let (e, f, g, h) = (s[4], s[5], s[6], s[7])
-      let t = wrap(((e & f) ^ (~e & g)) + (turned(e, 6, 11) ^ rotr(e, 25)) + w[k + 8] + h)
+      let t = wrap(((e & f) ^ (~e & g)) + Sha256Words.mixed_e(e) + w[k + 8] + h)
       s[1] = a
       s[2] = b
       s[3] = c
@@ -402,7 +410,7 @@ positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) 
       s[6] = f
       s[7] = g
       s[4] = wrap(t + d)
-      s[0] = wrap(t + ((a & b) ^ (a & c) ^ (b & c)) + (turned(a, 2, 13) ^ rotr(a, 22)))
+      s[0] = wrap(t + ((a & b) ^ (a & c) ^ (b & c)) + Sha256Words.mixed_a(a))
     }
     made[0] = s[5]
     made[1] = s[4]
@@ -454,8 +462,12 @@ positional fn thumbed(op: Pir.Op, x: [u128], y: [u128], out: &[u128]) -> bool {
   return true
 }
 
+// The polynomial that the field of AES is taken by (FIPS 197, 4.2), and what the substitution adds (5.1.1).
+const field_polynomial: u32 = 0x11B
+const substituted: u32 = 0x63
+
 // Twice the byte [x] in the field of AES (FIPS 197, 4.2.1), and the product of two.
-positional fn doubled(x: u32) -> u32 { return (x << 1) ^ (if x & 0x80 != 0 then 0x11B else 0) }
+positional fn doubled(x: u32) -> u32 { return (x << 1) ^ (if x & 0x80 != 0 then field_polynomial else 0) }
 positional fn product(a: u32, b: u32) -> u32 {
   var all: u32 = 0
   var x = a
@@ -472,7 +484,7 @@ const boxes: [u8; 256] = [for i in 0..256 {
     for _ in 0..254 { inverse = product(inverse, i) }
     var all = inverse
     for k in 1..5 { all = all ^ (inverse << k) ^ (inverse >> (8 - k)) }
-    wrap(u8(all ^ 0x63))
+    wrap(u8(all ^ substituted))
   }]
 
 // The way back.
@@ -545,7 +557,7 @@ positional fn one(op: Pir.Op, mode: Pir.Mode, of: Sides, x: i256 in least..=most
       return if mode == .saturate then limits(kind).high else number(kind, bits(kind, wrap(x * y)))
     }
     if not fixed { return formed(kind, mode, exact) }
-    let by = if of.first != of.second then 62 else kind.fraction()
+    let by = if of.first != of.second then unit_fraction else kind.fraction()
     let near = nearest(exact, 1i256 << by) else { return none }
     return formed(kind, .saturate, near)
   }
@@ -566,7 +578,9 @@ positional fn one(op: Pir.Op, mode: Pir.Mode, of: Sides, x: i256 in least..=most
   if op == .bits_and { return number(kind, a & b) }
   if op == .bits_or { return number(kind, a | b) }
   if op == .bits_xor { return number(kind, a ^ b) }
-  if op == .checksum or op == .multiply_carryless or op == .deposit or op == .gather { return i256(worded(op, a, b)) }
+  if op == .checksum or op == .multiply_carryless or op == .deposit or op == .gather or op == .bit_matrix {
+    return i256(worded(op, a, b))
+  }
   let wide = width(kind)
   if kind == .bool { return none }
   if op == .rotate_left or op == .rotate_right {
@@ -608,12 +622,29 @@ positional fn alone(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256? {
   return i256(turned)
 }
 
+// The polynomial of CRC-32C (RFC 3720), with the bit of its highest power on the right.
+const castagnoli: u128 = 0x82F63B78
+
 // What an operation on the bits of words gives.
 export positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
   var made: u128 = 0
+  if op == .bit_matrix {
+    let xw: u64 = wrap(u64(x))
+    let mw: u64 = wrap(u64(y))
+    var acc: u64 = 0
+    for i: u32 in 0..8 {
+      let row: u64 = (mw >> (56 - 8 * i)) & 0xFF
+      var p: u64 = xw & wrap(row * 0x0101010101010101)
+      p = p ^ (p >> 4)
+      p = p ^ (p >> 2)
+      p = p ^ (p >> 1)
+      acc = acc | ((p & 0x0101010101010101) << i)
+    }
+    return u128(acc)
+  }
   if op == .checksum {
     made = x ^ y
-    for _ in 0..64 { made = (made >> 1) ^ (if made & 1 == 1 then 0x82F63B78 else 0) }
+    for _ in 0..64 { made = (made >> 1) ^ (if made & 1 == 1 then castagnoli else 0) }
     return made
   }
   var place: u32 = 0
@@ -628,6 +659,13 @@ export positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
   }
   return made
 }
+
+// The number of an `snorm16` that is 1, and 1 in a fixed-point kind with 16 bits below the point.
+const snorm_most = 32767
+const fixed_one = 1 << 16
+
+// The bits below the point of a `unit64`.
+const unit_fraction = 62
 
 // The number that a conversion gives, or `none` for another operation too.
 positional fn converted(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256? {
@@ -646,7 +684,7 @@ positional fn converted(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256?
   if not to.is_fixed() { return if whole and (to.is_integer() or to == .ptr) then x else none }
   let above = x * (1i256 << to.fraction())
   if whole { return formed(to, .saturate, above) }
-  if from == .snorm16 { return nearest(max(x, -32767) * 65536, 32767) }
+  if from == .snorm16 { return nearest(max(x, -snorm_most) * fixed_one, snorm_most) }
   let near = nearest(above, 1i256 << from.fraction()) else { return none }
   return formed(to, .saturate, near)
 }
@@ -660,7 +698,7 @@ positional fn direction(of: &Known, count: u32 in 0..=most_lanes, to: &[u128]) -
   }
   for k in 0..count {
     let x: i256 in least..=most = of.lane(k) else { return false }
-    let above: i256 = x * x * (1i256 << 124) else { return false }
+    let above: i256 = x * x * (1i256 << (2 * unit_fraction)) else { return false }
     let low = if x == 0 then 0i256 else i256(root(above, square))
     let middle = 2 * low + 1
     let limit: i256 = middle * middle * square else { return false }

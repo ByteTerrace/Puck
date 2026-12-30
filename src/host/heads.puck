@@ -10,6 +10,9 @@ import Root
 import Sha256
 import Texts
 
+// The most parent links that [follows] walks.
+const most_parents = 65536
+
 fn root_key() -> [u8] where length(result) == P384.key_bytes {
   return view_from_pointer([u8], Root.point(), P384.key_bytes)
 }
@@ -96,15 +99,15 @@ export fn accept(
   return closure(m = &m)
 }
 
-// Walks up to 65,536 parent links from m to last (REL15). Ancestor certificates are not rechecked because a valid
-// certificate at signing time may have expired since, and the signed head hash-commits the parent chain.
+// Walks up to [most_parents] parent links from m to last (REL15). Ancestor certificates are not rechecked because a
+// valid certificate at signing time may have expired since, and the signed head hash-commits the parent chain.
 fn follows(m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
   let parent = stack([u8; 32])
   parent = m.parent
   if m.sequence == sat(sequence + 1) { return parent == last }
   let text = stack(Texts.Cursor)
   let older = stack(Release.Manifest)
-  for step in 0..65536 {
+  for step in 0..most_parents {
     if parent == last { return true }
     if present(name = parent, most = ChannelDownloads.text_most, to = &text) != .none { return false }
     let refused = Release.manifest(text = text.rest, m = &older)
@@ -120,7 +123,7 @@ fn closure(m: &Release.Manifest) -> Release.Refusal {
   let r = stack(Texts.Cursor(rest = m.listed))
   let name = stack([u8; 32])
   let got = stack(Texts.Cursor)
-  while true bound 1048576 {
+  while true bound ChannelDownloads.text_most {
     let size = Release.next_needed(r = &r, hash = name) else { return .none }
     let fetched = present(name = name, most = size, to = &got)
     if fetched != .none { return fetched }

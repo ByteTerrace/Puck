@@ -4,5 +4,5 @@ module AQuotientThatDoesNotComeOut
 const across = 8
 
 fn placed(n: i32 in 8..100) -> fixed64 {
-  return n / across // says T001
+  return n / across  // says T001
 }

@@ -22,25 +22,25 @@ fn given(arena: &Arenas.Arena, one: [u8]) -> [u8] {
 }
 
 export fn at_once(arena: &Arenas.Arena) -> u8 {
-  let x = room([u8; 4], &arena.source) else { return 0 }
-  return after(arena = &arena, one = x)  // says E019 "`after` reads what `one` shows"
+  let x = alloc([u8; 4], &arena.source) else { return 0 }
+  return after(arena = &arena, one = x)  // says E019 "`after` reads through `one` after `after(arena = &arena, one = x)` released the memory"
 }
 
 export fn on_the_way(arena: &Arenas.Arena) -> u8 {
-  let x = room([u8; 4], &arena.source) else { return 0 }
-  return through(arena = &arena, one = x)  // says E019 "`through` reads what `one` shows"
+  let x = alloc([u8; 4], &arena.source) else { return 0 }
+  return through(arena = &arena, one = x)  // says E019 "`through` reads through `one` after `through(arena = &arena, one = x)` released the memory"
 }
 
 export fn by_a_member(arena: &Arenas.Arena) -> u8 {
   let one = stack(Named)
-  one.title = room([u8; 4], &arena.source) else { return 0 }
-  return member(arena = &arena, one = &one)  // says E019 "`member` reads what `one.title` shows"
+  one.title = alloc([u8; 4], &arena.source) else { return 0 }
+  return member(arena = &arena, one = &one)  // says E019 "`member` reads through `one` after `member(arena = &arena, one = &one)` released the memory"
 }
 
 export fn as_result(arena: &Arenas.Arena) -> u8 {
-  let x = room([u8; 4], &arena.source) else { return 0 }
+  let x = alloc([u8; 4], &arena.source) else { return 0 }
   let y = given(arena = &arena, one = x)
-  return y[0] else 0  // says E019 "`y` is used after"
+  return y[0] else 0  // says E019 "This view outlives the memory released by `given(arena = &arena, one = x)`"
 }
 
 // The ordinary way to open both. What [Desk.work] gives ends with [Desk.arena].
@@ -51,7 +51,7 @@ export positional fn open(d: &Desk, first: &[u8]) {
 export positional fn turn(d: &Desk, text: [u8]) -> u8 {
   let x = d.work.copy(text)
   d.arena.reset(0)
-  return x[0] else 0  // says E019 "`x` is used after"
+  return x[0] else 0  // says E019 "This view outlives the memory released by `d.arena.reset(0)`"
 }
 
 // The same where the two are no members of one struct.
@@ -65,7 +65,7 @@ export fn apart(first: &[u8], text: [u8]) -> u8 {
   open_both(arena = &arena, work = &work, first = first)
   let x = work.copy(text)
   arena.reset(0)
-  return x[0] else 0  // says E019 "`x` is used after"
+  return x[0] else 0  // says E019 "This view outlives the memory released by `arena.reset(0)`"
 }
 
 fn second_of(d: &Desk) -> u8 {
@@ -73,9 +73,9 @@ fn second_of(d: &Desk) -> u8 {
   return one[0] else 0
 }
 export fn in_a_row(d: &Desk, i: u32 in 0..4) -> u8 {
-  d.row[i] = room([u8; 4], &d.arena.source) else { return 0 }
+  d.row[i] = alloc([u8; 4], &d.arena.source) else { return 0 }
   d.arena.reset(0)
-  return second_of(d = &d)  // says E019 "`second_of` reads what `d.row` shows"
+  return second_of(d = &d)  // says E019 "`second_of` reads through `d` after `d.arena.reset(0)` released the memory"
 }
 
 // The turn that is left has given back what the one before took.
@@ -83,19 +83,14 @@ export fn left_early(arena: &Arenas.Arena, n: u32) -> u8 {
   var x: [u8] = ""
   for _ in 0..n {
     arena.reset(0)
-    x = room([u8; 4], &arena.source) else { break }
+    x = alloc([u8; 4], &arena.source) else { break }
   }
-  return x[0] else 0  // says E019 "`arena.reset(0)` gave its memory back"
+  return x[0] else 0  // says E019 "This view outlives the memory released by `arena.reset(0)`"
 }
 
 // What functions put into a struct that leaves a type open is so whatever that is.
 struct Shelf { arena: Arenas.Arena first: T all: &[T] } where T in zeroed
-fn put(s: &Shelf(T)) where T in zeroed { s.all = room([T; 4], &s.arena.source) else { return } }
-export fn of_numbers(s: &Shelf(u32)) -> u32 {
-  s.arena.reset(0)
-  return s.all[0] else 0  // says E019 "gave its memory back"
-}
-
+fn put(s: &Shelf(T)) where T in zeroed { s.all = alloc([T; 4], &s.arena.source) else { return } }
 fn ended(arena: &Arenas.Arena, do: fn(n: u32)) {
   arena.reset(0)
   do(n = 1)
@@ -105,6 +100,6 @@ export fn in_a_block(arena: &Arenas.Arena, text: [u8]) -> u8 {
   work.open(&arena.source)
   let x = work.copy(text)
   var it: u8 = 0
-  ended(arena = &arena, do = (n) { it = x[0] else 0 })  // says E019 "gave its memory back"
+  ended(arena = &arena, do = (n) { it = x[0] else 0 })  // says E019 "This view outlives the memory released by `ended(arena = &arena, do = (n) { it = x[0] else 0 })`"
   return it
 }

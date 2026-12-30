@@ -12,6 +12,7 @@ import Grammar
 import Lists
 import Pens
 import Supplies
+import Texts
 
 /// A module or an interface, or for [is_plan] a world or a node, as [is_world] says. It is the node [node] of the tree.
 export struct Page {
@@ -25,13 +26,13 @@ export struct Page {
 
 export struct Facts {
   pages: [Page] = []
-  /// The names in its code that can be modules. Those that only its tests have stand in [tests], and those in the
-  /// links of its comments in [links].
+  /// The names in its code that can be modules. Those that only its tests have stand in [tests], and those in the links
+  /// of its comments in [links].
   names: [[u8]] = []
   tests: [[u8]] = []
   links: [[u8]] = []
   beside: [[u8]] = []      /// The files beside it that its constants name.
-  code: [u8] = ""          /// The digest of its code without comments, tests and blanks,
+  code: [u8] = ""          /// The digest of its code without comments, blanks and tests but for lines with `=>`,
   heads: [u8] = ""         /// and of that without the bodies of its functions.
 }
 
@@ -47,6 +48,10 @@ positional fn put_name(room: &Supplies.Supply, to: &Lists.List([u8]), name: [u8]
 
 positional fn mark(sorts: &[u8], whole: Grammar.Node, sort: u8) {
   for k in whole.first..max(whole.first, whole.end) { sorts[k] = sort else { return } }
+}
+
+positional fn has_arrow(tree: &Grammar.Tree, whole: Grammar.Node) -> bool {
+  return any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == "=>" })
 }
 
 /// The facts of the [Files.File] at the address [at], in memory of [room].
@@ -65,16 +70,20 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
     let whole = tree.node(id)
     if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
       let implements = if tree.own_name(id, 2) == "implements" then tree.own_name(id, 3) else ""
-      room.push(&pages, Page(
-        name = room.copy(tree.own_name(id, 1)),
-        implements = room.copy(implements),
-        is_interface = kind == .Interface,
-        is_plan = kind == .World or kind == .Node,
-        is_world = kind == .World,
-        node = id,
-      ))
+      room.push(
+        &pages,
+        Page(
+          name = room.copy(tree.own_name(id, 1)),
+          implements = room.copy(implements),
+          is_interface = kind == .Interface,
+          is_plan = kind == .World or kind == .Node,
+          is_world = kind == .World,
+          node = id,
+        ),
+      )
     }
-    if kind == .Example { mark(sorts, whole, 2) }
+    // The passes use the lines with `=>` of an `identity` for all who lead to the module, so those are code.
+    if kind == .Example { mark(sorts, whole, if has_arrow(&tree, whole) then 1 else 2) }
     if kind == .Function {
       let body = tree.child(id, .Block)
       if body != Grammar.nowhere { mark(sorts, tree.node(body), 1) }
@@ -93,7 +102,7 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
     if (tree.tokens.kinds[k] else .End) == .Name {
       if is_capital(text) { if sort == 2 { put_name(&room, &tests, text) } else { put_name(&room, &names, text) } }
     }
-    let is_file = (tree.tokens.kinds[k] else .End) == .String and k >= 2 and tree.tokens.text(sat(k - 2)) == "file"
+    let is_file = (tree.tokens.kinds[k] else .End) == .String and k >= 2 and tree.tokens.text((k - 2)) == "file"
     if is_file { put_name(&room, &beside, tree.tokens.value(k)) }
     if sort == 2 { continue }
     // Whether a token begins a line can say how it is read.
@@ -121,13 +130,9 @@ positional fn put_links(room: &Supplies.Supply, text: [u8], to: &Lists.List([u8]
     if text[k] != '[' { continue }
     let rest = text[k + 1..]
     if not is_capital(rest) { continue }
-    let end = first_position(for c in rest where not is_part(c)) else length(rest)
+    let end = first_position(for c in rest where not Texts.is_name_byte(c = c)) else length(rest)
     put_name(&room, &to, rest[0..end] else "")
   }
-}
-
-positional fn is_part(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
 }
 
 /// Writes [facts] with [p], or reads them into it.
@@ -157,13 +162,13 @@ positional fn facts_of(source: [u8], room: &Supplies.Supply) -> Facts {
 }
 
 const text_of_example: [u8] = """
-  /// It leads to [Linked.there].
-  raw module Named implements Faces
-  import Near
-  const page: [u8] = file("page.txt")
-  fn own(a: Types.One) -> u32 { return Far.far(a) }
-  example { Tried.it() }
-  """
+/// It leads to [Linked.there].
+raw module Named implements Faces
+import Near
+const page: [u8] = file("page.txt")
+fn own(a: Types.One) -> u32 { return Far.far(a) }
+example { Tried.it() }
+"""
 
 example {
   let arena = stack(Arenas.Arena)
@@ -183,6 +188,9 @@ example {
   first.code != body.code and first.heads == body.heads
   let head = facts_of("module A\nfn a() -> u64 { return 1 }", &room)
   first.code != head.code and first.heads != head.heads
+  let line = facts_of("module A\nidentity (a: u32) { a * 2 => a + a }", &room)
+  let other = facts_of("module A\nidentity (a: u32) { a * 2 => a << 1 }", &room)
+  line.code != other.code
   // Comments, blanks and tests belong to neither.
   let more = facts_of("// A comment.\nmodule  A\n\nfn a() -> u32 { return 1 } // One.\nexample { a() == 1 }", &room)
   first.code == more.code and first.heads == more.heads

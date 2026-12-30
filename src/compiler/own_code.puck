@@ -3,76 +3,126 @@
 /// and not that of the whole program.
 ///
 /// Whoever links a program knows its code. So each digest has a place in the program that waits for it: a text that
-/// begins with [mark] and goes on with the name of a function. [fill] puts the digest of the code of that function, and
-/// of all that it reaches, over the mark. Nobody lists what that is: a module that the prover begins to use is part of
-/// it by itself. The code is that of the checker, before any pass, so another code generator gives other digests only
-/// to what makes machine code. That the program does what this code means is taken as given, as it is of every program.
+/// begins with [mark] and goes on with a name. The linker puts the digest of a part of the compiler, and of all that it
+/// reaches, over the mark of that part. It does that in two goes:
 ///
-/// A function that a system or a host is asked for by its address is not reached. Those give the compiler memory and
-/// files, and what follows from more of them has the name of that function here too ([host]).
+/// - [reach], before any pass, finds in the steps what each part reaches ([CodeReach]). Nobody lists what that is: a
+///   module that the prover begins to use is part of it by itself. What is listed is where each part begins
+///   (`entries`):
+/// - [fill], once the code is linked, takes the digest of the machine code of those functions and of all that this code
+///   names, and writes it into the tables of the linked program.
 ///
-/// A program that was linked by a compiler without this, or without that function, still has the mark. Then the digest
-/// of the whole program stands for the code ([digest_of]).
+/// The parts:
 ///
-/// That one has a place of its own ([program]), which gets the digest of the whole file as it is with the mark there.
-/// So a compiler knows which one it is without a look at any file: another one can lie at its path by the time that it
-/// looks, and what it caches would then count as made by that one. It is the digest of what was linked. Whoever changes
-/// a byte of the file afterwards has a program that takes itself for the one that it was made of.
+/// - [prover]: what decides whether a line with `=>` holds, the limits of its inputs included, and the walk that proves
+///   ranges. A result is no other while this is the same: whether there is an answer at all can hang on memory, and
+///   which answer does not.
+/// - [price]: what prices the two sides of such a line.
+/// - [trier]: what lays out the inputs of `example`, `property` and `identity` blocks, runs them in the interpreter or
+///   as code that is there, and judges them. It does not make that code.
+/// - [maker]: what turns steps into machine code: the passes, the back end and the linker.
+/// - [web]: what writes steps as WebAssembly and reads that again.
+///
+/// The digest of a part is of what runs: the bytes of each function, what each place in them names ([Linked.put_made],
+/// by which the linker tells versions that came out the same), and the tables and other names behind that. So a pass or
+/// a back end that makes other code of the prover gives it another digest, and one that leaves its code as it was does
+/// not: nothing is taken as given of who made it. A function that the passes wrote into all its callers is in their
+/// code. Where a part begins is kept a function of its own, else its code would lie in a caller that the part does not
+/// reach. No code of a function hangs on the bytes of a mark, which are data.
+///
+/// Machine code is that of one system and one processor. So a `puckc` for Windows and one for Linux have other digests,
+/// and neither takes from a cache that they share what the other one put there.
+///
+/// A part for which [CodeReach] cannot show all code has no digest, and then nothing is cached that follows from it.
+/// The same holds for a program that was linked by a compiler without this.
+///
+/// The whole program has a place of its own ([program]), which gets the digest of the whole file as it is with the mark
+/// there. So a compiler knows which one it is without a look at any file: another one can lie at its path by the time
+/// that it looks, and what it caches would then count as made by that one. It is the digest of what was linked. Whoever
+/// changes a byte of the file afterwards has a program that takes itself for the one that it was made of.
 module OwnCode
 import Arenas
-import BuildCaches
-import CachedCode
 import CacheDigests
-import CachedSteps
+import CachedCode
+import CodeKeys
+import CodeNames
+import CodeReach
+import Linked
 import Lists
 import Pages
 import Pir
 import PirText
 import Pens
-import Selection
 import Spans
+import StepKeys
 import Supplies
 import Texts
 
-/// What stands where a digest will be, in as many bytes.
-export const mark: [u8] = "puckc puts a digest here, for > "
+// What stands where a digest will be, in as many bytes.
+const mark: [u8] = "puckc puts a digest here, for > "
 
-/// What proves a line with `=>` or tries it on every input ([Settled]).
-export const proof: [u8] = "puckc puts a digest here, for > Settled.decide"
-/// What works out the price of its two sides.
-export const price: [u8] = "puckc puts a digest here, for > Settled.weigh"
-/// What makes the machine code of this processor for the blocks of a module, and what tries them, in the interpreter
-/// and with that code.
-export const maker: [u8] = "puckc puts a digest here, for > Tried.make"
-export const trial: [u8] = "puckc puts a digest here, for > Tried.try_nth"
-/// What runs that machine code.
-export const host: [u8] = "puckc puts a digest here, for > Runs.host"
-/// What makes the WebAssembly of a trial, which [Tried.make] knows by its address alone,
-export const web: [u8] = "puckc puts a digest here, for > TrialWeb.make"
-/// what makes the steps for `check --passes`, in the same way,
-export const passes: [u8] = "puckc puts a digest here, for > TrialPasses.make"
-/// and what makes the code that both get: the versions, the lines with `=>`, small functions in those that call them,
-/// and blocks handed over ([Programs.weave_apart]). Of [Swaps] it is what reads a line, finds where it fits and puts
-/// the other side there. Which of the two sides that takes hangs on their prices, and so on all that makes machine
-/// code: a change of that has only the other side of a trial made again.
-export const versions: [u8] = "puckc puts a digest here, for > Supplied.run"
-export const inliner: [u8] = "puckc puts a digest here, for > Inliner.run"
-export const blocks: [u8] = "puckc puts a digest here, for > Blocks.run"
-export const lines: [u8] = "puckc puts a digest here, for > Swaps.read_lines"
-export const line_fits: [u8] = "puckc puts a digest here, for > Swaps.stands"
-export const line_put: [u8] = "puckc puts a digest here, for > Swaps.put"
-export const line_ends: [u8] = "puckc puts a digest here, for > Swaps.drop_unread"
-/// What says whether a call gets a copy of what it calls ([Invited]), and with it all that makes and prices code.
-export const invited: [u8] = "puckc puts a digest here, for > Invited.run"
-/// What the blocks give in the interpreter.
-export const interpreter: [u8] = "puckc puts a digest here, for > Interpreter.go"
-/// The whole program. No function has such a name, so [fill] leaves this alone, and [fill_program] fills it.
+// The places of the parts: [mark] and the name of the part.
+const prover_mark: [u8] = "puckc puts a digest here, for > prover"
+const price_mark: [u8] = "puckc puts a digest here, for > price"
+const trier_mark: [u8] = "puckc puts a digest here, for > trier"
+const maker_mark: [u8] = "puckc puts a digest here, for > maker"
+const web_mark: [u8] = "puckc puts a digest here, for > web"
+
+/// The whole program.
 export const program: [u8] = "puckc puts a digest here, for > the program"
 
-// What stands behind the mark of [program], which is filled itself in a compiler that links.
+// What stands behind the mark in [program]. The place is known by the two apart: the table of [program] has the digest in
+// a compiler that links.
 const whole_program: [u8] = "the program"
 
-/// The digest that [fill] put into [of], which is one of these, or else [whole], the digest of the program.
+// Where a part of the compiler begins.
+struct Entry { part: [u8] function: [u8] }
+
+// The parts, in the order in which they are told of.
+const parts: [[u8]] = ["prover", "price", "trier", "maker", "web"]
+
+// What each part is: all that these functions reach, in every version that they have.
+const entries: [Entry] = [
+  Entry(part = "prover", function = "Prover.walk"),
+  Entry(part = "prover", function = "Upholding.list_limits"),
+  Entry(part = "prover", function = "Upholding.settle"),
+  Entry(part = "price", function = "Upholding.price"),
+  Entry(part = "trier", function = "Examining.lay_out"),
+  Entry(part = "trier", function = "Examining.run_all"),
+  Entry(part = "trier", function = "Examining.run_coded"),
+  Entry(part = "trier", function = "Trying.blocks"),
+  Entry(part = "trier", function = "Trying.put"),
+  Entry(part = "maker", function = "Making.polish"),
+  Entry(part = "maker", function = "Making.program"),
+  Entry(part = "web", function = "Making.through_web")
+]
+
+// The arenas of [reach] and [fill] begin with this much: what a walk keeps of some tens of thousands of functions.
+const first_bytes: u64 = 1 << 24
+
+/// The digest of the prover of the compiler that runs, or `none` if it has none.
+export fn prover() -> [u8]? { return filled(prover_mark) }
+
+/// That of what prices the two sides of a line,
+export fn price() -> [u8]? { return filled(price_mark) }
+
+/// of what tries blocks,
+export fn trier() -> [u8]? { return filled(trier_mark) }
+
+/// of what makes machine code,
+export fn maker() -> [u8]? { return filled(maker_mark) }
+
+/// and of what makes WebAssembly.
+export fn web() -> [u8]? { return filled(web_mark) }
+
+// The digest that stands in [of], which is the place of a part, or `none` where the mark is still there.
+positional fn filled(of: [u8]) -> [u8]? {
+  let own = of[0..Pens.digest_bytes] else { return none }
+  if own == mark { return none }
+  return own
+}
+
+/// The digest that stands in [of], which is [program], or else [whole].
 export positional fn digest_of(of: [u8], whole: [u8]) -> [u8] {
   let own = of[0..Pens.digest_bytes] else { return whole }
   return if own == mark then whole else own
@@ -80,28 +130,16 @@ export positional fn digest_of(of: [u8], whole: [u8]) -> [u8] {
 
 example {
   length(mark) == Pens.digest_bytes
-  for one in stack([
-    proof, price, maker, trial, host, web, versions, lines, line_fits, line_put, line_ends, inliner, blocks, invited,
-    interpreter, program
-  ]) {
-    digest_of(one, "whole") == "whole" and length(one) > length(mark)
+  for one in stack([prover_mark, price_mark, trier_mark, maker_mark, web_mark, program]) {
+    Texts.starts_with(text = one, front = mark) and length(one) > length(mark)
   }
-  digest_of("a digest of thirty-two bytes, or.Settled.decide", "whole") == "a digest of thirty-two bytes, or"
-}
-
-// The digest of the function [root] of [m] and of all that it reaches, or nothing if there is no such function or
-// something of that has no text. [k] names what it is.
-positional fn reached(k: &CachedSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: [u8]) -> [u8] {
-  let symbol = Pir.find(of = &m, name = root) else { return "" }
-  if (what[symbol] else Selection.Entry()).what != .function { return "" }
-  k.begin(.maker)
-  if not CachedCode.put_reached(&k, &m, what, symbol) { return "" }
-  return k.done()
+  digest_of(mark, "whole") == "whole"
+  digest_of("a digest of thirty-two bytes, or.the program", "whole") == "a digest of thirty-two bytes, or"
 }
 
 /// Whether [m] has a place for the digest of the whole program.
 export positional fn waits(m: &Pir.Module) -> bool {
-  return any(for one in m.tables.used() { root_of(&m, one) == whole_program })
+  return any(for one in m.tables.used() { waited(&m, one) == whole_program })
 }
 
 /// Puts the digest of [file], the program [m] as it is without that, into each place for it in its [constants]. There
@@ -110,7 +148,7 @@ export positional fn fill_program(m: &Pir.Module, at: [u32], constants: &[u8], f
   let digest = stack([u8; Pens.digest_bytes])
   CacheDigests.hash(file, digest)
   for one in m.tables.used() {
-    if root_of(&m, one) != whole_program { continue }
+    if waited(&m, one) != whole_program { continue }
     let start = at[one.name] else 0
     if start == 0 { return false }
     let from = u64(start) - 1
@@ -120,59 +158,300 @@ export positional fn fill_program(m: &Pir.Module, at: [u32], constants: &[u8], f
   return true
 }
 
-struct Filled { table: u32 = 0 digest: [u8] = "" }
-
-/// Puts the digests into [m], the code of a program that no pass has seen yet. [told] gets a line for each, which says
-/// how many functions it is of and of which modules. Returns `false` if the system gives no memory.
-export positional fn fill(m: &Pir.Module, by: &Pages.System, room: &Supplies.Supply, told: &Lists.List(u8)) -> bool {
-  let arena = stack(Arenas.Arena)
-  if not any(for one in m.tables.used() { root_of(&m, one) != "" }) { return true }
-  if not arena.open(by = &by, first = 1 << 24) { return false }
-  let work = stack(Supplies.Supply)
-  work.open(&arena.source)
-  let fits = fill_in(&m, &work, &room, &told)
-  arena.close()
-  return fits
-}
-
-// The function for which [one] waits, or nothing.
-positional fn root_of(m: &Pir.Module, one: Pir.Table) -> [u8] {
+// The name behind the mark for which [one] waits, or nothing.
+positional fn waited(m: &Pir.Module, one: Pir.Table) -> [u8] {
   if one.type != Pir.single(kind = .u8) { return "" }
   let bytes = Spans.Span(at = one.at, count = one.count).view(m.data.used()) else []
   if not Texts.starts_with(text = bytes, front = mark) { return "" }
   return bytes[length(mark)..] else ""
 }
 
-positional fn fill_in(m: &Pir.Module, work: &Supplies.Supply, room: &Supplies.Supply, told: &Lists.List(u8)) -> bool {
-  let what = Selection.index(&work, &m)
-  let k = stack(CachedSteps.Keys)
+// Whether a table of [m] waits for the digest of [part].
+positional fn is_waited(m: &Pir.Module, part: [u8]) -> bool {
+  return any(for one in m.tables.used() { waited(&m, one) == part })
+}
+
+// The digest of [part] that the compiler that runs has of itself.
+positional fn running(part: [u8]) -> [u8]? {
+  let found: [u8]? = if part == "prover" then prover()
+      else if part == "price" then price()
+      else if part == "trier" then trier()
+      else if part == "maker" then maker()
+      else web()
+  return found
+}
+
+// A function of the program that is a version of what an entry names.
+struct Version { function: [u8] = "" symbol: u32 = 0 }
+
+// A digest that is taken, and the part that it is of.
+struct Taken { part: [u8] = "" digest: [u8] = "" }
+
+/// What one part reaches in the steps of a program.
+export struct Part {
+  part: [u8] = ""
+  from: [u32] = []   /// The symbols of its functions, in the order in which the walk met them.
+  chains: [u8] = ""  /// What [fill] says of how the walk came to each module, where somebody asked.
+  modules: u32 = 0   /// How many modules the program had before any pass.
+}
+
+/// What [reach] found of a program, for the passes and for [fill].
+export struct Reach {
+  parts: Lists.List(Part)
+  apart: Lists.List(u32)  /// The functions where a part begins, which the passes have to leave functions of their own.
+}
+
+/// The code of a linked program, as the linker has it: the functions of each target, and by symbol the place of each
+/// among these, from 1.
+export struct Made {
+  low: [Linked.Piece]
+  low_at: [u32]
+  wide: [Linked.Piece]
+  wide_at: [u32]
+  names: [CodeNames.Entry]  /// What each symbol of the module is.
+}
+
+/// What [reach] and [fill] take and give for one program.
+export struct Digests {
+  /// Whether [fill] says of each part that the program has what its digest is of, in [told]. Whoever wants that sets it
+  /// before the program is made.
+  reports: bool
+  reach: Reach
+  told: Lists.List(u8)    /// Those lines.
+  faults: Lists.List(u8)  /// Why parts of the compiler have no digest, a line each.
+}
+
+/// Finds what each part reaches in [m], which is the code of a program that no pass has seen yet, into [d], in memory
+/// of [room]. A part for which not all code can be shown is left out, and [Digests.faults] gets a line that says why. A
+/// program that has no place and none of the parts is left as it is. Returns `false` if the system gives no memory.
+export positional fn reach(m: &Pir.Module, by: &Pages.System, d: &Digests, room: &Supplies.Supply) -> bool {
+  if not d.reports and not any(for one in m.tables.used() { waited(&m, one) != "" }) { return true }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = first_bytes) { return false }
+  let work = stack(Supplies.Supply)
+  work.open(&arena.source)
+  let fits = reach_in(&m, &d, &work, &room)
+  arena.close()
+  return fits
+}
+
+positional fn reach_in(m: &Pir.Module, d: &Digests, work: &Supplies.Supply, room: &Supplies.Supply) -> bool {
+  // The functions that are a version of what an entry names.
+  let found = stack(Lists.List(Version))
+  for f in m.functions.used() {
+    let name = CodeKeys.stem_of(Pir.text(of = &m, symbol = f.name))
+    for entry in entries {
+      if entry.function == name {
+        work.push(&found, Version(function = entry.function, symbol = f.name))
+        room.push(&d.reach.apart, f.name)
+      }
+    }
+  }
+  let what = CodeNames.index(&work, &m)
+  let k = stack(StepKeys.Keys)
   k.room.open(&work.from)
-  k.open(&m, stack(BuildCaches.Cache))
-  // No digest is of what another one was put into.
-  let all = stack(Lists.List(Filled))
-  for at in 0..m.tables.count {
-    let one = m.tables.get(at) else { break }
-    let root = root_of(&m, one)
-    if root == "" { continue }
-    let made = Filled(table = at, digest = reached(&k, &m, what, root))
-    work.push(&all, made)
-    if made.digest != "" { tell(&k, &m, what, root, &work, &room, &told) }
+  k.open(&m)
+  let w = stack(CodeReach.Walker)
+  let all = stack(Lists.List([u8]))
+  for f in m.functions.used() { let _ = is_new_module(&m, f.name, &work, &all) }
+  for part in parts {
+    let from = stack(Lists.List(u32))
+    var lacks: [u8] = ""
+    for entry in entries {
+      if entry.part != part { continue }
+      let before = from.count
+      for one in found.used() { if one.function == entry.function { work.push(&from, one.symbol) } }
+      if from.count == before { lacks = entry.function }
+    }
+    if from.count == 0 and not is_waited(&m, part) { continue }
+    if lacks != "" {
+      say(&room, &d.faults, stack(["puckc: no digest of the ", part, ": the program has no function `", lacks, "`\n"]))
+      continue
+    }
+    CodeReach.by_name(&m, from.used(), &work)
+    k.begin()
+    let missed = CodeReach.put(&w, &k, &m, what, from.used(), true)
+    if missed.why != .whole or k.done() == "" {
+      let name = Pir.text(of = &m, symbol = missed.at)
+      say(&room, &d.faults, stack(["puckc: no digest of the ", part, ": `", name, "` ", why_not(missed.why), "\n"]))
+      continue
+    }
+    let reached = stack(Lists.List(u32))
+    for symbol in k.names.met.used() {
+      if (what[symbol] else CodeNames.Entry()).what == .function { room.push(&reached, symbol) }
+    }
+    let chains = stack(Lists.List(u8))
+    if d.reports { tell_chains(&w, &k, &m, what, part, &work, &room, &chains) }
+    room.push(&d.reach.parts, Part(part = part, from = reached.used(), chains = chains.used(), modules = all.count))
   }
-  if work.short or k.room.short { return false }
-  for made in all.used() {
-    let one = m.tables.get(made.table) else { break }
-    let to = &m.data.used()[one.at..u64(one.at) + length(made.digest)] else { break }
-    for n in 0..length(to) { to[n] = made.digest[n] else { break } }
+  return not work.short and not room.short and not k.room.short
+}
+
+/// Puts the digest of the code of each part of [d], which is [made] of the linked program [m], into each place for it
+/// in its tables [constants]. There the table with the symbol `k` begins at the byte `at[k]`, counted from 1. A part
+/// whose code the program does not have keeps the mark, and [Digests.faults] gets a line where a place waits for it.
+/// Returns `false` if the system gives no memory.
+export positional fn fill(
+  m: &Pir.Module,
+  made: &Made,
+  d: &Digests,
+  by: &Pages.System,
+  at: [u32],
+  constants: &[u8],
+  room: &Supplies.Supply,
+) -> bool {
+  if d.reach.parts.count == 0 { return true }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = first_bytes) { return false }
+  let work = stack(Supplies.Supply)
+  work.open(&arena.source)
+  let fits = fill_in(&m, &made, &d, at, &constants, &work, &room)
+  arena.close()
+  return fits
+}
+
+positional fn fill_in(
+  m: &Pir.Module,
+  made: &Made,
+  d: &Digests,
+  at: [u32],
+  constants: &[u8],
+  work: &Supplies.Supply,
+  room: &Supplies.Supply,
+) -> bool {
+  let k = stack(StepKeys.Keys)
+  k.room.open(&work.from)
+  k.open(&m)
+  let taken = stack(Lists.List(Taken))
+  for one in d.reach.parts.used() {
+    let lacking: u64? = first_position(for entry in entries where entry.part == one.part
+        and not has_code(&m, &made, one, entry.function))
+    if let which = lacking {
+      if is_waited(&m, one.part) {
+        let name = (entries[which] else Entry(part = "", function = "")).function
+        say(
+          &room,
+          &d.faults,
+          stack(["puckc: no digest of the ", one.part, ": the program has no code of `", name, "`\n"]),
+        )
+      }
+      continue
+    }
+    put_made(&k, &m, &made, one.from)
+    let digest = k.done()
+    if digest == "" { return false }
+    work.push(&taken, Taken(part = one.part, digest = digest))
+    if d.reports { tell(&k, &m, &made, one, digest, &work, &room, &d.told) }
   }
+  for table in m.tables.used() {
+    let part = waited(&m, table)
+    let place = first_position(for one in taken.used() where one.part == part) else { continue }
+    let digest = (taken.used()[place] else Taken()).digest
+    let start = at[table.name] else 0
+    if start == 0 { return false }
+    let from = u64(start) - 1
+    let to = &constants[from..from + length(digest)] else { return false }
+    for n in 0..length(to) { to[n] = digest[n] else { break } }
+  }
+  return not work.short and not room.short
+}
+
+// Whether [made] has code of a version of the function [name] among what [part] reaches.
+positional fn has_code(m: &Pir.Module, made: &Made, part: Part, name: [u8]) -> bool {
+  return any(for symbol in part.from {
+    is_made(&made, symbol) and CodeKeys.stem_of(Pir.text(of = &m, symbol = symbol)) == name
+  })
+}
+
+positional fn is_made(made: &Made, symbol: u32) -> bool {
+  return (made.low_at[symbol] else 0) != 0 or (made.wide_at[symbol] else 0) != 0
+}
+
+// Begins a key of [k] and puts into it the code of the functions [from] of [m] and of all that this code names. Each
+// symbol stands for its place among those that the key names, so names say nothing.
+positional fn put_made(k: &StepKeys.Keys, m: &Pir.Module, made: &Made, from: [u32]) {
+  k.begin()
+  // One that has no code went into its callers, or nobody calls it.
+  for symbol in from { if is_made(&made, symbol) { let _ = k.place(symbol) } }
+  var next: u32 = 0
+  while next < k.names.met.count and not k.room.short bound greatest(u32) {
+    let symbol = k.names.met.get(next) else { break }
+    next += 1
+    var pieces: u32 = 0
+    for is_wide in stack([false, true]) {
+      let at = if is_wide then made.wide_at else made.low_at
+      let place = at[symbol] else 0
+      if place == 0 { continue }
+      let all = if is_wide then made.wide else made.low
+      let piece = all[place - 1] else { continue }
+      let of = stack(Lists.List(u32))
+      for x in piece.fixups {
+        k.room.push(&of, k.place(x.symbol))
+        k.room.push(&of, 0)
+        put_thunks(&k, &m, x)
+      }
+      k.put(stack([1 + u32(is_wide)]))
+      Linked.put_made(&k.room, &k.text, piece, of.used())
+      pieces = (pieces + 1) else { break }
+    }
+    // The code of a function says how much of what follows is its own.
+    k.put(stack([0]))
+    if pieces == 0 { CachedCode.put_other(&k, &m, symbol, made.names[symbol] else CodeNames.Entry()) }
+  }
+}
+
+// Has the key name the two ways by which a system calls back, which the linker writes for a slot [x] of this kind and
+// no code calls by name.
+positional fn put_thunks(k: &StepKeys.Keys, m: &Pir.Module, x: Linked.Fixup) {
+  if x.sort != .import { return }
+  let text = Pir.text(of = &m, symbol = x.symbol)
+  if not Texts.starts_with(text = text, front = "c fn(") { return }
+  let rest = text[2..] else ""
+  for front in stack(["out sysv ", "out win64 "]) {
+    let name = k.room.joined([front, rest])
+    if let thunk = Pir.find(of = &m, name = name) { let _ = k.place(thunk) }
+  }
+}
+
+positional fn why_not(why: CodeReach.Why) -> [u8] {
+  return match why {
+    whole { "has code that no key can be taken of" }
+    unread { "has steps that cannot be read" }
+    shader { "reads a push block" }
+    outside { "has no code in the program" }
+    open { "leaves something open" }
+    pointer { "calls by address, and the program takes the address of no function that takes and gives the same" }
+    task { "hands threads a task that is not named there" }
+    folding { "hashes values, and the program has not the function that does that" }
+  }
+}
+
+positional fn say(room: &Supplies.Supply, to: &Lists.List(u8), texts: [[u8]]) {
+  for one in texts { room.push_all(&to, one) }
+}
+
+// The module of a function of the name [name], or nothing for one that is in none.
+positional fn module_of(name: [u8]) -> [u8] {
+  let dot = first_position(for c in name where c == '.') else { return "" }
+  return name[0..dot] else ""
+}
+
+// Puts the module of the function [symbol] of [m] behind `modules` if it is not among them, and says whether it did.
+positional fn is_new_module(m: &Pir.Module, symbol: u32, work: &Supplies.Supply, modules: &Lists.List([u8])) -> bool {
+  let module = module_of(Pir.text(of = &m, symbol = symbol))
+  if module == "" or any(for one in modules.used() { one == module }) { return false }
+  work.push(&modules, module)
   return true
 }
 
-// Says behind [told] what the last key of [k] is of.
+// Says behind [told] what the last key of [k], the one of [part], is of: a line with the modules, and the lines of
+// [Part.chains].
 positional fn tell(
-  k: &CachedSteps.Keys,
+  k: &StepKeys.Keys,
   m: &Pir.Module,
-  what: [Selection.Entry],
-  root: [u8],
+  made: &Made,
+  part: Part,
+  digest: [u8],
   work: &Supplies.Supply,
   room: &Supplies.Supply,
   told: &Lists.List(u8),
@@ -180,39 +459,135 @@ positional fn tell(
   let modules = stack(Lists.List([u8]))
   var count: u32 = 0
   for symbol in k.names.met.used() {
-    if (what[symbol] else Selection.Entry()).what != .function { continue }
-    count = sat(count + 1)
-    let name = Pir.text(of = &m, symbol = symbol)
-    let dot = first_position(for c in name where c == '.') else { continue }
-    let module = name[0..dot]
-    if not any(for one in modules.used() { one == module }) { work.push(&modules, module) }
+    if not is_made(&made, symbol) { continue }
+    count = (count + 1) else { break }
+    let _ = is_new_module(&m, symbol, &work, &modules)
   }
-  room.push_all(&told, root)
-  room.push_all(&told, ": the digest of ")
+  var same: [u8] = "of which this puckc has none"
+  if let had = running(part.part) { same = if had == digest then "as in this puckc" else "new to this puckc" }
+  say(&room, &told, stack(["own code: ", part.part, ": the digest of the code of "]))
   room.push_number(&told, count)
   room.push_all(&told, " functions of ")
   room.push_number(&told, modules.count)
-  room.push_all(&told, " modules:")
-  for one in modules.used() {
-    room.push(&told, ' ')
-    room.push_all(&told, one)
+  room.push_all(&told, " of ")
+  room.push_number(&told, part.modules)
+  say(&room, &told, stack([" modules, ", same, ":"]))
+  for one in modules.used() { say(&room, &told, stack([" ", one])) }
+  room.push(&told, '\n')
+  room.push_all(&told, part.chains)
+}
+
+// Says behind [told], for each module of which the last key of [k], the one of [part] that [w] walked for, names a
+// function, a chain of names from where the part begins to one of its functions, `>` where the one before names the
+// next and `~>` where it calls by address what may be that.
+positional fn tell_chains(
+  w: &CodeReach.Walker,
+  k: &StepKeys.Keys,
+  m: &Pir.Module,
+  what: [CodeNames.Entry],
+  part: [u8],
+  work: &Supplies.Supply,
+  room: &Supplies.Supply,
+  told: &Lists.List(u8),
+) {
+  let modules = stack(Lists.List([u8]))
+  // Where the first function of each of `modules` stands among what was met.
+  let firsts = stack(Lists.List(u32))
+  // By symbol its place among what was met, from 1.
+  let places: &[u32] = work.zeros(m.symbols.count)
+  let met = k.names.met.used()
+  for n in 0..u32(length(met)) {
+    let symbol = met[n] else { break }
+    places[symbol] = sat(n + 1) else { continue }
+    if (what[symbol] else CodeNames.Entry()).what != .function { continue }
+    if is_new_module(&m, symbol, &work, &modules) { work.push(&firsts, n) }
+  }
+  for n in firsts.used() { tell_chain(&w, &k, &m, part, places, n, &work, &room, &told) }
+}
+
+// Says the line of the chain to the name that stands at [last] among what was met.
+positional fn tell_chain(
+  w: &CodeReach.Walker,
+  k: &StepKeys.Keys,
+  m: &Pir.Module,
+  part: [u8],
+  places: [u32],
+  last: u32,
+  work: &Supplies.Supply,
+  room: &Supplies.Supply,
+  told: &Lists.List(u8),
+) {
+  // The places of the chain, from [last] back to where the walk began. Each was met behind the one that named it.
+  let chain = stack(Lists.List(u32))
+  var at = last
+  while at < w.came.count bound greatest(u32) {
+    work.push(&chain, at)
+    let came = w.came.used()[at] else { break }
+    if came.symbol == 0 { break }
+    let before: u32 = (places[came.symbol] else 0)
+    if before == 0 or before > at { break }
+    at = before - 1
+  }
+  say(
+    &room,
+    &told,
+    stack(["own code: ", part, ": ", module_of(Pir.text(of = &m, symbol = k.names.met.get(last) else 0)), ":"]),
+  )
+  var left = chain.count
+  while left > 0 bound greatest(u32) {
+    left -= 1
+    let n = chain.used()[left] else { break }
+    let came = w.came.used()[n] else { break }
+    if left + 1 != chain.count { room.push_all(&told, if came.by_address then " ~>" else " >") }
+    say(&room, &told, stack([" ", Pir.text(of = &m, symbol = k.names.met.get(n) else 0)]))
   }
   room.push(&told, '\n')
 }
 
+// Both places of [sample]: what [filled_with] found in them.
+struct Both { prover: [u8] = "" price: [u8] = "" faults: [u8] = "" told: [u8] = "" }
+
 const sample: [u8] = """
 module m
 
+table @t u32 [1, 2, 3]
+
 table @waits u8 [WAITS]
 
-fn @entry() -> () effect sim {
+table @asks u8 [ASKS]
+
+fn @entry() -> () effect node {
   %a = address @waits
+  %b = address @asks
+  %c = address @Other.lent
   return
 }
 
-fn @Settled.decide(%n: u32) -> (u32) effect pure {
+fn @Upholding.settle(%of: ptr, %n: u32) -> (u32) effect node {
   %a = call @Other.own(%n) -> (u32)
+  %f = address @Other.by_address
+  %b = lookup u32, @t, %a
+  %c = callptr puck %of(%b) -> (u32)
+  return %c
+}
+
+fn @Upholding.list_limits(%n: u32) -> (u32) effect pure {
+  return %n
+}
+
+fn @Prover.walk(%n: u32) -> (u32) effect pure {
+  return %n
+}
+
+fn @Upholding.price(%p: ptr) -> (u32) effect node {
+  %f = address @Other.dear
+  %a = call @Crews.run(%f, %p) -> (u32)
   return %a
+}
+
+fn @Crews.run(%task: ptr, %p: ptr) -> (u32) effect node {
+  %c = callptr puck %task(%p) -> (u32)
+  return %c
 }
 
 fn @Other.own(%n: u32) -> (u32) effect pure {
@@ -221,29 +596,42 @@ fn @Other.own(%n: u32) -> (u32) effect pure {
   return %b
 }
 
+fn @Other.by_address(%n: u32) -> (u32) effect pure {
+  %a = const u32 11
+  %b = add.wrap %n, %a
+  return %b
+}
+
+fn @Other.lent(%n: u32) -> (u32) effect pure {
+  %a = const u32 13
+  %b = add.wrap %n, %a
+  return %b
+}
+
+fn @Other.dear(%p: ptr) -> (u32) effect pure {
+  %a = const u32 17
+  return %a
+}
+
 fn @aside(%n: u32) -> (u32) effect pure {
-  %a = const u32 9
+  %a = const u32 19
   return %a
 }
 
 """
 
-// The table of the program [sample] after [fill_in], with [now] for each [was].
-positional fn filled_with(room: &Supplies.Supply, was: [u8], now: [u8]) -> [u8] {
-  let m = stack(Pir.Module)
-  if not read_sample(&m, &room, proof, was, now) or not fill_in(&m, &room, &room, stack(Lists.List(u8))) { return "" }
-  let one = m.tables.get(0) else { return "" }
-  return Spans.Span(at = one.at, count = one.count).view(m.data.used()) else []
-}
-
-// Reads the program [sample] into [m], where [table] is its table and [now] stands for each [was].
-positional fn read_sample(m: &Pir.Module, room: &Supplies.Supply, table: [u8], was: [u8], now: [u8]) -> bool {
+// Reads [sample] into [m], with [now] for each [was] and the two places in its tables.
+positional fn read_sample(m: &Pir.Module, room: &Supplies.Supply, was: [u8], now: [u8]) -> bool {
   let source = stack(Lists.List(u8))
   var rest = sample
   while length(rest) > 0 bound greatest(u32) {
     let is_there = was != "" and Texts.starts_with(text = rest, front = was)
-    let waits = Texts.starts_with(text = rest, front = "WAITS")
-    if waits {
+    let is_waits = Texts.starts_with(text = rest, front = "WAITS")
+    let is_asks = Texts.starts_with(text = rest, front = "ASKS")
+    if is_waits or is_asks {
+      // Not [prover_mark]: whoever links this very test can have put a digest over it.
+      let part: [u8] = if is_waits then "prover" else "price"
+      let table = room.joined([mark, part])
       for k in 0..length(table) {
         if k > 0 { room.push_all(&source, ", ") }
         room.push_number(&source, table[k])
@@ -251,8 +639,193 @@ positional fn read_sample(m: &Pir.Module, room: &Supplies.Supply, table: [u8], w
     } else {
       room.push_all(&source, if is_there then now else rest[0..1])
     }
-    rest = rest[if waits then 5 else if is_there then length(was) else 1..] else ""
+    rest = rest[if is_waits then 5 else if is_asks then 4 else if is_there then length(was) else 1..] else ""
   }
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  return PirText.read(source = source.used(), to = &m, told = &told, from = &room.from)
+}
+
+// A stand-in for what a linker makes of [m]: of each function the digest of its steps is its code, with [more] behind
+// it for the one called [of], and each name that it has is a place of it. The function [gone] has none.
+positional fn stand_in(m: &Pir.Module, room: &Supplies.Supply, of: [u8], more: [u8], gone: [u8]) -> Made {
+  let k = stack(StepKeys.Keys)
+  k.room.open(&room.from)
+  k.open(&m)
+  let pieces = stack(Lists.List(Linked.Piece))
+  let at: &[u32] = room.zeros(m.symbols.count)
+  for f in m.functions.used() {
+    let name = Pir.text(of = &m, symbol = f.name)
+    if name == gone { continue }
+    k.begin()
+    k.put_code(&m, f)
+    let fixups = stack(Lists.List(Linked.Fixup))
+    for symbol in k.names.met.used() {
+      room.push(
+        &fixups,
+        Linked.Fixup(at = 0, next = 0, past = 0, symbol = symbol, sort = .function, called = true, kind = 0),
+      )
+    }
+    let code = k.done()
+    let bytes: [u8] = if name == of then room.joined([code, more]) else room.copy(code)
+    room.push(
+      &pieces,
+      Linked.Piece(
+        name = f.name,
+        row = 1,
+        bytes = bytes,
+        steps = [],
+        changes = [],
+        fixups = fixups.used(),
+        constants = [],
+        told = [],
+        line = 16,
+        frame = 0,
+        body = 0,
+        differs = false,
+        points = false,
+      ),
+    )
+    at[f.name] = pieces.count else { continue }
+  }
+  return Made(low = pieces.used(), low_at = at, wide = [], wide_at = [], names = CodeNames.index(&room, &m))
+}
+
+// What [reach] and [fill] make of [sample] with [now] for each [was], where [stand_in] is told [of], [more] and [gone].
+positional fn filled_with(room: &Supplies.Supply, was: [u8], now: [u8], of: [u8], more: [u8], gone: [u8]) -> Both {
+  let m = stack(Pir.Module)
+  let d = stack(Digests)
+  d.reports = true
+  if not read_sample(&m, &room, was, now) or not reach_in(&m, &d, &room, &room) { return Both() }
+  let made = stack(Made)
+  made = stand_in(&m, &room, of, more, gone)
+  let constants: &[u8] = room.zeros(128)
+  let at: &[u32] = room.zeros(m.symbols.count)
+  var next: u32 = 1
+  for one in m.tables.used() {
+    let name = Pir.text(of = &m, symbol = one.name)
+    if name != "waits" and name != "asks" { continue }
+    let bytes = Spans.Span(at = one.at, count = one.count).view(m.data.used()) else ""
+    let from = u64(next) - 1
+    let to = &constants[from..from + length(bytes)] else { return Both() }
+    for n in 0..length(to) { to[n] = bytes[n] else { break } }
+    at[one.name] = next else { continue }
+    next = sat(next + 64)
+  }
+  if not fill_in(&m, &made, &d, at, &constants, &room, &room) { return Both() }
+  var both = Both(faults = d.faults.used(), told = d.told.used())
+  for one in m.tables.used() {
+    let name = Pir.text(of = &m, symbol = one.name)
+    let start = at[one.name] else 0
+    if start == 0 { continue }
+    let from = u64(start) - 1
+    let bytes = constants[from..from + one.count] else []
+    if name == "waits" { both.prover = bytes }
+    if name == "asks" { both.price = bytes }
+  }
+  return both
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let there = filled_with(&room, "", "", "", "", "")
+  there.faults == ""
+  // A digest stands over the mark.
+  not Texts.starts_with(text = there.prover, front = mark) and not Texts.starts_with(text = there.price, front = mark)
+  there.prover != there.price
+  Texts.starts_with(text = there.told, front = "own code: prover: the digest of the code of 6 functions of 3 of 4 ")
+  // How the walk came to the module of what is called by address.
+  any(for at in 0..length(there.told) {
+    Texts.starts_with(text = there.told[at..] else "", front = "Other: Upholding.settle > Other.own\n")
+  })
+  // Another number changes the parts that reach it and no other: what is called, what an address is taken of, what
+  // a call by address can be of, and a table that is read.
+  for one in stack(["u32 7", "u32 11", "u32 13", "1, 2, 3"]) {
+    let now: [u8] = if one == "u32 7" then "u32 8"
+        else if one == "u32 11" then "u32 12"
+        else if one == "u32 13" then "u32 14"
+        else "1, 2, 4"
+    let other = filled_with(&room, one, now, "", "", "")
+    other.faults == "" and other.prover != there.prover and other.price == there.price
+  }
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let there = filled_with(&room, "", "", "", "", "")
+  // Other code of the same steps is another digest, of what a part reaches and of nothing else.
+  for one in stack(["Upholding.settle", "Other.own", "Other.lent"]) {
+    let other = filled_with(&room, "", "", one, "made", "")
+    other.prover != there.prover and other.price == there.price
+  }
+  filled_with(&room, "", "", "aside", "made", "").prover == there.prover
+  // What a task reaches that is handed to threads counts.
+  let dear = filled_with(&room, "", "", "Other.dear", "made", "")
+  dear.prover == there.prover and dear.price != there.price
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let there = filled_with(&room, "", "", "", "", "")
+  // What no part reaches says nothing, and neither do the names of functions and values.
+  for one in stack(["u32 19", "@Other.own", "%b"]) {
+    let now: [u8] = if one == "u32 19" then "u32 20" else if one == "%b" then "%other" else "@Other.mine"
+    let other = filled_with(&room, one, now, "", "", "")
+    other.prover == there.prover and other.price == there.price
+  }
+  // One that the passes wrote into its callers is in their code alone.
+  let written_in = filled_with(&room, "", "", "", "", "Other.own")
+  written_in.faults == "" and written_in.prover != there.prover and written_in.price == there.price
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let there = filled_with(&room, "", "", "", "", "")
+  // A call by address that nothing can be what is called: the mark stays, and it is said. The other part has its digest.
+  let none_lent = filled_with(&room, "%of(%b) -> (u32)", "%of(%b, %b) -> (u32)", "", "", "")
+  Texts.starts_with(text = none_lent.prover, front = mark) and none_lent.price == there.price
+  Texts.starts_with(text = none_lent.faults, front = "puckc: no digest of the prover: `Upholding.settle` calls by ")
+  // A task that is not named where it is handed over.
+  let unnamed = filled_with(&room, "(%f, %p)", "(%p, %p)", "", "", "")
+  Texts.starts_with(text = unnamed.price, front = mark) and unnamed.prover == there.prover
+  // A function that is gone, from the steps or from what was made.
+  let gone = filled_with(&room, "@Prover.walk", "@Prover.went", "", "", "")
+  Texts.starts_with(text = gone.prover, front = mark) and gone.price == there.price
+  Texts.starts_with(text = gone.faults, front = "puckc: no digest of the prover: the program has no function ")
+  let unmade = filled_with(&room, "", "", "", "", "Prover.walk")
+  Texts.starts_with(text = unmade.prover, front = mark) and unmade.price == there.price
+  Texts.starts_with(text = unmade.faults, front = "puckc: no digest of the prover: the program has no code of ")
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
+}
+
+// Reads into [m] a module with a table that holds [mark] and [behind].
+positional fn read_place(m: &Pir.Module, room: &Supplies.Supply, behind: [u8]) -> bool {
+  let source = stack(Lists.List(u8))
+  room.push_all(&source, "module m\n\ntable @waits u8 [")
+  let table = room.joined([mark, behind])
+  for k in 0..length(table) {
+    if k > 0 { room.push_all(&source, ", ") }
+    room.push_number(&source, table[k])
+  }
+  room.push_all(&source, "]\n\nfn @entry() -> () effect sim {\n  %a = address @waits\n  return\n}\n")
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   return PirText.read(source = source.used(), to = &m, told = &told, from = &room.from)
 }
@@ -262,30 +835,14 @@ example {
   arena.over(stack([u8; 1048576]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let there = filled_with(&room, "", "")
-  let digest = digest_of(there, "")
-  digest != "" and Texts.ends_with(text = there, end = "Settled.decide")
-  // What the function does not reach says nothing, and neither does what a function that it reaches is called.
-  filled_with(&room, "u32 9", "u32 8") == there
-  filled_with(&room, "@Other.own", "@Another.own") == there
-  // What another module does that it reaches counts.
-  digest_of(filled_with(&room, "u32 7", "u32 8"), "") != digest
-  digest_of(filled_with(&room, "add.wrap", "mul.wrap"), "") != digest
-  // Without the function the text stays as it is.
-  filled_with(&room, "@Settled.decide", "@Settled.other") == proof
-}
-
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 1048576]))
-  let room = stack(Supplies.Supply)
-  room.open(&arena.source)
   let m = stack(Pir.Module)
   let other = stack(Pir.Module)
-  read_sample(&m, &room, program, "", "") and read_sample(&other, &room, proof, "", "")
+  // Not [program]: whoever links this very test can have put a digest over the mark in it.
+  read_place(&m, &room, whole_program) and read_place(&other, &room, "")
   waits(&m) and not waits(&other)
-  // No function is called that, so the first step leaves the place as it is.
-  fill_in(&m, &room, &room, stack(Lists.List(u8))) and waits(&m)
+  // No part is called that, so the digests of the parts leave the place as it is.
+  let d = stack(Digests)
+  reach_in(&m, &d, &room, &room) and d.reach.parts.count == 0 and waits(&m)
   let one = m.tables.get(0) else { return false }
   let at: &[u32] = room.zeros(m.symbols.count)
   let constants = stack([u8; 64])
@@ -298,4 +855,6 @@ example {
   constants[8..40] == digest and all(for k in 0..64 { (k >= 8 and k < 40) or constants[k] == 0 })
   // Another file has another digest.
   fill_program(&m, at, &constants, "a File") and constants[8..40] != digest
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }

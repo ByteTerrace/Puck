@@ -14,6 +14,7 @@ import Lists
 import Maps
 import Pir
 import Spans
+import Views
 
 const nowhere: u32 = greatest(u32)
 
@@ -44,9 +45,9 @@ export struct Meaning { name: u32 = 0 means: Means = .nothing at: u32 = 0 is_exp
 export enum State { unknown begun known broken }
 
 /// What sort of type somebody declares.
-export enum Sort { record choice flags state }
+export enum Sort { record choice flags state id }
 
-/// A struct, an enum, a set of flags or the state of the module.
+/// A struct, an enum, a set of flags, an id type or the state of the module.
 export struct Declared {
   name: u32 = 0
   node: u32 = nowhere
@@ -124,6 +125,8 @@ export flags Marks: u32 {
   unshaded = 32768    /// No shader can run it, which whoever imports it has to know.
   /// No test can run it: it needs the host, another program or some processor, or may never end.
   beyond = 65536
+  /// Its header says `discrete`: it is a function of its own, which a call from outside of it calls.
+  discrete = 131072
 }
 
 /// A function.
@@ -135,7 +138,11 @@ export struct Function {
   role: Role = .plain
   marks: Marks = .none
   state: State = .unknown   /// How far its code is.
-  is_wrong: bool = false    /// Whether a mistake in its code was told, so that nobody runs it.
+  /// Whether a mistake took a part of its code, or a proof of it failed, so that nobody runs it.
+  is_wrong: bool = false
+  /// Whether it is a `migrate` that reads `old` where no state before is known. It has no code, and nothing is wrong
+  /// with it.
+  awaits_before: bool = false
   params: Spans.Span = Spans.Span()  /// In [Module.params].
   gives: u32 = 0            /// The type of its result, or 0,
   said: u32 = 0             /// and that of which its claims speak where types were put in for what it leaves open.
@@ -154,10 +161,20 @@ export struct Function {
   effect: Pir.Effect = .pure
   compares: u64 = 0         /// A bit for each open type whose values it compares or hashes,
   ranks: u64 = 0            /// and for each whose order it asks for.
+  /// Of the open id types that it makes ids of, itself or through what it calls, pairs of the number of the open type
+  /// and the name of the module that makes its ids, as a run of the types, or 0.
+  converts: u32 = 0
+  payloads: u64 = 0         /// A bit for each open type that must fit in an enum payload.
+  instances: u32 = 0        /// The types containing those payloads, to measure once their arguments are known.
+  again: u64 = 0            /// A bit for each of its blocks that it can run twice with the same values ([Reruns]),
+  unsure: u64 = 0           /// and of those each for which that is so only since the values are not known.
   depth: u32 = 0            /// How many calls can be open at once by its header, the greatest number for a sum, or 0,
   most_calls: u32 = 0       /// and how many there can be in all, or 0.
-  falls: Spans.Span = Spans.Span()  /// The depth as a sum of its parameters, in [Module.terms], if it is one,
+  falls: Spans.Span = Spans.Span()  /// The formula of its depth or of its bound, in [Module.terms], if it states one,
   falls_by: i256 = 0        /// and the number beside them.
+  falls_in_bound: bool = false  /// Whether the formula stands behind `bound`, which limits no depth.
+  measure: u32 = 0          /// The greatest number that the formula can be.
+  is_endless: bool = false  /// Whether its header says `unbounded`.
   /// The number of the cycle of calls that it lies on, from 1 on among those of its module ([Cycles]), 0 for none, or
   /// the greatest number until somebody knows.
   cycle: u32 = greatest(u32)
@@ -178,7 +195,29 @@ export struct Function {
 }
 
 /// Whether the depth that [f] states is a number, by which its calls are counted while they run.
-export positional fn counts(f: Function) -> bool { return f.depth != 0 and f.falls.count == 0 }
+export positional fn counts(f: Function) -> bool {
+  return f.depth != 0 and (f.falls.count == 0 or f.falls_in_bound)
+}
+
+// How the calls of a cycle are counted against its depth, which is written here and asked by who makes their code.
+//
+// A frame holds at most one level: it takes it where a function that counts first runs in it, keeps it through every
+// tail call, and gives it back when it returns. So the depth is the most frames at once in which a function that states
+// it has run. A frame that only ever ran functions without one holds none, and there are no more of them in a row than
+// [Cycle.unheld].
+
+/// Whether a call of a function, which [counts_] says of it, can take a level of the depth, from a function of which
+/// [from] says the same. A call that stays open makes a new frame, which takes one. A tail call takes one only where
+/// its frame holds none, which is never so behind a caller that counts.
+export positional fn takes_level(from: bool, counts_: bool, is_tail: bool) -> bool {
+  return counts_ and not (is_tail and from)
+}
+
+example {
+  takes_level(true, true, false) and takes_level(false, true, false)
+  takes_level(false, true, true) and not takes_level(true, true, true)
+  not takes_level(false, false, false) and not takes_level(true, false, true)
+}
 
 /// The field with the lower half of the number of the last tick, for the passes that show how long a script waits.
 export const clock_name: [u8] = "_clock"
@@ -188,6 +227,9 @@ export struct Cycle {
   depth: u32 = 0            /// How many calls of those that count them can be open at once, or 0 where none does,
   total: u32 = 0            /// and how many there can be in all of those that say so, or 0.
   most: u64 = 0             /// To how many calls one from outside leads at most.
+  /// How many frames can be open in a row of which none holds a level of [depth], where some function of the cycle does
+  /// not count and some does.
+  unheld: u32 = 0
 }
 
 /// Whether anything of [cycle] is counted while the code runs.
@@ -241,6 +283,39 @@ export struct Input {
   constant: u32 = nowhere   /// What it is without a world, in [Module.constants].
   /// For an array of another world the type of what reading it gives, a view that may be none.
   shows: u32 = 0
+  /// Its place among the inputs that are numbers as it is one, or among all the others, as [place] gives it. A face,
+  /// the code of a tick, what a pass reads and a plan have an input by this place and by nothing else.
+  place: u32 = 0
+}
+
+/// Gives each of [inputs] its place ([Input.place]): in the order of the names, so that where a source declares an
+/// input says nothing of what its module does. [names] has the name of each at the same index.
+export positional fn place(inputs: &[Input], names: [[u8]]) {
+  for k in 0..length(inputs) {
+    let number = inputs[k].is_number
+    let name = names[k] else { break }
+    var before: u32 = 0
+    for n in 0..min(length(inputs), length(names)) {
+      if inputs[n].is_number == number and Views.is_less(a = names[n], b = name) { wrap(before += 1) }
+    }
+    inputs[k].place = before
+  }
+}
+
+/// The input of [inputs] with the place [at] among the numbers, or with [is_number] false among all others.
+export positional fn placed(inputs: [Input], at: u32, is_number: bool) -> Input? {
+  return first(for one in inputs where one.is_number == is_number and one.place == at { one })
+}
+
+// Two orders of declaration give each name the same place, and numbers have places of their own.
+example {
+  let one = stack([Input(name = 1), Input(name = 2, is_number = true), Input(name = 3)])
+  let other = stack([Input(name = 3), Input(name = 1), Input(name = 2, is_number = true)])
+  place(one, stack(["right", "first", "left"]))
+  place(other, stack(["left", "right", "first"]))
+  one[0].place == 1 and one[2].place == 0 and one[1].place == 0
+  other[0].place == 0 and other[1].place == 1 and other[2].place == 0
+  (placed(one, 0, false) else Input()).name == 3 and (placed(other, 0, false) else Input()).name == 3
 }
 
 /// A source of random numbers.
@@ -328,7 +403,7 @@ export struct Test {
 }
 
 /// What a function does with memory that it is handed.
-export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) }
+export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) below: u64x2 = u64x2(0) }
 
 /// Another module that this one names.
 export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere at: u32 = nowhere }
@@ -337,7 +412,8 @@ export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere
 export struct Module {
   name: u32
   is_raw: bool
-  is_broken: bool           /// Whether something in it is wrong, so that others may miss what it would show.
+  is_broken: bool           /// Whether something in it is wrong, so that others may miss what it would show,
+  lacks_text: bool          /// and whether its source could not be read whole, so that parts of it may be missing.
   stops: u32                /// What went wrong in the compiler itself, as a run, or 0,
   stops_at: u32             /// and at which node.
   implements: u32           /// The interface that it implements, or 0,
@@ -366,13 +442,21 @@ export struct Module {
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)
   core: Core.Rows
-  asked: Lists.List(Core.Code)  /// What the code of constants asks, among [core]: who reads proves it.
+  asked: Lists.List(Asked)  /// What the code of constants asks: who reads proves it.
   /// The numbers of constants. The address of a text or of numbers that a constant shows is where they begin in
   /// [bytes].
   numbers: Lists.List(Edges.End)
   bytes: Lists.List(u8)
   exacts: Exacts.Room       /// The digits of constants without a type.
 }
+
+/// Something that nobody knows, by its node, what its run ended with, or nothing if there was none, and the node of the
+/// check that did not hold then, or 0.
+export struct Doubt { node: u32 why: [u8] = "" check: u32 = 0 says: [u8] = "" }
+
+/// What the code of a constant asks, among [Module.core], and the nodes for which it ran and a check in it did not
+/// hold.
+export struct Asked { code: Core.Code refused: [Doubt] = [] }
 
 /// Another module as this one sees it. Without a [module] only its name is known: something in it is wrong.
 export struct Shown {
@@ -430,3 +514,6 @@ export positional fn shown(m: &Module, name: u32) -> Meaning? {
   let one = m.meanings.get(at) else { return none }
   return if one.is_exported then one else none
 }
+
+/// Whether [f] answers a question from another world. Its [Function.chooses] names the function it stands for.
+export positional fn answers(f: Function) -> bool { return f.role == .made and f.chooses != Core.nowhere }

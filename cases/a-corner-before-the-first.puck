@@ -1,0 +1,7 @@
+// An index of a corner is worked out as a number with a sign, also where it is a difference of numbers without one.
+module Before
+pass mark: graphics(screen, depth) {
+  vertex(i: vertex_index) -> position { (corner(i - 1), 0, 1) }
+  fragment -> (color0, position) { ((1, 0, 0, 1), (screen_size, 0.5, 1)) }
+  draw 3
+}

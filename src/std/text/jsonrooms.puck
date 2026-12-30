@@ -144,7 +144,7 @@ positional fn give_room(r: &Json.Reader, at: u64, more: &Supplies.Supply) {
   r.fault = .none
   let bytes = Json.past_value(r.text, at) - at else { return }
   // Many short texts share one piece.
-  r.room = more.zeros(max(bytes, least_room))
+  r.buffer = more.zeros(max(bytes, least_room))
   r.used = 0
 }
 
@@ -290,7 +290,7 @@ export positional fn add(of: &Pieces, bytes: [u8], more: &Supplies.Supply) {
     // The rest moves to the front, which may be a part of where it lies.
     for i in 0..min(length(rest), length(all)) { all[i] = rest[i] }
     of.looked = sat(of.looked - of.begins)
-    of.held.truncate(wrap(u32(length(rest))))
+    of.held.truncate(length(rest))
     of.begins = 0
   }
   more.push_all(&of.held, bytes)

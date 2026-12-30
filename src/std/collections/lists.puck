@@ -26,8 +26,8 @@ import Philox
 /// Pass `&list` to share one list or [used] to read its elements.
 ///
 /// The checker requires proof that [count] fits in [memory] after each assignment. To change both together, use `list =
-/// Lists.List(memory = more, count = n)`.
-export struct List {
+/// Lists.List(memory = more, count = n)`. Compare elements with [equals].
+export struct List without == {
   /// Backing storage, including unused slots starting at [count] that may still contain removed elements. Read through
   /// [used]. For [Growable], start empty or use a whole allocation from the same source. When growing into an arena,
   /// [Arenas.resize] can also copy an existing stack array.
@@ -45,8 +45,72 @@ export struct List {
 /// a new view after the count changes and discard old views before [Growable] can free the storage.
 export fn used(of: &List(T)) -> &[T] where T in any { return of.memory[0..of.count] }
 
+/// Returns whether the list holds no element.
+export fn is_empty(of: &List(T)) -> bool where T in any { return of.count == 0 }
+
+/// Returns whether both lists hold the same elements in the same order, whatever their capacities. Elements must
+/// support `==` in generic code. For a list of views, compare the views one by one.
+export fn equals(a: &List(T), b: &List(T)) -> bool where T in any {
+  let left = a.used()
+  let right = b.used()
+  return length(left) == length(right) and all(for i in 0..length(left) { left[i] == right[i] })
+}
+
+example {
+  let bare = stack(List(u32))
+  let room_a = stack([u32; 4])
+  let room_b = stack([u32; 8])
+  for i in 0..8 { room_b[i] = 99 }
+  let a = stack(List(memory = room_a))
+  let b = stack(List(memory = room_b))
+  bare.equals(&a) and a.equals(&bare) and a.equals(&b) and b.equals(&a)
+  a.push(7) and not a.equals(&b) and not b.equals(&a)
+  b.push(7) and a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a)
+  // Different values left in unused slots behind `count` do not affect equality.
+  a.push(9) and a.push(11) and a.pop() == 11
+  b.push(9) and b.push(22) and b.pop() == 22
+  room_a[2] != room_b[2] and a.equals(&b) and b.equals(&a)
+  // One more element, or a difference at the start or at the end, breaks equality.
+  a.push(5) and not a.equals(&b) and not b.equals(&a)
+  b.push(6) and not a.equals(&b) and not b.equals(&a)
+  b.set(index = 2, item = 5) and a.equals(&b) and a.equals(&a)
+  b.set(index = 0, item = 8) and not a.equals(&b) and not b.equals(&a)
+  a.clear()
+  not a.equals(&b)
+  b.clear()
+  a.equals(&b)
+  let big_a = stack(List(memory = stack([Big; 2])))
+  let big_b = stack(List(memory = stack([Big; 4])))
+  big_a.push(Big(a = 10, b = 20, c = 30)) and big_b.push(Big(a = 10, b = 20, c = 30))
+  big_a.equals(&big_b)
+  big_b.push(Big()) and not big_a.equals(&big_b)
+  let opt_a = stack(List(memory = stack([Maybe; 2])))
+  let opt_b = stack(List(memory = stack([Maybe; 3])))
+  opt_a.push(Maybe(target = 3)) and opt_b.push(Maybe(target = 3)) and opt_a.equals(&opt_b)
+  opt_b.set(index = 0, item = Maybe()) and not opt_a.equals(&opt_b)
+}
+
+example {
+  let list = stack(List(memory = stack([7u32])))
+  list.is_empty() and list.push(7) and not list.is_empty()
+  list.clear()
+  list.is_empty()
+}
+
+/// Returns how many elements the list can hold in its present storage, those that it holds included.
+export fn capacity(of: &List(T)) -> u32 where T in any { return u32(length(of.memory)) }
+
+example {
+  let list = stack(List(memory = stack([7u32, 8, 9]), count = 2))
+  list.capacity() == 3 and list.push(1) and list.capacity() == 3
+  let bare = stack(List(u32))
+  bare.capacity() == 0
+}
+
 /// Returns the element at [index], or `none` for a negative or out-of-range index. For example, `list.get(list.count -
 /// 1)` returns the last element or `none` for an empty list.
+///
+/// For optional elements, `if let item = list.get(i)` enters the block even when the stored `item` is `none`.
 export fn get(of: &List(T), index: i64) -> T? where T in any { return of.used()[index] else none }
 
 example {
@@ -145,16 +209,20 @@ workload(used: u32 in 0..=100, n: u32 in 1..=16) {
   push_all(to = &text, items = stack([u8; 16])[0..n])
 }
 
-/// Inserts [item] at [index], shifting later elements one slot to the right. The cost is proportional to the number
-/// shifted. An index equal to [List.count] appends. A full list or an index outside `0..=count` returns `false` without
-/// changes.
+/// Inserts [item] at [index] and shifts later elements one slot to the right, returning `false` without changes if the
+/// list is full or [index] is outside zero through [List.count]. An index equal to [List.count] appends. The cost is
+/// proportional to the number of elements shifted.
 export fn insert(to: &List(T), index: i64, item: T) -> bool where T in any {
   let own = to
   let count = own.count
-  if index < 0 or index > count or count >= length(own.memory) { return false }
+  if count >= length(own.memory) { return false }
+  // A negative index as a u64 is greater than any count.
+  let at = wrap(u64(index))
+  if at > count { return false }
   to = List(memory = own.memory, count = count + 1)
-  for k in 0..count - index { own.memory[count - k] = own.memory[count - k - 1] }
-  own.memory[index] = item
+  // The highest slot first, so that each element is read before it is written over.
+  for k in 0..u64(count) - at { own.memory[u64(count) - k] = own.memory[u64(count) - k - 1] }
+  own.memory[at] = item
   return true
 }
 
@@ -226,6 +294,8 @@ export fn remove_where(from: &List(T), predicate: fn(it: T) -> bool) -> u32 wher
     items[kept] = it
     kept += if predicate(it = it) then 0 else 1
   }
+  // [predicate] is a block and could give [from] other memory, so the checker refuses a write of the count alone
+  // (`R021`). Write both.
   from = List(memory = own.memory, count = kept)
   return own.count - kept
 }
@@ -267,7 +337,7 @@ workload long(seed: u32, used: u32 in 1000..=1024) {
 }
 
 /// Keeps the first [count] elements, or all if fewer, in constant time.
-export fn truncate(of: &List(T), count: u32) where T in any { of.count = min(of.count, count) }
+export fn truncate(of: &List(T), count: u64) where T in any { of.count = u32(min(of.count, count)) }
 
 /// Removes all elements in constant time and retains the capacity.
 export fn clear(of: &List(T)) where T in any { of.count = 0 }
@@ -374,9 +444,79 @@ property(seed: u32x2, capacity: u32 in 0..=8) {
       let index = i64(i) - 1
       (list.get(index) else nothing) == (if index >= 0 and index < count then want[index] else nothing)
     }
+    // Some of these would name an element if they were cut to 32 bits.
+    let far: [i64] = [least(i64), greatest(i64), i64(1) << 32, -(i64(1) << 32)]
+    for away in far { list.get(away) == none }
     for i in 0..12 {
       let place = i64(i) - 2
       if place < 0 or place >= (if free then n else count) { all[i] == before[i] }
     }
   }
+}
+
+// Both ends of [insert] and one past each. The last slot lies past the capacity and no call may write it.
+example {
+  let all = stack([u32; 4])
+  for i in 0..4 { all[i] = 100 + i }
+  let list = stack(List(memory = all[0..3]))
+  not list.insert(index = 1, item = 7) and not list.insert(index = -1, item = 7) and list.count == 0
+  list.insert(index = 0, item = 8) and list.insert(index = 1, item = 9)
+  list.count == 2 and all[0] == 8 and all[1] == 9 and all[2] == 102
+  not list.insert(index = 3, item = 7) and not list.insert(index = -1, item = 7)
+  let far: [i64] = [least(i64), greatest(i64), i64(1) << 32, -(i64(1) << 32)]
+  for away in far { not list.insert(index = away, item = 7) }
+  list.count == 2 and all[0] == 8 and all[1] == 9 and all[2] == 102
+  list.insert(index = 0, item = 6)
+  not list.insert(index = 0, item = 7) and not list.insert(index = 3, item = 7)
+  list.count == 3 and all[0] == 6 and all[1] == 8 and all[2] == 9 and all[3] == 103
+}
+
+// A 24-byte element whose members do not start at zero, and one that holds an optional.
+struct Big { a: u64 = 1 b: u64 = 2 c: u64 = 3 }
+struct Maybe { target: u32? = none }
+
+fn peek(of: &List(Big), index: i64) -> Big? { return of.get(index) }
+
+fn peek_last(of: &List(Big)) -> Big? { return of.last() }
+
+// Wide elements and optionals through every operation, also read where the list cannot be written.
+example {
+  let list = stack(List(memory = stack([Big; 4])))
+  peek(of = &list, index = 0) == none and peek_last(of = &list) == none
+  let more = stack([Big; 2])
+  more[0] = Big(a = 40, b = 50, c = 60)
+  more[1] = Big(a = 70, b = 80, c = 90)
+  list.push(Big(a = 10, b = 20, c = 30)) and list.push_all(more[0..2])
+  list.insert(index = 1, item = Big())
+  not list.insert(index = 0, item = Big(a = 5, b = 5, c = 5)) and not list.push(Big(a = 5, b = 5, c = 5))
+  list.count == 4 and list.get(0) == Big(a = 10, b = 20, c = 30) and list.get(1) == Big()
+  list.get(2) == Big(a = 40, b = 50, c = 60) and list.last() == Big(a = 70, b = 80, c = 90)
+  peek(of = &list, index = 3) == Big(a = 70, b = 80, c = 90) and peek_last(of = &list) == Big(a = 70, b = 80, c = 90)
+  peek(of = &list, index = -1) == none and peek(of = &list, index = 4) == none
+  list.set(index = 1, item = Big(a = 100, b = 101, c = 102))
+  list.remove(0) == Big(a = 10, b = 20, c = 30)
+  list.swap_remove(0) == Big(a = 100, b = 101, c = 102)
+  list.count == 2 and list.get(0) == Big(a = 70, b = 80, c = 90) and list.get(1) == Big(a = 40, b = 50, c = 60)
+  list.remove_where((it) { it.a == 70 }) == 1
+  list.count == 1 and list.pop() == Big(a = 40, b = 50, c = 60)
+  list.pop() == none and list.last() == none and list.get(0) == none
+  list.push_all(more[0..2])
+  // Neither count may be cut to 32 bits, where the second would be zero.
+  list.truncate(greatest(u64))
+  list.truncate(u64(1) << 32)
+  list.count == 2 and list.last() == Big(a = 70, b = 80, c = 90)
+  list.truncate(1)
+  list.count == 1 and list.last() == Big(a = 40, b = 50, c = 60)
+  list.clear()
+  list.count == 0 and list.get(0) == none and list.last() == none
+
+  let opt = stack(List(memory = stack([Maybe; 3])))
+  opt.push(Maybe(target = 7)) and opt.insert(index = 0, item = Maybe())
+  opt.push(Maybe(target = 9))
+  opt.get(0) == Maybe() and opt.get(1) == Maybe(target = 7) and opt.last() == Maybe(target = 9)
+  opt.swap_remove(0) == Maybe()
+  opt.remove(1) == Maybe(target = 7)
+  opt.count == 1 and opt.get(0) == Maybe(target = 9)
+  opt.set(index = 0, item = Maybe())
+  opt.pop() == Maybe() and opt.pop() == none
 }

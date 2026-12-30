@@ -44,6 +44,9 @@ positional fn number_of_variant(t: &Types.Table, is: Types.Type, part: Types.Par
   return Types.number_of(.i256, t.run(part.number)).bits()
 }
 
+// The most elements of one view that are written.
+const most_shown = 4096
+
 // Writes the value of [type] whose numbers [at] reads next, or only reads them unless it [shows].
 positional fn write_value(
   t: &Types.Table,
@@ -90,9 +93,12 @@ positional fn write_value(
   }
   if is.form == .maybe {
     let there = read(&from, &at) != 0
-    if shows { r.push_all(&to, if there then ".some(" else "none") }
+    // A `T?` of one number is written as its value alone, as an author writes it, and each other one with what says
+    // that it is there: so is a `?` around a `T?`, whose `none` could not be told from that of the outer one.
+    let is_bare = row.none != none and t.row(is.of).is.form != .maybe
+    if shows { r.push_all(&to, if not there then "none" else if is_bare then "" else ".some(") }
     write_value(&t, &r, &to, &from, &at, is.of, shows and there)
-    if shows and there { r.push(&to, ')') }
+    if shows and there and not is_bare { r.push(&to, ')') }
     return
   }
   if is.form == .reference {
@@ -123,7 +129,7 @@ positional fn write_value(
     inside.many = true
     inside.run = run
     r.push(&to, '[')
-    while inside.inner < run.count bound 4096 {
+    while inside.inner < run.count bound most_shown {
       if inside.inner > 0 { r.push_all(&to, ", ") }
       let before = inside.inner
       write_value(&t, &r, &to, &from, &inside, is.of, true)
@@ -168,8 +174,11 @@ positional fn write_value(
   if shows and lanes > 1 { r.push(&to, ')') }
 }
 
+// The first byte of ASCII behind those that are written as they are.
+const ascii_delete: u8 = 127
+
 positional fn write_letter(r: &Supplies.Supply, to: &Lists.List(u8), c: u8) {
-  if c >= 32 and c < 127 and c != '"' and c != '\\' {
+  if c >= ' ' and c < ascii_delete and c != '"' and c != '\\' {
     r.push(&to, c)
     return
   }

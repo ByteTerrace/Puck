@@ -1,10 +1,11 @@
 /// Publishes a release to a channel: it uploads the objects that the server lacks, signs a manifest that follows the
 /// head, and puts it in the place of that head (`spec/release.md`, `spec/channel.md`). If another release came first,
-/// it starts over from that one. The module is raw because [Signing] and the connection are.
+/// it starts over from that one. The module is raw because [CodeSigning] and the connection are.
 raw module Publishing
 import ChannelDownloads
 import Console
 import HttpConnections
+import HttpMessages
 import Keys
 import Lists
 import P384
@@ -13,8 +14,15 @@ import Pefile
 import Program
 import Release
 import Sha256
-import Signing
+import CodeSigning
 import Texts
+
+// How often a head is put anew after others changed it, and how often one try puts it: the second time with the
+// certificate, the third with what else the server lacks.
+const head_rounds = 8
+const head_tries = 3
+// More objects than a server can lack: the loop over its lines ends here.
+const lines_most = 1 << 20
 
 /// A file of a release: the [kind] `host`, `node`, `world`, `code` or `object`. The [name] of code is the processor
 /// that it is for, with the digest of its [plan] as text, and that of an object too, or `all`. [publish] works out the
@@ -22,7 +30,7 @@ import Texts
 export struct Product { kind: [u8] = "" name: [u8] = "" plan: [u8] = "" bytes: [u8] = "" digits: [u8] = "" }
 
 /// How the Windows host gets the version of its release: not at all unless [stamps], and signed if [signs].
-export struct Stamping { stamps: bool = false signs: bool = false by: Signing.Settings }
+export struct Stamping { stamps: bool = false signs: bool = false by: CodeSigning.Settings }
 
 /// Who publishes where.
 export struct Publisher {
@@ -124,16 +132,16 @@ export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Pro
   // The hosts as they were given: the version of each try goes into them anew.
   let given: &[Product] = m.room.zeros(length(products))
   for i in 0..length(products) { given[i] = products[i] else { break } }
-  for _ in 0..8 {
+  for _ in 0..head_rounds {
     let head = stack(Answer)
     if not p.ask(m = &m, method = "GET", target = head_path, headers = "", body = "", to = &head) { return false }
     let parent = stack(Release.Manifest)
     let parent_name = stack([u8; 32])
-    if head.status == 200 {
+    if head.status == u32(HttpMessages.Status.ok) {
       let wrong = Release.manifest(text = head.body, m = &parent)
       if wrong != .none { return refused(Papers.told(wrong)) }
       Sha256.hash(data = head.body, out = parent_name)
-    } else if head.status != 404 {
+    } else if head.status != u32(HttpMessages.Status.not_found) {
       return failed(&m, "GET", head_path, &head)
     }
     for i in 0..length(products) {
@@ -150,25 +158,26 @@ export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Pro
     let own = stack(Release.Manifest)
     let wrong = Release.manifest(text = text, m = &own)
     if wrong != .none { return refused(Papers.told(wrong)) }
-    let condition = if head.status == 404 then "If-None-Match: *\r\n"
+    let condition = if head.status == u32(HttpMessages.Status.not_found) then "If-None-Match: *\r\n"
         else m.room.joined(["If-Match: \"", m.room.hex(parent_name), "\"\r\n"])
     let headers = m.room.joined(["Content-Type: text/plain; charset=us-ascii\r\n", condition])
     // Only the server knows what it has: it tells nobody of an object that no head names. So the head goes first. If the
     // server lacks the certificate, the answer says only that, and the next one what else is missing.
     let swap = stack(Answer)
-    for turn in 0..3 {
+    for turn in 0..head_tries {
       if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
         return false
       }
-      if swap.status != 409 or turn == 2 { break }
+      if swap.status != u32(HttpMessages.Status.conflict) or turn == head_tries - 1 { break }
       if not p.supply(&m, products, m.room.hex(own.signer), swap.body) { return false }
     }
     let name = stack([u8; 32])
     Sha256.hash(data = text, out = name)
     let digits = m.room.hex(name)
     // It can be there although an earlier answer got lost.
-    let is_there = swap.status == 412 and swap.tag == m.room.joined(["\"", digits, "\""])
-    if swap.status == 200 or swap.status == 201 or is_there {
+    let is_there = swap.status == u32(HttpMessages.Status.precondition_failed)
+        and swap.tag == m.room.joined(["\"", digits, "\""])
+    if swap.status == u32(HttpMessages.Status.ok) or swap.status == u32(HttpMessages.Status.created) or is_there {
       let to = stack(Lists.List(u8))
       m.room.push_all(&to, "channel ")
       m.room.push_all(&to, p.channel)
@@ -180,7 +189,10 @@ export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Pro
       Console.write(to.used())
       return true
     }
-    if swap.status != 412 and swap.status != 409 { return failed(&m, "PUT", head_path, &swap) }
+    if swap.status != u32(HttpMessages.Status.precondition_failed)
+        and swap.status != u32(HttpMessages.Status.conflict) {
+      return failed(&m, "PUT", head_path, &swap)
+    }
   }
   return refused("others changed the head eight times in a row")
 }
@@ -188,7 +200,7 @@ export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Pro
 // Gives the server what the lines of [missing] name, of [products] and the certificate, whose hash is [signer].
 positional fn supply(p: &Publisher, m: &Program.Program, products: &[Product], signer: [u8], missing: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = missing))
-  while length(r.rest) > 0 bound 1048576 {
+  while length(r.rest) > 0 bound lines_most {
     let digits = r.read_part('\n')
     var bytes = if digits == signer then p.certificate else ""
     for i in 0..length(products) { if products[i].digits == digits { bytes = products[i].bytes } }
@@ -202,7 +214,9 @@ positional fn upload(p: &Publisher, m: &Program.Program, digits: [u8], bytes: [u
   let put = stack(Answer)
   let kind = "Content-Type: application/octet-stream\r\n"
   if not p.ask(m = &m, method = "PUT", target = path, headers = kind, body = bytes, to = &put) { return false }
-  return put.status == 200 or put.status == 201 or failed(&m, "PUT", path, &put)
+  return put.status == u32(HttpMessages.Status.ok)
+      or put.status == u32(HttpMessages.Status.created)
+      or failed(&m, "PUT", path, &put)
 }
 
 const kinds: [[u8]] = ["host", "node", "world", "code"]
@@ -323,14 +337,16 @@ positional fn host(
     if not p.ask(m = &m, method = "GET", target = path, headers = "", body = "", to = &held) { return none }
     let name = stack([u8; 32])
     Sha256.hash(data = held.body, out = name)
-    if held.status != 200 or name != last {
+    if held.status != u32(HttpMessages.Status.ok) or name != last {
       let _ = refused("REL26 the server does not give the Windows host of the release before")
       return none
     }
     let is_signed = Pefile.is_signed(file = held.body)
     if let was = stamped(&m, held.body, "0.0.0.0", "0.0.0.0") {
       let now = stamped(&m, given, "0.0.0.0", "0.0.0.0") else ""
-      if was == now and (not stamping.signs or (is_signed and Signing.is_trusted(&m, held.body))) { return held.body }
+      if was == now and (not stamping.signs or (is_signed and CodeSigning.is_trusted(&m, held.body))) {
+        return held.body
+      }
     }
     if is_signed and not stamping.signs {
       let _ = refused("REL30 the Windows host before is signed, so this one needs `signing=<settings-file>`")
@@ -357,5 +373,5 @@ positional fn host(
     return none
   }
   if not stamping.signs { return made }
-  return Signing.sign(&m, "host win", made, &stamping.by) else none
+  return CodeSigning.sign(&m, "host win", made, &stamping.by) else none
 }

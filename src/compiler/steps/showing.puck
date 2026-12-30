@@ -1,7 +1,6 @@
-/// The steps of core that have to do with the snapshot and the results of kernels, in a stage of a shader:
-/// `sample`, the places that are found behind it, what is loaded there, and the few steps that take what was
-/// loaded. Core says where
-/// in the state a thing lies, as it does in a tick. The words that a snapshot has lie by [Modules.Snapped].
+/// The steps of core that have to do with the snapshot and the results of kernels, in a stage of a shader: `sample`,
+/// the places that are found behind it, what is loaded there, and the few steps that take what was loaded. Core says
+/// where in the state a thing lies, as it does in a tick. The words that a snapshot has lie by [Modules.Snapped].
 ///
 /// A number that has places after its point is shown as a `float32`, but for one of `latest`, so a `to_float` of it has
 /// nothing left to do, and the difference of two is taken on their words first (`spec/frame.md` §3).
@@ -20,7 +19,7 @@ import Pir
 import Sampled
 import Shots
 import Staging
-import Tables
+import ConstantTables
 import Weaving
 
 const nowhere: u32 = Pir.nowhere
@@ -36,6 +35,9 @@ const texts: u8 = 6
 
 // The most elements among which a card chooses by comparisons.
 const most_chosen: u32 = 1024
+// How many places one way can go through, and how many [located] looks at in all.
+const most_deep: u32 = 64
+const most_looked: u32 = 4096
 
 positional fn shot_of(w: &Weaving.Loom, value: u32) -> Shots.Shot? {
   if let had = noted(&w, value) { return had }
@@ -96,7 +98,7 @@ positional fn begins(w: &Weaving.Loom, v: u32) -> Core.Step {
 
 // Where the place [v] lies in the snapshot [when]. A `sample` stands on the state or an input, or on a way from there
 // whose steps wrote nothing.
-positional fn located(w: &Weaving.Loom, v: u32, when: u8) -> Shots.Shot? depth 64 bound 4096 {
+positional fn located(w: &Weaving.Loom, v: u32, when: u8) -> Shots.Shot? depth most_deep bound most_looked {
   let own = w.l.body.maker(v)
   if own.op == .state { return Shots.Shot(what = whole_of, when = when) }
   if own.op == .input { return Shots.Shot(what = whole_of, when = when, input = own.number) }
@@ -300,7 +302,7 @@ export positional fn tabled(w: &Weaving.Loom, constant: u32, index: u32, v: u32)
       return
     }
   }
-  let width = max(Tables.numbers_in(&types, type), 1)
+  let width = max(ConstantTables.numbers_in(&types, type), 1)
   let rows = length(numbers) / width
   if rows == 0 or rows > most_chosen {
     l.lack(l.at)
@@ -312,7 +314,17 @@ export positional fn tabled(w: &Weaving.Loom, constant: u32, index: u32, v: u32)
   if length(image) != u64(count) * size { return }
   let addresses = stack(Lists.List(u32))
   for row in 0..count {
-    let _ = Tables.lays(&types, type, numbers, sat(u64(row) * width), &image, sat(row * size), row, &addresses, &l.c.room)
+    let _ = ConstantTables.lays(
+      &types,
+      type,
+      numbers,
+      sat(u64(row) * width),
+      &image,
+      sat(row * size),
+      row,
+      &addresses,
+      &l.c.room,
+    )
   }
   let conds = stack(Lists.List(u32))
   for i in 0..count {

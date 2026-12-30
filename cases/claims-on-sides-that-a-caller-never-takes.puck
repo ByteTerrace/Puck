@@ -1,0 +1,52 @@
+/// A side whose question no rule decides stays where a function goes into a caller, though no number of the caller
+/// leads there, and it brings what was claimed for it. Where that meets a number that the caller has, the passes have
+/// it give a number of the claim. Nothing here decides `min(p, q)` of a `u128`, so a `q` of 1 stands beside sides that
+/// say it is at least 2.
+module ClaimsOnSidesThatACallerNeverTakes
+
+const table: [u128; 2] = [5, 6]
+
+// The question of a branch.
+fn asked(p: u128, q: u128 in 1..=9) -> u128 { return if min(p, q) >= 2 then p / q else p }
+
+// Behind an early return.
+fn behind(p: u128, q: u128 in 1..=9) -> u128 {
+  if min(p, q) < 2 { return p }
+  return p % q
+}
+
+// An arm.
+fn chosen(p: u128, q: u128 in 1..=9) -> u128 {
+  match min(p, q) {
+    0, 1 { return p }
+    else { return p / q }
+  }
+}
+
+// An index with an `else`, in such a side.
+fn indexed(p: u128, q: u128 in 1..=9) -> u128 {
+  if min(p, q) >= 2 { return table[q - 2] else p / q }
+  return p
+}
+
+// The turns of a loop.
+fn looped(p: u128, q: u128 in 1..=9) -> u128 {
+  var left = p
+  while min(left, q) >= 2 bound 128 { left = left / q }
+  return left
+}
+
+// A range that a declaration says, in a function that is called on such a side.
+fn divided(d: u128 in 2..=9, p: u128) -> u128 { return p / d }
+fn declared(p: u128, q: u128 in 1..=9) -> u128 { return if min(p, q) >= 2 then divided(d = q, p = p) else p }
+
+// A rest by 1, which decides the question or does not.
+fn rest(p: u128, q: u128 in 1..=9) -> u128 { return if p % q == 0 then q else p / q }
+
+property(p: u128) { asked(p = p, q = 1) == p }
+property(p: u128) { behind(p = p, q = 1) == p }
+property(p: u128) { chosen(p = p, q = 1) == p }
+property(p: u128) { indexed(p = p, q = 1) == p }
+property(p: u128) { looped(p = p, q = 1) == p }
+property(p: u128) { declared(p = p, q = 1) == p }
+property(p: u128) { rest(p = p, q = 1) == 1 }

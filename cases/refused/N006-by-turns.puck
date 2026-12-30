@@ -1,0 +1,13 @@
+// A constant that needs itself by way of another or of a function is told once, where the first of them stands.
+module ByAnother
+const a: u32 = b  // says N006 "Constant `a` depends on itself"
+const b: u32 = a
+
+module ByAFunction
+fn g() -> u32 { return a }
+const a: u32 = g()  // says N006 "Constant `a` depends on itself"
+
+module ByItsOwnFunction
+fn down(n: u32) -> u32 { return if n == 0 then 0 else rules[n % 2](n = n - 1) }
+fn stop(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 2] = [down, stop]  // says N006 "Constant `rules` depends on itself"

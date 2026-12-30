@@ -156,6 +156,13 @@ positional fn kind_at(path: [u8], follows: bool, why: &SystemErrors.Failure) -> 
   return none
 }
 
+/// Whether a file lies at [path], or behind a link there. It is `false` too where the system does not tell: whoever has
+/// to know which asks [kind_behind].
+export positional fn is_file(path: [u8]) -> bool { return kind_behind(path, stack(SystemErrors.Failure)) == .file }
+
+/// Does [is_file] for a folder.
+export positional fn is_folder(path: [u8]) -> bool { return kind_behind(path, stack(SystemErrors.Failure)) == .folder }
+
 /// Puts all that lies right in [folder] behind [to], in the order of the bytes of the names, with its memory from
 /// [room]. If it returns `false`, [to] has what came before that. A folder that is not there is refused as `absent`.
 export positional fn list(
@@ -303,6 +310,15 @@ positional fn read_to_end(
     if count > most { return refuse(&why, .too_large, path) }
   }
   return false
+}
+
+// The most bytes of a file that a program takes whole without a limit of its own: far above what tools read, of which
+// the metadata of Windows has some 25 million, and less than what would take the memory of a machine.
+const whole_most: u64 = 1 << 30
+
+/// Does [read] of a file of any reasonable size, up to 1 GiB. A larger one is refused as `too_large`.
+export positional fn read_whole(path: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> [u8]? {
+  return read(path, whole_most, &room, &why)
 }
 
 /// Has the file at [path] hold [bytes], whole or not at all, and makes the folders on the way. See the head of this

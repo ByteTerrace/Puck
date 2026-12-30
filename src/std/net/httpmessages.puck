@@ -151,11 +151,14 @@ export enum Extent {
   complete(u64)                /// So many bytes, with the empty line.
 }
 
+// The end of the last line of a head, and the empty line.
+const head_end = "\r\n\r\n"
+
 /// Looks for the end of the head that [bytes] begin with. It is [Extent.too_long] once it cannot end within [most]
 /// bytes any more.
 export positional fn find_head(bytes: [u8], most: u64) -> Extent {
-  if let at = Texts.find(text = bytes, part = "\r\n\r\n") {
-    let end = min(at + 4, length(bytes))
+  if let at = Texts.find(text = bytes, part = head_end) {
+    let end = min(at + length(head_end), length(bytes))
     return if end > most then .too_long else .complete(end)
   }
   return if length(bytes) >= most then .too_long else .incomplete
@@ -538,10 +541,10 @@ property(
     let one = lines[at] else { return false }
     w.write(one.text)
     if one.says == .five or one.says == .six {
-      lengths = sat(lengths + 1)
+      lengths = (lengths + 1)
       said = if one.says == .five then 5 else 6
     }
-    if one.says == .chunked { codings = sat(codings + 1) }
+    if one.says == .chunked { codings = (codings + 1) }
     if one.says == .wrong { is_wrong = true }
     if one.says == .nonsense { is_nonsense = true }
   }
@@ -576,7 +579,7 @@ property(text: [u8; 24], at: u32 in 0..24, was_head: bool) {
   let are_ends = all(for i in 0..length(all) {
     is_line_text(all[i..i + 1])
         or (all[i] == '\r' and (all[i + 1] else 0) == '\n')
-        or (all[i] == '\n' and i > 0 and all[sat(i - 1)] == '\r')
+        or (all[i] == '\n' and i > 0 and all[(i - 1)] == '\r')
   })
   fault != .none or are_ends
   not is_clean or fault == .none

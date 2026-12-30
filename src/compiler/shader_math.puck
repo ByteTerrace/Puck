@@ -7,12 +7,22 @@
 /// comes as its bits in an `i64`, and one of 128 bits as a `u64x2`, the low word first. The least `i64` is no
 /// `fixed64`, and Shaders holds what comes back above it.
 ///
-/// ShaderSteps says which steps need one, ShaderLinks puts them beside the code of a shader, and ShaderTrials holds
-/// each against its step as the shader has it.
+/// CardSteps says which steps need one, Cards lays them where the step stands, and `tests/shadertrials` holds what a
+/// card makes of steps against the tick.
 module ShaderMath
 
 const most: i64 = greatest(i64)
 const least: i64 = least(i64)
+
+// The bits below the point of a `fixed64` and of a `unit64`, and how many more the second has.
+const fixed_bits = 16
+const unit_bits = 62
+const unit_over_fixed = unit_bits - fixed_bits
+
+// The bits of the `float32` numbers 1, 2 to the 32 and 2 to the 64.
+const float_one = 0x3F800000
+const float_2_to_32 = 0x4F800000
+const float_2_to_64 = 0x5F800000
 
 // ---- 128 bits
 
@@ -236,12 +246,12 @@ example {
 
 // ---- fixed-point numbers
 
-export positional fn mul_fixed64(a: i64, b: i64) -> i64 { return scaled(a, b, 16) }
-export positional fn mul_unit64(a: i64, b: i64) -> i64 { return scaled(a, b, 62) }
+export positional fn mul_fixed64(a: i64, b: i64) -> i64 { return scaled(a, b, fixed_bits) }
+export positional fn mul_unit64(a: i64, b: i64) -> i64 { return scaled(a, b, unit_bits) }
 
 // The product without its lowest [s] bits, rounded to the nearest, and between two to the even one: half less one and
 // the last bit that stays are added first.
-positional fn scaled(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
+positional fn scaled(a: i64, b: i64, s: u64 in fixed_bits..=unit_bits) -> i64 {
   let whole = mul_wide(a, b)
   let low: u64 = wrap(whole)
   let biased: u64 = wrap(low + ((1 << (s - 1)) - 1 + ((low >> s) & 1)))
@@ -250,8 +260,8 @@ positional fn scaled(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
   return fitted(wrap((biased >> s) | wrap(high << (64 - s))), high >> s)
 }
 
-export positional fn div_fixed64(a: i64, b: i64) -> i64 { return divided(a, b, 16) }
-export positional fn div_unit64(a: i64, b: i64) -> i64 { return divided(a, b, 62) }
+export positional fn div_fixed64(a: i64, b: i64) -> i64 { return divided(a, b, fixed_bits) }
+export positional fn div_unit64(a: i64, b: i64) -> i64 { return divided(a, b, unit_bits) }
 
 positional fn size(a: i64) -> u64 { return wrap(if a < 0 then wrap(0 - a) else a) }
 
@@ -281,7 +291,7 @@ export positional fn div_i64(a: i64, b: i64) -> i64 {
 }
 
 // The quotient with [s] more bits, to the nearest, and between two to the even one: a bit of it in each turn.
-positional fn divided(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
+positional fn divided(a: i64, b: i64, s: u64 in fixed_bits..=unit_bits) -> i64 {
   let d = size(b)
   let first = size(a) >> (64 - s)
   let over = first >= d
@@ -298,36 +308,36 @@ positional fn divided(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
 export positional fn neg_unit64(a: i64) -> i64 { return wrap(0 - max(a, -most)) }
 export positional fn abs_unit64(a: i64) -> i64 { return max(a, neg_unit64(a)) }
 
-export positional fn round_fixed64_i64(a: i64) -> i64 { return nearest(a, 16) }
-export positional fn round_unit64_i64(a: i64) -> i64 { return nearest(a, 62) }
-export positional fn convert_unit64_fixed64(a: i64) -> i64 { return nearest(a, 46) }
-export positional fn floor_fixed64_i64(a: i64) -> i64 { return a >> 16 }
-export positional fn floor_unit64_i64(a: i64) -> i64 { return a >> 62 }
+export positional fn round_fixed64_i64(a: i64) -> i64 { return nearest(a, fixed_bits) }
+export positional fn round_unit64_i64(a: i64) -> i64 { return nearest(a, unit_bits) }
+export positional fn convert_unit64_fixed64(a: i64) -> i64 { return nearest(a, unit_over_fixed) }
+export positional fn floor_fixed64_i64(a: i64) -> i64 { return a >> fixed_bits }
+export positional fn floor_unit64_i64(a: i64) -> i64 { return a >> unit_bits }
 
 // [a] without its lowest [s] bits, to the nearest, and between two to the even one.
-positional fn nearest(a: i64, s: i64 in 16..=62) -> i64 {
+positional fn nearest(a: i64, s: i64 in fixed_bits..=unit_bits) -> i64 {
   let whole = a >> s
   let rest = a & ((1 << s) - 1)
   return wrap(whole + ((rest + ((1 << (s - 1)) - 1 + (whole & 1))) >> s))
 }
 
-export positional fn convert_i64_fixed64(a: i64) -> i64 { return raised(a, 16) }
-export positional fn convert_i64_unit64(a: i64) -> i64 { return raised(a, 62) }
-export positional fn convert_fixed64_unit64(a: i64) -> i64 { return raised(a, 46) }
-export positional fn convert_u64_fixed64(a: u64) -> i64 { return raised_whole(a, 16) }
-export positional fn convert_u64_unit64(a: u64) -> i64 { return raised_whole(a, 62) }
-export positional fn convert_i128_fixed64(a: u64x2) -> i64 { return raised(narrow_i128_i64(a), 16) }
-export positional fn convert_i128_unit64(a: u64x2) -> i64 { return raised(narrow_i128_i64(a), 62) }
-export positional fn convert_u128_fixed64(a: u64x2) -> i64 { return raised_whole(narrow_u128_u64(a), 16) }
-export positional fn convert_u128_unit64(a: u64x2) -> i64 { return raised_whole(narrow_u128_u64(a), 62) }
+export positional fn convert_i64_fixed64(a: i64) -> i64 { return raised(a, fixed_bits) }
+export positional fn convert_i64_unit64(a: i64) -> i64 { return raised(a, unit_bits) }
+export positional fn convert_fixed64_unit64(a: i64) -> i64 { return raised(a, unit_over_fixed) }
+export positional fn convert_u64_fixed64(a: u64) -> i64 { return raised_whole(a, fixed_bits) }
+export positional fn convert_u64_unit64(a: u64) -> i64 { return raised_whole(a, unit_bits) }
+export positional fn convert_i128_fixed64(a: u64x2) -> i64 { return raised(narrow_i128_i64(a), fixed_bits) }
+export positional fn convert_i128_unit64(a: u64x2) -> i64 { return raised(narrow_i128_i64(a), unit_bits) }
+export positional fn convert_u128_fixed64(a: u64x2) -> i64 { return raised_whole(narrow_u128_u64(a), fixed_bits) }
+export positional fn convert_u128_unit64(a: u64x2) -> i64 { return raised_whole(narrow_u128_u64(a), unit_bits) }
 
 // [a] with [s] more bits, or the end on its side.
-positional fn raised_whole(a: u64, s: u64 in 16..=62) -> i64 {
+positional fn raised_whole(a: u64, s: u64 in fixed_bits..=unit_bits) -> i64 {
   let more: i64 = wrap(a << s)
   return if a > u64(most) >> s then most else more
 }
 
-positional fn raised(a: i64, s: u64 in 16..=62) -> i64 {
+positional fn raised(a: i64, s: u64 in fixed_bits..=unit_bits) -> i64 {
   let more: i64 = wrap(a << s)
   return if more >> s == a then more else end(a)
 }
@@ -351,7 +361,7 @@ export positional fn convert_u128_float32(a: u64x2) -> u64x2 {
   let (is_low, is_middle) = (a.y == 0, a.y >> 32 == 0)
   return (
     if is_low then a.x else if is_middle then middle else high,
-    if is_low then 0x3F800000 else if is_middle then 0x4F800000 else 0x5F800000
+    if is_low then float_one else if is_middle then float_2_to_32 else float_2_to_64
   )
 }
 
@@ -375,8 +385,12 @@ export positional fn isqrt_u128(a: u64x2) -> u64x2 {
   return (found, 0)
 }
 
-export positional fn sqrt_fixed64(a: i64) -> i64 { return near_root((wrap(a << 16), wrap(a >> 48))) }
-export positional fn sqrt_unit64(a: i64) -> i64 { return near_root((wrap(a << 62), wrap(a >> 2))) }
+export positional fn sqrt_fixed64(a: i64) -> i64 {
+  return near_root((wrap(a << fixed_bits), wrap(a >> (64 - fixed_bits))))
+}
+export positional fn sqrt_unit64(a: i64) -> i64 {
+  return near_root((wrap(a << unit_bits), wrap(a >> (64 - unit_bits))))
+}
 
 positional fn near_root(a: u64x2) -> i64 {
   let root = isqrt_u128(a)

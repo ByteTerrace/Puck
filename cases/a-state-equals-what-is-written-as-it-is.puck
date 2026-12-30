@@ -1,0 +1,27 @@
+// A member of the state that is missing is equal to one that is written as missing, though memory has zeros inside it
+// and what is written has the pattern of `none` there. Both ways to it leave the same bytes in the state.
+// puckc run --headless --fresh --ticks 1 --out out/own prints "NoneInState.out = 4"
+module NoneInState
+
+struct P { x: u32 in 0..=9? }
+struct S { m: P? }
+
+state {
+  a: S
+  stored: [S; 2]
+  untouched: [S; 2]
+  out: u32 = 0
+}
+
+tick {
+  stored[0] = S(m = none)
+  stored[1] = S(m = P(x = 5))
+  stored[1].m = none
+  out = if a == S(m = none) and stored[..] == untouched[..] then 4 else 3
+}
+
+world bay {
+  rate 60
+  NoneInState()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

@@ -1,0 +1,15 @@
+// A constant counts the calls of a cycle as the program does.
+module DepthInAConstant
+fn down(n: u32 in 0..=9) -> u32 depth 2 {
+  if n == 0 { return 0 }
+  let below = down(n = n - 1) else 100
+  return wrap(below + 1)
+}
+
+const five: u32 = down(n = 5)
+
+fn at_run(n: u32 in 0..=9) -> u32 { return down(n = n) }
+
+example { at_run(n = 5) == 102 }
+
+example { five == 102 }

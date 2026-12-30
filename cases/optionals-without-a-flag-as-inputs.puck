@@ -1,0 +1,125 @@
+/// A `property` and an `identity` take a `T?` that is one number: `none` and each value arrive as themselves, also
+/// beside a `T?` that keeps its tag and inside what holds one. A condition of an `identity` that no input meets fails
+/// the block, so each input that a condition here names was tried.
+module OptionalsAsInputs
+
+enum Way: u8 { north = 0 south = 1 }
+enum Step: u8 { up = 1 down = 2 }
+struct Cell { at: u8 in 0..=254? }
+enum Held { nothing one(Cell) }
+struct Pair { a: u8 in 0..=254? b: bool? }
+
+fn byte_of(a: u8 in 0..=254?) -> u32 { return if a == none then 1000 else u32(a else 0) }
+
+identity(a: u8 in 0..=254?) {
+  byte_of(a = a) == 1000 when a == none
+  byte_of(a = a) == 0 when a == 0
+  byte_of(a = a) == 254 when a == 254
+}
+property(a: u8 in 0..=254?) { a == none or byte_of(a = a) <= 254 }
+
+fn truth_of(b: bool?) -> u32 {
+  if let one = b { return if one then 2 else 1 }
+  return 0
+}
+
+identity(b: bool?) {
+  truth_of(b = b) == 0 when b == none
+  truth_of(b = b) == 1 when b == false
+  truth_of(b = b) == 2 when b == true
+}
+
+fn way_of(w: Way?) -> u32 { return if w == none then 0 else if w == .north then 1 else 2 }
+
+identity(w: Way?) {
+  way_of(w = w) == 0 when w == none
+  way_of(w = w) == 1 when w == .north
+  way_of(w = w) == 2 when w == .south
+}
+
+fn step_of(s: Step?) -> u32 { return if s == none then 0 else if s == .up then 1 else 2 }
+
+identity(s: Step?) {
+  step_of(s = s) == 0 when s == none
+  step_of(s = s) == 1 when s == .up
+  step_of(s = s) == 2 when s == .down
+}
+
+fn from_one(c: u32 in 1..=9?) -> u32 { return if c == none then 0 else (c else 1) }
+
+identity(c: u32 in 1..=9?) {
+  from_one(c = c) == 0 when c == none
+  from_one(c = c) == 1 when c == 1
+  from_one(c = c) == 9 when c == 9
+}
+property(c: u32 in 1..=9?) { c == none or (from_one(c = c) >= 1 and from_one(c = c) <= 9) }
+
+fn from_zero(e: u32 in 0..=9?) -> u32 { return if e == none then 10 else (e else 0) }
+
+identity(e: u32 in 0..=9?) {
+  from_zero(e = e) == 10 when e == none
+  from_zero(e = e) == 0 when e == 0
+  from_zero(e = e) == 9 when e == 9
+}
+
+fn below(d: i8 in -9..=-3?) -> i32 { return if d == none then 0 else i32(d else -3) }
+
+identity(d: i8 in -9..=-3?) {
+  below(d = d) == 0 when d == none
+  below(d = d) == -9 when d == -9
+  below(d = d) == -3 when d == -3
+}
+
+fn around(f: i8 in -5..=5?) -> i32 { return if f == none then 100 else i32(f else 0) }
+
+identity(f: i8 in -5..=5?) {
+  around(f = f) == 100 when f == none
+  around(f = f) == -5 when f == -5
+  around(f = f) == 0 when f == 0
+  around(f = f) == 5 when f == 5
+}
+
+// One that is one number beside one that keeps its tag.
+fn both(c: u32 in 1..=9?, d: u32?) -> u32 {
+  return if d == none then from_one(c = c) else wrap(from_one(c = c) + 100)
+}
+
+identity(c: u32 in 1..=9?, d: u32?) {
+  both(c = c, d = d) == from_one(c = c) when d == none
+  both(c = c, d = d) == 100 when c == none and d != none
+}
+property(c: u32 in 1..=9?, d: u32?) { (both(c = c, d = d) < 100) == (d == none) }
+
+// As a member, as what a variant holds, and as the elements of an array and of a view.
+fn pair_of(p: Pair) -> u32 { return wrap(byte_of(a = p.a) * 10 + truth_of(b = p.b)) }
+
+identity(p: Pair) {
+  pair_of(p = p) == 10000 when p.a == none and p.b == none
+  pair_of(p = p) == 1 when p.a == 0 and p.b == false
+  pair_of(p = p) == 2542 when p.a == 254 and p.b == true
+}
+
+fn held_of(h: Held) -> u32 {
+  match h {
+    nothing { return 0 }
+    one(x) { return wrap(byte_of(a = x.at) + 1) }
+  }
+}
+
+identity(h: Held) {
+  held_of(h = h) == 0 when held_of(h = h) == 0
+  held_of(h = h) == 1 when held_of(h = h) == 1
+  held_of(h = h) == 255 when held_of(h = h) == 255
+  held_of(h = h) == 1001 when held_of(h = h) == 1001
+}
+
+fn ends(w: [Way?; 3]) -> u32 { return wrap(way_of(w = w[0]) * 3 + way_of(w = w[2])) }
+
+identity(w: [Way?; 3]) {
+  ends(w = w) == 0 when w[0] == none and w[2] == none
+  ends(w = w) == 5 when w[0] == .north and w[2] == .south
+}
+
+fn within(v: [u32 in 0..=9?]) -> bool { return all(for x in v { x == none or (x else 0) <= 9 }) }
+
+property(v: [u32 in 0..=9?]) { within(v = v) }

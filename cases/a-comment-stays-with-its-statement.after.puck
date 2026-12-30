@@ -1,0 +1,13 @@
+// A comment at the end of a line stays with its statement where the line grows too long and its block is broken: the
+// new name leaves no room on the line of the `if`, and the comment ends the line of the `return`.
+module Kept
+fn the_number_that_is_small_enough_to_be_raised_by_one_before_anything_else_is_done_with_it(number: u32) -> u32 {
+  return wrap(number + 1)
+}
+fn small(n: u32) -> u32 {
+  if n < 10 {
+    return the_number_that_is_small_enough_to_be_raised_by_one_before_anything_else_is_done_with_it(number = n)  // Only a small one is raised.
+  }
+  return n
+}
+example { small(n = 1) == 2 and small(n = 10) == 10 }

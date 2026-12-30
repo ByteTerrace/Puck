@@ -1,0 +1,459 @@
+/// How to put the low bits of a word at the set bits of a known mask, or the bits at these into the low ones, with
+/// shifts, masks and products: what [Deposits] writes for a processor without a quick instruction for it.
+///
+/// Each way that can do it is planned, and the one that takes the least is given ([plan]). What is known of the source,
+/// and which bits of the result are read, saves masks and whole steps. A plan is numbers on the stack, so a way that
+/// loses leaves nothing behind, and what a plan does can be tried without a processor ([done]).
+///
+/// A plan costs some thousand operations.
+module BitPlans
+import Bits
+import Integers
+
+const every_bit: u64 = greatest(u64)
+// Every other bit, from the lowest.
+const evens: u64 = Bits.alternating_mask(block_log2 = 0)
+// How often the distances that the bits of a word go can be halved: they are below 64.
+const halvings: u32 = 6
+
+// The ways to move bits under a known mask.
+enum Way: u8 {
+  runs = 0      // Each run of set bits by itself, with a shift and a mask.
+  steps = 1     // All bits together, in steps that halve what is left to go ([halve]).
+  product = 2   // One multiplication for all runs, as chess programs gather a file of a board ([meet]).
+  square = 3    // The square without carries, which puts a zero behind each bit.
+}
+
+const ways: [Way] = [.runs, .steps, .product, .square]
+
+/// What an instruction of a [Plan] does.
+export enum Does: u8 {
+  keeps = 0     /// Clears all bits but those of [Move.number].
+  joins = 1     /// Has the bits of two values.
+  up = 2        /// Shifts by [Move.number], zeros in,
+  down = 3      /// or down.
+  times = 4     /// The low word of the product with [Move.number].
+  squares = 5   /// The low word of the product without carries with itself.
+}
+
+/// An instruction of a [Plan], on the value [of] and, if it [Does.joins], on [with]. Value 0 is the source, and value
+/// `k` what the instruction in front of place `k` made.
+export struct Move { does: Does = .keeps of: u32 = 0 with: u32 = 0 number: u64 = 0 }
+
+/// The most that [Way.steps] takes: four for each halving, a shift and a mask. A longer plan loses against that one.
+export const most_moves: u32 = 4 * halvings + 2
+
+/// How to move the bits of one word.
+export struct Plan {
+  moves: [Move; most_moves]
+  count: u32 in 0..=most_moves = 0
+  is_word: bool = false    /// Whether it works on 8 bytes, or else on 4.
+  is_zero: bool = false    /// Whether the result is 0 whatever the source is.
+  is_full: bool = false    // Whether it had to be longer.
+  // What the moves take beside themselves: a number of more than 32 bits is an instruction of its own, and so is a copy
+  // of a value that is read again.
+  beside: u32 = 0
+  read: u32 = 0            // By bit the values that were read.
+  gives: Term = Term()     /// The result.
+}
+
+/// A value of a plan: after how many cycles it is there, and the bits that it can have.
+export struct Term { at: u32 = 0 ready: u32 = 0 may: u64 = 0 }
+
+// Set bits of a mask next to each other: how many as ones, where they are and where they go.
+struct Run { ones: u64 = 0 from: u32 = 0 to: u32 = 0 }
+
+// ---- Moves
+
+positional fn low_ones(count: u32) -> u64 { return Bits.low_mask(count = min(count, 64)) }
+
+positional fn moved(bits: u64, by: u32, up: bool) -> u64 {
+  if by >= 64 { return 0 }
+  return if up then wrap(bits << by) else bits >> by
+}
+
+// The bits that a register of the plan has.
+positional fn all_of(p: &Plan) -> u64 { return if p.is_word then every_bit else low_ones(32) }
+
+// Notes that a move reads the value [at].
+positional fn read(p: &Plan, at: u32) {
+  if (p.read >> (at & 31)) & 1 == 1 { p.beside = sat(p.beside + 1) }
+  p.read = p.read | (1u32 << (at & 31))
+}
+
+// Puts [move] behind [p], which takes [takes] cycles from [ready] on. Its result can have the bits [may].
+positional fn put(p: &Plan, move: Move, ready: u32, takes: u32, may: u64) -> Term {
+  let at = p.count
+  if at >= most_moves {
+    p.is_full = true
+    return Term()
+  }
+  p.moves[at] = move
+  p.count = at + 1
+  // An instruction of 8 bytes has room for a number of 32 bits with its sign. One that keeps the low half moves that.
+  let is_long = move.number > u64(greatest(i32)) and move.number < wrap(0u64 - (1u64 << 31))
+  let is_number = move.does == .times or (move.does == .keeps and move.number != low_ones(32))
+  if p.is_word and is_long and is_number { p.beside = sat(p.beside + 1) }
+  read(&p, move.of)
+  if move.does == .joins { read(&p, move.with) }
+  return Term(at = at + 1, ready = sat(ready + takes), may = may & all_of(&p))
+}
+
+// [x] shifted by [by] bits.
+positional fn shift(p: &Plan, x: Term, by: u32, up: bool) -> Term {
+  if by == 0 { return x }
+  return put(&p, Move(does = if up then .up else .down, of = x.at, number = by), x.ready, 1, moved(x.may, by, up))
+}
+
+positional fn keep(p: &Plan, x: Term, mask: u64) -> Term {
+  return put(&p, Move(does = .keeps, of = x.at, number = mask), x.ready, 1, x.may & mask)
+}
+
+positional fn join(p: &Plan, x: Term, y: Term) -> Term {
+  return put(&p, Move(does = .joins, of = x.at, with = y.at), max(x.ready, y.ready), 1, x.may | y.may)
+}
+
+// [x] without the bits outside [mask], but for those that nobody wants.
+positional fn only(p: &Plan, x: Term, mask: u64, wanted: u64) -> Term {
+  return if x.may & wanted & ~mask == 0 then x else keep(&p, x, mask)
+}
+
+// ---- Ways
+
+// The runs of [mask], from the lowest, and how many. 64 bits have 32 runs at most.
+positional fn runs_of(mask: u64, up: bool, runs: &[Run; 32]) -> u32 in 0..=32 {
+  var left = mask
+  var below: u32 = 0
+  var count: u32 in 0..=32 = 0
+  while left != 0 and count < 32 bound 32 {
+    let from = tzcnt(left)
+    let ones = low_ones(tzcnt(~moved(left, from, false)))
+    runs[count] = Run(ones = ones, from = if up then below else from, to = if up then from else below)
+    below = (below + popcount(ones))
+    left = left & ~moved(ones, from, true)
+    count += 1
+  }
+  return count
+}
+
+positional fn by_runs(p: &Plan, source: Term, mask: u64, wanted: u64, up: bool) -> Term? {
+  let runs = stack([Run; 32])
+  let count = runs_of(mask, up, &runs)
+  var whole: Term? = none
+  for run in runs[0..count] {
+    let part = shift(&p, source, if up then sat(run.to - run.from) else sat(run.from - run.to), up)
+    let kept = only(&p, part, moved(run.ones, run.to, true), wanted)
+    let had = whole else {
+      whole = kept
+      continue
+    }
+    whole = join(&p, had, kept)
+  }
+  return whole
+}
+
+// Moves every run to its place at once, a gather to the highest bits that will do and from there down.
+positional fn by_product(p: &Plan, source: Term, mask: u64, wanted: u64, up: bool) -> Term? {
+  let runs = stack([Run; 32])
+  let count = runs_of(mask, up, &runs)
+  if count < 2 { return none }
+  let width: u32 = if p.is_word then 64 else 32
+  let ones = low_ones(popcount(mask))
+  // A multiplication cannot move a run down, so the shift is at least the farthest that one has to go.
+  var lowest: u32 = 0
+  if not up { for run in runs[0..count] { lowest = max(lowest, sat(run.from - run.to)) } }
+  var by: u32 = if up then 0 else sat(width - popcount(mask))
+  while by >= lowest bound 65 {
+    if let times = meet(runs[0..count], by, width) {
+      let clean = only(&p, source, if up then ones else mask, every_bit)
+      let product = put(&p, Move(does = .times, of = clean.at, number = times), clean.ready, 3, every_bit)
+      return only(&p, shift(&p, product, by, false), if up then mask else ones, wanted)
+    }
+    if by == lowest { break }
+    by = (by - 1)
+  }
+  return none
+}
+
+// The number with one bit for each run that moves all of them to their places and [by] bits up, or `none` if two of the
+// partial products meet below [width]: they would carry.
+positional fn meet(runs: [Run], by: u32, width: u32) -> u64? {
+  var times: u64 = 0
+  var taken: u64 = 0
+  for run in runs {
+    let move = sat(by + run.to - run.from)
+    if times & moved(1, move, true) != 0 { return none }
+    times = times | moved(1, move, true)
+    for other in runs {
+      let from = sat(other.from + move)
+      let bits = if from < width then moved(other.ones, from, true) else 0
+      if taken & bits != 0 { return none }
+      taken = taken | bits
+    }
+  }
+  return times
+}
+
+// Bit `k` of a square without carries, bit `2 * k` of it, is bit `k` of the number: the products of two others come
+// twice and cancel.
+positional fn by_square(p: &Plan, source: Term, mask: u64, wanted: u64) -> Term? {
+  let first = tzcnt(mask)
+  let low = moved(mask, first, false)
+  if low != evens & low_ones(64 - lzcnt(low)) { return none }
+  let count = popcount(mask)
+  // The bits above the last one that is meant go behind its place.
+  let clean = only(&p, source, low_ones(count), if wanted & ~low_ones(first + 2 * count) == 0 then 0 else every_bit)
+  // The number has to get to the vector registers, and the square back (AMD Software Optimization Guide for Zen 2, table
+  // of latencies: 3 cycles for each way and 4 for the product).
+  let square = put(&p, Move(does = .squares, of = clean.at), clean.ready, 10, every_bit)
+  p.beside = sat(p.beside + 2)
+  return only(&p, shift(&p, square, first, true), mask, wanted & ~low_ones(first + 2 * count))
+}
+
+// One step of [by_steps]: the bits at `move` go down by `by` places, those at `stay` do not.
+struct Halving { by: u32 = 0 stay: u64 = 0 move: u64 = 0 }
+
+// The steps by which the bits of [mask], whose lowest is bit 0, get next to each other, and how many.
+//
+// A bit goes down by its place less its rank, and of these distances every one is a multiple of one number. Step `i`
+// moves those by `2^i` times that number whose multiple has bit `i`. So no two bits come to one place (Warren, Hacker's
+// Delight, 2nd edition, 7-4, where that number is 1), and a mask of regular blocks takes as many steps as there are
+// doublings from one block to all.
+positional fn halve(mask: u64, steps: &[Halving; halvings]) -> u32 in 0..=halvings {
+  let places = stack([u32; 64])
+  let far = stack([u32; 64])
+  let count = popcount(mask)
+  var left = mask
+  var unit: u32 = 0
+  var most: u32 = 0
+  for k in 0..count {
+    places[k] = tzcnt(left)
+    far[k] = sat(places[k] - k)
+    unit = Integers.gcd(a = unit, b = far[k])
+    most = max(most, far[k])
+    left = left & wrap(left - 1)
+  }
+  var found: u32 in 0..=halvings = 0
+  if unit == 0 { return 0 }
+  var by = unit
+  while by <= most and found < halvings bound halvings {
+    var one = Halving(by = by)
+    for k in 0..count {
+      let bit = moved(1, places[k], true)
+      if far[k] / max(by, 1) % 2 == 0 {
+        one.stay = one.stay | bit
+      } else {
+        one.move = one.move | bit
+        places[k] = sat(places[k] - by)
+      }
+    }
+    steps[found] = one
+    found += 1
+    by = (by * 2)
+  }
+  return found
+}
+
+positional fn by_steps(p: &Plan, source: Term, mask: u64, wanted: u64, up: bool) -> Term {
+  let first = tzcnt(mask)
+  let low = moved(mask, first, false)
+  let steps = stack([Halving; halvings])
+  let count = halve(low, &steps)
+  if not up {
+    var x = shift(&p, source, first, false)
+    for one in steps[0..count] { x = stepped(&p, x, one.stay, one.move, one.by, false) }
+    return only(&p, x, low_ones(popcount(mask)), wanted)
+  }
+  var x = source
+  for k in 0..count {
+    let one = steps[count - 1 - k]
+    x = stepped(&p, x, one.stay, moved(one.move, one.by, false), one.by, true)
+  }
+  return shift(&p, only(&p, x, low, moved(wanted, first, false)), first, true)
+}
+
+// Moves the bits of [x] at [move] by [by] places and leaves those at [stay]. Where no bit falls onto one that is needed,
+// a shift and an `or` do that, after a mask if only the bits at other places are in the way. Else each side is masked.
+positional fn stepped(p: &Plan, x: Term, stay: u64, move: u64, by: u32, up: bool) -> Term {
+  if move == 0 { return x }
+  let onto = moved(move, by, up)
+  if is_clear(x.may, stay, onto, by, up) { return join(&p, x, shift(&p, x, by, up)) }
+  if is_clear(stay | move, stay, onto, by, up) {
+    let kept = keep(&p, x, stay | move)
+    return join(&p, kept, shift(&p, kept, by, up))
+  }
+  let kept = keep(&p, x, stay)
+  return join(&p, kept, keep(&p, shift(&p, x, by, up), onto))
+}
+
+// Whether no bit at [from] that moves falls onto one that stays, and none that stays lies where one comes to.
+positional fn is_clear(from: u64, stay: u64, onto: u64, by: u32, up: bool) -> bool {
+  return moved(from, by, up) & stay == 0 and from & onto == 0
+}
+
+// ---- The plan
+
+// [mask] without its highest bits, as long as those move nothing that is there and wanted.
+positional fn trimmed(mask: u64, may: u64, wanted: u64, up: bool) -> u64 {
+  var left = mask
+  while left != 0 bound 65 {
+    let top: u32 = (63 - lzcnt(left))
+    let rank: u32 = (popcount(left) - 1)
+    let from = moved(1, if up then rank else top, true)
+    let to = moved(1, if up then top else rank, true)
+    if may & from != 0 and wanted & to != 0 { break }
+    left = left & ~moved(1, top, true)
+  }
+  return left
+}
+
+/// Plans into [p] how to put the low bits of a word at the set bits of [mask] if [up], or the bits at these into the
+/// low ones. The source has no bits but [may], and of the result only the bits [wanted] have to be right. The word has
+/// 8 bytes if it [is_word], and else 4, above which the result has zeros. A processor without [squares] gets no
+/// [Does.squares].
+export positional fn plan(p: &Plan, up: bool, is_word: bool, mask: u64, may: u64, wanted: u64, squares: bool) {
+  p = Plan(is_word = is_word, is_zero = true)
+  let all = all_of(&p)
+  let own = trimmed(mask & all, may & all, wanted & all, up)
+  if own == 0 { return }
+  var least: u32 = greatest(u32)
+  for way in ways {
+    let made = stack(Plan(is_word = is_word))
+    if not planned(&made, way, up, own, may & all, wanted & all, squares) { continue }
+    let cost = price(&made)
+    if cost >= least { continue }
+    least = cost
+    p = made
+  }
+}
+
+// Plans the way [way]. Returns `false` where it cannot do that.
+positional fn planned(p: &Plan, way: Way, up: bool, mask: u64, may: u64, wanted: u64, squares: bool) -> bool {
+  let source = Term(may = may)
+  let found: Term? = match way {
+    runs { by_runs(&p, source, mask, wanted, up) }
+    steps { by_steps(&p, source, mask, wanted, up) }
+    product { by_product(&p, source, mask, wanted, up) }
+    square { if up and squares then by_square(&p, source, mask, wanted) else none }
+  }
+  p.gives = found else { return false }
+  return not p.is_full
+}
+
+// About how long it takes, in quarters of a cycle: four instructions begin in one.
+positional fn price(p: &Plan) -> u32 { return sat(4 * p.gives.ready + p.count + p.beside) }
+
+// ---- What a plan does
+
+// What [p] makes of [x], as its instructions would.
+positional fn done(p: &Plan, x: u64) -> u64 {
+  if p.is_zero { return 0 }
+  let values = stack([u64; most_moves + 1])
+  values[0] = x
+  for k in 0..p.count {
+    let move = p.moves[k]
+    let of = values[move.of] else 0
+    let by = wrap(u32(move.number)) & 63
+    let made: u64 = match move.does {
+      keeps { of & move.number }
+      joins { of | (values[move.with] else 0) }
+      up { wrap(of << by) }
+      down { of >> by }
+      times { wrap(of * move.number) }
+      squares { wrap(clmul(of, of)) }
+    }
+    values[k + 1] = made & all_of(&p)
+  }
+  return values[p.gives.at] else 0
+}
+
+// The same by the rule: bit `k` of the packed word belongs to set bit `k` of the mask.
+positional fn by_rule(x: u64, mask: u64, up: bool) -> u64 {
+  var made: u64 = 0
+  var rank: u32 in 0..=64 = 0
+  for at in 0..64u32 {
+    if (mask >> at) & 1 == 0 { continue }
+    let from = if up then rank else at
+    let to = if up then at else rank
+    made = made | ((moved(x, from, false) & 1) << to)
+    if rank < 64 { rank += 1 }
+  }
+  return made
+}
+
+// Whether each way for [mask] that there is, and the plan of all, make of [x] what the rule says.
+positional fn all_agree(x: u64, mask: u64, wanted: u64) -> bool {
+  for turn in 0..4u32 {
+    let up = turn % 2 == 0
+    let is_word = turn >= 2
+    let all = if is_word then every_bit else low_ones(32)
+    // What is known of the source is that it has these bits: as many as it can, and as few.
+    for may in stack([x, every_bit]) {
+      let right = by_rule(x & all, mask & all, up)
+      let p = stack(Plan)
+      plan(&p, up, is_word, mask, may, wanted, true)
+      if (done(&p, x & all) ^ right) & wanted != 0 { return false }
+      if mask & all == 0 { continue }
+      for way in ways {
+        let one = stack(Plan(is_word = is_word))
+        if not planned(&one, way, up, mask & all, may & all, wanted & all, true) { continue }
+        if (done(&one, x & all) ^ right) & wanted & all != 0 { return false }
+      }
+    }
+  }
+  return true
+}
+
+property(x: u64, mask: u64, wanted: u64) {
+  all_agree(x, mask, every_bit)
+  all_agree(x, mask, wanted)
+}
+
+// Masks of few bits, of few runs, and of blocks at one distance, which are what programs have.
+property(x: u64, a: u64, b: u64, c: u64, by: u32 in 0..64) {
+  all_agree(x, a & b & c, every_bit)
+  all_agree(x, a | b | c, every_bit)
+  all_agree(x, a & (a >> 1) & (a >> 2), every_bit)
+  all_agree(x, moved(low_ones(1 + (by & 15)), by, true), every_bit)
+  all_agree(x, moved(evens, by, true) & b, every_bit)
+  all_agree(x, 1u64 << by, every_bit)
+}
+
+property(x: u64, level: u32 in 0..6, by: u32 in 0..64, count: u32 in 0..=64) {
+  let halves = Bits.alternating_mask(block_log2 = level)
+  let thirds = Bits.every_third_mask(block_log2 = level)
+  for mask in stack([halves, thirds]) {
+    all_agree(x, mask, every_bit)
+    all_agree(x, moved(mask, by, true), every_bit)
+    all_agree(x, moved(mask, by, false), low_ones(count))
+  }
+}
+
+// A one in each byte of a word.
+const each_byte: u64 = 0x0101010101010101
+
+example {
+  let x: u64 = 0x9E3779B97F4A7C15
+  all_agree(x, 0, every_bit)
+  all_agree(x, every_bit, every_bit)
+  all_agree(x, low_ones(32), every_bit)
+  all_agree(x, each_byte, every_bit)
+  all_agree(x, 255 * each_byte, every_bit)
+  all_agree(x, 1 << 63, every_bit)
+}
+
+// How many instructions a plan has. A square is three, and the first column of a board to the low bits a mask, a product
+// and a shift.
+positional fn length_of(up: bool, mask: u64, may: u64, wanted: u64) -> u32 {
+  let p = stack(Plan)
+  plan(&p, up, true, mask, may, wanted, true)
+  return p.count
+}
+
+example {
+  length_of(true, evens, low_ones(32), every_bit) == 1
+  length_of(false, each_byte, every_bit, every_bit) == 3
+  length_of(true, every_bit, every_bit, every_bit) == 0
+  // Four bits of which eight places are read take two steps and no square.
+  length_of(true, evens, 15 | (1 << 31), 255) == 6
+}

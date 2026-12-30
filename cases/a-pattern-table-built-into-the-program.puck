@@ -1,0 +1,32 @@
+// A table is made of the text of its pattern and checked while the program is compiled, and one that is loaded is
+// checked once and what the check found is kept in state.
+module BuiltInTable
+import PatternTables
+import Patterns
+
+const digits_words: u32 = Patterns.table_words(spelling = "[0-9]+")
+const digits: [u32; digits_words] = {
+  let words = stack([u32; digits_words])
+  Patterns.table_into(into = words, spelling = "[0-9]+")
+  words
+}
+const digits_table: PatternTables.Table = PatternTables.sealed(words = digits)
+
+state {
+  loaded: [u32; digits_words]
+  kept: PatternTables.Table? = none
+  matched: u32 = 0
+}
+
+tick {
+  if PatternTables.accepts(words = digits, table = digits_table, text = "123") == true { matched = sat(matched + 1) }
+  if kept == none { kept = PatternTables.checked(words = loaded) }
+  let found = kept else { return }
+  if PatternTables.accepts(words = loaded, table = found, text = "7") == true { matched = sat(matched + 1) }
+}
+
+example {
+  PatternTables.accepts(words = digits, table = digits_table, text = "123") == true
+  PatternTables.accepts(words = digits, table = digits_table, text = "12a") == false
+  PatternTables.damage_of(words = digits) == none
+}

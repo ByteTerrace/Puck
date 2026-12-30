@@ -206,8 +206,8 @@ positional fn bytes_of(h: &History, name: [u8]) -> u32 {
 }
 
 /// Opens [h] to play the world up to the tick [until] that [w] composed with [Worldmaking.Order.keeps_steps] and that
-/// [work] reads. [plan] is its plan, with the texts of the [layouts] that it names, and [identity] says which one it is.
-/// Returns `false` if that cannot be, and [History.trouble] says why.
+/// [work] reads. [plan] is its plan, with the texts of the [layouts] that it names, and [identity] says which one it
+/// is. Returns `false` if that cannot be, and [History.trouble] says why.
 export positional fn open(
   h: &History,
   w: &Worldmaking.Maker,
@@ -254,6 +254,8 @@ positional fn list_areas(h: &History, w: &Worldmaking.Maker, work: &Worlds.Work)
     area.bytes = b.bytes
     area.part = first(for one in work.world.instances.used() where one.key == b.key { one.module }) else nowhere
     if not h.layout_of(b.layout, &area.layout) { return h.refuse(["the layout of `", b.key, "` is not there"]) }
+    let table: &[u8] = h.room.zeros(length(area.layout.text))
+    let _ = area.layout.tabulate(table)      // Without room it judges by the text.
     if let unit = w.program.units.get(area.part) {
       let tree = &Sourcing.tree_of(unit)[0]
       area.scripts = Located.scripts(&h.room, &tree, unit.node)
@@ -700,7 +702,7 @@ positional fn input(h: &History, lists: [u8]) {
   }
 }
 
-const stops: [[u8]; 14] = [
+const stops: [[u8]; 16] = [
   "it stands still",
   "it has ended",
   "it calls an address where no function is",
@@ -715,6 +717,8 @@ const stops: [[u8]; 14] = [
   "a cycle makes more calls than its functions state",
   "a step or a function is not known here",
   "there is no memory left",
+  "it reads a clock of the processor",
+  "it gives a `float32` that is no number",
 ]
 
 // Calls the function [function] of the instance [of], with [arguments].
@@ -811,11 +815,7 @@ positional fn decide(h: &History, lists: [u8]) -> Went {
       return .broken
     }
     h.put(h.question_at, question)
-    let went = h.call(
-      of,
-      function,
-      stack([h.self_of(of), base + h.question_at, base + gives, u64(asker)]),
-    )
+    let went = h.call(of, function, stack([h.self_of(of), base + h.question_at, base + gives, u64(asker)]))
     if went != .on { return went }
     if brings == 0 { continue }
     for seat in seats {
@@ -849,7 +849,7 @@ positional fn answer_later(h: &History) -> Went {
   return .on
 }
 
-// Plays the next tick, with the causes of its values if [s] is on.
+// Plays the next tick, with the causes of its values if `s` is on.
 positional fn advance(h: &History) -> Went {
   h.now = wrap(h.now + 1)
   h.scratch_arena.reset(0)
@@ -1003,7 +1003,7 @@ positional fn put_sites(h: &History, c: &Code) {
   h.trace.sites.clear()
   h.room.push(&h.trace.sites, site_of(&h, &c, r.now.function, r.now.at))
   // The last one is the call that runs.
-  var k = sat(r.frames.count - 1)
+  var k: u32 = sat(r.frames.count - 1)
   while k > 0 bound nowhere {
     k -= 1
     let frame = r.frames.get(k) else { break }
@@ -1018,7 +1018,7 @@ positional fn lane(r: &Interpreter.Run, value: u32) -> u64 {
   return wrap(u64(r.lanes.get(wrap(r.now.low + at)) else 0))
 }
 
-// The address that the operand [nth] of the step [at] says, with what the step adds.
+// The address that the operand [nth] of the step `at` says, with what the step adds.
 positional fn address_of(r: &Interpreter.Run, step: Pir.Step, nth: u32) -> u64 {
   let value = (step.operands.view(r.body.operands) else [])[nth] else { return 0 }
   return wrap(lane(&r, value) + wrap(u64(step.number)))
@@ -1026,7 +1026,7 @@ positional fn address_of(r: &Interpreter.Run, step: Pir.Step, nth: u32) -> u64 {
 
 positional fn bytes_of_step(r: &Interpreter.Run, at: u32) -> u32 {
   let row = &r.rows[at] else { return 0 }
-  return sat(u32(row.lanes) * row.each)
+  return (u32(row.lanes) * row.each)
 }
 
 positional fn stores(op: Pir.Op) -> bool {
@@ -1050,13 +1050,20 @@ positional fn follow(h: &History, c: &Code, of: Seated, from: &Memory.Source) ->
     r.time = in_tick | t.count
     if t.count == t.target { look(&h, &c, step, at) }
     if stores(step.op) {
-      h.room.push(&t.writes, Write(
-        count = t.count,
-        at = address_of(&r, step, if step.op == .store or step.op == .store_lanes or step.op == .store_release then 1 else 0),
-        bytes = bytes_of_step(&r, at),
-        function = r.now.function,
-        step = at,
-      ))
+      h.room.push(
+        &t.writes,
+        Write(
+          count = t.count,
+          at = address_of(
+            &r,
+            step,
+            if step.op == .store or step.op == .store_lanes or step.op == .store_release then 1 else 0,
+          ),
+          bytes = bytes_of_step(&r, at),
+          function = r.now.function,
+          step = at,
+        ),
+      )
     }
     if step.op == .leave {
       let name = (r.module.functions.get(r.now.function) else Pir.Function()).name
@@ -1079,9 +1086,13 @@ positional fn look(h: &History, c: &Code, step: Pir.Step, at: u32) {
   let seen = stack(Lists.List(u32))
   let own = (step.operands.view(r.body.operands) else [])
   if step.op == .erase { return }
-  let is_exchange = u8(step.op) >= u8(Pir.Op.exchange) and u8(step.op) <= u8(Pir.Op.exchange_if)
+  let is_exchange = u8(step.op) >= u8(Pir.Op.exchange)
+      and u8(step.op) <= u8(Pir.Op.exchange_if)
       and step.op != .store_release
-  h.room.push(&open, own[if step.op == .leave or step.op == .call then h.trace.nth else if is_exchange then 1 else 0] else nowhere)
+  h.room.push(
+    &open,
+    own[if step.op == .leave or step.op == .call then h.trace.nth else if is_exchange then 1 else 0] else nowhere,
+  )
   while open.count > 0 and seen.count < most_seen bound nowhere {
     let value = open.pop() else { break }
     if value == nowhere or any(for had in seen.used() { had == value }) { continue }
@@ -1133,7 +1144,9 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
     // It ended last among those of its name that this call made.
     let depth = sat(r.frames.count + 1)
     var last: u64 = 0
-    for one in h.trace.left.used() { if not one.begins and one.name == step.symbol and one.depth == depth { last = one.count } }
+    for one in h.trace.left.used() {
+      if not one.begins and one.name == step.symbol and one.depth == depth { last = one.count }
+    }
     if last != 0 and h.trace.returned.count < most_used {
       let name = Pir.text(of = &r.module, symbol = step.symbol)
       let nth = sat(value - step.results.at)
@@ -1159,13 +1172,16 @@ positional fn put_used(h: &History, at: u32) {
   Located.name_at(&h.room, &h.map, at, true, &named)
   if any(for had in h.trace.used.used() { had.name == named.text }) { return }
   let time = h.times[at] else 0
-  h.room.push(&h.trace.used, Used(
-    at = at,
-    value = value_of(&h, named.text),
-    name = h.room.copy(named.text),
-    tick = if time >= in_tick then h.now else time,
-    count = if time >= in_tick then time & ~in_tick else 0,
-  ))
+  h.room.push(
+    &h.trace.used,
+    Used(
+      at = at,
+      value = value_of(&h, named.text),
+      name = h.room.copy(named.text),
+      tick = if time >= in_tick then h.now else time,
+      count = if time >= in_tick then time & ~in_tick else 0,
+    ),
+  )
 }
 
 /// What the place called [name] holds now, or nothing where it has no name that can be asked for.
@@ -1187,8 +1203,8 @@ export struct Told {
 }
 
 /// Tells what wrote the byte [at] of the arena last in the tick [tick], which was played: the step [count] of it, or if
-/// that is 0 the last one of the tick. Where the step ends a call it tells what its result [nth] was made of. Returns `false` if that cannot be played, and [History.trouble] says why. The
-/// state is that of the tick then.
+/// that is 0 the last one of the tick. Where the step ends a call it tells what its result [nth] was made of. Returns
+/// `false` if that cannot be played, and [History.trouble] says why. The state is that of the tick then.
 export positional fn explain(h: &History, tick: u64, at: u32, count: u64, nth: u32, to: &Told) -> bool {
   let t = &h.trace
   t.nth = nth
@@ -1197,7 +1213,8 @@ export positional fn explain(h: &History, tick: u64, at: u32, count: u64, nth: u
     if not trace(&h, tick, 0) { return false }
     let time = h.times[at] else 0
     if time < in_tick {
-      to.brought = first(for one in t.brought.used() where at >= one.at and at - one.at < one.bytes { one.said }) else ""
+      to.brought = first(for one in t.brought.used() where at >= one.at and at - one.at < one.bytes { one.said })
+          else ""
       return true
     }
     target = time & ~in_tick

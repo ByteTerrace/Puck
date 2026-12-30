@@ -5,6 +5,7 @@ import Core
 import Draft
 import Lists
 import Modules
+import Relied
 import Spellings
 import Subjects
 import Types
@@ -218,13 +219,7 @@ export positional fn enum_with(s: &Subjects.Subject, name: [u8]) -> u32 {
 export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
   let what = c.s.meaning(c.s.run(text)).means
   if what == .function or what == .built_in {
-    c.s.tell(
-      .N008,
-      node,
-      "`{a}` is a function\nhelp: Call it with arguments to get a value.\nplaceholder: 0",
-      text,
-      "",
-    )
+    c.s.tell(.N008, node, "`{a}` is a function\nhelp: Call it with arguments to get a value.\nplaceholder: 0", text, "")
     return
   }
   if text == "state" and c.plays {
@@ -237,13 +232,10 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
     return
   }
   if text == "old" {
-    c.s.tell(
-      .N007,
-      node,
-      "`old` is available only in `migrate`\nhelp: Move this code into a `migrate` block.\nplaceholder: 0",
-      "",
-      "",
-    )
+    let say = "`old` is available only in `migrate`\nhelp: Move this code into a `migrate` block."
+    c.s.tell(.N007, node, say, "", "")
+    // Nothing that stands for `old` in front of a dot has members.
+    if c.s.kind(parent) != .Select { instead(&c.s, node, "\nplaceholder: 0") }
     return
   }
   let choice = enum_with(&c.s, text)
@@ -263,13 +255,7 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
   }
   let near = near_value(&c, text)
   if near != "" {
-    c.s.tell(
-      .N001,
-      node,
-      "Unknown name `{a}`\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
-      text,
-      near,
-    )
+    c.s.tell(.N001, node, "Unknown name `{a}`\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}", text, near)
     return
   }
   c.s.tell(
@@ -298,22 +284,10 @@ export positional fn no_state(s: &Subjects.Subject, node: u32) {
       and s.kind(s.tree.parent(parent)) == .Assign
       and s.first(s.tree.parent(parent)) == parent
   if not is_target {
-    s.tell(
-      .N001,
-      node,
-      "State fields need no prefix here\nhelp: Remove `state.`.\nplaceholder: 0",
-      "",
-      "",
-    )
+    s.tell(.N001, node, "State fields need no prefix here\nhelp: Remove `state.`.\nplaceholder: 0", "", "")
     return
   }
-  s.tell(
-    .N001,
-    node,
-    "State fields need no prefix here\nhelp: Remove `state.`.",
-    "",
-    "",
-  )
+  s.tell(.N001, node, "State fields need no prefix here\nhelp: Remove `state.`.", "", "")
   let end = s.tree.tokens.token(last_token(&s, parent)).start
   s.book.more(s.tree.span(node).start, end, "\nsuggestion: ")
 }
@@ -336,13 +310,7 @@ export positional fn no_module(c: &Writing.Writer, node: u32, text: [u8]) {
     if near != "" { best.offer(near) }
   }
   if best.name != "" {
-    c.s.tell(
-      .N001,
-      node,
-      "Unknown name `{a}`\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
-      text,
-      best.name,
-    )
+    c.s.tell(.N001, node, "Unknown name `{a}`\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}", text, best.name)
     return
   }
   c.s.tell(
@@ -389,13 +357,7 @@ export positional fn no_owner(s: &Subjects.Subject, node: u32) {
 /// has. Tells it if not.
 export positional fn relies_on(s: &Subjects.Subject, name: [u8], node: u32) -> bool {
   if s.module_named(s.run(name)) != Core.nowhere { return true }
-  s.tell(
-    .N004,
-    node,
-    "Unknown module `{a}`\nhelp: Include its file or directory in the command.",
-    name,
-    "",
-  )
+  s.tell(.N004, node, "Unknown module `{a}`\nhelp: Include its file or directory in the command.", name, "")
   return false
 }
 
@@ -416,13 +378,7 @@ export positional fn missing_import(s: &Subjects.Subject, node: u32) {
   } else if near != "" {
     s.tell_at(.N004, token, "Unknown module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
   } else {
-    s.tell_at(
-      .N004,
-      token,
-      "Unknown module `{a}`\nhelp: Include its file or directory in the command.",
-      name,
-      "",
-    )
+    s.tell_at(.N004, token, "Unknown module `{a}`\nhelp: Include its file or directory in the command.", name, "")
     instead(&s, node, "\nplaceholder: ")
   }
 }
@@ -610,7 +566,8 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
     let text = c.s.tree.text_of(from)
     let is_there = c.s.kind(from) == .Element
         or (c.s.m.is_raw and c.s.kind(from) == .Invoke and c.s.row(own.type).is.form == .record)
-    if c.s.kind(c.s.tree.parent(own.node)) == .If {
+    let around = c.s.kind(c.s.tree.parent(own.node))
+    if around == .If or around == .Conditional {
       c.s.tell(
         .N011,
         root,
@@ -619,32 +576,14 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
         text,
       )
     } else if is_there and node != root {
-      c.s.tell(
-        .N011,
-        root,
-        "`{a}` is a copy of `{b}`\nhelp: Write `let {a} = &{b}` to edit it in place.",
-        name,
-        text,
-      )
+      c.s.tell(.N011, root, "`{a}` is a copy of `{b}`\nhelp: Write `let {a} = &{b}` to edit it in place.", name, text)
       before(&c.s, from, "\nsuggestion: &")
       return
     } else if node != root and (c.s.kind(from) == .Name or c.s.kind(from) == .Select) {
       c.s.book.c = c.s.tree.tokens.source[c.s.tree.span(root).end..c.s.tree.span(node).end] else ""
-      c.s.tell(
-        .N011,
-        root,
-        "`{a}` is a copy of `{b}`\nhelp: Assign to `{b}{c}` to change the original.",
-        name,
-        text,
-      )
+      c.s.tell(.N011, root, "`{a}` is a copy of `{b}`\nhelp: Assign to `{b}{c}` to change the original.", name, text)
     } else {
-      c.s.tell(
-        .N011,
-        root,
-        "`let` binds `{a}` once\nhelp: Use `var` to allow reassignment.",
-        name,
-        "",
-      )
+      c.s.tell(.N011, root, "`let` binds `{a}` once\nhelp: Use `var` to allow reassignment.", name, "")
     }
     instead(&c.s, line, "\nplaceholder: ")
     return
@@ -667,13 +606,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
       Typing.told(&c.s, own.type),
     )
   } else {
-    c.s.tell(
-      .N011,
-      root,
-      "`{a}` is read-only\nhelp: Use a writable view (`&[...]`) or a reference (`&T`).",
-      name,
-      "",
-    )
+    c.s.tell(.N011, root, "`{a}` is read-only\nhelp: Use a writable view (`&[...]`) or a reference (`&T`).", name, "")
   }
   instead(&c.s, line, "\nplaceholder: ")
 }
@@ -682,13 +615,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
 positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, name: [u8]) {
   let line = line_of(&c.s, root)
   if own.counts {
-    c.s.tell(
-      .N011,
-      root,
-      "Loop counter `{a}` is read-only\nhelp: Copy it into a `var`.",
-      name,
-      "",
-    )
+    c.s.tell(.N011, root, "Loop counter `{a}` is read-only\nhelp: Copy it into a `var`.", name, "")
     instead(&c.s, line, "\nplaceholder: ")
     return
   }
@@ -714,13 +641,7 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
   }
   if is.form == .view and is.marks & .writes == .none {
     c.s.book.c = Typing.told(&c.s, is.of)
-    c.s.tell(
-      .N011,
-      root,
-      "`{a}` is a copy of an element of `{b}`\nhelp: Give `{b}` the type `&[{c}]`.",
-      name,
-      text,
-    )
+    c.s.tell(.N011, root, "`{a}` is a copy of an element of `{b}`\nhelp: Give `{b}` the type `&[{c}]`.", name, text)
   } else if is.form == .population {
     c.s.tell(
       .N011,
@@ -743,10 +664,21 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
 
 /// Tells that what [found] is, which [node] names, cannot be written.
 export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.Found) {
+  if not c.s.m.is_raw and is_source_member(&c, found) {
+    c.s.tell(
+      .E012,
+      node,
+      "Changing a `Memory.Source` requires a `raw` module\nhelp: Copy the source as a whole or move the change into a `raw` module.",
+      "",
+      "",
+    )
+    return
+  }
   let root = root_of(&c.s, node)
   let name = c.s.tree.text_of(root)
   let line = line_of(&c.s, node)
-  let what = if c.s.kind(root) == .Name and c.draft.find(c.s.name(root, 0)) == nowhere then c.s.meaning(c.s.name(root, 0))
+  let what = if c.s.kind(root) == .Name and c.draft.find(c.s.name(root, 0)) == nowhere
+      then c.s.meaning(c.s.name(root, 0))
       else Modules.Meaning()
   if what.means == .input {
     let own = c.s.m.inputs.get(what.at) else Modules.Input()
@@ -781,6 +713,30 @@ export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.
     )
   }
   instead(&c.s, line, "\nplaceholder: ")
+}
+
+// Whether [found] is a member of a `Memory.Source`, which only a raw module may change.
+positional fn is_source_member(c: &Writing.Writer, found: Writing.Found) -> bool {
+  var type: u32 = 0
+  if found.is == .place {
+    let step = c.draft.maker(found.value)
+    if step.op != .member { return false }
+    let base = c.draft.reads(step)[0] else nowhere
+    type = c.s.row(c.draft.type_of(base)).is.of
+  } else if found.is == .value {
+    let own = c.draft.value(found.value)
+    if own.is != .atom { return false }
+    type = c.draft.type_of(own.of)
+  } else {
+    return false
+  }
+  return is_source_type(&c, type)
+}
+
+/// Whether [type] is `Memory.Source`.
+export positional fn is_source_type(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  return is.form == .record and c.s.text(is.name) == Relied.source and c.s.text(is.home) == Relied.memory
 }
 
 // The type of the local that [node] names, or 0.
@@ -894,8 +850,7 @@ export positional fn no_enum(s: &Subjects.Subject, node: u32, type: u32) {
   s.tell(
     .T001,
     node,
-    if counts
-        then "This needs `{a}`, but `.{b}` belongs to `{c}`\nhelp: Check the enum type.\nsuggestion: {a}({c}.{b})"
+    if counts then "This needs `{a}`, but `.{b}` belongs to `{c}`\nhelp: Check the enum type.\nsuggestion: {a}({c}.{b})"
         else "This value must be `{a}`, but `.{b}` is an enum variant\nplaceholder: 0",
     Typing.told(&s, type),
     name,
@@ -918,13 +873,7 @@ positional fn is_in_example(s: &Subjects.Subject, node: u32) -> bool {
 export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [u8]) {
   let call = s.tree.parent(callee)
   if name == "State" {
-    s.tell(
-      .N001,
-      callee,
-      "`State` can only initialize state\nhelp: Write `state = State()`.",
-      "",
-      "",
-    )
+    s.tell(.N001, callee, "`State` can only initialize state\nhelp: Write `state = State()`.", "", "")
     instead(&s, call, "\nplaceholder: 0")
     return
   }
@@ -966,6 +915,20 @@ export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [
   if is_position(name) {
     no_position(&s, callee, name)
     return
+  }
+  // A test calls a block by its name, which nothing else can.
+  if name == "tick" or name == "begin" {
+    let role: Modules.Role = if name == "tick" then .tick else .begin
+    if any(for one in s.m.functions.used() where one.marks & .imported == .none { one.role == role }) {
+      s.tell(
+        .N001,
+        callee,
+        "Only a test calls the block `{a}`\nhelp: Put its work in a function, and call that from both.",
+        name,
+        "",
+      )
+      return
+    }
   }
   let near = near_function(&s, name)
   if near != "" {

@@ -10,12 +10,13 @@ import Lists
 import Relations
 import Supplies
 import Types
-import Wholes
+import BigIntegers
 
 const nowhere: u32 = Core.nowhere
 
-// The most parts that a formula is looked at with.
+// The most parts that a formula is looked at with, and how many are looked at in all. Both are choices.
 const most_parts: u32 = 48
+const most_looked: u32 = 4096
 
 /// Room for the formula that is looked at, and what it is read from.
 export struct Reach {
@@ -48,8 +49,7 @@ export positional fn of(
   r.is_far = false
   // Nearly every formula names each of its parts once, and the ranges say all of it then.
   if not (reads_twice(&r, &known, types, &room, v) else false) { return none }
-  r.desk.pool.used = 0
-  r.desk.pool.full = false
+  r.desk.pool.reset()
   let last = part(&r, &known, types, &room, v) else { return none }
   if r.is_far or last == nowhere or r.desk.pool.full { return none }
   let own = r.nodes[last] else { return none }
@@ -74,18 +74,18 @@ positional fn unit_of(known: &Relations.Relations, types: &[Types.Table], v: u32
 // [n] steps of [own] as steps of which [times] are 1, no less than that or for [is_low] of `false` no more.
 positional fn scaled(
   r: &Reach,
-  n: Wholes.Whole,
+  n: BigIntegers.Integer,
   own: FormulaRanges.Node,
-  times: Wholes.Whole,
+  times: BigIntegers.Integer,
   is_low: bool,
-) -> Wholes.Whole {
+) -> BigIntegers.Integer {
   let pool = &r.desk.pool
   let all = pool.multiply(pool.multiply(n, own.over), times)
   return if is_low then pool.divide(all.negated(), own.under).negated() else pool.divide(all, own.under)
 }
 
 // The number [n] as the pool has it, or `none` where it has more than 256 bits: then the ranges of the parts say all.
-positional fn whole(r: &Reach, n: Edges.End) -> Wholes.Whole? {
+positional fn whole(r: &Reach, n: Edges.End) -> BigIntegers.Integer? {
   let size = n.size()
   if not size.is_within(Edges.positive(greatest(u256))) { return none }
   let bits = size.bits()
@@ -94,8 +94,8 @@ positional fn whole(r: &Reach, n: Edges.End) -> Wholes.Whole? {
 }
 
 // What the pool has as [n], or the farthest number on that side.
-positional fn end(r: &Reach, n: Wholes.Whole) -> Edges.End {
-  let words = Wholes.words(pool = &r.desk.pool, a = n)
+positional fn end(r: &Reach, n: BigIntegers.Integer) -> Edges.End {
+  let words = BigIntegers.words(pool = &r.desk.pool, a = n)
   if length(words) > 4 { return if n.size < 0 then Edges.least else Edges.most }
   var all: u256 = 0
   for k in 0..length(words) { all = all | (u256(words[k]) << (64 * k)) }
@@ -132,7 +132,7 @@ positional fn reads_twice(
   types: &[Types.Table],
   room: &Supplies.Supply,
   v: u32,
-) -> bool depth most_parts bound 4096 {
+) -> bool depth most_parts bound most_looked {
   r.reads = sat(r.reads + 1)
   if v == nowhere or r.reads > 2 * most_parts or known.body.value(v).is == .constant { return false }
   let step = known.body.maker(v)
@@ -162,7 +162,7 @@ positional fn part(
   types: &[Types.Table],
   room: &Supplies.Supply,
   v: u32,
-) -> u32 depth most_parts bound 4096 {
+) -> u32 depth most_parts bound most_looked {
   if r.is_far or v == nowhere { return too_far(&r) }
   let own = known.body.value(v)
   let table = &types[0] else { return too_far(&r) }

@@ -1,0 +1,72 @@
+/// A loop that asks what all of its turns answer alike is there twice, and each runs several turns at once. The turns
+/// that the blocks of one leave are done by that loop with its own values, not with those of the other copy.
+// puckc ask LoopsBesideTheirCopies.summed --code prints "vpaddd"
+// puckc check --passes
+module LoopsBesideTheirCopies
+
+fn summed(all: [u32], doubles: bool) -> u32 {
+  var sum: u32 = 0
+  for x in all { sum = wrap(sum + (if doubles then wrap(x * 2) else x)) }
+  return sum
+}
+
+// Each turn adds to one cell.
+fn gathered(all: [u32], doubles: bool, cell: &[u32; 1]) {
+  for x in all { cell[0] = wrap(cell[0] + (if doubles then wrap(x * 2) else x)) }
+}
+
+// A row from a row, which may be the same memory as far as this function knows.
+fn added(all: [u32], to: &[u32; 80], doubles: bool) {
+  for i in 0..min(length(all), 80) { to[i] = wrap(all[i] + (if doubles then all[i] else 7)) }
+}
+
+// The same for bytes, of which a block has four times as many.
+fn shifted(all: [u8], to: &[u8; 80], high: bool) {
+  for i in 0..min(length(all), 80) { to[i] = wrap(all[i] + (if high then 100 else 1)) }
+}
+
+// Whether [gathered] adds to its cell what is worked out here. It stands alone: the pass that keeps its cell copies
+// its loops once more, behind the copies that the others are about.
+fn holds_cell(size: u32 in 0..=80, doubles: bool) -> bool {
+  let row = stack([u32; 80])
+  for k in 0..80 { row[k] = k + 1 }
+  let once = size * (size + 1) / 2
+  let cell = stack([u32; 1])
+  gathered(all = row[0..size], doubles = doubles, cell = &cell)
+  return cell[0] == (if doubles then 2 * once else once)
+}
+
+// Whether the others give for the first [size] of the numbers from 1 on what is worked out here.
+fn holds(size: u32 in 0..=80, doubles: bool) -> bool {
+  let row = stack([u32; 80])
+  let narrow = stack([u8; 80])
+  for k in 0..80 {
+    row[k] = k + 1
+    narrow[k] = wrap(k + 1)
+  }
+  let once = size * (size + 1) / 2
+  let whole = if doubles then 2 * once else once
+  let to = stack([u32; 80])
+  added(all = row[0..size], to = &to, doubles = doubles)
+  let small = stack([u8; 80])
+  shifted(all = narrow[0..size], to = &small, high = doubles)
+  let more: u32 = if doubles then 100 else 1
+  return summed(all = row[0..size], doubles = doubles) == whole and all(for k in 0..80 {
+        to[k] == (if k < size then (if doubles then 2 * (k + 1) else k + 8) else 0)
+      }) and all(for k in 0..80 { u32(small[k]) == (if k < size then k + 1 + more else 0) })
+}
+
+// Fewer turns than a block of 8, 16, 32 or 64 lanes, a whole number of blocks, and one turn more.
+example {
+  for size in stack([0u32, 1, 7, 8, 9, 15, 16, 17, 23, 24, 31, 32, 33, 47, 48, 49, 63, 64, 65, 79, 80]) {
+    holds(size = min(size, 80), doubles = false)
+    holds(size = min(size, 80), doubles = true)
+    holds_cell(size = min(size, 80), doubles = false)
+    holds_cell(size = min(size, 80), doubles = true)
+  }
+}
+
+property(size: u32 in 0..=80, doubles: bool) {
+  holds(size = size, doubles = doubles)
+  holds_cell(size = size, doubles = doubles)
+}

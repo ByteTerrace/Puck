@@ -1,0 +1,87 @@
+/// The memory behind each of these views is still there where it is read. Each module is a program of its own.
+module OtherElement
+struct Bag { items: [[u8]; 4] count: u32 }
+
+fn put(b: &Bag, v: [u8]) { b.items[1] = v }
+
+fn first(b: &Bag) -> [u8] { return b.items[0] }
+
+fn f(data: [u8]) -> [u8] {
+  let bag = stack(Bag)
+  let own = stack([u8; 4])
+  bag.items[0] = data
+  put(b = &bag, v = own)
+  return first(b = &bag)
+}
+
+example { length(f(data = "ab")) == 2 }
+
+raw module AddressAsANumber
+struct Work { last: [u8] = "" names: [[u8]] = [] }
+fn at(w: &Work, key: [u8]) -> u64 { return if length(w.last) > 0 then 0 else u64(address(key)) }
+fn taken(w: &Work, n: u8) -> u64 {
+  return at(w = &w, key = [n])
+}
+
+module Late
+import Arenas
+struct Shelf { arena: Arenas.Arena first: T all: &[T] } where T in zeroed
+export fn of_numbers(s: &Shelf(u32)) -> u32 {
+  s.arena.reset(0)
+  return s.all[0] else 0
+}
+
+raw module Outs11
+import Memory
+import Views
+struct Part { key: [u8] }
+struct Box { v: [u8] = "" }
+fn g(v: [u8], by: fn(it: [u8]) -> [u8]) -> [u8] { return by(it = v) }
+fn f(n: u8, v: [u8]) -> u64 {
+  let own = stack([n, n])
+  let x = g(v = v, by = (it) { own })
+  return length(x)
+}
+
+module Members3
+struct Part { key: [u8] }
+struct Two { key: [u8] n: u32 = 0 }
+positional struct Few { key: [u8] n: u32 }
+struct In { p: Part }
+struct Num { n: u32 }
+fn f(n: u8, b: bool) -> u8 { let own = stack([n, n]) let v: [u8] = if b then own else "ab" return v[1] }
+
+module Views15
+struct Row { v: [u32; 3] }
+fn f(row: &Row, on: bool) -> [u32]? { return if on then row.v[..] else none }
+
+module Views13
+struct Row { v: [u32; 3] }
+fn f(row: &Row, on: bool) -> u32 {
+  let rows = &row.v[..]
+  rows[0] = 1
+  let more = if on then &row.v[..] else &row.v[1..]
+  return u32(length(more))
+}
+
+module Views12
+struct Row { v: [u32; 3] }
+fn f(row: &Row, on: bool) -> u64 { let all = row.v[..] let rows = if on then all else row.v[1..] return length(rows) }
+
+module Views10
+const table: [u32] = [1, 2, 3]
+struct Row { v: [u32; 3] }
+fn f(row: &Row, on: bool) -> u64 { let rows = if on then table[..] else row.v[1..] return length(rows) }
+
+module Views9
+struct Row { v: [u32; 3] }
+fn f(row: &Row, on: bool) -> [u32] { return if on then row.v[..] else row.v[1..] }
+
+module Views8
+struct Row { v: [u32; 3] }
+fn g(rows: [u32]) -> u64 { return length(rows) }
+fn f(row: &Row, on: bool) -> u64 { return g(rows = if on then row.v[..] else row.v[1..]) }
+
+module Views4
+struct Row { v: [u32; 3] }
+fn f(row: &Row, on: bool) -> u64 { let rows: [u32] = if on then row.v[..] else row.v[1..] return length(rows) }

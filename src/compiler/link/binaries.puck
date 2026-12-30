@@ -26,8 +26,6 @@ import Texts
 import Unwinding
 import Views
 
-const nowhere: u32 = Pir.nowhere
-
 /// What the files of a processor say of it.
 export struct Machine {
   pe: u16 = 0                  /// IMAGE_FILE_MACHINE of a PE file (PE Format, "Machine Types"),
@@ -243,12 +241,12 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
     return false
   }
   let known = stack(Indexes.Index)
-  if not Growable.reserve_numbers(of = &known, least = n, from = &from) { return false }
-  let of = room([u32; n], &from) else { return false }
-  let imports = room([Import; n], &from) else { return false }
-  let homes = room([u32; n], &from) else { return false }
-  let places = room([u64; n], &from) else { return false }
-  let libraries = room([Spans.Span; n], &from) else { return false }
+  if not Growable.reserve_index(of = &known, least = n, from = &from) { return false }
+  let of = alloc([u32; n], &from) else { return false }
+  let imports = alloc([Import; n], &from) else { return false }
+  let homes = alloc([u32; n], &from) else { return false }
+  let places = alloc([u64; n], &from) else { return false }
+  let libraries = alloc([Spans.Span; n], &from) else { return false }
   var count: u32 = 0
   var named: u32 = 0
   for i in 0..n {
@@ -403,13 +401,13 @@ export positional fn fill(
   let slots: &[u32] = room.zeros(m.symbols.count)
   for k in 0..m.cells.count {
     let name = m.cells.get(k) else { break }
-    cells[name] = sat(k + 1) else { continue }
+    cells[name] = (k + 1) else { continue }
   }
   let imports = stack(Lists.List(Import))
   let texts = stack(Lists.List(u8))
   for one in m.externals.used() {
     if one.convention == .puck or one.convention == .c { continue }
-    slots[one.name] = sat(imports.count + 1) else { continue }
+    slots[one.name] = (imports.count + 1) else { continue }
     let library = room.put_all(&texts, Pir.text(of = &m, symbol = one.library))
     let symbol = room.put_all(&texts, Pir.text(of = &m, symbol = one.symbol))
     let version = room.put_all(&texts, if one.versioned then Pir.text(of = &m, symbol = one.version) else "")

@@ -9,74 +9,75 @@ import Reserves
 struct Row { n: u32 in 0..=3 }
 
 fn past_a_range(kept: &Arenas.Arena) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  let few = room([u32; 1], &kept.source, words) else { return 0 }
-  let rows = room([Row; 2], &kept.source) else { return 0 }
-  words[4] = 100  // says E019 "`words` is used after", "The memory ends here"
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  let few = resize([u32; 1], &kept.source, words) else { return 0 }
+  let rows = alloc([Row; 2], &kept.source) else { return 0 }
+  words[4] = 100  // says E019 "This view outlives the memory released by `resize([u32; 1], &kept.source, words)`", "The memory ends here"
   return rows[0].n ^ few[0]
 }
 
 fn a_view_of_anything(kept: &Arenas.Arena, at: u64) -> u8 {
-  let words = room([u64; 8], &kept.source) else { return 0 }
-  let _ = room([u64; 2], &kept.source, words) else { return 0 }
-  let views = room([[u8]; 1], &kept.source) else { return 0 }
+  let words = alloc([u64; 8], &kept.source) else { return 0 }
+  let _ = resize([u64; 2], &kept.source, words) else { return 0 }
+  let views = alloc([[u8]; 1], &kept.source) else { return 0 }
   words[2] = at  // says E019
+  // says E019
   words[3] = 1
   return views[0][0] else 0
 }
 
 fn in_a_reserve(kept: &Reserves.Reserve) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  let few = room([u32; 1], &kept.source, words) else { return 0 }
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  let few = resize([u32; 1], &kept.source, words) else { return 0 }
   return words[4] ^ few[0]  // says E019
 }
 
 fn in_a_heap(kept: &Heaps.Heap) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  let few = room([u32; 1], &kept.source, words) else { return 0 }
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  let few = resize([u32; 1], &kept.source, words) else { return 0 }
   return words[4] ^ few[0]  // says E019
 }
 
 // Nothing says that `count` is 8 or more.
 fn perhaps(kept: &Arenas.Arena, count: u32 in 0..=100) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  let others = room([u32; count], &kept.source, words) else { return 0 }
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  let others = resize([u32; count], &kept.source, words) else { return 0 }
   return words[4] ^ (others[0] else 0)  // says E019
 }
 
 // The arena gives back what lies behind the start of the part, so all of the block is over.
 fn by_a_part(kept: &Arenas.Arena) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  Growable.free_room(block = words[4..8], from = &kept.source)
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  Growable.free_block(block = words[4..8], from = &kept.source)
   return words[4]  // says E019
 }
 
 fn by_a_longer_part(kept: &Arenas.Arena) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  let few = Growable.shrink_room(block = words[2..8], count = 1, from = &kept.source)
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  let few = Growable.shrink_block(block = words[2..8], count = 1, from = &kept.source)
   return words[4] ^ (few[0] else 0)  // says E019
 }
 
 // The longer block can lie where the shorter one did, so they end together.
 fn grown_before(kept: &Arenas.Arena) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  let more = room([u32; 16], &kept.source, words) else { return 0 }
-  let few = room([u32; 1], &kept.source, more) else { return 0 }
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  let more = resize([u32; 16], &kept.source, words) else { return 0 }
+  let few = resize([u32; 1], &kept.source, more) else { return 0 }
   return words[4] ^ few[0]  // says E019
 }
 
 // A reserve gives the whole range back by which the block was known when it was shorter.
 fn by_the_view_before(kept: &Reserves.Reserve) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  let more = room([u32; 16], &kept.source, words) else { return 0 }
-  Growable.free_room(block = words, from = &kept.source)
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  let more = resize([u32; 16], &kept.source, words) else { return 0 }
+  Growable.free_block(block = words, from = &kept.source)
   return more[4]  // says E019
 }
 
 fn in_turns(kept: &Arenas.Arena) -> u32 {
-  var words: &[u32] = room([u32; 8], &kept.source) else { return 0 }
+  var words: &[u32] = alloc([u32; 8], &kept.source) else { return 0 }
   let first = words
-  for _ in 0..3 { words = room([u32; length(words) + 8], &kept.source, words) else { return 0 } }
-  words = room([u32; 1], &kept.source, words) else { return 0 }
+  for _ in 0..3 { words = resize([u32; length(words) + 8], &kept.source, words) else { return 0 } }
+  words = resize([u32; 1], &kept.source, words) else { return 0 }
   return first[4]  // says E019
 }

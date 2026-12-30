@@ -1,0 +1,32 @@
+// A function for several types that also leaves numbers open takes them from its arguments, as any function does,
+// whether the caller says them or leaves them open itself, under these names or others.
+module AVersionTakesANumberFromItsArgument
+
+struct Board { cells: [u8; R * C] } where R in 1..=8, C in 1..=8
+
+fn sides(x: T, of: Board(R, C)) -> T where T in u32, u64, R in 1..=8, C in 1..=8 {
+  let said: T = wrap(R * 100 + C)
+  return wrap(x + said)
+}
+
+fn lent(x: T, of: &Board(R, C)) -> T where T in u32, u64, R in 1..=8, C in 1..=8 {
+  let said: T = wrap(R * 100 + C)
+  return wrap(x + said)
+}
+
+fn same_names(of: Board(R, C)) -> u64 where R in 1..=8, C in 1..=8 { return sides(x = 1u64, of = of) }
+
+fn other_names(of: Board(A, B)) -> u32 where A in 1..=8, B in 1..=8 { return sides(x = 2u32, of = of) }
+
+fn passes_on(x: T, of: Board(R, C)) -> T where T in u32, u64, R in 1..=8, C in 1..=8 { return sides(x = x, of = of) }
+
+fn handed(do: fn(x: u64, of: Board(2, 7)) -> u64) -> u64 { return do(x = 0, of = stack(Board(2, 7))) }
+
+example {
+  sides(x = 1u64, of = stack(Board(3, 5))) == 306
+  lent(x = 1u32, of = &stack(Board(4, 6))) == 407
+  same_names(of = stack(Board(5, 2))) == 503
+  other_names(of = stack(Board(2, 8))) == 210
+  passes_on(x = 3u64, of = stack(Board(8, 1))) == 804
+  handed(do = sides) == 207
+}

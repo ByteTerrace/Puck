@@ -1,0 +1,86 @@
+/// A question in front of a division tells what it says of all that is known of the divisor. Where both ways of an `if`
+/// leave `v` as `z`, only the parts of `v - z` show that it is 0, and the compiler stopped: it went on behind the
+/// question with no divisor left. By "Failure" in spec/lang.md the `else` answers there.
+module ADivisorThatAChoiceLeavesAtZero
+
+fn same(z: i64 in 0..=3) -> u64 {
+  var v: i64 in 0..=3 = max(z, z)
+  if z >= 0 { v = z }
+  return wrap(u64(9 / (v - z) else 4))
+}
+example { same(z = 1) == 4 }
+
+fn least_of(z: i64 in 0..=3) -> i64 {
+  var v: i64 in 0..=3 = min(z, z)
+  if z >= 0 { v = z }
+  return 9 % (v - z) else 4
+}
+example { least_of(z = 1) == 4 }
+
+fn late(v: i64 in 0..=3, z: i64 in 0..=3) -> i64 {
+  let d = v - z
+  let q = 9 / d else 7
+  if v == z { return q + 9 / d else 1 }
+  return q
+}
+example { late(v = 1, z = 1) == 1 }
+
+fn asked(z: i64 in 0..=3) -> i64 {
+  var v: i64 in 0..=3 = max(z, z)
+  if z >= 0 { v = z }
+  if v - z != 0 { return 9 / (v - z) }
+  return 4
+}
+example { asked(z = 1) == 4 }
+
+fn named(z: i64 in 0..=3) -> i64 {
+  var v: i64 in 0..=3 = max(z, 1)
+  if z >= 0 { v = z }
+  let d = v - z
+  if d != 0 { return 9 / d }
+  return 4
+}
+example { named(z = 1) == 4 }
+
+fn times(z: i64 in 0..=3, w: i64 in 0..=5) -> i64 {
+  var v: i64 in 0..=3 = max(z, 1)
+  if z >= 0 { v = z }
+  return 9 % ((v - z) * w) else 4
+}
+example { times(z = 1, w = 5) == 4 }
+
+fn wide(z: i128 in 0..=3) -> i128 {
+  var v: i128 in 0..=3 = max(z, 1)
+  if z >= 0 { v = z }
+  return 9 / (v - z) else 4
+}
+example { wide(z = 1) == 4 }
+
+fn small(z: u8) -> u8 {
+  var v: u8 = max(z, 1)
+  if z >= 0 { v = z }
+  return 9 % (v - z) else 4
+}
+example { small(z = 1) == 4 }
+
+fn words(z: i256 in 0..=3) -> i256 {
+  var v: i256 in 0..=3 = max(z, 1)
+  if z >= 0 { v = z }
+  return 9 / (v - z) else 4
+}
+example { words(z = 1) == 4 }
+
+fn one_off(z: i64 in 0..=3, a: i64) -> i64 {
+  var v: i64 in 0..=3 = max(z, 1)
+  if z >= 0 { v = z }
+  return a / (v - z - 1) else 4
+}
+example { one_off(z = 1, a = 8) == -8 }
+example { one_off(z = 1, a = least(i64)) == 4 }
+
+fn moved(z: i64 in 0..=3, a: i64) -> i64 {
+  var v: i64 in 0..=3 = max(z, 1)
+  if z >= 0 { v = z }
+  return a >> (v - z - 1) else 4
+}
+example { moved(z = 1, a = 8) == 4 }

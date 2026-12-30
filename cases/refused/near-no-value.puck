@@ -56,7 +56,7 @@ fn f() { g(x = tell()) }
 module Nothings14
 fn tell() { }
 fn g(x: T) where T in integer { }
-// says T041
+// says T022 "This call leaves its result unused"
 fn f() { g(x = tell()) }
 module Nothings15
 fn tell() { }
@@ -109,7 +109,7 @@ fn tell() { }
 fn f(v: [u32]) -> u32 { match tell() { else { return 1 } } }
 module Nothings27
 fn tell() { }
-// says T001
+// says T022 "This expression has no result"
 fn f() -> u32 { return u32(tell()) }
 module Nothings28
 fn tell() { }
@@ -117,7 +117,7 @@ fn tell() { }
 fn f() -> u32 { return min(tell(), 3) }
 module Nothings29
 fn tell() { }
-// says T001
+// says T039 "This vector has no lane type"
 fn f() { let n = (tell(), tell()) }
 module Nothings30
 fn tell() { }
@@ -153,7 +153,7 @@ fn tell() { }
 fn f(v: [u32]) -> bool { return any(for x in v { tell() }) }
 module Nothings38
 fn tell() { }
-// says T006
+// says T022 "This expression has no result"
 fn f(v: [u32]) -> u32 { return sum(for x in v { tell() }) }
 module Nothings39
 fn tell() { }

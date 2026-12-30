@@ -17,10 +17,7 @@ const nowhere: u32 = Core.nowhere
 
 /// Works out what stands in the types of [node], and writes it down. What is no constant stays as it is, and whoever
 /// reads the type tells it.
-export positional fn all(
-  c: &Writing.Writer,
-  node: u32,
-) {
+export positional fn all(c: &Writing.Writer, node: u32) {
   c.s.worked.clear()
   if node == nowhere { return }
   for at in node..c.s.tree.node(node).next {
@@ -50,7 +47,7 @@ positional fn counts_by_name(c: &Writing.Writer, node: u32) {
     if c.s.kind(value) != .Number { return }
   }
   c.s.tell(
-    .R013,
+    .T040,
     node,
     "A numeric type argument needs a named constant\nhelp: Declare it with `const` and pass its name.\nplaceholder: 1",
     "",
@@ -58,24 +55,19 @@ positional fn counts_by_name(c: &Writing.Writer, node: u32) {
   )
 }
 
-positional fn each(
-  c: &Writing.Writer,
-  node: u32,
-  first: u32,
-) {
+positional fn each(c: &Writing.Writer, node: u32, first: u32) {
   for k in first..c.s.count(node) { number(&c, c.s.part(node, k)) }
 }
 
-positional fn number(
-  c: &Writing.Writer,
-  node: u32,
-) {
+positional fn number(c: &Writing.Writer, node: u32) {
   let kind = c.s.kind(node)
   let is_more = kind == .Binary or kind == .Invoke or kind == .Element or kind == .Conditional or kind == .Unary
   if not is_more or Typing.names_open(&c.s, node) { return }
   // Whatever is told of one that is no constant is told again where it is read.
   let mark = c.s.book.mark()
-  if let known = Typing.constant(&c.s, node, .none) { if known.is_there or known.is_broken { c.s.book.cut(mark) return } }
+  if let known = Typing.constant(&c.s, node, .none) {
+    if known.is_there or known.is_broken { c.s.book.cut(mark) return }
+  }
   Reckoning.begin(&c)
   let from = c.draft.steps.count
   c.draft.rests()
@@ -97,7 +89,7 @@ positional fn number(
       made.is_there = true
     }
   }
-  if made.is_there { Reckoning.to_prove(&c) }
+  if made.is_there { let _ = Reckoning.to_prove(&c) }
   c.s.book.cut(mark)
   if made.is_there { c.s.work.push(&c.s.worked, made) }
 }

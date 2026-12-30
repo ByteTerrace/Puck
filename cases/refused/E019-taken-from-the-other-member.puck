@@ -1,0 +1,35 @@
+// The function writes over two members, each ahead of another run. So the run between them finds in the second one what
+// lay there at the call, and puts that into the first one.
+module TakenFromTheOtherMember
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn empties_both(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  if p { return }
+  do()
+  d.taken = []
+  do()
+  d.other = []
+  do()
+  a.reset(0)
+}
+fn from_the_second(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  d.other = d.taken
+  empties_both(a = &a, d = &d, p = p, do = () { if length(d.taken) == 0 { d.taken = d.other } })
+  if p { return 0 }
+  return d.taken[0] else 1  // says E019
+}
+fn by_turns(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  d.other = d.taken
+  empties_both(a = &a, d = &d, p = p, do = () {
+    let had = d.taken
+    d.taken = d.other
+    d.other = had
+  })
+  return d.taken[0] else 1  // says E019
+}

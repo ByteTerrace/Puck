@@ -1,0 +1,11 @@
+module IdsWritten
+import Json
+id Value: u32
+struct Item { one: Value? }
+fn f(to: &Json.Writer, item: Item) -> bool { return to.write(item) }  // says T056 "not written to or read from JSON"
+
+module IdsRead
+import Json
+id Value: u32
+struct Item { one: Value? }
+fn f(of: &Json.Reader, item: &Item) -> bool { return of.read(&item) }  // says T056 "not written to or read from JSON"

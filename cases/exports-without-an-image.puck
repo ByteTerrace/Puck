@@ -1,0 +1,24 @@
+/// An image holds what another image can call. What only a card runs, what takes a block and what leaves something open
+/// is made by whoever calls it, so a module that exports such a function has an image all the same.
+// puckc build
+module Kept
+
+export struct Bag { items: [u32; N] count: u32 in 0..=N = 0 } where N in 1..=16
+
+export positional fn wave(at: float32) -> float32 { return sin_turns(at) }
+
+export positional fn apply(x: u32, f: fn(n: u32) -> u32) -> u32 { return f(n = x) }
+
+export positional fn put(bag: &Bag(N), x: u32) -> bool where N in 1..=16 {
+  let count = bag.count
+  if count >= N { return false }
+  bag.items[count] = x
+  bag.count = count + 1
+  return true
+}
+
+export positional fn doubled(x: u32) -> u32 { return wrap(x * 2) }
+
+property(x: u32) {
+  apply(x, (n) { doubled(n) }) == wrap(x * 2)
+}

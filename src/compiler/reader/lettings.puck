@@ -11,6 +11,8 @@ import Designating
 import Rooms
 import Settling
 import Shading
+import StandIns
+import Stirring
 import Types
 import Typing
 import Writing
@@ -52,7 +54,12 @@ export positional fn unset(c: &Writing.Writer, node: u32, type: u32) {
       "",
     )
   }
-  let own = Draft.Local(node = node, type = if type == 0 then c.s.desk.unknown else type, stands = .value, changes = true)
+  let own = Draft.Local(
+    node = node,
+    type = if type == 0 then c.s.desk.unknown else type,
+    stands = .value,
+    changes = true,
+  )
   let _ = Designating.declare(&c, own, token)
 }
 
@@ -173,7 +180,11 @@ export positional fn names(
   let kind = c.s.kind(part)
   // A member of a population that is found by its name is the exception: a name for it names that member.
   let is_named = any(for one in c.named.used() where one.there == own.value)
-  let is_taken = stays and not is_made and not is_named and c.s.kind(node) == .Let and type == 0
+  let is_taken = stays
+      and not is_made
+      and not is_named
+      and c.s.kind(node) == .Let
+      and type == 0
       and (kind == .Select or kind == .Element or kind == .Part)
   if own.is == .place and not is_copied and (is_borrowed or is_made or (stays and not is_taken)) {
     if changes {
@@ -210,46 +221,56 @@ export positional fn names(
   // What may be none is opened before a name is given to it, unless the name says that it may be.
   // An `if let` opens one layer of what it tests, and may name what still may be none.
   let above = c.s.kind(c.s.tree.parent(node))
-  let binds = (c.s.kind(node) == .Let or c.s.kind(node) == .Var) and above != .If and above != .While
+  let is_asked = above == .If or above == .Conditional or above == .While
+  let binds = (c.s.kind(node) == .Let or c.s.kind(node) == .Var) and not is_asked
   if binds and type == 0 and own.is == .value and c.s.row(own.type).is.form == .maybe {
+    c.s.book.c = StandIns.value(&c.s, c.s.row(own.type).is.of)
     c.s.tell(
       .T032,
       part,
-      "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
+      "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else {c})",
       "",
       "",
     )
   }
   if type == 0 {
     local.type = own.type
+    local.is_untyped = true
     local.is_cut = own.is_cut
     // A name that stays stands for the number itself, however great, if that is a sum of one type. A variable is a
     // place, which has to hold it, and any other of its type.
     if changes or own.is_mixed or not is_sum { in_own(&c, own, part) }
     if changes and Operators.kind_of(&c, own.type) != .none { local.type = Operators.bare(&c, own.type) }
   }
-  local.value = own.value
-  if type != 0 and own.is == .value { d.says_type(own.value) }
+  let now = if type != 0 and own.is == .value then d.under_written_type(own.value) else own.value
+  local.value = now
   let at = Designating.declare(&c, local, token)
-  d.call_value(own.value, (d.locals.get(at) else Draft.Local()).name)
+  let name = (d.locals.get(at) else Draft.Local()).name
+  d.call_value(own.value, name)
+  d.call_value(now, name)
 }
 
 /// `let (a, b) = e`: a name for each lane of the vector [found], or for each member of a struct. [part] is where it
 /// stands, and [bindings] where the names do.
-export positional fn splits(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  bindings: u32,
-  part: u32,
-  changes: bool,
-) {
+export positional fn splits(c: &Writing.Writer, found: Writing.Found, bindings: u32, part: u32, changes: bool) {
   let d = &c.draft
   var own = found
   let is = c.s.row(own.type).is
   let count = c.s.count(bindings)
   let lanes = Operators.lanes_of(&c, own.type)
   let parts = c.s.parts(own.type)
-  let has = if is.form == .record then u32(min(length(parts), 1 << 20)) else lanes
+  let has = if is.form == .record then u32(min(count(for one in parts where not Stirring.is_added(&c, one)), 1 << 20))
+      else lanes
+  if own.is == .nothing {
+    c.s.tell(
+      .T022,
+      part,
+      "This expression has no result\nhelp: Call it on a line of its own.\nplaceholder: (0, 0)",
+      "",
+      "",
+    )
+    own.is = .broken
+  }
   var is_right = own.is == .value and has > 1 and has == count
   if own.is != .broken and not is_right {
     c.s.tell(
@@ -268,7 +289,13 @@ export positional fn splits(
     let one = c.s.part(bindings, k)
     let token = c.s.tree.node(one).first
     if c.s.tree.tokens.text(token) == "_" { continue }
-    var local = Draft.Local(node = one, type = c.s.desk.unknown, stands = .nothing, changes = changes)
+    var local = Draft.Local(
+      node = one,
+      type = c.s.desk.unknown,
+      stands = .nothing,
+      changes = changes,
+      is_untyped = true,
+    )
     if is_right {
       local.stands = .value
       if is.form == .record {
@@ -292,9 +319,14 @@ export positional fn is_sum(c: &Writing.Writer, node: u32) -> bool depth Desks.m
     Name, Number, Select, Element { return true }
     Unary { return c.s.own(one) == "-" and (is_sum(&c, c.s.first(one)) else false) }
     Binary {
-      let sign = c.s.own(one)
-      if sign != "+" and sign != "-" and sign != "*" { return false }
-      return (is_sum(&c, c.s.first(one)) else false) and (is_sum(&c, c.s.part(one, 1)) else false)
+      var at = one
+      while c.s.kind(at) == .Binary bound nowhere {
+        let sign = c.s.own(at)
+        if sign != "+" and sign != "-" and sign != "*" { return false }
+        if not (is_sum(&c, c.s.part(at, 1)) else false) { return false }
+        at = Typing.ungrouped(&c.s, c.s.first(at))
+      }
+      return is_sum(&c, at) else false
     }
     else { return false }
   }

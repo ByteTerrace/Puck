@@ -1,0 +1,111 @@
+/// A function takes memory, runs a block and goes on with what it took, or with what the block left. The block gives
+/// back nothing of that. The other side is `cases/refused/E019-taken-ahead.puck`.
+module TakenAhead
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn put(d: &Desk, a: &Arenas.Arena, n: u32) { d.taken = some(a = &a, n = n) }
+
+fn kept(a: &Arenas.Arena, do: fn()) -> u32 {
+  let v = some(a = &a, n = 1)
+  do()
+  return v[0] else 0
+}
+// The block takes more and gives back only that, or is of another arena.
+fn to_its_own_mark(a: &Arenas.Arena) -> u32 {
+  return kept(a = &a, do = () {
+    let m = a.mark()
+    let _ = some(a = &a, n = 7)
+    a.reset(m)
+  })
+}
+fn of_another(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 { return kept(a = &a, do = () { b.reset(0) }) }
+
+// It reads before the run, and takes anew behind it.
+fn read_ahead(a: &Arenas.Arena, do: fn()) -> u32 {
+  let v = some(a = &a, n = 2)
+  let n = v[0] else 0
+  do()
+  let w = some(a = &a, n = 3)
+  return wrap(n * 10 + (w[0] else 0))
+}
+fn before_and_behind(a: &Arenas.Arena) -> u32 { return read_ahead(a = &a, do = () { a.reset(0) }) }
+
+// What it put into a member the block puts there anew.
+fn in_a_member(d: &Desk, a: &Arenas.Arena, do: fn()) -> u32 {
+  put(d = &d, a = &a, n = 4)
+  do()
+  return d.taken[0] else 0
+}
+fn put_anew(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return in_a_member(d = &d, a = &a, do = () {
+    a.reset(0)
+    put(d = &d, a = &a, n = 5)
+  })
+}
+
+// What it takes for each run is read before the block gives it back.
+fn lends(a: &Arenas.Arena, n: u32, do: fn(x: [u32])) {
+  for k in 0..n {
+    let v = some(a = &a, n = k)
+    do(x = v)
+  }
+}
+fn read_first(a: &Arenas.Arena) -> u32 {
+  var n: u32 = 0
+  lends(a = &a, n = 4, do = (x) {
+    n = wrap(n * 10 + (x[0] else 0))
+    a.reset(0)
+  })
+  return n
+}
+
+// What a block gives is read before it runs again, and what the function gives is what the last run left.
+fn given(do: fn() -> [u32]) -> u32 {
+  let v = do()
+  let n = v[0] else 0
+  let w = do()
+  return wrap(n + (w[0] else 0))
+}
+fn hands_back(d: &Desk, do: fn()) -> [u32] {
+  do()
+  do()
+  return d.taken
+}
+fn given_anew(a: &Arenas.Arena) -> u32 {
+  return given(do = () {
+    a.reset(0)
+    some(a = &a, n = 3)
+  })
+}
+fn handed_back(a: &Arenas.Arena, d: &Desk) -> u32 {
+  put(d = &d, a = &a, n = 1)
+  let v = hands_back(d = &d, do = () {
+    a.reset(0)
+    put(d = &d, a = &a, n = 8)
+  })
+  return v[0] else 0
+}
+
+example {
+  let memory = stack([u8; 256])
+  let more = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(memory)
+  b.over(more)
+  let d = stack(Desk)
+  to_its_own_mark(a = &a) == 1
+  of_another(a = &a, b = &b) == 1
+  before_and_behind(a = &a) == 23
+  put_anew(a = &a, d = &d) == 5
+  read_first(a = &a) == 123
+  given_anew(a = &a) == 6
+  handed_back(a = &a, d = &d) == 8
+}

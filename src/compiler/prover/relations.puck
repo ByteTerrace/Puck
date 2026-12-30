@@ -44,11 +44,12 @@ export const most: u32 = 16
 /// behind the proof, where loops are made of blocks.
 export const most_lanes: u32 = 4
 
-// How deep sums stand in each other in the code.
+// How deep sums stand in each other in the code. A choice.
 const most_deep: u32 = 48
 
-// How many sums one proof asks, and how many facts it takes one after the other.
-const most_asked: u32 = 220
+/// How many sums one proof asks, and [most_steps] how many facts it takes one after the other. Both are choices: why
+/// they are these numbers is not recorded. A proof that uses up its sums says so in [Relations.is_spent].
+export const most_asked: u32 = 220
 const most_steps: u32 = 7
 
 // How many calls that takes at most: of [goes], [splits] and [stops] for each.
@@ -169,10 +170,14 @@ export struct Relations {
   stops: Lists.List(Stop)
   stop_of: &[u32]           // Of each value one more than its place there, or 0. Empty until there is one.
   is_idle: bool             /// Whether nothing gets here, by what is known.
+  /// Of each value the last step that can ask for it (`Meetings.finds_reads`). [join] has the atom that stands for
+  /// others be asked for as long as they are.
+  read_until: &[u32]
   left: u32                 /// How many more sums the proof may ask that runs.
   // Whether the proof left some sum alone only since it took as many facts as it may one after the other. One that did
   // not, and that had sums left to ask, finds nothing else with more facts.
   is_shallow: bool
+  is_spent: bool            /// Whether some proof since [begin] used up all of its [most_asked] sums.
   changed: Lists.List(u32)  // The atoms whose ranges got narrower and whose facts were not told by now.
   met: &[Met]               // The sums that the proof asked already,
   met_terms: &[Term]        // the terms of each,
@@ -181,7 +186,8 @@ export struct Relations {
   proof: u64                // and the number of that proof.
   /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
   is_checked: bool
-  differs: bool             /// Whether something was not as it was.
+  /// Whether something was not as it was. [begin] keeps it: one walk can follow another before somebody asks.
+  differs: bool
 }
 
 // ---- Beginning, and going back
@@ -190,6 +196,7 @@ export struct Relations {
 export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Body, types: &[Types.Table]) {
   let empty = stack(Relations)
   empty.is_checked = r.is_checked
+  empty.differs = r.differs
   r = empty
   r.room = room
   r.body = body
@@ -359,6 +366,9 @@ export positional fn join(r: &Relations, atom: u32, other: u32) {
   let a = r.root(atom)
   let b = r.root(other)
   if a == b { return }
+  if b < length(r.read_until) {
+    r.read_until[b] = max(r.read_until[b], r.read_until[a] else greatest(u32)) else { return }
+  }
   let was = r.range(a)
   // What was known of it before says something of the other as well.
   r.room.push(&r.log, Undo(what = .same, atom = a, other = a))
@@ -521,7 +531,7 @@ export positional fn put(s: &Sum, atom: u32, times: i256) {
       s.is_far = s.is_far or now == least(i256)
       return
     }
-    let last = s.terms[sat(s.count - 1)] else { return }
+    let last = s.terms[(s.count - 1)] else { return }
     s.terms[k] = last
     s.count = max(s.count, 1) - 1
     return
@@ -975,7 +985,10 @@ export positional fn proves_in(r: &Relations, s: &Sum, asked: u32) -> bool {
     if r.asks(&s, steps, zero).is_within(zero) { return true }
     // One that was asked whole gets no further with more.
     // Nor does one that used up its sums: with more facts one after the other there are only more of them.
-    if r.left == 0 or steps >= 4 or not r.is_shallow { return false }
+    if r.left == 0 or steps >= 4 or not r.is_shallow {
+      r.is_spent = r.is_spent or (r.left == 0 and asked == most_asked)
+      return false
+    }
   }
   return false
 }
@@ -1622,7 +1635,10 @@ positional fn short_proves(r: &Relations, s: &Shorts.Short, asked: u32) -> bool?
     let found = short_after(&r, &own, 1, steps, 0, true) else { return none }
     if found.is_at_most(0) { return surely(found) }
     // Nor does one that used up its sums: with more facts one after the other there are only more of them.
-    if r.left == 0 or steps >= 4 or not r.is_shallow { return false }
+    if r.left == 0 or steps >= 4 or not r.is_shallow {
+      r.is_spent = r.is_spent or (r.left == 0 and asked == most_asked)
+      return false
+    }
   }
   return false
 }
@@ -1654,15 +1670,6 @@ export positional fn is_less(r: &Relations, a: u32, gap: i256, b: u32) -> bool {
   add(&r, &s, b, 0, -1)
   s.more(gap)
   return r.proves(&s)
-}
-
-/// Whether two values are the same number by what is known.
-export positional fn is_same(r: &Relations, a: u32, b: u32) -> bool {
-  if r.root(a) == r.root(b) { return true }
-  let s = stack(Sum)
-  add(&r, &s, a, 0, 1)
-  add(&r, &s, b, 0, -1)
-  return not s.is_far and s.count == 0 and s.plus == 0
 }
 
 /// Whether the sum [s] is another number than 0: it is above or below that.

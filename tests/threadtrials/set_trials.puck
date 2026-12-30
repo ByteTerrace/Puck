@@ -9,7 +9,6 @@
 raw module SetTrials
 import AtomicBitSets
 import BitSets
-import Bytes
 import Crews
 
 /// The threads that change the set.
@@ -110,7 +109,7 @@ fn note(t: &Trial, what: [u8]) { if what != "" { Crews.wrong(&t.crew, what) } }
 
 // Makes the set anew while nobody else is at it, so that each word gets its first member again.
 fn prepare(t: &Trial) {
-  Bytes.fill(to = address(t.set), value = 0, count = size(AtomicBitSets.Set(most)))
+  t.set.reset()
   wrap(t.round += 1)
   t.changing = changers
   for number in 0..most {

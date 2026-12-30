@@ -28,9 +28,6 @@ const nowhere: u32 = Core.nowhere
 /// Where a type is written, which decides which types can stand there.
 export enum Place { local parameter behaviour result member field input constant payload element said }
 
-/// The most elements of a table.
-export const most_elements: u32 = 1 << 24
-
 /// How many elements of the type [of] an array or a view can have.
 export positional fn most_of(s: &Subjects.Subject, of: u32) -> u32 {
   let row = s.row(of)
@@ -53,10 +50,21 @@ export positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
 /// The type that [node] says, which stands at the place [at], or the one of a mistake.
 export positional fn said(s: &Subjects.Subject, node: u32, at: Place) -> u32 {
   let made = nested_said(&s, node, at) else {
-    s.tell(.R013, node, "This type exceeds the nesting limit\nhelp: Reduce the number of nested types.", "", "")
+    too_nested(&s, node)
     return s.desk.unknown
   }
   return made
+}
+
+positional fn too_nested(s: &Subjects.Subject, node: u32) {
+  s.book.number = Types.most_deep
+  s.tell(
+    .R013,
+    node,
+    "This type is more than {number} types deep, the one at the bottom among them\nnote: Arrays, views, structs and enums stand in each other, and all that walks through a type counts on the limit.\nhelp: Make one array of `N * M` elements in place of an array of arrays, or put fewer types inside each other.",
+    "",
+    "",
+  )
 }
 
 positional fn nested_said(
@@ -114,16 +122,10 @@ export positional fn declared_by(s: &Subjects.Subject, node: u32) -> Modules.Dec
   return own
 }
 
-positional fn below(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
-  return nested_said(&s, node, at) else s.desk.unknown
-}
-
-// ---- Views, arrays and references
-
 positional fn view(s: &Subjects.Subject, node: u32, of: u32, writes: bool) -> u32 {
   if not s.is_known(of) { return s.desk.unknown }
-  let _ = node
-  return s.typed(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
+  let type = s.typed(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
+  return measured(&s, type, node)
 }
 
 /// Whether [node] is `[T; ..=n]`, which is a population.
@@ -141,6 +143,11 @@ positional fn array(
   writes: bool,
 ) -> u32 depth Desks.most_nested bound greatest(u32) {
   let of = nested_said(&s, s.part(node, 0), .element) else s.desk.unknown
+  // The array would be one more than all that walk through a type count on ([Types.most_deep]).
+  if s.is_known(of) and s.row(of).deep >= Types.most_deep {
+    too_nested(&s, node)
+    return s.desk.unknown
+  }
   if is_population(&s, node) { return population(&s, node, of, at) }
   let by = if at == .element or at == .constant then type_by_name(&s, s.part(node, 1)) else 0
   if s.row(by).is.form == .choice and s.is_known(of) {
@@ -157,6 +164,13 @@ positional fn array(
   own.marks = if writes then .sized | .writes else .sized
   if at == .local and (s.kind(s.tree.parent(node)) == .Let or s.kind(s.tree.parent(node)) == .Var) {
     s.tell(.T011, node, "A local holds a view of the buffer\nhelp: Omit the type here.", "", "")
+    // Where `stack` makes the buffer, the name has the type of its view by itself.
+    let local = s.tree.parent(node)
+    let value = s.part(local, max(s.count(local), 1) - 1)
+    if s.kind(value) == .Invoke and s.word(value, 0) == "stack" {
+      let colon = sat(s.tree.node(node).first - 1)
+      s.book.more(s.tree.tokens.gap(colon), s.tree.span(node).end, "\nfix: ")
+    }
     return s.desk.unknown
   }
   if at != .parameter and at != .behaviour {
@@ -172,11 +186,7 @@ positional fn array(
   return s.typed(own)
 }
 
-positional fn reference(
-  s: &Subjects.Subject,
-  node: u32,
-  at: Place,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn reference(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   let inner = s.part(node, 0)
   if s.kind(inner) == .ViewType {
     return view(&s, node, nested_said(&s, s.part(inner, 0), .element) else s.desk.unknown, true)
@@ -211,13 +221,7 @@ positional fn reference(
   let is = s.row(of).is
   let is_data = is.form == .open and is.marks & .data != .none
   if is.form != .record and is.form != .population and not is_data {
-    s.tell(
-      .T026,
-      node,
-      "`{a}` is not a struct\nhelp: Pass the value directly.\nplaceholder: {a}",
-      told(&s, of),
-      "",
-    )
+    s.tell(.T026, node, "`{a}` is not a struct\nhelp: Pass the value directly.\nplaceholder: {a}", told(&s, of), "")
     return s.desk.unknown
   }
   return s.typed(Types.Type(form = .reference, marks = .writes, of = of))
@@ -227,13 +231,7 @@ positional fn reference(
 
 positional fn population(s: &Subjects.Subject, node: u32, of: u32, at: Place) -> u32 {
   if at != .field and at != .member and at != .local {
-    s.tell(
-      .T048,
-      node,
-      "A population cannot start here\nhelp: Name an existing population.\nplaceholder: u32",
-      "",
-      "",
-    )
+    s.tell(.T048, node, "A population cannot start here\nhelp: Name an existing population.\nplaceholder: u32", "", "")
     return s.desk.unknown
   }
   let sign = s.tree.tokens.text(wrap(s.tree.node(s.part(node, 0)).end + 1))
@@ -345,9 +343,13 @@ positional fn type_named(s: &Subjects.Subject, name: u32) -> u32 {
 
 positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   // An array behind the `?` lies whole, whatever the place, so that what is told is that the choice cannot hold it.
-  let is_array = s.kind(s.part(node, 0)) == .ArrayType
-  let of = nested_said(&s, s.part(node, 0), if at == .result and not is_array then .result else .element)
-      else s.desk.unknown
+  // Nested `?` keeps the outer place so `[u8]??` follows the same placement rule as `[u8]?`.
+  let inner_kind = s.kind(s.part(node, 0))
+  let is_array = inner_kind == .ArrayType
+  let inner_at: Place = if is_array then .element
+      else if at == .result or inner_kind == .MaybeType then at
+      else .element
+  let of = nested_said(&s, s.part(node, 0), inner_at) else s.desk.unknown
   if not s.is_known(of) { return s.desk.unknown }
   let row = s.row(of)
   if row.traits & .in_place != .none {
@@ -361,7 +363,7 @@ positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     return s.desk.unknown
   }
   if row.traits & (.hides | .leads) != .none and row.is.form != .view { return no_secret(&s, node, no_place) }
-  if at != .result and at != .local and row.traits & (.holds_view | .floating) != .none {
+  if at != .result and at != .local and at != .said and row.traits & (.holds_view | .floating) != .none {
     s.tell(
       .T032,
       node,
@@ -371,7 +373,7 @@ positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     )
     return s.desk.unknown
   }
-  return optional(&s, of)
+  return measured(&s, optional(&s, of), node)
 }
 
 /// The type of one of [of] or none.
@@ -389,11 +391,7 @@ positional fn no_secret(s: &Subjects.Subject, node: u32, say: [u8]) -> u32 {
 }
 
 // The type that [node] says is a secret: `secret u8`, or `secret_as(B, u32)`, which is one if a `B` is.
-positional fn secret(
-  s: &Subjects.Subject,
-  node: u32,
-  at: Place,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn secret(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   let follows = s.count(node) == 2
   let of = nested_said(&s, s.part(node, if follows then 1 else 0), .said) else s.desk.unknown
   if not s.is_known(of) { return s.desk.unknown }
@@ -403,13 +401,7 @@ positional fn secret(
       and is.kind.bytes() <= 16
       and is.marks & .follows == .none
   if not can {
-    s.tell(
-      .SEC05,
-      node,
-      "This type cannot be secret\nhelp: Use `bool` or integers up to 128 bits per lane.",
-      "",
-      "",
-    )
+    s.tell(.SEC05, node, "This type cannot be secret\nhelp: Use `bool` or integers up to 128 bits per lane.", "", "")
     return s.desk.unknown
   }
   if at == .field or at == .constant or at == .payload or at == .input { return no_secret(&s, node, no_place) }
@@ -444,11 +436,7 @@ export positional fn keeps(s: &Subjects.Subject, type: u32, node: u32, at: Place
 // ---- Functions as types
 
 // The type `fn(a: T) -> R`: of a parameter, or of a function in a constant.
-positional fn behaviour(
-  s: &Subjects.Subject,
-  node: u32,
-  at: Place,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn behaviour(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   let all = s.child(node, .Parameters)
   let last = s.part(node, max(s.count(node), 1) - 1)
   let is_entry = at == .member or at == .element or at == .constant
@@ -588,24 +576,12 @@ export positional fn asked(s: &Subjects.Subject, node: u32, there: Meant) -> u32
   let at = if there.means == .script then script.function else there.at
   let f = m.functions.get(at) else { return s.desk.unknown }
   if there.means == .script and f.marks & .exported == .none {
-    s.tell(
-      .T036,
-      node,
-      "Script `{}` is private\nhelp: Export the script to let other worlds call it.",
-      "",
-      "",
-    )
+    s.tell(.T036, node, "Script `{}` is private\nhelp: Export the script to let other worlds call it.", "", "")
     return s.desk.unknown
   }
   let made = Enquiring.record_of(&s, there.home, at)
   if made != 0 { return made }
-  s.tell(
-    .T036,
-    node,
-    "Other worlds cannot call this function without an `asker` parameter\nplaceholder: ",
-    "",
-    "",
-  )
+  s.tell(.T036, node, "Other worlds cannot call this function without an `asker` parameter\nplaceholder: ", "", "")
   return s.desk.unknown
 }
 
@@ -636,8 +612,7 @@ positional fn declared(
   let given = given_count(&s, node)
   if own.lanes != 0 and given == 1 { return in_family(&s, node, s.first(node), own) }
   if own.lanes != 0 and given == 0 {
-    s.tell(.T040, node, "`{a}` needs a lane count\nhelp: Use a declared count.", s.text(own.name), "")
-    s.book.more(s.tree.span(node).start, s.tree.span(node).end, "\nplaceholder: {a}(2)")
+    needs_lanes(&s, node, own)
     return s.desk.unknown
   }
   if length(opens) == 0 and given == 0 { return own.type }
@@ -657,7 +632,13 @@ positional fn declared(
     all[k] = argument(&s, part, open, s.text(own.name)) else s.desk.unknown
     if not s.is_known(all[k]) { return s.desk.unknown }
   }
-  return Opens.closed(&s.desk, own.type, all, node)
+  return filled(&s, own.type, all, node)
+}
+
+// Tells that [node] names the family of [own] and does not say how many lanes.
+positional fn needs_lanes(s: &Subjects.Subject, node: u32, own: Modules.Declared) {
+  s.tell(.T040, node, "`{a}` needs a lane count\nhelp: Use a declared count.", s.text(own.name), "")
+  s.book.more(s.tree.span(node).start, s.tree.span(node).end, "\nplaceholder: {a}(2)")
 }
 
 // The struct of the family of [own] with as many lanes as [part] says, which [node] names.
@@ -700,19 +681,78 @@ export positional fn given_in(s: &Subjects.Subject, node: u32, args: u32, own: M
     let open = opens[k] else 0
     // What stands there was read as a value: a name of a type is one for all that.
     let type = if Amounts.is_one(&s.desk, open) then 0 else type_in(&s, part)
-    all[k] = if type != 0 then fitting(&s, part, open, type)
+    all[k] = if type != 0 then fitting(&s, part, open, alone(&s, part, type))
         else (argument(&s, part, open, s.text(own.name)) else s.desk.unknown)
     if not s.is_known(all[k]) { return s.desk.unknown }
   }
-  return Opens.closed(&s.desk, own.type, all, node)
+  return filled(&s, own.type, all, node)
+}
+
+/// Fills the open types at [node]. A view may fill a member until an enum has to hold it.
+export positional fn filled(s: &Subjects.Subject, type: u32, given: [u32], node: u32) -> u32 {
+  let row = s.row(type)
+  if row.traits & .open == .none { return type }
+  if row.payloads != 0 {
+    for k in 0..length(given) {
+      if row.payloads & (1u64 << u32(min(k, 63))) != 0 and s.row(given[k]).traits & .kept == .none {
+        unheld(&s, node, given[k])
+        return s.desk.unknown
+      }
+    }
+  }
+  return measured(&s, Opens.closed(&s.desk, type, given, node), node)
+}
+
+/// Returns [made] if it fits, or reports R013 at [node] and returns the unknown type. An outer declaration can exceed a
+/// limit even when each of its members fits.
+export positional fn measured(s: &Subjects.Subject, made: u32, node: u32) -> u32 {
+  let now = s.row(made)
+  if now.deep > Types.most_deep {
+    too_nested(&s, node)
+    return s.desk.unknown
+  }
+  if now.has_large_enum {
+    s.tell(.R013, node, "This type is too large to hold the enum tag and payloads", "", "")
+    return s.desk.unknown
+  }
+  return made
+}
+
+/// Tells why an enum cannot hold [of] at [node].
+export positional fn unheld(s: &Subjects.Subject, node: u32, of: u32) {
+  let row = s.row(of)
+  let what = if row.traits & .holds_view != .none then "A view"
+      else if row.traits & .addressed != .none then "An address"
+      else if row.traits & .floating != .none then "A `float32`"
+      else if row.is.form == .array then "An array"
+      else s.kept.joined(["`", told(&s, of), "`"])
+  s.tell(
+    .T026,
+    node,
+    "{a} cannot be an enum payload\nhelp: {b}\nplaceholder: u32",
+    what,
+    if row.traits & .holds_view != .none then "Store an index into the data."
+        else if row.traits & .addressed != .none then "Store an index or, in a raw module, a `u64`."
+        else if row.traits & .floating != .none then "Use `fixed64`."
+        else "Store an index into the data.",
+  )
 }
 
 /// The type [type], which [node] names alone, or that of a mistake if it takes something, which is told.
 export positional fn alone(s: &Subjects.Subject, node: u32, type: u32) -> u32 {
-  if not Opens.is_open(&s.desk, type) or s.row(type).is.form == .open { return type }
   let is = s.row(type).is
+  if is.form != .record
+      and not (is.form == .choice and is.count != 0)
+      and (is.form == .open or not Opens.is_open(&s.desk, type)) {
+    return type
+  }
   let home = if is.home == s.m.name or is.home == 0 then s.here else s.module_named(is.home)
   let m = &s.home_of(home)[0] else { return type }
+  if let family = first(for one in m.declared.used() where one.type == type and one.lanes != 0) {
+    needs_lanes(&s, node, family)
+    return s.desk.unknown
+  }
+  if not Opens.is_open(&s.desk, type) { return type }
   let own = first(for one in m.declared.used() where one.type == type and one.opens != 0) else { return type }
   arity(&s, node, own, s.types_in(own.opens), 0)
   return s.desk.unknown
@@ -753,16 +793,26 @@ positional fn argument(
   return fitting(&s, node, open, nested_said(&s, node, .said) else s.desk.unknown)
 }
 
-// The type [type], which [node] says, where [open] is left open, if it can be that.
-positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> u32 {
+/// Returns [type] if it can replace [open]. Otherwise reports why at [node] and returns the unknown type.
+export positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> u32 {
   if not s.is_known(type) { return s.desk.unknown }
   if s.row(type).traits & .stands == .none {
     s.tell(
       .T011,
       node,
-      "`{a}` cannot replace `{b}`\nhelp: Use a copyable type without arrays or references.",
+      "`{a}` cannot replace `{b}`\nhelp: Use a copyable value without arrays, struct references, raw addresses or functions.",
       told(&s, type),
       s.text(s.row(open).is.name),
+    )
+    return s.desk.unknown
+  }
+  if s.row(open).is.marks & .id != .none and s.row(type).is.marks & .id == .none {
+    s.tell(
+      .T011,
+      node,
+      "`{a}` stands for an id type, which `{b}` is not\nhelp: Declare one, as in `id Name: u32`.",
+      s.text(s.row(open).is.name),
+      told(&s, type),
     )
     return s.desk.unknown
   }
@@ -771,6 +821,19 @@ positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> 
       .T011,
       node,
       "`{a}` allows all zero bytes but `{b}` does not\nhelp: Use a type that does.\nplaceholder: false",
+      s.text(s.row(open).is.name),
+      told(&s, type),
+    )
+    return s.desk.unknown
+  }
+  // Zeros can be a value and yet not what it begins with, and the generic code takes zeros for that.
+  if s.row(open).is.marks & .zeroed != .none and s.row(type).traits & .fills != .none {
+    s.tell(
+      .T011,
+      node,
+      if s.row(type).traits & .open != .none
+          then "`{b}` may need a nonzero pattern for `none`\nhelp: Use a type known to begin as zeros.\nplaceholder: false"
+          else "`{b}` does not begin as zeros, which `{a}` takes it to\nnote: A `T?` in it has a `none` that is not 0.\nhelp: Count its range from 1, or keep it in memory that `alloc` or `stack` gives.\nplaceholder: false",
       s.text(s.row(open).is.name),
       told(&s, type),
     )
@@ -1011,16 +1074,12 @@ positional fn nearest_in(s: &Subjects.Subject, at: u32, text: [u8]) -> [u8] {
 
 // ---- Ranges
 
-positional fn ranged(
-  s: &Subjects.Subject,
-  node: u32,
-  at: Place,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn ranged(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   let of = nested_said(&s, s.part(node, 0), if at == .result then .said else at) else s.desk.unknown
   if not s.is_known(of) { return s.desk.unknown }
   var own = s.row(of).is
   if own.form != .plain or own.kind == .bool or own.kind == .ptr or own.low != 0 {
-    s.tell(.R013, node, "Only numbers can have a range\nhelp: Leave the range out.", "", "")
+    s.tell(.T035, node, "Only numbers can have a range\nhelp: Leave the range out.", "", "")
     return s.desk.unknown
   }
   if own.kind == .float32 or own.kind == .float16 {
@@ -1074,7 +1133,15 @@ export positional fn ends_of(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) 
 // it.
 positional fn end_at(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) -> Edges.End? {
   let made = constant(&s, node, kind) else {
-    if not waits_for_code(&s, node) { s.tell(.R013, node, "Both bounds of this range must be known numbers.", "", "") }
+    if not waits_for_code(&s, node) {
+      s.tell(
+        .T035,
+        node,
+        "Both bounds of this range must be known numbers\nhelp: Write a number or the name of a constant.",
+        "",
+        "",
+      )
+    }
     return none
   }
   if made.is_broken { return none }
@@ -1133,7 +1200,7 @@ positional fn decimal(s: &Subjects.Subject, steps: Edges.End, bits: u32) -> [u8]
       let more = rest.times(Edges.of(10))
       half = Edges.of(5)
       let digit = more.quotient(one)
-      s.kept.push(&digits, sat('0' + u8(clamp(digit.near(), 0, 9))))
+      s.kept.push(&digits, ('0' + u8(clamp(digit.near(), 0, 9))))
       rest = more.rest(one)
     }
     let _ = half
@@ -1155,13 +1222,7 @@ export positional fn shown_range(s: &Subjects.Subject, kind: Kinds.Kind, all: Bo
 positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32 {
   let sides = sides_of(&s, node)
   if of.lanes != 1 or not of.kind.is_integer() or sides.low == nowhere or sides.high == nowhere {
-    s.tell(
-      .R013,
-      node,
-      "This range needs two integer bounds\nhelp: Write both, as in `u32 in 0..N`.",
-      "",
-      "",
-    )
+    s.tell(.T035, node, "This range needs two integer bounds\nhelp: Write both, as in `u32 in 0..N`.", "", "")
     return s.desk.unknown
   }
   let low = amount(&s, sides.low)
@@ -1172,13 +1233,7 @@ positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32
   let from = Amounts.ends(&s.desk, low)
   let to = if high == 0 then Bounds.exactly(0) else Amounts.ends(&s.desk, high)
   if high == 0 or not from.high.is_within(to.low) {
-    s.tell(
-      .R015,
-      node,
-      "This range can be empty\nhelp: Restrict the parameter, as in `where N in 1..=64`.",
-      "",
-      "",
-    )
+    s.tell(.R015, node, "This range can be empty\nhelp: Restrict the parameter, as in `where N in 1..=64`.", "", "")
     return s.desk.unknown
   }
   if not from.join(to).within(Bounds.full(of.kind)) {
@@ -1254,8 +1309,7 @@ export positional fn no_code(s: &Subjects.Subject, node: u32) {
 positional fn waits_for_code(s: &Subjects.Subject, node: u32) -> bool {
   for at in node..max(node, s.tree.node(node).next) {
     // A query is a call with a loop among its arguments.
-    let is_query = s.kind(at) == .Invoke
-        and any(for k in at..max(at, s.tree.node(at).next) { s.kind(k) == .For })
+    let is_query = s.kind(at) == .Invoke and any(for k in at..max(at, s.tree.node(at).next) { s.kind(k) == .For })
     if s.kind(at) != .Match and not is_query { continue }
     no_code(&s, at)
     return true
@@ -1312,6 +1366,17 @@ export positional fn amount(s: &Subjects.Subject, node: u32) -> u32 {
       "",
     )
   }
+  if made != 0 and Amounts.is_too_deep(&s.desk, made) {
+    s.book.number = Types.most_deep
+    s.tell(
+      .R013,
+      node,
+      "This number is made of more than {number} operations one inside another\nnote: A number that a type takes is kept as the formula that makes it of those that are left open, and all that walks through a type goes down it.\nhelp: Write a sum of one number with itself as a product.",
+      "",
+      "",
+    )
+    return 0
+  }
   return made
 }
 
@@ -1343,6 +1408,7 @@ positional fn amount_by(
   loose: bool,
 ) -> u32 depth Desks.most_nested bound greatest(u32) {
   let inner = ungrouped(&s, node)
+  if s.kind(inner) == .Binary and names_open(&s, inner) { return amount_of_chain(&s, inner, loose) }
   // A version for each number has that in place of the name.
   if s.kind(inner) == .Name or s.kind(inner) == .NamedType {
     let what = s.meaning(s.name(inner, 0))
@@ -1357,21 +1423,14 @@ positional fn amount_by(
   }
   let own = open_number(&s, inner)
   if own != 0 { return own }
-  if s.kind(inner) == .Binary {
-    let a = amount_by(&s, s.part(inner, 0), loose) else 0
-    let b = amount_by(&s, s.part(inner, 1), loose) else 0
-    let op = operation(s.own(inner))
-    let is_known = op == .add or op == .subtract or op == .multiply or op == .divide or op == .remainder
-    return if is_known then Amounts.worked(&s.desk, op, a, b, loose) else 0
-  }
   if s.kind(inner) != .Invoke { return 0 }
   let callee = s.part(inner, 0)
   let args = s.part(inner, 1)
   let name = s.word(callee, 0)
   let what = s.called(s.run(name))
   if s.kind(callee) == .Name and what.means == .built_in and (name == "min" or name == "max") and s.count(args) == 2 {
-    let a = amount_by(&s, s.first(s.part(args, 0)), loose) else 0
-    let b = amount_by(&s, s.first(s.part(args, 1)), loose) else 0
+    let a = amount_by(&s, s.first(s.part(args, 0)), loose)
+    let b = amount_by(&s, s.first(s.part(args, 1)), loose)
     return Amounts.worked(&s.desk, if name == "min" then .least else .greatest, a, b, loose)
   }
   let there = meant(&s, callee, wrap(s.tree.node(callee).end - s.tree.node(callee).first))
@@ -1382,11 +1441,37 @@ positional fn amount_by(
   let given: &[u32] = s.work.zeros(called.params.count)
   for k in 0..length(given) {
     let param = m.params.get(i64(called.params.at) + i64(k)) else { return 0 }
-    given[k] = amount_by(&s, s.first(s.part(args, wrap(u32(k)))), loose) else 0
+    given[k] = amount_by(&s, s.first(s.part(args, wrap(u32(k)))), loose)
     if given[k] == 0 or not Amounts.ends(&s.desk, given[k]).within(s.limits(param.type)) { return 0 }
   }
   let made = Opens.closed(&s.desk, called.formula, given, nowhere)
   return if Amounts.is_one(&s.desk, made) then made else 0
+}
+
+// [amount_by] of the operator [node], in which a number is left open. A chain of operators is as long as the source
+// writes it, so its left operands are gone along in a loop, from the innermost out, as in [of_chain]. What of them
+// stands in front of the first that is left open is worked out as one constant.
+positional fn amount_of_chain(s: &Subjects.Subject, node: u32, loose: bool) -> u32 {
+  var at = node
+  while s.kind(s.first(at)) == .Binary bound nowhere { at = s.first(at) }
+  var open = names_open(&s, s.first(at))
+  var made: u32 = if open then amount_by(&s, s.first(at), loose) else 0
+  while true bound nowhere {
+    let right = s.part(at, 1)
+    if not open and names_open(&s, right) {
+      open = true
+      made = amount_by(&s, s.first(at), loose)
+    }
+    if open {
+      let other = amount_by(&s, right, loose)
+      let op = operation(s.own(at))
+      let is_known = op == .add or op == .subtract or op == .multiply or op == .divide or op == .remainder
+      made = if is_known then Amounts.worked(&s.desk, op, made, other, loose) else 0
+    }
+    if at == node { break }
+    at = s.tree.parent(at)
+  }
+  return made
 }
 
 /// What the function that is declared at [node] gives, as a number made of those that it takes ([Amounts]), each of
@@ -1416,7 +1501,8 @@ export positional fn formula_of(s: &Subjects.Subject, node: u32, params: [Module
   let made = amount_by(&s, s.first(line), true) else 0
   s.given.truncate(begun)
   let form = s.row(made).is.form
-  return if form == .measure or form == .open then made else 0
+  // A formula that is too deep for a type is none. Who writes it in one is told that it is no number.
+  return if (form == .measure or form == .open) and not Amounts.is_too_deep(&s.desk, made) then made else 0
 }
 
 // ---- Constants
@@ -1437,6 +1523,26 @@ export positional fn quiet_constant(s: &Subjects.Subject, node: u32) -> Constant
     let kind = s.kind(at)
     let is_name = kind == .Name and s.meaning(s.name(at, 0)).means == .constant
     if kind != .Number and kind != .Group and kind != .Unary and kind != .Binary and not is_name { return none }
+  }
+  return constant(&s, node, .none)
+}
+
+/// As [quiet_constant], and constants of other modules, as in `2 * Disk.max_path`, are numbers too. The other modules
+/// have to be read up to the values of their constants.
+export positional fn quiet_constant_of_all(s: &Subjects.Subject, node: u32) -> Constant? {
+  if node == nowhere { return none }
+  var at = node
+  while at < s.tree.node(node).next bound greatest(u32) {
+    let kind = s.kind(at)
+    // Of `Disk.max_path` the three words are asked at once, and what stands in it is passed by.
+    if kind == .Name or kind == .Select {
+      let words: u32 = wrap(s.tree.node(at).end - s.tree.node(at).first)
+      if meant(&s, at, words).means != .constant { return none }
+      at = s.tree.node(at).next
+      continue
+    }
+    if kind != .Number and kind != .Group and kind != .Unary and kind != .Binary { return none }
+    at += 1
   }
   return constant(&s, node, .none)
 }
@@ -1466,11 +1572,29 @@ export positional fn constant(
     }
     Conditional { return none }
     Invoke { return called(&s, node, kind) else none }
-    Binary { }
+    Binary { return of_chain(&s, node, kind) }
     else { return none }
   }
-  let a = constant(&s, s.part(node, 0), kind) else { return none }
-  let b = constant(&s, s.part(node, 1), kind) else { return none }
+}
+
+// [constant] of the operator [node]. A chain of operators is as long as the source writes it, so its left operands are
+// gone along in a loop, from the innermost out.
+positional fn of_chain(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) -> Constant? {
+  var at = node
+  while s.kind(s.first(at)) == .Binary bound nowhere { at = s.first(at) }
+  var made = constant(&s, s.first(at), kind) else { return none }
+  while true bound nowhere {
+    let other = constant(&s, s.part(at, 1), kind) else { return none }
+    made = operated(&s, at, made, other) else { return none }
+    if at == node { break }
+    at = s.tree.parent(at)
+  }
+  return made
+}
+
+// What the operator [node] makes of the numbers [a] and [b].
+positional fn operated(s: &Subjects.Subject, node: u32, a: Constant, b: Constant) -> Constant? {
+  let r = &s.m.exacts
   if a.is_broken or b.is_broken { return Constant(is_broken = true) }
   if not a.is_there or not b.is_there { return none }
   let op = operation(s.own(node))
@@ -1518,7 +1642,9 @@ export positional fn number(s: &Subjects.Subject, node: u32) -> Constant? {
     let places = digits[2..] else ""
     for one in places {
       if one == '_' { continue }
-      let digit: i256 = if one <= '9' then one - '0' else if one >= 'a' then one - 'a' + 10 else sat(one - 'A') + 10
+      let digit: i256 = if one <= '9' then one - '0'
+          else if one >= 'a' then one - 'a' + 10
+          else i256(sat(one - 'A')) + 10
       made = made.times(Edges.of(16)).more(digit)
     }
     return Constant(number = r.of(made), type = type, is_there = true)
@@ -1693,11 +1819,7 @@ export positional fn told(s: &Subjects.Subject, type: u32) -> [u8] {
   return to.used()
 }
 
-positional fn write(
-  s: &Subjects.Subject,
-  to: &Lists.List(u8),
-  type: u32,
-) depth Desks.most_nested bound greatest(u32) {
+positional fn write(s: &Subjects.Subject, to: &Lists.List(u8), type: u32) depth Desks.most_nested bound greatest(u32) {
   let is = s.row(type).is
   let put = &to
   match is.form {
@@ -1733,6 +1855,14 @@ positional fn write(
     }
     maybe {
       write(&s, &put, is.of) else { s.kept.push_all(&put, "...") }
+      let of = s.row(is.of).is
+      if of.form == .plain and of.low != 0 {
+        let all = s.limits(is.of)
+        s.kept.push_all(&put, " in ")
+        s.kept.push_all(&put, shown_number(&s, of.kind, all.low))
+        s.kept.push_all(&put, "..=")
+        s.kept.push_all(&put, shown_number(&s, of.kind, all.high))
+      }
       s.kept.push(&put, '?')
     }
     entry { s.kept.push_all(&put, "fn") }

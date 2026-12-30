@@ -1,0 +1,31 @@
+rank and match	share	reason
+1 steps std 24 Interfaces.low_bits Layouts.low_bits open	yes	Same little-endian prefix of up to 16 bytes
+2 steps std 24 LayoutWriter.low_bits Layouts.low_bits open	yes	Same little-endian prefix of up to 16 bytes
+3 steps std 24 Vectors.cross worlds/millipede/Millipede.cross open	yes	Two-component determinant covered by the generic fractional vector function
+4 draws std 16 BitWords.word_pop RowPrograms.ones_of open	no	Independent popcount oracles, nibble lookup versus one bit at a time
+5 steps+draws std 9 SpatialGrid.nearer Scheduler.is_before open	no	Distance and index order versus a scheduling lottery and world tie-break
+6 steps std 8 Cels.mix worlds/moonbreaker/Moonlit.mixed open	yes	Same clamped interpolation on RGB float triples
+7 steps std 8 Cels.mix worlds/undermoon/Moonlight.mixed open	yes	Same clamped interpolation on RGB float triples
+8 steps std 8 Cels.mix worlds/undermoon/Storm.mix3 open	yes	Same clamped interpolation on RGB float triples
+9 steps std 8 Cels.mix worlds/undertow/Night.mix open	yes	Same clamped interpolation on RGB float triples
+10 steps std 8 Cels.mix worlds/wilds/hue open	yes	Same clamped interpolation on RGB float triples
+11 draws std 7 Evaluator.first_part Sha256.stretched_early open	yes	Same early word expansion in the evaluator and library
+12 draws std 7 Evaluator.second_part Sha256.stretched_late open	yes	Same late word expansion in the evaluator and library
+13 draws std 7 SourceFacts.is_part Texts.is_name_byte open	yes	Same ASCII name alphabet including digits and underscore
+14 steps std 7 Glyphs.length_of worlds/ambertide/Ambertide.far open	yes	Same Euclidean length for a pair of floats
+15 steps std 7 Glyphs.length_of worlds/harbor/Balance.far open	yes	Same Euclidean length for a pair of floats
+16 steps std 7 Glyphs.length_of worlds/millipede/Shapes.long2 open	yes	Same Euclidean length for a pair of floats
+17 steps std 7 Glyphs.length_of worlds/slice/long open	yes	Same Euclidean length for a pair of floats
+18 steps std 7 Glyphs.length_of worlds/stroll/length_of open	yes	Same Euclidean length for a pair of floats
+19 steps std 7 Glyphs.length_of worlds/wilds/far open	yes	Same Euclidean length for a pair of floats
+20 steps std 7 Glyphs.length_of worlds/wolf/long2 open	yes	Same Euclidean length for a pair of floats
+21 draws std 6 Consoles.is_open FileSystem.is_gone open	no	Console states versus missing filesystem paths
+22 steps+draws std 6 Layouts.says_values EntraTokens.is_for_user proved	no	Distinct enum policies for layout payloads and user authentication even though the lowered bits agree
+23 steps std 6 BigWords.pair Plans.joined open	yes	Same high and low word packing into 128 bits
+24 steps std 6 Uuids.joined Plans.joined open	yes	Same high and low word packing into 128 bits
+25 steps+draws std 5 Primes.apart SameTime.apart proved	yes	Unsigned absolute difference in either order
+26 turn std 4 Landings.put_plain@59.2 BigIntegers.read_decimal@39.1 open	no	Replacing a digit prefix versus rejecting a malformed integer
+27 draws std 4 Promising.has_room PatternTerms.reaches open	no	For low 1 and upper bound 0, one allows adjacency and the other refuses
+28 turn std 4 BigIntegers.read_decimal@39.1 Processes.end_those@48.2 open	no	Validate all digits versus take a process id prefix with a zero fallback
+29 turn std 3 Interfaces.claims_of@132.1 Layouts.claims_of@168.1 open	yes	Same update of spare enum patterns over live and retired cases from two representations
+30 turn std 2 Expectations.by_of@26.2 Layouts.stray@25.2 open	no	Select a case directive versus report nonzero padding

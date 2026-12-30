@@ -25,9 +25,9 @@ export positional fn does(step: Pir.Step, a: Pir.Type, b: Pir.Type, to: Pir.Type
   return match op {
     // Of the way that the code goes, or values taken as they are.
     constant, prove, select, vector, extract, insert, push, discard, shown, computed, call, branch, loop, yield, next,
-    leave { .card }
+        leave { .card }
     shade_root, shade_sine, shade_cosine, shade_angle, shade_power, shade_exponential, shade_fraction, shade_smoothstep,
-    shade_floor, shade_nearest { if kind == .float32 then .card else .nothing }
+        shade_floor, shade_nearest { if kind == .float32 then .card else .nothing }
     convert, round, floor, narrow, wrap, raw { converted(op, a, to) }
     bits_and, bits_or, bits_xor, complement { if kind == .bool or kind.is_integer() then .card else .nothing }
     equal, unequal {
@@ -69,14 +69,15 @@ export positional fn does(step: Pir.Step, a: Pir.Type, b: Pir.Type, to: Pir.Type
     }
     // Memory that the program holds, lanes by the dozen, and what a processor alone has or does.
     nothing, multiply_carryless, deposit, gather, table, lanes_equal, lanes_blend, lanes_sum, lanes_ones, lanes_bits,
-    lanes_least, lanes_total, lanes_first, lanes_which, lanes_pack, lanes_above, lanes_pairs, lanes_marks, lanes_lookup,
-    lanes_squeeze, bytes_pack, lanes_and, lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots, lanes_reversed,
-    lanes_bits_turned, lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread, disjoint, checksum, direction,
-    sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity, sha1_majority, sha1_parity_late, sha1_next_e,
-    sha1_msg1, sha1_msg2, aes_round, aes_last_round, aes_inverse_round, aes_inverse_last_round, aes_key_words, aes_inverse_mix,
-    enabled_state, processor, hash_values, load, load_lanes, store, store_lanes, keep_stores, erase, exchange,
-    exchange_add, exchange_and, exchange_or, exchange_xor, stamp, load_acquire, store_release, exchange_if, offset,
-    lookup, address, stack, index, call_pointer, split, pause, fault, rank, switch, reveal, amount { .nothing }
+        lanes_least, lanes_total, lanes_first, lanes_which, lanes_pack, lanes_above, lanes_pairs, lanes_marks,
+        lanes_lookup, lanes_permute, lanes_squeeze, bytes_pack, lanes_and, lanes_or, lanes_xor, lanes_upper,
+        lanes_zeros, lanes_roots, lanes_reversed, lanes_bits_turned, lanes_widened, lanes_widened_signed,
+        lanes_narrowed, lanes_spread, bit_matrix, disjoint, checksum, direction, sha_rounds, sha_first, sha_second,
+        sha1_choose, sha1_parity, sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round,
+        aes_last_round, aes_inverse_round, aes_inverse_last_round, aes_key_words, aes_inverse_mix, enabled_state,
+        processor, hash_values, load, load_lanes, store, store_lanes, keep_stores, erase, exchange, exchange_add,
+        exchange_and, exchange_or, exchange_xor, stamp, load_acquire, store_release, exchange_if, offset, lookup,
+        address, stack, index, call_pointer, split, pause, fault, rank, switch, reveal, amount { .nothing }
   }
 }
 
@@ -101,30 +102,4 @@ positional fn is_shaded(kind: Kinds.Kind) -> bool {
       or kind == .fixed64
       or kind == .unit64
       or (kind.is_integer() and (bytes == 4 or bytes == 8 or bytes == 16))
-}
-
-/// Says in the words of a message what no shader has: [step] on numbers of [kind].
-export positional fn why(step: Pir.Step, kind: Kinds.Kind) -> [u8] {
-  let op = step.op
-  return if op == .hash_values then "`hash`"
-      else if op == .rank then "`rank`"
-      else if op == .lookup then "a table"
-      else if op == .reveal then "`reveal`"
-      else if op == .deposit or op == .gather then "`deposit` or `extract`"
-      else if op.within(.convert, .raw) then "this numeric conversion"
-      else if kind.is_fixed() then "this fixed-point operation"
-      else "this integer operation"
-}
-
-example {
-  let long = Pir.single(kind = .i64)
-  let wide = Pir.single(kind = .i128)
-  let fixed = Pir.single(kind = .fixed64)
-  does(Pir.Step(op = .add), long, long, long) == .card
-  does(Pir.Step(op = .add, mode = .saturate), long, long, long) == .math
-  does(Pir.Step(op = .add), fixed, fixed, fixed) == .math and does(Pir.Step(op = .add), wide, wide, wide) == .math
-  does(Pir.Step(op = .multiply, mode = .saturate), wide, wide, wide) == .nothing
-  does(Pir.Step(op = .wrap), wide, wide, long) == .card and does(Pir.Step(op = .narrow), wide, wide, long) == .math
-  does(Pir.Step(op = .floor), fixed, fixed, long) == .math
-      and does(Pir.Step(op = .hash_values), long, long, long) == .nothing
 }

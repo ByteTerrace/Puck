@@ -18,6 +18,7 @@ module Frametables
 import Chips
 import Linked
 import Lists
+import Spans
 import Supplies
 import Unwinding
 
@@ -34,8 +35,50 @@ const nop: u8 = 0xE3
 const stop: u8 = 0xE4
 const set_fp: u8 = 0xE1
 
+// An instruction of ARM64, and a word of the codes of a record of Windows, in bytes. A register is kept in 8.
+const instruction_bytes = 4
+const code_word_bytes = 4
+const word_bytes = 8
+
+// No function is taken to be longer than this, in bytes.
+const most_code = 0xFFFFFFF
+
 // The most bytes that one record of Windows for ARM64 can speak of: 18 bits of instructions.
-const longest: u32 = 4 << 18
+const longest: u32 = instruction_bytes << 18
+
+// The codes of Windows that have an operand, by the bits that stand above it: save_fplr_x, alloc_m, alloc_l,
+// save_fplr, save_regp, save_reg, save_fregp and save_freg.
+const save_fplr_x = 0x80
+const alloc_m = 0xC0
+const alloc_l: u8 = 0xE0
+const save_fplr: u8 = 0x40
+const save_regp: u32 = 0xC8
+const save_reg: u32 = 0xD0
+const save_fregp: u32 = 0xD8
+const save_freg: u32 = 0xDC
+
+// The most that save_fplr_x takes, what alloc_s and alloc_m stop below, and the step of the stack pointer in which
+// all three count.
+const most_fplr_x = 512
+const alloc_s_below = 512
+const alloc_m_below = 32768
+const frame_step = 16
+
+// The first of x19 to x28 and of d8 to d15, which save_reg and save_freg count from.
+const first_saved_x = 19
+const first_saved_d = 8
+
+// What the fields of a record hold: the words of its codes in the first word or else in a second one, and the place
+// of the codes of the epilogue among them.
+const most_head_words = 31
+const most_words = 255
+const index_bound = 1024
+
+// The instructions of DWARF for call frames that only registers from 64 on take (DWARF 5, §6.4.2). [Unwinding] has
+// the others. A register below that stands in the low 6 bits of its instruction, and so does a short advance.
+const cfa_offset_extended: u8 = 0x05
+const cfa_restore_extended: u8 = 0x06
+const packed_below = 64
 
 // What [common_entry] and [outermost] give.
 const entry_x64: [u8] = [1, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1B, 0x0C, 7, 8, 0x90, 1]
@@ -43,8 +86,8 @@ const entry_arm64: [u8] = [1, 'z', 'R', 0, 4, 0x78, 30, 1, 0x1B, 0x0C, 31, 0]
 const outermost_x64: [u8] = [0x07, 16]
 const outermost_arm64: [u8] = [0x07, 30]
 
-/// How many words a row of `.pdata` has: where a function begins and ends and what says how to unwind it on x86-64,
-/// and on ARM64 where it begins and what says the rest.
+/// How many words a row of `.pdata` has: where a function begins and ends and what says how to unwind it on x86-64, and
+/// on ARM64 where it begins and what says the rest.
 export positional fn row_words(chip: Chips.Chip) -> u32 {
   return match chip {
     x64 { 3 }
@@ -89,7 +132,7 @@ export positional fn windows(
   data: &Lists.List(u8),
   chains: &Lists.List(u32),
 ) -> bool {
-  let size = u32(min(length(piece.bytes), 0xFFFFFFF))
+  let size = u32(min(length(piece.bytes), most_code))
   match chip {
     x64 {
       Unwinding.describe(
@@ -114,24 +157,24 @@ positional fn put_codes(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Unwind
   let one = steps[from] else { return }
   let bytes = one.bytes
   // `stp x29, x30, [sp, #-bytes]!` takes the room and saves both at once (save_fplr_x).
-  if end >= from + 2 and one.does == .room and bytes >= 8 and bytes <= 512 {
-    r.push(&to, u8(0x80 | ((bytes / 8 - 1) & 0x3F)))
+  if end >= from + 2 and one.does == .room and bytes >= word_bytes and bytes <= most_fplr_x {
+    r.push(&to, u8(save_fplr_x | ((bytes / word_bytes - 1) & 0x3F)))
     return
   }
   if one.does == .room {
-    let units = bytes / 16
-    if bytes < 512 {
+    let units = bytes / frame_step
+    if bytes < alloc_s_below {
       r.push(&to, u8(units & 0x1F))
-    } else if bytes < 32768 {
-      r.push_all(&to, [u8(0xC0 | ((units >> 8) & 7)), u8(units & 0xFF)])
+    } else if bytes < alloc_m_below {
+      r.push_all(&to, [u8(alloc_m | ((units >> 8) & 7)), u8(units & 0xFF)])
     } else {
-      r.push_all(&to, [0xE0, u8((units >> 16) & 0xFF), u8((units >> 8) & 0xFF), u8(units & 0xFF)])
+      r.push_all(&to, [alloc_l, u8((units >> 16) & 0xFF), u8((units >> 8) & 0xFF), u8(units & 0xFF)])
     }
     return
   }
   if one.does == .saves {
     // save_fplr at [sp].
-    r.push(&to, 0x40)
+    r.push(&to, save_fplr)
     return
   }
   if one.does == .base {
@@ -142,15 +185,12 @@ positional fn put_codes(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Unwind
   // two of them.
   let register = u32(one.register)
   let vector = register >= vectors
-  let x = if vector then wrap(register - vectors - 8) & 7 else wrap(register - 19) & 15
-  let z = (bytes / 8) & 0x3F
+  let x = if vector then wrap(register - vectors - first_saved_d) & 7 else wrap(register - first_saved_x) & 15
+  let z = (bytes / word_bytes) & 0x3F
   let pair = end >= from + 2
-  let first: u32 = if vector then (if pair then 0xD8 else 0xDC) else (if pair then 0xC8 else 0xD0)
+  let first: u32 = if vector then (if pair then save_fregp else save_freg) else (if pair then save_regp else save_reg)
   r.push_all(&to, [u8((first | (x >> 2)) & 0xFF), u8((((x & 3) << 6) | z) & 0xFF)])
 }
-
-// The codes of one instruction each, so that they can be turned round.
-struct Code { at: u32 = 0 count: u32 = 0 }
 
 // Whether the change [c] only says that no frame stands from there on.
 positional fn ends_part(c: Unwinding.Change) -> bool { return c.from == c.at and c.stands == 0 and not c.ends }
@@ -169,14 +209,14 @@ positional fn windows_arm64(
   let count = length(changes)
   var at: u64 = 0
   var is_first = true
-  while at < count bound 4294967295 {
+  while at < count bound greatest(u32) {
     let one = changes[at] else { break }
     if ends_part(one) {
       at += 1
       continue
     }
     var end = at + 1
-    while end < count bound 4294967295 {
+    while end < count bound greatest(u32) {
       let next = changes[end] else { break }
       if ends_part(next) or next.part != one.part { break }
       end += 1
@@ -212,7 +252,7 @@ positional fn record(
   if size >= longest { return false }
   // The codes of the prologue in the order in which its instructions run, one for each, and those of the epilogue.
   let made = stack(Lists.List(u8))
-  let prologue = stack(Lists.List(Code))
+  let prologue = stack(Lists.List(Spans.Span))  // The codes of each instruction, so that they can be turned round.
   let epilogue = stack(Lists.List(u8))
   var stands: u32 = 0
   var done: u32 = begin
@@ -228,7 +268,7 @@ positional fn record(
         epilogue_at = c.from
         last = c.from
       }
-      for _ in 0..(sat(c.from - last)) / 4 { r.push(&epilogue, nop) }
+      for _ in 0..(sat(c.from - last)) / instruction_bytes { r.push(&epilogue, nop) }
       if now < stands { put_codes(&r, &epilogue, steps, now, stands) }
       last = c.at
       is_body = true
@@ -237,14 +277,14 @@ positional fn record(
       is_body = true
     } else if not is_body {
       // Each instruction in between does nothing that the unwinder has to undo.
-      for _ in 0..(sat(c.from - done)) / 4 {
-        r.push(&prologue, Code(at = made.count, count = 1))
+      for _ in 0..(sat(c.from - done)) / instruction_bytes {
+        r.push(&prologue, Spans.Span(at = made.count, count = 1))
         r.push(&made, nop)
       }
       if now > stands {
         let at = made.count
         put_codes(&r, &made, steps, stands, now)
-        r.push(&prologue, Code(at = at, count = sat(made.count - at)))
+        r.push(&prologue, Spans.between(at = at, end = made.count))
       }
       done = c.at
     }
@@ -254,7 +294,7 @@ positional fn record(
   let codes = stack(Lists.List(u8))
   for k in 0..prologue.count {
     let one = prologue.get(prologue.count - 1 - k) else { break }
-    for j in 0..one.count { r.push(&codes, made.get(one.at + j) else nop) }
+    for j in 0..one.count { r.push(&codes, one.get(made.used(), j) else nop) }
   }
   r.push(&codes, stop)
   let index = codes.count
@@ -262,19 +302,21 @@ positional fn record(
     r.push_all(&codes, epilogue.used())
     r.push(&codes, stop)
   }
-  while codes.count % 4 != 0 and not r.short bound 4 { r.push(&codes, nop) }
-  let words = codes.count / 4
+  while codes.count % code_word_bytes != 0 and not r.short bound code_word_bytes { r.push(&codes, nop) }
+  let words = codes.count / code_word_bytes
   let scopes: u32 = if has_epilogue then 1 else 0
-  if words > 255 or index >= 1024 { return false }
+  if words > most_words or index >= index_bound { return false }
   let info = sat(origin.data + data.count)
-  if words <= 31 {
-    Supplies.push_bytes(&r, &data, (size / 4) | (scopes << 22) | ((words & 31) << 27))
+  if words <= most_head_words {
+    Supplies.push_bytes(&r, &data, (size / instruction_bytes) | (scopes << 22) | ((words & 31) << 27))
   } else {
     // Both counts zero say that a second word has them.
-    Supplies.push_bytes(&r, &data, size / 4)
+    Supplies.push_bytes(&r, &data, size / instruction_bytes)
     Supplies.push_bytes(&r, &data, scopes | ((words & 0xFF) << 16))
   }
-  if has_epilogue { Supplies.push_bytes(&r, &data, (sat(epilogue_at - begin) / 4) | ((index & 1023) << 22)) }
+  if has_epilogue {
+    Supplies.push_bytes(&r, &data, (sat(epilogue_at - begin) / instruction_bytes) | ((index & 1023) << 22))
+  }
   r.push_all(&data, codes.used())
   let from = sat(origin.code + sat(offset + begin))
   r.push(&rows, Unwinding.Row(begin = from, end = sat(from + size), info = info))
@@ -287,30 +329,35 @@ positional fn record(
 export positional fn dwarf(chip: Chips.Chip, r: &Supplies.Supply, to: &Lists.List(u8), piece: &Linked.Piece) {
   match chip {
     x64 { Unwinding.tell(&r, &to, piece.steps, piece.changes) }
-    arm64 { dwarf_arm64(&r, &to, piece.steps, piece.changes, u32(min(length(piece.bytes), 0xFFFFFFF))) }
+    arm64 { dwarf_arm64(&r, &to, piece.steps, piece.changes, u32(min(length(piece.bytes), most_code))) }
   }
 }
 
 // DW_CFA_advance_loc and its longer forms, where code is counted in instructions of 4 bytes.
 positional fn advance(r: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
   if by == 0 { return }
-  if by < 64 {
-    r.push(&to, u8(by) | 0x40)
+  if by < packed_below {
+    r.push(&to, u8(by) | Unwinding.cfa_advance_loc)
     return
   }
   let bytes = stack([u8; 4])
   store(u32, bytes, by)
   let count: u32 = if by < 1 << 8 then 1 else if by < 1 << 16 then 2 else 4
-  r.push(&to, if count == 1 then 2 else if count == 2 then 3 else 4)
+  r.push(
+    &to,
+    if count == 1 then Unwinding.cfa_advance_loc1
+        else if count == 2 then Unwinding.cfa_advance_loc2
+        else Unwinding.cfa_advance_loc4,
+  )
   r.push_all(&to, bytes[0..count])
 }
 
 // DW_CFA_offset and DW_CFA_offset_extended: the register lies so many words of 8 bytes below the frame of the caller.
 positional fn put_saved(r: &Supplies.Supply, to: &Lists.List(u8), register: u32, words: u64) {
-  if register < 64 {
-    r.push(&to, 0x80 | u8(register & 63))
+  if register < packed_below {
+    r.push(&to, Unwinding.cfa_offset | u8(register & 63))
   } else {
-    r.push(&to, 0x05)
+    r.push(&to, cfa_offset_extended)
     r.push_leb(&to, register)
   }
   r.push_leb(&to, words)
@@ -318,10 +365,10 @@ positional fn put_saved(r: &Supplies.Supply, to: &Lists.List(u8), register: u32,
 
 // DW_CFA_restore and DW_CFA_restore_extended.
 positional fn put_restored(r: &Supplies.Supply, to: &Lists.List(u8), register: u32) {
-  if register < 64 {
-    r.push(&to, 0xC0 | u8(register & 63))
+  if register < packed_below {
+    r.push(&to, Unwinding.cfa_restore | u8(register & 63))
   } else {
-    r.push(&to, 0x06)
+    r.push(&to, cfa_restore_extended)
     r.push_leb(&to, register)
   }
 }
@@ -329,8 +376,7 @@ positional fn put_restored(r: &Supplies.Supply, to: &Lists.List(u8), register: u
 // Writes what doing the step [one] changes, or with [back] what undoing it does. The frame has [size] bytes.
 positional fn put_step(r: &Supplies.Supply, to: &Lists.List(u8), one: Unwinding.Step, size: u32, back: bool) {
   if one.does == .room {
-    // DW_CFA_def_cfa_offset
-    r.push(&to, 0x0E)
+    r.push(&to, Unwinding.cfa_def_cfa_offset)
     r.push_leb(&to, if back then 0 else size)
     return
   }
@@ -339,14 +385,13 @@ positional fn put_step(r: &Supplies.Supply, to: &Lists.List(u8), one: Unwinding.
       put_restored(&r, &to, fp)
       put_restored(&r, &to, lr)
     } else {
-      put_saved(&r, &to, fp, size / 8)
-      put_saved(&r, &to, lr, (sat(size - 8)) / 8)
+      put_saved(&r, &to, fp, size / word_bytes)
+      put_saved(&r, &to, lr, (sat(size - word_bytes)) / word_bytes)
     }
     return
   }
   if one.does == .base {
-    // DW_CFA_def_cfa_register
-    r.push_all(&to, [0x0D, u8(if back then sp else fp)])
+    r.push_all(&to, [Unwinding.cfa_def_cfa_register, u8(if back then sp else fp)])
     return
   }
   let number = u32(one.register)
@@ -354,7 +399,7 @@ positional fn put_step(r: &Supplies.Supply, to: &Lists.List(u8), one: Unwinding.
   if back {
     put_restored(&r, &to, register)
   } else {
-    put_saved(&r, &to, register, (sat(size - one.bytes)) / 8)
+    put_saved(&r, &to, register, (sat(size - one.bytes)) / word_bytes)
   }
 }
 
@@ -374,10 +419,9 @@ positional fn dwarf_arm64(
     let now = u32(c.stands)
     // What stands behind a return runs with the whole frame, unless it says that nothing stands there.
     if remembers and c.from > behind and not c.ends {
-      advance(&r, &to, (sat(behind - last)) / 4)
+      advance(&r, &to, (sat(behind - last)) / instruction_bytes)
       last = behind
-      // DW_CFA_restore_state
-      r.push(&to, 0x0B)
+      r.push(&to, Unwinding.cfa_restore_state)
       remembers = false
     }
     if ends_part(c) {
@@ -388,12 +432,11 @@ positional fn dwarf_arm64(
     let own = Unwinding.steps_of(steps, part)
     let size = first(for one in own where one.does == .room { one.bytes }) else 0
     if now != stands {
-      advance(&r, &to, (sat(c.at - last)) / 4)
+      advance(&r, &to, (sat(c.at - last)) / instruction_bytes)
       last = c.at
     }
     if now < stands and c.ends and not remembers {
-      // DW_CFA_remember_state
-      r.push(&to, 0x0A)
+      r.push(&to, Unwinding.cfa_remember_state)
       remembers = true
     }
     if now > stands {
@@ -404,11 +447,11 @@ positional fn dwarf_arm64(
         put_step(&r, &to, own[k] else Unwinding.Step(), size, true)
       }
     }
-    if c.ends { behind = sat(c.at + 4) }
+    if c.ends { behind = sat(c.at + instruction_bytes) }
     stands = now
   }
   if remembers and behind < code {
-    advance(&r, &to, (sat(behind - last)) / 4)
-    r.push(&to, 0x0B)
+    advance(&r, &to, (sat(behind - last)) / instruction_bytes)
+    r.push(&to, Unwinding.cfa_restore_state)
   }
 }

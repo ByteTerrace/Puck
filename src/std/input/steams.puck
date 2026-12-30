@@ -60,6 +60,20 @@ const left_press: u8 = 52
 const right_press: u8 = 53
 const watchdog: u8 = 71
 
+// What the one of 2015 and a Deck begin a report with, a zero behind it, and the kinds of report that follow: of the
+// controls of the one of 2015, of who comes and goes, of its battery, and of the controls of a Deck.
+const report_version: u8 = 1
+const first_state: u8 = 1
+const first_comings: u8 = 3
+const first_power: u8 = 4
+const deck_state: u8 = 9
+// How many bytes of a report are read: of the battery, and of the controls of the one of 2015, of 2026 and of a Deck.
+const power_bytes = 15
+const state_bytes = 40
+const second_bytes = 46
+const deck_bytes = 60
+// In a command so many bytes stand before those that follow: the number of the report, the command and their count.
+const command_head = 3
 // The most reports between two that are told as a time, for a number that jumps.
 const most_steps: u32 = 1000
 // A report that it is told has so many bytes, and a command has room for so many behind its length.
@@ -71,6 +85,14 @@ const pull_ends = 201
 // Up to here a trigger of the later ones rests, of [Controls.full].
 const later_rests_to = 256
 const second = 1000000000   // Nanoseconds.
+// Bits of the buttons that are no button of a gamepad, in the reports of the one of 2015 and of a Deck.
+const stick_pressed = 1 << 17
+const pad_pressed = 1 << 18
+const left_touched = 1 << 19
+const right_touched = 1 << 20
+const takes_turns_bit = 1 << 23
+// The buttons of Steam and of its quick menu on a Deck.
+const menu_buttons: u64 = (1 << 13) | (1 << 50)
 const sensor_time: u64 = 4 * second   // The Deck is asked for its sensors no sooner than that.
 
 positional struct Bit { nth: u8 button: Gamepads.Buttons }
@@ -125,22 +147,22 @@ const has_touchpad: u32 = 1   // The left touchpad was touched, and is told in t
 /// Takes one report. Returns whether it told what the controls do. Reports begin with a version, and some systems put
 /// the number of the report before it.
 export positional fn hear_first(d: &GamepadReports.Device, ring: &Devices.Ring, bytes: [u8], time: u32) -> bool {
-  let at: u64 = if length(bytes) >= 2 and bytes[0] == 1 and bytes[1] == 0 then 0 else 1
+  let at: u64 = if length(bytes) >= 2 and bytes[0] == report_version and bytes[1] == 0 then 0 else 1
   let b = bytes[at..] else ""
-  if length(b) < 5 or b[0] != 1 or b[1] != 0 { return false }
-  if b[2] == 3 {
+  if length(b) < 5 or b[0] != report_version or b[1] != 0 { return false }
+  if b[2] == first_comings {
     // A receiver tells who comes and goes.
-    if b[3] >= 1 { d.comes_and_goes(b[4] != 1) }
+    if b[3] >= 1 { d.comes_and_goes(b[4] != is_gone) }
     return false
   }
-  if b[2] == 4 {
-    if not d.has_state or length(b) < 15 { return false }
+  if b[2] == first_power {
+    if not d.has_state or length(b) < power_bytes { return false }
     d.now.power = .battery
     d.now.charge = min(b[14], 100)
     d.teller.tell(&ring, d.now, time)
     return true
   }
-  if b[2] != 1 or length(b) < 40 { return false }
+  if b[2] != first_state or length(b) < state_bytes { return false }
   let raw = u32(b[8]) | (u32(b[9]) << 8) | (u32(b[10]) << 16)
   let packet = load(u32, b[4..8])
   let steps = if d.has_packet then wrap(packet - d.packet) else 0
@@ -149,8 +171,8 @@ export positional fn hear_first(d: &GamepadReports.Device, ring: &Devices.Ring, 
   let at_time = d.stamp(min(steps, most_steps) * d.period, time)
   var all = buttons_of(raw)
   // The left touchpad and the stick share a place, and take turns while both are used. Each keeps what it had then.
-  let is_touched = raw & (1 << 19) != 0
-  let takes_turns = raw & (1 << 23) != 0
+  let is_touched = raw & left_touched != 0
+  let takes_turns = raw & takes_turns_bit != 0
   let shared = b[16..20]
   if is_touched {
     d.now.touch_left = finger(shared, PlayerDevices.whole)
@@ -164,15 +186,15 @@ export positional fn hear_first(d: &GamepadReports.Device, ring: &Devices.Ring, 
     }
   }
   // Older firmware says that the stick is pressed where nobody touches the touchpad.
-  if raw & (1 << 17) != 0 { all = all | (if is_touched or takes_turns then .touchpad_left else .left_stick) }
-  if raw & (1 << 18) != 0 { all = all | .touchpad }
-  let has_right = raw & (1 << 20) != 0
+  if raw & stick_pressed != 0 { all = all | (if is_touched or takes_turns then .touchpad_left else .left_stick) }
+  if raw & pad_pressed != 0 { all = all | .touchpad }
+  let has_right = raw & right_touched != 0
   d.now.touch = if has_right then finger(b[20..24], PlayerDevices.whole) else GamepadReports.Touch()
   // Its right touchpad is the right stick that it has not.
   d.now.right = if has_right then stick(b[20..24]) else 0
   d.now.buttons = all
-  d.now.left_trigger = GamepadReports.pulled(b[11], rests_to, pull_ends)
-  d.now.right_trigger = GamepadReports.pulled(b[12], rests_to, pull_ends)
+  d.now.left_trigger = GamepadReports.pulled(value = b[11], low = rests_to, high = pull_ends)
+  d.now.right_trigger = GamepadReports.pulled(value = b[12], low = rests_to, high = pull_ends)
   d.teller.tell(&ring, d.now, at_time)
   if steps == 0 { return true }
   let rate: fixed64x3 in -16..=16 = (turn(load(i16, b[34..36])), turn(load(i16, b[38..40])), turn(load(i16, b[36..38])))
@@ -200,12 +222,20 @@ const tells_power: u8 = 0x43
 const tells_all: u8 = 0x42
 const tells_all_too: u8 = 0x45
 const tells_short: u8 = 0x47
+// What is told of who comes and goes: that it has gone, and up to which number that it is here.
+const is_gone: u8 = 1
+const most_here: u8 = 3
+// Its bits for a finger on a touchpad.
+const second_right_touched = 1 << 21
+const second_left_touched = 1 << 25
+// Microseconds of each step of its clock of 16 bits.
+const short_tick = 32
 
 /// Takes one report. Returns whether it told what the controls do.
 export positional fn hear_second(d: &GamepadReports.Device, ring: &Devices.Ring, b: [u8], time: u32) -> bool {
   if length(b) < 2 { return false }
   if b[0] == tells_place or b[0] == tells_place_too {
-    if b[1] == 1 { d.comes_and_goes(false) } else if b[1] <= 3 and b[1] != 0 { d.comes_and_goes(true) }
+    if b[1] == is_gone { d.comes_and_goes(false) } else if b[1] <= most_here and b[1] != 0 { d.comes_and_goes(true) }
     return false
   }
   if b[0] == tells_power {
@@ -217,23 +247,23 @@ export positional fn hear_second(d: &GamepadReports.Device, ring: &Devices.Ring,
   }
   // One of the three has a clock of 16 bits, and one more before its touchpads.
   let is_short = b[0] == tells_short
-  if (b[0] != tells_all and b[0] != tells_all_too and not is_short) or length(b) < 46 { return false }
+  if (b[0] != tells_all and b[0] != tells_all_too and not is_short) or length(b) < second_bytes { return false }
   let raw = load(u32, b[2..6])
   var all: Gamepads.Buttons = .none
   for it in triton_bits { if (raw >> it.nth) & 1 != 0 { all = all | it.button } }
   d.now.buttons = all
-  d.now.left_trigger = GamepadReports.pulled(load(u16, b[6..8]), later_rests_to, Controls.full)
-  d.now.right_trigger = GamepadReports.pulled(load(u16, b[8..10]), later_rests_to, Controls.full)
+  d.now.left_trigger = GamepadReports.pulled(value = load(u16, b[6..8]), low = later_rests_to, high = Controls.full)
+  d.now.right_trigger = GamepadReports.pulled(value = load(u16, b[8..10]), low = later_rests_to, high = Controls.full)
   d.now.left = stick(b[10..14])
   d.now.right = stick(b[14..18])
   let shift: u64 in 0..=2 = if is_short then 2 else 0
-  d.now.touch_left = if raw & (1 << 25) != 0 then finger(b[18 + shift..][0..4], force(b[22 + shift..][0..2]))
+  d.now.touch_left = if raw & second_left_touched != 0 then finger(b[18 + shift..][0..4], force(b[22 + shift..][0..2]))
       else GamepadReports.Touch()
-  d.now.touch = if raw & (1 << 21) != 0 then finger(b[24 + shift..][0..4], force(b[28 + shift..][0..2]))
+  d.now.touch = if raw & second_right_touched != 0 then finger(b[24 + shift..][0..4], force(b[28 + shift..][0..2]))
       else GamepadReports.Touch()
   let clock = if is_short then u32(load(u16, b[32..34])) else load(u32, b[30..34])
   let passed = if not d.has_clock then 0u32
-      else if is_short then (wrap(clock - d.clock) & greatest(u16)) * 32
+      else if is_short then (wrap(clock - d.clock) & greatest(u16)) * short_tick
       else wrap(clock - d.clock)
   let step = min(passed, Controls.second)
   d.clock = clock
@@ -265,8 +295,8 @@ export positional fn hear_deck(
   time: u32,
   now: u64,
 ) -> bool {
-  let b = if length(bytes) > 60 and bytes[0] == 0 then bytes[1..] else bytes
-  if length(b) < 60 or b[0] != 1 or b[1] != 0 or b[2] != 9 { return false }
+  let b = if length(bytes) > deck_bytes and bytes[0] == 0 then bytes[1..] else bytes
+  if length(b) < deck_bytes or b[0] != report_version or b[1] != 0 or b[2] != deck_state { return false }
   let packet = load(u32, b[4..8])
   let steps = if d.has_packet then wrap(packet - d.packet) else 0
   let is_new = steps != 0 or not d.has_packet
@@ -278,19 +308,23 @@ export positional fn hear_deck(
     var all = buttons_of(u32(raw & greatest(u32)))
     for it in deck_bits { if (raw >> it.nth) & 1 != 0 { all = all | it.button } }
     d.now.buttons = all
-    d.now.left_trigger = GamepadReports.pulled(load(u16, b[44..46]), later_rests_to, Controls.full)
-    d.now.right_trigger = GamepadReports.pulled(load(u16, b[46..48]), later_rests_to, Controls.full)
+    d.now.left_trigger = GamepadReports.pulled(value = load(u16, b[44..46]), low = later_rests_to, high = Controls.full)
+    d.now.right_trigger = GamepadReports.pulled(
+      value = load(u16, b[46..48]),
+      low = later_rests_to,
+      high = Controls.full,
+    )
     d.now.left = stick(b[48..52])
     d.now.right = stick(b[52..56])
-    d.now.touch_left = if raw & (1 << 19) != 0 then finger(b[16..20], force(b[56..58])) else GamepadReports.Touch()
-    d.now.touch = if raw & (1 << 20) != 0 then finger(b[20..24], force(b[58..60])) else GamepadReports.Touch()
+    d.now.touch_left = if raw & left_touched != 0 then finger(b[16..20], force(b[56..58])) else GamepadReports.Touch()
+    d.now.touch = if raw & right_touched != 0 then finger(b[20..24], force(b[58..60])) else GamepadReports.Touch()
     d.teller.tell(&ring, d.now, at)
   }
   if not is_new { return true }
   // Six zeros are sensors that are off, for one that runs always feels gravity. They are asked for at once and then every
   // four seconds, and not while a menu of Steam is open.
   let is_off = load(u64, b[24..32]) == 0 and load(u32, b[32..36]) == 0
-  let is_menu = raw & ((1 << 13) | (1 << 50)) != 0
+  let is_menu = raw & menu_buttons != 0
   if is_off {
     if now >= d.due and not (d.scope == .shared and is_menu) { d.flags = d.flags | asks_motion }
     return true
@@ -319,7 +353,7 @@ positional fn command(
   out[0] = if is_second then 1 else 0
   out[1] = what
   out[2] = u8(min(length(more), most_more))
-  for i in 0..min(length(more), most_more) { out[3 + i] = more[i] }
+  for i in 0..min(length(more), most_more) { out[command_head + i] = more[i] }
   // The number of the report counts for the later ones, and stands in front of 64 bytes for the others.
   return .set(if is_second then report_bytes else report_bytes + 1)
 }
@@ -338,6 +372,14 @@ const train = 60000
 const right_is_next: u8 = 0x80
 // Both bytes of a strength of 16 bits are that of 8.
 const twice_the_byte = 257
+// The steps of the beginning, after which there is no more to say.
+const last_step = 4
+// [GamepadReports.Device.tries] of the one of 2015 once its lamp has been told.
+const lamp_told: u8 = 2
+// So often the motors are still told after they rest, as a report can be lost.
+const stops_told: u8 = 3
+// How far a tone that grows louder and softer goes, in percent.
+const full_depth: u8 = 100
 
 /// Says what the controller is to be told next.
 export positional fn wants(
@@ -353,14 +395,14 @@ export positional fn wants(
     d.due = wrap(now + sensor_time)
     return command(&d, &out, settings, [sensors, all_of_them, 0])
   }
-  if d.scope == .all and d.step < 4 {
+  if d.scope == .all and d.step < last_step {
     if now < d.due { return .nothing }
     d.step += 1
     match d.step {
       1 { return command(&d, &out, clear_keys, []) }
       2 {
         // Only the first one has more to say in the beginning.
-        if d.family != .steam { d.step = 4 }
+        if d.family != .steam { d.step = last_step }
         d.due = if is_deck then wrap(now + second) else 0
         if is_deck {
           // A press that no thumb has keeps the touchpads from clicking by themselves.
@@ -408,9 +450,9 @@ export positional fn wants(
   let is_due = d.stale or ((shakes or d.ends != 0) and wrap(now - d.wrote) >= again)
   let least: u64 = if is_deck then deck_write_time else write_time
   if not is_due or wrap(now - d.wrote) < least { return .nothing }
-  if d.family == .steam and d.stale and d.tries != 2 {
+  if d.family == .steam and d.stale and d.tries != lamp_told {
     // Its lamp first, and then the touchpads, one after the other.
-    d.tries = 2
+    d.tries = lamp_told
     return command(&d, &out, settings, [lamp, u8(GamepadReports.brightness(d.haptics.light) * 100 / greatest(u8)), 0])
   }
   if d.family == .steam {
@@ -424,14 +466,14 @@ export positional fn wants(
     if is_left {
       d.ends = d.ends | right_is_next
     } else {
-      d.ends = if shakes then 3 else sat((d.ends & (right_is_next - 1)) - 1)
+      d.ends = if shakes then stops_told else sat((d.ends & (right_is_next - 1)) - 1)
       d.stale = false
       d.tries = 0
       d.wrote = now
     }
     return pulses(&d, &out, if is_left then 1 else 0, u16(on), u16(period - on), u16(count), 0)
   }
-  d.ends = if shakes then 3 else sat(d.ends - 1)
+  d.ends = if shakes then stops_told else sat(d.ends - 1)
   d.stale = false
   d.wrote = now
   let low = u16(d.haptics.low) * twice_the_byte
@@ -498,7 +540,7 @@ positional fn taps(d: &GamepadReports.Device, out: &[u8; GamepadReports.report_m
         store(u16, &out[3..5], tap.first)
         store(u16, &out[5..7], tap.count)
         store(u16, &out[7..9], tap.second)
-        out[9] = if tap.second == 0 then 0 else 100
+        out[9] = if tap.second == 0 then 0 else full_depth
       }
       sweep {
         out[0] = plays_sweep
@@ -518,16 +560,19 @@ positional fn taps(d: &GamepadReports.Device, out: &[u8; GamepadReports.report_m
   return none
 }
 
+// Each attribute is a tag of one byte and a value of four. The tag of the microseconds between two reports.
+const attribute_bytes = 5
+const tells_period: u8 = 11
+
 /// Takes the attributes that the controller of 2015 was asked for: a tag of one byte and a value of four for each.
 export positional fn answer(d: &GamepadReports.Device, bytes: [u8]) {
-  if length(bytes) < 3 or bytes[1] != attributes { return }
-  let all = bytes[3..] else { return }
-  for k in 0u64..12 {
-    if k * 5 + 5 > bytes[2] { return }
-    let one = all[k * 5..][0..5] else { return }
+  if length(bytes) < command_head or bytes[1] != attributes { return }
+  let all = bytes[command_head..] else { return }
+  for k in 0u64..most_more / attribute_bytes {
+    if k * attribute_bytes + attribute_bytes > bytes[2] { return }
+    let one = all[k * attribute_bytes..][0..attribute_bytes] else { return }
     let value = load(u32, one[1..5])
-    // Microseconds between two reports.
-    if one[0] == 11 and value > 0 and value < GamepadReports.longest_period { d.period = value }
+    if one[0] == tells_period and value > 0 and value < GamepadReports.longest_period { d.period = value }
   }
 }
 

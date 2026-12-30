@@ -1,0 +1,51 @@
+/// A function reads and gives back what lies over two views or three from its parameter. Where the caller took the one
+/// from elsewhere than what the other gives back, it is there still. The other side is
+/// `cases/refused/E019-over-views-of-a-caller.puck`.
+module OverViewsOfACaller
+import Arenas
+
+struct Shelf { a: Arenas.Arena text: [u8] rows: &[[u8]] }
+struct Hall { all: &[Shelf] }
+struct Yard { halls: &[Hall] }
+
+fn text_of_yard(y: &Yard) -> u8 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.text
+  there.a.reset(0)
+  return name[0] else 0
+}
+fn row_of_yard(y: &Yard) -> u8 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.rows[0] else ""
+  there.a.reset(0)
+  return name[0] else 0
+}
+fn given(y: &Yard) -> [u8] {
+  let h = &y.halls[0] else { return "" }
+  let there = &h.all[0] else { return "" }
+  return there.text
+}
+
+example {
+  let b = stack(Arenas.Arena)
+  b.over(stack([u8; 64]))
+  let first = alloc([u8; 4], &b.source) else { return }
+  first[0] = 5
+  let rows = stack([[u8]; 1])
+  rows[0] = first
+  let shelves = stack([Shelf; 1])
+  shelves[0].a.over(stack([u8; 64]))
+  shelves[0].text = first
+  shelves[0].rows = rows
+  let halls = stack([Hall; 1])
+  halls[0].all = shelves
+  let yard = stack(Yard)
+  yard.halls = halls
+  text_of_yard(y = &yard) == 5
+  row_of_yard(y = &yard) == 5
+  let name = given(y = &yard)
+  shelves[0].a.reset(0)
+  (name[0] else 0) == 5
+}

@@ -47,6 +47,10 @@ export positional fn at_level(i: &Domains.Inputs, one: Domains.Item, level: u32,
   return if Domains.holds(one, n) then n else if end == 4 and one.span > 0 then wrap(high - 1) else high
 }
 
+// A number between two units is drawn in so many steps to a unit, and at most so many steps to each side of zero.
+const steps_per_unit = 64
+const steps_aside = 256
+
 /// A number that [one] can be.
 export positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dice, one: Domains.Item) -> u256 {
   if one.closed { return Domains.known(&i, one, next(&d, one.known.count)) }
@@ -71,12 +75,12 @@ export positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dice, one
       n = (n << 64) | word
     }
   } else if how == 4 {
-    let steps = next(&d, 512)
-    let part = u256(if steps >= 256 then sat(steps - 256) else sat(256 - steps))
-    let size: u256 = wrap(part * u) / 64
-    n = if steps >= 256 then size else wrap(0u256 - size)
+    let steps = next(&d, 2 * steps_aside)
+    let part = u256(if steps >= steps_aside then (steps - steps_aside) else (steps_aside - steps))
+    let size: u256 = wrap(part * u) / steps_per_unit
+    n = if steps >= steps_aside then size else wrap(0u256 - size)
   } else {
-    let size = wide(&d) >> min(sat(256 - width) + next(&d, width), 255)
+    let size = wide(&d) >> min((256 - width) + next(&d, width), 255)
     n = if next(&d, 2) == 0 then size else wrap(0u256 - size)
   }
   let made = Domains.within(one, n)

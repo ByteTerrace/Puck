@@ -1,0 +1,190 @@
+/// Types, versions and constants that the checker works out by itself. Each module is a program of its own.
+module Structs
+fn keep(x: T) -> u8 where T in any { return 1 }
+struct S1 { a: u8 }
+struct S2 { a: S1 }
+struct S3 { a: S2 }
+struct S4 { a: S3 }
+struct S5 { a: S4 }
+struct S6 { a: S5 }
+struct S7 { a: S6 }
+struct S8 { a: S7 }
+struct S9 { a: S8 }
+struct S10 { a: S9 }
+struct S11 { a: S10 }
+struct S12 { a: S11 }
+struct S13 { a: S12 }
+struct S14 { a: S13 }
+struct S15 { a: S14 }
+struct S16 { a: S15 }
+struct S17 { a: S16 }
+struct S18 { a: S17 }
+struct S19 { a: S18 }
+struct S20 { a: S19 }
+struct S21 { a: S20 }
+struct S22 { a: S21 }
+struct S23 { a: S22 }
+struct S24 { a: S23 }
+struct S25 { a: S24 }
+struct S26 { a: S25 }
+struct S27 { a: S26 }
+struct S28 { a: S27 }
+struct S29 { a: S28 }
+struct S30 { a: S29 }
+struct S31 { a: S30 }
+struct S32 { a: S31 }
+struct S33 { a: S32 }
+struct S34 { a: S33 }
+struct S35 { a: S34 }
+struct S36 { a: S35 }
+struct S37 { a: S36 }
+struct S38 { a: S37 }
+struct S39 { a: S38 }
+struct S40 { a: S39 }
+struct S41 { a: S40 }
+struct S42 { a: S41 }
+struct S43 { a: S42 }
+struct S44 { a: S43 }
+struct S45 { a: S44 }
+struct S46 { a: S45 }
+struct S47 { a: S46 }
+struct S48 { a: S47 }
+struct S49 { a: S48 }
+struct S50 { a: S49 }
+struct S51 { a: S50 }
+struct S52 { a: S51 }
+struct S53 { a: S52 }
+struct S54 { a: S53 }
+struct S55 { a: S54 }
+struct S56 { a: S55 }
+struct S57 { a: S56 }
+struct S58 { a: S57 }
+struct S59 { a: S58 }
+struct S60 { a: S59 }
+struct S61 { a: S60 }
+struct S62 { a: S61 }
+struct S63 { a: S62 }
+fn through(p: S63) -> u8 { return keep(x = p) }
+
+module Seen
+struct A {
+  a: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[u8; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]
+}
+fn count(p: [A]) -> u64 { return length(p) }
+property(p: [A]) { count(p = p) == length(p) }
+
+raw module OtherWidths
+fn f(a: T, b: T) -> T where T in integer { return min(a, b) }
+export fn g(x: u32, y: u8) -> u32 { return f(a = x, b = y) }
+
+module Turned
+fn m(x: u64, y: u32) -> u64 { return extract(x, y) }
+
+module Arms
+enum Key { up down(u32) left(u32) }
+fn two(key: Key) -> u32 { return match key { up { 1 } down, left(x) { 3 } } }
+
+module SumInAFactor
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+fn f(x: float32) -> float32 { return x * (half(x = 0.5) + x) }
+
+module Beside
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+fn f(x: float32) -> bool { return x > half(x = 0.5) }
+
+module Factor
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+fn f(x: float32) -> float32 { return x * half(x = 0.5) }
+
+module CountsByName
+fn both(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return a + b }
+struct G { of: [u8; both(b = N, a = 1)] all: [u8; N] } where N in 1..=9
+
+module CountsInOrder
+fn both(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return a + b }
+struct F { of: [u8; both(N, 1)] all: [u8; N] } where N in 1..=9
+
+module LanesByConstant
+const most: u32 = 3
+struct Box { v: fixed64xN } where N in 1..=4
+fn one(b: Box(most)) -> fixed64 { return b.v.x }
+
+module BesideAny
+fn f(a: T, b: u32xN) -> u32 where T in any, N in 2..=3 { return 1 }
+
+module Table
+const t: [u32; 3] = [1, 2, 3]
+fn f(n: u32) -> u32 where n <= t[1] { return n }
+
+module Capacity
+struct Rows { of: [u8; N] } where N in 2..=64
+fn last(r: Rows(N)) -> u32 in 0..N? where N in 2..=64 {
+  var best: u32 in 0..N? = none
+  for i in 0..N { if r.of[i] != 0 { best = i } }
+  return best
+}
+
+module Lines
+fn same_of(x: T) -> T where T in any { return x }
+identity(x: T) {
+  same_of(x = same_of(x = x)) => x
+}
+
+module BesideTruncated
+fn f(n: i256, limit: u32) -> bool { return limit < wrap(u16(n)) }
+
+module Constants24
+const w: [u32] = [3, 4]
+const t: [u8; 2] = [for i in 0..2 { "abc"[i] }]
+fn f() -> u8 { return t[1] }
+
+module Constants22
+const t: [u32] = [1, 2, 3]
+const n: bool = t == t
+fn f() -> bool { return n }
+
+module Constants21
+struct S { x: [u32; 3] y: float32 }
+fn g() -> u32 { let s = stack(S) return s.x[1] }
+const n: u32 = g()
+fn f() -> u32 { return n }
+
+module Constants20
+const n: u8 = "abc"[1]
+fn f() -> u8 { return n }
+
+module TakesAFunction
+const rules: [fn(do: fn(n: u32)); 1] = [each]
+fn each(do: fn(n: u32)) { do(n = 1) }
+
+module OpenInRoom
+fn open(x: T) -> bool where T in any {
+  let s = stack([x])
+  return s[0] == x
+}
+example { open(x = 3u32) }
+
+raw module AddressOrNone
+fn c(of: ptr?) -> bool { return true }
+
+raw module SizeOfAValue
+struct Seat { a: u32 = 0 }
+fn e(s: Seat) -> u64 { return size(s) }
+
+module Keys
+export state { n: u32 in 0..=9 = 0 }
+export fn next(own: &State) -> u32 { return own.n }
+
+module LedByAState
+import Keys
+fn next(keys: &Keys.State) -> u32 { return keys.next() }
+
+module HandedAState
+import Keys
+fn next(keys: &Keys.State) -> u32 { return Keys.next(own = &keys) }

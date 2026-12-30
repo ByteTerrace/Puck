@@ -13,6 +13,12 @@ import Vk
 /// Sentinel slot index indicating no swapchain.
 export const none: u32 = greatest(u32)
 const most_images: u32 = 8
+// The width of a surface that takes the extent of the swapchain, and the extent that it gets then.
+const own_extent: u32 = greatest(u32)
+const default_width = 640
+const default_height = 360
+// How long (ns) one wait for the other thread lasts.
+const gate_wait: u64 = 2000000
 
 /// Occupancy state of one swapchain slot.
 export enum State: u32 { free = 0 live = 1 retiring = 2 }
@@ -85,7 +91,8 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   }
   if result != .success { return s.retry(forced) }
   // A surface without an extent of its own accepts the swapchain's (defaults to 640x360).
-  let extent = if said.currentExtent.width != 0xFFFFFFFF then said.currentExtent else Vk.Extent2D(640, 360)
+  let extent = if said.currentExtent.width != own_extent then said.currentExtent
+      else Vk.Extent2D(default_width, default_height)
   if extent.width == 0 or extent.height == 0 { return s.retry(forced) }
   let prior = &s.chains[before & 3]
   if before != none and not forced and prior.width == extent.width and prior.height == extent.height { return none }
@@ -259,7 +266,7 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 // During a handover the frame thread cannot acquire or present until Turn.frame is restored, even after a timeout.
 // Retiring finished chains before building prevents resize storms from exhausting all four slots without a gap.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
-  let _ = host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
+  let _ = host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = gate_wait)
   let asked = atomic_exchange(Ask, address(s.go), .nothing)
   retire(host = host, d = &d, s = &s, handed = asked != .nothing)
   if asked == .nothing { return }
@@ -288,7 +295,7 @@ fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
 // Acquires the gate for destruction immediately or waits up to 2 ms for the frame thread to exit.
 fn take_gate(host: Host, s: &Block) -> bool {
   if atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open { return true }
-  let _ = host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = 2000000)
+  let _ = host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = gate_wait)
   return atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open
 }
 
@@ -304,7 +311,7 @@ export fn open_gate(host: Host, s: &Block) {
 export fn enter_frame(host: Host, s: &Block) -> bool {
   for i in 0..50 {
     if atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .framing) == .open { return true }
-    let _ = host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = 2000000)
+    let _ = host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = gate_wait)
   }
   return false
 }

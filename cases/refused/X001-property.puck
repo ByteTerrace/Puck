@@ -1,6 +1,6 @@
 module Asked
 fn f(x: u32) -> u32 { return x }
 example {
-  // says X001 placeholder
+  // says X001
   property(x = 1)
 }

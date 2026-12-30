@@ -1,0 +1,84 @@
+// Beside `cases/grown-through-a-block.puck`: here a view from before the list grew is used.
+module GrownThroughABlockRefused
+import Arenas
+import Buffers
+import Growable
+import Lists
+import Memory
+
+fn add_if(list: &Lists.List(u32), wanted: fn() -> bool, from: &Memory.Source) -> bool {
+  if not wanted() { return false }
+  return Growable.push(to = &list, item = 2, from = &from)
+}
+
+fn kept_from_before(a: &Arenas.Arena) -> u32 {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
+  let list = stack(Lists.List(u32))
+  let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
+  let view = list.used()
+  let _ = add_if(list = &list, wanted = () { true }, from = &buffer.source)
+  return view[0] else 0  // says E019
+}
+
+fn kept_by_the_block(a: &Arenas.Arena) -> u32 {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
+  let list = stack(Lists.List(u32))
+  let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
+  var kept: [u32] = []
+  let _ = add_if(
+    list = &list,
+    wanted = () {
+      kept = list.used()
+      true
+    },
+    from = &buffer.source,
+  )
+  return kept[0] else 0  // says E019
+}
+
+// The list grows ahead of the run, or ahead of the next one.
+fn grown_ahead(list: &Lists.List(u32), seen: fn(), from: &Memory.Source) {
+  let _ = Growable.push(to = &list, item = 2, from = &from)
+  seen()
+}
+fn read_behind_the_growth(a: &Arenas.Arena) -> u32 {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
+  let list = stack(Lists.List(u32))
+  let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
+  let view = list.used()
+  var n: u32 = 0
+  grown_ahead(
+    list = &list,
+    seen = () {
+      n = view[0] else 0  // says E019
+    },
+    from = &buffer.source,
+  )
+  return n
+}
+
+fn grown_between(list: &Lists.List(u32), seen: fn(), from: &Memory.Source) {
+  for k in 0..3u32 {
+    seen()
+    let _ = Growable.push(to = &list, item = k, from = &from)
+  }
+}
+fn read_in_a_later_run(a: &Arenas.Arena) -> u32 {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
+  let list = stack(Lists.List(u32))
+  let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
+  let view = list.used()
+  var n: u32 = 0
+  grown_between(
+    list = &list,
+    seen = () {
+      n = view[0] else 0  // says E019
+    },
+    from = &buffer.source,
+  )
+  return n
+}

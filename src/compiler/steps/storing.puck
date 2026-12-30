@@ -2,14 +2,13 @@
 /// out, 16 bytes at a time, and what is longer or not known is a loop, which the passes make wide.
 module Storing
 import Bounds
-import Core
 import Edges
 import Kinds
 import Lists
 import Lowered
 import Modules
 import Pir
-import Tables
+import ConstantTables
 import Types
 import Views
 
@@ -17,6 +16,13 @@ import Views
 const most_plain: u64 = 256
 
 const block: u32 = 16
+// More pieces than [most_plain] bytes are ever cut into.
+const most_pieces: u32 = 300
+// The most turns of a walk through the parts of a type.
+const most_walked = 1 << 20
+// The most numbers that a run of bytes is read as, and the bytes of each in it.
+const most_numbers = 1 << 20
+const number_bytes: u32 = 32
 
 /// Copies [bytes] bytes from [from] to [to]. The two are one place or have nothing in common.
 export positional fn copies(l: &Lowered.Lowered, to: Lowered.Place, from: Lowered.Place, bytes: u32) {
@@ -56,7 +62,7 @@ export positional fn clears(l: &Lowered.Lowered, to: Lowered.Place, bytes: u32) 
 positional fn pieces(l: &Lowered.Lowered, bytes: u32, do: fn(type: Pir.Type, at: u32)) {
   var at: u32 = 0
   let _ = l.region
-  while at < bytes bound 300 {
+  while at < bytes bound most_pieces {
     let left = bytes - at
     let size: u32 = if left >= 16 then 16
         else if left >= 8 then 8
@@ -66,7 +72,7 @@ positional fn pieces(l: &Lowered.Lowered, bytes: u32, do: fn(type: Pir.Type, at:
     let type = if size == 16 then Pir.vector(kind = .u32, lanes = 4)
         else Pir.single(kind = if size == 8 then .u64 else if size == 4 then .u32 else if size == 2 then .u16 else .u8)
     do(type = type, at = at)
-    at = sat(at + size)
+    at = (at + size)
   }
 }
 
@@ -76,23 +82,35 @@ export positional fn step(l: &Lowered.Lowered, from: Lowered.Place, k: u32, byte
   return Lowered.Place(base = made, at = from.at)
 }
 
-/// A loop whose turn is written: its step, the number of the turn, and the region around it.
-export struct Turning { row: u32 = 0 k: u32 = 0 around: u32 = 0 }
+/// A loop whose turn is written: its step, the number of the turn, the number of turns and the region around it.
+export struct Turning { row: u32 = 0 k: u32 = 0 count: u32 = 0 around: u32 = 0 }
 
 /// Begins a loop of [count] turns, one at least, and writes into it until [ends].
 export positional fn begin(l: &Lowered.Lowered, count: u32) -> Turning {
-  let row = l.put(Pir.Step(op = .loop, traits = .indexed, number = count), [])
+  return counted(&l, l.constant(Pir.single(kind = .u32), u128(count)), count)
+}
+
+// Begins a loop that goes from 0 up to the number [count], which is not 0 and at most [most]. It carries its number and
+// asks for another turn below [count], as a `for` of a source does. So what takes such a loop takes this one too:
+// `Lanewise` has it in lanes on a processor without masks as well, and `Clearings` sees a buffer that it writes whole.
+positional fn counted(l: &Lowered.Lowered, count: u32, most: i64) -> Turning {
+  let word = l.c.type(count)
+  let zero = l.zero(word)
+  let row = l.put(Pir.Step(op = .loop, traits = .ends, number = most), stack([zero]))
   let around = l.region
   let region = l.c.region(row)
   if let own = &l.c.steps.used()[row] { own.region = region }
-  let k = l.fresh(Pir.single(kind = .u32))
+  let k = l.fresh(word)
   l.c.set_params(region, stack([k]))
   l.region = region
-  return Turning(row = row, k = k, around = around)
+  return Turning(row = row, k = k, count = count, around = around)
 }
 
 export positional fn ends(l: &Lowered.Lowered, one: Turning) {
-  let _ = l.put(Pir.Step(op = .next), [])
+  let word = l.c.type(one.k)
+  let next = l.both(.add, .proved, one.k, l.constant(word, 1))
+  let _ = l.put(Pir.Step(op = .next, traits = .optional), stack([next, l.both(.less, .proved, next, one.count)]))
+  l.c.set_gives(one.row, stack([l.fresh(word)]))
   l.region = one.around
 }
 
@@ -115,17 +133,9 @@ positional fn turns_by(l: &Lowered.Lowered, count: u32, most: u64, do: fn(k: u32
   let inside = l.c.region(row)
   if let own = &l.c.steps.used()[row] { own.region = inside }
   l.region = inside
-  let loop_ = l.put(Pir.Step(op = .loop, traits = .ends, number = i64(clamp(most, 1, 1 << 32))), stack([zero]))
-  let region = l.c.region(loop_)
-  if let own = &l.c.steps.used()[loop_] { own.region = region }
-  let k = l.fresh(word)
-  l.c.set_params(region, stack([k]))
-  l.region = region
-  do(k = k)
-  let next = l.both(.add, .proved, k, l.constant(word, 1))
-  let _ = l.put(Pir.Step(op = .next, traits = .optional), stack([next, l.both(.less, .proved, next, count)]))
-  l.c.set_gives(loop_, stack([l.fresh(word)]))
-  l.region = inside
+  let one = counted(&l, count, i64(clamp(most, 1, 1 << 32)))
+  do(k = one.k)
+  ends(&l, one)
   let _ = l.put(Pir.Step(op = .yield), [])
   l.region = outer
 }
@@ -134,7 +144,10 @@ positional fn turns_by(l: &Lowered.Lowered, count: u32, most: u64, do: fn(k: u32
 export positional fn fills(l: &Lowered.Lowered, to: Lowered.Place, type: u32, v: u32, count: u32) {
   let size = max(l.row(type).bytes, 1)
   let known = l.range(count)
-  let is_zero = l.body.value(v).is == .constant and l.range(v) == Bounds.exactly(0)
+  // Zeros are not the `none` of a type that fills.
+  let is_zero = l.body.value(v).is == .constant
+      and l.range(v) == Bounds.exactly(0)
+      and l.row(type).traits & .fills == .none
   if known.is_one() {
     let n = u32(clamp(known.low.near(), 0, greatest(u32)))
     let bytes = u64(n) * size
@@ -211,7 +224,7 @@ export positional fn begins(l: &Lowered.Lowered, to: Lowered.Place, type: u32, i
 // Writes zeros over a value of [type] that lies at [to], but for what goes on when it begins anew: the number of a
 // population and the generations of its slots, so that the name of a member from before leads to nobody, and the tick
 // that the state shows a pass, which no source declares.
-positional fn blanks(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound 1 << 20 {
+positional fn blanks(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound most_walked {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   let offsets = types.types(row.offsets)
@@ -242,7 +255,7 @@ positional fn blanks(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Ty
 }
 
 // How many populations lie in a value of [type], but for those that the members of one hold.
-positional fn peoples(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep + 1 bound 1 << 20 {
+positional fn peoples(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep + 1 bound most_walked {
   let types = &l.types[0] else { return 0 }
   let row = types.row(type)
   if row.traits & .peopled == .none { return 0 }
@@ -257,7 +270,7 @@ positional fn peoples(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_de
 // instances: in the upper half of 64 bits, from [first] on in the order in which they lie, and [more] on top of that if
 // there is such a number.
 positional fn numbered(l: &Lowered.Lowered, type: u32, to: Lowered.Place, first: u64, more: u32) depth Types.most_deep
-    + 1 bound 1 << 20 {
+    + 1 bound most_walked {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   if row.traits & .peopled == .none { return }
@@ -286,11 +299,60 @@ positional fn numbered(l: &Lowered.Lowered, type: u32, to: Lowered.Place, first:
   }
 }
 
-// Writes the numbers with which a value of [type] begins that are not zero.
-positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound 1 << 20 {
+/// Has the elements of [type] from the one with the number [had] up to [count], which is at most [most], at [to] begin
+/// as their type says, where they are zeros that do not say it: those that a source has just given, if [is_there]
+/// holds. Both numbers are `u64`. Where no `T?` in [type] has a `none` other than 0 they stay zeros.
+export positional fn begins_given(
+  l: &Lowered.Lowered,
+  to: Lowered.Place,
+  type: u32,
+  had: u32,
+  count: u32,
+  is_there: u32,
+  most: u64,
+) {
+  let types = &l.types[0] else { return }
+  if types.row(type).traits & .fills == .none { return }
+  let word = Pir.single(kind = .u64)
+  let longer = l.both(.less, .proved, had, count)
+  let more = l.chosen(longer, l.both(.subtract, .wrap, count, had), l.zero(word))
+  begins_each(&l, to, type, had, l.chosen(is_there, more, l.zero(word)), most)
+}
+
+/// The same for each of the [count] elements from the one with the number [first] on, of at most [most], whatever its
+/// type begins with that is not zero.
+export positional fn begins_each(l: &Lowered.Lowered, to: Lowered.Place, type: u32, first: u32, count: u32, most: u64) {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   if row.traits & .begins_apart == .none { return }
+  let size = max(row.bytes, 1)
+  // The address of the first one is worked out in front, so that a turn names its element by its own number alone, which
+  // `Lanewise` asks of a loop that it takes.
+  let from = step(&l, to, first, size)
+  turns_by(&l, count, most, (k) { starts(&l, type, step(&l, from, k, size)) })
+}
+
+// Writes the numbers with which a value of [type] begins that are not zero.
+positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound most_walked {
+  let types = &l.types[0] else { return }
+  let row = types.row(type)
+  if row.traits & .begins_apart == .none { return }
+  if let pattern = row.none {
+    // A `T?` that is one number begins as `none`.
+    let all = stack(Lists.List(Lowered.Piece))
+    l.pieces_of(type, 0, &all)
+    let one = all.get(0) else { return }
+    l.write(l.none_in(type, pattern, one.type), Lowered.behind(to, one.at), .none)
+    return
+  }
+  if row.is.form == .choice {
+    // Zeros are the variant with the number 0, and what that holds begins as its type says.
+    for part in types.parts(row.is.parts) {
+      if part.type == 0 or not Views.is_zero(of = types.run(part.number)) { continue }
+      starts(&l, part.type, Lowered.behind(to, row.room))
+    }
+    return
+  }
   if row.is.form == .array {
     let size = max(types.row(row.is.of).bytes, 1)
     if row.is.count == 0 { return }
@@ -309,25 +371,31 @@ positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Ty
       starts(&l, part.type, place)
       continue
     }
-    if Views.is_zero(of = types.run(part.start)) { continue }
+    // What is said is zeros where it is `none`, which is written all the same where the member holds one that fills.
+    let fills = types.row(part.type).traits & .fills != .none
+    if not fills and Views.is_zero(of = types.run(part.start)) { continue }
     arrays_as(&l, part.type, types.run(part.start), place)
   }
 }
 
 // How many numbers a value of [type] has, each lane counted for itself.
-positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep bound 1 << 20 {
+positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep bound most_walked {
   let types = &l.types[0] else { return 1 }
   let is = types.row(type).is
   if is.form == .array { return sat((numbers_in(&l, is.of) else 1) * is.count) }
   var all: u64 = 0
-  for one in types.atoms(type) { all = sat(all + max(l.plain(one).lanes, 1)) }
+  for one in types.atoms(type) { all = (all + max(l.plain(one).lanes, 1)) }
   return all
 }
 
 // Writes the numbers of [run] as a value of [type], or as an array of such: a number for each place, or those of one
 // element for all.
-positional fn arrays_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.Place) depth Types.most_deep bound 1
-    << 20 {
+positional fn arrays_as(
+  l: &Lowered.Lowered,
+  type: u32,
+  run: [u8],
+  to: Lowered.Place,
+) depth Types.most_deep bound most_walked {
   let is = l.row(type).is
   if is.form != .array {
     begins_as(&l, type, run, to)
@@ -350,12 +418,14 @@ positional fn arrays_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.P
 // Writes the numbers of [run], 32 bytes for each, as a value of [type].
 positional fn begins_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.Place) {
   let types = &l.types[0] else { return }
-  let numbers: &[Edges.End] = l.c.room.zeros(min(length(run) / 32, 1 << 20))
-  for k in 0..length(numbers) { numbers[k] = Types.number_of(.i256, run[32 * min(k, 1 << 40)..][0..32] else "") }
+  let numbers: &[Edges.End] = l.c.room.zeros(min(length(run) / number_bytes, most_numbers))
+  for k in 0..length(numbers) {
+    numbers[k] = Types.number_of(.i256, run[number_bytes * min(k, 1 << 40)..][0..number_bytes] else "")
+  }
   let image: &[u8] = l.c.room.zeros(u64(types.row(type).bytes))
   // Nothing begins with an address.
   let addresses = stack(Lists.List(u32))
-  let _ = Tables.lays(&types, type, numbers, 0, &image, 0, Lowered.nowhere, &addresses, &l.c.room)
+  let _ = ConstantTables.lays(&types, type, numbers, 0, &image, 0, Lowered.nowhere, &addresses, &l.c.room)
   let all = stack(Lists.List(Lowered.Piece))
   l.pieces_of(type, 0, &all)
   for k in 0..all.count {
@@ -432,14 +502,6 @@ export positional fn same(
   l.c.set_gives(row, stack([made]))
   return made
 }
-
-/// How many bytes one of [type] takes.
-export positional fn bytes_of(l: &Lowered.Lowered, type: u32) -> u32 { return l.row(type).bytes }
-
-/// The core's name for no value.
-export const nothing: u32 = Core.nowhere
-
-// ---- Chosen elements of a block
 
 const vector_bytes: u32 = 32
 const word_bytes: u32 = 8

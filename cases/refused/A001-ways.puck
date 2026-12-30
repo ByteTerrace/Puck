@@ -19,12 +19,6 @@ fn adds(n: u32) -> u32 {
   x += n
   return x
 }
-fn member(n: u32) -> u32 {
-  var p: P
-  // says A001
-  p.a = n
-  return p.a
-}
 fn left(n: u32) -> u32 {
   var x: u32
   let z = some(n = n) else {

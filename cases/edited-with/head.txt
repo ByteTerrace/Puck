@@ -1,0 +1,2 @@
+=== replace Shop.price d12fd0cf
+export fn price(n: u32, by: u32) -> u32 { return n / max(by, 1) }

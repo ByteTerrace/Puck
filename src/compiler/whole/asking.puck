@@ -1,7 +1,12 @@
-/// `puckc ask`: shows a declaration with its comment, and who uses it, or lists what a module exports. The names come
-/// from [NameBook], so only the files are looked into that have the word, and what a function does and a constant is
-/// worth from a reading of the module that has it, which proves nothing.
+/// `puckc ask`: shows a declaration with its comment, and who uses it, or lists what a module exports. With `--source`
+/// it shows the text of the declaration instead, with the code that `puckc edit` takes for it ([Passages]). The names
+/// come from [NameBook], so only the files are looked into that have the word, and what a function does and a constant
+/// is worth from a reading of the module that has it, which proves nothing. Of a function that code of a processor can
+/// call it says too what a call costs ([Pricing]), for which the module is built.
 raw module Asking
+import Alike
+import BitProofs
+import CommandLines
 import Alterations
 import Checkouts
 import CommandLine
@@ -17,14 +22,17 @@ import Literals
 import Mentions
 import NameBook
 import Pages
+import Passages
 import Paths
+import Pricing
 import Shell
+import Similar
 import Sourcing
 import Spans
 import Spellings
 import Symbols
 import Texts
-import Usage
+import TwinFunctions
 import Views
 
 const nowhere: u32 = Grammar.nowhere
@@ -37,7 +45,14 @@ const most_told: u32 = 6
 struct Lines { starts: [u32] }
 
 // What the module of the page [page] says of [name]: the effect of a function, and what a constant is worth.
-struct Looked { page: u32 = 0 name: [u8] = "" has_effect: bool = false effect: u32 = 0 worth: [u8] = "" }
+struct Looked {
+  page: u32 = 0
+  name: [u8] = ""
+  has_effect: bool = false
+  effect: u32 = 0
+  is_discrete: bool = false
+  worth: [u8] = ""
+}
 
 struct Answer {
   book: NameBook.Book
@@ -47,31 +62,183 @@ struct Answer {
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let rest = stack(Lists.List(Shell.Path))
-  var asked: [u8] = ""
-  var is_root = false
-  for one in words {
-    if asked == "" and not is_root and (one.text[0..2] else "") != "--" {
-      asked = one.text
-      continue
-    }
-    is_root = one.text == CommandLine.opt_root.word
-    m.room.push(&rest, one)
-  }
-  if asked == "" { return Usage.tell("ask") }
+export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let asked = CommandLines.operand(&typed, 0) else ""
+  let is_source = CommandLines.given(&typed, CommandLine.opt_source)
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "ask", rest.used(), &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, 1, &scope)
   let a = stack(Answer)
   if not a.book.open(&m, &scope) or not a.text.open(&m.system) { return 1 }
   a.lines = a.book.now.table.room.zeros(a.book.now.table.sources.count)
   m.lap("reading the programs")
-  let code = answer(&a, &m, asked)
+  let code = if CommandLines.given(&typed, CommandLine.opt_alike) then alike(&a, &m, asked)
+      else if is_source then show_source(&a, &m, asked)
+      else answer(&a, &m, asked)
   m.lap("telling it")
   a.flush()
   a.text.arena.close()
   a.book.close(&m)
+  if CommandLines.given(&typed, CommandLine.opt_alike) { m.lap("writing the caches and closing the programs") }
   return code
+}
+
+positional fn say_reason(a: &Answer, first: bool, text: [u8]) -> bool {
+  if not first { a.say(" ") }
+  a.say(text)
+  return false
+}
+
+positional fn say_hit_reasons(
+  a: &Answer,
+  m: &Shell.Shell,
+  desk: &[u8],
+  own: Similar.Function,
+  f: Similar.Function,
+  hit: Similar.Hit,
+) {
+  a.say("    ")
+  var first = true
+  if hit.body { first = say_reason(&a, first, "Same body tokens.") }
+  if hit.steps { first = say_reason(&a, first, "Same instructions.") }
+  if hit.update { first = say_reason(&a, first, "Same loop update.") }
+  if hit.trials > 0 {
+    if not first { a.say(" ") }
+    first = false
+    a.say_count("Same results on ", hit.trials, " drawn inputs.")
+  }
+  if hit.words {
+    first = say_reason(
+      &a,
+      first,
+      if hit.same_types then "Same signature and similar words." else "Same name and result type.",
+    )
+  }
+  if length(hit.left) > 0 {
+    let answer = TwinFunctions.verdict(&m, &m.room, desk, own.behavior.code, f.behavior.code, hit.left, hit.right)
+    if any(for i in 0..length(hit.left) { hit.left[i] != (hit.right[i] else Grammar.nowhere) }) {
+      first = say_reason(&a, first, "Reordered arguments.")
+    }
+    if answer == "proved" {
+      first = say_reason(&a, first, "Proved equal.")
+    } else if answer != "open" {
+      first = say_reason(&a, first, "Differs on a counterexample.")
+    }
+  }
+  a.say("\n")
+}
+
+positional fn say_alike_scope(a: &Answer, own: Similar.Function, any_hits: bool) {
+  let b = own.behavior
+  if length(b.steps) == 0 {
+    if b.effects {
+      a.say("Compared by words and types only; this function has side effects.\n")
+    } else if b.size == 0 {
+      a.say("Compared by words and types only; this function has no lowered body.\n")
+    } else {
+      a.say("Compared by words and types only; this function is too short or has no inputs or result.\n")
+    }
+  } else if b.stopped > 0 {
+    a.say("Compared instructions, words and types; sampling stopped early for this function.\n")
+  } else if not b.supported {
+    a.say("Compared instructions, words and types; inputs or result are not supported for sampling.\n")
+  } else if length(b.draws) == 0 {
+    a.say("Compared instructions, words and types; sampled results did not vary.\n")
+  } else if b.limited {
+    a.say("Compared behavior, words and types in the declared argument order only.\n")
+  } else if not any_hits {
+    a.say("Compared lowered code only for similar parameter types and the same written result. Other functions supplied source evidence only.\n")
+  }
+}
+
+positional fn alike(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
+  let rows = stack(Lists.List(Similar.Function))
+  let spans = Alike.gather(&m, &a.book, &rows) else {
+    Shell.warn("puckc: cannot finish the comparison because a program or its index is incomplete\n")
+    return 1
+  }
+  let all = rows.used()
+  let query = first_position(for f in all where f.name == asked) else {
+    Shell.warn(m.room.joined([
+      "puckc: cannot compare `", asked, "` because no function has that qualified name in these paths\n"
+    ]))
+    return 1
+  }
+  if count(for f in all where f.name == asked) > 1 {
+    Shell.warn(m.room.joined([
+      "puckc: cannot compare `", asked, "` because several functions have that name. Give narrower paths\n"
+    ]))
+    return 1
+  }
+  if not Alike.compare(&m, &a.book, spans, all, u32(query)) {
+    Shell.warn("puckc: cannot finish comparing functions because lowering or reading the comparisons failed\n")
+    return 1
+  }
+  let own = all[query]
+  let hits = Similar.nearest(&m.room, all, u32(query), .both)
+  a.say(if length(hits) == 0 then "No similar functions found for " else "Possible matches for ")
+  a.say(asked)
+  a.say(".\n")
+  m.lap("ranking the matches")
+  let desk = if any(for hit in hits { length(hit.left) > 0 }) then BitProofs.desk_for(&m.room) else []
+  let t = &a.book.now.table
+  for hit in hits {
+    let f = all[hit.at] else { return 1 }
+    let at = first_position(for s in t.sources.used() where s.path == f.path) else { return 1 }
+    let pages = (t.sources.get(at) else Symbols.Source()).pages
+    let tree = &t.tree(u32(at))[0].tree
+    let page = first(for k in pages.at..pages.end() where (t.pages.get(k)
+        else Symbols.Page()).node == tree.parent(f.node) { k }) else { return 1 }
+    a.say("  ")
+    a.say(f.name)
+    a.say("  ")
+    a.say_where(page, tree.start(f.node))
+    a.say("\n    ")
+    a.say_lines(a.signature(page, f.node, 0), "    ")
+    a.say("\n")
+    let summary = Documents.first(a.said(page, f.node))
+    if summary != "" {
+      a.say("    ")
+      a.say(summary)
+      a.say("\n")
+    }
+    say_hit_reasons(&a, &m, desk, own, f, hit)
+  }
+  m.lap("proving and displaying the matches")
+  say_alike_scope(&a, own, length(hits) > 0)
+  if m.lacks() or m.room.short or a.text.room.short {
+    Shell.warn("puckc: cannot finish comparing functions because memory ran out\n")
+    return 1
+  }
+  return m.cache_judged(0)
+}
+
+// Says each declaration that [asked] names as its source has it.
+positional fn show_source(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
+  let t = &a.book.now.table
+  let all = stack(Lists.List(Passages.Found))
+  Passages.find(&t, asked, a.book.having(&m, stack([Passages.last_in(asked)])), &all)
+  if all.count > most_asked {
+    a.say_count("", all.count, " declarations are called so. Name the module, or give paths:\n")
+    for one in all.used() {
+      for text in stack(["  ", Passages.place_of(&t, one), "  ", Passages.name_of(&t, one), "\n"]) { a.say(text) }
+    }
+    return 0
+  }
+  let to = stack(Lists.List(u8))
+  for one in all.used() { Passages.show(&t, one, &to) }
+  a.say(to.used())
+  if all.count != 0 { return 0 }
+  if any(for page in t.pages.used() { page.name == asked }) {
+    a.say("`")
+    a.say(asked)
+    a.say("` is a module. Ask for one of its declarations, which `puckc ask` lists without `--source`.\n")
+    return 0
+  }
+  let every: &[bool] = t.room.zeros(t.sources.count)
+  Views.fill(to = every, value = true)
+  NameBook.parse(&m, &a.book.now, every)
+  say_none(&a, names_with(&a, &m, []), asked)
+  return 0
 }
 
 // Says what the text has, and empties it.
@@ -158,7 +325,7 @@ positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [u8] {
     if tree.kind(last) == .List {
       at = wrap(last + 1)
       while at < tree.node(last).next bound nowhere {
-        sat(count += 1)
+        count += 1
         at = tree.node(at).next
       }
     }
@@ -222,12 +389,12 @@ positional fn is_meant(a: &Answer, n: Symbols.Name, asked: [u8]) -> bool {
 // Whether [text] has the word [word], also with an `s` behind it.
 positional fn has_word(text: [u8], word: [u8]) -> bool {
   for k in 0..length(text) {
-    if not Texts.is_same_word(a = text[k..sat(k + length(word))] else "", b = word) { continue }
+    if not Texts.is_same_word(a = text[k..(k + length(word))] else "", b = word) { continue }
     if Texts.is_name_byte(c = if k == 0 then ' ' else text[k - 1]) { continue }
-    let end = sat(k + length(word))
+    let end = (k + length(word))
     let next = text[end] else ' '
     if not Texts.is_name_byte(c = next)
-        or ((next | 32) == 's' and not Texts.is_name_byte(c = text[sat(end + 1)] else ' ')) {
+        or ((next | 32) == 's' and not Texts.is_name_byte(c = text[(end + 1)] else ' ')) {
       return true
     }
   }
@@ -246,21 +413,21 @@ positional fn shown_in(text: [u8], word: [u8]) -> Shown {
     let is_code = first == '`'
     if not is_code and first != '[' { continue }
     let from = k + 1
-    if (text[from..sat(from + length(word))] else "") != word { continue }
-    var at = sat(from + length(word))
+    if (text[from..(from + length(word))] else "") != word { continue }
+    var at = (from + length(word))
     if is_code {
       let next = text[at] else ' '
       if next == ' ' or next == '(' {
         while at < length(text) and text[at] != '`' bound greatest(u32) {
           let c = text[at]
           if next == ' ' and at > from + length(word) and not Texts.is_name_byte(c = c) { break }
-          at = sat(at + 1)
+          at = (at + 1)
         }
       }
-      if (text[at] else ' ') == '`' { return Shown(at = k, bytes = sat(sat(at + 1) - k)) }
+      if (text[at] else ' ') == '`' { return Shown(at = k, bytes = sat((at + 1) - k)) }
     } else {
-      if (text[at] else ' ') == 's' { at = sat(at + 1) }
-      if (text[at] else ' ') == ']' { return Shown(at = k, bytes = sat(sat(at + 1) - k)) }
+      if (text[at] else ' ') == 's' { at = (at + 1) }
+      if (text[at] else ' ') == ']' { return Shown(at = k, bytes = sat((at + 1) - k)) }
     }
   }
   return Shown()
@@ -289,11 +456,11 @@ positional fn describe(m: &Shell.Shell, word: [u8], to: &Lists.List(Sentence)) {
         if has_begun and (whole[0..3] else "") != "```" and head != '|' and head != '-' {
           put_sentence(&m, whole, path, first, word, &to)
         }
-        begins = sat(end + 1)
+        begins = (end + 1)
         first = sat(line + 1)
       }
       sat(line += 1)
-      at = sat(end + 1)
+      at = (end + 1)
     }
   }
 }
@@ -314,7 +481,7 @@ positional fn put_sentence(m: &Shell.Shell, text: [u8], path: [u8], line: u32, w
   }
   let made: &[u8] = m.room.zeros(sat(end - from))
   for k in 0..length(made) {
-    let c = text[sat(from + k)] else ' '
+    let c = text[(from + k)] else ' '
     made[k] = if c == '\n' or c == '\r' then ' ' else c
   }
   let code = text[there.at..sat(there.at + there.bytes)] else ""
@@ -324,7 +491,7 @@ positional fn put_sentence(m: &Shell.Shell, text: [u8], path: [u8], line: u32, w
       path = m.shown(path),
       line = sat(line + (Texts.line_of(text, from) - 1)),
       text = made,
-      opens = there.at <= sat(from + 12),
+      opens = there.at <= (from + 12),
       alone = not any(for c in code { c == ' ' }),
     ),
   )
@@ -605,7 +772,7 @@ positional fn say_module(a: &Answer, m: &Shell.Shell, at: u32) {
   var item = Symbols.next_item(&tree, page.node, nowhere)
   while item != nowhere bound nowhere {
     if is_seen(&tree, page.node, item) {
-      sat(count += 1)
+      count += 1
       a.say("  ")
       a.say_lines(a.signature(at, item, 16), "  ")
       a.say("\n")
@@ -654,18 +821,9 @@ positional fn imports_at(a: &Answer, from: u32, name: [u8]) -> u32 {
 positional fn by_path(a: &Answer) -> [u32] {
   let all: &[u32] = a.book.now.table.room.zeros(a.book.now.table.pages.count)
   for k in 0..length(all) { all[k] = wrap(u32(k)) }
-  // There are few enough of them for the plainest order.
-  for i in 1..length(all) {
-    var j = i
-    while j > 0 bound greatest(u32) {
-      let one = all[j]
-      let before = all[j - 1]
-      if not Views.is_less(a = source(&a, one).path, b = source(&a, before).path) { break }
-      all[j] = before
-      all[j - 1] = one
-      j -= 1
-    }
-  }
+  a.book.now.table.room.sort(items = all, less = (x, y) {
+    Views.is_less(a = source(&a, x).path, b = source(&a, y).path)
+  })
   return all
 }
 
@@ -726,8 +884,8 @@ positional fn say_module_links(a: &Answer, name: [u8]) {
       var is_first = true
       var last: u32 = 0
       for at in 0..length(text) {
-        if text[at] != '[' or (text[at + 1..sat(at + 1 + length(name))] else "") != name { continue }
-        if (text[sat(at + 1 + length(name))] else ' ') != ']' { continue }
+        if text[at] != '[' or (text[at + 1..(at + 1 + length(name))] else "") != name { continue }
+        if (text[(at + 1 + length(name))] else ' ') != ']' { continue }
         if said == 0 {
           sat(count += 1)
           continue
@@ -902,11 +1060,12 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
     a.say("  This function ")
     a.say(words_for(does))
     a.say(".\n")
+    if own.is_discrete { a.say("  A call of it from outside stays a call, since its header says `discrete`.\n") }
     say_calls(&a, n)
   }
   let pages = by_path(&a)
   var used: u64 = 0
-  for k in 0..5 { sat(used += length(picked(&a, n, Symbols.Use(k)))) }
+  for k in 0..5 { used += length(picked(&a, n, Symbols.Use(k))) }
   if used == 0 {
     a.say("  No references in the loaded programs.\n")
   } else {
@@ -950,6 +1109,20 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
   }
   if enum_of(&a, n) != nowhere { say_rest(&a, n, pages) }
   if is_item and kind == .Constant { say_through(&a, &m, n, pages) }
+  if is_item and kind == .Function and own.has_effect and not is_shader(own.effect) { say_time(&a, &m, n) }
+}
+
+// What a call of the function [n] costs, a line for each `workload` of it, or nothing where it has no code of its own.
+positional fn say_time(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
+  let own = page(&a, n.page)
+  let paths = stack([Shell.Path(text = source(&a, n.page).path)])
+  let lines = stack(Lists.List(u8))
+  Pricing.said(&m, paths, own.name, n.of, &lines)
+  if lines.count == 0 { return }
+  let front: [u8] = "  Estimated Steam Deck time (spec/budget.md §2): "
+  a.say(front)
+  say_lines(&a, lines.used(), front)
+  a.say("\n")
 }
 
 positional fn is_code(kind: Grammar.SyntaxKind) -> bool {
@@ -979,7 +1152,7 @@ positional fn say_rest(a: &Answer, n: Symbols.Name, pages: [u32]) {
   let t = &a.book.now.table
   let whole = whole_of(&a, n)
   let own = &t.tree(page(&a, n.page).source)[0].tree
-  let variants = sat(u32(count(for at in whole.item..own.node(whole.item).next where own.kind(at) == .EnumValue)))
+  let variants = u32(count(for at in whole.item..own.node(whole.item).next where own.kind(at) == .EnumValue))
   let names = picked(&a, whole, .reads)
   let all = stack(Lists.List(Rest))
   each_page(names, pages, (from, to) {
@@ -1090,7 +1263,7 @@ positional fn say_through(a: &Answer, m: &Shell.Shell, n: Symbols.Name, pages: [
       }
       if uses.count == 0 { continue }
       if said == 0 {
-        sat(count += uses.count)
+        count += uses.count
         continue
       }
       a.say("    ")
@@ -1163,6 +1336,7 @@ positional fn looked(a: &Answer, m: &Shell.Shell, crew: Crews.Crew, at: u32, nam
       if f.marks & .imported != .none or f.whole != nowhere or s.text(f.name) != name { continue }
       made.has_effect = true
       made.effect = u32(u8(f.effect))
+      made.is_discrete = f.marks & .discrete != .none
       break
     }
     for c in s.m.constants.used() {

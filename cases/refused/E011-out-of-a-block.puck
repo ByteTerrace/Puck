@@ -1,0 +1,8 @@
+// A block gives back what is its caller's alone, and so nothing that comes through it leaves that caller.
+module Out
+fn g(v: [u8], by: fn(it: [u8]) -> [u8]) -> [u8] { return by(it = v) }
+fn f(n: u8, v: [u8]) -> [u8] {
+  let own = stack([n, n])
+  let x = g(v = v, by = (it) { own })
+  return x  // says E011 placeholder "The result may contain a view of a local buffer"
+}

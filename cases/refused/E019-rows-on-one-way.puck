@@ -5,7 +5,7 @@ import Arenas
 
 struct Desk { a: Arenas.Arena text: [u8] }
 struct Hall { first: Desk row: [Desk; 2] }
-positional fn fill(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
+positional fn fill(d: &Desk) { d.text = alloc([u8; 4], &d.a.source) else { return } }
 positional fn fill_all(all: &[Desk]) { for k in 0..length(all) { fill(&all[k]) } }
 positional fn clear(d: &Desk) { d.text = "" }
 

@@ -1,6 +1,6 @@
 /// These byte operations take unchecked pointers in `raw` code. Prefer [Views] or [Texts] when lengths are available.
 /// Counts are in bytes. A loop that exceeds [most] iterations (2^32 - 1) faults: [copy] goes by 16 bytes and takes up
-/// to 64 GiB, [fill] goes by 32 and takes up to 128 GiB, [equal] goes by eight and takes less than 32 GiB, and
+/// to 64 GiB, [fill] goes by 32 and takes up to 128 GiB, [equals] goes by eight and takes less than 32 GiB, and
 /// [c_string_length] goes by one and takes less than 4 GiB.
 raw module Bytes
 
@@ -89,7 +89,7 @@ property(n: u32 in 0..=longest_tried) {
 }
 
 /// Returns `true` if the [count] bytes at [a] match those at [b].
-export fn equal(a: ptr, b: ptr, count: u64) -> bool {
+export fn equals(a: ptr, b: ptr, count: u64) -> bool {
   let words = count / word
   for i in 0..words bound most { if load(u64, a + i * word) != load(u64, b + i * word) { return false } }
   for i in words * word..count bound word { if load(u8, a + i) != load(u8, b + i) { return false } }
@@ -99,10 +99,10 @@ export fn equal(a: ptr, b: ptr, count: u64) -> bool {
 property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
   let a = stack(longest_tried)
   let b = stack(longest_tried)
-  equal(a = a, b = b, count = n)
+  equals(a = a, b = b, count = n)
   for i in 0..longest_tried {
     store(u8, b + i, 1 << bit)
-    equal(a = a, b = b, count = n) == (i >= n)
+    equals(a = a, b = b, count = n) == (i >= n)
     store(u8, b + i, 0)
   }
 }
@@ -134,7 +134,7 @@ example {
   let path = stack(16)
   let n = append_c_string(to = path, at = 0, text = "store")
   append_c_string(to = path, at = min(n, 8), text = "/tmp") == 9
-  equal(a = path, b = "store/tmp", count = 10)
+  equals(a = path, b = "store/tmp", count = 10)
 }
 
 /// Borrows a view at [p] ending before the first NUL or after 65,536 bytes, whichever comes first. Returns an empty

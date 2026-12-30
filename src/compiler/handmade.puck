@@ -1,0 +1,424 @@
+/// Code for x86-64 that somebody writes instruction by instruction, as [Thunks] and [Routines] do: one frame at most,
+/// the instructions, and behind them the bytes with what the link and the tables for unwinding need. What was written
+/// is followed on all ways, and refused where the frame does not stand as an instruction needs it.
+module Handmade
+import Arenas
+import Assembler
+import Instructions
+import Jumps
+import Lists
+import Memory
+import Notes
+import Unwinding
+import Unwound
+
+/// Where an instruction holds the distance to a symbol and so many bytes more.
+export struct Fixup {
+  at: u32
+  next: u32            /// The distance counts from here.
+  symbol: u32
+  past: i32
+  called: bool
+}
+
+/// What there is to know of a place in the code ([Notes.Mark]).
+export struct Told {
+  at: u32
+  mark: Notes.Mark
+  number: u64
+}
+
+/// Why there is no code.
+export enum Fault: u32 {
+  none = 0
+  room = 1             /// The source had no room.
+  instruction = 2      /// [Code.wrong] is a note for which there is no instruction.
+  temps = 3            /// A text names a register that it does not have, or is no instruction.
+  moves = 4            /// The arguments cannot be moved to their places without room that the frame does not have.
+  ways = 5             /// The frame does not stand on some way as an instruction there needs it ([stand_all]).
+  tables = 6           /// The tables of the systems tell of another frame than stands at note [Code.step] ([Unwound]).
+}
+
+/// The code of a function, and what is known of it.
+export struct Code {
+  bytes: [u8]
+  steps: [Unwinding.Step]      /// How it makes its frame,
+  changes: Lists.List(Unwinding.Change)  /// and where in the code how much of that stands.
+  fixups: Lists.List(Fixup)
+  told: Lists.List(Told)
+  frame: u64           /// The bytes from the return address on down, with that.
+  line: u32            /// What the first byte is to lie on a multiple of.
+  body: u32            /// Where the body ends and what seldom runs begins.
+  wrong: Assembler.Note
+  fault: Fault
+  step: u32
+}
+
+/// A function while its instructions are written.
+export struct Walk {
+  notes: Notes.Notes
+  steps: Lists.List(Unwinding.Step)
+  saved: u32           /// The registers that the frame saves,
+  room: u32            /// and the bytes below them.
+  framed: bool         /// Whether there is a frame, which rbp tells of.
+  prologue: u32        // The first note behind the prologue.
+  short: bool          /// Whether a text was no instruction that can be written.
+  cramped: bool        /// Whether moves need room in the frame that is not there.
+}
+
+const push: u16 = row_of("push")
+const pop: u16 = row_of("pop")
+const ret: u16 = row_of("ret")
+const test: u16 = row_of("test")
+const lea: u16 = row_of("lea")
+const add: u16 = row_of("add")
+const with_subtract: u8 = 5
+const with_compare: u8 = 7
+const rsp: u8 = 4
+const rbp: u8 = 5
+const r11: u8 = 11
+
+// A frame is touched every so many bytes: less than a page, so that no touch skips the page that guards the stack.
+const stride: u32 = 4032
+// Up to so many pages are touched one by one, and more in a loop.
+const most_touches: u32 = 8
+
+positional fn row_of(name: [u8]) -> u16 {
+  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
+}
+
+positional fn touch(k: &Walk, base: u8, disp: i32) {
+  k.notes.add(Assembler.Note(disp = disp, row = test, size = 4, a = Assembler.memory, b = 0, count = 2, base = base))
+}
+
+positional fn on_register(row: u16, r: u8) -> Assembler.Note {
+  return Assembler.Note(row = row, size = 8, a = r, count = 1)
+}
+
+positional fn with_number(member: u8, a: u8, number: i64) -> Assembler.Note {
+  return Assembler.Note(number = number, row = add, member = member, size = 8, a = a, count = 1, numbered = true)
+}
+
+/// Begins a function: a frame, if [framed], with the registers of the mask [saved] and [bytes] below them. That and all
+/// else up to [end] is one run of the supply of its notes. Before it, [k] is all zeros.
+export positional fn begin(k: &Walk, framed: bool, saved: u32, bytes: u32) {
+  if framed {
+    k.framed = true
+    k.saved = saved
+    k.room = min(bytes, 1 << 30)
+    k.list_steps()
+    k.enter()
+  }
+  k.prologue = k.notes.here()
+}
+
+// Lists the steps of the frame.
+positional fn list_steps(k: &Walk) {
+  let supply = &k.notes.supply
+  supply.push(&k.steps, Unwinding.Step(register = rbp))
+  supply.push(&k.steps, Unwinding.Step(does = .base))
+  for r: u8 in 0..16 { if (k.saved >> r) & 1 != 0 { supply.push(&k.steps, Unwinding.Step(register = r)) } }
+  if k.room > 0 { supply.push(&k.steps, Unwinding.Step(does = .room, bytes = k.room)) }
+}
+
+// Makes the frame.
+positional fn enter(k: &Walk) {
+  let n = &k.notes
+  let steps = k.steps.used()
+  for nth: u32 in 0..length(steps) {
+    let step = steps[nth]
+    var note = on_register(push, step.register)
+    if step.does == .base { note = Assembler.Note(row = Notes.mov, size = 8, a = rbp, b = rsp, count = 2) }
+    if step.does == .room {
+      k.touch_all(step.bytes)
+      note = with_number(with_subtract, rsp, sat(i32(step.bytes)))
+    }
+    n.add(Assembler.stepped(note, nth, nth + 1))
+  }
+}
+
+// Touches each part of [bytes] below the stack pointer.
+positional fn touch_all(k: &Walk, bytes: u32) {
+  let n = &k.notes
+  let steps = bytes / stride
+  if steps <= most_touches {
+    for p in 0..steps { k.touch(rsp, i32(-(i64(p) + 1) * stride)) }
+    return
+  }
+  let again = n.new_label()
+  n.add(Assembler.Note(
+    disp = sat(i32(-i64(steps) * stride)),
+    row = lea,
+    size = 8,
+    a = r11,
+    b = Assembler.memory,
+    count = 2,
+    base = rsp,
+  ))
+  n.put(Notes.mov, 8, 2, 0, rsp)
+  n.bind(again, steps)
+  n.add(with_number(with_subtract, 0, stride))
+  k.touch(0, 0)
+  n.add(Assembler.Note(row = add, member = with_compare, size = 8, a = 0, b = r11, count = 2))
+  n.jump_if_so(.unequal, again)
+}
+
+/// Stores the vector register [register] at [disp] from the stack pointer, right behind the frame that [begin] makes,
+/// and has Windows find it there when it unwinds (UWOP_SAVE_XMM128).
+export positional fn save_vector(k: &Walk, register: u8 in 0..16, disp: u32) {
+  let n = &k.notes
+  n.move(Notes.slot(rsp, wrap(i32(disp)), 2), Notes.register(16 + register), 0, false)
+  let own = &n.body.used()[u64(n.body.count) - 1] else { return }
+  own = Assembler.stepped(own, k.steps.count, (k.steps.count + 1))
+  n.supply.push(&k.steps, Unwinding.Step(does = .keeps, register = register, bytes = disp))
+  k.prologue = n.here()
+}
+
+// Gives the frame back.
+positional fn give_back(k: &Walk) {
+  let steps = k.steps.used()
+  var stands = u32(length(steps))
+  for j in 0..length(steps) {
+    let nth = length(steps) - 1 - j
+    let step = steps[nth]
+    // What was stored in the room goes with it, and rbp is the caller's again once it is popped.
+    if step.does == .base or step.does == .keeps { continue }
+    var note = on_register(pop, step.register)
+    if step.does == .room { note = with_number(0, rsp, step.bytes) }
+    k.notes.add(Assembler.stepped(note, stands, sat(u32(nth))))
+    stands = sat(u32(nth))
+  }
+}
+
+/// Ends the function here: it gives its frame back and returns.
+export positional fn leave(k: &Walk) {
+  if k.framed { k.give_back() }
+  k.notes.put(ret, 4, 0, 0, 0)
+}
+
+/// Makes the code of what was written by hand, which ended with [leave], into [made].
+export positional fn end(k: &Walk, made: &Code, from: &Memory.Source) {
+  made.frame = if k.framed then 8 + 8 + 8 * u64(popcount(k.saved)) + k.room else 8
+  k.notes.gather()
+  finish(&k, &made, &from)
+}
+
+// Where the code from the note [at] on goes that only undoes steps and then leaves the frame behind: the note behind that
+// return or jump, or 0 if it does something else. Windows knows such an end by its instructions, but for a jump to
+// a return: that can stand behind an end itself, and belongs to its stretch then ([Unwinding.Row]).
+positional fn end_of(notes: [Assembler.Note], places: [u32], at: u64) -> u64 {
+  for i in at..length(notes) {
+    let one = notes[i]
+    if one.what == .bind { continue }
+    if one.what == .instruction and one.row == ret { return i + 1 }
+    if one.what == .jump and one.row == Notes.jump_always {
+      let there = places[one.label] else 0
+      let to = first(for j: u32 in there..length(notes) where notes[j].what != .bind { notes[j] }) else { return 0 }
+      return if to.what == .instruction and to.row == ret then 0 else i + 1
+    }
+    if Assembler.stood(one) <= Assembler.stands(one) { return 0 }
+  }
+  return 0
+}
+
+// So many numbers of steps can stand, with none.
+const ways: u32 = Unwinding.most_steps + 1
+
+// Follows the frame on all ways through the code, and notes where another number of steps stands. Whoever undoes a step
+// that does not stand there, or comes to one place with two frames, or returns with one, or names something in the frame
+// where that does not stand, is wrong. Windows would take a jump between two steps for the end of the function.
+positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
+  let n = &k.notes
+  let notes = n.body.used()
+  made.steps = k.steps.used()
+  // By the number of steps that stand whether that is a whole frame, and one that rbp tells of.
+  let whole = stack([bool; ways])
+  let based = stack([bool; ways])
+  whole[0] = true
+  for nth: u32 in 0..length(made.steps) {
+    whole[nth + 1] = nth + 1 == length(made.steps) else { return }
+    based[nth + 1] = nth + 1 == length(made.steps) and k.framed else { return }
+  }
+  // One more than what stands at a label and in front of a note, or 0 as long as nobody comes there.
+  let at_label: &[u32] = n.supply.zeros(n.labels)
+  let before: &[u32] = n.supply.zeros(length(notes))
+  if n.supply.short { return }
+  var again = true
+  while again bound greatest(u32) {
+    again = false
+    var now: u32 = 1
+    for i in 0..length(notes) {
+      let one = notes[i]
+      if one.what == .bind or one.what == .jump {
+        let there = at_label[one.label] else { continue }
+        if now == 0 {
+          if one.what == .bind { now = there }
+        } else if there == 0 {
+          at_label[one.label] = now
+          again = true
+        } else if there != now {
+          made.fault = .ways
+          return
+        }
+      }
+      before[i] = now else { return }
+      if now == 0 { continue }
+      let stands = now - 1
+      if (one.frame != 0 and stands != Assembler.stood(one))
+          or (one.what == .jump and one.row == Notes.jump_always and not (whole[stands] else false))
+          or (one.what == .instruction and one.row == ret and stands != 0)
+          or (one.what == .instruction and one.base == rbp and not (based[stands] else false)) {
+        made.fault = .ways
+        return
+      }
+      if one.frame != 0 { now = sat(u32(Assembler.stands(one)) + 1) }
+      if not Notes.goes_on(one) { now = 0 }
+    }
+  }
+  let places: &[u32] = n.supply.zeros(n.labels)
+  if n.supply.short { return }
+  for i: u32 in 0..length(notes) { if notes[i].what == .bind { places[notes[i].label] = i else { return } } }
+  var stands: u32 = 0
+  var ended: u64 = 0           // Behind which note the last end of a frame is.
+  for i in 0..length(notes) {
+    let one = notes[i]
+    let own = placed[i] else { break }
+    // What is never run has the frame of what stands in front of it.
+    let here = if (before[i] else 0) == 0 then stands else ((before[i] else 0) - 1)
+    if one.what != .bind and (here != stands or (ended != 0 and i >= ended)) {
+      n.supply.push(&made.changes, Unwinding.Change(at = own.at, from = own.at, stands = u8(here & 15)))
+      stands = here
+      ended = 0
+    }
+    if one.frame != 0 {
+      let end = if Assembler.stands(one) < Assembler.stood(one) then end_of(notes, places, i) else 0
+      if end != 0 { ended = end }
+      let item = Unwinding.Change(
+        at = sat(own.at + own.size),
+        from = own.at,
+        stands = Assembler.stands(one),
+        ends = end != 0,
+      )
+      n.supply.push(&made.changes, item)
+      stands = Assembler.stands(one)
+    }
+  }
+  try_tables(&k, &made, placed, before)
+}
+
+// Has the tables that come of this read as the systems read them, from each instruction that some way leads to. What
+// stands [before] each note is what they have to tell.
+positional fn try_tables(k: &Walk, made: &Code, placed: [Assembler.Placed], before: [u32]) {
+  let n = &k.notes
+  let notes = n.body.used()
+  let trial = stack(Unwound.Trial)
+  trial.begin(&n.supply, made.steps, made.changes.used(), made.bytes)
+  if n.supply.short { return }
+  var back = false
+  for i: u32 in 0..length(notes) {
+    let own = placed[i] else { break }
+    let one = notes[i]
+    let now = before[i] else 0
+    let stands = now - 1 else 0
+    if own.size != 0 and now != 0 and not trial.holds(own.at, 0, stands, back) {
+      made.fault = .tables
+      made.step = i
+      return
+    }
+    if own.size != 0 { back = Assembler.stands(one) < Assembler.stood(one) }
+  }
+}
+
+positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
+  let n = &k.notes
+  if k.short {
+    made.fault = .temps
+    return
+  }
+  if k.cramped {
+    made.fault = .moves
+    return
+  }
+  // A second time where jumps got copies of the ends that they lead to.
+  for turn in 0..2 {
+    let notes = n.body.used()
+    // An instruction has 15 bytes at most, and the gap in front of a loop 63.
+    let code = alloc([u8; 64 * u64(length(notes))], &from) else { return }
+    let placed = alloc([Assembler.Placed; length(notes)], &from) else { return }
+    let labels = alloc([u32; n.labels], &from) else { return }
+    let tables = alloc([Assembler.Table; 0], &from) else { return }
+    let own = Assembler.assemble(
+      notes = notes,
+      vexed = n.vexed,
+      to = &code,
+      placed = &placed,
+      labels = &labels,
+      tables = &tables,
+    )
+    if own.wrong != 0 {
+      made.fault = .instruction
+      made.wrong = notes[own.wrong - 1] else Assembler.Note()
+      return
+    }
+    if turn == 0 and Jumps.copy_ends(&n, k.prologue, placed) { continue }
+    made.line = own.line
+    made.bytes = code[0..own.length] else { return }
+    tell(&k, &made, own, placed, labels)
+    return
+  }
+}
+
+// Says where in the code everything is that was marked.
+positional fn tell(k: &Walk, made: &Code, own: Assembler.Finished, placed: [Assembler.Placed], labels: [u32]) {
+  let n = &k.notes
+  let end = Assembler.Placed(at = own.code, size = 0, field = 0)
+  made.body = (placed[n.split] else end).at
+  for i in 0..n.marks.count {
+    let s = n.marks.used()[i] else { break }
+    var item = Told(at = (placed[s.note] else end).at, mark = s.mark, number = s.number)
+    if s.mark == .again {
+      let bound_ = labels[s.number] else { continue }
+      item.number = (placed[bound_] else end).at
+    }
+    n.supply.push(&made.told, item)
+  }
+  if own.length != own.code {
+    n.supply.push(&made.told, Told(at = own.code, mark = .data, number = own.length - own.code else 0))
+  }
+  for i in 0..n.outside.count {
+    let o = n.outside.used()[i] else { break }
+    if o.table { continue }
+    let p = placed[o.note] else end
+    let item = Fixup(
+      at = sat(p.at + p.field),
+      next = sat(p.at + p.size),
+      symbol = o.symbol,
+      past = o.past,
+      called = o.called,
+    )
+    n.supply.push(&made.fixups, item)
+  }
+  made.fault = .none
+  k.stand_all(&made, placed)
+  if n.supply.short { made.fault = .room }
+}
+
+// Whether a function with a frame that does not give it back before it returns is refused.
+positional fn is_refused(leaves: bool, from: &Memory.Source) -> bool {
+  let e = stack(Walk)
+  let made = stack(Code)
+  made.fault = .room
+  let fits = e.notes.supply.run(from = &from, work = () {
+    e.begin(true, 0, 32)
+    if leaves { e.leave() } else { e.notes.put(ret, 4, 0, 0, 0) }
+    e.end(&made, &from)
+  })
+  return fits and made.fault == (if leaves then .none else .ways)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  is_refused(false, &arena.source)
+  is_refused(true, &arena.source)
+}

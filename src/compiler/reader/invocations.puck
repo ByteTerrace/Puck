@@ -41,6 +41,7 @@ export enum Means {
   people       /// A method of the population in front of the dot.
   hosted       /// An entry of the host's table.
   asks         /// A question to another world.
+  id_named     /// `named` of the id type [Route.at].
 }
 
 export struct Route { means: Means = .broken at: u32 = nowhere home: u32 = nowhere }
@@ -77,8 +78,9 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     if own.stands == .value and c.s.row(own.type).is.form == .entry { return Route(means = .entry, at = local) }
   }
   let args = c.s.part(node, 1)
-  let is_query = c.s.kind(c.s.first(c.s.part(args, 0))) == .For
-  let what = if is_query then c.s.spoken(run) else if local == nowhere then c.s.called(run) else c.s.meaning(run)
+  let first_kind = c.s.kind(c.s.first(c.s.part(args, 0)))
+  let is_built_in = first_kind == .For or (first_kind == .ArrayType and c.s.spoken(run).means == .built_in)
+  let what = if is_built_in then c.s.spoken(run) else if local == nowhere then c.s.called(run) else c.s.meaning(run)
   if what.means == .nothing {
     let at = Playing.named(&c, c.s.word(callee, 0))
     if at != nowhere { return Route(means = .played, at = at) }
@@ -102,7 +104,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
   }
   if let vector = Typing.vector_named(&c.s, c.s.word(callee, 0)) { return Route(means = .conversion, at = vector) }
   if local != nowhere {
-    not_callable(&c, callee)
+    if (c.draft.locals.get(local) else Draft.Local()).type != c.s.desk.unknown { not_callable(&c, callee) }
     return Route()
   }
   if what.means == .constant {
@@ -135,7 +137,9 @@ positional fn behind(c: &Writing.Writer, callee: u32) -> Route {
     if what.means == .type {
       let type = (c.s.m.declared.get(what.at) else Modules.Declared()).type
       if c.s.row(type).is.form == .choice { return Route(means = .variant, at = type) }
+      if is_named(&c, type, callee) { return Route(means = .id_named, at = type) }
     }
+    if what.means == .given and is_named(&c, what.at, callee) { return Route(means = .id_named, at = what.at) }
     if what.means == .nothing or what.means == .module { return there(&c, callee) }
   }
   // `Module.Enum.variant(..)`.
@@ -146,14 +150,25 @@ positional fn behind(c: &Writing.Writer, callee: u32) -> Route {
     let meant = Typing.meant(&c.s, base, 3)
     if meant.means == .type {
       let m = &c.s.home_of(meant.home)[0] else { return Route() }
-      return Route(means = .variant, at = (m.declared.get(meant.at) else Modules.Declared()).type)
+      let type = (m.declared.get(meant.at) else Modules.Declared()).type
+      return Route(means = if is_named(&c, type, callee) then .id_named else .variant, at = type)
     }
   }
   return Route(means = .method)
 }
 
+// Whether [callee] is `named` behind the id type [type].
+positional fn is_named(c: &Writing.Writer, type: u32, callee: u32) -> bool {
+  return c.s.row(type).is.marks & .id != .none and c.s.tree.tokens.text(Settling.last_token(&c, callee)) == "named"
+}
+
 positional fn called_constant(c: &Writing.Writer, callee: u32, name: [u8]) {
   c.s.tell(.N008, callee, "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses.", name, "")
+  // Arguments would go with the parentheses, so those are left to the author.
+  let call = c.s.tree.parent(callee)
+  if c.s.count(c.s.part(call, 1)) == 0 {
+    c.s.book.more(c.s.tree.span(callee).end, c.s.tree.span(call).end, "\nsuggestion: ")
+  }
 }
 
 // A call of what another module exports.
@@ -190,7 +205,7 @@ export positional fn on_value(c: &Writing.Writer, callee: u32, found: Writing.Fo
     let run = c.s.run(name)
     let parts = c.s.parts(found.type)
     if let nth = first_position(for one in parts where one.name == run and Waiting.is_script(&c, one.type)) {
-      return Route(means = .starts_member, at = sat(u32(nth)))
+      return Route(means = .starts_member, at = u32(nth))
     }
     let own = first(for one in parts where one.name == run { one.type }) else 0
     // A member of a constant that is a function.

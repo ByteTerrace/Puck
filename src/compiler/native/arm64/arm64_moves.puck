@@ -52,14 +52,19 @@ export const le: u32 = 13
 /// The registers of a text: the frame pointer, the return address, zero or the stack pointer as the instruction says,
 /// and the two for an address and a number on the way.
 export const fp: u32 = 29
-export const lr: u32 = 30
-export const zr: u32 = 31
-export const sp: u32 = 31
+export const lr: u32 = Arm64Instructions.link_register
+export const zr: u32 = Arm64Instructions.zero_register
+export const sp: u32 = Arm64Instructions.zero_register
 export const at: u32 = 16
 export const by: u32 = 17
 const t: u32 = 15
-const most: u64 = 0x7FFFFFFFFFFFFFFF
 const u: u32 = 8
+
+// `ldur` and `stur` take a count of bytes of 9 bits with a sign: what they reach lies below this on both sides.
+const unscaled_reach = 256
+
+// In [loads] and [near_loads] the rows that extend a sign stand this far behind those of the same size that do not.
+const signed_rows: u32 = 4
 
 positional fn row(text: [u8]) -> u16 { return Arm64Instructions.row_of(text) }
 
@@ -69,7 +74,6 @@ const add_i: u16 = row("add Pd,Pn,Ui,Lh")
 const sub_i: u16 = row("sub Pd,Pn,Ui,Lh")
 const subs_i: u16 = row("subs Rd,Pn,Ui,Lh")
 const add_r: u16 = row("add Rd,Rn,Rm,Yh")
-const adds_r: u16 = row("adds Rd,Rn,Rm,Yh")
 const sub_r: u16 = row("sub Rd,Rn,Rm,Yh")
 const subs_r: u16 = row("subs Rd,Rn,Rm,Yh")
 const add_e: u16 = row("add Pd,Pn,Em,Oo")
@@ -77,10 +81,8 @@ const sub_e: u16 = row("sub Pd,Pn,Em,Oo")
 const sbcs: u16 = row("sbcs Rd,Rn,Rm")
 const and_i: u16 = row("and Pd,Rn,Ki")
 const orr_i: u16 = row("orr Pd,Rn,Ki")
-const and_r: u16 = row("and Rd,Rn,Rm,Yh")
 const orr_r: u16 = row("orr Rd,Rn,Rm,Yh")
 const orn_r: u16 = row("orn Rd,Rn,Rm,Yh")
-const eor_r: u16 = row("eor Rd,Rn,Rm,Yh")
 const movn: u16 = row("movn Rd,Ui,Mh")
 const movz: u16 = row("movz Rd,Ui,Mh")
 const movk: u16 = row("movk Rd,Ui,Mh")
@@ -97,7 +99,6 @@ const umulh: u16 = row("umulh Xd,Xn,Xm")
 const csel: u16 = row("csel Rd,Rn,Rm,Cc")
 const csinc: u16 = row("csinc Rd,Rn,Rm,Cc")
 const b: u16 = row("b Ji")
-const bl: u16 = row("bl Ji")
 const b_if: u16 = row("b. Cc,Ji")
 const cbz: u16 = row("cbz Rd,Ji")
 const cbnz: u16 = row("cbnz Rd,Ji")
@@ -170,7 +171,7 @@ export positional fn i(w: &Work, row: u16, fields: [u8], values: [u32]) {
     return
   }
   let own = Arm64Instructions.rows[row] else { return }
-  if w.lacks == 0 and not Features.has(w.features, own.needs) { w.lacks = sat(u32(row) + 1) }
+  if w.lacks == 0 and not Features.has(w.features, own.needs) { w.lacks = (u32(row) + 1) }
   w.n.put(Arm64Instructions.made(row, fields, values))
 }
 
@@ -195,7 +196,7 @@ export positional fn set_number(w: &Work, d: u32, value: u64) {
   var zeros: u32 = 0
   var ones: u32 = 0
   for k in 0..4 {
-    let part = (value >> (16 * k)) & 0xFFFF
+    let part = (value >> (Arm64Instructions.move_part_bits * k)) & 0xFFFF
     if part == 0 { zeros += 1 }
     if part == 0xFFFF { ones += 1 }
   }
@@ -209,7 +210,7 @@ export positional fn set_number(w: &Work, d: u32, value: u64) {
   let rest: u64 = if turned then 0xFFFF else 0
   var begun = false
   for k: u32 in 0..4 {
-    let part: u32 = wrap(u32((value >> (16 * k)) & 0xFFFF))
+    let part: u32 = wrap(u32((value >> (Arm64Instructions.move_part_bits * k)) & 0xFFFF))
     if part == rest { continue }
     if not begun {
       w.i(if turned then movn else movz, "fdih", [1, d, if turned then part ^ 0xFFFF else part, k])
@@ -230,14 +231,14 @@ positional fn names_it(w: &Work) {
 export positional fn add_number(w: &Work, d: u32, n: u32, value: i64) {
   let size: u64 = wrap(u64(abs(value)))
   let row = if value < 0 then sub_i else add_i
-  if size < 4096 {
+  if size < 1 << Arm64Instructions.sum_shift {
     if size != 0 or d != n {
       w.names_it()
       w.i(row, "fdni", [1, d, n, wrap(u32(size))])
     }
-  } else if size < 1 << 24 {
+  } else if size < 1 << (2 * Arm64Instructions.sum_shift) {
     if size & 0xFFF == 0 { w.names_it() }
-    w.i(row, "fdnih", [1, d, n, wrap(u32(size >> 12)), 1])
+    w.i(row, "fdnih", [1, d, n, wrap(u32(size >> Arm64Instructions.sum_shift)), 1])
     if size & 0xFFF != 0 {
       w.names_it()
       w.i(row, "fdni", [1, d, d, wrap(u32(size & 0xFFF))])
@@ -245,7 +246,7 @@ export positional fn add_number(w: &Work, d: u32, n: u32, value: i64) {
   } else {
     w.set_number(by, size)
     w.names_it()
-    w.i(if value < 0 then sub_e else add_e, "fdnmo", [1, d, n, by, 3])
+    w.i(if value < 0 then sub_e else add_e, "fdnmo", [1, d, n, by, Arm64Instructions.uxtx])
   }
 }
 
@@ -254,8 +255,8 @@ positional fn log(bytes: u32) -> u32 in 0..=4 { return clamp(tzcnt(max(bytes, 1)
 // Reads or writes at [base] and [past] bytes with the rows [far], which count the place in [bytes], or [near].
 positional fn reach(w: &Work, far: u16, near: u16, r: u32, base: u32, past: i64, bytes: u32) {
   let size: i64 = max(bytes, 1)
-  let is_far = past >= 0 and past % size == 0 and past / size < 4096
-  if not is_far and (past < -256 or past >= 256) {
+  let is_far = past >= 0 and past % size == 0 and past / size < 1 << Arm64Instructions.sum_shift
+  if not is_far and (past < -unscaled_reach or past >= unscaled_reach) {
     w.add_number(at, base, past)
     w.names_it()
     w.i(far, "dni", [r, at, 0])
@@ -271,7 +272,7 @@ positional fn reach(w: &Work, far: u16, near: u16, r: u32, base: u32, past: i64,
 
 /// Reads 1, 2, 4 or 8 [bytes] at [base] and [past] bytes into [r], with zeros above them or with their sign.
 export positional fn read(w: &Work, r: u32, base: u32, past: i64, bytes: u32, signed: bool) {
-  let k = log(bytes) + (if signed then 4 else 0)
+  let k = log(bytes) + (if signed then signed_rows else 0)
   if bytes > 8 { w.wrong = true }
   w.reach(loads[k] else udf, near_loads[k] else udf, r, base, past, bytes)
 }
@@ -467,4 +468,3 @@ export positional fn root_of_pair(w: &Work, low: u32, high: u32, nearest: bool) 
     w.i(csinc, "fdnmc", [1, d, d, d, hs])
   }
 }
-

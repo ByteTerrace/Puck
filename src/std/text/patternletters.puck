@@ -1,0 +1,699 @@
+/// Sets of characters, and the few letters that a pattern tells apart.
+///
+/// A character is a Unicode scalar value, and a text is bytes in UTF-8. A byte that begins no well-formed sequence is a
+/// letter of its own, [stray]: it is in no set of characters, only in the set of everything, which `_` names, and so in
+/// what a complement leaves over.
+///
+/// A set is ranges of characters ([Draft], then [Pool]). A pattern names a few sets, and two characters that are in the
+/// same of them can never be told apart by it. So the characters are cut into these classes, the minterms, and each
+/// class gets a small number, its letter ([Alphabet]). A machine then reads letters, and a set of letters is a mask.
+module PatternLetters
+import Arenas
+import Indexes
+import Memory
+import Sorts
+import Spans
+import Utf8
+
+/// The letter of a byte that is no UTF-8, one past the last scalar value.
+export const stray: u32 = Utf8.scalar_end
+
+/// How many letters a pattern can tell apart. A letter is kept in a byte, and a set of letters is [mask_words] words.
+export const most_letters: u32 = 256
+
+/// How many words a mask of letters has.
+export const mask_words: u32 = most_letters / bits(u64)
+
+/// How many different sets of characters a pattern can name. Cutting them into letters takes a bit for each set and
+/// each run of characters.
+export const most_sets: u32 = 256
+
+/// How many ranges the sets of one pattern have together at most. `\w` has 817 ranges in Unicode 18.0.0, `\W` 818 and
+/// `\p{L}` 694, so this holds ten classes of that size. Each takes eight bytes of the source, whether it is used or
+/// not.
+export const most_ranges: u32 = 8192
+
+/// The characters from [low] to [high], both among them.
+export positional struct Range { low: u32 high: u32 }
+
+/// A set of characters that is being put together, in room of the caller. Its ranges stand in order, and no two of them
+/// touch or lie over each other, so the room holds what the set is, however it was said.
+export struct Draft without == {
+  ranges: &[Range] = []
+  count: u32 = 0       /// How many of [ranges] are used.
+  is_full: bool = false   /// Whether a range did not fit. Then the set lacks it.
+}
+
+/// Puts the characters from [low] to [high] into [to]. A range that ends before it begins holds no character, as
+/// `low..=high` holds none, so it adds nothing.
+export fn add(to: &Draft, low: u32, high: u32) {
+  if low > high { return }
+  let n = to.count
+  // The ranges from `from` up to `past` touch the new one or lie over it. The first of them is the first that does
+  // not end more than one before it.
+  var from: u32 = 0
+  var upto = n
+  while from < upto bound bits(u32) {
+    let middle = from + (upto - from) / 2
+    let one = range_at(to.ranges, middle) else { break }
+    if sat(one.high + 1) < low { from = sat(middle + 1) } else { upto = middle }
+  }
+  var past = from
+  var start = low
+  var end = high
+  while past < n bound greatest(u32) {
+    let one = range_at(to.ranges, past) else { break }
+    if one.low > sat(end + 1) { break }
+    start = min(start, one.low)
+    end = max(end, one.high)
+    past += 1
+  }
+  if past == from {
+    // It joins none, so those behind it make room, the last one first.
+    if u64(n) >= length(to.ranges) {
+      to.is_full = true
+      return
+    }
+    var at = n
+    while at > from bound greatest(u32) {
+      let before = range_at(to.ranges, (at - 1)) else { break }
+      if not put_range(to.ranges, at, before) { break }
+      at -= 1
+    }
+    to.count = (n + 1)
+  } else {
+    // All that it joins become one.
+    let gone = sat(sat(past - from) - 1)
+    for i in past..n {
+      let one = range_at(to.ranges, i) else { break }
+      if not put_range(to.ranges, sat(i - gone), one) { break }
+    }
+    to.count = sat(n - gone)
+  }
+  if not put_range(to.ranges, from, Range(start, end)) { to.is_full = true }
+}
+
+/// Where a set stands while ranges are put into it in the order of their first characters, from [begin_rising] to
+/// [end_rising].
+export struct Rising {
+  next: u64 = 0              // The ranges that the set had and that are not read yet lie from here to the end of room.
+  out: u64 = 0               // How many ranges are written at the front. Never more than `next`, nor as many with
+  last: Range? = none        // this one, which is not written yet, since a range that comes can still join it.
+  from: u32 = 0              // The first character of the range that was put in last.
+}
+
+/// Begins to put ranges into [to] in the order of their first characters, with [add_rising], and ends with
+/// [end_rising]. It goes once over the set, whereas [add] moves what lies behind a range each time, which for a set put
+/// into a set is the square of them. The set is the one that [add] would make, and full where that would be. In
+/// between, [to] is no set.
+export fn begin_rising(to: &Draft) -> Rising {
+  let n = u64(to.count)
+  let room = length(to.ranges)
+  // The ranges go to the back of the room, the last one first, so that what comes is written where it was read.
+  for k in 0..n {
+    let one = range_at(to.ranges, sat(n - 1 - k)) else { break }
+    if not put_range(to.ranges, sat(room - 1 - k), one) { break }
+  }
+  return Rising(next = sat(room - n))
+}
+
+/// Puts the characters from [low] to [high] into the set of [at], as [add] does. A range that begins before the one
+/// that was put in last is refused, and [Draft.is_full] says that the set lacks it.
+export fn add_rising(to: &Draft, at: &Rising, low: u32, high: u32) {
+  if low > high { return }
+  // What lies before it may be written already, so it would come to stand behind ranges that follow it.
+  if low < at.from {
+    to.is_full = true
+    return
+  }
+  at.from = low
+  // Those of the set that begin before it come first.
+  while at.next < length(to.ranges) bound greatest(u32) {
+    let one = range_at(to.ranges, at.next) else { break }
+    if one.low > low { break }
+    at.next = sat(at.next + 1)
+    if not joins(&at, one) {
+      write_last(&to, &at)
+      at.last = one
+    }
+  }
+  // Those that it reaches become part of it.
+  var end = high
+  while at.next < length(to.ranges) bound greatest(u32) {
+    let one = range_at(to.ranges, at.next) else { break }
+    if one.low > sat(end + 1) { break }
+    end = max(end, one.high)
+    at.next = sat(at.next + 1)
+  }
+  let made = Range(low, end)
+  if joins(&at, made) { return }
+  if at.out + (if at.last == none then 0 else 1) >= at.next {
+    to.is_full = true
+    return
+  }
+  write_last(&to, &at)
+  at.last = made
+}
+
+/// Ends what [begin_rising] began: [to] is a set again, and [at] is used up.
+export fn end_rising(to: &Draft, at: &Rising) {
+  write_last(&to, &at)
+  at.last = none
+  for k in at.next..length(to.ranges) {
+    let one = range_at(to.ranges, k) else { break }
+    if not put_range(to.ranges, at.out, one) { break }
+    at.out = sat(at.out + 1)
+  }
+  to.count = sat(u32(at.out))
+}
+
+// Makes [one] part of the range that is not written yet, if it touches that or lies over it.
+positional fn joins(at: &Rising, one: Range) -> bool {
+  let last = at.last else { return false }
+  if one.low > sat(last.high + 1) { return false }
+  at.last = Range(last.low, max(last.high, one.high))
+  return true
+}
+
+positional fn write_last(to: &Draft, at: &Rising) {
+  let last = at.last else { return }
+  if not put_range(to.ranges, at.out, last) {
+    to.is_full = true
+    return
+  }
+  at.out = sat(at.out + 1)
+}
+
+/// Puts the letters of [items] into [to], as [add] puts each of them, where they are in order, though they may repeat.
+/// It goes once over the set, as [begin_rising] says.
+export fn add_letters(to: &Draft, items: [u32]) {
+  let at = stack(begin_rising(to = &to))
+  for letter in items { add_rising(to = &to, at = &at, low = letter, high = letter) }
+  end_rising(to = &to, at = &at)
+}
+
+// Letters in order, among ranges and touching them, come out as [add] would put them, and a set without room says so.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 8])))
+  add(to = &draft, low = 5, high = 5)
+  add(to = &draft, low = 10, high = 12)
+  let letters: [u32] = [1, 6, 6, 7, 11, 20]
+  add_letters(to = &draft, items = letters)
+  draft.count == 4 and not draft.is_full and size_of(draft = draft) == 8
+  contains(draft = draft, c = 1) and contains(draft = draft, c = 6) and contains(draft = draft, c = 7)
+  contains(draft = draft, c = 11) and contains(draft = draft, c = 20) and not contains(draft = draft, c = 8)
+  let small = stack(Draft(ranges = stack([Range; 2])))
+  add(to = &small, low = 5, high = 5)
+  add_letters(to = &small, items = [1, 9])
+  small.is_full and small.count == 2
+  // What joins a range of a full set takes no room.
+  let full = stack(Draft(ranges = stack([Range; 2])))
+  add(to = &full, low = 5, high = 5)
+  add(to = &full, low = 9, high = 9)
+  add_letters(to = &full, items = [4, 6, 10])
+  not full.is_full and full.count == 2 and size_of(draft = full) == 5
+  // A range that begins before the one in front of it is left out, and the set says that it lacks it.
+  let back = stack(Draft(ranges = stack([Range; 4])))
+  let at = stack(begin_rising(to = &back))
+  add_rising(to = &back, at = &at, low = 9, high = 9)
+  add_rising(to = &back, at = &at, low = 2, high = 2)
+  end_rising(to = &back, at = &at)
+  back.is_full and back.count == 1 and contains(draft = back, c = 9)
+}
+
+// Ranges put in rising order make the set that [add] makes of them one by one, and are too many where they are too many
+// for that.
+property(olds: [u8; 4], old_widths: [u8; 4], lows: [u8; 4], widths: [u8; 4], size: u32 in 0..=8) {
+  let one = stack(Draft(ranges = stack([Range; 8])))
+  let other = stack(Draft(ranges = stack([Range; 8])))
+  one.ranges = one.ranges[0..size] else { return false }
+  other.ranges = other.ranges[0..size] else { return false }
+  for i in 0..4 {
+    let low = u32(olds[i] % 64)
+    add(to = &one, low = low, high = low + old_widths[i] % 8)
+    add(to = &other, low = low, high = low + old_widths[i] % 8)
+  }
+  if one.is_full { return true }
+  let at = stack(begin_rising(to = &other))
+  var low: u32 = 0
+  for i in 0..4 {
+    sat(low += lows[i] % 24)
+    add(to = &one, low = low, high = sat(low + widths[i] % 24))
+    add_rising(to = &other, at = &at, low = low, high = sat(low + widths[i] % 24))
+  }
+  end_rising(to = &other, at = &at)
+  if one.is_full or other.is_full { return one.is_full == other.is_full }
+  if one.count != other.count { return false }
+  for i in 0..one.count {
+    let have = other.ranges[i] else { return false }
+    let want = one.ranges[i] else { return false }
+    have.low == want.low and have.high == want.high
+  }
+}
+
+// A range that ends before it begins leaves a set as it was, also between ranges that it would have joined.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 9, high = 3)
+  draft.count == 0 and size_of(draft = draft) == 0
+  add(to = &draft, low = 1, high = 2)
+  add(to = &draft, low = 8, high = 9)
+  add(to = &draft, low = 7, high = 3)
+  draft.count == 2 and size_of(draft = draft) == 4
+  contains(draft = draft, c = 8) and not contains(draft = draft, c = 5) and not draft.is_full
+}
+
+// Reads and stores where the caller knows more of the index than it has to.
+positional fn range_at(from: [Range], at: u64) -> Range? { return from[at] else none }
+
+positional fn put_range(to: &[Range], at: u64, value: Range) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+/// Returns whether both drafts hold the same characters. Check [Draft.is_full] separately for additions that failed. A
+/// count past the end of either buffer gives `false`.
+export fn equals(a: Draft, b: Draft) -> bool {
+  let left = a.ranges[0..a.count] else { return false }
+  let right = b.ranges[0..b.count] else { return false }
+  return left == right
+}
+
+example {
+  let a = stack(Draft(ranges = stack([Range; 2])))
+  let b = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &b, low = 20, high = 22)
+  clear(draft = &b)
+  a.equals(b)
+  add(to = &a, low = 1, high = 2)
+  add(to = &b, low = 9, high = 9)
+  add(to = &b, low = 2, high = 2)
+  add(to = &b, low = 1, high = 1)
+  not a.equals(b) and not b.equals(a)
+  add(to = &a, low = 9, high = 9)
+  a.equals(b) and b.equals(a)
+  add(to = &a, low = 15, high = 15)
+  a.is_full and a.equals(b)
+  add(to = &b, low = 10, high = 10)
+  not a.equals(b) and not b.equals(a)
+  let short = Draft(count = 1)
+  not short.equals(short)
+}
+
+/// Returns whether [draft] holds the character [c].
+export fn contains(draft: Draft, c: u32) -> bool {
+  var low: u32 = 0
+  var high = draft.count
+  while low < high bound bits(u32) {
+    let middle = low + (high - low) / 2
+    let one = draft.ranges[middle] else { return false }
+    if c < one.low {
+      high = middle
+    } else if c > one.high {
+      low = (middle + 1)
+    } else {
+      return true
+    }
+  }
+  return false
+}
+
+/// Empties [draft] for the next set.
+export fn clear(draft: &Draft) {
+  draft.count = 0
+  draft.is_full = false
+}
+
+/// Makes [draft] the set of all characters that it lacks. A byte that is no UTF-8 is no character, and stays out.
+/// [spare] is room for as many ranges again.
+export fn negate(draft: &Draft, spare: &[Range]) {
+  var next: u32 = 0
+  var count: u32 = 0
+  for i in 0..draft.count {
+    let one = draft.ranges[i] else { return }
+    if one.low > next and next < stray {
+      spare[count] = Range(next, min((one.low - 1), stray - 1)) else { draft.is_full = true return }
+      count += 1
+    }
+    next = max(next, sat(one.high + 1))
+  }
+  if next < stray {
+    spare[count] = Range(next, stray - 1) else { draft.is_full = true return }
+    count += 1
+  }
+  draft.count = 0
+  for i in 0..count {
+    let one = spare[i] else { return }
+    add(to = &draft, low = one.low, high = one.high)
+  }
+}
+
+/// Returns how many characters [draft] holds.
+export fn size_of(draft: Draft) -> u32 {
+  var total: u32 = 0
+  for i in 0..draft.count {
+    let one = draft.ranges[i] else { break }
+    sat(total += sat(sat(one.high - one.low) + 1))
+  }
+  return total
+}
+
+/// The sets that a pattern names, each once.
+export struct Pool without == {
+  ranges: &[Range] = []        /// The ranges of all sets, one behind the other.
+  used: u32 = 0
+  sets: &[Spans.Span] = []     /// Where each set lies in [ranges].
+  count: u32 = 0
+  /// The number of each set by its ranges, for [keep].
+  index: Indexes.Index = Indexes.Index(slots = [])
+}
+
+// The slots that find the sets of a pool: a power of two that holds every set, which [Indexes.slots_for] gives.
+const set_slots: u64 = Indexes.slots_for(count = u64(most_sets))
+
+/// Returns room for the sets of one pattern from [from], or `false` if that has none.
+export fn open(pool: &Pool, from: &Memory.Source) -> bool {
+  let ranges = alloc([Range; most_ranges], &from) else { return false }
+  let sets = alloc([Spans.Span; most_sets], &from) else { return false }
+  let slots = alloc([u64; set_slots], &from) else { return false }
+  pool.ranges = ranges
+  pool.sets = sets
+  pool.index = Indexes.Index(slots = slots)
+  pool.used = 0
+  pool.count = 0
+  return true
+}
+
+// The hash of the ranges of a set, from [seed] on, as [Indexes] takes it: each range is hashed with the hash before it.
+positional fn ranges_hash(ranges: [Range], count: u32, seed: u64) -> u64 {
+  var h = seed
+  for k in 0..count {
+    let one = ranges[k] else { return h }
+    h = hash(one, h)
+  }
+  return h
+}
+
+// Whether the set numbered [number] in [pool] has the ranges of [draft].
+positional fn same_set(pool: &Pool, draft: Draft, number: u32) -> bool {
+  let span = pool.sets[number] else { return false }
+  let ranges = span.writable_view(pool.ranges) else { return false }
+  return draft.equals(Draft(ranges = ranges, count = span.count))
+}
+
+/// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there already keeps its
+/// number. A set is found by a hash of its ranges, so the work goes with the ranges and not with the sets that there
+/// are.
+export fn keep(pool: &Pool, draft: Draft) -> u32? {
+  if let number = Indexes.find(
+    of = &pool.index,
+    hash = (seed) { ranges_hash(draft.ranges, draft.count, seed) },
+    same = (n) { same_set(&pool, draft, n) },
+  ) {
+    return number
+  }
+  let number = pool.count
+  let start = pool.used
+  for k in 0..draft.count {
+    let one = draft.ranges[k] else { return none }
+    pool.ranges[sat(start + k)] = one else { return none }
+  }
+  pool.sets[number] = Spans.Span(at = start, count = draft.count) else { return none }
+  // A full table says so before the set is counted, and the ranges written above lie beyond the used ones.
+  if not Indexes.insert_new(
+    into = &pool.index,
+    hash = (seed) { ranges_hash(draft.ranges, draft.count, seed) },
+    number = number,
+  ) {
+    return none
+  }
+  pool.used = sat(start + draft.count)
+  pool.count = (number + 1)
+  return number
+}
+
+// A set that is kept again keeps its number, among as many sets as a pool has: the table finds it by its ranges.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let pool = stack(Pool())
+  open(pool = &pool, from = &arena.source)
+  var same: u32 = 0
+  for i: u32 in 0..200 {
+    let one = stack(Draft(ranges = stack([Range; 2])))
+    add(to = &one, low = 1000 + i * 2, high = 1000 + i * 2)
+    if (keep(pool = &pool, draft = one) else 999) == i { same += 1 }
+  }
+  let back = stack(Draft(ranges = stack([Range; 2])))
+  add(to = &back, low = 1000, high = 1000)
+  same == 200 and (keep(pool = &pool, draft = back) else 999) == 0 and pool.count == 200
+}
+
+// How many letters of ASCII there are, which are looked up in a table.
+const ascii = 128
+
+/// The letters of a pattern: the runs of characters that it cannot tell apart, and the letter of each.
+export struct Alphabet without == {
+  starts: &[u32] = []      /// The first character of each run, in order. The first is 0.
+  of_run: &[u8] = []       /// The letter of each run.
+  runs: u32 = 0
+  letters: u32 = 0         /// How many letters there are, at least one.
+  of_ascii: &[u8] = []     /// The letter of each byte of ASCII.
+  /// For each set of the pool, a mask of [mask_words] words: the letters that are in it.
+  masks: &[u64] = []
+}
+
+/// What cutting a pool into letters can end with.
+export enum Cut: u8 {
+  done = 0
+  no_memory = 1      /// The source gave none.
+  too_many = 2       /// There are more than [most_letters] letters.
+}
+
+/// Cuts the characters into the letters that the sets of [pool] tell apart, and works out the mask of each set, in room
+/// from [from].
+export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
+  let most = sat(sat(pool.used * 2) + 2)
+  let found = alloc([u32; most], &from) else { return .no_memory }
+  let spare = alloc([u32; most], &from) else { return .no_memory }
+  // The stray letter stands behind the characters, in a run of its own.
+  var given: u32 = 0
+  if not put_word(found, 0, 0) or not put_word(found, 1, stray) { return .no_memory }
+  given = 2
+  for i in 0..pool.used {
+    let one = pool.ranges[i] else { return .no_memory }
+    found[given] = one.low else { return .no_memory }
+    given += 1
+    if one.high < stray {
+      found[given] = (one.high + 1) else { return .no_memory }
+      given += 1
+    }
+  }
+  let items = &found[0..given] else { return .no_memory }
+  if length(spare) < length(items) { return .no_memory }
+  Sorts.sort(items = items, scratch = spare)
+  let starts = alloc([u32; length(items)], &from) else { return .no_memory }
+  var runs: u32 = 0
+  var last: u32 = 0
+  for i in 0..length(items) {
+    let next = items[i]
+    if runs > 0 {
+      if last == next { continue }
+    }
+    if not put_word(starts, runs, next) { return .no_memory }
+    last = next
+    runs += 1
+  }
+  // Which sets each run is in.
+  let words: u32 = sat(pool.count + 63) / 64
+  let width = max(words, 1u32)
+  let signs = alloc([u64; u64(runs) * width], &from) else { return .no_memory }
+  for s in 0..pool.count {
+    let span = pool.sets[s] else { return .no_memory }
+    for k in 0..span.count {
+      let one = pool.ranges[sat(span.at + k)] else { return .no_memory }
+      var run = run_of(starts, runs, one.low)
+      while run < runs bound greatest(u32) {
+        let first = word_at(starts, run) else { break }
+        if first > one.high { break }
+        let at = u64(run) * width + s / 64
+        signs[at] = signs[at] | (1u64 << (s % 64)) else { return .no_memory }
+        run += 1
+      }
+    }
+  }
+  let of_run = alloc([u8; runs], &from) else { return .no_memory }
+  let first_of = alloc([u32; most_letters], &from) else { return .no_memory }
+  // A run has the letter of the first run with the same signs. The letters are found by their signs in an index whose
+  // number is the letter, so the work goes with the runs and not with runs times letters.
+  let letter_slots = alloc([u64; Indexes.slots_for(count = u64(most_letters))], &from) else { return .no_memory }
+  let by_signs = stack(Indexes.Index(slots = letter_slots))
+  var letters: u32 = 0
+  for run in 0..runs {
+    if let letter = Indexes.find(
+      of = &by_signs,
+      hash = (seed) { signs_hash(signs, width, run, seed) },
+      same = (letter) { same_signs(signs, width, run, first_of, letter) },
+    ) {
+      if not put_letter(of_run, run, sat(u8(letter))) { return .no_memory }
+    } else {
+      if letters >= most_letters { return .too_many }
+      if not put_word(first_of, letters, run) { return .no_memory }
+      if not put_letter(of_run, run, sat(u8(letters))) { return .too_many }
+      if not Indexes.insert_new(
+        into = &by_signs,
+        hash = (seed) { signs_hash(signs, width, run, seed) },
+        number = letters,
+      ) {
+        return .too_many
+      }
+      letters += 1
+    }
+  }
+  let masks = alloc([u64; u64(max(pool.count, 1u32)) * mask_words], &from) else { return .no_memory }
+  for letter in 0..letters {
+    let run = word_at(first_of, letter) else { return .no_memory }
+    for s in 0..pool.count {
+      let sign = signs[u64(run) * width + s / 64] else 0
+      if (sign >> (s % 64)) & 1 == 0 { continue }
+      let at = u64(s) * mask_words + letter / 64
+      masks[at] = masks[at] | (1u64 << (letter % 64)) else { return .no_memory }
+    }
+  }
+  let of_ascii = alloc([u8; ascii], &from) else { return .no_memory }
+  for c in 0..ascii {
+    of_ascii[c] = of_run[run_of(starts, runs, c)] else 0
+  }
+  // The runs that are there, and not the room behind them: whoever looks a character up goes by the length.
+  alphabet.starts = &starts[0..runs] else { return .no_memory }
+  alphabet.of_run = of_run
+  alphabet.runs = runs
+  alphabet.letters = letters
+  alphabet.of_ascii = of_ascii
+  alphabet.masks = masks
+  return .done
+}
+
+// Reads and stores where the caller knows more of the index than it has to.
+positional fn word_at(from: [u32], at: u64) -> u32? { return from[at] else none }
+
+positional fn put_word(to: &[u32], at: u64, value: u32) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+positional fn put_letter(to: &[u8], at: u64, value: u8) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// The hash of the signs of a run, from [seed] on, as [Indexes] takes it: each word is hashed with the hash before it.
+positional fn signs_hash(signs: [u64], width: u32, run: u32, seed: u64) -> u64 {
+  var h = seed
+  for w in 0..width { h = hash(signs[u64(run) * width + w] else 0, h) }
+  return h
+}
+
+// Whether the run [run] and the first run of the letter [letter] have the same signs.
+positional fn same_signs(signs: [u64], width: u32, run: u32, first_of: [u32], letter: u32) -> bool {
+  let other = first_of[letter] else { return false }
+  return all(for w in 0..width {
+    (signs[u64(run) * width + w] else 0) == (signs[u64(other) * width + w] else 0)
+  })
+}
+
+// The run that the character [c] is in: the last one that does not begin behind it.
+positional fn run_of(starts: [u32], runs: u32, c: u32) -> u32 {
+  var low: u32 = 0
+  var high = runs
+  while low + 1 < high bound 32 {
+    let middle = low + (high - low) / 2
+    if (starts[middle] else greatest(u32)) <= c { low = middle } else { high = middle }
+  }
+  return low
+}
+
+// Ranges that touch or lie over each other become one, in whatever order they come, and a set says what did not fit.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 5, high = 9)
+  add(to = &draft, low = 1, high = 2)
+  add(to = &draft, low = 10, high = 12)
+  draft.count == 2 and size_of(draft = draft) == 10
+  add(to = &draft, low = 3, high = 4)
+  draft.count == 1 and size_of(draft = draft) == 12
+  add(to = &draft, low = 14, high = 14)
+  draft.count == 2
+  add(to = &draft, low = 0, high = 20)
+  draft.count == 1 and size_of(draft = draft) == 21
+  add(to = &draft, low = 30, high = 30)
+  add(to = &draft, low = 40, high = 40)
+  add(to = &draft, low = 50, high = 50)
+  not draft.is_full
+  add(to = &draft, low = 60, high = 60)
+  draft.is_full and draft.count == 4 and not contains(draft = draft, c = 60)
+  clear(draft = &draft)
+  draft.count == 0 and not draft.is_full
+}
+
+// What a set lacks leaves out the letter of a byte that is no UTF-8, and lacks the set.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  let spare = stack([Range; 4])
+  add(to = &draft, low = 0, high = 9)
+  add(to = &draft, low = 'a', high = 'a')
+  negate(draft = &draft, spare = spare)
+  draft.count == 2 and size_of(draft = draft) == stray - 11
+  contains(draft = draft, c = 10) and not contains(draft = draft, c = 'a') and not contains(draft = draft, c = stray)
+  negate(draft = &draft, spare = spare)
+  size_of(draft = draft) == 11 and contains(draft = draft, c = 0) and contains(draft = draft, c = 'a')
+}
+
+// A set holds what was added to it, and its ranges stand in order without touching.
+property(lows: [u8; 6], widths: [u8; 6], c: u32 in 0..80) {
+  let draft = stack(Draft(ranges = stack([Range; 8])))
+  var wanted = false
+  for i in 0..6 {
+    let low = u32(lows[i] % 64)
+    let high = low + widths[i] % 8
+    add(to = &draft, low = low, high = high)
+    wanted = wanted or (c >= low and c <= high)
+  }
+  contains(draft = draft, c = c) == wanted
+  for i in 1..draft.count {
+    let one = draft.ranges[i - 1] else { return false }
+    let next = draft.ranges[i] else { return false }
+    sat(one.high + 1) < next.low
+  }
+}
+
+// Two sets, `[a-c]` and `[b-d]`, cut the characters into four letters: `a`, `b` with `c`, `d`, and all others, the
+// byte that is no UTF-8 among them.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let pool = stack(Pool())
+  open(pool = &pool, from = &arena.source)
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 'a', high = 'c')
+  keep(pool = &pool, draft = draft) == 0
+  keep(pool = &pool, draft = draft) == 0
+  clear(draft = &draft)
+  add(to = &draft, low = 'b', high = 'd')
+  keep(pool = &pool, draft = draft) == 1
+  pool.used == 2
+  let alphabet = stack(Alphabet(starts = [], of_run = [], of_ascii = [], masks = []))
+  cut(alphabet = &alphabet, pool = &pool, from = &arena.source) == .done
+  alphabet.letters == 4 and alphabet.runs == 6
+  let a = alphabet.of_ascii['a'] else 0
+  let b = alphabet.of_ascii['b'] else 0
+  let d = alphabet.of_ascii['d'] else 0
+  let other = alphabet.of_ascii['z'] else 0
+  b == (alphabet.of_ascii['c'] else 0)
+  a != b and b != d and a != d and other != a and other != b and other != d
+  (alphabet.of_ascii['A'] else 0) == other and (alphabet.of_run[5] else 0) == other
+  let first = alphabet.masks[0] else 0
+  let second = alphabet.masks[mask_words] else 0
+  first == (1u64 << (a % 64)) | (1u64 << (b % 64))
+  second == (1u64 << (b % 64)) | (1u64 << (d % 64))
+}

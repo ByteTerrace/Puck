@@ -60,7 +60,7 @@ fn command(start: ptr) -> u32 {
 positional fn compared(m: &Program.Program, why: &SystemErrors.Failure) -> u32 {
   let home = Phrases.home(&m)
   let list = m.room.joined([home, "/tools/bindings/foreign/pairs.txt"])
-  let text = Phrases.read(&m, list, &why) else {
+  let text = FileSystem.read_whole(list, &m.room, &why) else {
     Models.told(&m, ["cannot read `", list, "`: ", m.reason(&why), ". Run this in the checkout"])
     return 2
   }
@@ -179,7 +179,7 @@ positional fn newest(m: &Program.Program, package: [u8], file: [u8]) -> [u8] {
   var most: u64 = 0
   for one in all.used() {
     let path = m.room.joined([one.text, file])
-    if not Phrases.is_file(path) { continue }
+    if not FileSystem.is_file(path) { continue }
     let r = stack(Texts.Cursor(rest = Paths.name_of(one.text)))
     var version: u64 = 0
     for _ in 0..3 {
@@ -195,8 +195,8 @@ positional fn newest(m: &Program.Program, package: [u8], file: [u8]) -> [u8] {
 }
 
 positional fn read_metadata(m: &Program.Program, wanted: &Models.Wanted, s: &Models.Model) -> bool {
-  let said = Phrases.variable(&m, "NUGET_PACKAGES")
-  let own = Phrases.variable(&m, if Environment.is_windows() then "USERPROFILE" else "HOME")
+  let said = m.environment.variable_or_empty("NUGET_PACKAGES", &m.room)
+  let own = m.environment.variable_or_empty(if Environment.is_windows() then "USERPROFILE" else "HOME", &m.room)
   let cache = if said != "" then said else m.room.joined([own, "/.nuget/packages"])
   let d = stack(Metadata.Metadata)
   for part in packages {
@@ -205,7 +205,7 @@ positional fn read_metadata(m: &Program.Program, wanted: &Models.Wanted, s: &Mod
     let path = newest(&m, package, part[middle..])
     if path == "" { continue }
     let why = stack(SystemErrors.Failure)
-    let bytes = Phrases.read(&m, path, &why) else {
+    let bytes = FileSystem.read_whole(path, &m.room, &why) else {
       Models.told(&m, ["cannot read `", path, "`: ", m.reason(&why)])
       return false
     }
@@ -221,23 +221,23 @@ positional fn read_metadata(m: &Program.Program, wanted: &Models.Wanted, s: &Mod
 
 // The path of clang, or an empty text.
 positional fn clang_path(m: &Program.Program) -> [u8] {
-  let folders = Phrases.variable(&m, "PATH")
+  let folders = m.environment.variable_or_empty("PATH", &m.room)
   if let path = FileSystem.find_program("clang", folders, &m.room, stack(SystemErrors.Failure)) { return path }
-  let usual = m.room.joined([Phrases.variable(&m, "ProgramFiles"), "/LLVM/bin/clang.exe"])
-  return if Environment.is_windows() and Phrases.is_file(usual) then usual else ""
+  let usual = m.room.joined([m.environment.variable_or_empty("ProgramFiles", &m.room), "/LLVM/bin/clang.exe"])
+  return if Environment.is_windows() and FileSystem.is_file(usual) then usual else ""
 }
 
 // The folder of Vulkan's headers, or an empty text where they are the system's or absent.
 positional fn vulkan_path(m: &Program.Program) -> [u8] {
   let all = stack(Lists.List(Phrases.Phrase))
-  let sdk = Phrases.variable(&m, "VULKAN_SDK")
+  let sdk = m.environment.variable_or_empty("VULKAN_SDK", &m.room)
   if sdk != "" { m.room.push(&all, Phrases.Phrase(text = sdk)) }
   if sdk == "" and Environment.is_windows() and not Phrases.folders_in(&m, "C:/VulkanSDK", &all) { return "" }
   var found: [u8] = ""
   for one in all.used() {
     for inside in insides {
       let path = m.room.joined([one.text, inside])
-      if Phrases.is_file(m.room.joined([path, "/vulkan/vulkan_core.h"])) { found = path }
+      if FileSystem.is_file(m.room.joined([path, "/vulkan/vulkan_core.h"])) { found = path }
     }
   }
   return found

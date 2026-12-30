@@ -4,13 +4,13 @@
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
 raw module CacheFiles
 import CommandLine
+import CommandLines
 import CacheDigests
 import Checkouts
 import Commands
 import Lists
 import Shell
 import Texts
-import Usage
 import Views
 
 // The name of a file is a digest in hexadecimal digits.
@@ -25,7 +25,7 @@ enum Sort: u8 {
   other = 0   // Not of these commands.
   own = 1     // It says which compiler made it ([CacheDigests.put_front]).
   object = 2  // What a plan takes, or a plan: the same from any compiler that makes it, and named by all its bytes.
-  proved = 3  // The sources that passed ([Verdicts]), and what a run is made of ([Standing]). The last three are older.
+  proved = 3  // The sources that passed ([Verdicts]), what their names stand for, the lines that hold, the runs, and the lock.
   draft = 4   // What a command began to write.
 }
 
@@ -41,7 +41,7 @@ positional fn is_hex(text: [u8]) -> bool {
   return all(for c in text { Texts.is_lower_hex(c = c) })
 }
 
-const proved: [[u8]] = ["verdicts", "run.newpack", "rules", "lock", "lines", "trials", "wholes"]
+const proved: [[u8]] = ["verdicts", "names", "lines", "trials", "lock"]
 
 // Which file one with the [name] is.
 positional fn sort_of(name: [u8]) -> Sort {
@@ -49,7 +49,7 @@ positional fn sort_of(name: [u8]) -> Sort {
   if Texts.ends_with(text = name, end = ".new") {
     var at = sat(length(name) - 4)
     let end = at
-    while at > 0 and Texts.is_digit(c = name[sat(at - 1)]) bound name_bytes * 2 { sat(at -= 1) }
+    while at > 0 and Texts.is_digit(c = name[(at - 1)]) bound name_bytes * 2 { at -= 1 }
     let is_begun = at != end and name[sat(at - 1)] == '.'
     return if is_begun and named(name[0..sat(at - 1)]) != .other then .draft else .other
   }
@@ -64,9 +64,9 @@ positional fn named(name: [u8]) -> Sort {
 }
 
 example {
-  sort_of("verdicts") == .proved and sort_of("run.newpack") == .proved and sort_of("trials") == .proved and sort_of("wholes") == .proved
-  sort_of("rules") == .proved and sort_of("lock") == .proved
-  sort_of("lines.123.new") == .draft and sort_of("trials.5.new") == .draft
+  sort_of("verdicts") == .proved and sort_of("names") == .proved and sort_of("trials") == .proved
+  sort_of("lock") == .proved
+  sort_of("lines") == .proved and sort_of("names.123.new") == .draft and sort_of("verdicts.5.new") == .draft
   sort_of("notes.txt") == .other
       and sort_of("a.12.new") == .other
       and sort_of("") == .other
@@ -86,27 +86,11 @@ example {
 struct Options { days: u64 has_days: bool removes: bool }
 
 /// Does the command with these arguments and returns its exit code.
-export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn cache(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let o = stack(Options)
-  var at: u64 = 0
-  while at < length(words) bound 64 {
-    let word = words[at].text
-    at += 1
-    if word == CommandLine.opt_remove.word {
-      o.removes = true
-      continue
-    }
-    if word != CommandLine.opt_older.word { return Usage.unknown(command = "cache", option = word) }
-    o.days = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else {
-      return Usage.unknown(command = "cache", option = word)
-    }
-    o.has_days = true
-    at += 1
-  }
-  if o.removes and not o.has_days {
-    let _ = Checkouts.refuse(first = "`--remove` needs `--older <days>`, which says what", second = "", third = "")
-    return CommandLine.invalid
-  }
+  o.removes = CommandLines.given(&typed, CommandLine.opt_remove)
+  o.has_days = CommandLines.given(&typed, CommandLine.opt_older)
+  o.days = CommandLines.number(&typed, CommandLine.opt_older) else 0
   let home = Checkouts.home(&m)
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   if folder == "" or not Shell.is_folder(folder) {
@@ -124,7 +108,7 @@ export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for file in files.used() {
     let sort = sort_of(file.text[length(folder) + 1..] else "")
     if sort == .other {
-      sat(others += 1)
+      others += 1
       continue
     }
     let row = stack(Row(sort = sort))
@@ -137,7 +121,7 @@ export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if not is_old(o, sort, Shell.unused(file.text) else 0) { continue }
       Shell.remove(file.text)
       if Shell.is_file(file.text) {
-        sat(left += 1)
+        left += 1
         continue
       }
     }
@@ -225,7 +209,7 @@ positional fn say_rows(m: &Shell.Shell, rows: [Row]) {
   for row in rows {
     let what = if row.sort == .own then compiler_name(&m, row.compiler, own)
         else if row.sort == .object then "images, shaders, layouts and plans"
-        else if row.sort == .proved then "sources that passed, and what runs are made of"
+        else if row.sort == .proved then "sources that passed, and what their names stand for"
         else "drafts of files that nobody ended"
     say_line(&m, row.all, m.room.joined([what, ", ", day_name(&m, row.last / day)]))
   }

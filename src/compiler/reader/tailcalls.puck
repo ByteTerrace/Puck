@@ -1,0 +1,222 @@
+/// Which calls are tail calls (`spec/lang.md`, "Tail calls"): those behind which a function does nothing but give back
+/// what they gave. It is asked of the core of a body, in the body as it was read and again in each version of it. One
+/// mark is made for it as a body is read, on a call around whose result the source writes what may leave no step, as `+
+/// 0` (`Draft.computed`).
+///
+///     let frame: &[bool] = room.zeros(length(body.values))
+///     Tailcalls.framed(&types, &body, frame)
+///     let why = Tailcalls.keeps(&types, &body, at, due, given, frame)
+///
+/// `Cycles` refuses a call that keeps its caller on a circle without a depth, `Effects` lets a shader have a cycle of
+/// tail calls, and what makes the steps turns those of a cycle into turns of a loop.
+module Tailcalls
+import Core
+import Spans
+import Types
+import Views
+
+const nowhere: u32 = Core.nowhere
+
+/// What keeps the caller of a call, so that the call is no tail call, or `nothing`.
+export enum Keeps: u8 {
+  nothing = 0      /// It is a tail call.
+  used = 1         /// Something is done with what it gave, or behind it.
+  converted = 2    /// The result type of the called function is another one.
+  handled = 3      /// An `else` takes what it gave back.
+  frame = 4        /// It is given memory of the caller's frame.
+  block = 5        /// It stands in a block that another call runs.
+}
+
+/// Puts into [to], which has a place for each value of [b], whether that value leads into the frame of the function: it
+/// is room of a `stack`, or an address that was made of one or read from there.
+export positional fn framed(types: &Types.Table, b: &Core.Body, to: &[bool]) {
+  Views.fill(to = to, value = false)
+  var is_new = true
+  // A loop hands on in one turn what it made in another, so one walk is not all.
+  while is_new bound greatest(u32) {
+    is_new = false
+    for k in 0..length(b.steps) {
+      let own = b.steps[k] else { break }
+      let is_room = own.op == .stack or own.op == .stack_many
+      if not is_room and not any(for v in b.reads(own) { to[v] else false }) { continue }
+      // A way out of a construct hands on to that.
+      let there = if (own.op == .leave or own.op == .again) and own.to != nowhere then b.step(own.to) else own
+      for n in 0..there.count {
+        if mark(&types, &b, to, sat(there.value + n), is_room) { is_new = true }
+      }
+      var region = there.region
+      while region != 0 bound greatest(u32) {
+        let one = b.regions[region] else { break }
+        for n in 0..one.params.count {
+          if mark(&types, &b, to, sat(one.params.at + n), false) { is_new = true }
+        }
+        region = one.beside
+      }
+    }
+    for v in 0..length(b.values) {
+      let one = b.values[v] else { break }
+      if one.is != .atom or not (to[one.of] else false) { continue }
+      if mark(&types, &b, to, sat(u32(v)), false) { is_new = true }
+    }
+  }
+}
+
+// Marks the value [v] if it can hold an address, or if it is room itself. Returns whether that is new.
+positional fn mark(types: &Types.Table, b: &Core.Body, to: &[bool], v: u32, is_room: bool) -> bool {
+  let is_marked = to[v] else true
+  if is_marked { return false }
+  if not is_room {
+    let row = types.row(b.value(v).type)
+    let is_address = row.is.form == .view
+        or row.is.form == .reference
+        or row.traits & (.holds_view | .holds_address | .addressed | .in_place) != .none
+    if not is_address { return false }
+  }
+  to[v] = true else { return false }
+  return true
+}
+
+/// What keeps the caller of the call that the step [at] of [b] makes. [due] is the result type that the called function
+/// declares and [given] that of the function of [b], 0 where there is none. [frame] is what [framed] said of [b].
+export positional fn keeps(types: &Types.Table, b: &Core.Body, at: u32, due: u32, given: u32, frame: [bool]) -> Keeps {
+  var region = region_of(&b, at)
+  while region != 0 bound greatest(u32) {
+    let one = b.regions[region] else { break }
+    let owner = b.step(one.owner)
+    if owner.op == .call or owner.op == .call_block { return .block }
+    region = one.parent
+  }
+  if types.row(due).same != types.row(given).same { return .converted }
+  let own = b.step(at)
+  if any(for v in b.reads(own) { frame[v] else false }) { return .frame }
+  // What the source writes around the result keeps the caller, also where no step is left of it ([Draft.computed]).
+  if own.op == .call and own.sort != 0 { return .used }
+  let way = onward(&b, at, if due != 0 and own.count > 0 then own.value else nowhere)
+  // A rounding on the way gives the number itself only in numbers of the kind that it came from.
+  if way.rounded != 0 and types.row(way.rounded).is.kind != types.row(given).is.kind { return .used }
+  return way.keeps
+}
+
+// What [onward] finds: what keeps the caller, and the type to which the result was rounded on its way, 0 for none.
+struct Walked { keeps: Keeps = .used rounded: u32 = 0 }
+
+// The innermost region that has the step [at]. A region that stands in another one has a higher number.
+positional fn region_of(b: &Core.Body, at: u32) -> u32 {
+  var found: u32 = 0
+  for k in 0..length(b.regions) {
+    let one = b.regions[k] else { break }
+    if at >= one.first and at < one.end { found = sat(u32(k)) }
+  }
+  return found
+}
+
+// Follows the way behind the call at [at], whose result is the value [result], or [nowhere] for a call without one:
+// only proofs, steps that do nothing but give a value, and ways out that hand the result on may stand on it.
+//
+// A way out of an `if` or a `match` hands on the call's own number through a `scale` (`Draft.held_open`), which counts
+// it in the unit that all ways have. Where another way gives a formula, that unit is finer than the number's own, and
+// what comes behind the construct rounds it back: the number is the same, so the call is still a tail call.
+positional fn onward(b: &Core.Body, at: u32, result: u32) -> Walked {
+  var held = result
+  // The unit in which the number was counted at first, and the one in which `held` counts it now.
+  var own = nowhere
+  var unit = nowhere
+  var rounded: u32 = 0
+  var region = region_of(&b, at)
+  var next = Core.behind(&b, at)
+  while region < length(b.regions) bound greatest(u32) {
+    let around = b.regions[region] else { return Walked() }
+    if next >= around.end {
+      if region == 0 { return Walked(keeps = if held == nowhere then .nothing else .used) }
+      // Behind the last step of a region comes what stands behind its step, but for a loop, which turns again.
+      if b.step(around.owner).op == .loop { return Walked() }
+      region = around.parent
+      next = Core.behind(&b, around.owner)
+      continue
+    }
+    let step = b.step(next)
+    if step.op == .leave {
+      let gives = b.reads(step)
+      if step.to == nowhere {
+        if held == nowhere { return Walked(keeps = if length(gives) == 0 then .nothing else .used) }
+        let is_same = length(gives) == 1 and b.read(step, 0) == held and unit == own
+        return Walked(keeps = if is_same then .nothing else .used, rounded = rounded)
+      }
+      if held != nowhere {
+        let nth = first_position(for v in gives where v == held) else { return Walked() }
+        // Where one way alone leads out of a construct, that has no value of its own and the result goes on as it is.
+        let target = b.step(step.to)
+        if nth < target.count { held = sat(target.value + nth) }
+      }
+      region = region_of(&b, step.to)
+      next = Core.behind(&b, step.to)
+      continue
+    }
+    let takes_held = held != nowhere and step.count == 1 and b.read(step, 0) == held
+    // A `scale` is exact, so it keeps the number. A `round` of it gives it back.
+    if takes_held and step.op == .scale {
+      if own == nowhere {
+        own = step.other
+        unit = step.other
+      }
+      unit = step.number
+      held = step.value
+      wrap(next += 1)
+      continue
+    }
+    if takes_held and step.op == .round {
+      if rounded != 0 and rounded != step.type { return Walked() }
+      rounded = step.type
+      unit = own
+      held = step.value
+      wrap(next += 1)
+      continue
+    }
+    if step.op == .check {
+      if step.to != nowhere { return Walked(keeps = .handled) }
+      if Core.may_end(step) { return Walked() }
+    } else if not (step.op == .nothing or step.op == .assume or step.op == .trust or Core.is_quiet(step.op)) {
+      return Walked()
+    }
+    wrap(next += 1)
+  }
+  return Walked()
+}
+
+// What the walk says of a body whose first step is the call, which gives the value 0.
+positional fn says(steps: [Core.Step], operands: [u32]) -> Keeps {
+  let regions = stack([Core.Region(end = u32(min(length(steps), greatest(u32))))])
+  let body = stack(Core.Body(
+    steps = steps,
+    values = [],
+    regions = regions,
+    operands = operands,
+    numbers = [],
+    ways = [],
+    handed = [],
+  ))
+  return onward(&body, 0, 0).keeps
+}
+
+example {
+  let call = Core.Step(op = .call, value = 0, count = 1)
+  let back = Core.Step(op = .leave, operands = Spans.Span(at = 0, count = 1))
+  let cut = Core.Step(op = .wrap, value = 1, count = 1)
+  let other = Core.Step(op = .leave, operands = Spans.Span(at = 1, count = 1))
+  let asked = Core.Step(op = .check, to = 0)
+  // `return f()`, then `return wrap(f())`, then `return f() else {..}` where `f` gives a `T?`, then a write behind it.
+  says(stack([call, back]), stack([0u32])) == .nothing
+  says(stack([call, cut, other]), stack([0u32, 1])) == .used
+  says(stack([call, asked, back]), stack([0u32])) == .handled
+  says(stack([call, Core.Step(op = .store), back]), stack([0u32])) == .used
+  // A number that a way out of an `if` or a `match` hands on is the call's own, also in a finer unit and rounded back.
+  // Left in another unit it is not.
+  let one = Spans.Span(at = 0, count = 1)
+  let same = Core.Step(op = .scale, operands = one, value = 1, count = 1, number = 3, other = 3)
+  let turned = Core.Step(op = .scale, operands = one, value = 1, count = 1, number = 3, other = 4)
+  says(stack([call, same, other]), stack([0u32, 1])) == .nothing
+  says(stack([call, turned, other]), stack([0u32, 1])) == .used
+  let rounds = Core.Step(op = .round, operands = Spans.Span(at = 1, count = 1), value = 2, count = 1)
+  let last = Core.Step(op = .leave, operands = Spans.Span(at = 2, count = 1))
+  says(stack([call, turned, rounds, last]), stack([0u32, 1, 2])) == .nothing
+}

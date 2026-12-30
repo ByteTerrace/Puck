@@ -15,18 +15,7 @@ fn draw(to: &[T], seed: u64) where T in u32, u64 {
   for i in 0..length(to) { to[i] = wrap(T(wrap(u64(hash(i, seed))))) }
 }
 
-fn run(
-  how: u32 in 0..forms,
-  to: &[u64; most],
-  a: [u32; most],
-  b: [u64; most],
-  n: u32 in 0..=most,
-  deep: u32 in 0..2,
-) depth deep + 1 {
-  if deep > 0 {
-    run(how = how, to = &to, a = a, b = b, n = n, deep = deep - 1)
-    return
-  }
+discrete fn run(how: u32 in 0..forms, to: &[u64; most], a: [u32; most], b: [u64; most], n: u32 in 0..=most) {
   match how {
     // An index of 8 bits comes round behind 256 turns, and one of 16 bits begins near its end.
     0 {
@@ -146,16 +135,12 @@ property(how: u32 in 0..forms, n: u32 in 0..=most, seed: u64) {
   draw(to = &a, seed = seed)
   draw(to = &b, seed = ~seed)
   for i in 0..most { to[i] = i }
-  run(how = how, to = &to, a = a, b = b, n = n, deep = 1)
+  run(how = how, to = &to, a = a, b = b, n = n)
   all(for i in 0..most { to[i] == one_of(how = how, i = i, a = a, b = b, n = n, was = i) })
 }
 
 // The first element lies 64 bytes less than 1 GiB behind the address of the row, which leads to nothing.
-fn from_afar(to: &[u64; most], a: [u32], n: u32 in 0..=most, deep: u32 in 0..2) depth deep + 1 {
-  if deep > 0 {
-    from_afar(to = &to, a = a, n = n, deep = deep - 1)
-    return
-  }
+discrete fn from_afar(to: &[u64; most], a: [u32], n: u32 in 0..=most) {
   if length(a) < behind + most { return }
   for i in 0..n { to[i] = u64(a[behind + i]) | 0x700000000 }
 }
@@ -163,7 +148,7 @@ property(n: u32 in 0..=most, seed: u64) {
   let a = stack([u32; most])
   let to = stack([u64; most])
   draw(to = &a, seed = seed)
-  from_afar(to = &to, a = view_from_pointer([u32], address(a[0]) - 4 * u64(behind), behind + most), n = n, deep = 1)
+  from_afar(to = &to, a = view_from_pointer([u32], address(a[0]) - 4 * u64(behind), behind + most), n = n)
   all(for i in 0..most { to[i] == (if i < n then u64(a[i]) | 0x700000000 else 0) })
 }
 

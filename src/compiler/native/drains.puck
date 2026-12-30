@@ -1,0 +1,498 @@
+/// Has a loop that takes one of something in each turn, if there is one left, take them without that question for as
+/// long as there are some (index set splitting, Banerjee, Loop Transformations for Restructuring Compilers, 1994):
+///
+///     for _ in 0..n { sum += list.pop() else 0 }       // `min(n, list.count)` turns that ask nothing, and then the rest
+///
+/// The number that is left starts in front of the loop, and is one less behind each turn that takes one. So it is known
+/// how many turns find some, and a copy of the loop does those, without the question and its branch. The loop as it was
+/// goes on from there, and finds at once what there is to do when nothing is left.
+///
+/// The number is a value that the loop carries. Where it lies in memory, the walk has made it one before this
+/// (`Rewriting`: a place that a loop hands on). A loop that counts its turns for a limit by its index stays as it is:
+/// behind a copy that index would begin at 0 again, and the limit would come too late.
+///
+/// Costs a look at each loop, and for one that is taken a copy of its steps.
+module Drains
+import Arenas
+import Edited
+import Interpreter
+import Lists
+import Pir
+import PirText
+import Supplies
+import Texts
+import Verifier
+
+const nowhere: u32 = Pir.nowhere
+const most_deep: u32 = 6
+// The most that a turn may cost whose loop gets a copy.
+const most_copied: u32 = 48
+
+// ---- Copies of a loop
+
+// Makes a region with a copy of the loop [at], which it hands on what that gives. It belongs to no step yet.
+positional fn copied(c: &Edited.Code, at: u32) -> u32 {
+  wrap(c.copies += 1)
+  let made = c.region(nowhere)
+  let renaming = c.rename()
+  c.copy_step(renaming, at, made, "^k", c.copies)
+  let gives = stack(Lists.List(u32))
+  for v in c.gives(at) { c.room.push(&gives, c.now(renaming, v)) }
+  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), made)
+  return made
+}
+
+// Has the region [yes] of [copied] run in the place of the loop [at] where [question] holds. Returns the branch.
+positional fn choose(c: &Edited.Code, at: u32, yes: u32, question: u32) -> u32 {
+  let was = stack(Lists.List(u32))
+  c.room.push_all(&was, c.gives(at))
+  let no = c.region(nowhere)
+  let row = Pir.Step(
+    op = .branch,
+    answers = .mostly,
+    region = yes,
+    other = no,
+    mark = c.step(at).mark,
+    mean = if c.step(at).mean != 0 then 2 else 0,
+  )
+  let around = c.add(row, [question], was.used(), at)
+  for region in stack([yes, no]) { if let one = &c.regions.used()[region] { one.owner = around } }
+  c.remove(at)
+  c.put_last(at, no)
+  wrap(c.copies += 1)
+  let gives = stack(Lists.List(u32))
+  for v in was.used() { c.room.push(&gives, c.fresh(c.type(v), v, "^o", c.copies)) }
+  c.set_gives(at, gives.used())
+  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), no)
+  return around
+}
+
+// The number that [value] is, if that is a constant from 0 to 2 to the 32nd.
+positional fn small_of(c: &Edited.Code, value: u32) -> i64 in 0..=1 << 32? {
+  let number = c.known(c.stand(value))[0] else { return none }
+  if c.step(c.maker(c.stand(value))).op != .constant or number > 1 << 32 { return none }
+  return i64(number)
+}
+
+// Whether [value] is made in the region [body], or handed to it.
+positional fn is_in(c: &Edited.Code, value: u32, body: u32) -> bool {
+  let maker = c.maker(value)
+  if maker != nowhere { return c.within(maker, body) }
+  return (c.values.get(value) else Pir.Value(region = body)).region == body
+}
+
+// Puts a step like [row] in front of the step [at], and returns the value of [type] that it gives.
+positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
+  let value = c.fresh(type, nowhere, "drain", wrap(c.values.count))
+  let _ = c.add(row, reads, [value], at)
+  return value
+}
+
+// The constant [value] of 64 bits.
+positional fn number(c: &Edited.Code, value: i256, at: u32) -> u32 {
+  let type = Pir.single(kind = .u64)
+  return put(&c, Pir.Step(op = .constant, extra = c.lanes_of(u128(wrap(u64(value))), type)), c.no_values(), type, at)
+}
+
+// What is asked in the loop: the branch [asks] goes to the region [some] while the parameter in the place [left] is not
+// 0. The loop goes on while [counted] and one more is less than [end], if that is something, and while some are left
+// behind the turn, if it [stops] there.
+struct Drain { asks: u32 some: u32 left: u32 counted: u32 end: u32 stops: bool = false }
+
+/// Does all loops in [c]. In [ordered] code, that of a node, only those that are quiet ([Pir.Traits]), as the lanes
+/// that the copy is made for take no other one. Returns whether there was one.
+export positional fn run(c: &Edited.Code, ordered: bool) -> bool {
+  // The branches in front of the loops that have a copy.
+  let copies = stack(Lists.List(u32))
+  for at in c.order(0) {
+    if c.step(at).op != .loop or is_left(&c, copies.used(), at) { continue }
+    if ordered and c.step(at).traits & .quiet == .none { continue }
+    let found = drain_of(&c, at) else { continue }
+    split(&c, at, found, &copies)
+  }
+  if copies.count == 0 { return false }
+  for at in c.order(0) { c.settle(at) }
+  return true
+}
+
+// Whether the loop [at] is one that runs where the question of one of [copies] does not hold: the loop as it was,
+// which gets no second copy.
+positional fn is_left(c: &Edited.Code, copies: [u32], at: u32) -> bool {
+  return any(for one in copies { c.step(one).op == .branch and c.within(at, c.step(one).other) })
+}
+
+// ---- What a loop asks
+
+positional fn drain_of(c: &Edited.Code, at: u32) -> Drain? {
+  let loop_ = c.step(at)
+  let body = loop_.region
+  let last = c.ends(body).last
+  let ends = loop_.traits & .ends == .ends and loop_.traits & .indexed != .indexed
+  if not ends or c.step(last).traits & .optional != .optional or not is_small(&c, body) { return none }
+  for one in c.own(body) {
+    let step = c.step(one)
+    if step.op != .branch or step.other == 0 { continue }
+    let asks = c.maker(c.stand(c.read_at(one, 0)))
+    let op = c.step(asks).op
+    // `0 < left` stands the other way round.
+    let place: u32 = if op == .less then 1 else 0
+    let is_asked = op == .equal or op == .unequal or op == .greater or op == .less
+    if not is_asked or small_of(&c, c.read_at(asks, 1 - place)) != 0 { continue }
+    let number = c.stand(c.read_at(asks, place))
+    let some = if op == .equal then step.other else step.region
+    let left = Edited.place_in(c.carried(at), number)
+    if left == nowhere or not c.is_word(number) or c.type(number).kind.is_signed() { continue }
+    let found = stack(Drain(asks = one, some = some, left = left, counted = nowhere, end = nowhere))
+    if not takes_one(&c, body, number, found) { continue }
+    let goes_on = c.end_read(body, loop_.operands.count)
+    let on = goes(&c, at, goes_on, &found, most_deep) else false
+    if on { return found }
+  }
+  return none
+}
+
+// Whether the loop with the body [body] is without calls and other loops, does little in a turn, and reaches memory.
+positional fn is_small(c: &Edited.Code, body: u32) -> bool {
+  var cost: u32 = 0
+  var reaches = false
+  for one in c.order(body) {
+    let op = c.step(one).op
+    if op == .load or op == .store { reaches = true }
+    let is_known = op == .load or op == .store or op == .branch or op.within(.fault, .next)
+    if not is_known and not Edited.is_expression(op) { return false }
+    wrap(cost += c.cost(one))
+  }
+  return reaches and cost <= most_copied
+}
+
+// What [value] is behind a turn that found some.
+positional fn found_some(c: &Edited.Code, value: u32, drain: Drain) -> u32 {
+  let own = c.stand(value)
+  let nth = Edited.place_in(c.gives(drain.asks), own)
+  return if nth == nowhere then own else c.stand(c.end_read(drain.some, nth))
+}
+
+// Whether such a turn leaves one less of [param].
+positional fn takes_one(c: &Edited.Code, body: u32, param: u32, drain: Drain) -> bool {
+  let made = c.maker(found_some(&c, c.end_read(body, drain.left), drain))
+  let step = c.step(made)
+  if made == nowhere or c.stand(c.read_at(made, 0)) != param { return false }
+  if step.op == .subtract { return (small_of(&c, c.read_at(made, 1)) else 0) == 1 }
+  // The walk writes one less as the greatest number of the type more, which wraps.
+  let more = c.known(c.stand(c.read_at(made, 1)))[0] else { return false }
+  let bytes = c.type(param).kind.bytes()
+  let one_less: u128 = if bytes == 8 then greatest(u64) else if bytes == 4 then greatest(u32) else 0
+  return step.op == .add and step.mode == .wrap and one_less != 0 and more == one_less
+}
+
+// [value] without a step that only cuts it to fewer bits or reads it in more.
+positional fn uncut(c: &Edited.Code, value: u32) -> u32 {
+  let maker = c.maker(value)
+  if maker == nowhere { return value }
+  let op = c.step(maker).op
+  return if op == .wrap or op == .convert then c.stand(c.read_at(maker, 0)) else value
+}
+
+// Whether the loop [at] goes on behind such a turn by [value], but for one count of turns, which is put into [drain].
+positional fn goes(
+  c: &Edited.Code,
+  at: u32,
+  value: u32,
+  drain: &Drain,
+  left: u32 in 0..=most_deep,
+) -> bool depth most_deep + 1 bound 64 {
+  let own = found_some(&c, value, drain)
+  let maker = c.maker(own)
+  let step = c.step(maker)
+  if step.op == .constant { return (small_of(&c, own) else 0) == 1 }
+  if step.op == .bits_and and left > 0 {
+    let one = goes(&c, at, c.read_at(maker, 0), &drain, left - 1) else false
+    let two = goes(&c, at, c.read_at(maker, 1), &drain, left - 1) else false
+    return one and two
+  }
+  let body = c.step(at).region
+  // While some are left behind the turn, as the count of the copy says too.
+  let is_turned = step.op == .less
+  let rest = found_some(&c, c.end_read(body, drain.left), drain)
+  let asks_rest = found_some(&c, c.read_at(maker, if is_turned then 1 else 0), drain) == rest
+      and small_of(&c, c.read_at(maker, if is_turned then 0 else 1)) == 0
+  if asks_rest and (is_turned or step.op == .greater or step.op == .unequal) {
+    drain.stops = true
+    return true
+  }
+  let next = found_some(&c, c.read_at(maker, 0), drain)
+  let end = c.stand(c.read_at(maker, 1))
+  if step.op != .less or drain.end != nowhere or is_in(&c, end, body) or not c.is_word(end) { return false }
+  // The walk counts in 64 bits and cuts the count to the bits of the end where it compares. That is the same number
+  // as long as the count fits there, which it does where it begins at 0 and the loop allows no more turns than that.
+  let whole = uncut(&c, next)
+  let sum = c.maker(whole)
+  if sum == nowhere { return false }
+  let param = c.stand(c.read_at(sum, 0))
+  let nth = Edited.place_in(c.carried(at), param)
+  if c.step(sum).op != .add or (small_of(&c, c.read_at(sum, 1)) else 0) != 1 or nth == nowhere { return false }
+  if found_some(&c, c.end_read(body, nth), drain) != whole or c.type(param).kind.is_signed() { return false }
+  if whole != next {
+    let begins_at_zero = (small_of(&c, c.read_at(at, nth)) else 1) == 0
+    let turns = c.step(at).number
+    let fits = c.type(next).kind.bytes() == 4 and turns > 0 and turns < 1 << 32
+    if not begins_at_zero or not fits { return false }
+  }
+  drain.counted = nth
+  drain.end = end
+  return true
+}
+
+// ---- The two loops
+
+// The number [value] without a sign in 64 bits.
+positional fn wide(c: &Edited.Code, value: u32, at: u32) -> u32 {
+  let word = Pir.single(kind = .u64)
+  return if c.type(value).kind == .u64 then value else put(&c, Pir.Step(op = .convert), [value], word, at)
+}
+
+positional fn both(c: &Edited.Code, one: u32, two: u32, at: u32) -> u32 {
+  return put(&c, Pir.Step(op = .bits_and), [one, two], Pir.single(kind = .bool), at)
+}
+
+// Puts a copy of the loop [at] in front of it that does the turns which find some.
+positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(u32)) {
+  let word = Pir.single(kind = .u64)
+  let truth = Pir.single(kind = .bool)
+  let count = c.step(at).operands.count
+  let yes = copied(&c, at)
+  let copy = c.ends(yes).first
+  let own = drain_of(&c, copy) else { return }
+  let starts = stack(Lists.List(u32))
+  c.room.push_all(&starts, c.reads(at))
+  // The copy runs while some are left. Where the loop counts its turns up to an end, it does so up to that or to where
+  // nothing is left, in numbers that are known to be small.
+  let left = wide(&c, c.stand(c.read_at(at, drain.left)), at)
+  let zero = number(&c, 0, at)
+  var holds = put(&c, Pir.Step(op = .less), [zero, left], truth, at)
+  let most = left
+  let counts = drain.end != nowhere
+  var stop = nowhere
+  if counts {
+    let from = c.stand(c.read_at(at, drain.counted))
+    let wide_from = wide(&c, from, at)
+    holds = both(&c, holds, put(&c, Pir.Step(op = .less), [wide_from, wide(&c, drain.end, at)], truth, at), at)
+    stop = put(&c, Pir.Step(op = .add, mode = .wrap), [wide_from, most], word, at)
+    if c.type(from).kind.bytes() == 8 or c.type(c.read_at(at, drain.left)).kind.bytes() == 8 {
+      holds = both(&c, holds, put(&c, Pir.Step(op = .less), [wide_from, stop], truth, at), at)
+    }
+    stop = put(&c, Pir.Step(op = .least), [stop, wide(&c, drain.end, at)], word, at)
+  }
+  let body = c.step(copy).region
+  c.dissolve(own.some, own.asks)
+  for one in c.order(body) { c.settle(one) }
+  let last = c.ends(body).last
+  let next = wide(&c, c.stand(c.read_at(last, if counts then own.counted else own.left)), last)
+  let more = if counts then put(&c, Pir.Step(op = .less), [next, stop], truth, last)
+      else put(&c, Pir.Step(op = .less), [put(&c, Pir.Step(op = .subtract), [left, most], word, at), next], truth, last)
+  let nexts = stack(Lists.List(u32))
+  c.room.push_all(&nexts, c.reads(last)[0..count] else c.no_values())
+  c.room.push(&nexts, more)
+  c.set_reads(last, nexts.used())
+  // Where nothing is there to begin with, the loop begins as it did.
+  let none_left = c.region(nowhere)
+  let _ = c.append(Pir.Step(op = .yield), starts.used(), c.no_values(), none_left)
+  let mids = stack(Lists.List(u32))
+  wrap(c.copies += 1)
+  for v in starts.used() { c.room.push(&mids, c.fresh(c.type(v), v, "^m", c.copies)) }
+  // Where the turns were counted, the copy has them, and the loop finds nothing left in its first one.
+  let counted = c.step(at).mean != 0
+  let row = Pir.Step(
+    op = .branch,
+    answers = .mostly,
+    region = yes,
+    other = none_left,
+    mark = c.step(at).mark,
+    mean = if counted then 2 else 0,
+  )
+  if counted {
+    if let own_row = &c.steps.used()[at] {
+      own_row.mean = 2
+      own_row.wrong = 0
+      own_row.spread = Pir.Spread()
+    }
+  }
+  let around = c.add(row, [holds], mids.used(), at)
+  for region in stack([yes, none_left]) { if let one = &c.regions.used()[region] { one.owner = around } }
+  c.set_reads(at, mids.used())
+  c.room.push(&copies, around)
+  if not counts and not drain.stops { return }
+  // The rest of the turns, if there are some. The loop does one whatever it asks, so it is only left out where the copy
+  // ran.
+  var done = nowhere
+  if counts {
+    let begun = mids.get(drain.counted) else nowhere
+    done = put(&c, Pir.Step(op = .at_least), [wide(&c, begun, at), wide(&c, drain.end, at)], truth, at)
+  }
+  if drain.stops {
+    let rest = wide(&c, mids.get(drain.left) else nowhere, at)
+    let none_more = put(&c, Pir.Step(op = .equal), [rest, zero], truth, at)
+    done = if done == nowhere then none_more else put(&c, Pir.Step(op = .bits_or), [done, none_more], truth, at)
+  }
+  let over = c.region(nowhere)
+  let _ = c.append(Pir.Step(op = .yield), mids.used(), c.no_values(), over)
+  let _ = choose(&c, at, over, both(&c, holds, done, at))
+}
+
+// ---- Trials
+
+// What the pass does to a loop.
+enum Trial: u8 {
+  refused = 0   // It stays as it is.
+  same = 1      // It gives what it gave, and leaves the same in memory.
+  other = 2     // It does not.
+  astray = 3    // It ends otherwise than at its end.
+  broken = 4    // The verifier refuses what the pass made.
+  unread = 5    // The trial itself is wrong: its source is no right code, or takes more room.
+}
+
+const trial_bytes: u32 = 2048
+const trial_base: u64 = 4096
+// So many bytes into the memory the row of what is taken begins. The number that is left lies in front of it.
+const trial_row: u32 = 512
+
+// What a loop gave: what it gathered, and how many it left.
+struct Gave { all: u128 left: u128 }
+
+// Runs the first function of [m] with the numbers [given]. Returns what it gives, or `none` where it stops otherwise.
+positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Gave? {
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = memory
+  r.base = trial_base
+  r.left = 1 << 20
+  if not Interpreter.open(r = &r, from = &from.source) { return none }
+  let own = r.arguments(4, &from.source) else { return none }
+  for k in 0..4 { own[k] = given[k] else { return none } }
+  if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return none }
+  let gives = r.handed()
+  if length(gives) != 2 { return none }
+  return Gave(all = gives[0], left = gives[1])
+}
+
+// A loop that takes one of the row at `%a` in each turn while some are left, as many turns as the fourth argument
+// says, and writes how many are left to `%b`. The third argument says how many there are.
+const taking: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32, u32) effect sim {
+  %zero = const u32 0
+  %none = const u64 0
+  %one = const u64 1
+  %less = const u32 4294967295
+  %n = wrap u32, %until
+  %had = wrap u32, %first
+  %i.3, %s.3, %c.3 = loop bound 4096 ends carry(%i: u64 = %none, %s: u32 = %zero, %c: u32 = %had) -> (u64, u32, u32) {
+    %z = eq %c, %zero
+    %e, %c.2 = if %z -> (u32, u32) {
+      yield %zero, %c
+    } else {
+      %c.1 = add.wrap %c, %less
+      store %c.1, %b + 0
+      %p = index %a, %c.1, 4
+      %v = load u32, %p + 0
+      yield %v, %c.1
+    }
+    %i.2 = add %i, %one
+    %s.2 = add.wrap %s, %e
+    %w = wrap u32, %i.2
+    %more = lt %w, %n
+    next %i.2, %s.2, %c.2 while %more
+  }
+  return %s.3, %c.3
+}
+
+"""
+
+// Holds the loop of [source] against what the pass makes of it, with [had] things there and [turns] turns.
+positional fn tries(source: [u8], had: u64, turns: u64, ordered: bool) -> Trial {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return .unread }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .unread }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 17]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return .unread }
+  if not Pir.show(of = &m, function = f, to = &body) { return .unread }
+  c.read(&body)
+  if not run(&c, ordered) { return .refused }
+  let written = stack(Edited.Written)
+  if not c.write(0, &written) or c.is_short() { return .unread }
+
+  let memory = stack([u8; trial_bytes])
+  let other = stack([u8; trial_bytes])
+  for k: u32 in 0..trial_bytes {
+    memory[k] = wrap(u8(wrap(k * 2654435761) >> 21))
+    other[k] = memory[k]
+  }
+  let given = stack([trial_base + trial_row, trial_base + 64, had, turns])
+  let right = ran(&m, &memory, given, &from) else { return .unread }
+  let now = stack(Pir.begin(of = &m))
+  written.put_into(&m, &c, &room)
+  Pir.finish(of = &m, function = &now)
+  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  if room.short { return .unread }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
+  let split = ran(&m, &other, given, &from) else { return .astray }
+  return if split == right and all(for k in 0..trial_bytes { memory[k] == other[k] }) then .same else .other
+}
+
+// More turns than there are things, fewer, and as many; none there to begin with, and one turn alone.
+property(had: u64 in 0..=200, turns: u64 in 1..=260) { tries(taking, had, turns, false) == .same }
+
+// In code of a node a loop whose writes another thread may watch stays, and one that was taken into it does not.
+example {
+  tries(taking, 5, 9, true) == .refused
+  let at = Texts.find(text = taking, part = " ends ") else 0
+  let room = stack(Supplies.Supply)
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 14]))
+  room.open(&from.source)
+  let quiet = room.joined([taking[0..at], " ends quiet ", taking[at + 6..]])
+  tries(quiet, 5, 9, true) == .same
+}
+
+// A loop whose steps read what it carries and what each other give, so that a step read by a copy's values shows.
+const read_again: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32) effect sim {
+  %one = const u32 1
+  %all = loop %i bound 4 carry(%s: u32 = %x) -> (u32) {
+    %d = add.wrap %s, %one
+    %t = xor %d, %s
+    next %t
+  }
+  return %all
+}
+"""
+
+// What comes behind a copy of a loop reads the loop as it was, not what the copy made of its values.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = read_again, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 16]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  let at = first(for one in c.order(0) where c.step(one).op == .loop { one }) else nowhere
+  let _ = copied(&c, at)
+  c.reads_its_own(c.step(at).region)
+}

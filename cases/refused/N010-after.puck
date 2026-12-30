@@ -19,7 +19,7 @@ fn none(crate: Boats.Crate, side: Boats.Side) {
   let b = crate.made()
   // says N010 placeholder
   let c = crate.weight()
-  // says N010 placeholder
+  // says T001 "This value must have type `Boats.Crate` but has type `Boats.Side`"
   let d = side.weigh(times = 2)
 }
 // Another module sees what is exported.
@@ -34,9 +34,9 @@ fn number(n: u32) -> u32 { return n.weigh(2) }
 // What is only read, what is a value, and what a call made.
 // says N011 placeholder
 fn read(boat: Boats.Boat, crate: Boats.Crate) { boat.put(crate) }
-// says T001 placeholder
+// says T001
 fn value(crate: Boats.Crate, other: &Boats.Crate) { crate.swap(&other) }
-// says T001 placeholder
+// says T001
 fn born(other: &Boats.Crate) { Boats.made(weight = 1).swap(&other) }
 // The others are named, and a fact is asked for as in every call.
 fn names(boat: &Boats.Boat, crate: Boats.Crate) {

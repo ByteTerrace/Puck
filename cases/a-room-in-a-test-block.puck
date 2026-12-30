@@ -1,0 +1,10 @@
+/// A test runs on a thread that `check` starts with `Os.deep_stack`, so one room of 2000000 bytes in a test is no
+/// overrun, where the same room in a function that is not a test is refused
+/// (`cases/refused/R008-a-room-past-the-frame.puck`).
+module RoomsInTests
+struct Big { a: [u8; 2000000] }
+export fn big_bytes() -> u64 { return 2000000 }
+example {
+  let b = stack(Big)
+  length(b.a) == 2000000
+}

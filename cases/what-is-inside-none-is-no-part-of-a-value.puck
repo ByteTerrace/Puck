@@ -1,0 +1,115 @@
+/// Two values that are equal are so however each came to have `none` in it: out of memory, where all that is not there
+/// is zeros, or out of the code, where a member that is a `T?` of one number is the pattern of its `none`, which of
+/// each member of [P] is not 0.
+module WhatIsInsideNoneIsNoPartOfAValue
+
+enum Way: u8 { north = 0 south = 1 }
+struct P { x: u32 in 0..=9? yes: bool? way: Way? low: i8 in -5..=5? }
+struct S { m: P? }
+struct Wide { at: u32 s: S }
+struct Q { p: P? n: u32 in 0..=9? }
+struct O { q: Q? }
+struct R { x: P?? }
+// The variant numbered 0 holds something.
+enum F { full(P) empty }
+struct U { e: F? }
+
+// `none` as the source writes it, as a function returns it, and as a variable comes to have it.
+fn written() -> S { return S(m = none) }
+
+fn emptied(n: u32) -> S {
+  var s = S(m = P(x = 5, yes = true, way = .south, low = -5))
+  if n > 0 { s.m = none }
+  return s
+}
+
+// The same read from a constant table, from a default, and from memory that it was stored to.
+const table: [S; 2] = [S(), S(m = none)]
+fn rowed(n: u32) -> S { return table[n % 2] }
+
+fn kept(s: S) -> S {
+  let one = stack([S; 1])
+  one[0] = s
+  return one[0]
+}
+
+example {
+  rowed(n = 0) == written()
+  rowed(n = 1) == S(m = none)
+  written() == kept(s = S())
+  kept(s = written()) == written()
+  emptied(n = 1) == kept(s = S())
+  emptied(n = 1) == rowed(n = 1)
+  not (written() != rowed(n = 1))
+  Wide(at = 1, s = written()) == Wide(at = 1, s = rowed(n = 1))
+  hash(written()) == hash(rowed(n = 1))
+  hash(emptied(n = 1)) == hash(kept(s = S()))
+}
+
+// What is there still counts.
+example {
+  rowed(n = 0) != S(m = P())
+  S(m = P(x = 0)) != kept(s = S(m = P()))
+  S(m = P(yes = false)) != kept(s = S(m = P()))
+  emptied(n = 0) != emptied(n = 1)
+  emptied(n = 0) == kept(s = emptied(n = 0))
+  Wide(at = 1, s = written()) != Wide(at = 2, s = rowed(n = 1))
+}
+
+// The bytes are the same too, which are what the hash of a state is taken over.
+example {
+  let one = stack([S; 3])
+  let other = stack([S; 3])
+  one[0] = written()
+  one[1] = emptied(n = 1)
+  one[2] = emptied(n = 0)
+  one[2].m = none
+  one[..] == other[..]
+}
+
+// A missing struct in a missing struct.
+fn kept_o(o: O) -> O {
+  let one = stack([O; 1])
+  one[0] = o
+  return one[0]
+}
+
+example {
+  O(q = none) == kept_o(o = O())
+  O(q = Q(p = none, n = 3)) == kept_o(o = O(q = Q(p = none, n = 3)))
+  O(q = Q(p = none, n = 3)) != kept_o(o = O(q = Q(p = none, n = 4)))
+  O(q = Q()) != kept_o(o = O())
+  hash(O(q = none)) == hash(kept_o(o = O()))
+}
+
+// `none` of an optional of an optional, and the one that is there and holds none.
+fn kept_r(r: R) -> R {
+  let one = stack([R; 1])
+  one[0] = r
+  return one[0]
+}
+
+fn holding_none() -> R {
+  let inner: P? = none
+  return R(x = inner)
+}
+
+example {
+  R(x = none) == kept_r(r = R())
+  holding_none() == kept_r(r = holding_none())
+  holding_none() != kept_r(r = R())
+}
+
+// A variant that holds something, in an enum that is missing.
+fn kept_u(u: U) -> U {
+  let one = stack([U; 1])
+  one[0] = u
+  return one[0]
+}
+
+example {
+  U(e = none) == kept_u(u = U())
+  U(e = .empty) != kept_u(u = U())
+  U(e = .full(P())) != kept_u(u = U())
+  hash(U(e = none)) == hash(kept_u(u = U()))
+}

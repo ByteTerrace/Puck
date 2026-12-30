@@ -18,6 +18,7 @@ import Coding
 import Crews
 import Depths
 import Emitted
+import Graphs
 import Growable
 import Indexes
 import Integers
@@ -26,8 +27,9 @@ import Linked
 import Lists
 import Pages
 import Pir
+import Purposes
 import Routines
-import Selection
+import CodeNames
 import Sha256
 import Spans
 import Supplies
@@ -45,14 +47,14 @@ const first_bytes: u64 = 1 << 27
 const scratch_bytes: u64 = 1 << 20
 
 // The most cores that a link can use.
-const most_hands: u32 = 64
+const most_hands: u32 = Crews.most_asked
 
 /// The code of a module while it is made and placed.
 export struct Linker {
   arena: Arenas.Arena
   room: Supplies.Supply
   scratch: Arenas.Arena          // What one function needs while it is placed, and nothing keeps: it begins anew.
-  names: [Selection.Entry]
+  names: [CodeNames.Entry]
   goal: Linked.Goal
   first: u32                     /// The function that the start of a program calls, or 0 for `entry`.
   /// By symbol the functions whose code is that for every processor, whatever the goal says: what runs before a program
@@ -63,7 +65,8 @@ export struct Linker {
   bench: Coding.Bench
   crew: Crews.Crew               /// The threads, if somebody lends some.
   hands: &[Waves.Hand]
-  ahead: &[[u8]] = []            // By row of the module what [make_ahead] made of it, or nothing.
+  ahead: &[[u8]] = []            // By row of the module what [make_ahead] made of it, or nothing,
+  aside: Arenas.Arena            // and where those texts lie, apart so that they can go ([settle]).
   low: Lists.List(Linked.Piece)
   wide: Lists.List(Linked.Piece)
   low_at: Lists.List(u32)        // By symbol, from 1.
@@ -79,16 +82,28 @@ export struct Linker {
 export positional fn open(l: &Linker, goal: Linked.Goal, by: &Pages.System) -> bool {
   l.goal = goal
   if not l.arena.open(by = &by, first = first_bytes) { return false }
+  l.arena.count_as(u32(Purposes.Purpose.linking))
   l.room.open(&l.arena.source)
   l.keys.steps.room.open(&l.arena.source)
   if not l.scratch.open(by = &by, first = scratch_bytes) { return false }
+  l.scratch.count_as(u32(Purposes.Purpose.linking))
   return Coding.open(&l.bench, &by)
+}
+
+/// Gives back what only the making of code needs: the bench of [l], those of its cores, and the texts that they made
+/// ahead. It comes behind the last [link] of [l], which may not be asked again; what was placed stays.
+export positional fn settle(l: &Linker) {
+  for k in 0..length(l.hands) { if let hand = &l.hands[k] { Waves.close(&hand) } }
+  // Their rows lie in the arena of [l], so whoever closes it behind this finds none.
+  l.hands = []
+  Coding.close(&l.bench)
+  l.ahead = []
+  l.aside.close()
 }
 
 /// Gives back what [open] and [lend] took.
 export positional fn close(l: &Linker) {
-  for k in 0..length(l.hands) { if let hand = &l.hands[k] { Waves.close(&hand) } }
-  Coding.close(&l.bench)
+  l.settle()
   l.scratch.close()
   l.arena.close()
 }
@@ -115,7 +130,7 @@ positional fn joined(l: &Linker, m: &Pir.Module, first: [u8], last: [u8]) -> u32
   return l.symbol(&m, l.room.joined([first, last]))
 }
 
-positional fn entry_of(l: &Linker, name: u32) -> Selection.Entry { return l.names[name] else Selection.Entry() }
+positional fn entry_of(l: &Linker, name: u32) -> CodeNames.Entry { return l.names[name] else CodeNames.Entry() }
 
 // The target of the function [name] in the program that is [wide] or not.
 positional fn target_of(l: &Linker, name: u32, wide: bool) -> Targets.Which {
@@ -130,25 +145,22 @@ positional fn see(l: &Linker, m: &Pir.Module) {
 }
 
 // Looks up the names of [made], and keeps it in the memory of [l] as the code of the function [name] in row [row].
-positional fn keep(
-  l: &Linker,
-  m: &Pir.Module,
-  name: u32,
-  row: u32,
-  made: &Linked.Fresh,
-) -> Linked.Piece {
+positional fn keep(l: &Linker, m: &Pir.Module, name: u32, row: u32, made: &Linked.Fresh) -> Linked.Piece {
   let fixups = stack(Lists.List(Linked.Fixup))
   for one in made.links {
     let of = l.symbol(&m, one.name)
-    l.room.push(&fixups, Linked.Fixup(
-      at = one.at,
-      next = one.next,
-      past = one.past,
-      symbol = of,
-      sort = one.sort,
-      called = one.called,
-      kind = one.kind,
-    ))
+    l.room.push(
+      &fixups,
+      Linked.Fixup(
+        at = one.at,
+        next = one.next,
+        past = one.past,
+        symbol = of,
+        sort = one.sort,
+        called = one.called,
+        kind = one.kind,
+      ),
+    )
   }
   let constants = stack(Lists.List(Linked.Constant))
   for one in made.constants {
@@ -183,13 +195,7 @@ struct Asked {
 }
 
 // Says what there is to know of the function [name] before it is made, and looks for it in [cache].
-positional fn ask(
-  l: &Linker,
-  m: &Pir.Module,
-  name: u32,
-  wide: bool,
-  cache: &BuildCaches.Cache,
-) -> Asked {
+positional fn ask(l: &Linker, m: &Pir.Module, name: u32, wide: bool, cache: &BuildCaches.Cache) -> Asked {
   var asked = Asked(name = name)
   let what = l.entry_of(name)
   if what.what != .function { return asked }
@@ -208,13 +214,7 @@ positional fn ask(
 }
 
 // Makes the code of what [asked] names on the bench of [l], into [made].
-positional fn make(
-  l: &Linker,
-  m: &Pir.Module,
-  asked: Asked,
-  made: &Linked.Fresh,
-  told: &Texts.Writer,
-) -> bool {
+positional fn make(l: &Linker, m: &Pir.Module, asked: Asked, made: &Linked.Fresh, told: &Texts.Writer) -> bool {
   let which = l.target_of(asked.name, asked.wide)
   let text = Pir.text(of = &m, symbol = asked.name)
   if asked.row == 0 {
@@ -222,16 +222,18 @@ positional fn make(
     return Coding.other(&l.bench, &m, l.names, text, l.goal, which, first, &made, &told)
   }
   var f = m.functions.get(asked.row - 1) else { return false }
-  if f.sound == .gone {
-    told.write("puckc bug generating code for `")
-    told.write(text)
-    told.write("` after a cache miss. Report with the smallest failing program")
-    return false
-  }
   // Its code cannot follow from its name, nor from more of the other functions than callers may ask.
   f.name = 0
   l.see(&m)
   return Coding.function(&l.bench, &l.keys.seen, l.names, f, text, l.goal, which, &made, &told)
+}
+
+// Whether code says where in its source a statement stands.
+positional fn is_placed(told: [Emitted.Told]) -> bool { return any(for one in told { one.mark == .begin }) }
+
+example {
+  not is_placed([]) and is_placed(stack([Emitted.Told(at = 0, mark = .begin, number = 5)]))
+  not is_placed(stack([Emitted.Told(at = 0, mark = .loop, number = 5)]))
 }
 
 // Gives the code of what [asked] names: from the store, from what a core made, or made now. What is made goes into the
@@ -263,15 +265,11 @@ positional fn piece(
   }
   wrap(l.spent += Clocks.now(l.clock) - began)
   if row != 0 { wrap(l.made += 1) }
-  if asked.key != "" {
+  // Where a statement stands in its source is no part of the key, so code that says it is not kept. A store that is
+  // verified compares what is put in ([BuildCaches.Cache.verifies]).
+  if asked.key != "" and not is_placed(made.told) {
     let text = Kept.written(&passing, &made)
-    if asked.there != "" and asked.there != text {
-      told.write("puckc bug verifying cached code for `")
-      told.write(Pir.text(of = &m, symbol = asked.name))
-      told.write("`. A fresh build differs. Report with the smallest failing program")
-      return none
-    }
-    if asked.there == "" and text != "" { cache.put(asked.key, text) }
+    if text != "" { cache.put(asked.key, text) }
   }
   return l.keep(&m, asked.name, row, &made)
 }
@@ -284,11 +282,15 @@ positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, 
   let jobs = stack(Lists.List(Waves.Job))
   for row in 0..m.functions.count {
     let f = m.functions.get(row) else { break }
-    if f.sound == .gone { continue }
     l.room.push(&jobs, Waves.Job(row = row, which = u8(l.target_of(f.name, false))))
   }
   let ahead: &[[u8]] = l.room.zeros(m.functions.count)
   if l.room.short or jobs.count <= 1 { return }
+  // Without memory for the texts the waves make each function when it is asked for.
+  if not l.aside.open(by = &by, first = first_bytes) { return }
+  l.aside.count_as(u32(Purposes.Purpose.linking))
+  let texts = stack(Supplies.Supply)
+  texts.open(&l.aside.source)
   l.see(&m)
   let before = l.clock
   let began = Clocks.now(before)
@@ -297,9 +299,11 @@ positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, 
   // The texts lie where the next wave writes its own.
   for k in 0..jobs.count {
     let job = jobs.get(k) else { break }
-    ahead[job.row] = l.room.copy(job.text) else { continue }
+    ahead[job.row] = texts.copy(job.text) else { continue }
   }
+  if texts.short { l.room.mark_short() }
   l.ahead = ahead
+  for k in 0..length(l.hands) { if let hand = &l.hands[k] { Waves.forgets(&hand) } }
 }
 
 // Lets the cores make all of [wave] that the store does not have.
@@ -311,7 +315,6 @@ positional fn together(l: &Linker, m: &Pir.Module, wave: &[Asked], cache: &Build
     let one = wave[k]
     if one.row == 0 or (one.there != "" and not cache.verifies) { continue }
     let f = m.functions.get(one.row - 1) else { continue }
-    if f.sound == .gone { continue }
     let which = l.target_of(one.name, one.wide)
     if which == l.target_of(one.name, false) {
       let had = l.ahead[one.row - 1] else ""
@@ -369,8 +372,8 @@ positional fn slot(l: &Linker, m: &Pir.Module, r: &Reached, name: u32) {
   l.want(&r, l.joined(&m, "out win64 ", rest))
 }
 
-// The code of the function [name] that an earlier link made, for the wide target or the other one.
-positional fn had(l: &Linker, name: u32, wide: bool) -> Linked.Piece? {
+/// The code of the function [name] that an earlier link made, for the wide target or the other one.
+export positional fn had(l: &Linker, name: u32, wide: bool) -> Linked.Piece? {
   let there = if wide then Linked.entry(&l.wide_at, name) else Linked.entry(&l.low_at, name)
   if there == 0 { return none }
   if wide { return l.wide.get(there - 1) }
@@ -419,7 +422,7 @@ positional fn gather(
       let is_new = one.row != nowhere
       if is_new {
         one = fresh.get(taken) else { return false }
-        sat(taken += 1)
+        taken += 1
       }
       if is_new {
         let own = l.piece(&m, one, &cache, &told) else { return false }
@@ -528,37 +531,31 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
 // The places of [p] in an order in which each comes behind those that it calls, but for the calls of a cycle.
 positional fn callees_first(l: &Linker, p: &Plan) -> [u32] {
   let count = u32(min(length(p.order), nowhere))
-  let state: &[u8] = l.room.zeros(count)
-  let made = stack(Lists.List(u32))
-  let way = stack(Lists.List(u32))
+  let ways: &[Spans.Span] = l.room.zeros(count)
+  let ends = stack(Lists.List(u32))
   for k in 0..count {
-    l.room.push(&way, k)
-    while way.count != 0 and not l.room.short bound nowhere {
-      let at = way.get(way.count - 1) else { break }
-      let was = state[at] else 0
-      if was != 0 {
-        way.truncate(sat(way.count - 1))
-        if was == 1 {
-          state[at] = 2 else { break }
-          l.room.push(&made, at)
-        }
-        continue
-      }
-      state[at] = 1 else { break }
-      let one = p.order[at] else { break }
-      for x in one.fixups {
-        if x.sort != .function { continue }
-        let to = Linked.entry(&p.at, x.symbol)
-        if to != 0 and (state[to - 1] else 0) == 0 { l.room.push(&way, to - 1) }
-      }
+    let one = p.order[k] else { break }
+    let from = ends.count
+    for x in one.fixups {
+      if x.sort != .function { continue }
+      let to = Linked.entry(&p.at, x.symbol)
+      if to != 0 { l.room.push(&ends, to - 1) }
     }
+    // The calls of a function are taken from the last to the first, and which version has the code for the others
+    // hangs on that.
+    let own = Spans.between(at = from, end = ends.count)
+    Views.reverse(items = own.writable_view(ends.used()) else [])
+    ways[k] = own else { break }
   }
-  return made.used()
+  let graph = stack(Graphs.Graph(ways = ways, ends = ends.used()))
+  if let made = Graphs.postorder(of = &graph, from = &l.room.from) { return made }
+  l.room.mark_short()
+  return []
 }
 
 // Whether the digest number [n] of [all] is [digest].
 positional fn is_at(all: [u8], n: u32, digest: [u8]) -> bool {
-  let from = all[sat(u64(n) * 32)..] else []
+  let from = all[(u64(n) * 32)..] else []
   let one = from[0..32] else []
   return one == digest
 }
@@ -583,26 +580,13 @@ positional fn join(l: &Linker, m: &Pir.Module, p: &Plan) {
     let stem = CodeKeys.stem_of(Pir.text(of = &m, symbol = one.name))
     passing.push_number(&key, length(stem))
     passing.push_all(&key, stem)
-    passing.push_number(&key, one.line)
-    passing.push(&key, ' ')
-    passing.push_number(&key, one.frame)
-    passing.push(&key, ' ')
-    passing.push_number(&key, length(one.bytes))
-    passing.push_all(&key, one.bytes)
+    let of = stack(Lists.List(u32))
     for x in one.fixups {
       let to = if x.sort == .function then Linked.entry(&p.at, x.symbol) else 0
-      for word in stack([
-        x.at,
-        x.next,
-        wrap(u32(x.past)),
-        u32(u8(x.sort)) | (u32(x.kind) << 8),
-        if to == 0 then x.symbol else (p.stand[to - 1] else x.symbol),
-        if to == 0 then 0 else 1
-      ]) {
-        passing.push_number(&key, word)
-        passing.push(&key, ' ')
-      }
+      passing.push(&of, if to == 0 then x.symbol else (p.stand[to - 1] else x.symbol))
+      passing.push(&of, if to == 0 then 0 else 1)
     }
+    Linked.put_made(&passing, &key, one, of.used())
     // A key that was cut short would join what differs.
     if passing.short {
       l.room.mark_short()
@@ -651,15 +635,18 @@ positional fn put_veneer(
   let offset = to.text.count
   l.room.push_all(&to.text, out.bytes)
   for x in out.references.used() {
-    l.room.push(&inside, Linked.Fixup(
-      at = wrap(offset + x.at),
-      next = wrap(offset + x.next),
-      past = x.past,
-      symbol = symbol,
-      sort = .function,
-      called = false,
-      kind = x.kind,
-    ))
+    l.room.push(
+      &inside,
+      Linked.Fixup(
+        at = wrap(offset + x.at),
+        next = wrap(offset + x.next),
+        past = x.past,
+        symbol = symbol,
+        sort = .function,
+        called = false,
+        kind = x.kind,
+      ),
+    )
   }
   return offset
 }
@@ -667,13 +654,7 @@ positional fn put_veneer(
 // Writes the code of all functions into the text, one after the other. Where the text is longer than a call reaches,
 // it is cut into stretches of a quarter of that, and behind each stretch stands a way in between for every function
 // that is called from it and lies too far off.
-positional fn lay_out(
-  l: &Linker,
-  m: &Pir.Module,
-  p: &Plan,
-  to: &Linked.Program,
-  told: &Texts.Writer,
-) -> bool {
+positional fn lay_out(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Program, told: &Texts.Writer) -> bool {
   let count = u32(min(length(p.order), nowhere))
   p.offsets = l.room.zeros(count)
   // Where each would lie with nothing in between.
@@ -803,7 +784,7 @@ positional fn lay_tables(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Progr
 
 /// Has [l] know the functions of [m]. Do it before the first [link] of [m].
 export positional fn prepare(l: &Linker, m: &Pir.Module) {
-  l.names = Selection.index(&l.room, &m)
+  l.names = CodeNames.index(&l.room, &m)
   l.keys.begin(&m, &l.room)
 }
 
@@ -860,6 +841,8 @@ export positional fn link(
   to.outside = p.depths.all_outside
   for k in 0..length(p.order) {
     let one = p.order[k] else { break }
+    var recurses: u32 = Depths.nowhere
+    if let other = p.order[(p.depths.source[k] else Depths.nowhere)] { recurses = other.name }
     let place = Linked.Placed(
       piece = one,
       offset = p.offsets[k] else 0,
@@ -867,6 +850,7 @@ export positional fn link(
       stack = p.depths.stacks[k] else 0,
       outside = p.depths.outside[k] else Spans.Span(),
       cycle = p.depths.cycle[k] else 0,
+      recurses = recurses,
     )
     enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
   }
@@ -893,7 +877,7 @@ export positional fn bytes_from(room: &Supplies.Supply, linked: &Linked.Program,
     if was { continue }
     met[at] = true else { break }
     let one = linked.functions.get(at) else { break }
-    all = sat(all + length(one.piece.bytes))
+    all = (all + length(one.piece.bytes))
     for x in one.piece.fixups {
       let next = Linked.entry(&linked.placed_at, x.symbol)
       if x.called and next != 0 { room.push(&open, next - 1) }

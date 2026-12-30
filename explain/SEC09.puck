@@ -1,7 +1,7 @@
 module Rooms
 import Arenas
 fn kept(key: secret u32, arena: &Arenas.Arena) -> secret u32 {
-  let own = room([u32; 4], &arena.source) else { return key }  // says SEC09
+  let own = alloc([u32; 4], &arena.source) else { return key }  // says SEC09
   own[0] = 1
   return wrap(key + own[0])
 }

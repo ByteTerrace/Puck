@@ -1,0 +1,43 @@
+/// As `cases/refused/E019-taken-from-the-other-member.puck`, where no run puts there again what lay in either member:
+/// the function writes over both, each ahead of another run, so that nothing which was given back is left.
+module TakenFromTheOtherMember
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn empties_both(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  if p { return }
+  do()
+  d.taken = []
+  do()
+  d.other = []
+  do()
+  a.reset(0)
+}
+fn only_read(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  d.other = d.taken
+  var sum: u32 = 0
+  empties_both(a = &a, d = &d, p = p, do = () { wrap(sum += length(d.taken) + length(d.other)) })
+  if p { return 0 }
+  return wrap(sum + (d.taken[0] else 1) + (d.other[0] else 1))
+}
+fn taken_anew(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  d.other = d.taken
+  empties_both(a = &a, d = &d, p = p, do = () { if length(d.taken) == 0 { d.taken = some(a = &b) } })
+  if p { return 0 }
+  return wrap(length(d.taken) + (d.other[0] else 1))
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  b.over(stack([u8; 256]))
+  let d = stack(Desk)
+  only_read(a = &a, d = &d, p = false) == 8
+  taken_anew(a = &a, b = &b, d = &d, p = false) == 3
+}

@@ -1,0 +1,10 @@
+// A block can take a view.
+module Handed
+fn each(do: fn(row: [u32]) -> u32) -> u32 {
+  let all = stack([3u32, 4, 5])
+  return do(row = all)
+}
+fn f() -> u32 { return each(do = (row) { wrap((row[0] else 0) + u32(length(row))) }) }
+example {
+  f() == 6
+}

@@ -45,7 +45,9 @@ export enum Code: u8 {
   T049 = 160 T050 = 161 X001 = 162 X002 = 163 X003 = 164 X004 = 165 X005 = 166 X007 = 167
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
-  SEC09 = 184 E020 = 185 T051 = 186
+  SEC09 = 184 E020 = 185 T051 = 186 T052 = 187
+  T053 = 188 E021 = 189 A016 = 190 T054 = 191 T055 = 192 T056 = 193
+  LAY08 = 194 LAY09 = 195
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -91,12 +93,6 @@ export struct Book {
   words: Lists.List(u8)
   supply: Supplies.Supply
   told: bool      // whether the last [tell] added a mistake, to which [more] belongs
-  /// Whether something was passed over without a message. What is told then may only follow from that, but for a name
-  /// that is nowhere.
-  unsure: bool
-  /// The same of what is not proved, in a function that names what an import does not show: a loop knows less then,
-  /// also in front of that name.
-  unproved: bool
   a: [u8]
   b: [u8]
   c: [u8]
@@ -163,8 +159,7 @@ positional fn put_string(b: &Book, literal: [u8]) {
 /// Tells a mistake at the bytes `start..end`, unless one of the same code was told there.
 export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8], first: [u8], second: [u8]) {
   b.told = false
-  if b.mistakes.count >= most or (b.unsure and code != .N001) { return }
-  if b.unproved and u8(code) >= u8(Code.R001) and u8(code) <= u8(Code.R021) { return }
+  if b.mistakes.count >= most { return }
   for one in b.mistakes.used() { if one.code == code and one.start == start { return } }
   b.supply.push(&b.mistakes, Mistake(start = start, end = end, code = code))
   b.told = true
@@ -263,9 +258,44 @@ example {
   second == (0, 1, (52, 2), .placeholder)
 }
 
+/// Adds [say] to the note of the mistake [nth] of [b]: behind a `; ` where it has one already.
+export positional fn adds_note(b: &Book, nth: u64, say: [u8]) {
+  let mistakes = b.mistakes.used()
+  let one = &mistakes[nth] else { return }
+  let start = b.words.count
+  if one.note.length > 0 {
+    for k in one.note.start..sat(one.note.start + one.note.length) {
+      let letter = b.words.get(i64(k)) else { break }
+      b.supply.push(&b.words, letter)
+    }
+    b.put("; ")
+  }
+  b.put(say)
+  one.note = (start, wrap(b.words.count - start))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let book = stack(Book)
+  book.source = "x y"
+  let fits = book.supply.run(from = &arena.source, work = () {
+    book.tell(.R001, 0, 1, "One\nnote: a\nhelp: b", "", "")
+    book.tell(.R001, 2, 3, "Two", "", "")
+    book.adds_note(0, "c")
+    book.adds_note(1, "d")
+    // There is no third mistake.
+    book.adds_note(2, "e")
+  })
+  fits and book.words.used() == "OneabTwoa; cd"
+  let first = book.mistakes.get(0) else { return }
+  let second = book.mistakes.get(1) else { return }
+  first.note == (8, 4) and second.note == (12, 1)
+}
+
 /// Whether [code] is only a remark: a module with it is right, and its program is made.
 export positional fn is_remark(code: Code) -> bool {
-  return code == .E018 or code == .T043 or code == .X005
+  return code == .E018 or code == .T043 or code == .T052 or code == .T053 or code == .X005
 }
 
 const code_names: [[u8]] = [
@@ -456,6 +486,15 @@ const code_names: [[u8]] = [
   "SEC09",
   "E020",
   "T051",
+  "T052",
+  "T053",
+  "E021",
+  "A016",
+  "T054",
+  "T055",
+  "T056",
+  "LAY08",
+  "LAY09",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -469,7 +508,10 @@ const rules: [[u8]; Code] = [
   A003 = "Supply a default for a state field, flag or array element if its type provides none.",
   A004 = "Use zero or a list of elements for an array default and a constant of the declared type elsewhere.",
   A005 = "Use `break` and `continue` only inside a loop.",
-  A006 = "A statement cannot run if every path to it ends in `return`, `break` or `continue`.",
+  A006 = """
+  path: A statement cannot run if every path to it ends in `return`, `break` or `continue`.
+  lanes: In a function over lanes, some number of lanes that the `where` allows reaches each line.
+  """,
   A007 = "Return a result on every path through a function with a result type or a graphics stage.",
   A008 = "Give each binding a type or an initial value.",
   A010 = """
@@ -493,7 +535,7 @@ const rules: [[u8]; Code] = [
   E001 = "Keep floats out of simulation, `property` and `example`, and use shader built-ins only in passes.",
   E002 = "Simulation code cannot access raw memory or call host or foreign functions.",
   E003 = "Shaders support a limited set of operations and small tables and cannot run node code.",
-  E004 = "Each recursive cycle needs a fixed `depth` or a formula that decreases on every recursive call.",
+  E004 = "Each cycle of calls needs a limit, and a formula has to get smaller on every call of the cycle.",
   E005 = "Shaders read state through snapshots, and only `begin`, `tick` and scripts can draw random numbers.",
   E006 = "Only a vertex shader can use `corner` to select a triangle vertex.",
   E007 = "`shown` reads state fields, members, elements with checked indices or differences of fixed-point fields.",
@@ -506,13 +548,15 @@ const rules: [[u8]; Code] = [
   E014 = "A write to an optional value or enum can invalidate a reference to its payload.",
   E015 = "Only scripts can `wait` across ticks.",
   E016 = "A script cannot start or stop itself, even indirectly, but can start a script on another member.",
-  E017 = "Mutual recursion shares limits of `depth` in `1..=65536` and `bound` if calls may exceed 4294967295.",
+  E017 = "A cycle's `depth` and `bound` are in range, shared by its functions, and each says something of its calls.",
   E018 = "Start a script from `begin`, `tick`, another script or a function in the same module.",
   E019 = """
   given: A view is not used after the memory that it shows was given back, by the function itself or by one that it calls, or after a loop made its `stack` buffer again.
-  shrunk: Behind `room` with an old view only the new view is used, from any source, unless the new count is proved to be no smaller.
+  shrunk: Behind `resize` only the new view is used, from any source, unless the new count is proved to be no smaller.
   """,
   E020 = "Reads, writes and views into a `cell` must fit within its 64 bytes.",
+  A016 = "A `fault` that runs while the compiler works out a constant refuses that constant, with its words.",
+  E021 = "Calls that can repeat without passing a `depth` are tail calls, which take no stack.",
   F001 = "A name in `from` belongs to an earlier field, variant or instance and cannot still be in use.",
   F002 = "A retired name stays reserved for saved data.",
   F003 = "State field names can contain at most 64 characters.",
@@ -528,11 +572,13 @@ const rules: [[u8]; Code] = [
   L009 = "Use single quotes for one ASCII character and double quotes for other text.",
   L010 = "A character literal contains exactly one character.",
   L011 = "Control characters in a character literal must use an escape sequence such as `\\t`.",
-  LAY07 = "Use `from` when renaming an instance or export to preserve its saved identity.",
+  LAY07 = "What a save can hold is found again by its key: keep it, name it in `from` under its new one, or retire it.",
+  LAY08 = "A change of state that no step can derive, such as a narrower range or a lost `?`, needs a `migrate` block.",
+  LAY09 = "An interface and the layout of a state hold each name, text and signature in at most 65535 bytes, and all of each in the memory that is kept for it.",
   N001 = "Each name must refer to a declaration in scope, a built-in or a module.",
   N002 = """
   import: An owner input already imports its module. Remove the extra `import`.
-  name: Choose a distinct name for each field or declaration in a scope.
+  name: Choose a distinct name for each field or declaration in a scope, and for each module of a program.
   parameter: Each parameter needs its own name.
   reserved: Choose a function name other than `tick` or `migrate`.
   arm: Give each variant one match arm.
@@ -567,7 +613,7 @@ const rules: [[u8]; Code] = [
   R009 = "A counted loop that can exceed 4294967295 iterations needs an explicit `bound`.",
   R011 = "Indices, slices and the bytes read by `load` or written by `store` must fit in the view.",
   R012 = "A slice must start at or before its exclusive end.",
-  R013 = "Split complex expressions into smaller parts and give intermediate results names and types.",
+  R013 = "The compiler has limits on how deep and how long what one writes can be, and the message says which one is passed, what it is and what to split.",
   R014 = "The argument to `sqrt` must be nonnegative.",
   R015 = "A declared range must contain at least one value and include every value assigned to it.",
   R016 = "Exact fixed-point formulas have a 256-bit limit and decimals allow at most nine fractional digits.",
@@ -606,6 +652,8 @@ const rules: [[u8]; Code] = [
   table: Read a table element by index.
   result: Return one element or fill a caller's buffer.
   copy: Read array elements in place.
+  zeroed: An optional can fill an open type. For `zeroed`, every layer must represent `none` with zero bytes.
+  equality: A struct declared with `without ==` rules out equality and hashing of any value containing it.
   """,
   T012 = "Foreign calls use scalar types and `foreign puck` requires a fixed argument count.",
   T014 = "A type name must refer to a type in scope.",
@@ -643,7 +691,7 @@ const rules: [[u8]; Code] = [
   type: `match` takes an enum or a whole number.
   arm: An arm of a `match` names variants of its enum, or constant whole numbers and ranges of them.
   """,
-  T031 = "`load`, `store` and data need unrestricted integers, vectors of them or flag sets.",
+  T031 = "`load`, `store` and data need unrestricted integers, vectors of them or flag sets, and memory at an address a type that begins as zeros.",
   T032 = "Handle `none` before using an optional value and use `else` only after an operation that can fail.",
   T033 = """
   names: Name each unnamed argument.
@@ -654,12 +702,13 @@ const rules: [[u8]; Code] = [
   table: The list of a constant table by an enum names the variant of each element, so that the order of the variants says nothing; any other list has no names.
   """,
   T034 = "A `u64x4` operation must support four lanes together or two independent pairs.",
-  T035 = "Ranges apply to integers and fixed-point numbers, and a parameter bound must match the result type.",
+  T035 = "A range goes on integers and fixed-point numbers, its ends are numbers known when the program is built, and a parameter that ends the range of a result has the type of the result.",
   T036 = "Passing `&state` requires a `state` block and a call in its own statement.",
   T037 = "Use `.name` when the enum type is known and `Enum.name` when it is unknown.",
   T038 = "Converting between an enum and an integer requires a numbered enum.",
   T039 = "Specify the type of a decimal, vector, binding or operand when the context leaves it open.",
   T040 = """
+  enum: A type or number that an enum leaves open must occur in a payload.
   family: A `where` clause names a known group of types or number of lanes for each type parameter.
   number: A type is written with all that it takes, in the order of its `where`: a type for `T in ...`, and a constant or a number left open for `N in 1..=64`.
   raw: A function that leaves a type or a number open has its code made by each caller, so one of a `raw` module is for `raw` modules. One with a version for each type of a list is exported by no `raw` module.
@@ -681,7 +730,7 @@ const rules: [[u8]; Code] = [
   never: Comparisons in a `where` that cannot hold together leave a function that nothing can call.
   """,
   T048 = "A population `[T; ..=N]` holds up to `N` members, and only populations in state can have scripts.",
-  T049 = "With `where T in any`, code can copy and compare values for equality but cannot assume members or order.",
+  T049 = "With `where T in any`, code can copy `T` and open `T?`. Using equality or `rank` requires a type that supports it. Members of `T` are unknown.",
   T050 = "`wrap`, `sat`, `~` and `<<` use the operand type before any conversion to a wider result.",
   W001 = "Declare the tick rate of each world or node with `rate`.",
   W002 = "The tick rate must be a positive integer that divides 50400 evenly.",
@@ -707,7 +756,7 @@ const rules: [[u8]; Code] = [
   SEC07 = "A type parameter used for decisions through `==`, `rank` or `hash` cannot take a secret type.",
   SEC08 = "`erase` needs writable storage and `reveal` takes `bool`, integers up to 64 bits or views of them.",
   SEC09 = "A function that handles a secret cannot call a function by address.",
-  W013 = "Worlds cannot use `raw` modules, and a node entry can use only the ones it lists in `takes`.",
+  W013 = "A world runs no code of a `raw` module, and a node entry only that of the ones it lists in `takes`. A constant can call such code, since only its value stays.",
   W014 = "Bind an owner input to an earlier instance of the named module.",
   W015 = "A port that uses `new` starts a world for one question and limits access to that port and its children.",
   W016 = "Exports of a keyed world take the same key type, and other worlds reach it through questions.",
@@ -719,6 +768,11 @@ const rules: [[u8]; Code] = [
   fewer: A member uses a bit of the last element of an array at least, so no whole element is left over.
   state: A field of the state does not say how many of its bits are used, but a member of a struct in it does.
   """,
+  T052 = "What an `else` stands behind can succeed for some value, or only what the `else` does is needed.",
+  T053 = "A decimal in a divisor that no step of its type is makes the divisor finer, and the division longer.",
+  T054 = "An id names a row: compare it, hash it, read its `number`, `rank` it or give it to its table, and nothing else.",
+  T055 = "Only the module that declares an id type and those it names behind `with` make its ids from numbers.",
+  T056 = "JSON cannot carry an id, since who reads it would make one of a number.",
   X001 = """
   order: Put `property` and `example` in any order before `workload`.
   owner: Tests follow a function, `tick` or `begin`.
@@ -736,7 +790,7 @@ const rules: [[u8]; Code] = [
   draws: A `workload` block that rejects more than half its draws represents too few calls to estimate timing.
   end: A call of a `workload` block that ends with a fault, or takes more than ten million steps, says nothing of the time that one takes which ends well.
   """,
-  X011 = "An `identity` tests the preceding function, and `=>` requires a proven simplification.",
+  X011 = "An `identity` tests the preceding function, and `=>` requires a proven simplification that costs no more.",
   X012 = """
   module: Only the module `OperatorRules` of the library declares `rules`. A program says what a function gives in an `identity`.
   line: A rule is `left => right when condition`. The left side has all names, both sides are of one type, and behind `when` stand constants and what is known of a value.

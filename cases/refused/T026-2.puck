@@ -9,6 +9,6 @@ state {
 script ride(car: &Car, to: u32 in 0..4) {
 }
 tick {
-  // says T020 placeholder
+  // says T020
   if any == 1 { cars[1].ride(to = 2) }
 }

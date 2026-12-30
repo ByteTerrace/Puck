@@ -1,0 +1,233 @@
+/// The door to the ARM64 reader for `check --arm64` ([Hosting.Host]): a program that was linked for ARM64 is laid into
+/// memory that nothing runs, and each call has [Arm64Reader] run it one instruction after the other. So the ARM64 code
+/// of every block runs on a machine of another processor, with nothing installed.
+///
+///     let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+///     if ReaderHosting.open(&host) { .. }
+///
+/// The reader itself is a call of [Trapping], so a call has the time that one of machine code has
+/// ([Hosting.Ended.seconds]), and ends the same way behind it. The code has a stack of its own, and each of its loads
+/// and stores is held against the program, that stack and what [Hosting.lend] named: the frame, and the pages of the
+/// views.
+///
+/// The system's functions are not bound, so a call of one ends there, as it does in machine code.
+///
+/// The cost beside that of [Trapping] is some hundred instructions for each one that is run.
+raw module ReaderHosting
+import Arm64Reader
+import Bytes
+import Faults
+import Hosting
+import Os
+import Texts
+import Trapping
+
+const page: u64 = 4096
+// The most instructions of a call. In the ten seconds of one input a processor runs some 10^11 instructions, which at
+// some hundred for each are 10^9 of the call, a quarter of this: so the clock ends a call that is too long first, and
+// this one ends a call where the clock does not.
+const most_instructions: u64 = 1 << 32
+// The stack that the reader itself takes of the thread that runs it, far more than its few frames do.
+const reader_stack: u64 = 65536
+
+// A program that was placed: where it lies, how long it is, how much of it is code, and the rows of that
+// ([Arm64Reader.read]). `from` is null for a place that is free.
+struct Image {
+  from: ptr
+  bytes: u64
+  code: u64
+  rows: ptr
+}
+
+// What a seat has: the stack of its code, the call that the reader runs, and what that may use. The first stretch is
+// the data of the program, and the others are those that were lent, each in its place behind it.
+struct Seat {
+  stack: ptr
+  laid: u64
+  call: Arm64Reader.Call
+  given: [Arm64Reader.Stretch; Arm64Reader.most_stretches]
+}
+
+// What all seats share.
+struct Root {
+  call: ptr            // Those of [Trapping], which run the reader.
+  enter: ptr
+  seats: ptr           // The [Seat] of each.
+  images: ptr          // As many [Image]s: each seat has a copy of the program of its own.
+}
+cell root
+
+positional fn seat_at(seat: u32) -> ptr {
+  return Root(address(root)).seats + u64(min(seat, Trapping.seats - 1)) * size(Seat)
+}
+
+positional fn image_at(k: u32) -> ptr {
+  return Root(address(root)).images + u64(min(k, Trapping.seats - 1)) * size(Image)
+}
+
+/// Fills [to] with how ARM64 code runs here. Returns `false` where it cannot: the reader needs machine code of this
+/// processor to run in.
+export positional fn open(to: &Hosting.Host) -> bool {
+  let native = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  if not Trapping.open(&native) { return false }
+  let r = &Root(address(root))
+  r.call = native.call
+  r.enter = native.enter
+  if r.seats == null { r.seats = Os.reserve(bytes = u64(Trapping.seats) * size(Seat)) }
+  if r.images == null { r.images = Os.reserve(bytes = u64(Trapping.seats) * size(Image)) }
+  if r.seats == null or r.images == null { return false }
+  to = Hosting.Host(
+    place = address(place),
+    release = address(release),
+    call = address(call),
+    enter = address(enter),
+    windows = false,
+    lend = address(give),
+  )
+  return true
+}
+
+// Copies the program to memory that begins on a page, as `adrp` counts, and finds the row of each instruction.
+fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
+  let code = min(executable, count)
+  let behind = sat(count + 15) / 16 * 16
+  let at = Os.reserve(bytes = sat(behind + code / 2))
+  if at == null { return null }
+  Bytes.copy(to = at, from = bytes, count = count)
+  let rows = at + behind
+  let instructions = min(code / 4, (1 << 30) - 1)
+  let found = view_from_pointer(&[u16], rows, instructions)
+  Arm64Reader.read(view_from_pointer([u8], at, 4 * instructions), &found)
+  for k in 0..Trapping.seats {
+    let image = &Image(image_at(k))
+    if image.from == null {
+      image = Image(from = at, bytes = count, code = 4 * instructions, rows = rows)
+      return at
+    }
+  }
+  Os.release(at = at)
+  return null
+}
+
+fn release(copy: ptr) {
+  for k in 0..Trapping.seats {
+    let image = &Image(image_at(k))
+    if image.from == copy { image.from = null }
+  }
+  Os.release(at = copy)
+}
+
+fn enter(seat: u32) {
+  let r = &Root(address(root))
+  let native = stack(Hosting.Host(place = null, release = null, call = r.call, enter = r.enter, windows = false))
+  Hosting.enter_seat(native, seat)
+}
+
+// [Hosting.lend].
+fn give(seat: u32, slot: u32, from: ptr, bytes: u64) {
+  let s = &Seat(seat_at(seat))
+  if slot >= Arm64Reader.most_stretches - 1 { return }
+  s.given[slot + 1] = Arm64Reader.Stretch(at = u64(from), bytes = bytes, writes = true)
+}
+
+// The place of the image whose code has [target], or `none`.
+positional fn image_of(target: u64) -> u32? {
+  for k in 0..Trapping.seats {
+    let image = &Image(image_at(k))
+    let from = u64(image.from)
+    if from != 0 and target >= from and wrap(target - from) < image.code { return k }
+  }
+  return none
+}
+
+// Gives the seat a stack of [needed] bytes and a page, all zeros.
+positional fn lay_stack(s: &Seat, needed: u64) {
+  if s.stack != null { Os.release(at = s.stack) }
+  let bytes = sat(min(needed, Trapping.most_needed) + 2 * page - 1) / page * page
+  s.stack = Os.reserve(bytes = bytes)
+  s.laid = if s.stack == null then 0 else bytes
+}
+
+// Says in [to] that the call ended with a fault that has these words.
+positional fn say(to: &Hosting.Ended, words: [u8]) {
+  to.way = .fault
+  let w = stack(Texts.Writer(to = to.text))
+  w.write(words)
+  to.count = wrap(u32(length(w.shortened())))
+}
+
+fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
+  let r = &Root(address(root))
+  let to = &view_from_pointer(&[Hosting.Ended], ended, 1)[0]
+  let seat = min(to.seat, Trapping.seats - 1)
+  let s = &Seat(seat_at(seat))
+  let found = image_of(u64(target)) else {
+    say(&to, "puckc bug: no ARM64 code lies where it is called. Report with the smallest failing program")
+    return 0
+  }
+  let image = &Image(image_at(found))
+  let is_first = to.is_first
+  let needed = to.stack
+  if is_first or needed >= s.laid { lay_stack(&s, needed) }
+  if s.stack == null {
+    say(&to, "the system gives no memory for the stack of the ARM64 code")
+    return 0
+  }
+  s.given[0] = Arm64Reader.Stretch(
+    at = wrap(u64(image.from) + image.code),
+    bytes = sat(image.bytes - image.code),
+    writes = true,
+  )
+  s.call = Arm64Reader.Call(
+    target = u64(target),
+    context = u64(frame),
+    text = u64(image.from),
+    rows = image.rows,
+    count = image.code / 4,
+    top = wrap(u64(s.stack) + s.laid),
+    low = u64(s.stack),
+    given = address(s.given),
+    given_count = Arm64Reader.most_stretches,
+    most = most_instructions,
+    cause = Arm64Reader.returned,
+    message = 0,
+    at = 0,
+    address = 0,
+    touched = 0,
+    writes = false,
+  )
+  // The reader is run as machine code is, on a stack of its own. What the caller set for the code is put back.
+  let steps = to.steps
+  to.steps = 0
+  to.stack = reader_stack
+  let native = stack(Hosting.Host(place = null, release = null, call = r.call, enter = r.enter, windows = false))
+  let spot = Hosting.Spot(at = address(Arm64Reader.run))
+  let own = view_from_pointer(&[u8], address(s.call), size(Arm64Reader.Call))
+  if is_first {
+    Hosting.run(native, spot, 0, own, &to)
+  } else {
+    Hosting.run_again(native, spot, 0, own, &to)
+  }
+  to.steps = steps
+  to.stack = needed
+  if to.way == .fault {
+    say(&to, "puckc bug: the ARM64 reader faulted. Report with the smallest failing program")
+    return 0
+  }
+  if to.way != .returned or s.call.cause == Arm64Reader.returned { return to.line }
+  let w = stack(Texts.Writer(to = to.text))
+  if s.call.cause != Arm64Reader.program {
+    Arm64Reader.explain(&s.call, &w)
+  } else if Arm64Reader.text_at(&s.call, s.call.message) {
+    let fault = stack(Faults.Call)
+    fault.cause = .program
+    fault.text = ptr(s.call.message)
+    Faults.describe(w = &w, fault = &fault)
+  } else {
+    w.write("a fault of the program whose text lies outside of it")
+  }
+  to.way = if s.call.cause == Arm64Reader.unreturned then .endless else .fault
+  to.address = if s.call.cause == Arm64Reader.memory then s.call.address else 0
+  to.count = wrap(u32(length(w.shortened())))
+  return 0
+}

@@ -1,6 +1,10 @@
 /// `load_acquire` and `store_release` read and write a word that threads share, of 1, 2, 4 or 8 bytes (`spec/lang.md`
 /// §5). One thread alone sees a load and a store, which is all that a trial can show: the order that they keep between
 /// threads is one that x86-64 keeps of every load and store (`spec/pir.md` §3.4).
+// puckc ask AcquireRelease.again --code prints "mov dword ptr [rdi + 0x10], 1"
+// puckc ask AcquireRelease.again --code prints ", dword ptr [rdi + 0x10]"
+// puckc ask AcquireRelease.again --code --arm64 prints "stlr "
+// puckc ask AcquireRelease.again --code --arm64 prints "ldar "
 raw module AcquireRelease
 
 enum Turn: u32 { frame = 0 worker = 1 }

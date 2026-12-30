@@ -1,0 +1,45 @@
+// A number of 256 bits is four words where it lies, and a module says what it begins as in those words: by itself, in a
+// struct, in an array, in a struct in an array, in a payload and in a `?`. The struct that no state has counts too.
+module Wide
+
+// Four words that differ, so that one that is lost or out of its place shows.
+const high: u256 = (1u256 << 192) | (2u256 << 128) | (3u256 << 64) | 4
+
+export struct Ends { none: u256 = 0 one: u256 = 1 top: u256 = greatest(u256) all: u256 = high }
+export struct Signed { low: i256 = least(i256) top: i256 = greatest(i256) less: i256 = -1 }
+export struct Row { all: [u256; 3] = high each: [i256; 2] = [-2, 3] }
+export struct Unused { y: u256 = 1 }
+struct Hidden { y: u256 = high }
+export enum Held { empty big(u256 = high) }
+export struct Maybe { some: u256? = high gone: i256? }
+
+state {
+  good: u32 = 0
+  lone: u256 = high
+  ends: Ends
+  signed: Signed
+  rows: [Row; 2]
+  hidden: Hidden
+  held: Held = .big(high)
+  maybe: Maybe
+}
+
+tick {
+  var right: u32 = u32(lone == high) + u32(hidden.y == high)
+  right = right + u32(ends.none == 0) + u32(ends.one == 1) + u32(ends.top == greatest(u256)) + u32(ends.all == high)
+  right = right + u32(signed.low == least(i256)) + u32(signed.top == greatest(i256)) + u32(signed.less == -1)
+  for i in 0..2 {
+    let row = &rows[i] else { continue }
+    right = right + u32(row.all[0] == high) + u32(row.all[2] == high)
+    right = right + u32(row.each[0] == -2) + u32(row.each[1] == 3)
+  }
+  right = right + u32((maybe.some else 0) == high) + u32((maybe.gone else 7) == 7)
+  match held {
+    empty { }
+    big(value) { right = right + u32(value == high) }
+  }
+  good = right
+}
+
+world w { rate 60 Wide() budget { cpu 64 KiB, gpu 1 MiB } }
+// puckc run --headless --fresh --ticks 3 --out out/own prints "Wide.good = 20"

@@ -1,0 +1,36 @@
+// A block runs again and finds what it left in a variable of the function around it, or never runs and leaves what was
+// there. What an earlier run took is other memory than what this one takes in the same place.
+module BlocksThatRunAgain
+import Arenas
+
+fn times(n: u32, do: fn()) { for _ in 0..n { do() } }
+
+fn from_the_run_before(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  times(n = n, do = () {
+    a.reset(0)
+    sum = was[0] else 0  // says E019
+    was = alloc([u32; 2], &a.source) else []
+  })
+  return sum
+}
+
+fn where_none_ran(a: &Arenas.Arena, n: u32) -> u32 {
+  var words: [u32] = alloc([u32; 2], &a.source) else []
+  times(n = n, do = () { words = [] })
+  a.reset(0)
+  return words[0] else 0  // says E019
+}
+
+// Right: each run takes its own and reads only that, and the last one stays.
+fn new_each_time(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var words: [u32] = []
+  times(n = n, do = () {
+    a.reset(0)
+    words = alloc([u32; 2], &a.source) else []
+    sum = words[0] else 0
+  })
+  return sum ^ (words[0] else 0)
+}

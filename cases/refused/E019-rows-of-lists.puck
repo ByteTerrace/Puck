@@ -7,11 +7,11 @@ struct Named { name: [u8] title: [u8] }
 struct Desk { a: Arenas.Arena names: [Lists.List([u8]); 3] rows: [&[Named]; 3] }
 
 positional fn push_to(d: &Desk, at: u32 in 0..3) {
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   let _ = d.names[at].push(new)
 }
 positional fn put_title(d: &Desk, at: u32 in 0..3) {
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   d.rows[at][0].title = new else { return }
 }
 
@@ -20,7 +20,7 @@ export positional fn in_a_list(d: &Desk) -> u8 {
   push_to(&d, 1)
   d.a.reset(0)
   let one = d.names[1].get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(0)`"
 }
 
 // It writes a member of a struct that one view of the row shows.
@@ -28,15 +28,15 @@ export positional fn in_a_struct(d: &Desk) -> u8 {
   put_title(&d, 1)
   d.a.reset(0)
   let one = d.rows[1][0] else { return 0 }
-  return one.title[0] else 0  // says E019 "`one` is used after"
+  return one.title[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(0)`"
 }
 
 // The function pushes to one list of the row itself.
 struct Own { a: Arenas.Arena names: [Lists.List([u8]); 3] }
 export positional fn by_itself(d: &Own, i: u32 in 0..3) -> u8 {
-  let x = room([u8; 4], &d.a.source) else { return 0 }
+  let x = alloc([u8; 4], &d.a.source) else { return 0 }
   let _ = d.names[i].push(x)
   d.a.reset(0)
   let one = d.names[1].get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(0)`"
 }

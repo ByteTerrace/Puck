@@ -6,7 +6,9 @@ import Descriptors
 import Devices
 import Drivers
 import Evdevs
+import Fnv
 import GamepadModels
+import GamepadSources
 import Haptics
 import GamepadReports
 import SteamInputs
@@ -53,10 +55,37 @@ export struct Entries {
   munmap: ptr
 }
 
-// O_RDONLY, O_RDWR and O_NONBLOCK | O_CLOEXEC.
-const only_reads: i32 = 0
-const both_ways: i32 = 2
-const waits_never: i32 = 0x80800
+// The numbers of Linux (fcntl.h, unistd.h, inotify.h, mman.h, time.h, input.h, input-event-codes.h, hidraw.h).
+const o_rdonly: i32 = 0
+const o_rdwr: i32 = 0x2
+const o_nonblock: i32 = 0x800
+const o_cloexec: i32 = 0x80000
+const r_ok: i32 = 4
+const w_ok: i32 = 2
+const seek_end: i32 = 2
+const prot_read: i32 = 1
+const map_private: i32 = 2
+const in_attrib: u32 = 0x4
+const in_create: u32 = 0x100
+const in_delete: u32 = 0x200
+const clock_monotonic: i32 = 1
+const bus_bluetooth = 5
+const btn_south = 0x130
+const abs_z = 2
+const abs_rz = 5
+const abs_hat0x = 16
+const abs_hat3y = 23
+const abs_cnt = 64
+const ev_ff = 0x15
+const ff_rumble = 0x50
+const hidiocsfeature: u64 = 0xC0004806         // with the number of bytes from bit 16 on,
+const hidiocgfeature: u64 = 0xC0004807         // as here
+const dirent_name = 19                         // `struct dirent.d_name` of a system with 64 bits
+const map_failures: u64 = 0xFFFFFFFFFFFFF000   // from here on an address is one of `errno` with a minus
+
+const only_reads: i32 = o_rdonly
+const both_ways: i32 = o_rdwr
+const waits_never: i32 = o_nonblock | o_cloexec
 const none: i32 = -1
 const not_now: i64 = -1
 
@@ -74,6 +103,42 @@ struct Effect {
 // Up to how many nodes are looked at, half of them raw reports.
 const nodes_most: u32 = 64
 const most: u32 = 8
+
+const hidraw_numbers: u32 = 64                 // of which each is looked at
+const event_numbers: u32 = 256
+const path_bytes = 256                         // of a path that is built here
+const path_max = 4096                          // of the longest path of the system (`PATH_MAX`)
+const says_bytes = 512
+const app_most = 24                            // bytes of the number of a game
+const users_most = 64                          // entries of `userdata`,
+const user_most = 64                           // and the bytes of the name of one
+const supply_most = 100                        // bytes of the name of a power supply
+const variable_most = 65536                    // bytes of a variable
+const text_bound = 1048576                     // of a text up to its zero
+const attribute_bytes = 1024                   // of an attribute in `/sys`
+const descriptor_bytes = 4096                  // of a report descriptor (`HID_MAX_DESCRIPTOR_SIZE`)
+const changes_bytes = 4096                     // of the events of a watch
+const list_bytes = 16384                       // of the list of Steam
+const settings_most = 67108864                 // bytes of the settings of a player
+const hid_name_bytes = 19                      // of `0005:054C:0CE6.0007`
+const bit_words = 12                           // of a set of bits of a device
+const report_bytes = 600                       // the longest report of a HID device here,
+const read_bytes = 512                         // of which so much is read at once
+const kept_reports = 64                        // that the kernel keeps for us
+const events_at_once = 32
+const event_bytes = size(InputEvent)
+const events_bytes: u64 = events_at_once * event_bytes
+const effect_lasts = 5000                      // ms
+const effect_again: u64 = 4000000000           // ns, which is before an effect ends
+const motor_step: u16 = greatest(u16) / greatest(u8)
+const no_charge = 255                          // no percent
+const word_bytes = 64                          // of an attribute that says one word
+const second_ns: u64 = 1000000000
+const settle_time: u64 = 2 * second_ns
+const recheck_after: u64 = 100000000           // ns
+const look_every: u64 = 1500000000             // ns
+const battery_every: u64 = 30 * second_ns
+const fnv_prime: u64 = 0x100000001B3           // that of FNV-1a for 64 bits
 
 /// A device that is open.
 export struct Opened {
@@ -109,15 +174,16 @@ export struct State {
   looks: bool
   next_look: u64
   settles: u64               // Until when a node that nobody may open yet can still get its rights.
-  root: [u8; 128]            // The folder that stands for `/`, with its length.
-  root_count: u32 in 0..=127
-  list_path: [u8; 256]
-  settings_path: [u8; 256]
-  app: [u8; 24]
-  app_count: u32 in 0..=24
+  root: [u8; GamepadSources.name_most + 1]  // The folder that stands for `/`, with its length.
+  root_count: u32 in 0..=GamepadSources.name_most
+  takes_none: bool        // Whether this window takes no gamepad of the machine ([open]).
+  list_path: [u8; path_bytes]
+  settings_path: [u8; path_bytes]
+  app: [u8; app_most]
+  app_count: u32 in 0..=app_most
   /// What is to be said in the log, one line behind the other.
-  said_count: u32 in 0..=512
-  says: [u8; 512]
+  said_count: u32 in 0..=says_bytes
+  says: [u8; says_bytes]
 }
 
 /// The bytes of [State].
@@ -127,39 +193,62 @@ export fn room() -> u64 { return size(State) }
 positional fn text_at(p: ptr, most_bytes: u64) -> [u8] {
   if p == null { return "" }
   var count: u64 = 0
-  while count < most_bytes and load(u8, p + count) != 0 bound 1048576 else { return "" } { count += 1 }
+  while count < most_bytes and load(u8, p + count) != 0 bound text_bound else { return "" } { count += 1 }
   return view_from_pointer([u8], p, count)
 }
 positional fn variable_of(s: &State, name: ptr) -> [u8] {
-  return text_at(variable(at = s.entries.getenv, name = name), 65536)
+  return text_at(variable(at = s.entries.getenv, name = name), variable_most)
 }
 
-/// Begins, once [State.entries] are there. `PUCK_DEVICES` names a folder that stands for `/` where devices are looked
-/// for, with files and pipes in the place of `/sys/class` and `/dev`. `none` is no such folder, so a window finds none.
-export fn open(s: &State, now: u64) {
+/// Begins, once [State.entries] are there, with the gamepads that [source] says: those of this machine, none, or those
+/// of a folder that stands for `/` where devices are looked for, with files and pipes in the place of `/sys/class` and
+/// `/dev`.
+export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
   s.watch = none
   for k in 0..most { s.opened[k].file = none }
-  let root = s.variable_of("PUCK_DEVICES")
-  if length(root) < 127 {
-    Views.copy(to = &s.root, from = root)
-    s.root_count = u32(length(root))
-  }
+  if not take_source(s = &s, source = &source) { return }
   read_steam(s = &s)
   s.watch = make_watch(at = s.entries.inotify_init1, flags = waits_never)
-  let path = stack([u8; 256])
-  // IN_CREATE | IN_ATTRIB | IN_DELETE: a node gets its rights a moment after it came.
+  let path = stack([u8; path_bytes])
+  // A node gets its rights a moment after it came.
   for name in stack(["/dev", "/dev/input"]) {
     if s.watch >= 0 {
       let _ = add_watch(
         at = s.entries.inotify_add_watch,
         watch = s.watch,
         path = s.path_of(path, name, 0, ""),
-        mask = 0x304,
+        mask = in_create | in_attrib | in_delete,
       )
     }
   }
   s.looks = true
-  s.settles = wrap(now + 2000000000)
+  s.settles = wrap(now + settle_time)
+}
+
+// Takes what [source] says of the gamepads. Returns `false` if the window takes none, and then nothing is looked for.
+fn take_source(s: &State, source: &GamepadSources.Source) -> bool {
+  if GamepadSources.is_nothing(&source) {
+    s.takes_none = true
+    return false
+  }
+  let root = GamepadSources.name_of(&source)
+  if length(root) <= GamepadSources.name_most {
+    Views.copy(to = &s.root, from = root)
+    s.root_count = u32(length(root))
+  }
+  return true
+}
+
+// Nothing said takes the machine's, `none` takes none, and a name is the folder that stands for `/`.
+example {
+  let s = stack(State)
+  let source = stack(GamepadSources.Source)
+  take_source(s = &s, source = &source) and not s.takes_none and s.root_count == 0
+  GamepadSources.read(text = "stand", to = &source)
+  take_source(s = &s, source = &source) and not s.takes_none
+  s.root[0..s.root_count] == "stand"
+  GamepadSources.read(text = "none", to = &source)
+  not take_source(s = &s, source = &source) and s.takes_none
 }
 
 // What Steam says in its variables.
@@ -174,7 +263,7 @@ fn read_steam(s: &State) {
   to.ignored_count = SteamInputs.read_list(to = &to.ignored, text = s.variable_of("SDL_GAMECONTROLLER_IGNORE_DEVICES"))
   to.only_count = SteamInputs.read_list(to = &to.only, text = s.variable_of("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"))
   // Steam keeps one list for all games, so also one that it has not started learns what Steam has.
-  let path = stack(Texts.Writer(to = &s.list_path[0..255]))
+  let path = stack(Texts.Writer(to = &s.list_path[0..path_bytes - 1]))
   let home = s.variable_of("HOME")
   if to.is_started {
     path.write(list)
@@ -186,9 +275,9 @@ fn read_steam(s: &State) {
   let digits = stack([u8; Texts.longest_number])
   let long = Texts.parse_u64(text = game) else 0
   let own = if length(app) != 0 and app != "0" then app
-      else if long > 0xFFFFFFFF then Texts.decimal(long >> 32, digits)
+      else if long > greatest(u32) then Texts.decimal(long >> 32, digits)
       else game
-  if length(own) <= 24 {
+  if length(own) <= app_most {
     Views.copy(to = &s.app, from = own)
     s.app_count = u32(length(own))
   }
@@ -199,29 +288,28 @@ fn read_steam(s: &State) {
 fn find_settings(s: &State, list: [u8]) {
   var steam = list
   for up in 0..2 {
-    while length(steam) > 0 and steam[length(steam) - 1] != '/' bound 65536 else { return } {
+    while length(steam) > 0 and steam[length(steam) - 1] != '/' bound variable_most else { return } {
       steam = steam[0..length(steam) - 1]
     }
     if length(steam) > 0 { steam = steam[0..length(steam) - 1] }
   }
-  let path = stack(Texts.Writer(to = stack([u8; 256])))
+  let path = stack(Texts.Writer(to = stack([u8; path_bytes])))
   path.write(steam)
   path.write("/userdata")
   let folder = open_folder(at = s.entries.opendir, path = address(path.to))
   if folder == null { return }
-  for turn in 0..64 {
+  for turn in 0..users_most {
     let entry = read_folder(at = s.entries.readdir, folder = folder)
     if entry == null { break }
-    // struct dirent of a system with 64 bits: the name is behind 19 bytes.
-    let name = text_at(entry + 19, 64)
+    let name = text_at(entry + dirent_name, user_most)
     if length(name) == 0 or name[0] < '0' or name[0] > '9' { continue }
-    let whole = stack(Texts.Writer(to = &s.settings_path[0..255]))
-    for i in 0..255 { s.settings_path[i] = 0 }
+    let whole = stack(Texts.Writer(to = &s.settings_path[0..path_bytes - 1]))
+    for i in 0..path_bytes - 1 { s.settings_path[i] = 0 }
     whole.write(steam)
     whole.write("/userdata/")
     whole.write(name)
     whole.write("/config/localconfig.vdf")
-    if may(at = s.entries.access, path = address(s.settings_path), how = 4) == 0 { break }
+    if may(at = s.entries.access, path = address(s.settings_path), how = r_ok) == 0 { break }
   }
   let _ = close_folder(at = s.entries.closedir, folder = folder)
 }
@@ -229,9 +317,9 @@ fn find_settings(s: &State, list: [u8]) {
 // ---- Files
 
 // Writes a path of the system to [to]: the folder that stands for `/`, [front], [n] if [behind] is not alone, and [behind].
-positional fn path_of(s: &State, to: &[u8; 256], front: [u8], n: u32, behind: [u8]) -> ptr {
-  for i in 0..256 { to[i] = 0 }
-  let w = stack(Texts.Writer(to = &to[0..255]))
+positional fn path_of(s: &State, to: &[u8; path_bytes], front: [u8], n: u32, behind: [u8]) -> ptr {
+  for i in 0..path_bytes { to[i] = 0 }
+  let w = stack(Texts.Writer(to = &to[0..path_bytes - 1]))
   w.write(s.root[0..s.root_count])
   w.write(front)
   if length(behind) != 0 {
@@ -259,30 +347,30 @@ positional fn read_whole(s: &State, path: ptr, to: &[u8]) -> [u8] {
 
 // Reads the attribute [behind] of the node [n] below [front], without the end of its line.
 positional fn attribute(s: &State, front: [u8], n: u32, behind: [u8], to: &[u8]) -> [u8] {
-  let path = stack([u8; 256])
+  let path = stack([u8; path_bytes])
   return Texts.trimmed(s.read_whole(s.path_of(path, front, n, behind), to))
 }
 
 positional fn hash_of(text: [u8]) -> u64 {
   if length(text) == 0 { return 0 }
-  var sum: u64 = 0xCBF29CE484222325
-  for c in text { sum = wrap((sum ^ Texts.lowercase(c = c)) * 0x100000001B3) }
+  var sum: u64 = Fnv.start
+  for c in text { sum = wrap((sum ^ Texts.lowercase(c = c)) * fnv_prime) }
   return max(sum, 1)
 }
 
 // A set of bits as sysfs writes it: words of 64 in hexadecimal digits, the highest one first.
-fn read_bits(to: &[u64; 12], text: [u8]) {
+fn read_bits(to: &[u64; bit_words], text: [u8]) {
   let words = sat(count(for c in text where c == ' ') + 1)
   let rest = stack(Texts.Cursor(rest = text))
   for k in 0..min(words, 64) {
     let word = Texts.parse_hexadecimal(text = rest.read_part(' ')) else 0
     let at = words - 1 - k
-    if at < 12 { to[at] = wrap(u64(word)) }
+    if at < bit_words { to[at] = wrap(u64(word)) }
   }
 }
 
 example {
-  let bits = stack([u64; 12])
+  let bits = stack([u64; bit_words])
   read_bits(to = &bits, text = "7fff000000000000 1000000000000 0 0 8")
   bits[0] == 8 and bits[3] == 0x1000000000000 and bits[4] == 0x7FFF000000000000 and bits[5] == 0
 }
@@ -294,12 +382,12 @@ fn place_of(path: [u8]) -> u64 {
   var from: u64 = 0
   var is_air = false
   let rest = stack(Texts.Cursor(rest = path))
-  while length(rest.rest) != 0 bound 4096 else { return 0 } {
+  while length(rest.rest) != 0 bound path_max else { return 0 } {
     let part = rest.read_part('/')
     let to = from + length(part) else { return 0 }
     // `3-3:1.2`, and `0005:054C:0CE6.0007`, where 5 is Bluetooth.
     let is_interface = Texts.find(text = part, part = ":1.") != none and Texts.find(text = part, part = "-") != none
-    let is_hid = length(part) == 19 and part[4] == ':' and part[9] == ':' and part[14] == '.'
+    let is_hid = length(part) == hid_name_bytes and part[4] == ':' and part[9] == ':' and part[14] == '.'
     if is_hid { is_air = Texts.starts_with(text = part, front = "0005") }
     if (is_interface and not is_air) or (is_hid and is_air) { end = to }
     // One that some program makes hangs on nothing.
@@ -327,18 +415,18 @@ positional fn may_open(s: &State, path: ptr, how: i32) -> bool {
 
 // Looks at one node of raw reports. Returns false if there is none.
 positional fn see_hid(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
-  let text = stack([u8; 1024])
+  let text = stack([u8; attribute_bytes])
   let front = "/sys/class/hidraw/hidraw"
   let all = s.attribute(front, n, "#/device/uevent", text)
   if length(all) == 0 { return false }
   to = SteamInputs.Node(is_there = true, is_hid = true)
   let lines = stack(Texts.Cursor(rest = all))
-  while length(lines.rest) != 0 bound 1024 else { return false } {
+  while length(lines.rest) != 0 bound attribute_bytes else { return false } {
     let words = stack(Texts.Cursor(rest = lines.read_part('\n')))
     let key = words.read_part('=')
     // Bus, maker and product: `0003:000028DE:00001205`.
     if key == "HID_ID" {
-      to.is_bluetooth = Texts.parse_hexadecimal(text = words.read_part(':')) == 5
+      to.is_bluetooth = Texts.parse_hexadecimal(text = words.read_part(':')) == bus_bluetooth
       to.vendor = wrap(u16(Texts.parse_hexadecimal(text = words.read_part(':')) else 0))
       to.product = wrap(u16(Texts.parse_hexadecimal(text = Texts.trimmed(words.rest)) else 0))
     }
@@ -346,8 +434,8 @@ positional fn see_hid(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
   }
   let family = GamepadModels.of(vendor = to.vendor, product = to.product)
   if not GamepadModels.is_read(family = family) { return true }
-  let bytes = stack([u8; 4096])
-  let path = stack([u8; 256])
+  let bytes = stack([u8; descriptor_bytes])
+  let path = stack([u8; path_bytes])
   let said = stack(Descriptors.Descriptor)
   said.read(s.read_whole(s.path_of(path, front, n, "#/device/report_descriptor"), bytes))
   to.is_gamepad = any(for it in said.collections[0..said.count] where GamepadModels.is_told_in(
@@ -357,32 +445,32 @@ positional fn see_hid(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
   ))
   to.place = s.hangs(front, n)
   let node = s.path_of(path, "/dev/hidraw", n, "#")
-  to.can_read = s.may_open(node, 4)
-  to.can_write = s.may_open(node, 2)
+  to.can_read = s.may_open(node, r_ok)
+  to.can_write = s.may_open(node, w_ok)
   return true
 }
 
 positional fn hangs(s: &State, front: [u8], n: u32) -> u64 {
-  let path = stack([u8; 256])
-  let whole = stack([u8; 4096])
+  let path = stack([u8; path_bytes])
+  let whole = stack([u8; path_max])
   if real_path(at = s.entries.realpath, path = s.path_of(path, front, n, "#"), to = address(whole)) == null { return 0 }
-  return place_of(path = text_at(address(whole), 4096))
+  return place_of(path = text_at(address(whole), path_max))
 }
 
 // Looks at one node of events. Returns false if there is none.
 positional fn see_events(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
-  let text = stack([u8; 1024])
+  let text = stack([u8; attribute_bytes])
   let front = "/sys/class/input/event"
   let vendor = s.attribute(front, n, "#/device/id/vendor", text)
   if length(vendor) == 0 { return false }
   to = SteamInputs.Node(is_there = true)
   to.vendor = wrap(u16(Texts.parse_hexadecimal(text = vendor) else 0))
   to.product = wrap(u16(Texts.parse_hexadecimal(text = s.attribute(front, n, "#/device/id/product", text)) else 0))
-  to.is_bluetooth = Texts.parse_hexadecimal(text = s.attribute(front, n, "#/device/id/bustype", text)) == 5
-  let keys = stack([u64; 12])
+  to.is_bluetooth = Texts.parse_hexadecimal(text = s.attribute(front, n, "#/device/id/bustype", text)) == bus_bluetooth
+  let keys = stack([u64; bit_words])
   read_bits(to = &keys, text = s.attribute(front, n, "#/device/capabilities/key", text))
   // The lowest of the four buttons, which every gamepad has.
-  to.is_gamepad = (keys[4] >> 48) & 1 != 0
+  to.is_gamepad = (keys[btn_south / 64] >> (btn_south % 64)) & 1 != 0
   if not to.is_gamepad { return true }
   to.own = hash_of(s.attribute(front, n, "#/device/uniq", text))
   to.place = s.hangs(front, n)
@@ -392,10 +480,10 @@ positional fn see_events(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
   if let at = Texts.find(text = name, part = "pad ") {
     to.slot = u32(min(Texts.parse_u64(text = name[at + 4..]) else SteamInputs.slots_most, SteamInputs.slots_most))
   }
-  let path = stack([u8; 256])
+  let path = stack([u8; path_bytes])
   let node = s.path_of(path, "/dev/input/event", n, "#")
-  to.can_read = s.may_open(node, 4)
-  to.can_write = s.may_open(node, 2)
+  to.can_read = s.may_open(node, r_ok)
+  to.can_write = s.may_open(node, w_ok)
   return true
 }
 
@@ -406,7 +494,7 @@ fn look(s: &State, now: u64) {
   for i in 0..nodes_most { s.nodes[i] = SteamInputs.Node() }
   var count: u32 in 0..=nodes_most = 0
   var waits = false
-  for n in 0u32..64 {
+  for n in 0u32..hidraw_numbers {
     if count >= nodes_most / 2 { break }
     let one = &s.nodes[count]
     if not s.see_hid(n, &one) { continue }
@@ -415,7 +503,7 @@ fn look(s: &State, now: u64) {
     s.numbers[count] = n
     count += 1
   }
-  for n in 0u32..256 {
+  for n in 0u32..event_numbers {
     if count >= nodes_most { break }
     let one = &s.nodes[count]
     if not s.see_events(n, &one) { continue }
@@ -428,7 +516,7 @@ fn look(s: &State, now: u64) {
   // The kernel makes a node for the owner of the machine, and whoever is logged in gets it a moment later. Until then no
   // lesser way is taken.
   if waits and now < s.settles {
-    s.next_look = min(s.next_look, wrap(now + 100000000))
+    s.next_look = min(s.next_look, wrap(now + recheck_after))
     return
   }
   SteamInputs.choose(nodes = &s.nodes, s = &s.said)
@@ -462,25 +550,33 @@ fn look(s: &State, now: u64) {
 
 // Reads the files of Steam again if they have changed.
 fn read_list(s: &State) {
-  let text = stack([u8; 16384])
+  let text = stack([u8; list_bytes])
   let list = s.read_whole(address(s.list_path), text)
   SteamInputs.read_behind(s = &s.said, text = list)
   if s.settings_path[0] == 0 or s.app_count == 0 { return }
   // The settings can be long, and what is asked for stands behind much else.
   let file = open_file(at = s.entries.open, path = address(s.settings_path), flags = waits_never)
   if file < 0 { return }
-  let count = go_to(at = s.entries.lseek, file = file, by = 0, from = 2)
-  if count > 0 and count < 67108864 {
-    let at = map(at = s.entries.mmap, near = null, count = u64(count), how = 1, flags = 2, file = file, from = 0)
-    if u64(at) < 0xFFFFFFFFFFFFF000 and at != null {
+  let count = go_to(at = s.entries.lseek, file = file, by = 0, from = seek_end)
+  if count > 0 and count < settings_most {
+    let at = map(
+      at = s.entries.mmap,
+      near = null,
+      count = u64(count),
+      how = prot_read,
+      flags = map_private,
+      file = file,
+      from = 0,
+    )
+    if u64(at) < map_failures and at != null {
       let settings = view_from_pointer([u8], at, u64(count))
       let app = s.app[0..s.app_count]
       let signed = stack([u8; Texts.longest_number])
       let number = Texts.parse_u64(text = app) else 0
       s.said.is_off = SteamInputs.is_turned_off(text = settings, app = app)
       // Steam writes the number of a game that the player has added as one with a sign.
-      if number >= 0x80000000 and number <= 0xFFFFFFFF {
-        let other = Texts.decimal(i64(number) - 4294967296, signed)
+      if number >= 1 << 31 and number <= greatest(u32) {
+        let other = Texts.decimal(i64(number) - (1 << 32), signed)
         s.said.is_off = s.said.is_off or SteamInputs.is_turned_off(text = settings, app = other)
       }
       let _ = unmap(at = s.entries.munmap, of = at, count = u64(count))
@@ -498,14 +594,14 @@ positional fn say(s: &State, family: GamepadModels.Family, what: [u8], front: [u
   line.write_number(n)
   line.write("\n")
   let text = line.written() else { return }
-  s.said_count = min(s.said_count + length(text), 512)
+  s.said_count = min(s.said_count + length(text), says_bytes)
 }
 
 positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   let n = s.nodes[i]
   let free: u32 in 0..most = first(for k in 0..most where not s.opened[k].is_used) else { return }
   let one = &s.opened[free]
-  let path = stack([u8; 256])
+  let path = stack([u8; path_bytes])
   let front: [u8] = if n.is_hid then "/dev/hidraw" else "/dev/input/event"
   let node = s.path_of(path, front, s.numbers[i], "#")
   let wants = n.can_write and n.use != .silent
@@ -538,7 +634,7 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   let number = GamepadReports.number_of(n.vendor, n.product, bytes)
   if n.is_hid {
     let said = stack(Descriptors.Descriptor)
-    let all = stack([u8; 4096])
+    let all = stack([u8; descriptor_bytes])
     said.read(s.read_whole(s.path_of(path, "/sys/class/hidraw/hidraw", one.number, "#/device/report_descriptor"), all))
     one.is_numbered = said.is_numbered
     let scope: GamepadReports.Scope = if not one.can_write then .nothing
@@ -553,14 +649,14 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
       else GamepadModels.of(vendor = n.vendor, product = n.product)
   one.teller = GamepadReports.Teller(device = number, family = if family == .none then .gamepad else family)
   // The time of its events is that of the clock of the host.
-  let clock = stack([1i32])
+  let clock = stack([clock_monotonic])
   let _ = control(at = s.entries.ioctl, file = file, request = use_clock, more = address(clock))
-  let text = stack([u8; 1024])
-  let keys = stack([u64; 12])
-  let axes = stack([u64; 12])
+  let text = stack([u8; attribute_bytes])
+  let keys = stack([u64; bit_words])
+  let axes = stack([u64; bit_words])
   read_bits(to = &keys, text = s.attribute("/sys/class/input/event", one.number, "#/device/capabilities/key", text))
   read_bits(to = &axes, text = s.attribute("/sys/class/input/event", one.number, "#/device/capabilities/abs", text))
-  let ranges = stack([Evdevs.Range; 64])
+  let ranges = stack([Evdevs.Range; abs_cnt])
   s.ask_ranges(file, axes[0], &ranges)
   for k in 0..10 { one.gamepad.axes[k] = Evdevs.Heard() }
   one.gamepad.lost = false
@@ -576,22 +672,21 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   s.ask_all(&one)
   let motors = s.attribute("/sys/class/input/event", one.number, "#/device/capabilities/ff", text)
   read_bits(to = &keys, text = motors)
-  // FF_RUMBLE
-  one.has_effect = one.can_write and (keys[1] >> 16) & 1 != 0
+  one.has_effect = one.can_write and (keys[ff_rumble / 64] >> (ff_rumble % 64)) & 1 != 0
   one.effect = -1
   s.say(one.teller.family, if n.use == .steam then " is read through Steam by " else " is read by ", front, one.number)
 }
 
-positional fn ask_ranges(s: &State, file: i32, can: u64, to: &[Evdevs.Range; 64]) {
-  for code in 0u32..64 {
+positional fn ask_ranges(s: &State, file: i32, can: u64, to: &[Evdevs.Range; abs_cnt]) {
+  for code in 0u32..abs_cnt {
     if can & (1u64 << code) == 0 { continue }
     // What stands for a device can refuse to say how far its axes go. Then they go as those of most gamepads.
     if control(at = s.entries.ioctl, file = file, request = get_range + code, more = address(to[code])) < 0 {
-      let is_hat = code >= 16 and code < 24
-      let is_pull = code == 2 or code == 5
+      let is_hat = code >= abs_hat0x and code < abs_hat3y + 1
+      let is_pull = code == abs_z or code == abs_rz
       to[code] = Evdevs.Range(
-        low = if is_hat then -1 else if is_pull then 0 else -32768,
-        high = if is_hat then 1 else if is_pull then 255 else 32767,
+        low = if is_hat then -1 else if is_pull then 0 else least(i16),
+        high = if is_hat then 1 else if is_pull then greatest(u8) else greatest(i16),
       )
     }
   }
@@ -599,8 +694,8 @@ positional fn ask_ranges(s: &State, file: i32, can: u64, to: &[Evdevs.Range; 64]
 
 // Asks for everything that a gamepad does now.
 positional fn ask_all(s: &State, one: &Opened) {
-  let down = stack([u64; 12])
-  let ranges = stack([Evdevs.Range; 64])
+  let down = stack([u64; bit_words])
+  let ranges = stack([Evdevs.Range; abs_cnt])
   let _ = control(at = s.entries.ioctl, file = one.file, request = get_keys, more = address(down))
   var can: u64 = 0
   for it in one.gamepad.axes { if it.is_there { can = can | (1u64 << (it.code & 63)) } }
@@ -612,11 +707,12 @@ positional fn ask_all(s: &State, one: &Opened) {
 
 /// Puts into the ring at [ring] what the gamepads did, and tells them what they are to do.
 export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
+  if s.takes_none { return }
   let to = &Devices.Ring(ring)
   hear_changes(s = &s, now = now)
   // Steam writes its files without a word to anybody.
   if s.looks or now >= s.next_look {
-    s.next_look = wrap(now + 1500000000)
+    s.next_look = wrap(now + look_every)
     look(s = &s, now = now)
   }
   let time = to.time_at(now)
@@ -645,11 +741,11 @@ export fn close(s: &State) {
 
 fn hear_changes(s: &State, now: u64) {
   if s.watch < 0 { return }
-  let said = stack([u8; 4096])
-  let got = read_file(at = s.entries.read, file = s.watch, to = address(said), count = 4096)
+  let said = stack([u8; changes_bytes])
+  let got = read_file(at = s.entries.read, file = s.watch, to = address(said), count = changes_bytes)
   if got <= 0 { return }
   s.looks = true
-  s.settles = wrap(now + 2000000000)
+  s.settles = wrap(now + settle_time)
 }
 
 // Closes a device. If it [is_there] it first hears how it was before.
@@ -659,7 +755,7 @@ positional fn drop(s: &State, one: &Opened, ring: &Devices.Ring, time: u32, is_t
       else Drivers.leave(&one.device, &ring, time)
   if not is_told and not is_there { return }
   if is_there and one.use != .kernel and one.use != .steam and one.can_write {
-    let out = stack([u8; 128])
+    let out = stack([u8; GamepadReports.report_most])
     // The driver has begun anew with it, and what was taken from it has to be given back all the same.
     one.device.step = 4
     one.device.has_clock = true
@@ -677,17 +773,22 @@ positional fn drop(s: &State, one: &Opened, ring: &Devices.Ring, time: u32, is_t
   s.looks = true
 }
 
-positional fn send(s: &State, one: &Opened, want: GamepadReports.Want, out: [u8; 128], now: u64) {
-  let bytes = stack([u8; 128])
-  for i in 0..128 { bytes[i] = out[i] }
-  // HIDIOCGFEATURE and HIDIOCSFEATURE of linux/hidraw.h, with the number of bytes in them.
+positional fn send(
+  s: &State,
+  one: &Opened,
+  want: GamepadReports.Want,
+  out: [u8; GamepadReports.report_most],
+  now: u64,
+) {
+  let bytes = stack([u8; GamepadReports.report_most])
+  for i in 0..GamepadReports.report_most { bytes[i] = out[i] }
   match want {
     nothing { }
     ask(n) {
       let got = control(
         at = s.entries.ioctl,
         file = one.file,
-        request = 0xC0004807 | (u64(n) << 16),
+        request = hidiocgfeature | (u64(n) << 16),
         more = address(bytes),
       )
       Drivers.answer(&one.device, bytes[0..if got > 0 then n else 0], now)
@@ -696,7 +797,7 @@ positional fn send(s: &State, one: &Opened, want: GamepadReports.Want, out: [u8;
       let _ = control(
         at = s.entries.ioctl,
         file = one.file,
-        request = 0xC0004806 | (u64(n) << 16),
+        request = hidiocsfeature | (u64(n) << 16),
         more = address(bytes),
       )
     }
@@ -707,14 +808,14 @@ positional fn send(s: &State, one: &Opened, want: GamepadReports.Want, out: [u8;
 positional fn pump_reports(s: &State, one: &Opened, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
   let d = &one.device
   var is_over = false
-  // The kernel keeps 64 reports for us. A device without numbers gets a 0 in front, as elsewhere.
-  for turn in 0..64 {
-    let bytes = stack([u8; 600])
+  // The kernel keeps [kept_reports] reports for us. A device without numbers gets a 0 in front, as elsewhere.
+  for turn in 0..kept_reports {
+    let bytes = stack([u8; report_bytes])
     let at: u64 = if one.is_numbered then 0 else 1
-    let got = read_file(at = s.entries.read, file = one.file, to = address(bytes) + at, count = 512)
+    let got = read_file(at = s.entries.read, file = one.file, to = address(bytes) + at, count = read_bytes)
     if got == 0 { is_over = s.root_count == 0 }
     if got <= 0 { break }
-    let count = min(u64(got) + at, 600)
+    let count = min(u64(got) + at, report_bytes)
     Drivers.hear(&d, &ring, bytes[0..count], time, now)
   }
   if d.has_left or d.is_lost or (Drivers.is_silent(&d, now) and s.root_count == 0) or is_over {
@@ -733,7 +834,7 @@ positional fn pump_reports(s: &State, one: &Opened, ring: &Devices.Ring, request
       Drivers.set_haptics(&d, haptics, u8(player))
     }
   }
-  let out = stack([u8; 128])
+  let out = stack([u8; GamepadReports.report_most])
   for turn in 0..6 {
     let want = Drivers.wants(&d, now, &out)
     if want == .nothing { return }
@@ -743,7 +844,7 @@ positional fn pump_reports(s: &State, one: &Opened, ring: &Devices.Ring, request
 
 positional fn pump_events(s: &State, one: &Opened, ring: &Devices.Ring, requests: ptr, now: u64) {
   if now >= one.next_battery {
-    one.next_battery = wrap(now + 30000000000)
+    one.next_battery = wrap(now + battery_every)
     s.ask_battery(&one)
   }
   // The first one says what the gamepad holds already.
@@ -751,17 +852,17 @@ positional fn pump_events(s: &State, one: &Opened, ring: &Devices.Ring, requests
     one.teller.tell(&ring, one.gamepad.report_of(power = one.power, charge = one.charge), ring.time_at(now))
   }
   for turn in 0..16 {
-    let events = stack([InputEvent; 32])
-    let got = read_file(at = s.entries.read, file = one.file, to = address(events), count = 768)
+    let events = stack([InputEvent; events_at_once])
+    let got = read_file(at = s.entries.read, file = one.file, to = address(events), count = events_bytes)
     if got <= 0 { break }
-    for i in 0..clamp(got / 24, 0, 32) {
+    for i in 0..clamp(got / event_bytes, 0, events_at_once) {
       let event = &events[i]
       let what = one.gamepad.hear(type = event.type, code = event.code, value = event.value)
       if what == .nothing { continue }
       if what == .again { s.ask_all(&one) }
       // When the kernel heard of it, unless that is another clock.
-      let when = wrap(u64(event.seconds) * 1000000000 + u64(event.micros) * 1000)
-      let is_known = when <= now and now - when < 1000000000
+      let when = wrap(u64(event.seconds) * second_ns + u64(event.micros) * Devices.microsecond)
+      let is_known = when <= now and now - when < second_ns
       let time = ring.time_at(if is_known then when else now)
       one.teller.tell(&ring, one.gamepad.report_of(power = one.power, charge = one.charge), time)
     }
@@ -777,32 +878,32 @@ positional fn pump_events(s: &State, one: &Opened, ring: &Devices.Ring, requests
     return
   }
   let shakes = haptics.low != 0 or haptics.high != 0
-  // An effect lasts 5 seconds, and whoever goes on is told again before that.
+  // An effect lasts [effect_lasts], and whoever goes on is told again before that.
   let is_same = haptics.low == one.haptics.low and haptics.high == one.haptics.high
-  if is_same and not (shakes and wrap(now - one.shook) > 4000000000) { return }
+  if is_same and not (shakes and wrap(now - one.shook) > effect_again) { return }
   one.haptics = haptics
   one.shook = now
   let effect = stack(Effect)
-  effect.type = 0x50
+  effect.type = ff_rumble
   effect.id = one.effect
-  effect.length = 5000
-  effect.strong = u16(haptics.low) * 257
-  effect.weak = u16(haptics.high) * 257
+  effect.length = effect_lasts
+  effect.strong = u16(haptics.low) * motor_step
+  effect.weak = u16(haptics.high) * motor_step
   if control(at = s.entries.ioctl, file = one.file, request = add_effect, more = address(effect)) < 0 {
     one.has_effect = false
     return
   }
   one.effect = effect.id
   let play = stack(InputEvent)
-  play.type = 0x15
+  play.type = ev_ff
   play.code = wrap(u16(effect.id))
   play.value = if shakes then 1 else 0
-  let _ = write_file(at = s.entries.write, file = one.file, from = address(play), count = 24)
+  let _ = write_file(at = s.entries.write, file = one.file, from = address(play), count = event_bytes)
 }
 
 // The battery of a gamepad that the kernel reads, below the device that it hangs on.
 positional fn ask_battery(s: &State, one: &Opened) {
-  let path = stack([u8; 256])
+  let path = stack([u8; path_bytes])
   let folder = open_folder(
     at = s.entries.opendir,
     path = s.path_of(path, "/sys/class/input/event", one.number, "#/device/device/power_supply"),
@@ -811,13 +912,13 @@ positional fn ask_battery(s: &State, one: &Opened) {
   for turn in 0..16 {
     let entry = read_folder(at = s.entries.readdir, folder = folder)
     if entry == null { break }
-    let name = text_at(entry + 19, 100)
+    let name = text_at(entry + dirent_name, supply_most)
     if length(name) == 0 or name[0] == '.' { continue }
-    let text = stack([u8; 64])
-    let status = stack(Texts.Writer(to = stack([u8; 256])))
+    let text = stack([u8; word_bytes])
+    let status = stack(Texts.Writer(to = stack([u8; path_bytes])))
     status.write("#/device/device/power_supply/")
     status.write(name)
-    let level = stack(Texts.Writer(to = stack([u8; 256])))
+    let level = stack(Texts.Writer(to = stack([u8; path_bytes])))
     level.write(status.written() else "")
     status.write("/status")
     level.write("/capacity")
@@ -830,7 +931,7 @@ positional fn ask_battery(s: &State, one: &Opened) {
     let charge = Texts.parse_u64(
       text = s.attribute("/sys/class/input/event", one.number, level.written() else "", text),
     )
-        else 255
+        else no_charge
     if charge > 100 { one.power = .unknown }
     one.charge = if one.power == .unknown then 0 else u8(min(charge, 100))
   }

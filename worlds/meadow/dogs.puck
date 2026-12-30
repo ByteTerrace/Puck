@@ -23,6 +23,7 @@ const top: fixed64 = 2.4          // how far one runs in a second
 const grip: fixed64 = 9           // by how much that can change in a second, on the ground
 const float: fixed64 = 2.5        // and in the air
 const leap: fixed64 = 2.1         // how fast one leaves the ground, and how fast that ends
+const shortest: fixed64 = 0.01    // a way counts as no shorter, so that what divides by its length stays a number
 const fall: fixed64 = 6
 const sink: fixed64 = 0.32        // how fast one with open wings comes down
 const lift: fixed64 = 1.25        // by how much faster than on foot they carry
@@ -236,7 +237,7 @@ fn run(
 fn aimed(camera: Cameras.Camera, push: fixed64x2 in -1..=1) -> fixed64x2 in -1..=1 {
   let is_pushed = abs(push.x) + abs(push.y) > 0.3
   let way = Cameras.along(camera, if is_pushed then push else (0, -1))
-  return clamp(way / max(sqrt(way.x * way.x + way.y * way.y), 0.01), -1, 1)
+  return clamp(way / max(sqrt(way.x * way.x + way.y * way.y), shortest), -1, 1)
 }
 
 example {

@@ -16,6 +16,7 @@ import Admissions
 import Credentials
 import EntraTenants
 import Http
+import HttpMessages
 import HttpRequests
 import Jobs
 import JsonRooms
@@ -70,7 +71,7 @@ positional fn domain_of(vault: [u8]) -> [u8] {
   let r = stack(Texts.Cursor(rest = at.host))
   let name = r.read_part('.')
   let is_vault = Texts.is_same_word(a = at.scheme, b = "https")
-      and at.port == 443
+      and at.port == Urls.https_port
       and is_name(name)
       and Texts.starts_with(text = r.rest, front = "vault.")
       and not Texts.ends_with(text = r.rest, end = ".")
@@ -181,7 +182,9 @@ positional fn call(
     ))
     if j.room.short { return j.short() }
     if not HttpRequests.send(&j, &first, &response) { return false }
-    if response.status != 401 { return failed(&j, &response, "asking a vault for its tenant", true) }
+    if response.status != u32(HttpMessages.Status.unauthorized) {
+      return failed(&j, &response, "asking a vault for its tenant", true)
+    }
   }
   for turn in 0..2 {
     if turn > 0 or not is_kept {
@@ -207,9 +210,9 @@ positional fn call(
       Credentials.forget(&j, name)
       return false
     }
-    if response.status != 401 or not is_kept { break }
+    if response.status != u32(HttpMessages.Status.unauthorized) or not is_kept { break }
   }
-  if response.status != 200 { return failed(&j, &response, what, body == "") }
+  if response.status != u32(HttpMessages.Status.ok) { return failed(&j, &response, what, body == "") }
   if d.read_from(response.body, &j.room) { return true }
   return if j.room.short then j.short() else j.fail(.failed, [what, ": the answer cannot be read"])
 }

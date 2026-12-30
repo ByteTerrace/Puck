@@ -1,0 +1,46 @@
+module Doors
+struct Row { w: u32 }
+const rows: [Row] = [Row(w = 4), Row(w = 5)]
+state { items: [u32; 3] boats: [Row; 2] sum: u32 = 0 }
+script local() {
+  // says A013
+  let view: [u32] = items[0..2]
+  // says E015 "A loop over a view cannot wait"
+  for _ in view { wait 1 tick }
+}
+script written() {
+  // says E015 "A loop over a view cannot wait"
+  for _: u32 in [sum, 2] { wait 1 tick }
+}
+script called() {
+  // says E015 "A loop cannot wait over an expression with a call"
+  for _ in items[0..min(sum, 2u32)] { wait 1 tick }
+}
+script reference() {
+  for boat in boats {
+    // says T026, E015 "`part` refers into `boat`"
+    let part = &boat
+    wait 1 tick
+    sum = wrap(sum + part.w)
+  }
+}
+script row() {
+  for one in rows {
+    // says T026, E015 "`part` refers into `one`"
+    let part = &one
+    wait 1 tick
+    sum = wrap(sum + part.w)
+  }
+}
+begin { local() written() called() reference() row() }
+
+// A view that a script would take is refused where it is said.
+module Given
+state { sum: u32 = 0 }
+// says T011
+script count(of: [u32]) {
+  for one in of {
+    sum = wrap(sum + one)
+    wait 1 tick
+  }
+}

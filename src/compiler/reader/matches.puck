@@ -11,8 +11,10 @@ import Lists
 import Naming
 import Operators
 import Designating
+import Ids
 import Rooms
 import Settling
+import StandIns
 import Types
 import Typing
 import Writing
@@ -25,8 +27,9 @@ export struct Asked {
   at: u32 = nowhere
   due: u32 = 0              /// The type that the arms are wanted as, or 0.
   found: Writing.Found = Writing.Found()
-  lies: Writing.Found = Writing.Found() /// Where a shader found what is asked, or nothing.
+  lies: Writing.Found = Writing.Found()  /// Where a shader found what is asked, or nothing.
   named: &[u32] = []        /// The node that names each variant, or 0.
+  is_astray: bool = false   /// Whether an arm names none, and may be the one for what no other names.
   rest: u32 = nowhere       /// The arm with the `else`.
   fails: u32 = nowhere
   rows: u32 = nowhere
@@ -99,13 +102,7 @@ export positional fn begins(
 export positional fn arm_begins(c: &Writing.Writer, m: &Asked, arm: u32, all: &Lists.List(Core.Way)) -> bool {
   let d = &c.draft
   if m.rest != nowhere {
-    c.s.tell(
-      .A012,
-      arm,
-      "This arm follows `else`\nhelp: Move `else` to the end of the match.\nplaceholder: ",
-      "",
-      "",
-    )
+    c.s.tell(.A012, arm, "This arm follows `else`\nhelp: Move `else` to the end of the match.\nplaceholder: ", "", "")
     return false
   }
   if c.s.kind(arm) == .Otherwise { m.rest = arm }
@@ -138,7 +135,7 @@ export positional fn ends(c: &Writing.Writer, m: &Asked, all: [Core.Way], ways: 
     own.number = rows.at
     own.other = rows.count
   }
-  if m.is_right and m.is_enum { whole_match(&c, m.node, m.found.type, m.named, m.rest) }
+  if m.is_right and m.is_enum and not m.is_astray { whole_match(&c, m.node, m.found.type, m.named, m.rest) }
   if m.is_right and not m.is_enum {
     // Which numbers can come, the proof says, and it asks about no other `match` ([Shortfalls]).
     if let own = &d.steps.used()[m.at] { own.sort = 1 }
@@ -162,14 +159,16 @@ positional fn all_leave(ways: [Choosing.Way]) -> bool {
   return all(for one in ways { one.left == nowhere and one.found.is != .broken })
 }
 
-/// What a way of the block [node] is where it came to its end without a value in [way], or left for good.
-export positional fn way_missing(c: &Writing.Writer, at: u32, node: u32, way: &Choosing.Way) {
+/// What a way of the block [node] is where it came to its end without a value in [way], or left for good. It should
+/// give one of the type [want], or of any where that is 0.
+export positional fn way_missing(c: &Writing.Writer, at: u32, node: u32, way: &Choosing.Way, want: u32) {
   let d = &c.draft
   if way.left == nowhere and way.found.is == .broken and not d.is_dead {
+    c.s.book.c = StandIns.value(&c.s, want)
     c.s.tell(
       .T022,
       node,
-      "This arm ends without a value\nhelp: End it with the value to use.\nplaceholder: { 0 }",
+      "This arm ends without a value\nhelp: End it with the value to use.\nplaceholder: { {c} }",
       "",
       "",
     )
@@ -191,6 +190,10 @@ positional fn tag_of(c: &Writing.Writer, found: Writing.Found) -> u32 {
 }
 
 positional fn not_asked(c: &Writing.Writer, found: Writing.Found, test: u32) {
+  if found.is == .value and Ids.of(&c, found.type) != 0 {
+    Ids.no_match(&c, test, found.type)
+    return
+  }
   if found.is == .value and c.s.row(found.type).is.form == .maybe {
     Operators.mismatch(&c, found, c.s.plain(.u32), test)
     return
@@ -232,8 +235,13 @@ positional fn named_arm(c: &Writing.Writer, m: &Asked, arm: u32, region: u32, to
     let name = c.s.tree.tokens.text(Settling.last_token(&c, one))
     let run = c.s.run(name)
     let nth = first_position(for part in parts where part.name == run) else nowhere
-    if nth == nowhere or c.s.kind(one) != .Name {
+    let kind = c.s.kind(one)
+    if kind != .Name and kind != .Select {
+      not_a_variant(&c, one, found.type)
+      m.is_astray = true
+    } else if nth == nowhere or kind != .Name {
       Naming.no_variant(&c.s, one, found.type, name)
+      m.is_astray = true
     } else {
       if (m.named[nth] else 0) != 0 {
         c.s.tell(
@@ -243,6 +251,10 @@ positional fn named_arm(c: &Writing.Writer, m: &Asked, arm: u32, region: u32, to
           name,
           "",
         )
+        // An arm that names others too keeps those.
+        if c.s.count(arm) == 2 {
+          c.s.book.more(c.s.tree.tokens.gap(c.s.tree.node(arm).first), c.s.tree.span(arm).end, "\nplaceholder: ")
+        }
       }
       m.named[nth] = one else { break }
       last = nth
@@ -278,6 +290,30 @@ positional fn named_arm(c: &Writing.Writer, m: &Asked, arm: u32, region: u32, to
   let _ = Designating.declare(&c, local, token)
 }
 
+// Tells that the arm [node] over the variants of [type] names none of them.
+positional fn not_a_variant(c: &Writing.Writer, node: u32, type: u32) {
+  let callee = c.s.first(node)
+  let is_call = c.s.kind(node) == .Invoke and c.s.kind(callee) == .Name
+  let run = if is_call then c.s.name(callee, 0) else 0
+  if is_call and any(for part in c.s.parts(type) { part.name == run and part.type != 0 }) {
+    c.s.tell(
+      .T030,
+      node,
+      "An arm for `{a}` gives its value a name\nhelp: Test the value inside the arm.\nplaceholder: {a}(value)",
+      c.s.text(run),
+      "",
+    )
+    return
+  }
+  c.s.tell(
+    .T030,
+    node,
+    "`{}` is not a variant of `{a}`\nhelp: Name a variant or use `else`.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
 /// What the enum value [at] holds as its variant [nth].
 export positional fn held(c: &Writing.Writer, at: u32, type: u32, nth: u32) -> u32 {
   let d = &c.draft
@@ -288,8 +324,10 @@ export positional fn held(c: &Writing.Writer, at: u32, type: u32, nth: u32) -> u
   return d.make(part.type, all.used())
 }
 
-// Tells `A014` for each arm of [all] with a number that one before it takes too. There are few arms.
+// Tells `A014` for each arm of [all] with a number that one before it takes too. Each is held against all before it,
+// which only a `match` with such a mistake pays for.
 positional fn overlapping(c: &Writing.Writer, all: [Core.Way]) {
+  if are_apart(&c, all) { return }
   for k in 1..length(all) {
     let own = all[k]
     if own.is_rest { continue }
@@ -307,18 +345,27 @@ positional fn overlapping(c: &Writing.Writer, all: [Core.Way]) {
   }
 }
 
+// Whether no two rows of [all] have a number in common, which the rows in the order of their numbers say by each one
+// and the one in front of it.
+positional fn are_apart(c: &Writing.Writer, all: [Core.Way]) -> bool {
+  let d = &c.draft
+  let rows = stack(Lists.List(Core.Way))
+  for one in all { if not one.is_rest { d.room.push(&rows, one) } }
+  d.room.sort(items = rows.used(), less = (a, b) { a.low.is_below(b.low) })
+  for k in 1..rows.count {
+    let before = rows.get(k - 1) else { return false }
+    let own = rows.get(k) else { return false }
+    if own.low.is_within(before.high) { return false }
+  }
+  return true
+}
+
 // Tells what the arms of the `match` [node] lack, or that its `else` [rest] takes nothing.
 positional fn whole_match(c: &Writing.Writer, node: u32, type: u32, named: [u32], rest: u32) {
   let parts = c.s.parts(type)
   let nth = first_position(for one in named where one == 0) else nowhere
   if nth == nowhere and rest != nowhere {
-    c.s.tell(
-      .A012,
-      rest,
-      "The other arms cover every possible value\nhelp: Remove `else`.\nfix: ",
-      "",
-      "",
-    )
+    c.s.tell(.A012, rest, "The other arms cover every possible value\nhelp: Remove `else`.\nfix: ", "", "")
     return
   }
   if nth == nowhere or rest != nowhere { return }
@@ -331,14 +378,24 @@ positional fn whole_match(c: &Writing.Writer, node: u32, type: u32, named: [u32]
   )
 }
 
+// Tells that the call which the arm [arm] begins with is read as the variant [name] with the names [names].
+positional fn stands_for_variant(c: &Writing.Writer, arm: u32, name: u32, names: u32) {
+  c.s.book.tell(
+    .T030,
+    c.s.tree.span(name).start,
+    c.s.tree.span(names).end,
+    "`{}` stands here for a variant\nhelp: Put a call in parentheses.\nsuggestion: ({})",
+    "",
+    "",
+  )
+  // What it seems to name is nothing that anybody declared.
+  let mark = c.s.book.mark()
+  broken_arm(&c, arm)
+  c.s.book.cut(mark)
+}
+
 // An arm over numbers: single ones, constants and ranges.
-positional fn numbered_arm(
-  c: &Writing.Writer,
-  arm: u32,
-  found: Writing.Found,
-  region: u32,
-  to: &Lists.List(Core.Way),
-) {
+positional fn numbered_arm(c: &Writing.Writer, arm: u32, found: Writing.Found, region: u32, to: &Lists.List(Core.Way)) {
   let d = &c.draft
   if c.s.kind(arm) == .Otherwise {
     d.room.push(&to, Core.Way(region = region, node = arm, is_rest = true))
@@ -363,6 +420,11 @@ positional fn numbered_arm(
           d.room.push(&to, Core.Way(region = region, low = end, high = end, node = one))
         }
       } else if not made.is_broken {
+        let next = c.s.after(arm, one)
+        if c.s.kind(one) == .Name and next != nowhere and c.s.kind(next) == .Bindings {
+          stands_for_variant(&c, arm, one, next)
+          return
+        }
         Rooms.no_arm_number(&c, one)
       }
     }
@@ -383,14 +445,21 @@ export positional fn value_begins(c: &Writing.Writer, node: u32) -> Valued {
 
 /// Ends it, behind the one [way] through the block [node]. Returns what it gives as a [type], or what is broken. Where
 /// every way ends with a `return`, that gives the value, and the block stands for an unknown one.
-export positional fn value_ends(c: &Writing.Writer, v: Valued, node: u32, type: u32, way: Choosing.Way) -> Writing.Found {
+export positional fn value_ends(
+  c: &Writing.Writer,
+  v: Valued,
+  node: u32,
+  type: u32,
+  way: Choosing.Way,
+) -> Writing.Found {
   let d = &c.draft
   let returns = d.is_dead
   if way.found.is == .broken and way.left != nowhere and c.s.count(node) == 0 {
+    c.s.book.c = StandIns.value(&c.s, type)
     c.s.tell(
       .A007,
       node,
-      "This block can end without a value\nhelp: End it with a value on every path.\nplaceholder:  0 }",
+      "This block can end without a value\nhelp: End it with a value on every path.\nplaceholder:  {c} }",
       "",
       "",
     )

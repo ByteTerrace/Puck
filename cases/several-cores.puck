@@ -1,0 +1,213 @@
+// Loops that are long enough for several cores, once with turns that are free of each other and once so that each turn
+// hangs on the one before, which one core runs. Both come to the same, and the state is the same for any number of cores.
+// puckc run --headless --fresh --cores 1 --out out/own --replay cases/several-cores.replay
+// puckc run --headless --fresh --cores 2 --out out/own --replay cases/several-cores.replay
+// puckc run --headless --fresh --cores 4 --out out/own --replay cases/several-cores.replay
+module Shared
+
+const n: u32 = 16384
+const window: u32 = 4096
+// A turn of [overlaps] writes so many places, the first of them its own, and the turns go so far together.
+const width: u32 = 100
+const reached: u32 = n + width
+
+export struct Found { sum: u32 = 0 most: u32 = 0 least: u32 = 0 bits: u32 = 0 last: u32 = 0 is_any: bool = false }
+
+export state {
+  words: [u32; n]
+  free: [u32; n]
+  ordered: [u32; n]
+  smooth: [u32; n]
+  copies: [u32; n]
+  marks: [u32; reached]
+  downs: [u32; reached]
+  counts: [u32; 16]
+  held: Found = Found()
+  found: Found = Found()
+  place: u32 = 0
+  again: u32 = 0
+  kept: u32 = 0
+  full: u8 = 0
+  chain: u32 = 0
+  wrong: u32 = 0
+}
+
+fn mix(x: u32, i: u32) -> u32 {
+  var h = wrap((x ^ i) * 0x9E3779B1)
+  h = wrap((h ^ (h >> 15)) * 0x85EBCA77)
+  h = wrap((h ^ (h >> 13)) * 0xC2B2AE3D)
+  return h ^ (h >> 16)
+}
+
+// ---- Free turns
+
+fn makes(own: &State) { for i in 0..n { own.free[i] = mix(x = own.words[i], i = i) } }
+
+fn gathers(own: &State) -> Found {
+  var f = Found(least = greatest(u32))
+  for i in 0..n {
+    let h = mix(x = own.words[i], i = i)
+    wrap(f.sum += h)
+    f.most = max(f.most, h)
+    f.least = min(f.least, h)
+    f.bits = f.bits ^ h
+    f.is_any = f.is_any or h & 0xFFF == 7
+    f.last = h
+  }
+  return f
+}
+
+// A turn has a buffer and a loop of its own.
+fn smooths(own: &State) {
+  for i in 0..window {
+    let near = stack([u32; 8])
+    for k in 0u32..8 { near[k] = mix(x = own.words[4 * i + (k & 3)], i = k) }
+    var sum: u32 = 0
+    for x in near { wrap(sum += x) }
+    own.smooth[i] = sum
+  }
+}
+
+// Who leaves gives the first place, though a later turn may be the first to find one.
+fn first_of(own: &State, wanted: u32) -> u32 {
+  for i in 0..n { if mix(x = own.words[i], i = i) & 0x1FFF == wanted { return i } }
+  return n
+}
+
+// What the turns behind that one wrote is read by nobody.
+fn first_behind(own: &State, wanted: u32) -> u32 {
+  let made = stack([u32; n])
+  var place: u32 = n
+  for i in 0..n {
+    made[i] = mix(x = own.words[i], i = i)
+    if made[i] & 0x1FFF == wanted {
+      place = i
+      break
+    }
+  }
+  return place
+}
+
+// ---- Turns that hang on others
+
+fn makes_in_order(own: &State) {
+  var chain = own.chain
+  for i in 0..n {
+    let h = mix(x = own.words[i], i = i)
+    own.ordered[i] = h
+    chain = wrap(chain * 31 + h)
+  }
+  own.chain = chain
+}
+
+fn gathers_in_order(own: &State) -> Found {
+  var f = Found(least = greatest(u32))
+  var chain = own.chain
+  for i in 0..n {
+    let h = mix(x = own.words[i], i = i)
+    wrap(f.sum += h)
+    f.most = max(f.most, h)
+    f.least = min(f.least, h)
+    f.bits = f.bits ^ h
+    f.is_any = f.is_any or h & 0xFFF == 7
+    f.last = h
+    chain = wrap(chain * 31 + h)
+  }
+  own.chain = chain
+  return f
+}
+
+fn first_in_order(own: &State, wanted: u32) -> u32 {
+  var chain = own.chain
+  var place: u32 = n
+  for i in 0..n {
+    let h = mix(x = own.words[i], i = i)
+    chain = wrap(chain * 31 + h)
+    if h & 0x1FFF == wanted {
+      place = i
+      break
+    }
+  }
+  own.chain = chain
+  return place
+}
+
+// Each reads what the one before wrote.
+fn runs_on(own: &State) { for i in 1..n { own.copies[i] = mix(x = own.copies[i - 1], i = own.words[i]) } }
+
+// Several write to one place.
+fn counts_up(own: &State) { for i in 0..n { wrap(own.counts[mix(x = own.words[i], i = i) & 15] += 1) } }
+
+// A sum that stops at an end hangs on the order: it goes up and down.
+fn fills(own: &State) {
+  var full = own.full
+  for i in 0..n {
+    let h = mix(x = own.words[i], i = i)
+    full = if h & 1 == 0 then sat(full + u8(h >> 28)) else sat(full - u8(h >> 28))
+  }
+  own.full = full
+}
+
+// A turn writes through a loop of its own over places that the turns behind it write too. The count of that loop is
+// another number in each turn, so the turns are not free of each other, and each place ends with what its own turn put.
+fn overlaps(own: &State) { for i in 0..n { for k in 0..width { own.marks[i + k] = i } } }
+
+// The same where the loop of the turn counts down, which stands as a sum that wraps.
+fn overlaps_down(own: &State) {
+  for i in 0..n {
+    var j: u32 = 8
+    while j > 0 bound 256 {
+      j -= 1
+      own.downs[i + 2 + j] = i
+    }
+  }
+}
+
+// The turns behind the one that leaves would have been added up, and would have written.
+fn keeps(own: &State, wanted: u32) {
+  for i in 0..n {
+    let h = mix(x = own.words[i], i = i)
+    wrap(own.kept += h)
+    own.copies[i] = own.copies[i] ^ h
+    if h & 0x1FFF == wanted { break }
+  }
+}
+
+tick {
+  for i in 0..n { wrap(words[i] += mix(x = i + 1, i = kept)) }
+  state.makes()
+  state.makes_in_order()
+  for i in 0..n { if free[i] != ordered[i] { wrap(wrong += 1) } }
+  found = state.gathers()
+  held = state.gathers_in_order()
+  if found != held { wrap(wrong += 1) }
+  state.smooths()
+  let wanted = found.last & 0x1FFF
+  place = state.first_of(wanted = wanted)
+  again = state.first_in_order(wanted = wanted)
+  let behind = state.first_behind(wanted = wanted)
+  if place != again or place != behind { wrap(wrong += 1) }
+  state.runs_on()
+  state.counts_up()
+  state.fills()
+  state.keeps(wanted = wanted)
+  state.overlaps()
+  for i in 0..n { if marks[i] != i { wrap(wrong += 1) } }
+  state.overlaps_down()
+  for i in 2..n { if downs[i] != i - 2 { wrap(wrong += 1) } }
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  own.wrong == 0
+  own.found == own.held
+  own.place != 0 and own.place != n
+}
+
+world shared {
+  rate 60
+  Shared()
+  budget { cpu 4 MiB, gpu 0 }
+}

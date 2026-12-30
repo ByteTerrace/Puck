@@ -5,3 +5,4 @@ script ring() {
   wait 2
   ring()  // says E016
 }
+begin { ring() }

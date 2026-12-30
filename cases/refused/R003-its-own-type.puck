@@ -1,0 +1,71 @@
+/// The exact quotient of the least number by -1 fits no place of its own type, and the message names that pair.
+module QuotientsInTheirOwnType
+fn given_i8(b: i8, c: i8 in ..=-1) -> i8 { return b / c }  // says R003 "Division may overflow `i8`"
+fn named_i8(b: i8, c: i8 in ..=-1) -> i8 {
+  let q = b / c  // says R003
+  return q
+}
+fn assigned_i8(b: i8, c: i8 in ..=-1) -> i8 {
+  var q = b
+  q /= c  // says R003
+  return q
+}
+fn rest_i8(b: i8, c: i8 in ..=-1) -> i8 { return b % c }
+fn given_i16(b: i16, c: i16 in ..=-1) -> i16 { return b / c }  // says R003 "Division may overflow `i16`"
+fn named_i16(b: i16, c: i16 in ..=-1) -> i16 {
+  let q = b / c  // says R003
+  return q
+}
+fn assigned_i16(b: i16, c: i16 in ..=-1) -> i16 {
+  var q = b
+  q /= c  // says R003
+  return q
+}
+fn rest_i16(b: i16, c: i16 in ..=-1) -> i16 { return b % c }
+fn given_i32(b: i32, c: i32 in ..=-1) -> i32 { return b / c }  // says R003 "Division may overflow `i32`"
+fn named_i32(b: i32, c: i32 in ..=-1) -> i32 {
+  let q = b / c  // says R003
+  return q
+}
+fn assigned_i32(b: i32, c: i32 in ..=-1) -> i32 {
+  var q = b
+  q /= c  // says R003
+  return q
+}
+fn rest_i32(b: i32, c: i32 in ..=-1) -> i32 { return b % c }
+fn given_i64(b: i64, c: i64 in ..=-1) -> i64 { return b / c }  // says R003 "Division may overflow `i64`"
+fn named_i64(b: i64, c: i64 in ..=-1) -> i64 {
+  let q = b / c  // says R003
+  return q
+}
+fn assigned_i64(b: i64, c: i64 in ..=-1) -> i64 {
+  var q = b
+  q /= c  // says R003
+  return q
+}
+fn rest_i64(b: i64, c: i64 in ..=-1) -> i64 { return b % c }
+fn given_i128(b: i128, c: i128 in ..=-1) -> i128 { return b / c }  // says R003 "Division may overflow `i128`"
+fn named_i128(b: i128, c: i128 in ..=-1) -> i128 {
+  let q = b / c  // says R003
+  return q
+}
+fn assigned_i128(b: i128, c: i128 in ..=-1) -> i128 {
+  var q = b
+  q /= c  // says R003
+  return q
+}
+fn rest_i128(b: i128, c: i128 in ..=-1) -> i128 { return b % c }
+fn given_i256(b: i256, c: i256 in ..=-1) -> i256 { return b / c }  // says R003 "Division may overflow `i256`"
+fn named_i256(b: i256, c: i256 in ..=-1) -> i256 {
+  let q = b / c  // says R003
+  return q
+}
+fn assigned_i256(b: i256, c: i256 in ..=-1) -> i256 {
+  var q = b
+  q /= c  // says R003
+  return q
+}
+fn rest_i256(b: i256, c: i256 in ..=-1) -> i256 { return b % c }
+// The answer of an `else` that is needless is not needed without it either.
+fn needless(b: i32, c: i32 in ..=-1) -> i64 { return b / c else 69 }  // says T032 suggestion
+fn without(b: i32, c: i32 in ..=-1) -> i64 { return b / c }

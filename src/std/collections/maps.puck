@@ -42,13 +42,16 @@ export struct Entry {
 } where K in any, V in any
 
 /// A dense entry list with a hash index for key lookup. Copies share the backing storage. Pass the map by reference to
-/// modify it.
-export struct Map {
+/// modify it. Compare entries with [equals].
+export struct Map without == {
   /// Entries in iteration order. Change values in place, but leave keys and ordering to map operations.
   entries: Lists.List(Entry(K, V))
   /// Maps each key to its entry position using [Indexes.Index.seed].
   index: Indexes.Index
 } where K in any, V in any
+
+// A key or a value of the tests whose default is not all zeros.
+struct Tagged { kind: u32 = 7 at: u32 = 0 }
 
 fn is_key(entries: [Entry(K, V)], at: u32, key: K) -> bool where K in any, V in any {
   let entry = entries[at] else { return false }
@@ -67,6 +70,69 @@ export fn used(of: &Map(K, V)) -> [Entry(K, V)] where K in any, V in any { retur
 /// Returns how many keys the map holds.
 export fn count(of: &Map(K, V)) -> u32 where K in any, V in any { return of.entries.count }
 
+/// Returns whether the map holds no key.
+export fn is_empty(of: &Map(K, V)) -> bool where K in any, V in any { return of.entries.count == 0 }
+
+/// Returns whether both maps hold the same keys with the same values, in any order, whatever their capacities or seeds.
+/// Values must support `==` in generic code. For other values, compare counts and use [get] to check each value.
+export fn equals(a: &Map(K, V), b: &Map(K, V)) -> bool where K in any, V in any {
+  if a.count() != b.count() { return false }
+  let other = b.used()
+  for entry in a.used() {
+    let at = b.place_of(entry.key) else { return false }
+    let found = other[at] else { return false }
+    if found.value != entry.value { return false }
+  }
+  return true
+}
+
+example {
+  let bare = stack(Map(u32, u32))
+  let room_a = stack([Entry(u32, u32); 4])
+  let room_b = stack([Entry(u32, u32); 8])
+  let a = stack(Map(u32, u32))
+  a.entries = Lists.List(memory = room_a)
+  a.index.slots = stack([u64; 8])
+  a.index.seed = 1
+  let b = stack(Map(u32, u32))
+  b.entries = Lists.List(memory = room_b)
+  b.index.slots = stack([u64; 16])
+  b.index.seed = 99
+  bare.equals(&a) and a.equals(&bare) and a.equals(&b) and b.equals(&a)
+  // Different insertion order, capacity, seed and unused entry slots behind `count`.
+  a.put(key = 1, value = 10) and a.put(key = 2, value = 20) and a.put(key = 3, value = 30) and a.remove(3) == 30
+  b.put(key = 9, value = 90) and b.put(key = 1, value = 10) and b.put(key = 2, value = 20) and b.swap_remove(9) == 90
+  a.place_of(1) == 0 and b.place_of(1) == 1
+  room_a[2].value != room_b[2].value
+  a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
+  // One more key, a missing key or a different value at the end breaks equality.
+  b.put(key = 3, value = 30) and not a.equals(&b) and not b.equals(&a)
+  a.put(key = 3, value = 31) and not a.equals(&b) and not b.equals(&a)
+  a.put(key = 3, value = 30) and a.equals(&b)
+  b.remove(3) == 30 and b.put(key = 4, value = 30) and not a.equals(&b) and not b.equals(&a)
+}
+
+// Optional values distinguish an absent key from one whose stored value is `none`.
+example {
+  let opt_a = stack(Map(u32, u32?))
+  opt_a.entries = Lists.List(memory = stack([Entry(u32, u32?); 4]))
+  opt_a.index.slots = stack([u64; 8])
+  let opt_b = stack(Map(u32, u32?))
+  opt_b.entries = Lists.List(memory = stack([Entry(u32, u32?); 4]))
+  opt_b.index.slots = stack([u64; 8])
+  opt_a.put(key = 1, value = none) and not opt_a.equals(&opt_b)
+  opt_b.put(key = 2, value = none) and not opt_a.equals(&opt_b) and not opt_b.equals(&opt_a)
+  opt_b.clear()
+  opt_b.put(key = 1, value = none) and opt_a.equals(&opt_b)
+  opt_b.put(key = 1, value = 0) and not opt_a.equals(&opt_b) and not opt_b.equals(&opt_a)
+}
+
+/// Returns how many keys the map can hold in its present storage. The entry list or the [Indexes.capacity] of the index
+/// can set the limit. [Growable] raises it as keys come.
+export fn capacity(of: &Map(K, V)) -> u32 where K in any, V in any {
+  return u32(min(length(of.entries.memory), u64(of.index.capacity())))
+}
+
 /// Returns the zero-based position of [key] in [used], or `none` if absent. Removal can change positions.
 export fn place_of(of: &Map(K, V), key: K) -> u32? where K in any, V in any {
   let entries = of.entries.used()
@@ -79,16 +145,157 @@ export fn contains(of: &Map(K, V), key: K) -> bool where K in any, V in any {
 }
 
 /// Returns the value of [key], or `none` if the map does not hold it.
+///
+/// With optional values, `if let value = map.get(key)` tests for the key. The value inside can still be `none`.
 export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
   let at = of.place_of(key) else { return none }
   let entry = of.entries.get(at) else { return none }
   return entry.value
 }
 
+workload small(seed: u64, held: u32 in small_room / 2..=small_room, pick: u32, hit: bool) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); small_room]),
+    slots = stack([u64; small_slots]),
+    seed = seed,
+    held = held,
+  )
+  get(of = &map, key = if hit then pick % held else held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32, hit: bool) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  get(of = &map, key = if hit then pick % held else held)
+}
+
 /// Stores [value] under [key], returning `false` without changes if a new key cannot fit. Existing keys keep their
 /// position even when full. New keys go last.
 export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in any {
-  return into.update(key = key, first = value, next = (_) { value })
+  let before = into.entries.count
+  let at = into.find_or_put(key = key, first = value) else { return false }
+  // A new entry already holds [value].
+  return at >= before or into.set_at(at = at, value = value)
+}
+
+workload insert(seed: u64, held: u32 in large_room / 2..large_room, value: u32) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  put(into = &map, key = held, value = value)
+}
+
+workload overwrite(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32, value: u32) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  put(into = &map, key = pick % held, value = value)
+}
+
+/// Appends [key] with [value] if the map does not hold [key]. Returns `true` for a new key, `false` for one that was
+/// there, whose value stays, or `none` if a new key cannot fit. Only a new key changes the map.
+export fn put_if_absent(into: &Map(K, V), key: K, value: V) -> bool? where K in any, V in any {
+  let before = into.entries.count
+  let at = into.find_or_put(key = key, first = value) else { return none }
+  return at == before
+}
+
+/// Replaces the value of the entry at position [at] in [used], as [place_of] and [find_or_put] give it. Returns `false`
+/// without changes if no entry is there.
+export fn set_at(of: &Map(K, V), at: u32, value: V) -> bool where K in any, V in any {
+  let entries = of.entries.used()
+  entries[at].value = value else { return false }
+  return true
+}
+
+// A map without storage answers every question and refuses every new key.
+example {
+  let map = stack(Map(u32, u32))
+  map.is_empty() and map.count() == 0 and map.capacity() == 0 and length(map.used()) == 0
+  map.place_of(1) == none and not map.contains(1) and map.get(1) == none
+  not map.put(key = 1, value = 2)
+  not map.update(key = 1, first = 2, next = (n) { n })
+  map.find_or_put(key = 1, first = 2) == none
+  map.put_if_absent(key = 1, value = 2) == none
+  not map.set_at(at = 0, value = 2)
+  map.remove(1) == none and map.swap_remove(1) == none
+  map.remove_where((_) { true }) == 0
+  map.clear()
+  map.is_empty() and map.index.count == 0
+}
+
+// A full map still changes the keys that it holds. The entry list is full first, then the index.
+example {
+  for way in 0..2u32 {
+    let is_list_first = way == 0
+    let limit: u32 = if is_list_first then 2 else 3
+    let map = stack(Map(u32, u32))
+    map.entries = Lists.List(memory = &stack([Entry(u32, u32); 8])[0..if is_list_first then 2 else 8])
+    map.index.slots = &stack([u64; 8])[0..if is_list_first then 8 else 4]
+    map.capacity() == limit and map.is_empty()
+    for i in 0..limit { map.put_if_absent(key = i, value = i) == true }
+    not map.is_empty()
+    not map.put(key = limit, value = 9)
+    map.find_or_put(key = limit, first = 9) == none
+    map.put_if_absent(key = limit, value = 9) == none
+    var calls: u32 = 0
+    let is_updated = map.update(key = limit, first = 9, next = (n) {
+      wrap(calls += 1)
+      n
+    })
+    not is_updated and calls == 0
+    map.put(key = 0, value = 10)
+    map.update(key = 0, first = 9, next = (n) { wrap(n + 1) })
+    map.find_or_put(key = 0, first = 9) == 0
+    map.put_if_absent(key = 0, value = 9) == false
+    map.get(0) == 11
+    map.set_at(at = 1, value = 21) and map.get(1) == 21
+    not map.set_at(at = limit, value = 9)
+    map.count() == limit and map.index.count == limit and not map.contains(limit)
+  }
+}
+
+// Values that are views, and keys and values whose defaults are not all zeros.
+example {
+  let texts = stack(Map(u32, [u8]))
+  texts.entries = Lists.List(memory = stack([Entry(u32, [u8]); 4]))
+  texts.index.slots = stack([u64; 8])
+  texts.put(key = 1, value = "one") and texts.put(key = 2, value = "two")
+  texts.put(key = 1, value = "uno")
+  texts.put_if_absent(key = 2, value = "dos") == false
+  (texts.get(1) else "") == "uno" and (texts.get(2) else "") == "two" and (texts.get(3) else "-") == "-"
+  (texts.swap_remove(1) else "") == "uno"
+  (texts.get(2) else "") == "two" and texts.count() == 1
+
+  let tags = stack(Map(Tagged, Tagged))
+  tags.entries = Lists.List(memory = stack([Entry(Tagged, Tagged); 4]))
+  tags.index.slots = stack([u64; 8])
+  tags.put(key = Tagged(), value = Tagged(at = 1))
+  tags.put(key = Tagged(kind = 0), value = Tagged(at = 2))
+  tags.count() == 2
+  let own = tags.get(Tagged()) else { return false }
+  own.kind == 7 and own.at == 1
+  let other = tags.get(Tagged(kind = 0)) else { return false }
+  other.kind == 7 and other.at == 2
+  not tags.contains(Tagged(at = 1))
 }
 
 /// Updates [key] by applying [next] to its value or to [first], returning `false` if a new entry cannot fit. Starting
@@ -102,14 +309,53 @@ export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> b
   return true
 }
 
+workload(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hit: bool) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  update(into = &map, key = if hit then pick % held else held, first = 1, next = (n) { wrap(n + 1) })
+}
+
 /// Returns the position of [key], or `none` without changes if a new entry cannot fit. Appends a missing key with value
 /// [first]. Use the position to edit part of a large value in place.
 export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any, V in any {
+  return into.find_or_put_hashed(key = key, first = first, hash = (seed) { hash(key, seed) })
+}
+
+workload(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hit: bool) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  find_or_put(into = &map, key = if hit then pick % held else held, first = 1)
+}
+
+/// Does [find_or_put] and takes the hash of [key] from [hash], for a caller that has it already, as
+/// `Growable.find_or_put` has. For each `seed`, [hash] must give `hash(key, seed)`, or the key is not found again.
+export fn find_or_put_hashed(
+  into: &Map(K, V),
+  key: K,
+  first: V,
+  hash: fn(seed: u64) -> u64,
+) -> u32? where K in any, V in any {
   let entries = into.entries.used()
   let at = into.entries.count
-  if at >= length(into.entries.memory) { return into.place_of(key) }
+  // The seed of an index does not change while it is searched, so the key is hashed once for both ways.
+  let own = hash(seed = into.index.seed)
+  if at >= length(into.entries.memory) {
+    return into.index.find(hash = (_) { own }, same = (n) { is_key(entries = entries, at = n, key = key) })
+  }
   let index = &into.index
-  let place = index.find_or_insert(hash = (seed) { hash(key, seed) }, number = at, same = (n) {
+  let place = index.find_or_insert(hash = (_) { own }, number = at, same = (n) {
     is_key(entries = entries, at = n, key = key)
   }) else { return none }
   if place == at { let _ = into.entries.push(Entry(key = key, value = first)) }
@@ -156,29 +402,170 @@ export fn swap_remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
+workload(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  swap_remove(from = &map, key = pick % held)
+}
+
 /// Removes matching entries and returns the number removed. Calls [predicate] once per entry in order and preserves the
-/// order of survivors. Leave the map unchanged inside the callback.
+/// order of survivors. Leave the map unchanged inside the callback. Where many are removed, the index is built anew.
 ///
 ///     let gone = prices.remove_where((it) { it.value == 0 })
 export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool) -> u32 where K in any, V in any {
   let entries = from.entries.used()
   let index = &from.index
+  let lines = length(index.slots) / Indexes.slots_per_line
   var kept: u32 = 0
+  // The least position of an entry that goes, read only once one has.
+  var first: u32 = greatest(u32)
+  // Keeping the index up takes a lookup for each entry that goes or moves, so for all from `first` on. Building it anew
+  // passes over its lines and takes a lookup for each survivor, also those before `first`. That is less once more than
+  // `first + lines` entries have gone, and from there on the index is left alone.
+  var is_stale = false
   for i in 0..length(entries) {
     let entry = entries[i]
     if predicate(it = entry) {
-      let _ = index.remove(hash = (seed) { hash(entry.key, seed) }, same = (n) { n == i })
+      first = min(first, i)
+      is_stale = is_stale or i >= u64(kept) + u64(first) + lines
+      if not is_stale { let _ = index.remove(hash = (seed) { hash(entry.key, seed) }, same = (n) { n == i }) }
     } else {
       if kept < i {
         // Position `kept` is free because its previous occupant was removed or already moved forward.
-        let _ = index.renumber(hash = (seed) { hash(entry.key, seed) }, from = i, to = kept)
+        if not is_stale { let _ = index.renumber(hash = (seed) { hash(entry.key, seed) }, from = i, to = kept) }
         entries[kept] = entry
       }
       kept += 1
     }
   }
   from.entries.truncate(kept)
+  if is_stale {
+    index.clear()
+    // These keys had a slot each before, so none is refused. No two are alike.
+    for i in 0..kept {
+      let _ = index.insert_new(hash = (seed) { hash_at(entries = entries, at = i, seed = seed) }, number = i)
+    }
+  }
   return length(entries) - kept
+}
+
+// Remove any set of entries from a map whose slots fill several lines. Few removals keep the index up, many build it
+// anew, and both leave each survivor at its position.
+property(picked: u32x2, kind: u32 in 0..4, held: u32 in 0..=24, seed: u64) {
+  let map = stack(Map(u32, u32))
+  map.entries = Lists.List(memory = stack([Entry(u32, u32); 24]))
+  map.index.slots = stack([u64; 32])
+  map.index.seed = seed
+  for i in 0..held { map.put(key = i, value = i + 100) }
+  let one: u32 = 1 << (picked.x % 32)
+  let mask = match kind {
+    0 { picked.x }
+    1 { picked.x & picked.y }
+    2 { one }
+    else { ~one }
+  }
+  var at: u32 = 0
+  let removed = map.remove_where((_) {
+    let is_gone = (mask >> (at % 32)) & 1 != 0
+    wrap(at += 1)
+    is_gone
+  })
+  at == held and removed == count(for i in 0..held where (mask >> i) & 1 != 0)
+  map.count() + removed == held and map.index.count == map.count()
+  var left: u32 = 0
+  for i in 0..held {
+    if (mask >> i) & 1 == 0 {
+      map.place_of(i) == left and map.get(i) == i + 100
+      wrap(left += 1)
+    } else {
+      not map.contains(i)
+    }
+  }
+}
+
+// About one entry in 64 goes, which keeps the index up.
+workload sparse(seed: u64, held: u32 in large_room / 2..=large_room, rest: u32 in 0..64) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  remove_where(from = &map, predicate = (it) { it.key % 64 == rest })
+}
+
+// Three in four go, which builds the index anew.
+workload dense(seed: u64, held: u32 in large_room / 2..=large_room, rest: u32 in 0..4) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  remove_where(from = &map, predicate = (it) { it.key % 4 != rest })
+}
+
+// Whether each entry is found at its position with the value one past its key, and the index holds no more.
+fn is_whole(of: &Map(u32, u32)) -> bool {
+  let entries = of.used()
+  let is_found = all(for i in 0..length(entries) {
+    of.place_of(entries[i].key) == i and entries[i].value == wrap(entries[i].key + 1)
+  })
+  return is_found and of.index.count == of.count()
+}
+
+// Keys that all start at the last of 32 slots make one run that wraps past slot zero, through each way to remove.
+example {
+  let keys = stack([u32; 24])
+  var found: u32 = 0
+  for k in 0..4096u32 {
+    // The five highest bits of the hash choose among 32 slots.
+    if found < 24 and hash(k, 0) >> 59 == 31 {
+      keys[found] = k
+      found += 1
+    }
+  }
+  found == 24
+  let map = stack(Map(u32, u32))
+  map.entries = Lists.List(memory = stack([Entry(u32, u32); 24]))
+  map.index.slots = stack([u64; 32])
+  for k in keys { map.put(key = k, value = wrap(k + 1)) }
+  is_whole(of = &map)
+
+  map.remove(keys[0]) == wrap(keys[0] + 1)
+  is_whole(of = &map) and not map.contains(keys[0]) and map.place_of(keys[1]) == 0
+  map.swap_remove(keys[3]) == wrap(keys[3] + 1)
+  is_whole(of = &map) and not map.contains(keys[3]) and map.place_of(keys[23]) == 2 and map.count() == 22
+
+  // None goes, one goes from the middle, then every other one.
+  map.remove_where((_) { false }) == 0
+  is_whole(of = &map) and map.count() == 22
+  let middle = keys[12]
+  map.remove_where((it) { it.key == middle }) == 1
+  is_whole(of = &map) and not map.contains(middle) and map.count() == 21
+  var seen: u32 = 0
+  let halved = map.remove_where((_) {
+    let is_gone = seen % 2 == 0
+    wrap(seen += 1)
+    is_gone
+  })
+  halved == 11 and map.count() == 10
+  is_whole(of = &map) and not map.contains(keys[1]) and not map.contains(keys[23]) and map.place_of(keys[2]) == 0
+
+  map.remove_where((_) { true }) == 10
+  map.is_empty() and map.index.count == 0 and not map.contains(keys[2])
+  for k in keys { map.put(key = k, value = wrap(k + 1)) }
+  is_whole(of = &map) and map.count() == 24
 }
 
 /// Removes all entries, retaining capacity and seed.
@@ -241,3 +628,19 @@ property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
 }
 
 struct Pair { key: u32 = 0 value: u32 = 0 }
+
+// ---- Workload inputs
+
+// One table in a few lines and one that fills many, each drawn between half full and full.
+const small_room: u32 = 12
+const large_room: u32 = 768
+const small_slots = Indexes.slots_for(count = small_room)
+const large_slots = Indexes.slots_for(count = large_room)
+
+// Gives [of] its storage and the keys from 0 up to [held].
+fn fill(of: &Map(u32, u32), entries: &[Entry(u32, u32)], slots: &[u64], seed: u64, held: u32) {
+  of.entries = Lists.List(memory = entries)
+  of.index.slots = slots
+  of.index.seed = seed
+  for i in 0..held { let _ = of.put(key = i, value = i) }
+}

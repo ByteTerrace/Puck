@@ -2,7 +2,7 @@
 /// of all that the check of it hangs on:
 ///
 ///     let v = stack(Verdicts.Book)
-///     Verdicts.open(&m, &v, sources, processor)
+///     Verdicts.open(&m, &v, sources, processor, keeps, effort)
 ///     Verdicts.decide(&m, &v)                   // [Book.how] says of each source whether it has to be checked.
 ///     Verdicts.hand_over(&m, &v, &h)
 ///     .. a check of [h] ..
@@ -28,7 +28,12 @@
 /// **What comes from the other side.** One thing that a module learns reaches those that do not name it: how the
 /// members of a struct of another module hang on each other ([Summaries.Lies]), since from then on whoever has such a
 /// struct has to end them in that order. So each source has beside its verdict what it learned of the types of others,
-/// and a verdict holds only among the same ones from outside of the stamp. There are two in all of the library.
+/// and a verdict holds only among the same ones from outside of the stamp. Hardly any source of the library learns one.
+/// Of the compiler every fourth does, and most of that is of types that nearly all others have.
+///
+/// What an edited source learns is not known before it is read, and nearly always it is what it learned before. So
+/// [decide] takes it to be that ([Learned.before]), and [still_hold] holds the verdicts against what it was: where that
+/// is something else, those that it reaches fall and are checked after all.
 ///
 /// It costs a digest of each text, one walk over what each leads to, and the walk over the tokens of a text that no
 /// command has seen yet ([SourceFacts]).
@@ -38,17 +43,19 @@ import CacheDigests
 import Commands
 import Checkouts
 import Crews
+import Effort
 import Examining
 import Files
+import Graphs
 import Lists
 import Making
-import Names
-import Os
+import Interners
 import OwnCode
 import Pages
 import Paths
 import Pens
 import ResultCaches
+import ResultFiles
 import Said
 import Shell
 import SourceFacts
@@ -63,10 +70,19 @@ const file: [u8] = "/verdicts"
 // What a result says, and how: another way to make one gets another number.
 const facts_form: u32 = 2
 const lies_form: u32 = 1
-const stamp_form: u32 = 1
+const before_form: u32 = 1
+const stamp_form: u32 = 2
 
 /// How many blocks of each sort a source has.
-export struct Counts { examples: u32 = 0 properties: u32 = 0 identities: u32 = 0 }
+export struct Counts {
+  examples: u32 = 0
+  properties: u32 = 0
+  identities: u32 = 0
+  every: u32 = 0       /// How many were tried with all of their inputs,
+  hidden: u32 = 0      /// how many of them take secrets,
+  twice: u32 = 0       /// how many of these ran twice with other secrets,
+  twice_cut: u32 = 0   /// and of how many a run of those was cut (`Examining.Told`).
+}
 
 /// What becomes of a source.
 export enum How: u8 {
@@ -82,6 +98,11 @@ export struct Book {
   keeps: bool                    /// and whether it has the verdicts too, and not the facts alone.
   verifies: bool                 /// Whether each source is checked all the same, and held against what was kept.
   faults: u32                    /// How much of that was wrong.
+  /// Whether [decide] asks for every source, since its blocks run in more ways than those of which a verdict tells.
+  asks_all: bool
+  /// Whether no reading settles, to try that: [still_hold] doubts one that holds, and [keep] keeps none.
+  unsettles: bool
+  fell: Lists.List(u32)          /// The sources that were known and are not, as [still_hold] found last.
   sources: [Assembling.Source]
   facts: &[SourceFacts.Facts]    /// Of each source,
   trees: &[u64]                  /// the address of its [Files.File] where somebody read it, or 0,
@@ -92,10 +113,12 @@ export struct Book {
   reached: &[bool]               /// and whether any of these leads to it.
   left: u32                      /// How many are asked.
   front: [u8]                    // What all stamps have in common.
-  names: Names.Names             // The names of the pages, and for each the sources that have one of that name or
+  names: Interners.Interner             // The names of the pages, and for each the sources that have one of that name or
   homes: Lists.List(Home)        // implement it, in their order.
   ways: Lists.List(u32)          // The sources that others lead to at once,
-  leads: &[Leads]                // and which of these each does.
+  by_code: &[Spans.Span]         // and which of these each does by its code,
+  by_tests: &[Spans.Span]        // by its tests
+  by_links: &[Spans.Span]        // and by the links in its comments.
   relied: Lists.List(u32)        // Those that the language calls by itself,
   plans: Lists.List(u32)         // and those with a world or a node.
   parts: &[Part]                 // What a stamp has of each source.
@@ -109,14 +132,7 @@ export struct Book {
 export struct Remarks { all: [Remark] = [] }
 
 /// That a source has a page with a name, or one that implements that.
-export struct Home { name: u32 = 0 source: u32 = 0 is_own: bool = false }
-
-/// Where a source leads to, in [Book.ways]: by its code, by its tests and by the links in its comments.
-export struct Leads {
-  code: Spans.Span = Spans.Span()
-  tests: Spans.Span = Spans.Span()
-  links: Spans.Span = Spans.Span()
-}
+export struct Home { name: Interners.Name? = none source: u32 = 0 is_own: bool = false }
 
 // What a source is for a stamp of another one: by its code, with the files beside it, and by its heads. Nothing before
 // somebody asks.
@@ -124,19 +140,28 @@ export struct Part { code: [u8] = "" heads: [u8] = "" }
 
 /// What the reading of a source came to beside its verdict, which holds for one that is only named too: whether it is
 /// known, what it learned of the types of others, and the functions that the check of memory did not follow to their
-/// end ([Making.halves_of]), how many and a line for each.
-export struct Learned { is_known: bool = false all: [Lie] = [] unjudged: u32 = 0 names: [u8] = "" }
+/// end ([Making.halves_of]), how many and a line for each. While it is not known, [before] is what the last source at
+/// the same path learned.
+export struct Learned {
+  is_known: bool = false
+  all: [Lie] = []
+  before: [Lie] = []
+  unjudged: u32 = 0
+  names: [u8] = ""
+}
 
-/// Such a sentence, and the number of the name of the module of the type.
-export struct Lie { home: u32 = 0 said: [u8] = "" }
+/// Such a sentence, and the name in [Book.names] of the module of the type, or `none` where no source has a page of
+/// that name.
+export struct Lie { home: Interners.Name? = none said: [u8] = "" }
 
-const nowhere: u32 = Names.nowhere
+// More sources than this a command does not take in, so that the number behind that of each is still a `u32`.
+const most_sources: u32 = greatest(u32) - 1
 
 /// What becomes of the source [at].
 export positional fn how_of(v: &Book, at: u32) -> How { return v.how[at] else .named }
 
 // How many sources a command can have.
-positional fn count_of(v: &Book) -> u32 { return u32(min(length(v.sources), nowhere - 1)) }
+positional fn count_of(v: &Book) -> u32 { return u32(min(length(v.sources), most_sources)) }
 
 // ---- The facts
 
@@ -254,31 +279,27 @@ positional fn led_to(m: &Shell.Shell, v: &Book, names: [[u8]], own: u32) -> Span
   return Spans.between(at = from, end = v.ways.count)
 }
 
+// Where a name stands among those of its table, with 0 for none of them.
+positional fn order_of(name: Interners.Name?) -> u64 {
+  let own = name else { return 0 }
+  return rank(own)
+}
+
 // The homes of the name [run], which stand one behind the other.
-positional fn homes_of(v: &Book, run: u32) -> [Home] {
-  let from = Views.partition_point(items = v.homes.used(), before = (it) { it.name < run })
+positional fn homes_of(v: &Book, run: Interners.Name) -> [Home] {
+  let from = Views.partition_point(items = v.homes.used(), before = (it) { order_of(it.name) < rank(run) })
   let rest = v.homes.used()[from..] else []
   let end = first_position(for home in rest where home.name != run) else length(rest)
   return rest[0..end] else []
 }
 
-// Marks the sources [first] and by their code all that these lead to.
-positional fn spread(m: &Shell.Shell, v: &Book, first: [u32], marks: &[bool]) {
-  let open = stack(Lists.List(u32))
-  bring(&m, first, marks, &open)
-  while open.count > 0 bound greatest(u32) {
-    let at = open.pop() else { break }
-    bring(&m, (v.leads[at] else Leads()).code.view(v.ways.used()) else [], marks, &open)
-  }
-}
+// Marks the sources [all] in [marks].
+positional fn mark(all: [u32], marks: &[bool]) { for at in all { marks[at] = true else { continue } } }
 
-positional fn bring(m: &Shell.Shell, all: [u32], marks: &[bool], open: &Lists.List(u32)) {
-  for at in all {
-    let is_had = marks[at] else true
-    if is_had { continue }
-    marks[at] = true else { continue }
-    m.room.push(&open, at)
-  }
+// Marks all that the sources of [marks] lead to by their code, and all that those lead to.
+positional fn spread(m: &Shell.Shell, v: &Book, marks: &[bool]) {
+  let graph = stack(Graphs.Graph(ways = v.by_code, ends = v.ways.used()))
+  if not Graphs.mark_reachable(of = &graph, marks = marks, from = &m.room.from) { m.room.mark_short() }
 }
 
 positional fn is_plan(v: &Book, at: u32) -> bool {
@@ -288,19 +309,19 @@ positional fn is_plan(v: &Book, at: u32) -> bool {
 // By source whether the check of the source [at] can look into it. That has no place for what its comments link to.
 positional fn reach(m: &Shell.Shell, v: &Book, at: u32) -> &[bool] {
   let marks: &[bool] = m.room.zeros(length(v.sources))
-  let own = v.leads[at] else { return marks }
   marks[at] = true else { return marks }
-  spread(&m, &v, v.relied.used(), marks)
-  spread(&m, &v, own.code.view(v.ways.used()) else [], marks)
-  spread(&m, &v, own.tests.view(v.ways.used()) else [], marks)
-  if is_plan(&v, at) { spread(&m, &v, v.plans.used(), marks) }
+  mark(v.relied.used(), marks)
+  mark((v.by_tests[at] else Spans.Span()).view(v.ways.used()) else [], marks)
+  if is_plan(&v, at) { mark(v.plans.used(), marks) }
+  spread(&m, &v, marks)
   return marks
 }
 
 // ---- The stamp
 
-// The digest of the source [at] for the stamps of others.
-positional fn part(m: &Shell.Shell, v: &Book, at: u32, heads: bool) -> [u8] {
+/// Returns the digest for other sources' cache keys or an empty view on failure. With [heads] false it includes the
+/// code and the contents or absence of files referenced by constants.
+export positional fn part(m: &Shell.Shell, v: &Book, at: u32, heads: bool) -> [u8] {
   let own = &v.parts[at] else { return "" }
   let had = if heads then own.heads else own.code
   if had != "" { return had }
@@ -311,7 +332,7 @@ positional fn part(m: &Shell.Shell, v: &Book, at: u32, heads: bool) -> [u8] {
   // Of two pages with one name the first is meant.
   for page in facts.pages {
     let run = v.names.find(page.name) else { continue }
-    let _ = p.word(sat(u32(count(for home in homes_of(&v, run) where home.is_own and home.source < at))))
+    let _ = p.word(u32(count(for home in homes_of(&v, run) where home.is_own and home.source < at)))
   }
   if not heads {
     let folder = Paths.folder_of((v.sources[at] else Assembling.Source()).path)
@@ -341,7 +362,7 @@ positional fn put_all(m: &Shell.Shell, v: &Book, p: &Pens.Pen, marks: [bool], he
 // The stamp of the source [at], whose check can look into [marks], or nothing without memory.
 positional fn stamp(m: &Shell.Shell, v: &Book, at: u32, marks: [bool]) -> [u8] {
   let one = v.sources[at] else { return "" }
-  let own = v.leads[at] else { return "" }
+  let links = v.by_links[at] else { return "" }
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
   let _ = p.string("source")
@@ -351,7 +372,8 @@ positional fn stamp(m: &Shell.Shell, v: &Book, at: u32, marks: [bool]) -> [u8] {
   put_all(&m, &v, &p, marks, false)
   // A link leads to a declaration, and through its type to one of another module.
   let linked: &[bool] = m.room.zeros(length(v.sources))
-  spread(&m, &v, own.links.view(v.ways.used()) else [], linked)
+  mark(links.view(v.ways.used()) else [], linked)
+  spread(&m, &v, linked)
   for k in 0..length(linked) { linked[k] = linked[k] and not (marks[k] else true) }
   put_all(&m, &v, &p, linked, true)
   if is_plan(&v, at) {
@@ -372,8 +394,9 @@ positional fn lie_key(m: &Shell.Shell, v: &Book, at: u32) -> [u8] {
   let had = v.lie_keys[at] else { return "" }
   if had != "" { return had }
   let marks: &[bool] = m.room.zeros(length(v.sources))
-  spread(&m, &v, stack([at]), marks)
-  spread(&m, &v, v.relied.used(), marks)
+  mark(stack([at]), marks)
+  mark(v.relied.used(), marks)
+  spread(&m, &v, marks)
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
   let _ = p.string("lies")
@@ -390,31 +413,49 @@ positional fn lie_key(m: &Shell.Shell, v: &Book, at: u32) -> [u8] {
 positional fn find_lies(m: &Shell.Shell, v: &Book, at: u32) {
   let own = &v.lies[at] else { return }
   if own.is_known { return }
-  let words = v.results.find(lie_key(&m, &v, at)) else { return }
+  if let words = v.results.find(lie_key(&m, &v, at)) {
+    let had = learned_of(&m, &v, words)
+    if had.is_known {
+      own = had
+      return
+    }
+  }
+  if let words = v.results.find(key_before(&m, &v, at)) { own.before = learned_of(&m, &v, words).all }
+}
+
+// The key of what the last source at the path of [at] learned, whatever its text was.
+positional fn key_before(m: &Shell.Shell, v: &Book, at: u32) -> [u8] {
+  return key_of(&m.room, before_form, "before", v.front, (v.sources[at] else Assembling.Source()).path)
+}
+
+// What the words of [learned_words] say, or nothing known if they are not whole.
+positional fn learned_of(m: &Shell.Shell, v: &Book, words: [u32]) -> Learned {
   let p = stack(Pens.Pen)
   p.read(bytes_of(&m.room, words), &m.room.from)
   let all = stack(Lists.List(Lie))
   for _ in 0..p.word(0) {
     let home = p.string("")
     let said = p.string("")
-    if not p.is_whole() { return }
-    m.room.push(&all, Lie(home = v.names.find(home) else nowhere, said = said))
+    if not p.is_whole() { return Learned() }
+    m.room.push(&all, Lie(home = v.names.find(home), said = said))
   }
-  own.unjudged = p.word(0)
-  own.names = m.room.copy(p.long_text(""))
-  own.all = all.used()
-  own.is_known = p.is_whole()
+  let unjudged = p.word(0)
+  let names = m.room.copy(p.long_text(""))
+  return if p.is_whole() then Learned(is_known = true, all = all.used(), unjudged = unjudged, names = names)
+      else Learned()
 }
 
 // The digest of what others than those of [marks] learned of the types of these, among the sources that this command
-// takes in.
-positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [bool]) -> [u8] {
+// takes in. With [guesses] a source of which it is not known counts with what the one before it learned.
+positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [bool], guesses: bool) -> [u8] {
   let all = stack(Lists.List([u8]))
   for at in 0..count_of(&v) {
     let is_outside = (taken[at] else false) and not (marks[at] else true)
     if not is_outside { continue }
-    for one in (v.lies[at] else Learned()).all {
-      if any(for home in homes_of(&v, one.home) { marks[home.source] else false }) { m.room.push(&all, one.said) }
+    let own = v.lies[at] else Learned()
+    for one in if guesses and not own.is_known then own.before else own.all {
+      let name = one.home else { continue }
+      if any(for home in homes_of(&v, name) { marks[home.source] else false }) { m.room.push(&all, one.said) }
     }
   }
   m.room.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a, b = b) })
@@ -427,13 +468,14 @@ positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [boo
 // By source whether any that somebody asked for leads to it.
 positional fn taken_in(m: &Shell.Shell, v: &Book) -> &[bool] {
   let taken: &[bool] = m.room.zeros(length(v.sources))
-  spread(&m, &v, v.relied.used(), taken)
+  mark(v.relied.used(), taken)
   for at in 0..count_of(&v) {
     let one = v.sources[at] else { break }
     if not one.is_asked { continue }
-    spread(&m, &v, stack([at]), taken)
-    spread(&m, &v, (v.leads[at] else Leads()).tests.view(v.ways.used()) else [], taken)
+    mark(stack([at]), taken)
+    mark((v.by_tests[at] else Spans.Span()).view(v.ways.used()) else [], taken)
   }
+  spread(&m, &v, taken)
   return taken
 }
 
@@ -441,7 +483,14 @@ positional fn taken_in(m: &Shell.Shell, v: &Book) -> &[bool] {
 
 /// Opens [v] for the [sources] of a command. [processor] is all of the machine that a check can hang on. Where nothing
 /// can be kept, or with [keeps] being `false`, each asked source has to be checked.
-export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source], processor: [u32], keeps: bool) {
+export positional fn open(
+  m: &Shell.Shell,
+  v: &Book,
+  sources: [Assembling.Source],
+  processor: [u32],
+  keeps: bool,
+  effort: Effort.Effort,
+) {
   v.sources = sources
   v.keeps = keeps
   let count = length(sources)
@@ -452,7 +501,9 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
   v.remarks = m.room.zeros(count)
   v.along = m.room.zeros(count)
   v.reached = m.room.zeros(count)
-  v.leads = m.room.zeros(count)
+  v.by_code = m.room.zeros(count)
+  v.by_tests = m.room.zeros(count)
+  v.by_links = m.room.zeros(count)
   v.parts = m.room.zeros(count)
   v.stamps = m.room.zeros(count)
   v.lie_keys = m.room.zeros(count)
@@ -462,6 +513,7 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   v.is_on = own != "" and folder != "" and v.results.open(by = &m.system)
   v.verifies = m.verifies_cache
+  v.unsettles = m.unsettles_cache
   if v.is_on {
     v.results.folder = v.results.room.copy(folder)
     let _ = v.results.read(m.read_cached(m.room.joined([folder, file])) else "", false)
@@ -475,6 +527,8 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
   p.write(&m.room.from)
   let _ = p.long_text(own)
   let _ = p.list(items = processor, each = (one) { p.word(one) })
+  // What a source was found to be hangs on how hard it was looked at.
+  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
   v.front = CacheDigests.digest(&m.room, p.text.used())
 }
 
@@ -482,20 +536,28 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
 positional fn connect(m: &Shell.Shell, v: &Book) {
   for k in 0..count_of(&v) {
     for page in (v.facts[k] else SourceFacts.Facts()).pages {
-      m.room.push(&v.homes, Home(name = v.names.number(page.name, &m.room.from), source = k, is_own = true))
+      if let name = v.names.intern(page.name, &m.room.from) {
+        m.room.push(&v.homes, Home(name = name, source = k, is_own = true))
+      } else {
+        m.room.mark_short()
+      }
       if page.implements == "" { continue }
-      m.room.push(&v.homes, Home(name = v.names.number(page.implements, &m.room.from), source = k))
+      if let name = v.names.intern(page.implements, &m.room.from) {
+        m.room.push(&v.homes, Home(name = name, source = k))
+      } else {
+        m.room.mark_short()
+      }
     }
     if is_plan(&v, k) { m.room.push(&v.plans, k) }
   }
-  m.room.sort(items = &v.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.source < b.source) })
+  m.room.sort(items = &v.homes.used(), less = (a, b) {
+    order_of(a.name) < order_of(b.name) or (a.name == b.name and a.source < b.source)
+  })
   for k in 0..count_of(&v) {
     let facts = v.facts[k] else { break }
-    v.leads[k] = Leads(
-      code = led_to(&m, &v, facts.names, k),
-      tests = led_to(&m, &v, facts.tests, k),
-      links = led_to(&m, &v, facts.links, k),
-    ) else { break }
+    v.by_code[k] = led_to(&m, &v, facts.names, k) else { break }
+    v.by_tests[k] = led_to(&m, &v, facts.tests, k) else { break }
+    v.by_links[k] = led_to(&m, &v, facts.links, k) else { break }
   }
   for nth in 0..Sourcing.relied_count {
     let run = v.names.find(Sourcing.relied(nth)) else { continue }
@@ -526,7 +588,7 @@ enum Change: u8 {
 // Where the source [k] of [count] stands, of which the last two have one name.
 positional fn place_after(change: Change, k: u64, count: u64) -> u64 {
   let first_twin = sat(count - 2)
-  if k >= first_twin { return if change != .swapped then k else if k == first_twin then sat(k + 1) else first_twin }
+  if k >= first_twin { return if change != .swapped then k else if k == first_twin then (k + 1) else first_twin }
   return if change == .turned then sat(first_twin - 1 - k) else k
 }
 
@@ -577,7 +639,9 @@ positional fn stamp_after(change: Change, m: &Shell.Shell) -> [u8] {
   let v = stack(Book)
   v.sources = sources
   v.facts = facts
-  v.leads = m.room.zeros(length(sources))
+  v.by_code = m.room.zeros(length(sources))
+  v.by_tests = m.room.zeros(length(sources))
+  v.by_links = m.room.zeros(length(sources))
   v.parts = m.room.zeros(length(sources))
   v.front = if change == .front then other else digest
   connect(&m, &v)
@@ -618,7 +682,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
       if keeps {
         v.stamps[at] = stamp(&m, &v, at, marks) else { break }
         if let had = found(&m, &v, at, marks, taken) {
-          if not v.verifies {
+          if not v.verifies and not v.asks_all {
             how = .known
             v.counts[at] = had.counts else { break }
             v.remarks[at] = Remarks(all = had.remarks) else { break }
@@ -629,7 +693,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
         wrap(v.left += 1)
         for k in 0..length(marks) { if marks[k] { v.reached[k] = true else { break } } }
         // What its comments link to has to be there, whole.
-        spread(&m, &v, (v.leads[at] else Leads()).links.view(v.ways.used()) else [], v.reached)
+        mark((v.by_links[at] else Spans.Span()).view(v.ways.used()) else [], v.reached)
       }
     }
     v.how[at] = how else { break }
@@ -641,8 +705,9 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
     if not is_taken or length((v.lies[at] else Learned()).all) == 0 { continue }
     v.along[at] = true else { break }
     v.reached[at] = true else { break }
-    spread(&m, &v, (v.leads[at] else Leads()).code.view(v.ways.used()) else [], v.reached)
   }
+  // All that the code of what is reached leads to is reached with it.
+  spread(&m, &v, v.reached)
 }
 
 // The verdict on the source [at], if a check found it right with the same stamp and nothing else has come from
@@ -654,9 +719,12 @@ positional fn found(m: &Shell.Shell, v: &Book, at: u32, marks: [bool], taken: [b
     let is_in = marks[k] else false
     if is_in and not (v.lies[k] else Learned()).is_known { return none }
   }
-  let outside = from_outside(&m, &v, marks, taken)
-  if outside == "" or had.outside != outside { return none }
-  return had
+  // What a source with a mistake learned was only a part, or nothing, and a verdict can be of that too.
+  for guesses in stack([false, true]) {
+    let outside = from_outside(&m, &v, marks, taken, guesses)
+    if outside != "" and had.outside == outside { return had }
+  }
+  return none
 }
 
 // What stands under a stamp.
@@ -671,16 +739,20 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
   one.counts.examples = p.word(one.counts.examples)
   one.counts.properties = p.word(one.counts.properties)
   one.counts.identities = p.word(one.counts.identities)
+  one.counts.every = p.word(one.counts.every)
+  one.counts.hidden = p.word(one.counts.hidden)
+  one.counts.twice = p.word(one.counts.twice)
+  one.counts.twice_cut = p.word(one.counts.twice_cut)
   one.outside = p.digest(one.outside)
   let had = one.remarks
-  let count = p.word(sat(u32(length(had))))
+  let count = p.word(u32(length(had)))
   let all = stack(Lists.List(Remark))
   for k in 0..count {
     let own = stack(had[k] else Remark(said = Said.Mistake(start = 0, end = 0, code = .T032)))
     pass_bytes(&p, address(own.said), u32(size(Said.Mistake)))
-    let edits: &[Said.Edit] = room.zeros(p.word(sat(u32(length(own.edits)))))
+    let edits: &[Said.Edit] = room.zeros(p.word(u32(length(own.edits))))
     for n in 0..length(edits) { edits[n] = own.edits[n] else Said.Edit(0, 0, Said.Run(), .placeholder) }
-    pass_bytes(&p, address(edits), sat(u32(size(Said.Edit) * length(edits))))
+    pass_bytes(&p, address(edits), u32(size(Said.Edit) * length(edits)))
     let words = p.long_text(own.words)
     if not p.is_whole() { break }
     room.push(&all, Remark(said = own.said, edits = edits, words = room.copy(words)))
@@ -775,11 +847,19 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       Sourcing.learned_of_others(&p, k, &m.room, &said)
       unjudged = sat(unjudged + Making.halves_of(&h, k, &names))
     }
-    // One that nothing leads to after all says nothing, unless another command knows better.
-    if not is_read and (v.lies[at] else Learned()).is_known { continue }
+    // One that nothing leads to after all says nothing, and one with a mistake, or that names a module with one, says
+    // only a part. What is known of its code holds all the same: the mistake can be in a test, which [lie_key] leaves
+    // out. If this forgot it, [still_hold] would let sources fall that [decide] finds again, in each reading anew.
+    if (not is_read or not is_right) and (v.lies[at] else Learned()).is_known { continue }
     let all = stack(Lists.List(Lie))
-    for one in said.used() { m.room.push(&all, Lie(home = v.names.find(one.home) else nowhere, said = one.said)) }
-    let now = Learned(is_known = is_right, all = all.used(), unjudged = unjudged, names = m.room.copy(names.used()))
+    for one in said.used() { m.room.push(&all, Lie(home = v.names.find(one.home), said = one.said)) }
+    let now = Learned(
+      is_known = is_right,
+      all = all.used(),
+      before = (v.lies[at] else Learned()).before,
+      unjudged = unjudged,
+      names = m.room.copy(names.used()),
+    )
     if is_right and v.is_on and v.keeps { takes(&m, &v, at, now) }
     v.lies[at] = now else { break }
   }
@@ -799,15 +879,25 @@ positional fn takes(m: &Shell.Shell, v: &Book, at: u32, now: Learned) {
     }
   }
   puts(&v, key, words)
+  // Of most sources there is nothing to say, before as now.
+  let last = key_before(&m, &v, at)
+  if length(now.all) > 0 or v.results.find(last) != none { puts(&v, last, words) }
 }
 
 // The words of a result that says [one], or none without memory.
 positional fn learned_words(m: &Shell.Shell, v: &Book, one: Learned) -> [u32] {
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
-  let _ = p.word(sat(u32(length(one.all))))
+  let _ = p.word(u32(length(one.all)))
   for lie in one.all {
-    let _ = p.string(v.names.text(lie.home))
+    if let home = lie.home {
+      // A home is a name that [Book.names] gave, so it has its text. Words without the text would be read back as a
+      // sentence with no home, so there are none instead.
+      let name = v.names.text(home) else { return [] }
+      let _ = p.string(name)
+    } else {
+      let _ = p.string("")
+    }
     let _ = p.string(lie.said)
   }
   let _ = p.word(one.unjudged)
@@ -827,7 +917,7 @@ positional fn puts(v: &Book, key: [u8], words: [u32]) {
 /// Keeps that the check of the source [at] in the program [p] found nothing wrong and what it remarked on, or with
 /// [is_right] being `false` that something is wrong.
 export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u32, counts: Counts, is_right: bool) {
-  if not v.is_on or not v.keeps { return }
+  if not v.is_on or not v.keeps or v.unsettles { return }
   let own = v.stamps[at] else { return }
   let path = (v.sources[at] else Assembling.Source()).path
   let marks = reach(&m, &v, at)
@@ -863,7 +953,7 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
     ]))
     return
   }
-  let outside = from_outside(&m, &v, marks, taken_in(&m, &v))
+  let outside = from_outside(&m, &v, marks, taken_in(&m, &v), false)
   if outside == "" { return }
   let one = stack(Verdict(counts = counts, outside = outside, remarks = remarks.used()))
   let q = stack(Pens.Pen)
@@ -909,14 +999,27 @@ positional fn are_same(a: [Remark], b: [Remark]) -> bool {
 }
 
 /// Whether each source that was known still is after all that this command learned. If not, [decide] says which have to
-/// be checked too.
+/// be checked too, and [Book.fell] which they are.
 export positional fn still_hold(m: &Shell.Shell, v: &Book) -> bool {
   if not v.is_on or not v.keeps { return true }
+  v.fell.truncate(0)
   let taken = taken_in(&m, &v)
+  var hold = true
   for at in 0..count_of(&v) {
-    if how_of(&v, at) == .known and found(&m, &v, at, reach(&m, &v, at), taken) == none { return false }
+    if how_of(&v, at) != .known { continue }
+    let is_doubted = v.unsettles and hold
+    if is_doubted or found(&m, &v, at, reach(&m, &v, at), taken) == none {
+      hold = false
+      m.room.push(&v.fell, at)
+    }
   }
-  return true
+  return hold
+}
+
+/// Has [decide] ask for every source from here on, as if nothing were known of any, and keeps no verdict.
+export positional fn forget(v: &Book) {
+  v.keeps = false
+  for at in 0..count_of(&v) { v.lies[at] = Learned() else { break } }
 }
 
 /// Writes what is new, and gives back the memory.
@@ -929,31 +1032,7 @@ export positional fn close(m: &Shell.Shell, v: &Book) {
   }
   v.trees = []
   if not v.is_on { return }
-  give(&m, &v.results, file)
+  ResultFiles.give(&m, &v.results, file)
   v.results.close()
   v.is_on = false
-}
-
-// How often a command asks for the lock of the folder, and how many milliseconds it waits in between.
-const most_waits: u32 = 400
-const each_wait: u32 = 5
-
-/// Joins what is new in [results] with what the file [name] of their folder has by now, under the lock of the folder.
-/// Where that or the file cannot be had the file stays as it is, and the next command finds out the same.
-export positional fn give(m: &Shell.Shell, results: &ResultCaches.Cache, name: [u8]) {
-  if m.only_reads_cache or not results.has_news() { return }
-  let path = m.room.joined([results.folder, name])
-  Shell.make_folders(path)
-  let lock_path = m.room.joined([results.folder, "/lock\0"])
-  var lock: u64 = 0
-  for _ in 0..most_waits {
-    lock = Os.lock_file(path = address(lock_path))
-    if lock != 0 or not Os.in_use() { break }
-    Os.sleep_ms(milliseconds = each_wait)
-  }
-  if lock != 0 or Os.no_locks() {
-    let bytes = results.write(m.read(path) else "", &m.room)
-    if bytes != "" and m.replace(path, bytes) { results.settle() }
-  }
-  if lock != 0 { Os.close(file = lock) }
 }

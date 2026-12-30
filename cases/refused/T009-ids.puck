@@ -1,0 +1,27 @@
+/// What a port brings has to have the id type of its input: the yard shows ids of ships, and the harbor takes ids of
+/// berths.
+module Yard
+export id Ship: u32
+export id Berth: u32
+export state { docks: [Ship?; 4] }
+tick { docks[0] = Ship.named(number = 1) }
+
+module Harbor
+import Yard
+input docks: [Yard.Berth?; 4]?
+state { moored: Yard.Berth? }
+tick { if let all = docks { moored = all[0] } }
+
+world yard {
+  rate 60
+  Yard()
+  export docks = Yard.docks
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+world harbor {
+  rate 60
+  port docks from yard.docks
+  Harbor(docks = docks)  // says T009 "provides `[Yard.Ship?; 4]?`"
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

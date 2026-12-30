@@ -48,7 +48,7 @@ example {
 
 // The names are copied into room of the work, so the part shows that, and the names in it show what they did.
 fn add(w: &Work, key: [u8], was: [[u8]], from: &Memory.Source) -> bool {
-  let names = room([[u8]; length(was)], &from) else { return false }
+  let names = alloc([[u8]; length(was)], &from) else { return false }
   for i in 0..length(was) { names[i] = was[i] }
   return Growable.push(to = &w.parts, item = Part(key = key, was = names), from = &from)
 }
@@ -67,10 +67,10 @@ fn longer(a: [u8]) -> [u8] {
 example { longer(a = "text") == "text" }
 
 // Two functions that call each other keep what either does: the text, and not the list.
-fn odd(w: &Work, names: [[u8]], left: u32 in 0..=8) depth left + 1 {
+fn odd(w: &Work, names: [[u8]], left: u32 in 0..=8) bound left + 1 {
   if left > 0 { even(w = &w, names = names, left = left - 1) }
 }
-fn even(w: &Work, names: [[u8]], left: u32 in 0..=8) depth left + 1 {
+fn even(w: &Work, names: [[u8]], left: u32 in 0..=8) bound left + 1 {
   if length(names) > 0 { w.last = names[0] }
   if left > 0 { odd(w = &w, names = names, left = left - 1) }
 }

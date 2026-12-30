@@ -1,0 +1,197 @@
+// Beside `cases/given-back-and-then-replaced.puck`: a block gives back what it is handed. What its first run gave lies
+// where the function put it, though the function empties the member that it came from and runs the block once more.
+module GivenBackByTheBlockThenEmptied
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn emptied_between(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  let _ = do(v = d.taken)
+}
+fn given_back(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  emptied_between(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn not_emptied(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  let _ = do(v = d.taken)
+}
+fn found_by_both_runs(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  not_emptied(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn runs_once(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+}
+fn given_by_the_only_run(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  runs_once(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn stores_both(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  d.third = do(v = d.taken)
+}
+fn the_second_elsewhere(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  stores_both(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+// A view that a function took into a name leads where the member led then, though the member is emptied before the block
+// is handed what the name shows.
+fn moved_out(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  let had = d.taken
+  d.taken = []
+  d.other = do(v = had)
+}
+fn lent_from_a_name(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  moved_out(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn moved_out_and_run_again(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  let had = d.taken
+  d.taken = []
+  d.other = do(v = had)
+  let _ = do(v = [])
+}
+fn a_run_of_nothing_behind(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  moved_out_and_run_again(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn moved_out_and_lent_the_member(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  let had = d.taken
+  d.taken = []
+  d.other = do(v = had)
+  let _ = do(v = d.taken)
+}
+fn the_emptied_member_behind(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  moved_out_and_lent_the_member(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn empties(d: &Desk) { d.taken = [] }
+fn emptied_by_another(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  let had = d.taken
+  empties(d = &d)
+  d.other = do(v = had)
+  let _ = do(v = [])
+}
+fn emptied_in_a_call(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  emptied_by_another(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn by_a_third(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.third = d.taken
+  d.taken = []
+  d.other = do(v = d.third)
+  d.third = []
+  let _ = do(v = [])
+}
+fn held_in_a_third(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  by_a_third(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn back_into_taken(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  let had = d.taken
+  d.taken = []
+  d.taken = do(v = had)
+  let _ = do(v = [])
+}
+fn stored_where_it_was(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  back_into_taken(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.taken[0] else 1  // says E019
+}
+
+// The answer goes into a name and no member, and is read behind the reset.
+fn first(v: [u32]) -> u32 { return v[0] else 1 }
+fn answered_to_a_name(a: &Arenas.Arena, d: &Desk, do: fn(v: [u32]) -> [u32]) -> u32 {
+  let v = d.taken
+  d.taken = []
+  let was = do(v = v)
+  a.reset(0)
+  return first(v = was)
+}
+fn read_by_a_name(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  return answered_to_a_name(a = &a, d = &d, do = (v) { v })  // says E019
+}
+
+// The same where the desk is one that a caller handed in.
+fn the_emptied_member_behind_of_a_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  moved_out_and_lent_the_member(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn emptied_in_a_call_of_a_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  emptied_by_another(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn held_in_a_third_of_a_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  by_a_third(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn stored_where_it_was_of_a_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  back_into_taken(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.taken[0] else 1  // says E019
+}
+
+// Of the two that the function may put there, one is in its name and one is what the block gives.
+fn one_of_the_two(d: &Desk, q: bool, do: fn(v: [u32]) -> [u32]) {
+  let had = d.taken
+  d.taken = []
+  d.other = if q then had else do(v = d.third)
+}
+fn either(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a)
+  d.third = some(a = &b)
+  one_of_the_two(d = &d, q = q, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}

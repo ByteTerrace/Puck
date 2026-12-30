@@ -69,40 +69,21 @@ export positional fn message_file(m: &Program.Program, p: Place, number: u32, na
 
 // ---- Files
 
-// The most bytes that a file of a run can have.
-const most: u64 = 1 << 30
-
-/// What the file at [path] holds, or nothing if it cannot be read. Where that has to be told, [read_or_say] does.
-export positional fn read(m: &Program.Program, path: [u8]) -> [u8] {
-  return read_or_say(&m, path, stack(SystemErrors.Failure)) else ""
-}
-
-/// What the file at [path] holds, or `none` and the reason in [why].
-export positional fn read_or_say(m: &Program.Program, path: [u8], why: &SystemErrors.Failure) -> [u8]? {
-  return FileSystem.read(path, most, &m.room, &why)
-}
-
-/// Whether a file is at [path].
-export positional fn is_file(path: [u8]) -> bool {
-  return FileSystem.kind_of(path, stack(SystemErrors.Failure)) == .file
-}
-
-/// Whether a folder is at [path], or behind a link there.
-export positional fn is_folder(path: [u8]) -> bool {
-  return FileSystem.kind_behind(path, stack(SystemErrors.Failure)) == .folder
-}
-
 /// The repository that the folder [from] lies in, which goes from the root on.
 export positional fn home_of(m: &Program.Program, from: [u8]) -> Repositories.Home {
   var top = from
   while top != "" bound greatest(u32) {
     let mark = m.room.joined([top, "/.git"])
-    if is_folder(mark) { return Repositories.of_main(top, mark) }
-    let text = read(&m, mark)
+    if FileSystem.is_folder(mark) { return Repositories.of_main(top, mark) }
+    let text = FileSystem.read_whole(mark, &m.room, stack(SystemErrors.Failure)) else ""
     if text != "" {
       let git = Repositories.git_of(top, text, &m.room)
-      let common = Repositories.common_of(git, read(&m, m.room.joined([git, "/commondir"])), &m.room)
-      let is_there = git != "" and is_folder(git) and is_folder(common)
+      let common = Repositories.common_of(
+        git,
+        FileSystem.read_whole(m.room.joined([git, "/commondir"]), &m.room, stack(SystemErrors.Failure)) else "",
+        &m.room,
+      )
+      let is_there = git != "" and FileSystem.is_folder(git) and FileSystem.is_folder(common)
       return if is_there then Repositories.of_side(top, git, common) else Repositories.Home()
     }
     top = Paths.folder_of(top)
@@ -112,19 +93,31 @@ export positional fn home_of(m: &Program.Program, from: [u8]) -> Repositories.Ho
 
 /// The commit that the worktree [home] is at, or nothing if its files do not tell it.
 export positional fn commit_of(m: &Program.Program, home: Repositories.Home) -> [u8] {
-  let head = read(&m, m.room.joined([home.git, "/HEAD"]))
+  let head = FileSystem.read_whole(m.room.joined([home.git, "/HEAD"]), &m.room, stack(SystemErrors.Failure)) else ""
   let name = Repositories.reference_of(head)
   if name == "" { return Texts.trimmed(head) }
-  let own = Texts.trimmed(read(&m, m.room.joined([home.common, "/", name])))
+  let own = Texts.trimmed(FileSystem.read_whole(
+    m.room.joined([home.common, "/", name]),
+    &m.room,
+    stack(SystemErrors.Failure),
+  )
+      else "")
   return if own != "" then own
-      else Repositories.packed_commit(read(&m, m.room.joined([home.common, "/packed-refs"])), name)
+      else Repositories.packed_commit(
+        FileSystem.read_whole(m.room.joined([home.common, "/packed-refs"]), &m.room, stack(SystemErrors.Failure))
+            else "",
+        name,
+      )
 }
 
 // ---- Records
 
 positional fn reader_of(m: &Program.Program, path: [u8]) -> Json.Reader {
   // Nothing is no JSON, so a file that is not there gives no record.
-  return Json.Reader(text = read(&m, path), allows = .unknown_names)
+  return Json.Reader(
+    text = FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "",
+    allows = .unknown_names,
+  )
 }
 
 /// Reads the record of the run at [p]. Returns whether there is one.
@@ -255,22 +248,22 @@ export positional fn write_noted(m: &Program.Program, path: [u8], turn: u32, why
 /// The number of the last turn of a run, or 0 if none was claimed.
 export positional fn last_turn(m: &Program.Program, p: Place) -> u32 {
   var last: u32 = 0
-  while last < greatest(u32) and is_file(turn_file(&m, p, last + 1, ".json")) unbounded { last += 1 }
+  while last < greatest(u32) and FileSystem.is_file(turn_file(&m, p, last + 1, ".json")) unbounded { last += 1 }
   return last
 }
 
 /// Whether somebody asked for the end of the turn [turn].
 export positional fn is_stopped(m: &Program.Program, p: Place, turn: u32) -> bool {
-  return is_file(turn_file(&m, p, turn, ".stop.json"))
+  return FileSystem.is_file(turn_file(&m, p, turn, ".stop.json"))
 }
 
 /// Puts the numbers of the messages that no turn took yet behind [to], in their order. Returns how many messages the
 /// run has.
 export positional fn waiting(m: &Program.Program, p: Place, to: &Lists.List(u32)) -> u32 {
   var number: u32 = 0
-  while number < greatest(u32) and is_file(message_file(&m, p, number + 1, ".txt")) unbounded {
+  while number < greatest(u32) and FileSystem.is_file(message_file(&m, p, number + 1, ".txt")) unbounded {
     number += 1
-    if not is_file(message_file(&m, p, number, ".taken.json")) { m.room.push(&to, number) }
+    if not FileSystem.is_file(message_file(&m, p, number, ".taken.json")) { m.room.push(&to, number) }
   }
   return number
 }
@@ -280,7 +273,10 @@ export positional fn texts_of(m: &Program.Program, p: Place, numbers: [u32]) -> 
   let all = stack(Lists.List(u8))
   for number in numbers {
     if all.count > 0 { m.room.push_all(&all, "\n\n") }
-    m.room.push_all(&all, read(&m, message_file(&m, p, number, ".txt")))
+    m.room.push_all(
+      &all,
+      FileSystem.read_whole(message_file(&m, p, number, ".txt"), &m.room, stack(SystemErrors.Failure)) else "",
+    )
   }
   return all.used()
 }
@@ -347,7 +343,7 @@ export positional fn read_events(
 
 /// The last bytes of the file at [path], up to [count], in one line.
 export positional fn tail(m: &Program.Program, path: [u8], count: u64) -> [u8] {
-  let text = Texts.trimmed(read(&m, path))
+  let text = Texts.trimmed(FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "")
   let from = sat(length(text) - count)
   let own = m.room.copy(JsonRooms.as_text(text[from..], &m.room))
   for i in 0..length(own) { if own[i] < ' ' { own[i] = ' ' } }
@@ -370,7 +366,7 @@ export positional fn see(m: &Program.Program, store: [u8], id: [u8], to: &Seen) 
     if not look(&m, store, id, &to) { return false }
     // A turn can end between the look for its end and the one for its processes. Then it is not lost.
     let p = place_of(&m, store, id)
-    if to.status.state != .lost or not is_file(turn_file(&m, p, to.status.turn, ".end.json")) { break }
+    if to.status.state != .lost or not FileSystem.is_file(turn_file(&m, p, to.status.turn, ".end.json")) { break }
   }
   return true
 }

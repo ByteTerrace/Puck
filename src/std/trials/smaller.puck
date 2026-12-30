@@ -21,10 +21,10 @@ export struct Best {
   tries: u32
 }
 
-/// Begins with the decisions in [d], which make a program of [size] bytes. What [b] keeps lies in [room], which lasts
+/// Begins with the decisions in [d], which make a program of [size] bytes. What [b] keeps lies in [supply], which lasts
 /// longer than the memory of a program.
-export positional fn begin(b: &Best, room: Supplies.Supply, d: &Decisions.Decisions, size: u64) {
-  b.room = room
+export positional fn begin(b: &Best, supply: Supplies.Supply, d: &Decisions.Decisions, size: u64) {
+  b.room = supply
   b.given = Lists.List(memory = [])
   b.groups = Lists.List(memory = [])
   b.next = Lists.List(memory = [])
@@ -46,7 +46,7 @@ positional fn others_in(all: [u32]) -> u32 { return clamp(count(for it in all wh
 
 positional fn sum_of(all: [u32]) -> u64 {
   var sum: u64 = 0
-  for it in all { sum = sat(sum + it) }
+  for it in all { sum = (sum + it) }
   return sum
 }
 
@@ -78,7 +78,7 @@ export positional fn run(b: &Best, d: &Decisions.Decisions, most: u32, fails: fn
           is_better = true
           if mends == 0 { continue }
         }
-        at = sat(at + 1)
+        at = (at + 1)
       }
     }
     var at: u32 = 0
@@ -87,7 +87,7 @@ export positional fn run(b: &Best, d: &Decisions.Decisions, most: u32, fails: fn
       for way in 0..3 {
         let less = if way == 0 then 0 else if way == 1 then number / 2 else sat(number - 1)
         if less >= number or b.tries >= most { continue }
-        with(&b, at, sat(at + 1), less)
+        with(&b, at, (at + 1), less)
         b.tries = sat(b.tries + 1)
         let size = fails()
         if size != 0 {
@@ -96,7 +96,7 @@ export positional fn run(b: &Best, d: &Decisions.Decisions, most: u32, fails: fn
           break
         }
       }
-      at = sat(at + 1)
+      at = (at + 1)
     }
     if not is_better or b.tries >= most { return }
   }

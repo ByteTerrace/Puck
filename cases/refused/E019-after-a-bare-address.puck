@@ -9,7 +9,7 @@ fn is_there(path: ptr) -> bool { return path != null }
 fn clear(d: &Desk) { d.arena.reset(0) }
 
 fn read_late(d: &Desk, path: [u8]) -> u8 {
-  let new = room([u8; 4], &d.arena.source) else { return 0 }
+  let new = alloc([u8; 4], &d.arena.source) else { return 0 }
   let _ = is_there(path = address(path))
   clear(d = &d)
   return new[0]  // says E019
@@ -18,7 +18,7 @@ fn read_late(d: &Desk, path: [u8]) -> u8 {
 fn in_a_loop(d: &Desk, path: [u8]) -> u8 {
   var last: [u8] = ""
   for i in 0..length(path) {
-    last = room([u8; 4], &d.arena.source) else { return 0 }
+    last = alloc([u8; 4], &d.arena.source) else { return 0 }
     let _ = is_there(path = address(last))
   }
   clear(d = &d)

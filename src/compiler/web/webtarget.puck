@@ -17,14 +17,17 @@ import Evaluator
 import Indexes
 import Leaves
 import Lists
+import Merged
 import ModuleHeads
 import Pages
 import Pir
-import Readers
-import Selection
+import PirText
+import Purposes
+import CodeNames
 import Spans
 import Supplies
 import Texts
+import Verifier
 import Views
 import WebBytes
 import WebCode
@@ -75,6 +78,24 @@ export struct Made {
   /// stack that has more in use.
   outside: [Spans.Span]
   all_outside: [Depths.Outside]
+  /// The rows of the externals that the module takes from `m`, in the order of those imports: `m.0` is the first.
+  called: [u32]
+}
+
+/// Where in the constants of [made], which was written of [m], all lies that code asks the place of: what the checksum
+/// looks up, each table, and each cell behind them.
+export positional fn ranges(room: &Supplies.Supply, made: &Made, m: &Pir.Module) -> [Spans.Span] {
+  let all = stack(Lists.List(Spans.Span))
+  if has_checksum(&m) { room.push(&all, Spans.Span(at = 0, count = crc_bytes)) }
+  for one in m.tables.used() {
+    let at = made.tables_at[one.name] else 0
+    let bytes = u64(one.count) * one.type.lanes * one.type.kind.bytes()
+    if at != 0 { room.push(&all, Spans.Span(at = at - 1, count = clamp(bytes))) }
+  }
+  for k in 0..m.cells.count {
+    room.push(&all, Spans.Span(at = clamp(made.cells_at + u64(k) * cell_bytes), count = cell_bytes))
+  }
+  return all.used()
 }
 
 /// How many ranges can stop a load or a store of code that counts.
@@ -84,10 +105,6 @@ const guard_bytes: u32 = 40 + 16 * most_ranges + 24
 /// What a function that is called through its address may take of both stacks. Nobody knows which one that is.
 export const behind_pointer: u64 = 1 << 20
 
-/// What the browser's own stack has for a program: Chrome gives a thread a little less than 1 MiB, and part of that is
-/// for the page.
-export const browser_stack: u64 = 768 << 10
-
 // What the browser keeps of a call: a word for each local, each parameter and result, and a few more. Nobody says how
 // large these frames are, so this is above what the engines of 2026 use for code of either of their compilers.
 positional fn caches_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
@@ -95,7 +112,8 @@ positional fn caches_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) 
 const nowhere: u32 = Pir.nowhere
 // The bytes of the stack in memory that lie between a step that runs on several threads and the function that it runs.
 const split_stack: u64 = 4096
-const cell_bytes: u32 = 64
+/// How many bytes each cell takes.
+export const cell_bytes: u32 = 64
 // The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
 const most_pages: u32 = 262144
 const no_memory: [u8] = "out of memory generating WebAssembly"
@@ -105,6 +123,7 @@ export struct Plan {
   desk: WebDesk.Plan             /// What the code of each function is written with.
   constants: Lists.List(u8)
   imports: Lists.List(u8)
+  called: Lists.List(u32)        /// What [Made.called] gets.
   flags_at: u32                  /// Where the flags of the memory stand in [imports].
   elements: Lists.List(u32)      /// The functions whose address the code takes, by their numbers, in the table's order.
   tables_at: [u32]               /// Where each table lies in the constants, by its symbol and from 1,
@@ -139,8 +158,61 @@ struct Whole {
   calls: Lists.List(Depths.Call)
 }
 
+// Gives each call of a function that takes any number of arguments an external that takes those of the call. In
+// WebAssembly a function takes what its type says and no more, so each way to call one is an import of its own, all
+// with the same name. [m] stays the same program.
+positional fn apart_by_arguments(room: &Supplies.Supply, m: &Pir.Module) {
+  if not any(for one in m.externals.used() { one.variadic }) { return }
+  let what = CodeNames.index(&room, &m)
+  let first = m.externals.count
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &body) { continue }
+    for n in 0..f.steps.count {
+      let step = body.steps[n] else { break }
+      if step.op != .call { continue }
+      let to = what[step.symbol] else CodeNames.Entry()
+      if to.what != .external { continue }
+      let one = m.externals.get(to.row) else { continue }
+      let given = body.reads(step)
+      if not one.variadic or length(given) <= one.takes.count { continue }
+      let at = m.types.count
+      for v in given { room.push(&m.types, (body.values[v] else Pir.Value()).type) }
+      let takes = Spans.between(at = at, end = m.types.count)
+      let types = takes.view(m.types.used()) else []
+      let had: u32? = first(for row in first..m.externals.count where is_same(&m, row, one, types) { row })
+      var symbol: u32 = 0
+      if let row = had {
+        symbol = (m.externals.get(row) else one).name
+        m.types.truncate(at)
+      } else {
+        let name = room.joined([Pir.text(of = &m, symbol = one.name), "'", room.decimal(m.externals.count)])
+        symbol = Merged.symbol_in(&room, &m, name)
+        var made = one
+        made.name = symbol
+        made.takes = takes
+        room.push(&m.externals, made)
+      }
+      if let own = &m.steps.used()[u64(f.steps.at) + n] { own.symbol = symbol }
+    }
+  }
+}
+
+// Whether the external in [row] is that of [one] for arguments of the [types].
+positional fn is_same(m: &Pir.Module, row: u32, one: Pir.External, types: [Pir.Type]) -> bool {
+  let own = m.externals.get(row) else { return false }
+  let takes = own.takes.view(m.types.used()) else []
+  return own.library == one.library
+      and own.symbol == one.symbol
+      and own.version == one.version
+      and length(takes) == length(types)
+      and all(for k in 0..length(takes) { takes[k] == (types[k] else Pir.Type()) })
+}
+
 /// Writes [m] with the functions [exports] for others to [made], as [order] says, in room from [room]. Returns `false`,
-/// and tells why, where there is no code for it.
+/// and tells why, where there is no code for it. A call in [m] of a function that takes any number of arguments names
+/// one for those of the call then.
 export positional fn write(
   room: &Supplies.Supply,
   by: &Pages.System,
@@ -150,6 +222,7 @@ export positional fn write(
   told: &Texts.Writer,
   made: &Made,
 ) -> bool {
+  apart_by_arguments(&room, &m)
   let p = stack(Plan)
   if not plan(&room, &m, order, &p) {
     told.write(no_memory)
@@ -160,6 +233,7 @@ export positional fn write(
     told.write(no_memory)
     return false
   }
+  work.count_as(u32(Purposes.Purpose.making))
   let parts: &[Part] = room.zeros(m.functions.count)
   for k in 0..m.functions.count {
     work.reset(0)
@@ -177,7 +251,7 @@ export positional fn write(
 /// `false` if the memory ran out.
 export positional fn plan(room: &Supplies.Supply, m: &Pir.Module, order: Order, p: &Plan) -> bool {
   let d = &p.desk
-  d.names = Selection.index(&room, &m)
+  d.names = CodeNames.index(&room, &m)
   d.helps = WebHelps.list(&room, WebHelps.lines)
   WebHelps.by_name(&room, d.helps, &d.help_index)
   d.wide = order.is_wide
@@ -207,7 +281,7 @@ positional fn number_code(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
     for step in body.steps {
       if step.op == .call_pointer { number_pointer(&p, &room, &body, step) }
       if step.op != .address and step.op != .split { continue }
-      let what = d.names[step.symbol] else Selection.Entry()
+      let what = d.names[step.symbol] else CodeNames.Entry()
       if what.what != .function and what.what != .external { continue }
       if (element_of[step.symbol] else 1) != 0 { continue }
       let number = if what.what == .function then wrap(d.first_function + what.row) else (d.imports[what.row] else 0)
@@ -300,9 +374,10 @@ export positional fn join(
   made.tables_at = p.tables_at
   made.cells_at = p.cells_at
   made.turns_at = p.turns_at
+  made.called = p.called.used()
   made.head.bytes = p.bytes
   for one in exports {
-    let what = p.desk.names[one.symbol] else Selection.Entry()
+    let what = p.desk.names[one.symbol] else CodeNames.Entry()
     made.head.stack = max(made.head.stack, clamp((made.needs[what.row] else Need()).memory))
   }
   made.head.places = p.elements.count
@@ -312,6 +387,13 @@ export positional fn join(
   told.write("out of memory building the program")
   return false
 }
+
+positional fn has_checksum(m: &Pir.Module) -> bool {
+  return any(for step in m.steps.used() { step.op == .checksum })
+}
+
+// The bytes of what [put_crc] puts.
+const crc_bytes: u32 = 8 * 256 * 4
 
 // The tables that take eight bytes at a time into a CRC-32C, by how many bytes come behind one.
 positional fn put_crc(room: &Supplies.Supply, to: &Lists.List(u8)) {
@@ -326,7 +408,7 @@ positional fn put_crc(room: &Supplies.Supply, to: &Lists.List(u8)) {
 // Puts the constants together, what the checksum looks up first and then the tables, and finds the places of the cells
 // behind them, which are zero.
 positional fn put_constants(p: &Plan, room: &Supplies.Supply, m: &Pir.Module, counts: bool) {
-  if any(for step in m.steps.used() { step.op == .checksum }) { put_crc(&room, &p.constants) }
+  if has_checksum(&m) { put_crc(&room, &p.constants) }
   let tables = p.constants.count
   let tables_at: &[u32] = room.zeros(m.tables.count)
   let by_symbol: &[u32] = room.zeros(m.symbols.count)
@@ -392,7 +474,8 @@ positional fn put_imports(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
     let gives = types_of(&room, &m, one.gives)
     if one.convention == .puck {
       p.take_function(&room, "m", room.decimal(slot), takes, gives)
-      slot = sat(slot + 1)
+      room.push(&p.called, k)
+      slot = (slot + 1)
     } else {
       let library = Pir.text(of = &m, symbol = one.library)
       p.take_function(&room, library, Pir.text(of = &m, symbol = one.symbol), takes, gives)
@@ -454,7 +537,7 @@ positional fn put_effect(all: &[WebFolds.Effect], at: u64, takes: u64, gives: u6
 positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], told: &Texts.Writer) -> bool {
   let room = &w.room
   let d = &p.desk
-  let in_all: u32 = sat(m.functions.count + length(d.helps))
+  let in_all: u32 = (m.functions.count + length(d.helps))
   room.push_leb(&w.functions, in_all)
   room.push_leb(&w.codes, in_all)
   w.frames = room.zeros(m.functions.count)
@@ -507,7 +590,7 @@ positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Fu
   for step in (f.steps.view(m.steps.used()) else []) {
     if step.op == .call_pointer { unknown = behind_pointer }
     if step.op != .call and step.op != .split { continue }
-    let to = d.names[step.symbol] else Selection.Entry()
+    let to = d.names[step.symbol] else CodeNames.Entry()
     if to.what == .function {
       let above: u64 = if step.op == .split then split_stack else 0
       w.room.push(&w.calls, Depths.Call(from = k, to = to.row, above = above))
@@ -547,7 +630,7 @@ positional fn put_helps(w: &Whole, p: &Plan) -> bool {
 positional fn put_exports(w: &Whole, p: &Plan, m: &Pir.Module, exports: [Export], told: &Texts.Writer) -> bool {
   w.room.push_leb(&w.shown, length(exports))
   for one in exports {
-    let what = p.desk.names[one.symbol] else Selection.Entry()
+    let what = p.desk.names[one.symbol] else CodeNames.Entry()
     if what.what != .function {
       told.write("PIR09 No linked module defines `@")
       told.write(Pir.text(of = &m, symbol = one.symbol))
@@ -682,22 +765,75 @@ positional fn put_names(w: &Whole, p: &Plan, m: &Pir.Module, to: &Lists.List(u8)
 
 const names_of_functions: [u8] = "name"
 
-/// The module [file] without the names of its functions, which stand last and take a fiftieth of it.
-export positional fn without_names(file: [u8]) -> [u8] {
-  let b = stack(Readers.Reader(rest = file))
-  let _ = b.take(length(WebBytes.first_bytes))
-  while b.rest != "" bound 64 {
-    let from = length(file) - length(b.rest) else 0
-    let id = b.byte()
-    let own = stack(Readers.Reader(rest = WebBytes.text_of(&b)))
-    if id == u8(WebBytes.Section.named) and WebBytes.text_of(&own) == names_of_functions {
-      return file[0..from] else file
-    }
-  }
-  return file
+// What all lanes give together, where a lane is a number of its own here, as in an `i64x4`.
+const lanes_one_by_one: [u8] = """
+module m
+
+fn @main(%a: i64x4) -> (i64) effect pure {
+  %both = lanes.and %a
+  %some = lanes.or %a
+  %odd = lanes.xor %a
+  %one = xor %both, %some
+  %all = xor %one, %odd
+  return %all
+}
+"""
+
+// Whether the first function of [source] has code.
+positional fn has_code(source: [u8]) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
+  let p = stack(Plan)
+  if not plan(&room, &m, Order(), &p) { return false }
+  let work = stack(Arenas.Arena)
+  work.over(stack([u8; 1 << 19]))
+  let scratch = stack(Supplies.Supply)
+  scratch.open(&work.source)
+  let part = stack(Part)
+  make(&p, &m, 0, &scratch, &room, &part)
+  return part.refusal == "" and not part.short
 }
 
+example { has_code(lanes_one_by_one) }
+
+// Calls one function in three ways, one of them twice.
+const called_in_three_ways: [u8] = """
+module m
+
+extern @e sysv "lib" "name" (i64, ...) -> (i64) effect node
+
+fn @main(%a: i64, %b: i32, %p: ptr) -> (i64) effect node {
+  %one = call @e(%a) -> (i64)
+  %two = call @e(%a, %b, %p) -> (i64)
+  %three = call @e(%two, %p) -> (i64)
+  %four = call @e(%three, %b, %p) -> (i64)
+  return %four
+}
+"""
+
 example {
-  without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0\0\u{6}\u{4}name\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
-  without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = called_in_three_ways, to = &m, told = &told, from = &from.source)
+  apart_by_arguments(&room, &m)
+  m.externals.count == 3
+  let body = stack(Pir.Body)
+  Pir.show(of = &m, function = m.functions.get(0) else Pir.Function(), to = &body)
+  let what = CodeNames.index(&room, &m)
+  for step in body.steps {
+    if step.op != .call { continue }
+    let one = m.externals.get((what[step.symbol] else CodeNames.Entry()).row) else Pir.External()
+    one.takes.count == length(body.reads(step))
+  }
+  Verifier.verify(of = &m, told = &told, from = &from.source)
 }

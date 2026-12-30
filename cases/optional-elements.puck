@@ -1,0 +1,203 @@
+module Elements
+import Arenas
+import Growable
+import IdLists
+import Json
+import Lists
+import Maps
+import Queues
+import Supplies
+
+id Loop: u32
+id Place: u32 with IdLists
+enum Way: u8 { left = 0 right = 1 }
+struct Point { x: u32 y: u32 }
+struct Cell { item: T? after: u32 } where T in any
+enum Row { empty filled(T) } where T in any
+enum Direct { item(Loop?) empty }
+enum MaybeKey { item(I?) empty } where I in id
+enum Start { item(T) empty } where T in zeroed
+struct Pad { item: T } where T in zeroed
+
+fn read(row: Row(T)) -> T? where T in any {
+  return match row {
+    empty { none }
+    filled(item) { item }
+  }
+}
+
+fn inspect(cell: Cell(T), fallback: T) -> T where T in any {
+  return cell.item else fallback
+}
+
+// A row that holds the missing value is present. Check the tag separately from equality of the payload.
+fn three(memory: &[T], missing: T, value: T, bytes: u64) -> bool where T in any {
+  let list = stack(Lists.List(memory = memory))
+  let empty: Row(T) = .empty
+  if read(row = empty) != none { return false }
+  if size(T) != bytes or size(memory) != 2 * bytes or missing == value { return false }
+  if not list.push(missing) or not list.push(value) { return false }
+  if list.get(2) != none or read(row = Row.filled(missing)) == none { return false }
+  let first = list.get(0) else { return false }
+  let last = list.get(1) else { return false }
+  if first != missing or last != value or hash(first) != hash(missing) { return false }
+  let row = Row.filled(last)
+  if row == Row.filled(first) { return false }
+  let cell = Cell(item = read(row = row), after = 23)
+  if cell.after != 23 or inspect(cell = cell, fallback = missing) != value { return false }
+  if let item = read(row = Row.filled(first)) { return item == missing }
+  return false
+}
+
+example {
+  let loop: Loop? = Loop.named(number = 7)
+  let direct: Direct = .item(none)
+  let key: MaybeKey(Loop) = .item(none)
+  let start: Start(Loop?) = .item(none)
+  direct != .empty and key != .empty and start != .empty
+  let pad = stack(Pad(u32 in 1..=9?))
+  pad.item == none
+  three(memory = stack([Loop?; 2]), missing = none, value = loop, bytes = 4)
+  three(memory = stack([u32?; 2]), missing = none, value = 0, bytes = 8)
+  three(memory = stack([u32 in 1..=9?; 2]), missing = none, value = 9, bytes = 4)
+  three(memory = stack([bool?; 2]), missing = none, value = false, bytes = 1)
+  three(memory = stack([Way?; 2]), missing = none, value = .left, bytes = 1)
+  three(memory = stack([Point?; 2]), missing = none, value = Point(x = 4, y = 7), bytes = 16)
+  three(memory = stack([bool??; 2]), missing = none, value = true, bytes = 1)
+  three(memory = stack([u32??; 2]), missing = none, value = 5, bytes = 16)
+}
+
+fn rows(room: &Supplies.Supply) -> &[Loop?] { return room.zeros(1) }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = rows(room = &room)
+  length(one) == 1 and one[0] == none
+  let list = stack(Lists.List(Loop?))
+  let item: Loop? = Loop.named(number = 1)
+  Growable.push(to = &list, item = none, from = &arena.source)
+  list.push(item)
+  list.get(2) == none and list.get(0) != none and (list.get(0) else item) == none
+  (list.get(1) else none) == item and item != none
+  let map = stack(Maps.Map(Loop?, u32?))
+  Growable.put(into = &map, key = none, value = 42, from = &arena.source)
+  Growable.put(into = &map, key = item, value = none, from = &arena.source)
+  map.get(Loop.named(number = 2)) == none
+  map.get(item) != none and (map.get(item) else 1) == none
+  (map.get(none) else none) == 42
+  let table = stack(IdLists.IdList(Place, Loop?))
+  let a = Place.named(number = 1) else { return false }
+  let b = Place.named(number = 2) else { return false }
+  table.get(a) == none
+  table.push(item = none, from = &arena.source) == .made(a)
+  table.push(item = item, from = &arena.source) == .made(b)
+  table.get(a) != none and (table.get(a) else item) == none
+  (table.get(b) else none) == item
+}
+
+fn hold(x: T) -> T where T in any { return x }
+
+example {
+  let s: [u8]? = "hello"
+  let m: [u8]? = none
+  (hold(x = s) else "") == "hello" and hold(x = m) == none
+  let texts = stack(Lists.List([u8]?))
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  Growable.push(to = &texts, item = m, from = &arena.source)
+  Growable.push(to = &texts, item = s, from = &arena.source)
+  texts.get(2) == none and texts.get(0) != none
+  if let first = texts.get(0) { first == none } else { false }
+  if let second = texts.get(1) { (second else "") == "hello" } else { false }
+}
+
+struct JsonWrap { a: T b: T? } where T in any
+
+// Reference `if let` through open `T?` must test the optional's pattern, not a byte at offset 0.
+fn read_place(items: &[T?], fallback: T) -> T where T in any {
+  if let slot = &items[0] { return slot }
+  return fallback
+}
+
+// Versions with equal byte size and distinct `none` patterns must stay distinct at runtime.
+fn pick_opt(cond: bool, a: T, b: T) -> T where T in any {
+  let m: T? = if cond then a else none
+  return m else b
+}
+
+example {
+  // Niche-encoded and nested optionals through `&items[0]` (`opened_place`).
+  let bs = stack([bool?; 1])
+  bs[0] = none
+  read_place(items = bs, fallback = true) == true
+  bs[0] = false
+  read_place(items = bs, fallback = true) == false
+  let ls = stack([Loop?; 1])
+  let l1 = Loop.named(number = 1) else { return false }
+  let l256 = Loop.named(number = 256) else { return false }
+  ls[0] = none
+  read_place(items = ls, fallback = l1) == l1
+  ls[0] = l256
+  read_place(items = ls, fallback = l1) == l256
+  let rs = stack([u32 in 0..=9?; 1])
+  rs[0] = none
+  read_place(items = rs, fallback = 5) == 5
+  rs[0] = 0
+  read_place(items = rs, fallback = 5) == 0
+  let ds = stack([bool??; 1])
+  let inner_none: bool? = none
+  ds[0] = none
+  read_place(items = ds, fallback = true) == true
+  ds[0] = inner_none
+  read_place(items = ds, fallback = true) == none
+
+  // Same 4-byte size, different `none` patterns, in both orders.
+  let a1: u32 in 1..=9? = none
+  let a2: u32 in 1..=9? = 5
+  let b1: u32 in 0..=9? = none
+  let b2: u32 in 0..=9? = 0
+  let c1: Loop? = none
+  let c2: Loop? = l1
+  pick_opt(cond = true, a = a1, b = a2) == a1 and pick_opt(cond = false, a = a1, b = a2) == a2
+  pick_opt(cond = true, a = b1, b = b2) == b1 and pick_opt(cond = false, a = b1, b = b2) == b2
+  pick_opt(cond = true, a = c1, b = c2) == c1 and pick_opt(cond = false, a = c1, b = c2) == c2
+  pick_opt(cond = true, a = c1, b = c2) == c1 and pick_opt(cond = true, a = b1, b = b2) == b1
+  pick_opt(cond = true, a = a1, b = a2) == a1
+
+  // Typed `let ... else` unwraps one layer of `X??` to `X?`.
+  let q = stack(Queues.Queue(Loop?, 4))
+  q.push(none) and q.push(l1)
+  let q0: Loop? = q.pop() else { return false }
+  let q1: Loop? = q.pop() else { return false }
+  q0 == none and q1 == l1 and q.pop() == none
+
+  // JSON read/write of a generic struct with `T?`, `null` and missing member.
+  let w = stack(JsonWrap(a = 5u32, b = none))
+  let writer = stack(Json.Writer(to = stack([u8; 64])))
+  writer.write(w)
+  let text = writer.written() else { return false }
+  let out = stack(JsonWrap(a = 0u32, b = 9u32))
+  let r = stack(Json.Reader(text = text))
+  r.read(&out) and out.a == 5 and out.b == none
+  let miss = stack(JsonWrap(a = 0u32, b = 9u32))
+  let rm = stack(Json.Reader(text = "{\"a\":7}"))
+  rm.read(&miss) and miss.a == 7 and miss.b == 9
+}
+
+raw module Patterns
+import Lists
+
+// Observe the two reserved patterns independently of the reader.
+fn patterns() -> bool {
+  let memory = stack([bool??; 3])
+  let list = stack(Lists.List(memory = memory))
+  let inner: bool? = none
+  if not list.push(none) or not list.push(inner) or not list.push(false) { return false }
+  let bytes = view_from_pointer([u8], address(memory), 3)
+  return bytes[0] == 254 and bytes[1] == 255 and bytes[2] == 0
+}
+
+example { patterns() }

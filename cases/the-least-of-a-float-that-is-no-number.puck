@@ -1,0 +1,106 @@
+// puckc check --arm64 prints "as ARM64 code in the reader"
+
+/// `min`, `max` and `clamp` of `float32` give the same bits on every processor, for each pair of the numbers below: the
+/// first where it is the lesser or the greater one, and else the second. So too where one is no number and for the two
+/// zeros. [below] and [above] say what comes out by a comparison, which takes no instruction for a least or a greatest.
+module LeastOfAFloatThatIsNoNumber
+
+// Both zeros, numbers on both sides of them, both ends without one, a quiet NaN, one with a sign and bits of its own,
+// and one that signals.
+const odd: [u32; 9] = [
+  0x00000000, 0x80000000, 0x3F800000, 0xC0000000, 0x7F800000, 0xFF800000, 0x7FC00000, 0xFFC00123, 0x7F800001
+]
+
+fn below(a: u32, b: u32) -> u32 { return if float32_from_raw(a) < float32_from_raw(b) then a else b }
+
+fn above(a: u32, b: u32) -> u32 { return if float32_from_raw(a) > float32_from_raw(b) then a else b }
+
+fn least_of(x: float32, y: float32) -> float32 { return min(x, y) }
+
+fn greatest_of(x: float32, y: float32) -> float32 { return max(x, y) }
+
+fn held(x: float32) -> float32 { return clamp(x, -1.0, 1.0) }
+
+fn four_least(x: float32x4, y: float32x4) -> float32x4 { return min(x, y) }
+
+fn four_greatest(x: float32x4, y: float32x4) -> float32x4 { return max(x, y) }
+
+// Each row by the number beside it, in a loop.
+fn rows(low: &[float32; 9], high: &[float32; 9], a: [float32; 9], x: float32) {
+  for i in 0..9 {
+    low[i] = min(x, a[i])
+    high[i] = max(a[i], x)
+  }
+}
+
+// What a loop goes on with from turn to turn.
+fn running_least(items: [float32], from: float32) -> float32 {
+  var found = from
+  for one in items { found = min(found, one) }
+  return found
+}
+
+fn running_greatest(items: [float32], from: float32) -> float32 {
+  var found = from
+  for one in items { found = max(one, found) }
+  return found
+}
+
+fn one_at_a_time() -> bool {
+  return all(for a in odd {
+    all(for b in odd {
+      let x = float32_from_raw(a)
+      let y = float32_from_raw(b)
+      raw(least_of(x = x, y = y)) == below(a = a, b = b) and raw(greatest_of(x = x, y = y)) == above(a = a, b = b)
+    }) and raw(held(x = float32_from_raw(a))) == below(a = above(a = a, b = 0xBF800000), b = 0x3F800000)
+  })
+}
+
+fn in_lanes() -> bool {
+  return all(for k in 0..9 {
+    all(for b in odd {
+      let a = stack([odd[k], odd[(k + 1) % 9], odd[(k + 2) % 9], odd[(k + 3) % 9]])
+      let x: float32x4 = (
+        float32_from_raw(a[0]),
+        float32_from_raw(a[1]),
+        float32_from_raw(a[2]),
+        float32_from_raw(a[3])
+      )
+      let y = float32x4(float32_from_raw(b))
+      let low = four_least(x = x, y = y)
+      let high = four_greatest(x = y, y = x)
+      raw(low.x) == below(a = a[0], b = b)
+          and raw(low.y) == below(a = a[1], b = b)
+          and raw(low.z) == below(a = a[2], b = b)
+          and raw(low.w) == below(a = a[3], b = b)
+          and raw(high.x) == above(a = b, b = a[0])
+          and raw(high.y) == above(a = b, b = a[1])
+          and raw(high.z) == above(a = b, b = a[2])
+          and raw(high.w) == above(a = b, b = a[3])
+    })
+  })
+}
+
+fn in_loops() -> bool {
+  let a = stack([float32; 9])
+  let low = stack([float32; 9])
+  let high = stack([float32; 9])
+  for i in 0..9 { a[i] = float32_from_raw(odd[i]) }
+  return all(for b in odd {
+    let x = float32_from_raw(b)
+    rows(low = low, high = high, a = a, x = x)
+    var least = b
+    var greatest = b
+    for one in odd {
+      least = below(a = least, b = one)
+      greatest = above(a = one, b = greatest)
+    }
+    all(for i in 0..9 { raw(low[i]) == below(a = b, b = odd[i]) and raw(high[i]) == above(a = odd[i], b = b) })
+        and raw(running_least(items = a, from = x)) == least
+        and raw(running_greatest(items = a, from = x)) == greatest
+  })
+}
+
+example { one_at_a_time() }
+example { in_lanes() }
+example { in_loops() }

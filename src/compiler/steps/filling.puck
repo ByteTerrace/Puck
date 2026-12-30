@@ -20,6 +20,7 @@ import Supplies
 import Types
 
 const nowhere: u32 = Core.nowhere
+const most_atoms = 1 << 20
 
 // The code that types are put into.
 struct Filled {
@@ -111,7 +112,7 @@ positional fn moves(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, v: u3
   }
   // It is several now. The value that it was one of has these in its place.
   forgets(&w, own.of, v)
-  let count = u32(min(length(atoms_of(&desk, own.type)), 1 << 20))
+  let count = u32(min(length(atoms_of(&desk, own.type)), most_atoms))
   let all = stack(Lists.List(u32))
   for k in 0..count { room.push(&all, atom(&room, &desk, &w, own.of, sat(nth + k))) }
   let step = room.put(
@@ -181,6 +182,10 @@ positional fn remakes(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, at:
   let parts = types.parts(types.row(own.type).is.parts)
   let open = if own.op == .variant then (parts[own.number] else Types.Part()).type else own.type
   if open == 0 or types.row(open).traits & .open == .none { return }
+  // What is made as an id of an open type is of its one number already, which is all that the type that fills it has.
+  let is = types.row(open).is
+  // A variant takes the id itself, so it still needs the atom of that id.
+  if own.op == .make and is.form == .open and is.marks & .id != .none { return }
   let all = stack(Lists.List(u32))
   for k in 0..own.operands.count {
     let v = w.operands.get(i64(own.operands.at) + k) else nowhere
@@ -190,7 +195,7 @@ positional fn remakes(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, at:
       room.push(&all, v)
       continue
     }
-    for nth in 0..u32(min(length(atoms_of(&desk, type)), 1 << 20)) {
+    for nth in 0..u32(min(length(atoms_of(&desk, type)), most_atoms)) {
       room.push(&all, atom(&room, &desk, &w, v, nth))
     }
   }

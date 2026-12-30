@@ -72,7 +72,7 @@ positional fn draw_input(
 /// How many inputs [input] draws at first. A number alone begins with all that are known.
 export positional fn first_draws(i: &Domains.Inputs) -> u64 {
   let first = i.items.get(0) else { return 0 }
-  return sat(u64(Domains.cases) + (if i.items.count == 1 and not first.many then first.known.count else 0))
+  return (u64(Domains.cases) + (if i.items.count == 1 and not first.many then first.known.count else 0))
 }
 
 /// How many inputs [make] makes at first: those, and then the ones that chance seldom makes.
@@ -99,10 +99,10 @@ export positional fn make(i: &Domains.Inputs, r: &Supplies.Supply, place: u64, t
 }
 
 positional fn others(i: &Domains.Inputs) -> u64 {
-  return sat(sat(corners(&i) + ends(&i)) + sat(u64(named_of(&i).rows) + (if is_told(&i) then Domains.cases else 0)))
+  return sat(sat(corners(&i) + ends(&i)) + (u64(named_of(&i).rows) + (if is_told(&i) then Domains.cases else 0)))
 }
 
-// Whether [draw] seldom makes what the code names: the elements of a view lie between two of its numbers, and of a
+// Whether `draw` seldom makes what the code names: the elements of a view lie between two of its numbers, and of a
 // number that has few values each comes as often as the others.
 positional fn is_told(i: &Domains.Inputs) -> bool {
   return any(for one in i.items.used() {
@@ -187,7 +187,7 @@ positional fn length_at(one: Domains.Item, level: u32) -> u32 {
   return sat(wrap(u32(one.low)) + min(more, span))
 }
 
-// Makes the corner [nth]. What a fact names is the nearest to that which it allows beside the others.
+// Makes the corner `nth`. What a fact names is the nearest to that which it allows beside the others.
 positional fn corner(i: &Domains.Inputs, r: &Supplies.Supply, place: u64, to: &Domains.Input) -> bool {
   Emptied.empty(&to.numbers, true)
   Emptied.empty(&to.runs, true)

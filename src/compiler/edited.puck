@@ -18,7 +18,6 @@ module Edited
 import Arenas
 import Emptied
 import Evaluator
-import Growable
 import Holders
 import Lists
 import Pir
@@ -35,8 +34,8 @@ export const below_mark: u32 = 4
 // The bits of a mark that say the node, above [below_mark]. Those of the unit lie above them.
 const node_bits: u32 = 20
 
-/// Has the steps that come next say that they are of the node [node], if [c] is asked to tell. One past what a mark
-/// can say is of none.
+/// Has the steps that come next say that they are of the node [node], if [c] is asked to tell. One past what a mark can
+/// say is of none.
 export positional fn from_node(c: &Code, node: u32) {
   if not c.tells { return }
   let fits = node < 1 << node_bits and c.unit < 1 << (30 - node_bits)
@@ -59,17 +58,27 @@ export struct Place { before: u32 = nowhere after: u32 = nowhere region: u32 = n
 /// The first and the last step of a region.
 export struct Ends { first: u32 = nowhere last: u32 = nowhere }
 
-/// What holds of a value for one turn ([Code.turn]), as long as one question or one copy takes.
+/// Which values stand for others while steps are copied or moved. [rename] begins one, and what [set_now] notes in it
+/// and what a [copy] notes in it is read only by who passes it on.
+///
+/// Whoever begins it owns those notes, and they end where that drops it: a pass that comes behind has another one, or
+/// none, and reads each value as itself. So no step is ever read with what a copy made of its values unless that copy's
+/// own renaming is asked for. `Renaming()` is the one in which nothing stands for anything.
+export struct Renaming { number: u32 = 0 }
+
+/// What is noted of a value: what stands for it in a [Renaming], and what holds of it for one turn ([Code.turn]), as
+/// long as one question takes.
 export struct Note {
   turn: u32 = 0
+  renamed: u32 = 0    /// The [Renaming] in which [now] was noted.
   now: u32 = nowhere  /// The value that stands for it.
   known: Spans.Span = Spans.Span()  /// Its lanes in [Code.numbers].
   marked: u32 = 0  /// The turn in which [mark] was called.
 }
 
-/// Where the rules of the operators did not come to an end ([Values]): the mark of the step that they were first used
-/// on, what that was and what it had become, as rules are written, and by their numbers the rules that were used last.
-/// Nothing of such code may be used.
+/// Where the rules of the operators did not come to an end: the mark of the step that they were first used on, what
+/// that was and what it had become, as rules are written, and by their numbers the rules that were used last. Nothing
+/// of such code may be used.
 export struct Endless {
   is_so: bool = false
   mark: u32 = 0
@@ -87,8 +96,6 @@ export struct Code {
   rows: Supplies.Supply
   full: u32                      /// How many steps a module has before [tidy] looks for those of no function.
   holder: Holders.Holder         /// The module whose rows [tidy] moves where they lie ([hold]).
-  /// Functions that are not in the module, or not as they are here, whose rows [tidy] keeps all the same.
-  aside: Lists.List(Pir.Function)
   steps: Lists.List(Pir.Step)
   places: Lists.List(Place)
   values: Lists.List(Pir.Value)
@@ -107,6 +114,7 @@ export struct Code {
   tells: bool
   unit: u32
   turn: u32
+  renames: u32                   /// How many renamings were begun ([rename]).
   copies: u32                    /// How many names were given by number.
   changed: bool
   endless: Endless               /// In [room], until the next function is read.
@@ -527,37 +535,55 @@ export positional fn within(c: &Code, at: u32, region: u32) -> bool {
 
 // ---- What is known
 
-/// Begins a turn: what was noted of values no longer holds.
+/// Begins a turn: what was noted of the lanes of values, and their marks, no longer hold. A [Renaming] is not of a turn
+/// and stays.
 export positional fn begin(c: &Code) { wrap(c.turn += 1) }
 
 // The note of [value] for this turn.
 positional fn note(c: &Code, value: u32) -> Note {
   let note = c.notes.get(value) else Note()
-  return if note.turn == c.turn then note else Note(marked = note.marked)
+  return if note.turn == c.turn then note else Note(renamed = note.renamed, now = note.now, marked = note.marked)
 }
 
-/// Notes that [now] stands for [value] in this turn.
-export positional fn set_now(c: &Code, value: u32, now: u32) {
-  var note = c.note(value)
-  note.turn = c.turn
+/// Begins a [Renaming], in which nothing stands for anything yet.
+export positional fn rename(c: &Code) -> Renaming {
+  wrap(c.renames += 1)
+  return Renaming(number = c.renames)
+}
+
+/// Notes that [now] stands for [value] in [renaming].
+export positional fn set_now(c: &Code, renaming: Renaming, value: u32, now: u32) {
+  if renaming.number == 0 { return }
+  var note = c.notes.get(value) else Note()
+  note.renamed = renaming.number
   note.now = now
   let _ = c.notes.set(index = value, item = note)
 }
 
-/// What stands for [value] in this turn, [value] itself if nothing was noted.
-export positional fn now(c: &Code, value: u32) -> u32 {
-  let found = c.note(value).now
-  return if found == nowhere then value else found
+/// What stands for [value] in [renaming], [value] itself if nothing was noted there.
+export positional fn now(c: &Code, renaming: Renaming, value: u32) -> u32 {
+  let note = c.notes.get(value) else Note()
+  return if note.renamed != renaming.number or note.now == nowhere then value else note.now
 }
 
-/// Has the step [at] read what stands for its operands in this turn.
-export positional fn read_now(c: &Code, at: u32) {
+/// Has the step [at] read what stands for its operands in [renaming].
+export positional fn read_now(c: &Code, renaming: Renaming, at: u32) {
   let span = c.step(at).operands
   for k in 0..span.count {
     let place = u64(span.at) + k
-    let value = c.now(c.operands.used()[place] else nowhere)
+    let value = c.now(renaming, c.operands.used()[place] else nowhere)
     c.operands.used()[place] = value else { return }
   }
+}
+
+// The same for the step [at] and all that stands within it.
+positional fn read_within(c: &Code, renaming: Renaming, at: u32) {
+  var walk = c.shown(at)
+  while walk.at != at or not walk.done bound nowhere {
+    if walk.done { c.read_now(renaming, walk.at) }
+    walk = c.next(walk)
+  }
+  c.read_now(renaming, at)
 }
 
 /// Marks [value] for this turn.
@@ -615,9 +641,53 @@ export positional fn claimed(c: &Code, at: u32, nth: u32) -> i256 in Evaluator.l
   return clamp(Evaluator.number(c.type(c.read_at(at, 0)).kind, bits), Evaluator.least, Evaluator.most)
 }
 
+/// The most turns that the loop [at] has, or `none` where nothing says: its bound, and no more than the numbers that a
+/// turn proves of a counter of the loop, which is its index or a value that it carries and adds 1 to. A pass that
+/// copies or widens a loop asks this, to make nothing for turns that cannot come.
+export positional fn most_turns(c: &Code, at: u32) -> u64? {
+  let step = c.step(at)
+  var most: u64? = none
+  if step.number > 0 { most = u64(max(step.number, 0)) }
+  // A step of the turn itself, and of no way of a branch in it, holds in every turn.
+  for here in c.own(step.region) {
+    if c.step(here).op != .prove or not c.counts_turns(at, c.unwidened(c.read_at(here, 0))) { continue }
+    // Each turn has another number, and each of them lies in what is claimed.
+    let numbers: u64 = c.claimed(here, 1) - c.claimed(here, 0) + 1 else { continue }
+    if numbers < (most else greatest(u64)) { most = numbers }
+  }
+  return most
+}
+
+// Whether [value] is another number in each turn of the loop [at]: its index, or what it carries and adds 1 to.
+positional fn counts_turns(c: &Code, at: u32, value: u32) -> bool {
+  let step = c.step(at)
+  if step.traits & .indexed == .indexed and value == (c.params(step.region)[0] else nowhere) { return true }
+  let k = place_in(c.carried(at), value)
+  if k == nowhere { return false }
+  let adds = c.maker(c.unwidened(c.end_read(step.region, k)))
+  if adds == nowhere or c.step(adds).op != .add or c.step(adds).mode == .saturate { return false }
+  let one = c.maker(c.read_at(adds, 1))
+  if one == nowhere or c.step(one).op != .constant { return false }
+  return c.unwidened(c.read_at(adds, 0)) == value and (c.numbers.get(c.step(one).extra.at) else 0) == 1
+}
+
+// [value] without what is only proved of it, and without a change of its type that keeps the number.
+positional fn unwidened(c: &Code, value: u32) -> u32 {
+  var v = value
+  for _ in 0..8 {
+    let maker = c.maker(v)
+    if maker == nowhere { break }
+    let op = c.step(maker).op
+    if op != .prove and op != .convert { break }
+    v = c.read_at(maker, 0)
+  }
+  return v
+}
+
 /// Has the `Op.prove` at [at] give a number that it claims, if what it reads contradicts that: a constant, or an
-/// earlier claim. Such a step stands in an arm that is dead here. Its claim held for all that came there, and then a
-/// pass put something in the place of its operand for which the condition around it sends nothing there:
+/// earlier claim. Such a step stands in an arm that is dead here. Its claim held for all that came there, and its
+/// operand is something for which the condition around it sends nothing there: it was written so into a copy of code
+/// for one of its ways ([Lowering]), or a pass put that in the operand's place:
 ///
 ///     if y != 0 then x / y else x      // for a `y` of 0
 ///
@@ -650,17 +720,6 @@ export positional fn settle_claim(c: &Code, at: u32) {
   let number = c.fresh(c.type(from), from, "'settled", at)
   let _ = c.add(settled, c.no_values(), [number], at)
   c.operands.used()[u64(step.operands.at)] = number else { return }
-}
-
-/// Has each `Op.prove` say only between which numbers its operand lies. What it says it is at most is for the passes
-/// that ask [Facts], and would otherwise be worked out for nobody.
-export positional fn untie(c: &Code) {
-  for at in c.order(0) {
-    let step = &c.steps.used()[at] else { continue }
-    if step.op != .prove or step.operands.count < 2 { continue }
-    step.operands.count = 1
-    step.number = 0
-  }
 }
 
 /// The same as [settle_claim] for all of the code, once a pass has put constants or other values in the place of what
@@ -760,14 +819,15 @@ export positional fn cost(c: &Code, at: u32) -> u32 {
 // ---- Copies
 
 /// Copies the step [at], and all that stands within it, to the end of the region [to] ([copy]).
-export positional fn copy_step(c: &Code, at: u32, to: u32, tag: [u8], number: u32) {
-  c.copy(at, c.place(at).after, to, tag, number)
+export positional fn copy_step(c: &Code, renaming: Renaming, at: u32, to: u32, tag: [u8], number: u32) {
+  c.copy(renaming, at, c.place(at).after, to, tag, number)
 }
 
 /// Copies the steps from [first] up to the step [end], and all that stands within them, to the end of the region [to].
-/// In the copy [now] stands for each value, and what it defines is new and has the name of the old with [tag] and
-/// [number] behind it.
-export positional fn copy(c: &Code, first: u32, end: u32, to: u32, tag: [u8], number: u32) {
+/// In the copy what stands in [renaming] for each value is read, and what it defines is new, has the name of the old
+/// with [tag] and [number] behind it, and stands for the old one there. The steps that were copied still read their
+/// own.
+export positional fn copy(c: &Code, renaming: Renaming, first: u32, end: u32, to: u32, tag: [u8], number: u32) {
   let from = c.place(first).region
   let _ = c.twins.set(index = from, item = to)
   var walk = c.shown(first)
@@ -777,14 +837,14 @@ export positional fn copy(c: &Code, first: u32, end: u32, to: u32, tag: [u8], nu
     if step.region == 0 or not walk.done {
       let twin = c.twins.get(c.place(at).region) else 0
       let made = c.append(step, c.listed(step.operands), c.listed(step.results), twin)
-      c.read_now(made)
-      c.renewed(c.step(made).results, tag, number)
+      c.read_now(renaming, made)
+      c.renewed(renaming, c.step(made).results, tag, number)
       c.defined(made)
       // The step that was copied still makes the old ones.
       c.defined(at)
       if step.region != 0 {
-        let inner = c.twin(step.region, made, tag, number)
-        let other = if step.other == 0 then 0 else c.twin(step.other, made, tag, number)
+        let inner = c.twin(renaming, step.region, made, tag, number)
+        let other = if step.other == 0 then 0 else c.twin(renaming, step.other, made, tag, number)
         let row = &c.steps.used()[made] else { return }
         row.region = inner
         row.other = other
@@ -794,48 +854,70 @@ export positional fn copy(c: &Code, first: u32, end: u32, to: u32, tag: [u8], nu
   }
 }
 
-/// Puts the steps from [first] up to the step [end] at the end of the region [to]. As in a copy, they and all that
-/// stands within them read what stands for their operands [now].
-export positional fn take(c: &Code, first: u32, end: u32, to: u32) {
+/// Puts the steps from [first] up to the step [end] at the end of the region [to], as they are.
+export positional fn move_last(c: &Code, first: u32, end: u32, to: u32) {
   var one = first
   while one != end and one != nowhere bound nowhere {
     let next = c.place(one).after
-    var walk = c.shown(one)
-    while walk.at != one or not walk.done bound nowhere {
-      if walk.done { c.read_now(walk.at) }
-      walk = c.next(walk)
-    }
-    c.read_now(one)
     c.remove(one)
     c.put_last(one, to)
     one = next
   }
 }
 
-/// The same for the step [at], which gives new values: others stand for the old ones, as in a copy.
-export positional fn take_step(c: &Code, at: u32, to: u32, tag: [u8], number: u32) {
-  c.take(at, c.place(at).after, to)
+/// The same, and as in a copy, they and all that stands within them read what stands for their operands in [renaming].
+export positional fn take(c: &Code, renaming: Renaming, first: u32, end: u32, to: u32) {
+  var one = first
+  while one != end and one != nowhere bound nowhere {
+    c.read_within(renaming, one)
+    one = c.place(one).after
+  }
+  c.move_last(first, end, to)
+}
+
+/// The same for the step [at], which gives new values: they stand for the old ones, as in a copy.
+export positional fn take_step(c: &Code, renaming: Renaming, at: u32, to: u32, tag: [u8], number: u32) {
+  c.take(renaming, at, c.place(at).after, to)
   c.set_gives(at, c.gives(at))
-  c.renewed(c.step(at).results, tag, number)
+  c.renewed(renaming, c.step(at).results, tag, number)
   c.defined(at)
 }
 
+/// For the trials of what copies steps: whether the steps of [region] read what they read before once a pass that comes
+/// behind the copy has moved them out and back ([move_last]). `false` for a region without steps, of which nothing
+/// would be compared.
+export positional fn reads_its_own(c: &Code, region: u32) -> bool {
+  let before = stack(Lists.List(u32))
+  for at in c.order(region) { c.room.push_all(&before, c.reads(at)) }
+  let side = c.region(nowhere)
+  c.move_last(c.ends(region).first, nowhere, side)
+  c.move_last(c.ends(side).first, nowhere, region)
+  var k: u32 = 0
+  for at in c.order(region) {
+    for v in c.reads(at) {
+      if (before.get(k) else nowhere) != v { return false }
+      wrap(k += 1)
+    }
+  }
+  return before.count != 0 and k == before.count
+}
+
 // Puts a new value in the place of each of a list, and has it stand for the old one.
-positional fn renewed(c: &Code, span: Spans.Span, tag: [u8], number: u32) {
+positional fn renewed(c: &Code, renaming: Renaming, span: Spans.Span, tag: [u8], number: u32) {
   for k in 0..span.count {
     let place = u64(span.at) + k
     let was = c.operands.used()[place] else { return }
     let value = c.fresh(c.type(was), was, tag, number)
-    c.set_now(was, value)
+    c.set_now(renaming, was, value)
     c.operands.used()[place] = value else { return }
   }
 }
 
 // A new region that the steps of [of] are copied to.
-positional fn twin(c: &Code, of: u32, owner: u32, tag: [u8], number: u32) -> u32 {
+positional fn twin(c: &Code, renaming: Renaming, of: u32, owner: u32, tag: [u8], number: u32) -> u32 {
   let made = c.region(owner)
   let params = c.list(c.params(of))
-  c.renewed(params, tag, number)
+  c.renewed(renaming, params, tag, number)
   c.set_params(made, c.listed(params))
   let _ = c.twins.set(index = of, item = made)
   return made
@@ -864,6 +946,7 @@ export positional fn forget(c: &Code, to: &Written, rooms: bool) {
   start_over(&to.operands, &c.room, rooms)
   c.origin = 0
   c.turn = 0
+  c.renames = 0
   c.copies = 0
   c.changed = false
   c.endless = Endless()
@@ -982,7 +1065,15 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
       let params = c.numbered(was.params, nowhere, number, &values, &to)
       let above = regions[c.place(owner).region] else 0
       let new = if owner == nowhere then nowhere else (steps[owner] else 0)
-      let one = Pir.Region(params = params, first = here, end = 0, owner = new, parent = above, often = was.often)
+      let one = Pir.Region(
+        params = params,
+        first = here,
+        end = 0,
+        owner = new,
+        parent = above,
+        often = was.often,
+        frequent = was.frequent,
+      )
       c.room.push(&to.regions, one)
       if owner != nowhere {
         let up = &to.steps.used()[new] else { return false }
@@ -1015,21 +1106,6 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
     walk = c.next(walk)
   }
   return not c.room.short
-}
-
-/// Puts behind [to], for each of the steps [of] that stand in [root], the row that [write] gives it among the steps
-/// that it writes.
-export positional fn written_at(c: &Code, root: u32, of: [u32], to: &Lists.List(u32)) {
-  var walk = c.walk(root)
-  var here: u32 = 0
-  while walk.at != nowhere bound nowhere {
-    // A step with regions is written where the walk comes to it first.
-    if c.step(walk.at).region == 0 or not walk.done {
-      if any(for one in of { one == walk.at }) { c.room.push(&to, here) }
-      wrap(here += 1)
-    }
-    walk = c.next(walk)
-  }
 }
 
 // Gives the values of a list their numbers, one after another.
@@ -1156,7 +1232,12 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
     o.places[has] = wrap(u32(k)) else { return }
     has += 1
   }
-  Sorts.sort_by_key(keys = &o.keys[0..has], ids = &o.places[0..has], room = &o.spare, room_ids = &o.spare_places) else {
+  Sorts.sort_pairs(
+    keys = &o.keys[0..has],
+    ids = &o.places[0..has],
+    scratch = &o.spare,
+    scratch_ids = &o.spare_places,
+  ) else {
     return
   }
   // Where the rows end that were seen, how many of them nobody has, and where those that stay end now.
@@ -1176,55 +1257,21 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
     set_part(&f, part, span)
     end = max(end, wrap(span.at + span.count))
   }
-  // The memory behind them stays with the list, which soon grows there again. [give_back] has it go.
+  // The memory behind them stays with the list, which soon grows there again.
   list.truncate(end)
 }
 
-/// Gives the memory that the lists of code of [m] have beyond what they hold back to the system, if [m] is the
-/// [Code.holder]. That is for when a pass is over, as the next one takes some of it again. It ends every view of the
-/// code of [m], and of any copy of it.
-export positional fn give_back(c: &Code, m: &Pir.Module) {
-  if not c.holder.is(&m) { return }
-  shorten(&c, &m.steps)
-  shorten(&c, &m.values)
-  shorten(&c, &m.regions)
-  shorten(&c, &m.operands)
-  shorten(&c, &m.numbers)
-  shorten(&c, &m.distances)
-  shorten(&c, &m.fillers)
-  shorten(&c, &m.names)
-}
-
-positional fn shorten(c: &Code, list: &Lists.List(T)) where T in zeroed {
-  let stays = Growable.shrink_room(block = list.memory, count = list.count, from = &c.rows.from)
-  list = Lists.List(memory = stays, count = u32(min(list.count, length(stays))))
-}
-
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
-/// changed it, but for [Code.aside]. It does so if [now] says so, and else once there are a quarter more steps than the
-/// last time. No view of the code of [m] is good behind it.
+/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view of
+/// the code of [m] is good behind it.
 ///
 /// The rows that stay move where they lie if [m] is the [Code.holder]. Any other module can be a copy that shares them
 /// with one that is still read. So it waits for [now], gets copies of those that stay, and is the holder from then on.
 export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
   let is_holder = c.holder.is(&m)
   if not now and (not is_holder or m.steps.count < c.full) { return }
-  if c.aside.count == 0 {
-    c.tidy_rows(&m, m.functions.used(), is_holder)
-  } else {
-    // Those of the module and those aside, which may share rows.
-    let all: &[Pir.Function] = c.room.zeros(u64(m.functions.count) + c.aside.count)
-    if c.room.short { return }
-    let own = m.functions.used()
-    let aside = c.aside.used()
-    for k in 0..length(own) { all[k] = own[k] else { break } }
-    for k in 0..length(aside) { all[length(own) + k] = aside[k] else { break } }
-    c.tidy_rows(&m, &all, is_holder)
-    for k in 0..length(own) { own[k] = all[k] else { break } }
-    for k in 0..length(aside) { aside[k] = all[length(own) + k] else { break } }
-  }
-  // With more than one of some functions there is less room to spare.
-  c.full = sat(m.steps.count + m.steps.count / (if c.aside.count == 0 then 4 else 10))
+  c.tidy_rows(&m, m.functions.used(), is_holder)
+  c.full = m.steps.count + m.steps.count / 4
 }
 
 positional fn tidy_rows(c: &Code, m: &Pir.Module, functions: &[Pir.Function], is_holder: bool) {

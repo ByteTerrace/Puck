@@ -1,0 +1,49 @@
+module Refused
+
+enum Found { there(T) gone } where T in any
+struct Stored { answer: Found(T) } where T in any
+struct Text { bytes: [u8] }
+enum Kept { held(I) } where I in id
+enum Start { value(T) } where T in zeroed
+enum Count { item(u32 in 0..N) } where N in 1..=64
+enum Unused { nothing } where T in any  // says T040
+enum Unnamed { item(U) } where T in any  // says N001
+enum Loop { next(Found(Loop(T))) } where T in any  // says N006 "It has no finite size"
+
+fn view(x: Found([u8])) { let _ = x }  // says T026
+fn nested(x: Stored([u8])) { let _ = x }  // says T026
+fn equal(a: Found(Text)) -> bool { return a == .gone }  // says T026
+fn digest(a: Found(float32)) -> u64 { return hash(a) }  // says T026
+fn no_id(x: Kept(u32)) { let _ = x }  // says T011
+fn past(x: Count(65)) { let _ = x }  // says R015
+fn no_type(x: Found) { let _ = x }  // says T040
+fn missing_type() -> u64 { return size(Found(Found)) }  // says T040
+fn too_few(x: Count(0)) { let _ = x }  // says R015
+fn wrong_id(x: u32) { let _ = Kept.held(x) }  // says T011
+fn inferred_view(x: [u8]) { let _ = Found.there(x) }  // says T026
+fn no_hint() { let _ = Found.there(5) }  // says T041
+fn wrong_result() -> Found(u8) { return .there(300) }  // says T002
+id Key: u8
+fn no_zero(x: Start(Key)) { let _ = x }  // says T011
+fn lost() { let _ = Found.gone }  // says T041
+fn partial(x: Found(u32)) -> u32 {
+  return match x { there(y) { y } }  // says A010
+}
+struct Opaque without == { x: u32 }
+fn no_eq(a: Found(Opaque), b: Found(Opaque)) -> bool { return a == b }  // says T011
+fn no_hash(a: Found(Opaque)) -> u64 { return hash(a) }  // says T011
+enum Either { first(A) second(B) } where A in any, B in any
+fn one_open() { let _ = Either.first(1u32) }  // says T041
+enum NumFirst { index(u32 in 0..N) held(T) } where N in 1..=64, T in any
+fn num_first_view(x: NumFirst(8, [u8])) { let _ = x }  // says T026
+fn if_inferred_view(flag: bool, x: [u8]) {
+  let _ = if flag then .gone  // says T037
+      else Found.there(x)  // says T026
+}
+// says T040
+const missing_enum: [u8; 32] = layout(Found)
+
+// says T040
+const missing_record: [u8; 32] = layout(Stored)
+
+const not_a_seat: [u8; 32] = layout(Found(u16))  // says T016

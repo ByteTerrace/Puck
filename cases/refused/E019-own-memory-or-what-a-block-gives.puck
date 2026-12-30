@@ -1,0 +1,53 @@
+// A function gives memory that it took itself or what its block gives. Its caller gives the arena back and reads that.
+module OwnMemoryOrWhatABlockGives
+import Arenas
+
+fn none_of() -> [u32] { return [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn either(a: &Arenas.Arena, n: u32, do: fn() -> [u32]) -> [u32] { return if n > 0 then do() else some(a = &a) }
+fn by_choice(a: &Arenas.Arena, n: u32) -> u32 {
+  let got = either(a = &a, n = n, do = () { none_of() })
+  a.reset(0)
+  return got[0] else 0  // says E019
+}
+fn of_another(a: &Arenas.Arena, b: &Arenas.Arena, n: u32) -> u32 {
+  let got = either(a = &a, n = n, do = () { some(a = &b) })
+  a.reset(0)
+  return got[0] else 0  // says E019
+}
+
+// Taken ahead of the block.
+fn ahead(a: &Arenas.Arena, n: u32, do: fn() -> [u32]) -> [u32] {
+  let own = some(a = &a)
+  let its = do()
+  return if n > 0 then its else own
+}
+fn taken_ahead(a: &Arenas.Arena, n: u32) -> u32 {
+  let got = ahead(a = &a, n = n, do = () { none_of() })
+  a.reset(0)
+  return got[0] else 0  // says E019
+}
+
+// Taken behind it.
+fn behind(a: &Arenas.Arena, n: u32, do: fn() -> [u32]) -> [u32] {
+  let its = do()
+  return if n > 0 then its else some(a = &a)
+}
+fn taken_behind(a: &Arenas.Arena, n: u32) -> u32 {
+  let got = behind(a = &a, n = n, do = () { none_of() })
+  a.reset(0)
+  return got[0] else 0  // says E019
+}
+
+// Without a turn it gives its own.
+fn in_turns(a: &Arenas.Arena, n: u32, do: fn() -> [u32]) -> [u32] {
+  var v = some(a = &a)
+  for _ in 0..n { v = do() }
+  return v
+}
+fn without_a_turn(a: &Arenas.Arena, n: u32) -> u32 {
+  let got = in_turns(a = &a, n = n, do = () { none_of() })
+  a.reset(0)
+  return got[0] else 0  // says E019
+}

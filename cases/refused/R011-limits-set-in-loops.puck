@@ -81,7 +81,7 @@ fn within(all: [u8; 8], n: u32) -> u32 {
   var there: u32 = 0
   var sum: u32 = 0
   for turn in 0..10 {
-    sum = min(sum + all[there], 100000) // says R011
+    sum = min(sum + all[there], 100000)  // says R011
     if turn % 2 == 0 { at = 3 }
     let was = at
     at = 0

@@ -25,14 +25,63 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
 | `pool<T, N>` (state format only) | [§3](#3-pools-handles-generations) | `max(8, a)` |
 | `handle<pool>` (state format only) | 16 (`u32 index`, `u32 generation`, `u64 number`) | 8 |
-| enum with payloads or optional value `T?` (state only) | below | below |
+| [`id`](lang.md#ids) (state only) | 1, 2 or 4: the number from 1 | the same |
+| optional value `T?` of one number with a bit pattern to spare (state only) | that of `T` | that of `T` |
+| enum with payloads or any other optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
 
-For enums with payloads and optional values, store the one-byte tag at offset 0. Let `a` and
+`T?` is one number of the kind and width of `T`, and a value is stored as itself, where `T` is one number with a bit
+pattern to spare. `none` is 0 where 0 is no value of `T`, and else a pattern that the width alone fixes:
+
+| `T` | `none` is 0 | else `none` is | `T?` keeps a tag |
+|---|---|---|---|
+| whole number with a range, without a sign | the range leaves out 0 | all bits set | the range holds 0 and reaches the greatest number of the width |
+| whole number with a range, with a sign | the range leaves out 0 | the least number of the width | the range holds 0 and reaches that number |
+| payload-free enum | no variant, live or retired, has the number 0 | all bits set if it is numbered by an unsigned type, the least number if by a signed one | a variant has or had 0 and one has or had that number |
+| `bool` | never | all bits set (`false` 0, `true` 1) | never |
+| [`id`](lang.md#ids) | always | | never |
+
+A reader of a descriptor works `none` out from the kind, the width and the bounds or the numbers of the variants alone.
+The pattern does not depend on the ends of a range, so widening a range copies each stored byte, a range whose end is
+known only when the code runs has the pattern too, and an enum can get variants. An enum without payloads is numbered
+by its underlying type. [Measures](../src/std/contracts/measures.puck) says these from the bits of the ends. A stored
+number is the pattern or a value of `T` (`LAY10`).
+
+**Spare patterns.** A whole number with a range, a `bool`, a payload-free enum and a declared id have a counted run of
+patterns that are none of their values, claimed in one order: 0 if it is no value, then from the width's extreme (all
+bits set without a sign, the least number with one) towards the other end, up to the first number that is a value, and
+past 0 where that was claimed first. Each `?` claims the next one. So `none` of `T?` is the first pattern of the table,
+and [`T??`](lang.md#failure) is that same number, whose outer `none` is the second pattern and whose `some(none)` is the
+first, and so on while there is one:
+
+| Type | `none` | `some(none)` | A value |
+|---|---|---|---|
+| `bool??` (1 byte) | `0xFE` | `0xFF` | 0 `false`, 1 `true` |
+| `(u32 in 1..=9)??` (4 bytes) | `0xFFFFFFFF` | 0 | itself |
+| `(i8 in -5..=5)??` (1 byte) | `0x81` (-127) | `0x80` (-128) | itself |
+
+The second pattern is not always fixed by the width: a range that comes to hold 0 moves both.
+
+Every other `T` keeps a tag, and so does a secret, since whether it is there is public and its number is not: a whole
+number without a range, a fixed-point or floating-point number, a number of 256 bits, a vector, a struct, a flag set, an
+enum with payloads, a `T?` that has a tag or that has no pattern left, and the numbers that the table says.
+
+**Fresh memory holds the start value of its type.** A type *starts as zeros* if all bytes zero are what a member that
+was never given a value begins with. A `T?` of one number whose `none` is not 0 does not, and neither does what holds
+one: a struct, an array, an enum in its variant numbered 0. Zeros are still a value of it (`false`, 0, the variant
+numbered 0), so the compiler writes `none` wherever it gives fresh memory: in the default image of a descriptor, in
+pool member and variant starts, in `alloc`, `resize` and `stack`. Where nothing of the compiler can write, such a type is refused
+([reference](lang.md#failure)). A type whose `none` is 0 starts as zeros, so "zeros are `none`" holds for it, and for
+each `T?` with a tag.
+
+For an enum that takes types or numbers, first fill each payload with the arguments of this instance. For example,
+`enum Found { there(T) gone } where T in any` takes two bytes as `Found(u8)` and eight as `Found(u32)`.
+For enums with payloads and optional values that keep a tag, store the one-byte tag at offset 0. Let `a` and
 `s` be the largest alignment and largest size among the payloads.
 Reserve `s` bytes at `round(1, a)`. For an end offset up to 8, size and
 alignment are the smallest power of two covering it. Otherwise align
-to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
+to `max(8, a)` and round the size up to that alignment. Zero unused bytes. Behind the tag of a `none` all bytes are
+unused, also those of a member that is a `T?` of one number whose `none` is not 0, so one value has one form.
 
 ## 3. Pools, handles, generations
 
@@ -71,7 +120,7 @@ removed range (`nullh`) so they cannot revive on regrowth.
 
 ```
 off  size  field
-0    8     magic 50 55 43 4B 4C 41 59 02 ("PUCKLAY", version 2; LAY02)
+0    8     magic 50 55 43 4B 4C 41 59 05 ("PUCKLAY", version 5; LAY02)
 8    4     rule: 1 state, 2 gpu
 12   4     size of the block
 16   4     alignment of the block
@@ -97,6 +146,9 @@ Each type record begins with `u8 kind` and three zero bytes except for kinds 26 
   in offset order. Require `plus + Σ(value(at) × times) ≤ 0` (`LAY10`).
   Use raw steps for fixed point. With no facts use kind 18.
 - `20` `handle`: `str pool` (its field), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
+- `30` [id](lang.md#ids): `u32 element`, `str name`. The element is `u8`, `u16` or `u32` with a range from 1 to the
+  greatest number of the id type (`LAY04`), and `name` is `Module.Name`. The id takes the size and alignment of its
+  element, and no number outside that range is one (`LAY10`). `T?` of it is one number with `none` as 0.
 - `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
   `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers
   count from zero in declaration order as `u8`.
@@ -116,7 +168,10 @@ forms 2 and 3 only:
 
 `bare` lists aliases in `was` whose payloads are discarded (`LAY06`).
 Even without payloads, any bare alias requires form 2.
-Form 3 has exactly `none` (no payload) and `some` (T).
+Form 3 has exactly `none` (no payload) and `some` (T). Its size and alignment are those of §2 for `T?`, which follow
+from the record of `T`. Where that is one number, the element is read for nothing but to be `u8`.
+
+A descriptor of another version is refused (`LAY02`). No state is converted from one.
 
 Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
 Flatten nested arrays. If all elements are identical, nonzero and number at least two,
@@ -166,6 +221,11 @@ Zero padding, gaps, free slots and unused occupancy bits at tick boundaries.
 Derive [migration steps](plan.md#7-migration-programs) by matching module
 instances, state fields and members by key or `was`.
 
+An edit that no derived step can carry out is refused. `LAY07` says that what a save can hold is no longer found by
+its key: a field, variant or flag or its earlier key, or a script's `wait`. `LAY08` says that it is found and its
+value cannot be derived. Either is told where the world seats the module, or at the export for answer rows, with the
+way to the value. A field that the world's source declares is shown too.
+
 - Copy unchanged values even when moved. Missing
   fields take defaults from the first plan that adds them to that save.
   Report dropped blocks and field paths once. Retire removed keys unless reused or in `_world` (`LAY07`). Refuse a new function export beside a removed one
@@ -181,6 +241,9 @@ instances, state fields and members by key or `was`.
 - Widen integers through 256 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
+- An id is carried only into an id of the same name, whose range holds the old one, and whose element is the same or
+  wider. Every other change of an id, to or from a number too, requires an authored migration (`LAY08`), also for local
+  play: a number held into a range would name another row. `none` of an `Id?` stays `none`.
 - Migrate only live members, starting from the new defaults. A new part
   that excludes zero needs a default. Handles follow pool renames.
 - A pool inside the member of another keeps its members only as they are.
@@ -194,6 +257,14 @@ instances, state fields and members by key or `was`.
   local play, which reports discarded rows.
 - From T to `T?`, initialize `some` and migrate into its payload.
   The reverse requires an authored migration (`LAY08`).
+- A `T?` can be [one number](#2-sizes-and-alignment) before an edit, after it or both, and its `none` can change with
+  the edit, as when a range comes to hold 0 or an enum gets the variant numbered 0. `none` stays `none` and every value
+  stays the number that it is: the value is copied, widened where the width grows, or the new pattern of `none` is
+  written where the old one said it (`some_or` of the [program](plan.md#7-migration-programs)). The payload follows the
+  rules above for `T`, so a range that does not hold the old one requires an authored migration (`LAY08`), and local
+  play clamps the values and leaves `none` as it is. A new member of a `T?` begins with its `none`.
+- A `T??` that is one number is copied where each `?` keeps its pattern and the number inside can hold what it held.
+  Every other edit into it, out of it or of it, also from `T?` to `T??`, requires an authored migration (`LAY08`).
 - Match live and retired variants by key or alias, ignoring numbers.
   Several may map to one. A missing variant gives `LAY07`. Initialize
   the new payload, then migrate the old one recursively unless its key
@@ -224,12 +295,14 @@ instances, state fields and members by key or `was`.
 
 At genesis, restore and migration, check every lane against its bounds
 (`LAY10`), including commands and samples on replay (`INP14`).
-Seats must accept all zeros.
+Seats must start as zeros (§2).
 
 - A `bool` is 0 or 1. `fixed64` and `fixed32` exclude `MIN`, `unit64`
   admits all bits and `snorm16` excludes −32768.
 - A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
+- A `T?` of one number (§2) is the pattern of its `none`, or a value that `T` admits.
+- An id is a number from 1 to the greatest of its type.
 - A bit that an array does not use can be 1, since code can write it. No restore is refused for it.
 - Enforce §7’s zeros, including padding inside live slots and the four bytes
   between the generations of a pool and its number where `N` is odd.

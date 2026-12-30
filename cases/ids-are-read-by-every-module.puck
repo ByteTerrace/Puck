@@ -1,0 +1,24 @@
+/// Every module reads the number of an id, also one that the declaration does not name and also where the id type is
+/// left open. It is the number that `rank` gives. Making an id from a number stays with the module of the type.
+// puckc check prints "All checks passed"
+module Numbers
+
+/// A number that this module hands out as an id. It names no other module behind `with`.
+export id Value: u32 in 1..=8
+
+/// Makes the id with the number [of], for the modules that cannot.
+export fn made(of: u32) -> Value? { return Value.named(number = of) }
+
+module Readers
+import Numbers
+
+fn number_of(one: I) -> u32 where I in id { return one.number }
+
+// A function for several types that reads through another.
+fn twice(one: I) -> u64 where I in id { return u64(number_of(one = one)) * 2 }
+
+example {
+  let three = Numbers.made(of = 3) else { return false }
+  three.number == 3 and number_of(one = three) == 3 and twice(one = three) == 6
+  u64(three.number) == rank(three)
+}

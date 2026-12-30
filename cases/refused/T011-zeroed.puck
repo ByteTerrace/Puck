@@ -5,6 +5,6 @@ import Lists
 import Memory
 struct Lot { count: u32 in 1..=9 = 1 }
 fn keep(lots: &Lists.List(Lot), lot: Lot, from: &Memory.Source) -> bool {
-  // says T011 placeholder "all-zero bytes are a value"
+  // says T011 placeholder "`T` allows all zero bytes but `Lot` does not"
   return Growable.push(to = &lots, item = lot, from = &from)
 }

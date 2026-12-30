@@ -7,9 +7,195 @@ import Cpu
 import Faults
 import Gates
 import Pages
+import StopWords
 import Texts
 import Utf16
 import Uuids
+
+// The numbers of the Windows API, by the names that its headers give them.
+
+// Standard handles and console modes.
+const std_input_handle: u32 = 0xFFFFFFF6
+const std_output_handle: u32 = 0xFFFFFFF5
+const std_error_handle: u32 = 0xFFFFFFF4
+const enable_processed_output = 1
+const enable_virtual_terminal_processing = 4
+const console_signs = enable_processed_output | enable_virtual_terminal_processing
+const mb_iconhand = 0x10
+// Access, sharing and how a file is opened.
+const generic_read = 0x80000000
+const generic_write = 0x40000000
+const delete_access = 0x10000                    // DELETE
+const synchronize = 0x100000
+const file_append_data = 4
+const file_read_attributes = 0x80
+const file_write_attributes = 0x100
+const append_access = synchronize | file_read_attributes | file_append_data
+const file_share_read = 1
+const file_share_write = 2
+const file_share_delete = 4
+const share_all = file_share_read | file_share_write | file_share_delete
+const create_new = 1
+const open_existing = 3
+const open_always = 4
+const file_attribute_directory = 0x10
+const file_attribute_normal = 0x80
+const file_attribute_reparse_point = 0x400
+const linked_folder = file_attribute_reparse_point | file_attribute_directory
+const invalid_file_attributes = 0xFFFFFFFF
+const file_flag_write_through = 0x80000000
+const file_begin = 0
+const file_rename_info = 3                       // FileRenameInfo
+const get_file_ex_info_standard = 0
+const dacl_security_information = 4
+const sddl_revision_1 = 1
+const handle_flag_inherit = 1
+const is_name_surrogate = 0x20000000             // The bit of a reparse tag that IsReparseTagNameSurrogate reads.
+// Errors.
+const error_invalid_function = 1
+const error_file_not_found = 2
+const error_path_not_found = 3
+const error_access_denied = 5
+const error_no_more_files = 18
+const error_sharing_violation = 32
+const error_lock_violation = 33
+const error_not_supported = 50
+const error_invalid_name = 123
+const error_already_exists = 183
+const error_directory_not_supported = 336
+const error_no_unicode_translation = 1113
+const error_timeout = 1460
+const wsaewouldblock = 10035
+const trust_e_provider_unknown = 0x800B0001
+const trust_e_subject_form_unknown = 0x800B0003
+const trust_e_nosignature: u32 = 0x800B0100
+// Memory and libraries.
+const mem_commit = 0x1000
+const mem_reserve = 0x2000
+const mem_decommit = 0x4000
+const mem_release = 0x8000
+const page_noaccess = 1
+const page_readonly = 2
+const page_readwrite = 4
+const page_execute_read = 0x20
+const page_guard = 0x100
+const guarded = page_readwrite | page_guard
+const load_library_search_system32 = 0x800
+// Threads, processes and waits.
+const infinite = 0xFFFFFFFF
+const wait_object_0 = 0
+const stack_size_param_is_a_reservation = 0x10000
+const thread_suspend_resume = 2
+const thread_get_context = 8
+const thread_set_context = 0x10
+const stop_access = thread_suspend_resume | thread_get_context | thread_set_context
+const process_terminate = 1
+const event_modify_state = 2
+const startf_usestdhandles = 0x100
+const sem_failcriticalerrors = 1
+const sem_nogpfaulterrorbox = 2
+const process_power_throttling = 4               // ProcessPowerThrottling
+const process_power_throttling_current_version = 1
+const process_power_throttling_ignore_timer_resolution = 4
+const relation_processor_core: u32 = 0           // [Shared.threads] are those of one core.
+const maximum_proc_per_group = 64
+const high_priority_class = 0x80
+const thread_priority_highest = 2
+const bcrypt_use_system_preferred_rng = 2
+// Exceptions, the context of a thread, console events and window messages.
+const context_amd64 = 0x100000
+const context_control = context_amd64 | 1
+const context_xstate = context_amd64 | 0x40
+const exception_continue_execution: i32 = -1
+const exception_continue_search: i32 = 0
+const exception_noncontinuable = 1
+const exception_write_fault = 1
+const ctrl_break_event = 1
+const wm_close = 0x10
+const wm_endsession = 0x16
+// Signatures (wintrust.h).
+const wtd_ui_none = 2
+const wtd_choice_file = 1
+const wtd_stateaction_verify = 1
+const wtd_stateaction_close = 2
+const wtd_revocation_check_none = 0x10
+const wtd_cache_only_url_retrieval = 0x1000
+// Winsock.
+const winsock_version = 0x0202                   // MAKEWORD(2, 2)
+const af_inet = 2
+const sock_stream = 1
+const sock_dgram = 2
+const ipproto_tcp = 6
+const ipproto_udp = 17
+const sol_socket = 0xFFFF
+const so_error = 0x1007
+const tcp_nodelay = 1
+const sd_send = 1
+const fionbio = 0x8004667E
+const pollwrnorm = 0x10
+const pollrdnorm = 0x100
+const pollrdband = 0x200
+
+// The sizes of what Windows reads or writes, and where their members lie, in bytes.
+const security_attributes_bytes = 24
+const security_descriptor_at = 8
+const attribute_data_bytes = 40                  // WIN32_FILE_ATTRIBUTE_DATA, rounded up
+const write_time_low_at = 20
+const write_time_high_at = 24
+const size_high_at = 28
+const size_low_at = 32
+const rename_name_at = 20                        // FILE_RENAME_INFO.FileName
+const sockaddr_in_bytes = 16
+const wsadata_bytes = 512                        // WSADATA and more
+const pollfd_bytes = 16
+const pollfd_events_at = 8
+const startupinfo_bytes = 104
+const startup_flags_at = 60
+const startup_input_at = 80
+const startup_output_at = 88
+const startup_error_at = 96
+const process_information_bytes = 24
+const process_thread_at = 8
+const process_id_at = 16
+const memory_information_bytes = 48              // MEMORY_BASIC_INFORMATION
+const allocation_base_at = 8
+const power_throttling_bytes = 12
+const msg_bytes = 48
+const exception_address_at = 16
+const exception_information_at = 32
+const exception_data_address_at = 40
+const wintrust_file_info_bytes = 32
+const wintrust_file_path_at = 8
+const wintrust_data_bytes = 88
+const wintrust_ui_at = 24
+const wintrust_union_at = 32
+const wintrust_file_at = 40
+const wintrust_action_at = 48
+const wintrust_flags_at = 72
+const core_row_bytes = 48                        // A row for a core of one group.
+const row_size_at = 4
+const efficiency_class_at = 9
+const group_mask_at = 32
+
+/// The room of a buffer for a path, with its NUL, in bytes of UTF-8 or units of UTF-16.
+export const path_room = 1024
+const name_units = 256                           // A short name: of a variable or of a library.
+const variable_units = 32768                     // The value of a variable, with its NUL.
+const most_at_once = 1048576                     // The most bytes that one call moves.
+const most_datagram = 65535
+const set_value_units = 1024                     // The value that [set_variable] takes, with its NUL.
+const argument_room = 4096                       // The bytes of an argument of a command line, with its NUL.
+const reparse_tag = 2                            // The place in [FoundFile.sizes] of the tag of a reparse point.
+const thread_name_bytes = 15
+const backlog = 128                              // The connections that can wait at a listener.
+const watcher_stack = 65536
+const session_stack = 262144
+const unix_epoch_filetime = 116444736000000000   // 1970 as a FILETIME.
+const filetime_per_second = 10000000
+const ns_per_second = 1000000000
+const exit_code_unknown = 0xFFFFFFFF             // What [run_program] gives where Windows does not tell the code.
+const line_full = longest_line - 2               // [quote] returns it where no more fits.
+const quit_event: [u8] = "Local\\puck-quit-"
 
 foreign win64 "kernel32.dll" {
   fn GetStdHandle(which: u32) -> ptr
@@ -35,8 +221,11 @@ foreign win64 "kernel32.dll" {
   fn GetFileAttributesExW(path: ptr, level: i32, information: ptr) -> i32
   fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
   fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+  fn GetFullPathNameW(path: ptr, size: u32, whole: ptr, name: ptr) -> u32
   fn SetCurrentDirectoryW(path: ptr) -> i32
   fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
+  fn GetEnvironmentStringsW() -> ptr
+  fn FreeEnvironmentStringsW(block: ptr) -> i32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
   fn RemoveDirectoryW(path: ptr) -> i32
   fn GetLastError() -> u32
@@ -93,6 +282,7 @@ foreign win64 "kernel32.dll" {
   fn TerminateProcess(process: ptr, code: u32) -> i32
   fn SetConsoleCtrlHandler(handler: ptr, add: i32) -> i32
   fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
+  fn ExitProcess(code: u32)
   fn GetCurrentThread() -> ptr
   fn GetCurrentProcessorNumber() -> u32
   fn SetThreadDescription(thread: ptr, name: ptr) -> i32
@@ -142,8 +332,13 @@ export const suffix = ".exe"
 /// The bytes of a deep stack, for a thread that goes over programs of any size.
 export const deep_stack: u64 = 256 << 20
 
-/// The longest path that it takes, without the NUL behind it.
-export const longest_path: u64 = 259
+/// The longest path that it takes, without the NUL behind it: what [path_room] holds with its NUL, less the six units
+/// that the front of the extended form of a path on a share adds ([framed]).
+export const longest_path: u64 = path_room - 1 - 6
+
+// Windows takes a path of more units than this only in its extended form: `CreateDirectoryW` stops before `MAX_PATH`
+// by the twelve of a short name, sooner than the other calls.
+const most_plain: u32 = 247
 
 /// What [last_error] says of a path that is too long.
 export const too_long: u32 = 206
@@ -156,25 +351,80 @@ positional fn wide(text: ptr, to: &[u16]) -> ptr {
   return address(to)
 }
 
-/// Converts a UTF-8 path to UTF-16 replacing `/` with `\\` (required by extended paths). Returns unit count including
-/// NUL, or 0 and says that it is no path ([last_error]).
-export positional fn path_units(text: ptr, to: &[u16; 1024]) -> u32 in 0..=1024 {
+/// Converts a UTF-8 path to the UTF-16 that a call for a file takes, with `\\` for `/`. A path that is longer than
+/// Windows takes as it stands, counted whole from the folder that the process works in, is written whole and in the
+/// extended form, `\\?\`, so that no call has a limit below [longest_path]. Returns the count of units with the NUL, or
+/// 0 and says why it is no path ([last_error]).
+export positional fn path_units(text: ptr, to: &[u16; path_room]) -> u32 in 0..=path_room {
   if wide(text, &to) == null {
-    SetLastError(code = if Bytes.c_string_length(text = text, limit = 1024) >= 1024 then too_long else 123)
+    SetLastError(
+      code = if Bytes.c_string_length(text = text, limit = path_room) >= path_room then too_long
+          else error_invalid_name,
+    )
     return 0
   }
-  for i in 0..1024 {
+  for i in 0..path_room {
     if to[i] == '/' { to[i] = '\\' }
-    if to[i] == '\0' { return i + 1 }
+    if to[i] == '\0' { return lengthened(&to, i + 1) }
   }
   return 0
 }
 
-// Converts UTF-16 with a NUL among its first 1,024 units to UTF-8 with a NUL, and returns it without the NUL. Returns
-// `none` if it is ill formed or [to] too short.
+// Leaves the path of [to], with [count] units, as it is where Windows takes it so, and else writes it whole in the
+// extended form. Returns the count of units of what [to] holds then, or 0 with [last_error] set.
+positional fn lengthened(to: &[u16; path_room], count: u32 in 0..=path_room) -> u32 in 0..=path_room {
+  let whole = stack([u16; path_room])
+  // It also takes `.` and `..` out, which the extended form would take for names.
+  let units = GetFullPathNameW(path = address(to), size = path_room, whole = address(whole), name = null)
+  if units == 0 { return 0 }
+  if units <= most_plain { return count }
+  let framed = if units < path_room then framed(whole[0..units], &to) else 0
+  if framed == 0 { SetLastError(code = too_long) }
+  return framed
+}
+
+// Writes the whole path [whole] to [to] in the extended form, with a NUL behind it: `\\?\` in front, or `\\?\UNC\` in
+// the place of the two `\` of a share. One that has such a front stays as it is. Returns the count of units with the
+// NUL, or 0 where [to] has no room.
+positional fn framed(whole: [u16], to: &[u16; path_room]) -> u32 in 0..=path_room {
+  let is_share = (whole[0] else 0) == '\\' and (whole[1] else 0) == '\\'
+  let has_front = is_share and ((whole[2] else 0) == '?' or (whole[2] else 0) == '.')
+  let front: [u8] = if has_front then "" else if is_share then "\\\\?\\UNC\\" else "\\\\?\\"
+  let skip: u64 = if is_share and not has_front then 2 else 0
+  var at: u32 = 0
+  for byte in front {
+    to[at] = byte else { return 0 }
+    at = sat(at + 1)
+  }
+  for i in skip..length(whole) bound greatest(u32) {
+    to[at] = whole[i] else { return 0 }
+    at = sat(at + 1)
+  }
+  to[at] = '\0' else { return 0 }
+  return if at < path_room then at + 1 else 0
+}
+
+// Whether [framed] makes [made] of the path [whole], both of bytes below 128.
+fn is_framed(whole: [u8], made: [u8]) -> bool {
+  let units = stack([u16; 64])
+  for i in 0..64 { units[i] = whole[i] else 0 }
+  let to = stack([u16; path_room])
+  let count = framed(units[0..min(length(whole), 64)], &to)
+  return count == length(made) + 1 and all(for i in 0..length(made) { (to[i] else 0) == made[i] })
+}
+
+example {
+  is_framed(whole = "C:\\a\\b", made = "\\\\?\\C:\\a\\b")
+  is_framed(whole = "\\\\s\\t\\a", made = "\\\\?\\UNC\\s\\t\\a")
+  is_framed(whole = "\\\\?\\C:\\a", made = "\\\\?\\C:\\a")
+  is_framed(whole = "\\\\.\\NUL", made = "\\\\.\\NUL")
+}
+
+// Converts UTF-16 with a NUL among its first [path_room] units to UTF-8 with a NUL, and returns it without the NUL.
+// Returns `none` if it is ill formed or [to] too short.
 positional fn narrow(units: ptr, to: &[u8]) -> [u8]? {
   var n: u32 = 0
-  while load(u16, units + n * 2) != '\0' bound 1023 else { return none } { n += 1 }
+  while load(u16, units + n * 2) != '\0' bound path_room - 1 else { return none } { n += 1 }
   let text = Utf16.to_utf8(units = view_from_pointer([u16], units, n), to = &to) else { return none }
   to[length(text)] = '\0' else { return none }
   return text
@@ -183,8 +433,8 @@ positional fn narrow(units: ptr, to: &[u8]) -> [u8]? {
 fn write_all(handle: ptr, bytes: [u8]) -> bool {
   let written = stack(8)
   var rest = bytes
-  while length(rest) > 0 bound 4294967295 {
-    let part = u32(min(length(rest), 1048576))
+  while length(rest) > 0 bound greatest(u32) {
+    let part = u32(min(length(rest), most_at_once))
     if WriteFile(file = handle, bytes = address(rest), count = part, written = written, overlapped = null) == 0
         or load(u32, written) == 0 {
       return false
@@ -194,28 +444,31 @@ fn write_all(handle: ptr, bytes: [u8]) -> bool {
   return true
 }
 
-const standard_output: u32 = 0xFFFFFFF5
-const standard_error: u32 = 0xFFFFFFF4
+// The most bytes of text that the console takes in one part, and the units that hold such a part.
+const console_part = 1000
+const console_units = 1024
+
+// The units of the text in the message box of [report].
+const message_units = 4096
 
 /// Writes [text] to standard output. Returns `false` if the write fails.
-export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_output), bytes = text) }
+export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = std_output_handle), bytes = text) }
 
 /// Returns the file that this process reads as its standard input, or `0` if it has none.
-export fn input() -> u64 { return u64(GetStdHandle(which = 0xFFFFFFF6)) }
+export fn input() -> u64 { return u64(GetStdHandle(which = std_input_handle)) }
 
 /// Shows [text] on the terminal that standard output goes to, with the colors that it has by the signs of ECMA-48.
 /// Returns `false` if that is no terminal or takes no such signs, and nothing was written.
 export fn show(text: [u8]) -> bool {
-  let console = GetStdHandle(which = standard_output)
+  let console = GetStdHandle(which = std_output_handle)
   let was = stack([0u32])
   if GetConsoleMode(console = console, mode = address(was)) == 0 { return false }
-  // ENABLE_PROCESSED_OUTPUT and ENABLE_VIRTUAL_TERMINAL_PROCESSING.
-  if SetConsoleMode(console = console, mode = was[0] | 5) == 0 { return false }
-  let units = stack([u16; 1024])
+  if SetConsoleMode(console = console, mode = was[0] | console_signs) == 0 { return false }
+  let units = stack([u16; console_units])
   var rest = text
   while length(rest) > 0 bound greatest(u32) {
     // A part ends where a character does. Bytes that are no UTF-8 end the text.
-    var count = min(length(rest), 1000)
+    var count = min(length(rest), console_part)
     while count > 1 and count < length(rest) bound 4 { if rest[count] & 0xC0 != 0x80 { break } count -= 1 }
     let part = Utf16.from_utf8(text = rest[0..count], to = &units) else { break }
     let _ = WriteConsoleW(
@@ -236,32 +489,38 @@ foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) 
 fn user32(name: ptr) -> ptr { return symbol(library = "user32.dll", name = name) }
 
 /// Writes [text] to standard error.
-export fn warn(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_error), bytes = text) }
+export fn warn(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = std_error_handle), bytes = text) }
 
 /// Reports [text] to standard output, falling back to a Win32 message box when no console output is available.
 export fn report(text: [u8]) {
   if out(text = text) { return }
   let show = user32(name = "MessageBoxW")
   if show == null { return }
-  let shown = stack([u16; 4096])
-  let _ = Utf16.from_utf8(text = text, to = &shown[0..4095])       // Of a longer text, as much as fits.
-  message_box(at = show, owner = null, text = address(shown), caption = wide("Puck", stack([u16; 8])), style = 16)
+  let shown = stack([u16; message_units])
+  let _ = Utf16.from_utf8(text = text, to = &shown[0..message_units - 1])  // Of a longer text, as much as fits.
+  message_box(
+    at = show,
+    owner = null,
+    text = address(shown),
+    caption = wide("Puck", stack([u16; 8])),
+    style = mb_iconhand,
+  )
 }
 
-// Opens path with Win32 disposition: 1 CREATE_NEW, 3 OPEN_EXISTING, 4 OPEN_ALWAYS. Returns 0 on failure.
+// Opens path with one of the dispositions of Win32. Returns 0 on failure.
 fn opened(path: ptr, access: u32, share: u32, disposition: u32) -> u64 {
   return opened_with(
     path = path,
     access = access,
     share = share,
     disposition = disposition,
-    flags = 0x80,
+    flags = file_attribute_normal,
     security = null,
   )
 }
 
 fn opened_with(path: ptr, access: u32, share: u32, disposition: u32, flags: u32, security: ptr) -> u64 {
-  let name = stack([u16; 1024])
+  let name = stack([u16; path_room])
   if path_units(path, name) == 0 { return 0 }
   let file = u64(CreateFileW(
     path = address(name),
@@ -280,16 +539,24 @@ fn opened_with(path: ptr, access: u32, share: u32, disposition: u32, flags: u32,
 // Windows denies the access to a directory where it wants a file, as it does for a file that somebody has open. This has
 // [last_error] tell the two apart, so that nobody waits for a directory ([in_use]).
 fn tell_directory(name: ptr) {
-  if GetLastError() != 5 { return }
+  if GetLastError() != error_access_denied { return }
   let attributes = GetFileAttributesW(path = name)
-  SetLastError(code = if attributes != 0xFFFFFFFF and attributes & 0x10 != 0 then 336 else 5)
+  SetLastError(
+    code = if attributes != invalid_file_attributes and attributes & file_attribute_directory != 0
+        then error_directory_not_supported
+        else error_access_denied,
+  )
 }
 
 /// Opens an existing file for reading, sharing read, write, and delete access. Returns `0` on failure.
-export fn open_read(path: ptr) -> u64 { return opened(path = path, access = 0x80000000, share = 7, disposition = 3) }
+export fn open_read(path: ptr) -> u64 {
+  return opened(path = path, access = generic_read, share = share_all, disposition = open_existing)
+}
 
 /// Creates a new file exclusively for writing (`CREATE_NEW`). Returns `0` if it already exists or fails.
-export fn open_new(path: ptr) -> u64 { return opened(path = path, access = 0x40000000, share = 0, disposition = 1) }
+export fn open_new(path: ptr) -> u64 {
+  return opened(path = path, access = generic_write, share = 0, disposition = create_new)
+}
 
 foreign win64 {
   fn read_rights(text: ptr, revision: u32, descriptor: ptr, bytes: ptr) -> i32
@@ -303,20 +570,28 @@ export fn open_private(path: ptr) -> u64 {
   let frees = symbol(library = "kernel32.dll", name = "LocalFree")
   if reads == null or frees == null { return 0 }
   // SECURITY_ATTRIBUTES whose list has the system and the owner of the file, and takes nothing from the folder.
-  let security = stack(24)
-  store(u32, security, 24)
+  let security = stack(security_attributes_bytes)
+  store(u32, security, security_attributes_bytes)
   let rights = wide("D:P(A;;FA;;;SY)(A;;FA;;;OW)", stack([u16; 64]))
-  if read_rights(at = reads, text = rights, revision = 1, descriptor = security + 8, bytes = null) == 0 { return 0 }
+  if read_rights(
+    at = reads,
+    text = rights,
+    revision = sddl_revision_1,
+    descriptor = security + security_descriptor_at,
+    bytes = null,
+  ) == 0 {
+    return 0
+  }
   let file = opened_with(
     path = path,
-    access = 0x40000000,
+    access = generic_write,
     share = 0,
-    disposition = 1,
-    flags = 0x80,
+    disposition = create_new,
+    flags = file_attribute_normal,
     security = security,
   )
   let refused = GetLastError()
-  let _ = free_rights(at = frees, descriptor = load(ptr, security + 8))
+  let _ = free_rights(at = frees, descriptor = load(ptr, security + security_descriptor_at))
   SetLastError(code = refused)
   return file
 }
@@ -331,17 +606,17 @@ const rights_bytes: u32 = 65536
 export fn open_like(path: ptr, like: ptr) -> u64 {
   let reads = symbol(library = "advapi32.dll", name = "GetFileSecurityW")
   if reads == null { return 0 }
-  let name = stack([u16; 1024])
+  let name = stack([u16; path_room])
   if path_units(like, name) == 0 { return 0 }
   // SECURITY_ATTRIBUTES with DACL_SECURITY_INFORMATION of the other file.
-  let security = stack(24)
+  let security = stack(security_attributes_bytes)
   let rights = stack(rights_bytes)
-  store(u32, security, 24)
-  store(ptr, security + 8, rights)
+  store(u32, security, security_attributes_bytes)
+  store(ptr, security + security_descriptor_at, rights)
   let is_told = read_rights_of(
     at = reads,
     path = address(name),
-    asked = 4,
+    asked = dacl_security_information,
     to = rights,
     room = rights_bytes,
     needed = stack(8),
@@ -349,23 +624,35 @@ export fn open_like(path: ptr, like: ptr) -> u64 {
   if not is_told {
     // Where nothing is there, or the disk has no rights, as FAT, there are none to take over.
     let code = GetLastError()
-    return if absent() or code == 1 or code == 50 then open_new(path = path) else 0
+    return if absent() or code == error_invalid_function or code == error_not_supported then open_new(path = path)
+        else 0
   }
-  return opened_with(path = path, access = 0x40000000, share = 0, disposition = 1, flags = 0x80, security = security)
+  return opened_with(
+    path = path,
+    access = generic_write,
+    share = 0,
+    disposition = create_new,
+    flags = file_attribute_normal,
+    security = security,
+  )
 }
 
 /// Opens or creates a file for appending, sharing read, write, and delete access. Returns `0` on failure.
 export fn open_append(path: ptr) -> u64 {
-  return opened(path = path, access = 0x100084, share = 7, disposition = 4)      // SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_APPEND_DATA.
+  return opened(path = path, access = append_access, share = share_all, disposition = open_always)
 }
 
 /// Opens or creates a file for in-place read/write while allowing concurrent readers, writers, and deletes. Returns `0`
 /// on failure.
-export fn open_over(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 7, disposition = 4) }
+export fn open_over(path: ptr) -> u64 {
+  return opened(path = path, access = generic_read | generic_write, share = share_all, disposition = open_always)
+}
 
 /// Opens or creates a file with an exclusive lock released automatically on close or exit. On `0`, [in_use] reports
 /// whether another process holds the file.
-export fn lock_file(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 0, disposition = 4) }
+export fn lock_file(path: ptr) -> u64 {
+  return opened(path = path, access = generic_read | generic_write, share = 0, disposition = open_always)
+}
 
 /// Calls [lock_file] and sets `made[0]` to `true` only if this call created the file.
 export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
@@ -376,7 +663,9 @@ export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
 
 /// Opens or creates a file with a shared lock (mutually exclusive with [lock_file]). Returns `0` on failure; [in_use]
 /// then reports contention.
-export fn share_file(path: ptr) -> u64 { return opened(path = path, access = 0x80000000, share = 1, disposition = 4) }
+export fn share_file(path: ptr) -> u64 {
+  return opened(path = path, access = generic_read, share = file_share_read, disposition = open_always)
+}
 
 /// Returns the file size in bytes, or `none` if the query fails.
 export fn file_size(file: u64) -> u64? {
@@ -387,31 +676,35 @@ export fn file_size(file: u64) -> u64? {
 /// Returns when the file at [path] was written or [mark]ed last, in seconds since the Unix epoch, or `none` if there is
 /// none.
 export fn marked(path: ptr) -> u64? {
-  let name = stack([u16; 1024])
+  let name = stack([u16; path_room])
   if path_units(path, name) == 0 { return none }
-  let told = stack(40)
-  if GetFileAttributesExW(path = address(name), level = 0, information = told) == 0 { return none }
+  let told = stack(attribute_data_bytes)
+  if GetFileAttributesExW(path = address(name), level = get_file_ex_info_standard, information = told) == 0 {
+    return none
+  }
   // The time of the last write, in two halves.
-  let time = (u64(load(u32, told + 24)) << 32) | u64(load(u32, told + 20))
-  return sat(time - 116444736000000000) / 10000000
+  let time = (u64(load(u32, told + write_time_high_at)) << 32) | u64(load(u32, told + write_time_low_at))
+  return sat(time - unix_epoch_filetime) / filetime_per_second
 }
 
 /// Tells the versions of the file or folder at [path] apart: when it was written last, in the finest steps that the
 /// system has, and in the low 64 bits its size. It is `none` if there is none.
 export fn version(path: ptr) -> u128? {
-  let name = stack([u16; 1024])
+  let name = stack([u16; path_room])
   if path_units(path, name) == 0 { return none }
-  let told = stack(40)
-  if GetFileAttributesExW(path = address(name), level = 0, information = told) == 0 { return none }
+  let told = stack(attribute_data_bytes)
+  if GetFileAttributesExW(path = address(name), level = get_file_ex_info_standard, information = told) == 0 {
+    return none
+  }
   // The halves of the time and of the size, the high one of the size first.
-  let time = (u64(load(u32, told + 24)) << 32) | u64(load(u32, told + 20))
-  let bytes = (u64(load(u32, told + 28)) << 32) | u64(load(u32, told + 32))
+  let time = (u64(load(u32, told + write_time_high_at)) << 32) | u64(load(u32, told + write_time_low_at))
+  let bytes = (u64(load(u32, told + size_high_at)) << 32) | u64(load(u32, told + size_low_at))
   return (u128(time) << 64) | u128(bytes)
 }
 
 /// Has the file at [path] count as written now. Its bytes stay.
 export fn mark(path: ptr) {
-  let file = opened(path = path, access = 0x100, share = 7, disposition = 3)      // FILE_WRITE_ATTRIBUTES
+  let file = opened(path = path, access = file_write_attributes, share = share_all, disposition = open_existing)
   if file == 0 { return }
   let time = stack(8)
   GetSystemTimeAsFileTime(time = time)
@@ -422,7 +715,7 @@ export fn mark(path: ptr) {
 /// Reads up to `min(length(to), 1048576)` bytes from [file]. Returns `0` at EOF or `none` on error.
 export fn read(file: u64, to: &[u8]) -> u64? {
   let got = stack(8)
-  let room = u32(min(length(to), 1048576))
+  let room = u32(min(length(to), most_at_once))
   if ReadFile(file = ptr(file), bytes = address(to), count = room, read = got, overlapped = null) == 0 { return none }
   return u64(load(u32, got))
 }
@@ -437,11 +730,11 @@ export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 
 /// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
 export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
-  return SetFilePointerEx(handle = ptr(file), distance = i64(at), place = null, from = 0) != 0
+  return SetFilePointerEx(handle = ptr(file), distance = i64(at), place = null, from = file_begin) != 0
 }
 
 // FILE_RENAME_INFO.
-struct Renaming { replaces: u8 folder: ptr bytes: u32 name: [u16; 1024] }
+struct Renaming { replaces: u8 folder: ptr bytes: u32 name: [u16; path_room] }
 
 /// Returns `true` if a file is on the disk once [rename] put it in its place.
 export fn flushes_moves() -> bool { return true }
@@ -462,10 +755,10 @@ positional fn moved(from: ptr, to: ptr, flushes: bool) -> bool {
   // that dies before the flush.
   let file = opened_with(
     path = from,
-    access = if flushes then 0x40010000 else 0x10000,  // GENERIC_WRITE | DELETE, or DELETE
-    share = 7,
-    disposition = 3,
-    flags = if flushes then 0x80000080 else 0x80,  // FILE_FLAG_WRITE_THROUGH
+    access = if flushes then generic_write | delete_access else delete_access,
+    share = share_all,
+    disposition = open_existing,
+    flags = if flushes then file_flag_write_through | file_attribute_normal else file_attribute_normal,
     security = null,
   )
   if file == 0 { return false }
@@ -474,7 +767,12 @@ positional fn moved(from: ptr, to: ptr, flushes: bool) -> bool {
   let bytes = path_units(to, info.name) * 2
   info.bytes = wrap(bytes - 2)
   let durable = bytes > 0
-      and SetFileInformationByHandle(file = ptr(file), kind = 3, information = address(info), size = 20 + bytes) != 0
+      and SetFileInformationByHandle(
+        file = ptr(file),
+        kind = file_rename_info,
+        information = address(info),
+        size = rename_name_at + bytes,
+      ) != 0
       and (not flushes or sync(file = file))
   if not durable { tell_directory(name = address(info.name)) }
   let code = GetLastError()
@@ -486,13 +784,13 @@ positional fn moved(from: ptr, to: ptr, flushes: bool) -> bool {
 /// Returns `true` if the last error was a sharing, lock, or access violation (`32`, `33`, or `5`).
 export fn in_use() -> bool {
   let code = GetLastError()
-  return code == 32 or code == 33 or code == 5
+  return code == error_sharing_violation or code == error_lock_violation or code == error_access_denied
 }
 
 /// Returns `true` if the last error was file or path not found (`2` or `3`).
 export fn absent() -> bool {
   let code = GetLastError()
-  return code == 2 or code == 3
+  return code == error_file_not_found or code == error_path_not_found
 }
 
 /// Returns `true` on Windows because [rename] flushes durability directly.
@@ -509,7 +807,7 @@ export fn no_locks() -> bool { return false }
 
 // Calls [does] with [path] in UTF-16, or returns false if it is no path.
 fn at_path(path: ptr, does: fn(name: ptr) -> i32) -> bool {
-  let name = stack([u16; 1024])
+  let name = stack([u16; path_room])
   return path_units(path, name) != 0 and does(name = address(name)) != 0
 }
 
@@ -525,25 +823,27 @@ struct FoundFile { attributes: u32 times: [u32; 6] sizes: [u32; 4] name: [u16; 2
 enum Entry { file directory link }
 
 positional fn sort_of(found: &FoundFile) -> Entry {
-  if found.attributes & 0x10 == 0 { return .file }
+  if found.attributes & file_attribute_directory == 0 { return .file }
   // A junction, a mounted disk and a symbolic link have a tag that says that their name stands for another one
   // (IsReparseTagNameSurrogate). A folder of a cloud drive has a tag without that, and is a directory like others.
-  return if found.attributes & 0x400 != 0 and found.sizes[2] & 0x20000000 != 0 then .link else .directory
+  return if found.attributes & file_attribute_reparse_point != 0 and found.sizes[reparse_tag] & is_name_surrogate != 0
+      then .link
+      else .directory
 }
 
 // Calls [does] with the name of each entry in [path] and what it is. Returns `false` if the names could not all be read,
 // and [last_error] then says why. A directory that is not there has none.
 fn each_entry(path: ptr, does: fn(name: ptr, sort: Entry)) -> bool {
-  let name = stack([u8; 1024])
-  let n = Bytes.c_string_length(text = path, limit = 1024)
+  let name = stack([u8; path_room])
+  let n = Bytes.c_string_length(text = path, limit = path_room)
   // Half a path leads to another directory, and none at all to the root of the disk.
-  if n == 0 or n > 1021 {
-    SetLastError(code = if n == 0 then 123 else too_long)
+  if n == 0 or n > path_room - 3 {
+    SetLastError(code = if n == 0 then error_invalid_name else too_long)
     return false
   }
   Bytes.copy(to = address(name), from = path, count = n)
   let _ = Bytes.append_c_string(to = address(name), at = n, text = "/*")
-  let pattern = stack([u16; 1024])
+  let pattern = stack([u16; path_room])
   if path_units(address(name), pattern) == 0 { return false }
   let found = stack(FoundFile)
   let search = FindFirstFileW(pattern = address(pattern), found = address(found))
@@ -560,8 +860,8 @@ fn each_entry(path: ptr, does: fn(name: ptr, sort: Entry)) -> bool {
   }
   let code = GetLastError()
   FindClose(search = search)
-  let is_whole = code == 18      // ERROR_NO_MORE_FILES
-  SetLastError(code = if is_whole and not is_told then 1113 else code)      // ERROR_NO_UNICODE_TRANSLATION
+  let is_whole = code == error_no_more_files
+  SetLastError(code = if is_whole and not is_told then error_no_unicode_translation else code)
   return is_whole and is_told
 }
 
@@ -593,11 +893,11 @@ export fn each_link(path: ptr, given: ptr, visit: ptr) -> bool {
 
 /// Whether [path] itself is what [each_link] gives. Returns `none` if Windows does not say.
 export fn is_link(path: ptr) -> bool? {
-  let name = stack([u16; 1024])
+  let name = stack([u16; path_room])
   if path_units(path, name) == 0 { return none }
   let attributes = GetFileAttributesW(path = address(name))
-  if attributes == 0xFFFFFFFF { return if absent() then false else none }
-  if attributes & 0x410 != 0x410 { return false }
+  if attributes == invalid_file_attributes { return if absent() then false else none }
+  if attributes & linked_folder != linked_folder { return false }
   // Only a search tells the tag.
   let found = stack(FoundFile)
   let search = FindFirstFileW(pattern = address(name), found = address(found))
@@ -608,38 +908,75 @@ export fn is_link(path: ptr) -> bool? {
 
 /// Whether [path] is a directory.
 export fn is_directory(path: ptr) -> bool {
-  let name = stack([u16; 1024])
+  let name = stack([u16; path_room])
   if path_units(path, name) == 0 { return false }
   let attributes = GetFileAttributesW(path = address(name))
-  return attributes != 0xFFFFFFFF and attributes & 0x10 != 0
+  return attributes != invalid_file_attributes and attributes & file_attribute_directory != 0
 }
 
 /// Writes the directory that this process works in to [to], with a NUL behind it and `/` between its parts. Returns it
 /// without the NUL, or `none` if it is too long.
-export fn working_directory(to: &[u8; 1024]) -> [u8]? {
-  let name = stack([u16; 1024])
-  let units = GetCurrentDirectoryW(size = 1024, path = address(name))
-  if units == 0 or units >= 1024 { return none }
-  for i in 0..1024 { if name[i] == '\\' { name[i] = '/' } }
+export fn working_directory(to: &[u8; path_room]) -> [u8]? {
+  let name = stack([u16; path_room])
+  let units = GetCurrentDirectoryW(size = path_room, path = address(name))
+  if units == 0 or units >= path_room { return none }
+  for i in 0..path_room { if name[i] == '\\' { name[i] = '/' } }
   return narrow(address(name), &to)
 }
 
 /// Has this process, and those that it starts from now on, work in the directory at [path]. Returns `false` if there is
 /// none.
 export fn work_in(path: ptr) -> bool {
-  let name = stack([u16; 1024])
+  let name = stack([u16; path_room])
   return path_units(path, name) != 0 and SetCurrentDirectoryW(path = address(name)) != 0
 }
 
 /// Writes the environment variable [name] to [to] and returns it, or `none` if there is none or [to] is too short. No
 /// variable has more than 32,767 units of UTF-16.
 export fn variable(name: ptr, to: &[u8]) -> [u8]? {
-  let wanted = stack([u16; 256])
+  let wanted = stack([u16; name_units])
   if wide(name, wanted) == null { return none }
-  let value = stack([u16; 32768])
-  let units = GetEnvironmentVariableW(name = address(wanted), value = address(value), size = 32768)
-  if units == 0 or units >= 32768 { return none }
+  let value = stack([u16; variable_units])
+  let units = GetEnvironmentVariableW(name = address(wanted), value = address(value), size = variable_units)
+  if units == 0 or units >= variable_units { return none }
   return Utf16.to_utf8(units = value[0..units], to = &to)
+}
+
+/// Writes to [to] the name of the variable number [nth], from 0 on, among those of the process whose names begin with
+/// [front], and returns it, or `none` behind the last. Windows takes a name in any case, so this does too. No value is
+/// read. [start] says where Linux has the variables, and nothing here.
+export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? {
+  let block = GetEnvironmentStringsW()
+  if block == null { return none }
+  // Each is `name=value` with a NUL behind it, and a NUL more ends the block.
+  var at = block
+  var left = nth
+  var found: u64 = 0
+  let units = stack([u16; name_units])
+  while load(u16, at) != 0 unbounded {
+    var n: u32 = 0
+    var is_name = true
+    while load(u16, at) != 0 unbounded {
+      let c = load(u16, at)
+      if c == '=' { is_name = false }
+      if is_name and n < name_units {
+        units[n] = c
+        n += 1
+      }
+      at += 2
+    }
+    at += 2
+    let name = Utf16.to_utf8(units = units[0..min(n, name_units)], to = &to) else { continue }
+    if not Texts.is_same_word(a = name[0..length(front)] else "", b = front) { continue }
+    if left == 0 {
+      found = length(name)
+      break
+    }
+    left = sat(left - 1)
+  }
+  let _ = FreeEnvironmentStringsW(block = block)
+  if found == 0 { return none }
+  return to[0..min(found, length(to))]
 }
 
 /// Has [to] take memory from this system.
@@ -657,21 +994,23 @@ export fn create_dir(path: ptr) -> bool {
 export fn remove_dir(path: ptr) -> bool { return at_path(path = path, does = (name) { RemoveDirectoryW(path = name) }) }
 
 /// Creates directory [path], returning `true` if created or already existing (`ERROR_ALREADY_EXISTS = 183`).
-export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or GetLastError() == 183 }
+export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or GetLastError() == error_already_exists }
 
 /// Allocates zeroed read-write pages via [VirtualAlloc]. Returns null on failure.
-export fn reserve(bytes: u64) -> ptr { return VirtualAlloc(address = null, size = bytes, kind = 0x3000, protect = 4) }
+export fn reserve(bytes: u64) -> ptr {
+  return VirtualAlloc(address = null, size = bytes, kind = mem_commit | mem_reserve, protect = page_readwrite)
+}
 
 /// Changes page protection to read-execute (`PAGE_EXECUTE_READ`) or read-only (`PAGE_READONLY`), never both writable
 /// and executable. Flushes the instruction cache when executable. Returns `false` on failure.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
-  let protection: u32 = if executable then 0x20 else 2
+  let protection: u32 = if executable then page_execute_read else page_readonly
   return VirtualProtect(address = at, size = bytes, protect = protection, previous = stack(8)) != 0
       and (not executable or FlushInstructionCache(process = GetCurrentProcess(), address = at, size = bytes) != 0)
 }
 
 /// Releases memory previously returned by [reserve] or [reserve_space].
-export fn release(at: ptr) { let _ = VirtualFree(address = at, size = 0, kind = 0x8000) }
+export fn release(at: ptr) { let _ = VirtualFree(address = at, size = 0, kind = mem_release) }
 
 /// Registers [count] x64 unwind table rows for mapped code at [base]. Returns `true` when [count] is `0`, or `false` if
 /// registration fails.
@@ -684,19 +1023,19 @@ export fn remove_unwind(rows: ptr) -> bool { return RtlDeleteFunctionTable(rows 
 
 /// Reserves uncommitted virtual address space for use with [commit_pages]. Returns null on failure.
 export fn reserve_space(bytes: u64) -> ptr {
-  return VirtualAlloc(address = null, size = bytes, kind = 0x2000, protect = 1)
+  return VirtualAlloc(address = null, size = bytes, kind = mem_reserve, protect = page_noaccess)
 }
 
 /// Commits zeroed read-write pages inside a reserved address range. Returns `false` on failure.
 export fn commit_pages(at: ptr, bytes: u64) -> bool {
-  return VirtualAlloc(address = at, size = bytes, kind = 0x1000, protect = 4) != null
+  return VirtualAlloc(address = at, size = bytes, kind = mem_commit, protect = page_readwrite) != null
 }
 
 /// Decommits pages inside a reserved range, discarding their contents while keeping the reservation. If Windows
 /// refuses, it clears them.
 export fn decommit_pages(at: ptr, bytes: u64) {
   // At the base of a reservation Windows takes a size of zero for all of it.
-  if bytes == 0 or VirtualFree(address = at, size = bytes, kind = 0x4000) != 0 { return }
+  if bytes == 0 or VirtualFree(address = at, size = bytes, kind = mem_decommit) != 0 { return }
   // They may hold code, which cannot be written until they are committed again.
   if commit_pages(at = at, bytes = bytes) { Bytes.fill(to = at, value = 0, count = bytes) }
 }
@@ -705,7 +1044,7 @@ cell network                              // u32: Winsock has started
 
 fn begin_network() -> bool {
   if load(u32, address(network)) == 0 {
-    if WSAStartup(version = 0x0202, data = stack(512)) != 0 { return false }
+    if WSAStartup(version = winsock_version, data = stack(wsadata_bytes)) != 0 { return false }
     store(u32, address(network), 1)
   }
   return true
@@ -714,48 +1053,56 @@ fn begin_network() -> bool {
 /// Opens a TCP socket whose calls never wait. Returns `0` on failure.
 export fn open_socket() -> u64 {
   if not begin_network() { return 0 }
-  let s = socket(family = 2, kind = 1, protocol = 6)
+  let s = socket(family = af_inet, kind = sock_stream, protocol = ipproto_tcp)
   if s == greatest(u64) { return 0 }
   let yes = stack(8)
   store(u32, yes, 1)
-  if ioctlsocket(s = s, command = 0x8004667E, value = yes) == 0 { return s }        // FIONBIO
+  if ioctlsocket(s = s, command = fionbio, value = yes) == 0 { return s }
   closesocket(s = s)
   return 0
 }
 
 /// Connects [s] to the IPv4 address at [to]. Returns `false` on failure, or while the connection is under way
 /// ([unfinished]).
-export fn connect(s: u64, to: ptr) -> bool { return winsock_connect(s = s, address = to, length = 16) == 0 }
+export fn connect(s: u64, to: ptr) -> bool {
+  return winsock_connect(s = s, address = to, length = sockaddr_in_bytes) == 0
+}
 
 /// Returns `true` if the last call on a socket would have had to wait (`WSAEWOULDBLOCK`).
-export fn unfinished() -> bool { return WSAGetLastError() == 10035 }
+export fn unfinished() -> bool { return WSAGetLastError() == wsaewouldblock }
 
 /// Returns `true` if the connection of [s] that was under way stands (`SO_ERROR`).
 export fn connected(s: u64) -> bool {
   let failed = stack(8)
   let length = stack(8)
   store(u32, length, 4)
-  return getsockopt(s = s, level = 0xFFFF, name = 0x1007, value = failed, length = length) == 0
+  return getsockopt(s = s, level = sol_socket, name = so_error, value = failed, length = length) == 0
       and load(i32, failed) == 0
 }
 
 /// Waits up to [milliseconds] until [s] can send, or else until it has something to receive. Returns whether it can, or
 /// `none` on failure.
 export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
-  let one = stack(16)
+  let one = stack(pollfd_bytes)
   store(u64, one, s)
-  store(u16, one + 8, if sends then 0x10 else 0x300)
+  store(u16, one + pollfd_events_at, if sends then pollwrnorm else pollrdnorm | pollrdband)
   let got = WSAPoll(sockets = one, count = 1, milliseconds = milliseconds)
   return if got < 0 then none else got > 0
 }
 
-// `WSAPOLLFD`, with POLLRDNORM and POLLRDBAND for what is asked.
-struct Polled { socket: u64 = 0 asked: u16 = 0x300 told: u16 = 0 }
+// `WSAPOLLFD`.
+struct Polled { socket: u64 = 0 asked: u16 = pollrdnorm | pollrdband told: u16 = 0 }
+
+// The most sockets that [poll_all] waits for.
+const most_polled = 8
 
 /// Waits up to [milliseconds] until one of [sockets] has something to receive, or a fault that the next call on it
 /// tells. Returns the bits of all that have, from the lowest one on, or `none` on failure.
-export positional fn poll_all(sockets: [u64], milliseconds: u32 in 0..=1000) -> u32? where length(sockets) <= 8 {
-  let all = stack([Polled; 8])
+export positional fn poll_all(
+  sockets: [u64],
+  milliseconds: u32 in 0..=1000,
+) -> u32? where length(sockets) <= most_polled {
+  let all = stack([Polled; most_polled])
   for i in 0..length(sockets) { all[i] = Polled(socket = sockets[i]) }
   if WSAPoll(sockets = address(all), count = u32(length(sockets)), milliseconds = milliseconds) < 0 { return none }
   return sum(for i in 0..u32(length(sockets)) where all[i].told != 0 { 1u32 << i })
@@ -763,13 +1110,13 @@ export positional fn poll_all(sockets: [u64], milliseconds: u32 in 0..=1000) -> 
 
 /// Sends the first of [bytes] that fit on socket [s], and returns how many, or a number below 1 on failure.
 export fn send(s: u64, bytes: [u8]) -> i64 {
-  return winsock_send(s = s, bytes = address(bytes), count = i32(min(length(bytes), 1048576)), flags = 0)
+  return winsock_send(s = s, bytes = address(bytes), count = i32(min(length(bytes), most_at_once)), flags = 0)
 }
 
 /// Receives available bytes into [to] (up to 1 MiB), and returns how many, or a number below 1 at the end or on
 /// failure.
 export fn receive(s: u64, to: &[u8]) -> i64 {
-  return recv(s = s, bytes = address(to), count = i32(min(length(to), 1048576)), flags = 0)
+  return recv(s = s, bytes = address(to), count = i32(min(length(to), most_at_once)), flags = 0)
 }
 
 export fn close_socket(s: u64) { closesocket(s = s) }
@@ -777,11 +1124,12 @@ export fn close_socket(s: u64) { closesocket(s = s) }
 /// Opens a UDP socket at the IPv4 address at [at], whose calls never wait. Returns `0` on failure.
 export fn open_datagrams(at: ptr) -> u64 {
   if not begin_network() { return 0 }
-  let s = socket(family = 2, kind = 2, protocol = 17)
+  let s = socket(family = af_inet, kind = sock_dgram, protocol = ipproto_udp)
   if s == greatest(u64) { return 0 }
   let yes = stack(8)
   store(u32, yes, 1)
-  if ioctlsocket(s = s, command = 0x8004667E, value = yes) == 0 and bind(s = s, address = at, length = 16) == 0 {
+  if ioctlsocket(s = s, command = fionbio, value = yes) == 0
+      and bind(s = s, address = at, length = sockaddr_in_bytes) == 0 {
     return s
   }
   closesocket(s = s)
@@ -790,26 +1138,40 @@ export fn open_datagrams(at: ptr) -> u64 {
 
 /// Sends one datagram from [s] to the IPv4 address at [to].
 export fn send_datagram(s: u64, to: ptr, bytes: [u8]) {
-  let _ = sendto(s = s, bytes = address(bytes), count = min(length(bytes), 65535), flags = 0, to = to, length = 16)
+  let _ = sendto(
+    s = s,
+    bytes = address(bytes),
+    count = min(length(bytes), most_datagram),
+    flags = 0,
+    to = to,
+    length = sockaddr_in_bytes,
+  )
 }
 
 /// Receives one datagram into [to], and writes to [from] where it came from. Returns how long it is, or a number below
 /// 0 if there is none or if an earlier one found nobody ([unfinished] tells them apart).
 export fn receive_datagram(s: u64, from: ptr, to: &[u8]) -> i64 {
   let long = stack(8)
-  store(u32, long, 16)
-  return recvfrom(s = s, bytes = address(to), count = min(length(to), 65535), flags = 0, from = from, length = long)
+  store(u32, long, sockaddr_in_bytes)
+  return recvfrom(
+    s = s,
+    bytes = address(to),
+    count = min(length(to), most_datagram),
+    flags = 0,
+    from = from,
+    length = long,
+  )
 }
 
 /// Has [s] send small pieces at once and not wait for an answer to those before (`TCP_NODELAY`).
 export fn send_at_once(s: u64) {
   let yes = stack(8)
   store(u32, yes, 1)
-  let _ = setsockopt(s = s, level = 6, name = 1, value = yes, length = 4)
+  let _ = setsockopt(s = s, level = ipproto_tcp, name = tcp_nodelay, value = yes, length = 4)
 }
 
 /// Tells the other end of [s] that nothing more comes. It can still send.
-export fn end_sending(s: u64) { let _ = shutdown(s = s, how = 1) }
+export fn end_sending(s: u64) { let _ = shutdown(s = s, how = sd_send) }
 
 /// Opens a TCP socket that others can connect to at the IPv4 address at [at], and writes to [at] which port it got.
 /// Returns `0` on failure.
@@ -817,9 +1179,9 @@ export fn listen(at: ptr) -> u64 {
   let s = open_socket()
   if s == 0 { return 0 }
   let length = stack(8)
-  store(u32, length, 16)
-  if bind(s = s, address = at, length = 16) == 0
-      and winsock_listen(s = s, waiting = 128) == 0
+  store(u32, length, sockaddr_in_bytes)
+  if bind(s = s, address = at, length = sockaddr_in_bytes) == 0
+      and winsock_listen(s = s, waiting = backlog) == 0
       and getsockname(s = s, address = at, length = length) == 0 {
     return s
   }
@@ -833,7 +1195,7 @@ export fn accept(s: u64) -> u64 {
   if one == greatest(u64) { return 0 }
   let yes = stack(8)
   store(u32, yes, 1)
-  if ioctlsocket(s = one, command = 0x8004667E, value = yes) == 0 { return one }        // FIONBIO
+  if ioctlsocket(s = one, command = fionbio, value = yes) == 0 { return one }
   closesocket(s = one)
   return 0
 }
@@ -846,7 +1208,7 @@ export fn now_ns() -> u64 {
   QueryPerformanceFrequency(frequency = frequency)
   let f = max(load(u64, frequency), 1)
   let c = load(u64, count)
-  return wrap((c / f) * 1000000000 + ((c % f) * 1000000000) / f)
+  return wrap((c / f) * ns_per_second + ((c % f) * ns_per_second) / f)
 }
 
 foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 }
@@ -854,7 +1216,14 @@ foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32
 /// Fills [to] with OS cryptographic random bytes via BCryptGenRandom. Returns `false` on failure.
 export fn random(to: &[u8]) -> bool {
   let gen = symbol(library = "bcrypt.dll", name = "BCryptGenRandom")
-  return gen != null and gen_random(at = gen, algorithm = null, bytes = address(to), count = length(to), flags = 2) == 0
+  return gen != null
+      and gen_random(
+        at = gen,
+        algorithm = null,
+        bytes = address(to),
+        count = length(to),
+        flags = bcrypt_use_system_preferred_rng,
+      ) == 0
 }
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
@@ -866,11 +1235,11 @@ export fn step_aside() { let _ = SwitchToThread() }
 /// Resolves exported symbol [name] from system library [library] (System32 only; rejects paths). Returns null on
 /// failure.
 export fn symbol(library: ptr, name: ptr) -> ptr {
-  // Reject separators and drive letters so LOAD_LIBRARY_SEARCH_SYSTEM32 (0x800) always restricts lookup to System32.
+  // Reject separators and drive letters so LOAD_LIBRARY_SEARCH_SYSTEM32 always restricts lookup to System32.
   // The libraries imported above are KnownDLLs or API sets, which Windows never loads from the program's folder.
-  let file = stack([u16; 256])
+  let file = stack([u16; name_units])
   if wide(library, file) == null or any(for c in file { c == '/' or c == '\\' or c == ':' }) { return null }
-  let opened = LoadLibraryExW(name = address(file), file = null, flags = 0x800)
+  let opened = LoadLibraryExW(name = address(file), file = null, flags = load_library_search_system32)
   return if opened == null then null else GetProcAddress(library = opened, name = name)
 }
 
@@ -957,7 +1326,7 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
     stack = stack,
     start = address(thread_start),
     parameter = block,
-    flags = 0x10000,       // STACK_SIZE_PARAM_IS_A_RESERVATION: not all of its pages take memory upfront.
+    flags = stack_size_param_is_a_reservation,     // Not all of its pages take memory upfront.
     id = null,
   )
   if created == null { return false }
@@ -969,9 +1338,9 @@ cell stopping                             // u32: a thread stops another, which 
 
 // Returns the start of the memory that was reserved together with [at], or null.
 fn reserved_with(at: ptr) -> ptr {
-  let information = stack(48)                                      // MEMORY_BASIC_INFORMATION: AllocationBase at +8
-  return if VirtualQuery(address = at, information = information, size = 48) == 0 then null
-      else load(ptr, information + 8)
+  let information = stack(memory_information_bytes)
+  return if VirtualQuery(address = at, information = information, size = memory_information_bytes) == 0 then null
+      else load(ptr, information + allocation_base_at)
 }
 
 /// Ends the call of [Faults] at [call] if it is behind the step that ended its loop and its thread is in mapped code.
@@ -982,12 +1351,11 @@ export fn stop(call: ptr) {
   let thread = atomic_add(u64, address(c.thread), 0)
   let code = reserved_with(at = c.target)
   if thread == 0 or code == null or atomic_exchange(u32, address(stopping), 1) != 0 { return }
-  // THREAD_SUSPEND_RESUME, THREAD_GET_CONTEXT and THREAD_SET_CONTEXT.
-  let handle = OpenThread(access = 0x1A, inherit = 0, thread = wrap(u32(thread)))
+  let handle = OpenThread(access = stop_access, inherit = 0, thread = wrap(u32(thread)))
   if handle != null {
-    if SuspendThread(thread = handle) != 0xFFFFFFFF {
-      let registers = stack(1232)
-      store(u32, registers + 48, 0x100001)                         // CONTEXT.ContextFlags: CONTEXT_CONTROL
+    if SuspendThread(thread = handle) != greatest(u32) {
+      let registers = stack(context_bytes)
+      store(u32, registers + context_flags_at, context_control)
       let next = registers + instruction_pointer_at
       if GetThreadContext(thread = handle, context = registers) != 0
           and reserved_with(at = load(ptr, next)) == code
@@ -1005,10 +1373,16 @@ export fn stop(call: ptr) {
 export fn steady_waits() {
   // Default Windows timer resolution is 64 Hz; disable PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION.
   timeBeginPeriod(milliseconds = 1)
+  // PROCESS_POWER_THROTTLING_STATE: the version, the mask of what it controls and, left zero, what of it is on.
   let throttling = stack(16)
-  store(u32, throttling, 1)
-  store(u32, throttling + 4, 4)
-  SetProcessInformation(process = GetCurrentProcess(), class = 4, information = throttling, size = 12)
+  store(u32, throttling, process_power_throttling_current_version)
+  store(u32, throttling + 4, process_power_throttling_ignore_timer_resolution)
+  SetProcessInformation(
+    process = GetCurrentProcess(),
+    class = process_power_throttling,
+    information = throttling,
+    size = power_throttling_bytes,
+  )
 }
 
 export enum Waited: u32 {
@@ -1023,10 +1397,10 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   if load(u32, at) != expected { return .differed }
   let compare = stack(8)
   store(u32, compare, expected)
-  let milliseconds: u32 = if timeout == greatest(u64) then 0xFFFFFFFF
-      else u32(min(sat(timeout + 999999) / 1000000, 0xFFFFFFFE))
+  let milliseconds: u32 = if timeout == greatest(u64) then infinite
+      else u32(min(sat(timeout + 999999) / 1000000, infinite - 1))
   return if WaitOnAddress(at = at, compare = compare, size = 4, milliseconds = milliseconds) != 0
-      or GetLastError() != 1460 then .woken
+      or GetLastError() != error_timeout then .woken
       else .late
 }
 
@@ -1046,7 +1420,9 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 /// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
 /// this function returns.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
-  if to != 0 and SetHandleInformation(handle = ptr(to), mask = 1, flags = 1) == 0 { return none }
+  if to != 0 and SetHandleInformation(handle = ptr(to), mask = handle_flag_inherit, flags = handle_flag_inherit) == 0 {
+    return none
+  }
   // UTF-8 command line (first 32 KiB) followed by UTF-16 conversion buffer (64 KiB).
   let line = reserve(bytes = line_bytes)
   if line == null { return none }
@@ -1056,39 +1432,42 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
 }
 
 /// The bytes that [command_line] works in.
-export const line_bytes: u64 = 32768 + 65536
+export const line_bytes: u64 = longest_line + 2 * longest_line
 
 /// Writes the command line that starts the program at [path] with [arguments], each NUL-terminated and of at most 4,095
 /// bytes, into the [line_bytes] at [line]. Returns where it lies in UTF-16, or null if it is too long.
 export fn command_line(line: ptr, path: ptr, arguments: [u8]) -> ptr {
   var at = quote(line = line, from = 0, text = path)
   var rest = arguments
-  while length(rest) > 0 and at < 32766 bound 32768 {
+  while length(rest) > 0 and at < line_full bound longest_line {
     store(u8, line + at, ' ')
     at = quote(line = line, from = at + 1, text = address(rest))
-    rest = rest[Bytes.c_string_length(text = address(rest), limit = 4096) + 1..] else { break }
+    rest = rest[Bytes.c_string_length(text = address(rest), limit = argument_room) + 1..] else { break }
   }
-  if at >= 32766 { return null }
+  if at >= line_full { return null }
   store(u8, line + at, '\0')
-  return wide(line, view_from_pointer(&[u16], line + 32768, 32767))
+  return wide(line, view_from_pointer(&[u16], line + longest_line, longest_line - 1))
 }
 
 fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
-  let application = stack([u16; 1024])
+  let application = stack([u16; path_room])
   let command = command_line(line = line, path = path, arguments = arguments)
   if command == null or path_units(path, application) == 0 { return none }
   // STARTUPINFOW with STARTF_USESTDHANDLES, then standard input, output and error.
-  let startup = stack(104)
-  store(u32, startup, 104)
-  store(u32, startup + 60, 0x100)
-  let nothing = if to == 0 then null else ptr(opened(path = "NUL", access = 0x80000000, share = 7, disposition = 3))
-  if nothing != null { let _ = SetHandleInformation(handle = nothing, mask = 1, flags = 1) }
-  store(ptr, startup + 80, if to == 0 then GetStdHandle(which = 0xFFFFFFF6) else nothing)
-  store(ptr, startup + 88, if to == 0 then GetStdHandle(which = standard_output) else ptr(to))
-  store(ptr, startup + 96, if to == 0 then GetStdHandle(which = standard_error) else ptr(to))
-  let information = stack(24)
+  let startup = stack(startupinfo_bytes)
+  store(u32, startup, startupinfo_bytes)
+  store(u32, startup + startup_flags_at, startf_usestdhandles)
+  let nothing = if to == 0 then null
+      else ptr(opened(path = "NUL", access = generic_read, share = share_all, disposition = open_existing))
+  if nothing != null {
+    let _ = SetHandleInformation(handle = nothing, mask = handle_flag_inherit, flags = handle_flag_inherit)
+  }
+  store(ptr, startup + startup_input_at, if to == 0 then GetStdHandle(which = std_input_handle) else nothing)
+  store(ptr, startup + startup_output_at, if to == 0 then GetStdHandle(which = std_output_handle) else ptr(to))
+  store(ptr, startup + startup_error_at, if to == 0 then GetStdHandle(which = std_error_handle) else ptr(to))
+  let information = stack(process_information_bytes)
   // Suppress OS crash dialogs so the launcher handles trial crashes and rollbacks silently.
-  SetErrorMode(mode = 3)
+  SetErrorMode(mode = sem_failcriticalerrors | sem_nogpfaulterrorbox)
   let is_begun = CreateProcessW(
     application = address(application),
     command = command,
@@ -1104,13 +1483,13 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32
   if nothing != null { CloseHandle(handle = nothing) }
   if not is_begun { return none }
   let process = load(ptr, information)
-  if started != null { atomic_exchange(u32, started, load(u32, information + 16)) }
-  let _ = WaitForSingleObject(handle = process, milliseconds = 0xFFFFFFFF)
+  if started != null { atomic_exchange(u32, started, load(u32, information + process_id_at)) }
+  let _ = WaitForSingleObject(handle = process, milliseconds = infinite)
   let code = stack(8)
   let told = GetExitCodeProcess(process = process, code = code) != 0
   CloseHandle(handle = process)
-  CloseHandle(handle = load(ptr, information + 8))
-  return if told then load(u32, code) else 0xFFFFFFFF
+  CloseHandle(handle = load(ptr, information + process_thread_at))
+  return if told then load(u32, code) else exit_code_unknown
 }
 
 /// How a program that this one starts learns that this one has ended, however it ended ([follow_owner]).
@@ -1125,8 +1504,10 @@ export fn bond() -> Bond? {
   let ends = stack(16)
   if CreatePipe(reader = ends, writer = ends + 8, security = null, size = 0) == 0 { return none }
   let made = Bond(given = load(u64, ends), kept = load(u64, ends + 8))
-  // HANDLE_FLAG_INHERIT: programs that this one starts inherit the end for reading, and only that.
-  if SetHandleInformation(handle = ptr(made.given), mask = 1, flags = 1) != 0 { return made }
+  // Programs that this one starts inherit the end for reading, and only that.
+  if SetHandleInformation(handle = ptr(made.given), mask = handle_flag_inherit, flags = handle_flag_inherit) != 0 {
+    return made
+  }
   close(file = made.given)
   close(file = made.kept)
   return none
@@ -1138,17 +1519,17 @@ export fn own_process() -> u32 { return GetCurrentProcessId() }
 /// Has this process, and those that it starts from now on, see the environment variable [name] as [value]. Both end
 /// with a NUL.
 export fn set_variable(name: ptr, value: ptr) -> bool {
-  let key = wide(name, stack([u16; 256]))
-  let text = wide(value, stack([u16; 1024]))
+  let key = wide(name, stack([u16; name_units]))
+  let text = wide(value, stack([u16; set_value_units]))
   return key != null and text != null and SetEnvironmentVariableW(name = key, value = text) != 0
 }
 
 /// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if it does not listen.
 export fn ask_end(process: u32) -> bool {
   let name = stack(Texts.Writer(to = stack([u8; 64])))
-  name.write("Local\\puck-quit-")
+  name.write(quit_event)
   name.write_number(process)
-  let event = OpenEventW(access = 2, inherit = 0, name = wide(address(name.to), stack([u16; 64])))
+  let event = OpenEventW(access = event_modify_state, inherit = 0, name = wide(address(name.to), stack([u16; 64])))
   if event == null { return false }
   let asked = SetEvent(event = event) != 0
   CloseHandle(handle = event)
@@ -1157,7 +1538,7 @@ export fn ask_end(process: u32) -> bool {
 
 /// Ends a process of this user at once. It saves nothing.
 export fn end_process(process: u32) {
-  let handle = OpenProcess(access = 1, inherit = 0, process = process)
+  let handle = OpenProcess(access = process_terminate, inherit = 0, process = process)
   if handle == null { return }
   let _ = TerminateProcess(process = handle, code = 1)
   CloseHandle(handle = handle)
@@ -1165,15 +1546,15 @@ export fn end_process(process: u32) {
 
 // Double backslashes before a quote (including the closing one), then escape each literal quote.
 fn quote(line: ptr, from: u64, text: ptr) -> u64 {
-  let n = Bytes.c_string_length(text = text, limit = 4096)
-  if n == 4096 or from > 32765 or from + 2 * n + 2 >= 32766 { return 32766 }
+  let n = Bytes.c_string_length(text = text, limit = argument_room)
+  if n == argument_room or from > line_full - 1 or from + 2 * n + 2 >= line_full { return line_full }
   store(u8, line + from, '"')
   var at = from + 1
   var slashes: u64 = 0
-  for i in 0..=n bound 4097 {
+  for i in 0..=n bound argument_room + 1 {
     let c = load(u8, text + i)
     let more = if c == '"' then wrap(slashes + 1) else if c == '\0' then slashes else 0
-    for j in 0..more bound 4097 {
+    for j in 0..more bound argument_room + 1 {
       store(u8, line + at, '\\')
       at += 1
     }
@@ -1186,10 +1567,10 @@ fn quote(line: ptr, from: u64, text: ptr) -> u64 {
 
 /// Writes the NUL-terminated UTF-8 path of the running executable into [to] and returns its slice without the NUL, or
 /// returns `none` on failure or overflow.
-export fn own_path(to: &[u8; 1024]) -> [u8]? {
-  let units = stack([u16; 1024])
-  let n = GetModuleFileNameW(module = null, path = address(units), size = 1024)
-  if n == 0 or n >= 1024 { return none }
+export fn own_path(to: &[u8; path_room]) -> [u8]? {
+  let units = stack([u16; path_room])
+  let n = GetModuleFileNameW(module = null, path = address(units), size = path_room)
+  if n == 0 or n >= path_room { return none }
   return narrow(address(units), &to)
 }
 
@@ -1197,27 +1578,27 @@ foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2 policy GUID for embedded Authenticode signatures.
 const generic_verify: [u32; 4] = [for i in 0..4 { Uuids.guid("00aac56b-cd44-11d0-8cc2-00c04fc295ee", i) }]
-const unsigned: u32 = 0x800B0100
 
-// Checks Authenticode signature offline (no UI, no revocation checks). Returns 0 if trusted, or for example [unsigned].
+// Checks Authenticode signature offline (no UI, no revocation checks). Returns 0 if trusted, or for example
+// [trust_e_nosignature].
 fn signature_of(path: ptr) -> u32 {
   let verify = symbol(library = "wintrust.dll", name = "WinVerifyTrust")
-  if verify == null { return 0x800B0001 }                       // TRUST_E_PROVIDER_UNKNOWN
-  let name = stack([u16; 1024])
-  if path_units(path, name) == 0 { return 0x800B0003 }
-  let file = stack(32)                                            // WINTRUST_FILE_INFO.
-  store(u64, file, 32)
-  store(ptr, file + 8, address(name))
-  let data = stack(88)                                            // WINTRUST_DATA.
-  store(u32, data, 88)
-  store(u32, data + 24, 2)                                        // WTD_UI_NONE
-  store(u32, data + 32, 1)                                        // WTD_CHOICE_FILE
-  store(ptr, data + 40, file)
-  store(u32, data + 48, 1)                                        // WTD_STATEACTION_VERIFY
-  store(u32, data + 72, 0x1010)                                   // WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE
+  if verify == null { return trust_e_provider_unknown }
+  let name = stack([u16; path_room])
+  if path_units(path, name) == 0 { return trust_e_subject_form_unknown }
+  let file = stack(wintrust_file_info_bytes)                      // WINTRUST_FILE_INFO.
+  store(u64, file, wintrust_file_info_bytes)
+  store(ptr, file + wintrust_file_path_at, address(name))
+  let data = stack(wintrust_data_bytes)                           // WINTRUST_DATA.
+  store(u32, data, wintrust_data_bytes)
+  store(u32, data + wintrust_ui_at, wtd_ui_none)
+  store(u32, data + wintrust_union_at, wtd_choice_file)
+  store(ptr, data + wintrust_file_at, file)
+  store(u32, data + wintrust_action_at, wtd_stateaction_verify)
+  store(u32, data + wintrust_flags_at, wtd_cache_only_url_retrieval | wtd_revocation_check_none)
   let nobody = null - 1                                           // INVALID_HANDLE_VALUE
   let status = win_verify_trust(at = verify, window = nobody, action = address(generic_verify), data = data)
-  store(u32, data + 48, 2)                                        // WTD_STATEACTION_CLOSE
+  store(u32, data + wintrust_action_at, wtd_stateaction_close)
   let _ = win_verify_trust(at = verify, window = nobody, action = address(generic_verify), data = data)
   return status
 }
@@ -1225,9 +1606,9 @@ fn signature_of(path: ptr) -> u32 {
 /// Returns `none` if [path] matches the host's offline WinVerifyTrust status, or the status code if rejected. Unsigned
 /// hosts (`0x800B0100`) permit any successor; see `spec/release.md` §5.
 export fn unfit_to_follow(path: ptr) -> u32? {
-  let own = own_path(to = stack([u8; 1024])) else { return 0x800B0003 }               // TRUST_E_SUBJECT_FORM_UNKNOWN
+  let own = own_path(to = stack([u8; path_room])) else { return trust_e_subject_form_unknown }
   let mine = signature_of(path = address(own))
-  if mine == unsigned { return none }
+  if mine == trust_e_nosignature { return none }
   let its = signature_of(path = path)
   return if its == mine then none else its
 }
@@ -1242,15 +1623,15 @@ export fn make_executable(path: ptr) -> bool { return true }
 export fn unix_seconds() -> u64 {
   let time = stack(8)
   GetSystemTimeAsFileTime(time = time)
-  return sat(load(u64, time) - 116444736000000000) / 10000000
+  return sat(load(u64, time) - unix_epoch_filetime) / filetime_per_second
 }
 
 // SYSTEM_LOGICAL_PROCESSOR_INFORMATION: a core, a cache, a memory node or a socket, and the hardware threads that share
 // it.
 struct Shared { threads: u64 relation: u32 more: [u64; 2] }
 
-// RelationProcessorCore: [Shared.threads] are those of one core.
-const is_core: u32 = 0
+// The most rows that one core has: itself, three caches, a node and a socket.
+const rows_per_thread = 6
 
 /// Returns the cores that this process may use, at least 1. Threads of one core count once.
 export fn cores() -> u32 in 1.. {
@@ -1258,12 +1639,15 @@ export fn cores() -> u32 in 1.. {
   let _ = GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8)
   let own = load(u64, masks)
   // Windows gives at most 64 threads here, those of one group: each has a core, three caches, a node and a socket.
-  let rows = stack([Shared; 64 * 6])
+  let rows = stack([Shared; maximum_proc_per_group * rows_per_thread])
   let bytes = stack(4)
   store(u32, bytes, u32(size(rows)))
   if GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0 { return max(popcount(own), 1) }
   let used = rows[0..load(u32, bytes) / u32(size(Shared))] else { return max(popcount(own), 1) }
-  return max(count(for i in 0..length(used) where used[i].relation == is_core and used[i].threads & own != 0), 1)
+  return max(
+    count(for i in 0..length(used) where used[i].relation == relation_processor_core and used[i].threads & own != 0),
+    1,
+  )
 }
 
 /// Returns the hardware threads that this process may use, at least 1: two for each core of most processors.
@@ -1275,13 +1659,17 @@ export fn threads() -> u32 in 1.. {
 
 /// Returns the first hardware thread of the core of [thread], or [thread] where Windows does not say.
 export fn first_beside(thread: u32) -> u32 {
-  let rows = stack([Shared; 64 * 6])
+  let rows = stack([Shared; maximum_proc_per_group * rows_per_thread])
   let bytes = stack(4)
   store(u32, bytes, u32(size(rows)))
-  if thread >= 64 or GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0 { return thread }
+  if thread >= maximum_proc_per_group or GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0 {
+    return thread
+  }
   let used = rows[0..load(u32, bytes) / u32(size(Shared))] else { return thread }
   for i in 0..length(used) {
-    if used[i].relation == is_core and (used[i].threads >> thread) & 1 == 1 { return u32(tzcnt(used[i].threads)) }
+    if used[i].relation == relation_processor_core and (used[i].threads >> thread) & 1 == 1 {
+      return u32(tzcnt(used[i].threads))
+    }
   }
   return thread
 }
@@ -1298,8 +1686,8 @@ export fn thread_id() -> u64 { return GetCurrentThreadId() }
 /// Gives the calling thread a [name] of up to 15 bytes of ASCII, by which a debugger and `puckc profile` tell it from
 /// the others.
 export fn name_thread(name: [u8]) {
-  let units = stack([u16; 16])
-  for i in 0..15 { units[i] = name[i] else 0 }
+  let units = stack([u16; thread_name_bytes + 1])
+  for i in 0..thread_name_bytes { units[i] = name[i] else 0 }
   let _ = SetThreadDescription(thread = GetCurrentThread(), name = address(units))
 }
 
@@ -1310,27 +1698,30 @@ export fn rank(to: &[u32]) -> Ranks {
   let masks = stack(16)
   let _ = GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8)
   let own = load(u64, masks)
-  for thread in 0..length(to) { to[thread] = if thread < 64 then u32((own >> (thread & 63)) & 1) else 0 }
-  let rows = stack([u8; 64 * 48])
+  for thread in 0..length(to) {
+    to[thread] = if thread < maximum_proc_per_group then u32((own >> (thread & (maximum_proc_per_group - 1))) & 1)
+        else 0
+  }
+  let rows = stack([u8; maximum_proc_per_group * core_row_bytes])
   let bytes = stack(4)
   store(u32, bytes, u32(size(rows)))
-  if GetLogicalProcessorInformationEx(relation = is_core, rows = address(rows), size = bytes) == 0 {
+  if GetLogicalProcessorInformationEx(relation = relation_processor_core, rows = address(rows), size = bytes) == 0 {
     return Ranks(least = 1, highest = 1)
   }
-  // In a row for a core its size stands at 4, its `EfficiencyClass`, which is greater for a faster kind, at 9, and the mask
-  // of its threads at 32.
+  // A row for a core holds its size, its `EfficiencyClass`, which is greater for a faster kind, and the mask of its
+  // threads.
   var left = rows[0..load(u32, bytes)] else { return Ranks(least = 1, highest = 1) }
   var least = greatest(u32)
   var highest: u32 = 1
-  while length(left) >= 48 bound 64 {
-    let there = load(u64, left[32..40]) & own
-    let rank = u32(left[9]) + 1
+  while length(left) >= core_row_bytes bound maximum_proc_per_group {
+    let there = load(u64, left[group_mask_at..group_mask_at + 8]) & own
+    let rank = u32(left[efficiency_class_at]) + 1
     least = min(least, rank)
     highest = max(highest, rank)
-    for thread in 0..64 {
+    for thread in 0..maximum_proc_per_group {
       if thread < length(to) and (there >> thread) & 1 == 1 { to[thread] = rank }
     }
-    left = left[max(load(u32, left[4..8]), 48)..] else { break }
+    left = left[max(load(u32, left[row_size_at..row_size_at + 4]), core_row_bytes)..] else { break }
   }
   return Ranks(least = min(least, highest), highest = highest)
 }
@@ -1342,11 +1733,11 @@ export struct Ranks { least: u32 highest: u32 }
 /// number of that processor, or -1 where the system does not let it.
 export fn pin_thread() -> i32 {
   let here = GetCurrentProcessorNumber()
-  if here >= 64 { return -1 }
-  let ranks = stack([u32; 64])
+  if here >= maximum_proc_per_group { return -1 }
+  let ranks = stack([u32; maximum_proc_per_group])
   let _ = rank(to = ranks)
-  var number: u32 in 0..64 = here
-  for thread in 0..64 { if ranks[thread] > ranks[number] { number = thread } }
+  var number: u32 in 0..maximum_proc_per_group = here
+  for thread in 0..maximum_proc_per_group { if ranks[thread] > ranks[number] { number = thread } }
   if SetThreadAffinityMask(thread = GetCurrentThread(), mask = 1 << number) == 0 { return -1 }
   return number
 }
@@ -1354,8 +1745,8 @@ export fn pin_thread() -> i32 {
 /// Asks the system to run this thread before others, as far as it lets a program without a privilege: the class
 /// `HIGH_PRIORITY_CLASS` and in it `THREAD_PRIORITY_HIGHEST`. Returns `false` where it does not.
 export fn prefer_thread() -> bool {
-  let is_high = SetPriorityClass(process = GetCurrentProcess(), class = 0x80) != 0
-  return SetThreadPriority(thread = GetCurrentThread(), priority = 2) != 0 and is_high
+  let is_high = SetPriorityClass(process = GetCurrentProcess(), class = high_priority_class) != 0
+  return SetThreadPriority(thread = GetCurrentThread(), priority = thread_priority_highest) != 0 and is_high
 }
 
 /// The cycles of the time-stamp counter that this thread ran by the count of the system, without those of interrupts,
@@ -1370,6 +1761,13 @@ export fn thread_cycles() -> u64 {
 /// How often the system took this thread off its processor or mended a page for it, or 0 where it does not count that
 /// for a thread, as on Windows.
 export fn thread_moves() -> u64 { return 0 }
+
+/// Counts nothing, and returns 0: Windows gives the counters of the processor only to a trace of the whole system,
+/// which takes an administrator.
+export fn count_started() -> u64 { return 0 }
+
+/// There is no count to end.
+export fn instructions_of(counter: u64) -> u64? { return none }
 
 /// Has the processor count an event for this thread, or gives null: Windows lets no program read such a counter by
 /// itself.
@@ -1406,7 +1804,7 @@ export fn console_cell() -> ptr { return address(Quit(address(quitting)).console
 /// Does what Ctrl+C does as soon as the program that gave this one the number [bond] closes its end of the pipe, or is
 /// gone. Returns `false` without a thread to wait for that.
 export fn follow_owner(bond: u64) -> bool {
-  return thread(start = address(watch_owner), given = ptr(bond), stack = 65536)
+  return thread(start = address(watch_owner), given = ptr(bond), stack = watcher_stack)
 }
 
 fn watch_owner(given: ptr) -> u32 {
@@ -1425,6 +1823,7 @@ fn watch_owner(given: ptr) -> u32 {
 export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(quitting)).times), 0) }
 
 // Offsets in CONTEXT (winnt.h).
+const context_flags_at: u64 = 48
 const stack_pointer_at: u64 = 152
 const instruction_pointer_at: u64 = 248
 const flags_at: u64 = 68
@@ -1447,7 +1846,7 @@ const part_bytes: [u64] = [256, 0, 0, 64, 512, 1024]
 // is free: up to 1.9 KB, and next to nothing where code of ISA 2 uses the last registers.
 fn free_below(registers: ptr) -> u64 {
   // CONTEXT_XSTATE, and in the CONTEXT_EX the offset of the state from there.
-  if load(u32, registers + 48) & 0x40 == 0 { return 0 }
+  if load(u32, registers + context_flags_at) & (context_xstate - context_amd64) == 0 { return 0 }
   let more = registers + context_bytes
   let state = more + load(i32, more + 16)
   let used = load(u64, state)
@@ -1458,7 +1857,7 @@ fn free_below(registers: ptr) -> u64 {
   var last = end
   for k in 0..length(part_bytes) {
     if (kept >> (k + 2)) & 1 == 0 { continue }
-    end = sat(end + part_bytes[k])
+    end = (end + part_bytes[k])
     if (used >> (k + 2)) & 1 != 0 { last = end }
   }
   return sat(load(u64, registers + stack_pointer_at) - u64(state + last))
@@ -1466,12 +1865,15 @@ fn free_below(registers: ptr) -> u64 {
 
 foreign win64 {
   // Hears the exceptions of the processor (winnt.h). In a protected call ([Faults]) the thread continues behind that
-  // call. Otherwise Windows ends the process.
+  // call, and nobody else hears of it. Otherwise the exception goes on: this handler is added after the one that
+  // `puckc link` calls in front of `entry` ([StopWords.hearer]) and stands before it in the list of Windows, so it is
+  // asked first whether a stop is a world's, and one that is not reaches that other one, which tells it. What neither
+  // knows ends the process.
   fn exception_raised(given: ptr) -> i32 {
     // EXCEPTION_POINTERS holds the EXCEPTION_RECORD and the CONTEXT.
     let record = load(ptr, given)
     let registers = load(ptr, given + 8)
-    let exception = Exception(load(u32, record)) else { return 0 }
+    let exception = Exception(load(u32, record)) else { return exception_continue_search }
     if exception == .single_step {
       let is_ours = Faults.stepped(
         thread = thread_id(),
@@ -1482,40 +1884,39 @@ foreign win64 {
         registers = registers + registers_at,
         order = address(register_order),
       )
-      return if is_ours then -1 else 0
+      return if is_ours then exception_continue_execution else exception_continue_search
     }
     let fault = stack(Faults.Call)
     fault.thread = thread_id()
-    fault.instruction = load(ptr, record + 16)
+    fault.instruction = load(ptr, record + exception_address_at)
     fault.cause = match exception {
       access_violation, in_page_error, guard_page { .memory }
       integer_divide_by_zero, integer_overflow { .division }
       illegal_instruction, privileged_instruction, single_step { .instruction }
     }
     if fault.cause == .memory {
-      // ExceptionInformation: 1 for a write, and the address.
-      fault.writes = load(u64, record + 32) == 1
-      fault.address = load(ptr, record + 40)
+      // ExceptionInformation: whether it was a write, and the address.
+      fault.writes = load(u64, record + exception_information_at) == exception_write_fault
+      fault.address = load(ptr, record + exception_data_address_at)
     }
     if fault.raised(stack = registers + stack_pointer_at, next = registers + instruction_pointer_at) {
-      return -1
+      return exception_continue_execution
     }
-    if fault.cause == .program { report_fault(fault = &fault) }
-    return 0
+    return exception_continue_search
   }
   // Wait up to 10 s for quit_ended() because Windows terminates the process when close/logoff handlers return.
   fn console_quit(kind: u32) -> i32 {
     // CTRL_C_EVENT and CTRL_BREAK_EVENT end nothing by themselves. Windows gives the next one only once this returns.
-    if kind <= 1 { raise_quit() } else { quit_and_wait() }
+    if kind <= ctrl_break_event { raise_quit() } else { quit_and_wait() }
     return 1
   }
-  // Handles WM_ENDSESSION (0x16) and WM_CLOSE (0x10, e.g., taskkill) for GUI processes without a console.
+  // Handles WM_ENDSESSION and WM_CLOSE (e.g., taskkill) for GUI processes without a console.
   fn session_proc(window: ptr, message: u32, first: u64, second: u64) -> u64 {
-    if message == 0x16 {
+    if message == wm_endsession {
       if first != 0 { quit_and_wait() }
       return 0
     }
-    if message == 0x10 {
+    if message == wm_close {
       raise_quit()
       return 0
     }
@@ -1543,10 +1944,13 @@ foreign win64 {
   fn dispatch(message: ptr)
 }
 
+// How long [quit_and_wait] waits.
+const quit_wait_ns = 10000000000
+
 // Signals quit and waits up to 10 s for quit_ended().
 fn quit_and_wait() {
   raise_quit()
-  let _ = wait_u32(at = address(Quit(address(quitting)).ended), expected = 0, timeout = 10000000000)
+  let _ = wait_u32(at = address(Quit(address(quitting)).ended), expected = 0, timeout = quit_wait_ns)
 }
 
 struct WindowClass {
@@ -1579,7 +1983,7 @@ fn watch_session(given: ptr) -> u32 {
     data = null,
   )
   if window == null { return 0 }
-  let message = stack(48)
+  let message = stack(msg_bytes)
   while get_message(at = get, message = message, window = null, first = 0, last = 0) > 0 unbounded {
     dispatch(at = pass, message = message)
   }
@@ -1588,24 +1992,26 @@ fn watch_session(given: ptr) -> u32 {
 
 // Writes "fault: " and what happened to standard error.
 fn report_fault(fault: &Faults.Call) {
-  let line = Faults.line(to = stack([u8; 512]), fault = &fault)
-  let _ = write_all(handle = GetStdHandle(which = standard_error), bytes = line)
+  let line = Faults.line(to = stack([u8; Faults.line_room]), fault = &fault)
+  let _ = write_all(handle = GetStdHandle(which = std_error_handle), bytes = line)
 }
 
-/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process.
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process: with
+/// [StopWords.exit_code] where the program stopped itself, and else with the exception of the processor.
 export fn end_by_fault(call: ptr) {
   let ended = &Faults.Call(call)
   report_fault(fault = &ended)
+  if ended.cause == .program { ExitProcess(code = StopWords.exit_code) }
   let exception = if ended.cause == .memory then Exception.access_violation
       else if ended.cause == .division then .integer_divide_by_zero
       else .illegal_instruction
   // The flag says that the program cannot continue (EXCEPTION_NONCONTINUABLE).
-  RaiseException(code = u32(exception), flags = 1, count = 0, values = null)
+  RaiseException(code = u32(exception), flags = exception_noncontinuable, count = 0, values = null)
 }
 
 // Waits on Local\puck-quit-<pid> event to trigger graceful shutdown.
 fn watch_quit(event: ptr) -> u32 {
-  if WaitForSingleObject(handle = event, milliseconds = 0xFFFFFFFF) == 0 { raise_quit() }
+  if WaitForSingleObject(handle = event, milliseconds = infinite) == wait_object_0 { raise_quit() }
   return 0
 }
 
@@ -1616,8 +2022,7 @@ export const heard_below: u64 = 65536
 /// Has the first access to the page at [at] be a fault that leaves the page usable for what [heard_below] says. Returns
 /// `false` on failure.
 export fn guard_page(at: ptr) -> bool {
-  // PAGE_READWRITE | PAGE_GUARD
-  return VirtualProtect(address = at, size = 4096, protect = 0x104, previous = stack(8)) != 0
+  return VirtualProtect(address = at, size = Pages.page, protect = guarded, previous = stack(8)) != 0
 }
 
 /// Has the handlers of this thread run on a stack of their own, which Windows gives nobody: they run on that of the
@@ -1636,11 +2041,11 @@ export fn listen_quit() -> [u8] {
   let console = SetConsoleCtrlHandler(handler = address(console_quit), add = 1) != 0
   let faults = hear_faults()
   let name = stack(Texts.Writer(to = stack([u8; 64])))
-  name.write("Local\\puck-quit-")
+  name.write(quit_event)
   name.write_number(GetCurrentProcessId())
   let event = CreateEventW(security = null, manual = 1, initial = 0, name = wide(address(name.to), stack([u16; 64])))
-  if event != null { let _ = thread(start = address(watch_quit), given = event, stack = 65536) }
-  let _ = thread(start = address(watch_session), given = null, stack = 262144)
+  if event != null { let _ = thread(start = address(watch_quit), given = event, stack = watcher_stack) }
+  let _ = thread(start = address(watch_session), given = null, stack = session_stack)
   return if not faults then "faults" else if not console then "the end that the console asks for" else ""
 }
 
@@ -1651,9 +2056,12 @@ export fn quit_ended() {
   WakeByAddressAll(at = ended)
 }
 
+// Beyond this many it is one call to wake them all.
+const most_woken_singly = 64
+
 /// Wakes up to [count] threads waiting at [at], or all of them for more than 64.
 export fn wake(at: ptr, count: u32) {
-  if count > 64 {
+  if count > most_woken_singly {
     WakeByAddressAll(at = at)
     return
   }

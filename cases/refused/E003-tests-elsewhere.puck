@@ -6,14 +6,14 @@ module Refused
 import Cells
 state { cell: i32 = 0 }
 fn plain(x: u32) -> u32 { return x }
-// says E003 "Cannot run `Cells.whole(0.5float32)`"
+// says E003 "`Cells.whole(0.5float32)` needs a shader"
 example { Cells.whole(0.5float32) == 0 }
 example { Cells.whole(0.5fixed64) == 0 }
-// says E003 "Cannot run `Cells.whole(1.5float32)`"
+// says E003 "`Cells.whole(1.5float32)` needs a shader"
 property(x: u32) { plain(x = x) == x and Cells.whole(1.5float32) == 1 }
-// says E003 "Cannot run `Cells.whole(2.5float32)`"
+// says E003 "`Cells.whole(2.5float32)` needs a shader"
 identity(x: u32) { plain(x = x) == x + 0 * u32(clamp(Cells.whole(2.5float32), 0, 1)) }
-// says E003 "Cannot run `Cells.whole(3.5float32)`"
+// says E003 "`Cells.whole(3.5float32)` needs a shader"
 workload(x: u32) { plain(x = u32(clamp(Cells.whole(3.5float32), 0, 9))) }
-// says E003 "Cannot run `Cells.whole(4.5float32)`"
+// says E003 "`Cells.whole(4.5float32)` needs a shader"
 begin { cell = Cells.whole(4.5float32) }

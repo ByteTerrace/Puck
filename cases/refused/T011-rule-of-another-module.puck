@@ -9,6 +9,6 @@ module RuleOfAnotherModule
 import Orders
 struct Pair { x: u32 y: u32 }
 fn by_rule(a: Pair, b: Pair) -> bool { return Orders.is_before(a = a, b = b, less = (one, other) { one.x < other.x }) }
-// says T011 placeholder "`Pair` has none"
+// says T011 placeholder "To order `T`, `Pair` needs a 64-bit rank"
 fn bare(a: Pair, b: Pair) -> bool { return Orders.is_before(a = a, b = b) }
 fn number(a: i64, b: i64) -> bool { return Orders.is_before(a = a, b = b) }

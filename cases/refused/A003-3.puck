@@ -1,4 +1,3 @@
-// edits mend it
 raw module Wrong
-// says A003 placeholder
+// says A003
 fn f() { let a = stack([u8 in 1..8; 4]) }

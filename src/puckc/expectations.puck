@@ -1,8 +1,14 @@
-/// What a case says of itself (`cases/README.md`) and how what a check said is held against it. It knows no compiler.
+/// What a case says of itself (`cases/README.md`) and how what a check said is held against it. Of the compiler it
+/// knows only the lexer, which says what a comment is.
 raw module Expectations
+import Arenas
+import Memory
+import Paths
 import Texts
 import Shell
 import Lists
+import Views
+import Words
 
 export const says: [u8] = "// says "
 
@@ -47,7 +53,94 @@ example {
 
 positional fn is_code(text: [u8]) -> bool { return code_length(text) != 0 }
 
-// Where the comment of [line] begins that says something, or `none`.
+// The addresses that the lexer begins to work in.
+const first_work: u64 = 1 << 24
+
+/// What stands in front of the name of a file whose comments there was no memory to read.
+export const unread: [u8] = "the system gives no memory to read the comments of `"
+
+/// [text] with a space for each byte that is no part of a comment, and with the ends of its lines. A mark of a case is
+/// a comment, so it is looked for in this and not in the text: `//` inside a literal is text. A literal that the lexer
+/// refuses is no text of the program, so it stays as written. What this returns is as long as [text], so what is found
+/// in it stands at the same place there. It is `none` where the system gives no memory to read the comments, and
+/// whoever asked fails then: nothing was held against the program.
+export positional fn comments_of(m: &Shell.Shell, text: [u8]) -> [u8]? {
+  let made: &[u8] = m.room.zeros(length(text))
+  if length(made) != length(text) { return none }
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &m.system, first = first_work) { return none }
+  let is_read = mask(text, made, &work.source)
+  work.close()
+  if not is_read { return none }
+  return made
+}
+
+// The system of this shell was never opened, so it gives no memory to work in, which is not a text without comments.
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 10]))
+  m.room.open(&m.arena.source)
+  comments_of(&m, "// says R008\n") == none
+}
+
+// Puts the comments of [text] and its literals that the lexer refuses into [to], which is as long, where they stand, with
+// a space for every other byte and the ends of the lines. Returns `false` if [from] has too little room for the tokens.
+positional fn mask(text: [u8], to: &[u8], from: &Memory.Source) -> bool {
+  for k in 0..length(to) { to[k] = if (text[k] else ' ') == '\n' then '\n' else ' ' }
+  let scanned = stack(Words.Scanned)
+  if not Words.scan(source = text, to = &scanned, from = &from) { return false }
+  for i in 0..length(scanned.tokens.kinds) {
+    // What stands between two tokens is spaces and comments, so a `/` there begins a comment, which its line ends.
+    var at = scanned.tokens.gap(u32(i))
+    var is_comment = false
+    for c in scanned.tokens.trivia(u32(i)) {
+      if c == '\n' { is_comment = false } else if c == '/' { is_comment = true }
+      if is_comment { to[at] = c else { break } }
+      wrap(at += 1)
+    }
+  }
+  // A literal is refused where a mistake of the lexer begins in its token.
+  let places = scanned.tokens.places
+  for one in scanned.book.mistakes.used() {
+    let after = Views.partition_point(items = places, before = (it) { it.start <= one.start })
+    if after == 0 { continue }
+    let nth: u32 = wrap(u32(after - 1))
+    let held = scanned.tokens.token(nth)
+    let first = text[held.start] else ' '
+    if one.start >= held.end or (first != '"' and first != '\'') { continue }
+    for k in held.start..held.end {
+      let c = text[k] else { break }
+      to[k] = c else { break }
+    }
+  }
+  return true
+}
+
+// Where in [text], of 64 bytes at most, the first mark begins.
+positional fn mark_in(text: [u8]) -> u32? {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * Words.tried]))
+  let made = stack([u8; 64])
+  if not mask(text, &made, &arena.source) { return none }
+  return says_at(made)
+}
+
+example {
+  // In a literal it is text.
+  mark_in("const a = \"// says R008\"\n") == none
+  mark_in("\"\"\"\n// says R008\n\"\"\"\n") == none
+  // Behind a text on the same line it is a comment.
+  (mark_in("const a = \"//\" // says R008\n") else 0) == 15
+  // A literal that the lexer refuses is read as written: a string and a letter without an end,
+  (mark_in("return \"ferry } // says L003\n") else 0) == 16
+  (mark_in("c = 'a // says L003\n") else 0) == 7
+  // and lines of which one is indented less than the closing `"""`.
+  (mark_in("\"\"\"\nab // says L006\n  \"\"\"\n") else 0) == 7
+  // The literal behind a refused one is text all the same.
+  mark_in("f(\"\\q\", \"// says R008\")\n") == none
+}
+
+// Where the comment of [line] begins that says something, or `none`. [line] is one of what [comments_of] makes.
 export positional fn says_at(line: [u8]) -> u32? {
   for k in 0..length(line) {
     if (line[k..k + length(says)] else "") == says and is_code(line[k + length(says)..] else "") { return wrap(u32(k)) }
@@ -55,15 +148,23 @@ export positional fn says_at(line: [u8]) -> u32? {
   return none
 }
 
-/// Whether [text] is that of a case.
-export positional fn speaks(text: [u8]) -> bool {
-  var rest = text
+/// Whether the program with the [comments] is a case.
+export positional fn speaks(comments: [u8]) -> bool {
+  var rest = comments
   while length(rest) > 0 bound greatest(u32) {
     let end = Texts.end_of_part(rest, '\n')
     if says_at(rest[0..end]) != none { return true }
     rest = rest[end + 1..] else ""
   }
   return false
+}
+
+/// Whether the case at [path] is a wish: a file of a folder `missing` (`cases/README.md`).
+export positional fn is_wish(path: [u8]) -> bool { return Paths.name_of(Paths.folder_of(path)) == "missing" }
+
+example {
+  is_wish("cases/missing/a.puck") and is_wish("missing/a.puck")
+  not is_wish("cases/a.puck") and not is_wish("cases/missing.puck") and not is_wish("missing/more/a.puck")
 }
 
 // Reads one part of a comment that says something: a code, how its edit is trusted, and texts.
@@ -96,25 +197,31 @@ positional fn expect(item: [u8], source: u32, line: u32) -> Expected {
   return made
 }
 
-// Puts what the source `at` says behind [to].
-export positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.List(Expected)) {
+// Puts what the source `at` says behind [to]. [marked] is what [comments_of] makes of its [text].
+export positional fn read(m: &Shell.Shell, text: [u8], marked: [u8], source: u32, to: &Lists.List(Expected)) {
   let lines = stack(Lists.List(Shell.Path))
+  // The comments of each line, by which its marks are found.
+  let comments = stack(Lists.List(Shell.Path))
   var rest = text
+  var said = marked
   while true bound greatest(u32) {
     let end = Texts.end_of_part(rest, '\n')
     m.room.push(&lines, Shell.Path(text = rest[0..end]))
+    m.room.push(&comments, Shell.Path(text = said[0..end] else ""))
+    said = said[end + 1..] else ""
     rest = rest[end + 1..] else { break }
   }
   let all = lines.used()
+  let heard = comments.used()
   for k in 0..length(all) {
     let line = all[k].text
-    let at = says_at(line) else { continue }
-    var target = wrap(u32(k))
+    let at = says_at(heard[k].text else "") else { continue }
+    var target: u32 = wrap(u32(k))
     if Texts.trimmed(line[0..at] else "") == "" {
       target = wrap(target + 1)
       while target < length(all) bound greatest(u32) {
         let next = all[target].text
-        let there = says_at(next) else { break }
+        let there = says_at(heard[target].text else "") else { break }
         if Texts.trimmed(next[0..there] else "") != "" { break }
         target = wrap(target + 1)
       }
@@ -133,21 +240,304 @@ export positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.L
   }
 }
 
-/// Which command says what the case [text] says of itself.
-export positional fn by_of(m: &Shell.Shell, text: [u8]) -> By {
+/// Which command says what the case [text] with the [comments] says of itself.
+export positional fn by_of(m: &Shell.Shell, text: [u8], comments: [u8]) -> By {
   let all = stack(Lists.List(Expected))
-  read(&m, text, 0, &all)
+  read(&m, text, comments, 0, &all)
   return first(for one in all.used() where one.by != .check { one.by }) else .check
 }
 
 /// The first line of which the case [text] says the code [code], from 1 on, or `none` if it says it of none.
-export positional fn told_at(m: &Shell.Shell, text: [u8], code: [u8]) -> u32? {
+export positional fn told_at(m: &Shell.Shell, text: [u8], comments: [u8], code: [u8]) -> u32? {
   let all = stack(Lists.List(Expected))
-  read(&m, text, 0, &all)
+  read(&m, text, comments, 0, &all)
   return first(for one in all.used() where one.code == code { one.line })
 }
 
 export positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
+
+// ---- What a case says of a command
+
+/// What a line `// puckc ..` wants of its command beside its words.
+export enum Does: u8 {
+  ends = 0           /// It ends without an error.
+  fails = 1          /// It ends with an error and says the text.
+  prints = 2         /// It succeeds and prints the text, as often as the line counts if it does.
+  lacks = 3          /// It succeeds and does not print the text.
+  ran = 4            /// It succeeds, and an instruction that holds the text ran at least once (`ask --code --ran`).
+}
+
+/// A line `// puckc ..` of a case, read.
+export struct Command {
+  line: [u8] = ""        /// The line behind `// puckc `,
+  words: [u8] = ""       /// and of it the words of the command.
+  does: Does = .ends
+  part: [u8] = ""        /// The text in quotes, without them. `{..}` in it stands for any bytes of one line.
+  /// What `behind ".."` names: only what stands behind the first line that holds it counts, such as behind the `ret` of
+  /// a listing, where the code that seldom runs is laid.
+  behind: [u8] = ""
+  times: u32? = none     /// How often it is printed, where the line says that,
+  at_least: bool = false  /// and whether it may be more often.
+  sound: bool = true     /// Whether what stands behind the word could be read.
+}
+
+/// What `ask --code --ran` begins a line with where no instruction can run alone, so that it counted nothing.
+export const not_run: [u8] = "not run here: "
+
+/// What it says where more instructions ran than it counts.
+export const cut_off: [u8] = "More instructions ran than are counted"
+
+const gap: [u8] = "{..}"
+
+// Where the word of a form begins in a line, and which one it is.
+struct Form { at: u64 = 0 does: Does = .ends }
+
+// The first word of a form in [line] that stands outside of quotes, or the end of the line.
+positional fn form_at(line: [u8]) -> Form {
+  var is_quoted = false
+  for k in 0..length(line) {
+    let rest = line[k..]
+    if line[k] == '"' { is_quoted = not is_quoted }
+    if is_quoted { continue }
+    if Texts.starts_with(text = rest, front = " fails ") { return Form(at = k, does = .fails) }
+    if Texts.starts_with(text = rest, front = " prints ") { return Form(at = k, does = .prints) }
+    if Texts.starts_with(text = rest, front = " lacks ") { return Form(at = k, does = .lacks) }
+    if Texts.starts_with(text = rest, front = " ran ") { return Form(at = k, does = .ran) }
+  }
+  return Form(at = length(line))
+}
+
+/// Reads the [line] of a case behind `// puckc `.
+export positional fn command_of(line: [u8]) -> Command {
+  let form = form_at(line)
+  let does = form.does
+  var made = Command(line = line, words = line[0..form.at] else line, does = does)
+  if does == .ends { return made }
+  let behind = stack(Texts.Cursor(rest = line[sat(form.at + 1)..] else ""))
+  let _ = behind.read_part(' ')
+  var rest = Texts.trimmed(behind.rest)
+  if does == .prints {
+    if Texts.starts_with(text = rest, front = "at least ") {
+      made.at_least = true
+      rest = rest[9..] else ""
+    }
+    if Texts.is_digit(c = rest[0] else ' ') {
+      let count = stack(Texts.Cursor(rest = rest))
+      let number = Texts.parse_u64(text = count.read_part(' ')) else 0
+      let word = count.read_part(' ')
+      made.sound = (word == "time" or word == "times") and number != 0 and number <= greatest(u32)
+      let times: u32 = u32(min(number, greatest(u32)))
+      made.times = times
+      rest = Texts.trimmed(count.rest)
+    } else {
+      made.sound = not made.at_least
+    }
+  }
+  if let at = Texts.find(text = rest, part = "\" behind \"") {
+    let named = rest[at + 10..] else ""
+    made.sound = made.sound and length(named) > 1 and Texts.ends_with(text = named, end = "\"")
+    made.behind = named[0..sat(length(named) - 1)] else ""
+    rest = rest[0..at + 1] else ""
+  }
+  let quoted = length(rest) > 2
+      and Texts.starts_with(text = rest, front = "\"")
+      and Texts.ends_with(text = rest, end = "\"")
+  made.sound = made.sound and quoted
+  made.part = rest[1..sat(length(rest) - 1)] else ""
+  return made
+}
+
+example {
+  let one = command_of("check")
+  one.does == .ends and one.words == "check" and one.sound
+  let two = command_of("ask A.b --code prints \"x fails y\"")
+  two.does == .prints and two.words == "ask A.b --code" and two.part == "x fails y" and two.times == none and two.sound
+  let three = command_of("ask A.b --code prints at least 2 times \"jmp r\"")
+  three.sound and three.at_least and three.times == 2 and three.part == "jmp r"
+  let four = command_of("ask A.b --code prints 1 time \"loop\"")
+  four.sound and not four.at_least and four.times == 1
+  let five = command_of("ask A.b --code --ran ran \"vpaddd\"")
+  five.does == .ran and five.words == "ask A.b --code --ran" and five.part == "vpaddd"
+  command_of("ask A.b lacks \"x\"").does == .lacks and command_of("ask A.b fails \"x\"").does == .fails
+  not command_of("ask A.b lacks x").sound and not command_of("ask A.b prints 2 \"x\"").sound
+  not command_of("ask A.b prints at least \"x\"").sound and not command_of("ask A.b prints \"\"").sound
+  let six = command_of("ask A.b --code prints \"call\" behind \"ret\"")
+  six.sound and six.part == "call" and six.behind == "ret"
+}
+
+// Where the first stretch of [line] from [from] on ends that holds [part], or `none` if none does.
+positional fn match_end(line: [u8], part: [u8], from: u64) -> u64? {
+  var at = from
+  var rest = part
+  while true bound greatest(u32) {
+    var piece = rest
+    var is_more = false
+    if let cut = Texts.find(text = rest, part = gap) {
+      piece = rest[0..cut] else ""
+      rest = rest[cut + length(gap)..] else ""
+      is_more = true
+    }
+    let found = Texts.find(text = line[at..] else "", part = piece) else { break }
+    at = sat(at + found + length(piece))
+    if not is_more { return at }
+  }
+  return none
+}
+
+// How often [line] holds [part], one stretch behind the other.
+positional fn occurrences(line: [u8], part: [u8]) -> u32 {
+  var at: u64 = 0
+  var found: u32 = 0
+  while at < length(line) bound greatest(u32) {
+    let end = match_end(line, part, at) else { break }
+    found = sat(found + 1)
+    let next: u64 = sat(at + 1)
+    at = max(end, next)
+  }
+  return found
+}
+
+example {
+  occurrences("shl eax, 1; shl esi, 1", "shl ") == 2 and occurrences("aaaa", "aa") == 2
+  occurrences("popcnt eax, qword ptr [rcx]", "popcnt {..}qword ptr [") == 1
+  occurrences("qword ptr [rcx], popcnt eax", "popcnt {..}qword ptr [") == 0 and occurrences("", "a") == 0
+}
+
+// Whether the instruction ran that [line] of a listing of `--ran` shows, or `none` for a line that shows none. Such a
+// line begins with how often it ran and where the instruction lies.
+positional fn has_run(line: [u8]) -> bool? {
+  let words = stack(Texts.Cursor(rest = Texts.trimmed(line)))
+  let count = words.read_part(' ')
+  let place = Texts.trimmed(words.rest)
+  if count == "" or not all(for c in count { Texts.is_digit(c = c) }) { return none }
+  if not Texts.is_digit(c = place[0] else ' ') { return none }
+  let is_run: bool? = count != "0"
+  return is_run
+}
+
+example {
+  has_run("      12         4  vpaddd ymm0, ymm0, ymm1") == true and has_run("       0         4  ret") == false
+  has_run("cases/a.puck:12  for x in all {") == none and has_run("") == none
+}
+
+/// Whether the command of [asked] did what its line wants, where it ended with the code [code] and printed [said].
+/// Writes behind [to] what differs, with the lines that show it.
+export positional fn judged(m: &Shell.Shell, asked: Command, code: u32, said: [u8], to: &Lists.List(u8)) -> bool {
+  let front = m.room.joined(["`puckc ", asked.line, "`"])
+  if not asked.sound {
+    put(&m, &to, m.room.joined([front, " has no text in quotes, or no count, that can be read behind its word\n"]))
+    return false
+  }
+  if not (if asked.does == .fails then code == 1 or code == 2 else code == 0) {
+    put(&m, &to, m.room.joined([front, " ends with the code ", m.room.decimal(code), ":\n", said]))
+    return false
+  }
+  if asked.does == .ends { return true }
+  var found: u32 = 0
+  var is_run = false
+  var is_ahead = asked.behind != ""
+  // The lines that hold the text.
+  let held = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = said))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if is_ahead {
+      is_ahead = occurrences(line, asked.behind) == 0
+      continue
+    }
+    let here = occurrences(line, asked.part)
+    if here == 0 { continue }
+    if asked.does == .ran {
+      let one = has_run(line) else { continue }
+      is_run = is_run or one
+    }
+    found = sat(found + here)
+    put(&m, &held, line)
+    put(&m, &held, "\n")
+  }
+  let quoted = m.room.joined(["\"", asked.part, "\""])
+  let shown: [u8] = if found == 0 then said else held.used()
+  match asked.does {
+    fails {
+      if found != 0 { return true }
+      put(&m, &to, m.room.joined([front, " fails without saying ", quoted, ":\n", said]))
+    }
+    prints {
+      if let times = asked.times {
+        if found == times or (asked.at_least and found > times) { return true }
+        put(
+          &m,
+          &to,
+          m.room.joined([
+            front,
+            " prints ",
+            quoted,
+            " ",
+            m.room.decimal(found),
+            if found == 1 then " time, not " else " times, not ",
+            if asked.at_least then "at least " else "",
+            m.room.decimal(times),
+            ":\n",
+            shown
+          ]),
+        )
+      } else {
+        if found != 0 { return true }
+        put(&m, &to, m.room.joined([front, " does not print ", quoted, ":\n", said]))
+      }
+    }
+    lacks {
+      if found == 0 { return true }
+      put(&m, &to, m.room.joined([front, " prints ", quoted, ", which it must not:\n", held.used()]))
+    }
+    ran {
+      if is_run { return true }
+      let what: [u8] = if found == 0 then ", and no instruction holds it:\n" else ". These hold it:\n"
+      put(&m, &to, m.room.joined([front, " ran no instruction that holds ", quoted, what, shown]))
+      if found != 0 and Texts.find(text = said, part = cut_off) != none {
+        put(&m, &to, m.room.joined([cut_off, ", so one may have run later\n"]))
+      }
+    }
+    ends { return true }
+  }
+  return false
+}
+
+// Each form holds on one text and fails on another, and says then what it found.
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 14]))
+  m.room.open(&m.arena.source)
+  let to = stack(Lists.List(u8))
+  let text: [u8] = "a.puck:1  x\n       3         0  shl eax, 1\n       0         2  shl esi, 1\n"
+  judged(&m, command_of("x prints \"shl \""), 0, text, &to)
+  judged(&m, command_of("x prints 2 times \"shl \""), 0, text, &to)
+  judged(&m, command_of("x prints at least 2 times \"shl \""), 0, text, &to)
+  judged(&m, command_of("x lacks \"shr \""), 0, text, &to)
+  judged(&m, command_of("x ran \"shl eax\""), 0, text, &to)
+  judged(&m, command_of("x fails \"esi\""), 1, text, &to)
+  judged(&m, command_of("x"), 0, text, &to)
+  to.count == 0
+  not judged(&m, command_of("x prints \"shr \""), 0, text, &to)
+  to.used() == m.room.joined(["`puckc x prints \"shr \"` does not print \"shr \":\n", text])
+  to.clear()
+  not judged(&m, command_of("x prints 1 times \"esi\""), 1, text, &to)
+  to.used() == m.room.joined(["`puckc x prints 1 times \"esi\"` ends with the code 1:\n", text])
+  to.clear()
+  not judged(&m, command_of("x prints 3 times \"shl \""), 0, text, &to)
+  to.used() == "`puckc x prints 3 times \"shl \"` prints \"shl \" 2 times, not 3:\n       3         0  shl eax, 1\n       0         2  shl esi, 1\n"
+  to.clear()
+  not judged(&m, command_of("x lacks \"esi\""), 0, text, &to)
+  to.used() == "`puckc x lacks \"esi\"` prints \"esi\", which it must not:\n       0         2  shl esi, 1\n"
+  to.clear()
+  not judged(&m, command_of("x ran \"shl esi\""), 0, text, &to)
+  to.used() == "`puckc x ran \"shl esi\"` ran no instruction that holds \"shl esi\". These hold it:\n       0         2  shl esi, 1\n"
+  to.clear()
+  // A line of a source is no instruction.
+  not judged(&m, command_of("x ran \"a.puck\""), 0, text, &to)
+  not judged(&m, command_of("x fails \"esi\""), 0, text, &to)
+  not judged(&m, command_of("x lacks esi"), 0, text, &to)
+}
 
 export positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: u64) {
   let w = m.room.decimal(line)
@@ -166,6 +556,7 @@ export struct Heard {
   problem: [u8] = ""
   note: [u8] = ""
   help: [u8] = ""
+  places: [u8] = ""         /// What it says of other places.
   shown: [u8] = ""
   is_remark: bool = false   /// Whether nothing is wrong there.
 }
@@ -178,10 +569,15 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
   let open = stack(Lists.List(Expected))
   for k in 0..length(sources) {
     let from = sources[k] else { break }
-    if from.named { read(&m, from.text, wrap(u32(k)), &open) }
+    if not from.named { continue }
+    let comments = comments_of(&m, from.text) else {
+      for text in stack([unread, from.path, "`\n"]) { put(&m, &to, text) }
+      continue
+    }
+    read(&m, from.text, comments, wrap(u32(k)), &open)
   }
   for said in heard {
-        var is_met = false
+    var is_met = false
     for n in 0..open.count {
       let wanted = open.get(n) else { break }
       if wanted.met or wanted.line != said.line or wanted.code != said.code { continue }
@@ -208,6 +604,7 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
         let is_there = (Texts.find(text = said.problem, part = part) != none)
             or (Texts.find(text = said.note, part = part) != none)
             or (Texts.find(text = said.help, part = part) != none)
+            or (Texts.find(text = said.places, part = part) != none)
         if is_there { continue }
         put_place(&m, &to, said.path, said.line)
         put(&m, &to, "diagnostic ")

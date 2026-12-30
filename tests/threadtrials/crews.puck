@@ -18,6 +18,7 @@ export struct Crew {
   is_wrong: u32       // 1 once a thread found something
   began: u64
   until: u64
+  time: u64            // How long the trial takes, in nanoseconds.
   wrong_after: u64    /// nanoseconds from the start to the first thing that was wrong
   what: [u8]          // what that was
 }
@@ -30,7 +31,8 @@ export struct Seat { shared: ptr place: u32 }
 export fn begin(crew: &Crew, size: u32 in 1..=most, shared: ptr, work: ptr, milliseconds: u32) -> bool {
   crew.size = size
   crew.began = Os.now_ns()
-  crew.until = wrap(crew.began + u64(milliseconds) * 1000000)
+  crew.time = u64(milliseconds) * 1000000
+  crew.until = wrap(crew.began + crew.time)
   for place in 0..size {
     crew.seats[place] = Seat(shared = shared, place = place)
     if not Os.thread(start = work, given = address(crew.seats[place]), stack = 1 << 18) {
@@ -59,11 +61,13 @@ export positional fn wrong(crew: &Crew, what: [u8]) {
   let _ = atomic_exchange(u32, address(crew.is_over), 1)
 }
 
-/// Waits until all threads of the crew have come here.
+/// Waits until all threads of the crew have come here. Their time starts at the first meeting, so a machine that is
+/// slow to start one of them does not end the trial before it began.
 export fn meet(crew: &Crew) {
   let before = atomic_add(u32, address(crew.meetings), 0)
   if atomic_add(u32, address(crew.arrived), 1) == sat(crew.size - 1) {
     let _ = atomic_exchange(u32, address(crew.arrived), 0)
+    if before == 0 { crew.until = wrap(Os.now_ns() + crew.time) }
     let _ = atomic_add(u32, address(crew.meetings), 1)
     return
   }

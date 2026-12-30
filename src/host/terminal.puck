@@ -5,8 +5,39 @@ import Bytes
 import ContentStore
 import FileErrors
 import Os
+import RunRecords
 import StorePaths
 import Texts
+
+/// The room for an argument that [argument] reads, with its NUL.
+export const argument_room = Os.path_room
+
+// The bytes that are kept of the last refusal, of what the player reads and of the path of the store.
+const line_room = 1024
+const plain_room = 2048
+const root_room = 512
+
+// The room for the text of an exit, for a line of the log as it is written, and the most bytes of such a text.
+const end_room = 4096
+const log_room = 8192
+const log_line_most = 3500
+
+// The room for a line that is said, and for one with why something failed.
+const said_room = 1024
+const failure_room = 4096
+
+// The least NTSTATUS of an error, and the one of a program that Ctrl+C ended.
+const least_error_status = 0xC0000000
+const status_control_c_exit = 0xC000013A
+// The host's exit code where another process has all worlds.
+const already_running = 3
+
+// Nanoseconds that [write] waits for the other writer at a time, and the state of its mutex with a waiter.
+const turn_wait = 1000000000
+const waited_for = 2
+
+// What a refusal starts with.
+const refusal_word: [u8] = "refused"
 
 /// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`.
 export fn lacks() -> bool {
@@ -33,9 +64,12 @@ fn spelled(to: &[u8], used: u64, text: [u8]) -> u64 {
 
 // Tracks the last refusal line and player message for exit dialogs, plus the log file handle and redacted store root.
 struct Ending {
-  line: [u8; 1024] line_used: u64 unfinished: bool
-  plain: [u8; 2048] plain_used: u64
-  log: u64 full: bool root: [u8; 512] root_used: u64
+  line: [u8; line_room] line_used: u64 unfinished: bool
+  plain: [u8; plain_room] plain_used: u64
+  log: u64 root: [u8; root_room] root_used: u64
+  records: u64     // The file of records, or 0 where it could not be opened.
+  lost: u32        // 1 once a record could not be written.
+  full: u32        // 1 once the log has said that it is full.
 }
 cell ending
 
@@ -95,7 +129,7 @@ export fn forget() { because(plain = "", line = "") }
 
 /// Returns `true` if exit [code] indicates that the OS ended the program: an NTSTATUS `>= 0xC0000000` on Windows except
 /// `STATUS_CONTROL_C_EXIT` (`0xC000013A`), or `0xFFFFFFFF` after a signal on Linux.
-export fn crashed(code: u32) -> bool { return code >= 0xC0000000 and code != 0xC000013A }
+export fn crashed(code: u32) -> bool { return code >= least_error_status and code != status_control_c_exit }
 
 /// Displays a message box explaining exit [code] (player text, log path, and diagnostic detail), logs it, and clears
 /// the recorded refusal.
@@ -103,10 +137,10 @@ export fn tell_end(code: u32) {
   let at = ending_at()
   if at == null { return }
   let e = &Ending(at)
-  let w = stack(Texts.Writer(to = stack([u8; 4096])))
+  let w = stack(Texts.Writer(to = stack([u8; end_room])))
   let line = e.line[0..min(e.line_used, length(e.line))]
   let plain: [u8] = e.plain[0..min(e.plain_used, length(e.plain))]
-  if code == 3 {
+  if code == already_running {
     w.write("Puck is already running, and has your game open in its other window.\n")
   } else if crashed(code = code) {
     w.write("Puck stopped unexpectedly.\nProgress since the last successful save may be lost. Start the game again.\n")
@@ -115,16 +149,16 @@ export fn tell_end(code: u32) {
     w.write(if length(plain) == 0 then ours else plain)
   }
   e.log_line(text = w.shortened(), ends = true)
-  if e.log != 0 and code != 3 {
+  if e.log != 0 and code != already_running {
     w.write("\nIf it keeps happening, send us the file log.txt. It is in the game's folder, ")
-    w.write(e.root[0..min(e.root_used, 512)])
+    w.write(e.root[0..min(e.root_used, root_room)])
     w.write("\n")
   }
   if length(line) > 0 {
     w.write("\n(")
     w.write(line)
     w.write(")\n")
-  } else if code != 3 {
+  } else if code != already_running {
     w.write("\n(0x")
     let bytes = stack([u8; 4])
     store(u32, bytes, bswap(code))
@@ -174,25 +208,34 @@ export fn enter(create: bool, who: [u8]) -> bool {
   return false
 }
 
-/// Log size limits (bytes): rotate to log-before.txt above 128 KiB on startup; drop non-ending lines above 256 KiB.
-/// Whoever starts a host and reads its log from the end of the old one has to know the first, and whoever misses a line
-/// the second.
+/// The sizes of the log and of the file of records (bytes). Each is put aside at a start once it is over [log_aside],
+/// so that neither grows with every start of a game, and whoever reads the log from the end of the old one has to know
+/// that. The log takes no more lines once it has [log_most], which is room for many starts, but for why a run ends; it
+/// says so once. Records are data, and none is ever left out.
 export const log_aside: u64 = 131072
-export const log_most: u64 = 262144
+const log_most: u64 = 262144
+const full_line: [u8] = "the log is full: no more lines are written to it, but for why a run ends\n"
 
 fn open_log() {
   let at = ending_at()
   if at == null { return }
   let e = &Ending(at)
   e.root_used = append(to = &e.root, used = 0, text = StorePaths.root())
-  let path = StorePaths.path_of(after = "/log.txt", name = "", out = stack([u8; 1024]))
-  e.log = Os.open_append(path = path)
-  if e.log == 0 { return }
-  let there = Os.file_size(file = e.log) else { return }
-  if there <= log_aside { return }
-  Os.close(file = e.log)
-  let _ = Os.rename(from = path, to = StorePaths.path_of(after = "/log-before.txt", name = "", out = stack([u8; 1024])))
-  e.log = Os.open_append(path = path)
+  e.log = opened(after = "/log.txt", before = "/log-before.txt")
+  e.records = opened(after = RunRecords.file, before = "/records-before.txt")
+}
+
+// Opens the file of the store that ends in [after] to append to it, and puts a long one aside as [before] first.
+// Returns 0 if it cannot be opened.
+fn opened(after: [u8], before: [u8]) -> u64 {
+  let path = StorePaths.path_of(after = after, name = "", out = stack([u8; Os.path_room]))
+  let file = Os.open_append(path = path)
+  if file == 0 { return 0 }
+  let there = Os.file_size(file = file) else { return file }
+  if there <= log_aside { return file }
+  Os.close(file = file)
+  let _ = Os.rename(from = path, to = StorePaths.path_of(after = before, name = "", out = stack([u8; Os.path_room])))
+  return Os.open_append(path = path)
 }
 
 /// Writes [text] to the store log file only, without printing to stdout.
@@ -201,20 +244,51 @@ export fn note(text: [u8]) {
   if at != null { Ending(at).log_line(text = text, ends = false) }
 }
 
-// Appends text (capped at 3,500 bytes) in one write so processes do not interleave. Replaces the store root with
-// <game>, because that path can contain the player's name.
+/// Appends the record [text], a line with its end, to the file of records of the store. Where that cannot be, the run
+/// says so once and fails ([records_lost]).
+export fn record(text: [u8]) {
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
+  if e.records != 0 and length(text) <= log_line_most {
+    let w = stack(Texts.Writer(to = stack([u8; log_room])))
+    e.redact(line = text, w = &w)
+    if Os.write(file = e.records, bytes = w.shortened()) { return }
+  }
+  if atomic_compare_exchange(u32, at = address(e.lost), expected = 0, value = 1) == 0 {
+    say(text = "a record of this run cannot be written to records.txt in the game's folder, so the run fails\n")
+  }
+}
+
+/// Returns `true` if a record could not be written.
+export fn records_lost() -> bool {
+  let at = ending_at()
+  return at != null and load_acquire(u32, address(Ending(at).lost)) != 0
+}
+
+// Appends text (capped at [log_line_most] bytes) in one write so processes do not interleave.
 fn log_line(e: &Ending, text: [u8], ends: bool) {
-  if e.log == 0 or (e.full and not ends) { return }
+  if e.log == 0 { return }
   if not ends {
     let there = Os.file_size(file = e.log) else { return }
-    if there >= log_most {
-      e.full = true
-      return
-    }
+    if there >= log_most { return }
   }
-  let w = stack(Texts.Writer(to = stack([u8; 8192])))
-  let line = text[0..min(length(text), 3500)]
-  let root = e.root[0..min(e.root_used, 512)]
+  let w = stack(Texts.Writer(to = stack([u8; log_room])))
+  let line = text[0..min(length(text), log_line_most)]
+  e.redact(line = line, w = &w)
+  if length(text) > log_line_most { w.write(" ...\n") }
+  let _ = Os.write(file = e.log, bytes = w.shortened())
+  if ends { return }
+  // The line that fills the log is the last one, and the log says that behind it.
+  let there = Os.file_size(file = e.log) else { return }
+  if there >= log_most and atomic_compare_exchange(u32, at = address(e.full), expected = 0, value = 1) == 0 {
+    let _ = Os.write(file = e.log, bytes = full_line)
+  }
+}
+
+// Writes [line] to [w] with <game> in the place of the store's root, because that path can contain the player's name.
+fn redact(e: &Ending, line: [u8], w: &Texts.Writer) {
+  let root = e.root[0..min(e.root_used, root_room)]
   var from: u64 = 0
   for i in 0..length(line) {
     if i < from or length(root) < 2 { continue }
@@ -227,8 +301,6 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
     from = i + length(root)
   }
   w.write(line[min(from, length(line))..])
-  if length(text) > 3500 { w.write(" ...\n") }
-  let _ = Os.write(file = e.log, bytes = w.shortened())
 }
 
 // What the OS gave this program at its start.
@@ -239,14 +311,14 @@ export fn begin(start: ptr) { store(ptr, address(started), start) }
 
 /// Returns `true` if command-line argument [index] (0-based; `1` is the first argument) is present.
 export fn given(index: u32) -> bool {
-  return Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; 1024])) != none
+  return Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; argument_room])) != none
 }
 
 /// Reads command-line argument [index] (0-based; `1` is the first argument) into [to], returning the slice before its
 /// NUL terminator. Returns `none` if absent, `>= 1,024` bytes, or invalid UTF-16 on Windows.
-export fn argument(index: u32, to: &[u8; 1024]) -> [u8]? {
+export fn argument(index: u32, to: &[u8; argument_room]) -> [u8]? {
   let text = Os.argument(start = load(ptr, address(started)), index = index, to = &to) else { return none }
-  if length(text) >= 1024 { return none }
+  if length(text) >= argument_room { return none }
   return text
 }
 
@@ -254,7 +326,7 @@ export fn argument(index: u32, to: &[u8; 1024]) -> [u8]? {
 /// returns `false` unless it has 1..=512 bytes, so that the paths in it fit in 1,024-byte buffers.
 export fn take_store(root: [u8]) -> bool {
   StorePaths.set_root(at = address(root))
-  if length(root) > 0 and length(root) <= 512 { return true }
+  if length(root) > 0 and length(root) <= root_room { return true }
   say(
     text = if length(root) == 0 then "refused: the store's path is empty\n"
         else "refused: the store's path is over 512 bytes; keep the game in a directory nearer the top of its disk\n",
@@ -275,8 +347,8 @@ export fn write(text: [u8], newline: bool) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
   let held = address(writing)
   if atomic_compare_exchange(u32, at = held, expected = 0, value = 1) != 0 {
-    while atomic_exchange(u32, held, 2) != 0 unbounded {
-      let _ = Os.wait_u32(at = held, expected = 2, timeout = 1000000000)
+    while atomic_exchange(u32, held, waited_for) != 0 unbounded {
+      let _ = Os.wait_u32(at = held, expected = waited_for, timeout = turn_wait)
     }
   }
   let is_aside = load(u32, address(aside)) != 0
@@ -284,7 +356,7 @@ export fn write(text: [u8], newline: bool) {
     let _ = if is_aside then Os.warn(text = part) else Os.out(text = part)
   }
   remember(text = text, newline = newline)
-  if atomic_exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
+  if atomic_exchange(u32, held, 0) == waited_for { Os.wake(at = held, count = 1) }
 }
 
 // Captures multi-part "refused" lines for exit dialogs and forwards every line to the log file.
@@ -293,14 +365,14 @@ fn remember(text: [u8], newline: bool) {
   if at == null { return }
   let e = &Ending(at)
   let n = length(text)
-  if n >= 7 and text[0..7] == "refused" {
+  if n >= length(refusal_word) and text[0..length(refusal_word)] == refusal_word {
     e.line_used = 0
     e.plain_used = 0
     e.unfinished = true
   }
   let ends = n > 0 and text[n - 1] == '\n'
   if e.unfinished {
-    let part = text[0..if ends and not newline then sat(n - 1) else n] else { return }
+    let part = text[0..if ends and not newline then (n - 1) else n] else { return }
     e.line_used = append(to = &e.line, used = e.line_used, text = part)
     e.unfinished = not ends and not newline
   }
@@ -315,7 +387,7 @@ export fn say_written(w: &Texts.Writer) { write(text = w.shortened(), newline = 
 
 /// Writes [before], lowercase hex bytes of [name], and [after] in a single atomic write.
 export fn say_name(before: [u8], name: [u8], after: [u8]) {
-  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  let w = stack(Texts.Writer(to = stack([u8; said_room])))
   w.write(before)
   w.write_hex(name)
   w.write(after)
@@ -324,7 +396,7 @@ export fn say_name(before: [u8], name: [u8], after: [u8]) {
 
 /// Writes [before], decimal [number], and [after] in a single atomic write.
 export fn say_number(before: [u8], number: u64, after: [u8]) {
-  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  let w = stack(Texts.Writer(to = stack([u8; said_room])))
   w.write(before)
   w.write_number(number)
   w.write(after)
@@ -334,7 +406,7 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
 /// Writes [text], optional parenthesized [FileErrors.last] details, and [after], setting a disk-error explanation if a
 /// store failure string was present.
 export fn say_failure(text: [u8], after: [u8]) {
-  let w = stack(Texts.Writer(to = stack([u8; 4096])))
+  let w = stack(Texts.Writer(to = stack([u8; failure_room])))
   w.write(text)
   let why = Bytes.borrow_c_string(p = FileErrors.last())
   if length(why) > 0 {

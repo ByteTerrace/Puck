@@ -1,11 +1,11 @@
 // The name of a turn is each number from one end to the other, so both ends have to be numbers of its type, and that is
 // one type.
 module Ends
-// says R001 "Cannot prove that `n - 5` fits `u32`"
+// says R001 "`n - 5` may fall outside the range of `u32`"
 fn below(n: u32) -> u64 { return sum(for i in n - 5..n { u64(i) }) }
-// says R001 "Cannot prove that `n + 1` fits `u32`"
+// says R001 "`n + 1` may fall outside the range of `u32`"
 fn above(n: u32) -> u32 { var k: u32 = 0 for i in 0..n + 1 { k = i } return k }
-// says R001 "Cannot prove that `n + 1` fits `u8`"
+// says R001 "`n + 1` may fall outside the range of `u8`"
 fn small(n: u8) -> u32 { var k: u32 = 0 for i in 0..=n + 1 { k = u32(i) } return k }
-// says T001 "This place needs `u32`, but the value has type `u64`"
+// says T001 "This value must have type `u32` but has type `u64`"
 fn apart(a: u32, b: u64) { for i in a..b { } }

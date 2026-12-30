@@ -1,0 +1,37 @@
+/// Loops within loops that write a number of the frame. The register that the outer loop keeps for `v` is the only one
+/// that has it, so the inner loop writes that beside the frame, and the next turn begins with the new number.
+module AnInnerLoopWritesWhatTheOuterKeeps
+enum E { w0 w1(u32) w2(i64) }
+struct S { m0: u64 m1: i16 }
+struct All { m: i16 s: S e: E }
+fn g(x: u64) -> u64 { return x }
+fn all(a: u32, b: bool, n: u32) -> All {
+  var v: i16 = wrap(i16(a / 2))
+  var s: S = S(m0 = 224, m1 = v)
+  var e: E = .w0
+  for i: u32 in 0..n {
+    e = e
+    for k: u32 in 0..2 { let w: u64 = g(x = 1) }
+    s = s
+  }
+  for i: u32 in 0..min(a, 2) {
+    e = if b then .w1(7) else .w0
+    for k: u32 in 0..1 {
+      wrap(v += v)
+      sat(v *= 5)
+    }
+    for k: u32 in 0..1 {
+      s.m0 = s.m0
+      if b { break }
+    }
+    wrap(s.m0 += s.m0)
+    for k: u32 in 0..1 {
+      for l: u32 in 0..2 {
+        e = e
+        if s.m1 / 2 < s.m1 + s.m1 { }
+      }
+    }
+  }
+  return All(m = v, s = s, e = e)
+}
+example { all(a = 0xd415a781, b = true, n = 0) == All(m = 0, s = S(m0 = 896, m1 = -11328), e = .w1(7)) }

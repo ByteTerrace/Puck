@@ -16,8 +16,10 @@
 /// (`spec/web.md` §4). In code for those the helpers that [wide_code] names are one instruction each, wherever they are
 /// called.
 module WebHelps
+import Arenas
 import Indexes
 import Lists
+import MulCrc
 import Supplies
 import Texts
 import WebBytes
@@ -391,6 +393,9 @@ g1 0 <s if g0 g1 @neg_128 @float_u128 -f return end g0 g1 @float_u128
 
 positional struct Word { text: [u8] op: WebRules.Op }
 
+// How long the word for an `f32` by its bits is: `0x`, eight digits and `f`.
+const real_word_length = 11
+
 // The instructions by the words for them.
 const words: [Word] = [
   ("+", .i64_add), ("-", .i64_sub), ("*", .i64_mul), ("/s", .i64_div_s), ("/u", .i64_div_u), ("%s", .i64_rem_s),
@@ -451,7 +456,7 @@ export positional fn by_name(room: &Supplies.Supply, all: [Help], index: &Indexe
   index = Indexes.Index(slots = room.zeros(Indexes.slots_for(count = count)))
   for k in 0..length(all) {
     let next: u32 in 0..=Indexes.most = wrap(u32(k)) else { break }
-    let _ = index.find_or_insert_text(text = all[k].name, number = next, same = (_) { false })
+    let _ = index.insert_new(hash = (seed) { MulCrc.hash(data = all[k].name, seed = seed) }, number = next)
   }
 }
 
@@ -483,18 +488,20 @@ export positional fn place(all: [Help], index: &Indexes.Index, name: [u8]) -> u3
   return index.find_text(text = name, same = (n) { (all[n].name else "") == name }) else greatest(u32)
 }
 
-/// The first line of the helper [name] in [from], or `none`.
-export positional fn find(from: [u8], name: [u8]) -> [u8]? {
-  let rest = stack(Texts.Cursor(rest = from))
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_part('\n')
-    if (line[0..3] else "") == "fn " and Texts.nth_part(line, ' ', 1) == name { return line }
-  }
-  return none
-}
+// Room for the helpers of a text and their index, several times what [lines] takes.
+const names_bytes: u32 = 1 << 18
 
-/// Whether each word of [from] is one that [write] knows, and each helper that it calls is there.
+/// Whether each word of [from] is one that [write] knows, and each helper that it calls is there. `false` too where the
+/// helpers of [from] do not fit in the room that this has for their names.
 export positional fn is_right(from: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; names_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = list(&room, from)
+  let names = stack(Indexes.Index(slots = []))
+  by_name(&room, all, &names)
+  if room.short { return false }
   let rest = stack(Texts.Cursor(rest = from))
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = Texts.trimmed(rest.read_part('\n'))))
@@ -502,7 +509,7 @@ export positional fn is_right(from: [u8]) -> bool {
     while length(line.rest) > 0 bound greatest(u32) {
       let word = line.read_part(' ')
       if (word[0] else 0) == '@' {
-        if find(from, word[1..] else "") == none { return false }
+        if place(all, &names, word[1..] else "") >= length(all) { return false }
       } else if meaning(word).sort == .nothing {
         return false
       }
@@ -511,14 +518,15 @@ export positional fn is_right(from: [u8]) -> bool {
   return true
 }
 
+example { is_right(lines) }
+
 example {
-  is_right(lines) and not is_right("fn a l l _\ng0 plus") and not is_right("fn a l l _\ng0 @b")
+  not is_right("fn a l l _\ng0 plus") and not is_right("fn a l l _\ng0 @b")
   is_right("fn a l l _\ng0 @b -1 +\nfn b l l _\ng0 0x3f800000f 5w root")
 }
 
 /// Puts the body of number [nth] of the helpers [all], which [index] has by name, behind [to]. Their functions have the
-/// numbers from [first] on.
-/// With [wide] they are for a browser that has wide arithmetic.
+/// numbers from [first] on. With [wide] they are for a browser that has wide arithmetic.
 export positional fn write(
   room: &Supplies.Supply,
   to: &Lists.List(u8),
@@ -574,7 +582,7 @@ positional fn meaning(word: [u8]) -> Meaning {
     }
   }
   let last = word[sat(length(word) - 1)] else 0
-  let is_long = last != 'w' and (last != 'f' or length(word) != 11)
+  let is_long = last != 'w' and (last != 'f' or length(word) != real_word_length)
   let number = value_of(if is_long then word else word[0..sat(length(word) - 1)]) else { return Meaning() }
   return Meaning(
     sort = .number,

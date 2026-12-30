@@ -732,7 +732,7 @@ export positional fn position(text: [u8], at: u64) -> Position {
   var from = length(above)
   while from > 0 and above[from - 1] != '\n' bound Views.most { from -= 1 }
   var column: u32 = 1
-  for c in above[from..] { if not Utf8.is_tail(c) { sat(column += if c >= 0xF0 then 2 else 1) } }
+  for c in above[from..] { if not Utf8.is_tail(c) { sat(column += if c >= Utf8.lead_of_four then 2 else 1) } }
   return Position(line = line_of(above, length(above)), column = column)
 }
 
@@ -1343,7 +1343,7 @@ example {
 ///
 /// A piece may be a part of what the writer holds. Where it reaches past [used], into the place that it is written to,
 /// it is written as if byte after byte.
-export struct Writer {
+export struct Writer without == {
   /// The room. No writer says that it holds more than that.
   to: &[u8]
   /// How many bytes stand in it. To leave a gap or go back, set it, as the bytes in [to] can be changed.

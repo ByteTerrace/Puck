@@ -1,5 +1,5 @@
-/// The places of one function ([Abodes]), each once and by its number: found by what it is, and from each one those that
-/// can have to do with it, which lie on the same way in the same memory or in some that may be the same.
+/// The places of one function ([Abodes]), each once and by its number: found by what it is, and from each one those
+/// that can have to do with it, which lie on the same way in the same memory or in some that may be the same.
 ///
 /// For that each place stands at a *shape*: its way from the start of the memory with all elements as one, and in front
 /// of it, for what a parameter showed, the way to the view that showed it. Two places that may be along each other have
@@ -75,7 +75,10 @@ positional fn added(g: &Grounds, one: Abodes.Abode) -> u32 {
 /// The memory of that kind, root and number, if it is there.
 export positional fn known(g: &Grounds, of: Abodes.Abode) -> u32? {
   let all: [Abodes.Abode] = g.all.used()
-  return g.index.find(hash = (seed) { of_memory(of, seed) }, same = (n) { is_same_memory(all[n] else Abodes.Abode(), n, of) })
+  return g.index.find(
+    hash = (seed) { of_memory(of, seed) },
+    same = (n) { is_same_memory(all[n] else Abodes.Abode(), n, of) },
+  )
 }
 
 positional fn of_memory(of: Abodes.Abode, seed: u64) -> u64 {
@@ -84,7 +87,11 @@ positional fn of_memory(of: Abodes.Abode, seed: u64) -> u64 {
 }
 
 positional fn is_same_memory(had: Abodes.Abode, at: u32, of: Abodes.Abode) -> bool {
-  return had.base == at and had.kind == of.kind and had.root == of.root and had.nth == of.nth and had.turn == of.turn
+  return had.base == at
+      and had.kind == of.kind
+      and had.root == of.root
+      and had.nth == of.nth
+      and had.turn == of.turn
       and had.way == of.way
 }
 
@@ -148,7 +155,7 @@ export positional fn within(g: &Grounds, base: u32, path: u128) -> u32 {
   if number != next { return number }
   var at = sat(abode(&g, base).shape + 1)
   for k in 0..Abodes.steps(path) { at = sat(shape_at(&g, at, Abodes.step(path, k)) + 1) }
-  let one = Abodes.Abode(kind = abode(&g, base).kind, path = path, base = base, shape = sat(at - 1))
+  let one = Abodes.Abode(kind = abode(&g, base).kind, path = path, base = base, shape = (at - 1))
   let made = added(&g, one)
   return made
 }
@@ -165,9 +172,16 @@ export positional fn stepped(g: &Grounds, k: u32, one: u32, is_new: bool) -> u32
   return within(&g, at.base, Abodes.pushed(at.path, one))
 }
 
+/// Over how many views what a parameter shows is known apart: the memory that was found behind a place lies this many
+/// levels deep at the most, and what lies deeper counts as the last of them ([meets]).
+export const most_views: u32 = 4
+
 /// Whether two pieces of memory are the same: not, maybe or surely. What two places of a row showed may be one, if the
 /// places may be.
-export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth 5 bound 100 {
+///
+/// It goes one level down with each call, from memory found at a level of [most_views] at the most to what a parameter
+/// is, so neither its depth nor its calls can be more than one more than that.
+export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth most_views + 1 bound most_views + 1 {
   if a == b { return .sure }
   let one = abode(&g, a)
   let other = abode(&g, b)
@@ -201,7 +215,7 @@ positional fn new_shape(g: &Grounds, parent: u32, step: u32) -> u32 {
   g.room.push(&g.shapes, Shape(parent = parent, step = step))
   let own = g.shapes.count
   if parent != 0 {
-    if let around = &g.shapes.used()[sat(parent - 1)] {
+    if let around = &g.shapes.used()[(parent - 1)] {
       let beside = around.below
       around.below = own
       if let made = &g.shapes.used()[sat(own - 1)] { made.beside = beside }
@@ -237,13 +251,13 @@ export positional fn meet(g: &Grounds, k: u32) {
   one.is_met = true
   let there = &g.shapes.used()[one.shape] else { return }
   one.next = there.first
-  there.first = sat(k + 1)
+  there.first = (k + 1)
 }
 
 /// One more than the first place of which something was said that stands where the way to [k] is without its last [up]
 /// steps, or 0. [Abodes.Abode.next] is the one behind it.
 export positional fn met_above(g: &Grounds, k: u32, up: u32) -> u32 {
-  var at = abode(&g, k).shape
+  var at: u32 = abode(&g, k).shape
   for _ in 0..min(up, 8) { at = sat((g.shapes.get(at) else Shape()).parent - 1) }
   return (g.shapes.get(at) else Shape()).first
 }
@@ -258,15 +272,15 @@ export positional fn below(g: &Grounds, k: u32, to: &Lists.List(u32), room: &Sup
     let one = g.shapes.get(shape) else { break }
     var at = one.first
     while at != 0 bound greatest(u32) {
-      let own = sat(at - 1)
+      let own = (at - 1)
       if along(&g, own, k) != .apart { room.push(&to, own) }
       at = abode(&g, own).next
     }
     var next = one.below
     while next != 0 bound greatest(u32) {
-      let under = g.shapes.get(sat(next - 1)) else { break }
+      let under = g.shapes.get((next - 1)) else { break }
       // What a view there shows is other memory.
-      if under.step != Abodes.through { g.room.push(&g.todo, sat(next - 1)) }
+      if under.step != Abodes.through { g.room.push(&g.todo, (next - 1)) }
       next = under.beside
     }
   }

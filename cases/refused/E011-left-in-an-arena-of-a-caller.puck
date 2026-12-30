@@ -1,0 +1,20 @@
+// Beside `cases/lent-to-an-arena-of-a-caller.puck`: an arena of the caller has a buffer of the function to hand out where that
+// returns.
+module LeftInAnArenaOfACaller
+import Arenas
+
+struct Desk { arena: Arenas.Arena }
+
+fn in_a_member(d: &Desk) { d.arena.over(stack([u8; 1024])) }  // says E011
+fn by_a_name(d: &Desk) {
+  let own = stack([u8; 1024])
+  d.arena.over(own)  // says E011
+}
+fn an_arena_alone(a: &Arenas.Arena) { a.over(stack([u8; 1024])) }  // says E011
+fn on_one_way(a: &Arenas.Arena, p: bool) {
+  a.over(stack([u8; 1024]))  // says E011
+  if p { return }
+  a.close()
+}
+fn opens(a: &Arenas.Arena, room: &[u8]) { a.over(room) }
+fn by_a_call(a: &Arenas.Arena) { opens(a = &a, room = stack([u8; 1024])) }  // says E011

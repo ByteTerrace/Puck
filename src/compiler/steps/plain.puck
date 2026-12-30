@@ -22,6 +22,8 @@ import Types
 import Weaving
 
 const nowhere: u32 = Lowered.nowhere
+// An offset in bytes that is known and nearer than this to 0 is added to the place and not worked out.
+const near_offset = 1 << 62
 
 // Writes what the branch [test] asks, of the steps from [from] on those that it or one of [roots] needs, and returns
 // its condition.
@@ -103,11 +105,15 @@ positional fn gives_needed(w: &Weaving.Loom, own: Core.Step) -> bool {
   return false
 }
 
-// Ends the program with where the step [own] stands.
-export positional fn faults(w: &Weaving.Loom, at: u32, own: Core.Step) {
-  let _ = own
-  w.l.lack(at)
-  let _ = w.l.put(Pir.Step(op = .fault), stack([w.l.zero(Pir.single(kind = .ptr))]))
+// Ends the program with the words of the step [own].
+export positional fn faults(w: &Weaving.Loom, own: Core.Step) {
+  let at = Weaving.linked(
+    &w,
+    Pir.Step(op = .address),
+    Pir.single(kind = .ptr),
+    Weaving.Link(is = .text, number = own.number),
+  )
+  let _ = w.l.put(Pir.Step(op = .fault), stack([at]))
 }
 
 // ---- Steps without ways
@@ -154,6 +160,16 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       )
       hides(&w, made, l.type_at(own.value))
       l.sets(own.value, made)
+      // The room is zeros, and no step begins it.
+      let zero = l.zero(word)
+      Storing.begins_each(
+        &l,
+        Lowered.Place(base = made),
+        l.type_at(own.value),
+        zero,
+        l.as_type(a, word),
+        clamp(l.range_here(a).high.near(), 0, 1 << 32),
+      )
     }
     begin {
       // Room is zeros where it is made, and so where the step behind that begins with it. What begins anew is not.
@@ -178,19 +194,34 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     text {
       l.sets(
         own.value,
-        Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(is = .text, number = own.number)),
+        Weaving.linked(
+          &w,
+          Pir.Step(op = .address),
+          Pir.single(kind = .ptr),
+          Weaving.Link(is = .text, number = own.number),
+        ),
       )
     }
     table {
       l.sets(
         own.value,
-        Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(is = .table, number = own.number)),
+        Weaving.linked(
+          &w,
+          Pir.Step(op = .address),
+          Pir.single(kind = .ptr),
+          Weaving.Link(is = .table, number = own.number),
+        ),
       )
     }
     cell {
       l.sets(
         own.value,
-        Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(is = .cell, number = own.number)),
+        Weaving.linked(
+          &w,
+          Pir.Step(op = .address),
+          Pir.single(kind = .ptr),
+          Weaving.Link(is = .cell, number = own.number),
+        ),
       )
     }
     look_up { looks_up(&w, own, a) }
@@ -212,7 +243,11 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       if not known.is_one() { l.lack(at) }
       l.set(own.value, l.number(l.class(own.value), known.low))
     }
-    bytes_of { l.set(own.value, l.constant(l.class(own.value), l.row(own.number).bytes)) }
+    bytes_of {
+      // A `Step.sort` of 1 asks for the greatest number of an id type, which hangs on which it is too.
+      let of = l.row(own.number)
+      l.set(own.value, l.constant(l.class(own.value), if own.sort == 1 then of.is.count else of.bytes))
+    }
     hash { l.set(own.value, hashed(&w, a, b)) }
     rank { l.set(own.value, ranked(&l, a, own.number)) }
     shade {
@@ -226,7 +261,7 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     offset {
       let known = l.range(b)
       let far = known.low.near()
-      if known.is_one() and far > -(1 << 62) and far < 1 << 62 {
+      if known.is_one() and far > -near_offset and far < near_offset {
         let made = l.pointer(Lowered.Place(base = l.one(a), at = clamp(far, least(i64), greatest(i64))))
         l.set(own.value, made)
       } else {
@@ -241,7 +276,12 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       if a == nowhere {
         l.set(
           own.value,
-          Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(number = sat(own.number - 1))),
+          Weaving.linked(
+            &w,
+            Pir.Step(op = .address),
+            Pir.single(kind = .ptr),
+            Weaving.Link(number = sat(own.number - 1)),
+          ),
         )
       } else {
         l.set(own.value, l.one(a))
@@ -264,7 +304,7 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     }
     machine { machines(&w, at, own) }
     call_host { calls_host(&l, at, own) }
-    room { rooms(&l, own) }
+    alloc { rooms(&l, own) }
     reveal {
       let made = stack(Lists.List(u32))
       for x in l.all_of(a) { l.c.room.push(&made, l.of_one(.reveal, x, l.c.type(x))) }
@@ -340,7 +380,7 @@ positional fn looks_up(w: &Weaving.Loom, own: Core.Step, a: u32) {
     row = l.row(row).is.of
   }
   let within = l.range_here(a).meet(Bounds.between(0, max(all_of_it, 1) - 1))
-  let index = Counting.proved(&l, l.one(a), within)
+  let index = Counting.proved(&l, as_piece(&l, a), within)
   // A column for each piece and each lane of one, so that the variants of an enum, which lie in one place, are one.
   let pieces = stack(Lists.List(Lowered.Piece))
   l.pieces_of(type, 0, &pieces)
@@ -353,7 +393,7 @@ positional fn looks_up(w: &Weaving.Loom, own: Core.Step, a: u32) {
     let is_place = part.kind == .ptr
     let cell = if is_place then Pir.single(kind = .u32) else part
     for k in 0..max(u32(piece.type.lanes), 1) {
-      let at = sat(piece.at + sat(k * cell.kind.bytes()))
+      let at = sat(piece.at + (k * cell.kind.bytes()))
       let column = Weaving.Link(is = .table, number = own.number, other = sat(at + 1))
       w.l.c.room.push(&lanes, linked_by(&w, stack([index]), cell, column))
     }
@@ -397,7 +437,7 @@ positional fn hashed(w: &Weaving.Loom, v: u32, seed: u32) -> u32 {
     let bits = l.resized(x, word)
     if now != nowhere and filled + size <= 8 {
       now = l.both(.bits_or, .proved, now, l.both(.shift_left, .wrap, bits, l.constant(word, 8 * filled)))
-      filled = sat(filled + size)
+      filled = (filled + size)
       continue
     }
     if now != nowhere { hash = folded(&w, now, hash) }
@@ -439,6 +479,8 @@ positional fn folded(w: &Weaving.Loom, bits: u32, hash: u32) -> u32 {
 // A word with the order of the values of [type], of which [v] is one.
 positional fn ranked(l: &Lowered.Lowered, v: u32, type: u32) -> u32 {
   let word = Pir.single(kind = .u64)
+  // An id is one number, which stands as its one piece.
+  if Types.is_declared_id(l.row(type)) { return l.resized(l.all_of(v)[0] else nowhere, word) }
   // The value itself can be one of a wider type of which it is known that it fits.
   let kind = l.plain(type).kind
   var x = l.as_type(v, Pir.single(kind = kind))
@@ -522,7 +564,7 @@ positional fn machines(w: &Weaving.Loom, at: u32, own: Core.Step) {
   }
   let reads = stack(Lists.List(u32))
   // These two rest on what was proved of the lanes that they take.
-  let is_bounded = op == .lanes_lookup or op == .lanes_pairs
+  let is_bounded = op == .lanes_lookup or op == .lanes_permute or op == .lanes_pairs
   for v in l.body.reads(own) {
     var x = l.as_type(v, l.plain(l.body.value(v).type))
     if is_bounded { x = Counting.proved(&l, x, l.range_here(v)) }
@@ -559,7 +601,17 @@ positional fn rooms(l: &Lowered.Lowered, own: Core.Step) {
   l.c.room.push(&reads, bytes)
   let made = l.give(Pir.Step(op = .call_pointer), reads.used(), pointer)
   let is_there = l.both(.unequal, .proved, l.of_one(.convert, made, word), l.zero(word))
+  // A source gives zeros, which do not say every start value.
+  let had_count = if had == nowhere then l.zero(word) else l.as_type(l.body.read(own, 3), word)
+  let most: u64 = clamp(l.range(count).high.near(), 0, 1 << 32)
+  Storing.begins_given(&l, Lowered.Place(base = made), l.row(view).is.of, had_count, n, is_there, most)
   l.set_run(own.value, stack([is_there, made, n]))
+}
+
+// The index [v] as one number of the steps. It was proved to say an element of what it indexes, so of a number that
+// stands in words the lowest word is all of it.
+positional fn as_piece(l: &Lowered.Lowered, v: u32) -> u32 {
+  return if l.words_in(v) > 0 then l.as_type(v, Pir.single(kind = .u64)) else l.one(v)
 }
 
 // The place of the element [b] behind the place [a].
@@ -574,11 +626,14 @@ positional fn element(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> Lo
       at = clamp(i256(from.at) + clamp(bytes, -(1 << 40), 1 << 40), least(i64), greatest(i64)),
     )
   }
-  // Which one it is was proved to lie there, so of a longer number the lowest word is all of it.
+  // A `prove` cannot name a number in words, and the passes leave a claim behind where a number is narrowed. So of a
+  // number that is longer than a word, what was proved of it is said of the word that stands for it.
   let word = Pir.single(kind = .u64)
-  let x = if l.words_in(b) > 0 then l.as_type(b, word) else l.one(b)
+  let x = as_piece(&l, b)
   let has = l.c.type(x)
-  let index = if has.kind.bytes() < 4 or has.kind.bytes() > 8 then l.into(x, word) else x
+  let narrow = if has.kind.bytes() < 4 or has.kind.bytes() > 8 then l.into(x, word) else x
+  let is_longer = l.words_in(b) > 0 or has.kind.bytes() > 8
+  let index = if is_longer then Counting.proved(&l, narrow, l.range_here(b).meet(Bounds.full(word.kind))) else narrow
   let made = l.give(Pir.Step(op = .index, number = size), stack([from.base, index]), Pir.single(kind = .ptr))
   return Lowered.Place(base = made, at = from.at)
 }
@@ -615,7 +670,7 @@ positional fn plays(w: &Weaving.Loom, own: Core.Step, state: u32, nth: u32) {
   let l = &w.l
   let given: &[u32] = l.c.room.zeros(length(w.inputs))
   for k in 0..length(given) {
-    let v = l.body.read(own, sat(u32(k) + 2))
+    let v = l.body.read(own, (u32(k) + 2))
     let is_there = v != nowhere and l.body.value(v).is != .constant
     given[k] = if is_there then l.pointer(l.place_of(v)) else nowhere
   }

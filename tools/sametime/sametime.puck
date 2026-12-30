@@ -78,9 +78,11 @@ import Cpu
 import Environment
 import FileSystem
 import Hmac
+import Integers
 import Lists
 import Os
 import Program
+import Samples
 import Secrets
 import Sha1
 import Sha256
@@ -99,10 +101,10 @@ entry(start: ptr) -> u32 { return Program.run(work = address(command), start = s
 const steps: u32 = 64
 
 // The measurements of each fixed value of a test where the command line says nothing, the fewest that it takes, and
-// the most: with no more of them the sums of [Sums] hold all of them.
+// the most: with no more of them a [Samples.Totals] holds all of them.
 const usual: u64 = 1000000
 const fewest: u64 = 30000
-const most: u64 = 1 << 24
+const most: u64 = Samples.most_counted
 
 // So many measurements of each class a set has before it says anything: `DUDECT_ENOUGH_MEASUREMENTS`.
 const enough: u64 = 10000
@@ -532,7 +534,7 @@ fn mul_256(record: ptr) -> u64 {
 }
 
 // Six words times one, added to six: two sums at once, whose carries the code for ISA 1 keeps in two flags with `adcx`
-// and `adox` (`src/compiler/two_carries.puck`). The six words stand at the start of the record, the one behind them,
+// and `adox` (`src/compiler/native/carries.puck`). The six words stand at the start of the record, the one behind them,
 // and the sum behind that.
 fn six_sums(record: ptr) -> u64 {
   let x = view_from_pointer([u64], record, 6)
@@ -1224,106 +1226,6 @@ fn tests(t: &Table) {
   t.library("hmac-100", "Hmac.mac of 64 bytes, a key of 100 bytes", address(hmac), address(secret), 100)
 }
 
-// ---- Welch's t in whole numbers
-//
-// Simulation code has no floating-point numbers, and those of 32 bits are too coarse for these sums, so t is worked
-// out exactly. A class of a set is kept as its count n, the sum S of its values and the sum Q of their squares, which
-// are whole numbers. With the mean S / n and the variance (n Q - S^2) / (n (n - 1)) of each class,
-//
-//     t^2 = (Sa nb - Sb na)^2 (na - 1) (nb - 1) / ((na Qa - Sa^2) nb^2 (nb - 1) + (nb Qb - Sb^2) na^2 (na - 1))
-//
-// which is one division of two whole numbers. A class has at most 2^24 values below 2^48, so the numerator is below
-// 2^240 and the denominator below 2^218, and both fit numbers of 256 bits: the checker proves that, by the ranges of
-// [Sums]. Whether |t| is over a threshold is asked of the fraction itself, and only the number that is printed is
-// rounded down.
-
-const most_value: u64 = (1 << 48) - 1
-const most_sum: u128 = most * most_value
-const most_squares: u128 = most * most_value * most_value
-
-// What the values of one class in one set come to: how many they are, their sum, and the sum of their squares.
-struct Sums {
-  count: u64 in 0..=most = 0
-  sum: u128 in 0..=most_sum = 0
-  squares: u128 in 0..=most_squares = 0
-}
-
-// One value more. No sum reaches its limit, since a test takes at most [most] measurements.
-positional fn with(to: &Sums, x: u64 in 0..=most_value) {
-  to.count = min(to.count + 1, most)
-  to.sum = min(to.sum + x, most_sum)
-  to.squares = min(to.squares + u128(x) * x, most_squares)
-}
-
-// Two sets as one.
-positional fn joined(a: Sums, b: Sums) -> Sums {
-  return Sums(
-    count = min(a.count + b.count, most),
-    sum = min(a.sum + b.sum, most_sum),
-    squares = min(a.squares + b.squares, most_squares),
-  )
-}
-
-// The thresholds of dudect, in hundredths: the paper takes |t| > 4.5 for evidence of a difference, and its program says
-// "probably not constant time" above 10 and "definitely not" above 500.
-const thresholds: [u64; 3] = [450, 1000, 50000]
-
-// The greatest |t| that is told, in hundredths: beyond that it is as large as it likes.
-const most_told: u64 = 1000000000
-
-// Welch's t of two classes.
-struct Welch {
-  hundredths: u64 in 0..=most_told = 0   // |t| times 100, rounded down.
-  is_less: bool = false                  // Whether the first class has the lesser mean, so that t is below 0.
-  over: u32 in 0..=3 = 0                 // How many of the [thresholds] |t| is over.
-  apart: u64 = 0                         // How far the two means are apart, in thousandths,
-  mean: u64 = 0                          // and the mean of the second class, in thousandths too.
-}
-
-fn welch(a: Sums, b: Sums) -> Welch {
-  if a.count < 2 or b.count < 2 { return Welch() }
-  let na: u256 = a.count
-  let nb: u256 = b.count
-  let left: u256 = a.sum * nb
-  let right: u256 = b.sum * na
-  let is_less = left < right
-  let between: u256 = if is_less then right - left else left - right
-  // n Q - S^2 is n times the sum of the squares of what each value is off the mean, and so never below 0.
-  let da: u256 = max(na * a.squares - a.sum * a.sum, 0)
-  let db: u256 = max(nb * b.squares - b.sum * b.sum, 0)
-  let above: u256 = between * between * (na - 1) * (nb - 1)
-  let below: u256 = da * nb * nb * (nb - 1) + db * na * na * (na - 1)
-  let apart: u64 = clamp(between * 1000 / (na * nb))
-  let mean: u64 = clamp(b.sum * 1000 / nb)
-  if below == 0 {
-    // Each class has one value alone. If these are two, no number is large enough.
-    if above == 0 { return Welch() }
-    return Welch(hundredths = most_told, is_less = is_less, over = 3, apart = apart, mean = mean)
-  }
-  let scaled: u256 = above * 10000
-  var over: u32 in 0..=3 = 0
-  for bar in thresholds { if scaled > bar * bar * below { over = min(over + 1, 3) } }
-  let squared: u64 = clamp(min(scaled / below, most_told * most_told))
-  return Welch(hundredths = min(isqrt(squared), most_told), is_less = is_less, over = over, apart = apart, mean = mean)
-}
-
-// 1, 2, 3 against 4, 5, 6: means of 2 and 5 and variances of 1, so t is -3 / sqrt(2 / 3) = -3.674. Then a class
-// against itself, two that are far apart, and two that have one value each.
-example {
-  let low = Sums(count = 3, sum = 6, squares = 14)
-  let high = Sums(count = 3, sum = 15, squares = 77)
-  let t = welch(a = low, b = high)
-  t.hundredths == 367 and t.is_less and t.over == 0 and t.apart == 3000 and t.mean == 5000
-  let back = welch(a = high, b = low)
-  back.hundredths == 367 and not back.is_less
-  welch(a = low, b = low).hundredths == 0
-  let far = welch(a = low, b = Sums(count = 3, sum = 3006, squares = 3012014))
-  far.hundredths == 122474 and far.over == 3 and far.apart == 1000000
-  let one = Sums(count = 4, sum = 8, squares = 16)
-  let other = Sums(count = 4, sum = 12, squares = 36)
-  welch(a = one, b = one).hundredths == 0 and welch(a = one, b = other).over == 3
-}
-
 // ---- The sets of dudect
 //
 // The first batch of a test only says where the cut-offs lie: cut-off k is the value that the share
@@ -1362,8 +1264,8 @@ struct Tally {
   cut: [u64; cuts]            // The cut-offs, each at least the one before.
   // By class and cut-off the measurements that are below that cut-off and not below the one before, and those below
   // none behind them.
-  below: [Sums; 2 * bins]
-  squares: [Sums; 4]          // By class the squares of all, and then those of what is below the last cut-off.
+  below: [Samples.Totals; 2 * bins]
+  squares: [Samples.Totals; 4]          // By class the squares of all, and then those of what is below the last cut-off.
   middle: [u64; 2]            // By class the mean that they are off, in sixteenths.
 }
 
@@ -1389,14 +1291,11 @@ positional fn bin_of(t: &Tally, x: u64) -> u32 in 0..=cuts {
 }
 
 // All measurements of the class [class], or those below the last cut-off.
-positional fn whole(t: &Tally, class: u32 in 0..2, last: u32 in 0..=bins) -> Sums {
-  var all = Sums()
-  for k in 0..last { all = joined(all, t.below[class * bins + k]) }
+positional fn whole(t: &Tally, class: u32 in 0..2, last: u32 in 0..=bins) -> Samples.Totals {
+  var all = Samples.Totals()
+  for k in 0..last { all = all.together(t.below[class * bins + k]) else all }
   return all
 }
-
-// How far two numbers are apart.
-positional fn apart(a: u64, b: u64) -> u64 { return if a < b then b - a else a - b }
 
 // Takes a batch in: the ticks of each measurement and its class.
 positional fn take(t: &Tally, times: [u64], classes: [u8]) {
@@ -1418,38 +1317,38 @@ positional fn take(t: &Tally, times: [u64], classes: [u8]) {
     let x = min(ticks, greatest(u32))
     let class: u32 = classes[i] & 1
     let bin = bin_of(&t, x)
-    with(&t.below[class * bins + bin], x)
+    t.below[class * bins + bin].add(x)
     if not centred { continue }
     // A measurement that is further off than a million counts as that far off.
-    let off = min(apart(x * 16, t.middle[class]), 0xFFFFFF)
-    with(&t.squares[class], off * off)
-    if bin < cuts { with(&t.squares[2 + class], off * off) }
+    let off = min(Integers.abs_difference(a = x * 16, b = t.middle[class]), 0xFFFFFF)
+    t.squares[class].add(off * off)
+    if bin < cuts { t.squares[2 + class].add(off * off) }
   }
 }
 
 // The set with the largest |t| of a tally, or of several.
 struct Best {
   has: bool = false       // Whether any set had enough measurements.
-  t: Welch
+  t: Samples.Difference
   set: u32 = 0            // Which set it is.
   counted: u64 = 0        // The measurements in it.
   value: u32 = 0          // The fixed value that it was measured with.
 }
 
-positional fn better(was: Best, a: Sums, b: Sums, set: u32, value: u32) -> Best {
+positional fn better(was: Best, a: Samples.Totals, b: Samples.Totals, set: u32, value: u32) -> Best {
   if a.count < enough or b.count < enough { return was }
-  let t = welch(a = a, b = b)
+  let t = Samples.difference(a = a, b = b)
   if was.has and was.t.hundredths >= t.hundredths { return was }
   return Best(has = true, t = t, set = set, counted = a.count + b.count, value = value)
 }
 
 positional fn best(t: &Tally, was: Best, value: u32) -> Best {
   var found = was
-  var fixed = Sums()
-  var other = Sums()
+  var fixed = Samples.Totals()
+  var other = Samples.Totals()
   for k in 0..bins {
-    fixed = joined(fixed, t.below[k])
-    other = joined(other, t.below[bins + k])
+    fixed = fixed.together(t.below[k]) else fixed
+    other = other.together(t.below[bins + k]) else other
     found = better(found, fixed, other, if k == cuts then all_set else k + 1, value)
   }
   found = better(found, t.squares[0], t.squares[1], squares_set, value)
@@ -1556,7 +1455,7 @@ positional fn measure(m: &Bench, test: Test, value: u32, other: u32, tally: &Tal
     }
     let sorted = view_from_pointer(&[u64], m.sorted, count)
     for i in 0..count { sorted[i] = times[i] }
-    Sorts.sort(items = sorted, room = view_from_pointer(&[u64], m.spare, count))
+    Sorts.sort(items = sorted, scratch = view_from_pointer(&[u64], m.spare, count))
     set_cuts(&tally, sorted)
   }
 }
@@ -1626,7 +1525,7 @@ positional fn tell(m: &Bench, test: Test, found: Best, part: [u8]) {
   let number = stack(Texts.Writer(to = stack([u8; 32])))
   if found.has {
     number.write(if t.is_less then "-" else "+")
-    if t.hundredths >= most_told { number.write("more") } else { pointed(&number, t.hundredths, 2) }
+    if t.hundredths >= Samples.most_told { number.write("more") } else { pointed(&number, t.hundredths, 2) }
   }
   column_right(&w, number.shortened(), t_width)
   let value: [u8] = if test.values == one_value then "fixed" else (value_names[found.value] else "drawn")

@@ -1,0 +1,9 @@
+/// One buffer of a test takes more than the thread that `check` starts for it has (`Os.deep_stack`), so the test is
+/// refused, and the elements that fit are named. A function that is not a test is held to 1 MiB
+/// (`cases/refused/R008-a-buffer-past-the-frame.puck`).
+module BuffersPastTestThread
+export fn buffer_bytes() -> u64 { return 300000000 }
+example {
+  let b = stack([u8; 300000000])  // says R008 "more than the 268435456 bytes", "268435456 elements fit"
+  length(b) == 300000000
+}

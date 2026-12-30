@@ -25,10 +25,12 @@ enum Op {
   Text      // the string over several lines that is the token `start`
   Space
   Break     // the end of a line, or in a flat group a space where `flag` says so
+  Close     // the `Break` before the brace that ends a body, whose first token is `start`
   Comma     // a comma that a flat group does not have
   Blank     // an empty line
   Remark    // a comment that has a line of its own
   Note      // a comment at the end of a line, before the token `wide`
+  Carry     // before the `Close` of a block of statements, whose closing brace is the token `start` ([carry])
   Item      // where the item begins whose first token is `start`
   Shift     // from here on lines begin `start` columns further in, or out where that wraps
   Group     // up to its [End] all stands on one line if it fits, unless `flag` says that it is broken
@@ -65,6 +67,8 @@ struct Formatter {
   supply: Supplies.Supply
   docs: Lists.List(Doc)
   opened: u32                 // how many blocks have a line for each statement
+  opens: &[bool]              // by the first token of a body, whether that is one of them
+  again: bool                 // whether the page broke a body that the document does not have as broken
   ends: &[u32]                // by the token after an item, one more than the number of its first
   // The page, and where the writer stands on it.
   out: Lists.List(u8)
@@ -73,6 +77,7 @@ struct Formatter {
   starts: &[Start]            // by the first token of an item
   begins: u32?                // the item that begins with the next word
   note: Doc?                  // the comment for the end of this line
+  carried: u32?               // the token before which stands the comment that [carry] took, whose `Note` is passed by
   line: u32                   // where the line starts
   column: u32
   written: bool               // whether anything stands on it
@@ -156,8 +161,8 @@ positional fn after_remark(fm: &Formatter) -> bool {
   return last.op == .Remark
 }
 
-// Puts down the comment that begins at the byte [from] of what stands before the token [i], and returns where it ends.
-positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
+// The comment that begins at the byte [from] of what stands before the token [i], as [op], without the spaces behind it.
+positional fn comment_doc(fm: &Formatter, op: Op, i: u32, from: u32) -> Doc {
   let text = fm.trivia(i)
   var end = from
   var kept = from
@@ -167,15 +172,80 @@ positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
     if c != ' ' and (c < 0x09 or c > 0x0D) { kept = end }
   }
   let start = fm.tree.tokens.gap(i)
-  fm.put((op, false, wrap(start + from), wrap(kept - from), i))
+  return Doc(op, false, wrap(start + from), wrap(kept - from), i)
+}
+
+// Puts down the comment that begins at the byte [from] of what stands before the token [i], and returns where it ends.
+positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
+  let one = fm.comment_doc(op, i, from)
+  fm.put(one)
+  return wrap(from + one.length)
+}
+
+// The byte behind the line of [text] in which the byte [at] lies.
+positional fn line_end(text: [u8], at: u64) -> u64 {
+  var end = at
+  while end < length(text) and text[end] != '\n' bound Views.most { end += 1 }
   return end
+}
+
+// What the comment says that begins at the byte [at] of [text], without the spaces behind it.
+positional fn line_said(text: [u8], at: u64) -> [u8] {
+  var end = line_end(text, at)
+  while end > at and (text[end - 1] else 0) <= ' ' bound Views.most { end -= 1 }
+  return text[at..end] else ""
+}
+
+// Where the comment `///` begins that stands on the line of the token before [i], in what stands before [i], or `none`.
+positional fn note_at(fm: &Formatter, i: u32) -> u64? {
+  let text = fm.trivia(i)
+  var at: u64 = 0
+  while at < length(text) and text[at] != '\n' and text[at] != '/' bound Views.most { at += 1 }
+  if i == 0 or not is_doc(text[at..length(text)] else "") { return none }
+  return at
+}
+
+// The columns of its line in the source before the byte [at] of what stands before the token [i].
+positional fn source_column(fm: &Formatter, i: u32, at: u64) -> u32 {
+  let source = fm.tree.tokens.source
+  let here = sat(u64(fm.tree.tokens.gap(i)) + at)
+  var first = here
+  while first > 0 and (source[first - 1] else 0) != '\n' bound Views.most { first -= 1 }
+  return Utf8.count(bytes = source[first..here] else "")
+}
+
+// Where the line begins that goes on with the comment `///` after the token before [i], below the line of it that has
+// the byte [at] of what stands before [i], or `none`. It is a comment `///` on the next line, in the column of the
+// first.
+positional fn further(fm: &Formatter, i: u32, at: u64) -> u64? {
+  let note = fm.note_at(i) else { return none }
+  let column = fm.source_column(i, note)
+  let text = fm.trivia(i)
+  let first = sat(line_end(text, at) + 1)
+  var next = first
+  while next < length(text) and text[next] == ' ' bound Views.most { next += 1 }
+  if sat(next - first) != u64(column) or not is_doc(text[next..length(text)] else "") { return none }
+  return next
+}
+
+// Where in what stands before the token [i] the lines end that go on with the comment after the token before it, or 0
+// where none does. They are part of that comment and not of what comes next.
+positional fn past_further(fm: &Formatter, i: u32) -> u64 {
+  var at = fm.note_at(i) else { return 0 }
+  var past: u64 = 0
+  while true bound Views.most {
+    let next = fm.further(i, at) else { break }
+    at = next
+    past = line_end(fm.trivia(i), at)
+  }
+  return past
 }
 
 // Puts down the comments above the token [i]. An empty line before the first of them stays where [leads] says so, and
 // one after the last where [trails] does.
 positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
   let text = fm.trivia(i)
-  var at: u32 = 0
+  var at: u32 = wrap(u32(fm.past_further(i)))
   // What stands on the line of the token before belongs to that one.
   while i > 0 and at < length(text) and text[at] != '\n' bound Views.most { at += 1 }
   var lines: u32 = 0
@@ -187,23 +257,27 @@ positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
       any = true
       lines = 0
     } else {
-      if text[at] == '\n' { sat(lines += 1) }
+      if text[at] == '\n' { lines += 1 }
       at += 1
     }
   }
   if trails and any and lines > 1 { fm.mark(.Blank, false) }
 }
 
+// Where the comment begins that stands after the token [i] on its line, in what stands before the next one, or `none`.
+positional fn after_on_line(fm: &Formatter, i: u32) -> u32? {
+  let text = fm.trivia(wrap(i + 1))
+  for at in 0..length(text) {
+    if text[at] == '\n' { break }
+    if text[at] == '/' { return at }
+  }
+  return none
+}
+
 // Puts down the comment that stands after the token [i] on its line, as [op].
 positional fn beside(fm: &Formatter, i: u32, op: Op) {
-  let next = wrap(i + 1)
-  let text = fm.trivia(next)
-  for at in 0..length(text) {
-    if text[at] == '\n' { return }
-    if text[at] == '/' {
-      let _ = fm.comment(op, next, at)
-      return
-    }
+  if let at = fm.after_on_line(i) {
+    let _ = fm.comment(op, wrap(i + 1), at)
   }
 }
 
@@ -244,9 +318,11 @@ positional fn comma(fm: &Formatter, i: u32, leads: bool) {
 positional fn next_line(fm: &Formatter, i: u32) {
   fm.mark(.Break, true)
   var lines: u32 = 0
-  for byte in fm.trivia(i) {
+  let text = fm.trivia(i)
+  let rest = text[fm.past_further(i)..length(text)] else ""
+  for byte in rest {
     if byte == '/' and lines > 0 { break }
-    if byte == '\n' { sat(lines += 1) }
+    if byte == '\n' { lines += 1 }
   }
   if lines > 1 { fm.mark(.Blank, false) }
 }
@@ -390,7 +466,8 @@ positional fn plain(fm: &Formatter, id: u32) {
 }
 
 // Puts down what stands in the braces of the node [id], from the one at [open] on, and returns the one that closes them.
-// Where the author began a line, a line begins, and then the groups around the body are broken too.
+// Where the author began a line, a line begins, and then the groups around the body are broken too. So they are where the
+// page broke the body before.
 positional fn body(fm: &Formatter, id: u32, open: Part) -> Part {
   let within = fm.kind(id)
   let members = within == .Struct or within == .Enum or within == .State
@@ -418,9 +495,15 @@ positional fn body(fm: &Formatter, id: u32, open: Part) -> Part {
   }
   fm.above(one.first, true, false)
   fm.shift(-2)
-  fm.mark(.Break, true)
+  if within == .Block { fm.put((.Carry, false, one.first)) }
+  fm.put((.Close, true, open.first))
   fm.bare(one.first)
-  if broken or fm.opened != before or fm.commented(open.first, one.end) { wrap(fm.opened += 1) }
+  let opens = fm.opens
+  let was_broken = opens[open.first] else false
+  if broken or was_broken or fm.opened != before or fm.commented(open.first, one.end) {
+    wrap(fm.opened += 1)
+    if open.first < length(opens) { opens[open.first] = true }
+  }
   return one
 }
 
@@ -629,7 +712,9 @@ positional fn new_line(fm: &Formatter) {
     // One more than the first token of the item that ends here, or 0.
     let item = fm.ends[note.wide] else 0
     let start = fm.starts[item - 1] else Start(0, 0, false, false)
-    if start.begun and is_doc(text) and fm.column + far + Utf8.count(bytes = text) > page {
+    if fm.goes_below(note) {
+      fm.hang(note, far)
+    } else if start.begun and is_doc(text) and fm.column + far + Utf8.count(bytes = text) > page {
       fm.move_up(text, start)
     } else {
       fm.spaces(far)
@@ -640,6 +725,61 @@ positional fn new_line(fm: &Formatter) {
   fm.line = fm.out.count
   fm.column = 0
   fm.written = false
+}
+
+// Whether the comment [one] stands after a token on its line and goes on below it.
+positional fn goes_below(fm: &Formatter, one: Doc) -> bool {
+  if fm.past_further(one.wide) == 0 { return false }
+  let note = fm.note_at(one.wide) else { return false }
+  return sat(u64(fm.tree.tokens.gap(one.wide)) + note) == u64(one.start)
+}
+
+// Writes the comment [one], which goes on below, where it stands, [far] columns behind its line, and all its lines in
+// that column. Where one of them does not fit on the page, the words of all of them are filled anew.
+positional fn hang(fm: &Formatter, one: Doc, far: u32) {
+  let column = sat(fm.column + far)
+  let text = fm.trivia(one.wide)
+  let note = fm.note_at(one.wide) else { return }
+  var short = sat(column + Utf8.count(bytes = fm.said(one))) <= page
+  var at = note
+  while true bound Views.most {
+    let next = fm.further(one.wide, at) else { break }
+    at = next
+    short = short and sat(column + Utf8.count(bytes = line_said(text, at))) <= page
+  }
+  fm.spaces(far)
+  if not short {
+    fm.bytes("///")
+    fm.filled = 3
+    fm.hangs = 0
+    fm.fill(fm.said(one), column)
+    fm.fill_below(one, column)
+    // [new_line] ends the last line.
+    if fm.filled == 0 { let _ = fm.out.pop() }
+    fm.filled = 0
+    fm.hangs = 0
+    return
+  }
+  fm.bytes(fm.said(one))
+  at = note
+  while true bound Views.most {
+    let next = fm.further(one.wide, at) else { break }
+    at = next
+    fm.byte('\n')
+    fm.spaces(column)
+    fm.bytes(line_said(text, at))
+  }
+}
+
+// Fills in the words of the lines that go on below the comment [one], in lines that begin [by] columns in.
+positional fn fill_below(fm: &Formatter, one: Doc, by: u32) {
+  let text = fm.trivia(one.wide)
+  var at = fm.note_at(one.wide) else { return }
+  while true bound Views.most {
+    let next = fm.further(one.wide, at) else { break }
+    at = next
+    fm.fill(line_said(text, at), by)
+  }
 }
 
 // Writes the comment `///` for which the line has no room above the item that ends there.
@@ -743,6 +883,8 @@ positional fn remark(fm: &Formatter, at: u32, by: u32) {
   fm.told = is_doc(text)
   if fm.told {
     fm.fill(text, by)
+    // One that stood after a token, such as after a comma that went, takes its further lines along.
+    if fm.goes_below(one) { fm.fill_below(one, by) }
     // The words of the next line go on where these end.
     let next = docs[at + 1] else { return }
     if next.op == .Remark and is_doc(fm.said(next)) { return }
@@ -806,7 +948,7 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
         wrap(left -= 1)
       }
       Text { return false }
-      Break {
+      Break, Close {
         if not here.flat and not here.hugged { return true }
         if one.flag { wrap(left -= 1) }
       }
@@ -831,11 +973,47 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
           here = around[out] else { return true }
         }
       }
-      Blank, Item, Shift { }
+      Blank, Item, Shift, Carry { }
     }
     if left < 0 { return false }
   }
   return true
+}
+
+// Says that the body whose first token is [open] is broken. If the document does not have it so, it is made again.
+positional fn breaks_body(fm: &Formatter, open: u32) {
+  let opens = fm.opens
+  let is_known = opens[open] else true
+  if is_known or open >= length(opens) { return }
+  opens[open] = true
+  fm.again = true
+}
+
+// The block of statements that the brace [close] ends is broken. A comment at the end of a line stays with the statement
+// that it follows: where the brace stood on the line of that statement, with no line between them, the comment behind the
+// brace, or behind the braces that close the blocks around it on that line, is written here, at the end of the statement.
+// The innermost broken block comes first and takes it. Behind an empty block it stays, since no statement is there.
+positional fn carry(fm: &Formatter, close: u32) {
+  if fm.note != none or fm.fresh(close) or fm.sign(wrap(close - 1)) == .OpenBrace { return }
+  var at = close
+  while true bound Views.most {
+    let next = wrap(at + 1)
+    if let from = fm.after_on_line(at) {
+      if not fm.is_carried(next) {
+        fm.note = fm.comment_doc(.Note, next, from)
+        fm.carried = next
+      }
+      return
+    }
+    if fm.sign(next) != .CloseBrace or fm.fresh(next) { return }
+    at = next
+  }
+}
+
+// Whether [carry] took the comment that stands before the token [i].
+positional fn is_carried(fm: &Formatter, i: u32) -> bool {
+  let taken = fm.carried else { return false }
+  return taken == i
 }
 
 // Writes the document.
@@ -848,7 +1026,8 @@ positional fn write_all(fm: &Formatter) {
       Word { fm.write(fm.said(one), one.wide, here.by) }
       Text { fm.write_text(one.start, here.by) }
       Space { fm.write(" ", 1, here.by) }
-      Break {
+      Break, Close {
+        if one.op == .Close and not flat { fm.breaks_body(one.start) }
         if flat { fm.write(if one.flag then " " else "", if one.flag then 1 else 0, here.by) } else { fm.new_line() }
       }
       Comma { if not flat { fm.write(",", 1, here.by) } }
@@ -859,7 +1038,12 @@ positional fn write_all(fm: &Formatter) {
       }
       Remark { fm.remark(at, here.by) }
       // A second comment for the end of a line, such as after a comma that went, has a line of its own.
-      Note { if fm.note == none { fm.note = one } else { fm.remark(at, here.by) } }
+      Note {
+        if not fm.is_carried(one.wide) {
+          if fm.note == none { fm.note = one } else { fm.remark(at, here.by) }
+        }
+      }
+      Carry { if not flat { fm.carry(one.start) } }
       Item { fm.begins = one.start }
       Shift { if not here.hugged { wrap(here.by += one.start) } }
       Group, Member, Hugged {
@@ -891,14 +1075,42 @@ positional fn format_all(fm: &Formatter) {
   let count = length(fm.tree.tokens.kinds)
   fm.ends = fm.supply.zeros(count)
   fm.starts = fm.supply.zeros(count)
+  fm.opens = fm.supply.zeros(count)
   // As much as nearly every source needs, so that they need not move. Room that is not written to costs no time.
   let docs: &[Doc] = fm.supply.zeros(4 * count)
   let out: &[u8] = fm.supply.zeros(2 * length(fm.tree.tokens.source))
   if fm.supply.short { return }
   fm.docs = Lists.List(memory = docs)
   fm.out = Lists.List(memory = out)
-  tree(&fm, 0)
-  fm.write_all()
+  // A body that has no room on its line is broken, and the groups around one are written otherwise than around one on a
+  // line. So the document is made again with it broken, or formatting the page would change it. Each time breaks one
+  // more body at least.
+  while true bound Views.most {
+    tree(&fm, 0)
+    fm.write_all()
+    if not fm.again or fm.supply.short { return }
+    fm.begin_again()
+  }
+}
+
+// Leaves of the document and the page only which bodies are broken.
+positional fn begin_again(fm: &Formatter) {
+  fm.again = false
+  fm.opened = 0
+  fm.docs.count = 0
+  fm.out.count = 0
+  fm.frames.count = 0
+  let starts = fm.starts
+  for i in 0..length(starts) { starts[i] = (0, 0, false, false) }
+  fm.begins = none
+  fm.note = none
+  fm.carried = none
+  fm.line = 0
+  fm.column = 0
+  fm.written = false
+  fm.told = false
+  fm.filled = 0
+  fm.hangs = 0
 }
 
 // ---- examples
@@ -914,7 +1126,11 @@ positional fn fmt_eq(src: [u8], want: [u8]) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 2 * Words.tried]))
   let got = formatted(src, &arena.source) else { return false }
-  return got == want
+  if got != want { return false }
+  // What the formatter wrote, it leaves as it is.
+  arena.reset(0)
+  let again = formatted(want, &arena.source) else { return false }
+  return again == want
 }
 
 positional fn check_idempotent(source: [u8]) -> bool {
@@ -966,6 +1182,16 @@ example {
   fmt_eq(
     "/// These are words that go on up to the end of the page, and there one of them stands before a dash, with more here now - and\n/// the rest.\nmodule M\n",
     "/// These are words that go on up to the end of the page, and there one of them stands before a dash, with more here\n/// now - and the rest.\nmodule M\n",
+  )
+}
+example {
+  // A comment after a token that goes on below it stays there, all its lines in its column.
+  let kept = "module M\nenum E {\n  a = 1    /// One\n           /// line.\n  b = 2\n}\n"
+  fmt_eq(kept, kept)
+  // Where one of its lines does not fit on the page, it is filled anew in that column.
+  fmt_eq(
+    "module M\nenum E {\n  a = 1    /// abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi\n           /// end.\n  b = 2\n}\n",
+    "module M\nenum E {\n  a = 1    /// abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi\n           /// abcdefghi end.\n  b = 2\n}\n",
   )
 }
 example {
@@ -1023,6 +1249,51 @@ example {
     "module M\nfn put(to: &[B; 8], x: secret u64) where B in u8, secret u8 { store(secret_as(B, u64), to, x) }\n",
   )
   fmt_eq(source, source)
+}
+example {
+  // A body that the page breaks is as one that the author broke: what follows it stays on the line of its brace.
+  let source = "module M\nfn f(readings: [u32], limit: u32, low: u32, high: u32) -> u32 {\n  return max(for reading in readings where reading > low and reading < high { if reading > limit then reading - limit else limit - reading }) else limit\n}\n"
+  fmt_eq(
+    source,
+    "module M\nfn f(readings: [u32], limit: u32, low: u32, high: u32) -> u32 {\n  return max(for reading in readings where reading > low and reading < high {\n    if reading > limit then reading - limit else limit - reading\n  }) else limit\n}\n",
+  )
+  check_idempotent(source)
+}
+example {
+  // The same for the arguments of a call whose last one is a block.
+  let source = "module M\nfn f() {\n  walk(first = 1, each = (index, _) { gather(everything = index, that = index, a = index, line = index, has = index, no = index, room = index) })\n}\n"
+  check_idempotent(source)
+}
+example {
+  // A comment at the end of a line stays with its statement where the block that closed behind it is broken for width.
+  fmt_eq(
+    "module M\nfn f(is_gone: bool) {\n  if is_gone { fault(\"abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi \") }  // says R008\n}\n",
+    "module M\nfn f(is_gone: bool) {\n  if is_gone {\n    fault(\"abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi \")  // says R008\n  }\n}\n",
+  )
+  // So too where the author began a line in the block, behind the last statement of all the blocks that close there.
+  fmt_eq(
+    "module M\nfn f(a: bool, b: bool) {\n  if a { if b {\n      one() } }  // one\n}\n",
+    "module M\nfn f(a: bool, b: bool) {\n  if a {\n    if b {\n      one()  // one\n    }\n  }\n}\n",
+  )
+  // A block that stays on its line keeps the comment behind it, and ends the line of the broken one around it.
+  fmt_eq(
+    "module M\nfn f(a: bool, b: bool) {\n  if a {\n    if b { one() } }  // one\n}\n",
+    "module M\nfn f(a: bool, b: bool) {\n  if a {\n    if b { one() }  // one\n  }\n}\n",
+  )
+  // Behind the last block of an `if` and its `else`.
+  fmt_eq(
+    "module M\nfn f(a: bool) {\n  if a {\n    one() } else { two() }  // two\n}\n",
+    "module M\nfn f(a: bool) {\n  if a {\n    one()\n  } else {\n    two()  // two\n  }\n}\n",
+  )
+}
+example {
+  // Behind a brace that has a line of its own, and behind a block without a statement, the comment stays.
+  let own = "module M\nfn f(a: bool) {\n  if a {\n    one()\n  }  // all of it\n}\n"
+  fmt_eq(own, own)
+  fmt_eq(
+    "module M\nfn f(aaaaaaaaaa: u32, bbbbbbbbbb: u32, cccccccccc: u32, dddddddddd: u32, eeeeeeeeee: u32, ffffffffff: u32, gggg: u32) {}  // none\n",
+    "module M\nfn f(aaaaaaaaaa: u32, bbbbbbbbbb: u32, cccccccccc: u32, dddddddddd: u32, eeeeeeeeee: u32, ffffffffff: u32, gggg: u32) {\n}  // none\n",
+  )
 }
 example {
   // Scripts (`wait`) and compute pass kernels.

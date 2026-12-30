@@ -24,12 +24,17 @@ export const align: u32 = 64
 // A module begins with these bytes: that it is one, its version, and the number of a custom section.
 const front: [u8] = "\0asm\u{1}\0\0\0\0"
 
+// A length stands in groups of seven bits, the lowest first: this bit says that another follows, and so many there are
+// at most.
+const goes_on = 0x80
+const most_groups = 5
+
 /// Returns where in [file] the numbers of its [Head] begin, or `none` for another module and other bytes.
 export fn place(file: [u8]) -> u64? {
   if (file[0..length(front)] else "") != front { return none }
   // The length of the section, in groups of seven bits.
   var at = length(front)
-  while (file[at] else 0) >= 128 bound 5 { at += 1 }
+  while (file[at] else 0) >= goes_on bound most_groups { at += 1 }
   let from = at + 1
   if (file[from] else 0) != length(name) or (file[from + 1..from + 1 + length(name)] else "") != name { return none }
   return from + 1 + length(name)
@@ -49,7 +54,7 @@ export fn read(file: [u8]) -> Head? {
 }
 
 /// Writes [head] to [to], as [read] reads it.
-export fn write(head: Head, to: &[u8; 20]) {
+export fn write(head: Head, to: &[u8; size(Head)]) {
   store(u32, to, head.bytes)
   store(u32, &to[4..], head.places)
   store(u32, &to[8..], head.stack)

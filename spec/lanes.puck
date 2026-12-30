@@ -3,7 +3,7 @@
 ///
 /// The figures are cycles of a Steam Machine (Zen 4, 2026-12-25), of calls of which each waits for the one before.
 module Lanes
-import BigIntegers
+import BigWords
 
 // ---- A load through a mask over a neighbour's fresh store. The processor asks for the whole 64 bytes whether a store
 // is on its way there, so a number that the mask leaves out holds the load up like one that it needs.
@@ -50,7 +50,7 @@ workload apart(with: u64, n: u32 in 9..=9, at: u32 in 24..=24) {
 
 /// Both of them in a real function: ten words moved up by [by] bits, into ten that lie [apart] words behind the first.
 export fn shifted(row: &[u64], apart: u32 in 0..=16, by: u64) -> bool where length(row) == 40 {
-  return BigIntegers.shift_left(a = row[0..10], by = by, out = &row[10 + u64(apart)..][0..10])
+  return BigWords.shift_left(a = row[0..10], by = by, out = &row[10 + u64(apart)..][0..10])
 }
 
 // The loads through a mask reach into the second row, whose first word was just stored: 39 to 41, and 25 without masks.

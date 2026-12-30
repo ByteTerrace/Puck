@@ -4,7 +4,7 @@ struct Unit { hp: u32 = 1 way: [u32; 4] }
 state { units: [Unit; ..=4] }
 fn walk(own: &State, id: units.Id) {
   let unit = own.units[id] else { return }
-  // says N011 "which is only read here"
+  // says N011 "`unit.way[0]` is read-only"
   unit.way[0] = 3
 }
 
@@ -13,7 +13,7 @@ struct Unit { hp: u32 = 1 way: [u32; 4] }
 state { units: [Unit; ..=4] }
 fn walk(own: &State) {
   for unit in own.units {
-    // says N011 "which is only read here"
+    // says N011 "`unit.way[0]` is read-only"
     unit.way[0] = 3
   }
 }
@@ -24,7 +24,7 @@ struct Ship { crew: [Sailor; ..=4] }
 state { ships: [Ship; ..=3] }
 fn hire(own: &State) {
   for ship in own.ships {
-    // says N011 "because it is only read"
+    // says N011 "`ship.crew` is read-only"
     ship.crew.add(Sailor())
   }
 }
@@ -35,7 +35,7 @@ state { units: [Unit; ..=4] }
 fn walk(unit: &Unit) { unit.way[0] = 3 }
 fn all(own: &State) {
   for unit in own.units {
-    // says N011 "through a read-only view"
+    // says N011 "This view gives read-only access to `unit`"
     walk(unit = &unit)
   }
 }

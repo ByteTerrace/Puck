@@ -1,0 +1,97 @@
+// A `for` in which a script waits keeps an end that is worked out as the source says it, also where it is the last
+// number of the loop or of its type.
+// puckc check --passes
+
+module Worked
+state {
+  h: u32 = 0
+  turns: u32 = 0
+  n: u32 = 0
+}
+script go(k: u32) {
+  for i: u32 in 0..=k % 5 {
+    wait 1 tick
+    turns = sat(turns + 1)
+    h = i
+  }
+}
+tick {
+  if n == 0 { go(k = 4) }
+  n = sat(n + 1)
+}
+example {
+  let own = stack(State)
+  for i in 0..60 { tick(own = &own) }
+  own.turns == 5 and own.h == 4
+}
+
+/// The end is 0, so there is one turn.
+module Once
+state {
+  turns: u32 = 0
+  n: u32 = 0
+}
+script go(k: u32) {
+  for i: u32 in 0..=k {
+    wait 1 tick
+    turns = sat(turns + 1)
+  }
+}
+tick {
+  if n == 0 { go(k = 0) }
+  n = sat(n + 1)
+}
+example {
+  let own = stack(State)
+  for i in 0..10 { tick(own = &own) }
+  own.turns == 1
+}
+
+/// The last number of the type: 256 turns, and then the script goes on behind the loop.
+module Whole
+state {
+  turns: u32 = 0
+  last: u8 = 0
+  done: u32 = 0
+  n: u32 = 0
+}
+script go(k: u8) {
+  for i: u8 in 0..=k {
+    wait 1 tick
+    turns = sat(turns + 1)
+    last = i
+  }
+  done = 1
+}
+tick {
+  if n == 0 { go(k = 255) }
+  n = sat(n + 1)
+}
+example {
+  let own = stack(State)
+  for i in 0..300 { tick(own = &own) }
+  own.turns == 256 and own.last == 255 and own.done == 1
+}
+
+module Said
+state {
+  turns: u32 = 0
+  done: u32 = 0
+  n: u32 = 0
+}
+script go() {
+  for i: u8 in 0..=255 {
+    wait 1 tick
+    turns = sat(turns + 1)
+  }
+  done = 1
+}
+tick {
+  if n == 0 { go() }
+  n = sat(n + 1)
+}
+example {
+  let own = stack(State)
+  for i in 0..300 { tick(own = &own) }
+  own.turns == 256 and own.done == 1
+}

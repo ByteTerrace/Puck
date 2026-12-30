@@ -1,0 +1,40 @@
+// A member's script waits in a loop over elements, and the list gets shorter while it waits. The loop ends behind the
+// `wait`, and what stands behind it runs once and ends the script. It does not run again in each tick.
+module Told
+struct Row { n: u32 = 0 }
+state { t: u32 = 0 items: [u32; 3] count: u32 in 0..=3 = 3 rows: [Row; 2] }
+script ride(row: &Row) {
+  for _ in items[0..count] { wait 1 }
+  row.n = wrap(row.n + 1)
+}
+tick {
+  t = wrap(t + 1)
+  if t == 1 { rows[1].ride() }
+  if t == 3 { count = 0 }
+}
+// The list gets shorter in the middle of the loop: the script goes on once, behind it.
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.rows[1].n == 1
+  not own.rows[1].ride.running
+}
+// The list gets shorter before the first `wait` has ended, and the script still ends once.
+module Early
+struct Row { n: u32 = 0 }
+state { t: u32 = 0 items: [u32; 3] count: u32 in 0..=3 = 3 rows: [Row; 2] }
+script ride(row: &Row) {
+  for _ in items[0..count] { wait 2 }
+  row.n = wrap(row.n + 1)
+}
+tick {
+  t = wrap(t + 1)
+  if t == 1 { rows[0].ride() }
+  if t == 2 { count = 0 }
+}
+example {
+  let own = stack(State)
+  for i in 0..12 { tick(own = &own) }
+  own.rows[0].n == 1
+  not own.rows[0].ride.running
+}

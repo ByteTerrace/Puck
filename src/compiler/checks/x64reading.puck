@@ -126,7 +126,7 @@ positional fn operand(r: Instructions.Row, i: Instructions.Step, k: u32) -> Oper
     let one = listed(r, n)
     if one.field == 'v' and n < 2 and not i.vex and not i.evex and r.forms & .general == .none { continue }
     if left == 0 or one.field == 0 { return one }
-    left = sat(left - 1)
+    left = (left - 1)
   }
   return Operand()
 }
@@ -150,7 +150,7 @@ positional fn is_upper_byte(code: [u8], at: u32, o: Operand, i: Instructions.Ste
   var p: u64 = at
   var byte = code[p] else 0
   if is_prefix(byte) {
-    p = sat(p + 1)
+    p = (p + 1)
     byte = code[p] else 0
   }
   return byte & rex_mask != rex
@@ -202,7 +202,7 @@ export positional fn by_table(code: [u8], jump: u32, lies: u32) -> u32? {
   var at: u32 = 0
   while at <= jump bound greatest(u32) {
     let i = Instructions.read(code, at) else { return none }
-    count = sat(count + 1)
+    count = (count + 1)
     if at == jump { break }
     first = second
     second = third

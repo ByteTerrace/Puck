@@ -82,7 +82,7 @@ export positional fn folder_by(path: [u8], rules: Rules) -> [u8] {
   let at = name_at(path = path, rules = rules)
   let root = front_end(path = path, rules = rules)
   if root == length(path) { return "" }
-  return path[0..if at > root then sat(at - 1) else at]
+  return path[0..if at > root then (at - 1) else at]
 }
 
 example {
@@ -121,8 +121,9 @@ property(drawn: u32, count: u32 in 0..=8) {
 
 /// Returns whether a system with these [rules] takes [name] for that of a new file or folder, and gives it to no other
 /// one. Windows knows some names from devices, such as `NUL` and `com1.txt`, takes `:` for a part of a file, and drops
-/// a `.` and a space at the end. By the exact path such names can be made, and hardly any other program can open or
-/// remove what has one. ([Naming files](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).)
+/// a `.` and a space at the end. A space at the beginning stays, so ` .x` and ` nul` name files. By the exact path such
+/// names can be made, and hardly any other program can open or remove what has one. ([Naming
+/// files](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).)
 export positional fn is_fit(name: [u8], rules: Rules) -> bool {
   if name == "" or name == "." or name == ".." or any(for c in name { c == '\0' or c == '/' }) { return false }
   if rules == .linux { return true }
@@ -137,7 +138,7 @@ const ports: [[u8]] = ["com", "lpt"]
 
 fn is_device(name: [u8]) -> bool {
   var end = first_position(for c in name where c == '.') else length(name)
-  while (name[sat(end - 1)] else '.') == ' ' bound Views.most { sat(end -= 1) }
+  while end > 0 and (name[end - 1] else '.') == ' ' bound Views.most { end -= 1 }
   let front = name[0..end] else name
   for one in devices { if same_word(a = front, b = one) { return true } }
   let digit = front[3..] else { return false }
@@ -153,6 +154,8 @@ fn same_word(a: [u8], b: [u8]) -> bool {
   return true
 }
 
+const blank_marks: [u8; 4] = [' ', ' ', '.', 'x']
+
 const odd: [[u8]] = [
   "NUL",
   "nul.txt",
@@ -166,8 +169,24 @@ const odd: [[u8]] = [
   "a:b",
   "a?",
   "a\\b",
+  "  ",
+  " .",
 ]
-const plain: [[u8]] = ["NULL", "com", "com10", "com0", "console", ".a", "a.b", "é", " a"]
+const plain: [[u8]] = [
+  "NULL",
+  "com",
+  "com10",
+  "com0",
+  "console",
+  ".a",
+  "a.b",
+  "é",
+  " a",
+  " .x",
+  "  .x.y",
+  " nul",
+  "  .nul",
+]
 const nameless: [[u8]] = ["", ".", "..", "a\0", "a/b"]
 
 example {
@@ -176,6 +195,14 @@ example {
   }
   for one in plain { is_fit(one, .windows) }
   for one in nameless { not is_fit(one, .linux) and not is_fit(one, .windows) }
+}
+
+// No device has a name of these, so a name of blanks and dots is fit for Windows only with another letter at its end.
+property(drawn: u32, count: u32 in 0..=8) {
+  let text = stack([u8; 8])
+  for i in 0..8 { text[i] = blank_marks[(drawn >> (2 * i)) & 3] }
+  let name: [u8] = text[0..count]
+  is_fit(name, .windows) == ((name[sat(length(name) - 1)] else ' ') == 'x')
 }
 
 // How much of its room [whole] has filled, how much of that is the root, and whether all went in.

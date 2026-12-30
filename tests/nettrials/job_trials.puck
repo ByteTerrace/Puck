@@ -135,7 +135,7 @@ positional fn sizes(r: &TrialRuns.Run) {
   let all = &Sizes(address(sized))
   let path = j.room.joined([r.folder, "/sized.bin"])
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .begins)
-  let is_there = Surroundings.write_file(file, 0, text)
+  let is_there = Surroundings.write_file(file = file, place = 0, bytes = text)
   Surroundings.close_file(file)
 
   let before = Surroundings.swap(.file_size, address(sizes_once))

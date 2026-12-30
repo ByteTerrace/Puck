@@ -28,6 +28,7 @@ import Floats
 import Foresight
 import Graphs
 import Growable
+import Integers
 import Kinds
 import Lists
 import Memory
@@ -63,6 +64,9 @@ export enum Stop: u8 {
   many = 11            /// A cycle makes more calls than its functions state.
   unknown = 12         /// A step or a function that only a shader or another module has.
   full = 13            /// There is no more memory.
+  clock = 14           /// A step reads a clock of the processor, in a run that asks for [Run.same_everywhere].
+  /// A step of such a run gives a `float32` that is no number. Which bits that has differs between processors.
+  unsettled = 15
 }
 
 /// What a step did, over all times that it ran: how often a condition held, how many turns a loop took, the bits of the
@@ -97,6 +101,15 @@ example {
   // Every other time is a pattern.
   count(for k in 0..100 where suggested(&s, k % 2 == 0) != (k % 2 == 0)) < 5
 }
+
+// A tail call of a cycle gets here as a turn of a loop (`spec/pir.md` §3.11), so thousands of them run. The bound is
+// also the depth where the compiler that builds this one has no tail calls.
+positional fn counted_down(n: u32, turns: u32) -> u32 bound 5001 {
+  if n == 0 { return turns }
+  return counted_down(n - 1, wrap(turns + 1))
+}
+
+example { counted_down(5000, 0) == 5000 }
 
 /// The least and the greatest of the numbers that a `prove` met, and how many they were.
 export struct Claim { least: i128 = 0 greatest: i128 = 0 times: u64 = 0 }
@@ -275,7 +288,8 @@ export struct Run {
   seen: &[Seen]
   claims: &[Claim]
   asks_processor: bool         /// Whether a step asked something of the processor, which has no answer here.
-  meets_sha: bool              /// Whether a step ran that is an SHA instruction as machine code.
+  meets_sha: bool              /// Whether a step ran that is an SHA instruction as machine code,
+  meets_aes: bool              /// and whether one that is an AES instruction.
   /// For each step that calls through an address the row of the function that lay there, from 1, or [Pir.nowhere] where
   /// it was not always the same one. It has room if [seen] has.
   led: &[u32]
@@ -286,6 +300,9 @@ export struct Run {
   watched: [bool]
   /// Whether it stops at each `split`.
   splits: bool
+  /// Whether it stops where the answer would not be the same on every machine ([Stop.clock], [Stop.unsettled]). Without
+  /// it a clock reads 0.
+  same_everywhere: bool
   /// The steps that may still run.
   left: u64
   /// When each byte of [memory] was last written, if the caller gave room for it: a store there has it say [time].
@@ -330,10 +347,10 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   r.now = none_open
   r.end = 0
   r.top = 0
-  if length(r.seen) != 0 { r.foresight.all = room([u32; Foresight.entries], &from) else { return false } }
-  r.sizes = room([Size; m.functions.count], &from) else { return false }
-  r.addresses = room([u64; m.symbols.count], &from) else { return false }
-  r.cells = room([u8; u64(m.cells.count) * cell_bytes], &from) else { return false }
+  if length(r.seen) != 0 { r.foresight.all = alloc([u32; Foresight.entries], &from) else { return false } }
+  r.sizes = alloc([Size; m.functions.count], &from) else { return false }
+  r.addresses = alloc([u64; m.symbols.count], &from) else { return false }
+  r.cells = alloc([u8; u64(m.cells.count) * cell_bytes], &from) else { return false }
   // A name that several things have is that of the function, and then that of the table.
   for k in 0..m.cells.count {
     let name = m.cells.get(k) else { return false }
@@ -357,13 +374,13 @@ export positional fn clear_cells(r: &Run) { Views.fill(to = r.cells, value = 0) 
 
 // Places the values and the buffers of [f] in its frame, and works out the rows of its steps.
 positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Source) -> bool {
-  size.body = room([Pir.Body; 1], &from) else { return false }
+  size.body = alloc([Pir.Body; 1], &from) else { return false }
   let b = &size.body[0] else { return false }
   if not Pir.show(of = &r.module, function = f, to = &b) { return false }
   let steps = b.steps
   let values = b.values
-  size.places = room([u32; length(values)], &from) else { return false }
-  let rows = room([Row; length(steps)], &from) else { return false }
+  size.places = alloc([u32; length(values)], &from) else { return false }
+  let rows = alloc([Row; length(steps)], &from) else { return false }
   let places = size.places
   size.widest = 1
   for k in 0..length(values) {
@@ -471,7 +488,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     }
   }
   // How a step goes is asked last, when it is known where all of them lead.
-  let quick = room([Quick; length(steps)], &from) else { return false }
+  let quick = alloc([Quick; length(steps)], &from) else { return false }
   for k in 0..length(steps) {
     let step = steps[k]
     let reads = Pir.reads(of = &b, step = step)
@@ -726,7 +743,7 @@ positional fn quick(
     match how {
       other, constant { break }
       constant_wide {
-        lanes[row.to] = row.least | (u128(row.span) << 64) else { break }
+        lanes[row.to] = Integers.u128_of(high = row.span, low = row.least) else { break }
         wrap(here += 1)
         wrap(ran += 1)
         continue
@@ -794,7 +811,10 @@ positional fn quick(
       }
       take_wide {
         let all = lanes[row.c] else { break }
-        if all < row.least | (u128(row.first) << 64) or all > row.span | (u128(row.second) << 64) { break }
+        if all < Integers.u128_of(high = row.first, low = row.least)
+            or all > Integers.u128_of(high = row.second, low = row.span) {
+          break
+        }
         lanes[row.to] = all else { break }
         wrap(here += 1)
         wrap(ran += 1)
@@ -1290,7 +1310,7 @@ positional fn broad(row: &Row, x: u128, y: u128, z: u128) -> Broad? {
     made = min(x, y)
   } else if op == .greatest {
     made = max(x, y)
-  } else if op == .multiply_carryless or op == .deposit or op == .gather {
+  } else if op == .multiply_carryless or op == .deposit or op == .gather or op == .bit_matrix {
     made = Evaluator.worded(op, x, y)
   } else if op == .count_ones {
     made = popcount(x)
@@ -1430,10 +1450,10 @@ property(seed: u64) {
 
 const broad_kinds: [Kinds.Kind] = [.u8, .u16, .u32, .u64, .u128, .bool, .ptr]
 const broad_ops: [Pir.Op] = [
-  .add_carry, .subtract_borrow, .multiply_carry, .multiply_wide, .multiply_carryless, .deposit, .gather, .add,
-  .subtract, .multiply, .divide, .remainder, .least, .greatest, .shift_left, .shift_right, .rotate_left, .rotate_right,
-  .count_ones, .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap, .equal, .unequal,
-  .less, .at_most, .greater, .at_least, .prove
+  .add_carry, .subtract_borrow, .multiply_carry, .multiply_wide, .multiply_carryless, .deposit, .gather, .bit_matrix,
+  .add, .subtract, .multiply, .divide, .remainder, .least, .greatest, .shift_left, .shift_right, .rotate_left,
+  .rotate_right, .count_ones, .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap, .equal,
+  .unequal, .less, .at_most, .greater, .at_least, .prove
 ]
 
 // The same of [broad], which may leave more to the evaluator: what it answers is so.
@@ -1544,7 +1564,7 @@ positional fn wide_drawn(kind: Kinds.Kind, draw: u64) -> u128 {
 // Numbers the cycles of calls, or those that are left without the calls of functions that count theirs.
 positional fn number_cycles(r: &Run, proved: bool, from: &Memory.Source) -> bool {
   let m = &r.module
-  let numbers = room([u32; m.functions.count], &from) else { return false }
+  let numbers = alloc([u32; m.functions.count], &from) else { return false }
   let calls = stack(Lists.List(Graphs.Edge))
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { return false }
@@ -1558,7 +1578,7 @@ positional fn number_cycles(r: &Run, proved: bool, from: &Memory.Source) -> bool
     }
   }
   let graph = stack(Graphs.Graph)
-  if not graph.join(edges = calls.used(), count = m.functions.count, from = &from) { return false }
+  if not graph.build(edges = calls.used(), count = m.functions.count, from = &from) { return false }
   let _ = graph.cycles(numbers = &numbers, from = &from) else { return false }
   for k in 0..length(numbers) {
     let size = &r.sizes[k] else { return false }
@@ -1587,6 +1607,26 @@ export positional fn stack_on(r: &Run, count: u32, from: &Memory.Source) -> &[u8
 
 /// How many calls are open.
 export positional fn open_calls(r: &Run) -> u32 { return r.frames.count }
+
+/// The function of the open call [nth], the outermost being 0, or `none` past the last one.
+export positional fn open_function(r: &Run, nth: u32) -> u32? {
+  // The last one goes on in [Run.now], and its row can be of the function that it began with.
+  if u64(nth) + 1 == r.frames.count { return r.now.function }
+  let one = r.frames.get(nth) else { return none }
+  return one.function
+}
+
+/// The step at which the open call stands, counted from the first one of its function. After [Stop.asks_call] it is the
+/// step of the call.
+export positional fn stands_at(r: &Run) -> u32 { return r.now.at }
+
+/// Where the open call stands: its function, and the [Pir.Step.mark] of its step.
+export struct Standing { function: u32 mark: u32 = 0 }
+
+export positional fn standing(r: &Run) -> Standing {
+  let step = r.body.steps[r.now.at] else { return Standing(function = r.now.function) }
+  return Standing(function = r.now.function, mark = step.mark)
+}
 
 /// How many bytes the open buffers take. They begin at the address of the first one.
 export positional fn stacked(r: &Run) -> u32 { return r.top }
@@ -1651,7 +1691,7 @@ positional fn part(of: &[u8], at: u64, count: u64) -> &[u8]? {
 export positional fn go(r: &Run, from: &Memory.Source) -> Stop {
   var stop = Stop.none
   // Where stores are noted down, all of them go the other way.
-  let all = sat(u32(length(r.memory)))
+  let all = u32(length(r.memory))
   let part = r.lent[0] else Spans.Span(at = 0, count = all)
   let within = if length(r.times) != 0 then Spans.Span() else part
   let reached = within.writable_view(r.memory) else r.memory[0..0]
@@ -2051,12 +2091,20 @@ positional fn works(r: &Run) -> Stop {
     return .none
   }
   if step.op.within(.sha_rounds, .sha1_msg2) { r.meets_sha = true }
+  if step.op.within(.aes_round, .aes_inverse_mix) { r.meets_aes = true }
   var count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &c, proved = proved, to = &out)
   if count == 0 { count = Floats.evaluate(step = step, type = type, a = &a, b = &b, c = &c, to = &out) }
   if count == 0 { return .refused }
+  // `raw` only takes bits over, so it makes no number that was not there.
+  if r.same_everywhere and type.kind == .float32 and step.op != .raw and any(for one in out { is_no_number(one) }) {
+    return .unsettled
+  }
   if length(r.seen) != 0 { r.watch(step, type, &a, &b, out) }
   return .none
 }
+
+// Whether the bits [of] a `float32` are no number: all of the exponent set, and some of the fraction.
+positional fn is_no_number(of: u128) -> bool { return (of & 0x7FFFFFFF) > 0x7F800000 }
 
 // Counts what a quotient, a mask or a truth value was. A comparison of numbers with a floating point is not counted.
 positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known, b: &Evaluator.Known, out: [u128]) {
@@ -2141,6 +2189,7 @@ positional fn reaches(r: &Run) -> Stop {
       if not holds {
         if reads { own[0] = 0 }
       } else if not (if reads then r.reads(at, &row, &own) else r.writes(at, &row, own)) {
+        r.asked = at
         return .astray
       }
     }
@@ -2153,6 +2202,7 @@ positional fn reaches(r: &Run) -> Stop {
   } else if op == .reveal {
     for k in 0..u32(row.lanes) { lanes[u64(row.to) + k] = lanes[u64(row.a) + k] else 0 else { return .unknown } }
   } else if op == .stamp {
+    if r.same_everywhere { return .clock }
     // No processor has anything that code could ask for.
     r.asked = moved(x, row.number)
     if not r.writes(r.asked, &row, [0]) { return .astray }
@@ -2433,9 +2483,10 @@ positional fn deepens(r: &Run, size: &Size, caller: Frame, new: &Frame, is_inner
   if size.proved != 0 {
     new.proved = if same and outer.proved == size.proved and not f.counted then wrap(caller.proved + 1) else 1
   }
+  // A function that declares nothing only calls the merged one (`spec/pir.md` §3.11): it is no call of its own.
+  if f.depth == 0 { return .none }
   let entry = &r.frames.used()[new.entry] else { return .full }
   wrap(entry.calls += 1)
-  if f.depth == 0 { return .none }
   r.asked = f.depth
   if (if f.counted then new.counted else new.proved) > f.depth { return .deep }
   return if entry.calls > f.calls then .many else .none

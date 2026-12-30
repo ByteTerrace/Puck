@@ -5,7 +5,7 @@ import Arenas
 struct Walk { a: Arenas.Arena rest: [u8] last: [u8] }
 
 fn moves_on(w: &Walk) -> u32 {
-  w.rest = room([u8; 40], &w.a.source) else { return 0 }
+  w.rest = alloc([u8; 40], &w.a.source) else { return 0 }
   var count: u32 = 0
   while length(w.rest) >= 3 bound greatest(u32) {
     w.last = w.rest[0..3]

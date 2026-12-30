@@ -24,7 +24,7 @@ export fn left_early(d: &Desk, n: u32) -> u64 {
   var x: [u8] = ""
   for _ in 0..n {
     d.a.reset(0)
-    x = room([u8; 4], &d.a.source) else { return 9 }
+    x = alloc([u8; 4], &d.a.source) else { return 9 }
     if x == "" { break }
   }
   return length(x)
@@ -45,7 +45,7 @@ export fn behind_a_mark(d: &Desk, text: [u8], n: u32) -> u8 {
   return all.get(0) else 0
 }
 
-fn fill(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
+fn fill(d: &Desk) { d.text = alloc([u8; 4], &d.a.source) else { return } }
 fn wipe(d: &Desk) { d.a.reset(0) }
 
 // Others put memory of [Desk.a] there, but this function has just put something else there.
@@ -63,8 +63,8 @@ fn title_of(d: &Desk) -> u8 {
 
 // The called function reads the one member, and the other one is over.
 export fn other_member(d: &Desk, text: [u8]) -> u8 {
-  d.pairs = room([Named; 1], &d.b.source) else { return 0 }
-  d.pairs[0] = Named(name = room([u8; 4], &d.a.source) else [], title = text) else { return 0 }
+  d.pairs = alloc([Named; 1], &d.b.source) else { return 0 }
+  d.pairs[0] = Named(name = alloc([u8; 4], &d.a.source) else [], title = text) else { return 0 }
   d.a.reset(0)
   return title_of(d = &d)
 }

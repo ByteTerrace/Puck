@@ -1,0 +1,23 @@
+/// A payload of a variant is one type. Several values written as parameters are told once, and nothing behind that.
+module NamedPayloads
+
+// says S001 no edit "A payload is one type and has no name", "as in `two(Name)`"
+enum Pair { neither two(a: u32, b: u32) }
+
+// says S001 no edit "A payload is one type and has no name", "as in `three(Name)`"
+enum Triple { nothing three(a: u32 in 1..=3, b: [u8; 4], c: bool = true) }
+
+// As the members of a `struct` are written.
+// says S001 no edit "A payload is one type and has no name", "as in `box(Name)`"
+enum Shape { empty box(wide: u32 high: u32 in 1..=3 depth: [u8; 4] = [0, 0, 0, 0]) }
+
+enum Lined {
+  empty
+  area(
+    // says S001 no edit "A payload is one type and has no name", "as in `area(Name)`"
+    wide: u32
+    high: u32
+  )
+  // says S001 fix "A payload has a type and no name", "as in `last(by)`"
+  last(by: u32)
+}

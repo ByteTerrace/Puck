@@ -1,6 +1,7 @@
 /// Where the fields of a world lie. [find] takes a name such as `keeper.heat` to its place in the arena, [value] reads
 /// what lies there, and [name_at] gives a byte of the arena its name back.
 module Located
+import Arenas
 import Grammar
 import Kinds
 import Layouts
@@ -12,6 +13,7 @@ import Pir
 import Readers
 import Supplies
 import Texts
+import Valued
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -20,8 +22,6 @@ export const counted: u32 = Pir.nowhere
 const lane_names: [u8] = "xyzw"
 // How many elements of an array are shown.
 const shown: u32 = 8
-// The first two places of a script say that it does not run, and that it has not begun.
-const first_wait: u32 = 2
 
 /// A script of a module: the bytes of its source where it stands, where each of its waits does, and where the loops do
 /// that count through a `wait`.
@@ -93,9 +93,11 @@ positional fn field_named(a: &Area, type: u32, name: [u8]) -> u32 {
   return nowhere
 }
 
-positional fn is_optional(a: &Area, type: u32) -> bool {
+// Whether [type] is a `T?` with a tag, which a name passes through and which says whether what is behind it is there.
+// One that is one number is a value by itself.
+positional fn is_tagged(a: &Area, type: u32) -> bool {
   let of = type_at(&a, type)
-  return of.kind == .named and of.form == .optional
+  return of.kind == .named and of.form == .optional and not of.folded
 }
 
 // The variant [nth] of the enum [type]. One without a key is none.
@@ -105,7 +107,7 @@ positional fn variant(a: &Area, type: u32, nth: u32) -> Layouts.Variant {
   of.open_variants(text = a.layout.text, r = &r)
   let made = stack(Layouts.Variant)
   if nth >= r.entries() { return made }
-  for _ in 0..sat(nth + 1) { Layouts.next_variant(r = &r, form = of.form, to = &made) }
+  for _ in 0..(nth + 1) { Layouts.next_variant(r = &r, form = of.form, to = &made) }
   return made
 }
 
@@ -123,26 +125,6 @@ positional fn script_named(a: &Area, name: [u8]) -> u32 {
   for k in 0..length(a.scripts) { if a.scripts[k].name == name { return k } }
   return nowhere
 }
-
-/// A script in a state: the struct that has it, by its type, and where that says how far the script is.
-export struct Held { at: u32 place_at: u32 is_own: bool }
-
-/// Where the state of the script [name] lies in the struct that has it: the whole state, or an element of it.
-export positional fn script_in(a: &Area, name: [u8]) -> Held? {
-  let types = a.layout.types
-  let root = a.layout.root
-  for turn in 0..length(types) {
-    let type = if turn == 0 then root else wrap(u32(turn - 1))
-    let nth = field_named(&a, type, name)
-    if nth == nowhere { continue }
-    let own = field(&a, type, nth)
-    if not is_script(&a, own.type) { continue }
-    return Held(at = own.offset, place_at = field(&a, own.type, 1).offset, is_own = type == root)
-  }
-  return none
-}
-
-// ---- Bytes
 
 positional fn word_at(memory: [u8], at: u32) -> u32 { return Views.read_number(memory, at, 4, 0u32) }
 positional fn long_at(memory: [u8], at: u32) -> u64 { return Views.read_number(memory, at, 8, 0u64) }
@@ -252,7 +234,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
   let tags = stack(Lists.List(u32))
   var at = dot
   while at < length(name) bound 4096 {
-    while is_optional(&a, l.type) bound 16 {
+    while is_tagged(&a, l.type) bound 16 {
       r.push(&tags, l.at)
       l.at = wrap(l.at + type_at(&a, l.type).room)
       l.type = held(&a, l.type)
@@ -261,7 +243,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
     let rest = name[at..]
     let of = type_at(&a, l.type)
     let first = rest[0]
-    let close = find_byte(name, ']', sat(at + 1))
+    let close = find_byte(name, ']', (at + 1))
     if of.kind == .pool {
       let m = &l.member
       m.is_there = true
@@ -272,7 +254,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
       if first != '[' or close == length(name) {
         return refuse(&r, &to, ["Give a member such as `", prefix, "[0]`, or ask for `", prefix, ".count`."])
       }
-      if not find_member(&r, &a, prefix, name[sat(at + 1)..close] else "", &to) { return false }
+      if not find_member(&r, &a, prefix, name[(at + 1)..close] else "", &to) { return false }
       l.type = of.of
       l.at = slot_at(&a, &m)
       at = sat(close + 1)
@@ -280,7 +262,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
     }
     if first == '[' {
       if of.kind != .array { return refuse(&r, &to, ["`", prefix, "` is not an array. Remove the index."]) }
-      let index = number(name[sat(at + 1)..close] else "") else {
+      let index = number(name[(at + 1)..close] else "") else {
         return refuse(&r, &to, ["Give an integer index after `", prefix, "`, for example `", prefix, "[0]`."])
       }
       if index >= of.count {
@@ -293,7 +275,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
       continue
     }
     if first != '.' { return refuse(&r, &to, ["Expected a member or index after `", prefix, "`."]) }
-    let start = sat(at + 1)
+    let start = (at + 1)
     at = min(find_byte(name, '.', start), find_byte(name, '[', start))
     let word = name[start..at] else ""
     if of.kind == .vector and length(word) == 1 {
@@ -408,24 +390,6 @@ positional fn tell_field(
   return refuse(&r, &to, ["`", prefix, "` has no field `", name, "`. Did you mean `", prefix, ".", meant, "`?"])
 }
 
-// The fields of its own state that a pass reads, by what [Checker] says of them.
-positional fn read_by(r: &Supplies.Supply, a: &Area, text: [u8]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  let fields = stack(Texts.Cursor(rest = text))
-  while length(fields.rest) > 0 bound nowhere {
-    let one = stack(Texts.Cursor(rest = fields.read_part(',')))
-    if (one.read_until(':') else "") != "-1" { continue }
-    let nth = number(one.read_until(':') else "") else { continue }
-    if all.count > 0 { r.push_all(&all, ", ") }
-    r.push_all(&all, a.key)
-    r.push(&all, '.')
-    r.push_all(&all, field(&a, a.layout.root, nth).name)
-  }
-  return all.used()
-}
-
-// ---- What lies there
-
 // Where the byte lies that says that [l] is not there, or [nowhere].
 positional fn absent(map: &Map, l: &Location, memory: [u8]) -> u32 {
   let a = &map.areas.used()[l.area] else { return nowhere }
@@ -465,6 +429,8 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
   if of.kind == .handle {
     return r.joined([r.decimal(word_at(memory, at)), ":", r.decimal(word_at(memory, wrap(at + 4)))])
   }
+  // An id is shown as its number.
+  if of.kind == .id { return value_of(&r, &a, of.of, at, memory) }
   if of.kind == .record or of.kind == .array or of.kind == .vector {
     let all = stack(Lists.List(u8))
     r.push_all(&all, if of.kind == .record then "{" else if of.kind == .array then "[" else "(")
@@ -485,6 +451,15 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
     r.push_all(&all, if of.kind == .record then "}" else if of.kind == .array then "]" else ")")
     return all.used()
   }
+  if of.folded {
+    let stored = memory[at..u64(at) + of.bytes] else { return "" }
+    let value = Layouts.unfold(part = of, stored = stored) else {
+      return "none"
+    }
+    let bytes = stack([u8; 16])
+    store(u128, bytes, value)
+    return r.copy(value_of(&r, &a, of.of, 0, bytes))
+  }
   if of.kind == .named {
     let whole = type_at(&a, of.of)
     let tag = Views.read_number(memory, at, whole.bytes, 0u64)
@@ -496,7 +471,7 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
       if one.number << (64 - 8 * clamp(whole.bytes, 1, 7)) != tag << (64 - 8 * clamp(whole.bytes, 1, 7)) { continue }
       if one.type == Layouts.nothing { return one.key }
       let inside = value_of(&r, &a, one.type, wrap(at + of.room), memory)
-      return if is_optional(&a, type) then inside else r.joined([one.key, "(", inside, ")"])
+      return if is_tagged(&a, type) then inside else r.joined([one.key, "(", inside, ")"])
     }
     return number_text(&r, kind_of(whole.kind), tag)
   }
@@ -532,10 +507,41 @@ export positional fn is_alike(map: &Map, a: &Location, others: &Map, b: &Locatio
   return are_alike(&one, a.type, &other, b.type)
 }
 
+// The two ends of the range of [of], a number of the layout of [a], as the descriptor has them, or nothing if it has
+// none.
+positional fn range_of(a: &Area, of: Layouts.Type) -> [u8] {
+  if of.bounds == 0 { return "" }
+  let from = u64(of.bounds)
+  return a.layout.text[from..from + 2 * u64(of.bytes)] else ""
+}
+
+// The name of the id type [of] of the layout of [a], as `Module.Name`.
+positional fn name_of(a: &Area, of: Layouts.Type) -> [u8] {
+  let r = stack(Readers.Reader)
+  r.open(a.layout.text[of.from..] else "")
+  let _ = r.word()                               // The type of its number.
+  return r.string()
+}
+
 positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bound nowhere {
   let one = type_at(&a, x)
   let two = type_at(&b, y)
   if one.kind != two.kind or one.bytes != two.bytes or one.count != two.count { return false }
+  if one.folded != two.folded { return false }
+  // Two of one number are alike only where `none` is the same pattern and `T` has the same range: else the same bytes
+  // can say `none` in one and a value in the other.
+  if one.folded {
+    let here = Layouts.none_pattern(one) else 0
+    let there = Layouts.none_pattern(two) else 0
+    if here != there { return false }
+    if range_of(&a, type_at(&a, one.of)) != range_of(&b, type_at(&b, two.of)) { return false }
+    // Where `T` is such a `T?` itself, the same holds of the one inside.
+    if type_at(&a, one.of).folded and not are_alike(&a, one.of, &b, two.of) { return false }
+  }
+  // Two id types with another name are not alike, whatever their numbers.
+  if one.kind == .id {
+    return name_of(&a, one) == name_of(&b, two) and are_alike(&a, one.of, &b, two.of)
+  }
   if one.kind == .array or one.kind == .vector or one.kind == .pool { return are_alike(&a, one.of, &b, two.of) }
   if one.kind == .record {
     for k in 0..one.count {
@@ -559,6 +565,83 @@ positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bou
   return true
 }
 
+// The descriptor of [Valued.folded_members] in a world with the one instance `keeper`, and two more worlds in which `a`
+// is a `u8 in 1..=9?`, whose `none` is 0 and not 255, and a `u8 in 0..=8?`, whose `none` is that of `u8 in 0..=9?`.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let area = stack(Area)
+  area.key = "keeper"
+  area.bytes = 16
+  area.layout.open(types = stack([Layouts.Type; 16]), text = Valued.folded_members) == .none
+  let map = stack(Map)
+  r.push(&map.areas, area)
+  // `a` is 7, `b` is false, `c` is south and `d` is 5.
+  let memory = stack([u8; 16])
+  memory[0] = 7
+  memory[2] = 1
+  memory[8] = 1
+  memory[12] = 5
+  // All of them `none`: the three of one number have all bits set, and the tag of `d` is 0.
+  let nones = stack([u8; 16])
+  for k in 0..3 { nones[k] = 0xff }
+  let a = stack(Found)
+  let b = stack(Found)
+  let c = stack(Found)
+  let d = stack(Found)
+  find(&r, &map, "keeper.a", &a)
+  find(&r, &map, "keeper.b", &b)
+  find(&r, &map, "keeper.c", &c)
+  find(&r, &map, "keeper.d", &d)
+  value(&r, &map, &a.place, memory) == "7"
+  value(&r, &map, &b.place, memory) == "false"
+  value(&r, &map, &c.place, memory) == "south"
+  value(&r, &map, &d.place, memory) == "5"
+  value(&r, &map, &a.place, nones) == "none"
+  value(&r, &map, &b.place, nones) == "none"
+  value(&r, &map, &c.place, nones) == "none"
+  value(&r, &map, &d.place, nones) == "none"
+  is_same(&r, &map, &a.place, memory, &map, &a.place, memory, 0)
+  not is_same(&r, &map, &a.place, memory, &map, &a.place, nones, 0)
+  let past = stack(Found)
+  not find(&r, &map, "keeper.a.x", &past) and past.wrong == "`keeper.a` has no field `x`."
+  let named = stack(Named)
+  name_at(&r, &map, 1, false, &named)
+  named.text == "keeper.b"
+
+  // The low end of the range of `a` is the byte behind the head of the descriptor and the kind of its first type.
+  let text = stack([u8; 512])
+  Views.copy(to = text, from = Valued.folded_members)
+  text[36] = 1
+  let other = stack(Area)
+  other.key = "keeper"
+  other.bytes = 16
+  other.layout.open(types = stack([Layouts.Type; 16]), text = text[0..length(Valued.folded_members)]) == .none
+  let second = stack(Map)
+  r.push(&second.areas, other)
+  let e = stack(Found)
+  find(&r, &second, "keeper.a", &e)
+  value(&r, &second, &e.place, memory) == "7"
+  value(&r, &second, &e.place, nones) == "255"
+  is_alike(&map, &a.place, &map, &a.place)
+  not is_alike(&map, &a.place, &second, &e.place)
+
+  // The high end is the byte behind the low one.
+  text[36] = 0
+  text[37] = 8
+  let narrower = stack(Area)
+  narrower.key = "keeper"
+  narrower.bytes = 16
+  narrower.layout.open(types = stack([Layouts.Type; 16]), text = text[0..length(Valued.folded_members)]) == .none
+  let third = stack(Map)
+  r.push(&third.areas, narrower)
+  let f = stack(Found)
+  find(&r, &third, "keeper.a", &f)
+  not is_alike(&map, &a.place, &third, &f.place)
+}
+
 // ---- Scripts
 
 /// The tick at which the script at [l] goes on.
@@ -570,13 +653,6 @@ export positional fn script_value(r: &Supplies.Supply, l: &Location, memory: [u8
   if l.asked == ".running" { return if tag == 0 then "false" else "true" }
   if l.asked == ".ticks_left" { return r.decimal(min(sat(due(&l, memory) - tick), greatest(u32))) }
   return if tag == 0 then "idle" else if tag == 1 then "started" else "waiting"
-}
-
-/// The byte of the source where the script stands whose state lies at [at] of [memory], or `none` if it does not wait.
-export positional fn wait_of(script: &Script, place_at: u32, at: u32, memory: [u8]) -> u32? {
-  let tag: u32 = memory[wrap(at + place_at)] else 0
-  if tag < first_wait { return none }
-  return script.waits[tag - first_wait] else none
 }
 
 /// The scripts of the module at the node [node] of [tree]. Which wait is which number only the code says.
@@ -595,7 +671,7 @@ positional fn number_text(r: &Supplies.Supply, kind: Kinds.Kind, bits: u256) -> 
   let to = stack(Lists.List(u8))
   let digits: u32 = 8 * kind.bytes()
   // The sign goes on in the higher bits.
-  let is_low = kind.is_signed() and digits > 0 and (bits >> min(sat(digits - 1), 255)) & 1 != 0
+  let is_low = kind.is_signed() and digits > 0 and (bits >> min((digits - 1), 255)) & 1 != 0
   let number = if is_low and digits < 256 then bits | (~0u256 << min(digits, 255)) else bits
   Spelling.write_number(&r, &to, kind, number)
   return to.used()
@@ -659,7 +735,7 @@ positional fn name_in(r: &Supplies.Supply, a: &Area, offset: u32, scalar: bool) 
       put_index(&r, &name, at / step)
       at = at % step
       type = of.of
-    } else if is_optional(&a, type) {
+    } else if is_tagged(&a, type) {
       if at < of.room { return Named(text = r.joined([name.used(), " (tag)"])) }
       at = at - of.room
       type = held(&a, type)

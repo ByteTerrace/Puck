@@ -42,7 +42,7 @@ export positional fn most_turns(k: &Proof.Knowledge, at: u32) -> u32? {
   let until = k.made[k.body.read(own, sat(own.operands.count - 1))] else { return none }
   // One turn too many is still the most: a loop of 0 turns at most would read as one without an end.
   if from.is_empty() or until.is_empty() { return 1 }
-  let most = until.high.minus(from.low)
+  let most = until.high.minus(from.low).more(own.sort)
   if most.is_far() or most.near() > greatest(u32) { return none }
   let turns: u32 = clamp(most.near(), 1, greatest(u32))
   return turns
@@ -56,7 +56,7 @@ export const most_trials: u32 = 12
 export const patient: u32 = 4
 
 // How many numbers in memory are followed from turn to turn, and how many guesses a loop has. Of others nothing is known
-// at the beginning of a turn.
+// at the beginning of a turn. Both are choices.
 const most_moving: u32 = 24
 const most_guesses: u32 = 24
 
@@ -89,13 +89,19 @@ export positional fn begun_with(k: &Proof.Knowledge, region: u32, carried: u32) 
 // - Of [Proof.Knowledge.moving] and [Proof.Knowledge.guesses] the rows from those of [found] on have the guesses, which
 //   are what a trial is for, and those of loops within, as [Proof.Knowledge.found] does. If a guess did not hold,
 //   `Prover.tries` takes back what was found within. The rows in front belong to the loops around and stay.
-// - [Proof.Knowledge.rests] and [Proof.Knowledge.products] say which steps gave a remainder or a product, which no way
-//   changes.
+// - [Proof.Knowledge.rests], [Proof.Knowledge.shares] and [Proof.Knowledge.products] say which values remainders,
+//   quotients and products gave, which no way changes. What is made of one is worked out from what the way that asks
+//   knows of the numbers in it. A trial adds to them, and stays in them.
+// - [Proof.Knowledge.open_choices] says which choices somebody found so or not with the way that gave it open. One is
+//   asked again only where it is known here, so one of another way is asked in vain. A trial adds to it, and since the
+//   last ones are asked it can push another out of reach, which leaves less known.
+// - [Proof.Knowledge.following] is a stack of what is being learned from, and empty between two steps.
+// - [Proof.Knowledge.parts] has the terms of the guesses, and grows with them.
 // - [Proof.Knowledge.met] and [Proof.Knowledge.question] number questions, and each begins without the others.
 // - [Proof.Knowledge.trusted] names places. That one is there says only what is asked where ways meet.
-// - [Proof.Knowledge.outcomes], [Proof.Knowledge.made], [Proof.Knowledge.reached], [Proof.Knowledge.uncut] and
-//   [Proof.Knowledge.fails] are what the
-//   walk is for. No trial writes there.
+// - [Proof.Knowledge.outcomes], [Proof.Knowledge.made], [Proof.Knowledge.reached], [Proof.Knowledge.uncut],
+//   [Proof.Knowledge.uses] and [Proof.Knowledge.fails] are what the walk is for. No trial writes there, which the
+//   digest holds them to.
 export positional fn digest(k: &Proof.Knowledge, found: Proof.Found) -> u64 {
   var all: u64 = 1
   for nth in 0..min(found.moving.at, k.moving.count) {
@@ -132,7 +138,8 @@ export positional fn digest(k: &Proof.Knowledge, found: Proof.Found) -> u64 {
   for one in k.made { all = Relations.stirred_range(all, one) }
   for one in k.outcomes { all = hash(one, hash(all)) }
   for one in k.reached { all = hash(one, hash(all)) }
-  return hash(k.fails.count, hash(all))
+  for one in k.uncut { all = hash(one, hash(all)) }
+  return hash(k.uses.count, hash(k.fails.count, hash(all)))
 }
 
 // How many rows the lists had that say what ways know.
@@ -158,7 +165,7 @@ export positional fn cut(k: &Proof.Knowledge, to: Lengths) {
   k.ranges.truncate(to.ranges)
   k.held.truncate(to.held)
   k.gaps.truncate(to.gaps)
-  k.takens.truncate(to.takens)
+  Proof.cut_takens(&k, to.takens)
 }
 
 // Has the guesses of [found] be what the last trial showed, where some of them moved. Returns whether that is any
@@ -637,8 +644,8 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
     if not now.within(one.guess) or (one.guess.excludes_zero() and not now.excludes_zero()) {
       if one.is_open or goes_on(&k, next, one.atom, false) {
         // What lies outside of the guess opens it on that side.
-        if now.low.is_below(one.guess.low) { one.guess.low = one.type.low }
-        if one.guess.high.is_below(now.high) { one.guess.high = one.type.high }
+        if now.low.is_below(one.guess.low) { one.guess.low = opened(&k, own.to, one, next, now.low, false) }
+        if one.guess.high.is_below(now.high) { one.guess.high = opened(&k, own.to, one, next, now.high, true) }
         one.guess.nonzero = false
       } else {
         // What takes the place of another one is no further off in any turn, if it does not hang on that.
@@ -681,6 +688,51 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
     let one = &k.moving.used()[at] else { break }
     brings(&k, &one, goes_to(&k, own, one, turning.carried))
   }
+}
+
+// Where the guess of the number [one] ends that a turn of the loop [at] brought to [to] by [next]: at the end of its
+// type, or on the way there at a constant that the loop asks with `==` or `!=` for it, or for a number that is worked
+// out from it. A turn that asks that first gets to the constant, and one that counts first goes on with the number in
+// front of it, also where it then begins again:
+//
+//     while i != 41 unbounded { i += 1 }
+//     for _ in 0..n { i += 1  if i == 10 { i = 0 } }      // `i` is at most 9 where a turn begins
+//
+// Any end is sound, as a guess counts only if a trial keeps it: the constant only says where to try. So a counter that
+// can pass it, as by steps of 2, goes to the end of its type in a later trial. Only the first trials stop there, so
+// that enough are left for what no such number holds.
+positional fn opened(
+  k: &Proof.Knowledge,
+  at: u32,
+  one: Proof.Moving,
+  next: u32,
+  to: Edges.End,
+  is_up: bool,
+) -> Edges.End {
+  var end = if is_up then one.type.high else one.type.low
+  if not one.may_stop or next == nowhere or one.atom == nowhere { return end }
+  for step in sat(at + 1)..max(sat(at + 1), Proof.behind(&k, at, k.body.step(at))) {
+    let it = k.body.step(step)
+    if it.op != .equal and it.op != .unequal { continue }
+    for side in 0..2 {
+      let limit = k.body.read(it, side)
+      let asked = k.body.read(it, 1 - side)
+      if limit == nowhere or asked == nowhere or k.body.value(limit).is != .constant { continue }
+      let root = k.r.root(asked)
+      if root != k.r.root(one.atom) and root != k.r.root(next) and not goes_on(&k, asked, one.atom, false) {
+        continue
+      }
+      let there = Proof.range_there(&k, limit)
+      if there.is_empty() or there.low != there.high { continue }
+      let before = there.low.more(if is_up then -1 else 1)
+      for stop in stack([before, there.low]) {
+        let is_on_the_way = if is_up then not stop.is_below(to) and stop.is_below(end)
+            else not to.is_below(stop) and end.is_below(stop)
+        if is_on_the_way { end = stop }
+      }
+    }
+  }
+  return end
 }
 
 // Notes how far the turn that is walked brings the number [one], which is [next] behind it, at least and at most.

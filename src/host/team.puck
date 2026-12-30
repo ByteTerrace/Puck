@@ -10,6 +10,18 @@ import Texts
 // Threads that work on one loop, at most (Pir.Split.Places): the one that came to it at place 0, and the helpers.
 const places = 16
 
+// The first threads of the processor, whose cores are told apart.
+const told_threads = 64
+// The greatest first thread of a core that [Cores] tells: it holds that plus 1 in a `u8`.
+const last_core = 254
+// How often a helper looks at the word between two looks at the clock, and how many loops in a row have to be near.
+const turns_each_look = 16
+const near_in_a_row = 2
+// How often [drain] only rests before it gives up the processor.
+const turns_before_sleep = 2000
+// Added to an atomic `u32`, it takes one off.
+const minus_one: u32 = 0xFFFFFFFF
+
 // Cores that a tick takes unless the host was told a number. More would leave less to the frames for little gain.
 const usual_cores: u32 = 8
 
@@ -48,9 +60,9 @@ const split_signature: [u8; 32] = [
   56, 207, 16, 71, 36, 6
 ]
 
-// What happened first, by step ([Faults.per_step]): `32 * step` for a step that left the loop, `32 * step + 16 + place` for
-// a range from `step` that faulted at `place`. That place runs no other range of the loop, so its last call is the one of
-// this fault.
+// What happened first, by step ([Faults.per_step]): that times the step for a step that left the loop, and [places] and
+// the place more for a range from `step` that faulted at `place`. That place runs no other range of the loop, so its
+// last call is the one of this fault.
 const nothing: u64 = greatest(u64)
 
 // Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
@@ -63,8 +75,8 @@ cell looking                                // u32: helpers that look out for th
 cell next                                   // u64: the first step that nobody has claimed
 cell inside                                 // u32: helpers that may be reading the loop or running steps
 cell first                                  // u64: what happened first
-// The first hardware thread of the core of each, plus 1. Those from 64 on count as cores of their own.
-struct Cores { of: [u8; 64] }
+// The first hardware thread of the core of each, plus 1. Those from [told_threads] on count as cores of their own.
+struct Cores { of: [u8; told_threads] }
 cell core_table
 // By place, that of the core on which the caller came to its last loop, and on which a helper is that does not sleep.
 struct Seats { cores: [u8; places] }
@@ -114,7 +126,7 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
   let wanted = min(min(helpers, sat(most - 1)), places - 1)
   if wanted == 0 { return 0 }
   let table = &Cores(address(core_table))
-  for thread in 0..64 { table.of[thread] = u8(min(Os.first_beside(thread = thread), 254) + 1) }
+  for thread in 0..told_threads { table.of[thread] = u8(min(Os.first_beside(thread = thread), last_core) + 1) }
   Faults.watch(event = address(first))
   var made: u32 = 0
   for place in 1..wanted + 1 {
@@ -187,13 +199,13 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   drain(address(inside), true)
   store(u64, address(shut), note(&spent, began, worked))
   let event = load(u64, address(first))
-  let fault = if event != nothing and event & 16 != 0 then Faults.last(place = event & 15) else null
+  let fault = if event != nothing and event & places != 0 then Faults.last(place = event & (places - 1)) else null
   atomic_exchange(u32, address(l.taken), 0)
   if fault != null {
     Faults.pass_on(thread = thread, inner = fault)
     Os.end_by_fault(call = fault)      // This thread runs no protected call.
   }
-  return if event == nothing then to else u32(min(event / 32, to))
+  return if event == nothing then to else u32(min(event / Faults.per_step, to))
 }
 
 /// Writes a line for each kind of loop that several cores ran and for the calls of [each], and none for what there was
@@ -285,7 +297,7 @@ positional fn drain(word: ptr, hurries: bool) {
   while seen(word) != 0 unbounded {
     if hurries and load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
     sat(turns += 1)
-    if turns < 2000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
+    if turns < turns_before_sleep { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
 }
 
@@ -319,10 +331,10 @@ fn work(place: u32 in 0..places, thread: u64) {
       to = wrap(u32(to)),
     ) else {
       let by_fault = Faults.Call(Faults.last(place = place)).cause != .thread
-      if by_fault { happened(event = wrap(from * 32 + 16 + place)) }
+      if by_fault { happened(event = wrap(from * Faults.per_step + places + place)) }
       return
     }
-    if ended < to { happened(event = wrap(u64(ended) * 32)) }
+    if ended < to { happened(event = wrap(u64(ended) * Faults.per_step)) }
   }
 }
 
@@ -351,7 +363,7 @@ fn happened(event: u64) {
 
 // A helper's thread, for the life of the process. [given] is its place.
 fn help(given: ptr) -> u32 {
-  let place: u32 in 0..places = u64(given) & 15
+  let place: u32 in 0..places = u64(given) & (places - 1)
   let thread = Os.thread_id()
   let name = stack(Texts.Writer(to = stack([u8; 16])))
   name.write("helper ")
@@ -370,7 +382,7 @@ fn help(given: ptr) -> u32 {
         Os.catch_up()
         take_calls()
       }
-      atomic_add(u32, address(calls_inside), 0xFFFFFFFF)
+      atomic_add(u32, address(calls_inside), minus_one)
     }
     if last & 1 == 0 { continue }
     // The loop cannot shut for good while a helper is inside. It may have before, and another may be open.
@@ -387,7 +399,7 @@ fn help(given: ptr) -> u32 {
         rest()
       }
     }
-    atomic_add(u32, address(inside), 0xFFFFFFFF)
+    atomic_add(u32, address(inside), minus_one)
   }
   return 0
 }
@@ -404,33 +416,33 @@ fn sits(place: u32 in 0..places) -> bool {
 // Waits until the word is not [last] any more, and returns it. The one that waits has [place].
 fn opened(word: ptr, last: u32, place: u32 in 0..places) -> u32 {
   let asleep = address(Round(address(round)).asleep)
-  let looks = if not sits(place = place) and load(u32, address(near)) >= 2 then long_patience else patience
+  let looks = if not sits(place = place) and load(u32, address(near)) >= near_in_a_row then long_patience else patience
   let until = wrap(Os.now_ns() + looks)
   atomic_add(u32, address(looking), 1)
   while load(u32, word) == last unbounded {
     if Os.now_ns() < until {
-      for turn in 0..16 {
+      for turn in 0..turns_each_look {
         if load(u32, word) != last { break }
         rest()
       }
       if last & 1 == 1 {
         // The loop is still open and has no range left. The one that came to it may wait for this processor, as Windows
         // has a thread that was woken go first. It can take long until this one is on again, so it does not look out.
-        atomic_add(u32, address(looking), 0xFFFFFFFF)
+        atomic_add(u32, address(looking), minus_one)
         Os.step_aside()
         atomic_add(u32, address(looking), 1)
       }
       continue
     }
-    atomic_add(u32, address(looking), 0xFFFFFFFF)
+    atomic_add(u32, address(looking), minus_one)
     Seats(address(seats)).cores[place] = 0
     atomic_add(u32, asleep, 1)
     let _ = Os.wait_u32(at = word, expected = last, timeout = greatest(u64))
-    atomic_add(u32, asleep, 0xFFFFFFFF)
+    atomic_add(u32, asleep, minus_one)
     atomic_add(u32, address(looking), 1)
     let _ = sits(place = place)
   }
-  atomic_add(u32, address(looking), 0xFFFFFFFF)
+  atomic_add(u32, address(looking), minus_one)
   return load(u32, word)
 }
 

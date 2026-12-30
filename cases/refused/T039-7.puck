@@ -1,6 +1,6 @@
 // edits mend it
 module Kinds
 fn low(a: T) -> T where T in u8, u64 {
-  // says T039 placeholder "T(117)"
+  // says T039 placeholder "The bit width of `117` is unknown"
   return a & ~117
 }

@@ -1,0 +1,13 @@
+module Calls
+
+enum Four { a(T) b(T) c(T) d(T) } where T in any
+struct Item { a: u8 b: u8 c: u8 d: u8 }
+
+// Only the body needs the enum. The constant runs before summaries and the example is read after them.
+fn width(x: T) -> u64 where T in any {
+  let _ = x
+  return size(Four(Four(Four(Four(Four(Four(Four(T))))))))
+}
+
+const bytes: u64 = width(x = Item(a = 1, b = 2, c = 3, d = 4))  // says R013
+example { width(x = Item(a = 1, b = 2, c = 3, d = 4)) > 0 }  // says R013

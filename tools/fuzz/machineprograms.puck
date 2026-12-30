@@ -5,7 +5,6 @@
 module MachinePrograms
 import Decisions
 import Lists
-import Sheets
 import Supplies
 
 // What a step of an arm does. The simplest first.
@@ -85,7 +84,7 @@ export struct Program {
   drawn: Decisions.Decisions
   bits: u32 in 0..=32         // 8, 16 or 32, and 0 before it is drawn.
   style: Style
-  is_far: bool                // Whether the examples call it through a function that calls itself.
+  is_far: bool                // Whether the examples call it through a `discrete` function.
   is_worth: bool              // Whether a second `match` gives a number for each operation,
   is_called: bool             // or a table of functions.
   is_chain: bool              // Whether the arms stand behind questions, one after the other, and not in a `match`.
@@ -107,9 +106,9 @@ export struct Program {
   is_set: [bool; 5]
   at: u32
   h: u32
-  body: Sheets.Sheet
-  asks: Sheets.Sheet
-  sheet: Sheets.Sheet
+  body: Lists.List(u8)
+  asks: Lists.List(u8)
+  sheet: Lists.List(u8)
 }
 
 // ---- Words
@@ -137,9 +136,9 @@ positional fn name_of(p: &Program, reg: u32) -> [u8] {
   return if held then "s.c" else "c"
 }
 
-positional fn put_field(p: &Program, to: &Sheets.Sheet, name: [u8]) {
-  if p.style != .names { to.put("s.") }
-  to.put(name)
+positional fn put_field(p: &Program, to: &Lists.List(u8), name: [u8]) {
+  if p.style != .names { p.room.push_all(&to, "s.") }
+  p.room.push_all(&to, name)
 }
 
 // Writes [text] to the body. In it `A` is the first number and `B` the second, `V` is what came out, and `C` the count
@@ -150,62 +149,68 @@ positional fn spell(p: &Program, one: Step, own: u32, text: [u8]) {
   for i in 0..length(text) {
     let c = text[i]
     if c == 'A' {
-      to.put(name_of(&p, one.to))
+      p.room.push_all(&to, name_of(&p, one.to))
     } else if c == 'B' {
       match one.from {
-        a { p.body.put(name_of(&p, 0)) }
-        b { p.body.put(name_of(&p, 1)) }
-        c { p.body.put(name_of(&p, 2)) }
-        given { p.body.put("k") }
-        literal { p.body.count("", one.k) }
+        a { p.room.push_all(&p.body, name_of(&p, 0)) }
+        b { p.room.push_all(&p.body, name_of(&p, 1)) }
+        c { p.room.push_all(&p.body, name_of(&p, 2)) }
+        given { p.room.push_all(&p.body, "k") }
+        literal { p.room.push_number(&p.body, one.k) }
       }
     } else if c == 'V' {
-      to.count("v", own)
+      p.room.push_all(&to, "v")
+      p.room.push_number(&to, own)
     } else if c == 'C' {
-      to.count("n", own)
+      p.room.push_all(&to, "n")
+      p.room.push_number(&to, own)
     } else if c == '#' {
-      to.count("", own)
+      p.room.push_number(&to, own)
     } else if c == 'T' {
-      to.count("u", p.bits)
+      p.room.push_all(&to, "u")
+      p.room.push_number(&to, p.bits)
     } else if c == 'W' {
-      to.count("u", p.bits * 2)
+      p.room.push_all(&to, "u")
+      p.room.push_number(&to, p.bits * 2)
     } else if c == 'I' {
-      to.count("i", p.bits)
+      p.room.push_all(&to, "i")
+      p.room.push_number(&to, p.bits)
     } else if c == 'J' {
-      to.count("i", p.bits * 2)
+      p.room.push_all(&to, "i")
+      p.room.push_number(&to, p.bits * 2)
     } else if c == 'M' {
-      to.count("", p.most())
+      p.room.push_number(&to, p.most())
     } else if c == 'H' {
-      to.count("", p.top())
+      p.room.push_number(&to, p.top())
     } else if c == 'N' {
-      to.count("", p.bits)
+      p.room.push_number(&to, p.bits)
     } else if c == 'F' {
       put_field(&p, &p.body, "carry")
     } else if c == 'G' {
-      to.put("(if ")
+      p.room.push_all(&to, "(if ")
       put_field(&p, &p.body, "carry")
-      to.put(" then 1 else 0)")
+      p.room.push_all(&to, " then 1 else 0)")
     } else {
-      to.put(text[i..=i])
+      p.room.push_all(&to, text[i..=i])
     }
   }
 }
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..3 + min(level, 3) { p.body.put("  ") } }
+positional fn indent(p: &Program, level: u32) { for _ in 0..3 + min(level, 3) { p.room.push_all(&p.body, "  ") } }
 
 positional fn line(p: &Program, level: u32, one: Step, own: u32, text: [u8]) {
   indent(&p, level)
   spell(&p, one, own, text)
-  p.body.put("\n")
+  p.room.push_all(&p.body, "\n")
 }
 
 positional fn flag_line(p: &Program, level: u32, one: Step, own: u32, flag: u32, forms: [[u8]]) {
   if (one.sets >> min(flag, 31)) & 1 == 0 or length(forms) == 0 { return }
   indent(&p, level)
   put_field(&p, &p.body, flag_names[flag] else "carry")
-  p.body.put(" = ")
+  p.room.push_all(&p.body, " = ")
   spell(&p, one, own, forms[(one.form / (flag + 2)) % clamp(length(forms), 1, 8)] else "")
-  p.body.put("\n")
+  p.room.push_all(&p.body, "\n")
 }
 
 // ---- Drawing
@@ -222,7 +227,7 @@ positional fn draw_from(p: &Program, one: &Step) {
 positional fn write_question(p: &Program, one: Step, own: u32) {
   let kind = one.form % 8
   if kind < 5 {
-    if one.k & 1 == 1 { p.body.put("not ") }
+    if one.k & 1 == 1 { p.room.push_all(&p.body, "not ") }
     put_field(&p, &p.body, flag_names[one.form % flags])
     return
   }
@@ -247,9 +252,9 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2, last: bool) depth 4 bo
     draw_from(&p, &one)
     let _ = put_step(&p, one)
     indent(&p, level)
-    p.body.put("if ")
+    p.room.push_all(&p.body, "if ")
     write_question(&p, one, own)
-    p.body.put(" {\n")
+    p.room.push_all(&p.body, " {\n")
     draw_steps(&p, 1 + p.drawn.below(2), level + 1, true)
     if p.drawn.is_so(40) {
       let end = put_step(&p, Step(does = .go))
@@ -381,8 +386,8 @@ positional fn write_step(p: &Program, one: Step, own: u32, level: u32) {
     }
     load {
       indent(&p, level)
-      p.body.put(name_of(&p, one.to))
-      p.body.put(" = ")
+      p.room.push_all(&p.body, name_of(&p, one.to))
+      p.room.push_all(&p.body, " = ")
       put_field(&p, &p.body, "memory")
       spell(&p, one, own, "[u32(B) & 7]\n")
     }
@@ -395,26 +400,29 @@ positional fn write_step(p: &Program, one: Step, own: u32, level: u32) {
       indent(&p, level)
       let name = flag_names[form % flags]
       put_field(&p, &p.body, name)
-      p.body.put(if one.k == 0 then " = false" else if one.k == 1 then " = true" else " = not ")
+      p.room.push_all(&p.body, if one.k == 0 then " = false" else if one.k == 1 then " = true" else " = not ")
       if one.k == 2 { put_field(&p, &p.body, name) }
-      p.body.put("\n")
+      p.room.push_all(&p.body, "\n")
     }
     jump {
       indent(&p, level)
       put_field(&p, &p.body, "at")
-      p.body.count(" = ", one.k)
-      p.body.put("\n")
+      p.room.push_all(&p.body, " = ")
+      p.room.push_number(&p.body, one.k)
+      p.room.push_all(&p.body, "\n")
     }
     call {
       indent(&p, level)
-      p.body.put(name_of(&p, one.to))
-      p.body.count(" = called", form)
-      spell(&p, one, own, "(x = A, y = B, left = 0)\n")
+      p.room.push_all(&p.body, name_of(&p, one.to))
+      p.room.push_all(&p.body, " = called")
+      p.room.push_number(&p.body, form)
+      spell(&p, one, own, "(x = A, y = B)\n")
     }
     look {
       indent(&p, level)
-      p.body.put(name_of(&p, one.to))
-      p.body.count(" = table", form)
+      p.room.push_all(&p.body, name_of(&p, one.to))
+      p.room.push_all(&p.body, " = table")
+      p.room.push_number(&p.body, form)
       spell(&p, one, own, "[u32(B) & 7]\n")
     }
     asked, go, leave, next { }
@@ -468,9 +476,9 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.code = Lists.List(memory = [])
   p.given = Lists.List(memory = [])
   p.raws = Lists.List(memory = [])
-  p.sheet.begin(room)
-  p.asks.begin(room)
-  p.body.begin(room)
+  p.sheet = Lists.List(memory = [])
+  p.asks = Lists.List(memory = [])
+  p.body = Lists.List(memory = [])
   p.bits = 8u32 << p.drawn.below(3)
   let style = p.drawn.below(3)
   p.style = if style == 0 then .names else if style == 1 then .held else .lent
@@ -516,32 +524,38 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.room.push(&p.raws, if p.is_made then draw_raw(&p, op, count) else 0)
   }
   draw_arms(&p, count)
-  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
+  p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
   if is_enum(&p) {
-    p.sheet.put("enum Op: u8 {")
+    p.room.push_all(&p.sheet, "enum Op: u8 {")
     for k in 0..count {
-      p.sheet.count(" o", k)
-      p.sheet.count(" = ", number_of(&p, k))
+      p.room.push_all(&p.sheet, " o")
+      p.room.push_number(&p.sheet, k)
+      p.room.push_all(&p.sheet, " = ")
+      p.room.push_number(&p.sheet, number_of(&p, k))
     }
-    p.sheet.put(" }\n")
+    p.room.push_all(&p.sheet, " }\n")
   }
-  p.sheet.put("const code: [")
-  p.sheet.put(if p.is_made and is_enum(&p) then "u32" else p.names)
-  p.sheet.put("] = [")
+  p.room.push_all(&p.sheet, "const code: [")
+  p.room.push_all(&p.sheet, if p.is_made and is_enum(&p) then "u32" else p.names)
+  p.room.push_all(&p.sheet, "] = [")
   for k in 0..places {
-    p.sheet.put(if k == 0 then "" else ", ")
+    p.room.push_all(&p.sheet, if k == 0 then "" else ", ")
     if is_looked(&p) {
-      p.sheet.count("", place_of(&p, p.code.get(k) else 0, count))
+      p.room.push_number(&p.sheet, place_of(&p, p.code.get(k) else 0, count))
     } else if p.is_made {
-      p.sheet.count("", p.raws.get(k) else 0)
+      p.room.push_number(&p.sheet, p.raws.get(k) else 0)
     } else {
       put_operation(&p, &p.sheet, p.code.get(k) else 0, true)
     }
   }
-  p.sheet.count("]\nconst given: [u", p.bits)
-  p.sheet.put("] = [")
-  for k in 0..places { p.sheet.count(if k == 0 then "" else ", ", p.given.get(k) else 0) }
-  p.sheet.put("]\n")
+  p.room.push_all(&p.sheet, "]\nconst given: [u")
+  p.room.push_number(&p.sheet, p.bits)
+  p.room.push_all(&p.sheet, "] = [")
+  for k in 0..places {
+    p.room.push_all(&p.sheet, if k == 0 then "" else ", ")
+    p.room.push_number(&p.sheet, p.given.get(k) else 0)
+  }
+  p.room.push_all(&p.sheet, "]\n")
   write_functions(&p, count, places)
   for i in 0..8 {
     let group = p.drawn.open()
@@ -550,9 +564,9 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.drawn.close(group)
     if is_last { break }
   }
-  p.sheet.put("example {\n")
-  p.sheet.put(p.asks.text.used())
-  p.sheet.put("}\n")
+  p.room.push_all(&p.sheet, "example {\n")
+  p.room.push_all(&p.sheet, p.asks.used())
+  p.room.push_all(&p.sheet, "}\n")
 }
 
 positional fn is_looked(p: &Program) -> bool { return p.mix == .looked or p.mix == .beside or p.mix == .tables }
@@ -594,8 +608,13 @@ positional fn calls(p: &Program) -> bool {
 }
 
 // Writes the operation [k], as a value or as an arm names it.
-positional fn put_operation(p: &Program, to: &Sheets.Sheet, k: u32, as_value: bool) {
-  if is_enum(&p) { to.count(if as_value then ".o" else "o", k) } else { to.count("", number_of(&p, k)) }
+positional fn put_operation(p: &Program, to: &Lists.List(u8), k: u32, as_value: bool) {
+  if is_enum(&p) {
+    p.room.push_all(&to, if as_value then ".o" else "o")
+    p.room.push_number(&to, k)
+  } else {
+    p.room.push_number(&to, number_of(&p, k))
+  }
 }
 
 // Writes what the arm of the operations from [first] on is for, [more] beside the first one.
@@ -603,12 +622,13 @@ positional fn put_arm(p: &Program, first: u32, more: u32, count: u32) {
   let last = sat(first + more)
   if not is_enum(&p) and not p.is_apart and more != 0 and last < count {
     // Its numbers are a range, which has two spellings.
-    p.body.count("", first)
-    p.body.count(if first % 2 == 0 then "..=" else "..", if first % 2 == 0 then last else sat(last + 1))
+    p.room.push_number(&p.body, first)
+    p.room.push_all(&p.body, if first % 2 == 0 then "..=" else "..")
+    p.room.push_number(&p.body, if first % 2 == 0 then last else sat(last + 1))
     return
   }
   for j in 0..=min(more, 8) {
-    if j != 0 { p.body.put(", ") }
+    if j != 0 { p.room.push_all(&p.body, ", ") }
     put_operation(&p, &p.body, (sat(first + j)) % clamp(count, 1, 200), false)
   }
 }
@@ -616,23 +636,27 @@ positional fn put_arm(p: &Program, first: u32, more: u32, count: u32) {
 // Writes the question whether the operation is one of those from [first] on, [more] beside the first one.
 positional fn put_question(p: &Program, first: u32, more: u32, count: u32) {
   let last = sat(first + more)
-  p.body.put("if ")
+  p.room.push_all(&p.body, "if ")
   if not is_enum(&p) and not p.is_apart and more != 0 and last < count {
-    p.body.count("op >= ", first)
-    p.body.count(if first % 2 == 0 then " and op <= " else " and op < ", if first % 2 == 0 then last else sat(last + 1))
+    p.room.push_all(&p.body, "op >= ")
+    p.room.push_number(&p.body, first)
+    p.room.push_all(&p.body, if first % 2 == 0 then " and op <= " else " and op < ")
+    p.room.push_number(&p.body, if first % 2 == 0 then last else sat(last + 1))
     return
   }
   if more == 0 and asks_two(&p) and p.drawn.is_so(50) and (p.mix != .picked or first > 2) {
     let place = place_of(&p, first, count)
     if p.mix == .tables {
-      p.body.count("other == ", number_of(&p, operation_at(&p, 1, place, count)))
+      p.room.push_all(&p.body, "other == ")
+      p.room.push_number(&p.body, number_of(&p, operation_at(&p, 1, place, count)))
     } else {
-      p.body.count("raw == ", if p.mix == .beside then place else number_of(&p, first))
+      p.room.push_all(&p.body, "raw == ")
+      p.room.push_number(&p.body, if p.mix == .beside then place else number_of(&p, first))
     }
     return
   }
   for j in 0..=min(more, 8) {
-    p.body.put(if j == 0 then "op == " else " or op == ")
+    p.room.push_all(&p.body, if j == 0 then "op == " else " or op == ")
     put_operation(&p, &p.body, (sat(first + j)) % clamp(count, 1, 200), true)
   }
 }
@@ -647,23 +671,23 @@ positional fn draw_arms(p: &Program, count: u32) {
     let group = p.drawn.open()
     let q = p.drawn.below(10)
     let more = if q == 9 then min(1 + p.drawn.below(3), count - k - 1) else 0
-    p.body.put("      ")
+    p.room.push_all(&p.body, "      ")
     let arm = stack(Arm(first = p.steps.count))
-    if p.is_chain and k != 0 { p.body.put("else ") }
+    if p.is_chain and k != 0 { p.room.push_all(&p.body, "else ") }
     if not is_enum(&p) and k + more + 1 >= count and (k != 0 or not p.is_chain) {
-      p.body.put(if p.is_chain then "" else "else")
+      p.room.push_all(&p.body, if p.is_chain then "" else "else")
     } else if p.is_chain {
       put_question(&p, (first + k) % clamp(count, 1, 200), more, count)
     } else {
       put_arm(&p, (first + k) % clamp(count, 1, 200), more, count)
     }
     if q == 1 {
-      p.body.put(" { }\n")
+      p.room.push_all(&p.body, " { }\n")
     } else {
-      p.body.put(" {\n")
+      p.room.push_all(&p.body, " {\n")
       // The last arm goes on, so that what stands behind the `match` can be reached.
       draw_steps(&p, 1 + p.drawn.below(3), 1, k + more + 1 < count)
-      p.body.put("      }\n")
+      p.room.push_all(&p.body, "      }\n")
     }
     arm.end = p.steps.count
     for j in 0..=more { let _ = p.arms.set(index = (first + k + j) % clamp(count, 1, 200), item = arm) }
@@ -676,10 +700,13 @@ positional fn draw_arms(p: &Program, count: u32) {
 // What the table [k] holds.
 positional fn table_at(p: &Program, k: u32, i: u32) -> u32 { return wrap((k * 8 + i + 1) * 0x9E3779B1) & p.most() }
 
-positional fn put_type(p: &Program, before: [u8]) { p.sheet.count(before, p.bits) }
+positional fn put_type(p: &Program, before: [u8]) {
+  p.room.push_all(&p.sheet, before)
+  p.room.push_number(&p.sheet, p.bits)
+}
 
 positional fn put_name(p: &Program, before: [u8], name: [u8]) {
-  p.sheet.put(before)
+  p.room.push_all(&p.sheet, before)
   put_field(&p, &p.sheet, name)
 }
 
@@ -689,196 +716,231 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     put_type(&p, "struct State { a: u")
     put_type(&p, " b: u")
     put_type(&p, " c: u")
-    p.sheet.put(" carry: bool half: bool over: bool zero: bool minus: bool at: u32")
+    p.room.push_all(&p.sheet, " carry: bool half: bool over: bool zero: bool minus: bool at: u32")
     put_type(&p, " memory: [u")
-    p.sheet.put("; 8] }\n")
+    p.room.push_all(&p.sheet, "; 8] }\n")
   }
   if is_enum(&p) and p.is_made {
-    s.put("fn made(k: u32) -> Op {\n")
+    p.room.push_all(&s, "fn made(k: u32) -> Op {\n")
     for k in 0..sat(count - 1) {
-      p.sheet.count("  if k == ", k)
-      p.sheet.count(" { return .o", k)
-      p.sheet.put(" }\n")
+      p.room.push_all(&p.sheet, "  if k == ")
+      p.room.push_number(&p.sheet, k)
+      p.room.push_all(&p.sheet, " { return .o")
+      p.room.push_number(&p.sheet, k)
+      p.room.push_all(&p.sheet, " }\n")
     }
-    p.sheet.count("  return .o", sat(count - 1))
-    p.sheet.put("\n}\n")
+    p.room.push_all(&p.sheet, "  return .o")
+    p.room.push_number(&p.sheet, sat(count - 1))
+    p.room.push_all(&p.sheet, "\n}\n")
   }
   if not is_enum(&p) {
     // The compiler knows which numbers stand in the code, and refuses an arm for others. It knows nothing of what a
     // function gives.
-    p.sheet.put("fn taken(op: ")
-    p.sheet.put(p.names)
-    p.sheet.put(") -> ")
-    p.sheet.put(p.names)
-    p.sheet.put(" { return op }\n")
+    p.room.push_all(&p.sheet, "fn taken(op: ")
+    p.room.push_all(&p.sheet, p.names)
+    p.room.push_all(&p.sheet, ") -> ")
+    p.room.push_all(&p.sheet, p.names)
+    p.room.push_all(&p.sheet, " { return op }\n")
   }
   if is_looked(&p) {
     for k in 0..2 {
-      p.sheet.put(if k == 0 then "const numbers: [" else "const others: [")
-      p.sheet.put(p.names)
-      p.sheet.put("] = [")
+      p.room.push_all(&p.sheet, if k == 0 then "const numbers: [" else "const others: [")
+      p.room.push_all(&p.sheet, p.names)
+      p.room.push_all(&p.sheet, "] = [")
       for r in 0..128 {
-        p.sheet.count(
-          if r == 0 then "" else ", ",
-          number_of(&p, if r < count then operation_at(&p, k, r, count) else 0),
-        )
+        p.room.push_all(&p.sheet, if r == 0 then "" else ", ")
+        p.room.push_number(&p.sheet, number_of(&p, if r < count then operation_at(&p, k, r, count) else 0))
       }
-      p.sheet.put("]\n")
+      p.room.push_all(&p.sheet, "]\n")
     }
   }
   for k in 0..3 {
-    p.sheet.count("fn called", k)
+    p.room.push_all(&p.sheet, "discrete fn called")
+    p.room.push_number(&p.sheet, k)
     put_type(&p, "(x: u")
     put_type(&p, ", y: u")
-    put_type(&p, ", left: u32) -> u")
-    p.sheet.count(" depth 3 bound 8 {\n  if left != 0 { return called", k)
-    p.sheet.put("(x = x, y = y, left = left / 8) }\n  return ")
-    p.sheet.put(if k == 0 then "x ^ y" else if k == 1 then "x & y" else "x | y")
-    p.sheet.count("\n}\nconst table", k)
-    p.sheet.count(": [u", p.bits)
-    p.sheet.put("] = [")
-    for i in 0..cells { p.sheet.count(if i == 0 then "" else ", ", table_at(&p, k, i)) }
-    p.sheet.put("]\n")
+    put_type(&p, ") -> u")
+    p.room.push_all(&p.sheet, " {\n  return ")
+    p.room.push_all(&p.sheet, if k == 0 then "x ^ y" else if k == 1 then "x & y" else "x | y")
+    p.room.push_all(&p.sheet, "\n}\nconst table")
+    p.room.push_number(&p.sheet, k)
+    p.room.push_all(&p.sheet, ": [u")
+    p.room.push_number(&p.sheet, p.bits)
+    p.room.push_all(&p.sheet, "] = [")
+    for i in 0..cells {
+      p.room.push_all(&p.sheet, if i == 0 then "" else ", ")
+      p.room.push_number(&p.sheet, table_at(&p, k, i))
+    }
+    p.room.push_all(&p.sheet, "]\n")
   }
   if p.is_worth and calls(&p) {
     for k in 0..25 {
-      p.sheet.count("fn worth", k)
-      p.sheet.count("(x: u32) -> u32 { return wrap(x + ", k)
-      p.sheet.put(") }\n")
+      p.room.push_all(&p.sheet, "fn worth")
+      p.room.push_number(&p.sheet, k)
+      p.room.push_all(&p.sheet, "(x: u32) -> u32 { return wrap(x + ")
+      p.room.push_number(&p.sheet, k)
+      p.room.push_all(&p.sheet, ") }\n")
     }
-    p.sheet.count("const worths: [fn(x: u32) -> u32; ", count)
-    p.sheet.put("] = [")
-    for k in 0..count { p.sheet.count(if k == 0 then "worth" else ", worth", p.worth.get(k) else 0) }
-    p.sheet.put("]\n")
-  } else if p.is_worth {
-    p.sheet.put("fn worth(op: ")
-    p.sheet.put(p.names)
-    p.sheet.put(") -> u32 {\n  return match op {")
+    p.room.push_all(&p.sheet, "const worths: [fn(x: u32) -> u32; ")
+    p.room.push_number(&p.sheet, count)
+    p.room.push_all(&p.sheet, "] = [")
     for k in 0..count {
-      p.sheet.put(" ")
-      if is_enum(&p) or k + 1 != count { put_operation(&p, &p.sheet, k, false) } else { p.sheet.put("else") }
-      p.sheet.count(" { ", p.worth.get(k) else 0)
-      p.sheet.put(" }")
+      p.room.push_all(&p.sheet, if k == 0 then "worth" else ", worth")
+      p.room.push_number(&p.sheet, p.worth.get(k) else 0)
     }
-    p.sheet.put(" }\n}\n")
+    p.room.push_all(&p.sheet, "]\n")
+  } else if p.is_worth {
+    p.room.push_all(&p.sheet, "fn worth(op: ")
+    p.room.push_all(&p.sheet, p.names)
+    p.room.push_all(&p.sheet, ") -> u32 {\n  return match op {")
+    for k in 0..count {
+      p.room.push_all(&p.sheet, " ")
+      if is_enum(&p) or k + 1 != count {
+        put_operation(&p, &p.sheet, k, false)
+      } else {
+        p.room.push_all(&p.sheet, "else")
+      }
+      p.room.push_all(&p.sheet, " { ")
+      p.room.push_number(&p.sheet, p.worth.get(k) else 0)
+      p.room.push_all(&p.sheet, " }")
+    }
+    p.room.push_all(&p.sheet, " }\n}\n")
   }
   if p.style == .lent {
-    p.sheet.put("enum After: u8 { on = 0 next = 1 leave = 2 }\nfn step(s: &State, op: ")
-    p.sheet.put(p.names)
+    p.room.push_all(&p.sheet, "enum After: u8 { on = 0 next = 1 leave = 2 }\nfn step(s: &State, op: ")
+    p.room.push_all(&p.sheet, p.names)
     put_type(&p, ", k: u")
-    p.sheet.put(if p.is_chain then ") -> After {\n" else ") -> After {\n    match op {\n")
-    p.sheet.put(p.body.text.used())
-    p.sheet.put(if p.is_chain then "  return .on\n}\n" else "    }\n  return .on\n}\n")
+    p.room.push_all(&p.sheet, if p.is_chain then ") -> After {\n" else ") -> After {\n    match op {\n")
+    p.room.push_all(&p.sheet, p.body.used())
+    p.room.push_all(&p.sheet, if p.is_chain then "  return .on\n}\n" else "    }\n  return .on\n}\n")
   }
-  write_head(&p, "fn all(", false)
-  p.sheet.put(" {\n")
+  write_head(&p, "fn all(")
+  p.room.push_all(&p.sheet, " {\n")
   if p.style == .names {
-    p.sheet.put("  var a = a_in\n  var b = b_in\n  var c = c_in\n  var at = at_in\n  var carry = false\n  var half = false\n")
-    p.sheet.put("  var over = false\n  var zero = false\n  var minus = false\n")
+    p.room.push_all(
+      &p.sheet,
+      "  var a = a_in\n  var b = b_in\n  var c = c_in\n  var at = at_in\n  var carry = false\n  var half = false\n",
+    )
+    p.room.push_all(&p.sheet, "  var over = false\n  var zero = false\n  var minus = false\n")
     put_type(&p, "  let memory = stack([u")
-    p.sheet.put("; 8])\n")
+    p.room.push_all(&p.sheet, "; 8])\n")
   } else {
-    p.sheet.put("  let s = stack(State)\n  s.a = a_in\n  s.b = b_in\n  s.c = c_in\n  s.at = at_in\n")
+    p.room.push_all(&p.sheet, "  let s = stack(State)\n  s.a = a_in\n  s.b = b_in\n  s.c = c_in\n  s.at = at_in\n")
   }
-  p.sheet.count("  var h: u32 = 0\n  for _ in 0..", p.turns)
+  p.room.push_all(&p.sheet, "  var h: u32 = 0\n  for _ in 0..")
+  p.room.push_number(&p.sheet, p.turns)
   let is_raw = p.is_made and not is_enum(&p)
   let front = if is_raw or is_looked(&p) then " {\n    let raw = taken(op = code["
       else if not is_enum(&p) then " {\n    let op = taken(op = code["
       else if p.is_made then " {\n    let op = made(k = code["
       else " {\n    let op = code["
   put_name(&p, front, "at")
-  p.sheet.put("] else ")
-  if p.is_made and is_enum(&p) { p.sheet.put("0") } else { put_operation(&p, &p.sheet, 0, true) }
-  if p.is_made or not is_enum(&p) { p.sheet.put(")") }
+  p.room.push_all(&p.sheet, "] else ")
+  if p.is_made and is_enum(&p) { p.room.push_all(&p.sheet, "0") } else { put_operation(&p, &p.sheet, 0, true) }
+  if p.is_made or not is_enum(&p) { p.room.push_all(&p.sheet, ")") }
   if is_looked(&p) {
-    p.sheet.put("\n    let op = numbers[raw & 127]")
-    if p.mix == .tables { p.sheet.put("\n    let other = others[raw & 127]") }
+    p.room.push_all(&p.sheet, "\n    let op = numbers[raw & 127]")
+    if p.mix == .tables { p.room.push_all(&p.sheet, "\n    let other = others[raw & 127]") }
   }
   if is_raw {
-    p.sheet.put("\n    let op = ")
+    p.room.push_all(&p.sheet, "\n    let op = ")
     for k in 0..min(count, 3) {
-      p.sheet.count("if raw == ", other_number(k))
-      p.sheet.count(" then ", number_of(&p, k))
-      p.sheet.put(" else ")
+      p.room.push_all(&p.sheet, "if raw == ")
+      p.room.push_number(&p.sheet, other_number(k))
+      p.room.push_all(&p.sheet, " then ")
+      p.room.push_number(&p.sheet, number_of(&p, k))
+      p.room.push_all(&p.sheet, " else ")
     }
-    p.sheet.put("raw")
+    p.room.push_all(&p.sheet, "raw")
   }
   put_name(&p, "\n    let k = given[", "at")
   put_name(&p, "] else 0\n    ", "at")
   put_name(&p, " = if ", "at")
-  p.sheet.count(" >= ", sat(places - 1))
+  p.room.push_all(&p.sheet, " >= ")
+  p.room.push_number(&p.sheet, sat(places - 1))
   put_name(&p, " then 0 else ", "at")
-  p.sheet.put(" + 1\n    h = wrap(h * 5 + u32(k)")
-  if p.is_worth and not calls(&p) { p.sheet.put(" + worth(op = op)") }
-  p.sheet.put(")\n")
-  if p.is_worth and calls(&p) { p.sheet.put("    h = worths[op](x = h) else h\n") }
+  p.room.push_all(&p.sheet, " + 1\n    h = wrap(h * 5 + u32(k)")
+  if p.is_worth and not calls(&p) { p.room.push_all(&p.sheet, " + worth(op = op)") }
+  p.room.push_all(&p.sheet, ")\n")
+  if p.is_worth and calls(&p) { p.room.push_all(&p.sheet, "    h = worths[op](x = h) else h\n") }
   if p.style == .lent {
-    p.sheet.put("    let after = step(s = &s, op = op, k = k)\n")
-    p.sheet.put("    if after == .leave { break }\n    if after == .next { continue }\n")
+    p.room.push_all(&p.sheet, "    let after = step(s = &s, op = op, k = k)\n")
+    p.room.push_all(&p.sheet, "    if after == .leave { break }\n    if after == .next { continue }\n")
   } else {
-    if not p.is_chain { p.sheet.put("    match op {\n") }
-    p.sheet.put(p.body.text.used())
-    if not p.is_chain { p.sheet.put("    }\n") }
+    if not p.is_chain { p.room.push_all(&p.sheet, "    match op {\n") }
+    p.room.push_all(&p.sheet, p.body.used())
+    if not p.is_chain { p.room.push_all(&p.sheet, "    }\n") }
   }
   put_name(&p, "    h = h ^ u32(", "a")
-  p.sheet.put(")\n  }\n  var bad: u32 = 0\n")
+  p.room.push_all(&p.sheet, ")\n  }\n  var bad: u32 = 0\n")
   put_name(&p, "  if ", "a")
   put_name(&p, " != is_a { bad = bad | 1 }\n  if ", "b")
   put_name(&p, " != is_b { bad = bad | 2 }\n  if ", "c")
-  p.sheet.put(" != is_c { bad = bad | 4 }\n")
+  p.room.push_all(&p.sheet, " != is_c { bad = bad | 4 }\n")
   for k in 0..flags {
     put_name(&p, "  if ", flag_names[k])
-    p.sheet.count(" != (is_set & ", 1u32 << min(k, 31))
-    p.sheet.count(" != 0) { bad = bad | ", 8u32 << min(k, 20))
-    p.sheet.put(" }\n")
+    p.room.push_all(&p.sheet, " != (is_set & ")
+    p.room.push_number(&p.sheet, 1u32 << min(k, 31))
+    p.room.push_all(&p.sheet, " != 0) { bad = bad | ")
+    p.room.push_number(&p.sheet, 8u32 << min(k, 20))
+    p.room.push_all(&p.sheet, " }\n")
   }
   put_name(&p, "  if ", "at")
-  p.sheet.put(" != is_at { bad = bad | 256 }\n  if h != is_h { bad = bad | 512 }\n  var m: u32 = 0\n")
+  p.room.push_all(&p.sheet, " != is_at { bad = bad | 256 }\n  if h != is_h { bad = bad | 512 }\n  var m: u32 = 0\n")
   put_name(&p, "  for i in 0..8 { m = wrap(m * 31 + u32(", "memory")
-  p.sheet.put("[i])) }\n  if m != is_m { bad = bad | 1024 }\n  return bad\n}\n")
+  p.room.push_all(&p.sheet, "[i])) }\n  if m != is_m { bad = bad | 1024 }\n  return bad\n}\n")
   if not p.is_far { return }
-  write_head(&p, "fn far(", true)
+  write_head(&p, "discrete fn far(")
   let names = "a_in = a_in, b_in = b_in, c_in = c_in, at_in = at_in, is_a = is_a, is_b = is_b, is_c = is_c, is_set = is_set"
-  p.sheet.put(" depth deep + 1 {\n  if deep > 0 { return far(")
-  p.sheet.put(names)
-  p.sheet.put(", is_at = is_at, is_h = is_h, is_m = is_m, deep = deep - 1) }\n  return all(")
-  p.sheet.put(names)
-  p.sheet.put(", is_at = is_at, is_h = is_h, is_m = is_m)\n}\n")
+  p.room.push_all(&p.sheet, " {\n  return all(")
+  p.room.push_all(&p.sheet, names)
+  p.room.push_all(&p.sheet, ", is_at = is_at, is_h = is_h, is_m = is_m)\n}\n")
 }
 
-positional fn write_head(p: &Program, before: [u8], far: bool) {
-  p.sheet.put(before)
+positional fn write_head(p: &Program, before: [u8]) {
+  p.room.push_all(&p.sheet, before)
   put_type(&p, "a_in: u")
   put_type(&p, ", b_in: u")
   put_type(&p, ", c_in: u")
   put_type(&p, ", at_in: u32, is_a: u")
   put_type(&p, ", is_b: u")
   put_type(&p, ", is_c: u")
-  p.sheet.put(", is_set: u32, is_at: u32, is_h: u32, is_m: u32")
-  p.sheet.put(if far then ", deep: u32 in 0..2) -> u32" else ") -> u32")
+  p.room.push_all(&p.sheet, ", is_set: u32, is_at: u32, is_h: u32, is_m: u32")
+  p.room.push_all(&p.sheet, ") -> u32")
 }
 
 positional fn draw_call(p: &Program, places: u32) {
   for i in 0..3 { p.regs[i] = draw_number(&p) }
   p.at = p.drawn.below(clamp(places, 1, 64))
   let asks = &p.asks
-  asks.count(if p.is_far then "  far(a_in = " else "  all(a_in = ", p.regs[0])
-  asks.count(", b_in = ", p.regs[1])
-  asks.count(", c_in = ", p.regs[2])
-  asks.count(", at_in = ", p.at)
+  p.room.push_all(&asks, if p.is_far then "  far(a_in = " else "  all(a_in = ")
+  p.room.push_number(&asks, p.regs[0])
+  p.room.push_all(&asks, ", b_in = ")
+  p.room.push_number(&asks, p.regs[1])
+  p.room.push_all(&asks, ", c_in = ")
+  p.room.push_number(&asks, p.regs[2])
+  p.room.push_all(&asks, ", at_in = ")
+  p.room.push_number(&asks, p.at)
   run(&p, places)
-  p.asks.count(", is_a = ", p.regs[0])
-  p.asks.count(", is_b = ", p.regs[1])
-  p.asks.count(", is_c = ", p.regs[2])
+  p.room.push_all(&p.asks, ", is_a = ")
+  p.room.push_number(&p.asks, p.regs[0])
+  p.room.push_all(&p.asks, ", is_b = ")
+  p.room.push_number(&p.asks, p.regs[1])
+  p.room.push_all(&p.asks, ", is_c = ")
+  p.room.push_number(&p.asks, p.regs[2])
   var set: u32 = 0
   for k in 0..flags { if p.is_set[k] { set = set | (1u32 << min(k, 31)) } }
-  p.asks.count(", is_set = ", set)
-  p.asks.count(", is_at = ", p.at)
-  p.asks.count(", is_h = ", p.h)
+  p.room.push_all(&p.asks, ", is_set = ")
+  p.room.push_number(&p.asks, set)
+  p.room.push_all(&p.asks, ", is_at = ")
+  p.room.push_number(&p.asks, p.at)
+  p.room.push_all(&p.asks, ", is_h = ")
+  p.room.push_number(&p.asks, p.h)
   var m: u32 = 0
   for i in 0..cells { m = wrap(m * 31 + p.memory[i]) }
-  p.asks.count(", is_m = ", m)
-  p.asks.put(if p.is_far then ", deep = 1) == 0\n" else ") == 0\n")
+  p.room.push_all(&p.asks, ", is_m = ")
+  p.room.push_number(&p.asks, m)
+  p.room.push_all(&p.asks, ") == 0\n")
 }
 
 // ---- The model

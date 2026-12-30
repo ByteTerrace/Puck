@@ -15,6 +15,15 @@ import Texts
 import Vk
 
 const none: u32 = greatest(u32)
+// The most bytes of [Block].
+const room_most = 1 << 30
+// What [longest] adds up: the wait for the gate of destruction (ns), and so many waits of [Pacer.timeout].
+const gate_longest: u64 = 100000000
+const timeouts_most = 17
+// How long (ns) a frame without an image waits while the cycle of the display is unknown.
+const unknown_cycle_wait: u64 = 16000000
+// Bytes for a line of the log.
+const line_room = 1024
 
 // Lifecycle state of the current frame slot.
 // A submit returning VK_ERROR_DEVICE_LOST counts as submitted so shutdown does not resubmit it.
@@ -55,11 +64,11 @@ struct Block {
 
 export fn target() -> u32 { return u32(FramePrograms.Target.vulkan) }
 
-export fn room() -> u32 in 0..=1 << 30 { return size(Block) }
+export fn room() -> u32 in 0..=room_most { return size(Block) }
 
 // Opens Vulkan and builds the first swapchain, unless the window has no size or the surface is lost. With free, frames
 // wait neither for the display nor for a present before them.
-export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
+export fn open(host: Host, card: ptr, os: &[u8; Device.os_room], free: bool) -> u32 {
   let g = &Block(card)
   let opened = Device.open(host = host, d = &g.device, os = os, free = free)
   if opened != .none {
@@ -97,7 +106,7 @@ export fn stop(card: ptr) { }
 
 // 100 ms for the destruction gate, and 17 timeouts: four for pacing, one each for fence, acquire and present-wait, and ten
 // for a handover.
-export fn longest() -> u64 { return 100000000 + 17 * Pacer.timeout }
+export fn longest() -> u64 { return gate_longest + timeouts_most * Pacer.timeout }
 
 // Creates the command pool and two frame slots (each with a command buffer, acquire semaphore, and signaled fence).
 fn frame_objects(g: &Block, d: &Device.Block) -> bool {
@@ -200,7 +209,7 @@ export fn next(host: Host, card: ptr) -> u64 {
   let g = &Block(card)
   let said = stack([u64; 3])
   let known = g.device.mode == .fifo
-      and Os.display_timing(host = host, window = view_from_pointer(&[u8], g.device.os, 65536), timing = said)
+      and Os.display_timing(host = host, window = view_from_pointer(&[u8], g.device.os, Device.os_room), timing = said)
   g.pacer.follow(known = known, said = said)
   let at = g.pacer.next_start(host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
@@ -247,7 +256,7 @@ export fn begin(host: Host, card: ptr) -> bool {
   g.part_began = began
   g.pacer.begin_record(began)
   let entered = Swapchains.enter_frame(host = host, s = &g.swapchains)
-  let r = &g.pacer.records[wrap(g.pacer.presented + 1) & 63]
+  let r = &g.pacer.records[wrap(g.pacer.presented + 1) & (Pacer.kept_records - 1)]
   r.gate = g.spent(host)
   if entered and g.acquire(host = host, r = &r, s = &g.slots[g.slot & 1]) {
     return true
@@ -257,7 +266,7 @@ export fn begin(host: Host, card: ptr) -> bool {
   // Wait briefly when a minimized window yields no image and the display cycle is unknown. Retry the first miss
   // immediately, because a swapchain replaced for a new size has images then.
   if g.pacer.next.tries > 1 and g.pacer.display.cycle == 0 {
-    let _ = host.wait(word = address(g.pacer.quiet), expected = 0, timeout = 16000000)
+    let _ = host.wait(word = address(g.pacer.quiet), expected = 0, timeout = unknown_cycle_wait)
   }
   return false
 }
@@ -374,7 +383,7 @@ export fn show(host: Host, card: ptr) -> bool {
   let before = g.pacer.presented
   g.finish_frame(
     host = host,
-    r = &g.pacer.records[wrap(before + 1) & 63],
+    r = &g.pacer.records[wrap(before + 1) & (Pacer.kept_records - 1)],
     c = &g.swapchains.chains[g.swapchains.current & 3],
   )
   Swapchains.open_gate(host = host, s = &g.swapchains)
@@ -433,7 +442,7 @@ export fn end_still(host: Host, card: ptr) {
 // Logs a line about the display and the swapchain, and one about the passes, which `puckc run --frames` reads.
 export fn tell(host: Host, card: ptr, which: u32) {
   let g = &Block(card)
-  let line = stack(Texts.Writer(to = stack([u8; 1024])))
+  let line = stack(Texts.Writer(to = stack([u8; line_room])))
   let k = g.swapchains.current & 3
   line.write("the display: extent ")
   line.write_number(g.swapchains.chains[k].width)

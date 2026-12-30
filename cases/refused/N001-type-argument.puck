@@ -1,7 +1,7 @@
 // A type of a module that has a mistake says nothing where a struct is given it, for the mistake stands there alone.
 module First
 export struct Verdict { line: u32 }
-export fn wrong() -> u32 { return nothing }  // says N001 "Cannot find"
+export fn wrong() -> u32 { return nothing }  // says N001 "Unknown name `nothing`"
 
 module Second
 import First

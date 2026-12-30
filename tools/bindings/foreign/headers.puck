@@ -149,7 +149,7 @@ positional fn run(m: &Program.Program, clang: &Clang, before: [u8], all: [Questi
     return none
   }
   if end.code != 0 { return "" }
-  if let said = Phrases.read(&m, made, &why) { return said }
+  if let said = FileSystem.read_whole(made, &m.room, &why) { return said }
   Models.told(&m, ["cannot read `", made, "`: ", m.reason(&why)])
   return none
 }

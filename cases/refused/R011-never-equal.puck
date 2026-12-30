@@ -1,13 +1,12 @@
-// edits mend it
 module Main
 struct File { size: u32 hash: [u8; 32] }
 state { file: File }
 fn short(file: &File) -> bool {
-  return file.hash == "abc"  // says R011 placeholder "never equals one of 3"
+  return file.hash == "abc"  // says R011 "Views of lengths 32 and 3 cannot be equal"
 }
 fn half(file: &File, pinned: [u8; 16]) -> bool {
-  return pinned != file.hash  // says R011 placeholder "A view of 16 elements"
+  return pinned != file.hash  // says R011 "Views of lengths 16 and 32 cannot be equal"
 }
 fn kinds(file: &File, pinned: [u32]) -> bool {
-  return file.hash == pinned  // says T001 placeholder
+  return file.hash == pinned  // says T001
 }

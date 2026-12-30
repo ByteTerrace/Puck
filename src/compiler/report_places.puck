@@ -1,5 +1,5 @@
 /// Where a test writes into its report what the line with `=>` that it is for claims. Whoever proves such a line reads
-/// it there, and nobody else needs to know the test ([BitProofs], [SameCode]).
+/// it there, and nobody else needs to know the test ([BitProofs]).
 module ReportPlaces
 import Pir
 

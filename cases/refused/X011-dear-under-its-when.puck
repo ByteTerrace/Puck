@@ -1,0 +1,9 @@
+// One number more than in `cases/a-line-priced-under-its-when.puck`, and the right side is dearer: a range that is read
+// one short would let this line through.
+
+module DearUnderItsWhen
+
+fn i(x: u32) -> u32 { return if x > 100 then wrap(x - 100) else x }
+fn twice(y: u32) -> u32 { return if y > 100 then i(x = i(x = y)) else y }
+
+identity(y: u32) { twice(y = y) => i(x = y) when y <= 102 }  // says X011 "costs more"

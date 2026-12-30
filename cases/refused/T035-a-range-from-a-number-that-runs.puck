@@ -1,0 +1,7 @@
+// What `from_raw` makes of a parameter is not known before the program runs.
+module ARangeFromANumberThatRuns
+
+fn near(n: i64) -> fixed64 {
+  let kept: fixed64 in from_raw(n)..=1 = 1  // says T035
+  return kept
+}

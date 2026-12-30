@@ -1,0 +1,21 @@
+// An edit reads the number of an id of the state before, also in a module that its type does not name.
+module Marks
+export id Step: u16
+
+module Ledger
+import Marks
+
+state {
+  was: u32 = 0
+}
+
+migrate {
+  let one = old.kept else { return }
+  was = one.number
+}
+
+world Bay {
+  rate 60
+  Ledger()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

@@ -1,0 +1,546 @@
+// Two chains of 130 `else if` in one function: each stands 130 regions deep, and the function keeps its passes. `mixed`
+// goes into it, and each chain is one step of many ways.
+// puckc check --passes
+// puckc ask DeepChains.sorted_out --steps lacks "call @"
+// puckc ask DeepChains.sorted_out --code prints at least 2 times "jmp r"
+module DeepChains
+
+struct Seen { one: u32 = 0 two: u32 = 0 }
+
+fn mixed(a: u32, b: u32) -> u32 { return a ^ (b << 3) }
+
+export fn sorted_out(of: &Seen, x: u32, y: u32) -> u32 {
+  if x == 0 {
+    of.one = 1
+  } else if x == 1 {
+    of.one = 13
+  } else if x == 2 {
+    of.one = 39
+  } else if x == 3 {
+    of.one = 79
+  } else if x == 4 {
+    of.one = 133
+  } else if x == 5 {
+    of.one = 201
+  } else if x == 6 {
+    of.one = 283
+  } else if x == 7 {
+    of.one = 379
+  } else if x == 8 {
+    of.one = 489
+  } else if x == 9 {
+    of.one = 613
+  } else if x == 10 {
+    of.one = 751
+  } else if x == 11 {
+    of.one = 903
+  } else if x == 12 {
+    of.one = 1069
+  } else if x == 13 {
+    of.one = 1249
+  } else if x == 14 {
+    of.one = 1443
+  } else if x == 15 {
+    of.one = 1651
+  } else if x == 16 {
+    of.one = 1873
+  } else if x == 17 {
+    of.one = 2109
+  } else if x == 18 {
+    of.one = 2359
+  } else if x == 19 {
+    of.one = 2623
+  } else if x == 20 {
+    of.one = 2901
+  } else if x == 21 {
+    of.one = 3193
+  } else if x == 22 {
+    of.one = 3499
+  } else if x == 23 {
+    of.one = 3819
+  } else if x == 24 {
+    of.one = 4153
+  } else if x == 25 {
+    of.one = 4501
+  } else if x == 26 {
+    of.one = 4863
+  } else if x == 27 {
+    of.one = 5239
+  } else if x == 28 {
+    of.one = 5629
+  } else if x == 29 {
+    of.one = 6033
+  } else if x == 30 {
+    of.one = 6451
+  } else if x == 31 {
+    of.one = 6883
+  } else if x == 32 {
+    of.one = 7329
+  } else if x == 33 {
+    of.one = 7789
+  } else if x == 34 {
+    of.one = 8263
+  } else if x == 35 {
+    of.one = 8751
+  } else if x == 36 {
+    of.one = 9253
+  } else if x == 37 {
+    of.one = 9769
+  } else if x == 38 {
+    of.one = 326
+  } else if x == 39 {
+    of.one = 870
+  } else if x == 40 {
+    of.one = 1428
+  } else if x == 41 {
+    of.one = 2000
+  } else if x == 42 {
+    of.one = 2586
+  } else if x == 43 {
+    of.one = 3186
+  } else if x == 44 {
+    of.one = 3800
+  } else if x == 45 {
+    of.one = 4428
+  } else if x == 46 {
+    of.one = 5070
+  } else if x == 47 {
+    of.one = 5726
+  } else if x == 48 {
+    of.one = 6396
+  } else if x == 49 {
+    of.one = 7080
+  } else if x == 50 {
+    of.one = 7778
+  } else if x == 51 {
+    of.one = 8490
+  } else if x == 52 {
+    of.one = 9216
+  } else if x == 53 {
+    of.one = 9956
+  } else if x == 54 {
+    of.one = 737
+  } else if x == 55 {
+    of.one = 1505
+  } else if x == 56 {
+    of.one = 2287
+  } else if x == 57 {
+    of.one = 3083
+  } else if x == 58 {
+    of.one = 3893
+  } else if x == 59 {
+    of.one = 4717
+  } else if x == 60 {
+    of.one = 5555
+  } else if x == 61 {
+    of.one = 6407
+  } else if x == 62 {
+    of.one = 7273
+  } else if x == 63 {
+    of.one = 8153
+  } else if x == 64 {
+    of.one = 9047
+  } else if x == 65 {
+    of.one = 9955
+  } else if x == 66 {
+    of.one = 904
+  } else if x == 67 {
+    of.one = 1840
+  } else if x == 68 {
+    of.one = 2790
+  } else if x == 69 {
+    of.one = 3754
+  } else if x == 70 {
+    of.one = 4732
+  } else if x == 71 {
+    of.one = 5724
+  } else if x == 72 {
+    of.one = 6730
+  } else if x == 73 {
+    of.one = 7750
+  } else if x == 74 {
+    of.one = 8784
+  } else if x == 75 {
+    of.one = 9832
+  } else if x == 76 {
+    of.one = 921
+  } else if x == 77 {
+    of.one = 1997
+  } else if x == 78 {
+    of.one = 3087
+  } else if x == 79 {
+    of.one = 4191
+  } else if x == 80 {
+    of.one = 5309
+  } else if x == 81 {
+    of.one = 6441
+  } else if x == 82 {
+    of.one = 7587
+  } else if x == 83 {
+    of.one = 8747
+  } else if x == 84 {
+    of.one = 9921
+  } else if x == 85 {
+    of.one = 1136
+  } else if x == 86 {
+    of.one = 2338
+  } else if x == 87 {
+    of.one = 3554
+  } else if x == 88 {
+    of.one = 4784
+  } else if x == 89 {
+    of.one = 6028
+  } else if x == 90 {
+    of.one = 7286
+  } else if x == 91 {
+    of.one = 8558
+  } else if x == 92 {
+    of.one = 9844
+  } else if x == 93 {
+    of.one = 1171
+  } else if x == 94 {
+    of.one = 2485
+  } else if x == 95 {
+    of.one = 3813
+  } else if x == 96 {
+    of.one = 5155
+  } else if x == 97 {
+    of.one = 6511
+  } else if x == 98 {
+    of.one = 7881
+  } else if x == 99 {
+    of.one = 9265
+  } else if x == 100 {
+    of.one = 690
+  } else if x == 101 {
+    of.one = 2102
+  } else if x == 102 {
+    of.one = 3528
+  } else if x == 103 {
+    of.one = 4968
+  } else if x == 104 {
+    of.one = 6422
+  } else if x == 105 {
+    of.one = 7890
+  } else if x == 106 {
+    of.one = 9372
+  } else if x == 107 {
+    of.one = 895
+  } else if x == 108 {
+    of.one = 2405
+  } else if x == 109 {
+    of.one = 3929
+  } else if x == 110 {
+    of.one = 5467
+  } else if x == 111 {
+    of.one = 7019
+  } else if x == 112 {
+    of.one = 8585
+  } else if x == 113 {
+    of.one = 192
+  } else if x == 114 {
+    of.one = 1786
+  } else if x == 115 {
+    of.one = 3394
+  } else if x == 116 {
+    of.one = 5016
+  } else if x == 117 {
+    of.one = 6652
+  } else if x == 118 {
+    of.one = 8302
+  } else if x == 119 {
+    of.one = 9966
+  } else if x == 120 {
+    of.one = 1671
+  } else if x == 121 {
+    of.one = 3363
+  } else if x == 122 {
+    of.one = 5069
+  } else if x == 123 {
+    of.one = 6789
+  } else if x == 124 {
+    of.one = 8523
+  } else if x == 125 {
+    of.one = 298
+  } else if x == 126 {
+    of.one = 2060
+  } else if x == 127 {
+    of.one = 3836
+  } else if x == 128 {
+    of.one = 5626
+  } else if x == 129 {
+    of.one = 7430
+  } else {
+    of.one = 2
+  }
+  if y == 0 {
+    of.two = 1
+  } else if y == 1 {
+    of.two = 17
+  } else if y == 2 {
+    of.two = 55
+  } else if y == 3 {
+    of.two = 115
+  } else if y == 4 {
+    of.two = 197
+  } else if y == 5 {
+    of.two = 301
+  } else if y == 6 {
+    of.two = 427
+  } else if y == 7 {
+    of.two = 575
+  } else if y == 8 {
+    of.two = 745
+  } else if y == 9 {
+    of.two = 937
+  } else if y == 10 {
+    of.two = 1151
+  } else if y == 11 {
+    of.two = 1387
+  } else if y == 12 {
+    of.two = 1645
+  } else if y == 13 {
+    of.two = 1925
+  } else if y == 14 {
+    of.two = 2227
+  } else if y == 15 {
+    of.two = 2551
+  } else if y == 16 {
+    of.two = 2897
+  } else if y == 17 {
+    of.two = 3265
+  } else if y == 18 {
+    of.two = 3655
+  } else if y == 19 {
+    of.two = 4067
+  } else if y == 20 {
+    of.two = 4501
+  } else if y == 21 {
+    of.two = 4957
+  } else if y == 22 {
+    of.two = 5435
+  } else if y == 23 {
+    of.two = 5935
+  } else if y == 24 {
+    of.two = 6457
+  } else if y == 25 {
+    of.two = 7001
+  } else if y == 26 {
+    of.two = 7567
+  } else if y == 27 {
+    of.two = 8155
+  } else if y == 28 {
+    of.two = 8765
+  } else if y == 29 {
+    of.two = 9397
+  } else if y == 30 {
+    of.two = 78
+  } else if y == 31 {
+    of.two = 754
+  } else if y == 32 {
+    of.two = 1452
+  } else if y == 33 {
+    of.two = 2172
+  } else if y == 34 {
+    of.two = 2914
+  } else if y == 35 {
+    of.two = 3678
+  } else if y == 36 {
+    of.two = 4464
+  } else if y == 37 {
+    of.two = 5272
+  } else if y == 38 {
+    of.two = 6102
+  } else if y == 39 {
+    of.two = 6954
+  } else if y == 40 {
+    of.two = 7828
+  } else if y == 41 {
+    of.two = 8724
+  } else if y == 42 {
+    of.two = 9642
+  } else if y == 43 {
+    of.two = 609
+  } else if y == 44 {
+    of.two = 1571
+  } else if y == 45 {
+    of.two = 2555
+  } else if y == 46 {
+    of.two = 3561
+  } else if y == 47 {
+    of.two = 4589
+  } else if y == 48 {
+    of.two = 5639
+  } else if y == 49 {
+    of.two = 6711
+  } else if y == 50 {
+    of.two = 7805
+  } else if y == 51 {
+    of.two = 8921
+  } else if y == 52 {
+    of.two = 86
+  } else if y == 53 {
+    of.two = 1246
+  } else if y == 54 {
+    of.two = 2428
+  } else if y == 55 {
+    of.two = 3632
+  } else if y == 56 {
+    of.two = 4858
+  } else if y == 57 {
+    of.two = 6106
+  } else if y == 58 {
+    of.two = 7376
+  } else if y == 59 {
+    of.two = 8668
+  } else if y == 60 {
+    of.two = 9
+  } else if y == 61 {
+    of.two = 1345
+  } else if y == 62 {
+    of.two = 2703
+  } else if y == 63 {
+    of.two = 4083
+  } else if y == 64 {
+    of.two = 5485
+  } else if y == 65 {
+    of.two = 6909
+  } else if y == 66 {
+    of.two = 8355
+  } else if y == 67 {
+    of.two = 9823
+  } else if y == 68 {
+    of.two = 1340
+  } else if y == 69 {
+    of.two = 2852
+  } else if y == 70 {
+    of.two = 4386
+  } else if y == 71 {
+    of.two = 5942
+  } else if y == 72 {
+    of.two = 7520
+  } else if y == 73 {
+    of.two = 9120
+  } else if y == 74 {
+    of.two = 769
+  } else if y == 75 {
+    of.two = 2413
+  } else if y == 76 {
+    of.two = 4079
+  } else if y == 77 {
+    of.two = 5767
+  } else if y == 78 {
+    of.two = 7477
+  } else if y == 79 {
+    of.two = 9209
+  } else if y == 80 {
+    of.two = 990
+  } else if y == 81 {
+    of.two = 2766
+  } else if y == 82 {
+    of.two = 4564
+  } else if y == 83 {
+    of.two = 6384
+  } else if y == 84 {
+    of.two = 8226
+  } else if y == 85 {
+    of.two = 117
+  } else if y == 86 {
+    of.two = 2003
+  } else if y == 87 {
+    of.two = 3911
+  } else if y == 88 {
+    of.two = 5841
+  } else if y == 89 {
+    of.two = 7793
+  } else if y == 90 {
+    of.two = 9767
+  } else if y == 91 {
+    of.two = 1790
+  } else if y == 92 {
+    of.two = 3808
+  } else if y == 93 {
+    of.two = 5848
+  } else if y == 94 {
+    of.two = 7910
+  } else if y == 95 {
+    of.two = 21
+  } else if y == 96 {
+    of.two = 2127
+  } else if y == 97 {
+    of.two = 4255
+  } else if y == 98 {
+    of.two = 6405
+  } else if y == 99 {
+    of.two = 8577
+  } else if y == 100 {
+    of.two = 798
+  } else if y == 101 {
+    of.two = 3014
+  } else if y == 102 {
+    of.two = 5252
+  } else if y == 103 {
+    of.two = 7512
+  } else if y == 104 {
+    of.two = 9794
+  } else if y == 105 {
+    of.two = 2125
+  } else if y == 106 {
+    of.two = 4451
+  } else if y == 107 {
+    of.two = 6799
+  } else if y == 108 {
+    of.two = 9169
+  } else if y == 109 {
+    of.two = 1588
+  } else if y == 110 {
+    of.two = 4002
+  } else if y == 111 {
+    of.two = 6438
+  } else if y == 112 {
+    of.two = 8896
+  } else if y == 113 {
+    of.two = 1403
+  } else if y == 114 {
+    of.two = 3905
+  } else if y == 115 {
+    of.two = 6429
+  } else if y == 116 {
+    of.two = 8975
+  } else if y == 117 {
+    of.two = 1570
+  } else if y == 118 {
+    of.two = 4160
+  } else if y == 119 {
+    of.two = 6772
+  } else if y == 120 {
+    of.two = 9406
+  } else if y == 121 {
+    of.two = 2089
+  } else if y == 122 {
+    of.two = 4767
+  } else if y == 123 {
+    of.two = 7467
+  } else if y == 124 {
+    of.two = 216
+  } else if y == 125 {
+    of.two = 2960
+  } else if y == 126 {
+    of.two = 5726
+  } else if y == 127 {
+    of.two = 8514
+  } else if y == 128 {
+    of.two = 1351
+  } else if y == 129 {
+    of.two = 4183
+  } else {
+    of.two = 2
+  }
+  return mixed(a = of.one, b = of.two)
+}
+
+example {
+  let seen = stack(Seen)
+  sorted_out(of = &seen, x = 3, y = 129) == 79 ^ (4183 << 3)
+  sorted_out(of = &seen, x = 200, y = 0) == 2 ^ (1 << 3)
+}

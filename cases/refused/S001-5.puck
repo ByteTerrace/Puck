@@ -1,5 +1,5 @@
 module M
 state { x: u32 = 0 }
 tick {
-  // says S001 suggestion
+  // says S001 fix, A008
   var step

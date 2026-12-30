@@ -8,7 +8,193 @@ import Faults
 import Gates
 import Integers
 import Pages
+import StopWords
 import Texts
+
+// The numbers of Linux and of glibc, by the names that their headers give them.
+
+// Standard streams, and how a file is opened (fcntl.h).
+const stdin_fileno = 0
+const stdout_fileno = 1
+const stderr_fileno = 2
+const o_rdonly = 0
+const o_wronly = 1
+const o_rdwr = 2
+const o_creat = 0x40
+const o_excl = 0x80
+const o_append = 0x400
+const o_directory = 0x10000
+const o_cloexec = 0x80000
+const f_setfd = 2
+const at_fdcwd = -100
+const at_symlink_nofollow: i32 = 0x100
+const at_empty_path = 0x1000
+const seek_set = 0
+const seek_end = 2
+const sync_file_range_write = 2
+const lock_sh = 1
+const lock_ex = 2
+const lock_nb = 4
+// Modes (sys/stat.h).
+const s_ifmt = 0xF000
+const s_ifdir = 0x4000
+const s_iflnk = 0xA000
+const s_irusr = 0x100
+const s_iwusr = 0x80
+const s_irgrp = 0x20
+const s_iroth = 4
+const s_irwxu = 0x1C0
+const s_irwxg = 0x38
+const s_irwxo = 7
+const s_ixgrp = 8
+const s_ixoth = 1
+const statx_type = 1
+const statx_mode = 2
+const statx_mtime = 0x40
+const statx_size = 0x200
+const dt_unknown = 0
+// Errors (errno.h).
+const enoent = 2
+const eintr = 4
+const eagain = 11
+const eexist = 17
+const enotdir = 20
+const eisdir = 21
+const einval = 22
+const enolck = 37
+const enosys = 38
+const eopnotsupp = 95
+const etimedout = 110
+const einprogress = 115
+// Memory (sys/mman.h).
+const prot_none = 0
+const prot_read = 1
+const prot_write = 2
+const prot_exec = 4
+const map_shared = 1
+const map_private = 2
+const map_anonymous = 0x20
+const map_noreserve = 0x4000
+const madv_dontneed = 4
+const rtld_now = 2
+// Sockets.
+const af_inet = 2
+const sock_stream = 1
+const sock_dgram = 2
+const sock_nonblock = 0x800
+const sock_cloexec = 0x80000
+const stream_kind = sock_stream | sock_nonblock | sock_cloexec
+const datagram_kind = sock_dgram | sock_nonblock | sock_cloexec
+const accept_flags = sock_nonblock | sock_cloexec
+const ipproto_tcp = 6
+const ipproto_udp = 17
+const sol_socket = 1
+const so_reuseaddr = 2
+const so_error = 4
+const tcp_nodelay = 1
+const shut_wr = 1
+const msg_nosignal = 0x4000
+const pollin = 1
+const pollout = 4
+// Signals (signal(7)), besides those that stand with the faults.
+const sighup = 1
+const sigint = 2
+const sigbus = 7
+const sigkill = 9
+const sigterm = 15
+const sig_ign = 1
+// Clocks, the scheduler, processes and counters.
+const clock_realtime = 0
+const clock_monotonic = 1
+const futex_wait_private = 128
+const futex_wake_private = 129
+const pr_set_name = 15
+const prio_process = 0
+const rusage_thread = 1
+const perf_flag_fd_cloexec = 8
+// Numbers of system calls (asm/unistd_64.h).
+const nr_getpid = 39
+const nr_chdir = 80
+const nr_getrusage = 98
+const nr_setpriority = 141
+const nr_prctl = 157
+const nr_sched_setaffinity = 203
+const nr_sched_getaffinity = 204
+const nr_utimensat = 280
+const nr_perf_event_open = 298
+const nr_getcpu = 309
+const nr_statx = 332
+const nr_futex: i64 = 202
+
+// The sizes of what the kernel and glibc read or write, and where their members lie, in bytes.
+const statx_bytes = 256
+const stx_mode_at = 28
+const stx_size_at = 40
+const stx_mtime_at = 112
+const stx_mtime_nsec_at = 120
+const d_type_at = 18
+const d_name_at = 19
+const sockaddr_in_bytes = 16
+const pollfd_bytes = 8
+const pollfd_events_at = 4
+const si_addr_at = 16                            // siginfo_t.si_addr
+const pthread_attr_bytes = 64
+const rusage_bytes = 144
+const ru_minflt_at = 64
+const ru_majflt_at = 72
+const ru_nvcsw_at = 128
+const ru_nivcsw_at = 136
+const perf_event_attr_bytes = 64                 // PERF_ATTR_SIZE_VER0
+const perf_attr_size_at = 4
+const perf_attr_config_at = 8
+const perf_attr_read_format_at = 32
+const perf_attr_flags_at = 40
+const perf_page_index_at = 12
+const perf_page_capabilities_at = 40
+const cap_user_rdpmc = 4
+// Bits of the flags of perf_event_attr: pinned, so that no other event takes turns with it, and without what the kernel
+// and a hypervisor do.
+const perf_pinned = 4
+const perf_exclude_kernel = 0x20
+const perf_exclude_hv = 0x40
+// It counts nothing until a program begins in the thread, and goes on in all that this one starts.
+const perf_disabled = 1
+const perf_inherit = 2
+const perf_enable_on_exec = 0x1000
+const perf_type_hardware = 0
+const perf_count_instructions = 1
+// A read gives behind the count for how long the event was to count, and for how long it did.
+const perf_format_times = 3
+const perf_read_bytes = 24
+
+// Flags and modes that more than one call takes.
+const new_flags = o_creat | o_excl | o_wronly | o_cloexec
+const over_flags = o_creat | o_rdwr | o_cloexec
+const shared_mode = s_irusr | s_iwusr | s_irgrp | s_iroth
+const directory_mode = s_irwxu | s_irgrp | s_ixgrp | s_iroth | s_ixoth
+const read_bits = s_irusr | s_irgrp | s_iroth
+
+/// The room of a buffer for a path, with its NUL.
+export const path_room = 1024
+const most_at_once = 1048576                     // The most bytes that one call moves.
+const most_datagram = 65535
+const argument_room = 4096                       // The bytes of an argument of a command line, with its NUL.
+const most_arguments = 1023                      // Those that [run_program] gives a program.
+const exec_failed = 127                          // The exit code of a child that could not run the program.
+const exit_code_unknown = 0xFFFFFFFF             // What [run_program] gives for a program that a signal ended.
+const int_max = 0x7FFFFFFF
+const ns_per_second = 1000000000
+const backlog = 128                              // The connections that can wait at a listener.
+const thread_name_bytes = 15
+const least_stack = 65536                        // The smallest stack that [thread] asks for.
+const watcher_stack = 65536
+const most_reserved = 0xFFFFFFFFFF               // The most bytes that [reserve_space] maps.
+const high_niceness = -10
+// A signal whose context lies this little below the stack pointer of a call came on the stack of that call.
+const same_stack_reach = 1 << 20
+const red_zone_bytes = 128                       // What the ABI keeps below the stack pointer.
+const free_off_stack = 4096                      // What [Faults] may overwrite where the signal has its own stack.
+const page_fault_write = 2                       // The bit of a page fault's error code that says it was a write.
 
 foreign sysv "libc.so.6" {
   fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
@@ -135,8 +321,8 @@ fn errno() -> i32 { return load(i32, sys_errno()) }
 
 fn write_all(descriptor: i32, bytes: [u8]) -> bool {
   var rest = bytes
-  while length(rest) > 0 bound 4294967295 {
-    let done = sys_write(fd = descriptor, bytes = address(rest), count = min(length(rest), 1048576))
+  while length(rest) > 0 bound greatest(u32) {
+    let done = sys_write(fd = descriptor, bytes = address(rest), count = min(length(rest), most_at_once))
     if done <= 0 { return false }
     rest = rest[done..] else { return false }
   }
@@ -144,33 +330,33 @@ fn write_all(descriptor: i32, bytes: [u8]) -> bool {
 }
 
 /// Writes [text] to standard output. Returns `false` if the write fails.
-export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = text) }
+export fn out(text: [u8]) -> bool { return write_all(descriptor = stdout_fileno, bytes = text) }
 
 /// Shows [text] on the terminal that standard output goes to, with the colors that it has by the signs of ECMA-48.
 /// Returns `false` if that is no terminal, and nothing was written.
-export fn show(text: [u8]) -> bool { return sys_isatty(fd = 1) != 0 and out(text = text) }
+export fn show(text: [u8]) -> bool { return sys_isatty(fd = stdout_fileno) != 0 and out(text = text) }
 
 /// Writes [text] to standard error.
-export fn warn(text: [u8]) -> bool { return write_all(descriptor = 2, bytes = text) }
+export fn warn(text: [u8]) -> bool { return write_all(descriptor = stderr_fileno, bytes = text) }
 
 /// Returns the file that this process reads as its standard input.
-export fn input() -> u64 { return handle(descriptor = 0) }
+export fn input() -> u64 { return handle(descriptor = stdin_fileno) }
 
 /// Writes [text] to standard output, falling back to standard error if stdout fails.
 export fn report(text: [u8]) {
-  if not out(text = text) { let _ = write_all(descriptor = 2, bytes = text) }
+  if not out(text = text) { let _ = write_all(descriptor = stderr_fileno, bytes = text) }
 }
 
 /// Opens an existing file for reading (`O_RDONLY | O_CLOEXEC`). Returns `0` on failure.
-export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80000)) }
+export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path, o_rdonly | o_cloexec)) }
 
 /// Creates a new file exclusively for writing (`O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
 /// failure.
-export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 420)) }
+export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, new_flags, shared_mode)) }
 
 /// Creates a new file for writing that only the user of this process can open (mode 0600). Returns `0` if it already
 /// exists or fails.
-export fn open_private(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 384)) }
+export fn open_private(path: ptr) -> u64 { return handle(descriptor = sys_open(path, new_flags, s_irusr | s_iwusr)) }
 
 /// Creates a new file for writing that those can open who can open the file at [like], for a draft that takes the place
 /// of that one. Until it has these rights nobody else can open it. With no file there it is as with [open_new]. Returns
@@ -188,59 +374,59 @@ export fn open_like(path: ptr, like: ptr) -> u64 {
 
 // The rights of the file at [path], or `none` if statx does not say them.
 fn rights_of(path: ptr) -> u32? {
-  let told = stack(256)
-  // statx from the working directory (AT_FDCWD), with STATX_MODE. The mode lies at 28.
-  if sys_syscall(332, -100, path, 0, 2, told) != 0 { return none }
-  return u32(load(u16, told + 28)) & 0x1FF
+  let told = stack(statx_bytes)
+  if sys_syscall(nr_statx, at_fdcwd, path, 0, statx_mode, told) != 0 { return none }
+  return u32(load(u16, told + stx_mode_at)) & (s_irwxu | s_irwxg | s_irwxo)
 }
 
 /// Opens or creates a file for appending (`O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
 /// failure.
-export fn open_append(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80441, 420)) }
+export fn open_append(path: ptr) -> u64 {
+  return handle(descriptor = sys_open(path, o_creat | o_append | o_wronly | o_cloexec, shared_mode))
+}
 
 /// Opens or creates a file for in-place read/write (`O_CREAT | O_RDWR | O_CLOEXEC`, mode 0644). Returns `0` on failure.
-export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
+export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, over_flags, shared_mode)) }
 
 /// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails and for a directory, which
 /// [last_error] then says. Linux opens a directory for reading and gives it a size, which can be more than any memory
 /// has.
 export fn file_size(file: u64) -> u64? {
-  let told = stack(256)
-  // statx of the open file itself (AT_EMPTY_PATH), with STATX_TYPE. The mode lies at 28, and S_IFDIR in it is 0x4000.
+  let told = stack(statx_bytes)
+  // An empty path with AT_EMPTY_PATH asks of the open file itself.
   let nothing: ptr = ""
-  if sys_syscall(332, fd(of = file), nothing, 0x1000, 1, told) == 0 and load(u16, told + 28) & 0xF000 == 0x4000 {
-    store(i32, sys_errno(), 21)      // EISDIR
+  if sys_syscall(nr_statx, fd(of = file), nothing, at_empty_path, statx_type, told) == 0
+      and load(u16, told + stx_mode_at) & s_ifmt == s_ifdir {
+    store(i32, sys_errno(), eisdir)
     return none
   }
-  let end = sys_lseek(fd = fd(of = file), offset = 0, whence = 2)
-  return if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = 0) == 0 then u64(end) else none
+  let end = sys_lseek(fd = fd(of = file), offset = 0, whence = seek_end)
+  return if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = seek_set) == 0 then u64(end) else none
 }
 
 /// Returns when the file at [path] was written or [mark]ed last, in seconds since the Unix epoch, or `none` if there is
 /// none.
 export fn marked(path: ptr) -> u64? {
-  let told = stack(256)
-  // statx from the working directory (AT_FDCWD), with STATX_MTIME. The seconds lie at 112.
-  if sys_syscall(332, -100, path, 0, 0x40, told) != 0 { return none }
-  return u64(max(load(i64, told + 112), 0))
+  let told = stack(statx_bytes)
+  if sys_syscall(nr_statx, at_fdcwd, path, 0, statx_mtime, told) != 0 { return none }
+  return u64(max(load(i64, told + stx_mtime_at), 0))
 }
 
 /// Tells the versions of the file or folder at [path] apart: when it was written last, in the finest steps that the
 /// system has, and in the low 64 bits its size. It is `none` if there is none.
 export fn version(path: ptr) -> u128? {
-  let told = stack(256)
-  // STATX_MTIME and STATX_SIZE. The seconds lie at 112, their billionths behind them and the size at 40.
-  if sys_syscall(332, -100, path, 0, 0x240, told) != 0 { return none }
-  let time = wrap(u64(max(load(i64, told + 112), 0)) * 1000000000 + load(u32, told + 120))
-  return (u128(time) << 64) | u128(load(u64, told + 40))
+  let told = stack(statx_bytes)
+  if sys_syscall(nr_statx, at_fdcwd, path, 0, statx_mtime | statx_size, told) != 0 { return none }
+  let time = wrap(u64(max(load(i64, told + stx_mtime_at), 0)) * ns_per_second + load(u32, told + stx_mtime_nsec_at))
+  return (u128(time) << 64) | u128(load(u64, told + stx_size_at))
 }
 
 /// Has the file at [path] count as written now. Its bytes stay.
-export fn mark(path: ptr) { let _ = sys_syscall(280, -100, path, null, 0) }      // utimensat
+export fn mark(path: ptr) { let _ = sys_syscall(nr_utimensat, at_fdcwd, path, null, 0) }
 
 /// Reads up to `min(length(to), 1048576)` bytes from [file]. Returns `0` at EOF or `none` on error.
 export fn read(file: u64, to: &[u8]) -> u64? {
-  let got = sys_read(fd = fd(of = file), bytes = address(to), count = min(length(to), 1048576))
+  let got = sys_read(fd = fd(of = file), bytes = address(to), count = min(length(to), most_at_once))
   return if got < 0 then none else u64(got)
 }
 
@@ -252,13 +438,15 @@ export fn sync(file: u64) -> bool { return sys_fsync(fd = fd(of = file)) == 0 }
 
 /// Has the system begin to write what [file] holds, and waits for nothing. [sync] of many files is then soon done, but
 /// has to follow: this promises nothing.
-export fn begin_sync(file: u64) { let _ = sys_sync_file_range(fd = fd(of = file), offset = 0, count = 0, flags = 2) }
+export fn begin_sync(file: u64) {
+  let _ = sys_sync_file_range(fd = fd(of = file), offset = 0, count = 0, flags = sync_file_range_write)
+}
 
 export fn close(file: u64) { sys_close(fd = fd(of = file)) }
 
 /// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
 export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
-  return sys_lseek(fd = fd(of = file), offset = i64(at), whence = 0) >= 0
+  return sys_lseek(fd = fd(of = file), offset = i64(at), whence = seek_set) >= 0
 }
 
 /// Returns `true` if a file is on the disk once [rename] put it in its place.
@@ -271,33 +459,37 @@ export fn rename(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to
 export fn replace(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
 
 /// Returns `true` if errno is `EWOULDBLOCK`/`EAGAIN` (`11`).
-export fn in_use() -> bool { return errno() == 11 }
+export fn in_use() -> bool { return errno() == eagain }
 
 /// Opens or creates a file (mode 0644) with a non-blocking exclusive flock released on close or exit. Returns `0` on
 /// failure; [in_use] then reports contention.
-export fn lock_file(path: ptr) -> u64 { return locked(file = sys_open(path, 0x80042, 420), operation = 6) }
+export fn lock_file(path: ptr) -> u64 {
+  return locked(file = sys_open(path, over_flags, shared_mode), operation = lock_ex | lock_nb)
+}
 
 /// Opens or creates a file (mode 0644) with a non-blocking exclusive flock. Sets `made[0]` to `true` only when this
 /// call created the file (`O_EXCL`), even if locking then fails; leaves `made[0]` unchanged otherwise. Returns `0` on
 /// failure.
 export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
   // Only O_EXCL proves this process created the file.
-  let file = sys_open(path, 0x80002)
-  if file >= 0 or not absent() { return locked(file = file, operation = 6) }
-  let fresh = sys_open(path, 0x800C2, 420)
-  if fresh < 0 and errno() == 17 { return lock_file(path = path) }
+  let file = sys_open(path, o_rdwr | o_cloexec)
+  if file >= 0 or not absent() { return locked(file = file, operation = lock_ex | lock_nb) }
+  let fresh = sys_open(path, over_flags | o_excl, shared_mode)
+  if fresh < 0 and errno() == eexist { return lock_file(path = path) }
   made[0] = fresh >= 0
-  return locked(file = fresh, operation = 6)
+  return locked(file = fresh, operation = lock_ex | lock_nb)
 }
 
 /// Opens or creates a file (mode 0644) with a non-blocking shared flock (mutually exclusive with [lock_file]). Returns
 /// `0` on failure; [in_use] then reports contention.
-export fn share_file(path: ptr) -> u64 { return locked(file = sys_open(path, 0x80042, 420), operation = 5) }
+export fn share_file(path: ptr) -> u64 {
+  return locked(file = sys_open(path, over_flags, shared_mode), operation = lock_sh | lock_nb)
+}
 
 /// Returns `true` if errno indicates unsupported or exhausted locks (`ENOLCK`, `ENOSYS`, or `EOPNOTSUPP`).
 export fn no_locks() -> bool {
   let code = errno()
-  return code == 37 or code == 38 or code == 95
+  return code == enolck or code == enosys or code == eopnotsupp
 }
 
 fn locked(file: i32, operation: i32) -> u64 {
@@ -317,12 +509,12 @@ fn close_after(file: i32) {
 /// Returns `true` if errno is `ENOENT` (`2`) or `ENOTDIR` (`20`).
 export fn absent() -> bool {
   let code = errno()
-  return code == 2 or code == 20
+  return code == enoent or code == enotdir
 }
 
 /// Flushes directory entries at [path] with fsync. Returns `false` on failure and preserves errno across close.
 export fn sync_dir(path: ptr) -> bool {
-  let directory = sys_open(path, 0x90000)
+  let directory = sys_open(path, o_directory | o_cloexec)
   if directory < 0 { return false }
   let synced = sys_fsync(fd = directory) == 0
   close_after(file = directory)
@@ -332,7 +524,7 @@ export fn sync_dir(path: ptr) -> bool {
 /// Flushes everything that is written in the file system of directory [path] with syncfs. Returns `false` on failure
 /// (which Linux tells since 5.8) and preserves errno across close.
 export fn sync_all(path: ptr) -> bool {
-  let directory = sys_open(path, 0x90000)
+  let directory = sys_open(path, o_directory | o_cloexec)
   if directory < 0 { return false }
   let synced = sys_syncfs(fd = directory) == 0
   close_after(file = directory)
@@ -342,7 +534,7 @@ export fn sync_all(path: ptr) -> bool {
 /// Returns `true` if errno indicates unsupported directory sync (`EINVAL`, `ENOSYS`, or `EOPNOTSUPP`).
 export fn no_directory_sync() -> bool {
   let code = errno()
-  return code == 22 or code == 38 or code == 95
+  return code == einval or code == enosys or code == eopnotsupp
 }
 
 export fn remove(path: ptr) -> bool { return sys_unlink(path = path) == 0 }
@@ -353,28 +545,23 @@ foreign puck { fn visit_file(given: ptr, name: ptr) }
 // [file]: whoever deletes it deletes the link.
 enum Entry { file directory link }
 
-const at_here: i32 = -100      // AT_FDCWD
-const no_follow: i32 = 0x100   // AT_SYMLINK_NOFOLLOW
-
 // The kind of the file [name] below [directory], as the upper bits of its mode, or `none` if statx does not say.
 positional fn mode_of(directory: i32, name: ptr, flags: i32) -> u32? {
-  let told = stack(256)
-  // With STATX_TYPE the mode lies at 28.
-  if sys_syscall(332, directory, name, flags, 1, told) != 0 { return none }
-  return u32(load(u16, told + 28)) & 0xF000
+  let told = stack(statx_bytes)
+  if sys_syscall(nr_statx, directory, name, flags, statx_type, told) != 0 { return none }
+  return u32(load(u16, told + stx_mode_at)) & s_ifmt
 }
 
-// What the dirent at [found] of [directory] is, or `none` if the system does not say. Its d_type lies at 18 and its
-// d_name at 19.
+// What the dirent at [found] of [directory] is, or `none` if the system does not say.
 positional fn sort_of(directory: ptr, found: ptr) -> Entry? {
   let own = sys_dirfd(directory = directory)
-  let type = load(u8, found + 18)
+  let type = load(u8, found + d_type_at)
   var mode = u32(type) << 12      // Both have the same numbers.
-  // DT_UNKNOWN: some file systems leave the question to whoever asks.
-  if type == 0 { mode = mode_of(own, found + 19, no_follow) else { return none } }
-  if mode == 0x4000 { return .directory }
-  if mode != 0xA000 { return .file }
-  return if (mode_of(own, found + 19, 0) else 0) == 0x4000 then .link else .file
+  // Some file systems leave the question to whoever asks.
+  if type == dt_unknown { mode = mode_of(own, found + d_name_at, at_symlink_nofollow) else { return none } }
+  if mode == s_ifdir { return .directory }
+  if mode != s_iflnk { return .file }
+  return if (mode_of(own, found + d_name_at, 0) else 0) == s_ifdir then .link else .file
 }
 
 // Calls [does] with the name of each entry in [path] and what it is. Returns `false` if the names could not all be read,
@@ -393,7 +580,7 @@ fn each_entry(path: ptr, does: fn(name: ptr, sort: Entry)) -> bool {
       if not absent() { refused = errno() }
       continue
     }
-    does(name = found + 19, sort = sort)
+    does(name = found + d_name_at, sort = sort)
   }
   let code = if errno() != 0 then errno() else refused
   sys_closedir(directory = directory)
@@ -429,13 +616,13 @@ export fn each_link(path: ptr, given: ptr, visit: ptr) -> bool {
 
 /// Whether [path] itself is a symbolic link. Returns `none` if the system does not say.
 export fn is_link(path: ptr) -> bool? {
-  let mode = mode_of(at_here, path, no_follow) else { return if absent() then false else none }
-  return mode == 0xA000
+  let mode = mode_of(at_fdcwd, path, at_symlink_nofollow) else { return if absent() then false else none }
+  return mode == s_iflnk
 }
 
 /// Whether [path] is a directory.
 export fn is_directory(path: ptr) -> bool {
-  let directory = sys_open(path, 0x90000)      // O_DIRECTORY | O_CLOEXEC
+  let directory = sys_open(path, o_directory | o_cloexec)
   if directory < 0 { return false }
   sys_close(fd = directory)
   return true
@@ -443,12 +630,12 @@ export fn is_directory(path: ptr) -> bool {
 
 /// Has this process, and those that it starts from now on, work in the directory at [path]. Returns `false` if there is
 /// none.
-export fn work_in(path: ptr) -> bool { return sys_syscall(80, path) == 0 }      // chdir
+export fn work_in(path: ptr) -> bool { return sys_syscall(nr_chdir, path) == 0 }
 
 /// Writes the directory that this process works in to [to], with a NUL behind it. Returns it without the NUL, or `none`
 /// if it is too long.
-export fn working_directory(to: &[u8; 1024]) -> [u8]? {
-  if sys_getcwd(buffer = address(to), size = 1024) == null { return none }
+export fn working_directory(to: &[u8; path_room]) -> [u8]? {
+  if sys_getcwd(buffer = address(to), size = path_room) == null { return none }
   return Bytes.borrow_c_string(p = address(to))
 }
 
@@ -461,6 +648,29 @@ export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   return to[0..length(text)]
 }
 
+/// Writes to [to] the name of the variable number [nth], from 0 on, among those that the process began with at [start]
+/// whose names begin with [front], and returns it, or `none` behind the last. No value is returned. A name that [to]
+/// cannot hold is cut.
+export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? {
+  // The variables begin behind the arguments and the null that ends them, and end with one too.
+  var at = start + 16 + (load(u64, start) & greatest(u32)) * 8
+  var left = nth
+  while true unbounded {
+    let line = load(ptr, at)
+    if line == null { break }
+    at += 8
+    let n = Bytes.c_string_length(text = line, limit = length(to))
+    Bytes.copy(to = address(to), from = line, count = n)
+    let text: [u8] = to[0..n]
+    let end = first_position(for c in text where c == '=') else n
+    let own = min(end, length(text))
+    if not Texts.starts_with(text = text[0..own], front = front) { continue }
+    if left == 0 { return to[0..own] }
+    left = sat(left - 1)
+  }
+  return none
+}
+
 /// Has [to] take memory from this system.
 export fn open_memory(to: &Pages.System) {
   to.linux(
@@ -471,35 +681,44 @@ export fn open_memory(to: &Pages.System) {
   )
 }
 
-export fn create_dir(path: ptr) -> bool { return sys_mkdir(path = path, mode = 493) == 0 }
+export fn create_dir(path: ptr) -> bool { return sys_mkdir(path = path, mode = directory_mode) == 0 }
 
 export fn remove_dir(path: ptr) -> bool { return sys_rmdir(path = path) == 0 }
 
 /// Creates directory [path], returning `true` if created or already existing (`EEXIST = 17`).
-export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or errno() == 17 }
+export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or errno() == eexist }
 
 // Maps whole pages for [bytes] bytes, and before them one that holds the size of the mapping for [release].
 fn mapped(bytes: u64, protection: i32, flags: i32) -> ptr {
-  let length = Integers.align_down(x = min(bytes, 0xFFFFFFFFFF) + 8191, to = 4096)
+  let length = Integers.align_down(x = min(bytes, most_reserved) + (2 * Pages.page - 1), to = Pages.page)
   let at = sys_mmap(address = null, length = length, protection = protection, flags = flags, fd = -1, offset = 0)
   if u64(at) == greatest(u64) { return null }
-  if protection == 0 and sys_mprotect(address = at, length = 4096, protection = 3) != 0 { return null }
+  if protection == prot_none
+      and sys_mprotect(address = at, length = Pages.page, protection = prot_read | prot_write) != 0 {
+    return null
+  }
   store(u64, at, length)
-  return at + 4096
+  return at + Pages.page
 }
 
 /// Allocates zeroed read-write pages via mmap. Returns null on error.
-export fn reserve(bytes: u64) -> ptr { return mapped(bytes = bytes, protection = 3, flags = 0x22) }
+export fn reserve(bytes: u64) -> ptr {
+  return mapped(bytes = bytes, protection = prot_read | prot_write, flags = map_private | map_anonymous)
+}
 
 /// Changes page protection to read-execute (`PROT_READ | PROT_EXEC`) or read-only (`PROT_READ`). Returns `false` on
 /// failure.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
-  return sys_mprotect(address = at, length = bytes, protection = if executable then 5 else 1) == 0
+  return sys_mprotect(
+    address = at,
+    length = bytes,
+    protection = if executable then prot_read | prot_exec else prot_read,
+  ) == 0
 }
 
 /// Releases memory previously returned by [reserve] or [reserve_space].
 export fn release(at: ptr) {
-  let base = ptr(wrap(u64(at) - 4096))
+  let base = ptr(wrap(u64(at) - Pages.page))
   sys_munmap(address = base, length = load(u64, base))
 }
 
@@ -522,33 +741,33 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 /// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
 /// this function returns.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
-  // The path, up to 1023 arguments and the null that ends them.
-  let argv = stack(8200)
+  // The path, up to [most_arguments] arguments and the null that ends them.
+  let argv = stack((most_arguments + 2) * 8)
   store(ptr, argv, path)
   var rest = arguments
-  for i in 1..1024 {
+  for i in 1..most_arguments + 1 {
     if length(rest) == 0 { break }
     store(ptr, argv + i * 8, address(rest))
-    rest = rest[Bytes.c_string_length(text = address(rest), limit = 4096) + 1..] else { break }
+    rest = rest[Bytes.c_string_length(text = address(rest), limit = argument_room) + 1..] else { break }
   }
   // More than that would be left out without a word.
   if length(rest) != 0 { return none }
   // Only the launcher calls this, before starting any thread. The close-on-exec pipe reports an execv failure to the
   // parent.
   let ends = stack(8)
-  if sys_pipe2(fds = ends, flags = 0x80000) != 0 { return none }       // O_CLOEXEC
+  if sys_pipe2(fds = ends, flags = o_cloexec) != 0 { return none }
   let reader = load(i32, ends)
   let writer = load(i32, ends + 4)
   let pid = sys_fork()
   if pid == 0 {
     if to != 0 {
-      let _ = sys_dup2(from = sys_open("/dev/null", 0x80000), to = 0)
-      let _ = sys_dup2(from = fd(of = to), to = 1)
-      let _ = sys_dup2(from = fd(of = to), to = 2)
+      let _ = sys_dup2(from = sys_open("/dev/null", o_rdonly | o_cloexec), to = stdin_fileno)
+      let _ = sys_dup2(from = fd(of = to), to = stdout_fileno)
+      let _ = sys_dup2(from = fd(of = to), to = stderr_fileno)
     }
     sys_execv(path = path, argv = argv)
     let _ = sys_write(fd = writer, bytes = ends, count = 1)
-    sys_exit_now(code = 127)
+    sys_exit_now(code = exec_failed)
   }
   sys_close(fd = writer)
   let failed = sys_read(fd = reader, bytes = ends, count = 1) == 1
@@ -557,10 +776,10 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
   if started != null and not failed { atomic_exchange(u32, started, u32(pid)) }
   let status = stack(8)
   var waited = sys_waitpid(pid = pid, status = status, options = 0)
-  while waited < 0 and errno() == 4 unbounded { waited = sys_waitpid(pid = pid, status = status, options = 0) }
+  while waited < 0 and errno() == eintr unbounded { waited = sys_waitpid(pid = pid, status = status, options = 0) }
   if failed { return none }
   let s = load(u32, status)
-  return if waited != pid or s & 0x7F != 0 then 0xFFFFFFFF else (s >> 8) & 255
+  return if waited != pid or s & 0x7F != 0 then exit_code_unknown else (s >> 8) & 255
 }
 
 /// How a program that this one starts learns that this one has ended, however it ended ([follow_owner]).
@@ -573,10 +792,10 @@ export struct Bond {
 /// Makes the pipe of a [Bond], or returns `none` if Linux gives none.
 export fn bond() -> Bond? {
   let ends = stack(8)
-  if sys_pipe2(fds = ends, flags = 0x80000) != 0 { return none }       // O_CLOEXEC
+  if sys_pipe2(fds = ends, flags = o_cloexec) != 0 { return none }
   let made = Bond(given = handle(descriptor = load(i32, ends)), kept = handle(descriptor = load(i32, ends + 4)))
   // F_SETFD without FD_CLOEXEC: programs that this one starts inherit the end for reading, and only that.
-  if sys_fcntl(load(i32, ends), 2, 0) == 0 { return made }
+  if sys_fcntl(load(i32, ends), f_setfd, 0) == 0 { return made }
   close(file = made.given)
   close(file = made.kept)
   return none
@@ -592,21 +811,21 @@ export fn set_variable(name: ptr, value: ptr) -> bool {
 }
 
 /// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if there is none.
-export fn ask_end(process: u32) -> bool { return signalled(process, 15) }     // SIGTERM
+export fn ask_end(process: u32) -> bool { return signalled(process, sigterm) }
 
 /// Ends a process of this user at once. It saves nothing.
-export fn end_process(process: u32) { let _ = signalled(process, 9) }         // SIGKILL
+export fn end_process(process: u32) { let _ = signalled(process, sigkill) }
 
 positional fn signalled(process: u32, signal: i32) -> bool {
   // 0 and what is below it mean groups of processes.
-  return process > 0 and process <= 0x7FFFFFFF and sys_kill(pid = i32(process), signal = signal) == 0
+  return process > 0 and process <= int_max and sys_kill(pid = i32(process), signal = signal) == 0
 }
 
 /// Writes the NUL-terminated UTF-8 path of `/proc/self/exe` into [to] and returns its slice without the NUL, or returns
 /// `none` on failure or overflow.
-export fn own_path(to: &[u8; 1024]) -> [u8]? {
-  let n = sys_readlink(path = "/proc/self/exe", buffer = address(to), size = 1023)
-  if n <= 0 or n >= 1023 { return none }
+export fn own_path(to: &[u8; path_room]) -> [u8]? {
+  let n = sys_readlink(path = "/proc/self/exe", buffer = address(to), size = path_room - 1)
+  if n <= 0 or n >= path_room - 1 { return none }
   to[n] = '\0'
   return to[0..n]
 }
@@ -620,8 +839,7 @@ export fn last_error() -> u32 { return u32(errno() & 0x7FFFFFFF) }
 /// Lets everybody run the file at [path] who can read it. Returns `false` on failure.
 export fn make_executable(path: ptr) -> bool {
   let mode = rights_of(path = path) else { return false }
-  // 0444
-  return sys_chmod(path = path, mode = mode | ((mode & 0x124) >> 2)) == 0
+  return sys_chmod(path = path, mode = mode | ((mode & read_bits) >> 2)) == 0
 }
 
 /// Returns `true` without unregistering unwind data on Linux.
@@ -629,64 +847,74 @@ export fn remove_unwind(rows: ptr) -> bool { return true }
 
 /// Reserves uncommitted `PROT_NONE` address space (`MAP_NORESERVE`, capped at `0xFFFFFFFFFF` bytes) for [commit_pages].
 /// Returns null on error.
-export fn reserve_space(bytes: u64) -> ptr { return mapped(bytes = bytes, protection = 0, flags = 0x4022) }
+export fn reserve_space(bytes: u64) -> ptr {
+  return mapped(bytes = bytes, protection = prot_none, flags = map_private | map_anonymous | map_noreserve)
+}
 
 /// Enables read-write access on pages inside a reserved range. Returns `false` on failure.
 export fn commit_pages(at: ptr, bytes: u64) -> bool {
-  return sys_mprotect(address = at, length = bytes, protection = 3) == 0
+  return sys_mprotect(address = at, length = bytes, protection = prot_read | prot_write) == 0
 }
 
 /// Drops page backing via `MADV_DONTNEED` and restores `PROT_NONE`. If Linux refuses to drop it, as it does for pages
 /// that are locked in memory, this function clears the pages.
 export fn decommit_pages(at: ptr, bytes: u64) {
   // They may hold code, which cannot be written until they are committed again.
-  if sys_madvise(address = at, length = bytes, advice = 4) != 0 and commit_pages(at = at, bytes = bytes) {
+  if sys_madvise(address = at, length = bytes, advice = madv_dontneed) != 0 and commit_pages(at = at, bytes = bytes) {
     Bytes.fill(to = at, value = 0, count = bytes)
   }
-  let _ = sys_mprotect(address = at, length = bytes, protection = 0)
+  let _ = sys_mprotect(address = at, length = bytes, protection = prot_none)
 }
 
 /// Opens a TCP socket whose calls never wait. Returns `0` on failure.
 export fn open_socket() -> u64 {
-  return handle(descriptor = sys_socket(family = 2, kind = 0x80801, protocol = 6))      // SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC
+  return handle(descriptor = sys_socket(family = af_inet, kind = stream_kind, protocol = ipproto_tcp))
 }
 
 /// Connects [s] to the IPv4 address at [to]. Returns `false` on failure, or while the connection is under way
 /// ([unfinished]).
-export fn connect(s: u64, to: ptr) -> bool { return sys_connect(s = fd(of = s), address = to, length = 16) == 0 }
+export fn connect(s: u64, to: ptr) -> bool {
+  return sys_connect(s = fd(of = s), address = to, length = sockaddr_in_bytes) == 0
+}
 
 /// Returns `true` if the last call on a socket would have had to wait (`EAGAIN` or `EINPROGRESS`).
-export fn unfinished() -> bool { return errno() == 11 or errno() == 115 }
+export fn unfinished() -> bool { return errno() == eagain or errno() == einprogress }
 
 /// Returns `true` if the connection of [s] that was under way stands (`SO_ERROR`).
 export fn connected(s: u64) -> bool {
   let failed = stack(8)
   let length = stack(8)
   store(u32, length, 4)
-  return sys_getsockopt(s = fd(of = s), level = 1, name = 4, value = failed, length = length) == 0
+  return sys_getsockopt(s = fd(of = s), level = sol_socket, name = so_error, value = failed, length = length) == 0
       and load(i32, failed) == 0
 }
 
 /// Waits up to [milliseconds] until [s] can send, or else until it has something to receive. Returns whether it can, or
 /// `none` on failure.
 export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
-  let one = stack(8)
+  let one = stack(pollfd_bytes)
   store(i32, one, fd(of = s))
-  store(u16, one + 4, if sends then 4 else 1)
+  store(u16, one + pollfd_events_at, if sends then pollout else pollin)
   let got = sys_poll(fds = one, count = 1, timeout = milliseconds)
-  return if got < 0 and errno() != 4 then none else got > 0       // EINTR
+  return if got < 0 and errno() != eintr then none else got > 0
 }
 
-// `struct pollfd`, with POLLIN for what is asked.
-struct Polled { descriptor: i32 = 0 asked: u16 = 1 told: u16 = 0 }
+// `struct pollfd`.
+struct Polled { descriptor: i32 = 0 asked: u16 = pollin told: u16 = 0 }
+
+// The most sockets that [poll_all] waits for.
+const most_polled = 8
 
 /// Waits up to [milliseconds] until one of [sockets] has something to receive, or a fault that the next call on it
 /// tells. Returns the bits of all that have, from the lowest one on, or `none` on failure.
-export positional fn poll_all(sockets: [u64], milliseconds: u32 in 0..=1000) -> u32? where length(sockets) <= 8 {
-  let all = stack([Polled; 8])
+export positional fn poll_all(
+  sockets: [u64],
+  milliseconds: u32 in 0..=1000,
+) -> u32? where length(sockets) <= most_polled {
+  let all = stack([Polled; most_polled])
   for i in 0..length(sockets) { all[i] = Polled(descriptor = fd(of = sockets[i])) }
   if sys_poll(fds = address(all), count = length(sockets), timeout = milliseconds) < 0 {
-    return if errno() == 4 then 0 else none       // EINTR
+    return if errno() == eintr then 0 else none
   }
   return sum(for i in 0..u32(length(sockets)) where all[i].told != 0 { 1u32 << i })
 }
@@ -694,21 +922,26 @@ export positional fn poll_all(sockets: [u64], milliseconds: u32 in 0..=1000) -> 
 /// Sends the first of [bytes] that fit on socket [s], and returns how many, or a number below 1 on failure.
 export fn send(s: u64, bytes: [u8]) -> i64 {
   // MSG_NOSIGNAL prevents broken pipes from raising SIGPIPE.
-  return sys_send(s = fd(of = s), bytes = address(bytes), count = min(length(bytes), 1048576), flags = 0x4000)
+  return sys_send(
+    s = fd(of = s),
+    bytes = address(bytes),
+    count = min(length(bytes), most_at_once),
+    flags = msg_nosignal,
+  )
 }
 
 /// Receives available bytes into [to] (up to 1 MiB), and returns how many, or a number below 1 at the end or on
 /// failure.
 export fn receive(s: u64, to: &[u8]) -> i64 {
-  return sys_recv(s = fd(of = s), bytes = address(to), count = min(length(to), 1048576), flags = 0)
+  return sys_recv(s = fd(of = s), bytes = address(to), count = min(length(to), most_at_once), flags = 0)
 }
 
 export fn close_socket(s: u64) { close(file = s) }
 
 /// Opens a UDP socket at the IPv4 address at [at], whose calls never wait. Returns `0` on failure.
 export fn open_datagrams(at: ptr) -> u64 {
-  let s = handle(descriptor = sys_socket(family = 2, kind = 0x80802, protocol = 17))      // SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC
-  if s == 0 or sys_bind(s = fd(of = s), address = at, length = 16) == 0 { return s }
+  let s = handle(descriptor = sys_socket(family = af_inet, kind = datagram_kind, protocol = ipproto_udp))
+  if s == 0 or sys_bind(s = fd(of = s), address = at, length = sockaddr_in_bytes) == 0 { return s }
   close(file = s)
   return 0
 }
@@ -718,10 +951,10 @@ export fn send_datagram(s: u64, to: ptr, bytes: [u8]) {
   let _ = sys_sendto(
     s = fd(of = s),
     bytes = address(bytes),
-    count = min(length(bytes), 65535),
+    count = min(length(bytes), most_datagram),
     flags = 0,
     to = to,
-    length = 16,
+    length = sockaddr_in_bytes,
   )
 }
 
@@ -729,11 +962,11 @@ export fn send_datagram(s: u64, to: ptr, bytes: [u8]) {
 /// 0 if there is none or if an earlier one found nobody ([unfinished] tells them apart).
 export fn receive_datagram(s: u64, from: ptr, to: &[u8]) -> i64 {
   let long = stack(8)
-  store(u32, long, 16)
+  store(u32, long, sockaddr_in_bytes)
   return sys_recvfrom(
     s = fd(of = s),
     bytes = address(to),
-    count = min(length(to), 65535),
+    count = min(length(to), most_datagram),
     flags = 0,
     from = from,
     length = long,
@@ -744,11 +977,11 @@ export fn receive_datagram(s: u64, from: ptr, to: &[u8]) -> i64 {
 export fn send_at_once(s: u64) {
   let yes = stack(8)
   store(u32, yes, 1)
-  let _ = sys_setsockopt(s = fd(of = s), level = 6, name = 1, value = yes, length = 4)
+  let _ = sys_setsockopt(s = fd(of = s), level = ipproto_tcp, name = tcp_nodelay, value = yes, length = 4)
 }
 
 /// Tells the other end of [s] that nothing more comes. It can still send.
-export fn end_sending(s: u64) { let _ = sys_shutdown(s = fd(of = s), how = 1) }
+export fn end_sending(s: u64) { let _ = sys_shutdown(s = fd(of = s), how = shut_wr) }
 
 /// Opens a TCP socket that others can connect to at the IPv4 address at [at], and writes to [at] which port it got.
 /// Returns `0` on failure.
@@ -757,12 +990,12 @@ export fn listen(at: ptr) -> u64 {
   if s == 0 { return 0 }
   let yes = stack(8)
   store(u32, yes, 1)
-  // SO_REUSEADDR: a server that starts again takes its port back at once.
-  let _ = sys_setsockopt(s = fd(of = s), level = 1, name = 2, value = yes, length = 4)
+  // A server that starts again takes its port back at once.
+  let _ = sys_setsockopt(s = fd(of = s), level = sol_socket, name = so_reuseaddr, value = yes, length = 4)
   let length = stack(8)
-  store(u32, length, 16)
-  if sys_bind(s = fd(of = s), address = at, length = 16) == 0
-      and sys_listen(s = fd(of = s), waiting = 128) == 0
+  store(u32, length, sockaddr_in_bytes)
+  if sys_bind(s = fd(of = s), address = at, length = sockaddr_in_bytes) == 0
+      and sys_listen(s = fd(of = s), waiting = backlog) == 0
       and sys_getsockname(s = fd(of = s), address = at, length = length) == 0 {
     return s
   }
@@ -772,14 +1005,14 @@ export fn listen(at: ptr) -> u64 {
 
 /// Takes the next connection that waits at [s], whose calls never wait either. Returns `0` if there is none.
 export fn accept(s: u64) -> u64 {
-  return handle(descriptor = sys_accept4(s = fd(of = s), address = null, length = null, flags = 0x80800))
+  return handle(descriptor = sys_accept4(s = fd(of = s), address = null, length = null, flags = accept_flags))
 }
 
 /// Returns `CLOCK_MONOTONIC` time in nanoseconds (for pacing and timeouts, never simulation).
 export fn now_ns() -> u64 {
   let time = stack(16)
-  sys_clock_gettime(clock = 1, time = time)
-  return wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * 1000000000 + u64(load(i64, time + 8) & 0x3FFFFFFF))
+  sys_clock_gettime(clock = clock_monotonic, time = time)
+  return wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * ns_per_second + u64(load(i64, time + 8) & 0x3FFFFFFF))
 }
 
 /// Fills [to] with OS cryptographic random bytes via getrandom. Returns `false` on failure or a short read.
@@ -800,7 +1033,7 @@ export fn step_aside() { }
 
 /// Resolves symbol [name] in shared library [library] via dlopen(RTLD_NOW) and dlsym. Returns null on failure.
 export fn symbol(library: ptr, name: ptr) -> ptr {
-  let opened = sys_dlopen(name = library, flags = 2)
+  let opened = sys_dlopen(name = library, flags = rtld_now)
   return if opened == null then null else sys_dlsym(library = opened, name = name)
 }
 
@@ -847,10 +1080,10 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   if block == null { return false }
   store(ptr, block, start)
   store(ptr, block + 8, given)
-  let attributes = stack(64)
+  let attributes = stack(pthread_attr_bytes)
   let id = stack(8)
   if sys_pthread_attr_init(attributes = attributes) != 0
-      or sys_pthread_attr_setstacksize(attributes = attributes, size = max(stack, 65536)) != 0
+      or sys_pthread_attr_setstacksize(attributes = attributes, size = max(stack, least_stack)) != 0
       or sys_pthread_create(
         thread = id,
         attributes = attributes,
@@ -877,16 +1110,26 @@ export enum Waited: u32 {
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   if load(u32, at) != expected { return .differed }
   let time = stack(16)
-  store(i64, time, min(timeout / 1000000000, 0x7FFFFFFF))
-  store(i64, time + 8, timeout % 1000000000)
-  if sys_syscall(futex, at, 128, expected, if timeout == greatest(u64) then null else time, 0, 0) == 0 { return .woken }
-  return if errno() == 11 then .differed else if errno() == 110 then .late else .woken
+  store(i64, time, min(timeout / ns_per_second, int_max))
+  store(i64, time + 8, timeout % ns_per_second)
+  if sys_syscall(
+    nr_futex,
+    at,
+    futex_wait_private,
+    expected,
+    if timeout == greatest(u64) then null else time,
+    0,
+    0,
+  ) == 0 {
+    return .woken
+  }
+  return if errno() == eagain then .differed else if errno() == etimedout then .late else .woken
 }
 
 /// Returns wall-clock seconds since the Unix epoch (`CLOCK_REALTIME`; for certificate expiry, never simulation).
 export fn unix_seconds() -> u64 {
   let time = stack(16)
-  sys_clock_gettime(clock = 0, time = time)
+  sys_clock_gettime(clock = clock_realtime, time = time)
   return load(i64, time) & 0x7FFFFFFFFFFFFFFF
 }
 
@@ -896,7 +1139,7 @@ const most_threads = 1024
 /// Returns the cores that this process may use, at least 1. Threads of one core count once.
 export fn cores() -> u32 in 1.. {
   let own = stack([u64; most_threads / 64])
-  let _ = sys_syscall(204, 0, most_threads / 8, address(own))      // sched_getaffinity
+  let _ = sys_syscall(nr_sched_getaffinity, 0, most_threads / 8, address(own))
   let firsts = stack([u64; most_threads / 64])
   for thread in 0..most_threads {
     if (own[thread / 64] >> (thread % 64)) & 1 == 0 { continue }
@@ -909,7 +1152,7 @@ export fn cores() -> u32 in 1.. {
 /// Returns the hardware threads that this process may use, at least 1: two for each core of most processors.
 export fn threads() -> u32 in 1.. {
   let own = stack([u64; most_threads / 64])
-  let _ = sys_syscall(204, 0, most_threads / 8, address(own))      // sched_getaffinity
+  let _ = sys_syscall(nr_sched_getaffinity, 0, most_threads / 8, address(own))
   return max(sum(for word in own { popcount(word) }), 1)
 }
 
@@ -958,7 +1201,7 @@ const rankings: [[u8]; 4] = [
 /// not use. All are 1 where the kernel tells no difference, as in a virtual machine.
 export fn rank(to: &[u32]) -> Ranks {
   let own = stack([u64; most_threads / 64])
-  let _ = sys_syscall(204, 0, most_threads / 8, address(own))      // sched_getaffinity
+  let _ = sys_syscall(nr_sched_getaffinity, 0, most_threads / 8, address(own))
   for source in rankings {
     let all = stack(Ranks(least = greatest(u32), highest = 0))
     for thread in 0..most_threads {
@@ -983,7 +1226,7 @@ export struct Ranks { least: u32 highest: u32 }
 export fn processor() -> u32 { return u32(max(sys_sched_getcpu(), 0)) }
 
 /// Returns the number of this process, as [end_process] takes it.
-export fn process_id() -> u32 { return wrap(u32(sys_syscall(39))) }          // getpid
+export fn process_id() -> u32 { return wrap(u32(sys_syscall(nr_getpid))) }
 
 /// Returns what tells this thread from the others of the process. It asks libc and not the kernel, because every tick
 /// of a world asks ([Faults.run_tick]).
@@ -992,9 +1235,9 @@ export fn thread_id() -> u64 { return sys_pthread_self() }
 /// Gives the calling thread a [name] of up to 15 bytes of ASCII, by which a debugger and `puckc profile` tell it from
 /// the others. Threads that it starts from then on have it too, until they get their own.
 export fn name_thread(name: [u8]) {
-  let text = stack([u8; 16])
-  for i in 0..15 { text[i] = name[i] else 0 }
-  let _ = sys_syscall(157, 15, address(text), 0, 0, 0)       // prctl(PR_SET_NAME)
+  let text = stack([u8; thread_name_bytes + 1])
+  for i in 0..thread_name_bytes { text[i] = name[i] else 0 }
+  let _ = sys_syscall(nr_prctl, pr_set_name, address(text), 0, 0, 0)
 }
 
 /// Keeps this thread on one processor, so that what it counts there is of one core: the one that it runs on now, or,
@@ -1002,7 +1245,7 @@ export fn name_thread(name: [u8]) {
 /// the number of that processor, or -1 where the system does not let it.
 export fn pin_thread() -> i32 {
   let place = stack(8)
-  if sys_syscall(309, place, place + 4, null) != 0 { return -1 }   // getcpu
+  if sys_syscall(nr_getcpu, place, place + 4, null) != 0 { return -1 }
   let here = load(u32, place)
   if here >= most_threads { return -1 }
   let ranks = stack([u32; most_threads])
@@ -1011,13 +1254,13 @@ export fn pin_thread() -> i32 {
   for thread in 0..most_threads { if ranks[thread] > ranks[number] { number = thread } }
   let own = stack([u64; most_threads / 64])
   own[number / 64] = 1 << (number % 64)
-  if sys_syscall(203, 0, most_threads / 8, address(own)) != 0 { return -1 }   // sched_setaffinity
+  if sys_syscall(nr_sched_setaffinity, 0, most_threads / 8, address(own)) != 0 { return -1 }
   return number
 }
 
 /// Asks the system to run this thread before others, as far as it lets a program without a privilege: a niceness of
 /// -10, which Linux grants only where `RLIMIT_NICE` allows it. Returns `false` where it does not.
-export fn prefer_thread() -> bool { return sys_syscall(141, 0, 0, i64(-10)) == 0 }   // setpriority
+export fn prefer_thread() -> bool { return sys_syscall(nr_setpriority, prio_process, 0, i64(high_niceness)) == 0 }
 
 /// The cycles of the time-stamp counter that this thread ran by the count of the system, without those of interrupts,
 /// or 0 where the system counts none, as on Linux.
@@ -1026,12 +1269,50 @@ export fn thread_cycles() -> u64 { return 0 }
 /// How often the system took this thread off its processor or mended a page for it (`getrusage` with `RUSAGE_THREAD`),
 /// or 0 where it does not count that for a thread.
 export fn thread_moves() -> u64 {
-  let usage = stack(144)
-  Bytes.fill(to = usage, value = 0, count = 144)
-  let _ = sys_syscall(98, 1, usage)
-  // ru_minflt, ru_majflt, ru_nvcsw and ru_nivcsw.
-  let faults = wrap(load(u64, usage + 64) + load(u64, usage + 72))
-  return wrap(faults + wrap(load(u64, usage + 128) + load(u64, usage + 136)))
+  let usage = stack(rusage_bytes)
+  Bytes.fill(to = usage, value = 0, count = rusage_bytes)
+  let _ = sys_syscall(nr_getrusage, rusage_thread, usage)
+  let faults = wrap(load(u64, usage + ru_minflt_at) + load(u64, usage + ru_majflt_at))
+  return wrap(faults + wrap(load(u64, usage + ru_nvcsw_at) + load(u64, usage + ru_nivcsw_at)))
+}
+
+// Opens an event of this thread in no group, whatever processor it runs on, without what the kernel and a hypervisor do.
+// Returns its descriptor, which is negative where the system does not let it.
+fn event_of(kind: u32, event: u64, times: u64, flags: u64) -> i64 {
+  let asked = stack(perf_event_attr_bytes)
+  Bytes.fill(to = asked, value = 0, count = perf_event_attr_bytes)
+  store(u32, asked, kind)
+  store(u32, asked + perf_attr_size_at, perf_event_attr_bytes)
+  store(u64, asked + perf_attr_config_at, event)
+  store(u64, asked + perf_attr_read_format_at, times)
+  store(u64, asked + perf_attr_flags_at, flags | perf_exclude_kernel | perf_exclude_hv)
+  return sys_syscall(nr_perf_event_open, asked, 0, -1, -1, perf_flag_fd_cloexec)
+}
+
+/// Has the processor count the instructions of the programs that this thread starts from now on, and of what those
+/// start, in their own code and not in that of the system. Returns what [instructions_of] takes, or 0 where the system
+/// does not let it.
+export fn count_started() -> u64 {
+  let file = event_of(
+    kind = perf_type_hardware,
+    event = perf_count_instructions,
+    times = perf_format_times,
+    flags = perf_disabled | perf_inherit | perf_enable_on_exec,
+  )
+  return handle(descriptor = wrap(i32(file)))
+}
+
+/// Ends the count [counter] of [count_started], once the programs have ended. Returns how many instructions they took,
+/// or `none` if nothing ran or the processor did not count all the time.
+export fn instructions_of(counter: u64) -> u64? {
+  let told = stack(perf_read_bytes)
+  let got = sys_read(fd = fd(of = counter), bytes = told, count = perf_read_bytes)
+  sys_close(fd = fd(of = counter))
+  if got != perf_read_bytes { return none }
+  // Where more events are asked for than the processor has counters they take turns, and the count lacks the others' time.
+  let wanted = load(u64, told + 8)
+  let had = load(u64, told + 16)
+  return if had == 0 or had != wanted then none else load(u64, told)
 }
 
 /// Has the processor count an event for this thread, in its own code and not in that of the system. [kind] and [event]
@@ -1039,16 +1320,16 @@ export fn thread_moves() -> u64 {
 /// processor has for one. Returns the address of what [counter_number] reads, or null where the system does not let it.
 /// It counts until the process ends.
 export fn open_counter(kind: u32, event: u64) -> ptr {
-  let asked = stack(64)
-  Bytes.fill(to = asked, value = 0, count = 64)
-  store(u32, asked, kind)
-  store(u32, asked + 4, 64)
-  store(u64, asked + 8, event)
-  // Pinned: no other event takes turns with it. Without what the kernel and a hypervisor do.
-  store(u64, asked + 40, 0x64)
-  let file = sys_syscall(298, asked, 0, -1, -1, 8)
+  let file = event_of(kind = kind, event = event, times = 0, flags = perf_pinned)
   if file < 0 { return null }
-  let page = sys_mmap(address = null, length = 4096, protection = 1, flags = 1, fd = wrap(i32(file)), offset = 0)
+  let page = sys_mmap(
+    address = null,
+    length = Pages.page,
+    protection = prot_read,
+    flags = map_shared,
+    fd = wrap(i32(file)),
+    offset = 0,
+  )
   // The page keeps the event.
   sys_close(fd = wrap(i32(file)))
   return if u64(page) == greatest(u64) then null else page
@@ -1057,8 +1338,8 @@ export fn open_counter(kind: u32, event: u64) -> ptr {
 /// The number that `rdpmc` reads the counter of [page] by, from 1, or 0 while nobody may read it. It can change when
 /// the system takes the thread off its processor.
 export fn counter_number(page: ptr) -> u32 {
-  if page == null or load(u64, page + 40) & 4 == 0 { return 0 }
-  return load(u32, page + 12)
+  if page == null or load(u64, page + perf_page_capabilities_at) & cap_user_rdpmc == 0 { return 0 }
+  return load(u32, page + perf_page_index_at)
 }
 
 /// Ends the call of [Faults] at [call] if it is behind the step that ended its loop when its thread hears of it
@@ -1071,10 +1352,8 @@ export fn stop(call: ptr) {
 /// Wakes up to [count] threads waiting at [at] via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
 export fn wake(at: ptr, count: u32) {
   // The system wakes one for 0.
-  if count != 0 { let _ = sys_syscall(futex, at, 129, min(count, 0x7FFFFFFF)) }
+  if count != 0 { let _ = sys_syscall(nr_futex, at, futex_wake_private, min(count, int_max)) }
 }
-
-const futex: i64 = 202
 
 // First two fields match the ABI quit cell; the others say whether the handlers are installed, and how often the end was
 // asked for.
@@ -1104,7 +1383,7 @@ export fn console_cell() -> ptr { return address(Quit(address(quitting)).console
 /// Does what Ctrl+C does as soon as the program that gave this one the number [bond] closes its end of the pipe, or is
 /// gone. Returns `false` without a thread to wait for that.
 export fn follow_owner(bond: u64) -> bool {
-  return thread(start = address(watch_owner), given = ptr(bond), stack = 65536)
+  return thread(start = address(watch_owner), given = ptr(bond), stack = watcher_stack)
 }
 
 fn watch_owner(given: ptr) -> u32 {
@@ -1126,19 +1405,21 @@ foreign sysv {
   // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
   fn quit_signal(signal: i32) { raise_quit() }
   // Hears the signals that the processor's exceptions become. In a protected call ([Faults]) the thread continues behind
-  // that call. Otherwise the action that was there before hears the signal. The default one ends the process, because the
-  // instruction runs again.
+  // that call, and nobody else hears of it. Otherwise the action that was there before hears the signal: for `SIGILL` the
+  // one that `puckc link` puts in front of `entry` ([StopWords.hearer]), which tells a stop of the program. So this one
+  // is asked first whether a stop is a world's, and says nothing of one that is not. The default action ends the process,
+  // because the instruction runs again.
   fn fault_signal(signal: i32, information: ptr, context: ptr) {
     if signal == single_step {
       let now = load(u64, context + stack_pointer_at)
-      // On the stack of the call Linux leaves out 128 bytes and overwrites what is behind them.
-      let is_there = u64(context) < now and now - u64(context) < 1 << 20
+      // On the stack of the call Linux leaves out the red zone and overwrites what is behind it.
+      let is_there = u64(context) < now and now - u64(context) < same_stack_reach
       let is_ours = Faults.stepped(
         thread = thread_id(),
         stack = context + stack_pointer_at,
         next = context + instruction_pointer_at,
         flags = context + flags_at,
-        free = if is_there then 128 else 4096,
+        free = if is_there then red_zone_bytes else free_off_stack,
         registers = context + registers_at,
         order = address(register_order),
       )
@@ -1151,16 +1432,15 @@ foreign sysv {
         else if signal == arithmetic_exception then .division
         else .memory
     if fault.cause == .memory {
-      fault.address = load(ptr, information + 16)      // siginfo_t.si_addr
-      fault.writes = load(u64, context + error_at) & 2 != 0
+      fault.address = load(ptr, information + si_addr_at)
+      fault.writes = load(u64, context + error_at) & page_fault_write != 0
     }
     if fault.raised(stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
       return
     }
-    if fault.cause == .program { report_fault(fault = &fault) }
     let before = load(ptr, earlier(signal = signal))
-    // 0 is SIG_DFL and 1 is SIG_IGN.
-    if u64(before) > 1 {
+    // What is above SIG_IGN is a function: 0 is SIG_DFL.
+    if u64(before) > sig_ign {
       earlier_action(at = before, signal = signal, information = information, context = context)
     } else {
       forget_faults(signal = signal)
@@ -1204,9 +1484,8 @@ const illegal_instruction: i32 = 4
 const arithmetic_exception: i32 = 8
 const segmentation_fault: i32 = 11
 const single_step: i32 = 5                  // SIGTRAP
-// 7 is SIGBUS.
-const faulting: [i32] = [illegal_instruction, arithmetic_exception, segmentation_fault, single_step, 7]
-const quits: [i32] = [15, 2, 1]             // SIGTERM, SIGINT and SIGHUP
+const faulting: [i32] = [illegal_instruction, arithmetic_exception, segmentation_fault, single_step, sigbus]
+const quits: [i32] = [sigterm, sigint, sighup]
 
 // The handlers that the signals [faulting] had before [hear_faults].
 cell earlier_handlers
@@ -1216,7 +1495,7 @@ fn earlier(signal: i32) -> ptr { return address(earlier_handlers) + (signal & 7)
 
 // Writes "fault: " and what happened to standard error.
 fn report_fault(fault: &Faults.Call) {
-  let _ = write_all(descriptor = 2, bytes = Faults.line(to = stack([u8; 512]), fault = &fault))
+  let _ = write_all(descriptor = stderr_fileno, bytes = Faults.line(to = stack([u8; Faults.line_room]), fault = &fault))
 }
 
 // Gives [signal] its default action, which ends the process.
@@ -1224,10 +1503,12 @@ fn forget_faults(signal: i32) {
   let _ = sys_sigaction(signal = signal, action = stack(size(Action)), before = null)
 }
 
-/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process.
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process: with
+/// [StopWords.exit_code] where the program stopped itself, and else with the signal of the processor.
 export fn end_by_fault(call: ptr) {
   let ended = &Faults.Call(call)
   report_fault(fault = &ended)
+  if ended.cause == .program { sys_exit_now(code = i32(StopWords.exit_code)) }
   let signal = if ended.cause == .memory then segmentation_fault
       else if ended.cause == .division then arithmetic_exception
       else illegal_instruction
@@ -1279,7 +1560,8 @@ export fn hear_faults() -> bool {
   var taken = true
   for signal in faulting {
     taken = sys_sigaction(signal = signal, action = address(action), before = address(before)) == 0 and taken
-    store(ptr, earlier(signal = signal), before.handler)
+    // A second call finds the handler of the first one, which would then pass a signal on to itself without end.
+    if before.handler != address(fault_signal) { store(ptr, earlier(signal = signal), before.handler) }
   }
   action.handler = address(stop_signal)
   action.waiting[0] = 0

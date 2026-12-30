@@ -1,6 +1,5 @@
-// edits mend it
 module Lift
 state {
-  // says T002 placeholder
+  // says T002
   count: i32 = 3000000000
 }

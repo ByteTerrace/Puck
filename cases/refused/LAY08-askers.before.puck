@@ -1,0 +1,18 @@
+/// The function that `LAY08-askers.puck` takes over.
+module Till
+
+export state {
+  paid: u32 = 0
+}
+
+export fn pay(self: &State, who: asker in 0..8) -> u32 {
+  self.paid = sat(self.paid + 1)
+  return sat(self.paid + who)
+}
+
+world Bay {
+  rate 60
+  Till()
+  export pay = Till.pay
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

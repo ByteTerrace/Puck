@@ -6,26 +6,32 @@
 /// stands of the frame at each place of the code is read off the notes that make and undo it.
 module Encode
 import Allot
+import Arenas
 import Assembler
+import Carries
 import Chips
 import EmitLong
 import Emitted
 import EmitVector
 import EmitWords
+import IdMaps
 import Instructions
 import Integers
 import Jumps
 import Leaves
 import Lir
+import IdLists
 import LiveRanges
 import Lists
 import Memory
 import Notes
 import Operations
+import Readback
 import Reused
 import Seats
 import Stays
 import Tails
+import Tallying
 import ThreadedJumps
 import Unwinding
 import X64Needs
@@ -82,7 +88,7 @@ positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, lends: bool, frame: &Sea
   if not frame.framed { return true }
   let all = Integers.align_up(x = sat(lowest + outgoing), to = 16) else greatest(u64)
   if all > 1 << 30 { return false }
-  frame.room = sat(u32(sat(all - pushed)))
+  frame.room = u32(sat(all - pushed))
   return true
 }
 
@@ -129,7 +135,7 @@ positional fn touch(w: &Seats.Work, bytes: u32) {
   let test = the_test
   if steps <= 8 {
     for p in 0..steps {
-      let m = Seats.Mem(base = Seats.rsp, disp = sat(i32(-(i64(p) + 1) * stride)))
+      let m = Seats.Mem(base = Seats.rsp, disp = i32(-(i64(p) + 1) * stride))
       Seats.into(&w, test, 4, m, Seats.rax)
     }
     return
@@ -156,19 +162,19 @@ positional fn enter(w: &Seats.Work, steps: &Lists.List(Unwinding.Step)) {
   for r: u8 in 0..16 {
     if (w.frame.saved >> r) & 1 == 0 { continue }
     w.n.supply.push(&steps, Unwinding.Step(register = r))
-    framing(&w, on_register("push", r), stands, sat(stands + 1))
-    stands = sat(stands + 1)
+    framing(&w, on_register("push", r), stands, (stands + 1))
+    stands = (stands + 1)
   }
   if w.frame.room != 0 {
     touch(&w, w.frame.room)
     w.n.supply.push(&steps, Unwinding.Step(does = .room, bytes = w.frame.room))
-    framing(&w, on_stack(5, w.frame.room), stands, sat(stands + 1))
+    framing(&w, on_stack(5, w.frame.room), stands, (stands + 1))
   }
 }
 
 positional fn exit(w: &Seats.Work) {
   // What an instruction borrowed can be a register of the caller, and behind the return nobody gives it back.
-  if w.borrowed != 0 { w.owes = true }
+  if w.stays.borrowed != 0 { w.owes = true }
   if w.frame.framed { undo(&w) }
   if w.down != 0 or w.pushed != 0 { w.owes = true }
 }
@@ -176,10 +182,10 @@ positional fn exit(w: &Seats.Work) {
 // Takes the frame down.
 positional fn undo(w: &Seats.Work) {
   // What stands: rbp and what it is, the registers, and the room.
-  var stands: u32 = sat(sat(2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
+  var stands: u32 = ((2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
   if w.frame.room != 0 {
-    framing(&w, on_stack(0, w.frame.room), stands, sat(stands - 1))
-    stands = sat(stands - 1)
+    framing(&w, on_stack(0, w.frame.room), stands, (stands - 1))
+    stands = (stands - 1)
   }
   for j: u8 in 0..16 {
     let r: u8 = 15 - j
@@ -206,7 +212,7 @@ positional fn hand_on(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   let moves: &[Seats.Move] = s.room.zeros(length(defs))
   for k in 0..length(moves) {
     let u = uses[k] else { break }
-    moves[k] = w.giving(defs[k] else Lir.Arg(), u)
+    moves[k] = w.giving(defs[k] else Lir.Arg.absent, u)
   }
   w.move_all(moves)
 }
@@ -224,19 +230,19 @@ positional fn receive(
   for k in 0..length(moves) {
     let d = defs[k] else { break }
     let place = places[k] else { break }
-    if d.what != .value { continue }
+    if d.register() == none { continue }
     moves[k] = w.taking(d, at_place(place.number, place.in_register, base, past))
   }
   w.move_all(moves)
 }
 
 positional fn parameters(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let call = s.code.calls.get(i.call) else { return }
+  let call = s.code.call_of(i)
   receive(&w, &s, s.code.defined(i), call.arguments.view(s.code.places.used()) else [], Seats.rbp, 16)
 }
 
 positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) {
-  let call = s.code.calls.get(i.call) else { return }
+  let call = s.code.call_of(i)
   let uses = s.code.used(i)
   let places = call.results.view(s.code.places.used()) else []
   let moves: &[Seats.Move] = s.room.zeros(length(uses))
@@ -255,7 +261,7 @@ positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) 
 }
 
 positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let call = s.code.calls.get(i.call) else { return }
+  let call = s.code.call_of(i)
   let uses = s.code.used(i)
   let arguments = call.arguments.view(s.code.places.used()) else []
   // The address to call is the last operand, and goes to r11 with the others.
@@ -287,81 +293,47 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.stays.called(changed)
   let defs = s.code.defined(i)
   receive(&w, &s, defs, call.results.view(s.code.places.used()) else [], Seats.rsp, 0)
+  // What the call changed is read again behind this, so a register that was lent for the results goes back first.
+  w.give_back()
   // What a loop keeps in a register that the call changed is read again. That is a call that is rarely made.
   for r: u8 in 0..32 {
     if ((w.stays.kept & changed) >> r) & 1 == 0 { continue }
-    let v = w.stays.holds[r].value
-    if any(for d in defs { d.what == .value and w.stays.whole(d.value) == v }) { continue }
+    let v = w.stays.holds[r].require_id()
+    if any(for d in defs { if let id = d.register() then w.stays.whole(id) == v else false }) { continue }
     let _ = w.move(Notes.register(r), w.home(v))
   }
 }
 
-// ---- Carries
+// ---- The flags
 
-// Marks each carry that stays in the flag: no `setc` writes it out, and nothing reads it back. That is one that nobody
-// reads, one that the instruction behind it takes as its carry, and one that only the choices right behind it ask.
-positional fn chain(s: &Leaves.Work, direct: &[bool]) {
-  let reads: &[u32] = s.room.zeros(length(direct))
-  if s.room.short { return }
-  for k in 0..s.code.ins.count {
-    let i = s.code.ins.used()[k] else { break }
-    for one in s.code.used(i) {
-      if one.what != .value { continue }
-      let n = reads[one.value] else { continue }
-      reads[one.value] = sat(n + 1) else { continue }
-    }
-  }
-  for k in 0..s.code.ins.count {
-    let i = s.code.ins.used()[k] else { break }
-    if i.op != .overflows { continue }
-    let over = s.code.defined(i)[1] else { continue }
-    if over.what != .value { continue }
-    let asked = reads[over.value] else { continue }
-    // A product has no carry, and the flag of numbers with a sign is another.
-    if asked != 0 and (i.member == 7 or i.signed or not taken_behind(&s, k, over, asked)) { continue }
-    direct[over.value] = true else { continue }
-  }
+// Whether a carry is in a flag behind [i] too, where it was in front of it if it [is_held].
+positional fn holds_carry(c: &Lir.Code, i: Lir.Ins, is_held: bool) -> bool {
+  if i.op == .raise or i.op == .clear or any(for d in c.defined(i) { d.flag_of() != none }) { return true }
+  return is_held and (Carries.keeps(&c, i) or i.op == .label or i.op == .count_down)
 }
 
-// Whether all [asked] reads of [over], which the instruction at [at] gives, take it from the flag: the carry of the
-// instruction behind, or choices that follow one another and ask it and nothing else.
-positional fn taken_behind(s: &Leaves.Work, at: u32, over: Lir.Arg, asked: u32) -> bool {
-  let from = s.code.ins.used()[at] else { return false }
-  var found: u32 = 0
-  for k in at + 1..s.code.ins.count {
-    let next = s.code.ins.used()[k] else { break }
-    if next.cold != from.cold { break }
-    if next.op == .nothing { continue }
-    let uses = s.code.used(next)
-    if next.op == .overflows and found == 0 {
-      let carry = uses[2] else { return false }
-      return next.member != 7 and asked == 1 and is_same(carry, over)
-    }
-    if next.op != .select or (next.cond != .equal and next.cond != .unequal) { break }
-    let a = uses[0] else { return false }
-    let b = uses[1] else { return false }
-    if not is_same(a, over) or b.what != .number or b.number != 0 { break }
-    sat(found += 1)
+// Whether the notes of the part at hand from [from] on leave all flags alone.
+positional fn leave_flags(w: &Seats.Work, from: u32) -> bool {
+  for n in (w.n.last()[from..] else []) {
+    if n.what == .instruction and Assembler.effects(n).told != .kept { return false }
   }
-  return found == asked
+  return true
 }
 
-positional fn is_same(a: Lir.Arg, b: Lir.Arg) -> bool {
-  return a.what == b.what and a.value == b.value and a.past == b.past and a.number == b.number
-}
+// ---- What need not be written
 
 // Whether [i] asks the flags what [last], right in front of it, asked them. A choice and a truth value read what they
 // compare after what they define is written, so those lie elsewhere, and between the two stand moves alone.
 positional fn asks_again(c: &Lir.Code, last: Lir.Ins, i: Lir.Ins) -> bool {
   if last.op != .select and last.op != .set { return false }
   if i.op != .select and i.op != .set { return false }
-  if last.size != i.size or last.cold != i.cold { return false }
+  if last.size != i.size or last.cold != i.cold or last.tests != i.tests { return false }
   let before = c.used(last)
   let now = c.used(i)
   for k in 0..2 {
     let a = before[k] else { return false }
     let b = now[k] else { return false }
-    if not is_same(a, b) { return false }
+    if a != b { return false }
   }
   return true
 }
@@ -383,7 +355,9 @@ positional fn goes_on(w: &Seats.Work, c: &Lir.Code, at: u32) -> bool {
       for n in 0..length(defs) {
         let d = defs[n] else { return false }
         let u = uses[n] else { return false }
-        if d.what != .value or u.what != .value or not Notes.same(w.home(d.value), w.home(u.value)) { return false }
+        let d_id = d.register() else { return false }
+        let u_id = u.register() else { return false }
+        if not Notes.same(w.home(d_id), w.home(u_id)) { return false }
       }
     } else {
       return false
@@ -419,58 +393,106 @@ positional fn settle_in(
   i: Lir.Ins,
 ) {
   if homes.slots == 0 or i.cold or not w.stays.is_entered(i.label) { return }
-  let loop = first(for one in s.code.loops.used() where one.head == n) else { return }
-  if length(w.costs) == 0 { w.costs = s.room.zeros(s.code.regs.count) }
+  var found: Lir.Loop? = none
+  s.code.loops.each(do = (_, one) { if found == none and one.head == n { found = one } })
+  let loop = found else { return }
+  if w.costs.is_empty() { s.room.follow(&w.costs, &s.code.regs) }
   if s.room.short { return }
-  let costs = w.costs
-  let readers = stack(Lists.List(u32))
-  keep_read(&w, &s, &homes, &lives, costs, &readers, n, loop.end)
-  for v in readers.used() { costs[v] = 0 else { break } }
+  keep_read(&w, &s, &homes, &lives, n, loop.end)
 }
 
-// Does that for the loop from the instruction [n] to [end]. [costs] and [readers] are to work in.
+// Each choice scans the same readers. Keep their costs and kinds together in order of first use so ties go to
+// the same value without looking up two rows for each reader on each scan.
+struct Reader { id: Lir.RegId? = none cost: u32 = 0 vector: bool = false }
+
+// The state at the sample's only loop head, just before [settle_in] calls [keep_read].
+positional fn sample_loop(
+  w: &Seats.Work,
+  s: &Leaves.Work,
+  homes: &Allot.Homes,
+  lives: &LiveRanges.Lives,
+  more: bool,
+) -> Lir.Loop? {
+  let loop = Lir.sample(&s.code, &s.room, more, true) else { return none }
+  LiveRanges.find(&s.code, .x64, &s.room, &lives)
+  if s.room.short { return none }
+  Allot.choose(&s.code, &lives, .x64, &s.room, &homes)
+  if s.room.short or homes.slots == 0 { return none }
+  if not lay(&s, &homes, false, &w.frame) { return none }
+  w.homes = homes.of
+  w.regs = s.code.regs
+  let row = Chips.row(.x64)
+  w.generals = Chips.set_of(row.generals)
+  w.vectors = Chips.set_of(row.vectors)
+  let usable = (w.generals & (row.changed | w.frame.saved)) | w.vectors
+  if not w.stays.open(&s.code, &homes, usable, &s.room) { return none }
+  let head = s.code.ins.get(loop.head) else { return none }
+  w.stays.begin(&s.code, &s.room, loop.head, head)
+  s.room.follow(&w.costs, &s.code.regs)
+  if s.room.short or not w.stays.is_entered(head.label) { return none }
+  return loop
+}
+
+// Does that for the loop from the instruction [n] to [end].
 positional fn keep_read(
   w: &Seats.Work,
   s: &Leaves.Work,
   homes: &Allot.Homes,
   lives: &LiveRanges.Lives,
-  costs: &[u32],
-  readers: &Lists.List(u32),
   n: u32,
   end: u32,
 ) {
+  let readers = stack(Lists.List(Reader))
   for k in n..sat(end + 1) {
     let one = s.code.ins.used()[k] else { break }
     if one.cold { continue }
     let cost = lives.cost_at(k)
     for a in s.code.used(one) {
-      if not w.stays.is_framed(a) { continue }
-      let v = w.stays.whole(a.value)
-      let had = costs[v] else { break }
-      if had == 0 { s.room.push(&readers, v) }
-      costs[v] = sat(had + cost) else { break }
+      let id = match a { value(x) { x } else { continue } }
+      if homes.of.must_get(id).in_register { continue }
+      let v = homes.whole.must_get(id) else id
+      // A loop around has a register for it, which stays the only one: a write changes one beside the slot.
+      if w.stays.kept_for(v) != Stays.nowhere { continue }
+      let cell = w.costs.must_row(v)
+      let had = cell[0]
+      if had == 0 {
+        s.room.push(&readers, Reader(id = v, vector = w.regs.must_get(v).vector))
+        if s.room.short { break }
+      }
+      cell[0] = sat(had + cost)
     }
+    if s.room.short { break }
   }
+  let all = readers.used()
+  for k in 0..length(all) {
+    let id = all[k].id else { fault("missing loop reader") }
+    let cell = w.costs.must_row(id)
+    all[k].cost = cell[0]
+    cell[0] = 0
+  }
+  if s.room.short { return }
   // The registers that are left, until none is for one of the two kinds.
   var left = w.generals | w.vectors
-  for _ in 0..readers.count {
-    var best = Lir.none_such
+  for _ in 0..length(all) {
+    var picked: u64 = 0
     var most: u32 = 0
-    for v in readers.used() {
-      let kind = if (w.regs[v] else Lir.Reg()).vector then w.vectors else w.generals
-      let cost = if left & kind == 0 then 0 else (costs[v] else 0)
-      if cost > most {
-        most = cost
-        best = v
-      }
+    for k in 0..length(all) {
+      let cost = all[k].cost
+      if cost <= most { continue }
+      let kind = if all[k].vector then w.vectors else w.generals
+      if left & kind == 0 { continue }
+      most = cost
+      picked = k
     }
-    if best == Lir.none_such { return }
-    costs[best] = 0 else { return }
+    if most == 0 { return }
+    let one = &all[picked]
+    let best = one.id else { fault("missing loop register") }
+    one.cost = 0
     // What works in registers for a moment has to find one still.
-    let is_general = not (w.regs[best] else Lir.Reg()).vector
+    let is_general = not one.vector
     if is_general and homes.strain_through(&s.code, &lives, n, end) >= Allot.own_cost * most { continue }
-    let kind = if (w.regs[best] else Lir.Reg()).vector then w.vectors else w.generals
-    let had = w.stays.find(Lir.Arg(what = .value, value = best))
+    let kind = if is_general then w.generals else w.vectors
+    let had = w.stays.find(Lir.Arg.value(best))
     var r = w.stays.free_through(kind, end)
     if r == Stays.nowhere {
       left = left & ~kind
@@ -484,6 +506,63 @@ positional fn keep_read(
     w.stays.keep(r, best, end)
     if is_general { homes.takes_through(n, end) }
   }
+}
+
+// Every read of a frame slot must appear at its own instruction, including repeated reads of the same value.
+example {
+  for more in stack([false, true]) {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; Lir.sample_bytes]))
+    let s = stack(Leaves.Work)
+    s.room.open(&arena.source)
+    let w = stack(Seats.Work)
+    w.n.supply.open(&arena.source)
+    let lives = stack(LiveRanges.Lives)
+    let homes = stack(Allot.Homes)
+    let loop = sample_loop(&w, &s, &homes, &lives, more) else { return false }
+    let c = &s.code
+    let waiting: u32 = if more then 6 else 3
+    if c.regs.count() != (if more then 66 else 65) { return false }
+    let counts = stack(IdMaps.IdMap(Lir.RegId, u32))
+    let writes = stack(IdMaps.IdMap(Lir.RegId, u32))
+    c.count_uses(&s.room, &counts, &writes)
+    if s.room.short { return false }
+    let uses = counts.items()
+    let places = homes.of.items()
+    if length(uses) != length(places) { return false }
+    if count(for k in 0..length(uses) where uses[k] != 0 and not places[k].in_register) != waiting { return false }
+    if count(for n in uses where n == 1) != 39 or count(for n in uses where n == 2) != 13 { return false }
+    if count(for i in c.ins.used() where i.op == .nothing) != (if more then 2 else 4) { return false }
+    var reads: u64 = 0
+    for k in 1..c.ins.count {
+      let i = c.ins.get(k) else { return false }
+      w.stays.number = k - 1
+      for a in c.used(i) {
+        if not w.stays.is_framed(a) { continue }
+        if w.stays.next_use(w.stays.whole(a.require_id())) != k { return false }
+        reads += 1
+      }
+    }
+    if reads == 0 or reads != length(w.stays.uses) { return false }
+    w.stays.number = loop.head
+    keep_read(&w, &s, &homes, &lives, loop.head, loop.end)
+    if s.room.short or w.n.supply.short or w.stays.kept == 0 or w.stays.torn { return false }
+  }
+  true
+}
+
+// The loops model Rewriting.tabled and Interners.find on x64, with 3 and 6 read values assigned to the frame.
+workload(more: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Lir.sample_bytes]))
+  let s = stack(Leaves.Work)
+  s.room.open(&arena.source)
+  let w = stack(Seats.Work)
+  w.n.supply.open(&arena.source)
+  let homes = stack(Allot.Homes)
+  let lives = stack(LiveRanges.Lives)
+  let loop = sample_loop(&w, &s, &homes, &lives, more) else { return }
+  keep_read(&w, &s, &homes, &lives, loop.head, loop.end)
 }
 
 // ---- The bytes
@@ -508,6 +587,37 @@ positional fn tidy(w: &Seats.Work, homes: &Allot.Homes, first: u32) {
   let _ = ThreadedJumps.run(&n, first)
 }
 
+// Has all tables of [tables] say each distance in 4 bytes, and the loads of [notes] that read them read so many. One
+// table that is too far would be enough to change its own alone, and code of more than 64 KiB is rare enough not to.
+positional fn lengthen(notes: &[Assembler.Note], tables: &[Assembler.Table]) {
+  for k in 0..length(tables) { tables[k].is_long = true }
+  for k in 0..length(notes) {
+    let one = notes[k]
+    if one.what != .instruction or one.label != u32(Notes.Reads.distances) { continue }
+    notes[k].row = Notes.mov
+    notes[k].size = 4
+    notes[k].scale = 4
+  }
+}
+
+// movzx eax, word ptr [rcx + 2*rax] becomes mov eax, dword ptr [rcx + 4*rax].
+example {
+  let notes = stack([
+    Assembler.Note(
+      label = u32(Notes.Reads.distances),
+      row = Notes.reading(2, false),
+      size = 2,
+      b = Assembler.memory,
+      count = 2,
+      base = 1,
+      scale = 2,
+    )
+  ])
+  let tables = stack([Assembler.Table(ways = [], arms = 3)])
+  lengthen(notes, tables)
+  tables[0].is_long and notes[0].row == Notes.mov and notes[0].size == 4 and notes[0].scale == 4
+}
+
 // The tables behind the code, by their numbers.
 positional fn tables_of(s: &Leaves.Work) -> &[Assembler.Table] {
   let tables: &[Assembler.Table] = s.room.zeros(s.code.tables)
@@ -517,7 +627,7 @@ positional fn tables_of(s: &Leaves.Work) -> &[Assembler.Table] {
     let count: u32 = wrap(u32(i.number))
     let ways: &[u32] = s.room.zeros(count)
     for j in 0..length(ways) { ways[j] = wrap(u32(j)) }
-    tables[i.label] = Assembler.Table(ways = ways, arms = count, is_long = true) else { break }
+    tables[i.label] = Assembler.Table(ways = ways, arms = count) else { break }
   }
   return tables
 }
@@ -535,10 +645,10 @@ positional fn write(w: &Seats.Work, s: &Leaves.Work, tables: &[Assembler.Table],
   let notes = w.n.body.used()
   // An instruction has 15 bytes at most, and the gap in front of a loop 63.
   var behind: u64 = 0
-  for one in tables { behind = sat(behind + sat(u64(Assembler.bytes_of(one)) + 4)) }
+  for one in tables { behind = (behind + (u64(Assembler.bytes_of(one)) + 4)) }
   to.placed = s.room.zeros(length(notes))
   to.labels = s.room.zeros(w.n.labels)
-  to.code = s.room.zeros(sat(64 * u64(length(notes)) + 64 + behind))
+  to.code = s.room.zeros((64 * u64(length(notes)) + 64 + behind))
   if s.room.short or w.n.supply.short { return false }
   to.made = Assembler.assemble(
     notes = notes,
@@ -564,9 +674,18 @@ positional fn finish(
   let tables = tables_of(&s)
   let done = stack(Written)
   var fits = write(&w, &s, tables, &done)
+  // Two bytes say each distance, unless a way lies further back than they reach.
+  if fits and done.made.is_far {
+    lengthen(w.n.body.used(), tables)
+    fits = write(&w, &s, tables, &done)
+  }
   // Now it is known which jumps are no shorter than the end that they go to.
   if fits and done.made.wrong == 0 and Jumps.copy_ends(&w.n, first, done.placed) {
     fits = write(&w, &s, tables, &done)
+    if fits and done.made.is_far {
+      lengthen(w.n.body.used(), tables)
+      fits = write(&w, &s, tables, &done)
+    }
   }
   if not fits {
     out.fault = .room
@@ -593,7 +712,18 @@ positional fn finish(
   for k in 0..w.n.marks.count {
     let mark = w.n.marks.used()[k] else { break }
     let at = (placed[mark.note] else end).at
-    w.n.supply.push(&out.told, Emitted.Told(at = at, mark = mark.mark, number = mark.number))
+    var what = mark.mark
+    var number = mark.number
+    if what == .untaken {
+      what = .taken
+      number = Tallying.turned_round(number)
+    }
+    // A copy of a loop's way says the place in the code that it stands for, not the label.
+    if what == .again {
+      let bound_ = done.labels[mark.number] else { continue }
+      number = (placed[bound_] else end).at
+    }
+    w.n.supply.push(&out.told, Emitted.Told(at = at, mark = what, number = number))
   }
   for o in w.n.outside.used() {
     let p = placed[o.note] else { continue }
@@ -636,15 +766,24 @@ positional fn finish(
       w.n.supply.push(&out.told, Emitted.Told(at = at, mark = .reaches, number = one.buffer - 1))
     }
   }
-  // Which jump goes through which table, for who reads the bytes.
+  // Which jump goes through which table, for who reads the bytes, and how often to which way.
+  var jump = end
   for k in 1..length(notes) {
     let one = notes[k]
+    if one.what != .jump or one.row != Notes.table_way { continue }
     let bits: u64 = wrap(one.number)
-    if one.what != .jump or one.row != Notes.table_way or bits & 0xFFFFFFFF != 0 { continue }
-    let to = tables[one.disp] else { continue }
-    let jump = placed[sat(u64(k) - 1)] else { continue }
-    let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
-    w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
+    if bits & 0xFFFFFFFF == 0 {
+      // The first way of a jump stands behind it.
+      let to = tables[one.disp] else { continue }
+      jump = placed[(u64(k) - 1)] else { continue }
+      let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
+      w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
+    }
+    if bits >> 32 > Operations.always { continue }
+    let bound_ = done.labels[one.label] else { continue }
+    let there = placed[bound_] else end
+    let number = u64(there.at) | ((bits >> 32) << 32)
+    w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .often, number = number))
   }
   out.steps = steps
   let whole: u8 = u8(min(steps.count, 15))
@@ -661,13 +800,24 @@ positional fn finish(
     }
     // What stands behind the return runs with the whole frame.
     if whole != 0 and one.what == .instruction and one.row == ret {
-      if let next = placed[sat(u64(k) + 1)] {
+      if let next = placed[(u64(k) + 1)] {
         w.n.supply.push(&out.changes, Unwinding.Change(at = next.at, from = next.at, stands = whole))
       }
     }
   }
   out.frame = if w.frame.framed then 16 + 8 * u64(popcount(w.frame.saved)) + w.frame.room else 8
-  if w.n.supply.short { out.fault = .room }
+  if w.n.supply.short {
+    out.fault = .room
+    return
+  }
+  // What the tables will say is held against the code, in every build: a wrong one shows only where something stops
+  // inside the function, which no trial of the code does.
+  let found = Readback.read(notes, placed, w.n.labels, out.steps.used(), out.changes.used(), out.bytes, &w.n.supply)
+  if found.fault != .none {
+    out.fault = found.fault
+    out.at = found.at
+    out.missing = found.name
+  }
 }
 
 /// Makes the code of the function in [s], whose values have the places [homes], into [out]. [outside] says whether code
@@ -704,7 +854,7 @@ positional fn attempt(
     return true
   }
   w.homes = homes.of
-  w.regs = s.code.regs.used()
+  w.regs = s.code.regs
   w.hides = s.hides
   w.features = s.features
   w.n.hides = s.hides
@@ -712,14 +862,9 @@ positional fn attempt(
   // waits for the one before it. All functions have VEX, then, but for those with an instruction that has no such form:
   // they clear the upper halves where they begin, unless they have vectors of 32 bytes themselves.
   let has_old = any(for i in s.code.ins.used() { EmitVector.is_old(i) })
-  w.n.vexed = not has_old or any(for one in s.code.regs.used() { one.bytes >= 32 })
-  w.n.broad = any(for one in s.code.regs.used() { one.bytes == 64 })
+  w.n.vexed = not has_old or any(for one in s.code.regs.items() { one.bytes >= 32 })
+  w.n.broad = any(for one in s.code.regs.items() { one.bytes == 64 })
   w.n.labels = s.code.labels
-  let direct: &[bool] = s.room.zeros(s.code.regs.count)
-  if s.room.short {
-    out.fault = .room
-    return true
-  }
   let row = Chips.row(s.chip)
   w.generals = Chips.set_of(row.generals)
   w.vectors = Chips.set_of(row.vectors)
@@ -728,14 +873,14 @@ positional fn attempt(
     out.fault = .room
     return true
   }
-  chain(&s, direct)
-  w.direct = direct
   let steps = stack(Lists.List(Unwinding.Step))
   enter(&w, &steps)
   if not w.n.vexed { Seats.bare(&w, the_zeroupper) }
   let first = w.n.here()
   var statement: u32 = 0
   var last = Lir.Ins()
+  // Whether a flag has the carry of a sum, in the body.
+  var is_held = false
   for k in 0..s.code.ins.count {
     let i = s.code.ins.used()[k] else { break }
     w.tested = asks_again(&s.code, last, i)
@@ -744,6 +889,7 @@ positional fn attempt(
     w.through = Stays.nowhere
     w.stays.begin(&s.code, &s.room, k, i)
     w.n.aside = i.cold
+    let begins = u32(min(length(w.n.last()), u64(greatest(u32))))
     if i.statement != statement {
       statement = i.statement
       w.n.mark(.begin, out.statements.count)
@@ -770,7 +916,14 @@ positional fn attempt(
         and not EmitVector.emit(&w, &s.code, i) {
       out.fault = .instruction
     }
+    Tallying.widths(&w.n, &s.code, i, begins)
     w.give_back()
+    if not i.cold {
+      if is_held and (Carries.keeps(&s.code, i) or i.op == .label) and not leave_flags(&w, begins) {
+        out.fault = .flags
+      }
+      is_held = holds_carry(&s.code, i, is_held)
+    }
     if i.op == .label { w.stays.bind(&s.room, i.label) }
     if i.op == .table {
       let ways: u32 = wrap(u32(i.number))
@@ -782,6 +935,7 @@ positional fn attempt(
   w.n.aside = false
   if w.differs { s.differs = true }
   if w.owes { out.fault = .owes }
+  if w.stays.torn { out.fault = .torn }
   if out.fault == .none { finish(&w, &s, &homes, first, &steps, &out) }
   return true
 }

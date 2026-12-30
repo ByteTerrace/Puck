@@ -1,6 +1,7 @@
 /// Numbers of 256 bits in rows are compared as two vectors, and how often that holds is added up by the carry. The
 /// answer is that of the words one after the other, from the highest on: also with a sign, where one number stands
 /// still, where a turn writes what it compared, and where something else reads the numbers too.
+// puckc ask RowsOf256Bits.tell --code prints "vpcmp"
 module RowsOf256Bits
 import SplitMix64
 

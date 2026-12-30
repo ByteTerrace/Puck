@@ -1,0 +1,11 @@
+// A loop over `0..N` reaches each lane of a vector by its index, whatever `N` is.
+module Least
+fn least(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  var m = v[0]
+  for i in 0..N { m = min(m, v[i] else m) }
+  return m
+}
+example {
+  least(v = (3fixed64, 2)) == 2
+  least(v = (3fixed64, 4, 1)) == 1
+}

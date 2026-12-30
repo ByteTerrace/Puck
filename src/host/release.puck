@@ -8,12 +8,18 @@ import Processors
 import Texts
 import Views
 
+// The most bytes of the name of a world family.
+const family_most = 64
+
+/// The [Refusal] values below this are the numeric REL codes.
+export const rel_codes_end = 100
+
 /// Whom the code is for that runs here.
 export const processor: Processors.Processor = if Os.system == "web" then .web else .x86_64
 /// What a manifest and the store call it.
 export fn own_name() -> [u8] { return Processors.names[u32(processor)] }
 
-/// Why a channel head is not taken. Values below 100 are the numeric REL codes.
+/// Why a channel head is not taken. Values below [rel_codes_end] are the numeric REL codes.
 export enum Refusal: u32 {
   none = 0
   /// The text of the manifest or certificate is not canonical.
@@ -161,13 +167,13 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
   let hash = stack([u8; 32])
   let worlds = key == "world "
   var previous: [u8] = ""
-  while l.is_next(key) bound 1048576 {
+  while l.is_next(key) bound ChannelDownloads.text_most {
     l.take(key)
     let name = l.word()
     let digits = l.word()
     let bytes = l.last()
     if worlds {
-      if length(name) == 0 or length(name) > 64 { l.refuse(.form) }
+      if length(name) == 0 or length(name) > family_most { l.refuse(.form) }
     } else if name != "win" and name != "linux" {
       l.refuse(.platform)
     }
@@ -187,7 +193,7 @@ fn is_listed(roled: [u8], digits: [u8], only_plans: bool) -> bool {
   let r = stack(Texts.Cursor(rest = roled))
   let one = stack(Listed)
   var found = false
-  while not found and next_listed(r = &r, to = &one) bound 1048576 {
+  while not found and next_listed(r = &r, to = &one) bound ChannelDownloads.text_most {
     let counts = not only_plans or one.kind == "node" or one.kind == "world"
     if counts and one.digits == digits { found = true }
   }
@@ -199,7 +205,7 @@ fn codes(l: &Lines, roled: [u8]) {
   let hash = stack([u8; 32])
   var before: [u8] = ""
   var plan: [u8] = ""
-  while l.is_next("code ") bound 1048576 {
+  while l.is_next("code ") bound ChannelDownloads.text_most {
     l.take("code ")
     let name = l.word()
     let of = l.word()
@@ -222,7 +228,7 @@ fn objects(l: &Lines, roled: [u8]) {
   let hash = stack([u8; 32])
   var before: [u8] = ""
   var previous: [u8] = ""
-  while l.is_next("object ") bound 1048576 {
+  while l.is_next("object ") bound ChannelDownloads.text_most {
     l.take("object ")
     let who = l.word()
     let digits = l.word()
@@ -272,7 +278,7 @@ export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   c.channels = l.one("channels ")
   var previous: [u8] = ""
   let r = stack(Texts.Cursor(rest = c.channels))
-  while length(r.rest) > 0 bound 4294967295 {
+  while length(r.rest) > 0 bound greatest(u32) {
     let channel = r.read_part(',')
     if not ChannelDownloads.is_channel_name(text = channel) { l.refuse(.channel) }
     if not Views.is_less(a = previous, b = channel) { l.refuse(.unsorted) }
@@ -300,7 +306,7 @@ export fn association(text: [u8], is_body: bool, b: &Association) -> Refusal {
   let _ = l.product("image ")
   let _ = l.product("interface ")
   var previous: [u8] = ""
-  while l.is_next("shader ") bound 1048576 {
+  while l.is_next("shader ") bound ChannelDownloads.text_most {
     let digits = l.product("shader ")
     if not Views.is_less(a = previous, b = digits) { l.refuse(.unsorted) }
     previous = digits
@@ -327,7 +333,7 @@ positional fn product(l: &Lines, key: [u8]) -> [u8] {
 /// Returns `true` if [c] authorizes signing for [channel].
 export fn may_sign(c: &Certificate, channel: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = c.channels))
-  while length(r.rest) > 0 bound 4294967295 {
+  while length(r.rest) > 0 bound greatest(u32) {
     if r.read_part(',') == channel { return true }
   }
   return false
@@ -357,7 +363,7 @@ export fn next_listed(r: &Texts.Cursor, to: &Listed) -> bool {
 /// [plan]. Returns `none` if there is no such line.
 export fn next_plan(r: &Texts.Cursor, kind: [u8], plan: &[u8; 32]) -> [u8]? {
   let line = stack(Listed)
-  while next_listed(r = &r, to = &line) bound 1048576 {
+  while next_listed(r = &r, to = &line) bound ChannelDownloads.text_most {
     if line.kind != kind { continue }
     if not Texts.read_hex(text = line.digits, to = plan) { return none }
     return line.name
@@ -369,7 +375,7 @@ export fn next_plan(r: &Texts.Cursor, kind: [u8], plan: &[u8; 32]) -> [u8]? {
 /// if found; otherwise returns `false`.
 export fn plan_of(text: [u8], kind: [u8], name: [u8], plan: &[u8; 32]) -> bool {
   let lines = stack(Texts.Cursor(rest = text))
-  while true bound 1048576 {
+  while true bound ChannelDownloads.text_most {
     let listed = next_plan(r = &lines, kind = kind, plan = plan) else { return false }
     if listed == name { return true }
   }
@@ -382,7 +388,7 @@ export fn table_of(text: [u8], plan: [u8; 32], table: &[u8; 32]) -> bool {
   let lines = stack(Texts.Cursor(rest = text))
   let line = stack(Listed)
   let of = stack([u8; 32])
-  while next_listed(r = &lines, to = &line) bound 1048576 {
+  while next_listed(r = &lines, to = &line) bound ChannelDownloads.text_most {
     if line.kind != "code" or line.name != own_name() { continue }
     if Texts.read_hex(text = line.plan, to = of) and of == plan {
       return Texts.read_hex(text = line.digits, to = table)
@@ -423,7 +429,7 @@ fn is_needed(line: &Listed) -> bool {
 /// [hash], or `none` when no more entries remain.
 export fn next_needed(r: &Texts.Cursor, hash: &[u8; 32]) -> u64? {
   let line = stack(Listed)
-  while next_listed(r = &r, to = &line) bound 1048576 {
+  while next_listed(r = &r, to = &line) bound ChannelDownloads.text_most {
     if not is_needed(line = &line) { continue }
     if not Texts.read_hex(text = line.digits, to = hash) { return none }
     return Texts.parse_u64(text = line.size)

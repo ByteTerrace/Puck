@@ -10,8 +10,11 @@
 /// the stretches cover (Boissinot, Brandner and others, A Non-iterative Data-Flow Algorithm for Computing Liveness
 /// Sets, 2011).
 module LiveRanges
+import Arenas
+import BitWords
 import Chips
 import Lir
+import IdMaps
 import Lists
 import Supplies
 
@@ -26,9 +29,9 @@ export struct Lost { from: u32 = 0 to: u32 = 0 registers: u64 = 0 seldom: bool =
 
 /// What is known of a function.
 export struct Lives {
-  first: &[u32]          // By value its first stretch in [segments] and 1, or 0 for one that nobody names,
-  last: &[u32]           // and its last one.
-  weight: &[u32]         // By value what it would cost to keep it in the frame: its uses, ten times as many for each loop.
+  first: IdMaps.IdMap(Lir.RegId, u32)          // By value its first stretch in [segments] and 1, or 0 for one that nobody names,
+  last: IdMaps.IdMap(Lir.RegId, u32)           // and its last one.
+  weight: IdMaps.IdMap(Lir.RegId, u32)         // By value what it would cost to keep it in the frame: its uses, ten times as many for each loop.
   depth: &[u32]          // By instruction how many loops it stands in.
   segments: Lists.List(Segment)
   lost: Lists.List(Lost)
@@ -45,8 +48,8 @@ export struct Lives {
 export positional fn cost_at(l: &Lives, n: u32) -> u32 { return costs[min(l.depth[n] else 0, 3)] }
 
 /// Whether something still needs the value [v] at [point].
-export positional fn is_live(l: &Lives, v: u32, point: u32) -> bool {
-  var at = l.first[v] else { return false }
+export positional fn is_live(l: &Lives, v: Lir.RegId, point: u32) -> bool {
+  var at = l.first.must_get(v)
   while at != 0 bound greatest(u32) {
     let one = l.segments.used()[at - 1] else { return false }
     if one.from <= point and point < one.to { return true }
@@ -167,11 +170,11 @@ positional fn cut(c: &Lir.Code, room: &Supplies.Supply, g: &Graph) -> u32 {
   return blocks
 }
 
-// What the walk over one value marks, all of it by block and with the value and 1.
+// What the walk over one value marks, all of it by block and with the virtual register.
 struct Marks {
-  enters: &[u32]         // It is needed as the block begins,
-  leaves: &[u32]         // as it ends,
-  writes: &[u32]         // the block writes it.
+  enters: &[Lir.RegId?]         // It is needed as the block begins,
+  leaves: &[Lir.RegId?]         // as it ends,
+  writes: &[Lir.RegId?]         // the block writes it.
   seen: &[u64]           // A bit for each block that the value has to do with,
   low: u32               // and the words of those that have one.
   high: u32
@@ -180,23 +183,24 @@ struct Marks {
 }
 
 positional fn note(m: &Marks, b: u32) {
+  BitWords.add(to = m.seen, number = b) else { return }
   let word = b / 64
-  let had = m.seen[word] else { return }
-  m.seen[word] = had | (1u64 << (b % 64)) else { return }
   m.low = min(m.low, word)
   m.high = max(m.high, word)
 }
 
-positional fn need(m: &Marks, b: u32, mark: u32) {
-  if (m.enters[b] else mark) == mark { return }
-  m.enters[b] = mark else { return }
-  m.work[m.waiting] = b else { return }
+positional fn need(m: &Marks, b: u32, mark: Lir.RegId) {
+  let prior: Lir.RegId? = m.enters[b] else { fault("missing block entry") }
+  if prior == mark { return }
+  m.enters[b] = mark
+  m.work[m.waiting] = b else { fault("more pending blocks than blocks") }
   wrap(m.waiting += 1)
 }
 
 // Puts the points from [from] to [to] behind the stretches of [v], which all begin before them.
-positional fn stretch(l: &Lives, room: &Supplies.Supply, v: u32, from: u32, to: u32) {
-  let tail = l.last[v] else { return }
+positional fn stretch(l: &Lives, room: &Supplies.Supply, v: Lir.RegId, from: u32, to: u32) {
+  let last = l.last.must_row(v)
+  let tail = last[0]
   if tail != 0 {
     if let s = &l.segments.used()[tail - 1] {
       if from <= s.to {
@@ -207,11 +211,11 @@ positional fn stretch(l: &Lives, room: &Supplies.Supply, v: u32, from: u32, to: 
   }
   let made = room.put(&l.segments, Segment(from = from, to = to))
   if tail == 0 {
-    l.first[v] = wrap(made + 1) else { return }
+    l.first.must_set(id = v, item = wrap(made + 1))
   } else if let s = &l.segments.used()[tail - 1] {
     s.next = wrap(made + 1)
   }
-  l.last[v] = wrap(made + 1) else { return }
+  last[0] = wrap(made + 1)
 }
 
 // Finds the stretches of the value [v], whose operands begin at [start] in [refs].
@@ -222,10 +226,10 @@ positional fn follow(
   g: &Graph,
   m: &Marks,
   refs: [Ref],
-  v: u32,
+  v: Lir.RegId,
   start: u32,
 ) {
-  let mark: u32 = wrap(v + 1)
+  let mark = v
   m.low = greatest(u32)
   m.high = 0
   var at = start
@@ -240,14 +244,14 @@ positional fn follow(
     prior = wrap(b + 1)
   }
   while m.waiting != 0 bound greatest(u32) {
-    m.waiting = sat(m.waiting - 1)
+    m.waiting = (m.waiting - 1)
     let b = m.work[m.waiting] else { break }
     let end = g.from[u64(b) + 1] else { break }
     for k in g.from[b]..end {
       let p = g.into[k] else { break }
       m.leaves[p] = mark else { break }
       m.note(p)
-      if (m.writes[p] else 0) != mark { m.need(p, mark) }
+      if (m.writes[p] else none) != mark { m.need(p, mark) }
     }
   }
   at = start
@@ -261,7 +265,7 @@ positional fn follow(
       let head = g.head[b] else { break }
       let end = g.head[u64(b) + 1] else { break }
       // Where the stretch that is open began, and where it ends if nothing needs the value further on.
-      var open = (m.enters[b] else 0) == mark
+      var open = (m.enters[b] else none) == mark
       var from = wrap(points * head)
       var to = wrap(from + 1)
       while at != 0 bound greatest(u32) {
@@ -282,7 +286,7 @@ positional fn follow(
         }
         open = true
       }
-      if (m.leaves[b] else 0) == mark { to = wrap(points * end) }
+      if (m.leaves[b] else none) == mark { to = wrap(points * end) }
       l.stretch(&room, v, from, to)
     }
     word = wrap(word + 1)
@@ -292,22 +296,20 @@ positional fn follow(
 /// Finds where all values of [c], which is code for [chip], are needed, into [to].
 export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply, to: &Lives) {
   let changed = Chips.row(chip).changed
-  let values = c.regs.count
-  to.first = room.zeros(values)
-  to.last = room.zeros(values)
-  to.weight = room.zeros(values)
+  room.follow(&to.first, &c.regs)
+  room.follow(&to.last, &c.regs)
+  room.follow(&to.weight, &c.regs)
   to.depth = room.zeros(c.ins.count)
-  let heads: &[u32] = room.zeros(values)
+  let heads = stack(IdMaps.IdMap(Lir.RegId, u32))
+  room.follow(&heads, &c.regs)
   let refs: &[Ref] = room.zeros(c.args.count)
   if room.short { return }
-  for n in 0..c.loops.count {
-    let one = c.loops.used()[n] else { break }
-    if c.ins.count == 0 { break }
+  c.loops.each(do = (_, one) {
     for i in one.head..=min(one.end, sat(c.ins.count - 1)) {
       let d = to.depth[i] else { break }
       to.depth[i] = sat(d + 1) else { break }
     }
-  }
+  })
   // Backwards, each operand in front of those of its value: what an instruction reads before what it writes.
   var made: u32 = 0
   for j in 0..c.ins.count {
@@ -323,13 +325,13 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
     for k in 0..2u32 {
       let writes = k == 0
       for one in (if writes then c.defined(i) else c.used(i)) {
-        if one.what != .value { continue }
-        let next = heads[one.value] else { continue }
-        refs[made] = Ref(at = n, writes = writes, next = next) else { continue }
+        let id = match one { value(v) { v } else { continue } }
+        let head = heads.must_row(id)
+        refs[made] = Ref(at = n, writes = writes, next = head[0]) else { fault("more register uses than operands") }
         wrap(made += 1)
-        heads[one.value] = made else { continue }
-        let w = to.weight[one.value] else { continue }
-        to.weight[one.value] = sat(w + cost) else { continue }
+        head[0] = made
+        let weight = to.weight.must_row(id)
+        weight[0] = weight[0] + cost else greatest(u32)
       }
     }
     var written = i.clobbers | Chips.by_itself(chip, i)
@@ -349,10 +351,46 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
   m.leaves = room.zeros(blocks)
   m.writes = room.zeros(blocks)
   m.work = room.zeros(blocks)
-  m.seen = room.zeros((u64(blocks) + 63) / 64)
+  m.seen = room.zeros(BitWords.words_for(count = blocks))
   if room.short { return }
-  for v in 0..values {
-    let start = heads[v] else { break }
-    if start != 0 { to.follow(&c, &room, &g, &m, refs, v, start) }
+  let ids = c.regs.ids()
+  let starts = heads.items()
+  if length(starts) != ids.count { fault("a row beside the registers has another length than they") }
+  for k in 0..ids.count {
+    let start = starts[k]
+    if start == 0 { continue }
+    let v = ids.get(k) else { break }
+    to.follow(&c, &room, &g, &m, refs, v, start)
   }
+}
+
+// The first read in a block needs its value across the jump, even when the entry mark was empty.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Lir.Code)
+  let a = c.word(&room)
+  let id = a.register() else { return false }
+  let target = c.label()
+  let _ = c.add(&room, Lir.Ins(op = .negate), [a], [Lir.number(3)])
+  c.jump(&room, target)
+  c.bind(&room, target)
+  c.compare(&room, 8, a, Lir.number(0))
+  let lives = stack(Lives)
+  find(&c, .x64, &room, &lives)
+  not room.short and lives.is_live(id, points) and not lives.is_live(id, 3 * points + 1)
+}
+
+// Rewriting.tabled and Interners.find on x64 had one loop and two calls in 119 and 118 instructions.
+workload(more: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Lir.sample_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Lir.Code)
+  let _ = Lir.sample(&c, &room, more, true) else { return }
+  let lives = stack(Lives)
+  find(&c, .x64, &room, &lives)
 }

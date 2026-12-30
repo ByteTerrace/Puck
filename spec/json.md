@@ -184,7 +184,7 @@ A type is data if every part of it is one of these. Else the call that asks for 
 | `enum` | the name of the variant. One that holds something is `{"name": what it holds}` |
 | `enum E as "kind"` | an object whose member `kind` has the name, beside the members of what the variant holds |
 | `flags` | a list of the names that are set |
-| `T?` | the value or `null` |
+| `T?` | the value or `null` (nested optionals such as `T??` are not JSON data, as JSON has only one `null`) |
 | `[T; N]` | a list of exactly N |
 | `struct` | an object with a member for each |
 | `positional struct` | a list in the order of the members. The last ones can be missing if they begin with something |
@@ -193,7 +193,7 @@ A type is data if every part of it is one of these. Else the call that asks for 
 | `Maps.Map(K, V)` with a whole number or an `enum` as K | an object |
 | `[Json.Entry(T)]`, or a list of them | an object whose names nobody knows before, in their order |
 | `Json.Value` | any value. It is checked, and stays as it stands in the text |
-| `Json.Perhaps(T)` | the value or `null`, for a T that holds views, of which there is no `T?` |
+| `Json.Perhaps(T)` | the value or `null`, for a member whose value holds views |
 | a population of a state | a list of its members, without their IDs |
 
 **Names.** `as "text"` as the last part of a member or a variant gives it another name: `by_id: u32 = 0 as "by-id"`.
@@ -263,8 +263,8 @@ A text comes from a stranger, so each of these has a number:
 Reading calls nothing in itself, whatever the text is, and nothing reads past its end. `JsonTrees.write` calls itself for
 what lies in a value, at most 1,025 deep, and its stack is counted for all of that. [Whether a name is there
 twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map looks its keys up by their hash, and
-[Maps](../src/std/collections/maps.puck) says what that promises. The exception is `write_canonical` of a list of entries or a map: without memory to
-sort them in, it compares each with all others.
+[Maps](../src/std/collections/maps.puck) says what that promises. `write_canonical` sorts the names of a list of
+entries or a map in its frame. Above `Json.most_sorted` names it finds each place by a walk over all of them.
 
 A simulation can read and write JSON. Nothing of this has a clock, chance or a floating point, and a `float32` can be no part
 of a value there.

@@ -1,0 +1,100 @@
+// puckc check --passes
+// puckc ask MatchesComposedWithTables.by_table --code prints "jmp r11"
+// puckc ask MatchesComposedWithTables.kept --code prints "jmp r11"
+// puckc ask MatchesComposedWithTables.in_two --code prints "jmp r11"
+/// Questions whose number is itself chosen: an element of a constant table, or what questions in front give, which is a
+/// constant in each arm. One jump by the first number does for both. The results are written out by hand.
+module MatchesComposedWithTables
+
+// Which of seven classes each of sixteen numbers is, with two numbers of class 6 at the end.
+const classes: [u8] = [0, 1, 2, 3, 4, 5, 0, 1, 6, 5, 4, 3, 2, 1, 6, 6]
+
+fn by_table(k: u32 in 0..16, a: u32) -> u32 {
+  match classes[k] {
+    0 { return a }
+    1 { return ~a }
+    2 { return a >> 3 }
+    3 { return a / 7 }
+    4 { return wrap(a * 5) }
+    5 { return a & 0xFF }
+    else { return 1 }
+  }
+}
+
+// Every number of the table, against what its class gives.
+property(k: u32 in 0..16, a: u32) {
+  let wanted = stack(
+    [a, ~a, a >> 3, a / 7, wrap(a * 5), a & 0xFF, a, ~a, 1, a & 0xFF, wrap(a * 5), a / 7, a >> 3, ~a, 1, 1],
+  )
+  by_table(k = k, a = a) == wanted[k]
+}
+
+// The class is read once more behind the questions, so the load stays beside the jump.
+fn kept(k: u32 in 0..16, a: u32) -> u32 {
+  let class = classes[k]
+  var made: u32 = 0
+  match class {
+    0 { made = a }
+    1 { made = ~a }
+    2 { made = a >> 3 }
+    3 { made = a / 7 }
+    4 { made = wrap(a * 5) }
+    else { made = 1 }
+  }
+  return wrap(made + u32(class))
+}
+
+property(k: u32 in 0..16, a: u32) {
+  let wanted = stack([
+    a,
+    wrap(~a + 1),
+    wrap((a >> 3) + 2),
+    wrap(a / 7 + 3),
+    wrap(wrap(a * 5) + 4),
+    6,
+    a,
+    wrap(~a + 1),
+    7,
+    6,
+    wrap(wrap(a * 5) + 4),
+    wrap(a / 7 + 3),
+    wrap((a >> 3) + 2),
+    wrap(~a + 1),
+    7,
+    7
+  ])
+  kept(k = k, a = a) == wanted[k]
+}
+
+// Numbers into a class by questions, with gaps between them, and then questions about the class. The gaps make the 13
+// runs, one more than it takes for a table outside a loop.
+fn in_two(k: u32, a: u32) -> u32 {
+  let class: u8 = match k {
+    10 { 1 }
+    11 { 2 }
+    13 { 3 }
+    14 { 1 }
+    15..=17 { 4 }
+    20 { 0 }
+    22 { 2 }
+    24 { 3 }
+    else { 5 }
+  }
+  match class {
+    0 { return a }
+    1 { return ~a }
+    2 { return a >> 3 }
+    3 { return a / 7 }
+    4 { return wrap(a * 5) }
+    else { return 1 }
+  }
+}
+
+// Below the least arm, the arms, the gaps between them, the number behind the greatest one, and far from all.
+property(k: u32, near: u32 in 0..=28, a: u32) {
+  // What the numbers from 10 to 24 give.
+  let all = stack([~a, a >> 3, 1, a / 7, ~a, wrap(a * 5), wrap(a * 5), wrap(a * 5), 1, 1, a, 1, a >> 3, 1, a / 7])
+  for one in stack([k, near, greatest(u32)]) {
+    in_two(k = one, a = a) == (if one >= 10 then (all[one - 10] else 1) else 1)
+  }
+}

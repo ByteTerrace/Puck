@@ -16,7 +16,7 @@
 /// a single `u64` with `|`, `&`, `^`, `popcount` and `tzcnt`.
 ///
 /// A set of `w` words covers `0..64 * w`. Adding, testing or changing one bit takes constant time. For operations that
-/// can add members, the checker must prove that the destination has room. It can often do this for a constant and a
+/// can add members, the checker must prove that the destination has space. It can often do this for a constant and a
 /// fixed array. Otherwise handle the call with `else`. A failed check leaves the set unchanged. [contains] and [remove]
 /// treat numbers outside the storage as absent. [set] requires a valid bit even when clearing it.
 ///
@@ -24,7 +24,7 @@
 /// numbers, so on a full board [first_absent] returns 361, not `none`. Compare its result with the count of cells. To
 /// complement a set, use [flip_range] with that count instead of `~`, which would also add the padding.
 ///
-/// Member numbers are `u32`. A view of [most_words] words has room for every one, so [count] and [intersection_count]
+/// Member numbers are `u32`. A view of [most_words] words has space for every one, so [count] and [intersection_count]
 /// return `u64`. Searches that return a number require at most [most_words] words. If the checker cannot prove this,
 /// check the length first. An `else` on the call alone handles both a failed length check and a search that finds
 /// nothing. [each] returns `false` for a longer view. Whole-word operations such as [count], [clear] and [union_with]
@@ -42,15 +42,15 @@
 module BitWords
 import Multipliers
 
-/// How many numbers a word has a bit for.
+/// Each word holds this many membership bits.
 export const word_bits = bits(u64)
 const all_bits: u64 = greatest(u64)
 const last_bit = word_bits - 1
 
-/// How many different member numbers a `u32` can name.
+/// A `u32` can name this many different members.
 export const most_numbers: u64 = 1 << bits(u32)
 
-/// How many words hold all [most_numbers] bits. This is the longest view a search or [each] takes.
+/// A view of this many words holds all [most_numbers] bits. This is the longest view a search or [each] takes.
 export const most_words: u64 = most_numbers / word_bits
 
 // Workload sizes in words, ascending. Game boards use up to six, while tracking changed table rows can take more.
@@ -102,7 +102,7 @@ example {
 // Position within a word. The end of a range can lie beyond greatest(u32).
 positional fn offset(number: u64) -> u32 in 0..word_bits { return number % word_bits }
 
-/// Returns the bit of [number] in its word, which is word `number / word_bits`.
+/// Returns a mask with only the bit for [number] set in word `number / word_bits`.
 export positional fn bit(number: u32) -> u64 { return 1 << offset(number) }
 
 /// Adds [number], returning `true` for a new member and `false` for a duplicate. If its bit might not exist, the call
@@ -179,6 +179,9 @@ example {
   is_refused and count(of = set) == 2
   remove(from = set, number = 0) and not remove(from = set, number = 0)
   set(of = set, number = 64, on = true)
+  set(of = set, number = 67, on = true)
+  contains(of = set, number = 67)
+  set(of = set, number = 67, on = false)
   set(of = set, number = 255, on = false)
   flip(of = set, number = 64)
   flip(of = set, number = 65)
@@ -230,6 +233,13 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   clear(of = a)
 }
 
+// Test both sides of the length limit without allocating half a GiB.
+fn can_walk(words: u64) -> bool { return words <= most_words }
+
+example {
+  can_walk(words = most_words) and not can_walk(words = most_words + 1)
+}
+
 /// Calls [do] for members in ascending order, reading one word at a time. Changes to the current word do not affect the
 /// remaining visits in that word. For example, removing 5 while visiting 3 still leaves 5 scheduled if it was present.
 /// Removing 70 can skip it because the second word has yet to be read. Use [first_from] to stop early or to recheck
@@ -238,15 +248,19 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
 /// Returns `true` after the walk, or `false` without calling [do] if the view has more than [most_words] words. A
 /// caller that knows the length fits can ignore the result.
 export fn each(of: [u64], do: fn(number: u32)) -> bool extra {
-  if length(of) > most_words { return false }
-  for i in 0..length(of) {
-    var left = of[i]
-    while left != 0 bound word_bits {
-      do(number = i * word_bits + tzcnt(left))
-      left = left & (left - 1)
+  let fits = can_walk(words = length(of))
+  if fits {
+    for i in 0..length(of) {
+      var left = of[i]
+      // Each iteration clears one bit, so `left` is nonzero and tzcnt is at most 63. Even in the last word the
+      // sum fits in u32. The checker still allows tzcnt(0) here.
+      for _ in 0..popcount(left) {
+        do(number = wrap(u32(i * word_bits + tzcnt(left))))
+        left = left & (left - 1)
+      }
     }
   }
-  return true
+  return fits
 }
 
 // Changing the current word leaves its visits alone. The next word has yet to be read.
@@ -316,8 +330,18 @@ workload few(which: u32 in 0..length(sizes), after: u32 in 0..word_bits, number:
   next(of = set, after = after)
 }
 
-/// Returns the smallest member at or above [from], or `none` if there is none. To change the set during a walk, start
-/// with [first] and resume with [next] after each member. Use [first_from] to include the starting number.
+/// Returns the smallest member at or above [from], or `none` if there is none. A walk that can stop early or that
+/// changes the set keeps the number after the last member:
+///
+///     var from: u32 = 0
+///     for _ in 0..length(orders) {
+///       let i = BitWords.first_from(of = open, from = from) else { break }
+///       from = i + 1
+///       ...
+///     }
+///
+/// In a view of [most_words] words the last member can be the greatest `u32`, which has no number after it. There
+/// [next] goes on from the member itself.
 export fn first_from(of: [u64], from: u32) -> u32? where length(of) <= most_words and result < word_bits * length(of) {
   let at = from / word_bits
   if at >= length(of) { return none }
@@ -333,7 +357,7 @@ workload(seed: u64, which: u32 in 0..length(sizes), from: u32) {
   first_from(of = set, from = sample_number(of = set, draw = from))
 }
 
-/// Returns the largest member, or `none` if the set is empty. Like [previous], scans backward one word at a time.
+/// Returns the largest member, or `none` if the set is empty. Like [previous], it scans backward one word at a time.
 export fn last(of: [u64]) -> u32? where length(of) <= most_words and result < word_bits * length(of) {
   let words = length(of)
   for i in 0..words {
@@ -351,7 +375,7 @@ workload usual(which: u32 in 0..length(sizes), number: u32) {
 }
 
 /// Returns the largest member strictly less than [before], or `none` if there is none. Pair with [last] for a
-/// descending traversal. [before] can lie beyond the storage.
+/// descending traversal. [before] can be beyond the storage.
 export fn previous(of: [u64], before: u32) -> u32? where length(of) <= most_words and result < word_bits * length(of) {
   if before == 0 { return none }
   let from = before - 1
@@ -413,6 +437,8 @@ example {
   next_absent(of = set, after = 191) == none
   // Take the last of 130 slots. The next result is a bit beyond them, not `none`.
   add_range(to = set, at = 0, count = 129)
+  // Crossing a word boundary when the current word is full.
+  next_absent(of = set, after = 60) == 129
   let free = first_absent(of = set) else { return false }
   free == 129 and add(to = set, number = free)
   let past = first_absent(of = set) else { return false }
@@ -542,7 +568,7 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), at: u32, other: u32) {
   count_range(of = set, at = part.at, count = part.count)
 }
 
-/// Tests whether all [count] consecutive numbers starting at [at] are members. An empty range always returns `true`,
+/// Returns whether all [count] consecutive numbers starting at [at] are members. An empty range always returns `true`,
 /// even beyond the storage. A nonempty range extending beyond it returns `false`.
 export fn contains_range(of: [u64], at: u32, count: u32) -> bool {
   if count == 0 { return true }
@@ -591,6 +617,13 @@ example {
   count(of = set) == 60 and contains_range(of = set, at = 0, count = 60)
   remove_range(from = set, at = 1, count = greatest(u32))
   count(of = set) == 1 and first(of = set) == 0
+  // Single-word ranges.
+  add_range(to = set, at = 2, count = 3)
+  count(of = set) == 4 and contains_range(of = set, at = 2, count = 3) and not contains(of = set, number = 1)
+  flip_range(of = set, at = 3, count = 3)
+  count(of = set) == 3 and contains(of = set, number = 2) and contains(of = set, number = 5)
+  remove_range(from = set, at = 2, count = 4)
+  count(of = set) == 1 and first(of = set) == 0
   // An empty range is valid at the end of the storage. A test can also start beyond it.
   add_range(to = set, at = 192, count = 0)
   contains_range(of = set, at = 5000, count = 0) and not intersects_range(of = set, at = 0, count = 0)
@@ -623,17 +656,33 @@ workload usual(which: u32 in 0..length(sizes), at: u32, other: u32) {
 
 // ---- Two sets
 
-/// Returns whether the sets have the same members, whatever their lengths. For arrays of equal length, `==` gives the
-/// same result.
-export fn equal(a: [u64], b: [u64]) -> bool {
+/// Returns whether the sets have the same members, treating missing words as zeros. For arrays of equal length, `==`
+/// returns the same result.
+export fn equals(a: [u64], b: [u64]) -> bool {
   let n = min(length(a), length(b))
-  return all(for i in 0..n { a[i] == b[i] }) and is_empty(of = a[n..]) and is_empty(of = b[n..])
+  if not all(for i in 0..n { a[i] == b[i] }) { return false }
+  if length(a) == length(b) { return true }
+  return is_empty(of = if length(a) > n then a[n..] else b[n..])
+}
+
+// A nonzero word anywhere in the longer tail breaks equality, in either argument order.
+example {
+  let a = stack([u64; 6])
+  let b = stack([u64; 15])
+  a[5] = 1
+  b[5] = 1
+  equals(a = a, b = b) and equals(a = b, b = a)
+  for i in 0..length(b) {
+    b[i] = b[i] ^ 1
+    not equals(a = a, b = b) and not equals(a = b, b = a)
+    b[i] = b[i] ^ 1
+  }
 }
 
 workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   let a = stack([u64; sizes[which]])
   fill_sample(to = a, seed = seed)
-  equal(a = a, b = a)
+  equals(a = a, b = a)
 }
 
 /// Returns whether the sets have at least one member in common.
@@ -674,8 +723,9 @@ workload short(seed: u64, n: u32 in 1..=short_words) {
   is_subset(a = a, of = a)
 }
 
-/// Counts members common to both sets.
-export fn intersection_count(a: [u64], b: [u64]) -> u64 where result <= word_bits * length(a) {
+/// Counts members common to both sets, at most as many as the shorter of the two has bits.
+export fn intersection_count(a: [u64], b: [u64]) -> u64 where result <= word_bits * length(a)
+    and result <= word_bits * length(b) {
   return sum(for i in 0..min(length(a), length(b)) { u64(popcount(a[i] & b[i])) })
 }
 
@@ -757,9 +807,9 @@ example {
   more[0] == 2 and more[1] == 1
   // The word that `few` lacks counts as zero.
   intersect_with(of = more, other = few)
-  is_empty(of = more) and not equal(a = more, b = few)
+  is_empty(of = more) and not equals(a = more, b = few)
   union_with(to = more, other = few)
-  equal(a = more, b = few) and equal(a = few, b = more)
+  equals(a = more, b = few) and equals(a = few, b = more)
   difference_with(from = few, other = more)
   is_empty(of = few)
   // A longer set is refused, though its second word is zero.
@@ -777,7 +827,7 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   symmetric_difference_with(of = a, other = b)
 }
 
-// ---- Reference implementation, one bit at a time
+// ---- Reference models
 
 // A generated view has at most 40 words. This spans two full blocks of 16 words and a tail.
 const test_words: u32 = 40
@@ -787,33 +837,79 @@ positional fn same(a: u32?, b: u32?) -> bool { return a == b }
 
 fn is_set(of: [u64], number: u32) -> bool { return ((of[number / word_bits] else 0) >> (number % word_bits)) % 2 == 1 }
 
+const nibble_bits: [u8; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4]
+
+// Independent bit count of one word via 4-bit nibbles.
+fn word_pop(word: u64) -> u32 in 0..=word_bits {
+  var total: u32 = 0
+  var left = word
+  for _ in 0..16 {
+    total += u32(nibble_bits[left & 15])
+    left = left >> 4
+  }
+  return total
+}
+
 // Find the smallest number at or above [n] whose membership is [is_in], and the largest member below [n].
 fn least_from(of: [u64], n: u64, is_in: bool) -> u32? {
-  for i in 0..test_bits {
-    if i >= n and i < length(of) * word_bits and is_set(of = of, number = i) == is_in { return i }
+  let words = min(length(of), test_words)
+  let first_word = n / word_bits
+  if first_word >= words { return none }
+  let skip = if is_in then 0u64 else all_bits
+  for w in first_word..words {
+    let word = of[w]
+    if word == skip { continue }
+    let start_bit = if w == first_word then n % word_bits else 0
+    for b in start_bit..word_bits {
+      if ((word >> b) & 1 == 1) == is_in { return u32(w * word_bits + b) }
+    }
   }
   return none
 }
 fn greatest_below(of: [u64], n: u32) -> u32? {
-  var found: u32? = none
-  for i in 0..test_bits { if i < n and is_set(of = of, number = i) { found = i } }
-  return found
+  let limit = min(u64(n), min(length(of), test_words) * word_bits)
+  if limit == 0 { return none }
+  let top_word = (limit - 1) / word_bits
+  for step in 0..=top_word {
+    let w = top_word - step
+    let word = of[w]
+    if word == 0 { continue }
+    let top_bit = if w == top_word then (limit - 1) % word_bits else last_bit
+    for back in 0..=top_bit {
+      let b = top_bit - back
+      if (word >> b) & 1 == 1 { return u32(w * word_bits + b) }
+    }
+  }
+  return none
 }
 
-// Strict order rules out duplicates. Membership and equal counts then prove that [each] skipped nothing.
+// Strict order rules out duplicates. Rebuilding the bits and comparing proves [each] skipped nothing and invented nothing.
 fn comes_in_order(of: [u64]) -> bool {
-  var times: u32 = 0
+  let seen = stack([u64; test_words])
+  let n = min(length(of), test_words)
+  let part = of[0..n]
   var next: u32 = 0
-  var fits = true
-  let walked = each(of = of, do = (k) {
-    fits = fits and k >= next and is_set(of = of, number = k)
+  var ordered = true
+  let walked = each(of = part, do = (k) {
+    ordered = ordered and k >= next
     next = wrap(k + 1)
-    wrap(times += 1)
+    let at = k / word_bits
+    if at < n { seen[at] = seen[at] | bit(k) } else { ordered = false }
   })
-  return walked and fits and times == count(of = of)
+  return walked and ordered and seen[0..n] == part
 }
 
-// Single-number operations, counts and complete traversals.
+property(numbers: [u64]) { comes_in_order(of = numbers) }
+
+example {
+  let words = stack([u64; test_words])
+  words[test_words - 1] = 1u64 << last_bit
+  comes_in_order(of = words)
+  for i in 0..test_words { words[i] = all_bits }
+  comes_in_order(of = words)
+}
+
+// Single-number operations, counts and clearing.
 property(numbers: [u64], number: u32 in 0..test_bits + 2, on: bool) {
   let set = stack([u64; test_words])
   let n = min(length(numbers), test_words)
@@ -822,10 +918,12 @@ property(numbers: [u64], number: u32 in 0..test_bits + 2, on: bool) {
   let all = &set[0..n]
   let before = is_set(of = all, number = number)
   contains(of = all, number = number) == before
-  count(of = all) == count(for i in 0..n * word_bits where is_set(of = numbers, number = i))
-  is_empty(of = all) == (count(of = all) == 0)
-  comes_in_order(of = all)
+  var total: u64 = 0
+  for i in 0..n { total += word_pop(word = all[i]) }
+  count(of = all) == total
+  is_empty(of = all) == (total == 0)
   // Each step can change only this number.
+  let target_word = number / word_bits
   for step in 0..4u32 {
     var is_refused = false
     var wanted = before
@@ -845,21 +943,30 @@ property(numbers: [u64], number: u32 in 0..test_bits + 2, on: bool) {
       is_refused == not fits
       wanted = fits and not on
     }
-    for i in 0..n * word_bits {
-      is_set(of = all, number = i) == (if i == number then wanted else is_set(of = numbers, number = i))
+    for w in 0..n {
+      if w != target_word {
+        all[w] == numbers[w]
+      } else {
+        let now = all[w]
+        let was = numbers[w]
+        for b in 0..word_bits {
+          let i = u32(w * word_bits + b)
+          ((now >> b) & 1 == 1) == (if i == number then wanted else (was >> b) & 1 == 1)
+        }
+      }
     }
   }
   clear(of = all)
   all(for one in all { one == 0 })
 }
 
-// Searches in both directions. A third of the sets are sparse, and a third are nearly full.
-property(numbers: [u64], others: [u64], number: u32 in 0..test_bits + 70) {
+// Draw density independently of the starting position so each search can see sparse and nearly full words.
+property(numbers: [u64], others: [u64], number: u32 in 0..test_bits + 70, density: u32 in 0..3) {
   let set = stack([u64; test_words])
   let n = min(length(numbers), test_words)
   for i in 0..n {
     let other = others[i] else 0
-    set[i] = if number % 3 == 0 then numbers[i] else if number % 3 == 1 then numbers[i] & other else numbers[i] | ~other
+    set[i] = if density == 0 then numbers[i] else if density == 1 then numbers[i] & other else numbers[i] | ~other
   }
   let all = &set[0..n]
   same(first(of = all), least_from(of = all, n = 0, is_in = true))
@@ -877,11 +984,25 @@ property(numbers: [u64], others: [u64], number: u32 in 0..test_bits + 70) {
 property(numbers: [u64], at: u32 in 0..test_bits + 2, count: u32 in 0..=test_bits + 2) {
   let set = stack([u64; test_words])
   let n = min(length(numbers), test_words)
-  let end = at + count
+  let end = u64(at) + count
   let fits = end <= n * word_bits
   for i in 0..n { set[i] = numbers[i] }
   let all = &set[0..n]
-  let there = count(for i in 0..n * word_bits where i >= at and i < end and is_set(of = numbers, number = i))
+  var there: u64 = 0
+  for w in 0..n {
+    let lo = w * word_bits
+    let hi = lo + word_bits
+    if end <= lo or at >= hi {
+      continue
+    } else if at <= lo and hi <= end {
+      there += word_pop(word = numbers[w])
+    } else {
+      for b in 0..word_bits {
+        let i = lo + b
+        if i >= at and i < end and ((numbers[w] >> b) & 1 == 1) { there += 1 }
+      }
+    }
+  }
   count_range(of = all, at = at, count = count) == there
   intersects_range(of = all, at = at, count = count) == (there != 0)
   contains_range(of = all, at = at, count = count) == (there == count)
@@ -898,11 +1019,22 @@ property(numbers: [u64], at: u32 in 0..test_bits + 2, count: u32 in 0..=test_bit
       not intersects_range(of = all, at = at, count = count)
     }
     is_refused == (way != 2 and not fits)
-    for i in 0..n * word_bits {
-      let had = is_set(of = numbers, number = i)
-      let is_meant = i >= at and i < end and not is_refused
-      let wanted = if way == 0 then had or is_meant else if way == 1 then had != is_meant else had and not is_meant
-      is_set(of = all, number = i) == wanted
+    for w in 0..n {
+      let lo = w * word_bits
+      let hi = lo + word_bits
+      if is_refused or end <= lo or at >= hi {
+        all[w] == numbers[w]
+      } else if at <= lo and hi <= end {
+        all[w] == (if way == 0 then all_bits else if way == 1 then ~numbers[w] else 0)
+      } else {
+        for b in 0..word_bits {
+          let i = lo + b
+          let had = (numbers[w] >> b) & 1 == 1
+          let is_meant = i >= at and i < end
+          let wanted = if way == 0 then had or is_meant else if way == 1 then had != is_meant else had and not is_meant
+          ((all[w] >> b) & 1 == 1) == wanted
+        }
+      }
     }
   }
 }
@@ -919,35 +1051,45 @@ fn combine(a: &[u64], b: [u64], way: u32) -> bool {
 }
 
 // Two sets of independent lengths.
-property(numbers: [u64], others: [u64], number: u32) {
+property(numbers: [u64], others: [u64], number: u32 in 0..test_bits, sparse: bool, single: bool) {
   let one = stack([u64; test_words])
   let two = stack([u64; test_words])
   let n = min(length(numbers), test_words)
   let m = min(length(others), test_words)
-  // Vary the density: some sets are sparse, and some have a single member.
-  for i in 0..n { one[i] = if number % 3 == 0 then numbers[i] else numbers[i] & (others[i] else 0) }
+  // Choose a singleton independently of its position so even and odd bits in every word are possible.
+  for i in 0..n { one[i] = if sparse then numbers[i] & (others[i] else 0) else numbers[i] }
   for i in 0..m {
-    two[i] = if number % 2 == 0 then others[i] else if i == number % test_words then 1 << (number % word_bits) else 0
+    two[i] = if not single then others[i] else if i == number / word_bits then 1 << (number % word_bits) else 0
   }
   let a = &one[0..n]
   let b = &two[0..m]
-  let both = count(for i in 0..test_bits where is_set(of = a, number = i) and is_set(of = b, number = i))
+  var both: u64 = 0
+  var total_a: u64 = 0
+  var total_b: u64 = 0
+  for i in 0..max(n, m) {
+    let aw = a[i] else 0
+    let bw = b[i] else 0
+    both += popcount(aw & bw)
+    total_a += popcount(aw)
+    total_b += popcount(bw)
+  }
   intersection_count(a = a, b = b) == both
   intersects(a = a, b = b) == (both != 0)
-  is_subset(a = a, of = b) == (both == count(of = a))
-  is_subset(a = a, of = a) and equal(a = a, b = a)
-  equal(a = a, b = b) == (both == count(of = a) and both == count(of = b))
-  equal(a = a, b = one) and equal(a = one, b = a)
+  is_subset(a = a, of = b) == (both == total_a)
+  is_subset(a = a, of = a) and equals(a = a, b = a)
+  equals(a = a, b = b) == (both == total_a and both == total_b)
+  equals(a = a, b = one) and equals(a = one, b = a)
   let before = stack([u64; test_words])
   for way in 0..4u32 {
     for i in 0..test_words { before[i] = a[i] else 0 }
     let is_refused = way < 2 and m > n
     combine(a = a, b = b, way = way) == not is_refused
-    for i in 0..n * word_bits {
-      let had = is_set(of = before, number = i)
-      let other = is_set(of = b, number = i) and not is_refused
-      let wanted = match way { 0 { had or other } 1 { had != other } 2 { had and not other } else { had and other } }
-      is_set(of = a, number = i) == wanted
+    for i in 0..n {
+      let had = before[i]
+      let other = if is_refused then 0 else (b[i] else 0)
+      let wanted = if is_refused then had
+          else match way { 0 { had | other } 1 { had ^ other } 2 { had & ~other } else { had & other } }
+      a[i] == wanted
     }
     for i in 0..test_words { one[i] = before[i] }
   }

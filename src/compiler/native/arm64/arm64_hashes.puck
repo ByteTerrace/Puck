@@ -32,7 +32,7 @@ const eor_r: u16 = row("eor Rd,Rn,Rm,Yh")
 const lsr: u32 = 1
 const ror: u32 = 3
 
-positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg() }
+positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg.absent }
 
 // Puts the four words of the operand [k] into the registers [to], by lane from the lowest.
 positional fn words(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, k: u32, to: [u32; 4]) {
@@ -41,7 +41,7 @@ positional fn words(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, k: u32, to:
 }
 
 positional fn give(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, v: u32) {
-  w.close_vector(s.code.defined(i)[0] else Lir.Arg(), v)
+  w.close_vector(s.code.defined(i)[0] else Lir.Arg.absent, v)
 }
 
 // Makes the result of the four registers [from], by lane.
@@ -151,7 +151,7 @@ positional fn schedule(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.
   } else if op == .sha_second {
     // The last two take the two that the first two made.
     for k in 0..4u32 {
-      sigma(&w, x13, if k < 2 then k + 6 else sat(k - 2), 17, 19, 10, lsr)
+      sigma(&w, x13, if k < 2 then k + 6 else (k - 2), 17, 19, 10, lsr)
       words_of(&w, add_r, k, k, x13)
     }
   } else if op == .sha1_msg1 {

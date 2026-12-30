@@ -1,0 +1,10 @@
+module Tails
+
+fn stuck(n: u32 in 0..=9) -> u32 bound n + 1 {  // says E004 "may leave the bound unchanged"
+  if n == 0 { return 0 }
+  return stuck(n = n)
+}
+
+fn spinning(n: u32) -> u32 {  // says E004 "Add `bound`"
+  return spinning(n = n)
+}

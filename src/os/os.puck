@@ -24,11 +24,13 @@ interface Os platform {
   /// (6022) for other failures. The caller calls [close] only after success.
   ///
   /// Windows and Linux also initialize gamepad input. Request a client area of [width] by [height] pixels. The system
-  /// may limit either dimension. Use [size] to track changes. Keep [title] within 255 UTF-8 bytes.
+  /// may limit either dimension. Use [client_size] to track changes. Keep [title] within 255 UTF-8 bytes. Pass a
+  /// `GamepadSources.Source` at [gamepads], which says which gamepads the window takes. The web implementation ignores
+  /// it, for the browser gives a page its gamepads.
   ///
   /// Set [shown] to `false` to render to a hidden window. Linux still shows it under gamescope, which needs a visible
   /// window to present frames. The web implementation ignores the requested size, title and visibility.
-  fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32
+  fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool, gamepads: ptr) -> u32
   /// Creates a Vulkan presentation surface for the open window, or returns `none` if creation fails or is unsupported.
   /// Pass a live Vulkan [instance] and the `vkGetInstanceProcAddr` pointer from [vulkan] as [gipa]. The caller owns the
   /// surface. Destroy its swapchains first, then call `vkDestroySurfaceKHR` before destroying the instance or closing
@@ -51,7 +53,7 @@ interface Os platform {
   fn retitle(host: Host, window: &[u8; 65536], title: [u8])
   /// Returns the last known client size as `(width, height)` in pixels. Check after [pump] for resizes. The web uses
   /// CSS pixels and returns `(0, 0)` until the first canvas size event. Headless always returns `(0, 0)`.
-  fn size(window: [u8; 65536]) -> u32x2
+  fn client_size(window: [u8; 65536]) -> u32x2
   /// Closes the native window and its input devices after rendering has stopped. Keep calling [pump] while waiting for
   /// the rendering threads to finish, since presenting a frame can depend on window messages. Release the graphics
   /// resources before calling [close]. The page keeps its canvas.

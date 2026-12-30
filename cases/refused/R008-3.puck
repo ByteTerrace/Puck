@@ -1,4 +1,3 @@
-// edits mend it
 module Lift
 state {
   height: fixed64 = 0
@@ -9,6 +8,6 @@ pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
     (corner(i) + (shown(offset), shown(height)), 0, 1)
   }
   fragment -> color0 { (0, 1, 1, 1) }
-  // says R008 placeholder
+  // says R008
   draw 0
 }

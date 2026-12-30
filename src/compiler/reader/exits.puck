@@ -1,13 +1,14 @@
 /// `return`, `break` and `continue`, and the line that no way leads to.
 ///
-/// A `return` with a value is read in two halves: [begins] says what the value is wanted as, and [gives] takes it.
-/// Each costs one step, and the look for a block around it one for each construct that is open.
+/// A `return` with a value is read in two halves: [begins] says what the value is wanted as, and [gives] takes it. Each
+/// costs one step, and the look for a block around it one for each construct that is open.
 module Exits
 import Core
 import Keeping
 import Launches
 import Modules
 import Testing
+import Turnings
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -30,6 +31,17 @@ export positional fn unreached(c: &Writing.Writer, node: u32) {
     node,
     "No path reaches this statement\nhelp: Remove it or move it before the exit.\nplaceholder: ",
     "",
+    "",
+  )
+}
+
+/// Tells that no number of lanes in [allowed], as the `where` says it, leads to [node].
+export positional fn unreached_by_lanes(c: &Writing.Writer, node: u32, allowed: [u8]) {
+  c.s.tell(
+    .A006,
+    node,
+    "No number of lanes that the `where` allows, `{a}`, reaches this\nhelp: Remove it, or allow that number of lanes.",
+    allowed,
     "",
   )
 }
@@ -62,7 +74,7 @@ export positional fn leave_loop(c: &Writing.Writer, node: u32, goes_on: bool) {
   if not goes_on {
     d.leave(one.step, [])
   } else if d.step(one.turn).op == .loop {
-    d.again(one.turn)
+    Turnings.next_turn(&c, one.turn)
   } else {
     // What counts the turns stands behind the body.
     d.leave(one.turn, [])
@@ -145,8 +157,7 @@ export positional fn tested(c: &Writing.Writer, node: u32, asked: u32) { Testing
 export positional fn gives(c: &Writing.Writer, node: u32, made: u32) {
   let d = &c.draft
   if not c.is_constant { Keeping.ends(&c, node) }
-  let is_script = not c.is_constant
-      and (c.s.m.functions.get(c.function) else Modules.Function()).role == .script
+  let is_script = not c.is_constant and (c.s.m.functions.get(c.function) else Modules.Function()).role == .script
   if made == nowhere {
     if not d.is_dead and not c.is_constant { c.s.missed(node) }
     d.is_dead = true

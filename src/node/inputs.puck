@@ -15,6 +15,8 @@ export const head: u64 = 9
 
 // Offset of the flags in a tick record, behind the tick.
 const flags_at: u64 = 8
+// Bytes of a new asker behind its row: the id of its world and its place.
+const asker_rest = 36
 
 /// Returns `true` if the tick of [record] failed when it was recorded, so that it is the last one.
 export fn has_failed(record: [u8]) -> bool {
@@ -98,7 +100,7 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
   for i in 0..Readers.half(r = &r) {
     let index = r.half()
     let asker = r.word()
-    r.skip(36)
+    r.skip(asker_rest)
     if r.cut { return .input_cut }
     let answer = &p.answers[index] else { return .absent }
     if asker >= answer.askers { return .absent }
@@ -164,20 +166,14 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   return if why == .none and length(r.rest) != 0 then .input_rest else why
 }
 
-// Zero-fills every seat region in [arena] according to [p], and the answers that the last tick saw (`spec/input.md` §5).
+// Zero-fills every seat region in [arena] according to [p], and takes away the answers that the last tick saw
+// (`spec/input.md` §5).
 fn neutral(p: &Plans.Plan, arena: &[u8]) {
   for seat in p.seats {
     let place = arena[seat.offset..seat.offset + seat.layout.bytes] else { return }
     Views.clear(of = place)
   }
-  let asks = p.asks
-  for i in 0..length(asks) {
-    for k in 0..asks[i].places {
-      let row = arena[asks[i].place_of(k)..] else { return }
-      let place = row[asks[i].answer_at..asks[i].answer_at + asks[i].answer.bytes] else { return }
-      Views.clear(of = place)
-    }
-  }
+  p.unanswer(arena)
 }
 
 // Opens [r] at the lists of a validated [input].
@@ -215,8 +211,7 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     let held = arena[port.offset..port.offset + 32] else { return }
     if held == world { continue }
     // Clear the record too, because it came from the world that the port was bound to.
-    let whole = arena[port.offset..port.value + port.bytes] else { return }
-    Views.clear(of = whole)
+    p.forget(i = index, state = arena)
     Views.copy(to = held, from = world) else { return }
   }
   for i in 0..Readers.half(r = &r) {
@@ -230,13 +225,14 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     Views.copy(to = place, from = r.string()) else { return }
   }
   for i in 0..Readers.half(r = &r) {
-    let port = &p.ports[r.half()] else { return }
+    let number = r.half()
+    let port = &p.ports[number] else { return }
     let tick = arena[port.offset + 32..] else { return }
     if length(tick) < 8 { return }
     store(u64, tick, r.long())
-    arena[port.tag] = 1 else { return }
-    let place = arena[port.value..] else { return }
-    Views.copy(to = place, from = r.long_text()) else { return }
+    // [check] has held the record against the port's layout ([Plans.takes]), as [Plans.receive] asks.
+    let why = p.receive(i = number, record = r.long_text(), state = arena)
+    if why != .none { return }
   }
   for i in 0..Readers.half(r = &r) {
     let answer = &p.answers[r.half()] else { return }
@@ -282,8 +278,8 @@ example {
 }
 
 /// Runs the functions that the questions of a validated [input] ask for, one after another in their order
-/// (`spec/input.md` §5). [room] holds one question at a time.
-export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
+/// (`spec/input.md` §5). [scratch] holds one question at a time.
+export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], scratch: &[u8]) {
   if length(p.answers) == 0 { return }
   let r = stack(Readers.Reader)
   open_lists(r = &r, input = input)
@@ -300,7 +296,7 @@ export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
       number = number,
       brings = brings,
       question = question,
-      room = room,
+      scratch = scratch,
       state = arena,
     )
   }
@@ -318,7 +314,7 @@ export fn replayed(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
   let r = stack(Readers.Reader)
   r.open(ticks)
   var t: u64 = 0
-  while length(r.rest) > 0 bound 4294967295 {
+  while length(r.rest) > 0 bound greatest(u32) {
     t += 1
     let own = stack(r)
     let found = Identities.next_tick(r = &r, t = t, to = &stack(Identities.Tick))

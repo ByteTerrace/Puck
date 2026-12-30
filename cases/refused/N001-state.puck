@@ -1,9 +1,8 @@
-// edits mend it
 module Main
 state { on: u32 = 0 }
-// says N001 suggestion "Take it as `&State`"
+// says N001 "`State` cannot be copied"
 fn put(own: State) { own.on = 1 }
 tick {
-  // says N001 suggestion "Leave out `state.`"
+  // says N001 suggestion "State fields need no prefix here"
   state.on = 1
 }

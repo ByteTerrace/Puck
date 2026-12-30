@@ -3,7 +3,7 @@ module Wrong
 import Memory
 struct Box { v: [u8] = "" }
 
-fn grown(from: &Memory.Source, had: &[Box], n: u32) -> &[Box] { return room([Box; n], &from, had) else [] }
+fn grown(from: &Memory.Source, had: &[Box], n: u32) -> &[Box] { return resize([Box; n], &from, had) else [] }
 
 fn f(from: &Memory.Source) -> &[Box] {
   let own = stack([u8; 8])

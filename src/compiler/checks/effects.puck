@@ -19,6 +19,7 @@ import Modules
 import Pir
 import Said
 import Supplies
+import Tailcalls
 import Types
 
 const nowhere: u32 = Core.nowhere
@@ -38,6 +39,8 @@ export enum Lack: u8 {
   long_table = 10
   memory = 11
   imported = 12
+  frame = 13
+  called_table = 14    /// A function that a processor can run too reads its tables out of memory, which no card has.
 }
 
 /// What is known of the functions of a module beside their effects.
@@ -104,7 +107,7 @@ positional fn of_step(step: Core.Step, in_table: bool) -> Pir.Effect {
         place_at, read, write {
       .sim
     }
-    room, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
+    alloc, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
     address { if step.number != 0 then .node else .sim }
     shade, sample, discard { .gpu }
     else { .pure }
@@ -133,6 +136,7 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
     reveal { return .reveals }
     deposit, gather { return .picks_bits }
     direction { return .unit_vector }
+    stack, stack_many, alloc { return .frame }
     table {
       // A table of a shader lies in its code.
       let array = types.row(types.row(step.type).is.of).is
@@ -151,9 +155,14 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
       let kind = types.row((b.values[v] else Core.Value()).type).is.kind
       return if maker.op == .multiply and Kinds.bytes(of = kind) == 16 then .long_product else .nothing
     }
-    rotate_left, rotate_right, swap_bytes, whole_root, count_ones, leading_zeros, trailing_zeros {
+    rotate_left, rotate_right, swap_bytes, count_ones, leading_zeros, trailing_zeros {
       let kind = types.row(step.type).is.kind
       return if kind == .u32 or kind == .u64 then .nothing else .integers
+    }
+    // A root of 128 bits is worked out from one of 64 and a quotient, which shaders have.
+    whole_root {
+      let kind = types.row(step.type).is.kind
+      return if kind == .u32 or kind == .u64 or kind == .u128 then .nothing else .integers
     }
     else { return .nothing }
   }
@@ -203,6 +212,7 @@ positional fn walk_one(
   var is_beyond = false
   var lack: Lack = .nothing
   var mark: u32 = 0
+  var reads_table: u32? = none
   let supply = stack(Supplies.Supply)
   supply.open(&from)
   let in_table: &[bool] = supply.zeros(length(body.values))
@@ -231,6 +241,7 @@ positional fn walk_one(
       effect = .node
     }
     if is_beyond_tests(step) { is_beyond = true }
+    if reads_table == none and (step.op == .table or step.op == .look_up) { reads_table = step.node }
     var why = lacking(&types, &body, step)
     for nth in 0..Callorder.runs(&types, &m, step) {
       let number = Callorder.run_by(&body, step, nth) else { continue }
@@ -241,16 +252,24 @@ positional fn walk_one(
       is_beyond = is_beyond or (e.beyond[number] else false)
       if why != .nothing { continue }
       why = e.lacks[number] else .nothing
-      if number == at {
-        why = .recursion
-      } else if why == .nothing and to.marks & .unshaded != .none {
-        why = .imported
-      }
+      // What calls itself is asked where its whole cycle was walked ([calls_within]).
+      if number != at and why == .nothing and to.marks & .unshaded != .none { why = .imported }
     }
     if why != .nothing and lack == .nothing {
       lack = why
       mark = step.node
     }
+  }
+  if let node = reads_table {
+    if lack == .nothing and f.role == .plain and not is_shaded {
+      lack = .called_table
+      mark = node
+    }
+  }
+  if f.is_endless {
+    is_endless = true
+    is_beyond = true
+    effect = .node
   }
   f.effect = effect
   if lack != .nothing { f.marks = f.marks | .unshaded }
@@ -259,6 +278,48 @@ positional fn walk_one(
   e.lacks[at] = lack else { return false }
   e.marks[at] = mark else { return false }
   e.beyond[at] = is_beyond else { return false }
+  return true
+}
+
+// Whether the functions of a cycle call each other, and whether such a call keeps its caller.
+struct Within { calls: bool = false keeps: bool = false }
+
+// Adds to [to] what the calls of the function [at] into its cycle [group] are. Returns `false` for want of memory.
+positional fn calls_within(
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  group: [u32],
+  from: &Memory.Source,
+  to: &Within,
+) -> bool {
+  let f = m.functions.get(at) else { return true }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return true }
+  let supply = stack(Supplies.Supply)
+  supply.open(&from)
+  let frame: &[bool] = supply.zeros(length(body.values))
+  if supply.short { return false }
+  var is_framed = false
+  for k in 0..length(body.steps) {
+    let step = body.step(wrap(k))
+    for nth in 0..Callorder.runs(&types, &m, step) {
+      let number = Callorder.run_by(&body, step, nth) else { continue }
+      if not any(for one in group { one == number }) { continue }
+      to.calls = true
+      // A function that is handed over is called by the one that gets it.
+      if step.op != .call or nth != 0 {
+        to.keeps = true
+        continue
+      }
+      if not is_framed {
+        Tailcalls.framed(&types, &body, frame)
+        is_framed = true
+      }
+      let due = (m.functions.get(number) else Modules.Function()).gives
+      if Tailcalls.keeps(&types, &body, wrap(u32(k)), due, f.gives, frame) != .nothing { to.keeps = true }
+    }
+  }
   return true
 }
 
@@ -308,14 +369,18 @@ export positional fn work(
       is_beyond = is_beyond or (e.beyond[k] else false)
       if lack == .nothing { lack = e.lacks[k] else .nothing }
     }
-    if length(group) < 2 { continue }
-    // Those that call each other are recursive, which no shader can be.
-    if lack == .nothing { lack = .recursion }
+    let within = stack(Within)
+    for k in group {
+      if Callorder.has_code(&m, k) and not calls_within(&types, &m, k, group, &from, &within) { return false }
+    }
+    if length(group) < 2 and not within.calls { continue }
+    // A shader takes a cycle whose calls are all tail calls, which becomes a loop, and no other.
+    if within.keeps and lack == .nothing { lack = .recursion }
     for k in group {
       if not Callorder.has_code(&m, k) { continue }
       if let f = &m.functions.used()[k] {
         f.effect = effect
-        f.marks = f.marks | .unshaded
+        if lack != .nothing { f.marks = f.marks | .unshaded }
       }
       e.shades[k] = is_shaded else { continue }
       e.endless[k] = is_endless else { continue }
@@ -380,6 +445,18 @@ positional fn simulation(
   let is_endless = e.endless[at] else false
   if is_endless {
     for part in f.node..max(f.node, tree.node(f.node).next) {
+      if tree.kind(part) == .Bound and tree.tokens.text(tree.node(part).first) == "unbounded" {
+        let clause = tree.span(part)
+        book.tell(
+          .E002,
+          clause.start,
+          clause.end,
+          "Calls in a simulation need a bound\nhelp: Set a limit on calls.\nplaceholder: bound 4096",
+          "",
+          "",
+        )
+        return
+      }
       if tree.kind(part) != .While or not is_unbounded(&tree, part) { continue }
       let span = tree.span(part)
       book.tell(
@@ -427,6 +504,8 @@ positional fn reason(lack: Lack) -> [u8] {
     reveals { "`reveal`" }
     picks_bits { "`deposit` or `extract`" }
     unit_vector { "`unit_vector`" }
+    frame { "memory of `stack`" }
+    called_table { "a constant table that a called function reads" }
     long_product { "`sat` on a product of 128 bits" }
     integers { "this integer operation" }
     recursion { "recursion" }
@@ -448,7 +527,7 @@ positional fn shader(e: &Effects, at: u32, f: Modules.Function, tree: &Grammar.T
   book.more(
     span.start,
     span.end,
-    if is_recursive then "\nhelp: Use a bounded loop instead of a recursive call.\nplaceholder: 0"
+    if is_recursive then "\nhelp: Make each call a tail call and state a `bound`, or use a loop.\nplaceholder: 0"
         else "\nhelp: Compute the value outside the shader.\nplaceholder: 0",
   )
 }
@@ -467,10 +546,10 @@ positional fn idle(m: &Modules.Module, tree: &Grammar.Tree, book: &Said.Book) {
     while at < end bound greatest(u32) {
       if at == node {
         // A script that starts itself again was started by somebody.
-        at = max(tree.node(node).next, sat(at + 1))
+        at = max(tree.node(node).next, (at + 1))
         continue
       }
-      if tree.kind(at) == .Invoke and tree.tokens.text(sat(tree.node(sat(at + 1)).end - 1)) == name {
+      if tree.kind(at) == .Invoke and tree.tokens.text(sat(tree.node((at + 1)).end - 1)) == name {
         is_started = true
         break
       }
@@ -484,7 +563,8 @@ positional fn idle(m: &Modules.Module, tree: &Grammar.Tree, book: &Said.Book) {
   }
 }
 
-// Tells `E010` for each function of [m] that does more than the interface that it implements declares for it.
+// Tells `E010` for each function of [m] that does more than the interface that it implements declares for it, and for
+// each that only a shader can run.
 positional fn beyond_interface(
   types: &Types.Table,
   m: &Modules.Module,
@@ -504,12 +584,24 @@ positional fn beyond_interface(
       // The interface may not have been worked over yet, and floating-point numbers of its signature are allowed.
       let most: Pir.Effect = if want.effect == .sim and takes_floats(&types, &there, want) then .present
           else want.effect
-      if u8(f.effect) & ~u8(most) == 0 { break }
+      if u8(f.effect) & ~u8(most) == 0 {
+        // A card alone runs it, and an image leaves such a function out, so it could not have its place among those of
+        // the interface.
+        if f.marks & .shades != .none {
+          let span = tree.span(f.node)
+          let say = "Function `{a}` needs a shader, which no interface allows\nnote: Only a card can run it."
+          book.tell(.E010, span.start, span.end, say, types.run(f.name), "")
+          let help = "\nhelp: Leave shader built-ins out, or export it from a module that implements no interface."
+          book.more(span.start, span.end, help)
+        }
+        break
+      }
       let what = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then "uses system services"
           else if u8(most) & u8(Pir.Effect.floats) == 0 then "uses floating-point numbers"
           else "accesses memory"
       // It is told at the header of the module, by its name, since the interface is what says the limit.
-      let first = tree.node(0).first
+      // An interface can stand in the file in front of that header.
+      let first = tree.node(tree.child(0, .Module)).first
       let name = tree.tokens.token(sat(first + (if tree.tokens.text(first) == "raw" then 2 else 1)))
       let say = "Function `{a}` {b}, which its interface does not allow"
       book.tell(.E010, name.start, name.end, say, types.run(f.name), what)

@@ -1,6 +1,6 @@
 /// What a field of a world holds after each tick of a run. The worlds are held before the first tick, and the console
 /// has them do one tick after another and reads the field behind each (`spec/console.md`). So the code that plays is
-/// that of any other run, which is much faster than what [Replays] can do, and the states and recordings are the same.
+/// that of any other run, which is much faster than what `Replays` can do, and the states and recordings are the same.
 ///
 /// The node ends with the last tick before anybody can read it. What the field holds then stands in the `state.txt` of
 /// the run. The module is raw because the run calls [begun] by its address.
@@ -121,7 +121,7 @@ positional fn look(t: &Times, m: &Shell.Shell, p: &Consoling.Place) -> bool {
     t.room.push(&t.sources, made)
     let _ = take(&t, &m, first)
     let own = &t.sources.used()[sat(t.sources.count - 1)] else { continue }
-    sat(bytes += length(held_by(own.changes.used(), own.changes.count)))
+    bytes += length(held_by(own.changes.used(), own.changes.count))
     if one.rate > rate {
       fastest = own.world
       rate = one.rate
@@ -214,8 +214,8 @@ export positional fn parted(a: [Change], b: [Change]) -> Parted {
     let next_a = (a[i] else Change(tick = greatest(u64))).tick
     let next_b = (b[j] else Change(tick = greatest(u64))).tick
     let tick = min(next_a, next_b)
-    if next_a == tick { sat(i += 1) }
-    if next_b == tick { sat(j += 1) }
+    if next_a == tick { i += 1 }
+    if next_b == tick { j += 1 }
     let one = held_by(a, i)
     let other = held_by(b, j)
     if one == other {

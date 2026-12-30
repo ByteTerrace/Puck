@@ -1,0 +1,39 @@
+// The block of a constant array ends with a view of its elements, such as that of an array that a function filled, also
+// out of order.
+module FilledArrays
+struct Pair { low: u8 = 0 high: u8 = 0 }
+fn fill(out: &[u32]) { for i in 0..length(out) { out[length(out) - 1 - i] = wrap(u32(i)) } }
+export const falling: [u32; 4] = {
+  let t = stack([u32; 4])
+  fill(out = t)
+  t
+}
+const long: [u32; 5000] = {
+  let t = stack([u32; 5000])
+  fill(out = t)
+  t
+}
+const grid: [[u8; 2]; 3] = {
+  let t = stack([[u8; 2]; 3])
+  for i in 0..3 {
+    for j in 0..2 { t[i][j] = wrap(u8(10 * i + j)) }
+  }
+  t
+}
+const pairs: [Pair; 2] = {
+  let t = stack([Pair; 2])
+  t[1] = Pair(low = 1, high = 2)
+  t
+}
+const chosen: [i64; 2] = {
+  var most: i64 = 0
+  for i in falling { most = max(most, i64(i)) }
+  if most > 2 { [-most, most] } else { [0, 0] }
+}
+example {
+  falling[0] == 3 and falling[3] == 0
+  long[0] == 4999 and long[4999] == 0
+  grid[2][1] == 21 and grid[0][1] == 1
+  pairs[1].high == 2 and pairs[0].low == 0
+  chosen[0] == -3 and chosen[1] == 3
+}

@@ -67,6 +67,14 @@ struct Block {
 
 // The most bytes that two states of a world show in a page.
 const most_shown: u64 = 4 << 20
+// The bytes that the window of the OS keeps ([Os]).
+const os_room = 65536
+// In nanoseconds: what [longest] says, and how long one [work] waits for a word.
+const pipelines_longest: u64 = 20000000000
+const work_wait: u64 = 1000000000
+const microsecond = 1000
+// The steps in which the time of a frame counts a tick.
+const tick_steps = 65536
 
 positional fn shown_at(b: &Block) -> ptr { return address(b) + size(Block) }
 
@@ -83,7 +91,7 @@ export fn target() -> u32 { return u32(FramePrograms.Target.web) }
 
 export fn room() -> u32 in 0..=1 << 30 { return size(Block) + most_shown }
 
-export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
+export fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool) -> u32 {
   let b = &Block(card)
   let all = host.sym(library = "page", symbol = "find")
   if all == null { return u32(Refusals.Why.no_web_gpu) }
@@ -110,13 +118,13 @@ export fn resized(card: ptr) { }
 export fn stop(card: ptr) { release(at = Block(card).page.release) }
 
 // The pipelines of a large program, which a browser makes one after the other.
-export fn longest() -> u64 { return 20000000000 }
+export fn longest() -> u64 { return pipelines_longest }
 
 // The page frees what the program had, once it has ended.
 export fn close(host: Host, card: ptr) -> bool { return true }
 
 export fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
-  let _ = host.wait(word = asks, expected = seen, timeout = 1000000000)
+  let _ = host.wait(word = asks, expected = seen, timeout = work_wait)
 }
 
 positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
@@ -211,7 +219,7 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
   let is_whole = copy.read == .whole
   let half = PresentBuffers.half_bytes(count = p.fields)
   let from = wrap(copy.tick << 16)
-  let alpha = u32(min(sat(at - from), 65536))
+  let alpha = u32(min(sat(at - from), tick_steps))
   var count: u32 in 0..=2 * FramePrograms.most_passes = 0
   // The kernels first, since every pass can read what they give.
   for kernels in stack([true, false]) {
@@ -273,7 +281,7 @@ export fn tell(host: Host, card: ptr, which: u32) {
   let b = &Block(card)
   let line = stack(Texts.Writer(to = stack([u8; 128])))
   line.write("the page: each frame written in ")
-  line.write_number(b.busy / max(b.counted, 1) / 1000)
+  line.write_number(b.busy / max(b.counted, 1) / microsecond)
   line.write(" us")
   say(host, line.shortened())
   b.counted = 0

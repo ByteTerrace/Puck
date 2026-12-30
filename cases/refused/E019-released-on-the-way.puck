@@ -9,7 +9,7 @@ fn number(b: &Arenas.Arena) -> u32 {
 }
 
 fn on_the_right(b: &Arenas.Arena) -> u32 {
-  let z = room([u32; 4], &b.source) else { return 0 }
+  let z = alloc([u32; 4], &b.source) else { return 0 }
   z[0] = number(b = &b)  // says E019
   return 1
 }
@@ -21,6 +21,6 @@ fn late(a: &Arenas.Arena, x: [u32]) -> u32 {
 fn hands_on(a: &Arenas.Arena, x: [u32]) -> u32 { return late(a = &a, x = x) }
 
 fn two_deep(b: &Arenas.Arena) -> u32 {
-  let z = room([u32; 4], &b.source) else { return 0 }
+  let z = alloc([u32; 4], &b.source) else { return 0 }
   return hands_on(a = &b, x = z)  // says E019
 }

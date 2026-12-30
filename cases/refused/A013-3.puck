@@ -8,6 +8,5 @@ script knock(at: u32 in 0..4) {
   let v = &items
   wait 1
   v[0] = 0
-  // says R001 placeholder
   stock -= 1
 }

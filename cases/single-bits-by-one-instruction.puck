@@ -1,0 +1,76 @@
+/// What works on single bits of a word, each by one instruction of the processor, beside the same worked out by a
+/// division. `puckc ask OneInstruction.<function> --code` shows what each is made of.
+// puckc check --passes
+// puckc ask OneInstruction.with_far --code prints "bts "
+// puckc ask OneInstruction.without_far --code prints "btr "
+// puckc ask OneInstruction.turned_far --code prints "btc "
+// puckc ask OneInstruction.has_far --code prints "bt "
+// puckc ask OneInstruction.has_low --code prints "test e"
+// puckc ask OneInstruction.has_bit --code prints "bt "
+// puckc ask OneInstruction.below --code prints "bzhi "
+// puckc ask OneInstruction.field --code prints "bextr "
+// puckc ask OneInstruction.except --code prints "andn "
+// puckc ask OneInstruction.without_lowest --code prints "blsr "
+// puckc ask OneInstruction.lowest --code prints "blsi "
+// puckc ask OneInstruction.up_to_lowest --code prints "blsmsk "
+module OneInstruction
+
+// Bit 40 and bit 63 of a word, which no number in an instruction holds.
+fn with_far(x: u64) -> u64 { return x | (1 << 40) }
+fn without_far(x: u64) -> u64 { return x & ~(1u64 << 40) }
+fn turned_far(x: u64) -> u64 { return x ^ (1 << 63) }
+fn has_far(x: u64) -> bool { return x & (1 << 40) != 0 }
+fn pick_far(x: u64, a: u64, b: u64) -> u64 { return if x & (1 << 63) == 0 then a else b }
+fn has_low(x: u64) -> bool { return x & (1 << 31) != 0 }
+fn shares(x: u64, y: u64) -> bool { return x & y != 0 }
+fn has_bit(x: u64, n: u32 in 0..64) -> bool { return (x >> n) & 1 == 1 }
+fn has_none(x: u64, n: u32 in 0..64) -> u64 { return if x & (1u64 << n) == 0 then 3 else 5 }
+
+fn below(x: u64, n: u32 in 0..64) -> u64 { return x & ((1u64 << n) - 1) }
+fn below_32(x: u32, n: u32 in 0..32) -> u32 { return x & ~(0xFFFFFFFFu32 << n) }
+fn ones(n: u32 in 0..64) -> u64 { return (1u64 << n) - 1 }
+fn field(x: u64) -> u64 { return (x >> 7) & 0x3FF }
+fn except(x: u64, y: u64) -> u64 { return x & ~y }
+fn without_lowest(x: u64) -> u64 { return x & wrap(x - 1) }
+fn lowest(x: u64) -> u64 { return x & wrap(0 - x) }
+fn up_to_lowest(x: u64) -> u64 { return x ^ wrap(x - 1) }
+
+example {
+  with_far(x = 1) == 0x10000000001
+      and without_far(x = 0x10000000001) == 1
+      and turned_far(x = 1) == 0x8000000000000001
+      and has_far(x = 0x10000000000)
+      and not has_far(x = 0xFF)
+      and pick_far(x = 1 << 63, a = 1, b = 2) == 2
+      and pick_far(x = 5, a = 1, b = 2) == 1
+      and has_low(x = 0x80000000)
+      and not has_low(x = 0x100000000)
+      and shares(x = 6, y = 4)
+      and not shares(x = 6, y = 1)
+      and has_bit(x = 4, n = 2)
+      and not has_bit(x = 4, n = 3)
+      and has_none(x = 4, n = 2) == 5
+      and has_none(x = 4, n = 63) == 3
+}
+
+example {
+  below(x = 0xFFFF, n = 4) == 15
+      and below(x = 0xFFFF, n = 0) == 0
+      and below_32(x = 0xFFFF, n = 31) == 0xFFFF
+      and ones(n = 63) == 0x7FFFFFFFFFFFFFFF
+      and field(x = 0x1FFFF) == 0x3FF
+      and field(x = 0x80) == 1
+      and except(x = 7, y = 2) == 5
+      and without_lowest(x = 12) == 8
+      and lowest(x = 12) == 4
+      and up_to_lowest(x = 12) == 7
+}
+
+property(x: u64, k: u32) {
+  let n = k % 64
+  let bit = 1u64 << n
+  has_bit(x = x, n = n) == (x / bit % 2 == 1)
+  below(x = x, n = n) == x % bit
+  ones(n = n) == bit - 1
+  field(x = x) == x / 128 % 1024
+}

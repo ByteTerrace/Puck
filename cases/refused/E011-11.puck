@@ -1,4 +1,3 @@
-// edits mend it
 raw module Wrong
 struct Level { rest: [u8] }
 struct Room { levels: &[Level] }

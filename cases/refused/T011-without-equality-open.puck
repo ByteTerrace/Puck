@@ -1,0 +1,48 @@
+module Queries
+export fn same(a: T, b: T) -> bool where T in any { return a == b }
+export fn code(a: T) -> u64 where T in any { return hash(a) }
+export fn relay(a: T) -> u64 where T in any { return code(a = a) }
+export struct Pair { left: A right: B } where A in any, B in any
+export fn nested(a: Pair(A, B)) -> u64 where A in any, B in any { return code(a = a) }
+
+module Uses
+import Lists
+import Maps
+import Queries
+import Rings
+import Sets
+struct Key without == { value: u32 }
+enum Result { empty some(Key) }
+
+// says T011 "Key"
+fn generic(a: Key, b: Key) -> bool { return Queries.same(a = a, b = b) }
+// says T011 "Key"
+fn indirect(a: Result) -> u64 { return Queries.relay(a = a) }
+// says T011 "Key"
+fn inside(a: Queries.Pair(u32, Key)) -> u64 { return Queries.nested(a = a) }
+
+fn apply(item: T, read: fn(a: T) -> u64) -> u64 where T in any { return read(a = item) }
+fn pass(item: T) -> u64 where T in any { return apply(item = item, read = Queries.code) }
+// says T011 "Key"
+fn handed(a: Key) -> u64 { return apply(item = a, read = Queries.code) }
+// says T011 "Key"
+fn forwarded(a: Key) -> u64 { return pass(item = a) }
+// says T011 "Key"
+const table: [fn(a: Key) -> u64; 1] = [Queries.code]
+// says T011 "Key"
+const entry: fn(a: Key) -> u64 = Queries.code
+
+example {
+  let k = Key(value = 1)
+  Queries.same(a = k, b = k)  // says T011 "Key"
+  let keys = stack(Maps.Map(Key, u32))
+  not keys.contains(k)  // says T011 "Key"
+  let map = stack(Maps.Map(u32, Key))
+  map.equals(&map)  // says T011 "Key" "equals"
+  let ring = stack(Rings.Ring(Key))
+  ring.equals(&ring)  // says T011 "Key" "equals"
+  let list = stack(Lists.List(Key))
+  list.equals(&list)  // says T011 "Key" "equals"
+  let set = stack(Sets.Set(Key))
+  set.equals(&set)  // says T011 "Key" "equals"
+}

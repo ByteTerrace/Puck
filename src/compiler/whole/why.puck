@@ -1,6 +1,7 @@
 /// `puckc why`: how a field of a world got its value, and why a world stopped. The ticks are played again in the
 /// interpreter, by the steps that the compiler makes of the sources ([Retracing]).
 raw module Why
+import CommandLines
 import Assembling
 import Blueprints
 import Checkouts
@@ -21,6 +22,7 @@ import PlanDigests
 import ReplayFiles
 import Retracing
 import Root
+import RunRecords
 import Saves
 import Sha256
 import Shell
@@ -45,7 +47,7 @@ struct Options {
   tape: [u8]
   world: [u8]
   out: [u8]
-  given: Lists.List(Shell.Path)      // The words that give data to a replay for people, for [Running.recorded].
+  given: Lists.List(Shell.Path)      // The words that give data to a replay for people.
 }
 
 // A world as it was composed: the program that has it, and its plan. It is large, and lies in the room of the command.
@@ -73,7 +75,7 @@ positional fn say(m: &Shell.Shell, parts: [[u8]]) {
 
 // Zeros for something that is too large for the stack.
 positional fn large(m: &Shell.Shell, bytes: u64) -> ptr {
-  let made: &[u64] = m.room.zeros(sat(bytes / 8 + 1))
+  let made: &[u64] = m.room.zeros((bytes / 8 + 1))
   return address(made)
 }
 
@@ -410,8 +412,6 @@ positional fn place_of(m: &Shell.Shell, one: Retracing.Site) -> [u8] {
   return m.room.joined([Paths.name_of(one.path), ":", m.room.decimal(one.line)])
 }
 
-positional fn is_seed(text: [u8]) -> bool { return CommandLine.is_seed(text) }
-
 positional fn find(m: &Shell.Shell, h: &Retracing.History, field: [u8], to: &Located.Found) -> bool {
   return Located.find(&m.room, &h.map, field, &to) or refuse(&m, [to.wrong])
 }
@@ -463,15 +463,20 @@ positional fn recorded(
     m.room.push(&words, Shell.Path(text = m.room.decimal(tick)))
   }
   let told = stack(Lists.List(u8))
-  let watcher = stack(Stores.Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = true))
+  let watcher = stack(Stores.Watcher(
+    given = null,
+    begun = null,
+    stopped = null,
+    ended = null,
+    seconds = 0,
+    quiet = true,
+  ))
   let _ = Performing.play_watched(&m, words.used(), &told, address(watcher))
   let lines = stack(Texts.Cursor(rest = told.used()))
   while length(lines.rest) > 0 bound greatest(u32) {
-    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
-    if line.read_part(' ') != "recorded" { continue }
-    let of = line.read_part(' ')
-    if family != "" and of != family { continue }
-    return m.read(line.rest) else ""
+    let record = RunRecords.read(lines.read_part('\n')) else { continue }
+    if record.kind != .recorded or (family != "" and record.world != family) { continue }
+    return m.read(record.file) else ""
   }
   let _ = Checkouts.refuse(first = "the replay `", second = file, third = "` gave no ticks of that world")
   return ""
@@ -602,10 +607,10 @@ positional fn compare(
   identity: &Identities.Identity,
   tape: [u8],
 ) -> bool {
-  if o.comparison == CommandLine.opt_compare_run.word {
+  if o.comparison == CommandLine.opt_compare_run.name {
     return compare_save(&m, &o, &p, &h)
   }
-  let by_seed = o.comparison == CommandLine.opt_compare_seed.word
+  let by_seed = o.comparison == CommandLine.opt_compare_seed.name
   if by_seed and tape != "" { return refuse(&m, ["A replay fixes the seed. Give edited sources to --compare-path."]) }
   let other = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
   let own = &Identities.Identity(large(&m, size(Identities.Identity)))
@@ -817,13 +822,11 @@ positional fn open_recording(m: &Shell.Shell, p: &Program, out: [u8], id: [u8], 
   let at = stack(Shell.Path)
   let tape = recording_in(&m, &p, out, id, &at)
   if not Identities.is_replay(bytes = tape) {
-    let log = m.read(m.room.joined([store_of(&m, &p, out), "/log.txt"])) else ""
     return refuse(
       &m,
       [
         "`", out, "` has no recording of ", p.plan.family, " ", id,
-        ". Make the run with --record to be told the first tick at which they differ. If it was, its log ",
-        if Saves.is_full(log) then "is full, and may lack the line." else "says why."
+        ". Make the run with --record to be told the first tick at which they differ. If it was, its log says why."
       ],
     )
   }
@@ -876,8 +879,8 @@ positional fn stopped_at(m: &Shell.Shell, h: &Retracing.History, path: [u8]) -> 
 
 // ---- A world that stopped
 
-// What a node logs of a world that stopped: the last whole tick, the beginnings of its id and of its plan, why the next
-// tick failed, and the digest of the input of that, if it was stored.
+// What a node records of a world that stopped: the last whole tick, the beginnings of its id and of its plan, why the
+// next tick failed, and the digest of the input of that, if it was stored.
 struct Stopped { world: [u8] id: [u8] tick: u64 plan: [u8] cause: [u8] input: [u8] }
 
 positional fn is_hex(text: [u8], digits: u64) -> bool {
@@ -886,15 +889,15 @@ positional fn is_hex(text: [u8], digits: u64) -> bool {
 
 const input_front: [u8] = "; its input is "
 
-// Reads a line of the log. Returns `false` if it tells of nothing that stopped.
+// Reads a line of the records of a store. Returns `false` if it tells of nothing that stopped.
 positional fn read_stop(line: [u8], to: &Stopped) -> bool {
-  let r = stack(Texts.Cursor(rest = line))
-  if not r.consume_prefix("world ") { return false }
-  to.world = r.read_until(' ') else { return false }
-  to.id = r.read_until(':') else { return false }
-  if not is_hex(to.id, 8) or not r.consume_prefix(" stopped after tick ") { return false }
-  to.tick = Texts.parse_u64(text = r.read_until(':') else "") else { return false }
-  if not r.consume_prefix(" tick ") { return false }
+  let record = RunRecords.read_logged(line) else { return false }
+  if record.kind != .stopped { return false }
+  to.world = record.world
+  to.id = record.id[0..8] else { return false }
+  to.tick = record.tick
+  let r = stack(Texts.Cursor(rest = record.why))
+  if not r.consume_prefix("tick ") { return false }
   let _ = r.read_until(' ') else { return false }
   if not r.consume_prefix("of plan ") { return false }
   to.plan = r.read_until(' ') else { return false }
@@ -904,20 +907,36 @@ positional fn read_stop(line: [u8], to: &Stopped) -> bool {
     to.cause = to.cause[0..sat(length(to.cause) - 1)] else ""
   }
   let tail = sat(length(to.cause) - (length(input_front) + 64))
-  if (to.cause[tail..sat(tail + length(input_front))] else "") == input_front {
-    to.input = to.cause[sat(tail + length(input_front))..] else ""
+  if (to.cause[tail..(tail + length(input_front))] else "") == input_front {
+    to.input = to.cause[(tail + length(input_front))..] else ""
     to.cause = to.cause[0..tail] else ""
   }
   return true
 }
 
-// Of the text of a fault in the code of a program: the function, and what it draws from, or nothing for a loop.
-struct Fault { is_known: bool name: [u8] source: [u8] whole: [u8] }
+example {
+  let line: [u8] = "puck.record.v1 stopped a 0123456701234567012345670123456701234567012345670123456701234567 5 tick 6 of plan 1f2e3d4c failed: x; its input is 0123456701234567012345670123456701234567012345670123456701234567 ."
+  let stop = stack(Stopped)
+  read_stop(line, &stop) and stop.world == "a" and stop.id == "01234567" and stop.tick == 5 and stop.plan == "1f2e3d4c"
+  stop.cause == "x" and length(stop.input) == 64
+  // The words for people tell it nothing.
+  not read_stop("world a 01234567: stopped after tick 5: tick 6 of plan 1f2e3d4c failed: x", &stop)
+}
+
+// Of the text of a fault in the code of a program: the function, and what it draws from, or nothing for a loop. A
+// `fault` of the source says all in [whole].
+struct Fault { is_known: bool says: bool name: [u8] source: [u8] whole: [u8] }
 
 positional fn read_fault(cause: [u8]) -> Fault {
   let made = stack(Fault)
   let r = stack(Texts.Cursor(rest = cause))
   made.name = r.read_until(' ') else { return made }
+  if r.consume_prefix("faults: ") {
+    made.says = true
+    let end = if (cause[sat(length(cause) - 1)..] else "") == " " then sat(length(cause) - 1) else length(cause)
+    made.whole = cause[0..end] else ""
+    return made
+  }
   let is_loop = r.consume_prefix("loop ")
   if not is_loop and not r.consume_prefix("draws ") { return made }
   let word = r.read_until(' ') else { return made }
@@ -933,6 +952,7 @@ const image_front: [u8] = ", at byte "
 // What an author would be told of [cause].
 positional fn what(m: &Shell.Shell, cause: [u8]) -> [u8] {
   let fault = read_fault(cause)
+  if fault.says { return fault.whole }
   if fault.is_known {
     if fault.source == "" {
       return m.room.joined(["a loop in `", fault.name, "` needs more iterations than its `bound` allows"])
@@ -1056,12 +1076,12 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
         ],
       )
     }
-    if h.play_to(sat(count - 1)) != .on { return stopped_at(&m, &h, path) }
+    if h.play_to((count - 1)) != .on { return stopped_at(&m, &h, path) }
     let fault = h.cause_of_next()
     let stop = Stopped(
       world = p.plan.family,
       id = "",
-      tick = sat(count - 1),
+      tick = (count - 1),
       plan = "",
       cause = if fault == "" then "it completes here" else fault,
       input = "",
@@ -1072,10 +1092,10 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   }
   if not choose(&m, &p, o.world) { return false }
   let root = store_of(&m, &p, o.out)
-  let log = m.read(m.room.joined([root, "/log.txt"])) else {
+  if not Saves.is_store(&m, root) {
     return refuse(&m, ["There is no run in `", root, "`. Give the directory of the run with --out."])
   }
-  let rest = stack(Texts.Cursor(rest = Saves.last_run(log)))
+  let rest = stack(Texts.Cursor(rest = Saves.records_of(&m, root)))
   let stop = stack(Stopped)
   var is_there = false
   while rest.rest != "" bound nowhere {
@@ -1116,54 +1136,30 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
 const example_text: [u8] = "give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --seed 1234`. To ask why a world stopped, give only its path."
 
 /// `puckc why`.
-export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn why(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let o = stack(Options)
   o.out = "out"
   let paths = stack(Lists.List(Shell.Path))
-  var at: u64 = 0
-  while at < length(words) bound 4096 {
-    let word = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if word == CommandLine.opt_deeper.word {
-      o.deeper = true
-      continue
+  Checkouts.put_operands(&m, &typed, 0, &paths)
+  o.deeper = CommandLines.given(&typed, CommandLine.opt_deeper)
+  o.tick = CommandLines.number(&typed, CommandLine.opt_tick) else 0
+  if let seed = CommandLines.value(&typed, CommandLine.opt_seed) { o.seed = seed }
+  if let tape = CommandLines.value(&typed, CommandLine.opt_replay) { o.tape = tape }
+  if let world = CommandLines.value(&typed, CommandLine.opt_world) { o.world = world }
+  if let out = CommandLines.value(&typed, CommandLine.opt_out) { o.out = out }
+  for one in stack([CommandLine.opt_compare_seed, CommandLine.opt_compare_path, CommandLine.opt_compare_run]) {
+    if let against = CommandLines.value(&typed, one) {
+      o.comparison = one.name
+      o.against = against
     }
-    if (word[0..2] else "") != "--" {
-      m.room.push(&paths, Shell.Path(text = word))
-      continue
-    }
-    at = sat(at + 1)
-    if word == CommandLine.opt_tick.word {
-      o.tick = Texts.parse_u64(text = next) else 0
-      if o.tick == 0 {
-        let _ = refuse(&m, ["--tick requires a positive integer"])
-        return CommandLine.invalid
-      }
-    } else if word == CommandLine.opt_seed.word {
-      if not is_seed(next) {
-        let _ = refuse(&m, ["--seed requires 1 to 32 hexadecimal digits (0-9, a-f)"])
-        return CommandLine.invalid
-      }
-      o.seed = next
-    } else if word == CommandLine.opt_compare_seed.word
-        or word == CommandLine.opt_compare_path.word
-        or word == CommandLine.opt_compare_run.word {
-      o.comparison = word
-      o.against = next
-    } else if word == CommandLine.opt_replay.word and next != "" {
-      o.tape = next
-    } else if word == CommandLine.opt_world.word and next != "" {
-      o.world = next
-    } else if word == CommandLine.opt_out.word and next != "" {
-      o.out = next
-    } else if (word == CommandLine.opt_data.word or word == CommandLine.opt_text.word) and next != "" {
-      m.room.push(&o.given, Shell.Path(text = word))
-      m.room.push(&o.given, Shell.Path(text = next))
-    } else {
-      let _ = refuse(&m, ["unknown or incomplete option `", word, "` for `why`"])
-      return CommandLine.invalid
-    }
+  }
+  // The inputs of a replay for people, in the order of the words.
+  let at = stack([0u64])
+  let input = stack(CommandLines.Item)
+  while CommandLines.item(&typed, &at, &input) bound greatest(u32) {
+    if input.name != CommandLine.opt_data.name and input.name != CommandLine.opt_text.name { continue }
+    m.room.push(&o.given, Shell.Path(text = m.room.copy(input.name)))
+    m.room.push(&o.given, Shell.Path(text = m.room.copy(input.value)))
   }
   let is_stop = paths.count == 1 and o.tick == 0 and o.seed == "" and o.against == "" and not o.deeper
   // Two saves need no tick, and two histories no field.
@@ -1171,10 +1167,6 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let is_all = paths.count == 1 and o.against != "" and (o.tick != 0 or o.tape != "")
   if not is_stop and not is_saves and not is_all and (paths.count != 2 or o.tick == 0) {
     let _ = refuse(&m, [example_text])
-    return CommandLine.invalid
-  }
-  if o.given.count != 0 and o.tape == "" {
-    let _ = refuse(&m, ["--data and --text go with a --replay for people, which is played with them"])
     return CommandLine.invalid
   }
   let path = (paths.get(0) else Shell.Path()).text

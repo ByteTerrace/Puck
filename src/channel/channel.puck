@@ -1,5 +1,5 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, Children, Console, ContentStore, Cpu, Disk, DurableFiles, Environment, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Processes, Program, Publishing, ReachableSaves, Release, Services, Serving, Signing, Startup, StoreLocks, StorePaths, Streams, Threads, TickEnvs
+raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, Children, CodeSigning, Console, ContentStore, Cpu, Disk, DurableFiles, Environment, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Processes, Program, Publishing, ReachableSaves, Release, Services, Serving, Startup, StoreLocks, StorePaths, Streams, Threads, TickEnvs
 import ChannelDownloads
 import Console
 import ContentStore
@@ -23,13 +23,16 @@ import Refusals
 import Release
 import Serving
 import Sha256
-import Signing
+import CodeSigning
 import StorePaths
 import SystemErrors
 import Texts
 import Views
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 28) }
+// Stack bytes of the thread that runs a command.
+const command_stack = 1 << 28
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = command_stack) }
 
 const usage: [[u8]] = [
   "puck-channel serve <store> <root-public-key> [<ip:port>]",
@@ -282,14 +285,14 @@ positional fn sign_input(m: &Program.Program, kind: [u8], secret_path: [u8], bod
 }
 
 positional fn sign_programs(m: &Program.Program, settings_path: [u8], programs: [Environment.Argument]) -> u32 {
-  let settings = stack(Signing.Settings)
-  if not Signing.read(&m, settings_path, &settings) { return 1 }
+  let settings = stack(CodeSigning.Settings)
+  if not CodeSigning.read(&m, settings_path, &settings) { return 1 }
   let why = stack(SystemErrors.Failure)
   for one in programs {
     let program = read(&m, one.text, &why) else { return cannot(&m, "read", one.text, &why) }
     if not Publishing.may_release(&m, "win", program) { return 1 }
     let bare = Publishing.stamped(&m, program, "", "") else { return 1 }
-    let signed = Signing.sign(&m, Paths.name_of(one.text), bare, &settings) else { return 1 }
+    let signed = CodeSigning.sign(&m, Paths.name_of(one.text), bare, &settings) else { return 1 }
     // It keeps the rights that it had.
     if not FileSystem.write(one.text, signed, .stored, FileSystem.How(), &why) {
       return cannot(&m, "write", one.text, &why)
@@ -403,13 +406,17 @@ positional fn need(m: &Program.Program, to: &Lists.List(Needed), who: [u8], name
 
 // Whom a layout is for. Nothing else is for all processors.
 const for_all: [u8] = "all"
+// Added to a code below 100, it gives a text whose last two bytes are the code with its leading zero.
+const two_digits = 100
+// Bytes for the text of a refusal.
+const why_room = 512
 
 // Whether the layout [name] is as the compiler writes it. Else says what is wrong.
 positional fn is_canonical(m: &Program.Program, name: [u8], bytes: [u8]) -> bool {
   let mark = m.arena.mark()
   let fault = LayoutWriter.reread(bytes, &m.room.from)
   if fault != .none {
-    let number = m.room.decimal(100 + u64(u32(fault)))
+    let number = m.room.decimal(two_digits + u64(u32(fault)))
     let front = if fault == .room then "no memory to check" else m.room.joined(["LAY", (number[1..] else "")])
     let _ = refuse(m.room.joined([front, " the layout `"]), name, "` is not as the compiler writes it")
   }
@@ -474,7 +481,7 @@ positional fn collect_for(
     target = u32(target),
   )
   if why != .none {
-    let w = stack(Texts.Writer(to = stack([u8; 512])))
+    let w = stack(Texts.Writer(to = stack([u8; why_room])))
     Refusals.explain(w = &w, why = why)
     let _ = refuse(w.shortened(), "", "")
     return false
@@ -563,7 +570,7 @@ positional fn release(m: &Program.Program, words: [Environment.Argument]) -> u32
     }
     let front = "signing="
     if (word.text[0..length(front)] else "") == front {
-      if not Signing.read(&m, word.text[length(front)..] else "", &stamping.by) { return 1 }
+      if not CodeSigning.read(&m, word.text[length(front)..] else "", &stamping.by) { return 1 }
       stamping.signs = true
       continue
     }

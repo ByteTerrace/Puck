@@ -1,0 +1,53 @@
+/// A function takes a block and gives it back where another function refuses it. That one stores it only where it says
+/// so, also where it asks two functions with `or` or `and`, so the free releases nothing that the struct shows. The
+/// other side is `cases/refused/E019-freed-on-a-failing-way.puck`.
+module FreedOnAFailingWay
+import Arenas
+import Growable
+import Memory
+
+struct Desk { first: [u32] second: [u32] n: u32 }
+
+fn put_first(d: &Desk, block: [u32]) -> bool {
+  if d.n != 0 { return false }
+  d.first = block
+  d.n = 1
+  return true
+}
+fn put_second(d: &Desk, block: [u32]) -> bool {
+  if d.n != 1 { return false }
+  d.second = block
+  d.n = 2
+  return true
+}
+fn put_either(d: &Desk, block: [u32]) -> bool {
+  return put_first(d = &d, block = block) or put_second(d = &d, block = block)
+}
+fn put_wanted(d: &Desk, block: [u32], wanted: bool) -> bool { return wanted and put_either(d = &d, block = block) }
+
+fn taken(d: &Desk, from: &Memory.Source) -> bool {
+  let own = alloc([u32; 4], &from) else { return false }
+  own[0] = d.n
+  if not put_wanted(d = &d, block = own, wanted = true) {
+    Growable.free_block(block = own, from = &from)
+    return false
+  }
+  return true
+}
+
+fn reads(a: &Arenas.Arena, d: &Desk) -> u32 {
+  let _ = taken(d = &d, from = &a.source)
+  let _ = taken(d = &d, from = &a.source)
+  let _ = taken(d = &d, from = &a.source)
+  return wrap((d.first[0] else 7) * 10 + (d.second[0] else 7))
+}
+
+// The third block goes back to the arena.
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let d = stack(Desk)
+  reads(a = &a, d = &d) == 1
+  a.in_use() == 32
+}

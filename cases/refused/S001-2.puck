@@ -1,5 +1,5 @@
 // edits mend it
 module Lift
 state {
-  // says S001 placeholder
+  // says S001 fix
   offset fixed64 = 0.1

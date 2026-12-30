@@ -1,6 +1,6 @@
 /// The door to the processor for `check`, which runs code that the compiler has just made in this very process
-/// ([Hosting.Host]). Each call is one of [Faults], so a fault ends the call and not `puckc`. The code runs on a stack of
-/// its own, and another thread ends a call that does not end by itself.
+/// ([Hosting.Host]). Each call is one of [Faults], so a fault ends the call and not `puckc`. The code runs on a stack
+/// of its own, and another thread ends a call that does not end by itself.
 ///
 ///     let host = stack(Hosting.Host)
 ///     if Trapping.open(&host) { .. }
@@ -10,16 +10,22 @@
 raw module Trapping
 import Bytes
 import Cpu
+import Effort
 import Faults
 import Hosting
 import Os
 import Texts
 
-// How often the thread that looks does so, and for how many times one call may be there before it is ended. It counts
-// its looks and asks no clock, so a computer that slept has not used up the time.
+// How often the thread that looks does so, in milliseconds. A call, or one turn of a call that counts them
+// ([Hosting.Ended.turn]), may be there for so many looks as the seconds of the call ([Hosting.Ended.seconds]) hold. It
+// counts its looks and asks no clock, so a computer that slept has not used up the time.
 const each_look: u32 = 250
-const most_seconds: u32 = 10
-const most_looks: u32 = most_seconds * 1000 / each_look
+/// How long all calls of a block may take together ([Hosting.Ended.block]). Of the blocks that are right those of
+/// `worlds/court` take longest: on an i5-8400 none took more than a minute as native code, and none more than three as
+/// WebAssembly. This is ten times that, for a slower machine that has other work beside it. It holds whatever the
+/// seconds of a call are, so a call that may take longer is ended by this one.
+export const most_block_seconds: u32 = 1800
+const most_block_looks: u32 = most_block_seconds * 1000 / each_look
 const no_event: u64 = greatest(u64)
 
 const page: u64 = 4096
@@ -30,6 +36,8 @@ const behind_stack: u64 = 65536
 // What an instruction that runs alone takes of the stack beside: the system tells of each there.
 const step_stack: u64 = 65536
 const space_bytes: u64 = most_stack + 2 * behind_stack
+/// The most that a call can take of a stack of its own.
+export const most_needed: u64 = most_stack - 2 * page
 // The stack that the handlers of the calling thread have.
 const handler_stack: u64 = 65536
 /// How many threads can call at a time: a seat is also the place of its calls among those of [Faults].
@@ -41,6 +49,8 @@ struct Root {
   // What [Faults.watch] reads: while it is 0 a call is behind all others, so that [Os.stop] may end it.
   event: u64
   states: ptr          // The [State] of each seat.
+  // 1 while the other thread goes over the seats, and may read a turn in a copy of a program.
+  looking: u32
 }
 cell root
 
@@ -52,10 +62,23 @@ struct State {
   handlers: ptr
   space: ptr           // The addresses for the stack of the calls, or null before the first of them,
   laid: u64            // and how many bytes of these are that stack now, up to [behind_stack] before their end.
-  // What the other thread saw when it looked last, and how often.
+  // What the other thread saw when it looked last, and how often,
   seen: u32
   looks: u32
+  most: u32            // and how often it may see the call, or its turn, before it ends the call.
+  turn: ptr            // Where the call counts its turns, or null,
+  seen_turn: u64       // and the turn that the other thread saw.
+  entered: u32         // How often a thread entered the seat.
+  block: u64           // The block of the call and that number, or 0,
+  seen_block: u64      // what the other thread saw of it, and how often it looked at a call of that block.
+  block_looks: u32
+  is_overdue: u32      // Whether the other thread ended the call for the time of its block.
 }
+
+// How many looks a call of [seconds] seconds may be there for.
+positional fn looks_of(seconds: u32 in 1..=Effort.most_test_seconds) -> u32 { return seconds * 1000 / each_look }
+
+example { looks_of(Effort.usual_test_seconds) == 40 and looks_of(1) == 4 }
 
 // Where the [State] of the seat [seat] lies.
 positional fn state_at(seat: u32) -> ptr { return Root(address(root)).states + u64(min(seat, seats - 1)) * size(State) }
@@ -122,10 +145,11 @@ export const answers: u32 = 2 + 4 * asked_leaves + 2
 const asked_leaves: u32 = 5
 
 /// All of the processor and the system that a block can hang on, for who keeps what came of one: whether code runs here
-/// at all, and what the processor answers to code that asks which it is.
-export positional fn words(host: &Hosting.Host, to: &[u32; answers]) {
+/// at all, what the processor answers to code that asks which it is, and whether it is taken for the [least] one
+/// (`--processor`).
+export positional fn words(host: &Hosting.Host, least: bool, to: &[u32; answers]) {
   to[0] = if Hosting.is_there(host) then 1 else 0
-  to[1] = if host.windows then 1 else 0
+  to[1] = (if host.windows then 1 else 0) | (if least then 2 else 0)
   if not Cpu.is_there() { return }
   let first = cpuid(leaf = 0, subleaf = 0)
   var one = cpuid(leaf = 1, subleaf = 0)
@@ -157,11 +181,16 @@ fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   return at
 }
 
-fn release(copy: ptr) { Os.release(at = copy) }
+// No call runs in [copy] any more, but the other thread may still read a turn there.
+fn release(copy: ptr) {
+  while atomic_add(u32, address(Root(address(root)).looking), 0) != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
+  Os.release(at = copy)
+}
 
 // The calling thread hears faults on a stack of its own, if the system has that.
 fn enter(seat: u32) {
   let s = &State(state_at(seat))
+  s.entered = max(wrap(s.entered + 1), 1)
   if s.handlers == null { s.handlers = Os.reserve(bytes = handler_stack) }
   if s.handlers != null { let _ = Os.hear_on(at = s.handlers, bytes = handler_stack) }
 }
@@ -169,7 +198,7 @@ fn enter(seat: u32) {
 // Has the calls have a stack of [needed] bytes, all zeros, and a page more. Nobody can reach what lies behind it or
 // below it. Where the system gives none the calls run on the stack of the thread.
 positional fn lay_stack(s: &State, needed: u64) {
-  if Os.system == "web" or needed == 0 or needed > most_stack - 2 * page { return }
+  if Os.system == "web" or needed == 0 or needed > most_needed { return }
   if s.space == null { s.space = Os.reserve_space(bytes = space_bytes) }
   if s.space == null { return }
   let high = s.space + (space_bytes - behind_stack)
@@ -192,14 +221,23 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let needed = if to.steps == 0 or to.stack == 0 then to.stack else sat(to.stack + step_stack)
   if to.is_first or needed >= s.laid { lay_stack(&s, needed) }
   to.is_first = false
+  let seconds = clamp(to.seconds, 1, Effort.most_test_seconds)
+  atomic_exchange(u32, address(s.most), looks_of(seconds))
   let high = if s.laid == 0 then 0 else (u64(s.space) + (space_bytes - behind_stack) else 0)
   let low = sat(high - s.laid)
   // The other thread may end the call after the one that it meant. That is then made again.
   for _ in 0..100 {
     let number = max(wrap(s.number + 1), 1)
+    s.turn = to.turn
+    s.block = if to.block == 0 then 0 else (u64(s.entered) << 32) | u64(to.block)
+    s.is_overdue = 0
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
     let is_stepped = to.steps != 0 and Faults.step(place = seat, count = to.steps)
+    // What runs alone is written down, where somebody gave room for it: [Hosting.Ended.records] holds as many
+    // instructions as [Hosting.Ended.steps] says.
+    let tape = stack(Faults.Recorded(to = to.records, capacity = to.steps, count = 0))
+    if is_stepped and to.records != null { Faults.record(place = seat, into = address(tape)) }
     let made: u32? = Faults.run_trial(
       place = seat,
       thread = Os.thread_id(),
@@ -210,6 +248,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       high = high,
     )
     atomic_exchange(u32, address(s.busy), 0)
+    to.recorded = tape.count
     let fault = &Faults.Call(Faults.last(place = seat))
     to.is_cut = is_stepped and made != none and fault.left == 0
     if let there = made { return there }
@@ -218,10 +257,11 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
         Os.sleep_ms(milliseconds = 1)
         continue
       }
-      to.way = .endless
+      let is_overdue = s.is_overdue != 0
+      to.way = if is_overdue then .overdue else .endless
       let w = stack(Texts.Writer(to = to.text))
       w.write("execution exceeded ")
-      w.write_number(most_seconds)
+      w.write_number(if is_overdue then most_block_seconds else seconds)
       w.write(" seconds")
       to.count = wrap(u32(length(w.shortened())))
       return 0
@@ -234,6 +274,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       to.is_first = true
     } else {
       Faults.describe(w = &w, fault = &fault)
+      if fault.cause == .memory { to.address = u64(fault.address) }
     }
     to.count = wrap(u32(length(w.shortened())))
     return 0
@@ -251,20 +292,68 @@ fn look(given: ptr) -> u32 {
 }
 
 fn look_at() {
+  let looking = address(Root(address(root)).looking)
+  atomic_exchange(u32, looking, 1)
   for seat in 0..seats { look_at_seat(seat) }
+  atomic_exchange(u32, looking, 0)
+}
+
+// What ends a call.
+enum Late: u8 { no = 0 turn = 1 block = 2 }
+
+// Counts a look at the call [number] of [block] that still runs and is in its turn [turn], and says what has taken too
+// long.
+positional fn late(s: &State, number: u32, block: u64, turn: u64) -> Late {
+  if block != s.seen_block { s.block_looks = 0 }
+  s.seen_block = block
+  s.block_looks = sat(s.block_looks + 1)
+  let is_here = number == s.seen and turn == s.seen_turn
+  s.seen = number
+  s.seen_turn = turn
+  s.looks = if is_here then sat(s.looks + 1) else 0
+  if s.looks >= s.most { return .turn }
+  return if block != 0 and s.block_looks >= most_block_looks then .block else .no
+}
+
+// A call may take longer than one turn may, but no turn longer than that.
+example {
+  let s = stack(State)
+  let looks = looks_of(Effort.usual_test_seconds)
+  s.most = looks
+  for turn in 1..=3u64 {
+    for _ in 0..looks { s.late(1, 0, turn) == .no }
+  }
+  s.late(1, 0, 3) == .turn
+  // Another call has its own time.
+  s.late(2, 0, 3) == .no
+}
+
+// All calls of a block have a time together, however short each of them is. The next block has its own, and a call by
+// itself has none.
+example {
+  let s = stack(State)
+  s.most = looks_of(Effort.usual_test_seconds)
+  for k in 1..most_block_looks { s.late(k, 7, 0) == .no }
+  s.late(most_block_looks, 7, 0) == .block
+  s.late(most_block_looks + 1, 8, 0) == .no
+  for k in 1..=2 * most_block_looks { s.late(k, 0, 0) == .no }
 }
 
 positional fn look_at_seat(seat: u32) {
   let r = &Root(address(root))
   let s = &State(state_at(seat))
   let number = atomic_add(u32, address(s.number), 0)
-  if number != s.seen or atomic_add(u32, address(s.busy), 0) == 0 {
+  if atomic_add(u32, address(s.busy), 0) == 0 {
     s.seen = number
     s.looks = 0
     return
   }
-  s.looks = sat(s.looks + 1)
-  if s.looks < most_looks { return }
+  // Read once: the next call may count elsewhere, or not at all.
+  let place = atomic_add(u64, address(s.turn), 0)
+  let turn = if place == 0 then 0 else atomic_add(u64, ptr(place), 0)
+  let why = s.late(number, atomic_add(u64, address(s.block), 0), turn)
+  if why == .no { return }
+  s.is_overdue = if why == .block then 1 else 0
   let event = address(r.event)
   atomic_exchange(u32, address(s.ended), number)
   atomic_exchange(u64, event, 0)
@@ -274,4 +363,5 @@ positional fn look_at_seat(seat: u32) {
   }
   atomic_exchange(u64, event, no_event)
   s.looks = 0
+  s.block_looks = 0
 }

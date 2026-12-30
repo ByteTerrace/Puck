@@ -6,7 +6,7 @@ script heal(u: &Unit) {
 }
 state { all: [Unit; ..=2] }
 tick {
-  // says T048 placeholder "cannot be a local"
+  // says T048 placeholder "This population needs state"
   var units: [Unit; ..=8]
   all.add(Unit())
 }

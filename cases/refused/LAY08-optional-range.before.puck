@@ -1,0 +1,10 @@
+/// The state that `LAY08-optional-range.puck` takes over.
+module Narrowed
+
+state { n: u32 in 0..=20? }
+
+world Bay {
+  rate 60
+  Narrowed()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

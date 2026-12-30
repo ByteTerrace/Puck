@@ -1,0 +1,9 @@
+// `//` inside a literal is text of the program, so these literals hold no mark of a case: the program passes.
+module MarksInText
+const behind = "x  // says R008"
+const lined = """
+// says T030
+// edits mend it
+// puckc check fails "no such thing"
+"""
+example { length(behind) == 15 and length(lined) > 0 }

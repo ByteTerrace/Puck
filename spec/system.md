@@ -60,7 +60,7 @@ positional fn turned(p: &Program.Program, from: [u8], to: [u8], why: &SystemErro
     puckc link out/turned/turned.puck --platform linux --out-file out/turned/turned
 
 `check` has to be given them: `src/system/*.puck` and one of `src/system/win`, `linux`, `web` and `memory`. The program
-names in `takes` each raw module that it reaches, and the names are the same for every system.
+names in `takes` each raw module whose code it runs, and the names are the same for every system.
 
 ## When something fails
 
@@ -82,7 +82,11 @@ so does memory that was short. The bytes of a product go by `Console.send`, whos
 and for what people read. `FileSystem` takes a path as it is.
 
 `FileSystem.kind_of` says of a link that it is one, and `FileSystem.kind_behind` what it leads to. Take `kind_behind` for a
-folder that a person named, and `kind_of` before you take something away.
+folder that a person named, and `kind_of` before you take something away. `FileSystem.is_file` and `is_folder` answer
+for what lies behind a link, and say `false` where the system does not tell.
+
+`FileSystem.read_whole` reads a file of any reasonable size, and `FileSystem.read` one up to a limit of your own.
+`p.environment.variable_or_empty` is for a variable that may be missing.
 
 ## Writing a file
 

@@ -11,7 +11,9 @@ import Kinds
 import Modules
 import Naming
 import Phrasing
+import StandIns
 import Subjects
+import Types
 import Typing
 
 const nowhere: u32 = Core.nowhere
@@ -104,8 +106,7 @@ positional fn outside(
   s.tell(
     .R011,
     node,
-    if is_beyond then "{a} is out of bounds at {c}"
-        else "The {b} may be out of bounds at {c}",
+    if is_beyond then "{a} is out of bounds at {c}" else "The {b} may be out of bounds at {c}",
     if is_end then "The slice end" else "The index",
     if is_end then "slice end" else "index",
   )
@@ -155,16 +156,11 @@ export positional fn ordered(s: &Subjects.Subject, own: Core.Step, one: Proven.S
   s.tell(
     if is_open then .R011 else .R012,
     own.node,
-    if is_open then "The slice may start outside the view"
-        else "The slice may start past its exclusive end",
+    if is_open then "The slice may start outside the view" else "The slice may start past its exclusive end",
     Phrasing.shown(&s, .u64, one.first),
     Phrasing.shown(&s, .u64, one.second),
   )
-  s.book.more(
-    0,
-    0,
-    "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Handle a failed slice with `else`.",
-  )
+  s.book.more(0, 0, "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Handle a failed slice with `else`.")
   empty_part(&s, part)
 }
 
@@ -215,16 +211,32 @@ export positional fn long_enough(s: &Subjects.Subject, own: Core.Step, one: Prov
     word,
     Phrasing.shown(&s, .u64, one.second),
   )
-  b.more(
-    0,
-    0,
-    "\nnote: This access needs {number} bytes and the view has {b}.\nhelp: Check the length first.",
-  )
+  b.more(0, 0, "\nnote: This access needs {number} bytes and the view has {b}.\nhelp: Check the length first.")
   Naming.instead(
     &s,
     if s.kind(call) == .Invoke then call else node,
     if word == "store" then "\nplaceholder: " else "\nplaceholder: 0",
   )
+}
+
+// A room is what a frame keeps for one thing: what `stack` makes, a list and a local array. No one of them takes more
+// than [most], which is what a thread that runs the function [f] has, as `whole/establishing.puck` gives it. The counts of
+// a buffer are held to [Types.most_stack_bytes] where they are asked. This is every other room of [body], the code of the
+// function [f]. The size of a type that is left open is not known here.
+export positional fn rooms(s: &Subjects.Subject, body: &Core.Body, f: Modules.Function, most: u32) {
+  for own in body.steps {
+    if own.op != .stack { continue }
+    let row = s.row(s.row(own.type).is.of)
+    if row.traits & .open != .none or row.bytes == Types.too_large or row.bytes <= most { continue }
+    s.book.number = most
+    s.tell(
+      .R008,
+      if own.node == 0 then f.node else own.node,
+      if f.role == .test then Types.test_room_too_large else Types.room_too_large,
+      s.kept.decimal(row.bytes),
+      s.text(f.name),
+    )
+  }
 }
 
 // A view cannot have as many elements as somebody asks for.
@@ -236,11 +248,13 @@ export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.St
   let most = s.limits(s.count_type(s.row(own.type).is.of)).high
   if own.sort != 0 {
     let types = &s.desk.types[0] else { return }
+    let is_test = own.sort == Types.room_of_test
+    s.book.number = if is_test then Types.test_stack_bytes else Types.most_stack_bytes
     s.tell(
       .R008,
       own.node,
-      "This stack buffer may exceed 1048576 bytes\nnote: At most {a} elements fit.\nhelp: Limit the length.",
-      s.kept.copy(types.count_limits(own.type, true).high.decimal(stack([u8; Edges.most_digits]))),
+      if is_test then Types.test_stack_too_long else Types.stack_too_long,
+      s.kept.copy(types.count_limits(own.type, own.sort).high.decimal(stack([u8; Edges.most_digits]))),
       "",
     )
     return
@@ -275,32 +289,32 @@ export positional fn table(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, go
   )
 }
 
-export positional fn missing(s: &Subjects.Subject, own: Core.Step) {
+// Whether [name] is a built-in that asks a source for memory.
+positional fn takes_memory(name: [u8]) -> bool { return name == "alloc" or name == "resize" }
+
+export positional fn missing(s: &Subjects.Subject, f: Modules.Function, own: Core.Step) {
   let node = own.node
-  if s.kind(node) == .Invoke and s.word(node, 0) == "room" {
+  if s.kind(node) == .Invoke and takes_memory(s.word(node, 0)) {
+    s.book.c = StandIns.giving(&s, f.gives)
     s.tell(
       .T032,
       node,
-      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { return 0 }",
-      "",
+      "`{a}` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { {c} }",
+      s.word(node, 0),
       "",
     )
     return
   }
   if s.kind(s.tree.parent(node)) == .Select {
-    s.tell(
-      .T032,
-      node,
-      "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.",
-      "",
-      "",
-    )
+    s.tell(.T032, node, "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.", "", "")
     return
   }
+  let is = s.row(own.type).is
+  s.book.c = StandIns.value(&s, if is.form == .maybe then is.of else 0)
   s.tell(
     .T032,
     node,
-    "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
+    "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else {c})",
     "",
     "",
   )
@@ -341,8 +355,7 @@ export positional fn kept(s: &Subjects.Subject, f: Modules.Function, own: Core.S
   s.tell(
     .R021,
     own.node,
-    if is_assigned
-        then "This assignment may break `{a}` in `{b}`\nhelp: Check the condition first.\nplaceholder: "
+    if is_assigned then "This assignment may break `{a}` in `{b}`\nhelp: Check the condition first.\nplaceholder: "
         else "`{a}` may fail for `{b}`\nhelp: Handle failure with `else`.\nplaceholder: 0",
     s.text(fact.name),
     Typing.told(&s, own.type),
@@ -370,8 +383,7 @@ export positional fn trips(s: &Subjects.Subject, own: Core.Step) {
   s.tell(
     .R009,
     node,
-    if is_statement
-        then "This loop may exceed 4294967295 iterations\nhelp: Add `bound` and `else`.\nplaceholder: 1"
+    if is_statement then "This loop may exceed 4294967295 iterations\nhelp: Add `bound` and `else`.\nplaceholder: 1"
         else "This loop may exceed 4294967295 iterations\nhelp: Limit the range.\nplaceholder: 1",
     "",
     "",
@@ -393,8 +405,7 @@ export positional fn lasts(s: &Subjects.Subject, body: &Core.Body, own: Core.Ste
     Naming.instead(
       &s,
       node,
-      if own.number != 0
-          then "\nhelp: Check that the duration is positive before waiting.\nplaceholder: 1"
+      if own.number != 0 then "\nhelp: Check that the duration is positive before waiting.\nplaceholder: 1"
           else "\nhelp: Check that the tick count is at least one.\nplaceholder: 1",
     )
     return

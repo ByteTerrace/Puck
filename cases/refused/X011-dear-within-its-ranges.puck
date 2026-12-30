@@ -1,0 +1,4 @@
+module DearWithinItsRanges
+fn i(x: u32) -> u32 { return if x > 100 then wrap(x - 100) else x }
+fn n(x: u32, y: u32) -> u32 { return if y > 100 then i(x = i(x = x)) else i(x = y) }
+identity(x: u32, y: u32 in 0..=100) { n(x = x, y = y) => wrap(u32(u64(y) * 1000003 / 1000003)) }  // says X011 "costs more"

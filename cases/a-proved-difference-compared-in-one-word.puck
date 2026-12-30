@@ -1,0 +1,159 @@
+/// A sum or a difference that what stands in front of it proves to be a number of its type is compared in one word.
+/// Where nothing proves that, it is compared as the number that it is, also one below 0.
+// puckc ask AProvedDifferenceComparedInOneWord.beside --code lacks "sbb"
+// puckc ask AProvedDifferenceComparedInOneWord.beside --code lacks "btc"
+// puckc ask AProvedDifferenceComparedInOneWord.behind --code lacks "sbb"
+// puckc ask AProvedDifferenceComparedInOneWord.behind --code lacks "btc"
+// puckc ask AProvedDifferenceComparedInOneWord.same --code lacks "sar"
+// puckc ask AProvedDifferenceComparedInOneWord.picked --code lacks "sbb"
+// puckc ask AProvedDifferenceComparedInOneWord.picked --code lacks "btc"
+// puckc ask AProvedDifferenceComparedInOneWord.next --code lacks "sbb"
+// puckc ask AProvedDifferenceComparedInOneWord.next --code lacks "adc"
+// puckc ask AProvedDifferenceComparedInOneWord.with_sign --code lacks "sbb"
+// puckc ask AProvedDifferenceComparedInOneWord.with_sign --code lacks "btc"
+// puckc ask AProvedDifferenceComparedInOneWord.shorter --code lacks "setl"
+// puckc ask AProvedDifferenceComparedInOneWord.shorter --code lacks "setg"
+// puckc ask AProvedDifferenceComparedInOneWord.unproved --code prints "sbb"
+module AProvedDifferenceComparedInOneWord
+
+fn beside(start: u64, used: u64 in 0..=1099511627776, bytes: u64) -> bool {
+  return start < used and bytes <= used - start
+}
+example {
+  beside(start = 1, used = 5, bytes = 4) and not beside(start = 1, used = 5, bytes = 5)
+  not beside(start = 5, used = 5, bytes = 0)
+  not beside(start = 6, used = 5, bytes = 0)
+  beside(start = 0, used = 1099511627776, bytes = 1099511627776)
+  not beside(start = 0, used = 1099511627776, bytes = greatest(u64))
+  not beside(start = greatest(u64), used = 0, bytes = 0)
+}
+property(start: u64, used: u64 in 0..=1099511627776, bytes: u64) {
+  let wide = i128(used) - i128(start)
+  beside(start = start, used = used, bytes = bytes) == (i128(start) < i128(used) and i128(bytes) <= wide)
+}
+property(used: u64 in 0..=1099511627776, back: u64 in 0..=1099511627776, bytes: u64 in 0..=1099511627776) {
+  let start = sat(used - back)
+  let wide = i128(used) - i128(start)
+  beside(start = start, used = used, bytes = bytes) == (i128(start) < i128(used) and i128(bytes) <= wide)
+}
+
+fn behind(start: u64, used: u64 in 0..=1099511627776, bytes: u64) -> bool {
+  if start >= used { return false }
+  return bytes <= used - start
+}
+property(start: u64, used: u64 in 0..=1099511627776, bytes: u64) {
+  behind(start = start, used = used, bytes = bytes) == beside(start = start, used = used, bytes = bytes)
+}
+property(used: u64 in 0..=1099511627776, back: u64 in 0..=1099511627776, bytes: u64 in 0..=1099511627776) {
+  let start = sat(used - back)
+  behind(start = start, used = used, bytes = bytes) == beside(start = start, used = used, bytes = bytes)
+}
+
+fn same(start: u64, used: u64 in 0..=1099511627776, bytes: u64) -> bool {
+  return start <= used and bytes == used - start
+}
+example {
+  same(start = 1, used = 5, bytes = 4) and same(start = 5, used = 5, bytes = 0)
+  not same(start = 6, used = 5, bytes = greatest(u64))
+}
+
+fn picked(start: u64, used: u64 in 0..=1099511627776, bytes: u64) -> u32 {
+  if start > used { return 0 }
+  return if used - start < bytes then 1 else 2
+}
+example {
+  picked(start = 1, used = 5, bytes = 5) == 1 and picked(start = 1, used = 5, bytes = 4) == 2
+  picked(start = 6, used = 5, bytes = 0) == 0
+}
+
+// A sum of two `u64` that the guards hold below a third one.
+fn next(used: u64, more: u64, cap: u64, n: u64) -> bool {
+  return used <= cap and more <= cap - used and n != used + more
+}
+example {
+  next(used = 1, more = 4, cap = 5, n = 3) and not next(used = 1, more = 4, cap = 5, n = 5)
+  not next(used = 1, more = 5, cap = 5, n = 0) and not next(used = 6, more = 0, cap = 5, n = 0)
+  not next(used = greatest(u64), more = greatest(u64), cap = greatest(u64), n = 0)
+  not next(used = greatest(u64) - 1, more = 1, cap = greatest(u64), n = greatest(u64))
+}
+property(used: u64, more: u64, cap: u64, n: u64) {
+  let sum = u128(used) + u128(more)
+  next(used = used, more = more, cap = cap, n = n) == (sum <= u128(cap) and u128(n) != sum)
+}
+
+fn with_sign(start: i64 in 0..=1 << 62, used: i64, bytes: i64) -> bool {
+  return start <= used and bytes <= used - start
+}
+example {
+  with_sign(start = 1, used = 5, bytes = 4) and not with_sign(start = 1, used = 5, bytes = 5)
+  not with_sign(start = 1, used = least(i64), bytes = least(i64))
+  with_sign(start = 0, used = greatest(i64), bytes = greatest(i64))
+}
+property(start: i64 in 0..=1 << 62, used: i64, bytes: i64) {
+  let wide = i128(used) - i128(start)
+  with_sign(start = start, used = used, bytes = bytes) == (i128(start) <= i128(used) and i128(bytes) <= wide)
+}
+
+fn shorter(start: u32, used: u32 in 0..=1048576, bytes: u32) -> bool { return start < used and bytes <= used - start }
+example {
+  shorter(start = 1, used = 5, bytes = 4) and not shorter(start = 5, used = 5, bytes = 0)
+  not shorter(start = greatest(u32), used = 0, bytes = 0)
+  not shorter(start = 0, used = 1048576, bytes = greatest(u32))
+}
+property(start: u32, used: u32 in 0..=1048576, bytes: u32) {
+  let wide = i64(used) - i64(start)
+  shorter(start = start, used = used, bytes = bytes) == (i64(start) < i64(used) and i64(bytes) <= wide)
+}
+
+// Nothing says here that the difference is not below 0.
+fn unproved(start: u64, used: u64 in 0..=1099511627776, bytes: u64) -> bool { return bytes <= used - start }
+example {
+  unproved(start = 5, used = 5, bytes = 0) and not unproved(start = 6, used = 5, bytes = 0)
+  not unproved(start = 6, used = 5, bytes = greatest(u64))
+  not unproved(start = greatest(u64), used = 0, bytes = 0)
+  unproved(start = 0, used = 1099511627776, bytes = 1099511627776)
+  not unproved(start = 0, used = 1099511627776, bytes = greatest(u64))
+}
+property(start: u64, used: u64 in 0..=1099511627776, bytes: u64) {
+  unproved(start = start, used = used, bytes = bytes) == (i128(bytes) <= i128(used) - i128(start))
+}
+
+// Where a `sat` cuts a number, and a sum or a difference behind it that is proved to be a number of its type goes to a
+// wider place, the program is right: the sum has no width of its own.
+fn passed(n: i64) -> i64 { return n }
+
+fn halved(at: u32, count: u32, due: u32) -> u32 {
+  var low = at
+  var end = sat(at + count)
+  while low < end bound 40 {
+    let middle = low + (end - low) / 2
+    if passed(n = middle) == i64(due) { return middle }
+    if middle < due { low = sat(middle + 1) } else { end = middle }
+  }
+  return low
+}
+example {
+  halved(at = 0, count = 10, due = 5) == 5
+  halved(at = greatest(u32) - 4, count = 10, due = greatest(u32)) == greatest(u32)
+}
+
+fn last_behind(count: u32, around: u32) -> i64 {
+  let first = sat(count - around)
+  var last: i64 = -1
+  for k in 0..around { last = passed(n = first + k) }
+  return last
+}
+example {
+  last_behind(count = greatest(u32), around = 3) == i64(greatest(u32)) - 1
+  last_behind(count = 2, around = 3) == 2 and last_behind(count = 5, around = 0) == -1
+}
+
+fn counted_on(takes: u32, kept: u32 in 0..=4) -> i64 {
+  var next = takes
+  for _ in 0..kept { next = sat(next + 1) }
+  return passed(n = next - takes)
+}
+example {
+  counted_on(takes = 7, kept = 3) == 3
+  counted_on(takes = greatest(u32) - 1, kept = 4) == 1
+}

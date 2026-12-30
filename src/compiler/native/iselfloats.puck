@@ -9,6 +9,8 @@ import Lir
 import Pir
 
 const most: u64 = 0x7FFFFFFFFFFFFFFF
+/// What a `snorm16` holds for 1.
+export const snorm_most = 32767
 
 // A new register for a float.
 positional fn fresh(s: &Leaves.Work) -> Lir.Arg { return s.code.reg(&s.room, true, 8) }
@@ -87,13 +89,13 @@ export positional fn converted(
   if from == .u64 or from == .ptr { return of_unsigned(&s, x) }
   if from == .snorm16 {
     let held = s.extend(x, 2, true, 8)
-    let low = wrap(0u64 - 32767)
+    let low = wrap(0u64 - snorm_most)
     let near = s.select(Lir.Ins(size = 8, cond = .less), held, Lir.number(low), Lir.number(low), held)
-    return of_word(&s, near, 32767)
+    return of_word(&s, near, snorm_most)
   }
-  if from == .fixed32 { return of_word(&s, s.whole(x, .i32), 1 << 16) }
-  if from == .fixed64 { return of_word(&s, x, 1 << 16) }
-  if from == .unit64 { return of_word(&s, x, 1 << 62) }
+  if from == .fixed32 { return of_word(&s, s.whole(x, .i32), 1 << Bits.fixed64_fraction) }
+  if from == .fixed64 { return of_word(&s, x, 1 << Bits.fixed64_fraction) }
+  if from == .unit64 { return of_word(&s, x, 1 << Bits.unit64_fraction) }
   // A number of 32 bits without a sign has zeros above, so it is the same as a signed word.
   return of_word(&s, if from == .bool then x else s.whole(x, from), 1)
 }

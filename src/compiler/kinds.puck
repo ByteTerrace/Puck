@@ -155,6 +155,11 @@ export fn has_sign(of: Kind) -> bool {
 /// How many of the bits of a fixed-point kind [of] lie below the point: a step is 2 to minus that.
 export fn fraction(of: Kind) -> u32 in 16..=62 { return if of == .unit64 then 62 else 16 }
 
+/// The kind of the whole numbers that a number of [of] is stored as, or [of] itself where that is no fixed-point kind.
+export fn stored_as(of: Kind) -> Kind {
+  return if of == .fixed64 or of == .unit64 then .i64 else if of == .fixed32 then .i32 else of
+}
+
 example {
   name(of = .unit64) == "unit64" and named(text = "ptr") == .ptr and named(text = "u7") == none
   bytes(of = .i128) == 16 and bytes(of = .none) == 0 and name(of = .none) == ""

@@ -30,13 +30,7 @@ export positional fn said(c: &Writing.Writer, node: u32, type: u32, member: bool
   let is = c.s.row(type).is
   let of = c.s.row(is.of).is
   if not member {
-    c.s.tell(
-      .T051,
-      node,
-      "Only struct members can declare a bit count\nhelp: Put the array in a struct.",
-      "",
-      "",
-    )
+    c.s.tell(.T051, node, "Only struct members can declare a bit count\nhelp: Put the array in a struct.", "", "")
     return 0
   }
   let is_plain = of.form == .plain and of.lanes == 1 and of.kind.sort() == .unsigned and of.low == 0
@@ -98,13 +92,13 @@ positional fn is_exact(c: &Writing.Writer, node: u32, type: u32, bits: u32, widt
     if wanted == count { continue }
     let whose = if open == 0 then ""
         else c.s.kept.joined([" for `", c.s.text(c.s.row(open).is.name), " = ", c.s.kept.decimal(n), "`"])
-    let has: u64 = sat(u64(count) * width)
+    let has: u64 = (u64(count) * width)
     c.s.book.c = c.s.kept.decimal(has)
     c.s.book.d = c.s.kept.decimal(wanted)
     c.s.tell(
       .T051,
       node,
-      if u64(used) > sat(u64(count) * width)
+      if u64(used) > (u64(count) * width)
           then "`{}` needs {a} bits{b} but the array holds {c}\nhelp: Increase its length to {d}."
           else "`{}` uses {a} bits{b} but the array holds {c}\nhelp: Reduce its length to {d}.",
       c.s.kept.decimal(used),
@@ -171,13 +165,7 @@ positional fn is_by_form(c: &Writing.Writer, many: u32, bits: u32, width: u32) -
 
 positional fn unproved(c: &Writing.Writer, node: u32, bits: u32, width: u32) {
   let length = length_for(&c, bits, width)
-  c.s.tell(
-    .T051,
-    node,
-    "The array length may not match `{}` for every parameter\nhelp: Use length `{a}`.",
-    length,
-    "",
-  )
+  c.s.tell(.T051, node, "The array length may not match `{}` for every parameter\nhelp: Use length `{a}`.", length, "")
   Naming.instead(&c.s, c.s.part(c.s.first(c.s.tree.parent(node)), 1), "\nsuggestion: {a}")
 }
 
@@ -190,11 +178,7 @@ positional fn length_for(c: &Writing.Writer, bits: u32, width: u32) -> [u8] {
 }
 
 // The one number that [type] leaves open, or [before] if it leaves none, or [nowhere] if there are more.
-positional fn alone(
-  c: &Writing.Writer,
-  type: u32,
-  before: u32,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn alone(c: &Writing.Writer, type: u32, before: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
   if c.s.row(type).is.form == .open { return if before == 0 or before == type then type else nowhere }
   var one = before
   for of in Amounts.by(&c.s.desk, type) { if one != nowhere { one = alone(&c, of, one) else nowhere } }

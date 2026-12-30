@@ -1,0 +1,74 @@
+/// Loops whose counter goes down go through their rows from the end, many turns at once, and give what turn after turn
+/// gives: also where they write a row that they read, and where the element is the one below the counter.
+// puckc check --passes
+// puckc ask RowsGoneDown.summed --code --ran ran "vpaddd ymm"
+module RowsGoneDown
+
+fn summed(v: [u32]) -> u32 {
+  var sum: u32 = 0
+  var j: u64 = length(v)
+  while j > 0 bound 1 << 20 {
+    j -= 1
+    sum = wrap(sum + v[j])
+  }
+  return sum
+}
+
+// What is gathered hangs on the order: the last element is the first that is taken.
+fn first_set(v: [u8]) -> u8 {
+  var found: u8 = 0
+  var j: u64 = length(v)
+  while j > 0 bound 1 << 20 {
+    j -= 1
+    found = found | v[j]
+  }
+  return found
+}
+
+fn mixed(to: &[u16], from: [u16], with: u16) {
+  var j: u64 = min(length(to), length(from))
+  while j > 0 bound 1 << 20 {
+    j -= 1
+    to[j] = wrap(from[j] * 3 + with)
+  }
+}
+
+// The same row is read and written, each element by itself.
+fn doubled(row: &[i32]) {
+  var j: u64 = length(row)
+  while j > 0 bound 1 << 20 {
+    j -= 1
+    row[j] = wrap(row[j] + row[j])
+  }
+}
+
+property(n: u32 in 0..=90, seed: u32) {
+  let all = stack([u32; 90])
+  var sum: u32 = 0
+  for i in 0..n {
+    all[i] = wrap(seed * (i + 7))
+    sum = wrap(sum + all[i])
+  }
+  summed(v = all[0..n]) == sum
+}
+
+property(n: u32 in 0..=70, at: u32 in 0..70, bit: u8 in 0..8) {
+  let all = stack([u8; 70])
+  if at < n { all[at] = 1 << bit }
+  first_set(v = all[0..n]) == (if at < n then 1u8 << bit else 0)
+}
+
+property(n: u32 in 0..=50, seed: u16, with: u16) {
+  let from = stack([u16; 50])
+  let to = stack([u16; 50])
+  for i in 0..50 { from[i] = wrap(seed + wrap(u16(i * 257))) }
+  mixed(to = &to[0..n], from = from[0..n], with = with)
+  all(for i in 0..50 { to[i] == (if i < n then wrap(from[i] * 3 + with) else 0) })
+}
+
+property(n: u32 in 0..=40, seed: i32) {
+  let row = stack([i32; 40])
+  for i in 0..40 { row[i] = wrap(seed + i32(i)) }
+  doubled(row = &row[0..n])
+  all(for i in 0..40 { row[i] == (if i < n then wrap(2 * wrap(seed + i32(i))) else wrap(seed + i32(i))) })
+}

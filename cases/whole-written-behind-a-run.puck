@@ -1,0 +1,31 @@
+/// A function writes a whole struct over on one way and hands its block on. What lay in one member then is not in the
+/// other one, as if it had written each for itself. The other side is
+/// `cases/refused/E019-whole-written-behind-a-run.puck`.
+module WholeWrittenBehindARun
+import Arenas
+
+struct Desk { taken: [u32] more: [u32] }
+
+fn clears(d: &Desk, p: bool, do: fn()) {
+  if p { d = Desk(taken = [], more = []) }
+  do()
+}
+fn ends(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  clears(d = &d, p = p, do = () {
+    a.reset(0)
+    do()
+  })
+}
+fn reads(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = alloc([u32; 2], &a.source) else []
+  ends(a = &a, d = &d, p = p, do = () { })
+  return d.more[0] else 7
+}
+
+property(p: bool) {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  let d = stack(Desk)
+  reads(a = &a, d = &d, p = p) == 7
+}

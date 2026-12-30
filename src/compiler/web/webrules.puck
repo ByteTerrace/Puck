@@ -1,8 +1,8 @@
 /// The instructions of WebAssembly that the compiler writes and reads: the bytes of each, what stands behind them, and
 /// what it takes and gives (WebAssembly 3.0, chapters 3 and 5, with the proposals for threads and wide arithmetic). No
 /// other module has the bytes of one. [WebCode], [WebHelps] and `WebLanes` write by these names, [WebFolds] and
-/// `WebReader` read by them, and the reader holds a module to this table as a browser holds it to the specification.
-/// So whoever writes another instruction puts it in here first.
+/// `WebReader` read by them, and the reader holds a module to this table as a browser holds it to the specification. So
+/// whoever writes another instruction puts it in here first.
 ///
 /// Who writes and who reads each say for themselves what an instruction is for: a mistake in that shows when a trial
 /// goes through both. One in this table would not, so `WebIndex` compares it with the text of the specification.
@@ -47,6 +47,7 @@ export enum Op: u16 {
   i64x2_extract_lane = 0xFD1D i64x2_replace_lane = 0xFD1E
   i8x16_eq = 0xFD23 i8x16_gt_s = 0xFD27 i16x8_eq = 0xFD2D i16x8_gt_s = 0xFD31 i32x4_eq = 0xFD37 i32x4_gt_s = 0xFD3B
   v128_not = 0xFD4D v128_and = 0xFD4E v128_or = 0xFD50 v128_xor = 0xFD51 v128_bitselect = 0xFD52
+  v128_any_true = 0xFD53
   i8x16_popcnt = 0xFD62 i8x16_bitmask = 0xFD64 i8x16_shl = 0xFD6B i8x16_shr_s = 0xFD6C i8x16_shr_u = 0xFD6D
   i8x16_add = 0xFD6E i8x16_add_sat_s = 0xFD6F i8x16_add_sat_u = 0xFD70 i8x16_sub = 0xFD71 i8x16_sub_sat_s = 0xFD72
   i8x16_sub_sat_u = 0xFD73 i8x16_min_s = 0xFD76 i8x16_min_u = 0xFD77 i8x16_max_s = 0xFD78 i8x16_max_u = 0xFD79
@@ -72,6 +73,10 @@ export enum Op: u16 {
   i32_atomic_rmw_xchg = 0xFE41 i64_atomic_rmw_xchg = 0xFE42 i32_atomic_rmw_cmpxchg = 0xFE48
   i64_atomic_rmw_cmpxchg = 0xFE49
 }
+
+/// The first and the last byte that stand before a number of their own, and are no instruction by themselves.
+export const first_prefix = 0xFC
+export const last_prefix = 0xFE
 
 /// What stands behind the bytes of an instruction.
 export enum Form: u8 {
@@ -173,14 +178,14 @@ export const all: [Rule] = [
   (.i32x4_gt_s, "i32x4.gt_s", .plain, "vv", "v"), (.v128_not, "v128.not", .plain, "v", "v"),
   (.v128_and, "v128.and", .plain, "vv", "v"), (.v128_or, "v128.or", .plain, "vv", "v"),
   (.v128_xor, "v128.xor", .plain, "vv", "v"), (.v128_bitselect, "v128.bitselect", .plain, "vvv", "v"),
-  (.i8x16_popcnt, "i8x16.popcnt", .plain, "v", "v"), (.i8x16_bitmask, "i8x16.bitmask", .plain, "v", "i"),
-  (.i8x16_shl, "i8x16.shl", .plain, "vi", "v"), (.i8x16_shr_s, "i8x16.shr_s", .plain, "vi", "v"),
-  (.i8x16_shr_u, "i8x16.shr_u", .plain, "vi", "v"), (.i8x16_add, "i8x16.add", .plain, "vv", "v"),
-  (.i8x16_add_sat_s, "i8x16.add_sat_s", .plain, "vv", "v"), (.i8x16_add_sat_u, "i8x16.add_sat_u", .plain, "vv", "v"),
-  (.i8x16_sub, "i8x16.sub", .plain, "vv", "v"), (.i8x16_sub_sat_s, "i8x16.sub_sat_s", .plain, "vv", "v"),
-  (.i8x16_sub_sat_u, "i8x16.sub_sat_u", .plain, "vv", "v"), (.i8x16_min_s, "i8x16.min_s", .plain, "vv", "v"),
-  (.i8x16_min_u, "i8x16.min_u", .plain, "vv", "v"), (.i8x16_max_s, "i8x16.max_s", .plain, "vv", "v"),
-  (.i8x16_max_u, "i8x16.max_u", .plain, "vv", "v"),
+  (.v128_any_true, "v128.any_true", .plain, "v", "i"), (.i8x16_popcnt, "i8x16.popcnt", .plain, "v", "v"),
+  (.i8x16_bitmask, "i8x16.bitmask", .plain, "v", "i"), (.i8x16_shl, "i8x16.shl", .plain, "vi", "v"),
+  (.i8x16_shr_s, "i8x16.shr_s", .plain, "vi", "v"), (.i8x16_shr_u, "i8x16.shr_u", .plain, "vi", "v"),
+  (.i8x16_add, "i8x16.add", .plain, "vv", "v"), (.i8x16_add_sat_s, "i8x16.add_sat_s", .plain, "vv", "v"),
+  (.i8x16_add_sat_u, "i8x16.add_sat_u", .plain, "vv", "v"), (.i8x16_sub, "i8x16.sub", .plain, "vv", "v"),
+  (.i8x16_sub_sat_s, "i8x16.sub_sat_s", .plain, "vv", "v"), (.i8x16_sub_sat_u, "i8x16.sub_sat_u", .plain, "vv", "v"),
+  (.i8x16_min_s, "i8x16.min_s", .plain, "vv", "v"), (.i8x16_min_u, "i8x16.min_u", .plain, "vv", "v"),
+  (.i8x16_max_s, "i8x16.max_s", .plain, "vv", "v"), (.i8x16_max_u, "i8x16.max_u", .plain, "vv", "v"),
   (.i16x8_extadd_pairwise_i8x16_u, "i16x8.extadd_pairwise_i8x16_u", .plain, "v", "v"),
   (.i32x4_extadd_pairwise_i16x8_u, "i32x4.extadd_pairwise_i16x8_u", .plain, "v", "v"),
   (.i16x8_bitmask, "i16x8.bitmask", .plain, "v", "i"),
@@ -283,10 +288,10 @@ export positional fn next(b: &Readers.Reader, made: &Next) {
   var code: u64 = b.byte()
   // The prefixes. A number behind one that has more than a byte is that of no row, and would read as one of the next
   // prefix if it were added.
-  if code >= 0xFC and code <= 0xFE {
+  if code >= first_prefix and code <= last_prefix {
     let behind = b.leb(32)
     if behind > 0xFF { return }
-    code = sat((code << 8) + behind)
+    code = ((code << 8) + behind)
   }
   made.op = Op(u16(code)) else { return }
   made.known = true

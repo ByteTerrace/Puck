@@ -7,7 +7,7 @@ struct Shelf { size: u32 a: Arenas.Arena names: Lists.List([u8]) }
 struct Hall { all: &[Shelf] }
 
 positional fn push_to(own: &Shelf) {
-  let new = room([u8; 4], &own.a.source) else { return }
+  let new = alloc([u8; 4], &own.a.source) else { return }
   let _ = own.names.push(new)
 }
 
@@ -19,7 +19,7 @@ export positional fn of_a_member(h: &Hall, at: u32) -> u8 {
   let there = &from_there(&h, at)[0] else { return 0 }
   there.a.reset(0)
   let name = there.names.get(0) else ""
-  return name[0] else 0  // says E019 "`name` is used after"
+  return name[0] else 0  // says E019 "This view outlives the memory released by `there.a.reset(0)`"
 }
 
 // Out of what the view shows that is handed over.
@@ -27,7 +27,7 @@ export positional fn of_a_view(h: &Hall, at: u32) -> u8 {
   let there = &behind(&h.all, at)[0] else { return 0 }
   there.a.reset(0)
   let name = there.names.get(0) else ""
-  return name[0] else 0  // says E019 "`name` is used after"
+  return name[0] else 0  // says E019 "This view outlives the memory released by `there.a.reset(0)`"
 }
 
 // What shows nothing of that memory is none of this.

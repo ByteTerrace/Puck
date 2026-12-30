@@ -1,8 +1,10 @@
 /// `puckc change`: gives a function another list of parameters, and each call the arguments for it. The sources are
 /// written even if something is wrong with them afterwards, and what is left to mend is said.
 raw module Changing
+import CommandLines
 import CommandLine
 import Alterations
+import CommentCode
 import Files
 import Grammar
 import Lists
@@ -11,7 +13,6 @@ import Refactors
 import Shell
 import Symbols
 import Texts
-import Usage
 
 const nowhere: u32 = Grammar.nowhere
 
@@ -25,12 +26,11 @@ struct Before { name: [u8] = "" type: [u8] = "" text: [u8] = "" }
 struct Place { of: Symbols.Reference = Symbols.Reference() call: u32 = nowhere bytes: u32 = 0 }
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn change(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let asked = (words[0] else Shell.Path()).text
-  let list = (words[1] else Shell.Path()).text
-  if asked == "" or list == "" { return Usage.tell("change") }
+export positional fn change(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let asked = CommandLines.operand(&typed, 0) else ""
+  let list = CommandLines.operand(&typed, 1) else ""
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "change", words[2..] else [], &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, 2, &scope)
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = changed(&w, &m, asked, list)
@@ -44,7 +44,7 @@ positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
 
 // Takes [text], a list in brackets, apart. Returns `false` if it is none.
 positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.List(Param)) -> bool {
-  if (text[0] else ' ') != '(' or (text[sat(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
+  if (text[0] else ' ') != '(' or (text[(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
   let list = w.names.now.table.room.joined([text[1..length(text) - 1]])
   let made = Files.read(source = list, asked = .none, by = &m.system)
   if u64(made) == 0 { return false }
@@ -59,7 +59,7 @@ positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.
     if not fits { break }
     let one = tokens.token(k)
     let kind = one.kind
-    if kind == .OpenParen or kind == .OpenBracket or kind == .OpenBrace { sat(depth += 1) }
+    if kind == .OpenParen or kind == .OpenBracket or kind == .OpenBrace { depth += 1 }
     if kind == .CloseParen or kind == .CloseBracket or kind == .CloseBrace {
       if depth == 0 { fits = false }
       sat(depth -= 1)
@@ -182,18 +182,16 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   }
   // A call that lies in another is the shorter one, and comes along with it.
   let order = places.used()
-  for i in 1..length(order) {
-    var j = i
-    while j > 0 bound greatest(u32) {
-      let one = order[j]
-      let before = order[j - 1]
-      if one.bytes > before.bytes or (one.bytes == before.bytes and one.of.start <= before.of.start) { break }
-      order[j] = before
-      order[j - 1] = one
-      j -= 1
+  t.room.sort(items = order, less = (a, b) { a.bytes < b.bytes or (a.bytes == b.bytes and a.of.start > b.of.start) })
+  for one in order { put_call(&w, one, &f, was, now) }
+  let called = stack(Lists.List(CommentCode.Target))
+  for n in every.used() {
+    let is_one = pages[n.page] else false
+    if is_one and n.of == f.of and n.member == "" {
+      t.room.push(&called, CommentCode.Target(sort = .called, page = n.page, of = f.of, was = f.of, is_function = true))
     }
   }
-  for one in order { put_call(&w, one, &f, was, now) }
+  CommentCode.go_along(&w, every.used(), called.used())
   let _ = w.finish(&m) else { return 1 }
   let is_right = w.recheck(&m)
   if not w.save(&m, []) { return 1 }
