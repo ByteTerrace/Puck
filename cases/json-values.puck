@@ -1,0 +1,72 @@
+/// A `Json.Value` is bytes of a text. What it is asked, and what is made of it, is what a reader of that text saw.
+module JsonValues
+import Arenas
+import Json
+import JsonRooms
+import Supplies
+
+struct In { v: Json.Value }
+
+positional fn anchor() { }
+
+// A `}` or a `"` in a remark ends nothing, and a member in a remark is none.
+example {
+  let in_ = stack(In)
+  let text = "{\"v\":{\"a\":1 /* } \" ,\"b\":2 */,// ]\n\"b\":3}}"
+  let r = stack(Json.Reader(text = text, allows = .comments))
+  r.read(&in_)
+  in_.v.member("b").whole() == 3
+  in_.v.written_as() == "{\"a\":1 /* } \" ,\"b\":2 */,// ]\n\"b\":3}"
+}
+
+// Remarks stand wherever blanks do, also in front of the value and behind a number.
+example {
+  let v = Json.look(" /* [ */ [1/* , */, // 2,\n3,] ")
+  v.kind() == .list and v.element(0).written_as() == "1" and v.element(1).whole() == 3
+  not v.element(2).is_there() and v.written_as() == "[1/* , */, // 2,\n3,]"
+}
+
+// A remark behind the first block of 64 bytes.
+example {
+  let v = Json.look("[\"0123456789012345678901234567890123456789012345678901234567890123456789\" /* ] */, 2]")
+  v.element(1).whole() == 2 and v.written_as() == v.text
+}
+
+struct Out { v: Json.Value id: u32 = 7 }
+
+// Whether [text] goes out as a value, and the fault where it does not.
+positional fn written(text: [u8], to: &[u8]) -> Json.Fault {
+  let w = stack(Json.Writer(to = &to))
+  if not w.write(Out(v = Json.look(text))) { return w.fault }
+  return .none
+}
+
+// What the writer makes, the reader takes: bytes that are no such value are a fault.
+example {
+  let room = stack([u8; 100])
+  written("{]", room) == .name and written("tru", room) == .no_value and written("truex", room) == .behind
+  written("12abc", room) == .behind and written("{\"a\":1,\"a\":2}", room) == .repeated
+  written("[1,2,]", room) == .trailing
+      and written("[1 /* */]", room) == .comma
+      and written("\"\\ud800\"", room) == .surrogate
+  written("{\"a\":[1,\"x\",null]}", room) == .none and written(" 12", room) == .none and written("", room) == .none
+}
+
+// More names than the writer has room for is a fault, and `makes_room` gives the room for one more try.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let out = Out(v = Json.look("{\"a\":1,\"b\":2,\"c\":3}"))
+  let w = stack(Json.Writer(to = more.zeros(64), names = more.zeros(4)))
+  not w.write(out) and w.fault == .many
+  JsonRooms.makes_room(&w, &more) and w.write(out) and w.written() == "{\"v\":{\"a\":1,\"b\":2,\"c\":3},\"id\":7}"
+}
+
+// Half of a surrogate pair says U+FFFD to whoever asks a value, as to a reader that allows it.
+example {
+  let v = Json.look("{\"\\ud800\":1,\"t\":\"a\\udc00\"}")
+  v.member("\u{FFFD}").whole() == 1 and v.member("t").text_of(stack([u8; 8])) == "a\u{FFFD}"
+  v.at_pointer("/\u{FFFD}").whole() == 1
+}

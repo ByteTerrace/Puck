@@ -404,6 +404,18 @@ positional fn top_bits(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let d = def(&s, i, 0)
   let bytes = lane_bytes(i)
   let a = w.read_in_vector(arg(&s, i, 0), v30)
+  if bytes == 1 {
+    // Each lane keeps the bit of its place among eight, and those eight are added up to a byte.
+    two(&w, "cmlt Vd.t,Vn.t,=#0", 0, v29, a)
+    w.m.set_number(x14, 0x8040201008040201)
+    w.m.by_name("dup Vd.x,Xn", "qxdn", [1, 8, v31, x14])
+    bytewise(&w, "and Vd.b,Vn.b,Vm.b", v29, v29, v31)
+    for _ in 0..3 { three(&w, "addp Vd.t,Vn.t,Vm.t", 0, v29, v29, v29) }
+    let r = w.open(d, x14)
+    take_lane(&w, r, v29, 2, 0)
+    w.close(d, r)
+    return
+  }
   w.m.set_number(x8, 0)
   for k in 0..16 / bytes {
     take_lane(&w, x14, a, bytes, k)

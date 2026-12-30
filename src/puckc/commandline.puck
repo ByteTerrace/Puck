@@ -89,7 +89,7 @@ export const opt_within: CommandLines.Option = CommandLines.Option(
 )
 export const opt_cache_report: CommandLines.Option = CommandLines.Option(
   name = "--cache-report",
-  says = "Report cache hits, misses and phase times.",
+  says = "Report cache hits and misses.",
 )
 export const opt_cache_verify: CommandLines.Option = CommandLines.Option(
   name = "--cache-verify",
@@ -688,6 +688,18 @@ export const opt_fit: CommandLines.Option = CommandLines.Option(
   says = "Tell what one of each cause costs, by tables with named columns, and how far that may be off.",
 )
 
+export const opt_trace: CommandLines.Option = CommandLines.Option(
+  name = "--trace",
+  value = "<file>",
+  kind = .text,
+  says = "Write what each thread worked on and when, as JSON for a viewer of traces, and sum it up at the end.",
+)
+export const opt_trace_behind: CommandLines.Option = CommandLines.Option(
+  name = "--trace-behind",
+  value = "<file>",
+  kind = .text,
+  says = "Worker option. Write behind the trace of the command that started this one.",
+)
 export const opt_memory: CommandLines.Option = CommandLines.Option(
   name = "--memory",
   says = "Tell who holds memory after each phase, and how much was reserved at the highest.",
@@ -780,7 +792,8 @@ export positional fn with_command(
 ) -> u32? {
   let shared = stack([
     opt_cores, opt_cache_at, opt_in, opt_within, opt_cache_report, opt_cache_verify, opt_cache_fault,
-    opt_cache_unsettled, opt_cache_read_only, opt_memory, opt_guard, opt_hashes, opt_processor
+    opt_cache_unsettled, opt_cache_read_only, opt_trace, opt_trace_behind, opt_memory, opt_guard, opt_hashes,
+    opt_processor
   ])
   if name == verb_help {
     let command = stack(CommandLines.Command(
@@ -1083,7 +1096,7 @@ export positional fn with_command(
       name = verb_land,
       operands = "<landing>",
       summary = "Run what a landing runs and hold it against the landing before.",
-      details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
+      details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Empties out/cache, so the next command in this checkout starts cold. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
       least = 1,
       most = 1,
       options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_land_part],

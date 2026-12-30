@@ -5,6 +5,8 @@
 ///
 /// One walk for each function, and a copy of the facts about views for each core.
 raw module Vetting
+import Callorder
+import Traces
 import Auditing
 import Crews
 import Effort
@@ -86,8 +88,14 @@ fn check_some(given: ptr) -> u32 {
     let is_secret = stack([bool; 1])
     let from = &hand.work.source
     let effort = asked.effort
+    let begun = Traces.begin(s.crew.trace)
     if not Auditing.function(&types, &m, asked.others, at, &tree, &facts, &keep, &book, &from, &is_secret, effort) {
       continue
+    }
+    // One without code of its own has nothing to check.
+    if s.crew.trace.book != 0 and Callorder.has_code(&m, at) {
+      let name = (m.functions.get(at) else Modules.Function()).name
+      Traces.end(s.crew.trace, begun, Traces.Piece(stage = .check, home = types.run(m.name), name = types.run(name)))
     }
     let mistakes = stack(Lists.List(Said.Mistake))
     keep.push_all(&mistakes, book.mistakes.used())

@@ -5,6 +5,7 @@
 ///
 /// A core copies the declarations once ([Spreading]) and keeps a prover of its own.
 raw module Dividing
+import Traces
 import Arenas
 import BuildCaches
 import Crews
@@ -28,6 +29,7 @@ struct Shared {
   main: ptr
   crew: Crews.Crew
   by: ptr
+  trace: Traces.Trace
   found: ptr
   known: ptr       // Of each function whether an earlier build proved it.
   count: u32
@@ -66,6 +68,7 @@ fn prove_some(given: ptr) -> u32 {
   c.s.m.core = main.s.m.core
   let prover = &view_from_pointer(&[Establishing.Provers], room, 1)[0]
   if not Establishing.open(&prover, &by) { return 0 }
+  prover.trace = s.trace
   let clean = c.s.book.mark()
   while true bound most {
     // A function that is left undone here is told of as that ([Found.is_done]).
@@ -141,6 +144,7 @@ export positional fn bodies(
   s.main = address(c)
   s.crew = crew
   s.by = address(by)
+  s.trace = crew.trace
   s.found = address(found)
   s.known = address(known)
   s.count = count

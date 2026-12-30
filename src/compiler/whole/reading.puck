@@ -10,6 +10,7 @@
 /// up or proved. What a constant runs, the reading of all tests of a module and the walks over a whole module between
 /// these go to their end first.
 module Reading
+import Traces
 import Answering
 import Arenas
 import Auditing
@@ -150,6 +151,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.beside = given.beside
   if given.notes { c.s.notes = c.s.kept.zeros(length(given.tree.nodes)) }
   if given.proves and not to.proving.open(&by) { return false }
+  to.proving.trace = given.crew.trace
   c.checks_trials = given.checks_trials
   c.function = nowhere
   c.fails = nowhere
@@ -195,6 +197,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   // What a call does is part of what a proof knows of it, so the summaries come first.
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
     let tree = &c.s.tree
+    let begun = Traces.begin(given.crew.trace)
     if not Auditing.summaries(
       given.types,
       &c.s.m,
@@ -209,6 +212,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     ) {
       return false
     }
+    Traces.end(given.crew.trace, begun, Traces.Piece(stage = .summary, name = c.s.text(c.s.m.name)))
     if not checked_constants(&c.s) { return false }
   }
   if let cache = &given.cache[0] {

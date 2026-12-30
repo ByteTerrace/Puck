@@ -18,6 +18,7 @@ import Json
 import JsonRooms
 import JsonRpc
 import Letters
+import LineBooks
 import Lists
 import Mcp
 import McpCommands
@@ -119,6 +120,8 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   w.written = Os.marked(path = address(w.program)) else 0
   let _ = Os.listen_quit()
   if not InputLines.begin(&w.lines, message_most, &m.system) { return 1 }
+  // It stays from message to message, as each gives back what it took.
+  let _ = LineBooks.of(&m)
   while Os.times_asked() == 0 unbounded {
     let mark = m.arena.mark()
     let letter = Letters.take(&w.lines.box)
@@ -127,7 +130,7 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
       let is_closed = one.sort == .closed
       if one.sort == .tried {
         let why = "the message is longer than 1 MiB"
-        send(&m, JsonRpc.error(&m.room, "", JsonRpc.invalid_request, why, "", .standard))
+        send(&m, JsonRpc.error(&m.room, "", JsonRpc.invalid_request, why, "", .standard) else Mcp.unwritten)
       } else if one.sort == .message {
         hear(&m, &w, one.body)
       }
@@ -145,7 +148,15 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
 }
 
 positional fn send(m: &Shell.Shell, text: [u8]) {
-  if text != "" { let _ = Os.out(text = m.room.joined([text, "\n"])) }
+  if text == "" { return }
+  let line = m.room.joined([text, "\n"])
+  if line != "" {
+    let _ = Os.out(text = line)
+    return
+  }
+  // Without memory for the line it goes out in two pieces, so that a client is not left to wait.
+  let _ = Os.out(text = text)
+  let _ = Os.out(text = "\n")
 }
 
 // ---- What a message asks

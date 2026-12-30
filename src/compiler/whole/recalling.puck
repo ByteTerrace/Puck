@@ -67,7 +67,7 @@ positional fn put_converts(c: &Writing.Writer, to: &Lists.List(u8), converts: u3
 }
 
 positional fn put(c: &Writing.Writer, to: &Lists.List(u8), number: u64) {
-  for k in 0..8u32 { c.s.kept.push(&to, wrap(u8((number >> (8 * k)) & 0xFF))) }
+  c.s.kept.push_bytes(&to, number)
 }
 
 /// The stamp of the module that [c] has read, whose node is [node]. [imported] has the stamps of the modules that it

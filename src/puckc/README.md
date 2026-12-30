@@ -216,7 +216,7 @@ dependencies as for a name lookup, then lowers the selected functions and their 
 applying source rewrite rules. A change in a dependency can repeat that work unless every selected
 function in the file uses only built-in scalars, its parameters and literals. Where the compiler
 can trace all calls and tables, it reuses samples by the content of the lowered code and everything
-it calls. Use `--cache-report` to see phase times.
+it calls. Use `--trace <file>` to see [where its time went](#what-the-threads-of-a-command-did).
 
 Each suggestion includes the signature, the first sentence of the doc comment when present, and the
 evidence. Behavioral evidence compares normalized body tokens, loop updates, instruction fingerprints, and
@@ -438,6 +438,35 @@ the first lines say how many looks there were. On [Linux](../host/linux/sampler.
 (`perf_event_open`) and notes only threads that work. It allows that where `kernel.perf_event_paranoid` is at most 2.
 Then `puckc` makes the code once more that was met, which comes out the same, to know its lines.
 
+### What the threads of a command did
+
+`--trace <file>` on any command writes what each of its threads worked on and when:
+
+    puckc check --trace out/check.json mine/program.puck
+
+The file is JSON as viewers of traces read it, such as Perfetto. It has a line for each piece of work that a thread
+took, which is a function wherever the compiler works on one at a time. The category of a line is its stage, of which
+[Traces](../compiler/traces.puck) has the list. A line says how much the piece was in bytes, nodes or steps where its
+stage counts something, `kept` where an earlier command had made it, and `after` with the piece that it waited for
+last. The phases of the command and the waits of threads that had nothing to do stand beside the pieces.
+
+A thread writes its lines when 64 KiB of them are full, when one is older than a tenth of a second and when it ends,
+each time in one step behind the file. So the file can be read while it grows, and after a command that was killed,
+where only the bracket at its end is missing. The processes that a command starts, as `check --each` does, write
+behind the same file under their own numbers.
+
+At its end the command sums up what it told itself: each phase with the threads that were at work in it, and each
+stage with the pieces that were made and kept, their time and the longest one. A phase in which pieces were told also
+says how long the thread of the command was in no piece of its own and in no wait: that is work which nothing tells,
+such as starting threads or what lies between two stages. What its processes told is in the file alone. `not told`
+names the phase in which threads shared work for a thousandth of a second or more and told no piece of it: writing
+files, laying out refactorings and mutation testing do not tell theirs. `the trace is not whole` counts the pieces that found no lane or
+no memory and the texts that the file did not take.
+
+Nothing that a command makes or says of a program hangs on a trace. Without `--trace` a piece costs a comparison where
+it begins and one where it ends, and the look-up of the names that it would tell. What the functions of a module do
+with memory is told for the module as one piece. `--cache-report` says what was taken and what was made, and no times.
+
 ## Playing worlds
 
 Worlds in a run share a store and [switch together](../../spec/lang.md#ports).
@@ -602,6 +631,18 @@ the earlier of the table first. What they say comes in the order of the table. `
 side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t140-only`, which is
 nobody's baseline.
 
+`cases`, `std-web`, `passes`, `explain`, `own`, `own-web`, `programs` and `scribble`, which check the compiler and the
+library, each run from an empty cache of their own, and the table says `cold` behind them. A check that finds verdicts
+in its cache reads fewer files, and in that smaller program other functions go into each other, so it tries other
+machine code than a check of the whole. The other groups share `out/cache-140`, which is emptied when the landing begins,
+so nothing in a landing comes from an earlier one. `states` has a cache of its own, which it empties itself.
+
+A landing also empties `out/cache`, the cache of every command in the checkout that names none, and says so. In a
+checkout where you work, your next build and check begin from nothing. No group takes that folder. One that is there when
+the landing ends was filled by a `puckc` that something started without handing on the cache, or by you meanwhile, and
+the command ends with 1. So a line `// puckc ..` of a case names no `--cache-at`, which makes `cases` `BAD`, and code
+that starts `puckc` hands on what [`Shell.held`](shell.puck) gives.
+
 Beside `ok` and `BAD` a group has two words of its own. `known`: nothing is wrong that was not before, and something
 fails or stays unjudged. Its line says how much of each kind and names it: every failure, and of the blocks and functions
 that are not judged the first ten, with the file that has all. Where a `check` only counts what it did not judge, the
@@ -635,7 +676,11 @@ without an administrator, so there the group says `no counter here`, holds nothi
 
 Each group says `name:`, its word, what there is to say and how long it took. A group that compared nothing is `BAD`,
 or `unheld` where its rule lets it have nothing to compare, and one that ended without a verdict or did not run is `BAD`.
-The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
+The table at the end has a line for each, and the command ends with 1 if one is `BAD`. The line also says what the group
+took, beside what it took in the landing before: its seconds, the processor time of all its processes together, and the
+most memory that a single one of them had. `-` is what nobody measured, and none of it decides a verdict. The seed has
+`-` for the last two, since the first process of a landing makes it and only the groups behind it are measured: it would
+have to be a process of its own too. `costs.txt` keeps the numbers, in nanoseconds and bytes.
 
 The folder of a landing is what the next one is held against:
 
@@ -644,6 +689,7 @@ The folder of a landing is what the next one is held against:
 | `commit` | The commit that the landing began at |
 | `puckc.exe` or `puckc` | The seed that it made, which that commit does not have |
 | What the table names under what a group keeps | What that group found |
+| `costs.txt` | What each group took |
 | `landed` | The names of these, written once all groups have run, whatever their verdicts |
 
 All of that is looked for before anything is removed. A commit that is no ancestor of HEAD, or a file that `landed` names

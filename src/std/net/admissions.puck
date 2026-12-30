@@ -4,14 +4,27 @@
 /// The memory of a kept grant belongs to a heap that all threads share, under the lock of [Jobs]. A new one is put in
 /// its place once it has come, and then the old one is wiped.
 module Admissions
+import Durations
+import Instants
 import Lists
 import Secrets
 
 /// What a program is let in with.
 export struct Grant {
   value: Secrets.Secret      /// The token, or a key.
-  expires: u64 = 0           /// The second since 1970 at which it is over, or 0 if it never is.
-  refresh_at: u64 = 0        /// When to get a new one ahead of that.
+  expires: Instants.Instant? = none      /// When it is over, or `none` if it never is.
+  refresh_at: Instants.Instant? = none   /// When to get a new one ahead of that.
+}
+
+/// Whether [grant] is over at [now].
+export positional fn is_over(grant: Grant, now: Instants.Instant) -> bool {
+  let end = grant.expires else { return false }
+  return not now.is_before(end)
+}
+
+/// Whether [grant] still holds once [longer] has gone by from [now] on.
+export positional fn holds_for(grant: Grant, now: Instants.Instant, longer: Durations.Duration) -> bool {
+  return not is_over(grant, now.plus(longer) else Instants.last)
 }
 
 /// The key of a kept grant: the SHA-256 of all that it was asked for with, among it the tokens of others. So nothing of
@@ -26,7 +39,8 @@ export struct Held {
   is_asked: bool = false     /// Whether a thread is getting a new one. The others take the old one, or wait.
   lasts: bool = false        /// Whether it goes into the file that lasts longer than the program.
   owner: u64 = 0             /// Whose it is, by the key of the credential, or 0: so one sign-in can be forgotten alone.
-  not_before: u64 = 0        /// When to try again, if getting a new one failed while the old one still holds.
+  /// When to try again, if getting a new one failed while the old one still holds.
+  not_before: Instants.Instant? = none
 }
 
 /// The kept grants. A place never moves to another number. It goes to another grant once its own is over, so that a
@@ -38,19 +52,20 @@ export positional fn find(s: &Shelf, name: Name) -> u32? {
   return first_position(for one in s.rows.used() where one.name == name)
 }
 
-/// Returns the number of the place for the grant called [name]: its own, or else one that nobody needs any more at the
-/// second [now], or `none` if there is neither.
-export positional fn place(s: &Shelf, name: Name, now: u64) -> u32? {
+/// Returns the number of the place for the grant called [name]: its own, or else one that nobody needs any more at
+/// [now], or `none` if there is neither.
+export positional fn place(s: &Shelf, name: Name, now: Instants.Instant) -> u32? {
   if let own = find(&s, name) { return own }
   return first_position(for one in s.rows.used() where not one.is_asked
       and not one.lasts
-      and (not one.is_there or (one.grant.expires != 0 and one.grant.expires <= now)))
+      and (not one.is_there or is_over(one.grant, now)))
 }
 
 example {
   let all = stack(Shelf(rows = Lists.List(memory = stack([Held; 3]))))
-  all.rows.push(Held(name = Name(a = 1), grant = Grant(expires = 100), is_there = true))
+  all.rows.push(Held(name = Name(a = 1), grant = Grant(expires = Instants.from_unix(100)), is_there = true))
   all.rows.push(Held(name = Name(a = 2), is_asked = true))
-  place(&all, Name(a = 1), 100) == 0 and place(&all, Name(a = 2), 100) == 1
-  place(&all, Name(a = 3), 99) == none and place(&all, Name(a = 3), 100) == 0
+  let end = Instants.from_unix(100)
+  place(&all, Name(a = 1), end) == 0 and place(&all, Name(a = 2), end) == 1
+  place(&all, Name(a = 3), Instants.from_unix(99)) == none and place(&all, Name(a = 3), end) == 0
 }

@@ -5,6 +5,7 @@
 /// A core copies the declarations once, and then each body costs what it writes. What a core worked with is given back
 /// behind the join, which copies all that stays.
 raw module Spreading
+import Traces
 import Arenas
 import Bodywork
 import Core
@@ -94,7 +95,18 @@ fn read_some(given: ptr) -> u32 {
     c.sets.count = 0
     c.s.wants.count = 0
     let before = c.s.m.functions.get(one.at) else { continue }
+    let begun = Traces.begin(s.crew.trace)
     Bodywork.written(&c, one.at)
+    Traces.end(
+      s.crew.trace,
+      begun,
+      Traces.Piece(
+        stage = .body,
+        home = c.s.text(c.s.m.name),
+        name = c.s.text(before.name),
+        amount = c.s.m.core.steps.count,
+      ),
+    )
     let got = taken(&c, &main, base, one.at)
     // What is cut short for want of memory is not what the body says, so it is left undone, as all behind it.
     if has_run_short(&hand, &c) { break }

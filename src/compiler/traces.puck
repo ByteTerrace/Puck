@@ -1,0 +1,586 @@
+/// What the threads of a command work on and when, for whoever asks with `--trace`. A [Trace] goes with the threads
+/// that a command lends ([Crews.Crew]), so whoever takes work from them can say what it did:
+///
+///     let begun = Traces.begin(crew.trace)
+///     ...
+///     Traces.end(crew.trace, begun, Traces.Piece(stage = .check, home = module, name = function))
+///
+/// Three things are told, and nothing else:
+///
+/// - a piece: what a thread takes on at once, which is a function wherever the compiler works on one at a time,
+/// - a phase: what the command itself does, one behind the other ([phase]),
+/// - a wait: that a thread of a crew had nothing to do ([Crews.wait], [left], [rejoined]).
+///
+/// The compiler has neither a clock nor a file, so the command lends both in the [Book]. What comes out of a command
+/// never hangs on any of this: nothing here answers but [begin], whose number only [end] reads.
+///
+/// Each thread has a lane of its own with room for text, so no two write the same line of memory. The text goes out
+/// when the room is full, when some of it is older than [most_age], and when the thread ends. It is JSON as viewers of
+/// traces read it, one piece in a line, and every line but the first begins with a comma. So the file can be read while
+/// it grows and after a crash, and several processes can write behind each other.
+raw module Traces
+import Pages
+import Texts
+import Views
+
+/// Who asks, as the address of a [Book], or nobody.
+export struct Trace { book: u64 = 0 }
+
+/// What a piece of work is. The names stand in the file ([word]).
+export enum Stage: u8 {
+  command = 0  /// All that a command did.
+  phase = 1    /// What it did for a while, behind another phase.
+  file = 2     /// A source becomes a tree.
+  module = 3   /// A module is read, with the three that follow in it.
+  body = 4     /// The body of a function is read.
+  summary = 5  /// What each function of a module does with memory is worked out.
+  proof = 6    /// What the body of a function asks is proved.
+  check = 7    /// A function is held to the rules for lifetimes and secrets.
+  steps = 8    /// The steps of a function are made.
+  line = 9     /// A line with `=>` is proved and priced.
+  passes = 10  /// The steps of a function are made better.
+  code = 11    /// The code of a function is made.
+  rule = 12    /// One of the `rules` of the operators is proved for each choice of types.
+  block = 13   /// A block of tests runs in the interpreter.
+  native = 14  /// The code that was made of a block runs.
+  wait = 15    /// A thread has nothing to do.
+  face = 16    /// The interface and the layout of a module are written as a world has them.
+}
+
+/// One more than the largest number of a [Stage].
+export const stages: u32 = 17
+
+/// How the file says [stage].
+export positional fn word(stage: Stage) -> [u8] {
+  return match stage {
+    command { "command" }
+    phase { "phase" }
+    file { "file" }
+    module { "module" }
+    body { "body" }
+    summary { "summary" }
+    proof { "proof" }
+    check { "check" }
+    steps { "steps" }
+    line { "line" }
+    passes { "passes" }
+    code { "code" }
+    rule { "rule" }
+    block { "block" }
+    native { "native" }
+    wait { "wait" }
+    face { "face" }
+  }
+}
+
+// What [Piece.amount] counts, or nothing where a stage has no amount.
+positional fn unit(stage: Stage) -> [u8] {
+  return match stage {
+    file, code, face { "bytes" }
+    module { "nodes" }
+    body, passes, block { "steps" }
+    else { "" }
+  }
+}
+
+/// A piece of work: [name], of the module [home] where it has one.
+export struct Piece {
+  stage: Stage
+  home: [u8] = ""
+  name: [u8] = ""
+  amount: u64 = 0       /// How much there was to do or came of it, in what the stage counts: bytes, nodes or steps.
+  is_kept: bool = false  /// Whether an earlier command had made it, so that this one only took it.
+  after: [u8] = ""      /// The piece of the same stage that this one waited for last, or nothing if it waited for none.
+}
+
+/// What all lanes had of a stage.
+export struct Count {
+  made: u64 = 0
+  kept: u64 = 0
+  time: u64 = 0       /// The nanoseconds of all of them.
+  longest: u64 = 0    /// Those of the longest one,
+  name_at: u32 = 0    // whose name stands in [Lane.names].
+}
+
+/// The most threads that work at a time: those that a crew has at most (`Crews.most_hands`).
+export const most_lanes: u32 = 256
+/// The bytes of text that a lane holds, which is what goes out at once.
+export const room_bytes: u64 = 1 << 16
+/// The nanoseconds after which text goes out with the next piece, so that who follows a command is no further behind.
+export const most_age: u64 = 100000000
+// The most bytes of a name that are told, and of a line: two names of which each byte is escaped, and the rest.
+const longest_name: u64 = 400
+const longest_line: u64 = 6000
+const kept_name: u64 = 80
+
+struct Lane {
+  thread: u64       // The thread that has it, 0 for nobody, or [held].
+  crew: u64         // The crew that its thread belongs to ([joined]), or 0 for the thread of the command.
+  used: u64         // How much of its room has text that has not gone out,
+  sent: u64         // and when the last went.
+  left: u64         // When its thread ended, until the crew is done, and else 0.
+  is_known: bool    // Whether the file has its name.
+  counts: [Count; stages]
+  names: [[u8; kept_name]; stages]
+  name_lengths: [u8; stages]
+}
+
+// The nanoseconds below which a crew that told no piece counts as one that had no work, and not as a stage that does
+// not report: a thousandth of a second, which is also the least that the sums of a command show.
+const idle_crew: u64 = 1000000
+
+// What stands in [Lane.thread] between [left] and [rejoined]. No thread has this number, so nobody finds the lane as
+// its own and nobody gets it, while the thread that ended its crew writes into it how long the other one waited.
+const held: u64 = greatest(u64)
+
+/// What a command lends: a `fn() -> u64` that gives the time in nanoseconds, one that gives the number of the thread
+/// that asks, which is neither 0 nor the greatest `u64`, and a `fn(given: ptr, text: ptr, count: u64) -> bool` that
+/// puts text behind the file in one step, each by its address, with what the last one gets as `given`.
+export struct Book {
+  time: u64
+  thread: u64
+  write: u64
+  given: u64
+  process: u32       /// The number of the process.
+  lanes: u64
+  rooms: u64
+  by: u64
+  phase_name: [u8]
+  phase_begun: u64
+  phase_last: u64    // When the last phase that has a name began.
+  lost: u32          /// How many pieces found no lane or no memory,
+  failed: u32        /// and how many texts could not be written.
+  silent: u32        /// How many crews ended without a piece, which is a stage that does not report,
+  silent_time: u64   /// how long these took together,
+  silent_in: [u8]    /// and in which phase the first was.
+  helped: u64        /// The nanoseconds of all threads that crews had beside the one that asked for them,
+  waited: u64        /// and how much of the time of a crew its threads waited.
+  helped_before: u64  // What these two were when the phase began,
+  waited_before: u64
+  told_before: u64    // and what [told_time] and [pieces] were.
+  pieces_before: u64
+  phases: [Part; most_parts]  /// The phases by name, in the order in which each came first.
+  parts: u32
+}
+
+/// What a phase took, with all that have its name.
+export struct Part {
+  name: [u8]
+  time: u64          /// How long it took,
+  worked: u64        /// the time that all threads together worked in it,
+  pieces: u64        /// how many pieces they told in it, beside phases and waits,
+  /// and how much of its time the thread of the command spent in no piece of its own and in no wait. That is work which
+  /// nothing tells, where the phase has pieces at all.
+  untold: u64
+}
+
+/// The most names of phases that are summed up. Those behind them are in the file alone.
+export const most_parts: u32 = 48
+
+foreign puck {
+  fn time() -> u64
+  fn thread() -> u64
+  fn write(given: ptr, text: ptr, count: u64) -> bool
+}
+
+/// The bytes that [open] needs for the lanes.
+export const lane_bytes: u64 = u64(most_lanes) * size(Lane)
+
+/// Opens [b], whose functions are there, with [lanes] for [lane_bytes] of zeros. The rooms come from [by]. Returns
+/// `false` if the system gives no memory.
+export positional fn open(b: &Book, lanes: ptr, by: &Pages.System) -> bool {
+  b.lanes = u64(lanes)
+  b.by = u64(address(by))
+  b.rooms = u64(by.reserve(bytes = u64(most_lanes) * room_bytes))
+  return b.rooms != 0
+}
+
+positional fn book(t: Trace) -> &[Book] where length(result) == 1 { return view_from_pointer(&[Book], ptr(t.book), 1) }
+
+positional fn lanes(b: &Book) -> &[Lane] where length(result) == most_lanes {
+  return view_from_pointer(&[Lane], ptr(b.lanes), most_lanes)
+}
+
+// The lane of the thread that asks, which gets one if it has none, or `none` where all are taken.
+positional fn own_lane(b: &Book) -> u32 in 0..most_lanes? {
+  let me = thread(at = ptr(b.thread))
+  let all = lanes(&b)
+  // Only this thread writes its number, so a lane that has it is found without an atomic.
+  for k in 0..most_lanes { if all[k].thread == me { return k } }
+  for k in 0..most_lanes {
+    if all[k].thread != 0 or atomic_compare_exchange(u64, at = address(all[k].thread), expected = 0, value = me) != 0 {
+      continue
+    }
+    let by = &view_from_pointer(&[Pages.System], ptr(b.by), 1)[0]
+    if not all[k].is_known and not by.commit(at = room_of(&b, k), bytes = room_bytes) {
+      // Without a room it is nobody's lane, or the next piece of this thread would find it and write where nothing is.
+      let _ = atomic_exchange(u64, address(all[k].thread), 0)
+      return none
+    }
+    return k
+  }
+  return none
+}
+
+positional fn room_of(b: &Book, lane: u32) -> ptr { return ptr(b.rooms) + u64(lane) * room_bytes }
+
+/// The time for [end], or 0 where nobody asks.
+export positional fn begin(t: Trace) -> u64 { return if t.book == 0 then 0 else time(at = ptr(book(t)[0].time)) }
+
+/// Tells that this thread did [what] since [begun].
+export positional fn end(t: Trace, begun: u64, what: Piece) {
+  if t.book == 0 { return }
+  let b = &book(t)[0]
+  let now = time(at = ptr(b.time))
+  let lane = own_lane(&b) else {
+    let _ = atomic_add(u32, address(b.lost), 1)
+    return
+  }
+  tell(&b, lane, begun, now, what)
+}
+
+// Puts [what] into the [lane], which nobody else writes now.
+positional fn tell(b: &Book, lane: u32 in 0..most_lanes, begun: u64, now: u64, what: Piece) {
+  let own = &lanes(&b)[lane] else { return }
+  if own.used + longest_line > room_bytes { send(&b, lane, now) }
+  let room = view_from_pointer(&[u8], room_of(&b, lane), room_bytes)
+  let w = stack(Texts.Writer(to = room))
+  w.used = min(own.used, room_bytes)
+  if not own.is_known {
+    own.is_known = true
+    own.sent = now
+    head(&w, b.process, lane)
+    if lane == 0 {
+      w.write("main\"}}\n")
+    } else {
+      w.write("thread ")
+      w.write_number(lane + 1)
+      w.write("\"}}\n")
+    }
+  }
+  put(&w, b.process, lane, begun, sat(now - begun), what)
+  own.used = w.used
+  counted(&own, what, sat(now - begun))
+  if sat(now - own.sent) > most_age { send(&b, lane, now) }
+}
+
+// Writes the line of [what], which began at [begun] and [took] so long.
+positional fn put(w: &Texts.Writer, process: u32, lane: u32 in 0..most_lanes, begun: u64, took: u64, what: Piece) {
+  w.write(",{\"ph\":\"X\",\"pid\":")
+  w.write_number(process)
+  w.write(",\"tid\":")
+  w.write_number(lane + 1)
+  w.write(",\"ts\":")
+  micro(&w, begun)
+  w.write(",\"dur\":")
+  micro(&w, took)
+  w.write(",\"cat\":\"")
+  w.write(word(what.stage))
+  w.write("\",\"name\":\"")
+  escaped(&w, what.home)
+  if what.home != "" { w.write(".") }
+  escaped(&w, what.name)
+  w.write("\"")
+  let counts = unit(what.stage)
+  if counts != "" or what.is_kept or what.after != "" {
+    w.write(",\"args\":{")
+    var comma: [u8] = ""
+    if counts != "" {
+      w.write("\"")
+      w.write(counts)
+      w.write("\":")
+      w.write_number(what.amount)
+      comma = ","
+    }
+    if what.is_kept {
+      w.write(comma)
+      w.write("\"kept\":true")
+      comma = ","
+    }
+    if what.after != "" {
+      w.write(comma)
+      w.write("\"after\":\"")
+      escaped(&w, what.after)
+      w.write("\"")
+    }
+    w.write("}")
+  }
+  w.write("}\n")
+}
+
+positional fn head(w: &Texts.Writer, process: u32, lane: u32 in 0..most_lanes) {
+  w.write(",{\"ph\":\"M\",\"pid\":")
+  w.write_number(process)
+  w.write(",\"tid\":")
+  w.write_number(lane + 1)
+  w.write(",\"name\":\"thread_name\",\"args\":{\"name\":\"")
+}
+
+// Nanoseconds as the microseconds that the format counts in, with nothing lost.
+positional fn micro(w: &Texts.Writer, nanoseconds: u64) {
+  w.write_number(nanoseconds / 1000)
+  w.write(".")
+  w.write_padded(value = nanoseconds % 1000, least = 3)
+}
+
+// Writes [text] as it stands between the quotes of JSON, or its beginning if it is longer than [longest_name].
+positional fn escaped(w: &Texts.Writer, text: [u8]) {
+  let short = text[0..longest_name] else text
+  var from: u64 = 0
+  for k in 0..length(short) {
+    let c = short[k]
+    if c >= ' ' and c != '"' and c != '\\' { continue }
+    w.write(short[from..k] else "")
+    w.write(if c == '"' then "\\\"" else if c == '\\' then "\\\\" else " ")
+    from = k + 1
+  }
+  w.write(short[from..])
+  if length(short) < length(text) { w.write("..") }
+}
+
+positional fn counted(own: &Lane, what: Piece, took: u64) {
+  let k = u32(what.stage)
+  let c = &own.counts[k] else { return }
+  if what.is_kept { sat(c.kept += 1) } else { sat(c.made += 1) }
+  sat(c.time += took)
+  if took <= c.longest { return }
+  c.longest = took
+  let to = &own.names[k] else { return }
+  let w = stack(Texts.Writer(to = to))
+  w.write(what.home)
+  if what.home != "" { w.write(".") }
+  w.write(what.name)
+  own.name_lengths[k] = u8(length(w.shortened())) else { return }
+}
+
+// Has the text of [lane] go out.
+positional fn send(b: &Book, lane: u32, now: u64) {
+  let own = &lanes(&b)[lane] else { return }
+  own.sent = now
+  if own.used == 0 { return }
+  if not write(at = ptr(b.write), given = ptr(b.given), text = room_of(&b, lane), count = own.used) {
+    let _ = atomic_add(u32, address(b.failed), 1)
+  }
+  own.used = 0
+}
+
+/// Tells that the command begins with what [name] says, and so is done with the phase before. Only the thread of the
+/// command does so. No name ends the last phase.
+export positional fn phase(t: Trace, name: [u8]) {
+  if t.book == 0 { return }
+  let b = &book(t)[0]
+  if b.phase_name != "" { lap(t, b.phase_begun, b.phase_name) }
+  b.phase_name = name
+  starts(&b)
+  if name != "" { b.phase_last = b.phase_begun }
+}
+
+positional fn starts(b: &Book) {
+  b.phase_begun = time(at = ptr(b.time))
+  b.helped_before = b.helped
+  b.waited_before = waited(&b)
+  b.told_before = told_time(&b)
+  b.pieces_before = pieces(&b)
+}
+
+// Whether a piece of [stage] lies in another piece of its thread, which tells its time: a phase holds all of them, and
+// a module is read with its bodies, its summary and its proofs.
+positional fn lies_within(stage: Stage) -> bool {
+  return match stage {
+    command, phase, body, summary, proof { true }
+    else { false }
+  }
+}
+
+// The time of the pieces that the thread which calls told and that lie in no other one of its pieces, its waits among
+// them. What it did beside these, nothing tells.
+positional fn told_time(b: &Book) -> u64 {
+  let lane = own_lane(&b) else { return 0 }
+  let own = &lanes(&b)[lane] else { return 0 }
+  var sum: u64 = 0
+  for n in 0..stages {
+    let stage = Stage(u8(n)) else { continue }
+    if not lies_within(stage) { sum = sat(sum + own.counts[n].time) }
+  }
+  return sum
+}
+
+// How many pieces all lanes told that are neither the command, a phase nor a wait.
+positional fn pieces(b: &Book) -> u64 {
+  let all = lanes(&b)
+  var sum: u64 = 0
+  for k in 0..most_lanes {
+    for n in 0..stages {
+      if n == u32(Stage.command) or n == u32(Stage.phase) or n == u32(Stage.wait) { continue }
+      sum = sat(sum + sat(all[k].counts[n].made + all[k].counts[n].kept))
+    }
+  }
+  return sum
+}
+
+// How long all lanes waited.
+positional fn waited(b: &Book) -> u64 {
+  let all = lanes(&b)
+  var sum: u64 = 0
+  for k in 0..most_lanes { sum = sat(sum + all[k].counts[u32(Stage.wait)].time) }
+  return sum
+}
+
+/// Tells that the command did [name] since [begun], where phases may have been told meanwhile. The next one begins now.
+export positional fn ended(t: Trace, begun: u64, name: [u8]) {
+  if t.book == 0 { return }
+  let b = &book(t)[0]
+  // Only a phase that is open ends here. Else what the sums go by stays as it was when the time since [begun] began.
+  if b.phase_name != "" { phase(t, "") }
+  // The sum has the phases that lie in it, so it counts itself only where there are none.
+  if b.phase_last <= begun { lap(t, begun, name) } else { end(t, begun, Piece(stage = .phase, name = name)) }
+  starts(&b)
+}
+
+// Tells that the command was in the phase [name] since [begun], and sums it up.
+positional fn lap(t: Trace, begun: u64, name: [u8]) {
+  if t.book == 0 { return }
+  let b = &book(t)[0]
+  end(t, begun, Piece(stage = .phase, name = name))
+  let time = sat(time(at = ptr(b.time)) - begun)
+  let more = sat(b.helped - b.helped_before)
+  let worked = sat(sat(time + more) - sat(waited(&b) - b.waited_before))
+  var at: u32 = 0
+  for k in 0..most_parts { if k < b.parts and b.phases[k].name != name and at == k { at = k + 1 } }
+  let part = &b.phases[at] else { return }
+  b.parts = max(b.parts, at + 1)
+  part.name = name
+  sat(part.time += time)
+  sat(part.worked += worked)
+  sat(part.pieces += sat(pieces(&b) - b.pieces_before))
+  sat(part.untold += sat(time - sat(told_time(&b) - b.told_before)))
+}
+
+/// Says that the thread that calls begins now, and gives it a lane. One that got it with its first piece could get that
+/// of a thread which ended meanwhile, and the two would overlap there. [crew] is a number that no other crew has while
+/// this one works, such as the address of what its threads share, or 0 for the thread of the command.
+export positional fn joined(t: Trace, crew: u64) {
+  if t.book == 0 { return }
+  let b = &book(t)[0]
+  let lane = own_lane(&b) else { return }
+  let own = &lanes(&b)[lane] else { return }
+  own.crew = crew
+}
+
+/// Says that the thread that calls, which [crew] started, ends now. Its lane stays with the crew until [rejoined],
+/// which writes there how long the thread waited for the others: a thread of another crew that got the lane before that
+/// would write into the same memory at the same time.
+export positional fn left(t: Trace, crew: u64) {
+  if t.book == 0 { return }
+  let b = &book(t)[0]
+  let lane = own_lane(&b) else { return }
+  let own = &lanes(&b)[lane] else { return }
+  // A thread that found no lane when it began has one from its first piece, which no crew is written on yet.
+  own.crew = crew
+  own.left = time(at = ptr(b.time))
+  send(&b, lane, own.left)
+  // Last, so whoever reads [held] reads all that stands above.
+  let _ = atomic_exchange(u64, address(own.thread), held)
+}
+
+/// How many pieces were told, but for waits.
+export positional fn told(t: Trace) -> u64 {
+  if t.book == 0 { return 0 }
+  let b = &book(t)[0]
+  let all = lanes(&b)
+  var sum: u64 = 0
+  for k in 0..most_lanes {
+    for n in 0..stages {
+      if n != u32(Stage.wait) { sum = sat(sum + sat(all[k].counts[n].made + all[k].counts[n].kept)) }
+    }
+  }
+  return sum
+}
+
+/// Tells that [crew], of [threads], which the thread that calls was one of, is done with what it began at [begun], when
+/// [before] pieces were told. Those that ended before the last one waited since, and their lanes are free for other
+/// threads from here on. A crew that told no piece in a thousandth of a second or more is one whose stage does not
+/// report, and the end of the trace says so. The lanes of another crew that works meanwhile are not touched.
+export positional fn rejoined(t: Trace, begun: u64, before: u64, threads: u32, crew: u64) {
+  if t.book == 0 { return }
+  let b = &book(t)[0]
+  let now = time(at = ptr(b.time))
+  let all = lanes(&b)
+  for k in 0..most_lanes {
+    if atomic_add(u64, address(all[k].thread), 0) != held or all[k].crew != crew { continue }
+    let since = all[k].left
+    all[k].left = 0
+    tell(&b, k, since, now, Piece(stage = .wait, name = "for the others"))
+    all[k].crew = 0
+    let _ = atomic_exchange(u64, address(all[k].thread), 0)
+  }
+  sat(b.helped += sat(sat(now - begun) * sat(threads - 1)))
+  // Threads that were done in no time found nothing to do, as in a module that has no code to check.
+  if told(t) != before or sat(now - begun) < idle_crew { return }
+  if b.silent == 0 { b.silent_in = b.phase_name }
+  sat(b.silent += 1)
+  sat(b.silent_time += sat(now - begun))
+}
+
+/// Has all text go out, once no other thread works.
+export positional fn finish(t: Trace) {
+  if t.book == 0 { return }
+  let b = &book(t)[0]
+  for k in 0..most_lanes { send(&b, k, 0) }
+}
+
+/// What all lanes had of [stage], and the name of the longest one in [to].
+export positional fn total(t: Trace, stage: Stage, to: &[u8; 80]) -> Count {
+  var sum = Count()
+  if t.book == 0 { return sum }
+  let b = &book(t)[0]
+  let all = lanes(&b)
+  let n = u32(stage)
+  for k in 0..most_lanes {
+    let one = all[k].counts[n] else { break }
+    sum.made = sat(sum.made + one.made)
+    sum.kept = sat(sum.kept + one.kept)
+    sum.time = sat(sum.time + one.time)
+    if one.longest <= sum.longest { continue }
+    sum.longest = one.longest
+    to = all[k].names[n] else { break }
+    sum.name_at = all[k].name_lengths[n] else { break }
+  }
+  return sum
+}
+
+// What a line looks like, which readers outside of this repository go by.
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put(&w, 7, 0, 1000, 2500, Piece(stage = .code, home = "Bits", name = "low", amount = 12, after = "Bits.high"))
+  w.written() == ",{\"ph\":\"X\",\"pid\":7,\"tid\":1,\"ts\":1.000,\"dur\":2.500,\"cat\":\"code\",\"name\":\"Bits.low\",\"args\":{\"bytes\":12,\"after\":\"Bits.high\"}}\n"
+  // A name that JSON has to escape, and a time with zeros behind the point.
+  w.clear()
+  put(&w, 7, 3, 4000001, 20, Piece(stage = .proof, name = "a\"b\\c\n", is_kept = true))
+  w.written() == ",{\"ph\":\"X\",\"pid\":7,\"tid\":4,\"ts\":4000.001,\"dur\":0.020,\"cat\":\"proof\",\"name\":\"a\\\"b\\\\c \",\"args\":{\"kept\":true}}\n"
+}
+
+// Each stage has a word of its own.
+example {
+  for a in 0..stages {
+    let one = Stage(u8(a)) else { return false }
+    for b in 0..a { word(Stage(u8(b))) != word(one) }
+  }
+}
+
+// The longest line fits where [tell] looks for room: two names of [longest_name] bytes that are escaped each, and more.
+example {
+  let long = stack([u8; 500])
+  for i in 0..length(long) { long[i] = '"' }
+  let w = stack(Texts.Writer(to = stack([u8; u32(longest_line)])))
+  let most = greatest(u64)
+  put(
+    &w,
+    greatest(u32),
+    most_lanes - 1,
+    most,
+    most,
+    Piece(stage = .code, home = long, name = long, amount = most, is_kept = true, after = long),
+  )
+  w.written() != none
+}

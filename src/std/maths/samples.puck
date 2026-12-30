@@ -1,6 +1,8 @@
-/// Medians, bootstrap intervals and comparisons of two sample means. Use [Totals] when the observations are too
-/// numerous to keep. Results agree bit for bit across machines given the same inputs, including [interval]'s seed.
+/// Medians, means, their confidence intervals and comparisons of two sample means. Use [Totals] when the observations
+/// are too numerous to keep. Results agree bit for bit across machines given the same inputs, including [interval]'s
+/// seed.
 module Samples
+import Integers
 import SplitMix64
 
 /// Number of bootstrap resamples used by [interval].
@@ -104,6 +106,30 @@ example {
 // The middle of two values is their exact mean, rounded as `/` rounds.
 property(a: i64, b: i64) {
   middle(sorted = stack([min(a, b), max(a, b)])) == (i128(a) + b) / 2
+}
+
+/// Returns the mean of [of], rounded toward zero as `/` rounds, or `none` for an empty sample. No sum of values
+/// overflows. The time is linear in the number of values.
+export fn mean(of: [i64]) -> i64? {
+  let n = length(of)
+  if n == 0 { return none }
+  let all = sum(for x in of { i128(x) })
+  return wrap(i64(all / n))
+}
+
+example {
+  mean(of = []) == none and mean(of = [5i64]) == 5 and mean(of = [1i64, 2, 9]) == 4
+  mean(of = [-1i64, 2]) == 0 and mean(of = [-4i64, 1]) == -1
+  mean(of = [greatest(i64), greatest(i64), greatest(i64)]) == greatest(i64)
+  mean(of = [least(i64), least(i64)]) == least(i64)
+}
+
+// The multiple of the mean that lies between the sum of the values and the next one toward zero.
+property(a: i64, b: i64, c: i64) {
+  let found = mean(of = [a, b, c]) else { return false }
+  let all = i128(a) + b + c
+  let left = all - i128(found) * 3
+  abs(left) < 3 and (left == 0 or (left < 0) == (all < 0))
 }
 
 // The fractional bits of a `unit64`.
@@ -252,6 +278,121 @@ example {
   certain(chances = few, share = 0.01) == 1
   certain(chances = few[1..], share = 0.03) == 0
   certain(chances = few[0..0], share = 0.05) == 0 and certain(chances = few, share = 1) == 5
+}
+
+// The 0.975 quantiles of Student's distribution in billionths, rounded up, for 1 to 30 degrees of freedom.
+const student_factors: [u64; 30] = [
+  12706204737, 4302652730, 3182446306, 2776445106, 2570581836, 2446911852, 2364624252, 2306004136, 2262157163,
+  2228138852, 2200985161, 2178812830, 2160368657, 2144786688, 2131449546, 2119905300, 2109815578, 2100922041,
+  2093024055, 2085963448, 2079613845, 2073873068, 2068657611, 2063898562, 2059538553, 2055529439, 2051830517,
+  2048407142, 2045229643, 2042272457
+]
+// Past the table the factor is that of the normal distribution and four terms in powers of one over the degrees of
+// freedom (Abramowitz and Stegun, 26.7.5), each in billionths and rounded up. The first is raised by 65 billionths,
+// which covers the terms that are left out: from 31 on the sum lies above the quantile, by less than 4 parts in 10^8.
+const normal_factor: u64 = 1959964050
+const factor_terms: [u64; 4] = [2372271231, 2822498616, 2555849680, 1589533954]
+const billion: u64 = 1000000000
+
+// Student's factor for a mean with [free] degrees of freedom, in billionths.
+fn student_factor(free: u64 in 1..) -> u64 {
+  if free <= 30 { return student_factors[free - 1] }
+  var part: u64 = 0
+  for back in 0..4u32 {
+    let term = factor_terms[3 - back] else { break }
+    part = Integers.ceil_divide(a = min(term + part, greatest(u32)), b = free)
+  }
+  return normal_factor + part
+}
+/// Returns how far the mean of the population that [of] was drawn from lies from the mean of [of] at most, with 95%
+/// confidence: half the width of the confidence interval by Student's t, `t * s / sqrt(n)` for n values with the
+/// standard deviation s (Student, The Probable Error of a Mean, 1908), in the units of the values and rounded up. It is
+/// `none` for fewer than two values, which say nothing of how much values differ. Values that are all the same give 0,
+/// and a reach past the greatest `u64` is given as that. The result supposes independent draws from a normal
+/// population.
+///
+/// The mean that it is about is the exact one, which [mean] rounds toward zero. The factor t is never below the exact
+/// quantile and passes it by less than 1 part in 10^7. The time is linear in the number of values, and no memory is
+/// taken.
+export fn mean_reach(of: [i64]) -> u64? {
+  let n = length(of)
+  if n < 2 { return none }
+  // n times the sum of the squared differences from the mean.
+  let spread: u256 = wrap(u256(sums_of(of).spread))
+  let factor: u256 = student_factor(free = n - 1)
+  // The square of the reach is `t^2 spread / (n^2 (n - 1))`. With fewer than 2^32 values of 64 bits the spread stays
+  // below 2^190, and the factor squared below 2^68, so no product wraps.
+  let above: u256 = wrap(factor * factor * spread)
+  let pairs: u256 = wrap(u256(n) * n * (n - 1))
+  let below: u256 = max(wrap(pairs * billion * billion), 1)
+  let square = above / below + (if above % below == 0 then 0 else 1)
+  if square > wrap(u256(greatest(u64)) * greatest(u64)) { return greatest(u64) }
+  let small: u128 = wrap(u128(square))
+  let root: u128 = isqrt(small)
+  let reach: u128 = if wrap(root * root) < small then wrap(root + 1) else root
+  return u64(min(reach, greatest(u64)))
+}
+
+// Of n - 1 zeros and one value of n billion, the mean is a billion and `s / sqrt(n)` is a billion too, so the reach is
+// the factor itself. The numbers are the quantiles to 30 digits, rounded up.
+example {
+  let values = stack([i64; 1001])
+  let wanted: [u64] = stack([
+    12706204737, 4302652730, 3182446306, 2776445106, 2570581836, 2446911852, 2364624252, 2306004136, 2262157163,
+    2228138852, 2200985161, 2178812830, 2160368657, 2144786688, 2131449546, 2119905300, 2109815578, 2100922041,
+    2093024055, 2085963448, 2079613845, 2073873068, 2068657611, 2063898562, 2059538553, 2055529439, 2051830517,
+    2048407142, 2045229643, 2042272457
+  ])
+  for n in 2..=31u32 {
+    values[n - 1] = i64(n) * 1000000000 else { return false }
+    mean_reach(of = values[0..n]) == wanted[n - 2]
+    values[n - 1] = 0 else { return false }
+  }
+  // Past the table the reach is not below the quantile and not past it by more than 1 part in 10^7.
+  values[31] = 32000000000
+  let first = mean_reach(of = values[0..32]) else { return false }
+  first >= 2039513447 and first <= 2039513650
+  values[31] = 0
+  values[100] = 101000000000
+  let hundred = mean_reach(of = values[0..101]) else { return false }
+  hundred >= 1983971519 and hundred <= 1983971717
+  values[100] = 0
+  values[1000] = 1001000000000
+  let thousand = mean_reach(of = values) else { return false }
+  thousand >= 1962339081 and thousand <= 1962339277
+}
+
+example {
+  mean_reach(of = []) == none and mean_reach(of = [5i64]) == none
+  mean_reach(of = [700i64, 700, 700]) == 0 and mean_reach(of = [least(i64), least(i64)]) == 0
+  // s is the square root of 2, so `s / sqrt(2)` is 1 and the reach 12.706 rounded up.
+  mean_reach(of = [1i64, 3]) == 13
+  mean_reach(of = [1000i64, 3000, 1000, 3000, 1000, 3000, 1000, 3000]) == 894
+  mean_reach(of = [least(i64), greatest(i64)]) == greatest(u64)
+}
+
+// Order, sign and a common origin change nothing, and wider spread does not narrow the reach.
+property(seed: u64, n: u32 in 2..=8, from: i64 in -1000000..=1000000) {
+  let a = stack([i64; 8])
+  let turned = stack([i64; 8])
+  let wide = stack([i64; 8])
+  for k in 0..n {
+    let one = i64(SplitMix64.at(seed = seed, index = k) % 1000)
+    a[k] = one
+    turned[n - 1 - k] = from - one
+    wide[k] = one * 1000
+  }
+  let near = mean_reach(of = a[0..n]) else { return false }
+  let far = mean_reach(of = wide[0..n]) else { return false }
+  mean_reach(of = turned[0..n]) == near
+  // Both are rounded up, the wide one to a thousandth of the steps of the other.
+  if near == 0 then far == 0 else far <= near * 1000 and far > (near - 1) * 1000
+}
+
+workload(n: u32 in 2..=32, seed: u64) {
+  let a = stack([i64; 32])
+  for k in 0..32u32 { a[k] = i64(SplitMix64.at(seed = seed, index = k) % 1000) }
+  mean_reach(of = a[0..n])
 }
 
 // Welch's t (The Generalization of "Student's" Problem When Several Different Population Variances Are Involved,

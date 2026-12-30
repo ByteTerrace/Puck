@@ -31,8 +31,9 @@ const map_entries: [u64; 3] = [512, 32768, 2097152]
 const map_names: [[u8]; 3] = ["512", "32768", "2097152"]
 
 // How long each repeat takes at least, how long the run before them takes, and how many repeats there are.
-const least_repeat: u64 = Time.second / 5
-const least_warm: u64 = Time.second / 5
+// Nanoseconds.
+const least_repeat: u64 = 200000000
+const least_warm: u64 = 200000000
 const repeats: u32 = 7
 
 // The digests are of FNV-1a over numbers of 64 bits.
@@ -84,8 +85,8 @@ positional fn measure(h: &Harness, row: &Row) {
   // A run that counts for nothing, which also says how many calls make a chunk of about a millisecond.
   let warm = if h.quick then 0 else least_warm
   var warmed: u64 = 0
-  let begun = Time.now()
-  while warmed == 0 or Time.now() - begun < warm unbounded {
+  let begun = Time.timer()
+  while warmed == 0 or Time.timer().since(begun).nanoseconds < warm unbounded {
     if restore != null { let _ = operation(at = restore, context = context) }
     last = operation(at = run, context = context)
     wrap(warmed += 1)
@@ -100,14 +101,14 @@ positional fn measure(h: &Harness, row: &Row) {
     while done == 0 or total < least unbounded {
       if restore != null {
         let _ = operation(at = restore, context = context)
-        let from = Time.now()
+        let from = Time.timer()
         last = operation(at = run, context = context)
-        wrap(total += Time.now() - from)
+        wrap(total += Time.timer().since(from).nanoseconds)
         wrap(done += 1)
       } else {
-        let from = Time.now()
+        let from = Time.timer()
         for _ in 0..min(chunk, 1 << 30) { last = operation(at = run, context = context) }
-        wrap(total += Time.now() - from)
+        wrap(total += Time.timer().since(from).nanoseconds)
         wrap(done += chunk)
       }
     }

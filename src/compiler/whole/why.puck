@@ -961,10 +961,7 @@ positional fn what(m: &Shell.Shell, cause: [u8]) -> [u8] {
       "`", fault.name, "` draws from `", fault.source, "` more often in one tick than a random source allows"
     ])
   }
-  for k in 0..length(cause) {
-    if (cause[k..k + length(image_front)] else "") == image_front { return cause[0..k] }
-  }
-  return cause
+  return if let at = Texts.find(text = cause, part = image_front) then cause[0..at] else cause
 }
 
 positional fn say_head(m: &Shell.Shell, stop: Stopped) {

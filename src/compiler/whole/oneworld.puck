@@ -434,10 +434,20 @@ positional fn has_page_table(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -
   Shell.make_folders(source_at)
   if not m.write(source_at, afloat, false) { return wrong.add(&m, ["cannot write ", source_at, "\n"]) }
   let folder = m.room.joined([out, "/afloat/made"])
+  if Shell.is_folder(folder) and not m.remove_all(folder) {
+    return wrong.add(&m, ["cannot empty ", folder, "\n"])
+  }
   let page = systems[2]
   let said = m.room.joined([out, "/afloat/said.txt"])
   let words: [[u8]] = ["compose", source_at, "--platform", page.word, "--out", folder]
-  let ended = Apart.run_program(&m, m.own_path(), words, said)
+  let ended = Apart.run_puckc(&m, words, said)
+  // A `compose` that is told of no cache makes one beside what it writes.
+  if m.shared != "" and Shell.is_folder(m.room.joined([folder, "/cache"])) {
+    return wrong.add(
+      &m,
+      ["the plan of afloat for a page was made with a cache of its own, not with that of this command\n"],
+    )
+  }
   let table = stack(CodeTables.Table)
   let plan = m.read(m.room.joined([folder, "/w/afloat"])) else ""
   if ended != 0 or not table_in(&m, folder, plan, page, &table) {

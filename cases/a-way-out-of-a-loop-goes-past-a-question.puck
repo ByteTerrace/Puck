@@ -1,0 +1,182 @@
+/// A turn that ends a loop knows the answer to the question whether the loop goes on, so it goes on right behind that.
+/// There a jump stands that goes past a question of its own, and takes along what is given in front of that: who comes
+/// from the turn needs it too. The passes hand on most of these numbers by themselves, so the blocks run without them.
+// puckc check prints "All checks passed"
+// puckc check --passes prints "All checks passed"
+module Leaving
+
+fn are_both(a: u32, b: u32, c: u32) -> bool { return a == b and c < 0 }
+
+// As it was drawn: a loop of one turn, beside a call that gives a truth of two parts. A number that nobody gave is what
+// its register had, often 0, so none that is asked for here is.
+fn of_one_turn(x: u32, y: u32) -> u32 {
+  let v = 0
+  var h: u32 = 6
+  if v < x {
+    if are_both(a = v, b = x, c = y) { return 5 }
+    h = 9
+  } else {
+    var p = y
+    for _ in 0..1 {
+      p = wrap(p + 1)
+      if p != 7 { break }
+    }
+  }
+  return wrap(h + y)
+}
+
+// The same with nothing beside the loop but a return.
+fn beside_a_return(x: u32, y: u32) -> u32 {
+  var h: u32 = 6
+  if x > 0 {
+    if y == 3 { return 5 }
+    h = 9
+  } else {
+    var p = y
+    for _ in 0..1 {
+      p = wrap(p + 1)
+      if p != 7 { break }
+    }
+  }
+  return wrap(h + y)
+}
+
+// Nothing but the `break` ends this loop, so nobody runs into the jump behind its last turn. The numbers are laid there
+// all the same.
+fn only_by_break(x: u32, y: u32) -> u32 {
+  var h: u32 = 6
+  if x > 0 {
+    if y == 3 { return 5 }
+    h = 9
+  } else {
+    var p = y
+    while true bound 64 {
+      p = wrap(p * 3 + 1)
+      if p > 7 { break }
+    }
+  }
+  return wrap(h + y)
+}
+
+// Both sides of a branch say whether the loop goes on.
+fn by_a_flag(x: u32, y: u32) -> u32 {
+  var h: u32 = 6
+  if x > 0 {
+    if y == 3 { return 5 }
+    h = 9
+  } else {
+    var p = y
+    var goes = true
+    while goes bound 64 {
+      p = wrap(p * 3 + 1)
+      if p > 7 { goes = false } else { goes = true }
+    }
+  }
+  return wrap(h + y)
+}
+
+positional fn beside(x: u32, y: u32 in 0..16) -> u32 { return if x > 0 then (if y == 3 then 5 else 9 + y) else 6 + y }
+
+property(x: u32 in 0..3, y: u32 in 0..16) { beside_a_return(x = x, y = y) == beside(x, y) }
+property(x: u32 in 0..3, y: u32 in 0..16) { only_by_break(x = x, y = y) == beside(x, y) }
+property(x: u32 in 0..3, y: u32 in 0..16) { by_a_flag(x = x, y = y) == beside(x, y) }
+
+fn by_break(x: u32, y: u32) -> u32 {
+  var h: u32 = 7
+  if x > 3 {
+    if y == 9 { return 5 }
+    h = 9
+  } else {
+    var p = y
+    for _ in 0..4 {
+      p = wrap(p + 1)
+      if p != 7 { break }
+    }
+  }
+  return wrap(h + y)
+}
+
+// The condition of two parts leaves by a way of its own.
+fn by_condition(x: u32, y: u32) -> u32 {
+  var h: u32 = 7
+  if x > 3 {
+    if y == 9 { return 5 }
+    h = 9
+  } else {
+    var p = y
+    while p < 12 and p != 7 bound 16 { p = wrap(p + 1) }
+  }
+  return wrap(h + y)
+}
+
+fn beside_a_trap(x: u32, y: u32) -> u32 {
+  var h: u32 = 7
+  if x > 3 {
+    if y == 9 { return 5 }
+    h = 9
+  } else {
+    var p = y
+    for _ in 0..4 {
+      p = wrap(p + 1)
+      if p == 1000 { fault("no input goes here") }
+      if p != 7 { break }
+    }
+  }
+  return wrap(h + y)
+}
+
+// The truth comes from data on one side, and the loop writes.
+fn beside_data(to: &[u32; 4], x: u32, y: u32) -> u32 {
+  var h: u32 = 7
+  var goes = true
+  if x > 3 {
+    h = wrap(x * 3)
+    goes = y != 9
+  } else {
+    for i in 0..4 {
+      if to[i] == y { break }
+      to[i] = y
+    }
+    h = 11
+  }
+  if not goes { return 5 }
+  return wrap(h + y)
+}
+
+// The turn of the loop around the search asks whether to go on.
+fn within_a_loop(of: [u32], to: &[u32; 8], stop: u32) -> u32 {
+  var last: u32 = 1
+  for one in of {
+    if one > 100 {
+      if one == stop { break }
+      last = wrap(last + one)
+    } else {
+      for k in 0..8 {
+        if to[k] == one { break }
+        to[k] = one
+      }
+      last = 3
+    }
+  }
+  return last
+}
+
+example { of_one_turn(x = 0, y = 0) == 6 and of_one_turn(x = 2, y = 1) == 10 }
+
+positional fn right(x: u32, y: u32 in 0..16) -> u32 { return if x > 3 then (if y == 9 then 5 else 9 + y) else 7 + y }
+
+property(x: u32 in 0..8, y: u32 in 0..16) { by_break(x = x, y = y) == right(x, y) }
+property(x: u32 in 0..8, y: u32 in 0..16) { by_condition(x = x, y = y) == right(x, y) }
+property(x: u32 in 0..8, y: u32 in 0..16) { beside_a_trap(x = x, y = y) == right(x, y) }
+
+property(x: u32 in 0..8, y: u32 in 0..16) {
+  let to = stack([u32; 4])
+  to[2] = 3
+  beside_data(to = &to, x = x, y = y) == (if x > 3 then (if y == 9 then 5 else x * 3 + y) else 11 + y)
+}
+
+property(a: u32 in 90..=100, b: u32 in 101..110, stop: u32 in 100..110) {
+  let to = stack([u32; 8])
+  to[3] = a
+  within_a_loop(of = [b, a, b, b], to = &to, stop = stop) == (if b == stop then 1 else 3 + 2 * b)
+}

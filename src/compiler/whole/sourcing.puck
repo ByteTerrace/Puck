@@ -20,6 +20,7 @@
 ///
 /// One file with another text can be read against a program that was read, whose other modules it borrows ([lend]).
 raw module Sourcing
+import Traces
 import Arenas
 import Auditing
 import BuildCaches
@@ -87,6 +88,7 @@ export struct Unit {
   node: u32 = 0           /// and its node in the tree of that.
   name: u32 = 0
   state: u32 = 0          /// 0 before [plan] came to it, 1 while it is at what it names, 2 behind that, 3 once read.
+  done: u32 = 0           // The how manieth it was to be read, from 1, for who asks what waited for it.
   read: u64 = 0           /// Its [Reading.Read], or 0.
   parsed: u64 = 0         /// The tree with what was written behind the module ([JsonCode]), or 0 for that of the file.
   path: [u8] = ""
@@ -125,6 +127,7 @@ export struct Program {
   units: Lists.List(Unit)
   shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
+  finished: u32            // How many readings of a module are done.
   lies: Summaries.Shapes
   befores: Lists.List(Before)
   /// Whether somebody asks what the names of the asked modules stand for ([Unit.names]), and nothing else: then nothing
@@ -667,6 +670,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     )
     return false
   }
+  Traces.phase(crew.trace, "check")
   // What is known of where views lie, which the checks of every module read.
   let told_lies = lies_said(&p)
   // Digested once, and each module's stamp takes the digest.
@@ -1151,10 +1155,8 @@ positional fn run(p: &Program, names: &Names, crew: Crews.Crew, by: &Pages.Syste
   let wave = &view_from_pointer(&[Wave], address(words), 1)[0]
   wave.program = address(p)
   wave.names = address(names)
-  // Without threads it still hears that somebody ended the work.
-  let alone = Crews.Crew(watch = crew.watch)
-  wave.crew = if many > 1 then crew else alone
-  wave.inner = if many > 1 then alone else crew
+  wave.crew = if many > 1 then crew else Crews.alone_of(crew)
+  wave.inner = if many > 1 then Crews.alone_of(crew) else crew
   wave.by = address(by)
   wave.left = sat(p.jobs.count - p.done)
   let readers = stack(Lists.List(u64))
@@ -1200,6 +1202,7 @@ fn read_jobs(given: ptr) -> u32 {
     reader.digits = reader.room.zeros(Spreading.exact_words)
     reader.is_open = true
   }
+  let crew = wave.crew
   Crews.hold(wave.crew, &wave.gate)
   while wave.left > 0 and not wave.failed unbounded {
     if not Crews.goes_on(wave.crew) {
@@ -1224,16 +1227,50 @@ fn read_jobs(given: ptr) -> u32 {
     if let own = &p.jobs.used()[best] { own.is_taken = true }
     Crews.let_go(wave.crew, &wave.gate)
     reader.work.reset(0)
+    let begun = Traces.begin(crew.trace)
     let is_read = read_one(&p, &names, &reader, &wave, job, &by)
+    Traces.end(
+      crew.trace,
+      begun,
+      Traces.Piece(
+        stage = .module,
+        name = name_of(&p, job.unit),
+        amount = job.size,
+        after = name_of(&p, last_of(&p, job.needs)),
+      ),
+    )
     Crews.hold(wave.crew, &wave.gate)
     wave.left = sat(wave.left - 1)
-    if let unit = &p.units.used()[job.unit] { unit.state = 3 }
+    if let unit = &p.units.used()[job.unit] {
+      unit.state = 3
+      sat(p.finished += 1)
+      unit.done = p.finished
+    }
     if not is_read { wave.failed = true }
     Crews.ring(wave.crew, &wave.gate)
   }
   Crews.ring(wave.crew, &wave.gate)
   Crews.let_go(wave.crew, &wave.gate)
   return 0
+}
+
+positional fn name_of(p: &Program, k: u32) -> [u8] {
+  let unit = &p.units.used()[k] else { return "" }
+  let t = &table(&p)[0] else { return "" }
+  return t.run(unit.name)
+}
+
+// The one of [needs] that was read last, which the job waited for, or [nowhere] where it has none.
+positional fn last_of(p: &Program, needs: [u32]) -> u32 {
+  var last: u32 = nowhere
+  var latest: u32 = 0
+  for k in needs {
+    let unit = &p.units.used()[k] else { continue }
+    if unit.done < latest { continue }
+    latest = unit.done
+    last = k
+  }
+  return last
 }
 
 // Reads the module of [job], all of whose needs are read.
@@ -1520,8 +1557,15 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   for n in 0..count {
     let key: [u8] = if length(of) == 0 or length(p.cache) == 0 then "" else Recalling.key(&c, &made, "check", of, n)
     if let store = &p.cache[0] {
+      let begun = Traces.begin(crew.trace)
       let had = if length(key) == 0 or store.verifies then "" else store.find(key)
       if length(had) == 1 {
+        let name = (m.functions.get(n) else Modules.Function()).name
+        Traces.end(
+          crew.trace,
+          begun,
+          Traces.Piece(stage = .check, home = name_of(&p, k), name = c.s.text(name), is_kept = true),
+        )
         if had == "\u{1}" { unit.secret[n] = true else { break } }
         continue
       }

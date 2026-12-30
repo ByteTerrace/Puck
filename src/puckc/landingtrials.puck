@@ -102,8 +102,6 @@ export positional fn through_passes(m: &Shell.Shell, of: &LandingRuns.Setup, t: 
   let all = stack(Lists.List(u8))
   for word in stack(["check", "--cores", "2", "--each", "--passes"]) { LandingRuns.put_word(&m, &all, word) }
   for one in programs.used() { LandingRuns.put_word(&m, &all, one.text) }
-  LandingRuns.put_word(&m, &all, "--cache-at")
-  LandingRuns.put_word(&m, &all, of.cache)
   let code = of.run_seed(&m, &t, all.used(), "passes.txt") else { return }
   let said = of.text_in(&m, "passes.txt")
   let count = m.room.decimal(programs.count)
@@ -140,7 +138,8 @@ export positional fn under_old_seed(m: &Shell.Shell, of: &LandingRuns.Setup, t: 
     wrap(count += 1)
   }
   let log = of.in_folder(&m, "cases-old.txt")
-  let code = LandingRuns.run_into(&m, old_seed(&m, &of), all.used(), log) else {
+  let words = m.room.joined([all.used(), LandingRuns.handed(&m)])
+  let code = LandingRuns.run_into(&m, old_seed(&m, &of), words, log) else {
     t.tells_bad(&m, ["the seed of t", of.before, " does not run"])
     return
   }
@@ -186,7 +185,7 @@ positional fn trial(
   for word in stack(["link", "--cores", "1"]) { LandingRuns.put_word(&m, &all, word) }
   for source in sources { LandingRuns.put_word(&m, &all, source) }
   for source in beside { LandingRuns.put_word(&m, &all, source) }
-  for word in stack(["--platform", platform, "--cache-at", of.cache, "--out-file", program]) {
+  for word in stack(["--platform", platform, "--out-file", program]) {
     LandingRuns.put_word(&m, &all, word)
   }
   let link_log = m.room.joined([name, "-link.txt"])
@@ -215,8 +214,8 @@ positional fn trial(
   return held
 }
 
-/// `systemtrials`: the promises of `src/system` on this system, and a stop under a host, where the world's is the
-/// host's and one outside every world is the program's, each told once.
+/// `systemtrials`: the promises of `src/system` on this system, a stop under a host, where the world's is the host's
+/// and one outside every world is the program's, each told once, and what the host tells of the cost of a program.
 export positional fn system_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let promised = trial(&m, &of, &t, "systemtrials", [
       "tests/systemtrials/promises.puck",
@@ -237,7 +236,17 @@ export positional fn system_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
     [],
     "hs",
   )
-  t.compared(&m, sat(promised + stopped))
+  let costed = trial(
+    &m,
+    &of,
+    &t,
+    "hostcosts",
+    ["tests/systemtrials/promises.puck", "tests/systemtrials/hostcosts.puck"],
+    host_sources(&m),
+    [],
+    "hc",
+  )
+  t.compared(&m, sat(sat(promised + stopped) + costed))
 }
 
 /// `trials`: the programs that try the compiler as a command: what `check` says and keeps, and the depth of cycles of
@@ -484,7 +493,7 @@ export positional fn page_played(m: &Shell.Shell, of: &LandingRuns.Setup, t: &La
     return
   }
   let page = of.in_folder(&m, "page")
-  let made = LandingRuns.words(&m, ["page", "--out", page, "--cache-at", of.cache])
+  let made = LandingRuns.words(&m, ["page", "--out", page])
   let code = of.run_seed(&m, &t, made, "page.txt") else { return }
   if code != 0 {
     t.tells_bad(&m, ["puckc page ended with ", m.room.decimal(code), " (page.txt)"])
