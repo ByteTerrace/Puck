@@ -631,12 +631,15 @@ export fn take(of: &Heap, bytes: u64) -> ptr {
 
 /// Resizes the block at [at] from [had] to [bytes] bytes and returns its address. The block can come from any heap. An
 /// old size of zero requests a new block. A new size of zero frees the block and returns an aligned sentinel. Failure
-/// returns `null` and leaves the block intact. Shrinking within the same side of [largest] cannot fail.
+/// returns `null` and leaves the block intact, to be freed with [had]. Shrinking within the same side of [largest]
+/// cannot fail. Shrinking a block of more than [largest] bytes to that or less, not to zero, takes a block of the new
+/// size, and fails where none is to be had.
 ///
 /// `resize` uses this operation to resize views. The first min([had], [bytes]) bytes keep their values and any new
 /// bytes are zero. The block moves to [of] if it outgrows its capacity or crosses the [largest] threshold. Blocks
 /// larger than 16 bytes also move when the new size uses at most half the capacity, unless no smaller block is
-/// available. Otherwise the block stays put.
+/// available: then the block stays where it is and counts as resized, to [bytes], and holds its memory until it is
+/// freed. Otherwise the block stays put.
 export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   if bytes == 0 {
     if had != 0 { of.free(at = at, had = had) }
