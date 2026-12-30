@@ -833,6 +833,12 @@ const faults: [Fault] = [
   Fault(what = "a test", was = "two() == 2", now = "three() == 2"),
   Fault(what = "a comment", was = "[two]", now = "[three]"),
   Fault(what = "code", was = "return 2", now = "return three", out = "user.puck"),
+  Fault(
+    what = "what code does with memory",
+    was = "fn turned",
+    now = "fn kept() -> [u8] {\n  let own = stack([u8; 4])\n  return own\n}\nfn turned",
+    out = "user.puck",
+  ),
   Fault(what = "a line with `=>`", was = "n & 7", now = "m & 7", out = "user.puck"),
   Fault(what = "the syntax of a test", was = "== 2 }", now = "== }", out = "user.puck"),
   // The mistake stands in `User`, which closes it.
