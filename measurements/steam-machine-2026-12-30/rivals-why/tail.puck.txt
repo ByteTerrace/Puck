@@ -1,0 +1,61 @@
+/// Times the sum of the first words of a block, first with the pages behind them untouched and then with them touched.
+raw module Tail takes Arenas, Boots, Console, Environment, Memory, Pages, Program, Startup, Time
+import Arenas
+import Console
+import Program
+import SystemErrors
+import Time
+
+const block: u64 = 1 << 20
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
+
+foreign puck { fn operation(context: ptr) -> u64 }
+
+struct Given { words: [u64] }
+
+fn total_of(given: ptr) -> u64 {
+  let c = &view_from_pointer(&[Given], given, 1)[0]
+  var total: u64 = 0
+  for x in c.words { wrap(total += x) }
+  return total
+}
+
+// Prints how many nanoseconds a thousand calls take, and the sum.
+positional fn timed(given: ptr, name: [u8]) {
+  var last: u64 = 0
+  for _ in 0..100000u32 { last = operation(at = address(total_of), context = given) }
+  let from = Time.timer()
+  for _ in 0..1000000u32 { last = operation(at = address(total_of), context = given) }
+  let took = Time.timer().since(from).nanoseconds
+  Console.write(name)
+  Console.write_number(took / 1000)
+  Console.write(" ns for a thousand calls, sum ")
+  Console.write_number(last)
+  Console.write("\n")
+}
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let scratch = stack(Arenas.Arena)
+  if not scratch.open(by = &p.system, first = 1 << 24) { return p.end(1) }
+  let all = alloc([u64; block], &scratch.source) else { return p.end(1) }
+  let given = alloc([Given; 1], &scratch.source) else { return p.end(1) }
+  let context = address(given[0])
+  for i in 0..2048u64 { all[i] = i }
+  given[0].words = all[0..2047]
+  timed(context, "2047 words, untouched behind: ")
+  given[0].words = all[0..2048]
+  timed(context, "2048 words, untouched behind: ")
+  given[0].words = all[0..1024]
+  timed(context, "1024 words, touched behind:   ")
+  for i in 2048..8192u64 { all[i] = 0 }
+  given[0].words = all[0..2047]
+  timed(context, "2047 words, touched behind:   ")
+  given[0].words = all[0..2048]
+  timed(context, "2048 words, touched behind:   ")
+  scratch.close()
+  return p.end(0)
+}

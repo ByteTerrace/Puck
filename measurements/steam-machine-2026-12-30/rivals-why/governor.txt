@@ -1,0 +1,4 @@
+amd-pstate-epp
+powersave
+balance_performance
+4863535
