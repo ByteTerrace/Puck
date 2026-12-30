@@ -1,6 +1,6 @@
 /// Has a loop that gathers a bit for each element of a block, as `positions(for b in block where c)` does, work out all
 /// its turns at once: the elements lie in the lanes of vectors, the condition gives a truth value in each lane, and one
-/// instruction puts these side by side as a word (`vpmovmskb`, Lemire and Langdale, Parsing Gigabytes of JSON per
+/// instruction puts these side by side as a word (`vpmovmskb`, Langdale and Lemire, Parsing Gigabytes of JSON per
 /// Second, 2019). With AVX-512 a block of 64 bytes and more is compared into a mask, which is that word.
 ///
 /// The query itself cannot be made so: its condition can call functions, which are taken in behind it. So this looks
