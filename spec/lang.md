@@ -728,7 +728,7 @@ bytes says first which of them it is. Of eight functions or more the place then 
 `where T in any` accepts any value type without knowing its members, order, or size (`T049`):
 
 ```puck
-export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any {
+export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any where result <= length(items) {
   var low: u64 = 0
   var high = length(items)
   while low < high bound bits(u64) {
@@ -1270,7 +1270,8 @@ const largest: u32 = {
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
   Unequal fixed lengths give `R011`. The compiler may call
-  `Views.equals` from std for this, so that module has to be among its inputs even without an import.
+  `Views.equals` from std for this, and `Views.equal_secret` for views of secrets, so that module has to be
+  among its inputs even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
   can differ in length across rows. Such a list can be [another
@@ -1756,14 +1757,16 @@ Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lif
 for how calls retain them.
 
 `resize([T; n], &source, old)` resizes a view from the same source. `old` has to be the whole view
-that this gave, and neither a part of it nor other memory, such as a `stack` array. It keeps
+that this gave, and neither a part of it nor other memory, such as a `stack` array. The checker does
+not refuse these yet: the rule is the caller's to keep. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
 Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
 ends every view of it.
 
 Only node code, and [what makes a constant](#what-makes-a-constant), can use `alloc` and `resize` (`E002`). An arena can use local
 storage with `Arenas.over(of = &arena, memory = stack([u8; 1024]))`. Only raw modules
-construct a [Memory.Source](../src/std/memory/memory.puck).
+fill in a [Memory.Source](../src/std/memory/memory.puck). Any module can copy one, and can make one of
+zeros, which has no functions: `alloc` and `resize` of that are a fault and not `none`.
 
 ### Failure
 

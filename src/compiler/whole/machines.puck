@@ -177,7 +177,7 @@ export positional fn reads(m: &Machine, type: u32, to: &[u8]) -> bool {
     let size = max(one.type.kind.bytes(), 1)
     for k in 0..max(one.type.lanes, 1) {
       let lane = given[nth] else { return false }
-      Views.write_number(&to, sat(one.at + k * size), size, lane)
+      Views.write_number(&to, u64(one.at) + u64(k) * size, size, lane)
       wrap(nth += 1)
     }
   }

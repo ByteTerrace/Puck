@@ -193,7 +193,7 @@ export positional fn tell(b: &Base) {
 
 // A copy of a secret in the heap. The lock is held.
 positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
-  let bytes = Secrets.reveal(s)
+  let bytes = Secrets.disclosed(s)
   if length(bytes) == 0 { return Secrets.Secret() }
   let own = alloc([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
   for i in 0..length(bytes) { own[i] = bytes[i] }

@@ -56,7 +56,7 @@ to all modules in it. From the lowest:
 | 65536–131071 | where the images are placed (§4), for helpers |
 | up to a multiple of 65536 | the stack of the first thread, as long as the module says |
 | what the module says | its constants and cells |
-| the rest | what the program reserves, in [pieces](../src/std/memory/spaces.puck) of 65536 bytes. The memory grows by it. |
+| the rest | what the program reserves, in [pieces](../src/system/web/spaces.puck) of 65536 bytes. The memory grows by it. |
 
 Nothing there is reserved without being taken. So arenas begin small in a page and double
 ([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A host gets at

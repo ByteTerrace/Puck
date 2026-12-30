@@ -45,8 +45,9 @@ fn moves(a: &[T], b: [T], it: T) where T in unsigned {
   let n = length(a)
   for i in 1..n { a[n - i] = a[n - i - 1] else { break } }
   Views.reverse(items = a)
-  let _ = Views.copy_within(items = a, to = 1, from = 0, count = i64(length(a)) - 1)
-  let _ = Views.copy_within(items = a, to = 0, from = 3, count = i64(length(a)) - 3)
+  // A view that is too short for the places has nothing moved.
+  Views.copy_within(items = a, to = 1, from = 0, count = sat(length(a) - 1)) else { }
+  Views.copy_within(items = a, to = 0, from = 3, count = sat(length(a) - 3)) else { }
   let l = stack(Lists.List(memory = a, count = sat(u32(min(length(a), 199)))))
   let _ = l.insert(index = 0, item = it)
   let _ = l.remove(0)

@@ -413,7 +413,7 @@ fn insert_tail(
     let shifts = i - at
     if shifts > left and i + 1 < n { return i }
     left = sat(left - shifts)
-    let _ = Views.copy_within(items = items, to = i64(at) + 1, from = i64(at), count = i64(shifts))
+    Views.copy_within(items = items, to = at + 1, from = at, count = shifts) else { return i }
     items[at] = one else { return i }
   }
   return n

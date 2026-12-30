@@ -262,7 +262,7 @@ positional fn deepen(p: &Press, file: &[u8]) {
   // The reserve of the stack stands 72 bytes into the optional header, which is 24 behind the place that the word at
   // 0x3C names (PE Format, "Optional Header Windows-Specific Fields").
   let header: u32 = Views.read_number(file, 0x3C, 4, 0u32)
-  let at = sat(header + 96)
+  let at: u64 = u64(header) + 96
   if asked > Views.read_number(file, at, 8, 0u64) { Views.write_number(&file, at, 8, u128(asked)) }
 }
 

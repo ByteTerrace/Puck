@@ -234,7 +234,7 @@ positional fn placed(setup: EntraTokens.Setup, room: &Supplies.Supply) -> ptr {
   var own = setup
   own.key = room.copy(setup.key)
   own.authority = room.copy(setup.authority)
-  own.caller = Secrets.kept(Secrets.reveal(setup.caller), &room)
+  own.caller = Secrets.kept(Secrets.disclosed(setup.caller), &room)
   own.redirect = room.copy(setup.redirect)
   own.hint = room.copy(setup.hint)
   let allowed = stack(Lists.List([u8]))
@@ -266,7 +266,7 @@ positional fn key_of(
     app.scope,
     options.hint,
     if options.no_cae then "" else "cp1",
-    Secrets.reveal(caller)
+    Secrets.disclosed(caller)
   ]) {
     put_text(&h, one)
   }
@@ -308,7 +308,7 @@ fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   if s.way == .on_behalf_of {
     EntraTokens.put(&j, &form, "grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
     EntraTokens.put(&j, &form, "requested_token_use", "on_behalf_of")
-    EntraTokens.put(&j, &form, "assertion", Secrets.reveal(s.caller))
+    EntraTokens.put(&j, &form, "assertion", Secrets.disclosed(s.caller))
   } else {
     EntraTokens.put(&j, &form, "grant_type", "client_credentials")
   }

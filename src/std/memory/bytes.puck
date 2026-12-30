@@ -1,7 +1,8 @@
-/// These byte operations take unchecked pointers in `raw` code. Prefer [Views] or [Texts] when lengths are available.
-/// Counts are in bytes. A loop that exceeds [most] iterations (2^32 - 1) faults: [copy] goes by 16 bytes and takes up
-/// to 64 GiB, [fill] goes by 32 and takes up to 128 GiB, [equals] goes by eight and takes less than 32 GiB, and
-/// [c_string_length] goes by one and takes less than 4 GiB.
+/// These byte operations take unchecked pointers in `raw` code: the caller answers for every byte that a count reaches,
+/// and for the memory being there. Prefer [Views] or [Texts] when lengths are available. Counts are in bytes. Each
+/// takes time by its count and nothing waits. A loop that exceeds 2^32 - 1 turns ([Views.most]) faults, with what came
+/// before it already written: [copy] goes by 16 bytes and takes up to 64 GiB, [fill] goes by 32 and takes up to 128
+/// GiB, [equals] goes by eight and takes less than 32 GiB, and [c_string_length] goes by one and takes less than 4 GiB.
 raw module Bytes
 
 const most: u32 = greatest(u32)
@@ -24,7 +25,8 @@ const most_down: u32 = wide + 1
 const before: u32 = 8
 const tried_bytes: u32 = before + longest_tried + most_down
 
-/// Copies [count] bytes from [from] to [to]. The two may overlap if [to] starts at or below [from], as in [Views.copy].
+/// Copies [count] bytes from [from] to [to]. The two may overlap if [to] starts at or below [from]. If [to] starts
+/// further up within the bytes that are read, what it holds afterwards is not said.
 export fn copy(to: ptr, from: ptr, count: u64) {
   // Read the tail first because an earlier store can overwrite part of it.
   if count >= wide {
@@ -107,7 +109,8 @@ property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
   }
 }
 
-/// Returns the byte offset of the first NUL in [text], or [limit] if none occurs in the first [limit] bytes.
+/// Returns the byte offset of the first NUL in [text], or [limit] if none occurs in the first [limit] bytes. It goes
+/// byte by byte, as it may read nothing behind the NUL.
 export fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
   for i in 0..limit bound most { if load(u8, text + i) == '\0' { return i } }
   return limit
@@ -121,27 +124,24 @@ property(n: u32 in 0..=longest_tried) {
   for limit in 0..=longest_tried + 1 { c_string_length(text = text, limit = limit) == min(limit, n) }
 }
 
-/// Appends up to 65,536 bytes of [text] at [to] + [at], stopping at the first NUL. Writes a final NUL and returns its
-/// byte offset from [to]. Allow space for it and follow the overlap rule of [copy].
-export fn append_c_string(to: ptr, at: u32, text: ptr) -> u64 {
-  let n = c_string_length(text = text, limit = longest_c_string)
-  copy(to = to + at, from = text, count = n)
-  store(u8, to + at + n, '\0')
-  return at + n
-}
-
-example {
-  let path = stack(16)
-  let n = append_c_string(to = path, at = 0, text = "store")
-  append_c_string(to = path, at = min(n, 8), text = "/tmp") == 9
-  equals(a = path, b = "store/tmp", count = 10)
-}
-
 /// Borrows a view at [p] ending before the first NUL or after 65,536 bytes, whichever comes first. Returns an empty
-/// view for `null`.
+/// view for `null`, as for an empty text. Nothing says whether the text was cut: who must have all of it asks
+/// [c_string_length] with a limit of their own, which gives the limit back for a text that is longer. The view shows
+/// the memory at [p] and lives no longer than that.
 export fn borrow_c_string(p: ptr) -> [u8] {
   if p == null { return "" }
   return view_from_pointer([u8], p, c_string_length(text = p, limit = longest_c_string))
 }
 
-example { borrow_c_string(p = "store") == "store" }
+example {
+  borrow_c_string(p = "store") == "store"
+  length(borrow_c_string(p = null)) == 0 and length(borrow_c_string(p = "")) == 0
+}
+
+// A text that is longer than a borrowed view comes cut, and the same length says nothing of it.
+example {
+  let long = stack(longest_c_string + 2)
+  fill(to = long, value = 'a', count = longest_c_string + 1)
+  length(borrow_c_string(p = long)) == longest_c_string
+  c_string_length(text = long, limit = longest_c_string + 2) == longest_c_string + 1
+}

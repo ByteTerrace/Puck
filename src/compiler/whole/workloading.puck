@@ -160,7 +160,7 @@ positional fn reach(
     let bytes = leaf.type.kind.bytes()
     for lane in 0..u32(leaf.type.lanes) {
       let value = if leaf.points then u128((base + leaf.at))
-          else Views.read_number(run.memory, sat(leaf.at + lane * bytes), bytes, 0u128)
+          else Views.read_number(run.memory, u64(leaf.at) + u64(lane) * bytes, bytes, 0u128)
       args[at] = value else { break }
       wrap(at += 1)
       if leaf.points { break }

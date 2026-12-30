@@ -116,7 +116,10 @@ property(v: [T; most], n: u32 in 0..=most, ends: bool, x: T) {
   Views.reverse(items = own)
   all(for i in 0..n { own[i] == was[n - 1 - i] })
   Views.copy(to = bytes, from = others)
-  Views.copy_within(items = own, to = 1, from = 0, count = sat(i64(n) - 1)) == (n != 0)
+  // Up by one. Of no numbers there is no place 1, so that call moves nothing and says so.
+  var is_taken = true
+  Views.copy_within(items = own, to = 1, from = 0, count = sat(i64(n) - 1)) else { is_taken = false }
+  is_taken == (n != 0)
   all(for i in 1..n { own[i] == was[i - 1] })
   Views.fill(to = own, value = x)
   all(for it in own { it == x })
