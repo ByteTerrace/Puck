@@ -145,7 +145,30 @@ export positional fn known(i: &Inputs, one: Item, nth: u32) -> u256 {
 export positional fn within(one: Item, n: u256) -> u256 {
   let past: u256 = wrap(n - one.low)
   if past <= one.span { return n }
+  // Where the range has a power of two of numbers, as that of a whole type has, the remainder is the lowest bits. The
+  // division of 256 bits took most of the time of drawing inputs.
+  if one.span & (one.span + 1) == 0 { return wrap(one.low + (past & one.span)) }
   return wrap(one.low + past % max((one.span + 1), 1))
+}
+
+example {
+  // Of three numbers from 10, and of four.
+  let three = Item(low = 10, span = 2)
+  let four = Item(low = 10, span = 3)
+  within(three, 12) == 12 and within(three, 13) == 10 and within(three, 14) == 11 and within(three, 18) == 12
+  within(four, 13) == 13 and within(four, 14) == 10 and within(four, 15) == 11 and within(four, 20) == 12
+  // One in front of the range counts as 2^256 - 1 behind its first number, which three divides.
+  within(four, 9) == 13 and within(three, 9) == 10
+  within(Item(low = 10), 11) == 10
+  within(Item(span = greatest(u256)), 7) == 7
+}
+
+property(n: u256, low: u256, span: u256, width: u8) {
+  // Half of the ranges have a power of two of numbers, which a draw of [span] alone would seldom give.
+  let all: u256 = greatest(u256) >> (width | 1)
+  let one = Item(low = low, span = if width & 1 == 0 then all else span & all)
+  let past: u256 = wrap(n - low)
+  within(one, n) == (if past <= one.span then n else wrap(low + past % max(one.span + 1, 1)))
 }
 
 /// The item of the number that the flag [nth] of [all] is about, of a `T?` that is one number: the next one that has a
