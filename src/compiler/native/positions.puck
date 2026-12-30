@@ -1,0 +1,1223 @@
+/// Has a loop that gathers a bit for each element of a block, as `positions(for b in block where c)` does, work out all
+/// its turns at once: the elements lie in the lanes of vectors, the condition gives a truth value in each lane, and one
+/// instruction puts these side by side as a word (`vpmovmskb`, Lemire and Langdale, Parsing Gigabytes of JSON per
+/// Second, 2019). With AVX-512 a block of 64 bytes and more is compared into a mask, which is that word.
+///
+/// The query itself cannot be made so: its condition can call functions, which are taken in behind it. So this looks
+/// for the loop that is left of it, once the passes are done, but by what the turns do and not by how they are written.
+/// It follows what each value of a turn is ([Seen]): a number that goes up by the turn, an address that does, a number
+/// that a lane holds, a truth value, or what was gathered. Whatever is none of these leaves the loop as it is.
+///
+/// **What a lane holds.** A turn works out bytes as numbers of 32 bits, with a sign too: `max(b - 112, 0)`. A lane has
+/// no more bits than the element, so of each value is known between which numbers it lies, and a constant that is added
+/// stands beside the lane ([Seen.plus]) until something needs the sum. A comparison never does: it moves the constant
+/// to its other side. A value that a lane cannot hold then leaves the loop as it is.
+///
+/// **What is read.** The loop turns exactly as often as the block has elements, and nothing in it can end it or the
+/// program. So an element that every turn reads is read in all turns, and a vector of them reads no other byte. What
+/// only some turns read has to lie in a row that is known to be so long, or beside such an element. A table is not read
+/// at all: the 16 bytes that a look-up chooses from are a constant of the code, padded where the table is shorter.
+///
+/// All of the turn is worked out in each lane, also what stands in a way that the turn does not go. Nothing that is
+/// taken here can fault, so that is only work.
+///
+/// Who calls gives it no function that has to do with secrets, and of code of a node only the loops that were taken in
+/// from other code ([Pir.Traits.quiet]) are taken, as in [Lanewise].
+///
+/// Costs one walk over the steps of a function, and for each such loop one for each vector that the block fills.
+module Positions
+import Arenas
+import Edited
+import Evaluator
+import IselRanges
+import Kinds
+import Lanewise
+import Lists
+import Pir
+import Spans
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+
+// What a value of the turn is.
+enum Is: u8 {
+  none = 0      // Nothing that is followed.
+  line = 1      // [Seen.first], and [Seen.step] more in each turn.
+  place = 2     // The address [Seen.base] and as many bytes more as a line says.
+  entry = 3     // The address of the element of the table [Seen.base] whose number the lanes hold.
+  number = 4    // What the lanes hold and [Seen.plus] more.
+  truth = 5     // A truth value, or the number 1 or 0 that was made of it.
+  marks = 6     // What the carried value [Seen.base] less 1 had, or nothing for 0, and the bit of the turn [Seen.first]
+  // places up where the truth value holds.
+}
+
+// A value of the turns that one vector has. All that is 0 says nothing, for a list of these begins as zeros.
+struct Seen {
+  is: Is = .none
+  // Whether all lanes have the same: the number [plus], or the truth value [negated]. Then there is no vector.
+  fixed: bool = false
+  vec: u32 = 0           // The vector, whose lanes have no sign as PIR has it, or a mask.
+  signed: bool = false  // Whether the lanes are read with a sign,
+  low: i128 = 0      // and between which numbers they lie, once they are held at [floor].
+  high: i128 = 0
+  plus: i128 = 0
+  floors: bool = false       // Whether the lanes still have to be raised to [floor] at the least.
+  floor: i128 = 0
+  negated: bool = false      // Of a truth value: whether it holds where the vector says no.
+  top: bool = false        // And whether only the top bit of each lane says so, where else all its bits do.
+  base: u32 = 0
+  first: i64 = 0
+  step: i64 = 0
+}
+
+// A vector with [bits] in every lane.
+struct Splat { bits: u128 = 0 vec: u32 = 0 }
+
+struct Work {
+  loop_: u32 = 0
+  body: u32 = 0
+  turns: u32 in 0..=64 = 0
+  masks: bool = false             // Whether the truth values are masks and the vectors have 64 bytes, else they have 32.
+  element: u32 in 0..=8 = 0   // The bytes of an element,
+  lane: u32 in 1..=8 = 1  // and those of a lane, which are more where the block is shorter than a vector.
+  lanes: u32 in 1..=64 = 1
+  here: u32 in 0..=64 = 0  // The first turn that the vectors of now have.
+  to: u32 = 0             // The region that the new steps stand in.
+  seen: &[Seen] = []      // By value.
+  splats: Lists.List(Splat) = Lists.List(memory = [])
+  read: Lists.List(Seen) = Lists.List(memory = [])  // The places that every turn reads, as far as the walk has come.
+  params: [Pir.Param]
+  tables: [Pir.Table]
+  data: [u8]
+}
+
+/// Has the loops of [c] that gather a bit in each turn work out all turns at once, for a processor that has masks if
+/// [masks]. [tables] are those of the module and [data] their bytes. Returns whether a processor with masks can get
+/// other steps than one without. In [ordered] code, that of a node, only the loops that are quiet are taken.
+export positional fn run(
+  c: &Edited.Code,
+  masks: bool,
+  params: [Pir.Param],
+  tables: [Pir.Table],
+  data: [u8],
+  ordered: bool,
+) -> bool {
+  let loops = stack(Lists.List(u32))
+  for at in c.order(0) { if c.step(at).op == .loop { c.room.push(&loops, at) } }
+  var differs = false
+  for at in loops.used() {
+    if c.room.short { break }
+    if ordered and c.step(at).traits & .quiet == .none { continue }
+    let w = stack(Work(params = params, tables = tables, data = data))
+    if not measures(&c, &w, at) { continue }
+    if w.turns * w.element >= wide_bytes { differs = true }
+    shapes(&w, masks)
+    let _ = gathers(&c, &w)
+  }
+  return differs
+}
+
+/// Whether [body] has a loop of as many turns as [run] can take.
+export positional fn may_run(body: &Pir.Body) -> bool {
+  return any(for step in body.steps { step.op == .loop and step.number >= 8 })
+}
+
+const narrow_bytes: u32 = 32
+const wide_bytes: u32 = 64
+
+// ---- What the loop is
+
+// Whether [v] is defined in the loop.
+positional fn is_inside(c: &Edited.Code, w: &Work, v: u32) -> bool {
+  let maker = c.maker(v)
+  if maker == nowhere { return (c.values.get(v) else Pir.Value()).region == w.body }
+  return c.within(maker, w.body)
+}
+
+// The number that [v] is, if it is a constant.
+positional fn constant_of(c: &Edited.Code, v: u32) -> i128? {
+  let maker = c.maker(v)
+  if maker == nowhere or c.step(maker).op != .constant { return none }
+  let type = c.type(v)
+  if type.lanes != 1 or type.kind.bytes() > 8 or type.kind.sort() == .floating or type.kind == .ptr { return none }
+  let bits = c.numbers.get(c.step(maker).extra.at) else { return none }
+  let number: i128 = Evaluator.number(type.kind, bits) else { return none }
+  return number
+}
+
+// The least and the greatest number that a value of [kind] has.
+positional fn limits_of(kind: Kinds.Kind) -> Seen {
+  let all = IselRanges.limits(kind)
+  return Seen(low = all.low, high = all.high)
+}
+
+// The carried value [param] as one that goes up by the same in each turn, if it is one: [start] is what it begins with
+// and [next] what the next turn gets.
+positional fn line_from(c: &Edited.Code, start: u32, param: u32, next: u32) -> Seen? {
+  let from = constant_of(&c, start) else { return none }
+  let goes = Lanewise.line_of(&c, next)
+  if goes.of != param or goes.plus == 0 { return none }
+  let first: i64 = from else { return none }
+  return Seen(is = .line, first = first, step = goes.plus)
+}
+
+// Finds how often the loop [at] turns and how wide the elements are that it reads. Returns `false` for one that is not
+// taken: it turns another number of times than a block has elements, or something could end it before.
+positional fn measures(c: &Edited.Code, w: &Work, at: u32) -> bool {
+  let step = c.step(at)
+  let last = c.ends(step.region).last
+  if last == nowhere or c.step(last).op != .next or step.number < 8 { return false }
+  w.loop_ = at
+  w.body = step.region
+  w.seen = c.room.zeros(c.values.count)
+  let is_indexed = step.traits & .indexed == .indexed
+  if is_indexed {
+    let index = c.params(w.body)[0] else { return false }
+    if let own = &w.seen[index] { own = Seen(is = .line, step = 1) }
+  }
+  let params = c.carried(at)
+  for k in 0..step.operands.count {
+    let param = params[k] else { return false }
+    let own = &w.seen[param] else { return false }
+    own = line_from(&c, c.read_at(at, k), param, c.read_at(last, k))
+        else Seen(is = .marks, fixed = true, base = param + 1)
+  }
+  w.turns = turns_of(&c, &w, last) else { return false }
+  if w.turns != 8 and w.turns != 16 and w.turns != 32 and w.turns != 64 { return false }
+  for one in c.order(w.body) {
+    if c.step(one).op != .load or table_read(&c, &w, c.read_at(one, 0)) != none { continue }
+    let bytes = c.type(c.result(one)).kind.bytes()
+    if bytes == 0 or bytes > 8 or (w.element != 0 and bytes != w.element) { return false }
+    w.element = min(bytes, 8)
+  }
+  return w.element != 0
+}
+
+// How often the loop turns: as its bound says, or until its condition, which compares a line with a constant, is no.
+positional fn turns_of(c: &Edited.Code, w: &Work, last: u32) -> u32 in 0..=64? {
+  let step = c.step(w.loop_)
+  if c.step(last).traits & .optional != .optional {
+    let whole: u32 in 0..=64 = step.number else { return none }
+    return whole
+  }
+  let asks = c.maker(c.read_at(last, step.operands.count))
+  if asks == nowhere or not Pir.is_comparison(c.step(asks).op) or not c.within(asks, w.body) { return none }
+  let a = c.read_at(asks, 0)
+  let b = c.read_at(asks, 1)
+  let of = Lanewise.line_of(&c, a)
+  let end = constant_of(&c, b) else { return none }
+  let line = w.seen[of.of] else { return none }
+  if line.is != .line { return none }
+  let limits = limits_of(c.type(a).kind)
+  for turn: u32 in 0..64 {
+    let now = i128(line.first) + i128(of.plus) + i128(line.step) * i128(turn)
+    // A count that goes round is none that this follows.
+    if now < limits.low or now > limits.high { return none }
+    if Pir.holds(c.step(asks).op, now, end) { continue }
+    // A bound below that would end the program.
+    return if step.number > turn then turn + 1 else none
+  }
+  return none
+}
+
+// Says how the block lies in vectors. One that is shorter than a vector of 32 bytes has wider lanes, for no step fills
+// a part of a vector alone.
+positional fn shapes(w: &Work, masks: bool) {
+  let bytes = max(w.turns * w.element, 1)
+  w.masks = masks and bytes >= wide_bytes
+  let all = if w.masks then wide_bytes else narrow_bytes
+  w.lane = if bytes < narrow_bytes then clamp(narrow_bytes / max(w.turns, 1), 1, 8) else clamp(w.element, 1, 8)
+  w.lanes = clamp(all / w.lane, 1, 64)
+}
+
+// Works out the block in front of the loop and takes the loop out. Returns `false`, with the loop as it was, where a
+// turn has something that no lane does.
+positional fn gathers(c: &Edited.Code, w: &Work) -> bool {
+  let at = w.loop_
+  w.to = c.region(at)
+  let last = c.ends(w.body).last
+  let count = c.step(at).operands.count
+  let params = c.carried(at)
+  // By carried value the word that its marks make.
+  let words = stack(Lists.List(u32))
+  for _ in 0..count { c.room.push(&words, nowhere) }
+  while w.here < w.turns bound 64 {
+    w.read.count = 0
+    if not (turn(&c, &w, w.body, false, 8) else false) { return false }
+    for k in 0..count {
+      let param = params[k] else nowhere
+      if (w.seen[param] else Seen()).is != .marks { continue }
+      let found = value_of(&c, &w, c.read_at(last, k))
+      if found.is != .marks or found.base != param + 1 or (found.first != 0 and not is_never(found)) { return false }
+      let _ = words.set(index = k, item = joined(&c, &w, words.get(k) else nowhere, found))
+    }
+    w.here = min(w.here + w.lanes, 64)
+  }
+  for k in 0..count {
+    let param = params[k] else nowhere
+    let own = w.seen[param] else Seen()
+    let type = c.type(param)
+    var now = nowhere
+    if own.is == .line {
+      let end = i256(own.first) + i256(own.step) * i256(w.turns)
+      now = put(&c, &w, Pir.Step(op = .constant, extra = c.lanes_of(Evaluator.bits(type.kind, end), type)), [], type)
+    } else {
+      let start = c.read_at(at, k)
+      now = as_type(&c, &w, words.get(k) else nowhere, type)
+      if (constant_of(&c, start) else 1) != 0 { now = put(&c, &w, Pir.Step(op = .bits_or), [start, now], type) }
+    }
+    c.replace(c.give_at(at, k), now)
+  }
+  if c.room.short { return false }
+  c.splice(w.to, at)
+  c.remove(at)
+  for one in c.order(0) { c.settle(one) }
+  return true
+}
+
+// The word [so_far] with the bits of the lanes of now, which [found] marks, in their places.
+positional fn joined(c: &Edited.Code, w: &Work, so_far: u32, found: Seen) -> u32 {
+  let half = Pir.single(kind = .u32)
+  let long = Pir.single(kind = .u64)
+  // A mask is a word of 64 bits, and the top bits of 32 bytes are one of 32.
+  let type = if w.masks or w.turns > 32 then long else half
+  let all: u64 = greatest(u64) >> (64 - w.lanes)
+  var bits = nowhere
+  if found.fixed {
+    bits = number(&c, &w, type, if found.negated then all else 0)
+  } else {
+    let row = Pir.Step(op = if w.masks then .lanes_which else .lanes_marks)
+    bits = put(&c, &w, row, [found.vec], if w.masks then long else half)
+    if found.negated {
+      let own = c.type(bits)
+      bits = put(&c, &w, Pir.Step(op = .bits_xor), [bits, number(&c, &w, own, all)], own)
+    }
+    bits = as_type(&c, &w, bits, type)
+  }
+  if w.here != 0 {
+    bits = put(&c, &w, Pir.Step(op = .shift_left, mode = .wrap), [bits, number(&c, &w, type, w.here)], type)
+  }
+  return if so_far == nowhere then bits else put(&c, &w, Pir.Step(op = .bits_or), [so_far, bits], type)
+}
+
+// ---- New steps
+
+const added_name: [u8] = "wide'"
+
+// A step like [row] with one result of [type], behind the others.
+positional fn put(c: &Edited.Code, w: &Work, row: Pir.Step, reads: [u32], type: Pir.Type) -> u32 {
+  wrap(c.copies += 1)
+  let made = c.fresh(type, nowhere, added_name, c.copies)
+  var one = row
+  one.mark = c.step(w.loop_).mark
+  let _ = c.append(one, reads, [made], w.to)
+  return made
+}
+
+positional fn number(c: &Edited.Code, w: &Work, type: Pir.Type, value: u64) -> u32 {
+  return put(&c, &w, Pir.Step(op = .constant, extra = c.lanes_of(value, type)), [], type)
+}
+
+// The whole number [x] as one of [type]: of a narrower one its low bits.
+positional fn as_type(c: &Edited.Code, w: &Work, x: u32, type: Pir.Type) -> u32 {
+  let own = c.type(x)
+  if own == type { return x }
+  let widens = type.kind.bytes() > own.kind.bytes() and own.kind.sort() == .unsigned
+  return put(&c, &w, if widens then Pir.Step(op = .convert) else Pir.Step(op = .wrap, mode = .wrap), [x], type)
+}
+
+positional fn unsigned_kind(bytes: u32) -> Kinds.Kind {
+  return if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
+}
+
+positional fn signed_kind(bytes: u32) -> Kinds.Kind {
+  return if bytes == 1 then .i8 else if bytes == 2 then .i16 else if bytes == 4 then .i32 else .i64
+}
+
+// The vectors of the block: their lanes have no sign as PIR has it, for that is what its steps on lanes are of.
+positional fn type_of(w: &Work) -> Pir.Type { return Pir.vector(kind = unsigned_kind(w.lane), lanes = u8(w.lanes)) }
+
+// Every bit of a lane.
+positional fn ones(w: &Work) -> i128 in 0..1 << 64 { return (1i128 << (8 * w.lane)) - 1 }
+// Its top bit.
+positional fn top_of(w: &Work) -> i128 in 0..=1 << 63 { return 1i128 << (8 * w.lane - 1) }
+
+// The low bits of [value] in every lane.
+positional fn splat(c: &Edited.Code, w: &Work, value: i128) -> u32 {
+  let bits = Evaluator.bits(unsigned_kind(w.lane), i256(value))
+  for one in w.splats.used() { if one.bits == bits { return one.vec } }
+  let type = type_of(&w)
+  let made = put(&c, &w, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), [], type)
+  c.room.push(&w.splats, Splat(bits = bits, vec = made))
+  return made
+}
+
+positional fn two(c: &Edited.Code, w: &Work, op: Pir.Op, x: u32, y: u32) -> u32 {
+  return put(
+    &c,
+    &w,
+    Pir.Step(op = op, mode = if op.within(.add, .multiply) then .wrap else .proved),
+    [x, y],
+    type_of(&w),
+  )
+}
+
+// The vector [x] with its lanes read with a sign.
+positional fn with_sign(c: &Edited.Code, w: &Work, x: u32) -> u32 {
+  let type = Pir.vector(kind = signed_kind(w.lane), lanes = u8(w.lanes))
+  return put(&c, &w, Pir.Step(op = .wrap, mode = .wrap), [x], type)
+}
+
+// What the step [row] makes of the lanes [x] and [y], read with a sign if [signed].
+positional fn by_sign(c: &Edited.Code, w: &Work, row: Pir.Step, x: u32, y: u32, signed: bool) -> u32 {
+  let type = type_of(&w)
+  if not signed { return put(&c, &w, row, [x, y], type) }
+  let one = with_sign(&c, &w, x)
+  let made = put(&c, &w, row, [one, with_sign(&c, &w, y)], c.type(one))
+  return put(&c, &w, Pir.Step(op = .wrap, mode = .wrap), [made], type)
+}
+
+// ---- Truth values
+
+positional fn known(holds: bool) -> Seen { return Seen(is = .truth, fixed = true, negated = holds) }
+
+positional fn turned(t: Seen) -> Seen {
+  var made = t
+  made.negated = not t.negated
+  return made
+}
+
+// Whether the bit of a turn is known to be set in none.
+positional fn is_never(t: Seen) -> bool { return t.fixed and not t.negated }
+
+positional fn truths(c: &Edited.Code, w: &Work, op: Pir.Op, x: u32, y: u32) -> u32 {
+  return put(&c, &w, Pir.Step(op = op), [x, y], c.type(x))
+}
+
+// Where both hold. One that is negated is no vector yet, so of two of these their `or` is negated, and of one the lanes
+// are taken away that both have.
+positional fn both(c: &Edited.Code, w: &Work, a: Seen, b: Seen) -> Seen {
+  if a.fixed { return if a.negated then b else known(false) }
+  if b.fixed { return if b.negated then a else known(false) }
+  let top = a.top or b.top
+  if a.negated and b.negated {
+    return Seen(is = .truth, vec = truths(&c, &w, .bits_or, a.vec, b.vec), negated = true, top = top)
+  }
+  let shared = truths(&c, &w, .bits_and, a.vec, b.vec)
+  if not a.negated and not b.negated { return Seen(is = .truth, vec = shared, top = top) }
+  return Seen(is = .truth, vec = truths(&c, &w, .bits_xor, if a.negated then b.vec else a.vec, shared), top = top)
+}
+
+positional fn either(c: &Edited.Code, w: &Work, a: Seen, b: Seen) -> Seen {
+  return turned(both(&c, &w, turned(a), turned(b)))
+}
+
+// Where only one holds.
+positional fn differing(c: &Edited.Code, w: &Work, a: Seen, b: Seen) -> Seen {
+  if a.fixed { return if a.negated then turned(b) else b }
+  if b.fixed { return if b.negated then turned(a) else a }
+  let vec = truths(&c, &w, .bits_xor, a.vec, b.vec)
+  return Seen(is = .truth, vec = vec, negated = a.negated != b.negated, top = a.top or b.top)
+}
+
+// [a] where [which] holds, and else [b].
+positional fn chosen_truth(c: &Edited.Code, w: &Work, which: Seen, a: Seen, b: Seen) -> Seen {
+  return either(&c, &w, both(&c, &w, which, a), both(&c, &w, turned(which), b))
+}
+
+// [s] as a truth value: a number is one where it is not 0, as an element of type `bool` is read.
+positional fn truth_of(c: &Edited.Code, w: &Work, s: Seen) -> Seen {
+  if s.is == .truth { return s }
+  if s.is != .number { return Seen() }
+  return compared(&c, &w, .unequal, s, Seen(is = .number, fixed = true))
+}
+
+// ---- Numbers
+
+// The same number with nothing beside its lanes but what [Seen.plus] says.
+positional fn raised(c: &Edited.Code, w: &Work, s: Seen) -> Seen {
+  if not s.floors { return s }
+  var made = s
+  made.floors = false
+  made.vec = by_sign(&c, &w, Pir.Step(op = .greatest), s.vec, splat(&c, &w, s.floor), s.signed)
+  return made
+}
+
+// The vector whose lanes have the low bits of [s].
+positional fn low_bits(c: &Edited.Code, w: &Work, s: Seen) -> u32 {
+  if s.fixed { return splat(&c, &w, s.plus) }
+  // `max(b, k) - k`, which `max(b - k, 0)` has become, is the difference that stops at 0.
+  if s.floors and s.plus == 0 - s.floor and not s.signed and w.lane <= 2 {
+    return put(&c, &w, Pir.Step(op = .subtract, mode = .saturate), [s.vec, splat(&c, &w, s.floor)], type_of(&w))
+  }
+  let own = raised(&c, &w, s)
+  return if s.plus == 0 then own.vec else two(&c, &w, .add, own.vec, splat(&c, &w, s.plus))
+}
+
+positional fn low_of(s: Seen) -> i128 { return sat(s.low + s.plus) }
+positional fn high_of(s: Seen) -> i128 { return sat(s.high + s.plus) }
+
+// Whether lanes hold all numbers from [low] to [high], read without a sign or with one.
+positional fn holds_all(w: &Work, low: i128, high: i128, signed: bool) -> bool {
+  return if signed then low >= 0 - top_of(&w) and high < top_of(&w) else low >= 0 and high <= ones(&w)
+}
+
+// [s] as lanes that have the number itself, or nothing where they cannot.
+positional fn exact(c: &Edited.Code, w: &Work, s: Seen) -> Seen {
+  if s.is == .truth {
+    if s.fixed { return fixed_number(if s.negated then 1 else 0) }
+    return Seen(is = .number, vec = blended(&c, &w, s, splat(&c, &w, 1), splat(&c, &w, 0)), high = 1)
+  }
+  if s.is != .number { return Seen() }
+  if s.fixed or (s.plus == 0 and not s.floors) { return s }
+  let signed = not holds_all(&w, low_of(s), high_of(s), false)
+  if signed and not holds_all(&w, low_of(s), high_of(s), true) { return Seen() }
+  return Seen(is = .number, vec = low_bits(&c, &w, s), signed = signed, low = low_of(s), high = high_of(s))
+}
+
+positional fn fixed_number(value: i128) -> Seen { return Seen(is = .number, fixed = true, plus = value) }
+
+// Whether two numbers, both exact, can be read alike, with a sign or without.
+struct Alike { is_so: bool signed: bool }
+
+positional fn alike(w: &Work, a: Seen, b: Seen) -> Alike {
+  let low = min(low_of(a), low_of(b))
+  let high = max(high_of(a), high_of(b))
+  if holds_all(&w, low, high, false) { return Alike(is_so = true, signed = false) }
+  return Alike(is_so = holds_all(&w, low, high, true), signed = true)
+}
+
+// The lanes [vec], which have the low bits of a number from [low] to [high] that a step of [mode] gives as [type].
+positional fn made_of(
+  c: &Edited.Code,
+  w: &Work,
+  vec: u32,
+  low: i128,
+  high: i128,
+  type: Pir.Type,
+  mode: Pir.Mode,
+) -> Seen {
+  let limits = limits_of(type.kind)
+  var least = low
+  var most = high
+  let fits = low >= limits.low and high <= limits.high
+  if not fits {
+    if mode == .proved {
+      // The checker proved it to be a number of its type.
+      least = max(low, limits.low)
+      most = min(high, limits.high)
+    } else if mode == .wrap and type.kind.bytes() == w.lane {
+      least = limits.low
+      most = limits.high
+    } else {
+      return Seen()
+    }
+  }
+  if least > most { return Seen() }
+  let signed = not holds_all(&w, least, most, false)
+  if signed and not holds_all(&w, least, most, true) { return Seen() }
+  return Seen(is = .number, vec = vec, signed = signed, low = least, high = most)
+}
+
+// The number [s] as one of [type], which a step of [mode] makes of it.
+positional fn fitted(c: &Edited.Code, w: &Work, s: Seen, type: Pir.Type, mode: Pir.Mode) -> Seen {
+  let limits = limits_of(type.kind)
+  if low_of(s) >= limits.low and high_of(s) <= limits.high { return s }
+  if s.fixed {
+    if mode != .wrap { return Seen() }
+    return fixed_number(clamp(
+      Evaluator.number(type.kind, Evaluator.bits(type.kind, i256(s.plus))),
+      least(i128),
+      greatest(i128),
+    ))
+  }
+  if mode == .proved {
+    var made = s
+    made.low = max(s.low, sat(limits.low - s.plus))
+    made.high = min(s.high, sat(limits.high - s.plus))
+    return if made.low <= made.high then made else Seen()
+  }
+  if mode == .saturate {
+    return extreme(&c, &w, .least, extreme(&c, &w, .greatest, s, fixed_number(limits.low)), fixed_number(limits.high))
+  }
+  let bits = low_bits(&c, &w, s)
+  if type.kind.bytes() == w.lane { return made_of(&c, &w, bits, low_of(s), high_of(s), type, .wrap) }
+  if type.kind.bytes() > w.lane or type.kind.sort() != .unsigned { return Seen() }
+  return Seen(is = .number, vec = two(&c, &w, .bits_and, bits, splat(&c, &w, limits.high)), high = limits.high)
+}
+
+// The sum of two numbers, or their difference for [op] `.subtract`.
+positional fn added(c: &Edited.Code, w: &Work, op: Pir.Op, a: Seen, b: Seen, type: Pir.Type, mode: Pir.Mode) -> Seen {
+  let is_sum = op == .add
+  if b.fixed or (a.fixed and is_sum) {
+    var made = if b.fixed then a else b
+    let more = if b.fixed then b.plus else a.plus
+    made.plus = if is_sum then sat(made.plus + more) else sat(made.plus - more)
+    return fitted(&c, &w, made, type, mode)
+  }
+  let low = if is_sum then sat(low_of(a) + low_of(b)) else sat(low_of(a) - high_of(b))
+  let high = if is_sum then sat(high_of(a) + high_of(b)) else sat(high_of(a) - low_of(b))
+  let limits = limits_of(type.kind)
+  if mode == .saturate and (low < limits.low or high > limits.high) {
+    if w.lane > 2 or type.kind.bytes() != w.lane { return Seen() }
+    let x = exact(&c, &w, a)
+    let y = exact(&c, &w, b)
+    let signed = type.kind.is_signed()
+    if x.is == .none or y.is == .none { return Seen() }
+    if not holds_all(&w, low_of(x), high_of(x), signed) or not holds_all(&w, low_of(y), high_of(y), signed) {
+      return Seen()
+    }
+    let row = Pir.Step(op = op, mode = .saturate)
+    let vec = by_sign(&c, &w, row, low_bits(&c, &w, x), low_bits(&c, &w, y), signed)
+    return Seen(is = .number, vec = vec, signed = signed, low = max(low, limits.low), high = min(high, limits.high))
+  }
+  return made_of(&c, &w, two(&c, &w, op, low_bits(&c, &w, a), low_bits(&c, &w, b)), low, high, type, mode)
+}
+
+// [s] times the constant [by], which is above 0.
+positional fn multiplied(c: &Edited.Code, w: &Work, s: Seen, by: i128, type: Pir.Type, mode: Pir.Mode) -> Seen {
+  if s.fixed or by <= 0 or by > ones(&w) or mode == .saturate { return Seen() }
+  let factor: u64 = clamp(by)
+  let is_power = popcount(factor) == 1
+  if not is_power and w.lane != 2 and w.lane != 4 { return Seen() }
+  let bits = low_bits(&c, &w, s)
+  let vec = if is_power then shifted(&c, &w, .shift_left, bits, tzcnt(factor), false)
+      else two(&c, &w, .multiply, bits, splat(&c, &w, by))
+  return made_of(&c, &w, vec, sat(low_of(s) * by), sat(high_of(s) * by), type, mode)
+}
+
+// The lanes [x] shifted by [by] bits, fewer than they have.
+positional fn shifted(c: &Edited.Code, w: &Work, op: Pir.Op, x: u32, by: u32, signed: bool) -> u32 {
+  if by == 0 { return x }
+  let type = type_of(&w)
+  let count = number(&c, &w, Pir.single(kind = if signed then signed_kind(w.lane) else type.kind), by)
+  let row = Pir.Step(op = op, mode = if op == .shift_left then .wrap else .proved)
+  if not signed { return put(&c, &w, row, [x, count], type) }
+  let one = with_sign(&c, &w, x)
+  return put(&c, &w, Pir.Step(op = .wrap, mode = .wrap), [put(&c, &w, row, [one, count], c.type(one))], type)
+}
+
+// The bits that both have, or either, or one of the two.
+positional fn joined_bits(c: &Edited.Code, w: &Work, op: Pir.Op, a: Seen, b: Seen, type: Pir.Type) -> Seen {
+  if a.fixed and b.fixed { return Seen() }
+  let is_over = low_of(a) >= 0 and low_of(b) >= 0
+  var low: i128 = 0
+  var high: i128 = 0
+  if op == .bits_and and (low_of(a) >= 0 or low_of(b) >= 0) {
+    // At most the one that has no sign, and the bits of the other above a lane go with those of this one.
+    high = if low_of(a) < 0 then high_of(b) else if low_of(b) < 0 then high_of(a) else min(high_of(a), high_of(b))
+    if high > ones(&w) { return Seen() }
+  } else if is_over {
+    let most = max(high_of(a), high_of(b))
+    if most > ones(&w) { return Seen() }
+    high = i128((greatest(u128) >> lzcnt(u128(max(most, 1)))) & u128(ones(&w)))
+  } else {
+    // Below 0 all bits above the lane are those of the sign.
+    if not alike(&w, a, b).is_so { return Seen() }
+    low = 0 - top_of(&w)
+    high = top_of(&w) - 1
+  }
+  let vec = two(&c, &w, op, low_bits(&c, &w, a), low_bits(&c, &w, b))
+  return made_of(&c, &w, vec, low, high, type, .proved)
+}
+
+// The smaller or the greater one of two numbers.
+positional fn extreme(c: &Edited.Code, w: &Work, op: Pir.Op, a: Seen, b: Seen) -> Seen {
+  if a.is != .number or b.is != .number { return Seen() }
+  if a.fixed and b.fixed { return fixed_number(if op == .least then min(a.plus, b.plus) else max(a.plus, b.plus)) }
+  if a.fixed { return extreme_with(&c, &w, op, b, a.plus) }
+  if b.fixed { return extreme_with(&c, &w, op, a, b.plus) }
+  let x = exact(&c, &w, a)
+  let y = exact(&c, &w, b)
+  if x.is == .none or y.is == .none { return Seen() }
+  let how = alike(&w, x, y)
+  if not how.is_so { return Seen() }
+  let vec = by_sign(&c, &w, Pir.Step(op = op), x.vec, y.vec, how.signed)
+  let low = if op == .least then min(x.low, y.low) else max(x.low, y.low)
+  let high = if op == .least then min(x.high, y.high) else max(x.high, y.high)
+  return Seen(is = .number, vec = vec, signed = how.signed, low = low, high = high)
+}
+
+// The same with the constant [with]. It is moved to the side of what stands beside the lanes, and there it is a number
+// that they hold, or it decides for all of them.
+positional fn extreme_with(c: &Edited.Code, w: &Work, op: Pir.Op, s: Seen, with: i128) -> Seen {
+  let own = sat(with - s.plus)
+  let is_least = op == .least
+  if own <= s.low { return if is_least then fixed_number(with) else s }
+  if own >= s.high { return if is_least then s else fixed_number(with) }
+  var made = raised(&c, &w, s)
+  if is_least {
+    made.vec = by_sign(&c, &w, Pir.Step(op = .least), made.vec, splat(&c, &w, own), s.signed)
+    made.high = own
+  } else {
+    made.floors = true
+    made.floor = own
+    made.low = own
+  }
+  return made
+}
+
+// The mask of the lanes of 64 bytes for which the comparison [op] holds, with their sign if they are [signed].
+positional fn masked(c: &Edited.Code, w: &Work, op: Pir.Op, x: u32, y: u32, signed: bool) -> Seen {
+  let one = if signed then with_sign(&c, &w, x) else x
+  let other = if signed then with_sign(&c, &w, y) else y
+  let truth = Pir.vector(kind = .bool, lanes = u8(w.lanes))
+  return Seen(is = .truth, vec = put(&c, &w, Pir.Step(op = op), [one, other], truth))
+}
+
+// The truth value of the lanes in which [vec] is at most [most], or [over] it: a number that lanes read as [signed]
+// hold, but not the greatest one.
+positional fn beside(c: &Edited.Code, w: &Work, vec: u32, most: i128, signed: bool, over: bool) -> Seen {
+  if w.masks { return masked(&c, &w, if over then .greater else .at_most, vec, splat(&c, &w, most), signed) }
+  let more = sat(most + 1)
+  if signed or w.lane == 8 {
+    // With the top bit turned, numbers without a sign lie as those with one do.
+    let turns = if signed then 0 else top_of(&w)
+    let own = if signed then vec else two(&c, &w, .bits_xor, vec, splat(&c, &w, turns))
+    let end = splat(&c, &w, sat((if over then most else more) - turns))
+    return Seen(is = .truth, vec = two(&c, &w, .lanes_above, if over then own else end, if over then end else own))
+  }
+  if most == 0 { return Seen(is = .truth, vec = two(&c, &w, .lanes_equal, vec, splat(&c, &w, 0)), negated = over) }
+  if most == top_of(&w) - 1 { return Seen(is = .truth, vec = vec, negated = not over, top = true) }
+  // A lane is at most a number if it is the smaller one of the two, and over it if it is the greater one of it and one
+  // more.
+  let held = two(&c, &w, if over then .greatest else .least, vec, splat(&c, &w, if over then more else most))
+  return Seen(is = .truth, vec = two(&c, &w, .lanes_equal, held, vec))
+}
+
+// The lanes that are the same, or those that are [other].
+positional fn same(c: &Edited.Code, w: &Work, x: u32, y: u32, other: bool) -> Seen {
+  if w.masks { return masked(&c, &w, if other then .unequal else .equal, x, y, false) }
+  return Seen(is = .truth, vec = two(&c, &w, .lanes_equal, x, y), negated = other)
+}
+
+// The truth value of the comparison [op] of two numbers.
+positional fn compared(c: &Edited.Code, w: &Work, op: Pir.Op, a: Seen, b: Seen) -> Seen {
+  if a.is != .number or b.is != .number { return Seen() }
+  if a.fixed and b.fixed { return known(Pir.holds(op, a.plus, b.plus)) }
+  if a.fixed { return compared_with(&c, &w, Pir.mirrored(op), b, a.plus) }
+  if b.fixed { return compared_with(&c, &w, op, a, b.plus) }
+  // Two that have the same beside them lie as their lanes do.
+  var x = raised(&c, &w, a)
+  var y = raised(&c, &w, b)
+  if a.plus != b.plus or not alike(&w, bare(x), bare(y)).is_so {
+    x = exact(&c, &w, x)
+    y = exact(&c, &w, y)
+    if x.is == .none or y.is == .none { return Seen() }
+  }
+  let how = alike(&w, bare(x), bare(y))
+  if not how.is_so { return Seen() }
+  if op == .equal or op == .unequal { return same(&c, &w, x.vec, y.vec, op == .unequal) }
+  if w.masks { return masked(&c, &w, op, x.vec, y.vec, how.signed) }
+  // By what is the greater one: `x < y` is `y > x`, and `x <= y` is where that is not so.
+  let trades = op == .less or op == .at_least
+  var over = if trades then y.vec else x.vec
+  var under = if trades then x.vec else y.vec
+  let is_strict = op == .less or op == .greater
+  if not how.signed and w.lane < 8 {
+    // The lanes that are the smaller one of the two are at most the other.
+    let held = two(&c, &w, .least, over, under)
+    let made = Seen(is = .truth, vec = two(&c, &w, .lanes_equal, held, over))
+    return if is_strict then turned(made) else made
+  }
+  if not how.signed {
+    let top = splat(&c, &w, top_of(&w))
+    over = two(&c, &w, .bits_xor, over, top)
+    under = two(&c, &w, .bits_xor, under, top)
+  }
+  let made = Seen(is = .truth, vec = two(&c, &w, .lanes_above, over, under))
+  return if is_strict then made else turned(made)
+}
+
+// [s] without what stands beside its lanes.
+positional fn bare(s: Seen) -> Seen {
+  var made = s
+  made.plus = 0
+  return made
+}
+
+// The same with the constant [with].
+positional fn compared_with(c: &Edited.Code, w: &Work, op: Pir.Op, s: Seen, with: i128) -> Seen {
+  let own = sat(with - s.plus)
+  if op == .equal or op == .unequal {
+    if own < s.low or own > s.high { return known(op == .unequal) }
+    // Of lanes that are raised to this number, those that were at most it.
+    let is_other = op == .unequal
+    if s.floors and own == s.floor and own < s.high { return beside(&c, &w, s.vec, own, s.signed, is_other) }
+    let vec = if s.floors and own > s.floor then s.vec else raised(&c, &w, s).vec
+    return same(&c, &w, vec, splat(&c, &w, own), is_other)
+  }
+  let is_up = op == .greater or op == .at_least
+  // `x < k` and `x >= k` ask whether it is at most one less.
+  let most = if op == .less or op == .at_least then sat(own - 1) else own
+  if most < s.low { return known(is_up) }
+  if most >= s.high { return known(not is_up) }
+  // What is raised to no more than this number is at most it where it was before.
+  return beside(&c, &w, s.vec, most, s.signed, is_up)
+}
+
+// The lanes of [yes] where [which] holds, which is no constant, and those of [no] elsewhere.
+positional fn blended(c: &Edited.Code, w: &Work, which: Seen, yes: u32, no: u32) -> u32 {
+  // A lane is chosen by all its bits.
+  let vec = if which.top then two(&c, &w, .lanes_above, splat(&c, &w, 0), which.vec) else which.vec
+  let reads = if which.negated then stack([vec, no, yes]) else stack([vec, yes, no])
+  return put(&c, &w, Pir.Step(op = if w.masks then .select else .lanes_blend), reads, type_of(&w))
+}
+
+// [a] in the lanes where [which] holds, and [b] in the others.
+positional fn chosen(c: &Edited.Code, w: &Work, which: Seen, a: Seen, b: Seen) -> Seen {
+  if which.fixed { return if which.negated then a else b }
+  let yes = exact(&c, &w, a)
+  let no = exact(&c, &w, b)
+  if yes.is == .none or no.is == .none { return Seen() }
+  let how = alike(&w, yes, no)
+  if not how.is_so { return Seen() }
+  let vec = blended(&c, &w, which, low_bits(&c, &w, yes), low_bits(&c, &w, no))
+  let low = min(low_of(yes), low_of(no))
+  return Seen(is = .number, vec = vec, signed = how.signed, low = low, high = max(high_of(yes), high_of(no)))
+}
+
+// ---- The turn
+
+// What [v] is in the lanes of now.
+positional fn value_of(c: &Edited.Code, w: &Work, v: u32) -> Seen {
+  if let own = constant_of(&c, v) {
+    return if c.type(v).kind == .bool then known(own != 0) else fixed_number(own)
+  }
+  let there = w.seen[v] else Seen()
+  if there.is != .none or is_inside(&c, &w, v) { return there }
+  let made = spread(&c, &w, v)
+  // What comes from outside of the loop is the same for all vectors of the block.
+  w.seen[v] = made else { return Seen() }
+  return made
+}
+
+// The number or truth value [v] from outside of the loop, in every lane.
+positional fn spread(c: &Edited.Code, w: &Work, v: u32) -> Seen {
+  let type = c.type(v)
+  // A wider number that was made of a narrow one is read as that.
+  var from = v
+  for _ in 0..8 {
+    let maker = c.maker(from)
+    if maker == nowhere or c.type(from).kind.bytes() <= w.lane { break }
+    if c.step(maker).op != .convert and c.step(maker).op != .prove { break }
+    from = c.read_at(maker, 0)
+  }
+  let own = c.type(from)
+  let kind = own.kind
+  let bare = Pir.single(kind = unsigned_kind(w.lane))
+  if type == Pir.single(kind = .bool) {
+    let reads = stack([v, number(&c, &w, bare, 1), number(&c, &w, bare, 0)])
+    let one = put(&c, &w, Pir.Step(op = .select), reads, bare)
+    return Seen(is = .number, vec = put(&c, &w, Pir.Step(op = .vector), [one], type_of(&w)), high = 1)
+  }
+  if own.lanes != 1 or kind.bytes() > w.lane or not type.kind.is_integer() or not kind.is_integer() { return Seen() }
+  var one = from
+  if kind.is_signed() and kind.bytes() < w.lane {
+    one = put(&c, &w, Pir.Step(op = .convert), [one], Pir.single(kind = signed_kind(w.lane)))
+  }
+  let vec = put(&c, &w, Pir.Step(op = .vector), [as_type(&c, &w, one, bare)], type_of(&w))
+  let limits = limits_of(kind)
+  return Seen(is = .number, vec = vec, signed = kind.is_signed(), low = limits.low, high = limits.high)
+}
+
+// The table whose element the load at the address [v] reads.
+positional fn table_read(c: &Edited.Code, w: &Work, v: u32) -> Pir.Table? {
+  var at = c.maker(v)
+  if at == nowhere or c.step(at).op != .index { return none }
+  at = c.maker(c.read_at(at, 0))
+  if at == nowhere { return none }
+  let step = c.step(at)
+  if step.op != .address { return none }
+  return first(for one in w.tables where one.name == step.symbol { one })
+}
+
+// The number of byte [at] of [table], whose elements have one.
+positional fn element_of(w: &Work, table: Pir.Table, at: u32) -> u8 { return w.data[u64(table.at) + at] else 0 }
+
+// The elements of [table] that the lanes of [index] name.
+positional fn looked_up(c: &Edited.Code, w: &Work, table: Pir.Table, index: Seen, kind: Kinds.Kind) -> Seen {
+  if w.lane != 1 or w.element != 1 or table.type.kind.bytes() != 1 or kind.bytes() != 1 { return Seen() }
+  let own = exact(&c, &w, index)
+  if own.is != .number or own.fixed or own.low < 0 or own.high > 15 or own.high >= table.count { return Seen() }
+  let top: u32 = clamp(own.high)
+  // Of each 16 bytes of the vector the same table.
+  let at = c.numbers.count
+  for k in 0..w.lanes { c.room.push(&c.numbers, if k % 16 <= top then element_of(&w, table, k % 16) else 0) }
+  let type = type_of(&w)
+  let extra = Spans.Span(at = at, count = w.lanes)
+  let all = put(&c, &w, Pir.Step(op = .constant, extra = extra), [], type)
+  let claim = Spans.Span(at = c.numbers.count, count = 2)
+  c.room.push(&c.numbers, 0)
+  c.room.push(&c.numbers, u128(top))
+  let which = put(&c, &w, Pir.Step(op = .prove, extra = claim), [own.vec], type)
+  let vec = put(&c, &w, Pir.Step(op = .lanes_lookup), [all, which], type)
+  let named: Kinds.Kind = if kind == .bool then .u8 else kind
+  var made = Seen(is = .number, vec = vec, signed = named.is_signed(), low = greatest(i128), high = least(i128))
+  for k in 0..=top {
+    let one = Evaluator.number(named, u128(element_of(&w, table, k)))
+    made.low = min(made.low, clamp(one, -128, 255))
+    made.high = max(made.high, clamp(one, -128, 255))
+  }
+  return made
+}
+
+// The elements that the lanes of now have at the [place] of the turn.
+positional fn loaded(c: &Edited.Code, w: &Work, place: Seen, kind: Kinds.Kind) -> Seen {
+  let stored = kind.stored_as()
+  let sort = stored.sort()
+  if kind.bytes() != w.element or place.step != w.element { return Seen() }
+  if sort != .unsigned and sort != .signed and kind != .bool { return Seen() }
+  let from = sat(place.first + i64(w.here) * i64(w.element))
+  var at = place.base
+  var number = from
+  if from < 0 {
+    at = put(&c, &w, Pir.Step(op = .offset, number = from), [at], Pir.single(kind = .ptr))
+    number = 0
+  }
+  let row = Pir.Step(op = .load, number = number)
+  let type = type_of(&w)
+  let limits = limits_of(kind)
+  let signed = sort == .signed
+  var vec = nowhere
+  if w.lane == w.element {
+    vec = put(&c, &w, row, [at], type)
+  } else {
+    let bytes = w.turns * w.element
+    let narrow = if bytes == 8 then Pir.single(kind = .u64) else Pir.vector(kind = .u32, lanes = 4)
+    let widens: Pir.Op = if signed then .lanes_widened_signed else .lanes_widened
+    vec = put(&c, &w, Pir.Step(op = widens), [put(&c, &w, row, [at], narrow)], type)
+  }
+  return Seen(is = .number, vec = vec, signed = signed, low = limits.low, high = limits.high)
+}
+
+// Whether all elements of the block from the [place] on can be read where only some turns read them: every turn reads
+// them somewhere else too, or the row is known to have them.
+positional fn is_there(c: &Edited.Code, w: &Work, place: Seen) -> bool {
+  if any(for one in w.read.used() { one.base == place.base and one.first == place.first and one.step == place.step }) {
+    return true
+  }
+  let bytes = Lanewise.static_bytes(&c, w.params, place.base, 4) else { return false }
+  return place.first >= 0 and i128(place.first) + i128(w.turns * w.element) <= i128(min(bytes, u128(greatest(i64))))
+}
+
+// What [s] becomes where a step gives the same number as [type], if it fits.
+positional fn converted(c: &Edited.Code, w: &Work, s: Seen, type: Pir.Type, mode: Pir.Mode) -> Seen {
+  if type.lanes != 1 or type.kind.bytes() > 8 { return Seen() }
+  match s.is {
+    line {
+      let limits = limits_of(type.kind)
+      let last = i128(s.first) + i128(s.step) * i128(max(w.turns, 1) - 1)
+      let fits = min(i128(s.first), last) >= limits.low and max(i128(s.first), last) <= limits.high
+      return if fits and type.kind.is_integer() then s else Seen()
+    }
+    marks { return if fits_marks(&w, s, type) then s else Seen() }
+    truth { return if type.kind.is_integer() then s else Seen() }
+    number { return if type.kind.is_integer() then fitted(&c, &w, s, type, mode) else Seen() }
+    none, place, entry { return Seen() }
+  }
+}
+
+// Whether the bits of all turns fit into a number of [type].
+positional fn fits_marks(w: &Work, s: Seen, type: Pir.Type) -> bool {
+  return type.kind.sort() == .unsigned
+      and type.kind.bytes() <= 8
+      and (is_never(s) or (s.first >= 0 and sat(s.first + i64(w.turns)) <= 8 * i64(type.kind.bytes())))
+}
+
+// The bit of the turn, or none, that [value] shifted by [by] is.
+positional fn bit_of(w: &Work, value: Seen, by: Seen, type: Pir.Type) -> Seen {
+  if by.is != .line or by.step != 1 { return Seen() }
+  var made = Seen(is = .marks, fixed = true, negated = true, first = by.first)
+  if value.is == .truth {
+    made = value
+    made.is = .marks
+    made.first = by.first
+  } else {
+    if value.is != .number or not value.fixed or value.plus <= 0 or value.plus > 1 << 62 { return Seen() }
+    let bits = u64(value.plus)
+    if popcount(bits) != 1 { return Seen() }
+    made.first = sat(by.first + i64(tzcnt(bits)))
+  }
+  return if fits_marks(&w, made, type) then made else Seen()
+}
+
+// The marks [s], or those of the number 0.
+positional fn marks_of(s: Seen) -> Seen {
+  if s.is == .number and s.fixed and s.plus == 0 { return Seen(is = .marks, fixed = true) }
+  return if s.is == .marks then s else Seen()
+}
+
+// The truth value that the marks [s] have.
+positional fn holding(s: Seen) -> Seen {
+  var made = s
+  made.is = .truth
+  made.base = 0
+  made.first = 0
+  return made
+}
+
+// The marks for [truth] in the place of those of [a] and [b], or nothing where these have none in common.
+positional fn marked(a: Seen, b: Seen, truth: Seen, base: u32) -> Seen {
+  if not is_never(a) and not is_never(b) and a.first != b.first { return Seen() }
+  var made = truth
+  made.is = .marks
+  made.base = base
+  made.first = if is_never(a) then b.first else a.first
+  return made
+}
+
+// What either [a] or [b] is, by [which].
+positional fn merged(c: &Edited.Code, w: &Work, which: Seen, a: Seen, b: Seen) -> Seen {
+  if which.fixed { return if which.negated then a else b }
+  if a.is == .marks or b.is == .marks {
+    let x = marks_of(a)
+    let y = marks_of(b)
+    if x.is == .none or y.is == .none or x.base != y.base { return Seen() }
+    return marked(x, y, chosen_truth(&c, &w, which, holding(x), holding(y)), x.base)
+  }
+  if a.is == .truth and b.is == .truth { return chosen_truth(&c, &w, which, a, b) }
+  if a.is == .line or a.is == .place {
+    return if a.is == b.is and a.base == b.base and a.first == b.first and a.step == b.step then a else Seen()
+  }
+  return chosen(&c, &w, which, a, b)
+}
+
+// Follows the steps of [region] for the turns of now. [asked] says that not every turn goes there. Returns `false` for
+// a step that is none of a lane.
+positional fn turn(c: &Edited.Code, w: &Work, region: u32, asked: bool, left: u32 in 0..=8) -> bool depth left
+    + 1 bound 1 << 12 {
+  let last = c.ends(region).last
+  var at = c.ends(region).first
+  while at != last and at != nowhere bound nowhere {
+    let step = c.step(at)
+    if step.op == .branch {
+      if left == 0 or step.other == 0 { return false }
+      let which = truth_of(&c, &w, value_of(&c, &w, c.read_at(at, 0)))
+      if which.is == .none { return false }
+      for side in stack([step.region, step.other]) {
+        if not (turn(&c, &w, side, true, left - 1) else false) { return false }
+      }
+      for k in 0..step.results.count {
+        let yes = value_of(&c, &w, c.end_read(step.region, k))
+        let no = value_of(&c, &w, c.end_read(step.other, k))
+        if not notes(&w, c.give_at(at, k), merged(&c, &w, which, yes, no)) { return false }
+      }
+    } else if step.op != .constant and step.op != .address {
+      // The question for another turn was asked already ([turns_of]).
+      let is_question = Pir.is_comparison(step.op)
+          and c.result(at) == c.read_at(c.ends(w.body).last, c.step(w.loop_).operands.count)
+      let made = if is_question then known(true) else worked_out(&c, &w, at, step, asked)
+      if step.results.count != 1 or not notes(&w, c.result(at), made) { return false }
+    }
+    at = c.place(at).after
+  }
+  return at != nowhere and not c.room.short
+}
+
+// Notes what [v] is. Returns `false` for nothing that is followed.
+positional fn notes(w: &Work, v: u32, s: Seen) -> bool {
+  w.seen[v] = s else { return false }
+  return s.is != .none
+}
+
+// What the step [at] makes of what its operands are.
+positional fn worked_out(c: &Edited.Code, w: &Work, at: u32, step: Pir.Step, asked: bool) -> Seen {
+  let op = step.op
+  let type = c.type(c.result(at))
+  if type.lanes != 1 { return Seen() }
+  let v = c.read_at(at, 0)
+  if op == .index or op == .offset { return address_of(&c, &w, at, step) }
+  if op == .load {
+    if step.extra.count != 0 or step.gap != 0 { return Seen() }
+    var place = w.seen[v] else Seen()
+    if place.is == .entry {
+      let table = first(for one in w.tables where one.name == place.base { one }) else { return Seen() }
+      place.is = .number
+      place.plus = sat(place.plus + step.number)
+      return looked_up(&c, &w, table, place, type.kind)
+    }
+    if place.is != .place { return Seen() }
+    place.first = sat(place.first + step.number)
+    if asked and not is_there(&c, &w, place) { return Seen() }
+    if not asked { c.room.push(&w.read, place) }
+    return loaded(&c, &w, place, type.kind)
+  }
+  if op == .lookup {
+    let table = first(for one in w.tables where one.name == step.symbol { one }) else { return Seen() }
+    return looked_up(&c, &w, table, value_of(&c, &w, v), type.kind)
+  }
+  let a = value_of(&c, &w, v)
+  if a.is == .none { return Seen() }
+  if op == .convert or op == .wrap { return converted(&c, &w, a, type, if op == .wrap then .wrap else .proved) }
+  if op == .raw {
+    let is_same = type.kind.stored_as() == c.type(v).kind.stored_as()
+    return if is_same and a.is == .number then a else Seen()
+  }
+  if op == .prove {
+    if a.is != .number or a.fixed or step.operands.count != 1 { return a }
+    return claimed(&c, &w, a, at, asked)
+  }
+  if op == .complement {
+    if a.is == .truth and type.kind == .bool { return turned(a) }
+    if a.is != .number or a.fixed or not type.kind.is_integer() { return Seen() }
+    let all: i128 = if type.kind.is_signed() then -1 else limits_of(type.kind).high
+    let bits = two(&c, &w, .bits_xor, low_bits(&c, &w, a), splat(&c, &w, ones(&w)))
+    return made_of(&c, &w, bits, sat(all - high_of(a)), sat(all - low_of(a)), type, .proved)
+  }
+  if op == .negate {
+    if a.is != .number or not type.kind.is_integer() { return Seen() }
+    return added(&c, &w, .subtract, fixed_number(0), a, type, step.mode)
+  }
+  if step.operands.count < 2 { return Seen() }
+  let b = value_of(&c, &w, c.read_at(at, 1))
+  if b.is == .none { return Seen() }
+  if op == .select or op == .clamp {
+    let third = value_of(&c, &w, c.read_at(at, 2))
+    if third.is == .none { return Seen() }
+    if op == .clamp { return extreme(&c, &w, .least, extreme(&c, &w, .greatest, a, b), third) }
+    let which = truth_of(&c, &w, a)
+    return if which.is == .none then Seen() else merged(&c, &w, which, b, third)
+  }
+  if type.kind == .bool {
+    let is_equal = op == .equal or op == .unequal
+    if c.type(v).kind == .bool {
+      let x = truth_of(&c, &w, a)
+      let y = truth_of(&c, &w, b)
+      if x.is == .none or y.is == .none { return Seen() }
+      if op == .bits_and { return both(&c, &w, x, y) }
+      if op == .bits_or { return either(&c, &w, x, y) }
+      if op != .bits_xor and not is_equal { return Seen() }
+      let other = differing(&c, &w, x, y)
+      return if op == .equal then turned(other) else other
+    }
+    return if Pir.is_comparison(op) then compared(&c, &w, op, a, b) else Seen()
+  }
+  if op == .shift_left and (a.is == .truth or a.fixed) { return bit_of(&w, a, b, type) }
+  if op == .bits_or and (a.is == .marks or b.is == .marks) {
+    let x = marks_of(a)
+    let y = marks_of(b)
+    if x.is == .none or y.is == .none or (x.base != 0 and y.base != 0) { return Seen() }
+    return marked(x, y, either(&c, &w, holding(x), holding(y)), max(x.base, y.base))
+  }
+  if a.is == .line { return line_plus(&w, op, a, b, type, step.mode) }
+  if a.is != .number or b.is != .number { return Seen() }
+  if op == .least or op == .greatest { return extreme(&c, &w, op, a, b) }
+  // A fixed-point number has sums of its own.
+  if not type.kind.is_integer() { return Seen() }
+  if op == .add or op == .subtract { return added(&c, &w, op, a, b, type, step.mode) }
+  if op == .multiply {
+    if b.fixed { return multiplied(&c, &w, a, b.plus, type, step.mode) }
+    return if a.fixed then multiplied(&c, &w, b, a.plus, type, step.mode) else Seen()
+  }
+  if op == .shift_left or op == .shift_right {
+    if a.fixed or not b.fixed or b.plus < 0 or b.plus >= 8 * i128(w.lane) { return Seen() }
+    let by: u32 = clamp(b.plus, 0, 63)
+    if op == .shift_left { return multiplied(&c, &w, a, 1i128 << by, type, step.mode) }
+    let own = exact(&c, &w, a)
+    // A byte has no shift that goes by its sign, and on ISA 1 neither has a word of 8 bytes.
+    if own.is == .none or (own.signed and w.lane != 2 and w.lane != 4) { return Seen() }
+    let vec = shifted(&c, &w, .shift_right, own.vec, by, own.signed)
+    return Seen(is = .number, vec = vec, signed = own.signed, low = own.low >> by, high = own.high >> by)
+  }
+  if op == .bits_and or op == .bits_or or op == .bits_xor { return joined_bits(&c, &w, op, a, b, type) }
+  return Seen()
+}
+
+// The number [s] with what the step [at] claims of it.
+positional fn claimed(c: &Edited.Code, w: &Work, s: Seen, at: u32, asked: bool) -> Seen {
+  let low: i128 = c.claimed(at, 0) else { return s }
+  let high: i128 = c.claimed(at, 1) else { return s }
+  if low_of(s) >= low and high_of(s) <= high { return s }
+  if asked {
+    // The claim says nothing of the lanes whose turns do not come here. A look-up needs all of them to be below 16.
+    if low < 0 or high > 15 { return s }
+    return Seen(is = .number, vec = two(&c, &w, .bits_and, low_bits(&c, &w, s), splat(&c, &w, 15)), high = 15)
+  }
+  var made = s
+  made.low = max(s.low, sat(low - s.plus))
+  made.high = min(s.high, sat(high - s.plus))
+  return if made.low <= made.high then made else s
+}
+
+// A line with a constant added or taken away.
+positional fn line_plus(w: &Work, op: Pir.Op, a: Seen, b: Seen, type: Pir.Type, mode: Pir.Mode) -> Seen {
+  if (op != .add and op != .subtract) or b.is != .number or not b.fixed or not type.kind.is_integer() { return Seen() }
+  let limits = limits_of(type.kind)
+  var first = if op == .add then sat(a.first + b.plus) else sat(a.first - b.plus)
+  // A number near the end of the type is one that is taken away.
+  if mode == .wrap and first > limits.high { first = sat(first - limits.high + limits.low - 1) }
+  let last = sat(first + i128(a.step) * i128(max(w.turns, 1) - 1))
+  if min(first, last) < limits.low or max(first, last) > limits.high { return Seen() }
+  var made = a
+  made.first = first else { return Seen() }
+  return made
+}
+
+// The address that the step [at] gives.
+positional fn address_of(c: &Edited.Code, w: &Work, at: u32, step: Pir.Step) -> Seen {
+  let base = c.read_at(at, 0)
+  if step.op == .offset {
+    var made = w.seen[base] else Seen()
+    if step.extra.count != 0 or step.operands.count != 1 { return Seen() }
+    if made.is == .place { made.first = sat(made.first + step.number) }
+    if made.is == .entry { made.plus = sat(made.plus + step.number) }
+    return if made.is == .place or made.is == .entry then made else Seen()
+  }
+  if step.extra.count != 0 or step.number <= 0 { return Seen() }
+  let nth = value_of(&c, &w, c.read_at(at, 1))
+  if nth.is == .line {
+    if is_inside(&c, &w, base) { return Seen() }
+    return Seen(is = .place, base = base, first = sat(nth.first * step.number), step = sat(nth.step * step.number))
+  }
+  if nth.is != .number or nth.fixed or step.number != 1 { return Seen() }
+  let table = table_read(&c, &w, c.result(at)) else { return Seen() }
+  var made = nth
+  made.is = .entry
+  made.base = table.name
+  return made
+}
+
+// ---- Trials
+
+// A loop of 32 turns over the bytes at the first address, which sets the bit of its turn by the truth value `%c` that
+// [turn] makes of the bytes `%v` and `%w`, the one behind it.
+positional fn tried(turn: [u8], masks: bool, b: u32) -> Lanewise.Trial {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = room.joined([
+    "module m\n\ntable @t u8 [0, 17, 34, 200, 68, 85, 102, 119, 136, 153, 170, 187]\n\n",
+    "fn @main(%a: ptr, %b: ptr, %n: u64, %x: u64) -> (u64, u64) effect sim {\n",
+    "  %zero = const u64 0\n  %none = const u32 0\n  %one = const u64 1\n  %bit = const u32 1\n",
+    "  %end = const u64 32\n  %nil = const u8 0\n  %low = const u8 7\n",
+    "  %less = const i32 -112\n  %naught = const i32 0\n",
+    "  %last, %all = loop bound 32 ends carry(%i: u64 = %zero, %s: u32 = %none) -> (u64, u32) {\n",
+    "    %p = index %b, %i, 1\n    %v = load u8, %p + 0\n    %w = load u8, %p + 1\n", turn,
+    "    %r = if %c -> (u32) {\n      %h = wrap u32, %i\n      %j = prove %h, 0, 31\n      %k = shl.wrap %bit, %j\n      %o = or %s, %k\n",
+    "      yield %o\n    } else {\n      yield %s\n    }\n",
+    "    %next = add %i, %one\n    %more = lt %next, %end\n    next %next, %r while %more\n  }\n",
+    "  %word = convert u64, %all\n  return %word, %last\n}\n"
+  ])
+  let t = stack(Lanewise.Trying)
+  t.from.over(stack([u8; Lanewise.trying_bytes]))
+  t.code.arena.over(stack([u8; Lanewise.trying_bytes]))
+  if not Lanewise.opens(&t, source) { return .unread }
+  let _ = run(&t.code, masks, t.body.params, t.m.tables.used(), t.m.data.used(), false)
+  return Lanewise.compares(&t, .bytes, b, 0, 0)
+}
+
+const turns_with: [[u8]] = [
+  "    %c = lt %v, %w\n",
+  "    %y = and %v, %low\n    %z = prove %y, 0, 7\n    %u = lookup u8, @t, %z\n    %c = ne %u, %nil\n",
+  "    %y = convert i32, %v\n    %z = add %y, %less\n    %u = max %z, %naught\n    %c = ne %u, %naught\n",
+  "    %y = xor %v, %w\n    %z = add.sat %y, %w\n    %u = min %z, %v\n    %c = eq %u, %v\n",
+  "    %y = eq %v, %w\n    %z = ge %v, %low\n    %c = or %y, %z\n",
+]
+
+// What the pass makes is right code, and gives what the loop gave, from any place on.
+property(how: u32 in 0..5, masks: bool, b: u32 in 0..=2000) { tried(turns_with[how], masks, b) == .same }
+
+// The number of a turn is no number of a lane.
+example { tried("    %y = and %i, %one\n    %c = eq %y, %one\n", false, 0) == .refused }

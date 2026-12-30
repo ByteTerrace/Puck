@@ -124,7 +124,7 @@ positional fn counted(
       break
     }
     let hides = Leaves.has_secrets(&h.steps, names, f, &body)
-    if not Wider.judge(&bench, Targets.row(which).features, f, hides, &body, &m.room, &found) {
+    if not Wider.judge(&bench, Targets.row(which).features, f, hides, &h.steps, &body, &m.room, &found) {
       is_whole = false
       break
     }

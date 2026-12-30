@@ -1,0 +1,292 @@
+/// `positions` over a block compares all its elements at once and takes the word from the lanes, for each length and
+/// each type of element, on both targets. Each form is held against [bits_of], whose bits come in from the top one
+/// after the other, so that no pass takes it for such a word.
+// puckc check --passes
+// puckc check --arm64 prints "as ARM64 code in the reader"
+// puckc ask PositionsInLanes.marks --code prints 2 times "vpmovmskb"
+// puckc ask PositionsInLanes.marks --code --isa upper prints 3 times "vpcmpub"
+// puckc ask PositionsInLanes.marks --code --isa upper lacks "vpmovmskb"
+// puckc ask PositionsInLanes.marks --code --arm64 prints "cmeq"
+// puckc ask PositionsInLanes.past_ascii --code lacks "vpcmp"
+// puckc ask PositionsInLanes.past_ascii --code prints "vpmovmskb"
+// puckc ask PositionsInLanes.one_look_up --code prints 1 time "vpshufb"
+// puckc ask PositionsInLanes.neighbours --code prints 2 times "vpshufb"
+// puckc ask PositionsInLanes.neighbours --code --isa upper prints 2 times "vpshufb"
+// puckc ask PositionsInLanes.taken_away --code prints 2 times "vpsubusb"
+// puckc ask PositionsInLanes.taken_away --code --isa upper prints 2 times "vpsubusb"
+// puckc ask PositionsInLanes.short_table --code prints "vpshufb"
+// puckc ask PositionsInLanes.asked_behind --code prints "vpshufb"
+// puckc ask PositionsInLanes.sums --code prints "vpmovmskb"
+// puckc ask PositionsInLanes.chosen --code prints "vpblendvb"
+// puckc ask PositionsInLanes.eight_bytes --code prints "vmovmskps"
+// puckc ask PositionsInLanes.sixteen_bytes --code prints "vpmovmskb"
+// puckc ask PositionsInLanes.falls --code prints 2 times "vmovmskpd"
+// puckc ask PositionsInLanes.falls --code --isa upper prints 1 time "vpcmpuq"
+// puckc ask PositionsInLanes.halves --code prints "vpmovmskb"
+// puckc ask PositionsInLanes.part_of --code prints "vpmovmskb"
+// puckc ask PositionsInLanes.of_member --code prints "vpmovmskb"
+// puckc ask Utf8.faults_in --code prints 1 time "vpmovmskb"
+// puckc ask Utf8.faults_in --code prints 3 times "vpshufb"
+// puckc ask PositionsInLanes.may_stop --code lacks "vpmovmskb"
+// puckc ask PositionsInLanes.by_place --code lacks "vpmovmskb"
+// puckc ask PositionsInLanes.long_table --code lacks "vpmovmskb"
+module PositionsInLanes
+import SplitMix64
+import Utf8
+
+// The bits of [count] turns, the first one lowest.
+positional fn bits_of(count: u32 in 0..=64, holds: fn(turn: u32 in 0..64) -> bool) -> u64 {
+  var bits: u64 = 0
+  for i in 0..count {
+    let turn: u32 in 0..64 = clamp(count - 1 - i, 0, 63)
+    bits = wrap(bits << 1)
+    if holds(turn = turn) { bits = bits | 1 }
+  }
+  return bits
+}
+
+// ---- Bytes
+
+/// Three comparisons.
+export fn marks(block: [u8; 64]) -> u64 { return positions(for b in block where b == '"' or b == '\\' or b < ' ') }
+/// The top bit alone.
+export fn past_ascii(block: [u8; 32]) -> u32 { return positions(for b in block where b >= 0x80) }
+
+const table: [u8; 16] = [for k in 0..16 { u8(k * 37 % 256) & 0xEE }]
+const signed_table: [i8; 16] = [for k in 0..16 { i8(k * 15 - 120) }]
+const eight: [bool; 8] = [true, false, true, true, false, false, true, false]
+const many: [u8; 32] = [for k in 0..32 { u8(k * 7 % 32) }]
+
+/// A table by the upper half.
+export fn one_look_up(block: [u8; 32]) -> u32 { return positions(for b in block where look_up(table, b >> 4) != 0) }
+/// Two tables, by a byte and by the one before it.
+export fn neighbours(text: [u8; 35]) -> u32 {
+  return positions(for i in 0..32 where look_up(table, text[i + 3] >> 4) & look_up(table, text[i + 2] & 15) != 0)
+}
+/// Differences that stop at 0.
+export fn taken_away(text: [u8; 35]) -> u32 {
+  return positions(for i in 0..32 where look_up(table, text[i + 3] >> 4)
+      ^ (max(max(text[i + 1] - 96, 0), max(text[i] - 112, 0)) & 128) != 0)
+}
+/// A table of fewer than 16.
+export fn short_table(block: [u8; 32]) -> u32 { return positions(for b in block where eight[b >> 5]) }
+/// A table with signs.
+export fn signs(block: [u8; 32]) -> u32 { return positions(for b in block where signed_table[b & 15] > -7) }
+/// A table that is only asked where the byte is small.
+export fn asked_behind(block: [u8; 32]) -> u32 {
+  return positions(for b in block where b < 16 and look_up(table, b & 15) > 100)
+}
+/// Sums and differences on both sides of 0.
+export fn sums(block: [u8; 32], by: u8) -> u32 {
+  return positions(for b in block where (i32(b) - 100 < 3 and i32(b) - 200 != -150) or b == by)
+}
+/// A choice.
+export fn chosen(block: [u8; 32], by: u8) -> u32 {
+  return positions(for b in block where (if b > by then b ^ 0x55 else b & 0x3C) > 60)
+}
+/// Bits.
+export fn bits(block: [u8; 64]) -> u64 {
+  return positions(for b in block where wrap(b << 3) ^ (b >> 2) > ~b and (b | 0x20) != 'x')
+}
+/// Differences that are held.
+export fn held(block: [u8; 32]) -> u32 { return positions(for b in block where min(max(i32(b) - 50, 3), 90) == 3) }
+/// The other ends of what is held.
+export fn held_too(block: [u8; 32]) -> u32 {
+  return positions(for b in block where max(i32(b) - 50, 3) > 3 and min(i32(b) - 60, 90) < 90 and max(b, 7) != 8)
+}
+
+// Whether [byte] cannot stand behind the three bytes in front of it, by the table of well-formed sequences (RFC 3629,
+// section 4). A tail that is missing is told at the byte where it should stand.
+positional fn is_fault(byte: u8, one: u8, two: u8, three: u8) -> bool {
+  let is_tail = byte / 64 == 2
+  if one >= 0xF5 or one == 0xC0 or one == 0xC1 { return true }
+  if two >= 0xE0 or three >= 0xF0 { return not (is_tail and one / 64 == 2) }
+  if one >= 0xC0 {
+    return not is_tail
+        or (one == 0xE0 and byte < 0xA0)
+        or (one == 0xED and byte >= 0xA0)
+        or (one == 0xF0 and byte < 0x90)
+        or (one == 0xF4 and byte >= 0x90)
+  }
+  return is_tail
+}
+
+property(text: [u8; 67]) {
+  let block = text[0..64]
+  let half = text[1..65]
+  marks(block = block) == bits_of(64, (i) { block[i] == 34 or block[i] == 92 or block[i] <= 31 })
+  past_ascii(block = half[0..32]) == bits_of(32, (i) { half[i] / 128 == 1 })
+  one_look_up(block = half[0..32]) == bits_of(32, (i) { table[half[i] / 16] != 0 })
+  neighbours(text = text[0..35]) == bits_of(32, (i) { table[text[i + 3] / 16] & table[text[i + 2] % 16] != 0 })
+  taken_away(text = text[0..35]) == bits_of(32, (i) {
+        let further = text[i + 1] >= 224 or text[i] >= 240
+        table[text[i + 3] / 16] != (if further then 128 else 0)
+      })
+}
+
+property(text: [u8; 64]) {
+  let half = text
+  short_table(block = half[0..32]) == bits_of(32, (i) { eight[half[i] / 32] })
+  signs(block = half[0..32]) == bits_of(32, (i) { i32(half[i] % 16) * 15 - 120 > -7 })
+  asked_behind(block = half[0..32]) == bits_of(32, (i) { half[i] < 16 and table[half[i] % 16] > 100 })
+}
+
+property(text: [u8; 64], by: u8) {
+  let block = text
+  let half = text
+  sums(block = half[0..32], by = by) == bits_of(32, (i) { (half[i] < 103 and half[i] != 50) or half[i] == by })
+  chosen(block = half[0..32], by = by) == bits_of(32, (i) {
+        (half[i] > by and half[i] ^ 0x55 > 60) or (half[i] <= by and half[i] & 0x3C > 60)
+      })
+  bits(block = block) == bits_of(64, (i) {
+        let b = u32(block[i])
+        ((b * 8) % 256) ^ (b / 4) > 255 - b and b != 'x' and b != 'X'
+      })
+}
+
+property(text: [u8; 64]) {
+  let half = text
+  held(block = half[0..32]) == bits_of(32, (i) { half[i] <= 53 })
+  held_too(block = half[0..32]) == bits_of(32, (i) { half[i] > 53 and half[i] < 150 and half[i] != 8 })
+}
+
+property(text: [u8; 67]) {
+  Utf8.faults_in(text[0..35]) == bits_of(32, (i) { is_fault(text[i + 3], text[i + 2], text[i + 1], text[i]) })
+}
+
+// ---- Each type and each length
+
+// The same of any type.
+fn of_8(block: [T; 8], k: T, m: T) -> u8 where T in integer {
+  return positions(for b in block where (b > k and b != m) or b <= 7 or b == 100)
+}
+fn of_16(block: [T; 16], k: T, m: T) -> u16 where T in integer {
+  return positions(for b in block where (b > k and b != m) or b <= 7 or b == 100)
+}
+fn of_32(block: [T; 32], k: T, m: T) -> u32 where T in integer {
+  return positions(for b in block where (b > k and b != m) or b <= 7 or b == 100)
+}
+fn of_64(block: [T; 64], k: T, m: T) -> u64 where T in integer {
+  return positions(for b in block where (b > k and b != m) or b <= 7 or b == 100)
+}
+fn falls_8(block: [T; 9]) -> u8 where T in integer { return positions(for i in 0..8 where block[i + 1] < block[i]) }
+fn rises_16(block: [T; 17]) -> u16 where T in integer {
+  return positions(for i in 0..16 where block[i + 1] >= block[i])
+}
+fn least_32(block: [T; 34]) -> u32 where T in integer {
+  return positions(for i in 0..32 where min(block[i + 1], block[i]) == max(block[i], block[i + 2]) or block[i] >= 120)
+}
+
+positional fn is_one(b: T, k: T, m: T) -> bool where T in integer { return (b > k and b != m) or b < 8 or b == 100 }
+
+fn is_right(block: [T; 72], at: u32 in 0..=5, k: T, m: T) -> bool where T in integer {
+  let own = block[at..at + 66]
+  return of_8(block = own[0..8], k = k, m = m) == bits_of(8, (i) { is_one(own[i], k, m) })
+      and of_16(block = own[0..16], k = k, m = m) == bits_of(16, (i) { is_one(own[i], k, m) })
+      and of_32(block = own[0..32], k = k, m = m) == bits_of(32, (i) { is_one(own[i], k, m) })
+      and of_64(block = own[0..64], k = k, m = m) == bits_of(64, (i) { is_one(own[i], k, m) })
+      and falls_8(block = own[0..9]) == bits_of(8, (i) { own[i] > own[i + 1] })
+      and rises_16(block = own[0..17]) == bits_of(16, (i) { not (own[i] > own[i + 1]) })
+      and least_32(block = own[0..34]) == bits_of(32, (i) {
+            let low = if own[i] < own[i + 1] then own[i] else own[i + 1]
+            let high = if own[i] < own[i + 2] then own[i + 2] else own[i]
+            low == high or own[i] > 119
+          })
+}
+
+// Numbers of any size, with some that are alike and some at the ends.
+fn drawn(from: T, k: u32) -> T where T in integer {
+  return match k % 8 { 0 { greatest(T) } 1 { least(T) } 2 { 7 } 3 { 100 } 4 { wrap(from & 3) } else { from } }
+}
+
+// Few enough blocks that the interpreter comes to the end of all of them.
+fn holds(seed: u32 in 0..16, at: u32 in 0..=5, least_: T) -> bool where T in integer {
+  let block = stack([T; 72])
+  for i in 0..72 {
+    let number = SplitMix64.at(seed = seed, index = i)
+    block[i] = drawn(from = wrap(least_ + wrap(T(number))), k = u32(number >> 61))
+  }
+  return is_right(block = block, at = at, k = block[70], m = block[71])
+}
+
+property(at: u32 in 0..=5, seed: u32 in 0..16) { holds(seed = seed, at = at, least_ = 0u8) }
+property(at: u32 in 0..=5, seed: u32 in 0..16) { holds(seed = seed, at = at, least_ = 0i8) }
+property(at: u32 in 0..=5, seed: u32 in 0..16) { holds(seed = seed, at = at, least_ = 0u16) }
+property(at: u32 in 0..=5, seed: u32 in 0..16) { holds(seed = seed, at = at, least_ = 0i16) }
+property(at: u32 in 0..=5, seed: u32 in 0..16) { holds(seed = seed, at = at, least_ = 0u32) }
+property(at: u32 in 0..=5, seed: u32 in 0..16) { holds(seed = seed, at = at, least_ = 0i32) }
+property(at: u32 in 0..=5, seed: u32 in 0..16) { holds(seed = seed, at = at, least_ = 0u64) }
+property(at: u32 in 0..=5, seed: u32 in 0..16) { holds(seed = seed, at = at, least_ = 0i64) }
+
+/// Shorter than a vector.
+export fn eight_bytes(block: [u8; 8]) -> u8 { return positions(for b in block where b > 100 or b == 3) }
+/// Shorter than a vector, with signs.
+export fn sixteen_bytes(block: [i8; 16]) -> u16 { return positions(for b in block where b > 100 or b == -3) }
+/// Where a number is below the one before it.
+export fn falls(some: [u64; 9]) -> u8 { return positions(for k in 0..8 where some[k + 1] < some[k]) }
+/// Lanes of two bytes.
+export fn halves(block: [u16; 16]) -> u16 { return positions(for b in block where b > 300) }
+/// Steps of a fixed size.
+export fn steps(block: [fixed64; 8], by: fixed64) -> u8 { return positions(for b in block where b > by or b < -1) }
+/// Truth values.
+export fn yes(block: [bool; 32], turns: bool) -> u32 { return positions(for b in block where b != turns) }
+
+property(a: [u8; 64], b: [i8; 64], c: [u64; 65], d: [u16; 64], e: [fixed64; 64], f: [bool; 64], by: fixed64, g: bool) {
+  eight_bytes(block = a[0..8]) == bits_of(8, (i) { a[i] > 100 or a[i] == 3 })
+  sixteen_bytes(block = b[0..16]) == bits_of(16, (i) { b[i] > 100 or b[i] == -3 })
+  falls(some = c[0..9]) == bits_of(8, (i) { c[i] > c[i + 1] })
+  halves(block = d[0..16]) == bits_of(16, (i) { d[i] > 300 })
+  steps(block = e[0..8], by = by) == bits_of(8, (i) { e[i] > by or e[i] < -1 })
+  yes(block = f[0..32], turns = g) == bits_of(32, (i) { f[i] != g })
+}
+
+// ---- Where the rows lie
+
+/// A part of a text.
+export fn part_of(text: [u8], at: u64) -> u32 {
+  let block = text[at..][0..32] else { return 0 }
+  return positions(for b in block where b == 'x')
+}
+
+export struct Lines { before: u32 text: [u8; 40] behind: u64 }
+
+/// A member.
+export fn of_member(lines: Lines) -> u32 { return positions(for b in lines.text[8..40] where b == 'x') }
+
+property(text: [u8], at: u64 in 0..=80, from: [u8; 40]) {
+  let is_in = at + 32 <= length(text)
+  part_of(text = text, at = at) == (if is_in then bits_of(32, (i) { (text[at + i] else 0) == 'x' }) else 0)
+  let lines = stack(Lines(before = 0x78787878, text = from, behind = 0x7878787878787878))
+  for i in 0..40 { if from[i] < 60 { lines.text[i] = 'x' } }
+  of_member(lines = lines) == bits_of(32, (i) { lines.text[min(i, 31) + 8] == 'x' })
+}
+
+// ---- What stays one after the other
+
+// How often [b] can be halved, or the end of the program for 255.
+fn halved(b: u8) -> u32 {
+  var left: u32 = if b == 255 then 1 << 20 else b
+  var count: u32 = 0
+  while left > 1 bound 12 {
+    left = left / 2
+    wrap(count += 1)
+  }
+  return count
+}
+
+/// May end the program in a turn.
+export fn may_stop(block: [u8; 32]) -> u32 { return positions(for b in block where halved(b = b) == 5) }
+/// Goes by the place.
+export fn by_place(block: [u8; 32], end: u32) -> u32 {
+  return positions(for i in 0..32 where i < end and block[i] == 1)
+}
+/// A table that no look-up holds.
+export fn long_table(block: [u8; 32]) -> u32 { return positions(for b in block where many[b & 31] > 9) }
+
+property(block: [u8; 64], end: u32 in 0..=40) {
+  let low = stack([u8; 32])
+  for i in 0..32 { low[i] = min(block[i], 254) }
+  may_stop(block = low) == bits_of(32, (i) { block[i] >= 32 and block[i] < 64 })
+  by_place(block = block[0..32], end = end) == bits_of(32, (i) { i < end and block[i] == 1 })
+  long_table(block = block[0..32]) == bits_of(32, (i) { u32(block[i]) % 32 * 7 % 32 > 9 })
+}
