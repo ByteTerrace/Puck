@@ -1419,9 +1419,9 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
   let self = state[block.offset..] else { return }
   // A script also says whether it goes on. WebAssembly stops a call that asks for another result than the function gives.
   if one.later {
-    let _ = still(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
+    let _ = still(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker)
   } else {
-    decide(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
+    decide(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker)
   }
   let seat = &p.seats[one.seat] else { return }
   if brings == 0 { return }
