@@ -388,19 +388,15 @@ positional fn settle_in(
   i: Lir.Ins,
 ) {
   if homes.slots == 0 or i.cold or not w.stays.is_entered(i.label) { return }
-  let loops = s.code.loops.ids()
-  for k in 0..loops.count {
-    let id = loops.get_run(k) else { fault("missing loop id") }
-    let loop = s.code.loop_of(id)
-    if loop.head != n { continue }
-    if length(w.costs) == 0 { w.costs = s.room.zeros(s.code.regs.count) }
-    if s.room.short { return }
-    let costs = w.costs
-    let readers = stack(Lists.List(u32))
-    keep_read(&w, &s, &homes, &lives, costs, &readers, n, loop.end)
-    for v in readers.used() { costs[v] = 0 else { break } }
-    return
-  }
+  var found: Lir.Loop? = none
+  s.code.loops.each(do = (_, one) { if found == none and one.head == n { found = one } })
+  let loop = found else { return }
+  if length(w.costs) == 0 { w.costs = s.room.zeros(s.code.regs.count) }
+  if s.room.short { return }
+  let costs = w.costs
+  let readers = stack(Lists.List(u32))
+  keep_read(&w, &s, &homes, &lives, costs, &readers, n, loop.end)
+  for v in readers.used() { costs[v] = 0 else { break } }
 }
 
 // Does that for the loop from the instruction [n] to [end]. [costs] and [readers] are to work in.

@@ -241,10 +241,10 @@ positional fn reaches(w: &Work, c: &Lir.Code, from: u32, to: u32) -> bool {
   var holder = w.loop[to] else { return true }
   while true bound greatest(u32) {
     let one = c.loop_of(holder)
-    if one.head != to { return lies_in(&w, &c, from, holder) }
+    if one.head != to { break }
     holder = one.parent else { return true }
   }
-  return false
+  return lies_in(&w, &c, from, holder)
 }
 
 // The label in front of the instruction [n], which may be a new one.
@@ -331,7 +331,16 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   w.before = room.zeros(count)
   w.behind = room.zeros(count)
   w.place = room.zeros(c.labels)
-  w.loop = room.zeros(count)
+  if count != 0 {
+    let _ = room.grow((from) {
+      if let made = alloc([Lir.LoopId?; count], &from) {
+        w.loop = made
+        true
+      } else {
+        false
+      }
+    })
+  }
   w.within = room.zeros(count)
   w.jumps = room.zeros(count)
   if room.short { return }

@@ -731,13 +731,12 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply, features: Featur
   }
   let count = c.ins.count
   let t = stack(Turns)
-  let loops = c.loops.ids()
-  for k in 0..loops.count {
-    let id = loops.get_run(k) else { fault("missing loop id") }
-    let one = c.loop_of(id)
-    if one.end > one.head and one.end < sat(count - 1) and is_sum(&w, &c, one, &t) { roll(&w, &c, &room, &t) }
-    if room.short { return }
-  }
+  c.loops.each(do = (_, one) {
+    if not room.short and one.end > one.head and one.end < sat(count - 1) and is_sum(&w, &c, one, &t) {
+      roll(&w, &c, &room, &t)
+    }
+  })
+  if room.short { return }
   let has_two = Features.has(features, .adx)
   let p = stack(Pair)
   if has_two {
