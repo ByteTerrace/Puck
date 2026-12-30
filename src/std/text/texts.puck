@@ -203,6 +203,45 @@ workload(nth: u32 in 0..=3, seed: u64) {
   nth_part(text, ',', nth)
 }
 
+/// Returns the next line and moves [r] past it. A line ends with `\n`, with `\r\n` or where the text does, and what is
+/// returned has neither of the two: one `\r` at the end of a line goes, also behind the last one, which has no `\n`.
+/// Any other `\r` stays. It goes through all lines as [read_part] does, and returns an empty one where nothing is left:
+///
+///     while r.rest != "" bound Views.most {
+///       let line = r.read_line()
+///     }
+///
+/// It takes time in step with the length of the line, and no memory.
+export fn read_line(r: &Cursor) -> [u8] {
+  let line = r.read_part('\n')
+  let n = length(line)
+  return if n > 0 and line[n - 1] == '\r' then line[0..n - 1] else line
+}
+
+// What the ends of lines are made of, and a letter.
+const line_marks: [u8; 4] = ['a', '\r', '\n', 'a']
+
+const line_bits = tzcnt(length(line_marks))
+
+// Every short text of them: the line ends in front of the first `\n`, without a `\r` there, and the rest is behind it.
+property(which: u32 in 0..1 << (most_near * line_bits), n: u32 in 0..=most_near) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = line_marks[(which >> (line_bits * i)) & (length(line_marks) - 1)] }
+  var feed = n
+  for i in 0..n { if text[i] == '\n' and feed == n { feed = i } }
+  var end = feed
+  if end > 0 and (text[end - 1] else 0) == '\r' { end -= 1 }
+  let r = stack(Cursor(rest = text[0..n]))
+  r.read_line() == text[0..end]
+  r.rest == text[min(feed + 1, n)..n]
+}
+
+example {
+  let r = stack(Cursor(rest = "a\r\n\r\nb\rc\n\r\r\nd\r"))
+  r.read_line() == "a" and r.read_line() == "" and r.read_line() == "b\rc" and r.read_line() == "\r"
+  r.read_line() == "d" and r.rest == "" and r.read_line() == "" and r.rest == ""
+}
+
 /// Moves [r] past [prefix] and returns `true` if the text goes on with it, or returns `false` and leaves [r] where it
 /// is.
 export fn consume_prefix(r: &Cursor, prefix: [u8]) -> bool {
