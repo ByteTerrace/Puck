@@ -34,12 +34,9 @@ struct Line { start: u64 end: u64 }
 
 positional fn line_of(source: [u8], at: u64) -> Line {
   let start = Texts.line_start(source, at)
-  var end = min(start + Texts.end_of_part(source[start..], '\n'), length(source))
-  while end > start bound greatest(u32) {
-    if source[end - 1] != '\r' { break }
-    end -= 1
-  }
-  return Line(start = start, end = end)
+  let rest = source[start..]
+  let said = Texts.trimmed_end_where(rest[0..Texts.end_of_part(rest, '\n')], (c) { c == '\r' })
+  return Line(start = start, end = min(start + length(said), length(source)))
 }
 
 /// Text that grows.

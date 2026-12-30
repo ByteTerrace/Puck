@@ -259,12 +259,7 @@ positional fn say_count(a: &Answer, first: [u8], number: u64, second: [u8]) {
 
 // Puts [text] behind the answer, with [front] before each line but the first.
 positional fn say_lines(a: &Answer, text: [u8], front: [u8]) {
-  var end = length(text)
-  while end > 0 bound greatest(u32) {
-    let c = text[end - 1]
-    if c != '\n' and c != ' ' and c != '\r' { break }
-    end -= 1
-  }
+  let end = length(Texts.trimmed_end_where(text, (c) { c == '\n' or c == ' ' or c == '\r' }))
   var from: u64 = 0
   for k in 0..end {
     if text[k] != '\n' { continue }
@@ -334,13 +329,7 @@ positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [u8] {
       if let sign = first_position(for c in head where c == '=') { head = head[0..sign] }
     }
   }
-  var n = length(head)
-  while n > 0 bound greatest(u32) {
-    let c = head[n - 1]
-    if c != ' ' and c != '\n' and c != '\r' { break }
-    n -= 1
-  }
-  return head[0..n]
+  return Texts.trimmed_end_where(head, (c) { c == ' ' or c == '\n' or c == '\r' })
 }
 
 positional fn page(a: &Answer, at: u32) -> Symbols.Page {
