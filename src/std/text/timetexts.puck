@@ -278,8 +278,10 @@ positional fn full_year(short: u32, month: u32, day: u32, clock: Clock, now: Ins
   let limit = today.year + 50
   // Fifty years after a leap year cannot be a leap year.
   let last_day = if today.month == 2 then min(today.day, 28) else today.day
+  // At the cutoff 23:59:60 is still later than 23:59:59, even though both give the same Instant.
+  let second = if clock.leap then clock.seconds + 1 else clock.seconds
   let later = month > today.month
-      or (month == today.month and (day > last_day or (day == last_day and clock.seconds > now.utc_time().second)))
+      or (month == today.month and (day > last_day or (day == last_day and second > now.utc_time().second)))
   let end = if later then limit - 1 else limit
   let year: u32 in 1..=9999 = i64(end) - ((end + 100 - short) % 100) else { return none }
   return year
@@ -299,6 +301,14 @@ example {
   read_http(text = "Sun Nov  6 24:00:00 1994", now = now) == none
   read_http(text = "Xxx, 06 Nov 1994 08:49:37 GMT", now = now) == none
   read_http(text = "Sun, 06 Nov 1994 08:49:37 GMT ", now = now) == none
+}
+
+example {
+  let now = read_rfc3339(text = "1966-12-31T23:59:59Z") else { return false }
+  read_http(text = "Saturday, 31-Dec-16 23:59:60 GMT", now = now) == none
+  read_http(text = "Saturday, 31-Dec-16 23:59:59 GMT", now = now) == Instants.from_unix(1483228799)
+  let later = read_rfc3339(text = "1967-01-01T00:00:00Z") else { return false }
+  read_http(text = "Saturday, 31-Dec-16 23:59:60 GMT", now = later) == Instants.from_unix(1483228799)
 }
 
 positional fn month_of(name: [u8]) -> u32? {
