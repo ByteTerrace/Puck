@@ -113,14 +113,7 @@ export positional fn module_in(asked: [u8]) -> [u8] {
 }
 
 /// What stands behind the last dot of [asked].
-export positional fn last_in(asked: [u8]) -> [u8] {
-  var at = length(asked)
-  while at > 0 bound Views.most {
-    if asked[at - 1] == '.' { break }
-    at -= 1
-  }
-  return asked[at..]
-}
+export positional fn last_in(asked: [u8]) -> [u8] { return Texts.last_part(asked, '.') }
 
 example {
   module_in("Shop.price") == "Shop" and last_in("Shop.price") == "price"

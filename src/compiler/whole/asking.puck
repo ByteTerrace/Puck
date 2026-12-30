@@ -552,19 +552,10 @@ positional fn read_near(a: &Answer, m: &Shell.Shell, asked: [u8]) -> [Symbols.Na
   return names_with(&a, &m, [])
 }
 
-positional fn last_of(asked: [u8]) -> [u8] {
-  var at = length(asked)
-  while at > 0 bound greatest(u32) {
-    if asked[at - 1] == '.' { break }
-    at -= 1
-  }
-  return asked[at..]
-}
-
 positional fn answer(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   let t = &a.book.now.table
   let all = stack(Lists.List(Symbols.Name))
-  let last = last_of(asked)
+  let last = Passages.last_in(asked)
   t.room.push_all(&all, names_with(&a, &m, stack([last, if last == "State" then "state" else ""])))
   put_blocks(&a, asked, &all)
   // What the library exports comes before the declarations of the node, the host and worlds.

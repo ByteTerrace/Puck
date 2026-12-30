@@ -8,6 +8,7 @@
 /// a stop, and is never too late: whoever makes a script due sooner lowers it. A function that is given a member does
 /// not know the population, so that whoever hands it over looks behind the call.
 module Stirring
+import Texts
 import Writing
 import Constants
 import Core
@@ -76,10 +77,9 @@ export positional fn holding_of(c: &Writing.Writer, type: u32) -> Holding? {
   let is = c.s.row(type).is
   if is.home != c.s.m.name { return none }
   let called = c.s.text(is.name)
-  var dot = length(called)
-  while dot > 0 and called[(dot - 1)] != '.' bound nowhere { dot -= 1 }
-  let holder = if dot == 0 then c.s.m.state else declared(&c, c.s.run(called[0..(dot - 1)]))
-  let key = c.s.run(called[dot..])
+  var holder = c.s.m.state
+  if let at = Texts.last_position(called, '.') { holder = declared(&c, c.s.run(called[0..at])) }
+  let key = c.s.run(Texts.last_part(called, '.'))
   let own = first_position(for one in c.s.parts(holder) where one.name == key) else { return none }
   return Holding(type = holder, nth = own)
 }

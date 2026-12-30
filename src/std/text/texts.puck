@@ -551,6 +551,26 @@ example {
   last_position("\0\0\0\0\0\0\0\0\0", 0) == 8
 }
 
+/// Returns what stands behind the last [delimiter] of [text], or all of [text] if there is none: the last of the parts
+/// that [nth_part] counts, such as `price` of `Shop.price`.
+export positional fn last_part(text: [u8], delimiter: u8) -> [u8] where length(result) <= length(text) {
+  let at = last_position(text, delimiter) else { return text }
+  return text[at + 1..]
+}
+
+// Every text of up to five of two bytes: the part ends the text, has no delimiter, and has one in front unless it is
+// all of the text.
+property(which: u32 in 0..32, n: u32 in 0..=5) {
+  let text = stack([u8; 5])
+  for i in 0..5u32 { text[i] = if (which >> i) & 1 == 1 then '.' else 'a' }
+  let all = text[0..n]
+  let part = last_part(all, '.')
+  let before = length(all) - length(part) else { return false }
+  part == all[before..]
+  not any(for c in part { c == '.' })
+  before == 0 or (all[before - 1] else 'a') == '.'
+}
+
 /// Returns the first place from [from] on where [word] stands in [text] as a whole word, or `none` if it does so
 /// nowhere: what lies on both sides of it is no byte of a name ([is_name_byte]). An empty [word] stands nowhere. To
 /// look in a list of words, take [has_word].
