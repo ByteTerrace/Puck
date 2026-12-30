@@ -282,12 +282,7 @@ export positional fn lays(
 
 // The low [size] bytes of [number] at [at] of [image].
 positional fn puts(image: &[u8], at: u32, size: u32, number: Edges.End) {
-  let bits = number.bits()
-  for k in 0..min(size, 32) {
-    let to = u64(at) + k
-    if to >= length(image) { return }
-    image[to] = wrap(u8(bits >> (8 * k)))
-  }
+  Views.write_number(image, at, min(size, 32), number.bits())
 }
 
 /// The number of [kind] that lies at [at] of [image].
