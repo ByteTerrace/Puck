@@ -1,0 +1,203 @@
+/// Two crews at once that tell a trace what they do ([Traces]), as the crews of two commands in one process would. Each
+/// is a thread that leads, starts another one again and again, tells pieces beside it and ends the round with
+/// [Traces.rejoined]. What the trace hands to its file has to be whole lines: one for each piece that was told and one
+/// wait for each round, none of them lost and none twice. Then what the sums of a trace say of work that nobody told.
+/// The module is `raw` because it starts threads and lends the trace the addresses of its clock and its file.
+raw module TraceTrials
+import Crews
+import Os
+import Pages
+import Texts
+import Traces
+
+/// The crews that work at once.
+export const leads: u32 = 2
+// The pieces that each thread of a crew tells in a round.
+const pieces_a_round: u32 = 3
+// How long the crew works that tells nothing.
+const silent_ms: u32 = 5
+// How long the thread of the command works in the two phases at the end, in a piece and in none.
+const worked_ms: u32 = 40
+
+/// What the threads of this trial share.
+export struct Trial {
+  crew: Crews.Crew
+  book: Traces.Book
+  told: u64           // the pieces that the threads told
+  rounds: u64         // the rounds that came to their end
+  codes: u64          // the lines of pieces that the file got,
+  waits: u64          // those of waits for the others,
+  torn: u32           // and the texts that were something else than whole lines
+}
+
+// What a thread is given that a lead starts.
+struct Help { trial: ptr mark: u64 pieces: u32 is_done: u32 }
+
+fn clock() -> u64 { return Os.now_ns() }
+
+fn thread() -> u64 { return Os.thread_id() }
+
+// Takes [count] bytes at [text] as the file of the trace would, and looks whether they are whole lines.
+fn take(given: ptr, text: ptr, count: u64) -> bool {
+  let t = &view_from_pointer(&[Trial], given, 1)[0]
+  var rest = view_from_pointer([u8], text, min(count, Traces.room_bytes))
+  if length(rest) == 0 or (rest[sat(length(rest) - 1)] else ' ') != '\n' { let _ = atomic_add(u32, address(t.torn), 1) }
+  while length(rest) > 0 bound Traces.room_bytes {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    rest = rest[end + 1..] else ""
+    if not is_whole(line) {
+      let _ = atomic_add(u32, address(t.torn), 1)
+      continue
+    }
+    if Texts.find(text = line, part = "\"cat\":\"code\"") != none { let _ = atomic_add(u64, address(t.codes), 1) }
+    if Texts.find(text = line, part = "\"name\":\"for the others\"") != none {
+      let _ = atomic_add(u64, address(t.waits), 1)
+    }
+  }
+  return true
+}
+
+// Whether [line] is one line of a trace and nothing else: it begins and ends as they do, and each brace that opens
+// closes. Two lines that were written into each other do not.
+positional fn is_whole(line: [u8]) -> bool {
+  let front: [u8] = ",{\"ph\":\""
+  if (line[0..length(front)] else "") != front or (line[sat(length(line) - 1)] else ' ') != '}' { return false }
+  var open: u32 = 0
+  // Behind the comma that every line begins with.
+  let behind: [u8] = line[1..] else ""
+  for c in behind {
+    if c == '{' { sat(open += 1) }
+    if c == '}' {
+      if open == 0 { return false }
+      open -= 1
+    }
+    // A line has its outer braces and those of what it counts, and none in between.
+    if open == 0 and c != '}' { return false }
+  }
+  return open == 0
+}
+
+positional fn trace(t: &Trial) -> Traces.Trace { return Traces.Trace(book = u64(address(t.book))) }
+
+// Tells [count] pieces of the thread that calls.
+positional fn tell(t: &Trial, count: u32) {
+  for _ in 0..count {
+    Traces.end(
+      trace(&t),
+      Traces.begin(trace(&t)),
+      Traces.Piece(stage = .code, home = "Bits", name = "low", amount = 12),
+    )
+    let _ = atomic_add(u64, address(t.told), 1)
+  }
+}
+
+/// Runs the trial for [milliseconds], with memory of [by] for the trace. It begins as zeros. Returns what was wrong, or
+/// an empty text.
+export fn run(t: &Trial, by: &Pages.System, milliseconds: u32) -> [u8] {
+  let lanes = Os.reserve(bytes = Traces.lane_bytes)
+  if lanes == null { return "the system gives no memory" }
+  t.book.time = u64(address(clock))
+  t.book.thread = u64(address(thread))
+  t.book.write = u64(address(take))
+  t.book.given = u64(address(t))
+  t.book.process = 1
+  if not Traces.open(&t.book, lanes, &by) { return "the system gives no memory" }
+  let all = trace(&t)
+  Traces.joined(all, 0)
+  Traces.phase(all, "two crews")
+  let is_begun = Crews.begin(
+    crew = &t.crew,
+    size = leads,
+    shared = address(t),
+    work = address(lead),
+    milliseconds = milliseconds,
+  )
+  if not is_begun { return "the system gives no thread" }
+  var wrong = Crews.wait(crew = &t.crew)
+  // A crew that worked and told nothing is counted, with the phase that it was in.
+  let silent = t.book.silent
+  if not round(&t, greatest(u64), 0) { return "the system gives no thread" }
+  // The thread of the command in a piece, and then as long in none: only the second is work that nothing tells.
+  Traces.phase(all, "told")
+  let begun = Traces.begin(all)
+  Os.sleep_ms(milliseconds = worked_ms)
+  Traces.end(all, begun, Traces.Piece(stage = .code, name = "slow"))
+  let _ = atomic_add(u64, address(t.told), 1)
+  Traces.phase(all, "untold")
+  tell(&t, 1)
+  Os.sleep_ms(milliseconds = worked_ms)
+  Traces.phase(all, "")
+  Traces.finish(all)
+  if wrong != "" { return wrong }
+  let aim = u64(worked_ms) * 1000000
+  if t.torn != 0 { wrong = "a text of the trace is not whole lines" }
+  if wrong == "" and t.codes != t.told { wrong = "the file has not one line for each piece" }
+  if wrong == "" and t.waits != t.rounds { wrong = "the file has not one wait for each round" }
+  if wrong == "" and (t.book.lost != 0 or t.book.failed != 0) { wrong = "a piece found no lane" }
+  if wrong == "" and silent != 0 { wrong = "a crew that told pieces counts as silent" }
+  if wrong == "" and (t.book.silent != silent + 1 or t.book.silent_in != "two crews") {
+    wrong = "a crew that told nothing is not counted with its phase"
+  }
+  for one in t.book.phases {
+    if wrong != "" { break }
+    if one.name == "told" and (one.pieces != 1 or one.untold >= aim / 2) {
+      wrong = "time in a piece counts as told by none"
+    }
+    if one.name == "untold" and (one.pieces != 1 or one.untold < aim) {
+      wrong = "work of the command's thread in no piece is not counted"
+    }
+  }
+  if wrong != "" { Crews.wrong(&t.crew, wrong) }
+  return wrong
+}
+
+// One round of the crew [mark]: a thread is started, both tell [count] pieces, and the crew ends.
+positional fn round(t: &Trial, mark: u64, count: u32) -> bool {
+  let help = stack(Help)
+  help.trial = address(t)
+  help.mark = mark
+  help.pieces = count
+  let begun = Traces.begin(trace(&t))
+  let before = Traces.told(trace(&t))
+  if not Os.thread(start = address(helps), given = address(help), stack = 1 << 18) { return false }
+  tell(&t, count)
+  // A crew that tells nothing has to work for a while, or it counts as one that found no work.
+  if count == 0 { Os.sleep_ms(milliseconds = silent_ms) }
+  while atomic_add(u32, address(help.is_done), 0) == 0 unbounded {
+    let _ = Os.wait_u32(at = address(help.is_done), expected = 0, timeout = greatest(u64))
+  }
+  Traces.rejoined(trace(&t), begun, before, 2, mark)
+  let _ = atomic_add(u64, address(t.rounds), 1)
+  return true
+}
+
+fn lead(given: ptr) -> u32 {
+  let seat = &Crews.Seat(given)
+  let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
+  // The mark of a crew is one that the other does not have. 0 is the thread of a command, which each lead is.
+  let mark = u64(seat.place) + 1
+  Traces.joined(trace(&t), 0)
+  Crews.meet(crew = &t.crew)
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    if not round(&t, mark, pieces_a_round) {
+      Crews.wrong(&t.crew, "the system gives no thread")
+      break
+    }
+    if seat.place == 0 { Crews.watch_clock(crew = &t.crew) }
+  }
+  Crews.leave(crew = &t.crew)
+  return 0
+}
+
+fn helps(given: ptr) -> u32 {
+  let h = &view_from_pointer(&[Help], given, 1)[0]
+  let t = &view_from_pointer(&[Trial], h.trial, 1)[0]
+  Traces.joined(trace(&t), h.mark)
+  tell(&t, h.pieces)
+  Traces.left(trace(&t), h.mark)
+  let word = address(h.is_done)
+  let _ = atomic_exchange(u32, word, 1)
+  Os.wake(at = word, count = 1)
+  return 0
+}

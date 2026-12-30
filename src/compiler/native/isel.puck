@@ -1818,9 +1818,7 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
   }
   s.moves(to.used(), from.used())
   at.gives = step.results
-  let first = s.leaves.count
-  s.room.push_all(&s.leaves, targets.used())
-  at.targets = Spans.between(at = first, end = s.leaves.count)
+  at.targets = s.room.put_all(&s.leaves, targets.used())
   // What leaving the loop gives is what it carries.
   for k in 0..step.results.count {
     let param = wrap(body.params.at + skip + k)

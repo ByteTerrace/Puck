@@ -788,6 +788,13 @@ positional fn some_variants(p: &Pens.Pen, holds: bool, it: [Variant], types: [Ty
   })
 }
 
+/// Passes the type [it], which is made of those in [types], and measures it: behind this it has its [Type.parts] and
+/// its [Type.start]. Each of [types] has to have come through here before. Returns `false` where [pass] does.
+export positional fn pass_type(p: &Pens.Pen, it: &Type, types: [Type]) -> bool {
+  some_type(&p, &it, types)
+  return p.is_whole()
+}
+
 // Passes a type that is made of those in [types].
 positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
   var beside: u32 = 0
@@ -1043,8 +1050,7 @@ positional fn pass_types(p: &Pens.Pen, it: &Interface) -> bool {
   for i in 0..length(types) {
     let one = &types[i]
     if p.writes { one = it.types[i] else { return false } }
-    some_type(&p, &one, types[0..i])
-    if not p.is_whole() { return false }
+    if not pass_type(&p, &one, types[0..i]) { return false }
   }
   it.types = types
   return true

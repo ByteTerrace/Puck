@@ -24,6 +24,7 @@ import IdMaps
 import LiveRanges
 import Lists
 import Supplies
+import Views
 
 /// How many registers a row of bits has.
 export const registers: u32 = 64
@@ -177,14 +178,8 @@ export positional fn next_use(s: &Stays, v: Lir.RegId) -> u32? {
   let start = s.starts[v.number] else { return none }
   let end = s.starts[u64(v.number) + 1] else { return none }
   let all = s.uses[start..end] else { return none }
-  // The first behind it, by halves.
-  var low: u64 = 0
-  var high = length(all)
-  while low < high bound 32 {
-    let middle = low + (high - low) / 2
-    if all[middle] <= s.number { low = middle + 1 } else { high = middle }
-  }
-  return all[low] else none
+  let at = Views.partition_point(items = all, before = (it) { it <= s.number })
+  return all[at] else none
 }
 
 // Up to which point from [from] on no value has the register [r].

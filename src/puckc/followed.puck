@@ -116,7 +116,7 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
     let plan = if record.kind == .accepted then record.digest else ""
     // Without the number of the world: some begin while the others play, as the voyages of harbor do.
     let digits = plan[0..8] else ""
-    if plan != "" and count_of(before, m.room.joined([": plan ", digits, " accepted "])) == 0 {
+    if plan != "" and Texts.count_of(before, m.room.joined([": plan ", digits, " accepted "])) == 0 {
       return "the run after it makes another plan than the last save gave"
     }
   }
@@ -158,10 +158,10 @@ positional fn go_back(
   let before = m.read(log) else ""
   Shell.remove(m.room.joined([store, "/process"]))
   let is_begun = begin(&m, &c, folder, root, [])
-  let is_asked = is_begun and logged(&m, &c, log, waits, sat(1 + count_of(before, waits)))
+  let is_asked = is_begun and logged(&m, &c, log, waits, sat(1 + Texts.count_of(before, waits)))
   Os.close(file = holder)
   if not is_begun { return "cannot start it with a damaged save" }
-  let is_taken = is_asked and took(&m, &c, log, sat(2 + count_of(before, " accepted ")))
+  let is_taken = is_asked and took(&m, &c, log, sat(2 + Texts.count_of(before, " accepted ")))
   let is_ended = is_taken and Os.ask_end(process = host(&m, store)) and finished(&c)
   end(&m, &c, store)
   if not is_asked { return "it does not wait for a save that another program holds" }
@@ -175,7 +175,7 @@ positional fn go_back(
   let lines = stack(Texts.Cursor(rest = said))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.nth_part(line, ' ', 1) == other and count_of(line, back) != 0 { backs += 1 }
+    if Texts.nth_part(line, ' ', 1) == other and Texts.count_of(line, back) != 0 { backs += 1 }
   }
   if backs != 1 {
     return m.room.joined(["the save of ", damaged, " is damaged, and the other world does not go back with it"])
@@ -220,7 +220,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
     at = now.end
     if saved[k] == mistake {
       // The message names what is wrong. The next save shows that the worlds play on.
-      if now.line.applied == true or count_of(what, "error N001") == 0 {
+      if now.line.applied == true or Texts.count_of(what, "error N001") == 0 {
         return Store(root = own.root, why = "it took a mistake, or did not say it")
       }
       continue
@@ -242,7 +242,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
     let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
     let plan = if record.kind == .accepted then record.digest else ""
     let digits = plan[0..8] else ""
-    if plan != "" and count_of(given.used(), m.room.joined([digits, " "])) == 0 {
+    if plan != "" and Texts.count_of(given.used(), m.room.joined([digits, " "])) == 0 {
       return Store(root = own.root, why = "a world took a plan that no save gave")
     }
   }
@@ -270,12 +270,19 @@ positional fn stopped(m: &Shell.Shell, c: &Child, root: [u8], when: [u8]) -> Sto
   return Store(root = root, why = why)
 }
 
+// The hexadecimal digits that the exit code of a fault is written with.
+const code_digits = 8
+
 // The exit code, as Windows writes what ends a program that did something wrong.
 positional fn code_text(m: &Shell.Shell, code: u32) -> [u8] {
   if code < 256 { return m.room.decimal(code) }
-  let bytes = stack([u8; 4])
-  store(u32, bytes, bswap(code))
-  return m.room.joined(["0x", m.room.hex(bytes)])
+  let digits = Texts.hexadecimal(
+    value = code,
+    least = code_digits,
+    capitals = false,
+    to = stack([u8; Texts.longest_number]),
+  )
+  return m.room.joined(["0x", digits])
 }
 
 // ---- The program
@@ -391,29 +398,11 @@ positional fn logged(m: &Shell.Shell, c: &Child, log: [u8], part: [u8], count: u
   while true unbounded {
     let is_done = atomic_add(u32, address(c.done), 0) != 0
     let mark = m.arena.mark()
-    let now = count_of(m.read(log) else "", part)
+    let now = Texts.count_of(m.read(log) else "", part)
     m.arena.reset(mark)
     if now >= count { return true }
     if is_done or is_late(from = began) { return false }
     Os.sleep_ms(milliseconds = each_look)
   }
   return false
-}
-
-// How often [part] stands in [text].
-positional fn count_of(text: [u8], part: [u8]) -> u64 {
-  var rest = text
-  var count: u64 = 0
-  while true bound greatest(u32) {
-    let at = Texts.find(text = rest, part = part) else { break }
-    count += 1
-    rest = rest[(at + max(length(part), 1))..] else ""
-  }
-  return count
-}
-
-example {
-  count_of("a b a b a", "a b") == 2
-  count_of("", "a") == 0
-  count_of("+", "+") == 1
 }

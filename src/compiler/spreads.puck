@@ -13,6 +13,7 @@
 /// the turns of the others what a loop of its own takes for them. All of this is for estimates: no code goes by it.
 module Spreads
 import Pir
+import Sorts
 
 /// [Pir.Spread.below] counts the runs with fewer turns than each of these. Passes ask most often for a few turns, such
 /// as whether there are 3 for a mask or 4 for a block.
@@ -124,15 +125,7 @@ positional fn parts(missed: fixed64) -> u16 {
 // How often a loop with these turns ends unforeseen if each run is drawn anew: after each turn either those that end
 // there are guessed wrong or those that go on, whichever are fewer. The turns are put in order for that.
 positional fn missed(r: &Runs) -> fixed64 {
-  for k in 1..r.count {
-    let one = r.turns[k]
-    var at: u32 in 0..=64 = k
-    while at > 0 and r.turns[at - 1] > one bound 64 {
-      if at < 64 { r.turns[at] = r.turns[at - 1] }
-      at -= 1
-    }
-    if at < 64 { r.turns[at] = one }
-  }
+  Sorts.sort(items = r.turns[0..r.count], scratch = stack([u32; 64]))
   var sum: u32 = 0
   var from: u32 in 0..=64 = 0
   while from < r.count bound 64 {

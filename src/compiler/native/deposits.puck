@@ -86,7 +86,7 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> u64 {
     prove {
       let ends = step.extra.view(s.body.numbers) else []
       let most = ends[1] else { return one }
-      return one & low_ones(128 - lzcnt(most))
+      return one & low_ones(Bits.bit_length(x = most))
     }
     bits_and { return one & may_have(&s, second) }
     bits_or, bits_xor { return one | may_have(&s, second) }
@@ -129,7 +129,9 @@ positional fn look(s: &Leaves.Work) {
     if value.step != Pir.nowhere { continue }
     let param = s.body.params[v] else { continue }
     let ends = param.ends
-    if ends.is_said and is_plain(value.type) { s.never[v] = ~low_ones(64 - lzcnt(ends.high)) else { continue } }
+    if ends.is_said and is_plain(value.type) {
+      s.never[v] = ~low_ones(Bits.bit_length(x = ends.high)) else { continue }
+    }
   }
   for step in s.body.steps {
     if step.results.count == 1 { s.never[step.results.at] = ~made_by(&s, step) else { continue } }

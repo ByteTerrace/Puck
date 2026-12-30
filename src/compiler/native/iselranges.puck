@@ -4,6 +4,7 @@
 /// leaves out what cannot happen. A division and a root ask too: the fewer numbers they are for, the shorter they are
 /// (`Quotients`). A number counts in steps of its type, and the bounds of a vector hold for all its lanes.
 module IselRanges
+import Bits
 import Kinds
 import Leaves
 import Pir
@@ -73,20 +74,14 @@ positional fn set(s: &Leaves.Work, v: u32, range: Range) {
 }
 
 /// How many bits the number [n] has.
-export positional fn bits_of(n: u128) -> u32 in 0..=128 {
-  let high: u64 = wrap(n >> 64)
-  let low: u64 = wrap(n)
-  return if high != 0 then 128 - u32(lzcnt(high)) else 64 - u32(lzcnt(low))
-}
+export positional fn bits_of(n: u128) -> u32 in 0..=128 { return Bits.bit_length(x = n) }
 
 // The number with the bits [bits] in a number of [kind].
 positional fn signed(kind: Kinds.Kind, bits: u128) -> i128 {
   let size: u32 = 8 * min(max(kind.bytes(), 1), 8)
   let low: u64 = wrap(bits)
-  if not Leaves.has_sign(kind) { return i128(low & (greatest(u64) >> ((64 - size) & 63))) }
-  let up = (64 - size) & 63
-  let raised: i64 = wrap(low << up)
-  return i128(raised >> up)
+  if not Leaves.has_sign(kind) { return i128(low & Bits.low_mask(count = size)) }
+  return i128(Bits.signed(low, size))
 }
 
 /// Between which numbers a value of 128 bits lies that is not below 0.
