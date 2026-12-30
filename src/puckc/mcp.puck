@@ -61,7 +61,7 @@ export positional fn read(r: &Supplies.Supply, text: [u8]) -> Message {
   if got.method == "" and (got.result.is_there() or got.error.is_there()) { return m }
   m.kind = .wrong
   if got.kind == .wrong {
-    m.fault = JsonRpc.error(&r, m.id, got.fault, got.why, "", .standard)
+    m.fault = JsonRpc.error(&r, m.id, got.fault, got.why, "", .standard) else ""
     return m
   }
   // The protocol allows no request whose id is `null`.
@@ -74,6 +74,7 @@ export positional fn read(r: &Supplies.Supply, text: [u8]) -> Message {
       "",
       .standard,
     )
+        else ""
     return m
   }
   m.method = got.method
@@ -91,7 +92,7 @@ export positional fn read(r: &Supplies.Supply, text: [u8]) -> Message {
     let said = version.text_of(&r.zeros(64)) else ""
     if said != modern {
       m.kind = .wrong
-      m.fault = JsonRpc.error(&r, m.id, -32022, "Unsupported protocol version", supported(&r, said), .standard)
+      m.fault = JsonRpc.error(&r, m.id, -32022, "Unsupported protocol version", supported(&r, said), .standard) else ""
     }
   }
   return m
@@ -126,7 +127,7 @@ positional fn result(r: &Supplies.Supply, m: Message, holds: [u8], more: [u8]) -
   let front = if m.is_modern then "\"resultType\":\"complete\"," else ""
   let behind = if m.is_modern then r.joined([more, ",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":", server, "}"])
       else ""
-  return JsonRpc.result(&r, m.id, r.joined(["{", front, holds, behind, "}"]), .standard)
+  return JsonRpc.result(&r, m.id, r.joined(["{", front, holds, behind, "}"]), .standard) else ""
 }
 
 const kept: [u8] = ",\"ttlMs\":3600000,\"cacheScope\":\"public\""
@@ -135,7 +136,7 @@ const kept: [u8] = ",\"ttlMs\":3600000,\"cacheScope\":\"public\""
 export positional fn answer(r: &Supplies.Supply, m: Message) -> [u8] {
   if m.method == "tools/call" { return "" }
   if m.method == "tools/list" { return result(&r, m, r.joined(["\"tools\":", tools(&r)]), kept) }
-  if m.method == "ping" { return JsonRpc.result(&r, m.id, "{}", .standard) }
+  if m.method == "ping" { return JsonRpc.result(&r, m.id, "{}", .standard) else "" }
   let own = stack(Lists.List(u8))
   if m.method == "initialize" {
     let asked = m.params.member("protocolVersion").text_of(stack([u8; 32])) else ""
@@ -157,7 +158,7 @@ export positional fn answer(r: &Supplies.Supply, m: Message) -> [u8] {
     return result(&r, m, own.used(), kept)
   }
   let why = r.joined(["this server has no method `", m.method, "`"])
-  return JsonRpc.error(&r, m.id, JsonRpc.method_not_found, why, "", .standard)
+  return JsonRpc.error(&r, m.id, JsonRpc.method_not_found, why, "", .standard) else ""
 }
 
 /// The answer to a call of a tool. [value] is an object of JSON. It stands there twice, as clients show their agent
@@ -182,7 +183,7 @@ export positional fn progress(r: &Supplies.Supply, token: [u8], seconds: u64, sa
   r.push_all(&to, r.joined(["{\"progressToken\":", token, ",\"progress\":", r.decimal(seconds), ",\"message\":"]))
   JsonRooms.push_text(&to, says, &r)
   r.push(&to, '}')
-  return JsonRpc.notification(&r, "notifications/progress", to.used(), .standard)
+  return JsonRpc.notification(&r, "notifications/progress", to.used(), .standard) else ""
 }
 
 // ---- The tools
@@ -518,7 +519,7 @@ export positional fn no_tool(r: &Supplies.Supply, m: Message) -> [u8] {
   let all = stack(Lists.List([u8]))
   for one in tools_said { r.push(&all, one.name) }
   let why = r.joined(["Unknown tool: ", name, Valued.meant(&r, all.used(), name)])
-  return JsonRpc.error(&r, m.id, JsonRpc.invalid_params, why, "", .standard)
+  return JsonRpc.error(&r, m.id, JsonRpc.invalid_params, why, "", .standard) else ""
 }
 
 positional fn format_problem(r: &Supplies.Supply, bad: CommandLines.Problem) -> [u8] {

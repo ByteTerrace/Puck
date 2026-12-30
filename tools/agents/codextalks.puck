@@ -83,7 +83,7 @@ export positional fn hear(t: &Talks.Talk, v: Json.Value, spare: &Supplies.Supply
     return
   }
   if t.step == initialize {
-    t.write([JsonRpc.notification(&spare, "initialized", "", .bare), "\n"])
+    if let line = JsonRpc.notification(&spare, "initialized", "", .bare) { t.write([line, "\n"]) }
     let params = spare.joined(["{\"cwd\":", Talks.quoted(t.order.folder, &spare), ",\"includeLayers\":true}"])
     t.request("config/read", params, .bare, &spare)
     t.step = settings

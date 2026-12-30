@@ -3,8 +3,8 @@
 /// [request], [notification], [result] and [error] write one each.
 ///
 ///     let m = JsonRpc.read(&more, line, .standard)
-///     if m.kind == .wrong { send(JsonRpc.error(&more, m.id, m.fault, m.why, "", .standard)) }
-///     if m.kind == .request { send(JsonRpc.result(&more, m.id, "{}", .standard)) }
+///     if m.kind == .wrong { send(JsonRpc.error(&more, m.id, m.fault, m.why, "", .standard) else "") }
+///     if m.kind == .request { send(JsonRpc.result(&more, m.id, "{}", .standard) else "") }
 ///
 /// An id is kept as it came, so that its answer has the same. Some servers speak it without the member `jsonrpc`
 /// ([Dialect.bare]). A batch, several messages in one list, is not taken: it is wrong as any list is.
@@ -81,14 +81,23 @@ export positional fn of(more: &Supplies.Supply, v: Json.Value, dialect: Dialect)
   m.result = v.member("result")
   m.error = v.member("error")
   let method = v.member("method")
-  if method.kind() == .text { m.method = text_in(&more, method) }
-  if dialect == .standard and text_in(&more, v.member("jsonrpc")) != "2.0" {
+  if method.kind() == .text {
+    m.method = text_in(&more, method) else { return short_of(m) }
+  }
+  var version: [u8] = ""
+  let said = v.member("jsonrpc")
+  if dialect == .standard and said.kind() == .text {
+    version = text_in(&more, said) else { return short_of(m) }
+  }
+  if dialect == .standard and version != "2.0" {
     m.why = "the message is not one of JSON-RPC 2.0"
   } else if id.is_there() and not has_id {
     m.why = "an id is a text, a number or `null`"
   } else if method.is_there() {
     if method.kind() != .text {
       m.why = "a method is a text"
+    } else if m.result.is_there() or m.error.is_there() {
+      m.why = "a message with a method has no result and no error"
     } else if m.params.is_there() and m.params.kind() != .object and m.params.kind() != .list {
       m.why = "`params` is an object or a list"
     } else {
@@ -109,37 +118,52 @@ export positional fn of(more: &Supplies.Supply, v: Json.Value, dialect: Dialect)
   return m
 }
 
-// The text that [v] is, or nothing if it is none.
-positional fn text_in(more: &Supplies.Supply, v: Json.Value) -> [u8] {
-  if v.kind() != .text { return "" }
+// The text that [v] is, which is one, or `none` if there was no memory to take its escapes.
+positional fn text_in(more: &Supplies.Supply, v: Json.Value) -> [u8]? {
   let r = stack(Json.Reader(text = v.text, allows = .halves))
-  return JsonRooms.read_text(&r, v.at, &more).text
+  let own = JsonRooms.read_text(&r, v.at, &more)
+  if own.end == 0 { return none }
+  return own.text
 }
 
-// ---- Writing. None of these ends its line.
+positional fn short_of(of: Message) -> Message {
+  var m = of
+  m.kind = .wrong
+  m.fault = internal_error
+  m.why = "there was not enough memory for the message"
+  return m
+}
 
-/// A request for [method] with the id [id] as JSON has it, and [params] as JSON or nothing.
-export positional fn request(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8] {
+// ---- Writing. None of these ends its line. Each returns `none` where the message would not be whole: if there was
+// too little memory, which [Supplies.Supply.short] then says, or for what its own words name.
+
+/// A request for [method] with the id [id] as JSON has it, and [params] as JSON or nothing. `none` without an id, as
+/// that is a notification, and without memory.
+export positional fn request(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8]? {
+  if id == "" { return none }
   return call(&more, id, method, params, dialect)
 }
 
-/// A notification of [method] with [params] as JSON or nothing.
-export positional fn notification(more: &Supplies.Supply, method: [u8], params: [u8], dialect: Dialect) -> [u8] {
+/// A notification of [method] with [params] as JSON or nothing, or `none` without memory.
+export positional fn notification(more: &Supplies.Supply, method: [u8], params: [u8], dialect: Dialect) -> [u8]? {
   return call(&more, "", method, params, dialect)
 }
 
-/// The answer to the request [id] that it was done, with [value] as JSON.
-export positional fn result(more: &Supplies.Supply, id: [u8], value: [u8], dialect: Dialect) -> [u8] {
+/// The answer to the request [id] that it was done, with [value] as JSON. `none` if [id] or [value] is empty, and
+/// without memory.
+export positional fn result(more: &Supplies.Supply, id: [u8], value: [u8], dialect: Dialect) -> [u8]? {
+  if id == "" or value == "" { return none }
   let to = stack(Lists.List(u8))
   begin(&more, &to, id, dialect)
   more.push_all(&to, "\"result\":")
   more.push_all(&to, value)
   more.push(&to, '}')
+  if more.short { return none }
   return to.used()
 }
 
 /// The answer to the request [id] that it was not done, by [code] and in the words [says], with [data] as JSON or
-/// nothing. Without an id, as of a message that is no JSON, it is `null`.
+/// nothing. Without an id, as of a message that is no JSON, it is `null`. `none` without memory.
 export positional fn error(
   more: &Supplies.Supply,
   id: [u8],
@@ -147,7 +171,7 @@ export positional fn error(
   says: [u8],
   data: [u8],
   dialect: Dialect,
-) -> [u8] {
+) -> [u8]? {
   let to = stack(Lists.List(u8))
   begin(&more, &to, if id == "" then "null" else id, dialect)
   more.push_all(&to, "\"error\":{\"code\":")
@@ -159,10 +183,11 @@ export positional fn error(
     more.push_all(&to, data)
   }
   more.push_all(&to, "}}")
+  if more.short { return none }
   return to.used()
 }
 
-positional fn call(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8] {
+positional fn call(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8]? {
   let to = stack(Lists.List(u8))
   begin(&more, &to, id, dialect)
   more.push_all(&to, "\"method\":")
@@ -172,6 +197,7 @@ positional fn call(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8],
     more.push_all(&to, params)
   }
   more.push(&to, '}')
+  if more.short { return none }
   return to.used()
 }
 
@@ -264,5 +290,36 @@ example {
     .standard,
   ) == "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}"
   error(&more, "7", 1, "m", "[2]", .bare) == "{\"id\":7,\"error\":{\"code\":1,\"message\":\"m\",\"data\":[2]}}"
-  read(&more, request(&more, "1", "a", "[]", .standard), .standard).kind == .request
+  read(&more, request(&more, "1", "a", "[]", .standard) else "", .standard).kind == .request
+}
+
+// A message has a method or an answer, never both, and what cannot be written whole is `none`.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let both = read(&more, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\",\"result\":1}", .standard)
+  both.kind == .wrong and both.fault == invalid_request and both.why != ""
+  read(&more, "{\"jsonrpc\":\"2.0\",\"method\":\"a\",\"error\":7}", .standard).kind == .wrong
+  result(&more, "", "1", .standard) == none and result(&more, "1", "", .standard) == none
+  request(&more, "", "m", "", .standard) == none
+}
+
+// Without memory a method is not taken for an empty one, and no writer gives a part of a text.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let m = read(&more, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools\\/call\"}", .standard)
+  m.kind == .wrong and m.fault == internal_error and m.why != ""
+  let other = stack(Arenas.Arena)
+  other.over(stack([u8; 64]))
+  let little = stack(Supplies.Supply)
+  little.open(&other.source)
+  let long = "\"0123456789012345678901234567890123456789012345678901234567890123456789\""
+  result(&little, "1", long, .standard) == none and little.short
+  request(&little, "1", "m", "", .standard) == none and notification(&little, "m", "", .standard) == none
+  error(&little, "1", 1, "m", "", .standard) == none
 }

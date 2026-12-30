@@ -203,7 +203,7 @@ positional fn client(m: &Program.Program, b: &Bench, t: &Talk) -> bool {
     "initialize",
     "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"trials\",\"version\":\"1\"}}",
   )
-  put(&m, &t, JsonRpc.notification(&m.room, "notifications/initialized", "", .standard))
+  put(&m, &t, JsonRpc.notification(&m.room, "notifications/initialized", "", .standard) else "")
   return has(opened, "\"protocolVersion\":\"2025-11-25\"")
 }
 
@@ -211,7 +211,7 @@ positional fn client(m: &Program.Program, b: &Bench, t: &Talk) -> bool {
 positional fn ask(m: &Program.Program, t: &Talk, method: [u8], params: [u8]) -> [u8] {
   sat(t.number += 1)
   let id = m.room.decimal(t.number)
-  put(&m, &t, JsonRpc.request(&m.room, id, method, params, .standard))
+  put(&m, &t, JsonRpc.request(&m.room, id, method, params, .standard) else "")
   while true unbounded {
     let line = line_of(&m, &t)
     if line == "" or JsonRpc.of(&m.room, Json.look(line), .standard).id == id { return line }
@@ -266,7 +266,7 @@ positional fn try_messages(m: &Program.Program, b: &Bench) {
   let are_there = all(for one in tools { has(all, m.room.joined(["{\"name\":\"", one, "\""])) })
   expect(&m, &b, "mcp: all tools", are_there, all)
   let revision = "{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}"
-  put(&m, &t, JsonRpc.request(&m.room, "70", "server/discover", revision, .standard))
+  put(&m, &t, JsonRpc.request(&m.room, "70", "server/discover", revision, .standard) else "")
   let modern = line_of(&m, &t)
   expect(&m, &b, "mcp: the revision without a handshake", has(modern, "\"supportedVersions\":[\"2026-07-28\""), modern)
   put(&m, &t, "{\"jsonrpc\":")
