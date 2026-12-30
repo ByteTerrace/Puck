@@ -83,7 +83,7 @@ positional fn is_in(c: &Edited.Code, value: u32, body: u32) -> bool {
 
 // Puts a step like [row] in front of the step [at], and returns the value of [type] that it gives.
 positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
-  let value = c.fresh(type, nowhere, "drain", wrap(c.values.count))
+  let value = c.fresh(type, nowhere, "drain", c.values.count)
   let _ = c.add(row, reads, [value], at)
   return value
 }

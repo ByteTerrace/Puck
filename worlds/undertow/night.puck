@@ -26,7 +26,7 @@ positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
 
 // A number from 0 to 1 for two whole ones.
 positional fn lot(x: i32, y: i32) -> float32 {
-  var h = wrap(u32(wrap(x)) * 374761393 + u32(wrap(y)) * 668265263)
+  var h = wrap(u32(x) * 374761393 + u32(y) * 668265263)
   h = wrap((h ^ (h >> 13)) * 1274126177)
   h = h ^ (h >> 16)
   return float32(h & 65535) / 65535

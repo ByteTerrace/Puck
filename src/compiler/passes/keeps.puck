@@ -401,7 +401,7 @@ positional fn below(c: &Edited.Code, at: u32, here: u32, next: u32, is_index: bo
 
 // A step like [row] in front of the step [at], and the value of [type] that it gives.
 positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
-  let value = c.fresh(type, nowhere, "kept'", wrap(c.values.count))
+  let value = c.fresh(type, nowhere, "kept'", c.values.count)
   let _ = c.add(row, reads, [value], at)
   return value
 }
@@ -429,8 +429,8 @@ positional fn keep(c: &Edited.Code, own: &Loop, at: u32) {
     }
     let load = Pir.Step(op = .load, traits = row.traits, mark = row.mark, number = spot.at)
     let start = put(&c, load, [spot.base], spot.type, at)
-    let param = c.fresh(spot.type, nowhere, "kept'", wrap(c.values.count))
-    let give = c.fresh(spot.type, nowhere, "kept'", wrap(c.values.count))
+    let param = c.fresh(spot.type, nowhere, "kept'", c.values.count)
+    let give = c.fresh(spot.type, nowhere, "kept'", c.values.count)
     now[k] = param
     has[k] = slots.count
     c.room.push(&slots, Edited.Slot(start = start, param = param, next = nowhere, give = give))
@@ -603,7 +603,7 @@ positional fn given_by(c: &Edited.Code, at: u32, one: u32, two: u32) -> u32 {
     if let row = &c.steps.used()[at] { row.other = other }
     let _ = c.append(Pir.Step(op = .yield), c.no_values(), c.no_values(), other)
   }
-  let result = c.fresh(c.type(one), nowhere, "kept'", wrap(c.values.count))
+  let result = c.fresh(c.type(one), nowhere, "kept'", c.values.count)
   extend(&c, c.ends(step.region).last, one)
   extend(&c, c.ends(other).last, two)
   let gives = stack(Lists.List(u32))

@@ -73,7 +73,7 @@ script turn(p: Pair, w: Way) {
   var q: Pair = p
   q.a = wrap(q.a + 2)
   wait 1 tick
-  t = wrap(t + i32(wrap(q.a) & 7) + 1)
+  t = wrap(t + i32(q.a & 7) + 1)
   if q.b > 0.75 { wait 2 ticks t = wrap(t * 3) }
 }
 script loops() {

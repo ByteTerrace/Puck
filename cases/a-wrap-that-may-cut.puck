@@ -1,0 +1,60 @@
+/// A `wrap` that is not told (`T057`): its place lacks some value of the operand, its operand is worked out or is a
+/// vector, or its function is one with a list of types.
+module WrapsThatMayCut
+
+fn one() -> u32 { return 1 }
+
+// A call is no one value, and a sum that stands for its own place is a statement.
+fn of_a_call() -> u32 { return wrap(one()) }
+
+fn counted(x: u8) -> u8 {
+  var n = x
+  wrap(n += 1)
+  return n
+}
+
+fn lanes(v: u32x2) -> u32x2 { return wrap(v) }
+
+// Read for each of its types, so also a `wrap` of a type that is none of them is left as it is.
+fn beside_listed(n: T, k: u32) -> u32 where T in u8, u32 {
+  let _ = n
+  return wrap(k)
+}
+
+fn narrower(x: u32) -> u8 { return wrap(x) }
+
+fn unsigned_of_signed(x: i64) -> u64 {
+  let y: u64 = wrap(x)
+  return y
+}
+
+fn signed_of_unsigned(x: u64) -> i64 { return wrap(x) }
+
+fn worked_out(a: u16, b: u16) -> u16 { return wrap(a + b) }
+
+fn not_fitted(a: u16, b: u16) -> u16 {
+  let sum = a + b
+  return wrap(sum)
+}
+
+fn conversion_in_it(x: i64, y: u64) -> bool { return y == wrap(u64(x)) }
+
+fn open(n: T) -> T where T in u8, u32 { return wrap(n) }
+
+fn to_open(n: u32, like: T) -> T where T in u8, u32 {
+  let _ = like
+  return wrap(n)
+}
+
+example { of_a_call() == 1 }
+example { counted(x = 255) == 0 }
+example { lanes(v = (1, 2)) == (1, 2) }
+example { beside_listed(n = 1u8, k = 7) == 7 }
+example { narrower(x = 300) == 44 }
+example { unsigned_of_signed(x = -1) == greatest(u64) }
+example { signed_of_unsigned(x = greatest(u64)) == -1 }
+example { worked_out(a = 65535, b = 2) == 1 }
+example { not_fitted(a = 65535, b = 2) == 1 }
+example { conversion_in_it(x = -1, y = greatest(u64)) }
+example { open(n = 200u8) == 200 }
+example { to_open(n = 300, like = 0u8) == 44 }
