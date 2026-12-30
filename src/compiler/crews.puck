@@ -1,6 +1,7 @@
 /// Threads for work of which no part needs another. The compiler starts none of its own: a command that has some lends
 /// them, and without them all is done one part after the other.
 raw module Crews
+import Traces
 import Pages
 
 /// The most threads that a command can ask for (`--cores`). A part of the compiler that hands work to fewer would give
@@ -19,7 +20,7 @@ export const most_hands: u32 = 256
 ///
 /// Tasks can wait for each other ([hold], [wait]). [sleep] is the address of a `fn(word: ptr, is: u32)`, which returns
 /// once somebody [wake]s who sleeps at `word`, or at once if the `u32` there is not `is`, and sometimes for no reason.
-/// [wake] is that of a `fn(word: ptr, count: u32)`.
+/// [wake] is that of a `fn(word: ptr, count: u32)`. In [trace] each thread tells what it does, if somebody asks.
 export struct Crew {
   call: u64 = 0
   given: u64 = 0
@@ -28,7 +29,11 @@ export struct Crew {
   beside: bool = false
   sleep: u64 = 0
   wake: u64 = 0
+  trace: Traces.Trace = Traces.Trace()
 }
+
+/// No threads, for work that is done one part after the other, with the [Crew.trace] of [c].
+export positional fn alone_of(c: Crew) -> Crew { return Crew(trace = c.trace) }
 
 foreign puck {
   fn together(given: ptr, task: ptr, all: ptr, count: u32)
@@ -91,10 +96,12 @@ export positional fn let_go(c: Crew, g: &Gate) {
 /// Lets [g] go until somebody rings, and has it again then. Nothing may have changed for the one who waits, so it
 /// looks.
 export positional fn wait(c: Crew, g: &Gate) {
+  let begun = Traces.begin(c.trace)
   let rung = atomic_add(u32, address(g.rung), 0)
   g.waits = sat(g.waits + 1)
   let_go(c, &g)
   while atomic_add(u32, address(g.rung), 0) == rung unbounded { rest(c, address(g.rung), rung) }
+  Traces.end(c.trace, begun, Traces.Piece(stage = .wait, name = "for a piece"))
   hold(c, &g)
   g.waits = sat(g.waits - 1)
 }

@@ -2,6 +2,7 @@
 /// checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of the
 /// command until it ends. The module is raw because the system takes and gives addresses.
 raw module Shell
+import Traces
 import CommandLine
 import Arenas
 import Bytes
@@ -34,7 +35,7 @@ export struct Shell {
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say who holds memory (`--memory`, [tell_memory]).
   tells_reveals: bool  /// Whether `link` lists each place where a secret becomes public (`--reveals`).
-  reports_cache: bool  /// Whether to say what was made and what was cached, and how long each phase took ([lap]),
+  reports_cache: bool  /// Whether to say what was made and what was cached,
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
   injects_cache_fault: bool
@@ -46,7 +47,8 @@ export struct Shell {
   /// Whether the interpreter also runs what the passes make of the blocks, and the processor what is written.
   tries_passes: bool
   scribbles: bool     /// Whether the memory below the stack is overwritten behind each instruction of a block.
-  last: u64           /// When the last phase ended.
+  last: u64           /// When the last phase ended,
+  began: u64          /// and when the command began.
   most: u32           /// The threads that the command may work on, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder of a cache that several checkouts share, or nothing ([cache_in]).
   /// Whether the command takes what is cached and puts nothing there, as one does that works on a copy which goes.
@@ -60,6 +62,8 @@ export struct Shell {
   kept: ptr       /// The programs that stay read and checked between commands, or `null`.
   within: [u8]    /// The folder outside of which the command writes nothing but the cache, or nothing for no limit.
   running: u64          /// The file that keeps other runs from the store that this one plays, or 0.
+  trace: Traces.Trace   /// Where the threads of the command tell what they do (`--trace`, [Tracing]).
+  traced: [u8]          /// The file that this goes to, or nothing.
 }
 
 /// Opens [m] for the process that began with [start].
@@ -98,6 +102,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.system.secret = hashes
   if m.guards and not Arenas.guard(by = &m.system) { return false }
   m.last = now()
+  m.began = m.last
+  m.traced = ""
   m.start = start
   m.most = 0
   m.shared = ""
@@ -224,7 +230,9 @@ positional fn settings_besides(m: &Shell, line: [u8]) -> [u8] {
       else m.room.joined(["--hashes\0", m.hashes, "\0"])
   let is_least = m.lessens and not is_said(line, CommandLine.opt_processor.name)
   let processor: [u8] = if is_least then "--processor\0least\0" else ""
-  return m.room.joined([memory, guard, hashes, processor])
+  let trace = if m.traced == "" or is_said(line, CommandLine.opt_trace_behind.name) then ""
+      else m.room.joined([CommandLine.opt_trace_behind.name, "\0", m.traced, "\0"])
+  return m.room.joined([memory, guard, hashes, processor, trace])
 }
 
 /// Those of them that are of the cache.
@@ -864,12 +872,11 @@ positional fn say_held(m: &Shell, title: [u8], now: u64, most: u64) {
 /// The nanoseconds of a clock that only goes forward.
 export fn now() -> u64 { return Os.now_ns() }
 
-/// Says how long the phase [name] took that ends now, if `--cache-report` asks for that.
+/// Tells the trace that the phase [name] ends now, if `--trace` asks for one. Nothing else says how long a phase took.
 export positional fn lap(m: &Shell, name: [u8]) {
-  if not m.reports_cache { return }
+  if m.trace.book == 0 { return }
   let time = now()
-  let took = Texts.decimal_steps(sat(time - m.last) / 100000, 1, stack([u8; Texts.longest_number]))
-  warn(m.room.joined([name, " took ", took, " ms\n"]))
+  Traces.ended(m.trace, m.last, name)
   m.last = time
 }
 

@@ -5,9 +5,9 @@
 ///
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
 /// `out/run/balance+5-8267f6c15848`. With `--window` it opens windows for the pictures. It takes about a minute. The
-/// parts are `messages`, `code`, `worlds`, `steps`, `rows`, `edits`, `late`, `looks`, `sessions`, `channels`, `replay`
-/// and `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but not
-/// `channels` beside `loss`.
+/// parts are `messages`, `code`, `worlds`, `steps`, `rows`, `edits`, `again`, `late`, `looks`, `sessions`, `channels`,
+/// `replay` and `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but
+/// not `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
@@ -41,6 +41,7 @@ const parts: [[u8]] = [
   "steps",
   "rows",
   "edits",
+  "again",
   "late",
   "looks",
   "sessions",
@@ -82,6 +83,7 @@ positional fn tried(m: &Program.Program, b: &Bench, all: [Environment.Argument])
   if is_wanted(all, "steps") { try_steps(&m, &b) }
   if is_wanted(all, "rows") { try_rows(&m, &b) }
   if is_wanted(all, "edits") { try_edits(&m, &b) }
+  if is_wanted(all, "again") { try_edits_again(&m, &b) }
   if is_wanted(all, "late") { try_late(&m, &b) }
   if is_wanted(all, "looks") { try_looks(&m, &b) }
   if is_wanted(all, "sessions") { try_sessions(&m, &b) }
@@ -93,6 +95,7 @@ positional fn tried(m: &Program.Program, b: &Bench, all: [Environment.Argument])
     try_pictures(&m, &b)
     try_early_picture(&m, &b)
     try_results(&m, &b)
+    try_pictures_again(&m, &b)
     try_counts(&m, &b)
     try_shader(&m, &b, "short", "ShortSteps", 36)
     try_shader(&m, &b, "long", "LongSteps", 33)
@@ -195,8 +198,11 @@ positional fn close(t: &Talk) -> u32 {
 
 // ---- A client of the protocol
 
-positional fn client(m: &Program.Program, b: &Bench, t: &Talk) -> bool {
-  if not begin(&m, &b, &t, "mcp\0") { return false }
+positional fn client(m: &Program.Program, b: &Bench, t: &Talk) -> bool { return client_of(&m, &b, &t, "mcp\0") }
+
+// The same of a server that is started with [words].
+positional fn client_of(m: &Program.Program, b: &Bench, t: &Talk, words: [u8]) -> bool {
+  if not begin(&m, &b, &t, words) { return false }
   let opened = ask(
     &m,
     &t,
@@ -544,6 +550,42 @@ positional fn changed(m: &Program.Program, b: &Bench, t: &Talk, path: [u8], by: 
     said = line_of(&m, &t)
   }
   return said
+}
+
+// A world that shows which source it is of.
+const marked: [u8] = """
+module Marked
+state { n: u32 = 0 }
+tick { n = 1 }
+world marked { rate 60 Marked() budget { cpu 64 KiB, gpu 1 MiB } }
+"""
+
+// Each save gives back what it took, and the next one reads nothing of that. `--guard` ends whoever does. The first run
+// leaves all in the cache, so that the second has built nothing before the saves come.
+positional fn try_edits_again(m: &Program.Program, b: &Bench) {
+  let path = m.room.joined([b.folder, "/marked.puck"])
+  let is_written = write(&b, path, marked)
+  let words = m.room.joined([
+    "run\0", path, "\0--headless\0--console\0--json\0--fresh\0--guard\0--out\0", b.folder, "/again\0"
+  ])
+  let first = stack(Talk)
+  let _ = begin(&m, &b, &first, words)
+  put(&m, &first, "Marked.n\nquit")
+  let _ = line_of(&m, &first)
+  let _ = close(&first)
+  let t = stack(Talk)
+  let _ = begin(&m, &b, &t, words)
+  put(&m, &t, "wait 10")
+  let _ = line_of(&m, &t)
+  for one in stack([
+    Change(from = "n = 1", to = "n = 2", line = "Marked.n", value = "\"value\":2"),
+    Change(from = "n = 2", to = "n = 3", line = "Marked.n", value = "\"value\":3")
+  ]) {
+    let said = changed(&m, &b, &t, path, one)
+    expect(&m, &b, m.room.joined(["a save after another: ", one.to]), is_written and has(said, one.value), said)
+  }
+  put(&m, &t, "quit")
+  let _ = close(&t)
 }
 
 // Edits that change a state by more than its ticks (`tests/edits/late`), and a fault soon after them.
@@ -1009,6 +1051,32 @@ positional fn try_results(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "results: a world for them", is_written, path)
   expect(&m, &b, "results: what small compute passes gave on the card", has(results, few) and has(results, one), said)
   expect(&m, &b, "results: a large one says why it is not told", has(results, big), said)
+  let _ = close(&t)
+}
+
+// The answer to a picture with results reads the sources, and gives back what it took. So does the next one, which reads
+// nothing of that: `--guard` ends whoever does. The tool and `puckc run` have a loop each.
+positional fn try_pictures_again(m: &Program.Program, b: &Bench) {
+  let path = m.room.joined([b.folder, "/telling.puck"])
+  let is_written = write(&b, path, telling)
+  let t = stack(Talk)
+  let _ = client_of(&m, &b, &t, "mcp\0--guard\0")
+  let _ = call(&m, &t, "start", m.room.joined(["\"paths\":[\"", path, "\"],\"window\":true,\"paused\":true"]))
+  let typed = stack(Talk)
+  let words = m.room.joined([
+    "run\0", path, "\0--console\0--json\0--fresh\0--paused\0--guard\0--out\0", b.folder, "/typed\0"
+  ])
+  let _ = begin(&m, &b, &typed, words)
+  for nth in stack(["first", "second"]) {
+    let by_tool = lines(&m, &t, "step(1) capture")
+    let name = m.room.joined(["a picture with results, the ", nth, " by the tool"])
+    expect(&m, &b, name, is_written and has(by_tool, "Telling.one"), by_tool)
+    put(&m, &typed, "step(1) capture")
+    let by_line = line_of(&m, &typed)
+    expect(&m, &b, m.room.joined(["the same as a line, the ", nth]), has(by_line, "Telling.one"), by_line)
+  }
+  put(&m, &typed, "quit")
+  let _ = close(&typed)
   let _ = close(&t)
 }
 

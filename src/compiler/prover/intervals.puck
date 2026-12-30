@@ -49,7 +49,7 @@ export positional fn bits_counted(op: Core.Op, x: Bounds.Range, width: i256 in 0
 // How many bits the number [n] needs, which is not below zero.
 positional fn bits_in(n: Edges.End) -> i256 in 0..=256 {
   let whole: u256 = n.bits()
-  return 256 - i256(lzcnt(whole))
+  return i256(Bits.bit_length(x = whole))
 }
 
 /// The numbers of [range], of whose steps [from] are the number 1, in steps of which [to] are, rounded outward.

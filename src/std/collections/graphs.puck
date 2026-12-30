@@ -579,8 +579,9 @@ struct Node {
   has_self_loop: bool
 }
 
-// Keep the search separate so [cycles] can release the nodes on every return path.
-fn label(of: &Graph, numbers: &[u32], nodes: &[Node]) -> u32? {
+// Keep the search separate so [labelled] can release the nodes on every return path. [every] has each component counted,
+// and not only those with a cycle.
+fn label(of: &Graph, numbers: &[u32], nodes: &[Node], every: bool) -> u32? {
   let n: u32 = length(nodes) else { return none }
   // Tarjan's algorithm (1972). Parent links and edge cursors replace recursive calls.
   var reached: u32 = 0
@@ -621,15 +622,15 @@ fn label(of: &Graph, numbers: &[u32], nodes: &[Node]) -> u32? {
       }
       if node.lowest == node.order {
         // At a low-link root the stack suffix forms one strongly connected component. A singleton needs a self-loop
-        // to count.
-        let is_cycle = node.has_self_loop or last != at
-        if is_cycle { wrap(count += 1) }
+        // to be a cycle.
+        let is_counted = every or node.has_self_loop or last != at
+        if is_counted { wrap(count += 1) }
         for _ in 0..n {
           let member = last
           let one = &nodes[member - 1] else { return none }
           one.is_open = false
           last = one.waiting
-          one.next = if is_cycle then count else 0
+          one.next = if is_counted then count else 0
           if member == at { break }
         }
       }
@@ -643,7 +644,9 @@ fn label(of: &Graph, numbers: &[u32], nodes: &[Node]) -> u32? {
   }
   // Only now can we overwrite destinations still needed by later roots.
   let out = numbers[0..n] else { return none }
-  for k in 0..n { out[k] = nodes[k].next }
+  // Where [every] component counts, each vertex has a label from one, and its number is one less.
+  let less: u32 in 0..=1 = if every then 1 else 0
+  for k in 0..n { out[k] = sat(nodes[k].next - less) }
   return count
 }
 
@@ -659,13 +662,7 @@ fn label(of: &Graph, numbers: &[u32], nodes: &[Node]) -> u32? {
 /// 4,294,967,295 vertices and edges combined returns `none`. Discard [numbers] on failure. A graph without vertices has
 /// no cycle and needs no memory.
 export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
-  let n: u32 = length(of.ways) else { return none }
-  if length(numbers) < n { return none }
-  if n == 0 { return 0 }
-  let nodes = alloc([Node; n], &from) else { return none }
-  let found: u32? = label(of = &of, numbers = numbers, nodes = nodes)
-  Growable.free_block(block = nodes, from = &from)
-  return found
+  return labelled(of = &of, numbers = numbers, every = false, from = &from)
 }
 
 example {
@@ -767,6 +764,60 @@ workload(seed: u64, count: u32 in 1..=sampled) {
     return
   }
   cycles(of = &graph, numbers = stack([u32; sampled]), from = &arena.source)
+}
+
+/// Numbers the strongly connected components in [numbers] and returns their count, or `none` on failure. Vertices have
+/// the same number if and only if each can reach the other, so a vertex on no cycle has a number of its own. Numbers
+/// run from zero up to the count without a gap, in reverse topological order of the condensation: an edge between two
+/// components leads from the higher number to the lower. Going up through the numbers therefore meets what is called in
+/// front of who calls it.
+///
+/// The search starts at unvisited vertices in increasing number order and follows outgoing edges in stored order, which
+/// fixes the numbers where the edges leave a choice. Edges to unknown vertices count for nothing. [numbers], the
+/// memory, the time and the failures are as for [cycles]. A graph without vertices has no component.
+///
+/// For the vertices of each component, [build] a graph of as many vertices as there are components, with an edge from
+/// `numbers[v]` to each vertex `v`.
+export fn components(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
+  return labelled(of = &of, numbers = numbers, every = true, from = &from)
+}
+
+// A call without recursion still has its place: what is called comes first. A cycle is one component, a vertex beside
+// it another, and an unknown destination is none. A failed call takes and changes nothing.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let graph = stack(Graph)
+  let numbers = stack([7u32, 7, 7, 7, 7])
+  graph.build(edges = stack([Edge(from = 0, to = 1)]), count = 2, from = &arena.source)
+  graph.components(numbers = numbers, from = &arena.source) == 2
+  numbers == stack([1u32, 0, 7, 7, 7])
+  graph.build(
+    edges = stack([Edge(from = 0, to = 1), Edge(from = 1, to = 2), Edge(from = 2, to = 1), Edge(from = 3, to = 3)]),
+    count = 4,
+    from = &arena.source,
+  )
+  graph.components(numbers = numbers, from = &arena.source) == 3
+  numbers == stack([1u32, 0, 0, 2, 7])
+  let own = stack(Graph(ways = stack([Spans.Span(count = 1)]), ends = stack([9u32])))
+  own.components(numbers = numbers[0..1], from = &arena.source) == 1 and numbers[0] == 0
+  graph.components(numbers = numbers[0..3], from = &arena.source) == none
+  let few = stack(Arenas.Arena)
+  few.over(stack([u8; 16]))
+  graph.components(numbers = numbers, from = &few.source) == none and few.in_use() == 0
+  numbers[1] == 0 and numbers[3] == 2
+  let bare = stack(Graph)
+  bare.components(numbers = numbers[0..0], from = &few.source) == 0
+}
+
+fn labelled(of: &Graph, numbers: &[u32], every: bool, from: &Memory.Source) -> u32? {
+  let n: u32 = length(of.ways) else { return none }
+  if length(numbers) < n { return none }
+  if n == 0 { return 0 }
+  let nodes = alloc([Node; n], &from) else { return none }
+  let found: u32? = label(of = &of, numbers = numbers, nodes = nodes, every = every)
+  Growable.free_block(block = nodes, from = &from)
+  return found
 }
 
 // Kahn (1962). [into] counts for each vertex the edges from vertices that are not yet in [queue], and the queue is
@@ -1170,6 +1221,16 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
     }
   }
   for k in 1..=found { any(for a in 0..count { numbers[a] == k }) }
+  for k in count..tried { numbers[k] == 77 }
+  let parts = graph.components(numbers = numbers, from = &arena.source) else { return false }
+  for a in 0..count {
+    numbers[a] < parts
+    for b in 0..count {
+      (numbers[a] == numbers[b]) == (a == b or (far[a * tried + b] != 0 and far[b * tried + a] != 0))
+      not direct[a * tried + b] or numbers[b] <= numbers[a]
+    }
+  }
+  for k in 0..parts { any(for a in 0..count { numbers[a] == k }) }
   for k in count..tried { numbers[k] == 77 }
 }
 

@@ -602,6 +602,8 @@ positional fn play_in(
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
   if reads { tell(&m, &o, Event(event = "store", store = JsonRooms.as_text(p.root, &m.room), goes_on = p.goes_on)) }
+  // It stays from edit to edit, as each gives back what it took. A build that was cached asked for none.
+  let _ = LineBooks.of(&m)
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     // A run of a few milliseconds is over before a longer pause ends, and nobody would have looked at it.
     let is_soon = f.by.begun != null and f.started_at == 0

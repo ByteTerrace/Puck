@@ -13,6 +13,7 @@ raw module Hosting
 import Binaries
 import Bytes
 import Effort
+import Integers
 import Memory
 import Supplies
 import Texts
@@ -90,7 +91,9 @@ export struct Spot {
 /// Whether [host] can run code.
 export positional fn is_there(host: Host) -> bool { return host.call != null }
 
-positional fn rounded(of: u64 in 0..=1 << 40, to: u64 in 1..=1 << 20) -> u64 { return (of + (to - 1)) / to * to }
+positional fn rounded(of: u64 in 0..=1 << 40, to: u64 in 1..=1 << 20) -> u64 {
+  return Integers.align_down(x = of + (to - 1), to = to)
+}
 
 /// Lays [image] into memory that can run. Returns `none`, and tells why in [told], where that cannot be.
 export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Supply, told: &Texts.Writer) -> Spot? {

@@ -27,6 +27,7 @@
 /// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
 /// the proofs, most of which are some thousand gates, and for each line that holds that of weighing it.
 raw module Upholding
+import Traces
 import Arenas
 import BitProofs
 import Bounds
@@ -602,6 +603,7 @@ struct Shared {
   count: u32
   next: u32
   by: ptr
+  trace: Traces.Trace
   is_short: u32
 }
 
@@ -846,6 +848,7 @@ positional fn decide(
   s.claims = address(claims)
   s.count = count
   s.by = address(by)
+  s.trace = crew.trace
   let workers = view_from_pointer(&[Worker], address(held), many)
   let cores = stack(Lists.List(u64))
   for k in 0..many {
@@ -883,7 +886,14 @@ fn work_on(given: ptr) -> u32 {
   var is_whole = is_open
   while is_whole bound most_claims {
     let one = &claims[atomic_add(u32, address(s.next), 1)] else { break }
+    let begun = Traces.begin(s.trace)
+    let is_kept = one.verdict == .proved or one.verdict == .tried
     is_whole = settle(&own, &m, rows, &one) and price(&own, &by, &m, &one)
+    Traces.end(
+      s.trace,
+      begun,
+      Traces.Piece(stage = .line, name = Pir.text(of = &m, symbol = one.symbol), is_kept = is_kept),
+    )
   }
   // What the last line of this core took would else stay until all cores are done. Only [Worker.stays] is read then.
   if is_open {

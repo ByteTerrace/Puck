@@ -6,6 +6,7 @@
 /// or not ([Pir.Shape.secret]). [ranges] turns such a shape into the bytes that it hides.
 module Hidden
 import Arenas
+import Integers
 import Lists
 import Pir
 import Supplies
@@ -24,9 +25,7 @@ struct Extent { bytes: u64 = 0 align: u64 = 1 }
 const most_each: u32 = 4096
 
 positional fn up(bytes: u64, align: u64) -> u64 {
-  let to = max(align, 1)
-  let rest = bytes % to
-  return if rest == 0 then bytes else sat(bytes + (to - rest))
+  return Integers.align_up(x = bytes, to = max(align, 1)) else greatest(u64)
 }
 
 // The size of the shape [number], as the layout of state has it (`spec/layout.md` §2).

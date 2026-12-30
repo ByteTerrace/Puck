@@ -17,6 +17,7 @@
 /// the first one and reads no module further than [add] did: it costs one digest of the sources. Where the sources are
 /// other ones, what the cache has of proofs and checks of functions and of their code is not made again.
 raw module Making
+import Traces
 import Arenas
 import Binaries
 import BuildCaches
@@ -212,7 +213,9 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if is_guarded(order) { Sourcing.needs(&p, Guarding.asker) }
   if may_hear(order) { Sourcing.needs(&p, StopWords.hearer) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
+  Traces.phase(order.crew.trace, "read")
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
+  Traces.phase(order.crew.trace, "open the steps")
   if p.wrong > 0 and not order.keeps_on { return false }
   let root = root_of(&h, order) else {
     // Where every module has something wrong, that is told.
@@ -225,6 +228,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.versions.crew = order.crew
   h.versions.tells = order.tells
   h.versions.checks_trials = order.checks_trials
+  Traces.phase(order.crew.trace, "what is asked")
   asks(&h, order, &asked)
   if let dot = first_position(for c in order.also where c == '.') {
     let _ = asks_of(&h, order.also[0..dot], order.also[dot + 1..])
@@ -236,6 +240,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     let why = unheard(&h, order, asked)
     if why != "" { return refuse(&h, why) }
   }
+  Traces.phase(order.crew.trace, "steps")
   h.versions.make()
   if not tells_difference(&h) { return false }
   for one in h.versions.all.used() {
@@ -248,7 +253,9 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not all_proved(&h) and not order.keeps_on { return false }
   // Behind the proofs of the program: what the two sides of a line call is in it only where one of them is taken, and
   // [Replacing] takes no side that can end the program.
+  Traces.phase(order.crew.trace, "steps of the lines")
   if p.lines { h.aside = Upholding.ask_lines(&h.room, &h.program, &h.versions) }
+  Traces.phase(order.crew.trace, "verify")
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
   }
@@ -301,6 +308,7 @@ export positional fn steps(h: &Making, order: Order) -> bool {
 /// [polish]. Of a block that is one of [told_of] it is told already what is wrong.
 export positional fn uphold(h: &Making, room: &Supplies.Supply, told_of: [u64], crew: Crews.Crew) -> Upholding.Found {
   h.decided = true
+  Traces.phase(crew.trace, "lines")
   let found = Upholding.uphold(&room, &h.program, &h.versions, &h.steps, told_of, crew, &system(&h)[0])
   // It had the code of the lines made.
   let _ = tells_difference(&h)
@@ -337,6 +345,7 @@ positional fn verified(h: &Making, told: &Texts.Writer) -> bool {
 // through the two, so the test runs what a program gets.
 positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   if not lines_hold(&h, how.crew) { return false }
+  Traces.phase(how.crew.trace, "passes")
   let did = stack(Polishing.Polish)
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
@@ -378,8 +387,19 @@ export positional fn make(h: &Making, order: Order) -> bool {
   // Nobody reads the files as they were added any more.
   h.texts = Lists.List(memory = [])
   h.noted.close()
-  if length(key) != 0 and not h.cache.verifies and recalls(&h, key) { return true }
-  if not made(&h, order) { return false }
+  let begun = Traces.begin(order.crew.trace)
+  if length(key) != 0 and not h.cache.verifies and recalls(&h, key) {
+    let bytes = length(h.image)
+    Traces.end(
+      order.crew.trace,
+      begun,
+      Traces.Piece(stage = .code, name = "the whole program", amount = bytes, is_kept = true),
+    )
+    return true
+  }
+  let is_made = made(&h, order)
+  Traces.phase(order.crew.trace, "")
+  if not is_made { return false }
   let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
   let left = Polishing.untaken_words(&h.room, h.untaken)
   let lacks = h.own.faults.used()
@@ -461,6 +481,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   var whole = order
   whole.lines = true
   if not prepare(&h, whole, &asked, &told) { return false }
+  Traces.phase(order.crew.trace, "digests of the compiler's parts")
   // In the steps of the checker, where all that a part reaches is still a function of its own.
   if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
   let row = Targets.row(order.target)
@@ -496,6 +517,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   let before = census(&h.steps)
   if not passed(&h, how) { return false }
   if h.counts_rows { count_rows(&h, before) }
+  Traces.phase(order.crew.trace, "verify the passes")
   Polishing.forgets_code(&h.versions.o.m)
   if not verified(&h, &told) { return false }
   // The web takes its structs as they are, so what comes behind that for a processor comes here.
@@ -506,7 +528,9 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who
+  Traces.phase(order.crew.trace, "structs and jumps")
   if not shaped(&h, calls, &by, &told) { return false }
+  Traces.phase(order.crew.trace, "link")
   let file = h.press.made(
     &h.steps,
     &h.program,
@@ -543,11 +567,13 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.is_guarded = is_guarded(order)
+  Traces.phase(order.crew.trace, "structs and jumps")
   // The code that runs here is that of a file: what [made] does to the steps in front of the linker happens here too.
   // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is.
   Edited.own_rows(&h.versions.o.room, &h.steps)
   if not shaped(&h, begins(order), &by, &told) { return false }
   let m = &h.linked
+  Traces.phase(order.crew.trace, "link")
   if h.press.link_up(&h.steps, &h.program, &origins, &h.versions, begins(order), &h.cache, &by, &told, &m, &image) {
     return true
   }
@@ -857,7 +883,10 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
       // not stop the compiler when a world is made of it.
       if order.callers or not order.workloads {
         asks_world(&h, k, &m)
-        writes_face(&h, k)
+        let begun = Traces.begin(order.crew.trace)
+        let bytes = writes_face(&h, k)
+        let name: [u8] = if let types = &Sourcing.table(&p)[0] then types.run(unit.name) else ""
+        Traces.end(order.crew.trace, begun, Traces.Piece(stage = .face, name = name, amount = bytes))
       }
     }
     return
@@ -914,11 +943,12 @@ positional fn asks_world(h: &Making, k: u32, m: &Modules.Module) {
 }
 
 // Writes the interface and the layout of the unit [k] as a world writes them, so that no module passes a check that a
-// world would refuse ([Worldmaking.face_of] tells where one cannot be written).
-positional fn writes_face(h: &Making, k: u32) {
+// world would refuse ([Worldmaking.face_of] tells where one cannot be written). Returns how many bytes the two are.
+positional fn writes_face(h: &Making, k: u32) -> u64 {
   let face = stack(Lists.List(u8))
   let state = stack(Lists.List(u8))
   let _ = Worldmaking.face_of(&h.program, k, &face, &state)
+  return u64(face.count) + u64(state.count)
 }
 
 // Asks for the code of each stage of a shader in the asked modules, which nothing on a processor calls, so the linker
