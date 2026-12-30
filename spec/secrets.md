@@ -177,7 +177,7 @@ code does.
   hands it to a function of another image whose interface calls that place public.
 - A whole number of 256 bits, a fixed-point or a floating-point number is no
   secret. `P384.verify` works on public values and takes a time that depends on them.
-- The bytes of a `Secrets.Secret` are public bytes where `Secrets.reveal` hands
+- The bytes of a `Secrets.Secret` are public bytes where `Secrets.disclosed` hands
   them out. What is held to this page begins where a function takes them as
   `[secret u8]`: `Hmac`, `Aes.begin`, the hashes
   for secret bytes and `Base64.encode_secret`.

@@ -33,7 +33,7 @@ const delete = 127
 
 // The signature of [text] under [key], both in Base64. What lies in the memory of the job is wiped with it.
 positional fn mac(j: &Jobs.Job, key: Secrets.Secret, text: [u8]) -> Secrets.Secret {
-  let own = Base64.decode(text = Secrets.reveal(key), to = &j.room.zeros(key.count), form = .plain) else ""
+  let own = Base64.decode(text = Secrets.disclosed(key), to = &j.room.zeros(key.count), form = .plain) else ""
   if own == "" { return Secrets.Secret() }
   let made = stack([u8; Hmac.mac_bytes])
   Hmac.mac_revealed(own, text, &made)
@@ -63,7 +63,7 @@ export positional fn sas(
 ) -> bool {
   j.clear()
   to = Credentials.Credential()
-  let r = stack(Texts.Cursor(rest = Secrets.reveal(signature)))
+  let r = stack(Texts.Cursor(rest = Secrets.disclosed(signature)))
   let _ = r.consume_prefix("?")
   if not is_signature(r.rest) {
     return j.fail(.wrong, ["a link: behind its `?` there have to be a `sig` and nothing foreign"])
@@ -135,7 +135,7 @@ fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u
   let handed = &view_from_pointer(&[Handed], own, 1)[0]
   let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
   let url = asked.message.url
-  let text = Secrets.reveal(handed.signature)
+  let text = Secrets.disclosed(handed.signature)
   // A second try finds it there already. Elsewhere in the address it would be the name of something.
   if not Texts.ends_with(text = url, end = text) {
     asked.message.url = j.room.joined([url, if Texts.find(text = url, part = "?") == none then "?" else "&", text])
@@ -151,7 +151,7 @@ fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u
       grant = grant,
     )
   }
-  let token = j.room.joined(["Bearer ", Secrets.reveal(Credentials.grant_at(grant)[0].value)])
+  let token = j.room.joined(["Bearer ", Secrets.disclosed(Credentials.grant_at(grant)[0].value)])
   Credentials.put_header(&j, &asked, "Authorization", token)
   if j.room.short { let _ = j.short() return 0 }
   return 1
@@ -160,7 +160,7 @@ fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u
 /// Whether [who] is a link whose end is over by the clock of [j]. The service says so in words that nobody knows.
 export positional fn is_over(j: &Jobs.Job, who: &Credentials.Credential) -> bool {
   if who.applies != u64(address(apply_signature)) { return false }
-  let signature = Secrets.reveal(view_from_pointer(&[Handed], ptr(who.own), 1)[0].signature)
+  let signature = Secrets.disclosed(view_from_pointer(&[Handed], ptr(who.own), 1)[0].signature)
   let end = Urls.value_of(pairs = signature, name = "se") else { return false }
   let text = Urls.decode(text = end, form = false, to = &j.room.zeros(length(end))) else { return false }
   return j.now() >= (Dates.read_rfc3339(text = text) else greatest(u64))
@@ -406,7 +406,7 @@ export positional fn sign(j: &Jobs.Job, at: &Place, t: &Terms, d: &DelegationKey
   put(&j, &all, "rsce", t.content_encoding)
   put(&j, &all, "rscl", t.content_language)
   put(&j, &all, "rsct", t.content_type)
-  put(&j, &all, "sig", Secrets.reveal(signature))
+  put(&j, &all, "sig", Secrets.disclosed(signature))
   if j.room.short {
     let _ = j.short()
     return Secrets.Secret()

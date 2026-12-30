@@ -641,18 +641,6 @@ workload(n: u32 in 32..=64) {
   let _ = equal_secret(a = stack([secret u8; 64])[0..n], b = stack([secret u8; 64])[0..n])
 }
 
-/// Returns what [equal_secret] does as an answer that all may know: `reveal(a == b)`. It is for a tag that somebody
-/// sent, who is told whether it was the right one, and takes public bytes too. It is here for [Secrets.same], whose
-/// module has a `reveal` of its own and so cannot say that; everybody else writes `reveal(a == b)`.
-export fn equal_revealed(a: [secret u8], b: [secret u8]) -> bool { return reveal(equal_secret(a = a, b = b)) }
-
-property(a: [u8], b: [u8]) { equal_revealed(a = a, b = b) == (a == b) and equal_revealed(a = a, b = a) }
-
-// A tag of 32 bytes, and one of 64.
-workload(n: u32 in 32..=64) {
-  let _ = equal_revealed(a = stack([secret u8; 64])[0..n], b = stack([secret u8; 64])[0..n])
-}
-
 /// Returns `true` if [a] comes before [b] by the first byte in which they differ, or because it ends there. That is the
 /// order of numbers of one length with the first digit first, and in UTF-8 that of the code points. It is no order of
 /// words. It looks at 64 bytes a turn up to the first that differ.

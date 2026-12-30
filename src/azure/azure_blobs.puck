@@ -735,7 +735,7 @@ positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> 
   ))
   let pairs = BlobLinks.sign(&j, &at, &t, &d)
   if not Secrets.is_there(pairs) { return Secrets.Secret() }
-  let url = address_of(&j, &s, t.name, Secrets.reveal(pairs))
+  let url = address_of(&j, &s, t.name, Secrets.disclosed(pairs))
   if j.room.short {
     let _ = j.short()
     return Secrets.Secret()
@@ -783,7 +783,7 @@ positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &Bl
     kept.value = Secrets.lying(q.response.body)
   }
   let answer = stack(Xml.Document)
-  let is_read = answer.read(Secrets.reveal(kept.value), &j.room)
+  let is_read = answer.read(Secrets.disclosed(kept.value), &j.room)
   d = BlobLinks.DelegationKey(
     object = answer.text_of(0, "SignedOid"),
     tenant = answer.text_of(0, "SignedTid"),
@@ -825,7 +825,7 @@ export positional fn open_link(
 ) -> [u8]? {
   j.clear()
   to = Storage.Box()
-  let r = stack(Texts.Cursor(rest = Secrets.reveal(link)))
+  let r = stack(Texts.Cursor(rest = Secrets.disclosed(link)))
   let place = r.read_part('?')
   let url = stack(Urls.Url)
   if not Urls.read(text = place, to = &url) or url.fragment != "" {

@@ -191,14 +191,14 @@ positional fn call(
       let now = tenant_in(&j, &response, domain)
       if now == "" { return false }
       // The vault wants what it got, so it is not the tenant that it turned down.
-      if turn > 0 and now == Secrets.reveal(tenant.value) { break }
+      if turn > 0 and now == Secrets.disclosed(tenant.value) { break }
       tenant = Admissions.Grant(value = Secrets.lying(now))
       Credentials.remember(&j, name, &tenant, false)
     }
     let want = stack(Credentials.Want(
       scope = j.room.joined(["https://", domain, "/.default"]),
       origin = own,
-      tenant = Secrets.reveal(tenant.value),
+      tenant = Secrets.disclosed(tenant.value),
     ))
     let request = stack(HttpRequests.Request(
       message = Http.Request(method = method, url = url, body = body),
@@ -260,7 +260,7 @@ export positional fn put(
   // A vault takes one, but [get] could not tell it from none.
   if not Secrets.is_there(value) { return j.fail(.wrong, ["writing a secret: the value is empty"]) }
   let body: [u8] = JsonRooms.text_of(
-    value = Written(value = Secrets.reveal(value), content_type = content_type),
+    value = Written(value = Secrets.disclosed(value), content_type = content_type),
     indent = 0,
     more = &j.room,
   ) else {

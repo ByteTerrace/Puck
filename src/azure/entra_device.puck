@@ -113,7 +113,7 @@ positional fn poll(
     Surroundings.sleep(u32(pause))
     let form = stack(Lists.List(u8))
     EntraTokens.put(&j, &form, "grant_type", "urn:ietf:params:oauth:grant-type:device_code")
-    EntraTokens.put(&j, &form, "device_code", Secrets.reveal(code))
+    EntraTokens.put(&j, &form, "device_code", Secrets.disclosed(code))
     j.clear()
     // The scopes and claims went with the first request.
     if EntraTokens.ask_at_most(&j, &s, &want, &form, "", "", 1, &to) { return true }
