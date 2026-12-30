@@ -1375,7 +1375,7 @@ example {
 
 // ---- What a reader of the message gets
 
-// How deep a message says where something stands.
+// How many levels of a JSON Pointer are gathered in one walk of the text. A deeper value takes more walks.
 const most_named: u32 = 32
 
 // One list or object around a place: how many commas are behind it, and where the name of the member begins.
@@ -1397,7 +1397,7 @@ export positional fn message(r: &Reader, to: &[u8]) -> [u8] {
   let start = w.used
   // One that is not there, or twice, is said of the object.
   let is_of_object = r.fault == .missing or r.fault == .unknown or r.fault == .repeated
-  write_path(r.text, at, is_of_object, &w)
+  write_path(&r, at, is_of_object, &w)
   if w.used != start { w.write(": ") }
   let is_typed = r.fault == .kind or r.fault == .outside
   let is_named = is_typed or r.fault == .missing or r.fault == .unknown or r.fault == .repeated
@@ -1405,7 +1405,7 @@ export positional fn message(r: &Reader, to: &[u8]) -> [u8] {
     w.write("The members ")
     if r.name != "" {
       w.write("of `")
-      w.write(r.name)
+      write_shown(&w, r.name)
       w.write("` ")
     }
   }
@@ -1414,7 +1414,7 @@ export positional fn message(r: &Reader, to: &[u8]) -> [u8] {
       w.write("This")
     } else {
       w.write("`")
-      w.write(r.name)
+      write_shown(&w, r.name)
       w.write("`")
     }
     w.write(" ")
@@ -1425,8 +1425,17 @@ export positional fn message(r: &Reader, to: &[u8]) -> [u8] {
     let there = r.text[at..end_of(r.text, at)] else ""
     if there != "" {
       w.write(", and this is ")
-      w.write(if there == "[" then "a list" else if there == "{" then "an object" else there[0..min(length(there), 40)])
-      if length(there) > 40 { w.write("...") }
+      // No character is cut in two. One has three bytes behind its first at most.
+      var shown = min(length(there), 40)
+      for _ in 0..3 { if shown > 0 and Utf8.is_tail(there[shown] else 0) { shown -= 1 } }
+      if there == "[" {
+        w.write("a list")
+      } else if there == "{" {
+        w.write("an object")
+      } else {
+        write_shown(&w, there[0..shown])
+      }
+      if shown < length(there) { w.write("...") }
     }
     return w.shortened()
   }
@@ -1462,40 +1471,126 @@ positional fn end_of(text: [u8], at: u64) -> u64 where result >= at {
           else length(rest))
 }
 
-// Writes the JSON Pointer to the value that has the byte [at] in [text], or to the object [around] that.
-positional fn write_path(text: [u8], at: u64, around: bool, w: &Texts.Writer) {
+// Writes the JSON Pointer to the value that has the byte [at] in the text of [r], or to the object [around] that.
+positional fn write_path(r: &Reader, at: u64, around: bool, w: &Texts.Writer) {
+  var from: u32 = 0
+  while write_levels(&r, at, around, from, &w) bound deepest / most_named + 2 { from += most_named }
+}
+
+// Writes the parts of the pointer for the levels from [from] on, as far as one walk gathers them, and returns whether
+// there are more.
+positional fn write_levels(r: &Reader, at: u64, around: bool, from: u32, w: &Texts.Writer) -> bool {
+  let text = r.text
   let open = stack([Around; most_named])
   var deep: u32 = 0
-  var here: u64 = 0
+  var here = past_blanks(&r, 0)
   while here < at bound Views.most {
     let c = text[here] else { break }
-    let top = &open[(sat(deep - 1)) % most_named]
+    // The innermost one that is open, if this walk gathers it.
+    let is_kept = deep > from and deep - from <= most_named
+    let top = if is_kept then deep - from - 1 else 0
     if c == '"' {
       let end = text_end(text, here + 1)
       if end >= at { break }
-      if (text[blanks_end(text, end + 1)] else 0) == ':' { top.name = here }
+      if (text[past_blanks(&r, end + 1)] else 0) == ':' and is_kept {
+        if let own = &open[top % most_named] { own.name = here }
+      }
       here = end
     } else if c == '{' or c == '[' {
-      deep = deep + 1
-      if let own = &open[deep - 1] { own = Around(is_object = c == '{') }
+      if deep >= from and deep - from < most_named {
+        if let own = &open[(deep - from) % most_named] { own = Around(is_object = c == '{') }
+      }
+      deep += 1
     } else if c == '}' or c == ']' {
       deep = sat(deep - 1)
-    } else if c == ',' {
-      top.nth = sat(top.nth + 1)
-      top.name = 0
+    } else if c == ',' and is_kept {
+      if let own = &open[top % most_named] {
+        own.nth = sat(own.nth + 1)
+        own.name = 0
+      }
     }
-    here = max(here + 1, 1)
+    here = past_blanks(&r, here + 1)
   }
-  for k in 0..min(deep, most_named) {
+  if deep <= from { return false }
+  for k in 0..min(deep - from, most_named) {
     let own = open[k]
-    if own.is_object and (own.name == 0 or (around and k + 1 == deep)) { break }
+    if own.is_object and (own.name == 0 or (around and from + k + 1 == deep)) { return false }
     // Of a list that ends or an object the place says all.
     w.write("/")
     if own.is_object {
-      let name = text[own.name + 1..text_end(text, own.name + 1)] else ""
-      for c in name { if c == '~' { w.write("~0") } else if c == '/' { w.write("~1") } else { w.write([c]) } }
+      write_part(&w, text[own.name + 1..text_end(text, own.name + 1)] else "")
     } else {
       w.write_number(own.nth)
+    }
+  }
+  return deep - from > most_named
+}
+
+// Writes the name that [raw] says, a text as it stands between its quotes, as a part of a JSON Pointer.
+positional fn write_part(w: &Texts.Writer, raw: [u8]) {
+  let r = stack(Reader(text = raw, allows = .halves))
+  var at: u64 = 0
+  while at < length(raw) bound Views.most {
+    var piece: [u8] = raw[at..]
+    var next = length(raw)
+    let bytes = stack([u8; 4])
+    if raw[at] == '\\' {
+      let one = r.escape(at)
+      // One that means nothing is shown as it stands.
+      if one.end > at {
+        let encoded = Utf8.encode(scalar = one.scalar)
+        store(u32, bytes, encoded.bytes)
+        piece = bytes[0..encoded.length]
+        next = one.end
+      } else {
+        piece = raw[at..at + 1] else ""
+        next = at + 1
+      }
+    } else if let more = first_position(for c in raw[at..] where c == '\\') {
+      piece = raw[at..at + more] else ""
+      next = at + more
+    }
+    var from: u64 = 0
+    for i in 0..length(piece) {
+      let c = piece[i]
+      if c != '~' and c != '/' { continue }
+      write_shown(&w, piece[from..i] else "")
+      w.write(if c == '~' then "~0" else "~1")
+      from = i + 1
+    }
+    write_shown(&w, piece[from..] else "")
+    at = max(next, at + 1)
+  }
+}
+
+// Writes [text] of a stranger into one line: a control character as JSON writes it, and U+FFFD for a byte that is no
+// UTF-8.
+positional fn write_shown(w: &Texts.Writer, text: [u8]) {
+  var rest = text
+  while length(rest) > 0 bound Views.most {
+    let wrong = Utf8.fault(bytes = rest) else {
+      write_visible(&w, rest)
+      return
+    }
+    write_visible(&w, rest[0..wrong] else "")
+    w.write("\u{FFFD}")
+    rest = rest[u64(wrong) + 1..] else ""
+  }
+}
+
+positional fn write_visible(w: &Texts.Writer, text: [u8]) {
+  for c in text {
+    if c >= ' ' and c != 127 {
+      w.write([c])
+    } else if c == '\n' {
+      w.write("\\n")
+    } else if c == '\r' {
+      w.write("\\r")
+    } else if c == '\t' {
+      w.write("\\t")
+    } else {
+      w.write("\\u00")
+      w.write(Texts.hexadecimal(value = c, least = 2, capitals = false, to = stack([u8; Texts.longest_number])))
     }
   }
 }
