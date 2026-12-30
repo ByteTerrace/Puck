@@ -256,6 +256,53 @@ example {
   not plain.passes and not plain.upper and not plain.web and not plain.reads
 }
 
+// Every pair of options in six checks. The ARM64 reader runs once even with both x86 ISAs.
+// Check the actual list, including absent ways and duplicates, before checking each way's options.
+example {
+  let levels = stack([3u8, 2, 2, 2, 2])
+  let plan = stack([u8; 6 * length(levels)])
+  Designs.cover(levels = levels, out = plan, steps = 10000) == 6
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let ways = stack(Lists.List(Way))
+  for r in 0..6 {
+    let i = r * length(levels)
+    let isa = plan[i]
+    let asked = Tries(
+      passes = plan[i + 1] != 0,
+      upper = isa != 0,
+      both = isa == 2,
+      web = plan[i + 2] != 0,
+      scribbles = plan[i + 4] != 0,
+      reads = plan[i + 3] != 0,
+    )
+    ways.clear()
+    ways_of(&room, asked, &ways)
+    not room.short and ways.get(0) == Way.usual
+    let all = ways.used()
+    count(for w in all where w == .usual) == 1
+    count(for w in all where w == .written) == bit(asked.passes)
+    count(for w in all where w == .web) == bit(asked.web)
+    count(for w in all where w == .reads) == bit(asked.reads)
+    count(for w in all where w == .usual_upper) == bit(asked.both)
+    count(for w in all where w == .written_upper) == bit(asked.both and asked.passes)
+    count(for w in all where w == .web_upper) == bit(asked.both and asked.web)
+    for w in all {
+      let t = tries_of(asked, w)
+      let second = w == .usual_upper or w == .written_upper or w == .web_upper
+      w != .plain and not t.both
+      t.upper == (second or (isa == 1 and w != .reads))
+      t.web == (w == .web or w == .web_upper)
+      t.reads == (w == .reads)
+      t.written == (w == .written or w == .written_upper)
+      t.passes == (asked.passes and not t.written)
+      t.scribbles == (asked.scribbles and not t.written and not t.reads)
+    }
+  }
+}
+
 // So many instructions of a block run one at a time. The system takes some µs to stop behind each.
 const most_stepped: u64 = 20000
 

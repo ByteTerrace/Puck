@@ -88,6 +88,13 @@ To check it, give `check` the same paths, and `src/system/*.puck` with
 
 ## Try the kinds themselves
 
+For a fixed batch checked with `--puckc`, the find rate counts programs with unexpected outcomes.
+Several programs can expose the same fault. The [95% interval](../../src/std/maths/binomial.puck)
+estimates finds per million draws of this kind if draws are independent and the compiler stays the same.
+Choose the batch size before looking at the results. Replaying the seed adds no evidence.
+The report omits the interval for `--only`, empty batches, incomplete individual checks and failures
+that occur only in the batch.
+
 A kind that finds nothing may only be blind. Plant a mistake in a copy of the
 compiler, build that copy, and see that the kind finds it. If it does not, either
 the kind cannot reach the place and needs a wider draw, or no program can see the
