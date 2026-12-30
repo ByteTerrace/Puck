@@ -127,14 +127,38 @@ export fn read_day(text: [u8]) -> Dates.Date? {
   return if length(text) == longest_day then read_front(text) else none
 }
 
-// The time `12:36:00` at [at] of [text]. A leap second counts as the one before it.
-positional fn read_time(text: [u8], at: u64 in 0..=17) -> u32 in 0..86400? {
+// Keep the extra second apart until we know the day and time in UTC.
+struct Clock { seconds: u32 in 0..TimesOfDay.seconds_of_day leap: bool }
+
+// The dates in the IERS table Leap_Second.dat are the following midnights.
+// Add each new announcement here. A deletion would also rule out 23:59:59 on that day.
+positional fn checked_leap(at: Instants.Instant, leap: bool) -> Instants.Instant? {
+  if not leap { return at }
+  if at.utc_time().second != TimesOfDay.seconds_of_day - 1 { return none }
+  let p = at.utc_date().parts()
+  if p.month == 6 and p.day == 30 {
+    for year in stack([1972u32, 1981, 1982, 1983, 1985, 1992, 1993, 1994, 1997, 2012, 2015]) {
+      if year == p.year { return at }
+    }
+  }
+  if p.month == 12 and p.day == 31 {
+    if p.year >= 1972 and p.year <= 1979 { return at }
+    for year in stack([1987u32, 1989, 1990, 1995, 1998, 2005, 2008, 2016]) {
+      if year == p.year { return at }
+    }
+  }
+  return none
+}
+
+// The time at [at] in [text], counting a leap second as the preceding second.
+positional fn read_time(text: [u8], at: u64 in 0..=17) -> Clock? {
   let hour = digits(text, at, 2) else { return none }
   let minute = digits(text, at + 3, 2) else { return none }
   let second = digits(text, at + 6, 2) else { return none }
   if (text[at + 2] else 0) != ':' or (text[at + 5] else 0) != ':' { return none }
   if hour > 23 or minute > 59 or second > 60 { return none }
-  return hour * 3600 + minute * 60 + min(second, 59)
+  let time = TimesOfDay.time_of_day(hour = hour, minute = minute, second = min(second, 59), nanosecond = 0)
+  return Clock(seconds = time.second, leap = second == 60)
 }
 
 // The nanoseconds that the [digits] behind the point stand for.
@@ -150,18 +174,19 @@ export fn read_rfc3339(text: [u8]) -> Instants.Instant? {
   let date = read_front(text) else { return none }
   let between = text[10] else { return none }
   if between != 'T' and between != 't' and between != ' ' { return none }
-  let seconds = read_time(text, 11) else { return none }
+  let clock = read_time(text, 11) else { return none }
   var rest = text[19..] else { return none }
   var part: u32 in 0..1000000000 = 0
   if (rest[0] else 0) == '.' {
     let behind = rest[1..] else { return none }
     let count = first_position(for c in behind where not Texts.is_digit(c = c)) else length(behind)
     if count == 0 { return none }
-    part = part_of_second(behind[0..count] else "")
-    rest = behind[count..] else ""
+    let fraction = behind[0..count] else { return none }
+    part = part_of_second(fraction)
+    rest = behind[count..] else { return none }
   }
-  let there = Instants.at_utc(date, TimesOfDay.TimeOfDay(second = seconds, nanosecond = part))
-  if rest == "" or rest == "Z" or rest == "z" { return there }
+  let there = Instants.at_utc(date, TimesOfDay.TimeOfDay(second = clock.seconds, nanosecond = part))
+  if rest == "" or rest == "Z" or rest == "z" { return checked_leap(there, clock.leap) }
   let sign = rest[0] else { return none }
   if sign != '+' and sign != '-' { return none }
   let at_minutes: u64 = if (rest[3] else 0) == ':' then 4 else 3
@@ -169,7 +194,17 @@ export fn read_rfc3339(text: [u8]) -> Instants.Instant? {
   let minutes = digits(rest, at_minutes, 2) else { return none }
   if length(rest) != at_minutes + 2 or hours > 23 or minutes > 59 { return none }
   let off = Durations.minutes(hours * 60 + minutes)
-  return if sign == '+' then there.minus(off) else there.plus(off)
+  let utc = (if sign == '+' then there.minus(off) else there.plus(off)) else { return none }
+  return checked_leap(utc, clock.leap)
+}
+
+example {
+  read_rfc3339(text = "2016-12-31T12:59:60Z") == none
+  read_rfc3339(text = "2017-12-31T23:59:60Z") == none
+  read_rfc3339(text = "2017-01-01T00:59:60.25+01:00") == Instants.from_unix_nanoseconds(1483228799250000000)
+  read_rfc3339(text = "1990-12-31T15:59:60-08:00") == read_rfc3339(text = "1990-12-31T23:59:59Z")
+  read_http(text = "Sat, 31 Dec 2016 23:59:60 GMT") == Instants.from_unix(1483228799)
+  read_http(text = "Sat, 31 Dec 2016 23:58:60 GMT") == none
 }
 
 /// Reads the date of HTTP in the one form that senders make (RFC 9110, IMF-fixdate). The name of the day is not held
@@ -181,9 +216,9 @@ export fn read_http(text: [u8]) -> Instants.Instant? {
   let day = digits(rest, 0, 2) else { return none }
   let month = first(for i in 0..12 where month_names[3 * i..3 * i + 3] == rest[3..6] { i + 1 }) else { return none }
   let year = digits(rest, 7, 4) else { return none }
-  let seconds = read_time(rest, 12) else { return none }
+  let clock = read_time(rest, 12) else { return none }
   let date = read_parts(year, month, day) else { return none }
-  return Instants.at_utc(date, TimesOfDay.TimeOfDay(second = seconds))
+  return checked_leap(Instants.at_utc(date, TimesOfDay.TimeOfDay(second = clock.seconds)), clock.leap)
 }
 
 property(number: u32 in 1..=3652059, time: TimesOfDay.TimeOfDay) {
