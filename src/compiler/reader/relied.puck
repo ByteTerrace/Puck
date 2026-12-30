@@ -21,4 +21,4 @@ export const source: [u8] = "Source"
 export const json_codecs: [u8] = "JsonCodecs"
 
 /// The modules through which a program asks for that code. One that names one of them has [json_codecs] read too.
-export const json_faces: [[u8]] = ["Json", "JsonRooms", "JsonSupplies"]
+export const json_faces: [[u8]] = ["Json", "JsonSupplies"]

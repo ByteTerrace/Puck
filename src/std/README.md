@@ -83,7 +83,7 @@ Which of two neighbours to take:
   columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
   values is what the text has to keep to. Its `look` takes a few things out of a long document without the rest.
-  [JsonRooms](text/jsonrooms.puck) does the same with a supply, for lists and maps of any length, and takes a document that
+  [JsonSupplies](text/jsonsupplies.puck) does the same with a supply, for lists and maps of any length, and takes a document that
   arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.

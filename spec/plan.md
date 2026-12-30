@@ -120,7 +120,7 @@ a part of the world all the same: the state holds how far it is, and a state fro
   to several, each module counts that declares a type which was met. No function that is called is left out: whoever
   composes a world holds that against the code of its roots, and makes no plan where one is missing.
 - `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
-  `write_json` of the types and to all functions of `Json` and `JsonRooms`, which the language calls.
+  `write_json` of the types and to all functions of `Json` and `JsonSupplies`, which the language calls.
 - A constant counts with all that its code names, also in a `raw` module that
   [only the compiler runs](lang.md#what-makes-a-constant). An edit there makes another world, whether or not it changes
   the value.

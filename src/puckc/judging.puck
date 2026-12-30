@@ -17,7 +17,7 @@ import Checkouts
 import Columns
 import Excerpts
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import IdMaps
 import Interners
@@ -156,7 +156,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, r: &Json.Reader, side: u32 
   r.allows = .unknown_names
   while not r.is_done() bound Views.most {
     let line = stack(Line)
-    if not JsonRooms.read_next_in(r = &r, to = &line, more = &room) { return false }
+    if not JsonSupplies.read_next_in(r = &r, to = &line, more = &room) { return false }
     if let one = line.sides[0] {
       w.is_rows = true
       if line.unit != "" { w.unit = room.copy(line.unit) }
@@ -355,7 +355,7 @@ positional fn say_json(p: &Excerpts.Page, w: &Work, all: [Question]) {
       chance = one.chance,
       verdict = words_of[u8(one.verdict)],
     )
-    p.write(JsonRooms.text_of(value = made, indent = 0, more = &p.room) else "")
+    p.write(JsonSupplies.text_of(value = made, indent = 0, more = &p.room) else "")
     p.write("\n")
   }
 }

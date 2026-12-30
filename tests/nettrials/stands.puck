@@ -13,7 +13,7 @@ import Base64
 import Http
 import Instants
 import Jobs
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Judges
 import Lists
@@ -177,7 +177,11 @@ struct Refusal { error: [u8] error_description: [u8] }
 export positional fn refuse_grant(t: &Talk, status: u32, code: [u8], why: [u8]) -> bool {
   let j = &job_of(&t)[0]
   note(&t, why)
-  let body: [u8] = JsonRooms.text_of(value = Refusal(error = code, error_description = why), indent = 0, more = &j.room)
+  let body: [u8] = JsonSupplies.text_of(
+    value = Refusal(error = code, error_description = why),
+    indent = 0,
+    more = &j.room,
+  )
       else ""
   return answer(&t, status, "application/json", body)
 }
@@ -274,7 +278,7 @@ export positional fn issue(t: &Talk, ticket: &Ticket) -> [u8] {
   let j = &job_of(&t)[0]
   let s = &stand_of(&t)[0]
   let at = unix_now(&t)
-  let claims: [u8] = JsonRooms.text_of(
+  let claims: [u8] = JsonSupplies.text_of(
     value = Claims(
       aud = ticket.audience,
       sub = ticket.subject,

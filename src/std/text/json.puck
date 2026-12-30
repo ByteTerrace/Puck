@@ -18,7 +18,7 @@
 ///
 /// Of a long document of which a few things are of interest, `look` asks for these alone and passes by the rest. What
 /// has a shape that nobody knows before is a tree (JsonTrees), and what needs memory of its own is read with a supply
-/// (JsonRooms).
+/// (JsonSupplies).
 ///
 /// A text comes from a stranger. So a document is strict by default ([Allows]), values stand in each other at most
 /// [Reader.most_deep] deep, and nothing here calls itself or reads past the end of a text. All of it works with bytes
@@ -165,7 +165,7 @@ export struct Reader without == {
   buffer: &[u8] = []
   used: u64 = 0               /// How many bytes of [buffer] are taken.
   /// Room to compare the names of objects, two words for each name and for each object that is open at once. While it
-  /// is empty that can be [most_names] of them. JsonRooms gives as much as it takes.
+  /// is empty that can be [most_names] of them. JsonSupplies gives as much as it takes.
   names: &[u64] = []
   deep: u32 = 0               /// How many lists and objects are open at [at].
   fault: Fault = .none        /// What is wrong, if something is,
@@ -1714,12 +1714,12 @@ export struct Writer without == {
   is_canonical: bool = false    /// Whether numbers are written as RFC 8785 asks for it.
   fault: Fault = .none          /// Why something could not be written at all, if so.
   /// Room to compare the names in a [Value] that is written, as [Reader.names] has it. While it is empty that can be
-  /// [most_names] of them at once. JsonRooms gives as much as it takes.
+  /// [most_names] of them at once. JsonSupplies gives as much as it takes.
   names: &[u64] = []
   unroomed: u64 = 0             /// How many bytes the values have whose names had no room.
   /// Room to sort the names of objects for the canonical form, or to find two alike, a place for each name of an object
   /// that the frame has no places for ([most_sorted]). While it has too few, such names are sorted in batches, which
-  /// takes longer the more there are ([next_in_order]). `JsonRooms` gives as much as it takes.
+  /// takes longer the more there are ([next_in_order]). `JsonSupplies` gives as much as it takes.
   order: &[u32] = []
   taken: u64 = 0                /// How many places the objects written so far ask of it.
   is_roomed: bool = false       /// Whether whoever made this writer gives more [order] and writes once more.

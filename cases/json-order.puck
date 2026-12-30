@@ -3,7 +3,7 @@
 module JsonOrder
 import Arenas
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Supplies
 import Texts
@@ -50,7 +50,7 @@ positional fn is_same_both_ways(t: &Tried, count: u32, within: u32) -> bool {
   let w = stack(Json.Writer(to = t.more.zeros(1 << 18), is_canonical = false))
   if not w.write_canonical(value) { return false }
   let plain = w.written() else { return false }
-  let roomed = JsonRooms.canonical_of(value = value, more = &t.more) else { return false }
+  let roomed = JsonSupplies.canonical_of(value = value, more = &t.more) else { return false }
   let all = Json.look(plain).member("of")
   let name = Texts.decimal(count / 2, stack([u8; Texts.longest_number]))
   let inner = all.member(t.more.joined(["k", name])).member("of")
@@ -81,6 +81,6 @@ example {
   let t = stack(Tried)
   open(&t, stack([u8; 1 << 21]))
   let value = drawn(&t.more, 3, 1, 4200, true)
-  JsonRooms.canonical_of(value = value, more = &t.more) == none
-  JsonRooms.text_of(value = value, indent = 0, more = &t.more) == none and not t.more.short
+  JsonSupplies.canonical_of(value = value, more = &t.more) == none
+  JsonSupplies.text_of(value = value, indent = 0, more = &t.more) == none and not t.more.short
 }

@@ -9,7 +9,7 @@ import Commands
 import Consoles
 import Documents
 import Grammar
-import JsonRooms
+import JsonSupplies
 import Lists
 import Shell
 import Sourcing
@@ -81,7 +81,7 @@ export positional fn put(
   }
   let all = stack(Lists.List(World))
   put_worlds(&m.room, &w, standings, family, &all)
-  let text = JsonRooms.text_of(value = all.used(), indent = 0, more = &m.room) else ""
+  let text = JsonSupplies.text_of(value = all.used(), indent = 0, more = &m.room) else ""
   m.room.push_all(&to, text)
   Worldmaking.close(&w)
   return if text == "" then "the system gives no memory" else ""
@@ -171,7 +171,7 @@ export positional fn passes(m: &Shell.Shell, path: [u8], family: [u8]) -> [Shell
 }
 
 positional fn first_sentence(r: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [u8] {
-  return JsonRooms.as_text(Documents.first(Documents.said(&r, &tree, item)), &r)
+  return JsonSupplies.as_text(Documents.first(Documents.said(&r, &tree, item)), &r)
 }
 
 // The header of a function as whoever asks for it sees it: without the state and without the number of the asker, which
@@ -203,7 +203,7 @@ positional fn put_function(r: &Supplies.Supply, unit: Sourcing.Unit, name: [u8],
       let rest = Texts.trimmed(tree.tokens.source[tree.span(given).end..tree.span(block).start] else "")
       if rest != "" { r.push_all(&all, r.joined([" ", one_line(&r, rest)])) }
     }
-    to.form = JsonRooms.as_text(all.used(), &r)
+    to.form = JsonSupplies.as_text(all.used(), &r)
     to.says = first_sentence(&r, &tree, node)
     return
   }
@@ -241,7 +241,7 @@ positional fn put_state(r: &Supplies.Supply, unit: Sourcing.Unit, to: &Part) {
   while one < tree.node(state).next bound greatest(u32) {
     if tree.kind(one) == .Field {
       let form = r.joined([field_name(tree.text_of(one)), type_of(&r, tree.text_of(one))])
-      r.push(&all, Field(form = JsonRooms.as_text(form, &r), says = first_sentence(&r, &tree, one)))
+      r.push(&all, Field(form = JsonSupplies.as_text(form, &r), says = first_sentence(&r, &tree, one)))
     }
     one = max(tree.node(one).next, (one + 1))
   }

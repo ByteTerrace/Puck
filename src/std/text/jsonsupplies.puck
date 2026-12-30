@@ -4,7 +4,7 @@
 ///
 ///     let own = stack(Catalogue(name = "", prices = []))
 ///     let r = stack(Json.Reader(text = text))
-///     if not JsonRooms.read_in(r = &r, to = &own, more = &supply) { return r.message(&line) }
+///     if not JsonSupplies.read_in(r = &r, to = &own, more = &supply) { return r.message(&line) }
 ///
 /// A view gets as many elements as the text has, and lists and maps grow. A text without escapes is shown where it lies
 /// in the document, and one with escapes gets memory. So what is read holds as long as both the document and the supply
@@ -12,7 +12,7 @@
 ///
 /// Memory is a matter of a node. What runs in a world reads with [Json.Reader] alone, into arrays and into lists that
 /// have their room before.
-module JsonRooms
+module JsonSupplies
 import Arenas
 import Growable
 import Json

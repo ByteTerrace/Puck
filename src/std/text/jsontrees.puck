@@ -21,7 +21,7 @@ module JsonTrees
 import Arenas
 import Decimals
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Multipliers
 import SplitMix64
@@ -150,7 +150,7 @@ positional fn go_on(t: &Tree, r: &Json.Reader, at: u64, open: &Lists.List(Open),
 }
 
 positional fn read_name(t: &Tree, r: &Json.Reader, at: u64, open: &Lists.List(Open), more: &Supplies.Supply) -> u64 {
-  let own = JsonRooms.read_text(&r, at, &more)
+  let own = JsonSupplies.read_text(&r, at, &more)
   if own.end == 0 { return 0 }
   let digest = digest_of(own.text)
   let all = open.used()
@@ -192,7 +192,7 @@ positional fn digest_of(name: [u8]) -> u16 {
 positional fn read_single(t: &Tree, r: &Json.Reader, at: u64, more: &Supplies.Supply) -> u64 {
   let c = r.text[at] else 0
   if c == '"' {
-    let own = JsonRooms.read_text(&r, at, &more)
+    let own = JsonSupplies.read_text(&r, at, &more)
     if own.end != 0 { put_text(&t, own, at, 0, &more) }
     return own.end
   }
@@ -927,6 +927,6 @@ example {
   t.read(&stack(Json.Reader(text = half, allows = .halves)), &own.more) and t.text(0) == "a\u{FFFD}!"
   let line = stack(Lists.List(u8))
   own.more.push_all(&line, "{\"id\":")
-  JsonRooms.push_text(&line, "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}", &own.more)
+  JsonSupplies.push_text(&line, "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}", &own.more)
   line.used() == "{\"id\":\"\\u0001\\u0001\\u0001\\u0001\\u0001\\u0001\""
 }

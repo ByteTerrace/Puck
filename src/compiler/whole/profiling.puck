@@ -21,7 +21,7 @@ import Commands
 import Examining
 import Excerpts
 import Integers
-import JsonRooms
+import JsonSupplies
 import Lists
 import Making
 import IdMaps
@@ -923,17 +923,17 @@ positional fn say_json(p: &Excerpts.Page, functions: &Tally, lines: &Tally, room
   for one in functions.ranked(&room) {
     let rest = stack(Texts.Cursor(rest = one.name))
     let made = ToldFunction(threads = rest.read_part('\n'), function = rest.rest, samples = one.count)
-    p.write(JsonRooms.text_of(value = made, indent = 0, more = &room) else "")
+    p.write(JsonSupplies.text_of(value = made, indent = 0, more = &room) else "")
     p.write("\n")
   }
   for one in lines.ranked(&room) {
     let rest = stack(Texts.Cursor(rest = one.name))
     let made = ToldLine(
-      line = JsonRooms.as_text(rest.read_part('\n'), &room),
+      line = JsonSupplies.as_text(rest.read_part('\n'), &room),
       function = rest.rest,
       samples = one.count,
     )
-    p.write(JsonRooms.text_of(value = made, indent = 0, more = &room) else "")
+    p.write(JsonSupplies.text_of(value = made, indent = 0, more = &room) else "")
     p.write("\n")
   }
 }
