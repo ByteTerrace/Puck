@@ -188,7 +188,7 @@ export positional fn retry_after(response: &Response, now: Instants.Instant) -> 
   let text = header(&response, "retry-after")
   if text == "" { return none }
   if let seconds = Texts.parse_u64(text = text) { return sat(seconds * second) }
-  let at = TimeTexts.read_http(text = text) else { return none }
+  let at = TimeTexts.read_http(text = text, now = now) else { return none }
   if at.is_before(now) { return 0 }
   return (at.since(now) else Durations.longest).whole_milliseconds()
 }

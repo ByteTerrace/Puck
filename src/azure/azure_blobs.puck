@@ -411,7 +411,7 @@ positional fn text_after(text: [u8], front: [u8]) -> [u8] {
 // Fills [t] with what the head of an answer says of the blob.
 positional fn describe(j: &Jobs.Job, response: &HttpRequests.Response, t: &Storage.Thing) {
   t.etag = HttpRequests.header(&response, "ETag")
-  t.modified = TimeTexts.read_http(text = HttpRequests.header(&response, "Last-Modified"))
+  t.modified = TimeTexts.read_http(text = HttpRequests.header(&response, "Last-Modified"), now = j.now())
   t.version = HttpRequests.header(&response, "x-ms-version-id")
   let all = stack(Lists.List(Storage.Pair))
   for one in response.headers {
@@ -539,6 +539,7 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let blobs = if is_read and d.name_of(0) == "EnumerationResults" then d.child(0, "Blobs") else Xml.nowhere
   if blobs == Xml.nowhere { return j.fail(.failed, ["listing a container: the answer is no list"]) }
   // Blobs and folders stand among each other in the order of their names.
+  let now = j.now()
   let all = d.nodes.used()
   let end = (all[blobs] else Xml.Node()).end
   var at = blobs + 1
@@ -557,7 +558,7 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
           // A list has the tags without the quotes that a header has.
           etag = if tag == "" or Texts.starts_with(text = tag, front = "\"") then tag
               else j.room.joined(["\"", tag, "\""]),
-          modified = TimeTexts.read_http(text = d.text_of(known, "Last-Modified")),
+          modified = TimeTexts.read_http(text = d.text_of(known, "Last-Modified"), now = now),
           kind = d.text_of(known, "Content-Type"),
           version = d.text_of(at, "VersionId"),
           // An account with a hierarchical namespace lists each folder as a blob without bytes too.
@@ -825,7 +826,7 @@ positional fn delegation(
 // Has the clock of all jobs go by that of the service, which wrote [response], if they are [least] seconds apart or
 // more.
 positional fn learn_clock(j: &Jobs.Job, response: &HttpRequests.Response, least: u32) {
-  let theirs = TimeTexts.read_http(text = HttpRequests.header(&response, "Date")) else { return }
+  let theirs = TimeTexts.read_http(text = HttpRequests.header(&response, "Date"), now = j.now()) else { return }
   j.base_of()[0].learn_clock(theirs, least)
 }
 
