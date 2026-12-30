@@ -100,12 +100,61 @@ export positional fn lane_beside(c: &Writing.Writer, node: u32, type: u32) -> u3
   return if is_whole then c.s.plain(.i32) else Operators.spread(&c, type, 1)
 }
 
-/// Whether [node], a factor of a product of vectors where a [want] is due, is a choice between vectors that are written
-/// there and whose lanes have another type. They keep that, as a name of one does.
+/// Whether [node], a factor of a product of vectors where a [want] is due, is made of a vector that is written there
+/// and whose lanes have another type ([is_made_written]). It keeps that, as what is made of a name does.
 export positional fn is_own_factor(c: &Writing.Writer, op: Core.Op, node: u32, want: u32) -> bool {
-  if op != .multiply or Operators.lanes_of(&c, want) < 2 or not chooses_written(&c, node) { return false }
+  if op != .multiply or Operators.lanes_of(&c, want) < 2 or not is_made_written(&c, node) { return false }
   let type = Calling.hint(&c, node)
   return is_formula_type(&c, type) and Operators.kind_of(&c, type) != Operators.kind_of(&c, want)
+}
+
+// Whether what [node] gives has its lanes from a vector that is written there: the vector itself, or what a sign, an
+// operator, a choice, an `else`, `abs`, `min`, `max`, `clamp`, `sqrt`, `wrap` or `sat` makes of one. Whoever wants such
+// a value of a type hands that down to the lanes, so each of these has to be gone through. A call of a function, a
+// conversion and `sum` say their type themselves.
+positional fn is_made_written(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  var one = Typing.ungrouped(&c.s, node)
+  // Signs and the left operands of a chain of operators are gone along in a loop.
+  while true bound nowhere {
+    if is_vector_node(&c, one) { return true }
+    let kind = c.s.kind(one)
+    if kind == .Conditional or kind == .Instead {
+      let first = if kind == .Instead then 0u32 else 1
+      let is_first = is_made_written(&c, c.s.part(one, first)) else false
+      return is_first or (is_made_written(&c, c.s.part(one, first + 1)) else false)
+    }
+    if kind == .Match {
+      var arm = c.s.after(one, c.s.first(one))
+      while arm != nowhere bound nowhere {
+        let from = Calling.value_of_arm(&c, arm)
+        let is_written = from != nowhere and (is_made_written(&c, from) else false)
+        if is_written { return true }
+        arm = c.s.after(one, arm)
+      }
+      return false
+    }
+    if kind == .Invoke and keeps_lanes(&c, one) {
+      let args = c.s.part(one, 1)
+      return any(for k in 0..c.s.count(args) { is_made_written(&c, c.s.first(c.s.part(args, k))) else false })
+    }
+    if kind == .Binary {
+      let is_written = is_made_written(&c, c.s.part(one, 1)) else false
+      if is_written { return true }
+    } else if kind != .Unary {
+      return false
+    }
+    one = Typing.ungrouped(&c.s, c.s.first(one))
+  }
+  return false
+}
+
+// Whether the call [node] is one of a built-in that gives lanes of the type of those that it takes.
+positional fn keeps_lanes(c: &Writing.Writer, node: u32) -> bool {
+  if c.s.kind(c.s.first(node)) != .Name { return false }
+  let what = c.s.called(c.s.name(c.s.first(node), 0))
+  if what.means != .built_in { return false }
+  let does = Builtins.row(what.at).does
+  return does == .extreme or does == .clamp or does == .absolute or does == .square or does == .wrap or does == .sat
 }
 
 /// Whether [node] is a choice of which each way is a vector that is written there.
