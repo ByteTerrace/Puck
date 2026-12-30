@@ -7,6 +7,7 @@
 module EntraTokens
 import Admissions
 import Credentials
+import Decimals
 import EntraApps
 import EntraTenants
 import Http
@@ -14,6 +15,7 @@ import HttpMessages
 import HttpRequests
 import Instants
 import Jobs
+import Json
 import JsonTrees
 import Jwts
 import Lists
@@ -174,14 +176,28 @@ export positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
   return if code == "temporarily_unavailable" then .busy else other
 }
 
+// Reads a nonnegative count of seconds from a JSON number or string, checking all fractional digits.
+positional fn whole_seconds(d: &JsonTrees.Tree, name: [u8]) -> u64? {
+  let field = d.member(0, name)
+  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+  let number = Decimals.read(text, 0)
+  if number.end == 0 or number.end != length(text) or number.is_negative { return none }
+  if let whole = Json.whole(Json.look(text)) {
+    let seconds: u64 = whole else { return none }
+    return seconds
+  }
+  if any(for c in text { c == 'e' or c == 'E' }) { return none }
+  return Texts.parse_u64(text = Texts.nth_part(text, '.', 0))
+}
+
 // Both intervals start at the same reading, even across a change of second.
 positional fn set_times(now: Instants.Instant, d: &JsonTrees.Tree, to: &Admissions.Grant) -> bool {
-  let life = d.amount_of("expires_in") else { return false }
+  let life = whole_seconds(&d, "expires_in") else { return false }
   if life == 0 { return false }
   let end = now.plus_seconds(life) else { return false }
   to.expires = end
   to.refresh_at = none
-  if let early = d.amount_of("refresh_in") {
+  if let early = whole_seconds(&d, "refresh_in") {
     if early > 0 and early < life { to.refresh_at = now.plus_seconds(early) }
   }
   return true
@@ -201,6 +217,17 @@ example {
   d.read_from("{\"expires_in\":1,\"refresh_in\":1}", &j.room)
   set_times(now, &d, &grant) and grant.refresh_at == none
   d.read_from("{\"expires_in\":0}", &j.room) and not set_times(now, &d, &grant)
+  d.read_from("{\"expires_in\":3.6e3,\"refresh_in\":1.8e3}", &j.room)
+  set_times(now, &d, &grant)
+  grant.expires == Instants.from_unix(3700) and grant.refresh_at == Instants.from_unix(1900)
+  d.read_from("{\"expires_in\":3600e0,\"refresh_in\":\"1800.5\"}", &j.room)
+  set_times(now, &d, &grant)
+  grant.expires == Instants.from_unix(3700) and grant.refresh_at == Instants.from_unix(1900)
+  d.read_from("{\"expires_in\":\"3600.bad\"}", &j.room) and not set_times(now, &d, &grant)
+  d.read_from("{\"expires_in\":\"3600.\"}", &j.room) and not set_times(now, &d, &grant)
+  d.read_from("{\"expires_in\":3600,\"refresh_in\":\"100.bad\"}", &j.room)
+  set_times(now, &d, &grant) and grant.refresh_at == none
+  d.read_from("{\"expires_in\":1.5e-1}", &j.room) and not set_times(now, &d, &grant)
   not j.room.short
 }
 
