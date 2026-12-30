@@ -843,7 +843,7 @@ positional fn look_after(m: &Shell.Shell, w: &Work) -> bool {
   for k in 0..runs_most {
     let r = &w.runs[k]
     if r.is_there and r.asked_to_end != 0 and not is_over(&r) and now - min(r.asked_to_end, now) > end_patience {
-      Os.end_process(process = atomic_add(u32, address(r.process), 0))
+      Os.end_started(started = address(r.process))
     }
   }
   for k in 0..calls_most {
@@ -958,6 +958,13 @@ positional fn look_at_stop(m: &Shell.Shell, w: &Work, c: &Call) {
 
 // ---- The end
 
+// Waits for the end of [r], but not after the clock has [until].
+positional fn wait_until(r: &Run, until: u64) {
+  while not is_over(&r) and Os.now_ns() < until unbounded {
+    let _ = Os.wait_u32(at = address(r.done), expected = 0, timeout = second / 10)
+  }
+}
+
 positional fn end_all(m: &Shell.Shell, w: &Work) {
   for k in 0..runs_most { if w.runs[k].is_there { end_run(&w.runs[k]) } }
   let until = sat(Os.now_ns() + end_patience)
@@ -965,10 +972,13 @@ positional fn end_all(m: &Shell.Shell, w: &Work) {
   for k in 0..runs_most {
     let r = &w.runs[k]
     if not r.is_there { continue }
-    while not is_over(&r) and Os.now_ns() < until unbounded {
-      let _ = Os.wait_u32(at = address(r.done), expected = 0, timeout = second / 10)
+    wait_until(&r, until)
+    if not is_over(&r) {
+      // The thread that starts it ends it if there is no process yet, so this program must not be gone before that.
+      Os.end_started(started = address(r.process))
+      wait_until(&r, sat(Os.now_ns() + end_patience))
     }
-    if is_over(&r) { forget(&m, &r) } else { Os.end_process(process = atomic_add(u32, address(r.process), 0)) }
+    if is_over(&r) { forget(&m, &r) }
   }
   if w.lock != 0 { Os.close(file = w.lock) }
   let _ = m.remove_all(w.folder)
