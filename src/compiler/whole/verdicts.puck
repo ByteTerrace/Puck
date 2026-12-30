@@ -27,13 +27,14 @@
 ///
 /// **What comes from the other side.** One thing that a module learns reaches those that do not name it: how the
 /// members of a struct of another module hang on each other ([Summaries.Lies]), since from then on whoever has such a
-/// struct has to end them in that order. So each source has beside its verdict what it learned of the types of others,
-/// and a verdict holds only among the same ones from outside of the stamp. Hardly any source of the library learns one.
+/// struct has to end them in that order. So what each source learned of the types of others is kept of it, and the key
+/// of a verdict has the stamp and what of that came from outside of it: one source has a verdict for each program that
+/// teaches its types something else, and none takes the place of another. Hardly any source of the library learns one.
 /// Of the compiler every fourth does, and most of that is of types that nearly all others have.
 ///
 /// What an edited source learns is not known before it is read, and nearly always it is what it learned before. So
 /// [decide] takes it to be that ([Learned.before]), and [still_hold] holds the verdicts against what it was: where that
-/// is something else, those that it reaches fall and are checked after all.
+/// is something else, those that it reaches fall and are decided again.
 ///
 /// It costs a digest of each text, one walk over what each leads to, and the walk over the tokens of a text that no
 /// command has seen yet ([SourceFacts]).
@@ -73,6 +74,7 @@ const facts_form: u32 = 2
 const lies_form: u32 = 1
 const before_form: u32 = 1
 const stamp_form: u32 = 3
+const verdict_form: u32 = 1
 
 /// How many blocks of each sort a source has.
 export struct Counts {
@@ -109,6 +111,7 @@ export struct Book {
   trees: &[u64]                  /// the address of its [Files.File] where somebody read it, or 0,
   how: &[How]                    /// what becomes of it,
   counts: &[Counts]              /// the blocks of one that is known,
+  under: &[[u8]]                 /// the key of the verdict that such a one is known by,
   remarks: &[Remarks]            /// what the check remarked on it,
   halves: &[Halves]              /// and which of its blocks did not run both ways, also of one that was just checked,
   along: &[bool]                 /// whether it has to be read along with those that are checked,
@@ -512,6 +515,7 @@ export positional fn open(
   v.trees = m.room.zeros(count)
   v.how = m.room.zeros(count)
   v.counts = m.room.zeros(count)
+  v.under = m.room.zeros(count)
   v.remarks = m.room.zeros(count)
   v.halves = m.room.zeros(count)
   v.along = m.room.zeros(count)
@@ -701,6 +705,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
           if not v.verifies and not v.asks_all {
             how = .known
             v.counts[at] = had.counts else { break }
+            v.under[at] = had.under else { break }
             v.remarks[at] = Remarks(all = had.remarks) else { break }
             if let to = &v.halves[at] { for half in had.halves { m.room.push(&to.all, half) } }
           }
@@ -727,29 +732,85 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
   spread(&m, &v, v.reached)
 }
 
-// The verdict on the source [at], if a check found it right with the same stamp and nothing else has come from
-// outside of [marks] since.
+// The verdict on the source [at], if a check found it right with the same stamp where the same came from outside of
+// [marks]. A source of which it is not known what it learns counts first with what the one before it learned.
 positional fn found(m: &Shell.Shell, v: &Book, at: u32, marks: [bool], taken: [bool]) -> Verdict? {
-  let words = v.results.find(v.stamps[at] else "") else { return none }
-  let had = verdict_of(&m, words) else { return none }
+  let of = v.stamps[at] else { return none }
   for k in 0..count_of(&v) {
     let is_in = marks[k] else false
     if is_in and not (v.lies[k] else Learned()).is_known { return none }
   }
   // What a source with a mistake learned was only a part, or nothing, and a verdict can be of that too.
-  for guesses in stack([false, true]) {
-    let outside = from_outside(&m, &v, marks, taken, guesses)
-    if outside != "" and had.outside == outside { return had }
+  for guesses in stack([true, false]) {
+    let key = verdict_key(&m, of, from_outside(&m, &v, marks, taken, guesses))
+    let words = v.results.find(key) else { continue }
+    var had = verdict_of(&m, words) else { continue }
+    had.under = key
+    return had
   }
   return none
 }
 
-// What stands under a stamp.
+// `Top` was found right in a program where nothing comes from outside of its reach, and in one where `Other` says
+// something of its types. Each is known by its own verdict, whichever was kept last, and stays known only by the one that
+// it was taken by.
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 18]))
+  m.room.open(&m.arena.source)
+  let v = stack(Book)
+  v.results.arena.over(stack([u8; 1 << 16]))
+  v.results.room.open(&v.results.arena.source)
+  v.results.is_open = true
+  v.is_on = true
+  v.keeps = true
+  let sources: &[Assembling.Source] = m.room.zeros(2)
+  let facts: &[SourceFacts.Facts] = m.room.zeros(2)
+  for k in 0..2 {
+    let name: [u8] = if k == 0 then "Top" else "Other"
+    sources[k] = Assembling.Source(path = name, is_asked = true) else { return false }
+    if let one = &facts[k] { one.pages = m.room.copy(stack([SourceFacts.Page(name = name)])) }
+  }
+  v.sources = sources
+  v.facts = facts
+  v.by_code = m.room.zeros(2)
+  v.by_tests = m.room.zeros(2)
+  v.by_links = m.room.zeros(2)
+  v.stamps = m.room.zeros(2)
+  v.under = m.room.zeros(2)
+  v.how = m.room.zeros(2)
+  v.lies = m.room.zeros(2)
+  connect(&m, &v)
+  v.stamps[0] = CacheDigests.digest(&m.room, "a stamp") else { return false }
+  v.how[0] = .known else { return false }
+  let silent = Learned(is_known = true)
+  let says = Learned(is_known = true, all = m.room.copy(stack([Lie(home = v.names.find("Top"), said = "a row")])))
+  v.lies[0] = silent else { return false }
+  let marks = reach(&m, &v, 0)
+  let taken = taken_in(&m, &v)
+  for turn in 0..2u32 {
+    v.lies[1] = (if turn == 0 then silent else says) else { return false }
+    found(&m, &v, 0, marks, taken) == none
+    let key = key_here(&m, &v, v.stamps[0] else "", marks, taken)
+    keeps_verdict(&m, &v, key, Verdict(counts = Counts(examples = turn + 1)))
+  }
+  for turn in 0..2u32 {
+    v.lies[1] = (if turn == 0 then silent else says) else { return false }
+    let had = found(&m, &v, 0, marks, taken) else { return false }
+    had.counts.examples == turn + 1
+    v.under[0] = had.under else { return false }
+    still_hold(&m, &v)
+    v.lies[1] = (if turn == 0 then says else silent) else { return false }
+    not still_hold(&m, &v)
+  }
+}
+
+// What stands under the key of a verdict ([verdict_key]).
 struct Verdict {
   counts: Counts = Counts()
-  outside: [u8] = ""
   remarks: [Remark] = []
   halves: [Examining.Half] = []
+  under: [u8] = ""      /// The key that it was found by. It is not written.
 }
 
 /// A remark on a source, in words and edits of its own ([Sourcing.say]).
@@ -765,7 +826,6 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
   one.counts.hidden = p.word(one.counts.hidden)
   one.counts.twice = p.word(one.counts.twice)
   one.counts.twice_cut = p.word(one.counts.twice_cut)
-  one.outside = p.digest(one.outside)
   let had = one.remarks
   let count = p.word(u32(length(had)))
   let all = stack(Lists.List(Remark))
@@ -968,8 +1028,10 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
   let marks = reach(&m, &v, at)
   let remarks = stack(Lists.List(Remark))
   if is_right { for one in p.told.used() { if one.path == path { m.room.push(&remarks, remark_of(&m, one)) } } }
+  let taken = taken_in(&m, &v)
+  let key = key_here(&m, &v, own, marks, taken)
   if v.verifies {
-    if let words = v.results.find(own) {
+    if let words = v.results.find(key) {
       let had = verdict_of(&m, words) else Verdict()
       if not is_right
           or had.counts != counts
@@ -980,7 +1042,7 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
     }
   }
   if not is_right {
-    v.results.drop(own)
+    v.results.drop(key)
     return
   }
   // The modules that were really looked into have to be among those of the stamp.
@@ -1001,13 +1063,30 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
     ]))
     return
   }
-  let outside = from_outside(&m, &v, marks, taken_in(&m, &v), false)
-  if outside == "" { return }
-  let one = stack(Verdict(counts = counts, outside = outside, remarks = remarks.used(), halves = halves))
+  keeps_verdict(&m, &v, key, Verdict(counts = counts, remarks = remarks.used(), halves = halves))
+}
+
+// The key of the verdict on a source with the stamp [of] in the program of this command, by what this command knows that
+// its sources outside of [marks] learned, or nothing without memory.
+positional fn key_here(m: &Shell.Shell, v: &Book, of: [u8], marks: [bool], taken: [bool]) -> [u8] {
+  return verdict_key(&m, of, from_outside(&m, &v, marks, taken, false))
+}
+
+// The key of the verdict on a source with the stamp [of] where the digest of what came from outside of its reach is
+// [outside] ([from_outside]), or nothing where that is nothing.
+positional fn verdict_key(m: &Shell.Shell, of: [u8], outside: [u8]) -> [u8] {
+  if of == "" or outside == "" { return "" }
+  return key_of(&m.room, verdict_form, "verdict", of, outside)
+}
+
+// Has the store say [one] under [key], where there is one.
+positional fn keeps_verdict(m: &Shell.Shell, v: &Book, key: [u8], one: Verdict) {
+  if key == "" { return }
+  let own = stack(one)
   let q = stack(Pens.Pen)
   q.write(&m.room.from)
-  go(&q, &one, &m.room)
-  if q.is_whole() { puts(&v, own, words_of(&m.room, q.text.used())) }
+  go(&q, &own, &m.room)
+  if q.is_whole() { puts(&v, key, words_of(&m.room, q.text.used())) }
 }
 
 // [one] with its own words and edits alone, out of those of the book of its module.
@@ -1094,8 +1173,8 @@ export positional fn all_halves(m: &Shell.Shell, v: &Book) -> [Examining.Half] {
   return all.used()
 }
 
-/// Whether each source that was known still is after all that this command learned. If not, [decide] says which have to
-/// be checked too, and [Book.fell] which they are.
+/// Whether each source that was known still is, by the same verdict, after all that this command learned. If not,
+/// [decide] says which have to be checked too, and [Book.fell] which they are.
 export positional fn still_hold(m: &Shell.Shell, v: &Book) -> bool {
   if not v.is_on or not v.keeps { return true }
   v.fell.truncate(0)
@@ -1104,7 +1183,11 @@ export positional fn still_hold(m: &Shell.Shell, v: &Book) -> bool {
   for at in 0..count_of(&v) {
     if how_of(&v, at) != .known { continue }
     let is_doubted = v.unsettles and hold
-    if is_doubted or found(&m, &v, at, reach(&m, &v, at), taken) == none {
+    // What was remarked on it, and how many blocks it has, are told from the verdict that [decide] took, so it has to
+    // be the one of this program.
+    var now: [u8] = ""
+    if let had = found(&m, &v, at, reach(&m, &v, at), taken) { now = had.under }
+    if is_doubted or now == "" or now != (v.under[at] else "") {
       hold = false
       m.room.push(&v.fell, at)
     }
