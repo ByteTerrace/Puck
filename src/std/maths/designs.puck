@@ -176,7 +176,7 @@ export fn cover(levels: [u8], out: &[u8], steps: u32) -> u32? {
     if size == 0 or size > most_levels { return none }
     factors[i] = Factor(column = u32(i), levels = size)
   }
-  Sorts.sort(items = factors, room = stack([Factor; most_factors]), less = (a, b) { a.levels > b.levels })
+  Sorts.sort(items = factors, scratch = stack([Factor; most_factors]), less = (a, b) { a.levels > b.levels })
   if factors[0].levels == 2 and factors[n - 1].levels == 2 { return binary(factors, out) }
   let budget = stack(Search)
   budget.remaining = steps
