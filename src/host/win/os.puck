@@ -150,6 +150,20 @@ const wsadata_bytes = 512                        // WSADATA and more
 const pollfd_bytes = 16
 const pollfd_events_at = 8
 const startupinfo_bytes = 104
+const startupinfoex_bytes = 112                  // STARTUPINFOEXW
+const startup_attributes_at = 104                // its lpAttributeList
+const attributes_bytes = 128                     // of room for a list of one attribute, which Windows takes 48 of
+const extended_startupinfo_present: u32 = 0x00080000
+const job_list_attribute = 0x2000D               // PROC_THREAD_ATTRIBUTE_JOB_LIST
+const job_object_limit_breakaway_ok: u32 = 0x800
+const job_object_basic_accounting_information = 1     // of JOBOBJECTINFOCLASS,
+const job_object_extended_limit_information = 9
+const accounting_bytes = 48                      // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+const accounting_user_at = 0                     // its TotalUserTime
+const accounting_kernel_at = 8                   // and TotalKernelTime, both as a FILETIME counts
+const extended_limit_bytes = 144                 // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+const extended_limit_flags_at = 16               // its BasicLimitInformation.LimitFlags
+const peak_process_memory_at = 128               // and PeakProcessMemoryUsed
 const startup_flags_at = 60
 const startup_input_at = 80
 const startup_output_at = 88
@@ -290,6 +304,20 @@ foreign win64 "kernel32.dll" {
   fn SetPriorityClass(process: ptr, class: u32) -> i32
   fn SetThreadPriority(thread: ptr, priority: i32) -> i32
   fn QueryThreadCycleTime(thread: ptr, cycles: ptr) -> i32
+  fn CreateJobObjectW(security: ptr, name: ptr) -> ptr
+  fn SetInformationJobObject(job: ptr, class: i32, information: ptr, size: u32) -> i32
+  fn QueryInformationJobObject(job: ptr, class: i32, information: ptr, size: u32, returned: ptr) -> i32
+  fn InitializeProcThreadAttributeList(list: ptr, count: u32, flags: u32, size: ptr) -> i32
+  fn UpdateProcThreadAttribute(
+    list: ptr,
+    flags: u32,
+    attribute: u64,
+    value: ptr,
+    size: u64,
+    previous: ptr,
+    returned: ptr,
+  ) -> i32
+  fn DeleteProcThreadAttributeList(list: ptr)
 }
 foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
@@ -1420,13 +1448,27 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 /// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
 /// this function returns.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+  return run_program_costed(path = path, arguments = arguments, to = to, started = started, cost = stack(Cost))
+}
+
+/// What a program and those that it started cost, as the system counted it. `none` is what it does not tell.
+export struct Cost {
+  cpu_ns: u64? = none      /// the time of all of them on processors, in their own code and in the system's
+  peak_bytes: u64? = none  /// the most memory that one of them had committed at a time, whether it was touched or not
+}
+
+/// Does what [run_program_told] does, and has [cost] tell what the program cost, also one that faulted or that
+/// [end_process] ended. What it started and left running counts with what it had used when the program ended, and runs
+/// on. What it started apart from itself does not count. A program that did not start leaves `none` in both.
+export fn run_program_costed(path: ptr, arguments: [u8], to: u64, started: ptr, cost: &Cost) -> u32? {
+  cost = Cost()
   if to != 0 and SetHandleInformation(handle = ptr(to), mask = handle_flag_inherit, flags = handle_flag_inherit) == 0 {
     return none
   }
   // UTF-8 command line (first 32 KiB) followed by UTF-16 conversion buffer (64 KiB).
   let line = reserve(bytes = line_bytes)
   if line == null { return none }
-  let code: u32? = run_line(line = line, path = path, arguments = arguments, to = to, started = started)
+  let code: u32? = run_line(line = line, path = path, arguments = arguments, to = to, started = started, cost = &cost)
   release(at = line)
   return code
 }
@@ -1449,13 +1491,12 @@ export fn command_line(line: ptr, path: ptr, arguments: [u8]) -> ptr {
   return wide(line, view_from_pointer(&[u16], line + longest_line, longest_line - 1))
 }
 
-fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr, cost: &Cost) -> u32? {
   let application = stack([u16; path_room])
   let command = command_line(line = line, path = path, arguments = arguments)
   if command == null or path_units(path, application) == 0 { return none }
-  // STARTUPINFOW with STARTF_USESTDHANDLES, then standard input, output and error.
-  let startup = stack(startupinfo_bytes)
-  store(u32, startup, startupinfo_bytes)
+  // STARTUPINFOEXW, whose first part is STARTUPINFOW, with STARTF_USESTDHANDLES, then standard input, output and error.
+  let startup = stack(startupinfoex_bytes)
   store(u32, startup + startup_flags_at, startf_usestdhandles)
   let nothing = if to == 0 then null
       else ptr(opened(path = "NUL", access = generic_read, share = share_all, disposition = open_existing))
@@ -1468,28 +1509,122 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32
   let information = stack(process_information_bytes)
   // Suppress OS crash dialogs so the launcher handles trial crashes and rollbacks silently.
   SetErrorMode(mode = sem_failcriticalerrors | sem_nogpfaulterrorbox)
+  var job = costing_job()
+  var is_begun = job != null
+      and created(application = application, command = command, startup = startup, job = job, information = information)
+  if not is_begun {
+    // Windows can refuse a job, as inside one that limits the windows of its processes. The program runs all the same,
+    // and its cost is not known.
+    if job != null { CloseHandle(handle = job) }
+    job = null
+    is_begun = created(
+      application = application,
+      command = command,
+      startup = startup,
+      job = null,
+      information = information,
+    )
+  }
+  if nothing != null { CloseHandle(handle = nothing) }
+  if not is_begun { return none }
+  let process = load(ptr, information)
+  if started != null { atomic_exchange(u32, started, load(u32, information + process_id_at)) }
+  let is_over = WaitForSingleObject(handle = process, milliseconds = infinite) == wait_object_0
+  let code = stack(8)
+  let told = GetExitCodeProcess(process = process, code = code) != 0
+  if job != null {
+    if is_over { read_cost(job = job, cost = &cost) }
+    // Without a limit that says otherwise, closing the job ends nothing that is in it.
+    CloseHandle(handle = job)
+  }
+  CloseHandle(handle = process)
+  CloseHandle(handle = load(ptr, information + process_thread_at))
+  return if told then load(u32, code) else exit_code_unknown
+}
+
+// A job that counts what the processes in it use, and lets one leave that asks to (`CREATE_BREAKAWAY_FROM_JOB`), or
+// null if Windows gives none.
+fn costing_job() -> ptr {
+  let job = CreateJobObjectW(security = null, name = null)
+  if job == null { return null }
+  let limits = stack(extended_limit_bytes)
+  store(u32, limits + extended_limit_flags_at, job_object_limit_breakaway_ok)
+  if SetInformationJobObject(
+    job = job,
+    class = job_object_extended_limit_information,
+    information = limits,
+    size = extended_limit_bytes,
+  ) != 0 {
+    return job
+  }
+  CloseHandle(handle = job)
+  return null
+}
+
+// Starts the program, born in [job] if that is not null, so that nothing that it starts can be outside. [startup] is a
+// STARTUPINFOEXW but for its size and its list. Returns `false` if Windows does not start it.
+fn created(application: &[u16; path_room], command: ptr, startup: ptr, job: ptr, information: ptr) -> bool {
+  let list = stack(attributes_bytes)
+  let jobs = stack([job])
+  if job != null {
+    let room = stack([u64(attributes_bytes)])
+    if InitializeProcThreadAttributeList(list = list, count = 1, flags = 0, size = address(room)) == 0 { return false }
+    if UpdateProcThreadAttribute(
+      list = list,
+      flags = 0,
+      attribute = job_list_attribute,
+      value = address(jobs),
+      size = size(ptr),
+      previous = null,
+      returned = null,
+    ) == 0 {
+      DeleteProcThreadAttributeList(list = list)
+      return false
+    }
+    store(ptr, startup + startup_attributes_at, list)
+  }
+  store(u32, startup, if job == null then startupinfo_bytes else startupinfoex_bytes)
   let is_begun = CreateProcessW(
     application = address(application),
     command = command,
     process_security = null,
     thread_security = null,
     inherit = 1,
-    flags = 0,
+    flags = if job == null then 0 else extended_startupinfo_present,
     environment = null,
     directory = null,
     startup = startup,
     information = information,
   ) != 0
-  if nothing != null { CloseHandle(handle = nothing) }
-  if not is_begun { return none }
-  let process = load(ptr, information)
-  if started != null { atomic_exchange(u32, started, load(u32, information + process_id_at)) }
-  let _ = WaitForSingleObject(handle = process, milliseconds = infinite)
-  let code = stack(8)
-  let told = GetExitCodeProcess(process = process, code = code) != 0
-  CloseHandle(handle = process)
-  CloseHandle(handle = load(ptr, information + process_thread_at))
-  return if told then load(u32, code) else exit_code_unknown
+  if job != null { DeleteProcThreadAttributeList(list = list) }
+  return is_begun
+}
+
+// Writes to [cost] what [job] has counted, and leaves `none` where Windows does not tell.
+fn read_cost(job: ptr, cost: &Cost) {
+  let times = stack(accounting_bytes)
+  if QueryInformationJobObject(
+    job = job,
+    class = job_object_basic_accounting_information,
+    information = times,
+    size = accounting_bytes,
+    returned = null,
+  ) != 0 {
+    let ticks = sat(load(u64, times + accounting_user_at) + load(u64, times + accounting_kernel_at))
+    cost.cpu_ns = sat(ticks * (ns_per_second / filetime_per_second))
+  }
+  let limits = stack(extended_limit_bytes)
+  if QueryInformationJobObject(
+    job = job,
+    class = job_object_extended_limit_information,
+    information = limits,
+    size = extended_limit_bytes,
+    returned = null,
+  ) != 0 {
+    // A process holds some memory from its start, so 0 is a peak that was not counted.
+    let peak = load(u64, limits + peak_process_memory_at)
+    if peak != 0 { cost.peak_bytes = peak }
+  }
 }
 
 /// How a program that this one starts learns that this one has ended, however it ended ([follow_owner]).

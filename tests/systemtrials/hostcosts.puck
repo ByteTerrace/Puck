@@ -1,0 +1,240 @@
+/// What `Os.run_program_costed` tells of a program, tried on the system that this runs on. The program runs itself for
+/// each case:
+///
+///     puckc link tests/systemtrials/promises.puck tests/systemtrials/hostcosts.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/hostcosts.exe
+///     out/hostcosts.exe out/hostcosts
+///
+/// For Linux it is `src/host/linux` and `--platform linux`. It ends with 0 if all held. It reckons with a machine that
+/// gives each of its programs a processor most of the time.
+raw module HostCosts
+import Console
+import Environment
+import FileSystem
+import Lists
+import Os
+import Program
+import Promises
+import SystemErrors
+import Texts
+
+const mib: u64 = 1 << 20
+const ms: u64 = 1000000
+const page: u64 = 4096
+
+// What the program that does the work holds and how long it works, and the same of the one that starts it.
+const much_mib: u64 = 200
+const much_ms: u64 = 400
+const little_mib: u64 = 120
+const little_ms: u64 = 200
+
+// The most that a program holds beside what it was asked to.
+const spare_mib: u64 = 64
+// By how much the counted time can pass that of the clock: a system counts in steps of up to 16 ms, one for each
+// program.
+const step_ms: u64 = 100
+
+// The exit codes of the parts, each its own.
+const worked: u32 = 7
+const left: u32 = 8
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+
+fn command(start: ptr) -> u32 {
+  let r = stack(Promises.Run)
+  let p = &r.program
+  if not p.open(start, &r.why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &r.why) { return p.end(2) }
+  let first = word(&words, 0)
+  if first == "--work" { return p.end(work(number(&words, 1), number(&words, 2))) }
+  if first == "--parent" { return p.end(parent(&r)) }
+  if first == "--forever" {
+    let _ = work(much_mib, 20000)
+    return p.end(3)
+  }
+  if first == "--leave" { return p.end(leave(&r, word(&words, 1))) }
+  if first == "--late" {
+    Os.sleep_ms(milliseconds = 1500)
+    let _ = FileSystem.write(word(&words, 1), "late", .visible, FileSystem.How(), &r.why)
+    return p.end(0)
+  }
+  if words.count != 1 {
+    Console.write_error("hostcosts <folder>\n")
+    return p.end(2)
+  }
+  if not Promises.begin(&r, first) {
+    Promises.hold(&r, "(the folder is empty)", false)
+    return p.end(1)
+  }
+  try_work(&r)
+  try_children(&r)
+  try_ended(&r)
+  try_left(&r)
+  try_absent(&r)
+  Console.write_number(r.good)
+  Console.write(" held, ")
+  Console.write_number(r.bad)
+  Console.write(" did not.\n")
+  return p.end(if r.bad == 0 then 0 else 1)
+}
+
+positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
+  return (all.used()[at] else Environment.Argument()).text
+}
+
+positional fn number(all: &Lists.List(Environment.Argument), at: u32) -> u64 {
+  return Texts.parse_u64(text = word(&all, at)) else 0
+}
+
+// Holds [held] MiB, each page of them written, and works for [milliseconds] by the clock.
+positional fn work(held: u64, milliseconds: u64) -> u32 {
+  let memory = Os.reserve(bytes = sat(held * mib))
+  if memory == null { return 9 }
+  for i in 0..sat(held * mib) / page bound greatest(u32) { store(u8, memory + i * page, 1) }
+  let until = sat(Os.now_ns() + sat(milliseconds * ms))
+  while Os.now_ns() < until unbounded { }
+  return worked
+}
+
+// This program with a NUL behind it, as the system takes it.
+positional fn own(r: &Promises.Run) -> [u8] {
+  let path = r.program.environment.own_path(&r.program.room, &r.why) else ""
+  return r.program.room.joined([path, "\0"])
+}
+
+// Works a little, and holds that while a program that it starts works much.
+positional fn parent(r: &Promises.Run) -> u32 {
+  if work(little_mib, little_ms) != worked { return 9 }
+  let arguments = r.program.room.joined(["--work\0", "200\0", "400\0"])
+  let code = Os.run_program(path = address(own(&r)), arguments = arguments) else { return 9 }
+  return code
+}
+
+fn print(cost: &Os.Cost) {
+  Console.write("     cpu ")
+  if let ns = cost.cpu_ns { Console.write_number(ns / ms) } else { Console.write("unknown") }
+  Console.write(" ms, peak ")
+  if let bytes = cost.peak_bytes { Console.write_number(bytes / mib) } else { Console.write("unknown") }
+  Console.write(" MiB\n")
+}
+
+// Whether [cost] has at least [least_ms] of processor time, no more than the time since [from] with [step_ms], since
+// one thread at a time is busy, and a peak of at least [held] MiB and at most [spare_mib] more.
+fn is_within(cost: &Os.Cost, from: u64, least_ms: u64, held: u64) -> bool {
+  print(cost = &cost)
+  let cpu = cost.cpu_ns else { return false }
+  let peak = cost.peak_bytes else { return false }
+  return cpu >= sat(least_ms * ms)
+      and cpu <= sat(sat(Os.now_ns() - from) + step_ms * ms)
+      and peak >= sat(held * mib)
+      and peak <= sat(sat(held + spare_mib) * mib)
+}
+
+positional fn try_work(r: &Promises.Run) {
+  let cost = stack(Os.Cost)
+  let from = Os.now_ns()
+  let arguments = r.program.room.joined(["--work\0", "200\0", "400\0"])
+  let code: u32? = Os.run_program_costed(
+    path = address(own(&r)),
+    arguments = arguments,
+    to = 0,
+    started = null,
+    cost = &cost,
+  )
+  Promises.hold(&r, "a program gives its code", code == worked)
+  // Half of the time that it works, since the machine can have other work.
+  let is_right = is_within(cost = &cost, from = from, least_ms = much_ms / 2, held = much_mib)
+  Promises.hold(&r, "its time and its memory are counted", is_right)
+}
+
+positional fn try_children(r: &Promises.Run) {
+  let cost = stack(Os.Cost)
+  let from = Os.now_ns()
+  let code: u32? = Os.run_program_costed(
+    path = address(own(&r)),
+    arguments = "--parent\0",
+    to = 0,
+    started = null,
+    cost = &cost,
+  )
+  Promises.hold(&r, "a program that starts another gives its code", code == worked)
+  // The peak of the two added up is above what `held` allows, and the time of the first alone below `least_ms`.
+  let is_right = is_within(cost = &cost, from = from, least_ms = (much_ms + little_ms) / 2 + 50, held = much_mib)
+  Promises.hold(&r, "their times add up, and the peak is that of the greater one alone", is_right)
+}
+
+struct Child { path: ptr arguments: [u8] process: u32 code: u32 done: u32 cost: Os.Cost }
+
+fn follow(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Child], given, 1)[0]
+  c.code = Os.run_program_costed(
+    path = c.path,
+    arguments = c.arguments,
+    to = 0,
+    started = address(c.process),
+    cost = &c.cost,
+  )
+      else greatest(u32)
+  atomic_exchange(u32, address(c.done), 1)
+  return 0
+}
+
+// Ends a program that would work on, as a caller does at its limit.
+positional fn try_ended(r: &Promises.Run) {
+  let c = stack(Child)
+  c.path = address(own(&r))
+  c.arguments = "--forever\0"
+  let from = Os.now_ns()
+  if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) {
+    Promises.hold(&r, "a thread starts", false)
+    return
+  }
+  while atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 unbounded {
+    Os.sleep_ms(milliseconds = 1)
+  }
+  Os.sleep_ms(milliseconds = 1000)
+  Os.end_process(process = atomic_add(u32, address(c.process), 0))
+  while atomic_add(u32, address(c.done), 0) == 0 unbounded { Os.sleep_ms(milliseconds = 1) }
+  Promises.hold(&r, "a program that was ended did not end by itself", c.code != 3 and c.code != greatest(u32))
+  let is_right = is_within(cost = &c.cost, from = from, least_ms = 300, held = much_mib)
+  Promises.hold(&r, "it is costed all the same", is_right)
+}
+
+// Starts a program that outlives this one, and ends.
+positional fn leave(r: &Promises.Run, file: [u8]) -> u32 {
+  let c = stack(Child)
+  c.path = address(own(&r))
+  c.arguments = r.program.room.joined(["--late\0", file, "\0"])
+  if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) { return 9 }
+  while atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 unbounded {
+    Os.sleep_ms(milliseconds = 1)
+  }
+  return left
+}
+
+positional fn try_left(r: &Promises.Run) {
+  let cost = stack(Os.Cost)
+  let file = Promises.at(&r, "late")
+  let arguments = r.program.room.joined(["--leave\0", file, "\0"])
+  let code: u32? = Os.run_program_costed(
+    path = address(own(&r)),
+    arguments = arguments,
+    to = 0,
+    started = null,
+    cost = &cost,
+  )
+  Promises.hold(&r, "a program that leaves another running gives its code", code == left)
+  print(cost = &cost)
+  Os.sleep_ms(milliseconds = 4000)
+  Promises.hold(&r, "the one that it left ran on to its end", Promises.has(&r, "late", "late"))
+}
+
+positional fn try_absent(r: &Promises.Run) {
+  let cost = stack(Os.Cost)
+  cost.cpu_ns = 1
+  cost.peak_bytes = 1
+  let path = r.program.room.joined([Promises.at(&r, "no-such-program"), "\0"])
+  let code: u32? = Os.run_program_costed(path = address(path), arguments = "", to = 0, started = null, cost = &cost)
+  Promises.hold(&r, "what did not start has no code", code == none)
+  Promises.hold(&r, "and no cost, also none of an earlier one", cost.cpu_ns == none and cost.peak_bytes == none)
+}
