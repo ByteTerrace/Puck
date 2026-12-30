@@ -72,7 +72,7 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 module Values
 
 /// Names a row in an id list.
-export id Value: u32 with IdLists, IdRanges, IdSets
+export id Value: u32 with IdLists
 ```
 
 An [id](lang.md#ids) is a number that names a row. Any module can read `v.number`, compare ids with `==`, hash them

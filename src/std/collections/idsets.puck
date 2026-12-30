@@ -1,6 +1,14 @@
-/// Membership for the ids of an [IdLists.IdList], one bit per id through the last covered. Use `IdMaps.IdMap` for a
-/// value per id. For sparse or unrelated keys use `Sets.Set` for membership or `Maps.Map` for values. A [Lists.List]
-/// takes positions starting at zero. Include `IdSets` behind `with` so [first], [next] and [each] can give back ids.
+/// Dense membership for typed ids, one bit per id through [IdSet.covered], growing from a [Memory.Source] outside saved
+/// state. Call [follow] to match an [IdLists.IdList] or [cover] for another id source such as `Interners.Interner`. Use
+/// `IdMaps.IdMap` for a value per id, `BitSets.Set` for a fixed range of small integers in saved state, or `Sets.Set`
+/// and `Maps.Map` for sparse or unrelated keys. A [Lists.List] takes zero-based positions.
+///
+///     let seen = stack(IdSets.IdSet(Value))
+///     if not seen.follow(list = &values, from = &arena.source) { return none }
+///     let _ = seen.add(made)
+///
+/// Include `IdSets` behind `with` to walk members with [first], [next] or [each]; [add], [remove] and [contains] do not
+/// need it.
 module IdSets
 import Arenas
 import BitWords
@@ -155,6 +163,7 @@ example {
   let low = Member.named(number = 1) else { return false }
   let high = Member.named(number = 64) else { return false }
   a.cover(last = low, from = &arena.source) and b.cover(last = high, from = &arena.source)
+  a.equals(&b) and b.equals(&a)
   a.add(low) == true and b.add(low) == true and a.equals(&b) and b.equals(&a)
   b.add(high) == true and not a.equals(&b) and not b.equals(&a)
 }
@@ -217,31 +226,31 @@ export fn symmetric_difference_with(of: &IdSet(I), other: &IdSet(I)) -> bool whe
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
-  let table = stack(IdLists.IdList(Member, u32))
+  let list = stack(IdLists.IdList(Member, u32))
   let set = stack(IdSet(Member))
-  let first = match table.push(item = 1, from = &arena.source) { made(x) { x } else { return false } }
+  let first = match list.push(item = 1, from = &arena.source) { made(x) { x } else { return false } }
   set.add(first) == none and not set.contains(first) and set.first() == none and set.is_empty()
-  set.follow(list = &table, from = &arena.source) and set.covered == first
+  set.follow(list = &list, from = &arena.source) and set.covered == first
   set.add(first) == true and set.add(first) == false
-  for k in 2..=10 { match table.push(item = k, from = &arena.source) { made { true } else { false } } }
-  let last = table.newest else { return false }
+  for k in 2..=10 { match list.push(item = k, from = &arena.source) { made { true } else { false } } }
+  let last = list.newest else { return false }
   set.add(last) == none and not set.contains(last) and not set.remove(last) and set.count() == 1
   let wider = stack(IdSet(Member))
-  wider.follow(list = &table, from = &arena.source) and wider.add(last) == true
+  wider.follow(list = &list, from = &arena.source) and wider.add(last) == true
   not set.union_with(&wider) and not set.symmetric_difference_with(&wider) and set.count() == 1
   wider.union_with(&set) and wider.first() == first and wider.next(first) == last
   wider.next(last) == none
-  set.follow(list = &table, from = &arena.source) and set.add(last) == true and set.contains(first)
-  // A table of one row again: the last id is past what the set covers, and does not come back with the next rows.
-  table.clear()
-  table.push(item = 1, from = &arena.source) == .made(first)
-  set.follow(list = &table, from = &arena.source) and set.count() == 1 and not set.contains(last)
-  for k in 2..=10 { match table.push(item = k, from = &arena.source) { made { true } else { false } } }
-  set.follow(list = &table, from = &arena.source) and not set.contains(last) and set.count() == 1
+  set.follow(list = &list, from = &arena.source) and set.add(last) == true and set.contains(first)
+  // A list of one row again: the last id is past what the set covers, and does not come back with the next rows.
+  list.clear()
+  list.push(item = 1, from = &arena.source) == .made(first)
+  set.follow(list = &list, from = &arena.source) and set.count() == 1 and not set.contains(last)
+  for k in 2..=10 { match list.push(item = k, from = &arena.source) { made { true } else { false } } }
+  set.follow(list = &list, from = &arena.source) and not set.contains(last) and set.count() == 1
   set.clear()
   set.is_empty() and set.covered == last
-  table.clear()
-  set.follow(list = &table, from = &arena.source) and set.covered == none
+  list.clear()
+  set.follow(list = &list, from = &arena.source) and set.covered == none
   set.free(from = &arena.source)
   set.covered == none and set.add(first) == none
 }

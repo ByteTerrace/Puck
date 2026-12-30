@@ -1,6 +1,13 @@
-/// One extra value for every covered id of an [IdLists.IdList]. Call [follow] after pushing rows to give each new id a
-/// zeroed value. For membership alone use `IdSets.IdSet`. For sparse or unrelated keys use `Maps.Map` for values or
-/// `Sets.Set` for membership. A [Lists.List] takes positions starting at zero.
+/// Dense values keyed by typed ids, one slot for each id through [IdMap.covered], growing from a [Memory.Source]
+/// outside saved state. Call [follow] to match an [IdLists.IdList] or [cover] for another id source such as
+/// `Interners.Interner`; new slots start zeroed. For membership alone use `IdSets.IdSet` (one bit per id). For sparse
+/// or unrelated keys use `Maps.Map` for values or `Sets.Set` for membership. A [Lists.List] takes zero-based positions.
+///
+///     let notes = stack(IdMaps.IdMap(Value, Note))
+///     if not notes.follow(list = &values, from = &arena.source) { return none }
+///     let _ = notes.set(id = made, item = note)
+///
+/// `IdMaps` never makes ids from numbers, so it needs no place behind `with`.
 module IdMaps
 import Arenas
 import Growable
@@ -52,34 +59,34 @@ export fn follow(
   return of.cover(last = last, from = &from)
 }
 
-/// Returns the row beside [id] by value, or `none` if [of] does not cover it.
+/// Returns the value for [id], or `none` if [of] does not cover it.
 export fn get(of: &IdMap(I, T), id: I) -> T? where I in id, T in any {
   return of.rows.used()[id.number] else none
 }
 
-// Reads beside a table in a loop.
+// Reads values in a loop.
 workload(held: u32 in 100..=most_keys) {
-  let beside = stack(IdMap(Key, u32))
-  beside.rows = Lists.List(memory = stack([u32; most_keys + 1]))
+  let map = stack(IdMap(Key, u32))
+  map.rows = Lists.List(memory = stack([u32; most_keys + 1]))
   let bare = stack(Memory.Source)
   let last = Key.named(number = held) else { return }
-  cover(of = &beside, last = last, from = &bare)
+  cover(of = &map, last = last, from = &bare)
   var total: u32 = 0
   IdRanges.IdRange(start = Key.named(number = 1), count = held).each(do = (one) {
-    total = wrap(total + (beside.get(one) else 0))
+    total = wrap(total + (map.get(one) else 0))
   })
-  beside.set(id = last, item = total)
-  get(of = &beside, id = last)
+  map.set(id = last, item = total)
+  get(of = &map, id = last)
 }
 
-/// Returns a writable view of the one row beside [id], or `none` if [of] does not cover it. Take it anew after [follow]
-/// or [cover].
+/// Returns a writable view of the value for [id], or `none` if [of] does not cover it. Take it anew after [follow] or
+/// [cover].
 export fn row(of: &IdMap(I, T), id: I) -> &[T]? where I in id, T in any {
   let at = u64(id.number)
   return of.rows.used()[at..at + 1] else none
 }
 
-/// Replaces the row beside [id] with [item], returning `false` without changes if [of] does not cover it.
+/// Replaces the value for [id] with [item], returning `false` without changes if [of] does not cover it.
 export fn set(of: &IdMap(I, T), id: I, item: T) -> bool where I in id, T in any {
   let all = of.rows.used()
   all[id.number] = item else { return false }
@@ -102,17 +109,30 @@ export fn equals(a: &IdMap(I, T), b: &IdMap(I, T)) -> bool where I in id, T in a
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
+  let list = stack(IdLists.IdList(Key, u32))
   let a = stack(IdMap(Key, u32))
   let b = stack(IdMap(Key, u32))
-  let id = Key.named(number = 2) else { return false }
-  a.is_empty() and a.equals(&b)
-  a.cover(last = id, from = &arena.source) and not a.is_empty() and not a.equals(&b)
-  b.cover(last = id, from = &arena.source) and a.equals(&b)
-  b.set(id = id, item = 1) and not a.equals(&b)
-  a.set(id = id, item = 1) and a.equals(&b)
+  let first = match list.push(item = 10, from = &arena.source) { made(x) { x } else { return false } }
+  let second = match list.push(item = 20, from = &arena.source) { made(x) { x } else { return false } }
+  let far = Key.named(number = 16) else { return false }
+  a.is_empty() and b.is_empty() and a.equals(&b) and b.equals(&a)
+  a.cover(last = second, from = &arena.source) and not a.is_empty() and not a.equals(&b) and not b.equals(&a)
+  // Different capacities, same covered ids and values.
+  b.cover(last = far, from = &arena.source) and b.follow(list = &list, from = &arena.source)
+  length(a.rows.memory) != length(b.rows.memory) and a.equals(&b) and b.equals(&a)
+  // Differences at the first id and at the last id are both caught.
+  b.set(id = first, item = 3) and not a.equals(&b) and not b.equals(&a)
+  a.set(id = first, item = 3) and a.equals(&b)
+  b.set(id = second, item = 1) and not a.equals(&b) and not b.equals(&a)
+  a.set(id = second, item = 1) and a.equals(&b)
+  // Cleared maps keep memory but are empty.
+  a.clear()
+  a.is_empty() and not a.equals(&b) and not b.equals(&a)
+  b.clear()
+  b.is_empty() and a.equals(&b)
 }
 
-/// Drops all rows and keeps the memory, so that [of] covers no id.
+/// Drops all values and keeps the memory, so that [of] covers no id.
 export fn clear(of: &IdMap(I, T)) where I in id, T in any {
   of.rows.clear()
   of.covered = none
@@ -124,47 +144,47 @@ export fn free(of: &IdMap(I, T), from: &Memory.Source) ends of where I in id, T 
   of.covered = none
 }
 
-// A side table that is shorter than the table has no row for the ids past its end, and a row that comes again is zero.
+// A map that is shorter than the list has no value for the ids past its end, and a slot that comes again is zero.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
-  let table = stack(IdLists.IdList(Key, u32))
-  let beside = stack(IdMap(Key, u32))
-  let first = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
-  beside.count() == 0 and beside.get(first) == none and not beside.set(id = first, item = 1)
-  beside.follow(list = &table, from = &arena.source) and beside.count() == 1 and beside.covered == first
-  beside.get(first) == 0 and beside.set(id = first, item = 1)
-  let second = match table.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
-  beside.get(second) == none and not beside.set(id = second, item = 2)
-  if let _ = beside.row(second) { return false }
-  beside.follow(list = &table, from = &arena.source) and beside.get(first) == 1
-  let own = beside.row(second) else { return false }
+  let list = stack(IdLists.IdList(Key, u32))
+  let map = stack(IdMap(Key, u32))
+  let first = match list.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
+  map.is_empty() and map.count() == 0 and map.get(first) == none and not map.set(id = first, item = 1)
+  map.follow(list = &list, from = &arena.source) and not map.is_empty() and map.count() == 1 and map.covered == first
+  map.get(first) == 0 and map.set(id = first, item = 1)
+  let second = match list.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
+  map.get(second) == none and not map.set(id = second, item = 2)
+  if let _ = map.row(second) { return false }
+  map.follow(list = &list, from = &arena.source) and map.get(first) == 1
+  let own = map.row(second) else { return false }
   length(own) == 1
   own[0] = 2
-  beside.get(second) == 2
-  table.clear()
-  beside.follow(list = &table, from = &arena.source) and beside.count() == 0 and beside.covered == none
-  table.push(item = 9, from = &arena.source) == .made(first)
-  beside.follow(list = &table, from = &arena.source) and beside.get(first) == 0
+  map.get(second) == 2
+  list.clear()
+  map.follow(list = &list, from = &arena.source) and map.is_empty() and map.count() == 0 and map.covered == none
+  list.push(item = 9, from = &arena.source) == .made(first)
+  map.follow(list = &list, from = &arena.source) and map.get(first) == 0
   let spent = stack(Arenas.Arena)
   spent.over(stack([u8; 1]))
   let far = Key.named(number = 1000) else { return false }
-  not beside.cover(last = far, from = &spent.source) and beside.count() == 1 and beside.covered == first
-  // What it covers past the table's last row goes.
+  not map.cover(last = far, from = &spent.source) and map.count() == 1 and map.covered == first
+  // What it covers past the list's last row goes.
   let fifth = Key.named(number = 5) else { return false }
-  beside.cover(last = fifth, from = &arena.source) and beside.count() == 5 and beside.covered == fifth
-  beside.follow(list = &table, from = &arena.source) and beside.count() == 1 and beside.covered == first
-  beside.get(fifth) == none
-  beside.free(from = &arena.source)
-  beside.count() == 0 and beside.get(first) == none
+  map.cover(last = fifth, from = &arena.source) and map.count() == 5 and map.covered == fifth
+  map.follow(list = &list, from = &arena.source) and map.count() == 1 and map.covered == first
+  map.get(fifth) == none
+  map.free(from = &arena.source)
+  map.is_empty() and map.count() == 0 and map.get(first) == none
 }
 
-// Compare a side table with a list, one element for each id that it covers.
+// Compare an id map with a list, one element for each id that it covers.
 property(steps: [u8x2; 64]) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 16384]))
-  let table = stack(IdLists.IdList(Key, u32))
-  let beside = stack(IdMap(Key, u32))
+  let list = stack(IdLists.IdList(Key, u32))
+  let map = stack(IdMap(Key, u32))
   let model = stack(Lists.List(memory = stack([u32; 70])))
   for step in steps {
     let kind = step.x % 8
@@ -172,24 +192,24 @@ property(steps: [u8x2; 64]) {
     let place = value % 70
     let one = Key.named(number = place + 1) else { return false }
     if kind < 3 {
-      match table.push(item = value, from = &arena.source) { made { true } else { false } }
+      match list.push(item = value, from = &arena.source) { made { true } else { false } }
     } else if kind == 3 {
-      beside.follow(list = &table, from = &arena.source)
-      model.truncate(table.count())
-      for _ in model.count..table.count() { model.push(0) }
+      map.follow(list = &list, from = &arena.source)
+      model.truncate(list.count())
+      for _ in model.count..list.count() { model.push(0) }
     } else if kind < 6 {
       let is_there = place < model.count
-      beside.set(id = one, item = value) == is_there
+      map.set(id = one, item = value) == is_there
       model.set(index = place, item = value) == is_there
     } else if kind == 6 and value < 64 {
-      table.clear()
-      beside.clear()
+      list.clear()
+      map.clear()
       model.clear()
     }
-    beside.count() == model.count
+    map.count() == model.count and map.is_empty() == (model.count == 0)
     for k in 0..70u32 {
       let own = Key.named(number = k + 1) else { return false }
-      beside.get(own) == model.get(k)
+      map.get(own) == model.get(k)
     }
   }
 }

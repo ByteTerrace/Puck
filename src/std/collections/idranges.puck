@@ -1,6 +1,6 @@
-/// Consecutive ids from a single push of many rows or a walk over a whole list. A range keeps only the first id and the
-/// count. Use `IdLists.IdList` to keep the rows and `IdSets.IdSet` for a selection with gaps. Include `IdRanges` behind
-/// `with` so [get] and [each] can make ids.
+/// Consecutive ids kept as a first id and a count, as returned by `IdLists.ids`, `IdLists.push_all` and
+/// `Interners.ids`. Use `IdLists.IdList` to keep the rows, `IdMaps.IdMap` for another value per id, and `IdSets.IdSet`
+/// for a selection with gaps. Include `IdRanges` behind `with` so [get] and [each] can make ids.
 module IdRanges
 
 /// Consecutive ids as returned by `IdLists.push_all` and `IdLists.ids`. The range starts empty when zero-initialized.

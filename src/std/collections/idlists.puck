@@ -1,16 +1,19 @@
-/// Rows named by typed ids in order of insertion, starting at 1. A [Lists.List] takes positions starting at zero. Keep
-/// another value per id in `IdMaps.IdMap` or a bit per id in `IdSets.IdSet`. For unrelated keys use `Maps.Map` for
-/// values or `Sets.Set` for membership. The rows grow from a [Memory.Source] outside saved state. Rows that die one by
-/// one in a state belong in a population.
+/// Append-only rows named by typed ids, counted from 1 as you push them, growing from a [Memory.Source] outside saved
+/// state. A [Lists.List] takes zero-based positions and allows removing at an index. Rows that die one by one in a
+/// state belong in a population. Keep another value per id in `IdMaps.IdMap`, membership at one bit per id in
+/// `IdSets.IdSet`, or consecutive ids in [IdRanges.IdRange]. For sparse or unrelated keys use `Maps.Map` or `Sets.Set`.
+/// [write] and [read] turn an id into text and back.
 ///
-///     export id Value: u32 with IdLists, IdRanges, IdSets
+///     export id Value: u32 with IdLists
 ///
 ///     let values = stack(IdLists.IdList(Value, Fact))
 ///     let made = match values.push(item = fact, from = &arena.source) { made(id) { id } else { return none } }
 ///     let again = values.get(made) else { return none }
 ///
-/// The modules behind `with` can make ids from numbers. Two lists of the same id type take each other's ids and look up
-/// the number in their own rows. Give separate number spaces separate id types.
+/// Name `IdLists` behind `with` to push rows or read ids from text; add `IdRanges` to walk ranges with `IdRanges.get`
+/// or `IdRanges.each`, and `IdSets` to walk set members with `IdSets.first`, `IdSets.next` or `IdSets.each`. `IdMaps`
+/// needs no `with`. Two lists of the same id type take each other's ids and look up the number in their own rows; give
+/// separate number spaces separate id types.
 module IdLists
 import Arenas
 import Growable
@@ -19,11 +22,11 @@ import Lists
 import Memory
 import Texts
 
-// The ids of the tests, one with more numbers than any table holds and one with 255.
+// The ids of the tests, one with more numbers than any list holds and one with 255.
 id Row: u32 with IdRanges
 id Few: u8 with IdRanges
 
-// Rows for the workloads: hundreds to tens of thousands, as a compiler's tables have. One more lies unused in front,
+// Rows for the workloads: hundreds to tens of thousands, as a compiler's lists have. One more lies unused in front,
 // and a push needs room for one more.
 const least_rows: u32 = 100
 const most_rows: u32 = 40000
@@ -61,7 +64,7 @@ fn row_at(position: u32) -> Row? {
 }
 
 // Has [of], which has its memory, hold [held] rows without asking a source.
-fn fill_table(of: &IdList(Row, u32), held: u32) {
+fn fill_list(of: &IdList(Row, u32), held: u32) {
   let bare = stack(Memory.Source)
   for k in 0..held { let _ = of.push(item = k, from = &bare) }
 }
@@ -72,7 +75,7 @@ fn fill_table(of: &IdList(Row, u32), held: u32) {
 export fn push(to: &IdList(I, T), item: T, from: &Memory.Source) -> Pushed(I) where I in id, T in zeroed {
   let at = max(to.rows.count, 1)
   let made = I.named(number = at) else { return .no_ids }
-  // An empty table goes the other way, which puts the row 0 in front.
+  // An empty list goes the other way, which puts the row 0 in front.
   if to.rows.count == 0 or not to.rows.push(item) {
     if not push_grown(to = &to, item = item, from = &from) { return .no_room }
   }
@@ -83,38 +86,38 @@ export fn push(to: &IdList(I, T), item: T, from: &Memory.Source) -> Pushed(I) wh
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let table = stack(IdList(Row, u32))
+  let list = stack(IdList(Row, u32))
   let none_yet = row_at(position = 0) else { return false }
-  table.is_empty() and table.count() == 0 and table.capacity() == 0 and table.get(none_yet) == none
-  table.newest == none and table.ids().count == 0
-  let first = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
-  let second = match table.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
-  first == Row.named(number = 1) and second == Row.named(number = 2) and table.newest == second
-  table.get(first) == 7 and table.get(second) == 8 and table.count() == 2 and not table.is_empty()
+  list.is_empty() and list.count() == 0 and list.capacity() == 0 and list.get(none_yet) == none
+  list.newest == none and list.ids().count == 0
+  let first = match list.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
+  let second = match list.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
+  first == Row.named(number = 1) and second == Row.named(number = 2) and list.newest == second
+  list.get(first) == 7 and list.get(second) == 8 and list.count() == 2 and not list.is_empty()
   // One more than the count.
   let past = row_at(position = 2) else { return false }
-  table.get(past) == none and not table.set(id = past, item = 1)
-  if let _ = table.row(past) { return false }
-  // Another table of the same id type takes the id, and finds what it has under that number.
+  list.get(past) == none and not list.set(id = past, item = 1)
+  if let _ = list.row(past) { return false }
+  // Another list of the same id type takes the id, and finds what it has under that number.
   let other = stack(IdList(Row, u32))
   other.push(item = 100, from = &arena.source) == .made(first)
   other.get(first) == 100 and other.get(second) == none
 }
 
-// A limit of the id type is where the table is full, though it has room.
+// A limit of the id type is where the list is full, though it has room.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let table = stack(IdList(Few, u8))
-  for k in 0..255 { match table.push(item = u8(k), from = &arena.source) { made { true } else { false } } }
-  let past = table.push(item = 0, from = &arena.source)
-  past == .no_ids and table.count() == 255
+  let list = stack(IdList(Few, u8))
+  for k in 0..255 { match list.push(item = u8(k), from = &arena.source) { made { true } else { false } } }
+  let past = list.push(item = 0, from = &arena.source)
+  past == .no_ids and list.count() == 255
   // Also from a source with nothing to give: more room would not help.
   let spent = stack(Arenas.Arena)
   spent.over(stack([u8; 1]))
-  table.push(item = 0, from = &spent.source) == .no_ids
-  let last = table.newest else { return false }
-  last == Few.named(number = 255) and table.get(last) == 254
+  list.push(item = 0, from = &spent.source) == .no_ids
+  let last = list.newest else { return false }
+  last == Few.named(number = 255) and list.get(last) == 254
   Few.named(number = 256) == none
 }
 
@@ -122,20 +125,20 @@ example {
 example {
   let spent = stack(Arenas.Arena)
   spent.over(stack([u8; 1]))
-  let table = stack(IdList(Row, u32))
-  let refused = table.push(item = 7, from = &spent.source)
-  refused == .no_room and table.is_empty() and table.newest == none
+  let list = stack(IdList(Row, u32))
+  let refused = list.push(item = 7, from = &spent.source)
+  refused == .no_room and list.is_empty() and list.newest == none
 }
 
 workload(held: u32 in least_rows..=most_rows, item: u32) {
-  let table = stack(IdList(Row, u32))
-  table.rows = Lists.List(memory = stack([u32; room_rows]))
-  fill_table(of = &table, held = held)
+  let list = stack(IdList(Row, u32))
+  list.rows = Lists.List(memory = stack([u32; room_rows]))
+  fill_list(of = &list, held = held)
   let bare = stack(Memory.Source)
-  push(to = &table, item = item, from = &bare)
+  push(to = &list, item = item, from = &bare)
 }
 
-// Behind [push], for rows that are full or empty, so that a push to a table with room calls nothing. Room for the row
+// Behind [push], for rows that are full or empty, so that a push to a list with room calls nothing. Room for the row
 // and for the row 0 is taken first: a source that has none changes nothing.
 discrete fn push_grown(to: &IdList(I, T), item: T, from: &Memory.Source) -> bool where I in id, T in zeroed {
   let least = u64(max(to.rows.count, 1)) + 1
@@ -151,7 +154,7 @@ export fn push_all(to: &IdList(I, T), items: [T], from: &Memory.Source) -> Pushe
   if length(items) == 0 { return .made(IdRanges.IdRange()) }
   let count: u32 = length(items) else { return .no_ids }
   let at = max(to.rows.count, 1)
-  // The last number first: a run that `I` has no numbers for changes nothing.
+  // The last number first: a range that `I` has no numbers for changes nothing.
   let end: u32 = at + (count - 1) else { return .no_ids }
   let last = I.named(number = end) else { return .no_ids }
   let first = I.named(number = at) else { return .no_ids }
@@ -173,19 +176,19 @@ export fn push_all(to: &IdList(I, T), items: [T], from: &Memory.Source) -> Pushe
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let table = stack(IdList(Row, u32))
+  let list = stack(IdList(Row, u32))
   let numbers = stack([7u32, 8, 9])
-  let nothing_yet = match table.push_all(items = numbers[0..0], from = &arena.source) {
+  let nothing_yet = match list.push_all(items = numbers[0..0], from = &arena.source) {
     made(x) { x }
     else { return false }
   }
-  nothing_yet.count == 0 and nothing_yet.is_empty() and nothing_yet.get(0) == none and table.is_empty()
-  let run = match table.push_all(items = numbers, from = &arena.source) { made(x) { x } else { return false } }
-  run.count == 3 and table.count() == 3 and run.start == row_at(position = 0) and table.newest == run.get(2)
-  let more = match table.push_all(items = numbers[1..3], from = &arena.source) { made(x) { x } else { return false } }
-  more.start == row_at(position = 3) and table.count() == 5 and table.newest == row_at(position = 4)
-  let last = table.newest else { return false }
-  table.get(last) == 9
+  nothing_yet.count == 0 and nothing_yet.is_empty() and nothing_yet.get(0) == none and list.is_empty()
+  let range = match list.push_all(items = numbers, from = &arena.source) { made(x) { x } else { return false } }
+  range.count == 3 and list.count() == 3 and range.start == row_at(position = 0) and list.newest == range.get(2)
+  let more = match list.push_all(items = numbers[1..3], from = &arena.source) { made(x) { x } else { return false } }
+  more.start == row_at(position = 3) and list.count() == 5 and list.newest == row_at(position = 4)
+  let last = list.newest else { return false }
+  list.get(last) == 9
   // 253 rows leave two numbers of 255.
   let few = stack(IdList(Few, u8))
   for k in 0..253 { match few.push(item = u8(k), from = &arena.source) { made { true } else { false } } }
@@ -196,49 +199,49 @@ example {
   two.count == 2 and few.count() == 255
 }
 
-// A source with room for a row and not for all of them changes nothing, in a new table.
+// A source with room for a row and not for all of them changes nothing, in a new list.
 example {
   let small = stack(Arenas.Arena)
   small.over(stack([u8; 8]))
-  let table = stack(IdList(Row, u32))
+  let list = stack(IdList(Row, u32))
   let numbers = stack([7u32, 8, 9])
-  table.push_all(items = numbers, from = &small.source) == .no_room
-  table.rows.count == 0 and table.newest == none and small.in_use() == 0
+  list.push_all(items = numbers, from = &small.source) == .no_room
+  list.rows.count == 0 and list.newest == none and small.in_use() == 0
 }
 
-// The same in a table that was cleared, which keeps room for one row.
+// The same in a list that was cleared, which keeps room for one row.
 example {
   let small = stack(Arenas.Arena)
   small.over(stack([u8; 8]))
-  let table = stack(IdList(Row, u32))
+  let list = stack(IdList(Row, u32))
   let numbers = stack([7u32, 8, 9])
-  match table.push(item = 1, from = &small.source) { made { true } else { false } }
-  table.clear()
-  table.push_all(items = numbers, from = &small.source) == .no_room
-  table.rows.count == 0 and table.newest == none and small.in_use() == 8
+  match list.push(item = 1, from = &small.source) { made { true } else { false } }
+  list.clear()
+  list.push_all(items = numbers, from = &small.source) == .no_room
+  list.rows.count == 0 and list.newest == none and small.in_use() == 8
 }
 
 workload(held: u32 in least_rows..=most_rows / 2, n: u32 in 1..=64) {
-  let table = stack(IdList(Row, u32))
-  table.rows = Lists.List(memory = stack([u32; room_rows]))
-  fill_table(of = &table, held = held)
+  let list = stack(IdList(Row, u32))
+  list.rows = Lists.List(memory = stack([u32; room_rows]))
+  fill_list(of = &list, held = held)
   let bare = stack(Memory.Source)
-  push_all(to = &table, items = stack([u32; 64])[0..n], from = &bare)
+  push_all(to = &list, items = stack([u32; 64])[0..n], from = &bare)
 }
 
 /// Returns the row of [id] by value, or `none` if its number exceeds the current count. An id from another list or from
 /// before [clear] finds the current row with that number if there is one.
 export fn get(of: &IdList(I, T), id: I) -> T? where I in id, T in any { return of.rows.used()[id.number] else none }
 
-// Reads in a loop, as a pass over a compiler's table does.
+// Reads in a loop, as a pass over a compiler's list does.
 workload(held: u32 in least_rows..=most_rows) {
-  let table = stack(IdList(Row, u32))
-  table.rows = Lists.List(memory = stack([u32; room_rows]))
-  fill_table(of = &table, held = held)
+  let list = stack(IdList(Row, u32))
+  list.rows = Lists.List(memory = stack([u32; room_rows]))
+  fill_list(of = &list, held = held)
   var total: u32 = 0
-  table.ids().each(do = (one) { total = wrap(total + (table.get(one) else 0)) })
+  list.ids().each(do = (one) { total = wrap(total + (list.get(one) else 0)) })
   let one = row_at(position = total % held) else { return }
-  get(of = &table, id = one)
+  get(of = &list, id = one)
 }
 
 /// Returns a writable view of the one row of [id], to change it where it lies, or `none` where [get] has none.
@@ -254,11 +257,11 @@ export fn row(of: &IdList(I, T), id: I) -> &[T]? where I in id, T in any {
 }
 
 workload(held: u32 in least_rows..=most_rows, pick: u32) {
-  let table = stack(IdList(Row, u32))
-  table.rows = Lists.List(memory = stack([u32; room_rows]))
-  fill_table(of = &table, held = held)
+  let list = stack(IdList(Row, u32))
+  list.rows = Lists.List(memory = stack([u32; room_rows]))
+  fill_list(of = &list, held = held)
   let one = row_at(position = pick % held) else { return }
-  row(of = &table, id = one)
+  row(of = &list, id = one)
 }
 
 /// Replaces the row of [id] with [item], returning `false` without changes where [get] has none.
@@ -269,11 +272,11 @@ export fn set(of: &IdList(I, T), id: I, item: T) -> bool where I in id, T in any
 }
 
 workload(held: u32 in least_rows..=most_rows, pick: u32) {
-  let table = stack(IdList(Row, u32))
-  table.rows = Lists.List(memory = stack([u32; room_rows]))
-  fill_table(of = &table, held = held)
+  let list = stack(IdList(Row, u32))
+  list.rows = Lists.List(memory = stack([u32; room_rows]))
+  fill_list(of = &list, held = held)
   let one = row_at(position = pick % held) else { return }
-  set(of = &table, id = one, item = pick)
+  set(of = &list, id = one, item = pick)
 }
 
 /// Returns how many rows the list holds.
@@ -294,12 +297,22 @@ example {
   arena.over(stack([u8; 4096]))
   let a = stack(IdList(Row, u32))
   let b = stack(IdList(Row, u32))
-  b.reserve(least = 32, from = &arena.source) and a.equals(&b)
-  let id = match a.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
+  b.reserve(least = 32, from = &arena.source) and a.equals(&b) and b.equals(&a)
+  let first = match a.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
   not a.equals(&b) and not b.equals(&a)
-  b.push(item = 7, from = &arena.source) == .made(id)
-  a.capacity() != b.capacity() and a.equals(&b)
-  b.set(id = id, item = 8) and not a.equals(&b)
+  b.push(item = 7, from = &arena.source) == .made(first)
+  a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a)
+  let second = match a.push(item = 9, from = &arena.source) { made(x) { x } else { return false } }
+  not a.equals(&b) and not b.equals(&a)
+  b.push(item = 9, from = &arena.source) == .made(second)
+  a.equals(&b)
+  b.set(id = first, item = 8) and not a.equals(&b) and not b.equals(&a)
+  b.set(id = first, item = 7) and a.equals(&b)
+  b.set(id = second, item = 10) and not a.equals(&b) and not b.equals(&a)
+  a.clear()
+  not a.equals(&b)
+  b.clear()
+  a.equals(&b)
 }
 
 /// Returns the number of row slots in the current allocation, including occupied slots and excluding slot zero. The id
@@ -325,18 +338,18 @@ export fn each(of: &IdList(I, T), do: fn(id: I, row: T)) where I in id, T in any
 }
 
 example {
-  let table = stack(IdList(Row, u32))
+  let list = stack(IdList(Row, u32))
   var met: u32 = 0
-  table.each(do = (_, _) { wrap(met += 1) })
+  list.each(do = (_, _) { wrap(met += 1) })
   met == 0
 }
 
 workload(held: u32 in least_rows..=most_rows) {
-  let table = stack(IdList(Row, u32))
-  table.rows = Lists.List(memory = stack([u32; room_rows]))
-  fill_table(of = &table, held = held)
+  let list = stack(IdList(Row, u32))
+  list.rows = Lists.List(memory = stack([u32; room_rows]))
+  fill_list(of = &list, held = held)
   var total: u32 = 0
-  each(of = &table, do = (_, own) { total = wrap(total + own) })
+  each(of = &list, do = (_, own) { total = wrap(total + own) })
 }
 
 /// Removes all rows and keeps the memory. Later pushes reuse the same ids for new rows. Discard the old ids and clear
@@ -349,18 +362,18 @@ export fn clear(of: &IdList(I, T)) where I in id, T in any {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let table = stack(IdList(Row, u32))
-  let before = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
-  table.clear()
-  table.is_empty() and table.count() == 0 and table.newest == none and table.get(before) == none
-  table.push(item = 9, from = &arena.source) == .made(before)
-  table.get(before) == 9 and table.count() == 1
+  let list = stack(IdList(Row, u32))
+  let before = match list.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
+  list.clear()
+  list.is_empty() and list.count() == 0 and list.newest == none and list.get(before) == none
+  list.push(item = 9, from = &arena.source) == .made(before)
+  list.get(before) == 9 and list.count() == 1
 }
 
 /// Reserves space for [least] rows without checking how many ids remain. Returns `false` without changes if [from]
 /// cannot grow the list. The count stays the same. Growth can invalidate views from [row].
 export fn reserve(of: &IdList(I, T), least: u64, from: &Memory.Source) -> bool where I in id, T in zeroed {
-  // The row that stays unused besides.
+  // Slot zero stays unused alongside the rows.
   return least == 0 or Growable.reserve(of = &of.rows, least = sat(least + 1), from = &from)
 }
 
@@ -375,22 +388,22 @@ example {
   arena.over(stack([u8; 4096]))
   let spent = stack(Arenas.Arena)
   spent.over(stack([u8; 1]))
-  let table = stack(IdList(Row, u32))
-  table.reserve(least = 0, from = &spent.source) and table.capacity() == 0
-  table.reserve(least = 20, from = &arena.source) and table.capacity() >= 20 and table.is_empty()
+  let list = stack(IdList(Row, u32))
+  list.reserve(least = 0, from = &spent.source) and list.capacity() == 0
+  list.reserve(least = 20, from = &arena.source) and list.capacity() >= 20 and list.is_empty()
   let taken = arena.in_use()
-  for k in 0..20 { match table.push(item = k, from = &spent.source) { made { true } else { false } } }
-  arena.in_use() == taken and table.count() == 20
-  not table.reserve(least = 10000, from = &arena.source) and table.count() == 20
-  table.free(from = &arena.source)
-  table.is_empty() and table.newest == none and table.capacity() == 0 and arena.in_use() == 0
+  for k in 0..20 { match list.push(item = k, from = &spent.source) { made { true } else { false } } }
+  arena.in_use() == taken and list.count() == 20
+  not list.reserve(least = 10000, from = &arena.source) and list.count() == 20
+  list.free(from = &arena.source)
+  list.is_empty() and list.newest == none and list.capacity() == 0 and arena.in_use() == 0
 }
 
-// Compare a table with a list, where the row of the id with the number `n` is the element at `n - 1`.
+// Compare an id list with a list, where the row of the id with the number `n` is the element at `n - 1`.
 property(steps: [u8x2; 64]) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 16384]))
-  let table = stack(IdList(Row, u32))
+  let list = stack(IdList(Row, u32))
   let model = stack(Lists.List(memory = stack([u32; 200])))
   let part = stack([u32; 3])
   for step in steps {
@@ -401,20 +414,20 @@ property(steps: [u8x2; 64]) {
     let is_there = place < model.count
     if kind < 2 {
       let expected = row_at(position = model.count) else { return false }
-      table.push(item = value, from = &arena.source) == .made(expected)
+      list.push(item = value, from = &arena.source) == .made(expected)
       model.push(value)
     } else if kind == 2 {
       let n = value % 4
       for i in 0..3 { part[i] = wrap(value + i) }
-      let run = match table.push_all(items = part[0..n], from = &arena.source) { made(x) { x } else { return false } }
-      run.count == n
-      if n > 0 { run.start == row_at(position = model.count) }
+      let range = match list.push_all(items = part[0..n], from = &arena.source) { made(x) { x } else { return false } }
+      range.count == n
+      if n > 0 { range.start == row_at(position = model.count) }
       model.push_all(part[0..n])
     } else if kind == 3 {
-      table.set(id = one, item = value) == is_there
+      list.set(id = one, item = value) == is_there
       model.set(index = place, item = value) == is_there
     } else if kind == 4 {
-      if let own = table.row(one) {
+      if let own = list.row(one) {
         is_there and length(own) == 1
         own[0] = wrap(value + 1000)
         model.set(index = place, item = wrap(value + 1000))
@@ -422,18 +435,18 @@ property(steps: [u8x2; 64]) {
         not is_there
       }
     } else if kind == 5 {
-      table.reserve(least = value % 100, from = &arena.source)
+      list.reserve(least = value % 100, from = &arena.source)
     } else if kind == 6 and value < 32 {
-      table.clear()
+      list.clear()
       model.clear()
     }
-    table.count() == model.count and table.is_empty() == (model.count == 0)
-    table.newest == (if model.count == 0 then none else row_at(position = wrap(model.count - 1)))
+    list.count() == model.count and list.is_empty() == (model.count == 0)
+    list.newest == (if model.count == 0 then none else row_at(position = wrap(model.count - 1)))
     for k in 0..202u32 {
       let own = row_at(position = k) else { return false }
-      (table.get(own) else nothing) == (model.get(k) else nothing)
+      (list.get(own) else nothing) == (model.get(k) else nothing)
     }
-    let all = table.ids()
+    let all = list.ids()
     all.count == model.count
     for k in 0..model.count {
       all.get(k) == row_at(position = k)
@@ -441,7 +454,7 @@ property(steps: [u8x2; 64]) {
     all.get(model.count) == none
     var met: u32 = 0
     var is_in_order = true
-    table.each(do = (own, value_of) {
+    list.each(do = (own, value_of) {
       is_in_order = is_in_order and row_at(position = met) == own and value_of == (model.get(met) else nothing)
       wrap(met += 1)
     })

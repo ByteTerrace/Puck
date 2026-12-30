@@ -1391,7 +1391,8 @@ module and those behind `with` make an id from a number:
 [IdLists](../src/std/collections/idlists.puck) makes ids on push and when reading text.
 [IdRanges](../src/std/collections/idranges.puck) and [IdSets](../src/std/collections/idsets.puck) make them when
 walking consecutive ids or set members. [IdMaps](../src/std/collections/idmaps.puck) uses ids it receives, so it
-needs no place behind `with`. A dot call looks up the function in the module declaring the receiver's type.
+needs no place behind `with`. Include only the modules whose id-making functions you use; omitting one reports `T055`
+naming the missing module. A dot call looks up the function in the module declaring the receiver's type.
 What every module can do with an id:
 
 | Form | Meaning |
@@ -1403,22 +1404,22 @@ What every module can do with an id:
 
 Nothing else: no arithmetic and no order by `<` (`T054`: take the `rank`), no `u32(a)` and no `Value(n)`, no index
 of a list, view or array, no count and no end of a range, no `min`, `max` or `sum`, and no `match`. Making an id where
-the module may not is told as `T055`. Code gets to a row by the table that made its id.
+the module may not is told as `T055`. Code gets to a row by the id list that made its id.
 
-An id is one type for all tables that it names rows of: `Values.Value` goes into any table of `Value`. Where two number
-spaces exist side by side, each has its own id type, and a function of the owner leads from one to the other.
+An id is one type for all id lists that it names rows of: `Values.Value` goes into any id list of `Value`. Where two
+number spaces exist side by side, each has its own id type, and a function of the owner leads from one to the other.
 
 A bare `Value` has no start value, since no row is 0: a struct holds `Value?` or gives the member a value, and
 [`alloc`](#memory-from-a-source) makes none. `Value?` is one number of the same size, with `none` as 0.
 
-`where I in id` leaves an id type open, so that a table can be written once. `I?` is one number with `none` as 0
+`where I in id` leaves an id type open, so that an id list can be written once. `I?` is one number with `none` as 0
 whichever id fills `I`, so generic structs, parameters and views hold it as any other value, unlike the `T?` of
 [another open type](#a-type-left-open). A function over `I` compares, hashes and ranks its ids and reads `v.number`,
 a `u32` there. It can also use `I.named(number = n)`, and then each call with an id whose declaration does not name the
 module of the function is refused (`T055`), also through other generic functions.
 
 A state keeps ids as it keeps their numbers: in a field, a struct, an array or a population, and `Id?` is 0 where it is
-`none`. An id in a state means something only beside the state of the table that gave it. The checker does not prove
+`none`. An id in a state means something only beside the state of the list that gave it. The checker does not prove
 that the two are kept together.
 
 Between worlds an id stands in an export, an input, a question and an answer. Both sides have to name the same id type,
