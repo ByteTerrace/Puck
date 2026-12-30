@@ -1,0 +1,379 @@
+/// Ranks hints for a single function. The history comparison uses the same candidates and breaks ties the same way.
+module Similar
+import Arenas
+import Documents
+import Grammar
+import Growable
+import Indexes
+import Kinds
+import Lists
+import Making
+import Shell
+import Supplies
+import Texts
+import TwinFunctions
+import Views
+
+/// The source location identifies the declaration even when two programs reuse a module name.
+export struct Function {
+  path: [u8] = ""
+  node: u32 = 0
+  name: [u8] = ""
+  library: bool = false
+  words: [u64] = []
+  title: u32 = 0
+  params: [u64] = []
+  inputs: u64 = 0  /// Order-independent filter for the written parameter types.
+  independent: bool = false  /// Whether the function uses only built-in scalars, literals and its parameters.
+  result: u64? = none
+  body: u64? = none
+  behavior: TwinFunctions.Behavior = TwinFunctions.Behavior()
+}
+
+// Split snake case too. Common words in summaries should not make unrelated predicates look similar.
+positional fn words(room: &Supplies.Supply, text: [u8], summary: bool, to: &Lists.List(u64)) {
+  let common: [[u8]] = [
+    "the",
+    "and",
+    "with",
+    "from",
+    "for",
+    "this",
+    "that",
+    "its",
+    "into",
+    "returns",
+    "return",
+    "whether",
+    "true",
+    "false",
+    "when",
+    "otherwise",
+  ]
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    if not Texts.is_word_byte(c = text[at]) { at += 1 continue }
+    let start = at
+    var key: u64 = 0
+    while at < length(text) and Texts.is_word_byte(c = text[at]) bound greatest(u32) {
+      key = hash(Texts.lowercase(c = text[at]), key)
+      at += 1
+    }
+    let word = text[start..at]
+    if Texts.is_same_word(a = word, b = "has") or Texts.is_same_word(a = word, b = "can") { continue }
+    if length(word) < 3 or (summary and any(for skip in common { Texts.is_same_word(a = skip, b = word) })) { continue }
+    if not any(for had in to.used() { had == key }) { room.push(&to, key) }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let a = stack(Lists.List(u64))
+  let b = stack(Lists.List(u64))
+  words(&room, "Returns the first empty slot.", true, &a)
+  words(&room, "has_empty_slot", false, &b)
+  a.count == 3 and b.count == 2 and shared(a.used(), b.used()) == 2
+}
+
+// Hash the base written type, omitting any trailing `in` range constraint.
+positional fn base_type(t: &Grammar.Tree, first: u32, past: u32) -> u64 {
+  var depth: u32 = 0
+  var end = past
+  for at in first..past {
+    let text = t.tokens.text(at)
+    if text == "(" or text == "[" {
+      depth += 1
+    } else if text == ")" or text == "]" {
+      depth = sat(depth - 1)
+    } else if depth == 0 and text == "in" {
+      end = at
+      break
+    }
+  }
+  return TwinFunctions.tokens(&t, first, end, [])
+}
+
+// A scalar expression without calls or free names cannot read an imported declaration. Reject every other
+// construct here, including named constants and type bounds, so the cache follows its dependencies.
+positional fn uses_only_parameters(t: &Grammar.Tree, node: u32, names: [[u8]]) -> bool {
+  for k in sat(node + 1)..t.node(node).next {
+    match t.kind(k) {
+      Parameters, Parameter, Block, Return, Group, Binary, Unary, Number { }
+      NamedType {
+        let kind = Kinds.named(text = t.text_of(k)) else { return false }
+        if kind != .bool and not kind.is_integer() { return false }
+      }
+      Name {
+        let word = t.text_of(k)
+        if not any(for name in names { name == word }) { return false }
+      }
+      else { return false }
+    }
+  }
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let t = stack(Grammar.Parsed)
+  let source = "module Sample\nfn a(x: u8) -> bool { return x >= '0' and x <= '9' }\nfn b(x: u8) -> bool { return x >= low }\nfn c(x: u8) -> bool { return a(x = x) }"
+  if not Grammar.read(source = source, to = &t, from = &arena.source) or t.book.mistakes.count != 0 { return false }
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let rows = stack(Lists.List(Function))
+  describe(&room, &t.tree, "sample.puck", false, &rows)
+  let all = rows.used()
+  length(all) == 3 and all[0].independent and not all[1].independent and not all[2].independent
+}
+
+/// Appends the functions of one source. A generic function still has words and written types.
+export positional fn describe(
+  room: &Supplies.Supply,
+  t: &Grammar.Tree,
+  path: [u8],
+  library: bool,
+  to: &Lists.List(Function),
+) {
+  var home: [u8] = ""
+  for n in 0..u32(length(t.nodes)) {
+    if t.kind(n) == .Module { home = t.own_name(n, 1) }
+    if t.kind(n) != .Function { continue }
+    let name = t.declared(n)
+    let one = stack(Function(path = path, node = n, name = room.joined([home, ".", name]), library = library))
+    let terms = stack(Lists.List(u64))
+    words(&room, name, false, &terms)
+    one.title = terms.count
+    words(&room, Documents.first(Documents.said(&room, &t, n)), true, &terms)
+    one.words = terms.used()
+    let head = t.child(n, .Parameters)
+    let names = stack(Lists.List([u8]))
+    let types = stack(Lists.List(u64))
+    var p = sat(head + 1)
+    while p < t.node(head).next bound greatest(u32) {
+      if t.kind(p) == .Parameter {
+        room.push(&names, t.own_name(p, 0))
+        let type = t.node(p + 1)
+        let key = base_type(&t, type.first, type.end)
+        room.push(&types, key)
+        // Records with different names can lower to the same fields. Leave those names out of the filter.
+        let initial = t.tokens.text(type.first)[0] else ' '
+        wrap(one.inputs += if initial != Texts.lowercase(c = initial) then hash(true) else key)
+      }
+      p = t.node(p).next
+    }
+    one.params = types.used()
+    one.independent = uses_only_parameters(&t, n, names.used())
+    let result = t.node(t.node(head).next)
+    if t.tokens.text(t.node(head).end) == "->" { one.result = base_type(&t, result.first, result.end) }
+    let block = t.node(t.child(n, .Block))
+    if block.end >= block.first + 9 {
+      one.body = TwinFunctions.tokens(&t, block.first, block.end, names.used())
+    }
+    room.push(&to, one)
+  }
+}
+
+/// Adds behavior for functions that lower without a caller in the selected program. Returns false if indexing or
+/// lowering fails. The caller reports any diagnostics in [h].
+export positional fn lower(m: &Shell.Shell, h: &Making.Making, all: &[Function]) -> bool {
+  let names = stack(Indexes.Index)
+  for k in 0..length(all) {
+    let next: u32 in 0..=Indexes.most = u32(k) else { return false }
+    let name = all[k].name
+    let _ = Growable.find_or_insert_text(
+      into = &names,
+      text = name,
+      number = next,
+      same = (i) { (all[i] else Function()).name == name },
+      from = &h.room.from,
+    ) else { return false }
+  }
+  let lowered = stack(Lists.List(TwinFunctions.Named))
+  if not TwinFunctions.scan(&m, &h, &lowered) { return false }
+  for one in lowered.used() {
+    let at = names.find_text(text = one.name, same = (i) { (all[i] else Function()).name == one.name }) else {
+      continue
+    }
+    if let f = &all[at] { f.behavior = one.behavior }
+  }
+  return true
+}
+
+/// Selects evidence before ranking so that each method gets its own five places.
+export enum Method: u8 { behavior = 0 words = 1 both = 2 }
+
+/// The matching argument orders use lowered slots. An empty pair has no circuit to compare.
+export struct Hit {
+  at: u32 = 0
+  score: u32 = 0
+  body: bool = false
+  steps: bool = false
+  trials: u32 = 0
+  update: bool = false
+  words: bool = false
+  same_types: bool = false
+  left: [u32] = []
+  right: [u32] = []
+}
+
+positional fn shared(a: [u64], b: [u64]) -> u32 {
+  return u32(count(for x in a where any(for y in b { x == y })))
+}
+
+positional fn match_keys(a: [TwinFunctions.Key], b: [TwinFunctions.Key], to: &Hit) -> bool {
+  for x in a {
+    for y in b {
+      if x.digest != y.digest { continue }
+      to.left = x.order
+      to.right = y.order
+      return true
+    }
+  }
+  return false
+}
+
+positional fn has_behavior(hit: Hit) -> bool {
+  return hit.body or hit.steps or hit.update or hit.trials > 0
+}
+
+/// Returns whether to compare lowered bodies. The filter admits reordered arguments and renamed record parameters. A
+/// collision only adds work. The instruction and draw digests still include the lowered types.
+export positional fn comparable(a: &Function, b: &Function) -> bool {
+  return a.result == b.result and length(a.params) == length(b.params) and a.inputs == b.inputs
+}
+
+// Changing either type must prevent a draw match even if the supplied digests agree. The same body still counts.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let t = stack(Grammar.Parsed)
+  let source: [u8] = "module Sample\nfn a(x: Left, y: u32) -> bool { return true }\nfn b(y: u32, x: Right) -> bool { return false }\nfn c(y: u64, x: Right) -> bool { return false }\nfn d(y: u32, x: Right) -> u32 { return 0 }"
+  if not Grammar.read(source = source, to = &t, from = &room.from) { return false }
+  let rows = stack(Lists.List(Function))
+  describe(&room, &t.tree, "sample.puck", false, &rows)
+  let all = rows.used()
+  if length(all) != 4 { return false }
+  let keys = stack([TwinFunctions.Key(digest = 1, order = [])])
+  for k in 0..length(all) {
+    all[k].behavior = TwinFunctions.Behavior(trials = 1, draws = keys)
+  }
+  all[0].body = 2
+  all[2].body = 2
+  let hits = nearest(&room, all, 0, .behavior)
+  length(hits) == 2 and hits[0].at == 1 and hits[0].trials == 1
+  length(hits) == 2 and hits[1].at == 2 and hits[1].body and hits[1].trials == 0
+}
+
+// Requires the exact written signature with the same name or at least two shared words. Without it, the same name and
+// result do if the name has several words, as two authors seldom choose the same by chance. A name of one word also
+// needs a parameter and two words of the summary in common.
+positional fn compare(a: &Function, b: &Function, method: Method, hit: &Hit) {
+  if method != .words {
+    let x = &a.behavior
+    let y = &b.behavior
+    hit.body = a.body != none and a.body == b.body
+    if comparable(&a, &b) {
+      hit.update = any(for i in x.updates { any(for j in y.updates { i.digest == j.digest }) })
+      hit.steps = match_keys(x.steps, y.steps, &hit)
+      if x.trials == y.trials and match_keys(x.draws, y.draws, &hit) { hit.trials = x.trials }
+    }
+    // A matching loop update is weaker evidence than a match on the entire body.
+    hit.score = 100 * u32(hit.update) + 200 * u32(hit.body) + 300 * u32(hit.steps) + 400 * u32(hit.trials > 0)
+  }
+  if method == .behavior { return }
+  let same = Texts.nth_part(a.name, '.', 1) == Texts.nth_part(b.name, '.', 1)
+  let common = shared(a.words, b.words)
+  if not same and common == 0 { return }
+  let title = shared(a.words[0..a.title] else [], b.words[0..b.title] else [])
+  let summary = shared(a.words[a.title..] else [], b.words[b.title..] else [])
+  let result = a.result == b.result
+  let params = length(a.params) == length(b.params) and all(for k in 0..length(a.params) {
+        a.params[k] == b.params[k]
+      })
+  hit.same_types = params and result and (length(a.params) > 0 or a.result != none)
+  let is_compound = any(for c in Texts.nth_part(a.name, '.', 1) { c == '_' })
+  let cross = same
+      and result
+      and a.result != none
+      and (is_compound or (shared(a.params, b.params) > 0 and summary >= 2))
+  if not (hit.same_types and (same or common >= 2)) and not cross { return }
+  hit.words = true
+  // Even a long summary cannot outweigh an exact name or any behavioral evidence.
+  let name_bonus: u32 = if same then 40 else 0
+  let type_bonus: u32 = if hit.same_types then 24 else 0
+  let title_bonus = 8 * min(title, 3)
+  let word_bonus = min(common, 10)
+  sat(hit.score += name_bonus + type_bonus + title_bonus + word_bonus)
+}
+
+const most_hits: u32 = 5
+
+/// Returns up to five distinct declarations, behavioral matches before word-only ones and standard library first within
+/// each tier.
+export positional fn nearest(room: &Supplies.Supply, all: [Function], query: u32, method: Method) -> [Hit] {
+  let f = all[query] else { return [] }
+  let own = stack(f)
+  let slots: &[Hit] = room.zeros(most_hits)
+  let found = stack(Lists.List(memory = slots, count = 0))
+  for k in 0..length(all) {
+    if k == query { continue }
+    let other = stack(all[k])
+    let hit = stack(Hit(at = u32(k)))
+    compare(&own, &other, method, &hit)
+    if hit.score == 0 { continue }
+    let hit_beh = has_behavior(hit)
+    let at = Views.partition_point(items = found.used(), before = (x) {
+      let x_beh = has_behavior(x)
+      let a = all[x.at] else Function()
+      if x_beh != hit_beh then x_beh
+          else if a.library != other.library then a.library
+          else if x.score != hit.score then x.score > hit.score
+          else if a.name != other.name then Views.is_less(a = a.name, b = other.name)
+          else if a.path != other.path then Views.is_less(a = a.path, b = other.path)
+          else a.node < other.node
+    })
+    if at >= most_hits { continue }
+    found.truncate(most_hits - 1)
+    if not found.insert(index = i64(at), item = hit) { room.mark_short() return [] }
+  }
+  return found.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let t = stack(Grammar.Parsed)
+  let source: [u8] = "module Sample\n/// Counts lines in [text].\nfn count_lines(text: [u8]) -> u32 { return 1 }\n/// Returns the count of lines.\nfn lines(data: [u8]) -> u32 { return 2 }\nfn other_lines(data: [u8]) -> u32 { return 3 }\nfn lines_of(x: bool) -> bool { return x }"
+  if not Grammar.read(source = source, to = &t, from = &room.from) { return false }
+  let all = stack(Lists.List(Function))
+  describe(&room, &t.tree, "sample.puck", false, &all)
+  let found = nearest(&room, all.used(), 0, .both)
+  let first = found[0] else { return false }
+  let query = all.get(0) else { return false }
+  all.count == 4 and length(found) == 1 and first.at == 1
+  first.same_types and query.result != none
+  length(nearest(&room, all.used(), 0, .behavior)) == 0
+}
+
+// A library behavioral hit outranks non-library behavioral hits even after all five places fill. The query itself must
+// never take a place.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = stack([Function; most_hits + 2])
+  for k in 0..length(all) { all[k] = Function(node = u32(k), name = "A.test", body = 7) }
+  all[most_hits + 1] = Function(name = "B.other", library = true, body = 7)
+  let hits = nearest(&room, all, 0, .both)
+  length(hits) == most_hits and hits[0].at == most_hits + 1
+  all(for hit in hits { hit.at != 0 and hit.at != most_hits })
+}

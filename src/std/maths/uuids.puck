@@ -118,14 +118,14 @@ property(one: [u8; size_of_bytes], other: [u8; size_of_bytes], same: u32 in 0..=
 
 /// Builds a version 4 UUID from two random words, for example from [SplitMix64.Stream], taking [high] as the upper 64
 /// bits and [low] as the lower 64 bits. Six version and variant bits are overwritten (RFC 9562, section 5.4).
-export positional fn version_4_of(high: u64, low: u64) -> u128 {
+export fn version_4_of(high: u64, low: u64) -> u128 {
   return Integers.u128_of(
     high = (high & ~version_mask) | (random_version << version_place),
     low = (low & ~variant_mask) | (rfc_variant << variant_place),
   )
 }
 
-workload(high: u64, low: u64) { version_4_of(high, low) }
+workload(high: u64, low: u64) { version_4_of(high = high, low = low) }
 
 /// Builds a version 4 UUID from 16 [random] bytes (RFC 9562, section 5.4), keeping them in RFC order. Six version and
 /// variant bits are overwritten, so [put_bytes] returns the other 122 bits unchanged.
@@ -149,7 +149,7 @@ property(random: [u8; size_of_bytes]) {
     let set = if i == 6 then 0x40 else if i == half then 0x80 else 0
     bytes[i] == ((random[i] & ~own) | set)
   }
-  made == version_4_of(upper(of_bytes(random)), lower(of_bytes(random)))
+  made == version_4_of(high = upper(of_bytes(random)), low = lower(of_bytes(random)))
 }
 
 // Both version 4 endpoints.
@@ -157,14 +157,14 @@ example {
   let to = stack([u8; size_of_text])
   let random = stack([u8; size_of_bytes])
   write(version_4(random), &to) == "00000000-0000-4000-8000-000000000000"
-  write(version_4_of(0, 0), &to) == "00000000-0000-4000-8000-000000000000"
-  write(version_4_of(greatest(u64), greatest(u64)), &to) == "ffffffff-ffff-4fff-bfff-ffffffffffff"
+  write(version_4_of(high = 0, low = 0), &to) == "00000000-0000-4000-8000-000000000000"
+  write(version_4_of(high = greatest(u64), low = greatest(u64)), &to) == "ffffffff-ffff-4fff-bfff-ffffffffffff"
   // The six overwritten bits of the input do not affect the result.
   random[6] = 0xF0
   random[8] = 0xC0
-  version_4(random) == version_4_of(0, 0)
+  version_4(random) == version_4_of(high = 0, low = 0)
   random[15] = 1
-  version_4(random) == version_4_of(0, 1)
+  version_4(random) == version_4_of(high = 0, low = 1)
 }
 
 // Random bytes for the workloads.

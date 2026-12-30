@@ -71,13 +71,13 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 ```puck
 module Values
 
-/// Names one value. A table makes and reads them.
-export id Value: u32 with Tables
+/// Names a row in an id list.
+export id Value: u32 with IdLists
 ```
 
-An [id](lang.md#ids) is a number that names a row. It can be compared with `==`, hashed and ranked, and only the
-declaring module and those behind `with` convert it, with `Value.named(number = n)` and `v.number`. `id` is a word only
-in front of an item, and a name everywhere else.
+An [id](lang.md#ids) is a number that names a row. Any module can read `v.number`, compare ids with `==`, hash them
+and rank them. Only the declaring module and those behind `with` can make one with `Value.named(number = n)`.
+`id` is a word only in front of an item, and a name everywhere else.
 
 ## What differs from what you know
 

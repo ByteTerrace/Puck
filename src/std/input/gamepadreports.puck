@@ -151,7 +151,7 @@ export positional fn number_of(vendor: u16, product: u16, name: [u8]) -> u32 in 
 }
 
 /// Brings a number from [low] to [high] to -32767 to 32767.
-export positional fn centred(value: i32, low: i32, high: i32) -> i32 in -Controls.full..=Controls.full {
+export fn centred(value: i32, low: i32, high: i32) -> i32 in -Controls.full..=Controls.full {
   if high <= low { return 0 }
   let at = clamp(value, low, high)
   return clamp(
@@ -162,18 +162,13 @@ export positional fn centred(value: i32, low: i32, high: i32) -> i32 in -Control
 }
 
 /// Brings a trigger that rests up to [low] and is pulled at [high] to 0 to 32767.
-export positional fn pulled(value: i32, low: i32, high: i32) -> u16 in 0..=Controls.full {
+export fn pulled(value: i32, low: i32, high: i32) -> u16 in 0..=Controls.full {
   if value <= low or high <= low { return 0 }
   return u16(clamp((min(value, high) - i64(low)) * Controls.full / max(high - i64(low), 1), 0, Controls.full))
 }
 
 /// A stick of which each half of an axis has a way of its own: [middle], and how far it goes [below] and [above] that.
-export positional fn calibrated(
-  value: i32,
-  middle: i32,
-  below: i32,
-  above: i32,
-) -> i32 in -Controls.full..=Controls.full {
+export fn calibrated(value: i32, middle: i32, below: i32, above: i32) -> i32 in -Controls.full..=Controls.full {
   let past = i64(value) - middle
   let way = i64(if past < 0 then below else above)
   if way <= 0 { return 0 }
@@ -181,11 +176,17 @@ export positional fn calibrated(
 }
 
 example {
-  centred(-32768, -32768, 32767) == -32767 and centred(255, 0, 255) == 32767 and centred(300, 0, 255) == 32767
-  centred(5, 0, 0) == 0
-  pulled(255, 8, 255) == 32767 and pulled(8, 8, 255) == 0 and pulled(400, 0, 200) == 32767
-  calibrated(2000, 2100, 1000, 1500) == -3276 and calibrated(3600, 2100, 1000, 1500) == 32767
-  calibrated(0, 2100, 1000, 1500) == -32767 and calibrated(1, 0, 0, 0) == 0
+  centred(value = -32768, low = -32768, high = 32767) == -32767
+      and centred(value = 255, low = 0, high = 255) == 32767
+      and centred(value = 300, low = 0, high = 255) == 32767
+  centred(value = 5, low = 0, high = 0) == 0
+  pulled(value = 255, low = 8, high = 255) == 32767
+      and pulled(value = 8, low = 8, high = 255) == 0
+      and pulled(value = 400, low = 0, high = 200) == 32767
+  calibrated(value = 2000, middle = 2100, below = 1000, above = 1500) == -3276
+      and calibrated(value = 3600, middle = 2100, below = 1000, above = 1500) == 32767
+  calibrated(value = 0, middle = 2100, below = 1000, above = 1500) == -32767
+      and calibrated(value = 1, middle = 0, below = 0, above = 0) == 0
   number_of(1, 2, "a") != number_of(1, 2, "b")
 }
 

@@ -319,8 +319,9 @@ positional fn reach(m: &Shell.Shell, v: &Book, at: u32) -> &[bool] {
 
 // ---- The stamp
 
-// The digest of the source [at] for the stamps of others.
-positional fn part(m: &Shell.Shell, v: &Book, at: u32, heads: bool) -> [u8] {
+/// Returns the digest for other sources' cache keys or an empty view on failure. With [heads] false it includes the
+/// code and the contents or absence of files referenced by constants.
+export positional fn part(m: &Shell.Shell, v: &Book, at: u32, heads: bool) -> [u8] {
   let own = &v.parts[at] else { return "" }
   let had = if heads then own.heads else own.code
   if had != "" { return had }

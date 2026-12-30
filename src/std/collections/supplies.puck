@@ -43,7 +43,7 @@ import Memory
 import Shortages
 import Sorts
 import Spans
-import Tables
+import IdLists
 import Texts
 import Views
 
@@ -165,15 +165,15 @@ workload(had: u32 in 0..32, item: u32) {
   desk.put(&list, item)
 }
 
-id Small: u8 with Tables
+id Small: u8 with IdLists
 
-/// Appends [item] as in [Tables.push]. Only a shortage marks [of] short. Like [grow], this faults outside [open] or
+/// Appends [item] as in [IdLists.push]. Only a shortage marks [of] short. Like [grow], this faults outside [open] or
 /// [run] and leaves the table alone if [of] is already short.
 export positional fn put_row(
   of: &Supply,
-  to: &Tables.Table(I, T),
+  to: &IdLists.IdList(I, T),
   item: T,
-) -> Tables.Pushed(I) where I in id, T in zeroed {
+) -> IdLists.Pushed(I) where I in id, T in zeroed {
   if gives(&of) {
     let pushed = to.push(item = item, from = &of.from)
     if pushed != .no_room { return pushed }
@@ -187,7 +187,7 @@ example {
   arena.over(stack([u8; 1024]))
   let room = stack(Supply)
   room.open(&arena.source)
-  let rows = stack(Tables.Table(Small, u8))
+  let rows = stack(IdLists.IdList(Small, u8))
   for k in 0..greatest(u8) {
     match room.put_row(&rows, u8(k)) {
       made(id) { rows.get(id) == k }
@@ -195,7 +195,7 @@ example {
     }
   }
   room.put_row(&rows, 0) == .no_ids and not room.short and rows.count() == greatest(u8)
-  let empty = stack(Tables.Table(Small, u8))
+  let empty = stack(IdLists.IdList(Small, u8))
   let spent = stack(Arenas.Arena)
   spent.over(stack([u8; 1]))
   room.open(&spent.source)

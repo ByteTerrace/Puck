@@ -122,8 +122,8 @@ const third_bits: [Bit] = [
 
 positional fn stick(x: u8, y: u8) -> i32 {
   return Controls.pair(
-    GamepadReports.calibrated(x, middle, middle, middle - 1),
-    GamepadReports.calibrated(y, middle, middle, middle - 1),
+    GamepadReports.calibrated(value = x, middle = middle, below = middle, above = middle - 1),
+    GamepadReports.calibrated(value = y, middle = middle, below = middle, above = middle - 1),
   )
 }
 
@@ -157,8 +157,8 @@ export positional fn hear(d: &GamepadReports.Device, ring: &Devices.Ring, bytes:
   d.now.left = stick(bytes[1], bytes[2])
   d.now.right = stick(bytes[3], bytes[4])
   d.now.buttons = buttons_of(is_edge = d.is_edge, a = bytes[5], b = bytes[6], c = bytes[7])
-  d.now.left_trigger = GamepadReports.pulled(bytes[8], rests_to, pulled_whole)
-  d.now.right_trigger = GamepadReports.pulled(bytes[9], rests_to, pulled_whole)
+  d.now.left_trigger = GamepadReports.pulled(value = bytes[8], low = rests_to, high = pulled_whole)
+  d.now.right_trigger = GamepadReports.pulled(value = bytes[9], low = rests_to, high = pulled_whole)
   d.teller.tell(&ring, d.now, time)
   return true
 }
@@ -180,8 +180,8 @@ positional fn state(d: &GamepadReports.Device, ring: &Devices.Ring, b: [u8; whol
   d.now.buttons = buttons
   d.now.left = stick(b[0], b[1])
   d.now.right = stick(b[2], b[3])
-  d.now.left_trigger = GamepadReports.pulled(b[4], rests_to, pulled_whole)
-  d.now.right_trigger = GamepadReports.pulled(b[5], rests_to, pulled_whole)
+  d.now.left_trigger = GamepadReports.pulled(value = b[4], low = rests_to, high = pulled_whole)
+  d.now.right_trigger = GamepadReports.pulled(value = b[5], low = rests_to, high = pulled_whole)
   d.now.touch = touch(bytes = b[32..36])
   d.now.touch_too = touch(bytes = b[36..40])
   let charge = u8(min((b[52] & 15) * 10 + 5, 100))

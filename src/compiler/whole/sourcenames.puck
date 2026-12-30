@@ -10,10 +10,10 @@
 /// variables too.
 module SourceNames
 import Grammar
+import IdMaps
 import Interners
 import Lists
 import Supplies
-import Tables
 
 export const nowhere: u32 = Grammar.nowhere
 
@@ -49,7 +49,7 @@ export struct Local {
 export struct Reading {
   names: Interners.Interner
   // By name 1 + the last variable that has it.
-  last: Tables.Beside(Interners.Name, u32)
+  last: IdMaps.IdMap(Interners.Name, u32)
   locals: Lists.List(Local)  /// The variables of the item, in the order of the text.
   tokens: &[Token]          // Those of the item.
   first: u32                // The first of them.
@@ -78,7 +78,7 @@ export positional fn tie(r: &Reading, at: u32, with: u32) {
 /// `where` leaves open counts, as in front of nothing but a type.
 export positional fn find(r: &Reading, name: Interners.Name?, at: u32, is_type: bool) -> u32 {
   let own = name else { return nowhere }
-  var next = r.last.get_beside(own) else 0
+  var next = r.last.get(own) else 0
   while next != 0 bound nowhere {
     let k = wrap(next - 1)
     let one = r.locals.get(k) else { break }
@@ -90,7 +90,7 @@ export positional fn find(r: &Reading, name: Interners.Name?, at: u32, is_type: 
 
 /// Reads the item [node] of [tree], in place of the one before.
 export positional fn read(r: &Reading, tree: &Grammar.Tree, node: u32, room: &Supplies.Supply) {
-  for one in r.locals.used() { if let own = one.name { let _ = r.last.set_beside(id = own, item = 0) } }
+  for one in r.locals.used() { if let own = one.name { let _ = r.last.set(id = own, item = 0) } }
   r.locals.count = 0
   let whole = tree.node(node)
   r.first = whole.first
@@ -129,9 +129,9 @@ positional fn declare(r: &Reading, tree: &Grammar.Tree, at: u32, as_: Local, roo
   if not room.grow((from) { r.last.cover(last = own, from = &from) }) { return }
   var one = as_
   one.name = own
-  one.next = r.last.get_beside(own) else 0
+  one.next = r.last.get(own) else 0
   let made = room.put(&r.locals, one)
-  let _ = r.last.set_beside(id = own, item = wrap(made + 1))
+  let _ = r.last.set(id = own, item = wrap(made + 1))
   r.set(at, .declared, made)
 }
 

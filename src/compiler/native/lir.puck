@@ -15,7 +15,7 @@ import Notes
 import Operations
 import Spans
 import Supplies
-import Tables
+import IdLists
 
 /// In place of a number: there is none.
 export const none_such: u32 = greatest(u32)
@@ -162,10 +162,10 @@ export enum Clobber: u8 {
 }
 
 /// A loop of one function, in [Code.loops].
-export id LoopId: u32 with Tables
+export id LoopId: u32 with IdLists
 
 /// The calling convention and target of one instruction, in [Code.calls].
-export id CallId: u32 with Tables
+export id CallId: u32 with IdLists
 
 /// One instruction.
 export struct Ins {
@@ -248,10 +248,10 @@ export struct Code {
   ins: Lists.List(Ins)
   args: Lists.List(Arg)
   regs: Lists.List(Reg)
-  calls: Tables.Table(CallId, Call)
+  calls: IdLists.IdList(CallId, Call)
   places: Lists.List(Operations.Place)
   buffers: Lists.List(u32)   /// The bytes of each buffer, a multiple of 16.
-  loops: Tables.Table(LoopId, Loop)
+  loops: IdLists.IdList(LoopId, Loop)
   ways: Lists.List(u32)      /// The labels of all tables, one table behind the other,
   /// and by way how often the jump through its table goes there, in parts of 2^31, or [Operations.unknown].
   often: Lists.List(u32)
