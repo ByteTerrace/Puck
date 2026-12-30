@@ -98,7 +98,7 @@ Which of two neighbours to take:
 - An [arena](memory/arenas.puck) for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
-  [Spaces](memory/spaces.puck) are for a system whose memory only grows. Generic code takes any of them as a
+  Generic code takes any of them as a
   [source](memory/memory.puck), and one that frees the old block on a resize says so there.
 - Two threads hand something on by a [shared word](memory/sharedwords.puck), written behind what it stands for and read in
   front of that. Plain loads and stores of two threads have no order.
