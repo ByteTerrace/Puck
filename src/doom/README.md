@@ -9,7 +9,7 @@ of the shareware, `doom.wad`, `doom2.wad` or those of [Freedoom](https://freedoo
     puckc run src/doom --data wad=doom1.wad
     puckc page src/doom --serve
 
-The second one gives a page at `http://127.0.0.1:8080/?play=doom` that asks for the data file and keeps it in the
+`puckc check --program doom` checks it with the library, without the data file. The second command above gives a page at `http://127.0.0.1:8080/?play=doom` that asks for the data file and keeps it in the
 browser. Click into the picture for the mouse, and press Escape to have it back.
 
 The arrows walk and turn, W, A, S and D walk too, Ctrl shoots, the space bar or E opens, Shift runs, Alt and the arrows
@@ -24,8 +24,8 @@ shoots, and a gamepad works too. Saved games and what the menu chooses stay in t
 | `-nomonsters` `-fast` `-respawn` `-turbo 200` | as they say |
 | `-playdemo demo1` | plays a demo, and leaves |
 | `-timedemo demo1` | plays it as fast as it goes, with all its frames, and shows how many tics it had and what they came to |
-| `-states` | with `-timedemo`, writes a digest of each tic, which `--keep states=file` takes out ([reference](reference/README.md)) |
-| `-record x` `-maxdemo 128` | records one until Q or until it has so many KiB, and leaves. `--keep demo=x.lmp` takes it out, and `--data pwad=x.lmp` with `-playdemo demo` plays it. |
+| `-states` | with `-timedemo`, writes a digest of each tic, which `--export states=file` takes out ([reference](reference/README.md)) |
+| `-record x` `-maxdemo 128` | records one until Q or until it has so many KiB, and leaves. `--export demo=x.lmp` takes it out, and `--data pwad=x.lmp` with `-playdemo demo` plays it. |
 | `-gameversion 1.9` | plays like that program: `1.666`, `1.7`, `1.8`, `1.9`, `ultimate`, `final`, `final2` or `1.10`, the released source. Without it, like the one that the game came with. |
 | `-classic` | only the keys of the time: without W, A, S, D and E |
 | `-loadgame 0` | begins with a saved game |
