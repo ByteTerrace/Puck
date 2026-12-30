@@ -378,6 +378,15 @@ struct Came {
   said: [u8] = ""
 }
 
+// Puts behind [left] the blocks of [s] that the interpreter gave up.
+positional fn put_given_up(s: &Examining.Session, room: &Supplies.Supply, left: &Lists.List(Trying.Block)) {
+  for k in 0..length(s.written.left) {
+    if not (s.written.left[k] else false) { continue }
+    let one = s.all.get(k) else { break }
+    room.push(&left, one)
+  }
+}
+
 // Runs the blocks of [h] in the interpreter as [Examining.check] does, and puts behind [left] those that it gave up,
 // which that tells as wrong too. Returns `false` if some block was not run at all, for want of memory.
 positional fn tried(
@@ -392,11 +401,7 @@ positional fn tried(
   if Examining.begin(&s, &h, crew, &told, host, &by, Examining.Tries(), stack([Examining.Way.plain])) {
     let _ = Examining.go(&s, &h, crew, &told, host, &by, .plain)
   }
-  for k in 0..length(s.written.left) {
-    if not (s.written.left[k] else false) { continue }
-    let one = s.all.get(k) else { break }
-    h.program.room.push(&left, one)
-  }
+  put_given_up(&s, &h.program.room, &left)
   let run = sat(sat(told.examples + told.properties) + told.identities)
   let is_whole = run >= s.all.count and not h.program.room.short
   Examining.end(&s, &h)
