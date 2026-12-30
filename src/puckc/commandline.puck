@@ -654,6 +654,10 @@ export const opt_table: CommandLines.Option = CommandLines.Option(
   name = "--table",
   says = "Print a table with tabs and a row for each loop, which --fit reads.",
 )
+export const opt_places: CommandLines.Option = CommandLines.Option(
+  name = "--places",
+  says = "List each loop behind the count: where it is, and whether it runs in lanes or why not.",
+)
 export const opt_of: CommandLines.Option = CommandLines.Option(
   name = "--of",
   value = "<column>",
@@ -1010,7 +1014,7 @@ export positional fn with_command(
       summary = "Count the loops that run in lanes and say why the others do not.",
       details = "Counts the loops of the made code of these files. Defaults to the baseline target (Zen 2).",
       least = 1,
-      options = [opt_isa],
+      options = [opt_places, opt_isa],
     ))
     return does(command = command, shared = shared)
   }

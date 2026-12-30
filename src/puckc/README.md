@@ -251,10 +251,12 @@ there, and it says where one had more. It counts one thread, so it takes no worl
 `puckc loops <path>...` says how many loops of the code of these files run in
 [lanes](../compiler/native/lanewise.puck), and why the others take one turn after the other, with the step that has no
 lanes. It counts the loops of the made code, so one that was put into two callers counts twice, and leaves out the
-tests. `--isa upper` judges them for Zen 4.
+tests. `--isa upper` judges them for Zen 4. `--places` also
+[lists each loop](../compiler/whole/loopcounting.puck): where it is, and whether it runs in lanes or why not.
 
     puckc loops src/std
     puckc loops worlds/nightshift
+    puckc loops --places src/std/text/timetexts.puck
 
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
@@ -679,7 +681,10 @@ named; one that left the list is noted, so the list can only shrink. A landing b
 group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
-lanes. A program with fewer loops in lanes and more that stay than in the landing before is `BAD`.
+lanes, and keeps the list of them. A loop of the source that both landings have is `BAD` if fewer of its copies run in
+lanes and more stay. Loops that are gone or new are counted and are not `BAD`. A program whose loops the landing before
+did not list is held by its two counts, so that fewer in lanes and more that stay are `BAD`, and leaves the group
+`unheld`.
 
 `worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
 A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until
