@@ -126,6 +126,8 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
     for one in Landings.groups {
       let missing = Landings.missing_for(chosen, one) else { continue }
       chosen = chosen ^ Landings.bit_of(one)
+      // The processes of the landing are given the same words, and the first one has said it.
+      if CommandLines.given(&typed, CommandLine.opt_land_part) { continue }
       Shell.say(m.room.joined([
         Landings.rows[one].name, ": not run, since it is held against `", Landings.rows[missing].name,
         "`, which was not chosen\n"
