@@ -63,7 +63,7 @@ export positional fn read(more: &Supplies.Supply, text: [u8], dialect: Dialect) 
   if not JsonRooms.check(&whole, &more) {
     // What is JSON and refused all the same is no parse error.
     match whole.fault {
-      repeated, many { m.fault = invalid_request }
+      repeated, deep, long, many { m.fault = invalid_request }
       room { m.fault = internal_error }
       else { }
     }
@@ -357,4 +357,19 @@ example {
   }
   more.push_all(&line, "}}")
   read(&more, line.used(), .standard).kind == .request
+}
+
+// A message that nests deeper than a reader goes is JSON all the same, and is not answered as if it were none.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let deep = stack(Lists.List(u8))
+  more.push_all(&deep, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\",\"params\":")
+  for _ in 0..64 { more.push(&deep, '[') }
+  for _ in 0..64 { more.push(&deep, ']') }
+  more.push(&deep, '}')
+  let m = read(&more, deep.used(), .standard)
+  m.kind == .wrong and m.fault == invalid_request
 }
