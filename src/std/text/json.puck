@@ -3002,9 +3002,11 @@ export const most_sorted: u64 = 2048
 ///
 /// Two that are alike are told at the first call, or with batches where their turn comes. With no places at all the
 /// things are taken as they stand and nothing is asked: [order_room] gives that for a text that is written once more.
+///
+/// [count] is at most [Views.most], since the places are `u32`s.
 export positional fn next_in_order(
   order: &[u32],
-  count: u64,
+  count: u64 in 0..=Views.most,
   nth: u64,
   last: u64,
   is_before: fn(a: u64, b: u64) -> bool,
@@ -3014,7 +3016,7 @@ export positional fn next_in_order(
   if count <= half {
     let places = &order[0..count]
     if nth == 0 {
-      for i in 0..count { places[i] = wrap(u32(i)) }
+      for i in 0..count { places[i] = u32(i) }
       sort_places(places, &order[half..half + count], is_before)
       // Those that are alike stand beside each other now.
       for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
@@ -3077,7 +3079,7 @@ workload(n: u32 in 1..=20, seed: u64) {
 
 /// Returns whether no two of [count] things are alike by [is_before], which says of the places `a` and `b` whether that
 /// of `a` comes first. They are sorted in the frame as [next_in_order] does it, with places for twice [most_sorted].
-export positional fn are_all_apart(count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+export positional fn are_all_apart(count: u64 in 0..=Views.most, is_before: fn(a: u64, b: u64) -> bool) -> bool {
   if count < 2 { return true }
   let order = stack([u32; 2 * min(count, most_sorted)])
   return is_walked(order, count, is_before)
@@ -3105,7 +3107,11 @@ example {
 
 /// Does what [are_all_apart] does for what [w] writes, with the room of [w] for more than the frame sorts
 /// ([order_room]).
-export positional fn are_apart_for(w: &Writer, count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+export positional fn are_apart_for(
+  w: &Writer,
+  count: u64 in 0..=Views.most,
+  is_before: fn(a: u64, b: u64) -> bool,
+) -> bool {
   if count < 2 { return true }
   let order = stack([u32; 2 * min(count, most_sorted)])
   let room = order_room(&w, order, count)
@@ -3113,7 +3119,7 @@ export positional fn are_apart_for(w: &Writer, count: u64, is_before: fn(a: u64,
 }
 
 // Asks [next_in_order] for each of [count] things, and returns whether it gave all of them.
-positional fn is_walked(order: &[u32], count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+positional fn is_walked(order: &[u32], count: u64 in 0..=Views.most, is_before: fn(a: u64, b: u64) -> bool) -> bool {
   var last: u64 = 0
   var nth: u64 = 0
   while nth < count bound Views.most {
@@ -3141,9 +3147,11 @@ workload very_many_roomed(n: u32 in 100000..=100000) {
 /// each, else as many of [Writer.order], which sorts them all at once. If that has too few, [frame] has to do it in
 /// batches, unless whoever made [w] gives more and writes once more ([Writer.is_roomed]). Then it returns no places, so
 /// that no time goes into an order that is thrown away, and notes the fault [Fault.many].
-export positional fn order_room(w: &Writer, frame: &[u32], count: u64) -> &[u32] {
+export positional fn order_room(w: &Writer, frame: &[u32], count: u64 in 0..=Views.most) -> &[u32] {
   if count <= length(frame) { return frame }
-  // The places of a list stay taken while what it holds is written, so each takes its own.
+  // The places of a list stay taken while what it holds is written, so each takes its own. Only more lists than a
+  // program has memory for would have the sum pass a `u64`; a sum past what a view holds is more than any room, so
+  // that the names are sorted in batches.
   let from = w.taken
   w.taken = sat(from + count)
   if let room = w.order[from..][0..count] { return room }
