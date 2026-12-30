@@ -1206,7 +1206,10 @@ example {
 // Empty ranges need no system. Nothing else can be made accessible without one, and what it did not give is not counted.
 example {
   let s = stack(Pages.System)
-  s.reserve(65536) == null and s.reserved.all == Pages.Count() and s.refused == 0
+  let dummy = stack([u8; 16])
+  s.reserve(65536) == null and s.reserved.all == Pages.Count() and s.highest == Pages.Count() and s.refused == 0
+  s.release(at = address(dummy), bytes = 65536)
+  s.reserved.all == Pages.Count() and s.left() == Pages.most
   not s.commit(at = null, bytes = 4096)
   for kind in 0..3 {
     s.kind = kind

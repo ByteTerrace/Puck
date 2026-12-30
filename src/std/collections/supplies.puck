@@ -40,6 +40,7 @@ import AsciiWords
 import Growable
 import Lists
 import Memory
+import Shortages
 import Sorts
 import Spans
 import Texts
@@ -111,8 +112,7 @@ export positional fn push_all(of: &Supply, to: &Lists.List(T), items: [T]) where
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 64]))
-  let source = stack(arena.source)
-  source.keeps = false
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
   let desk = stack(Supply)
   desk.open(&source)
   let word = stack(Lists.List(u8))
@@ -370,8 +370,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 64]))
-  let source = stack(arena.source)
-  source.keeps = false
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
   let r = stack(Supply)
   r.open(&source)
   let values = stack([u32; 8])

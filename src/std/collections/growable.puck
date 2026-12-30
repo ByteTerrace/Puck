@@ -47,6 +47,7 @@ import Memory
 import MulCrc
 import Rings
 import Sets
+import Shortages
 import SplitMix64
 import Views
 
@@ -80,9 +81,7 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 512]))
-  let source = stack(arena.source)
-  source.keeps = false
-  source.stays_from = 64
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 64))
   let list = stack(Lists.List(u32))
   reserve(of = &list, least = 16, from = &source)
   length(list.memory) == 16
@@ -265,8 +264,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 96]))
-  let source = stack(arena.source)
-  source.keeps = false
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
   let word = stack(Lists.List(u8))
   push_all(to = &word, items = "abcdefgh", from = &source)
   push_all(to = &word, items = word.used(), from = &source)
@@ -380,9 +378,7 @@ export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 512]))
-  let source = stack(arena.source)
-  source.keeps = false
-  source.stays_from = 64
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 64))
   let ring = stack(Rings.Ring(u32))
   reserve_ring(of = &ring, least = 16, from = &source)
   length(ring.memory) == 16
@@ -648,9 +644,12 @@ property(
 ) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))
-  let source = stack(arena.source)
-  source.keeps = is_kept
-  source.stays_from = if is_eighth then 1 else 0
+  let source = stack(Shortages.source_of(
+    arena = &arena,
+    keeps = is_kept,
+    secret = 0,
+    stays_from = if is_eighth then 1 else 0,
+  ))
   let memory = room([u8; 8], &source) else { return false }
   for i in 0..8 { memory[i] = 10 + i }
   let ring = stack(Rings.Ring(memory = memory, head = head, count = count))
@@ -671,11 +670,10 @@ example {
   for way in 0..2u32 {
     let arena = stack(Arenas.Arena)
     arena.over(stack([u8; 32]))
-    let source = stack(arena.source)
     let ring = stack(Rings.Ring(u8))
     // The first block is taken as from a keeping source, without a copy, so that both ways start from 8 bytes in use.
-    push_all_ring(to = &ring, items = "abcdefgh", from = &source)
-    source.keeps = way == 0
+    push_all_ring(to = &ring, items = "abcdefgh", from = &arena.source)
+    let source = stack(Shortages.source_of(arena = &arena, keeps = way == 0, secret = 0, stays_from = 0))
     ring.drop_first(2)
     ring.push_all("i")
     not push_all_ring(to = &ring, items = "012345", from = &source)
@@ -747,8 +745,7 @@ export fn reserve_index(of: &Indexes.Index, least: u64 in 0..=Indexes.most, from
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
-  let source = stack(arena.source)
-  source.keeps = false
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
   let index = stack(Indexes.Index)
   reserve_index(of = &index, least = 1, from = &source)
   length(index.slots) == 16 and arena.in_use() == 128
@@ -760,8 +757,7 @@ example {
 
   let odd = stack(Arenas.Arena)
   odd.over(stack([u8; 1024]))
-  let other = stack(odd.source)
-  other.keeps = false
+  let other = stack(Shortages.source_of(arena = &odd, keeps = false, secret = 0, stays_from = 0))
   let cut = stack(Indexes.Index)
   cut.slots = room([u64; 17], &other) else { return false }
   reserve_index(of = &cut, least = 1, from = &other)
@@ -775,8 +771,7 @@ example {
     let arena = stack(Arenas.Arena)
     // Room for the first slots alone, or for them and the copy.
     arena.over(stack([u8; 400])[0..if way == 0 then 200 else 400])
-    let source = stack(arena.source)
-    source.keeps = false
+    let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
     let index = stack(Indexes.Index)
     reserve_index(of = &index, least = 1, from = &source)
     for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
@@ -793,8 +788,7 @@ example {
     let is_kept = way == 0
     let arena = stack(Arenas.Arena)
     arena.over(stack([u8; 1024]))
-    let source = stack(arena.source)
-    source.keeps = is_kept
+    let source = stack(Shortages.source_of(arena = &arena, keeps = is_kept, secret = 0, stays_from = 0))
     let index = stack(Indexes.Index)
     reserve_index(of = &index, least = 1, from = &source)
     for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
@@ -926,7 +920,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let index = stack(Indexes.Index)
   var calls = 0
   find_or_insert(
@@ -937,7 +931,7 @@ example {
     },
     number = 0,
     same = (_) { true },
-    from = &arena.source,
+    from = &source,
   ) == 0
   calls == 1 and index.seed == 7
   index.find(hash = (seed) { hash(1u32, seed) }, same = (_) { true }) == 0
@@ -948,7 +942,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let index = stack(Indexes.Index)
   var calls: u32 = 0
   for key in 0..40u32 {
@@ -960,7 +954,7 @@ example {
       },
       number = key,
       same = (n) { n == key },
-      from = &arena.source,
+      from = &source,
     )
     added == key and calls == key + 1
   }
@@ -973,7 +967,7 @@ example {
     },
     number = 40,
     same = (n) { n == 0 },
-    from = &arena.source,
+    from = &source,
   )
   held == 0 and calls == 41
   for key in 0..40u32 { index.find(hash = (seed) { hash(key, seed) }, same = (n) { n == key }) == key }
@@ -1166,7 +1160,7 @@ fn put_grown(
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let map = stack(Maps.Map(u32, u32))
   var calls: u32 = 0
   for key in 0..40u32 {
@@ -1178,7 +1172,7 @@ example {
         wrap(calls += 1)
         hash(key, seed)
       },
-      from = &arena.source,
+      from = &source,
     )
     at == key and calls == key + 1
   }
@@ -1191,7 +1185,7 @@ example {
       wrap(calls += 1)
       hash(0u32, seed)
     },
-    from = &arena.source,
+    from = &source,
   )
   held == 0 and calls == 41
   for key in 0..40u32 { map.get(key) == key }
@@ -1202,9 +1196,7 @@ example {
 property(seed: u64, keys: u32 in 0..=200) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
-  let source = stack(arena.source)
-  source.keeps = false
-  source.secret = seed
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = seed, stays_from = 0))
   let map = stack(Maps.Map(u32, u32))
   let set = stack(Sets.Set(u32))
   for key in 0..keys {
@@ -1356,7 +1348,7 @@ fn add_grown(to: &Sets.Set(K), key: K, own: u64, from: &Memory.Source) -> bool? 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let set = stack(Sets.Set(u32))
   var calls: u32 = 0
   for key in 0..40u32 {
@@ -1367,7 +1359,7 @@ example {
         wrap(calls += 1)
         hash(key, seed)
       },
-      from = &arena.source,
+      from = &source,
     )
     added == true and calls == key + 1
   }
@@ -1379,7 +1371,7 @@ example {
       wrap(calls += 1)
       hash(0u32, seed)
     },
-    from = &arena.source,
+    from = &source,
   )
   held == false and calls == 41
   for key in 0..40u32 { set.contains(key) }
@@ -1451,7 +1443,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   whole.entries = Lists.List(memory = stack([Maps.Entry(u32, u32); 1024]))
   whole.index.slots = stack([u64; 1024])
   let index = stack(Indexes.Index)
-  arena.source.secret = seed
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = seed, stays_from = 0))
   let seen = stack([bool; 300])
   for i in 0..steps {
     let draw = SplitMix64.at(seed = seed, index = i)
@@ -1459,10 +1451,10 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
     let kind = draw % 16
     var fits = true
     if kind < 6 {
-      fits = put(into = &grown, key = key, value = i, from = &arena.source)
+      fits = put(into = &grown, key = key, value = i, from = &source)
       if fits { whole.put(key = key, value = i) }
     } else if kind < 10 {
-      fits = update(into = &grown, key = key, first = i, next = (was) { wrap(was * 3 + 1) }, from = &arena.source)
+      fits = update(into = &grown, key = key, first = i, next = (was) { wrap(was * 3 + 1) }, from = &source)
       if fits { whole.update(key = key, first = i, next = (was) { wrap(was * 3 + 1) }) }
     } else if kind < 13 {
       if i % 2 == 0 {
@@ -1472,7 +1464,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
       }
     } else if kind == 13 {
       let least = u32(draw >> 40) % 400
-      fits = reserve_index(of = &index, least = least, from = &arena.source)
+      fits = reserve_index(of = &index, least = least, from = &source)
       fits == (index.capacity() >= least)
     } else {
       fits = find_or_insert(
@@ -1480,7 +1472,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
         hash = (from) { hash(key, from) },
         number = key,
         same = (n) { n == key },
-        from = &arena.source,
+        from = &source,
       ) == key
       seen[key] = fits or seen[key]
     }

@@ -170,7 +170,13 @@ example {
 /// must be a positive multiple of [step], and with what is reserved already no more than [most]. The base has the same
 /// alignment.
 export fn reserve(by: &System, bytes: u64) -> ptr {
-  if bytes == 0 or bytes > most or bytes % step != 0 or not by.claim(bytes) { return null }
+  if (by.kind != on_windows and by.kind != on_linux)
+      or bytes == 0
+      or bytes > most
+      or bytes % step != 0
+      or not by.claim(bytes) {
+    return null
+  }
   let at = by.found(bytes)
   if at == null { by.unclaim(bytes) }
   return at
@@ -456,14 +462,38 @@ example {
 /// Releases the whole reservation at [at], including committed pages. Use the size [bytes] passed to [reserve]. A
 /// `null` base does nothing. System errors go unreported.
 export fn release(by: &System, at: ptr, bytes: u64) {
-  if at == null { return }
+  released(
+    by = &by,
+    at = at,
+    bytes = bytes,
+    free = () { let _ = virtual_free(at = by.second, address = at, size = 0, kind = mem_release) },
+    unmap = () { let _ = munmap(at = by.fourth, address = at, length = bytes) },
+  )
+}
+
+fn released(by: &System, at: ptr, bytes: u64, free: fn(), unmap: fn()) {
+  if at == null or (by.kind != on_windows and by.kind != on_linux) { return }
   by.unclaim(bytes)
-  if by.kind == on_windows {
-    // Windows requires the original base and a size of zero.
-    let _ = virtual_free(at = by.second, address = at, size = 0, kind = mem_release)
-  } else if by.kind == on_linux {
-    let _ = munmap(at = by.fourth, address = at, length = bytes)
-  }
+  if by.kind == on_windows { free() } else { unmap() }
+}
+
+// A system without paging functions does nothing on [release] and never wraps its counts.
+example {
+  let s = stack(System)
+  let dummy = stack([u8; 16])
+  let calls = stack([u32; 2])
+  released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 })
+  s.reserved.all == Count() and s.left() == most and calls[0] == 0 and calls[1] == 0
+  s.kind = on_windows
+  s.claim(step)
+  released(by = &s, at = null, bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 })
+  s.reserved.all == Count(bytes = step, ranges = 1) and calls[0] == 0
+  released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 })
+  s.reserved.all == Count() and calls[0] == 1 and calls[1] == 0
+  s.kind = on_linux
+  s.claim(step)
+  released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 2 }, unmap = () { calls[1] = 1 })
+  s.reserved.all == Count() and calls[0] == 1 and calls[1] == 1
 }
 
 // Each address is needed. A new system forgets what the old one kept.

@@ -5546,10 +5546,15 @@ positional fn givers_at(l: &Lifetimes, types: &Types.Table, of: u32, opened: &Op
       let names = lies_in(&l, &types, &l.now, within(&l, own.base, Abodes.joined(own.path, way)), false)
       if names == empty { is_other = false }
       for m in 0..size(&l, names) {
-        let there = named_at(&l, member(&l, names, m), way)
-        if is_around(&l, member(&l, names, m), k) { is_other = false } else { is_own = false }
-        if there == k or there == outer { is_other = false }
-        others = SetPools.with(&l.sets, others, there)
+        let one = member(&l, names, m)
+        if is_around(&l, one, k) {
+          is_other = false
+        } else {
+          is_own = false
+          let there = named_at(&l, one, way)
+          if there == k or there == outer { is_other = false }
+          others = SetPools.with(&l.sets, others, there)
+        }
       }
       if names == empty { is_own = false }
     }
