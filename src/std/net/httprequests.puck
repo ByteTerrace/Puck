@@ -181,15 +181,16 @@ export positional fn is_retryable(status: u32, why: Jobs.Why) -> bool {
 }
 
 /// Returns the milliseconds [response] asks to wait, or `none` without a readable delay. A past date gives zero. A
-/// future date rounds up to the next millisecond. A count of seconds that fits in a u64 but overflows in milliseconds
-/// gives the largest u64.
+/// future date rounds up to the next millisecond. A delay in seconds too large for milliseconds gives the largest u64.
 export positional fn retry_after(response: &Response, now: Instants.Instant) -> u64? {
   for name in stack(["retry-after-ms", "x-ms-retry-after-ms"]) {
     if let some = Texts.parse_u64(text = header(&response, name)) { return some }
   }
   let text = header(&response, "retry-after")
   if text == "" { return none }
-  if let seconds = Texts.parse_u64(text = text) { return sat(seconds * second) }
+  if let seconds = Texts.parse_digits(text = text) { return sat(u64(min(seconds, greatest(u64))) * second) }
+  // Even more digits than fit in u128 can be a delay, but only if every byte is a digit.
+  if all(for c in text { Texts.is_digit(c = c) }) { return greatest(u64) }
   let at = TimeTexts.read_http(text = text, now = now) else { return none }
   if at.second <= now.second { return 0 }
   // HTTP gives whole seconds. Subtract only completed milliseconds so the next try cannot be early.
@@ -218,6 +219,19 @@ example {
   headers[0].value = "Thu, 01 Jan 1970 00:00:01 GMT"
   retry_after(&response, Instants.from_unix_nanoseconds(999999999)) == 1
   retry_after(&response, Instants.from_unix_nanoseconds(1000000)) == 999
+}
+
+example {
+  let headers = stack([Http.Header(name = "Retry-After", value = "007")])
+  let response = stack(Response(status = 503, headers = headers))
+  let now = Instants.from_unix(0)
+  retry_after(&response, now) == 7000
+  headers[0].value = "000"
+  retry_after(&response, now) == 0
+  headers[0].value = "9999999999999999999999999999999999999999"
+  retry_after(&response, now) == greatest(u64)
+  headers[0].value = "9999999999999999999999999999999999999999x"
+  retry_after(&response, now) == none
 }
 
 // The longest that anybody waits between two tries.
