@@ -748,6 +748,43 @@ property(n: u32 in 0..=tried, m: u32 in 0..=tried, capital: u32 in 0..tried, at:
   is_word_before(a = x[0..n], b = y[0..m]) == Views.is_less(a = small[0..n], b = y[0..m])
 }
 
+/// Returns how often [part] stands in [text], counted from the start and without overlaps: the next one is looked for
+/// behind the last, so `"aa"` stands twice in `"aaaaa"`. An empty [part] stands nowhere, though [find] gives 0 for one.
+/// These are the places that [write_replaced] replaces. It takes the time of [find] up to each of them, and no memory.
+export positional fn count_of(text: [u8], part: [u8]) -> u64 {
+  if part == "" { return 0 }
+  var rest = text
+  var found: u64 = 0
+  while true bound greatest(u32) {
+    let at = find(text = rest, part = part) else { break }
+    found += 1
+    rest = rest[at + length(part)..]
+  }
+  return found
+}
+
+example {
+  count_of("a b a b a", "a b") == 2 and count_of("aaaaa", "aa") == 2 and count_of("+", "+") == 1
+  count_of("", "a") == 0 and count_of("", "") == 0 and count_of("abc", "") == 0 and count_of("a", "ab") == 0
+}
+
+// Few letters, so that parts stand in many places and overlap, against a look at one place after the other.
+property(letters: u32, n: u32 in 0..=most_letters, which: u32, m: u32 in 1..=3) {
+  let text = stack([u8; most_letters])
+  let part = stack([u8; 3])
+  for i in 0..most_letters { text[i] = 'a' + ((letters >> i) & 1) }
+  for i in 0..3 { part[i] = 'a' + ((which >> i) & 1) }
+  var want: u64 = 0
+  var free: u32 = 0
+  for k in 0..n {
+    if k >= free and k + m <= n and all(for i in 0..m { text[k + i] == part[i] }) {
+      want += 1
+      free = k + m
+    }
+  }
+  count_of(text[0..n], part[0..m]) == want
+}
+
 // ---- Lines
 
 /// Returns the number of the line in which the byte [at] of [text] stands, from 1. An end of line (`\n`) stands in the
@@ -1594,6 +1631,70 @@ workload(which: u32 in 0..length(sealed)) {
   let text = stack([u8; size(u64)])
   let w = stack(Writer(to = stack([u8; 64])))
   w.write(text[0..sealed[which]])
+}
+
+/// Writes [text] with [with] in place of each [part] of it, the ones that [count_of] counts: from the start and without
+/// overlaps, and what was put in is not searched again. An empty [part] stands nowhere, so [text] is written as it is.
+/// What does not fit is counted as with [write]: into a room of no bytes, `missed` says how long all of it would be.
+///
+/// Each of [text], [part] and [with] may be a part of what the writer holds. Where one of them reaches past `used`,
+/// what is written changes what is read after it.
+///
+/// It takes the time of [find] up to each [part] and of writing the result, and no memory. For a pattern in place of
+/// [part], see `Patterns.write_replaced`.
+export fn write_replaced(w: &Writer, text: [u8], part: [u8], with: [u8]) {
+  var rest = text
+  if part != "" {
+    while true bound greatest(u32) {
+      let at = find(text = rest, part = part) else { break }
+      w.write(rest[0..at])
+      w.write(with)
+      rest = rest[at + length(part)..]
+    }
+  }
+  w.write(rest)
+}
+
+// Whether [text] with [with] for [part] is written as [want], into a room of [room] bytes.
+fn replaces(text: [u8], part: [u8], with: [u8], want: [u8], room: u32 in 0..=16) -> bool {
+  let w = stack(Writer(to = stack([u8; 16])[0..room]))
+  w.write_replaced(text = text, part = part, with = with)
+  let n = min(u64(room), length(want))
+  return w.to[0..w.used] == want[0..n] and w.used + w.missed == length(want)
+}
+
+example {
+  replaces(text = "a-b-c", part = "-", with = "::", want = "a::b::c", room = 16)
+  replaces(text = "aaaaa", part = "aa", with = "b", want = "bba", room = 16)
+  replaces(text = "a.b", part = ".", with = "..", want = "a..b", room = 16)
+  replaces(text = "abab", part = "ab", with = "", want = "", room = 16)
+  replaces(text = "abc", part = "", with = "x", want = "abc", room = 16)
+  replaces(text = "", part = "", with = "x", want = "", room = 0)
+  replaces(text = "abc", part = "abcd", with = "x", want = "abc", room = 16)
+  replaces(text = "a-b", part = "-", with = "::", want = "a::b", room = 2)
+  replaces(text = "a-b", part = "-", with = "::", want = "a::b", room = 0)
+}
+
+// Few letters, against one letter after the other.
+property(letters: u32, n: u32 in 0..=7, which: u32, m: u32 in 1..=3, k: u32 in 0..=2, room: u32 in 0..=16) {
+  let text = stack([u8; 7])
+  let part = stack([u8; 3])
+  let other: [u8] = "xy"
+  for i in 0..7 { text[i] = 'a' + ((letters >> i) & 1) }
+  for i in 0..3 { part[i] = 'a' + ((which >> i) & 1) }
+  let want = stack(Writer(to = stack([u8; 16])))
+  var free: u32 = 0
+  for i in 0..n {
+    if i < free { continue }
+    if i + m <= n and all(for j in 0..m { text[i + j] == part[j] }) {
+      want.write(other[0..k])
+      free = i + m
+    } else {
+      want.write(text[i..i + 1] else "")
+    }
+  }
+  let made = want.written() else { return false }
+  replaces(text = text[0..n], part = part[0..m], with = other[0..k], want = made, room = room)
 }
 
 /// Writes [value] as many bytes long as its type is, the lowest byte first, as Readers and Pens read it. Give it the
