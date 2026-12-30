@@ -801,11 +801,24 @@ positional fn try_not_kept(r: &Run) {
 
 struct Result { code: u32 = 1 text: [u8] = "" }
 
+// [words] for `puckc`, where a `check` or a `link` that names no cache gets one in the folder of these trials. Else it
+// would take that of the checkout, where what an earlier run of them found answers in place of the command: a `check`
+// for all, and a `link` for its lines with `=>`.
+positional fn kept_apart(r: &Run, words: [[u8]]) -> [[u8]] {
+  let first = words[0] else ""
+  if (first != "check" and first != "link") or any(for one in words { one == "--cache-at" }) { return words }
+  let all = stack(Lists.List([u8]))
+  r.program.room.push_all(&all, words)
+  r.program.room.push_all(&all, ["--cache-at", path(&r, "unnamed")])
+  return all.used()
+}
+
 // The code of `puckc` and its result with the arguments [words], without what it says beside that.
 positional fn result_of(r: &Run, words: [[u8]]) -> Result {
   let said = stack(Lists.List(u8))
   let order = Children.Order(path = r.puckc, output = .pipe)
-  let end = Children.run(order, words, Children.Within(), &r.program.room, &said, &r.why) else Children.End(code = 1)
+  let end = Children.run(order, kept_apart(&r, words), Children.Within(), &r.program.room, &said, &r.why)
+      else Children.End(code = 1)
   return Result(code = end.code, text = said.used())
 }
 
@@ -877,7 +890,8 @@ world counter {
 positional fn said_of(r: &Run, words: [[u8]]) -> Result {
   let said = stack(Lists.List(u8))
   let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
-  let end = Children.run(order, words, Children.Within(), &r.program.room, &said, &r.why) else Children.End(code = 1)
+  let end = Children.run(order, kept_apart(&r, words), Children.Within(), &r.program.room, &said, &r.why)
+      else Children.End(code = 1)
   return Result(code = end.code, text = said.used())
 }
 
