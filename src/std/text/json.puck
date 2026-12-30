@@ -1528,6 +1528,55 @@ positional fn write_levels(r: &Reader, at: u64, around: bool, from: u32, w: &Tex
   return deep - from > most_named
 }
 
+// Whether the pointer to the byte [at] of [text] is [want].
+positional fn is_path(text: [u8], at: u64, around: bool, want: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 400])))
+  write_path(&stack(Reader(text = text)), at, around, &w)
+  return (w.written() else "too long") == want
+}
+
+// So many `[`, then [behind].
+positional fn under(lists: u32 in 0..=40, front: [u8], behind: [u8], to: &[u8; 200]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(front)
+  for _ in 0..lists { w.write("[") }
+  w.write(behind)
+  return w.written() else ""
+}
+
+example {
+  is_path("[1,2]", 2, false, "/0") and is_path("[[x", 2, false, "/0/0") and is_path("[[],x", 4, false, "/1")
+  is_path("{\"\":x", 4, false, "/") and is_path("{\"a\":1}", 3, false, "") and is_path("{\"a\":1,x", 7, false, "")
+  is_path("{\"a\":{\"b\":1", 10, true, "/a") and is_path("{\"a\":{\"b\":1", 10, false, "/a/b")
+  // Levels 32, 33 and 40, on both sides of where a walk ends.
+  let room = stack([u8; 200])
+  let zeros = "/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0"
+  let text = under(31, "", "[0,x", room)
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write(zeros)
+  w.write("/1")
+  is_path(text, sat(length(text) - 1), false, w.shortened())
+  let longer = under(39, "", "[0,x", room)
+  let v = stack(Texts.Writer(to = stack([u8; 200])))
+  v.write(zeros)
+  v.write("/0/0/0/0/0/0/0/0/1")
+  is_path(longer, sat(length(longer) - 1), false, v.shortened())
+  let named = under(32, "{\"a\":", "{\"b\":x", room)
+  let u = stack(Texts.Writer(to = stack([u8; 200])))
+  u.write("/a")
+  u.write(zeros)
+  u.write("/0/b")
+  is_path(named, sat(length(named) - 1), false, u.shortened())
+  let t = stack(Texts.Writer(to = stack([u8; 200])))
+  t.write("/a")
+  t.write(zeros)
+  t.write("/0")
+  is_path(named, sat(length(named) - 1), true, t.shortened())
+  // Behind a name that is not there yet nothing is named, however deep it goes.
+  let loose = under(40, "{", "x", room)
+  is_path(loose, sat(length(loose) - 1), false, "")
+}
+
 // Writes the name that [raw] says, a text as it stands between its quotes, as a part of a JSON Pointer.
 positional fn write_part(w: &Texts.Writer, raw: [u8]) {
   let r = stack(Reader(text = raw, allows = .halves))
@@ -1565,6 +1614,17 @@ positional fn write_part(w: &Texts.Writer, raw: [u8]) {
   }
 }
 
+positional fn is_shown_part(raw: [u8], want: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  write_part(&w, raw)
+  return (w.written() else "too long") == want
+}
+
+example {
+  is_shown_part("ab", "ab") and is_shown_part("\\u0041b", "Ab") and is_shown_part("~a/", "~0a~1")
+  is_shown_part("\\q", "\\q") and is_shown_part("a\\/b\\n", "a~1b\\n") and is_shown_part("x\\", "x\\")
+}
+
 // Writes [text] of a stranger into one line: a control character as JSON writes it, and U+FFFD for a byte that is no
 // UTF-8.
 positional fn write_shown(w: &Texts.Writer, text: [u8]) {
@@ -1580,19 +1640,25 @@ positional fn write_shown(w: &Texts.Writer, text: [u8]) {
   }
 }
 
+positional fn is_shown(text: [u8], want: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  write_shown(&w, text)
+  return (w.written() else "too long") == want
+}
+
+example {
+  is_shown("a b~", "a b~") and is_shown("\n\r\t\u{1}\u{7F}", "\\n\\r\\t\\u0001\\u007f")
+  is_shown(stack([97u8, 0xFF, 98]), "a\u{FFFD}b") and is_shown(stack([97u8, 98, 0xFF]), "ab\u{FFFD}")
+}
+
 positional fn write_visible(w: &Texts.Writer, text: [u8]) {
   for c in text {
     if c >= ' ' and c != 127 {
       w.write([c])
-    } else if c == '\n' {
-      w.write("\\n")
-    } else if c == '\r' {
-      w.write("\\r")
-    } else if c == '\t' {
-      w.write("\\t")
     } else {
-      w.write("\\u00")
-      w.write(Texts.hexadecimal(value = c, least = 2, capitals = false, to = stack([u8; Texts.longest_number])))
+      let escaped = stack(Writer(to = stack([u8; 8])))
+      escaped.used = put_escape(&escaped, 0, c)
+      w.write(escaped.written() else "")
     }
   }
 }
@@ -2038,6 +2104,8 @@ positional fn blanks_end(text: [u8], from: u64) -> u64 {
   return at
 }
 
+example { blanks_end("  a", 0) == 2 }
+
 example {
   blanks_end("a", 0) == 0 and blanks_end(" a", 0) == 1 and blanks_end("\t\n a", 0) == 3 and blanks_end("a", 1) == 1
   blanks_end("/**/a", 0) == 4 and blanks_end(" /**/ a", 0) == 6 and blanks_end(" //\n/*/*/ a", 0) == 10
@@ -2302,6 +2370,8 @@ positional fn past_brackets_apart(text: [u8], from: u64) -> u64 {
   }
   return length(text)
 }
+
+example { past_brackets_apart("[\"\",\"]\"]", 0) == 8 }
 
 example {
   past_brackets_apart("[]]", 0) == 2 and past_brackets_apart("{}\"", 0) == 2 and past_brackets_apart("x[]", 1) == 3
@@ -2804,6 +2874,12 @@ export positional fn put_value(w: &Writer, at: u64, value: Value) -> u64 {
     return at
   }
   return put(&w, at, value.text[value.at..end] else "")
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 16])))
+  w.used = w.put_value(0, look("1x"))
+  w.fault == .behind and w.used == 0
 }
 
 example {

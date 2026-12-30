@@ -14,6 +14,7 @@ import Json
 import JsonRooms
 import Lists
 import Supplies
+import Texts
 import Utf8
 
 // The codes that the specification keeps for itself.
@@ -73,6 +74,15 @@ export positional fn read(more: &Supplies.Supply, text: [u8], dialect: Dialect) 
     return m
   }
   return of(&more, Json.look(text), dialect)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  Texts.starts_with(text = read(&more, "{", .standard).why, front = "the message is no JSON: ")
+  Texts.starts_with(text = read(&more, "{\"a\":1,\"a\":1}", .standard).why, front = "the message is refused: ")
 }
 
 /// Takes [v], the value of a text that is JSON, as a message. Whoever has a text of a stranger asks [JsonRooms.check]
@@ -230,6 +240,15 @@ positional fn is_id(more: &Supplies.Supply, id: [u8]) -> bool {
   return (kind == .text or kind == .number or kind == .empty) and fits(&more, id, 1)
 }
 
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  is_id(&more, "7") and is_id(&more, "\"a\"") and is_id(&more, "null")
+  not is_id(&more, "true") and not is_id(&more, "{}") and not is_id(&more, "[1]") and not is_id(&more, "7 8")
+}
+
 positional fn call(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8]? {
   if params != "" {
     let kind = Json.look(params).kind()
@@ -246,6 +265,15 @@ positional fn call(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8],
   more.push(&to, '}')
   if more.short { return none }
   return to.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  notification(&more, "m", "2", .standard) == none and notification(&more, "m", "\"a\"", .standard) == none
+  notification(&more, "m", "[2]", .bare) == "{\"method\":\"m\",\"params\":[2]}"
 }
 
 // The front of a message, up to the comma behind its id if [id] is not nothing.
