@@ -4,11 +4,11 @@ import Arenas
 
 struct Desk { arena: Arenas.Arena taken: [u32] n: u32 }
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 fn put(d: &Desk, a: &Arenas.Arena) { d.taken = some(a = &a) }
 
 fn kept(a: &Arenas.Arena, do: fn()) -> u32 {
-  let v = room([u32; 2], &a.source) else []
+  let v = alloc([u32; 2], &a.source) else []
   do()
   return v[0] else 0
 }

@@ -10,26 +10,26 @@ struct Desk { view: &[u8] arena: Arenas.Arena }
 fn a1() -> [u8] {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
-  let v = room([u8; 4], &arena.source) else { return "" }
+  let v = alloc([u8; 4], &arena.source) else { return "" }
   return v  // says E011
 }
 fn a2(to: &Box) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
-  let v = room([u8; 4], &arena.source) else { return }
+  let v = alloc([u8; 4], &arena.source) else { return }
   to.view = v  // says E011
 }
 fn a3(to: &Box) {
   let arena = stack(Arenas.Arena)
   let buffer = stack([u8; 1024])
-  Arenas.over(of = &arena, room = buffer)
-  to.view = room([u8; 4], &arena.source) else { return }  // says E011
+  Arenas.over(of = &arena, memory = buffer)
+  to.view = alloc([u8; 4], &arena.source) else { return }  // says E011
 }
 fn a4(d: &Desk) {
   d.arena.over(stack([u8; 1024]))  // says E011
 }
 fn make(from: &Arenas.Arena) -> [u8] {
-  let v = room([u8; 4], &from.source) else { return "" }
+  let v = alloc([u8; 4], &from.source) else { return "" }
   return v
 }
 fn a5() -> [u8] {
@@ -54,8 +54,8 @@ struct Tool { heap: Heaps.Heap }
 
 fn in_a_buffer(tool: &Tool) -> [u8] {
   let buffer = stack(Buffers.Buffer)
-  buffer.over(room = stack([u8; 64]), next = &tool.heap.source)
-  let new = room([u8; 4], &buffer.source) else { return "" }
+  buffer.over(memory = stack([u8; 64]), next = &tool.heap.source)
+  let new = alloc([u8; 4], &buffer.source) else { return "" }
   return new  // says E011
 }
 
@@ -69,6 +69,6 @@ fn in_a_part(to: &Box) {
   let bytes = stack([u8; 64])
   let arena = stack(Arenas.Arena)
   arena.over(&bytes[16..])
-  let new = room([u8; 4], &arena.source) else { return }
+  let new = alloc([u8; 4], &arena.source) else { return }
   if length(to.view) == 0 { to.view = new[1..] }  // says E011
 }

@@ -1,14 +1,15 @@
-/// A heap allocates blocks that callers can free in any order. Its [Memory.Source] works with `room` and the growing
-/// lists and maps in [Growable]. For blocks with a common lifetime, use [Arenas] to free them together at lower cost.
+/// A heap allocates blocks that callers can free in any order. Its [Memory.Source] works with `alloc`, `resize` and the
+/// growing lists and maps in [Growable]. For blocks with a common lifetime, use [Arenas] to free them together at lower
+/// cost.
 ///
 ///     let heap = stack(Heaps.Heap)
 ///     Heaps.open(of = &heap, by = &system)
-///     let names = room([u64; count], &heap.source) else {
+///     let names = alloc([u64; count], &heap.source) else {
 ///       Heaps.close(of = &heap)
 ///       return false
 ///     }
 ///     ...
-///     Growable.free_room(block = names, from = &heap.source)
+///     Growable.free_block(block = names, from = &heap.source)
 ///     Heaps.close(of = &heap)
 ///
 /// Each core allocates from its own heap but can [free] or [resize] a block from any heap. The design follows Leijen,
@@ -150,7 +151,7 @@ struct Large {
 
 /// A heap manages one core's allocations. Keep it at a fixed address because [source] points back to it.
 export struct Heap {
-  /// Pass this [Memory.Source] to `room` to allocate or resize a view.
+  /// Pass this [Memory.Source] to `alloc` or `resize` to allocate or resize a view.
   source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
   /// Backing [Pages.System], or `null` when closed.
   by: ptr
@@ -621,7 +622,7 @@ fn taken(of: &Heap, bytes: u64, slow: fn(of: &Heap, bytes: u64) -> ptr) -> ptr {
   return slow(of = &of, bytes = bytes)
 }
 
-/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. A zero-byte request returns an aligned sentinel
+/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `alloc`. A zero-byte request returns an aligned sentinel
 /// even on a closed heap. Otherwise returns `null` if [of] is closed, [bytes] exceeds [Pages.most] - [Pages.step] or
 /// allocation fails.
 export fn take(of: &Heap, bytes: u64) -> ptr {
@@ -632,10 +633,10 @@ export fn take(of: &Heap, bytes: u64) -> ptr {
 /// old size of zero requests a new block. A new size of zero frees the block and returns an aligned sentinel. Failure
 /// returns `null` and leaves the block intact. Shrinking within the same side of [largest] cannot fail.
 ///
-/// `room` uses this operation to resize views. The first min([had], [bytes]) bytes keep their values and any new bytes
-/// are zero. The block moves to [of] if it outgrows its capacity or crosses the [largest] threshold. Blocks larger than
-/// 16 bytes also move when the new size uses at most half the capacity, unless no smaller block is available. Otherwise
-/// the block stays put.
+/// `resize` uses this operation to resize views. The first min([had], [bytes]) bytes keep their values and any new
+/// bytes are zero. The block moves to [of] if it outgrows its capacity or crosses the [largest] threshold. Blocks
+/// larger than 16 bytes also move when the new size uses at most half the capacity, unless no smaller block is
+/// available. Otherwise the block stays put.
 export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   if bytes == 0 {
     if had != 0 { of.free(at = at, had = had) }

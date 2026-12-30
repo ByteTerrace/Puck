@@ -55,8 +55,8 @@ export struct Call {
 /// numbers in machine code. Whoever reads the instruction afterwards finds each address that it names by these.
 export const record_bytes: u64 = 136
 
-/// Where a call is written down: room for [room] instructions at [to], of which the first [count] are there.
-export struct Recorded { to: ptr room: u64 count: u64 }
+/// Where a call is written down: space for [capacity] instructions at [to], of which the first [count] are there.
+export struct Recorded { to: ptr capacity: u64 count: u64 }
 
 // Calls `target(a, b, c, d)`. It saves the registers that a Puck function preserves and stores in `call` how the thread can
 // continue behind the call, so that a handler can end the call by loading that stack pointer and that address.
@@ -439,7 +439,7 @@ const trap: u32 = 0x100                       // The trap flag of the processor.
 
 // Writes down the instruction that runs next, and what the registers hold in front of it.
 positional fn write_down(into: &Recorded, next: ptr, registers: ptr, order: ptr) {
-  if into.count >= into.room { return }
+  if into.count >= into.capacity { return }
   let at = into.to + sat(into.count * record_bytes)
   store(ptr, at, load(ptr, next))
   for number in 0..16u64 { store(u64, at + 8 + 8 * number, load(u64, registers + 8 * u64(load(u8, order + number)))) }

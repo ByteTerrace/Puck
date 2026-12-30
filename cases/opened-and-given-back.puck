@@ -6,7 +6,7 @@ import Pages
 
 struct Desk { arena: Arenas.Arena other: Arenas.Arena text: [u8] }
 
-fn fill(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }
+fn fill(d: &Desk) { d.text = alloc([u8; 4], &d.arena.source) else { return } }
 
 fn opens(d: &Desk, by: &Pages.System, wants: u64) {
   if not d.arena.open(by = &by, first = 65536) { return }

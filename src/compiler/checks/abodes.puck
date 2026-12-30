@@ -71,17 +71,17 @@ export struct Abode {
   level: u32 = 0         /// Of what was found: how many views lie on the way.
   born: u32 = 0          /// The step that made it,
   way: u64 = 0           /// and by which answers that step was come to, where it is walked for each apart ([Forkings]).
-  source: u32 = 0        /// Of a `room` what it was taken from, a set of places ([SetPools]),
+  source: u32 = 0        /// Of an `alloc` what it was taken from, a set of places ([SetPools]),
   lies: u32 = 0          /// and where that has its memory.
   ender: u32 = 0         /// The step that gave its memory back.
   spared: u32 = 0        /// Of what is there [still] the places that gave back all without ending it.
-  kin: u32 = 0           /// Of a `room` the others that it grew from or that grew from it: they can lie in one place.
+  kin: u32 = 0           /// Of an `alloc` the others that it grew from or that grew from it: they can lie in one place.
   shape: u32 = 0         /// Where it stands among the ways of all places ([Grounds]),
   next: u32 = 0          /// and the next one there of which something was said.
   is_met: bool = false   /// Whether something was.
-  /// Of a `room` whether something but the places that a call put it in may lead to it: a value, or a copy.
+  /// Of an `alloc` whether something but the places that a call put it in may lead to it: a value, or a copy.
   is_seen: bool = false
-  is_lent: bool = false  /// Of a `room` whether the function that is called took it and hands it to its block.
+  is_lent: bool = false  /// Of an `alloc` whether the function that is called took it and hands it to its block.
 }
 
 /// Of [Abode.nth]: that it is there still where one way before this ended it and another one did not.

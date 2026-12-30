@@ -507,7 +507,7 @@ positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
   if number != next { return number }
   var own: [u8] = ""
   if length(bytes) > 0 {
-    if let copy = room([u8; length(bytes)], &from) {
+    if let copy = alloc([u8; length(bytes)], &from) {
       Views.copy(to = copy, from = bytes)
       own = copy
     } else {
@@ -526,7 +526,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
   let from = &t.work.source
   let parts = t.parts(it.parts)
   if any(for p in parts where t.row(p.type).same != p.type) {
-    let own = room([Part; length(parts)], &from) else {
+    let own = alloc([Part; length(parts)], &from) else {
       t.full = true
       return it
     }
@@ -538,7 +538,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
   }
   let given = t.types(it.given)
   if any(for g in given where t.row(g).same != g) {
-    let own = room([u32; length(given)], &from) else {
+    let own = alloc([u32; length(given)], &from) else {
       t.full = true
       return it
     }
@@ -1313,7 +1313,7 @@ example {
   t.enter(spelled) != byte
   t.row(t.enter(spelled)).same == byte
   // A struct of a byte that is never zero and of a word takes eight bytes and begins as its members say.
-  let parts = room([Part; 2], &t.work.source) else { return }
+  let parts = alloc([Part; 2], &t.work.source) else { return }
   parts[0] = Part(type = byte, start = t.enter_run(lane_of_one))
   parts[1] = Part(type = word)
   let list = t.enter_run(view_from_pointer([u8], address(parts), size(parts)))

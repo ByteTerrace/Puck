@@ -4,7 +4,7 @@ import Arenas
 
 struct Desk { taken: [u32] }
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 fn look(d: &Desk) -> u32 { return d.taken[0] else 1 }
 
 fn reads_on_both_sides(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {

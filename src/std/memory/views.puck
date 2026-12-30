@@ -770,20 +770,20 @@ const longest_text: u32 = blocks_tried * size_of_block + size(u64)
 
 /// Returns the 64 bytes of [text] that begin at [from], for a loop that takes a text in
 /// [blocks](../../../spec/lang.md#blocks) and has the last one filled up. Those behind the end of [text] are [pad], and
-/// then the block lies in [room], which holds it until the next one is asked for.
+/// then the block lies in [buffer], which holds it until the next one is asked for.
 export positional fn block_at(
   text: [u8],
   from: u64,
   pad: u8,
-  room: &[u8; size_of_block],
+  buffer: &[u8; size_of_block],
 ) -> [u8] where length(result) == size_of_block {
   let rest = text[min(from, length(text))..]
   if let whole = rest[0..size_of_block] { return whole }
   let padding = u64x4(u64(pad) * each_byte)
-  store(u64x4, room, padding)
-  store(u64x4, room[vector..], padding)
-  copy(to = room, from = rest[0..min(length(rest), size_of_block)])
-  return room
+  store(u64x4, buffer, padding)
+  store(u64x4, buffer[vector..], padding)
+  copy(to = buffer, from = rest[0..min(length(rest), size_of_block)])
+  return buffer
 }
 
 // Blocks that begin anywhere in a text, and up to a word behind its end.

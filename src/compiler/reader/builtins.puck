@@ -41,7 +41,7 @@ export enum Does: u8 {
   carry = 26     /// Adds or subtracts with a carry.
   ask = 27       /// Asks which processor this is.
   query = 28     /// Goes over a loop alone.
-  grant = 29     /// Has a source of memory give room.
+  grant = 29     /// Has a source of memory allocate or resize a block.
   hash = 30      /// Makes a word of all bytes of a value.
   swap_if = 31   /// Changes a number that threads share if it is another one.
   square = 32    /// Gives the square root as a number of the same type.
@@ -143,7 +143,6 @@ export const rows: [Row] = [
   Row(text = "floor", is = BuiltIn(does = .whole, op = .floor)),
   Row(text = "length", is = BuiltIn(does = .length, stays = true, reads = true)),
   Row(text = "stack", is = BuiltIn(does = .stack)),
-  Row(text = "room", is = BuiltIn(does = .grant, takes = 2, more = true)),
   Row(text = "alloc", is = BuiltIn(does = .grant, takes = 2)),
   Row(text = "resize", is = BuiltIn(does = .grant, takes = 3)),
   Row(text = "size", is = BuiltIn(does = .size)),

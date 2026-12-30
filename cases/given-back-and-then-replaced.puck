@@ -7,7 +7,7 @@ import Arenas
 struct Desk { taken: [u32] other: [u32] keep: [u32] }
 
 fn some(a: &Arenas.Arena, n: u32) -> [u32] {
-  let made = room([u32; 2], &a.source) else { return [] }
+  let made = alloc([u32; 2], &a.source) else { return [] }
   made[0] = n
   return made
 }

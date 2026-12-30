@@ -55,7 +55,7 @@ fn full_first(from: &Memory.Source, seed: u64, n: u32) -> Told {
   for i in 0..n {
     let x = wrap(seed ^ i)
     if count >= length(all) {
-      let more = room([u64; max(length(all) * 2, 2)], &from, all) else { break }
+      let more = resize([u64; max(length(all) * 2, 2)], &from, all) else { break }
       all = more
       all[count] = x else { break }
     } else {
@@ -74,7 +74,7 @@ struct Held { all: &[u64] = [] count: u64 = 0 }
 // Asks first too, and tells whether it went, which the loop below asks at once.
 fn put(to: &Held, x: u64, from: &Memory.Source) -> bool {
   if to.count == length(to.all) {
-    let more = room([u64; max(length(to.all) * 2, 2)], &from, to.all) else { return false }
+    let more = resize([u64; max(length(to.all) * 2, 2)], &from, to.all) else { return false }
     to.all = more
     to.all[to.count] = x else { return false }
     to.count = wrap(to.count + 1)

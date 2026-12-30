@@ -26,10 +26,10 @@ fn put_either(d: &Desk, block: [u32]) -> bool {
 fn put_wanted(d: &Desk, block: [u32], wanted: bool) -> bool { return wanted and put_either(d = &d, block = block) }
 
 fn taken(d: &Desk, from: &Memory.Source) -> bool {
-  let own = room([u32; 4], &from) else { return false }
+  let own = alloc([u32; 4], &from) else { return false }
   own[0] = d.n
   if not put_wanted(d = &d, block = own, wanted = true) {
-    Growable.free_room(block = own, from = &from)
+    Growable.free_block(block = own, from = &from)
     return false
   }
   return true

@@ -1457,7 +1457,7 @@ positional fn measure(m: &Bench, test: Test, value: u32, other: u32, tally: &Tal
     }
     let sorted = view_from_pointer(&[u64], m.sorted, count)
     for i in 0..count { sorted[i] = times[i] }
-    Sorts.sort(items = sorted, room = view_from_pointer(&[u64], m.spare, count))
+    Sorts.sort(items = sorted, scratch = view_from_pointer(&[u64], m.spare, count))
     set_cuts(&tally, sorted)
   }
 }

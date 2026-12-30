@@ -6,13 +6,13 @@ import Arenas
 struct Desk { taken: [u32] }
 
 fn some(a: &Arenas.Arena, n: u32) -> [u32] {
-  let v = room([u32; 2], &a.source) else { return [] }
+  let v = alloc([u32; 2], &a.source) else { return [] }
   v[0] = n
   return v
 }
 // Where there is no room the member stays as it was.
 fn put(d: &Desk, a: &Arenas.Arena, n: u32) {
-  let v = room([u32; 2], &a.source) else { return }
+  let v = alloc([u32; 2], &a.source) else { return }
   v[0] = n
   d.taken = v
 }
@@ -41,7 +41,7 @@ fn of_another(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
 fn to_its_own_mark(a: &Arenas.Arena, d: &Desk) -> u32 {
   return sets(a = &a, d = &d, do = () {
     let m = a.mark()
-    let _ = room([u32; 2], &a.source)
+    let _ = alloc([u32; 2], &a.source)
     a.reset(m)
   })
 }

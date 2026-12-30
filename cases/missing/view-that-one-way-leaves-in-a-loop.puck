@@ -2,7 +2,7 @@
 // memory back. So a turn that ends ahead of that, a loop without a turn and a block of two count as if it were over.
 module ViewThatOneWayLeavesInALoop
 import Arenas
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 
 fn ends_a_turn_ahead(a: &Arenas.Arena, n: u32) -> u32 {
   var sum: u32 = 0

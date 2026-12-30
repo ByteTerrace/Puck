@@ -827,7 +827,7 @@ positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> 
     s.tell(
       .T011,
       node,
-      "`{b}` does not begin as zeros, which `{a}` takes it to\nnote: A `T?` in it has a `none` that is not 0.\nhelp: Count its range from 1, or keep it in room that `room` or `stack` gives.\nplaceholder: false",
+      "`{b}` does not begin as zeros, which `{a}` takes it to\nnote: A `T?` in it has a `none` that is not 0.\nhelp: Count its range from 1, or keep it in memory that `alloc` or `stack` gives.\nplaceholder: false",
       s.text(s.row(open).is.name),
       told(&s, type),
     )

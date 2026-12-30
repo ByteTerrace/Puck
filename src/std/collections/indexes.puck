@@ -439,7 +439,7 @@ workload large(seed: u64, pick: u32x2) {
   move_into(of = &index, memory = stack([u64; 2 * large]))
 }
 
-/// Does what [move_into] does, for [memory] that is zero already, as what `room` gives is, and so writes it only once.
+/// Does what [move_into] does, for [memory] that is zero already, as what `alloc` gives is, and so writes it only once.
 /// Slots that are not zero stay in the table as if they held keys. If they leave too little room for the keys, returns
 /// `false` and keeps the old slots, with [memory] partly written.
 export fn move_into_zeroed(of: &Index, memory: &[u64]) -> bool {

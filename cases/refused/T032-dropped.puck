@@ -8,7 +8,7 @@ fn find(k: u32) -> u32? { return if k < 10 then k else none }
 fn dropped(v: [u32], i: u64, n: u64, from: &Memory.Source) -> u32 {
   let _ = find(k = 3)
   // says R011
-  let _ = room([u32; n], &from)
+  let _ = alloc([u32; n], &from)
   // says R011 placeholder
   let _ = find(k = v[i])
   let past: u32 = n
@@ -20,4 +20,4 @@ fn dropped(v: [u32], i: u64, n: u64, from: &Memory.Source) -> u32 {
 }
 
 // says R011 placeholder, R011
-fn asked(v: [u32], i: u64, from: &Memory.Source) { let _ = room([u32; v[i]], &from) }
+fn asked(v: [u32], i: u64, from: &Memory.Source) { let _ = alloc([u32; v[i]], &from) }

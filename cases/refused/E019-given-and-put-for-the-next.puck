@@ -4,7 +4,7 @@ import Arenas
 
 struct Desk { taken: [u32] }
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 
 fn put_and_freed(a: &Arenas.Arena, d: &Desk, do: fn() -> [u32]) {
   let v = do()

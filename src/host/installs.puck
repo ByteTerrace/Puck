@@ -659,7 +659,7 @@ positional fn read_all(names: &Names, to: &List) -> Found {
   for i in 0..count { order[i] = i }
   Sorts.sort(
     items = order,
-    room = view_from_pointer(&[u32], address(order) + count * 4, count),
+    scratch = view_from_pointer(&[u32], address(order) + count * 4, count),
     less = (a, b) { Views.is_less(a = ids[min(a, count - 1)], b = ids[min(b, count - 1)]) },
   )
   var n: u32 = 0

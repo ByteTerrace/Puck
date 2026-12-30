@@ -565,7 +565,7 @@ function:
 | another world | the layout of the sample or question, in the same way |
 | `data` | nothing: it is a view of bytes, and an enum is made of these by `E(n) else` |
 | `load` from bytes | there is none of an enum (`T031`) |
-| `stack`, `room` and state | they hold zeros, which has to be a variant (`A003`) |
+| `stack`, `alloc` and state | they hold zeros, which has to be a variant (`A003`) |
 | a parameter with a range or a relation | each call, by the verifier (`PIR14`) |
 | callers in foreign code or in another image | nothing |
 

@@ -3,6 +3,9 @@ raw module Main
 import Arenas
 import Memory
 
+// A module function named `resize` does not hide the built-in `resize([T; n], &source, old)`.
+fn resize(x: u32) -> u32 { return wrap(x + 1) }
+
 fn grown(from: &Memory.Source) -> &[u32]? {
   let all = alloc([u32; 3], &from) else { return none }
   for i in 0..3 { all[i] = i + 1 }
@@ -20,5 +23,5 @@ example {
   let gone = resize([u32; 0], &arena.source, less) else { return false }
   length(gone) == 0 and arena.in_use() == 0
   if let _ = alloc([u8; 65], &arena.source) { return false }
-  true
+  resize(x = 3) == 4
 }

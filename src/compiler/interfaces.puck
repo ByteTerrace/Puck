@@ -618,7 +618,7 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       // One number begins as `none`, which need not be zeros.
       if let empty = pattern {
         if empty != 0 {
-          let start = room([u256; 1], &p.from) else {
+          let start = alloc([u256; 1], &p.from) else {
             p.short = true
             return
           }
@@ -1051,7 +1051,7 @@ positional fn pass_types(p: &Pens.Pen, it: &Interface) -> bool {
   it.marks = p.byte(it.marks)
   let count = p.word(clamp(length(it.types)))
   // Each has a byte at least. One that writes goes over a copy, so that what it is given stays as it is.
-  let types = room([Type; if p.writes or count <= length(p.bytes.rest) then count else 0], &p.from) else {
+  let types = alloc([Type; if p.writes or count <= length(p.bytes.rest) then count else 0], &p.from) else {
     p.short = true
     return false
   }
@@ -1124,17 +1124,17 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
-  let types = room([Type; 5], &arena.source) else { return }
-  let lanes = room([u256; 1], &arena.source) else { return }
-  let one = room([Member; 2], &arena.source) else { return }
-  let two = room([Member; 2], &arena.source) else { return }
-  let variants = room([Variant; 2], &arena.source) else { return }
-  let takes = room([u32; 1], &arena.source) else { return }
-  let functions = room([Function; 1], &arena.source) else { return }
+  let types = alloc([Type; 5], &arena.source) else { return }
+  let lanes = alloc([u256; 1], &arena.source) else { return }
+  let one = alloc([Member; 2], &arena.source) else { return }
+  let two = alloc([Member; 2], &arena.source) else { return }
+  let variants = alloc([Variant; 2], &arena.source) else { return }
+  let takes = alloc([u32; 1], &arena.source) else { return }
+  let functions = alloc([Function; 1], &arena.source) else { return }
   // More than a byte counts.
-  let facts = room([Fact; 300], &arena.source) else { return }
-  let numbers = room([Constant; 1], &arena.source) else { return }
-  let whole = room([u256; 1], &arena.source) else { return }
+  let facts = alloc([Fact; 300], &arena.source) else { return }
+  let numbers = alloc([Constant; 1], &arena.source) else { return }
+  let whole = alloc([u256; 1], &arena.source) else { return }
   whole[0] = (1u256 << 200) | 7
   numbers[0] = Constant(name = "much", type = 1, lanes = whole)
   lanes[0] = 7
@@ -1185,7 +1185,7 @@ example {
   p.write(&arena.source)
   // The default inside the optional has the two numbers of the record, and no fewer.
   not pass(&p, &it)
-  let inside = room([u256; 2], &arena.source) else { return }
+  let inside = alloc([u256; 2], &arena.source) else { return }
   inside[1] = lanes[0]
   variants[1].lanes = inside
   p.write(&arena.source)

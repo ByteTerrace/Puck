@@ -91,7 +91,7 @@ export positional fn by_name(m: &Pir.Module, symbols: &[u32], room: &Supplies.Su
   if length(symbols) > length(spare) { return }
   Sorts.sort(
     items = &symbols,
-    room = &spare,
+    scratch = &spare,
     less = (a, b) { precedes(Pir.text(of = &m, symbol = a), Pir.text(of = &m, symbol = b)) },
   )
 }

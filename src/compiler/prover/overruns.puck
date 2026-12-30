@@ -290,7 +290,7 @@ export positional fn table(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, go
 }
 
 // Whether [name] is a built-in that asks a source for memory.
-positional fn takes_memory(name: [u8]) -> bool { return name == "alloc" or name == "resize" or name == "room" }
+positional fn takes_memory(name: [u8]) -> bool { return name == "alloc" or name == "resize" }
 
 export positional fn missing(s: &Subjects.Subject, f: Modules.Function, own: Core.Step) {
   let node = own.node

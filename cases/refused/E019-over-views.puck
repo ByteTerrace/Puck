@@ -8,12 +8,12 @@ struct Hall { size: u32 all: &[Shelf] }
 struct Yard { size: u32 halls: &[Hall] }
 
 positional fn push_to(own: &Shelf) {
-  let new = room([u8; 4], &own.a.source) else { return }
+  let new = alloc([u8; 4], &own.a.source) else { return }
   let _ = own.names.push(new)
 }
-positional fn write_to(own: &Shelf) { own.text = room([u8; 4], &own.a.source) else { return } }
+positional fn write_to(own: &Shelf) { own.text = alloc([u8; 4], &own.a.source) else { return } }
 positional fn row_to(own: &Shelf) {
-  let new = room([u8; 4], &own.a.source) else { return }
+  let new = alloc([u8; 4], &own.a.source) else { return }
   own.rows[0] = new else { return }
 }
 

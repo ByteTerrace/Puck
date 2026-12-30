@@ -8,45 +8,45 @@ import Memory
 import Reserves
 
 fn by_numbers(kept: &Arenas.Arena, count: u32 in 8..=100) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
   words[4] = 5
-  let more = room([u32; count], &kept.source, words) else { return 0 }
+  let more = resize([u32; count], &kept.source, words) else { return 0 }
   return words[4] ^ more[4]
 }
 
 fn behind_a_question(kept: &Arenas.Arena, block: &[u32], count: u64) -> u32 {
   if count < length(block) { return 0 }
-  let more = room([u32; count], &kept.source, block) else { return 0 }
+  let more = resize([u32; count], &kept.source, block) else { return 0 }
   return (block[0] else 0) ^ (more[0] else 0)
 }
 
 fn by_a_sum(kept: &Arenas.Arena, block: &[u32]) -> u32 {
-  let more = room([u32; length(block) + 1], &kept.source, block) else { return 0 }
+  let more = resize([u32; length(block) + 1], &kept.source, block) else { return 0 }
   return (block[0] else 0) ^ more[0]
 }
 
 fn by_the_greater(kept: &Arenas.Arena, block: &[u32], count: u64) -> u32 {
-  let more = room([u32; max(count, length(block))], &kept.source, block) else { return 0 }
+  let more = resize([u32; max(count, length(block))], &kept.source, block) else { return 0 }
   return (block[0] else 0) ^ (more[0] else 0)
 }
 
 fn of_the_same_length(kept: &Arenas.Arena, block: &[u32]) -> u32 {
-  let same = room([u32; length(block)], &kept.source, block) else { return 0 }
+  let same = resize([u32; length(block)], &kept.source, block) else { return 0 }
   return (block[0] else 0) ^ (same[0] else 0)
 }
 
 fn without_memory(kept: &Arenas.Arena) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
   words[4] = 5
-  let few = room([u32; 1], &kept.source, words) else { return words[4] }
+  let few = resize([u32; 1], &kept.source, words) else { return words[4] }
   return few[0]
 }
 
 fn beside_another(kept: &Arenas.Arena) -> u32 {
-  let words = room([u32; 8], &kept.source) else { return 0 }
-  let others = room([u32; 8], &kept.source) else { return 0 }
+  let words = alloc([u32; 8], &kept.source) else { return 0 }
+  let others = alloc([u32; 8], &kept.source) else { return 0 }
   words[4] = 5
-  let few = Growable.shrink_room(block = others, count = 1, from = &kept.source)
+  let few = Growable.shrink_block(block = others, count = 1, from = &kept.source)
   return words[4] ^ (few[0] else 0)
 }
 
@@ -62,7 +62,7 @@ fn by_pushes(kept: &Reserves.Reserve, list: &Lists.List(u32)) -> u32 {
 struct Desk { kept: Arenas.Arena list: Lists.List(u32) }
 
 fn cut(d: &Desk) {
-  let few = Growable.shrink_room(block = d.list.memory, count = 1, from = &d.kept.source)
+  let few = Growable.shrink_block(block = d.list.memory, count = 1, from = &d.kept.source)
   d.list = Lists.List(memory = few, count = min(1, length(few)))
 }
 
@@ -75,12 +75,12 @@ fn cut_again(d: &Desk) -> u32 {
 
 // What a turn before cut stays, whatever this one cuts.
 fn in_turns(kept: &Arenas.Arena) -> u32 {
-  let all = room([&[u32]; 9], &kept.source) else { return 0 }
+  let all = alloc([&[u32]; 9], &kept.source) else { return 0 }
   var sum: u32 = 0
   for i in 0..9 {
-    let words = room([u32; 8], &kept.source) else { return 0 }
-    let more = room([u32; 16], &kept.source, words) else { return 0 }
-    let few = room([u32; 1], &kept.source, more) else { return 0 }
+    let words = alloc([u32; 8], &kept.source) else { return 0 }
+    let more = resize([u32; 16], &kept.source, words) else { return 0 }
+    let few = resize([u32; 1], &kept.source, more) else { return 0 }
     few[0] = i
     all[i] = few
     for one in all { wrap(sum += (one[0] else 0)) }
@@ -92,7 +92,7 @@ example {
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 4096]))
   by_numbers(kept = &kept, count = 20) == 0
-  let block = room([u32; 2], &kept.source) else { return }
+  let block = alloc([u32; 2], &kept.source) else { return }
   block[0] = 9
   behind_a_question(kept = &kept, block = &block, count = 3) == 0
   by_a_sum(kept = &kept, block = &block) == 0

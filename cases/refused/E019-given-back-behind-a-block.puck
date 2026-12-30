@@ -5,7 +5,7 @@ import Arenas
 
 struct Desk { taken: [u32] n: u32 }
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 
 fn to_the_start(a: &Arenas.Arena, do: fn()) {
   do()
@@ -29,17 +29,17 @@ fn twice(a: &Arenas.Arena, do: fn()) {
 
 fn all_of_it(a: &Arenas.Arena) -> u32 {
   var was: [u32] = []
-  to_the_start(a = &a, do = () { was = room([u32; 2], &a.source) else [] })
+  to_the_start(a = &a, do = () { was = alloc([u32; 2], &a.source) else [] })
   return was[0] else 0  // says E019
 }
 fn from_the_mark(a: &Arenas.Arena) -> u32 {
   var was: [u32] = []
-  to_a_mark(a = &a, do = () { was = room([u32; 2], &a.source) else [] })
+  to_a_mark(a = &a, do = () { was = alloc([u32; 2], &a.source) else [] })
   return was[0] else 0  // says E019
 }
 fn beside_a_view(a: &Arenas.Arena) -> u32 {
   var was: [u32] = []
-  with_a_view(a = &a, do = (x) { was = room([u32; 2], &a.source) else [] })
+  with_a_view(a = &a, do = (x) { was = alloc([u32; 2], &a.source) else [] })
   return was[0] else 0  // says E019
 }
 fn by_a_call(a: &Arenas.Arena) -> u32 {

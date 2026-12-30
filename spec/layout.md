@@ -70,7 +70,7 @@ enum with payloads, a `T?` that has a tag or that has no pattern left, and the n
 was never given a value begins with. A `T?` of one number whose `none` is not 0 does not, and neither does what holds
 one: a struct, an array, an enum in its variant numbered 0. Zeros are still a value of it (`false`, 0, the variant
 numbered 0), so the compiler writes `none` wherever it gives fresh memory: in the default image of a descriptor, in
-pool member and variant starts, in `room` and `stack`. Where nothing of the compiler can write, such a type is refused
+pool member and variant starts, in `alloc`, `resize` and `stack`. Where nothing of the compiler can write, such a type is refused
 ([reference](lang.md#failure)). A type whose `none` is 0 starts as zeros, so "zeros are `none`" holds for it, and for
 each `T?` with a tag.
 

@@ -112,8 +112,8 @@ export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? 
   if let first = made.book.mistakes.get(0) { return first.start }
   let tree = &made.tree
   // How many terms stand before each node. What only holds others together is no term.
-  let before = room([u32; length(tree.kinds) + 1], &from) else { return 0 }
-  let starts = room([u32; length(tree.kinds) + 1], &from) else { return 0 }
+  let before = alloc([u32; length(tree.kinds) + 1], &from) else { return 0 }
+  let starts = alloc([u32; length(tree.kinds) + 1], &from) else { return 0 }
   for id in 0..length(before) {
     before[id] = to.count
     let node = tree.node(id)

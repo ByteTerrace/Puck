@@ -31,7 +31,7 @@ fn given(y: &Yard) -> [u8] {
 example {
   let b = stack(Arenas.Arena)
   b.over(stack([u8; 64]))
-  let first = room([u8; 4], &b.source) else { return }
+  let first = alloc([u8; 4], &b.source) else { return }
   first[0] = 5
   let rows = stack([[u8]; 1])
   rows[0] = first

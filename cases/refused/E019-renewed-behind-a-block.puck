@@ -5,14 +5,14 @@ import Arenas
 
 struct Desk { taken: [u32] n: u32 }
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 fn put(d: &Desk, a: &Arenas.Arena) { d.taken = some(a = &a) }
 
 // The function gives back what lay there, and sets it anew behind the block or empties it.
 fn renewed(d: &Desk, a: &Arenas.Arena, do: fn()) {
   a.reset(0)
   do()
-  d.taken = room([u32; 2], &a.source) else []
+  d.taken = alloc([u32; 2], &a.source) else []
 }
 fn emptied(d: &Desk, a: &Arenas.Arena, do: fn()) {
   a.reset(0)
@@ -69,7 +69,7 @@ fn ended_in_the_block(a: &Arenas.Arena, d: &Desk) -> u32 {
 
 // The function puts something there ahead of the block, and that leaves something of its own there which is over.
 fn with_desk(d: &Desk, a: &Arenas.Arena, do: fn()) -> u32 {
-  d.taken = room([u32; 2], &a.source) else []
+  d.taken = alloc([u32; 2], &a.source) else []
   do()
   return d.taken[0] else 0
 }

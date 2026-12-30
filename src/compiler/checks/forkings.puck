@@ -186,7 +186,7 @@ export positional fn work(to: &Forkings, types: &Types.Table, body: &Core.Body, 
   }
   for at in 0..count {
     let op = (body.steps[at] else Core.Step()).op
-    let is_call = op == .call or op == .call_block or op == .room
+    let is_call = op == .call or op == .call_block or op == .alloc
     calls[at + 1] = wrap(calls[at] + (if is_call then 1u32 else 0)) else { break }
   }
   // Those that ask the same are found by the first value that they ask of.

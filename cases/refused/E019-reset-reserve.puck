@@ -9,7 +9,7 @@ export fn stays_open(s: &Pages.System) -> u8 {
   let r = stack(Reserves.Reserve)
   if not r.open(by = &s, long = Pages.step) { return 0 }
   r.reset()
-  let v = room([u8; 16], &r.source) else {
+  let v = alloc([u8; 16], &r.source) else {
     r.close()
     return 0
   }
@@ -22,7 +22,7 @@ export fn stays_open(s: &Pages.System) -> u8 {
 export fn ends_before_reset(s: &Pages.System) -> u8 {
   let r = stack(Reserves.Reserve)
   if not r.open(by = &s, long = Pages.step) { return 0 }
-  let v = room([u8; 16], &r.source) else {
+  let v = alloc([u8; 16], &r.source) else {
     r.close()
     return 0
   }
@@ -48,7 +48,7 @@ export fn ends_after_reset_on_close(s: &Pages.System) -> u8 {
   let r = stack(Reserves.Reserve)
   if not r.open(by = &s, long = Pages.step) { return 0 }
   r.reset()
-  let v = room([u8; 16], &r.source) else {
+  let v = alloc([u8; 16], &r.source) else {
     r.close()
     return 0
   }

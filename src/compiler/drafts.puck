@@ -57,7 +57,7 @@ positional fn put_names(d: &Draft, it: [[u8]]) { let _ = d.pen.strings(it) }
 
 // Room for so many, all zero.
 positional fn zeros(d: &Draft, count: u64) -> &[T] where T in zeroed {
-  let all = room([T; count], &d.pen.from) else {
+  let all = alloc([T; count], &d.pen.from) else {
     d.pen.short = true
     return []
   }
@@ -185,7 +185,7 @@ positional fn fact(d: &Draft, it: Interfaces.Fact, members: [Member]) {
     let lane = sat(sat(term.lane - 1) * Measures.width(kind = of.of.lane))
     own[i] = Term(at = sat(of.at + lane), kind = of.of.lane, times = clamp(times))
   }
-  Sorts.sort(items = own, room = stack([Term; Layouts.most_terms]), less = (a, b) { a.at < b.at })
+  Sorts.sort(items = own, scratch = stack([Term; Layouts.most_terms]), less = (a, b) { a.at < b.at })
   let _ = d.pen.long(wrap(u64(plus)))
   let _ = d.pen.long(wrap(u64(plus >> 64)))
   let _ = d.pen.half(clamp(count))
@@ -389,7 +389,7 @@ example {
   let tag = d.number(.n8)
   let large = d.optional(tag, d.number(.n32), "", false, false)
   large.room == 4 and large.bytes == 8
-  let members = room([Member; 2], &arena.source) else { return }
+  let members = alloc([Member; 2], &arena.source) else { return }
   members[0] = Member(name = "small", of = small)
   members[1] = Member(name = "large", of = large)
   let all = d.record(members)
@@ -405,7 +405,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 16384]))
-  let types = room([Interfaces.Type; 2], &arena.source) else { return }
+  let types = alloc([Interfaces.Type; 2], &arena.source) else { return }
   types[0].form = .number
   types[0].kind = u32(Layouts.Kind.n32)
   types[0].count = 1
@@ -413,8 +413,8 @@ example {
   types[0].align = 4
   types[1].form = .named
   types[1].kind = u32(Layouts.Kind.n8)
-  let ways = room([Interfaces.Variant; 3], &arena.source) else { return }
-  let earlier = room([[u8]; 1], &arena.source) else { return }
+  let ways = alloc([Interfaces.Variant; 3], &arena.source) else { return }
+  let earlier = alloc([[u8]; 1], &arena.source) else { return }
   earlier[0] = "loose"
   ways[0] = Interfaces.Variant(name = "shut", number = 0)
   ways[1] = Interfaces.Variant(name = "open", number = 1, type = 1)
@@ -425,7 +425,7 @@ example {
   types[1].align = 4
   let d = stack(Draft)
   d.begin(&arena.source)
-  let members = room([Member; 1], &arena.source) else { return }
+  let members = alloc([Member; 1], &arena.source) else { return }
   members[0] = Member(name = "way", of = d.type(types, 1))
   let _ = d.record(members)
   let made = stack(LayoutWriter.Written)

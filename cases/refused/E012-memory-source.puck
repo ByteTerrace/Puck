@@ -10,9 +10,9 @@ export fn copy_only() -> bool {
   let next = stack(Arenas.Arena)
   next.over(stack([u8; 256]))
   let buf = stack(Buffers.Buffer)
-  buf.over(room = stack([u8; 16]), next = &next.source)
+  buf.over(memory = stack([u8; 16]), next = &next.source)
   let copy = stack(buf.source)
-  let block = room([u8; 8], &copy) else { return false }
+  let block = alloc([u8; 8], &copy) else { return false }
   block[0] = 1
   return copy.frees and not copy.keeps
 }
@@ -21,7 +21,7 @@ export fn cannot_mutate() {
   let next = stack(Arenas.Arena)
   next.over(stack([u8; 256]))
   let buf = stack(Buffers.Buffer)
-  buf.over(room = stack([u8; 16]), next = &next.source)
+  buf.over(memory = stack([u8; 16]), next = &next.source)
   let a = stack(buf.source)
   a.keeps = true  // says E012
   a.frees = false  // says E012

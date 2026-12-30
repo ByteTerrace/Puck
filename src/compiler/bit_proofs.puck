@@ -285,7 +285,7 @@ export positional fn begin(w: &Walk, room: &Supplies.Supply, most: Most) { begin
 /// Memory for the questions of a walk, or of one after another ([begin_at]).
 export positional fn desk_for(room: &Supplies.Supply) -> &[u8] {
   // What a test on the stack has for it is less, and enough for a small question.
-  return room([u8; desk_bytes], &room.from) else room([u8; desk_bytes >> 7], &room.from) else []
+  return alloc([u8; desk_bytes], &room.from) else alloc([u8; desk_bytes >> 7], &room.from) else []
 }
 
 /// Does what [begin] does, with [desk] for the questions, which holds nothing. To take so much for each of many small
@@ -2591,7 +2591,7 @@ positional fn lowest_twice(w: &Walk, arena: &Arenas.Arena, kept: [u32]) -> Asked
   w.c.room.open(&arena.source)
   w.notes.open(&arena.source)
   Ways.begin(&w.here, &w.c.room)
-  w.desk.over(room([u8; 1 << 18], &arena.source) else [])
+  w.desk.over(alloc([u8; 1 << 18], &arena.source) else [])
   w.kept = kept
   Circuits.begin(&w.c, 400000)
   let x = Circuits.inputs(&w.c, 16)
@@ -2618,7 +2618,7 @@ example {
   let w = stack(Walk)
   w.c.room.open(&arena.source)
   Ways.begin(&w.here, &w.c.room)
-  w.desk.over(room([u8; 1 << 18], &arena.source) else [])
+  w.desk.over(alloc([u8; 1 << 18], &arena.source) else [])
   Circuits.begin(&w.c, 400000)
   let x = Circuits.inputs(&w.c, 128)
   w.c.room.push(&w.params, x)

@@ -9,7 +9,7 @@ export struct Desk { a: Arenas.Arena text: [u8] other: [u8] }
 
 positional fn fill(d: &Desk, with: u8) {
   d.text = ""
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   new[0] = with
   d.text = new
 }
@@ -86,7 +86,7 @@ export positional fn by_a_call(all: &[Desk], k: u32, i: u32) -> u8 {
 }
 export positional fn put_by_another_number(all: &[Desk], k: u32, i: u32, b: &Arenas.Arena) -> u8 {
   let d = &all[k] else { return 0 }
-  let gone = room([u8; 4], &b.source) else { return 0 }
+  let gone = alloc([u8; 4], &b.source) else { return 0 }
   b.reset(0)
   fill(&d, 1)
   all[i].text = gone else { return 0 }

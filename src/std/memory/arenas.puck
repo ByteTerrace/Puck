@@ -5,7 +5,7 @@
 ///
 ///     let arena = stack(Arenas.Arena)
 ///     if not arena.open(by = &system, first = 1 << 24) { return false }
-///     let nodes = room([Node; count], &arena.source) else {
+///     let nodes = alloc([Node; count], &arena.source) else {
 ///       arena.close()
 ///       return false
 ///     }
@@ -23,7 +23,7 @@
 /// both.
 ///
 /// All available bytes above the mark are zero. The system supplies zeroed pages and [reset] clears the bytes it keeps
-/// for reuse. That lets [take] return zeroed memory without clearing it again. `room` uses those zero bytes directly
+/// for reuse. That lets [take] return zeroed memory without clearing it again. `alloc` uses those zero bytes directly
 /// and skips struct defaults, but where an element holds a `T?` whose `none` is not 0.
 ///
 /// Only one thread may use an arena at a time. The checker refuses views that are used after [reset] or [close] where
@@ -50,7 +50,8 @@ const most_step: u64 = 1 << 22
 /// An arena tracks a byte offset within a contiguous range of addresses, the last one that it took. The ranges before
 /// that are full, and each has what is needed to go back to it at the start of the next one.
 export struct Arena {
-  /// Pass this source to `room`. It points back to the arena, so keep the arena at a fixed address while open.
+  /// Pass this source to `alloc` or `resize`. It points back to the arena, so keep the arena at a fixed address while
+  /// open.
   source: Memory.Source
   /// Backing [Pages.System] pointer, or `null` for a buffer-backed arena opened with [over].
   by: ptr
@@ -255,20 +256,20 @@ example {
   one.move(to = &two)
   not one.is_open() and one.take(16) == null
   two.source.of == address(two) and two.in_use() == 16
-  let more = room([u8; 16], &two.source) else { return false }
+  let more = alloc([u8; 16], &two.source) else { return false }
   address(more) == at + 16 and two.in_use() == 32
 }
 
-/// Opens [of] over a zeroed buffer supplied by the caller. [room] must stay valid until [close]. Allocation starts at
+/// Opens [of] over a zeroed buffer supplied by the caller. [memory] must stay valid until [close]. Allocation starts at
 /// the first 16-byte boundary and stops at the end of the buffer. The arena stays closed if even the alignment padding
 /// does not fit.
-export fn over(of: &Arena, room: &[u8]) ends of {
-  let at = address(room)
+export fn over(of: &Arena, memory: &[u8]) ends of {
+  let at = address(memory)
   let skip = wrap(0 - u64(at)) % aligned
-  if length(room) < skip {
+  if length(memory) < skip {
     of.start(base = null, bytes = 0)
   } else {
-    of.start(base = at + skip, bytes = length(room) - skip)
+    of.start(base = at + skip, bytes = length(memory) - skip)
     of.ready = of.most
   }
 }
@@ -277,7 +278,7 @@ export fn over(of: &Arena, room: &[u8]) ends of {
 workload(skip: u32 in 0..16, bytes: u32 in 16..=4096) {
   let block = stack([u8; 4112])
   let arena = stack(Arena)
-  over(of = &arena, room = block[skip..skip + bytes])
+  over(of = &arena, memory = block[skip..skip + bytes])
 }
 
 // [open] and [over] both need a fresh [Arena.source] that points back to [of].
@@ -517,7 +518,7 @@ export fn widen(of: &Arena, bytes: u64) -> bool {
   return true
 }
 
-/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. A full arena takes another range if it has a
+/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `alloc`. A full arena takes another range if it has a
 /// system. Returns `null` if [of] is closed, and if there is no memory: [bytes] exceeds [Pages.most], a buffer is full,
 /// or the system cannot reserve the range or commit enough pages. [Arena.lacks] is set then. A request for zero bytes
 /// takes no room, not even padding: it returns the address of the range, also in a full arena.
@@ -594,8 +595,8 @@ positional fn count_lack(by: &Pages.System) { let _ = atomic_add(u64, address(by
 ///
 /// The first min([had], [bytes]) bytes keep their values and any new bytes are zero. A block ending at the mark grows
 /// or shrinks in place, up to the end of the range. Other blocks move only to grow. Their old space remains in use
-/// until [reset]. A new size of zero frees the block but reclaims space only at the mark. `room` uses this operation to
-/// resize views.
+/// until [reset]. A new size of zero frees the block but reclaims space only at the mark. `resize` uses this operation
+/// to resize views.
 ///
 /// What a block at the mark gives back belongs to the next one that is taken. So [Memory.Source.keeps] holds for a
 /// block that grows, and a view of a longer one is over when that shrinks.
@@ -839,10 +840,10 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
 example {
   let arena = stack(Arena)
   arena.over(stack([u8; 256]))
-  let words = room([u32; 5], &arena.source) else { return }
+  let words = alloc([u32; 5], &arena.source) else { return }
   for i in 0..5 { words[i] = i + 1 }
   // `words` ends at the mark, so it grows in place with a zeroed tail.
-  let more = room([u32; 9], &arena.source, words) else { return }
+  let more = resize([u32; 9], &arena.source, words) else { return }
   address(more) == address(words)
   more[4] == 5
   more[8] == 0
@@ -850,18 +851,18 @@ example {
   before == 36
 
   // After `byte`, growing `more` moves it to the next 16-byte boundary at offset 64.
-  let byte = room([u8; 1], &arena.source) else { return }
+  let byte = alloc([u8; 1], &arena.source) else { return }
   byte[0] = 7
-  let moved = room([u32; 10], &arena.source, more) else { return }
+  let moved = resize([u32; 10], &arena.source, more) else { return }
   address(moved) == address(words) + 64
   moved[4] == 5
   moved[9] == 0
-  if let _ = room([u8; 256], &arena.source) { return false }
+  if let _ = alloc([u8; 256], &arena.source) { return false }
 
   // [reset] must clear the byte that held 7 before handing it out again.
   arena.reset(before)
   arena.in_use() == 36
-  let again = room([u8; 1], &arena.source) else { return }
+  let again = alloc([u8; 1], &arena.source) else { return }
   again[0] == 0
   arena.peak == 104
 }
@@ -872,20 +873,20 @@ example {
   arena.over(stack([u8; 64]))
   let other = stack(Arena)
   other.over(stack([u8; 64]))
-  let theirs = room([u8; 4], &other.source) else { return }
+  let theirs = alloc([u8; 4], &other.source) else { return }
   for i in 0..4 { theirs[i] = u8(i) + 1 }
   // As long as it does not grow it stays, and costs nothing here.
   arena.resize(at = address(theirs), had = 4, bytes = 2) == address(theirs) and arena.in_use() == 0
-  let mine = room([u8; 8], &arena.source, theirs) else { return }
+  let mine = resize([u8; 8], &arena.source, theirs) else { return }
   address(mine) == arena.base and arena.in_use() == 8
   for i in 0..8 { mine[i] == (if i < 4 then i + 1 else 0) }
   for i in 0..4 { theirs[i] == i + 1 }
   other.in_use() == 4
   // It is a block like any other from now on.
-  let more = room([u8; 16], &arena.source, mine) else { return }
+  let more = resize([u8; 16], &arena.source, mine) else { return }
   address(more) == address(mine)
   // Without memory for it nothing moves, and what a reset took back is not taken for a block of others.
-  if let _ = room([u8; 65], &arena.source, theirs) { return false }
+  if let _ = resize([u8; 65], &arena.source, theirs) { return false }
   arena.reset(0)
   arena.resize(at = address(more), had = 16, bytes = 32) == null
 }
@@ -1126,7 +1127,7 @@ example {
   at == base
   let a = &Arena(at)
   a.source.of == at and a.in_use() == 256
-  let more = room([u8; 17], &a.source) else { return false }
+  let more = alloc([u8; 17], &a.source) else { return false }
   address(more) == base + 256
   a.in_use() == 273 and first.in_use() == 256
   a.close()

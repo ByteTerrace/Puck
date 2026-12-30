@@ -47,7 +47,8 @@ export struct Long { arena: Arenas.Arena at: ptr }
 export struct Reserve {
   /// Where small blocks lie.
   small: Arenas.Arena
-  /// Pass this source to `room`. It points back to the reserve, so keep that at a fixed address while open.
+  /// Pass this source to `alloc` or `resize`. It points back to the reserve, so keep that at a fixed address while
+  /// open.
   source: Memory.Source
   /// Backing [Pages.System] pointer, or `null` when closed.
   by: ptr
@@ -71,7 +72,7 @@ export fn open(of: &Reserve, by: &Pages.System, long: u64 in Pages.step..=most_b
   of.guarded = by.guard != null or by.flat
   of.long = if of.guarded then Pages.step else long
   of.kind = 0
-  of.ranges = room([Long; most_ranges], &of.small.source) else {
+  of.ranges = alloc([Long; most_ranges], &of.small.source) else {
     of.ranges = []
     of.small.close()
     return false
@@ -107,7 +108,7 @@ property(bytes: u64 in 0..=Views.most, long: u64 in 0..=most_bytes, guarded: boo
   range >= bytes and range >= long and (range == long or range == 4294967296 or range == bytes * times)
 }
 
-/// Allocates [bytes] zeroed bytes for `room`. Returns `null` above [Views.most] or if there is no memory.
+/// Allocates [bytes] zeroed bytes for `alloc`. Returns `null` above [Views.most] or if there is no memory.
 export fn take(of: &Reserve, bytes: u64) -> ptr {
   return allocate(of = &of, bytes = bytes, start = system_range)
 }
@@ -299,7 +300,7 @@ example {
 example {
   let r = stack(Reserve)
   r.small.over(stack([u8; 1024]))
-  let slots = room([Long; 3], &r.small.source) else { return false }
+  let slots = alloc([Long; 3], &r.small.source) else { return false }
   r.ranges = slots
   let table = 3 * size(Long)
   let at = r.take(16)

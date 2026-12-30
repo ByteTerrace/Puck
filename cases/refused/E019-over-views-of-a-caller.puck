@@ -38,7 +38,7 @@ fn given(y: &Yard) -> [u8] {
 example {
   let shelves = stack([Shelf; 1])
   shelves[0].a.over(stack([u8; 64]))
-  shelves[0].text = room([u8; 4], &shelves[0].a.source) else { return }
+  shelves[0].text = alloc([u8; 4], &shelves[0].a.source) else { return }
   let hall = stack(Hall)
   hall.all = shelves
   of_hall(h = &hall) == 0  // says E019
@@ -46,7 +46,7 @@ example {
 example {
   let shelves = stack([Shelf; 1])
   shelves[0].a.over(stack([u8; 64]))
-  shelves[0].text = room([u8; 4], &shelves[0].a.source) else { return }
+  shelves[0].text = alloc([u8; 4], &shelves[0].a.source) else { return }
   let halls = stack([Hall; 1])
   halls[0].all = shelves
   let yard = stack(Yard)
@@ -56,7 +56,7 @@ example {
 example {
   let shelves = stack([Shelf; 1])
   shelves[0].a.over(stack([u8; 64]))
-  shelves[0].text = room([u8; 4], &shelves[0].a.source) else { return }
+  shelves[0].text = alloc([u8; 4], &shelves[0].a.source) else { return }
   let halls = stack([Hall; 1])
   halls[0].all = shelves
   let yard = stack(Yard)
@@ -67,7 +67,7 @@ example {
   let shelves = stack([Shelf; 1])
   shelves[0].a.over(stack([u8; 64]))
   let rows = stack([[u8]; 1])
-  rows[0] = room([u8; 4], &shelves[0].a.source) else { return }
+  rows[0] = alloc([u8; 4], &shelves[0].a.source) else { return }
   shelves[0].rows = rows
   let halls = stack([Hall; 1])
   halls[0].all = shelves
@@ -78,7 +78,7 @@ example {
 example {
   let shelves = stack([Shelf; 1])
   shelves[0].a.over(stack([u8; 64]))
-  shelves[0].text = room([u8; 4], &shelves[0].a.source) else { return }
+  shelves[0].text = alloc([u8; 4], &shelves[0].a.source) else { return }
   let halls = stack([Hall; 1])
   halls[0].all = shelves
   let yard = stack(Yard)

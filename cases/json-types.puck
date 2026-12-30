@@ -107,7 +107,7 @@ example {
 example {
   let v = stack(Named(name = "", other = ""))
   let text = "{\"name\":\"a\u{E9}\\\"b\",\"the \\\"other\\\"\":\"\\u0001/\"}"
-  let r = stack(Json.Reader(text = text, room = stack([u8; 50])))
+  let r = stack(Json.Reader(text = text, buffer = stack([u8; 50])))
   r.read(&v)
   v.name == "a\u{E9}\"b" and v.other == "\u{1}/"
   let w = stack(Json.Writer(to = stack([u8; 1000])))

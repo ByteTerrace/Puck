@@ -78,8 +78,9 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     if own.stands == .value and c.s.row(own.type).is.form == .entry { return Route(means = .entry, at = local) }
   }
   let args = c.s.part(node, 1)
-  let is_query = c.s.kind(c.s.first(c.s.part(args, 0))) == .For
-  let what = if is_query then c.s.spoken(run) else if local == nowhere then c.s.called(run) else c.s.meaning(run)
+  let first_kind = c.s.kind(c.s.first(c.s.part(args, 0)))
+  let is_built_in = first_kind == .For or (first_kind == .ArrayType and c.s.spoken(run).means == .built_in)
+  let what = if is_built_in then c.s.spoken(run) else if local == nowhere then c.s.called(run) else c.s.meaning(run)
   if what.means == .nothing {
     let at = Playing.named(&c, c.s.word(callee, 0))
     if at != nowhere { return Route(means = .played, at = at) }

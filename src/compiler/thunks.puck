@@ -65,7 +65,7 @@ positional fn hand_on(
   to: [Operations.Place],
   source: &Memory.Source,
 ) {
-  let moves = room([Moves.Move; length(takes)], &source) else {
+  let moves = alloc([Moves.Move; length(takes)], &source) else {
     e.notes.supply.mark_short()
     return
   }
@@ -98,8 +98,8 @@ positional fn load_control(e: &Handmade.Walk, row: [u8], disp: i32) {
 export fn make_outbound(s: &Conventions.Signature, made: &Handmade.Code, from: &Memory.Source) {
   made.fault = .room
   let takes = s.takes
-  let own = room([Operations.Place; length(takes)], &from) else { return }
-  let theirs = room([Operations.Place; length(takes)], &from) else { return }
+  let own = alloc([Operations.Place; length(takes)], &from) else { return }
+  let theirs = alloc([Operations.Place; length(takes)], &from) else { return }
   locate(.puck, takes, &own)
   locate(s.convention, takes, &theirs)
   // Windows has room for the first four arguments below the others.
@@ -127,8 +127,8 @@ export fn make_outbound(s: &Conventions.Signature, made: &Handmade.Code, from: &
 export fn make_inbound(s: &Conventions.Signature, called: u32, made: &Handmade.Code, from: &Memory.Source) {
   made.fault = .room
   let takes = s.takes
-  let own = room([Operations.Place; length(takes)], &from) else { return }
-  let theirs = room([Operations.Place; length(takes)], &from) else { return }
+  let own = alloc([Operations.Place; length(takes)], &from) else { return }
+  let theirs = alloc([Operations.Place; length(takes)], &from) else { return }
   locate(.puck, takes, &own)
   locate(s.convention, takes, &theirs)
   let windows = s.convention == .win64

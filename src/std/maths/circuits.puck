@@ -470,15 +470,15 @@ export positional fn zeros(c: &Circuit, a: Spans.Span, down: bool, count: u32) -
 
 /// Appends gate values to [to] in order until the next input or the end of [c]. On `true`, append the next input value
 /// yourself and call again. Start with an empty list. Its length is the index of the next gate to evaluate, including
-/// the initial zero gate. On `false`, check whether [room] ran short before using the result.
-export positional fn follow(c: &Circuit, to: &Lists.List(bool), room: &Supplies.Supply) -> bool {
+/// the initial zero gate. On `false`, check whether [supply] ran short before using the result.
+export positional fn follow(c: &Circuit, to: &Lists.List(bool), supply: &Supplies.Supply) -> bool {
   while to.count < c.gates.count bound greatest(u32) {
     let gate = c.gates.get(to.count) else Gate()
     if gate.is == .input { return true }
     let a = is_set(to.used(), gate.a)
     let b = is_set(to.used(), gate.b)
-    room.push(&to, if gate.is == .both then a and b else gate.is == .differ and a != b)
-    if room.short { return false }
+    supply.push(&to, if gate.is == .both then a and b else gate.is == .differ and a != b)
+    if supply.short { return false }
   }
   return false
 }

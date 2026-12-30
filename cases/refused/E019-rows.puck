@@ -6,7 +6,7 @@ import Supplies
 struct Desk { a: Arenas.Arena row: [[u8]; 3] }
 
 positional fn put(d: &Desk, at: u32 in 0..3) {
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   new[0] = 214
   d.row[at] = new
 }
@@ -62,7 +62,7 @@ export positional fn own_desk(first: &[u8]) -> u8 {
 struct Local { a: Arenas.Arena row: [[u8]; 3] }
 positional fn put_local(d: &Local, n: u32) {
   let at = n % 3
-  d.row[at] = room([u8; 4], &d.a.source) else { return }
+  d.row[at] = alloc([u8; 4], &d.a.source) else { return }
 }
 export positional fn by_local(d: &Local) -> u8 {
   put_local(&d, 7)
@@ -73,7 +73,7 @@ export positional fn by_local(d: &Local) -> u8 {
 // the variable of a loop,
 struct Looped { a: Arenas.Arena row: [[u8]; 3] }
 positional fn put_each(d: &Looped) {
-  for at in 0..3 { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+  for at in 0..3 { d.row[at] = alloc([u8; 4], &d.a.source) else { return } }
 }
 export positional fn by_turn(d: &Looped) -> u8 {
   put_each(&d)
@@ -83,7 +83,7 @@ export positional fn by_turn(d: &Looped) -> u8 {
 
 // a member of the struct,
 struct Counted { a: Arenas.Arena next: u32 in 0..3 row: [[u8]; 3] }
-positional fn put_next(d: &Counted) { d.row[d.next] = room([u8; 4], &d.a.source) else { return } }
+positional fn put_next(d: &Counted) { d.row[d.next] = alloc([u8; 4], &d.a.source) else { return } }
 export positional fn by_member(d: &Counted) -> u8 {
   put_next(&d)
   d.a.reset(0)
@@ -93,7 +93,7 @@ export positional fn by_member(d: &Counted) -> u8 {
 // or what another call gave.
 struct Picked { a: Arenas.Arena row: [[u8]; 3] }
 positional fn pick(n: u32) -> u32 in 0..3 { return n % 3 }
-positional fn put_picked(d: &Picked, n: u32) { d.row[pick(n)] = room([u8; 4], &d.a.source) else { return } }
+positional fn put_picked(d: &Picked, n: u32) { d.row[pick(n)] = alloc([u8; 4], &d.a.source) else { return } }
 export positional fn by_result(d: &Picked) -> u8 {
   put_picked(&d, 7)
   d.a.reset(0)
@@ -104,10 +104,10 @@ export positional fn by_result(d: &Picked) -> u8 {
 struct Named { name: [u8] title: [u8] }
 struct Nested { a: Arenas.Arena rows: [[[u8]; 3]; 2] pairs: [Named; 3] }
 positional fn put_nested(d: &Nested, i: u32 in 0..2, j: u32 in 0..3) {
-  d.rows[i][j] = room([u8; 4], &d.a.source) else { return }
+  d.rows[i][j] = alloc([u8; 4], &d.a.source) else { return }
 }
 positional fn put_title(d: &Nested, at: u32 in 0..3) {
-  d.pairs[at].title = room([u8; 4], &d.a.source) else { return }
+  d.pairs[at].title = alloc([u8; 4], &d.a.source) else { return }
 }
 export positional fn in_rows(d: &Nested) -> u8 {
   put_nested(&d, 1, 2)
@@ -123,7 +123,7 @@ export positional fn in_a_struct(d: &Nested) -> u8 {
 // A version of a function that leaves a type open.
 struct Shelf { a: Arenas.Arena first: T rows: [&[T]; 3] } where T in zeroed
 positional fn put_open(s: &Shelf(T), at: u32 in 0..3) where T in zeroed {
-  s.rows[at] = room([T; 4], &s.a.source) else { return }
+  s.rows[at] = alloc([T; 4], &s.a.source) else { return }
 }
 export positional fn of_numbers(s: &Shelf(u32)) -> u32 {
   put_open(&s, 1)
@@ -133,7 +133,7 @@ export positional fn of_numbers(s: &Shelf(u32)) -> u32 {
 
 // The memory comes from one of a row of arenas, or from one of a row of supplies that are opened on one arena.
 struct Camp { arenas: [Arenas.Arena; 2] works: [Supplies.Supply; 2] text: [u8] }
-positional fn put_from(d: &Camp, at: u32 in 0..2) { d.text = room([u8; 4], &d.arenas[at].source) else { return } }
+positional fn put_from(d: &Camp, at: u32 in 0..2) { d.text = alloc([u8; 4], &d.arenas[at].source) else { return } }
 positional fn open(d: &Camp, at: u32 in 0..2) { d.works[at].open(&d.arenas[0].source) }
 export positional fn from_a_row(d: &Camp) -> u8 {
   put_from(&d, 1)

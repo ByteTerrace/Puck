@@ -159,9 +159,9 @@ export struct Reader {
   allows: Allows = .none
   most_deep: u32 in 0..=deepest = 64   /// How many lists and objects can stand in each other.
   most_long: u64 = Views.most          /// How many bytes [text] can have.
-  /// Room for the texts that have escapes in them. All others are shown where they lie in [text].
-  room: &[u8] = []
-  used: u64 = 0               /// How many bytes of [room] are taken.
+  /// Buffer for texts that have escapes in them. All others are shown where they lie in [text].
+  buffer: &[u8] = []
+  used: u64 = 0               /// How many bytes of [buffer] are taken.
   /// Room to compare the names of objects, two words for each name and for each object that is open at once. While it
   /// is empty that can be [most_names] of them. JsonRooms gives as much as it takes.
   names: &[u64] = []
@@ -425,7 +425,7 @@ positional fn in_last(text: [u8], at: u64, is_wide: bool) -> Plain {
 }
 
 /// Reads the text that begins with the `"` at [at], which is no blank. One without escapes is shown where it lies, and
-/// any other is written into [Reader.room].
+/// any other is written into [Reader.buffer].
 export positional fn read_text(r: &Reader, at: u64) -> Text {
   let end = short_text(r.text, at)
   if end != 0 { return Text(text = r.text[at + 1..end] else "", end = end + 1) }
@@ -485,7 +485,7 @@ positional fn is_utf8(r: &Reader, own: [u8], from: u64) -> bool {
 positional fn with_escapes(r: &Reader, from: u64, first: u64) -> Text {
   let all = r.text
   let start = r.used
-  let to = &r.room[min(start, length(r.room))..]
+  let to = &r.buffer[min(start, length(r.buffer))..]
   var used: u64 = 0
   var part = from
   var at = first
@@ -1000,11 +1000,11 @@ positional fn marked(word: u64, number: u32) -> u64 { return (wrap(word * Multip
 /// table that is entered by a hash promises: names with the same hash can be made for any that is as fast.
 export fn each_twice(
   all: &[u64],
-  room: &[u64],
+  scratch: &[u64],
   is_before: fn(a: u32, b: u32) -> bool,
   twice: fn(a: u32, b: u32),
-) where length(all) <= length(room) {
-  Sorts.sort(items = all, room = room)
+) where length(all) <= length(scratch) {
+  Sorts.sort(items = all, scratch = scratch)
   var from: u64 = 0
   while from < length(all) bound Views.most {
     let top = all[from] & high_half
@@ -1013,7 +1013,11 @@ export fn each_twice(
     if end - from > 1 {
       let own = &all[from..end]
       // Those that are the same stay in the order of their numbers.
-      Sorts.sort(items = own, room = &room[from..end], less = (a, b) { is_before(a = wrap(u32(a)), b = wrap(u32(b))) })
+      Sorts.sort(
+        items = own,
+        scratch = &scratch[from..end],
+        less = (a, b) { is_before(a = wrap(u32(a)), b = wrap(u32(b))) },
+      )
       for i in 1..length(own) {
         let a: u32 = wrap(u32(own[i - 1]))
         let b: u32 = wrap(u32(own[i]))
@@ -1031,7 +1035,7 @@ example {
   var told: u32 = 0
   each_twice(
     all = all,
-    room = stack([u64; 5]),
+    scratch = stack([u64; 5]),
     is_before = (a, b) { (names[a] else 0) < (names[b] else 0) },
     twice = (a, b) { told = wrap(told * 100 + a * 10 + b) },
   )
@@ -1077,7 +1081,7 @@ positional fn end_object(r: &Reader, names: &Names) -> bool {
   var first = nowhere
   each_twice(
     all = own,
-    room = room,
+    scratch = room,
     is_before = (a, b) { is_said_before(name_at(r.text, a), name_at(r.text, b), r.allows) },
     twice = (_, b) { first = min(first, b) },
   )
@@ -1146,7 +1150,7 @@ positional fn last_in(to: &Lists.List(Entry(T)), memory: &[u64]) -> bool where T
   let room = &memory[half..half + length(all)]
   for i in 0..length(all) { words[i] = numbered(all[i].name, i) }
   var is_twice = false
-  each_twice(all = words, room = room, is_before = (a, b) { is_entry_before(all, a, b) }, twice = (_, _) {
+  each_twice(all = words, scratch = room, is_before = (a, b) { is_entry_before(all, a, b) }, twice = (_, _) {
     is_twice = true
   })
   if not is_twice { return true }
@@ -1272,8 +1276,8 @@ property(text: [u8], other: [u8], seed: u64) {
   let x = spelled(text, seed, &a)
   let from = if seed % 3 == 0 then other else if seed % 3 == 1 then text else text[0..length(text) / 2]
   let y = spelled(from, seed >> 7, &b)
-  let one = stack(Reader(text = x, room = stack([u8; 400])))
-  let two = stack(Reader(text = y, room = stack([u8; 400])))
+  let one = stack(Reader(text = x, buffer = stack([u8; 400])))
+  let two = stack(Reader(text = y, buffer = stack([u8; 400])))
   let own = one.read_text(0)
   let its = two.read_text(0)
   own.end == length(x) and its.end == length(y)
@@ -1858,7 +1862,7 @@ property(text: [u8], n: u32 in 0..=80) {
   end == plain.used
   let own = plain.written() else { return not Utf8.valid(bytes = text) }
   if let there = w.to[0..end] { there == own }
-  let r = stack(Reader(text = own, room = stack([u8; 100])))
+  let r = stack(Reader(text = own, buffer = stack([u8; 100])))
   let back = r.read_text(0)
   back.end == end and back.text == text
 }
@@ -2344,10 +2348,10 @@ workload(n: u32 in 0..=20, seed: u64) {
   written_as(look(own))
 }
 
-/// Returns the text that [v] is, or `none` if it is none, or none that is right, or if [room] is too short for one with
-/// escapes. Without these it is shown where it lies.
-export positional fn text_of(v: Value, room: &[u8]) -> [u8]? {
-  let r = stack(Reader(text = v.text, room = &room))
+/// Returns the text that [v] is, or `none` if it is none, or none that is right, or if [buffer] is too short for one
+/// with escapes. Without these it is shown where it lies.
+export positional fn text_of(v: Value, buffer: &[u8]) -> [u8]? {
+  let r = stack(Reader(text = v.text, buffer = &buffer))
   if kind(v) != .text { return none }
   let own = r.read_text(v.at)
   if own.end == 0 { return none }
@@ -2666,7 +2670,7 @@ export positional fn next_in_order(
   let places = &order[0..count]
   if nth == 0 {
     for i in 0..count { places[i] = wrap(u32(i)) }
-    Sorts.sort(items = places, room = &order[half..half + count], less = (a, b) { is_before(a = a, b = b) })
+    Sorts.sort(items = places, scratch = &order[half..half + count], less = (a, b) { is_before(a = a, b = b) })
     // Those that are alike stand beside each other now.
     for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
   }

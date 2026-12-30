@@ -8,19 +8,19 @@ import Lists
 struct Desk { a: Arenas.Arena b: Arenas.Arena row: [[u8]; 3] other: [[u8]; 3] }
 
 positional fn put(d: &Desk, at: u32 in 0..3) {
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   new[0] = 214
   d.row[at] = new
 }
 positional fn keep(d: &Desk, at: u32 in 0..3) {
-  let new = room([u8; 4], &d.b.source) else { return }
+  let new = alloc([u8; 4], &d.b.source) else { return }
   new[0] = 7
   d.other[at] = new
 }
 positional fn set_second(d: &Desk, text: [u8]) { d.row[1] = text }
 positional fn take_second(d: &Desk) {
   d.row[1] = ""
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   new[0] = 9
   d.row[1] = new
 }
@@ -80,7 +80,7 @@ struct Slot { a: Arenas.Arena text: [u8] }
 struct Camp { slots: [Slot; 3] grid: [[Slot; 2]; 2] }
 
 positional fn fill(s: &Slot) {
-  let new = room([u8; 4], &s.a.source) else { return }
+  let new = alloc([u8; 4], &s.a.source) else { return }
   new[0] = 5
   s.text = new
 }
@@ -109,7 +109,7 @@ example {
 struct Shelf { a: Arenas.Arena row: [[u8]; 3] }
 
 positional fn put_second(s: &Shelf) {
-  let new = room([u8; 4], &s.a.source) else { return }
+  let new = alloc([u8; 4], &s.a.source) else { return }
   s.row[1] = new
 }
 
@@ -135,7 +135,7 @@ struct Rack { a: Arenas.Arena names: [Lists.List([u8]); 3] }
 
 // The function pushes to two lists of a row by numbers that it knows, and reads the one whose memory stays.
 export positional fn other_list(r: &Rack, text: [u8]) -> u8 {
-  let x = room([u8; 4], &r.a.source) else { return 0 }
+  let x = alloc([u8; 4], &r.a.source) else { return 0 }
   let _ = r.names[1].push(x)
   let _ = r.names[2].push(text)
   r.a.reset(0)
@@ -146,7 +146,7 @@ export positional fn other_list(r: &Rack, text: [u8]) -> u8 {
 // What was read in that list before the reset stays good too, also beside a view that was read in one of the lists by a
 // number which is not known.
 export positional fn other_list_read(r: &Rack, text: [u8], i: u32 in 0..3) -> u8 {
-  let x = room([u8; 4], &r.a.source) else { return 0 }
+  let x = alloc([u8; 4], &r.a.source) else { return 0 }
   let _ = r.names[1].push(x)
   let _ = r.names[2].push(text)
   let one = r.names[2].get(0) else ""
@@ -177,9 +177,9 @@ struct Ledger { a: Arenas.Arena row: [[u8]; 3] }
 // The function puts memory into the row by a number that is not known itself, and writes one element again after that
 // ended.
 export positional fn again_by_itself(l: &Ledger, i: u32 in 0..3) -> u8 {
-  l.row[i] = room([u8; 4], &l.a.source) else { return 0 }
+  l.row[i] = alloc([u8; 4], &l.a.source) else { return 0 }
   l.a.reset(0)
-  let new = room([u8; 4], &l.a.source) else { return 0 }
+  let new = alloc([u8; 4], &l.a.source) else { return 0 }
   new[0] = 3
   l.row[1] = new
   return l.row[1][0]
@@ -189,7 +189,7 @@ export positional fn again_by_itself(l: &Ledger, i: u32 in 0..3) -> u8 {
 export positional fn again_in_turns(l: &Ledger, i: u32 in 0..3, n: u32, text: [u8]) -> u8 {
   l.row[1] = text
   for _ in 0..n {
-    l.row[i] = room([u8; 4], &l.a.source) else { return 0 }
+    l.row[i] = alloc([u8; 4], &l.a.source) else { return 0 }
     l.a.reset(0)
     l.row[1] = text
   }
@@ -207,7 +207,7 @@ struct Booth { a: Arenas.Arena texts: [[u8]; 3] }
 struct Fair { booths: [Booth; 2] }
 
 positional fn stock(b: &Booth, at: u32 in 0..3) {
-  let new = room([u8; 4], &b.a.source) else { return }
+  let new = alloc([u8; 4], &b.a.source) else { return }
   new[0] = 5
   b.texts[at] = new
 }
@@ -247,7 +247,7 @@ struct Stall { arenas: [Arenas.Arena; 2] text: [u8] }
 struct Market { stalls: [Stall; 2] }
 
 positional fn stock_first(s: &Stall) {
-  let new = room([u8; 4], &s.arenas[0].source) else { return }
+  let new = alloc([u8; 4], &s.arenas[0].source) else { return }
   new[0] = 5
   s.text = new
 }
@@ -288,7 +288,7 @@ struct Sheet { a: Arenas.Arena rows: [[[u8]; 3]; 2] }
 // One row of a row of rows takes memory by a number that is not known: the other row stays good.
 export positional fn other_row(s: &Sheet, j: u32 in 0..3, text: [u8]) -> u8 {
   s.rows[0][2] = text
-  s.rows[1][j] = room([u8; 4], &s.a.source) else { return 0 }
+  s.rows[1][j] = alloc([u8; 4], &s.a.source) else { return 0 }
   s.a.reset(0)
   return s.rows[0][2][0] else 0
 }
@@ -301,11 +301,11 @@ example {
 
 struct Board { a: Arenas.Arena b: Arenas.Arena title: [u8] row: [[u8]; 3] }
 
-positional fn pin(d: &Board, at: u32 in 0..3) { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+positional fn pin(d: &Board, at: u32 in 0..3) { d.row[at] = alloc([u8; 4], &d.a.source) else { return } }
 positional fn pin_title(d: &Board) { d.row[1] = d.title }
 positional fn pin_other(d: &Board) {
   d.row[2] = ""
-  let new = room([u8; 4], &d.b.source) else { return }
+  let new = alloc([u8; 4], &d.b.source) else { return }
   new[0] = 9
   d.row[2] = new
 }
@@ -344,7 +344,7 @@ example {
 
 struct Tray { a: Arenas.Arena row: [[u8]; 3] }
 
-positional fn set_down(t: &Tray, at: u32 in 0..3) { t.row[at] = room([u8; 4], &t.a.source) else { return } }
+positional fn set_down(t: &Tray, at: u32 in 0..3) { t.row[at] = alloc([u8; 4], &t.a.source) else { return } }
 
 // Each element of the row is written again after its memory ended, by numbers that are known: a loop over the row then
 // finds nothing of what the row held.
@@ -395,7 +395,7 @@ struct Lane { arena: Arenas.Arena at: u32 }
 struct Depot { small: Arenas.Arena lanes: &[Lane] lacks: u32 }
 
 positional fn open(d: &Depot) {
-  d.lanes = room([Lane; 4], &d.small.source) else {
+  d.lanes = alloc([Lane; 4], &d.small.source) else {
     d.lanes = []
     return
   }
@@ -420,7 +420,7 @@ export positional fn closed_or_not(d: &Depot) {
 }
 
 positional fn turned_over(l: &Ledger, i: u32 in 0..3, text: [u8]) {
-  if let new = room([u8; 4], &l.a.source) { l.row[i] = new }
+  if let new = alloc([u8; 4], &l.a.source) { l.row[i] = new }
   l.a.reset(0)
   l.row[1] = text
 }

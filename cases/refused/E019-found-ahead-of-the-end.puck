@@ -5,7 +5,7 @@ import Arenas
 
 struct Desk { taken: [u32] other: [u32] }
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 
 fn empties_and_ends(a: &Arenas.Arena, d: &Desk, do: fn()) {
   do()

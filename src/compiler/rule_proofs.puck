@@ -1661,7 +1661,7 @@ property(seed: u64) {
   case.types[0] = kind
   case.types[1] = kind
   let r = stack(Rule)
-  BitProofs.begin_at(&r.w, &room, BitProofs.Most(), &room([u8; 1], &arena.source) else [])
+  BitProofs.begin_at(&r.w, &room, BitProofs.Most(), &alloc([u8; 1], &arena.source) else [])
   r.compared = roomy
   let lemmas = stack(Lemmas)
   for k in 0..2 {

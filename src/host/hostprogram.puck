@@ -421,7 +421,7 @@ const no_replay: [u8] = "That replay cannot be played here.\n"
 fn sort_rows(l: &Launch) {
   for i in 0..l.worlds { l.order[i] = i }
   let spare = stack([u32 in 0..Boots.worlds_most; Boots.worlds_most])
-  Sorts.sort(items = &l.order[0..l.worlds], room = spare, less = (a, b) {
+  Sorts.sort(items = &l.order[0..l.worlds], scratch = spare, less = (a, b) {
     l.rows[a].identity.is_less(&l.rows[b].identity)
   })
 }

@@ -1397,19 +1397,19 @@ export fn start(p: &Plan, t: u64) {
 /// Runs the function of answer [i] on [question], which [asker] asks as its question [number], and keeps the answer in
 /// that row of [state]. The player of the mark [brings] goes over if the answer takes them. Does nothing if nobody has
 /// the row, or if it has a decision for this number already. A script that runs takes no other question, which stays
-/// open and comes again. [room] holds a copy of the question at the alignment that compiled code reads it with.
-export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, question: [u8], room: &[u8], state: &[u8]) {
+/// open and comes again. [scratch] holds a copy of the question at the alignment that compiled code reads it with.
+export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, question: [u8], scratch: &[u8], state: &[u8]) {
   let one = &p.answers[i] else { return }
   let block = &p.blocks[one.block] else { return }
   if asker >= one.askers { return }
   let rest = state[one.row_at(asker)..] else { return }
   let row = rest[0..one.stride] else { return }
-  if length(row) < row_head or length(room) < length(question) { return }
+  if length(row) < row_head or length(scratch) < length(question) { return }
   if Views.is_zero(of = row[0..32]) or not one.is_new(row = row, number = number) { return }
   if one.running(state) != none { return }
   store(u64, row[decided_at..], number)
   if one.later { row[runs_at] = 1 else { return } }
-  Views.copy(to = room, from = question)
+  Views.copy(to = scratch, from = question)
   let place = row[one.answer_at..] else { return }
   // A script answers when it returns, and until then its row has `none`.
   if one.later {

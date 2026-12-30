@@ -132,7 +132,7 @@ fn trial(seed: u32, n: u32 in 1..=limit, spoil: Fault) -> Report {
   let ids = stack([u32; n])
   let spare = stack([u32; n])
   for i in 0..n { keys[i] = key(seed, shape, i) ids[i] = i }
-  Sorts.sort_by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = spare)
+  Sorts.sort_by_key(keys = keys, ids = ids, scratch = stack([u64; n]), scratch_ids = spare)
   let r = stack([Report; 1])
   inspect(r = &r[0], keys = keys, ids = ids, seen = spare, spoil = spoil, drill = true, seed = seed, shape = shape)
   return r[0]

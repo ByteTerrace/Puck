@@ -17,14 +17,14 @@ positional fn begin(d: &Desk) {
 positional fn fill(d: &Desk) { d.room.push(&d.rows, Row(number = 1, name = d.room.copy("abc"))) }
 
 fn in_a_struct(d: &Desk) -> u8 {
-  d.name = room([u8; 16], &d.arena.source) else { return 0 }
+  d.name = alloc([u8; 16], &d.arena.source) else { return 0 }
   d.arena.reset(0)
   // says E019 "This view outlives the memory released by `d.arena.reset(0)`"
   return d.name[0] else 0
 }
 
 fn in_a_list(arena: &Arenas.Arena, all: &Lists.List([u8])) -> u8 {
-  let own = room([u8; 16], &arena.source) else { return 0 }
+  let own = alloc([u8; 16], &arena.source) else { return 0 }
   if not all.push(own) { return 0 }
   arena.reset(0)
   let last = all.last() else { return 0 }
@@ -33,7 +33,7 @@ fn in_a_list(arena: &Arenas.Arena, all: &Lists.List([u8])) -> u8 {
 }
 
 fn maybe(arena: &Arenas.Arena) -> [u8]? {
-  let all = room([u8; 16], &arena.source) else { return none }
+  let all = alloc([u8; 16], &arena.source) else { return none }
   return all
 }
 fn in_an_optional(arena: &Arenas.Arena) -> u8 {
@@ -59,7 +59,7 @@ fn in_an_element(d: &Desk, kept: &Supplies.Supply) -> u8 {
 
 fn each(count: u32, do: fn(k: u32)) { for k in 0..count { do(k = k) } }
 fn to_a_block(arena: &Arenas.Arena) -> u32 {
-  let own = room([u32; 4], &arena.source) else { return 0 }
+  let own = alloc([u32; 4], &arena.source) else { return 0 }
   arena.reset(0)
   var sum: u32 = 0
   each(count = 3, do = (k) {
@@ -68,7 +68,7 @@ fn to_a_block(arena: &Arenas.Arena) -> u32 {
   return sum
 }
 fn by_a_block(arena: &Arenas.Arena) -> u32 {
-  let own = room([u32; 4], &arena.source) else { return 0 }
+  let own = alloc([u32; 4], &arena.source) else { return 0 }
   each(count = 3, do = (k) { arena.reset(0) })
   return own[1]  // says E019 "This view outlives the memory released by `arena.reset(0)`"
 }
@@ -79,7 +79,7 @@ fn at_the_end_of_a_turn(arena: &Arenas.Arena, n: u32) -> u32 {
   for k in 0..n {
     // says E019 "This view outlives the memory released by `arena.reset(0)`"
     for x in last { sum = sat(sum + x) }
-    last = room([u32; 4], &arena.source) else { return 0 }
+    last = alloc([u32; 4], &arena.source) else { return 0 }
     arena.reset(0)
   }
   return sum
@@ -92,7 +92,7 @@ fn at_the_start_of_a_turn(arena: &Arenas.Arena, n: u32) -> u32 {
     arena.reset(0)
     // says E019 "This view outlives the memory released by `arena.reset(0)`"
     for x in last { sum = sat(sum + x) }
-    last = room([u32; 4], &arena.source) else { return 0 }
+    last = alloc([u32; 4], &arena.source) else { return 0 }
   }
   return sum
 }
@@ -134,14 +134,14 @@ fn as_another_left_it(d: &Shop) -> u8 {
 }
 
 fn in_one_arm(arena: &Arenas.Arena, clears: bool) -> u32 {
-  let own = room([u32; 4], &arena.source) else { return 0 }
+  let own = alloc([u32; 4], &arena.source) else { return 0 }
   if clears { arena.reset(0) }
   return own[0]  // says E019 "This view outlives the memory released by `arena.reset(0)`"
 }
 
 fn since_a_mark(arena: &Arenas.Arena) -> u32 {
   let mark = arena.mark()
-  let own = room([u32; 4], &arena.source) else { return 0 }
+  let own = alloc([u32; 4], &arena.source) else { return 0 }
   arena.reset(mark)
   return own[0]  // says E019 "This view outlives the memory released by `arena.reset(mark)`"
 }
@@ -150,14 +150,14 @@ fn since_a_mark(arena: &Arenas.Arena) -> u32 {
 fn drop(from: &Memory.Source) ends from { Arenas.Arena(from.of).close() }
 fn between(supply: &Supplies.Supply) { drop(from = &supply.from) }
 fn by_a_source(arena: &Arenas.Arena) -> u32 {
-  let own = room([u32; 4], &arena.source) else { return 0 }
+  let own = alloc([u32; 4], &arena.source) else { return 0 }
   drop(from = &arena.source)
   return own[0]  // says E019 "This view outlives the memory released by `drop(from = &arena.source)`"
 }
 fn by_a_supply(arena: &Arenas.Arena) -> u32 {
   let supply = stack(Supplies.Supply)
   supply.open(&arena.source)
-  let own = room([u32; 4], &arena.source) else { return 0 }
+  let own = alloc([u32; 4], &arena.source) else { return 0 }
   between(supply = &supply)
   return own[0]  // says E019 "This view outlives the memory released by `between(supply = &supply)`"
 }
@@ -178,12 +178,12 @@ fn from_a_pool(pool: &Pool) -> u32 {
 
 fn first_of(all: [u32]) -> u32 { return all[0] else 0 }
 fn handed_on(arena: &Arenas.Arena) -> u32 {
-  let own = room([u32; 4], &arena.source) else { return 0 }
+  let own = alloc([u32; 4], &arena.source) else { return 0 }
   arena.reset(0)
   return first_of(all = own)  // says E019 "This view outlives the memory released by `arena.reset(0)`"
 }
 fn given(arena: &Arenas.Arena) -> [u32] {
-  let own = room([u32; 4], &arena.source) else { return [] }
+  let own = alloc([u32; 4], &arena.source) else { return [] }
   arena.reset(0)
   return own  // says E019 "This view refers to memory released by `arena.reset(0)`"
 }

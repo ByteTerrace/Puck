@@ -695,7 +695,7 @@ fn look_around(run: &Run) {
     members = stack([u32; most]),
   ))
   let pairs: &[BroadPhase.Pair] = stack([BroadPhase.Pair; most_pairs])
-  if not grid.build(least = 1, again = false, room = stack([u64; most]), room_ids = stack([u32; most])) {
+  if not grid.build(least = 1, again = false, scratch = stack([u64; most]), scratch_ids = stack([u32; most])) {
     run.report.is_blind = true
     return
   }

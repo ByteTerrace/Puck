@@ -6,7 +6,7 @@ import Lists
 struct Desk { a: Arenas.Arena row: [[u8]; 3] }
 
 positional fn put_second(d: &Desk) {
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   d.row[1] = new
 }
 
@@ -21,7 +21,7 @@ export positional fn read_before(d: &Desk, i: u32 in 0..3) -> u8 {
 struct Rack { a: Arenas.Arena names: [Lists.List([u8]); 3] }
 
 positional fn push_second(r: &Rack) {
-  let new = room([u8; 4], &r.a.source) else { return }
+  let new = alloc([u8; 4], &r.a.source) else { return }
   let _ = r.names[1].push(new)
 }
 

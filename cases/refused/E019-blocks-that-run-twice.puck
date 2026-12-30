@@ -3,7 +3,7 @@
 module BlocksThatRunTwice
 import Arenas
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 fn once(a: &Arenas.Arena, do: fn()) {
   do()
   a.reset(0)

@@ -4,7 +4,7 @@
 ///     let p = stack(Patterns.Pattern())
 ///     if not p.read(spelling = "\\d+(?=px)", from = &arena.source) { log(p.message(stack([u8; 128]))) }
 ///     let room = stack([u64; 256])
-///     match p.first(text = "12em 34px", from = 0, room = room) {
+///     match p.first(text = "12em 34px", from = 0, scratch = room) {
 ///       found(m) { ... }      // m.at is 5 and m.end is 7
 ///       absent { ... }
 ///       failed { ... }        // p.fault says why
@@ -285,7 +285,7 @@ export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
     stop(&p, .no_memory, none)
     return false
   }
-  let branches = room([PatternTables.Branch; PatternTables.most_branches], &from) else {
+  let branches = alloc([PatternTables.Branch; PatternTables.most_branches], &from) else {
     stop(&p, .no_memory, none)
     return false
   }
@@ -309,17 +309,17 @@ positional fn make_states(p: &Pattern, from: &Memory.Source) -> bool {
     has_ahead = has_ahead or branch.has_ahead
   }
   if has_ahead {
-    let joined = room([u32; u64(limit) * PatternTables.most_branches], &from) else {
+    let joined = alloc([u32; u64(limit) * PatternTables.most_branches], &from) else {
       stop(&p, .no_memory, none)
       return false
     }
     p.joined = joined
   }
-  let queue = room([u32; limit], &from) else {
+  let queue = alloc([u32; limit], &from) else {
     stop(&p, .no_memory, none)
     return false
   }
-  let seen = room([bool; limit], &from) else {
+  let seen = alloc([bool; limit], &from) else {
     stop(&p, .no_memory, none)
     return false
   }
@@ -647,7 +647,7 @@ positional fn put_flag(to: &[bool], at: u64, value: bool) -> bool {
 // without an anchor or lookaround in or below it has one way, and every other one [PatternTables.most_branches] at
 // most, which [put_way] sees to.
 positional fn most_ways(tree: &PatternSyntax.Tree, from: &Memory.Source) -> u64? {
-  let has = room([bool; tree.count], &from) else { return none }
+  let has = alloc([bool; tree.count], &from) else { return none }
   var total: u64 = 0
   for n in 0..tree.count {
     let node = tree.nodes[n] else { return none }
@@ -660,7 +660,7 @@ positional fn most_ways(tree: &PatternSyntax.Tree, from: &Memory.Source) -> u64?
 
 // Works out the ways of each node of [tree], children first, and makes branches of those of the root.
 positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source) -> bool {
-  let values = room([Value; tree.count], &from) else {
+  let values = alloc([Value; tree.count], &from) else {
     stop(&p, .no_memory, none)
     return false
   }
@@ -668,7 +668,7 @@ positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source
     stop(&p, .no_memory, none)
     return false
   }
-  let pool = room([Way; ways_most], &from) else {
+  let pool = alloc([Way; ways_most], &from) else {
     stop(&p, .no_memory, none)
     return false
   }
@@ -839,7 +839,7 @@ positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source
 positional fn literal_front(p: &Pattern, from: &Memory.Source) {
   if p.branch_count != 1 { return }
   let branch = p.branches[0] else { return }
-  let prefix = room([u8; most_prefix], &from) else { return }
+  let prefix = alloc([u8; most_prefix], &from) else { return }
   p.prefix = prefix
   var length_of: u32 = 0
   var term = p.store.term_of[branch.body] else { return }
@@ -1013,7 +1013,7 @@ example {
   ahead.read(spelling = "c(?=a{10}|b{10})", from = &arena.source)
   not ahead.make_whole()
   let words = stack([u64; 64])
-  ahead.first(text = "caaaaaaaaaa", from = 0, room = words) == .found(PatternTables.Match(at = 0, end = 1))
+  ahead.first(text = "caaaaaaaaaa", from = 0, scratch = words) == .found(PatternTables.Match(at = 0, end = 1))
 }
 
 // ---- The machine as the passes take it
@@ -1124,10 +1124,10 @@ export fn next(p: &Pattern, s: &PatternTables.Search) -> PatternTables.Outcome {
   return got
 }
 
-/// Returns how many matches [text] has, as [next] gives them, or `none` if the search failed. [room] is that of a
+/// Returns how many matches [text] has, as [next] gives them, or `none` if the search failed. [scratch] is that of a
 /// [PatternTables.Search].
-export fn count(p: &Pattern, text: [u8], room: &[u64]) -> u64? {
-  let s = stack(PatternTables.Search(text = text, room = &room))
+export fn count(p: &Pattern, text: [u8], scratch: &[u64]) -> u64? {
+  let s = stack(PatternTables.Search(text = text, scratch = &scratch))
   var found: u64 = 0
   while true bound greatest(u32) {
     match p.next(&s) {
@@ -1140,17 +1140,17 @@ export fn count(p: &Pattern, text: [u8], room: &[u64]) -> u64? {
 }
 
 /// Returns the longest match that begins at the place `at`, or `absent` if none does, also where that is within a
-/// letter. [room] is needed only for a lookahead of more than one letter, and then `length(text) / 64 + 1` words are
-/// enough, which [room_for] says more than. It writes into [room], so give it not that of a [PatternTables.Search] that
-/// is under way.
-export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> PatternTables.Outcome {
+/// letter. [scratch] is needed only for a lookahead of more than one letter, and then `length(text) / 64 + 1` words are
+/// enough, which [room_for] says more than. It writes into [scratch], so give it not that of a [PatternTables.Search]
+/// that is under way.
+export fn longest(p: &Pattern, text: [u8], at: u64, scratch: &[u64]) -> PatternTables.Outcome {
   if not ready(&p) { return .failed }
   let branches = p.branches[0..p.branch_count] else { return .failed }
   let got = PatternTables.longest_match(
     branches,
     text,
     at,
-    room,
+    scratch,
     (from) { letter_from(&p, text, from) },
     (to) { letter_to(&p, text, to) },
     (state, letter) { go(&p, state, letter) },
@@ -1162,14 +1162,14 @@ export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> PatternTabl
 }
 
 /// Returns the first match from [from] on: the one that begins first, and of these the longest. Anchors and lookarounds
-/// see the whole of [text], also what stands in front of [from]. A pattern without them asks for no [room]; for any
+/// see the whole of [text], also what stands in front of [from]. A pattern without them asks for no [scratch]; for any
 /// other it is that of a [PatternTables.Search].
-export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTables.Outcome {
+export fn first(p: &Pattern, text: [u8], from: u64, scratch: &[u64]) -> PatternTables.Outcome {
   if not ready(&p) { return .failed }
   // A literal, and a pattern of no branch or of several, is searched for as all matches are.
-  if p.is_literal or p.branch_count != 1 { return first_of_all(&p, text, from, room) }
+  if p.is_literal or p.branch_count != 1 { return first_of_all(&p, text, from, scratch) }
   let only = p.branches[0] else { return .absent }
-  if only.has_behind or only.has_ahead { return first_of_all(&p, text, from, room) }
+  if only.has_behind or only.has_ahead { return first_of_all(&p, text, from, scratch) }
   if from > length(text) { return .absent }
   var low = PatternTables.boundary(text, from)
   if p.prefix_length > 0 {
@@ -1190,12 +1190,12 @@ export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTabl
     at = sat(at - max(step.width, 1u32))
   }
   let begin_at = start else { return .absent }
-  return p.longest(text = text, at = begin_at, room = room)
+  return p.longest(text = text, at = begin_at, scratch = scratch)
 }
 
 // The first match of a search for all of them.
-positional fn first_of_all(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTables.Outcome {
-  let s = stack(PatternTables.Search(text = text, room = &room, at = from))
+positional fn first_of_all(p: &Pattern, text: [u8], from: u64, scratch: &[u64]) -> PatternTables.Outcome {
+  let s = stack(PatternTables.Search(text = text, scratch = &scratch, at = from))
   return p.next(&s)
 }
 
@@ -1227,9 +1227,9 @@ example {
   let p = stack(Pattern(state_limit = 64))
   p.read(spelling = "a(?=bb)", from = &arena.source)
   let one = stack([u64; 1])
-  p.longest(text = "abbabab", at = 0, room = one) == .found(PatternTables.Match(at = 0, end = 1))
-  p.longest(text = "abbabab", at = 3, room = one) == .absent
-  p.longest(text = "abbabab", at = 0, room = []) == .failed
+  p.longest(text = "abbabab", at = 0, scratch = one) == .found(PatternTables.Match(at = 0, end = 1))
+  p.longest(text = "abbabab", at = 3, scratch = one) == .absent
+  p.longest(text = "abbabab", at = 0, scratch = []) == .failed
   p.fault == .no_room
 }
 
@@ -1242,7 +1242,7 @@ example {
   p.read(spelling = "a&b", from = &arena.source)
   p.branch_count == 0
   let words = stack([u64; 16])
-  p.first(text = "ab", from = 0, room = words) == .absent
+  p.first(text = "ab", from = 0, scratch = words) == .absent
 }
 
 // ---- Replacing
@@ -1250,11 +1250,11 @@ example {
 /// Puts [text] behind what [into] holds, with each match replaced by [with]. In [with], `$0` stands for the match and
 /// `$$` for a `$`. Any other `$` in front of a letter or digit of ASCII, `{` or `&` would name a capture, of which
 /// there are none, and fails before anything is written. Every other `$` stands for itself. Returns `false` if that,
-/// the search or [into] failed, and then [into] may hold a part of the result. [room] is that of a
+/// the search or [into] failed, and then [into] may hold a part of the result. [scratch] is that of a
 /// [PatternTables.Search].
-export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), room: &[u64]) -> bool {
+export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), scratch: &[u64]) -> bool {
   if not may_replace(&p, with) { return false }
-  let s = stack(PatternTables.Search(text = text, room = &room))
+  let s = stack(PatternTables.Search(text = text, scratch = &scratch))
   var done: u64 = 0
   while true bound greatest(u32) {
     match p.next(&s) {
@@ -1279,9 +1279,9 @@ export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), ro
 /// Writes [text] into [into], with each match replaced by [with], as [replace] does into a list. Returns `false` if a
 /// `$` of [with] would name a capture or the search failed. Whether all of it fitted is asked of [into], as of anything
 /// that is written there ([Texts.written]).
-export fn write_replaced(p: &Pattern, text: [u8], with: [u8], into: &Texts.Writer, room: &[u64]) -> bool {
+export fn write_replaced(p: &Pattern, text: [u8], with: [u8], into: &Texts.Writer, scratch: &[u64]) -> bool {
   if not may_replace(&p, with) { return false }
-  let s = stack(PatternTables.Search(text = text, room = &room))
+  let s = stack(PatternTables.Search(text = text, scratch = &scratch))
   var done: u64 = 0
   while true bound greatest(u32) {
     match p.next(&s) {
@@ -1492,7 +1492,7 @@ positional fn finds(spelling: [u8], text: [u8], want: [u64]) -> bool {
   let p = stack(Pattern(allows = .none, state_limit = 256))
   if not p.read(spelling = spelling, from = &arena.source) { return false }
   let words = stack([u64; 256])
-  let s = stack(PatternTables.Search(text = text, room = words))
+  let s = stack(PatternTables.Search(text = text, scratch = words))
   var at: u64 = 0
   while true bound greatest(u32) {
     match p.next(&s) {
@@ -1929,17 +1929,17 @@ example {
   p.fault == .not_read
   p.message(stack([u8; 128])) == "No pattern has been read"
   let words = stack([u64; 16])
-  let s = stack(PatternTables.Search(text = "a", room = words))
+  let s = stack(PatternTables.Search(text = "a", scratch = words))
   p.next(&s) == .failed
-  p.first(text = "a", from = 0, room = words) == .failed
-  p.longest(text = "a", at = 0, room = words) == .failed
-  p.count(text = "a", room = words) == none
+  p.first(text = "a", from = 0, scratch = words) == .failed
+  p.longest(text = "a", at = 0, scratch = words) == .failed
+  p.count(text = "a", scratch = words) == none
   not p.make_whole()
   p.fault == .not_read
   let out = stack(Lists.List(memory = stack([u8; 8])))
-  not p.replace(text = "a", with = "b", into = &out, room = words)
+  not p.replace(text = "a", with = "b", into = &out, scratch = words)
   let line = stack(Texts.Writer(to = stack([u8; 8])))
-  not p.write_replaced(text = "a", with = "b", into = &line, room = words)
+  not p.write_replaced(text = "a", with = "b", into = &line, scratch = words)
   p.fault == .not_read
   let table = stack([u32; 8])
   p.write_table(table) == none
@@ -1962,21 +1962,21 @@ example {
   p.read(spelling = "\\d+", from = &arena.source)
   let words = stack([u64; 128])
   let out = stack(Lists.List(memory = stack([u8; 64])))
-  p.replace(text = "a1b22c", with = "[$0]$$", into = &out, room = words)
+  p.replace(text = "a1b22c", with = "[$0]$$", into = &out, scratch = words)
   out.used() == "a[1]$b[22]$c"
-  p.count(text = "a1b22c", room = words) == 2
-  not p.replace(text = "a1", with = "$1", into = &out, room = words)
+  p.count(text = "a1b22c", scratch = words) == 2
+  not p.replace(text = "a1", with = "$1", into = &out, scratch = words)
   p.fault == .capture
   p.message(stack([u8; 128])) == "A replacement has no capture to name: `$0` is the match and `$$` a `$`"
-  not p.replace(text = "a1", with = "$&", into = &out, room = words)
+  not p.replace(text = "a1", with = "$&", into = &out, scratch = words)
   p.fault == .capture
-  not p.replace(text = "a1", with = "${x}", into = &out, room = words)
+  not p.replace(text = "a1", with = "${x}", into = &out, scratch = words)
   p.fault == .capture
   let small = stack(Lists.List(memory = stack([u8; 3])))
-  not p.replace(text = "a1b22c", with = "x", into = &small, room = words)
+  not p.replace(text = "a1b22c", with = "x", into = &small, scratch = words)
   p.fault == .no_room
   let line = stack(Texts.Writer(to = stack([u8; 64])))
-  p.write_replaced(text = "a1b22c", with = "[$0]$$", into = &line, room = words)
+  p.write_replaced(text = "a1b22c", with = "[$0]$$", into = &line, scratch = words)
   line.written() == "a[1]$b[22]$c"
   let written = stack([u32; 1024])
   p.write_table(written) == none
@@ -1985,12 +1985,15 @@ example {
   let table = PatternTables.checked(words = written) else { return false }
   PatternTables.accepts(words = written, table = table, text = "123") == true
   PatternTables.accepts(words = written, table = table, text = "12a") == false
-  PatternTables.longest(words = written, table = table, text = "12a", at = 0, room = []) == .found(PatternTables.Match(
-        at = 0,
-        end = 2,
-      ))
-  PatternTables.longest(words = written, table = table, text = "a", at = 0, room = []) == .absent
-  let found = stack(PatternTables.Search(text = "a12b3", room = words))
+  PatternTables.longest(
+    words = written,
+    table = table,
+    text = "12a",
+    at = 0,
+    scratch = [],
+  ) == .found(PatternTables.Match(at = 0, end = 2))
+  PatternTables.longest(words = written, table = table, text = "a", at = 0, scratch = []) == .absent
+  let found = stack(PatternTables.Search(text = "a12b3", scratch = words))
   PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
   PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
   PatternTables.next(words = written, table = table, s = &found) == .absent
@@ -1998,9 +2001,9 @@ example {
   PatternTables.damage_of(words = written[0..200]) == .head
   written[0] = 0
   PatternTables.checked(words = written) == none
-  p.longest(text = "a12", at = 1, room = words) == .found(PatternTables.Match(at = 1, end = 3))
-  p.first(text = "a12b3", from = 0, room = words) == .found(PatternTables.Match(at = 1, end = 3))
-  p.first(text = "abc", from = 0, room = words) == .absent
+  p.longest(text = "a12", at = 1, scratch = words) == .found(PatternTables.Match(at = 1, end = 3))
+  p.first(text = "a12b3", from = 0, scratch = words) == .found(PatternTables.Match(at = 1, end = 3))
+  p.first(text = "abc", from = 0, scratch = words) == .absent
 }
 
 // A pattern whose runs go on far behind their matches still finds all of them in one pass, in just the room that
@@ -2016,8 +2019,8 @@ example {
   let words = stack([u64; 256])
   // 2 * 16 words of marks and 32 places of 64 states.
   p.room_for(bytes = 1000) == 64
-  p.count(text = text[0..1000], room = words[0..64]) == 1000
-  p.count(text = text[0..1000], room = words[0..63]) == none
+  p.count(text = text[0..1000], scratch = words[0..64]) == 1000
+  p.count(text = text[0..1000], scratch = words[0..63]) == none
   p.fault == .no_room
 }
 
@@ -2031,7 +2034,7 @@ example {
   let words = stack([u64; 256])
   p.read(spelling = "a|(aaa)*b", from = &arena.source)
   p.room_for(bytes = 2000) == 127
-  p.count(text = text, room = words[0..127]) == 2000
+  p.count(text = text, scratch = words[0..127]) == 2000
 }
 
 // A message about a limit says what the most is.
@@ -2074,7 +2077,7 @@ example {
   p.write_table(written) != none
   let table = PatternTables.checked(words = written) else { return false }
   let words = stack([u64; 64])
-  let found = stack(PatternTables.Search(text = "abbxcddab", room = words))
+  let found = stack(PatternTables.Search(text = "abbxcddab", scratch = words))
   PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
   PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
   PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 8, end = 9))
@@ -2098,7 +2101,7 @@ example {
   let marks = stack([u64; 64])
   var found: u32 = 0
   for i in 0..100 {
-    let s = stack(PatternTables.Search(text = "a1b22c", room = marks))
+    let s = stack(PatternTables.Search(text = "a1b22c", scratch = marks))
     PatternTables.next(words = written, table = table, s = &s) == .found(PatternTables.Match(at = 1, end = 2))
     PatternTables.next(words = written, table = table, s = &s) == .found(PatternTables.Match(at = 3, end = 5))
     PatternTables.next(words = written, table = table, s = &s) == .absent
@@ -2348,7 +2351,7 @@ property(
     // A drawn pattern can have more states than this property lets it have: then there is no whole machine, and no
     // table, to hold against the reckoning. Nothing but a limit may stop it, and how seldom one does is counted below.
     if turn == 1 and not p.make_whole() { return p.fault == .many_states or p.fault == .many_terms }
-    let s = stack(PatternTables.Search(text = read, room = words))
+    let s = stack(PatternTables.Search(text = read, scratch = words))
     var from: u32 = 0
     for start in 0..=n {
       let reached = wanted[start]
@@ -2356,7 +2359,7 @@ property(
       var end: u32 = start
       for e in 0..=n { if (reached >> e) & 1 != 0 { end = e } }
       p.next(&s) == .found(PatternTables.Match(at = start, end = end))
-      p.longest(text = read, at = start, room = aside) == .found(PatternTables.Match(at = start, end = end))
+      p.longest(text = read, at = start, scratch = aside) == .found(PatternTables.Match(at = start, end = end))
       from = if end == start then start + 1 else end
     }
     p.next(&s) == .absent
@@ -2366,7 +2369,7 @@ property(
   p.write_table(written) != none
   let table = PatternTables.checked(words = written) else { return false }
   PatternTables.accepts(words = written, table = table, text = read) == is_whole_match
-  let t = stack(PatternTables.Search(text = read, room = words))
+  let t = stack(PatternTables.Search(text = read, scratch = words))
   var from: u32 = 0
   for start in 0..=n {
     let reached = wanted[start]
@@ -2374,7 +2377,7 @@ property(
     for e in 0..=n { if (reached >> e) & 1 != 0 { end = e } }
     let want: PatternTables.Outcome = if reached == 0 then .absent
         else .found(PatternTables.Match(at = start, end = end))
-    PatternTables.longest(words = written, table = table, text = read, at = start, room = aside) == want
+    PatternTables.longest(words = written, table = table, text = read, at = start, scratch = aside) == want
     if start < from or reached == 0 { continue }
     PatternTables.next(words = written, table = table, s = &t) == want
     from = if end == start then start + 1 else end

@@ -989,7 +989,7 @@ export fn close_cases(to: &PatternLetters.Draft) {
   }
   let spare = stack([u32; most_folds])
   let items = &partners[0..count] else { return }
-  Sorts.sort(items = items, room = spare)
+  Sorts.sort(items = items, scratch = spare)
   PatternLetters.add_letters(to = &to, items = items)
 }
 

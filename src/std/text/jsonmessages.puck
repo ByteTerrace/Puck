@@ -39,10 +39,10 @@ workload() { read_item(item, &stack(blank())) }
 
 struct Room { arena: Arenas.Arena more: Supplies.Supply }
 
-/// Reads [text] by a type with a list and members of members, with [room] for what has no place in it.
-export positional fn read_full(text: [u8], room: &[u8]) -> bool {
+/// Reads [text] by a type with a list and members of members, with [scratch] for what has no place in it.
+export positional fn read_full(text: [u8], scratch: &[u8]) -> bool {
   let r = stack(Room)
-  r.arena.over(&room)
+  r.arena.over(&scratch)
   r.more.open(&r.arena.source)
   let to = stack(Full(
     id = 0,
@@ -99,10 +99,10 @@ workload() { read_request(request) }
 
 struct Tried { arena: Arenas.Arena more: Supplies.Supply tree: JsonTrees.Tree }
 
-/// Does the same with a tree in [room].
-export positional fn look_in_tree(text: [u8], room: &[u8]) -> u32? {
+/// Does the same with a tree in [scratch].
+export positional fn look_in_tree(text: [u8], scratch: &[u8]) -> u32? {
   let own = stack(Tried)
-  own.arena.over(&room)
+  own.arena.over(&scratch)
   own.more.open(&own.arena.source)
   let t = &own.tree
   if not t.read_from(text, &own.more) or t.text_of("method") != "textDocument/hover" { return none }

@@ -18,7 +18,7 @@ fn ends(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
   })
 }
 fn reads(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
-  d.taken = room([u32; 2], &a.source) else []
+  d.taken = alloc([u32; 2], &a.source) else []
   ends(a = &a, d = &d, p = p, do = () { })
   return d.more[0] else 7
 }

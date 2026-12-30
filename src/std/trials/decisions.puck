@@ -27,9 +27,9 @@ export struct Decisions {
   groups: Lists.List(Group)
 }
 
-/// Draws from now on what program [number] of [seed] hangs on. The numbers lie in [room].
-export positional fn begin(d: &Decisions, room: Supplies.Supply, seed: u64, number: u32) {
-  d.room = room
+/// Draws from now on what program [number] of [seed] hangs on. The numbers lie in [supply].
+export positional fn begin(d: &Decisions, supply: Supplies.Supply, seed: u64, number: u32) {
+  d.room = supply
   d.seed = SplitMix64.at(seed = seed, index = number)
   d.given = []
   d.is_given = false
@@ -38,8 +38,8 @@ export positional fn begin(d: &Decisions, room: Supplies.Supply, seed: u64, numb
 }
 
 /// Takes the numbers [given] from now on, and 0 behind their end.
-export positional fn begin_again(d: &Decisions, room: Supplies.Supply, given: [u32]) {
-  d.begin(room, 0, 0)
+export positional fn begin_again(d: &Decisions, supply: Supplies.Supply, given: [u32]) {
+  d.begin(supply, 0, 0)
   d.given = given
   d.is_given = true
 }
