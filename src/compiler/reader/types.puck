@@ -859,17 +859,14 @@ positional fn taken_by(t: &Table, of: Row, bytes: u32 in 1..=16) -> Numbers {
     found.nearest = u128(max(length(listed), 1) - 1) & all
     return found
   }
-  // It begins at the other end of the type from the extreme.
-  var near: u128 = if signed then wrap(end - 1) & all else 0
+  let used = stack(Measures.Taken)
+  used = Measures.taken(bytes = bytes, signed = signed)
   for run in stack([it.parts, it.retired]) {
-    for one in t.parts(run) {
-      let bits = t.bits_of(one.number) & all
-      found.has_zero = found.has_zero or bits == 0
-      found.has_extreme = found.has_extreme or bits == end
-      near = Measures.nearer(bytes = bytes, signed = signed, a = near, b = bits)
-    }
+    for one in t.parts(run) { used.claim(number = t.bits_of(one.number)) }
   }
-  found.nearest = near
+  found.has_zero = used.has_zero
+  found.has_extreme = used.nearest == end
+  found.nearest = used.nearest
   return found
 }
 

@@ -92,8 +92,14 @@ fn compress_software(words: &[secret_as(B, u32); state_words], data: [B]) -> [B]
 // distances are the standard's choice and follow from nothing.
 positional fn mixed_a(x: W) -> W where W in u32, secret u32 { return rotr(x, 2) ^ rotr(x, 13) ^ rotr(x, 22) }
 positional fn mixed_e(x: W) -> W where W in u32, secret u32 { return rotr(x, 6) ^ rotr(x, 11) ^ rotr(x, 25) }
-positional fn stretched_early(x: W) -> W where W in u32, secret u32 { return rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3) }
-positional fn stretched_late(x: W) -> W where W in u32, secret u32 { return rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10) }
+/// The SHA-256 message-schedule function σ0 of FIPS 180-4, 4.1.2: `rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)`.
+export positional fn stretched_early(x: W) -> W where W in u32, secret u32 {
+  return rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)
+}
+/// The SHA-256 message-schedule function σ1 of FIPS 180-4, 4.1.2: `rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10)`.
+export positional fn stretched_late(x: W) -> W where W in u32, secret u32 {
+  return rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10)
+}
 
 // The eight working words of a block (FIPS 180-4, 6.2.2), which are secrets where the bytes of the message are.
 struct Working {

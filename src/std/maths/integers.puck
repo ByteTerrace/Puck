@@ -1,6 +1,6 @@
-/// Integer division with explicit rounding, high halves of products, multiples, divisors and modular inverses. For
-/// division by a positive number, choose [floor_divide] and [floor_modulo] together when you need a nonnegative
-/// remainder, even for a negative dividend.
+/// Integer division with explicit rounding, high halves of products, 128-bit word packing, unsigned differences,
+/// multiples, divisors and modular inverses. For division by a positive number, choose [floor_divide] and
+/// [floor_modulo] together when you need a nonnegative remainder, even for a negative dividend.
 module Integers
 
 // ---- division
@@ -232,6 +232,37 @@ property(x: u256, y: u256, n: u32 in 0..256) {
   high_product_u256(x, y) == high_product_u256(y, x)
   // Multiplication by `2^n` shifts the top [n] bits into the high half.
   high_product_u256(x, u256(1) << n) == (if n == 0 then 0 else x >> (256 - n))
+}
+
+/// Returns the `u128` whose upper 64 bits are [high] and lower 64 bits are [low].
+export fn u128_of(high: u64, low: u64) -> u128 { return (u128(high) << bits(u64)) | low }
+
+property(high: u64, low: u64) {
+  let whole = u128_of(high = high, low = low)
+  u64(whole >> bits(u64)) == high and wrap(u64(whole)) == low
+}
+
+example { u128_of(high = 1, low = 2) == (1u128 << 64) + 2 }
+
+/// Returns the unsigned distance `|a - b|` without overflow or wraparound.
+export fn abs_difference(a: T, b: T) -> T where T in unsigned { return if a < b then b - a else a - b }
+
+identity(a: T, b: T) {
+  abs_difference(a = a, b = b) == abs_difference(a = b, b = a)
+  abs_difference(a = a, b = a) => 0 when bits(T) <= 128
+  abs_difference(a = a, b = a) == 0 when bits(T) > 128
+  abs_difference(a = a, b = 0) => a when bits(T) <= 128
+  abs_difference(a = a, b = 0) == a when bits(T) > 128
+  abs_difference(a = 0, b = a) => a when bits(T) <= 128
+  abs_difference(a = 0, b = a) == a when bits(T) > 128
+}
+
+property(a: T, b: T) { min(a, b) + abs_difference(a = a, b = b) == max(a, b) }
+
+example {
+  abs_difference(a = 3u64, b = 10) == 7
+  abs_difference(a = 10u64, b = 3) == 7
+  abs_difference(a = 0u64, b = greatest(u64)) == greatest(u64)
 }
 
 // ---- multiples

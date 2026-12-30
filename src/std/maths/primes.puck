@@ -237,8 +237,6 @@ example {
 
 // ---- factorization
 
-fn apart(a: u64, b: u64) -> u64 { return wrap(max(a, b) - min(a, b)) }
-
 // Pollard rho step: (x^2 + c) mod n in Montgomery form.
 fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
   let square = times(a = x, b = x, n = n, inverse = inverse)
@@ -336,7 +334,7 @@ fn divisor(n: u64 in 2..) -> u64 in 2.. {
       var all = one
       for k in 0..batch {
         runs = next(x = runs, c = c, n = n, inverse = inverse)
-        all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
+        all = times(a = all, b = Integers.abs_difference(a = waits, b = runs), n = n, inverse = inverse)
       }
       if Integers.gcd(a = all, b = n) != 1 { break }
       if popcount(i + 1) == 1 { waits = runs }
@@ -344,7 +342,7 @@ fn divisor(n: u64 in 2..) -> u64 in 2.. {
     // Replay the saved batch one step at a time to isolate a factor.
     for k in 0..batch {
       kept = next(x = kept, c = c, n = n, inverse = inverse)
-      let found = Integers.gcd(a = apart(a = waits, b = kept), b = n)
+      let found = Integers.gcd(a = Integers.abs_difference(a = waits, b = kept), b = n)
       if found > 1 {
         if found != n { return found }
         break

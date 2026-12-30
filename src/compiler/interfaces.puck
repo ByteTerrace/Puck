@@ -14,6 +14,7 @@ module Interfaces
 import Arenas
 import Growable
 import Kinds
+import Layouts
 import Lists
 import Literals
 import Measures
@@ -342,8 +343,8 @@ positional fn claims_of(types: [Type], at: u32) -> Claims {
     let is_integer = (of.kind >= 2 and of.kind <= 9) or of.kind == 22 or of.kind == 23
     if not is_integer or of.count > 1 or of.marks & (is_secret | follows) != 0 { return Claims() }
     let signed = Measures.is_signed(kind = of.kind)
-    let low = low_bits(of.low)
-    let high = low_bits(of.high)
+    let low = Layouts.low_bits(of.low)
+    let high = Layouts.low_bits(of.high)
     let first: u128 = Measures.range_none(bytes = bytes, signed = signed, low = low, high = high) else 1
     return Claims(
       count = Measures.range_spares(bytes = bytes, signed = signed, low = low, high = high),
@@ -354,30 +355,13 @@ positional fn claims_of(types: [Type], at: u32) -> Claims {
   if of.form != .named or of.marks == is_set or of.marks == is_optional { return Claims() }
   if any(for one in of.variants { one.type != 0 }) { return Claims() }
   let signed = Measures.is_signed(kind = of.kind)
-  let end = Measures.extreme(bytes = bytes, signed = signed)
-  let all = Measures.mask(bytes = bytes)
-  var has_zero = false
-  // It begins at the other end of the type from the extreme.
-  var nearest: u128 = if signed then wrap(end - 1) & all else 0
+  let used = stack(Measures.Taken)
+  used = Measures.taken(bytes = bytes, signed = signed)
   for list in 0..2 {
-    for one in (if list == 0 then of.variants else of.retired) {
-      let bits = u128(one.number) & all
-      has_zero = has_zero or bits == 0
-      nearest = Measures.nearer(bytes = bytes, signed = signed, a = nearest, b = bits)
-    }
+    for one in (if list == 0 then of.variants else of.retired) { used.claim(number = u128(one.number)) }
   }
-  let count = Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = nearest)
-  return Claims(count = count, signed = signed, has_zero = has_zero)
-}
-
-// The number whose bits are the up to 16 [bytes], the lowest first.
-positional fn low_bits(bytes: [u8]) -> u128 {
-  var bits: u128 = 0
-  for k in 0..min(length(bytes), 16) {
-    let one = bytes[k] else { break }
-    bits = bits | (u128(one) << (8 * k))
-  }
-  return bits
+  let count = Measures.spares(bytes = bytes, signed = signed, has_zero = used.has_zero, nearest = used.nearest)
+  return Claims(count = count, signed = signed, has_zero = used.has_zero)
 }
 
 /// The type in the optional of a state that the type [at] of [types] is, or `none`.
