@@ -1,0 +1,47 @@
+/// JSON Pointers (RFC 6901): a part of one finds the name that it says, however long and however written.
+module JsonPointers
+import Arenas
+import Json
+import JsonTrees
+import Supplies
+import Texts
+
+// Whether {"/aaa..a":1}, of a name of [n] bytes, is found by /~1aaa..a, in the text and in a tree of it.
+positional fn found(n: u32 in 1..=600) -> bool {
+  let a = stack([u8; 600])
+  for i in 0..600 { a[i] = 'a' }
+  let t = stack(Texts.Writer(to = stack([u8; 620])))
+  t.write("{\"/")
+  t.write(a[0..n - 1])
+  t.write("\":1}")
+  let p = stack(Texts.Writer(to = stack([u8; 620])))
+  p.write("/~1")
+  p.write(a[0..n - 1])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let tree = stack(JsonTrees.Tree)
+  if not tree.read_from(t.shortened(), &more) { return false }
+  return Json.look(t.shortened()).at_pointer(p.shortened()).is_there()
+      and tree.find(0, p.shortened()) != JsonTrees.nowhere
+}
+
+example {
+  found(256) and found(257) and found(600)
+}
+
+// A name of a tree has no escapes left in it, so a `\` in it is one.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let tree = stack(JsonTrees.Tree)
+  let text = "{\"a\\\\b/c\":1,\"d~\":2}"
+  tree.read_from(text, &more)
+  tree.whole(tree.find(0, "/a\\b~1c")) == 1 and tree.whole(tree.find(0, "/d~0")) == 2
+  tree.find(0, "/d~") == JsonTrees.nowhere and tree.find(0, "/d~2") == JsonTrees.nowhere
+  Json.look(text).at_pointer("/a\\b~1c").whole() == 1 and not Json.look(text).at_pointer("/d~").is_there()
+  not Json.look(text).at_pointer("/d~0x").is_there()
+}

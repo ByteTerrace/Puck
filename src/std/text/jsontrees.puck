@@ -533,7 +533,7 @@ positional fn member_of(t: &Tree, at: u32, part: [u8]) -> u32 {
   if kind(&t, at) != .object { return nowhere }
   var one = first_of(&t, at)
   while one != nowhere bound Views.most {
-    if Json.is_part(name_of(&t, one), part) { return one }
+    if Json.is_plain_part(name_of(&t, one), part) { return one }
     one = next(&t, at, one)
   }
   return nowhere

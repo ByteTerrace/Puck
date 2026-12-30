@@ -2310,30 +2310,55 @@ positional fn member_of(v: Value, part: [u8]) -> Value {
   return Value(text = v.text, at = greatest(u64))
 }
 
-/// Returns whether the [name] of a member, as it stands in the text, is [part] of a JSON Pointer.
+/// Returns whether the [name] of a member, as it stands in the text, is [part] of a JSON Pointer. Its escapes are taken
+/// as [Allows.none] takes them.
 export positional fn is_part(name: [u8], part: [u8]) -> bool {
-  let to = stack([u8; 256])
-  let w = stack(Texts.Writer(to = to))
-  var i: u64 = 0
-  while i < length(part) bound Views.most {
-    let next = part[i + 1] else 0
-    if part[i] == '~' {
-      if next != '0' and next != '1' { return false }
-      w.write(if next == '0' then "~" else "/")
-      i += 2
-    } else {
-      w.write([part[i]])
-      i += 1
+  let r = stack(Reader(text = name))
+  var at: u64 = 0
+  // How much of the part is said.
+  var said_to: u64 = 0
+  while at < length(name) bound Views.most {
+    if name[at] != '\\' {
+      said_to = past_part(part, said_to, name[at]) else { return false }
+      at += 1
+      continue
     }
+    let one = r.escape(at)
+    if one.end <= at { return false }
+    let bytes = Utf8.encode(scalar = one.scalar)
+    for k in 0..bytes.length { said_to = past_part(part, said_to, Utf8.byte(bytes, k)) else { return false } }
+    at = one.end
   }
-  let own = w.written() else { return false }
-  return is_name(name, own)
+  return said_to == length(part)
 }
 
 workload(n: u32 in 1..=20, seed: u64) {
   let name = stack([u8; 20])
   put_letters(&name, seed)
   is_part(name[0..n], name[0..n])
+}
+
+/// Does what [is_part] does for a name without escapes, as a tree has it.
+export positional fn is_plain_part(name: [u8], part: [u8]) -> bool {
+  var said_to: u64 = 0
+  for c in name { said_to = past_part(part, said_to, c) else { return false } }
+  return said_to == length(part)
+}
+
+workload(n: u32 in 1..=20, seed: u64) {
+  let name = stack([u8; 20])
+  put_letters(&name, seed)
+  is_plain_part(name[0..n], name[0..n])
+}
+
+// The place behind what of [part] says [byte] from [at] on, or `none` if it says another one. `~0` is a `~`, `~1` is a
+// `/`, and no other `~` says anything.
+positional fn past_part(part: [u8], at: u64, byte: u8) -> u64? {
+  let c = part[at] else { return none }
+  if c != '~' { return if c == byte then at + 1 else none }
+  let next = part[at + 1] else { return none }
+  if (next == '0' and byte == '~') or (next == '1' and byte == '/') { return at + 2 }
+  return none
 }
 
 // Whether [raw], a text as it stands between its quotes, says [name].
