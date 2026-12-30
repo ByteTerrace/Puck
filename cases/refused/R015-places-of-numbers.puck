@@ -1,0 +1,14 @@
+// What puts numbers into places of a `u32` takes no more of them than a `u32` counts, and holds whoever calls to it.
+module Places
+import JsonCodecs
+import Sorts
+
+fn least(to: &[u32], count: u64) -> u64 {
+  // says R015 placeholder
+  return Sorts.least_numbers(to = to, count = count, is_wanted = (n) { true }, is_before = (a, b) { a < b })
+}
+
+fn apart(count: u64) -> bool {
+  // says R015 placeholder
+  return JsonCodecs.are_all_apart(count, (a, b) { a < b })
+}

@@ -301,6 +301,11 @@ example {
   w.taken = 100000
   w.fault = .many
   not makes_room(&w, &more)
+  // More places than a view holds are no room that the supply can give.
+  w.is_roomed = true
+  w.taken = 1 << 32
+  w.fault = .many
+  makes_room(&w, &more) and length(w.order) == 100 and not w.is_roomed and not more.short
 }
 
 const usual_text: u64 = 512
