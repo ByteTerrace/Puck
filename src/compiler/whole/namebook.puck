@@ -746,7 +746,7 @@ positional fn who_is_wrong(p: &Sourcing.Program, e: &Edition, g: &Group, at: u32
   for k in 0..e.table.sources.count {
     let is_marked = marks[k] else false
     let path = (e.table.sources.get(k) else Symbols.Source()).path
-    if is_marked and k != at and any(for one in p.breaking.used() { one == path }) { return k }
+    if is_marked and k != at and any(for one in p.faulty.used() { one.path == path and not one.is_own }) { return k }
   }
   return nowhere
 }
