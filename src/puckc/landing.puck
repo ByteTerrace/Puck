@@ -122,6 +122,18 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
       }
       chosen = chosen | Landings.bit_of(one)
     }
+    for one in Landings.groups {
+      let missing = Landings.missing_for(chosen, one) else { continue }
+      chosen = chosen ^ Landings.bit_of(one)
+      Shell.say(m.room.joined([
+        Landings.rows[one].name, ": not run, since it is held against `", Landings.rows[missing].name,
+        "`, which was not chosen\n"
+      ]))
+    }
+    if chosen == 0 {
+      let _ = Checkouts.refuse(first = "none of the groups that were chosen can run", second = "", third = "")
+      return false
+    }
   }
   of.home = home
   of.name = name
