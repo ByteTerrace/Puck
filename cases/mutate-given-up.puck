@@ -1,8 +1,11 @@
-// The interpreter gives the property up, which alone calls `more`, so nothing says whether it notices a change there.
+// The interpreter gives the property up behind its first inputs, which fail for the change in `more`: it is detected.
+// It gives the first example up before that asks anything of `late`, so nothing says whether it notices a change there.
 // The example still passes when min becomes max in `cap`, and it runs to its end, so that one is missed.
-// puckc mutate --only more fails "not judged: `-` for `+` in `more`"
-// puckc mutate --only more fails "the interpreter gave up the `property` at {..} after 10000000 steps"
-// puckc mutate --only more fails "0 detected, 0 missed, 1 not judged"
+// A change of a number alone is a change of the code too, so each of the three in `more` and in `late` is judged.
+// puckc mutate --only more prints "3 detected, 0 missed"
+// puckc mutate --only late fails "not judged: `-` for `+` in `late`"
+// puckc mutate --only late fails "the interpreter gave up the `example` at {..} after 10000000 steps"
+// puckc mutate --only late fails "0 detected, 0 missed, 3 not judged"
 // puckc mutate --only cap fails "`cap` for `x = 0`"
 // puckc mutate --only dull --all fails "the interpreter gave up the comparison with `dull`"
 // puckc mutate --only put fails "no comparison with the original could be run"
@@ -14,6 +17,14 @@ property(n: u32) {
   var left: u32 = 0
   for k in 0..40000 { left = wrap(left + n) }
   more(n) == wrap(n + 3) and left == wrap(n * 40000)
+}
+
+positional fn late(n: u32) -> u32 { return wrap(n + 3) }
+
+example {
+  var left: u32 = 0
+  for k in 0..4000000 { left = wrap(left + k) }
+  late(1) == 4 and left != 1
 }
 
 fn cap(x: u32) -> u32 { return min(x, 100000) }

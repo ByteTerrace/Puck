@@ -468,6 +468,7 @@ positional fn is_same(a: &Pir.Module, b: &Pir.Module) -> bool {
       and a.values.used() == b.values.used()
       and a.operands.used() == b.operands.used()
       and a.regions.used() == b.regions.used()
+      and a.numbers.used() == b.numbers.used()
       and a.data.used() == b.data.used()
       and a.text.used() == b.text.used()
 }
