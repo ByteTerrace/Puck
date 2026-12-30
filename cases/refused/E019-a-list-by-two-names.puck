@@ -1,0 +1,26 @@
+/// A list goes by two names, and grows in a source that gives its old place away.
+module E22ListByTwoNames
+import Arenas
+import Buffers
+import Growable
+import Lists
+struct Row { n: u32 in 0..=3 }
+fn both(a: &Lists.List(u32), b: &Lists.List(u32), from: &Buffers.Buffer) -> bool {
+  let words = a.used()
+  if not Growable.reserve(of = &b, least = 32, from = &from.source) { return false }
+  let rows = alloc([Row; 4], &from.source) else { return false }
+  words[0] = 100 else { return false }
+  let n = rows[0].n
+  return n > 3
+}
+fn door() -> bool {
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 1024]))
+  let b = stack(Buffers.Buffer)
+  b.over(memory = stack([u8; 64]), next = &next.source)
+  let list = stack(Lists.List(u32))
+  if not Growable.push(to = &list, item = 1, from = &b.source) { return false }
+  // says E019 no edit "`both` reads through `b` after"
+  return both(a = &list, b = &list, from = &b)
+}
+example { door() }

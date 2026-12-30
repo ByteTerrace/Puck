@@ -1,0 +1,17 @@
+/// `Growable.shrink_block`, and the whole block is still used.
+module D2ShrunkInAReserve
+import Arenas
+import Growable
+struct Row { n: u32 in 0..=3 }
+fn door() -> bool {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 64]))
+  let words = alloc([u32; 8], &kept.source) else { return false }
+  let few = Growable.shrink_block(block = words, count = 1, from = &kept.source)
+  let rows = alloc([Row; 4], &kept.source) else { return false }
+  // says E019 no edit "released by `Growable.shrink_block(block = words, count = 1, from = &kept.source)`"
+  words[4] = 100
+  let n = rows[0].n
+  return n > 3
+}
+example { door() }
