@@ -104,15 +104,30 @@ jobs:
           mkdir -p out/tbefore
           git rev-parse HEAD > out/tbefore/commit
           echo 'no run before this one' > out/tbefore/cases-new.txt
+      # `profile`, which the trials run, looks at a run by the counters of the kernel, and asks for this in its refusal.
+      - if: matrix.system == 'linux'
+        name: Let puckc look at its own runs
+        run: sudo sysctl kernel.perf_event_paranoid=2
       - env:
           GROUPS_TO_RUN: ${{ matrix.groups }}
-          SUFFIX: ${{ matrix.system == 'windows' && '.exe' || '' }}
+        if: matrix.system == 'linux'
         name: Run the groups
         run: |
-          chmod +x "out/made/puckc$SUFFIX"
+          chmod +x out/made/puckc
           only=()
           for one in $GROUPS_TO_RUN; do only+=(--only "$one"); done
-          "./out/made/puckc$SUFFIX" land now --before before --seed-by "out/made/puckc$SUFFIX" "${only[@]}" | tee out/said.txt
+          ./out/made/puckc land now --before before --seed-by out/made/puckc "${only[@]}" | tee out/said.txt
+      # Not from bash: that of Git for Windows gives all that it starts the right to read any folder, as a backup has it,
+      # and then no trial of `systemtrials` finds one closed.
+      - env:
+          GROUPS_TO_RUN: ${{ matrix.groups }}
+        if: matrix.system == 'windows'
+        name: Run the groups on Windows
+        run: |
+          $only = $env:GROUPS_TO_RUN.Split(' ') | ForEach-Object { '--only'; $_ }
+          & out/made/puckc.exe land now --before before --seed-by out/made/puckc.exe @only | Tee-Object -FilePath out/said.txt
+          exit $LASTEXITCODE
+        shell: pwsh
       - if: always()
         name: Say it on the page of the run
         run: |
