@@ -11,6 +11,7 @@ import Arenas
 import CommandLine
 import Eaching
 import Examining
+import Integers
 import Lists
 import Reviewing
 import Sourcing
@@ -97,7 +98,7 @@ export const rows: [Row; Group] = [
     "check --each cases",
     "cases-new.txt",
     "what each failing program says",
-    "a program that fails anew or says something else, or another number of programs than files"
+    "a program that fails anew or says something else, another number of programs than files, or a case that names a cache of its own"
   ),
   std_web = (
     "std-web",
@@ -1080,29 +1081,62 @@ example {
 
 // ---- The table
 
-/// A group in the table: whether it ran at all, its verdict, how many seconds it took and whether from an empty cache.
+/// What a group took: how many seconds passed, how much processor time it had with all that it started, and the most
+/// memory that a single one of its processes had. `none` is what nobody measured.
+export struct Taken { seconds: u64? = none cpu_ns: u64? = none peak_bytes: u64? = none }
+
+/// A group in the table: whether it ran at all, its verdict, whether from an empty cache, what it took, and what it
+/// took in the landing before.
 export struct Line {
   name: [u8] = ""
   ran: bool = false
   verdict: Verdict = .bad
-  seconds: u64 = 0
   cold: bool = false
+  now: Taken = Taken()
+  before: Taken = Taken()
 }
 
-// The widths of the columns: the longest name with a blank behind it, and the longest word of a verdict with one.
+// The widths of the columns: the longest name with a blank behind it, the longest word of a verdict with one, and what
+// a group took.
 const name_width: u32 = 15
 const verdict_width: u32 = 7
+const taken_width: u32 = 36
+
+const second: u64 = 1000000000
+const mebibyte: u64 = 1 << 20
+
+// [number] of [unit] in digits, rounded up, or `-` where there is none.
+positional fn amount(room: &Supplies.Supply, number: u64?, unit: u64 in 1..) -> [u8] {
+  let n = number else { return "-" }
+  return room.decimal(Integers.ceil_divide(a = n, b = unit))
+}
+
+positional fn taken_text(room: &Supplies.Supply, one: Taken) -> [u8] {
+  return room.joined([
+    amount(&room, one.seconds, 1),
+    " s, ",
+    amount(&room, one.cpu_ns, second),
+    " s CPU, ",
+    amount(&room, one.peak_bytes, mebibyte),
+    " MiB"
+  ])
+}
 
 /// Puts the table of [lines] and the [total] seconds of the landing behind [to]. Returns the exit code of the landing:
 /// 0 if it has a group and every one ran and none is `BAD`, else 1: what fails as before, or had nothing to be held
-/// against, does not fail a landing, and its word says so.
+/// against, does not fail a landing, and its word says so. What a group took decides nothing.
 export positional fn table(room: &Supplies.Supply, lines: [Line], total: u64, to: &Lists.List(u8)) -> u32 {
   var is_good = length(lines) != 0
   for one in lines {
     put_padded(&room, &to, one.name, name_width)
     put_padded(&room, &to, word_of(if one.ran then one.verdict else .bad), verdict_width)
     if one.ran {
-      room.push_all(&to, room.joined([" ", room.decimal(one.seconds), if one.cold then " s, cold\n" else " s\n"]))
+      let took = room.joined([" ", taken_text(&room, one.now)])
+      let has_before = one.before.seconds != none
+      if one.cold or has_before { put_padded(&room, &to, took, taken_width) } else { room.push_all(&to, took) }
+      if one.cold { room.push_all(&to, " cold") } else if has_before { room.push_all(&to, "     ") }
+      if has_before { room.push_all(&to, room.joined(["  before: ", taken_text(&room, one.before)])) }
+      room.push(&to, '\n')
     } else {
       room.push_all(&to, " did not run\n")
     }
@@ -1112,6 +1146,63 @@ export positional fn table(room: &Supplies.Supply, lines: [Line], total: u64, to
   room.push_all(&to, room.joined([" ", room.decimal(total), " s\n"]))
   return if is_good then 0 else 1
 }
+
+/// Puts behind [to] what each of [lines] that ran took, a line for each: its name, the seconds, the nanoseconds of the
+/// processor and the bytes, with `-` for what nobody measured. [taken_in] reads it.
+export positional fn put_costs(room: &Supplies.Supply, lines: [Line], to: &Lists.List(u8)) {
+  for one in lines {
+    if not one.ran { continue }
+    let own = one.now
+    room.push_all(
+      &to,
+      room.joined([
+        one.name,
+        " ",
+        amount(&room, own.seconds, 1),
+        " ",
+        amount(&room, own.cpu_ns, 1),
+        " ",
+        amount(&room, own.peak_bytes, 1),
+        "\n"
+      ]),
+    )
+  }
+}
+
+/// What the group [name] took by [costs], which [put_costs] wrote. A group that is not there has `none` of each.
+export positional fn taken_in(costs: [u8], name: [u8]) -> Taken {
+  let lines = stack(Texts.Cursor(rest = costs))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.nth_part(line, ' ', 0) != name { continue }
+    return Taken(
+      seconds = Texts.parse_u64(text = Texts.nth_part(line, ' ', 1)),
+      cpu_ns = Texts.parse_u64(text = Texts.nth_part(line, ' ', 2)),
+      peak_bytes = Texts.parse_u64(text = Texts.nth_part(line, ' ', 3)),
+    )
+  }
+  return Taken()
+}
+
+/// Whether a line `// puckc ..` of the case [text] names a cache.
+export positional fn names_cache(text: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.starts_with(text = line, front = "// puckc ") and Texts.find(text = line, part = "--cache-at") != none {
+      return true
+    }
+  }
+  return false
+}
+
+example {
+  names_cache("module A\n// puckc link --cache-at out/mine\n")
+  not names_cache("// puckc link\n// Without `--cache-at` it takes the one of the check.\n") and not names_cache("")
+}
+
+/// The file of a landing with what each group took.
+export const costs_file: [u8] = "costs.txt"
 
 positional fn put_padded(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8], width: u32) {
   room.push_all(&to, text)
@@ -1124,25 +1215,38 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let text = stack(Lists.List(u8))
-  let good = table(&room, [Line(name = "seed", ran = true, verdict = .ok, seconds = 7)], 9, &text)
-  good == 0 and text.used() == "seed           ok      7 s\ntotal                  9 s\n"
-  let empty = stack(Lists.List(u8))
-  table(&room, [Line(name = "own", ran = true, verdict = .ok, seconds = 7, cold = true)], 9, &empty) == 0
-  Texts.starts_with(text = empty.used(), front = "own            ok      7 s, cold\n")
+  let took = Taken(seconds = 7, cpu_ns = 12000000001, peak_bytes = 3 << 20)
+  let good = table(&room, [Line(name = "seed", ran = true, verdict = .ok, now = took)], 9, &text)
+  good == 0 and text.used() == "seed           ok      7 s, 13 s CPU, 3 MiB\ntotal                  9 s\n"
   let other = stack(Lists.List(u8))
   let lines: [Line] = [Line(name = "seed", ran = true, verdict = .ok), Line(name = "own")]
   table(&room, lines, 9, &other) == 1
   Texts.find(text = other.used(), part = "own            BAD     did not run\n") != none
+  // What nobody measured is no 0.
+  Texts.starts_with(text = other.used(), front = "seed           ok      - s, - s CPU, - MiB\n")
   table(&room, [Line(name = "own", ran = true)], 1, &other) == 1
   table(&room, [], 1, &other) == 1
   // What fails as before and what was not held have words of their own, and fail no landing.
   let open = stack(Lists.List(u8))
+  let was = Taken(seconds = 9, cpu_ns = 13000000000, peak_bytes = 4 << 20)
   let both: [Line] = [
-    Line(name = "cases", ran = true, verdict = .known),
-    Line(name = "lanes", ran = true, verdict = .unheld)
+    Line(name = "cases", ran = true, verdict = .known, cold = true, now = took),
+    Line(name = "lanes", ran = true, verdict = .unheld, now = took, before = was)
   ]
   table(&room, both, 1, &open) == 0
-  Texts.find(text = open.used(), part = "cases          known   0 s\nlanes          unheld  0 s\n") != none
+  Texts.find(text = open.used(), part = "cases          known   7 s, 13 s CPU, 3 MiB                cold\n") != none
+  Texts.find(text = open.used(), part = "      before: 9 s, 13 s CPU, 4 MiB\n") != none
+  // The next landing reads what this one took, and `none` where nobody measured or the group did not run.
+  let costs = stack(Lists.List(u8))
+  let kept: [Line] = [
+    Line(name = "own-web", ran = true, now = took),
+    Line(name = "own", ran = true, now = Taken(seconds = 7)),
+    Line(name = "states")
+  ]
+  put_costs(&room, kept, &costs)
+  costs.used() == "own-web 7 12000000001 3145728\nown 7 - -\n"
+  taken_in(costs.used(), "own-web") == took and taken_in(costs.used(), "own") == Taken(seconds = 7)
+  taken_in(costs.used(), "states") == Taken() and taken_in("", "own") == Taken()
 }
 
 // ---- The files that a check takes

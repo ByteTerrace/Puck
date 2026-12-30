@@ -607,7 +607,14 @@ nobody's baseline.
 `cases`, `std-web`, `passes`, `explain`, `own`, `own-web`, `programs` and `scribble`, which check the compiler and the
 library, each run from an empty cache of their own, and the table says `cold` behind them. A check that finds verdicts
 in its cache reads fewer files, and in that smaller program other functions go into each other, so it tries other
-machine code than a check of the whole.
+machine code than a check of the whole. The other groups share `out/cache-140`, which is emptied when the landing begins,
+so nothing in a landing comes from an earlier one. `states` has a cache of its own, which it empties itself.
+
+A landing also empties `out/cache`, the cache of every command in the checkout that names none, and says so. In a
+checkout where you work, your next build and check begin from nothing. No group takes that folder. One that is there when
+the landing ends was filled by a `puckc` that something started without handing on the cache, or by you meanwhile, and
+the command ends with 1. So a line `// puckc ..` of a case names no `--cache-at`, which makes `cases` `BAD`, and code
+that starts `puckc` hands on what [`Shell.held`](shell.puck) gives.
 
 Beside `ok` and `BAD` a group has two words of its own. `known`: nothing is wrong that was not before, and something
 fails or stays unjudged. Its line says how much of each kind and names it: every failure, and of the blocks and functions
@@ -642,7 +649,11 @@ without an administrator, so there the group says `no counter here`, holds nothi
 
 Each group says `name:`, its word, what there is to say and how long it took. A group that compared nothing is `BAD`,
 or `unheld` where its rule lets it have nothing to compare, and one that ended without a verdict or did not run is `BAD`.
-The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
+The table at the end has a line for each, and the command ends with 1 if one is `BAD`. The line also says what the group
+took, beside what it took in the landing before: its seconds, the processor time of all its processes together, and the
+most memory that a single one of them had. `-` is what nobody measured, and none of it decides a verdict. The seed has
+`-` for the last two, since the first process of a landing makes it and only the groups behind it are measured: it would
+have to be a process of its own too. `costs.txt` keeps the numbers, in nanoseconds and bytes.
 
 The folder of a landing is what the next one is held against:
 
@@ -651,6 +662,7 @@ The folder of a landing is what the next one is held against:
 | `commit` | The commit that the landing began at |
 | `puckc.exe` or `puckc` | The seed that it made, which that commit does not have |
 | What the table names under what a group keeps | What that group found |
+| `costs.txt` | What each group took |
 | `landed` | The names of these, written once all groups have run, whatever their verdicts |
 
 All of that is looked for before anything is removed. A commit that is no ancestor of HEAD, or a file that `landed` names

@@ -1090,7 +1090,7 @@ export positional fn with_command(
       name = verb_land,
       operands = "<landing>",
       summary = "Run what a landing runs and hold it against the landing before.",
-      details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
+      details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Empties out/cache, so the next command in this checkout starts cold. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
       least = 1,
       most = 1,
       options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_land_part],
