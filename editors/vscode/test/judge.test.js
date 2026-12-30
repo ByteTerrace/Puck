@@ -18,6 +18,8 @@ test('a check that dies, is cut or ends without a reason did not come to its end
   // What a mistake itself leaves unjudged does not cut the check.
   const left = "1 function was not judged whole for memory: a use (E019) can stand untold (1 called into a module with mistakes). `puckc check .. --unjudged` lists them.";
   assert.equal(unended(await run(`${says(mistake + '\n')}; process.stderr.write(${JSON.stringify(left)}); process.exitCode = 1`)), null);
+  const named = "puckc: 2 functions were not judged whole for memory: a use (E019) can stand untold, since there are mistakes in `Arenas`: a.f, b.g\n";
+  assert.equal(unended(await run(`${says(mistake + '\n')}; process.stderr.write(${JSON.stringify(named)}); process.exitCode = 1`)), null);
   for (const [script, options] of [
     ['process.kill(process.pid, "SIGKILL")'],
     ['setTimeout(() => {}, 60000)', { timeout: 500 }],

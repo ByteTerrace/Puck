@@ -4,8 +4,9 @@
 const cut = /puckc bug|out of memory|not tried as machine code| end, for want of |not held as ARM64 code|not run both ways| ran both ways for some of |not judged whole for memory/;
 
 // What `check` says of functions that it did not judge only since they call into a module with mistakes, which is what a
-// wrong program gets and no check that stopped.
-const left_for_mistakes = /^\d+ functions? (was|were) not judged whole for memory: .*\(\d+ called into a module with mistakes\)\./;
+// wrong program gets and no check that stopped. It has two forms: the count with its one reason, and the line that
+// names the modules with the mistakes (`Sourcing.unjudged_words` and `Sourcing.tell_unjudged`).
+const left_for_mistakes = /^\d+ functions? (was|were) not judged whole for memory: .*\(\d+ called into a module with mistakes\)\.|^puckc: \d+ functions? (was|were) not judged whole for memory: .*, since there are mistakes in /;
 
 /// Why the run `{ error, stdout, stderr }` of `check --json`, as `execFile` gives it, did not come to its end, or `null`
 /// where it did. To find mistakes is an end.
