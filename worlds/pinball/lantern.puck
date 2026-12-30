@@ -2,6 +2,7 @@
 module Lantern
 import Field
 import Table
+import Vectors
 input game: Eclipse
 input umpire: Umpire
 
@@ -104,21 +105,17 @@ const cell: float32 = 0.75
 const corner_x: float32 = -14.5
 const corner_y: float32 = -26.5
 
-fn length2(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
-
-fn cross2(a: float32x2, b: float32x2) -> float32 { return a.x * b.y - a.y * b.x }
-
 // How far the point [p] is from the segment from [a] along [d].
 fn from_segment(p: float32x2, a: float32x2, d: float32x2) -> float32 {
   let t = clamp(sum((p - a) * d) / max(0.0001, sum(d * d)), 0, 1)
-  return length2(p = p - a - t * d)
+  return Vectors.magnitude(v = p - a - t * d)
 }
 
 // How far two segments are from each other.
 fn between(a: float32x2, d: float32x2, b: float32x2, e: float32x2) -> float32 {
-  let turn = cross2(a = d, b = e)
-  let s = cross2(a = b - a, b = e)
-  let t = cross2(a = b - a, b = d)
+  let turn = Vectors.cross(a = d, b = e)
+  let s = Vectors.cross(a = b - a, b = e)
+  let t = Vectors.cross(a = b - a, b = d)
   let side: float32 = if turn < 0 then -1 else 1
   let size = abs(turn)
   if size > 0.0001 and s * side > 0 and s * side < size and t * side > 0 and t * side < size { return 0 }
@@ -175,7 +172,7 @@ pass beams: compute(cells * bands) {
             else if kind == .silver then (0.21, 0.81, 1.2)
             else (0.65, 0.19, 0.06)
       }
-      let far = length2(p = p - at)
+      let far = Vectors.magnitude(v = p - at)
       if far > 18 { continue }
       let across = (at.y - p.y, p.x - at.x) / max(far, 0.01)
       var open: float32 = 0
@@ -275,7 +272,7 @@ fn mixed(a: float32x3, b: float32x3, share: float32) -> float32x3 { return a * (
 // How far [p] is outside of a box with round corners.
 fn box(p: float32x2, half: float32x2, round: float32) -> float32 {
   let q = abs(p) - half + float32x2(round)
-  return length2(p = max(q, float32x2(0))) + min(max(q.x, q.y), 0) - round
+  return Vectors.magnitude(v = max(q, float32x2(0))) + min(max(q.x, q.y), 0) - round
 }
 
 // How dark it is, from 0 by day to 1 in the middle of an eclipse. The sun goes and comes back within half a second.
@@ -456,10 +453,10 @@ pass cases: graphics(screen, blend = over) {
       c = brushed(ink = if which == 2 then paper else cream, p = q)
       if which < 2 {
         // What somebody painted on the board: a large pale planet, its ring, and stars cut out of paper.
-        let planet = length2(p = q - (-1, 27) + (0, wobble))
+        let planet = Vectors.magnitude(v = q - (-1, 27) + (0, wobble))
         if planet < 17 { c = brushed(ink = mixed(a = cream, b = rose, share = 0.55), p = q) }
         if planet < 11.5 { c = brushed(ink = mixed(a = cream, b = mint, share = 0.5), p = q) }
-        let orbit = length2(p = (q.x + 2, (q.y + 6) * 0.86))
+        let orbit = Vectors.magnitude(v = (q.x + 2, (q.y + 6) * 0.86))
         let ring = min(abs(orbit - 9.6), abs(orbit - 13.1)) + wobble * 0.6
         c = mixed(a = c, b = sky, share = (1 - smoothstep(0.12, 0.2, ring)) * 0.75)
         let tile = q * 0.2
@@ -539,7 +536,7 @@ pass shadows: graphics(screen, blend = over) {
     (position_of(p = a + p + fall, size = screen_size), p, d, look.x, look.w)
   }
   fragment(p: float32x2, d: float32x2, width: float32, high: float32) -> color0 {
-    let r = length2(p = along(p = p, d = d))
+    let r = Vectors.magnitude(v = along(p = p, d = d))
     let share = (1 - smoothstep(width - 0.05, width + 0.05, r)) * 0.42
     (violet * 0.45 * share, share)
   }
@@ -563,7 +560,7 @@ pass solid: graphics(screen, blend = over) {
   fragment(p: float32x2, d: float32x2, width: float32, look: float32, glow: float32, scale: float32) -> color0 {
     let dark = darkness(left = float32(shown(game.now.time_left)))
     let gap = along(p = p, d = d)
-    let r = length2(p = gap)
+    let r = Vectors.magnitude(v = gap)
     let u = r / width
     let q = gap / width
     let line = if width < 0.3 then 0.08 else 0.05 + 0.11 * scale
@@ -626,19 +623,19 @@ pass solid: graphics(screen, blend = over) {
       if u > 0.83 { c = mixed(a = c, b = tangerine, share = 0.25 + 0.6 * wakes) }
       // Two eyes, closed or open, cheeks and a mouth.
       let eye: float32x2 = (abs(q.x) - 0.3, q.y + 0.12)
-      let round_eye = length2(p = eye)
-      let lid = abs(length2(p = eye + (0, 0.1)) - 0.16)
+      let round_eye = Vectors.magnitude(v = eye)
+      let lid = abs(Vectors.magnitude(v = eye + (0, 0.1)) - 0.16)
       if wakes < 0.5 {
         if lid < 0.045 and eye.y > -0.02 { c = plum }
       } else if round_eye < 0.115 {
-        c = if length2(p = eye + (0.03, 0.04)) < 0.04 then white else plum
+        c = if Vectors.magnitude(v = eye + (0.03, 0.04)) < 0.04 then white else plum
       }
-      if length2(p = eye - (0.17, 0.24)) < 0.12 { c = mixed(a = c, b = tomato, share = 0.45) }
-      let mouth = abs(length2(p = q - (0, 0.12)) - (0.13 + 0.17 * wakes))
+      if Vectors.magnitude(v = eye - (0.17, 0.24)) < 0.12 { c = mixed(a = c, b = tomato, share = 0.45) }
+      let mouth = abs(Vectors.magnitude(v = q - (0, 0.12)) - (0.13 + 0.17 * wakes))
       if mouth < 0.045 and q.y > 0.2 { c = plum }
     }
     // The gloss of a toy: one spot of the window, sharp.
-    let spot = length2(p = (q + (0.4, 0.48)) * (1, 1.35))
+    let spot = Vectors.magnitude(v = (q + (0.4, 0.48)) * (1, 1.35))
     if look != sun_look and look != tube_look and spot < 0.17 { c = white }
     if look == tube_look { return (dimmed(ink = c, dark = dark) * 0.75, 0.75) }
     (dimmed(ink = c, dark = dark * (1 - 0.8 * own)), 1)
@@ -727,7 +724,7 @@ pass thread: graphics(screen, blend = over) {
       b = (float32(q.x), float32(q.y))
     }
     let d = b - a
-    let long = length2(p = d)
+    let long = Vectors.magnitude(v = d)
     // Who left the hole, or came to the table meanwhile, did not fly there.
     if long > 18 or long < 0.01 { return (nowhere, plum, 0) }
     let at = a + d * (square[i].x * 0.5 + 0.5) + (-d.y, d.x) / long * (square[i].y * 0.135)
@@ -757,13 +754,13 @@ pass marks: graphics(screen, blend = over) {
   }
   fragment(q: float32x2, share: float32) -> color0 {
     if share < 0 {
-      let ring = abs(length2(p = q) - 0.72)
+      let ring = abs(Vectors.magnitude(v = q) - 0.72)
       if ring > 0.25 { discard }
       return (if ring > 0.13 then plum else white, 1)
     }
     // A snip: four short strokes that fly apart.
     let w = abs(q)
-    let r = length2(p = q)
+    let r = Vectors.magnitude(v = q)
     if abs(w.x - w.y) > 0.17 or r < 1 - share * 0.75 or r > 1.15 { discard }
     (tomato * share, share)
   }
@@ -807,10 +804,10 @@ pass string: graphics(screen, blend = over) {
     (position_of(p = at + square[i] * (size + 0.1), size = screen_size), square[i] * (size + 0.1) / size, ink, share)
   }
   fragment(q: float32x2, ink: float32x3, share: float32) -> color0 {
-    let r = length2(p = q)
+    let r = Vectors.magnitude(v = q)
     if r > 1.33 { discard }
     let dark = darkness(left = float32(shown(game.now.time_left)))
-    let c = if length2(p = q + (0.3, 0.35)) < 0.3 then white else if r > 1 then plum else ink
+    let c = if Vectors.magnitude(v = q + (0.3, 0.35)) < 0.3 then white else if r > 1 then plum else ink
     (dimmed(ink = c, dark = dark * 0.3) * share, share)
   }
   draw 6, instances = beads * Eclipse.strings * 2
@@ -826,7 +823,7 @@ positional fn crack(at: float32x2, through: float32x2) -> float32x4 {
   let right = (dust(p = (tooth + 1, 4)) - 0.5) * 5 * min(abs(tooth + 1), 1)
   let line = left + (right - left) * (row - tooth) + p.y * 0.16
   let gap = abs(p.x - line)
-  let ring = abs(length2(p = p) - 2.2)
+  let ring = abs(Vectors.magnitude(v = p) - 2.2)
   if ring < 0.35 { return (tomato, 1) }
   if gap < 0.42 { return (plum * 0.5, 1) }
   if gap < 0.95 { return (tomato, 1) }
@@ -850,7 +847,7 @@ pass key: graphics(screen, blend = over) {
     let flat = cos_turns(float32(shown(turned)) / 1024)
     let q: float32x2 = (p.x - 0.5, p.y / max(abs(flat), 0.16))
     let shaft = box(p = p + (1.5, 0), half = (1.1, 0.3), round = 0.1)
-    let wing = abs(length2(p = (q.x, abs(q.y) - 1.05)) - 0.72) - 0.34
+    let wing = abs(Vectors.magnitude(v = (q.x, abs(q.y) - 1.05)) - 0.72) - 0.34
     let edge = min(shaft, wing)
     if edge > 0.14 { discard }
     let c = if edge > 0 then plum else if flat > 0 then sunflower else tangerine
@@ -896,7 +893,7 @@ pass overlay: graphics(screen, blend = over) {
         let body = points[min(n, Table.most - 1)]
         a = (body.x, body.y)
         let v = (body.z, body.w)
-        b = a + v * min(10, 8 / max(0.01, length2(p = v)))
+        b = a + v * min(10, 8 / max(0.01, Vectors.magnitude(v = v)))
         ink = (0.4, 1, 0.8)
       }
     } else if (which == .events or which == .energy) and u32(n) < shown(umpire.recent.count) and n < 256 {
@@ -910,7 +907,7 @@ pass overlay: graphics(screen, blend = over) {
       half = 0.045
     }
     let along = b - a
-    let long = sqrt(sum(along * along))
+    let long = Vectors.magnitude(v = along)
     let way: float32x2 = if long > 0.0001 then along / long else (1, 0)
     let path = which == .ways or which == .normals or which == .speeds
     if path and long < 0.001 { return ((2, 2, 0, 1), ink, square[i], 0) }

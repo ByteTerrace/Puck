@@ -175,8 +175,9 @@ positional fn focus(p: float32x2, hero: float32x2) -> float32 {
   return 1 - smoothstep(0.52, 1.3, max(d.x, d.y))
 }
 
-positional fn length2(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
-positional fn spot(p: float32x2, r: float32) -> float32 { return 1 - smoothstep(r - 0.035, r + 0.035, length2(p)) }
+positional fn spot(p: float32x2, r: float32) -> float32 {
+  return 1 - smoothstep(r - 0.035, r + 0.035, Vectors.magnitude(v = p))
+}
 positional fn grain(p: float32x2) -> float32 {
   let q = fract(p * (0.1031, 0.11369))
   let k = q.x * (q.y + 19.19) + q.y * (q.x + 19.19)
@@ -378,7 +379,7 @@ pass paving: graphics(screen, depth) {
     c *= 0.6 + 0.4 * here
     let inlay = (1 - smoothstep(0.01, 0.038, abs(seam - 0.37))) * (if field >= 6 then 0.11 else 0)
     c += lamp * (0.83 + 0.15 * rain - 0.34 * rim) + honey * inlay
-    let ring = abs(length2(fract((p - (0.5, 0.5)) / (12, 10)) - (0.5, 0.5)) - 0.216)
+    let ring = abs(Vectors.magnitude(v = fract((p - (0.5, 0.5)) / (12, 10)) - (0.5, 0.5)) - 0.216)
     c += (moon * (0.015 + 0.032 * here) + lamp * 0.28) * (1 - smoothstep(0.001, 0.006, ring))
     let mode_now = shown(mode)
     let a = rays[k]
@@ -456,7 +457,7 @@ pass beds: graphics(screen, depth) {
     } else {
       let a = angle_turns(q) + seed * 0.187
       let leaf = abs(sin_turns(a * 3))
-      let l = length2(q)
+      let l = Vectors.magnitude(v = q)
       let v = smoothstep(0.1, 0.3, leaf - l + 0.21) * (1 - smoothstep(0.63, 0.99, l))
       c += (0.011, 0.24, 0.13) * v * (0.65 - 0.46 * q.y + 0.3 * cos_turns(a * 6.0))
       let bud = if fract(seed * 0.177) < 0.25 then (1, 0.27, 0.24) else (0.17, 0.35, 0.19)
@@ -488,7 +489,7 @@ pass sockets: graphics(screen, depth) {
     (place(at + square[i] * 0.68, screen_size, 0.53), square[i], u32(n), value, flash, focus(at, shown(keeper.pos)))
   }
   fragment(q: float32x2, kind: u32, level: float32, flash: float32, nearby: float32) -> color0 {
-    let r = length2(q)
+    let r = Vectors.magnitude(v = q)
     if kind < 6 {
       if r > 0.96 { discard }
       let ring = 1 - smoothstep(0.03, 0.084, abs(r - 0.83))
@@ -515,7 +516,7 @@ pass sockets: graphics(screen, depth) {
       if x > 0.81 or abs(q.y) > 0.59 { discard }
       return (violet * 0.041, 1)
     }
-    let arch = length2((q.x, min(q.y + 0.16, 0)))
+    let arch = Vectors.magnitude(v = (q.x, min(q.y + 0.16, 0)))
     if arch > 0.79 or q.y > 0.87 { discard }
     let ink = if level > 0 then ice else moon * 0.48
     let arrow = abs(q.x + 0.47 - abs(q.y - 0.08)) < 0.135 and abs(q.y - 0.08) < 0.42
@@ -536,12 +537,12 @@ pass walkers: graphics(screen, depth) {
     if bug != 0 {
       let p = q * (1.38, 1.08)
       let legs = abs(abs(q.y) - 0.37) < 0.09 or abs(q.y) < 0.08
-      if length2(p) > 0.91 and not legs { discard }
+      if Vectors.magnitude(v = p) > 0.91 and not legs { discard }
       let dots = spot((abs(q.x) - 0.32, abs(q.y) - 0.27), 0.12)
       let red = if abs(q.x) < 0.075 or q.y < -0.51 then 0.27 else 1
       return (ruby * (spot(p, 0.85) * red + 0.15 - dots * 0.4) + moon * dots, 1)
     }
-    let l = length2(q)
+    let l = Vectors.magnitude(v = q)
     if l > 0.98 { discard }
     let rim = if shown(house.refused) then ruby else if shown(keeper.shield) then ice else moon + (0.29, 0.2, 0.08)
     let cold = 1 - smoothstep(0, 310, float32(shown(keeper.heat)))
@@ -582,16 +583,16 @@ pass flight: graphics(screen, depth) {
   fragment(q: float32x2, links: u32) -> color0 {
     if shown(mode) == .speeds { return (ice, 1) }
     if shown(mode) == .parliament and links == 0 {
-      let droop = length2(((abs(q.x) - 0.34 - 0.2 * q.y) * 2.6, q.y - 0.12))
-      if droop > 0.84 and length2((q.x * 2.4, q.y + 0.36)) > 0.47 { discard }
+      let droop = Vectors.magnitude(v = ((abs(q.x) - 0.34 - 0.2 * q.y) * 2.6, q.y - 0.12))
+      if droop > 0.84 and Vectors.magnitude(v = (q.x * 2.4, q.y + 0.36)) > 0.47 { discard }
       return (moon * (if droop < 0.62 then 0.94 else 0.14), 1)
     }
     // Fold a pair of scalloped wings around the dark body. Keep an ink edge even in the lamp core.
     let x = abs(q.x)
-    let fore = length2(((x - 0.49) * 1.14, (q.y + 0.54 * x - 0.04) * 1.06)) - 0.54
-    let hind = length2(((x - 0.35) * 1.11, q.y - 0.32)) - 0.41
+    let fore = Vectors.magnitude(v = ((x - 0.49) * 1.14, (q.y + 0.54 * x - 0.04) * 1.06)) - 0.54
+    let hind = Vectors.magnitude(v = ((x - 0.35) * 1.11, q.y - 0.32)) - 0.41
     let wing = min(fore, hind)
-    let body = length2((q.x * 3.75, q.y)) - 0.57
+    let body = Vectors.magnitude(v = (q.x * 3.75, q.y)) - 0.57
     if min(wing, body) > 0.024 { discard }
     let edge = 1 - smoothstep(-0.21, -0.07, wing)
     var silk: float32x3 = if fore < hind then (1, 0.97, 0.82) else (0.48, 0.94, 1)
@@ -627,7 +628,7 @@ pass pollen: graphics(screen, depth, blend = add) {
       if (mask & (1u32 << lamp)) == 0 { return ((2, 2, 0, 1), square[i], honey) }
       let l = wicks[lamp]
       let d = (m.x - l.x, m.y - l.y)
-      let normal = (-d.y, d.x) / max(length2(d), 0.01)
+      let normal = (-d.y, d.x) / max(Vectors.magnitude(v = d), 0.01)
       let p = (l.x, l.y) + d * (0.5 + 0.5 * square[i].x) + normal * square[i].y * 0.052
       let colour = if (mask & (max(mask, 1) - 1)) == 0 then honey else ice
       return (place(p, screen_size, 0.57), square[i], colour)

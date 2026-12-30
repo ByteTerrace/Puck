@@ -300,7 +300,7 @@ export positional fn large_file(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.B
   while place < size bound 1 << 20 {
     TrialRuns.fill(&part, place)
     let some = part[0..min(length(part), sat(size - place))]
-    if not Surroundings.write_file(file, place, some) { break }
+    if not Surroundings.write_file(file = file, place = place, bytes = some) { break }
     place = sat(place + length(some))
   }
   Surroundings.close_file(file)
@@ -333,7 +333,7 @@ export positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64
   let part: &[u8] = j.room.zeros(1 << 20)
   var place: u64 = 0
   for _ in 0..1 << 24 {
-    let got = Surroundings.read_file(file, place, &part) else 0
+    let got = Surroundings.read_file(file = file, place = place, to = &part) else 0
     if got == 0 { break }
     Sha256.update(h = &h, data = part[0..got] else "")
     place = sat(place + got)
@@ -411,7 +411,7 @@ export positional fn resumed(r: &TrialRuns.Run) {
   now.breaks = true
   let _ = Storage.download_file(&j, &box, "one", path, &how, &thing)
   let file = Surroundings.open_file(part, .goes_on)
-  let _ = Surroundings.write_file(file, 0, j.room.zeros(8 << 20))
+  let _ = Surroundings.write_file(file = file, place = 0, bytes = j.room.zeros(8 << 20))
   Surroundings.close_file(file)
   now.breaks = false
   let is_whole = Storage.download_file(&j, &box, "one", path, &how, &thing)

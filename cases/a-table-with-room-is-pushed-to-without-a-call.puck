@@ -26,8 +26,8 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let table = stack(Tables.Table(Entry, u32))
-  let first = table.push(item = 7, from = &arena.source).id else { return false }
-  let second = table.push(item = 8, from = &arena.source).id else { return false }
+  let first = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
+  let second = match table.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
   table.get(first) == 7 and table.get(second) == 8
   let set = stack(Tables.IdSet(Entry))
   covered(set = &set, table = &table, from = &arena.source) and set.contains(second) and not set.contains(first)

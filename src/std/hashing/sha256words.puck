@@ -1,0 +1,19 @@
+/// The four word functions of SHA-256 (FIPS 180-4, 4.1.2), shared by the software hash and the evaluator of the
+/// processor instructions. For a digest use [Sha256].
+module Sha256Words
+
+/// Mixes working word `a` in one round of SHA-256 (Σ0).
+export positional fn mixed_a(x: W) -> W where W in u32, secret u32 { return rotr(x, 2) ^ rotr(x, 13) ^ rotr(x, 22) }
+
+/// Mixes working word `e` in one round of SHA-256 (Σ1).
+export positional fn mixed_e(x: W) -> W where W in u32, secret u32 { return rotr(x, 6) ^ rotr(x, 11) ^ rotr(x, 25) }
+
+/// The SHA-256 message-schedule function σ0 of FIPS 180-4, 4.1.2: `rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)`.
+export positional fn stretched_early(x: W) -> W where W in u32, secret u32 {
+  return rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)
+}
+
+/// The SHA-256 message-schedule function σ1 of FIPS 180-4, 4.1.2: `rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10)`.
+export positional fn stretched_late(x: W) -> W where W in u32, secret u32 {
+  return rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10)
+}

@@ -28,6 +28,7 @@ import Floats
 import Foresight
 import Graphs
 import Growable
+import Integers
 import Kinds
 import Lists
 import Memory
@@ -742,7 +743,7 @@ positional fn quick(
     match how {
       other, constant { break }
       constant_wide {
-        lanes[row.to] = row.least | (u128(row.span) << 64) else { break }
+        lanes[row.to] = Integers.u128_of(high = row.span, low = row.least) else { break }
         wrap(here += 1)
         wrap(ran += 1)
         continue
@@ -810,7 +811,10 @@ positional fn quick(
       }
       take_wide {
         let all = lanes[row.c] else { break }
-        if all < row.least | (u128(row.first) << 64) or all > row.span | (u128(row.second) << 64) { break }
+        if all < Integers.u128_of(high = row.first, low = row.least)
+            or all > Integers.u128_of(high = row.second, low = row.span) {
+          break
+        }
         lanes[row.to] = all else { break }
         wrap(here += 1)
         wrap(ran += 1)

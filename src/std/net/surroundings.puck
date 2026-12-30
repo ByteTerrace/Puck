@@ -238,14 +238,14 @@ export positional fn size_of(file: u64) -> u64? {
 }
 
 /// Reads into [to] from the byte [place] of [file] on, as much as fits or is there. Several threads can read at once.
-export positional fn read_file(file: u64, place: u64, to: &[u8]) -> u64? {
+export fn read_file(file: u64, place: u64, to: &[u8]) -> u64? {
   let f = own(.file_read)
   if f == null { return none }
   return told(moves(at = f, file = file, place = place, bytes = address(to), count = length(to)), length(to))
 }
 
 /// Writes all of [bytes] to the byte [place] of [file] on. Several threads can write at once.
-export positional fn write_file(file: u64, place: u64, bytes: [u8]) -> bool {
+export fn write_file(file: u64, place: u64, bytes: [u8]) -> bool {
   let f = own(.file_write)
   return f != null and moves(at = f, file = file, place = place, bytes = address(bytes), count = length(bytes)) >= 0
 }

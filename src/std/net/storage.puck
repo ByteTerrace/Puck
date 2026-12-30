@@ -367,7 +367,7 @@ positional fn up(w: &Work, j: &Jobs.Job, number: u32) -> bool {
     var done: u64 = 0
     while done < count bound greatest(u32) {
       let rest = &part[done..] else { return false }
-      let got = Surroundings.read_file(w.file, sat(from + done), &rest) else 0
+      let got = Surroundings.read_file(file = w.file, place = sat(from + done), to = &rest) else 0
       if got == 0 { return j.fail(.wrong, ["the file got shorter while it was read"]) }
       done = sat(done + got)
     }
@@ -390,7 +390,9 @@ positional fn down(w: &Work, j: &Jobs.Job, number: u32) -> bool {
   // Each part is of the thing that the first answer named, or none.
   let got = get(&j, &w.box, w.name, from, &part, &w.how, &stack(Thing)) else { return false }
   if got != count { return j.fail(.failed, ["the service gave fewer bytes than it said"]) }
-  if not Surroundings.write_file(w.file, from, part) { return j.fail(.wrong, ["the file cannot be written"]) }
+  if not Surroundings.write_file(file = w.file, place = from, bytes = part) {
+    return j.fail(.wrong, ["the file cannot be written"])
+  }
   let b = &j.base_of()[0]
   b.lock()
   if let done = &w.is_done[number..number + 1] { done[0] = '1' }
@@ -492,7 +494,7 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
   var is_done = false
   if size <= wanted_part(&how) {
     // From the file that said its size, for another one can lie there by now.
-    let bytes = j.bytes_of(file, size)
+    let bytes = j.bytes_of(file = file, size = size)
     Surroundings.close_file(file)
     if length(bytes) != size { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
     return put(&j, &box, name, bytes, &how, &thing)
@@ -539,7 +541,7 @@ positional fn take_over(j: &Jobs.Job, w: &Work, noted: [u8]) -> bool {
     let h = stack(Xxh128.Hasher)
     while place < end bound greatest(u32) {
       let some = &buffer[0..min(length(buffer), sat(end - place))]
-      let got = Surroundings.read_file(w.file, place, &some) else 0
+      let got = Surroundings.read_file(file = w.file, place = place, to = &some) else 0
       if got == 0 { break }
       h.update(some[0..got] else "")
       place = sat(place + got)

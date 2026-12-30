@@ -353,18 +353,18 @@ export positional fn file(j: &Job, path: [u8], most: u64) -> [u8]? {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
   if file == 0 { return none }
   let size = Surroundings.size_of(file) else greatest(u64)
-  let own = if size <= most then bytes_of(&j, file, size) else ""
+  let own = if size <= most then bytes_of(j = &j, file = file, size = size) else ""
   Surroundings.close_file(file)
   if length(own) != size { return none }
   return own
 }
 
 /// Returns the first [size] bytes of the open [file], or fewer if it has not as many or there is no room for them.
-export positional fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
+export fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
   let to: &[u8] = j.room.zeros(size)
   var count: u64 = 0
   while count < length(to) bound greatest(u32) {
-    let got = Surroundings.read_file(file, count, &to[count..]) else 0
+    let got = Surroundings.read_file(file = file, place = count, to = &to[count..]) else 0
     if got == 0 { break }
     count = min(sat(count + got), length(to))
   }
