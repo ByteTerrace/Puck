@@ -331,16 +331,7 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   w.before = room.zeros(count)
   w.behind = room.zeros(count)
   w.place = room.zeros(c.labels)
-  if count != 0 {
-    let _ = room.grow((from) {
-      if let made = alloc([Lir.LoopId?; count], &from) {
-        w.loop = made
-        true
-      } else {
-        false
-      }
-    })
-  }
+  w.loop = room.zeros(count)
   w.within = room.zeros(count)
   w.jumps = room.zeros(count)
   if room.short { return }
