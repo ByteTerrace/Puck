@@ -3,8 +3,8 @@
 set -euo pipefail
 summary=${GITHUB_STEP_SUMMARY:-out/summary.md}
 if [[ $1 == success ]]; then
-  # A brief table still distinguishes known and unheld from ok.
-  sed 's/^/    /' out/tnow-only/table.txt >> "$summary"
+  # Leave the run page to failures and incomplete comparisons. The full table is in the log.
+  awk '$2 == "known" || $2 == "unheld" { print "    " $1, $2 }' out/tnow-only/table.txt >> "$summary"
   exit 0
 fi
 
@@ -19,6 +19,15 @@ for row in out/tnow-only/.status/*.row; do
   printf '::error title=%s::%s\n' "$group" "${reason//%/%25}"
   reported=true
 done
+if [[ -f out/tnow-only/table.txt ]]; then
+  while read -r group verdict reason; do
+    if [[ $verdict == BAD && $reason == 'did not run' && $group =~ ^[a-z0-9-]+$ ]]; then
+      printf '    %s: BAD did not run\n' "$group" >> "$summary"
+      printf '::error title=%s::did not run\n' "$group"
+      reported=true
+    fi
+  done < out/tnow-only/table.txt
+fi
 if ! "$reported"; then
   echo '::error::land failed outside a group or before writing its verdict'
   tail -n 12 out/said.txt | cut -c1-500 | sed 's/^/    /' >> "$summary"

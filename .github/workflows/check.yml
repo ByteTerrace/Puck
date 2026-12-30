@@ -122,12 +122,13 @@ jobs:
         env:
           BEFORE: ${{ steps.before.outputs.commit }}
           HIT: ${{ steps.baseline.outputs.cache-hit }}
+          SUFFIX: ${{ matrix.system == 'windows' && '.exe' || '' }}
         run: |
           if [[ "$HIT" == true ]]; then mv out/tnow-only out/tbefore; else mkdir out/tbefore; fi
           if [[ "$HIT" != true && "$GROUPS_TO_RUN" == cases ]]; then
             # Exit 1 includes known failures. land checks the summary and compares each failure.
             cd out/previous
-            ./bootstrap/seed/puckc check --each cases > ../tbefore/cases-new.txt || test $? = 1
+            "./bootstrap/seed/puckc$SUFFIX" check --each cases > ../tbefore/cases-new.txt 2>&1 || test $? = 1
             cd ../..
           elif [[ "$HIT" != true && "$GROUPS_TO_RUN" != states ]]; then
             echo "::notice::No comparison files for $BEFORE. See unheld verdicts."
@@ -164,13 +165,15 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: logs-${{ matrix.system }}-${{ matrix.groups }}
+          name: logs-${{ matrix.system }}-${{ matrix.groups }}-${{ github.run_attempt }}
           path: |
             out/said.txt
             out/tbefore/cases-new.txt
             out/tnow-only/*.out
             out/tnow-only/*.txt
             out/tnow-only/loops/**/*.txt
+            out/tnow-only/checks/*.txt
+            out/tnow-only/compose/*.log
           retention-days: 14
       - name: Save this group's results for the next landing
         if: github.event_name == 'push' && github.ref == 'refs/heads/vnext'
@@ -195,7 +198,7 @@ jobs:
     timeout-minutes: 45
 
   library:
-    name: ${{ matrix.system }}, library as WebAssembly
+    name: ${{ matrix.system }} / Library as WebAssembly
     needs: compiler
     permissions:
       contents: read
@@ -215,8 +218,19 @@ jobs:
         name: Check it through the passes and as WebAssembly
         run: |
           chmod +x "out/made/puckc$SUFFIX"
-          "./out/made/puckc$SUFFIX" check src/std --passes --platform web > out/said.txt || { tail -n 200 out/said.txt; exit 1; }
+          "./out/made/puckc$SUFFIX" check src/std --passes --platform web > out/said.txt 2>&1 || {
+            echo '::error::The WebAssembly library check failed. See the library log artifact.'
+            tail -n 12 out/said.txt | cut -c1-500 | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
           tail -n 1 out/said.txt | cut -c1-1500 >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        name: Keep the library log
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: library-${{ matrix.system }}-${{ github.run_attempt }}
+          path: out/said.txt
+          retention-days: 14
     strategy:
       fail-fast: false
       matrix:
