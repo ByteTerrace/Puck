@@ -43,7 +43,7 @@ positional fn units_at(byte: u8) -> u32 in 0..=longest {
 /// takes time in step with [text], and no memory.
 export positional fn units_of(text: [u8]) -> u64 {
   var units: u64 = 0
-  for c in text { sat(units += units_at(c)) }
+  for c in text { units += units_at(c) }
   return units
 }
 
@@ -57,7 +57,7 @@ export positional fn byte_of(text: [u8], unit: u64) -> u64 where result <= lengt
     let c = text[k]
     if Utf8.is_tail(c) { continue }
     if units >= unit { return k }
-    sat(units += units_at(c))
+    units += units_at(c)
   }
   return length(text)
 }
