@@ -127,6 +127,19 @@ export fn read_day(text: [u8]) -> Dates.Date? {
   return if length(text) == longest_day then read_front(text) else none
 }
 
+example {
+  read_rfc3339(text = "2019-11-09T13:34:41") == none
+  read_rfc3339(text = "2019-11-09T13:34:41.1") == none
+  read_rfc3339(text = "2019-11-09T13:34:41-0100") == none
+  read_rfc3339(text = "2019-11-09 13:34:41Z") == none
+  read_rfc3339(text = "2019-11-09T13:34:41+24:00") == none
+  read_rfc3339(text = "2019-11-09T13:34:41-00:60") == none
+  read_rfc3339(text = "0001-01-01t00:00:00z") == Instants.first
+  read_rfc3339(text = "0001-01-01T23:59:00+23:59") == Instants.first
+  read_rfc3339(text = "9999-12-31T00:00:59.999999999-23:59") == Instants.last
+  read_rfc3339(text = "1969-12-31T23:59:59-00:00") == Instants.from_unix(-1)
+}
+
 // Keep the extra second apart until we know the day and time in UTC.
 struct Clock { seconds: u32 in 0..TimesOfDay.seconds_of_day leap: bool }
 
@@ -168,15 +181,16 @@ positional fn part_of_second(digits: [u8]) -> u32 in 0..1000000000 {
   return min(all, 999999999)
 }
 
-/// Reads what RFC 3339 allows, with a part of a second and with an offset, which is taken off. Of the part nine digits
-/// count. A text without an offset is in UTC here, as some clouds write it.
+/// Reads an RFC 3339 timestamp with T or t and a required offset (Z, z or ±hh:mm). Both zero offsets give UTC. Keeps
+/// the first nine fractional digits. A known leap second counts as the preceding second. Returns `none` for invalid
+/// text or a local or UTC year outside 1 to 9999.
 export fn read_rfc3339(text: [u8]) -> Instants.Instant? {
   let date = read_front(text) else { return none }
   let between = text[10] else { return none }
-  if between != 'T' and between != 't' and between != ' ' { return none }
+  if between != 'T' and between != 't' { return none }
   let clock = read_time(text, 11) else { return none }
   var rest = text[19..] else { return none }
-  var part: u32 in 0..1000000000 = 0
+  var part: u32 in 0..TimesOfDay.nanoseconds_of_second = 0
   if (rest[0] else 0) == '.' {
     let behind = rest[1..] else { return none }
     let count = first_position(for c in behind where not Texts.is_digit(c = c)) else length(behind)
@@ -186,13 +200,13 @@ export fn read_rfc3339(text: [u8]) -> Instants.Instant? {
     rest = behind[count..] else { return none }
   }
   let there = Instants.at_utc(date, TimesOfDay.TimeOfDay(second = clock.seconds, nanosecond = part))
-  if rest == "" or rest == "Z" or rest == "z" { return checked_leap(there, clock.leap) }
-  let sign = rest[0] else { return none }
+  if rest == "Z" or rest == "z" { return checked_leap(there, clock.leap) }
+  if length(rest) != 6 or rest[3] != ':' { return none }
+  let sign = rest[0]
   if sign != '+' and sign != '-' { return none }
-  let at_minutes: u64 = if (rest[3] else 0) == ':' then 4 else 3
   let hours = digits(rest, 1, 2) else { return none }
-  let minutes = digits(rest, at_minutes, 2) else { return none }
-  if length(rest) != at_minutes + 2 or hours > 23 or minutes > 59 { return none }
+  let minutes = digits(rest, 4, 2) else { return none }
+  if hours > 23 or minutes > 59 { return none }
   let off = Durations.minutes(hours * 60 + minutes)
   let utc = (if sign == '+' then there.minus(off) else there.plus(off)) else { return none }
   return checked_leap(utc, clock.leap)
@@ -221,8 +235,7 @@ export fn read_http(text: [u8]) -> Instants.Instant? {
   return checked_leap(Instants.at_utc(date, TimesOfDay.TimeOfDay(second = clock.seconds)), clock.leap)
 }
 
-property(number: u32 in 1..=3652059, time: TimesOfDay.TimeOfDay) {
-  let at = Instants.at_utc(Dates.nth(number), time)
+property(at: Instants.Instant) {
   read_rfc3339(text = rfc3339(at = at, to = &stack([u8; longest]))) == at
   read_rfc3339(text = rfc3339(at = at.to_the_second(), to = &stack([u8; longest]))) == at.to_the_second()
   read_http(text = http(at = at, to = &stack([u8; longest]))) == at.to_the_second()
@@ -242,18 +255,21 @@ example {
 }
 
 example {
+  read_http(text = "Sun, 30 Aug 2015 12:36:00 UTC") == none and read_http(text = "") == none
+  read_http(text = "Sat, 07 Mar 1953 08:00:00 GMT") == Instants.from_unix(-530812800)
+}
+
+example {
   read_rfc3339(text = "2019-11-09T13:34:41.123Z") == Instants.from_unix_nanoseconds(1573306481123000000)
   read_rfc3339(text = "2019-11-09T13:34:41.1234567899Z") == Instants.from_unix_nanoseconds(1573306481123456789)
   read_rfc3339(text = "2019-11-09T13:34:41+01:00") == Instants.from_unix(1573302881)
-  read_rfc3339(text = "2019-11-09 13:34:41-0100") == Instants.from_unix(1573310081)
+  read_rfc3339(text = "2019-11-09T13:34:41-01:00") == Instants.from_unix(1573310081)
   read_rfc3339(text = "1970-01-01T00:00:00+01:00") == Instants.from_unix(-3600)
   read_rfc3339(text = "2016-12-31T23:59:60Z") == Instants.from_unix(1483228799)
   read_rfc3339(text = "0001-01-01T00:00:00+00:01") == none and read_rfc3339(text = "0000-01-01T00:00:00Z") == none
   read_rfc3339(text = "9999-12-31T23:59:59-00:01") == none and read_rfc3339(text = "2019-02-29T00:00:00Z") == none
   read_rfc3339(text = "2019-11-09T13:34") == none and read_rfc3339(text = "2019-11-09T13:34:41.Z") == none
   read_rfc3339(text = "2019-11-09T13:34:41+1:00") == none and read_rfc3339(text = "2019-11-09T13:34:41+01:000") == none
-  read_http(text = "Sun, 30 Aug 2015 12:36:00 UTC") == none and read_http(text = "") == none
-  read_http(text = "Sat, 07 Mar 1953 08:00:00 GMT") == Instants.from_unix(-530812800)
   read_day(text = "1953-03-07") == Dates.date(year = 1953, month = 3, day = 7) and read_day(text = "2026-02-30") == none
   read_day(text = "2015-08-30T") == none
 }
