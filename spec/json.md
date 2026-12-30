@@ -112,7 +112,7 @@ supply.
 A program that answers requests reads a message where it lies. A member of the type `Json.Value` keeps the bytes that
 stand there, so an `id` goes back as it came, and `member` and `items` of it look further. In a tree `written` gives the
 same bytes. An answer is a struct that `write` puts into a room, and `JsonRooms.push_text` puts one text behind a list that
-grows. [JsonMessages](../src/std/text/jsonmessages.puck) has both for a message of an editor.
+grows. [JsonMessages](../tests/jsontrials/jsonmessages.puck) has both for a message of an editor.
 
 ## What is taken
 
