@@ -412,7 +412,7 @@ export const opt_program: CommandLines.Option = CommandLines.Option(
   name = "--program",
   value = "<name>",
   kind = .text,
-  says = "Check the files of this program of the checkout, beside the paths: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds or worlds-fall.",
+  says = "Check the files of this program of the checkout, beside the paths: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall or doom.",
 )
 export const opt_fix: CommandLines.Option = CommandLines.Option(
   name = "--fix",
