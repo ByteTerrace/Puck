@@ -28,7 +28,7 @@ const holds: Services.Startup = Services.Startup(
   random = random,
   pause = pause,
   now = now,
-  seconds = seconds,
+  unix_nanoseconds = unix_nanoseconds,
 )
 
 export fn rules() -> Paths.Rules { return .linux }
@@ -148,8 +148,8 @@ export fn now() -> u64 {
   return wrap(time[0] * second_ns + time[1])
 }
 
-export fn seconds() -> u64 {
-  let time = stack([0u64, 0])
+export fn unix_nanoseconds() -> u64 {
+  let time = stack([0i64, 0])
   c_clock_gettime(clock = clock_realtime, time = address(time))
-  return time[0]
+  return sat(sat(u64(max(time[0], 0)) * second_ns) + u64(clamp(time[1], 0, second_ns - 1)))
 }

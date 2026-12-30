@@ -255,10 +255,20 @@ workload(is_canonical: bool) {
   writer(0, is_canonical, &more)
 }
 
-/// Gives [w] room that just fits what was written, if that did not fit. Returns whether it has to be written once more.
+/// Gives [w] room that just fits what was written, if that did not fit, and room for the names of a [Json.Value] that
+/// had more than it could compare. Returns whether it has to be written once more.
 export positional fn makes_room(w: &Json.Writer, more: &Supplies.Supply) -> bool {
-  if w.fault != .none or more.short or w.used <= length(w.to) { return false }
-  w.to = more.zeros(w.used)
+  if more.short { return false }
+  let unroomed = w.unroomed
+  if w.fault == .many and unroomed != 0 {
+    // A name has four bytes or more, each takes two words, and so does each of the objects that are open at once.
+    w.names = more.zeros(unroomed / 2 + 2 * u64(Json.deepest + 1))
+    // Nothing of those values was written.
+    w.to = more.zeros(sat(max(w.used, length(w.to)) + unroomed))
+  } else {
+    if w.fault != .none or w.used <= length(w.to) { return false }
+    w.to = more.zeros(w.used)
+  }
   w.clear()
   return not more.short
 }
@@ -267,23 +277,29 @@ const usual_text: u64 = 512
 
 /// A text that arrives in pieces, of which each value is there as a whole once its end came:
 ///
-///     pieces.add(bytes, &supply)
+///     if not pieces.add(bytes, &supply) { close() }
 ///     while true bound Views.most {
 ///       let one = pieces.next(false) else { break }
 ///       let r = stack(Json.Reader(text = one))
 ///       ...
 ///     }
 ///
-/// It keeps only what no value was made of yet, and no more bytes than one value takes and one piece.
+/// It keeps only what no value was made of yet, and no more bytes than one value takes and one piece, and never more
+/// than [Pieces.most]. Once a piece was left out, the values that ended before it are still given, and nothing else.
 export struct Pieces {
   held: Lists.List(u8)        /// What arrived and is still of use.
   begins: u32 = 0             /// Where the next value begins in it,
   looked: u32 = 0             /// and up to where it was looked at.
   split: Json.Splitter = Json.Splitter()
+  most: u32 = 1 << 24         /// How many bytes it keeps at most.
+  is_lost: bool = false       /// Whether a piece was left out.
 }
 
-/// Puts [bytes] behind those that arrived before. What [next] gave before is of no use from then on.
-export positional fn add(of: &Pieces, bytes: [u8], more: &Supplies.Supply) {
+/// Puts [bytes] behind those that arrived before, and returns whether it did. It does not if there is no memory for
+/// them or they would be more than [Pieces.most] with what is kept, and then it takes no piece from then on
+/// ([Pieces.is_lost]). What [next] gave before is of no use after a call.
+export positional fn add(of: &Pieces, bytes: [u8], more: &Supplies.Supply) -> bool {
+  if of.is_lost { return false }
   let all = of.held.used()
   if of.begins > 0 {
     let rest = all[of.begins..] else &all[length(all)..]
@@ -293,7 +309,11 @@ export positional fn add(of: &Pieces, bytes: [u8], more: &Supplies.Supply) {
     of.held.truncate(length(rest))
     of.begins = 0
   }
-  more.push_all(&of.held, bytes)
+  let had = u64(of.held.count)
+  if had + length(bytes) <= u64(of.most) { more.push_all(&of.held, bytes) }
+  // The supply appends all of a piece or nothing.
+  of.is_lost = u64(of.held.count) != had + length(bytes)
+  return not of.is_lost
 }
 
 workload(n: u32 in 1..=60) {
@@ -307,7 +327,8 @@ workload(n: u32 in 1..=60) {
 }
 
 /// Returns the next value that is there as a whole, or `none` if none is yet. With [is_last] no piece will follow, so
-/// that a number at the end is a whole one, and what is left of a value that has no end is given as it is.
+/// that a number at the end is a whole one, and what is left of a value that has no end is given as it is. Not so where
+/// a piece was left out ([Pieces.is_lost]), since what is left is then no more than a beginning.
 export positional fn next(of: &Pieces, is_last: bool) -> [u8]? {
   let all = of.held.used()
   let rest = all[of.looked..] else { return none }
@@ -318,7 +339,7 @@ export positional fn next(of: &Pieces, is_last: bool) -> [u8]? {
     return all[begins..of.looked] else none
   }
   of.looked = of.held.count
-  if not is_last or not of.split.has_begun { return none }
+  if not is_last or of.is_lost or not of.split.has_begun { return none }
   of.begins = of.looked
   of.split = Json.Splitter()
   return all[begins..] else none
@@ -338,6 +359,32 @@ example {
   p.next(false) == " \"x\\\"y\"" and p.next(false) == none
   p.add("3", &more)
   p.next(true) == " 123" and p.next(true) == none and not more.short
+}
+
+// A piece that finds no memory is gone, so nothing that would stand behind the gap is given.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let p = stack(Pieces)
+  p.add("[1] [2,", &more)
+  not p.add("1000000000000000000000000000000000000000000000000000000000000000000000,", &more)
+  not p.add("3]", &more) and p.is_lost
+  p.next(false) == "[1]" and p.next(false) == none and p.next(true) == none
+}
+
+// No more is kept than [Pieces.most] bytes.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let p = stack(Pieces(held = Lists.List(memory = []), most = 9))
+  p.add("[1] [2,", &more)
+  p.next(false) == "[1]"
+  p.add("3] 45", &more)
+  p.next(false) == " [2,3]" and not p.add("6789012", &more) and p.next(true) == none
 }
 
 workload(n: u32 in 1..=50) {

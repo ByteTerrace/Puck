@@ -202,13 +202,13 @@ positional fn try_held(r: &Promises.Run) {
   let path = Promises.at(&r, "held")
   let reader = stack(FileSystem.File)
   let _ = FileSystem.open(&reader, path, .reads, &r.why)
-  let from = Time.now()
+  let from = Time.timer()
   let is_new = Promises.write(&r, "held", "behind", .stored)
-  let took = sat(Time.now() - from)
+  let took = Time.timer().since(from)
   Promises.hold(
     &r,
     "a reader stops no write, and nobody waits for him",
-    is_new and took < 400000000 and Promises.has(&r, "held", "behind"),
+    is_new and took.whole_milliseconds() < 400 and Promises.has(&r, "held", "behind"),
   )
   let to = stack([u8; 16])
   let count = FileSystem.read_at(&reader, 0, to, &r.why) else 0

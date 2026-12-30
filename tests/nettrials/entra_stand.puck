@@ -462,7 +462,7 @@ positional fn machine_token(t: &Stands.Talk, version: [u8], resource: [u8], clie
       "\",\"client_id\":\"",
       client,
       "\",\"expires_in\":\"86399\",\"expires_on\":\"",
-      j.room.decimal(sat(Stands.now(&t) + 86400)),
+      j.room.decimal(sat(Stands.unix_now(&t) + 86400)),
       "\",\"resource\":\"",
       resource,
       "\",\"token_type\":\"Bearer\"}"

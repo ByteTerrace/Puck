@@ -130,7 +130,7 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
       let is_closed = one.sort == .closed
       if one.sort == .tried {
         let why = "the message is longer than 1 MiB"
-        send(&m, JsonRpc.error(&m.room, "", JsonRpc.invalid_request, why, "", .standard))
+        send(&m, JsonRpc.error(&m.room, "", JsonRpc.invalid_request, why, "", .standard) else Mcp.unwritten)
       } else if one.sort == .message {
         hear(&m, &w, one.body)
       }
@@ -148,7 +148,15 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
 }
 
 positional fn send(m: &Shell.Shell, text: [u8]) {
-  if text != "" { let _ = Os.out(text = m.room.joined([text, "\n"])) }
+  if text == "" { return }
+  let line = m.room.joined([text, "\n"])
+  if line != "" {
+    let _ = Os.out(text = line)
+    return
+  }
+  // Without memory for the line it goes out in two pieces, so that a client is not left to wait.
+  let _ = Os.out(text = text)
+  let _ = Os.out(text = "\n")
 }
 
 // ---- What a message asks
