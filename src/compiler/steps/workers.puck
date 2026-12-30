@@ -11,6 +11,7 @@ import Claiming
 import Core
 import Edited
 import Filling
+import Graphs
 import Invoking
 import Keyed
 import Lists
@@ -1127,17 +1128,20 @@ positional fn ordered(t: &Worker, m: &Modules.Module, members: [Member], edges: 
   if length(back) != count or length(states) != count or length(sorted) != count or length(made) != length(edges) {
     return Circle()
   }
-  // Which of them lead back to the one asked about, and so to all of them.
+  // Which of them lead back to the one asked about, and so to all of them: those that it reaches with every edge turned
+  // round.
+  let against: &[Graphs.Edge] = t.o.now.zeros(length(edges))
+  if length(against) != length(edges) { return Circle() }
+  for n in 0..length(edges) {
+    let e = edges[n] else { break }
+    against[n] = Graphs.Edge(from = e.to, to = e.from) else { break }
+  }
   back[0] = true else { return Circle() }
-  var is_new = true
-  while is_new bound greatest(u32) {
-    is_new = false
-    for e in edges {
-      if (back[e.to] else false) and not (back[e.from] else true) {
-        back[e.from] = true else { continue }
-        is_new = true
-      }
-    }
+  let turned = stack(Graphs.Graph)
+  if not turned.build(edges = against, count = wrap(u32(count)), from = &t.o.now.from)
+      or not turned.mark_reachable(marks = back, from = &t.o.now.from) {
+    t.o.now.mark_short()
+    return Circle()
   }
   for n in 0..count {
     var row = members[n] else { break }

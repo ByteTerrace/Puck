@@ -366,13 +366,13 @@ export positional fn close_loop(c: &Code, loop: LoopId) {
 /// Returns the loop of [id]. An id missing from this function is a fault.
 export positional fn loop_of(c: &Code, id: LoopId) -> Loop { return c.loops.must_get(id) }
 
-/// Moves both ends of every loop to the new positions [now] of their instructions. An end outside the map stays where
-/// it was.
-export positional fn move_loops(c: &Code, now: [u32]) {
+/// Moves every loop to where its instructions are now: by the old position of an instruction, [heads] has the first and
+/// [ends] the last of those that stand in its place. An end outside of these stays where it was.
+export positional fn move_loops(c: &Code, heads: [u32], ends: [u32]) {
   c.loops.each(do = (id, one) {
     var moved = one
-    moved.head = now[one.head] else one.head
-    moved.end = now[one.end] else one.end
+    moved.head = heads[one.head] else one.head
+    moved.end = ends[one.end] else one.end
     c.loops.must_set(id = id, item = moved)
   })
 }
@@ -412,8 +412,8 @@ example {
   let _ = c.add(&room, i, [], [])
   c.close_loop(outer)
   c.loop == none and c.call_of(i).target == 7 and i.call != Ins().call
-  c.move_loops([1, 3, 4])
-  c.loop_of(outer) == Loop(head = 1, end = 4)
+  c.move_loops([1, 3, 4], [2, 3, 5])
+  c.loop_of(outer) == Loop(head = 1, end = 5)
   c.loop_of(inner) == Loop(head = 3, end = 3, parent = outer)
   not room.short
 }

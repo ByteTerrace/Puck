@@ -216,7 +216,7 @@ dependencies as for a name lookup, then lowers the selected functions and their 
 applying source rewrite rules. A change in a dependency can repeat that work unless every selected
 function in the file uses only built-in scalars, its parameters and literals. Where the compiler
 can trace all calls and tables, it reuses samples by the content of the lowered code and everything
-it calls. Use `--cache-report` to see phase times.
+it calls. Use `--trace <file>` to see [where its time went](#what-the-threads-of-a-command-did).
 
 Each suggestion includes the signature, the first sentence of the doc comment when present, and the
 evidence. Behavioral evidence compares normalized body tokens, loop updates, instruction fingerprints, and
@@ -437,6 +437,35 @@ the last look for some microseconds. On a computer with other work a look waits 
 the first lines say how many looks there were. On [Linux](../host/linux/sampler.puck) the kernel looks
 (`perf_event_open`) and notes only threads that work. It allows that where `kernel.perf_event_paranoid` is at most 2.
 Then `puckc` makes the code once more that was met, which comes out the same, to know its lines.
+
+### What the threads of a command did
+
+`--trace <file>` on any command writes what each of its threads worked on and when:
+
+    puckc check --trace out/check.json mine/program.puck
+
+The file is JSON as viewers of traces read it, such as Perfetto. It has a line for each piece of work that a thread
+took, which is a function wherever the compiler works on one at a time. The category of a line is its stage, of which
+[Traces](../compiler/traces.puck) has the list. A line says how much the piece was in bytes, nodes or steps where its
+stage counts something, `kept` where an earlier command had made it, and `after` with the piece that it waited for
+last. The phases of the command and the waits of threads that had nothing to do stand beside the pieces.
+
+A thread writes its lines when 64 KiB of them are full, when one is older than a tenth of a second and when it ends,
+each time in one step behind the file. So the file can be read while it grows, and after a command that was killed,
+where only the bracket at its end is missing. The processes that a command starts, as `check --each` does, write
+behind the same file under their own numbers.
+
+At its end the command sums up what it told itself: each phase with the threads that were at work in it, and each
+stage with the pieces that were made and kept, their time and the longest one. A phase in which pieces were told also
+says how long the thread of the command was in no piece of its own and in no wait: that is work which nothing tells,
+such as starting threads or what lies between two stages. What its processes told is in the file alone. `not told`
+names the phase in which threads shared work for a thousandth of a second or more and told no piece of it: writing
+files, laying out refactorings and mutation testing do not tell theirs. `the trace is not whole` counts the pieces that found no lane or
+no memory and the texts that the file did not take.
+
+Nothing that a command makes or says of a program hangs on a trace. Without `--trace` a piece costs a comparison where
+it begins and one where it ends, and the look-up of the names that it would tell. What the functions of a module do
+with memory is told for the module as one piece. `--cache-report` says what was taken and what was made, and no times.
 
 ## Playing worlds
 

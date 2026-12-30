@@ -325,7 +325,7 @@ const no_memory: [u8] = "out of memory checking WebAssembly"
 
 positional fn put_bytes(room: &Supplies.Supply, m: &Pir.Module, name: [u8], bytes: [u8], count: u32) -> u32 {
   let symbol = Merged.symbol_in(&room, &m, name)
-  let words: u32 = clamp((u64(count) + 7) / 8, 1, 1 << 28)
+  let words: u32 = clamp(Integers.ceil_divide(a = u64(count), b = 8), 1, 1 << 28)
   room.push(&m.tables, Pir.Table(name = symbol, type = WebReader.long, count = words, at = m.data.count))
   let at = m.data.count
   room.push_all(&m.data, bytes)
@@ -349,7 +349,7 @@ positional fn put_constants(
   ranges: [Spans.Span],
 ) {
   // The place where the whole begins is a multiple of what any of them is.
-  while m.data.count % 64 != 0 and not room.short bound 64 { room.push(&m.data, 0) }
+  room.fill_to(&m.data, 64, 0)
   let base = m.data.count
   room.push_all(&m.data, bytes)
   // One byte more than there are, so that a table with nothing in it at the very end has a place too.

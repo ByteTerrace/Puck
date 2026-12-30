@@ -97,18 +97,6 @@ example {
   wishes_line(&room, 29) == "29 of them are wishes (`missing/`), refused as said there.\n"
 }
 
-// Whether [said], which is what the check of one program says, has [what] in it.
-positional fn says(said: [u8], what: [u8]) -> bool {
-  var rest = said
-  while length(rest) > 0 bound greatest(u32) {
-    let end = Texts.end_of_part(rest, '\n')
-    let line = rest[0..end]
-    for k in 0..length(line) { if Texts.starts_with(text = line[k..], front = what) { return true } }
-    rest = rest[end + 1..] else ""
-  }
-  return false
-}
-
 // How a line about [count] of the programs of a run begins.
 positional fn some_have(room: &Supplies.Supply, count: u32) -> [u8] {
   return room.joined([room.decimal(count), if count == 1 then " of them has" else " of them have"])
@@ -212,13 +200,13 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       }
       let one = pool.jobs.get(job) else { break }
       var said = pool.text_of(&m, job)
-      if says(said, Sourcing.untold) { wrap(halves += 1) }
-      if says(said, Examining.untried_here) { wrap(untried += 1) }
-      if says(said, Examining.unended_here) { wrap(unended += 1) }
-      if says(said, Examining.unpaired_here) { wrap(unpaired += 1) }
-      if says(said, Examining.unread_here) { wrap(unread += 1) }
-      if says(said, Examining.one_way_here) { wrap(partial += 1) }
-      if says(said, Examining.in_part_here) { wrap(parted += 1) }
+      if Texts.find(text = said, part = Sourcing.untold) != none { wrap(halves += 1) }
+      if Texts.find(text = said, part = Examining.untried_here) != none { wrap(untried += 1) }
+      if Texts.find(text = said, part = Examining.unended_here) != none { wrap(unended += 1) }
+      if Texts.find(text = said, part = Examining.unpaired_here) != none { wrap(unpaired += 1) }
+      if Texts.find(text = said, part = Examining.unread_here) != none { wrap(unread += 1) }
+      if Texts.find(text = said, part = Examining.one_way_here) != none { wrap(partial += 1) }
+      if Texts.find(text = said, part = Examining.in_part_here) != none { wrap(parted += 1) }
       // These are no JSON, so they are taken out and told with those of the other files.
       let kept = stack(Lists.List(u8))
       let lines = stack(Texts.Cursor(rest = said))

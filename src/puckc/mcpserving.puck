@@ -18,6 +18,7 @@ import Json
 import JsonRooms
 import JsonRpc
 import Letters
+import LineBooks
 import Lists
 import Mcp
 import McpCommands
@@ -119,6 +120,8 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   w.written = Os.marked(path = address(w.program)) else 0
   let _ = Os.listen_quit()
   if not InputLines.begin(&w.lines, message_most, &m.system) { return 1 }
+  // It stays from message to message, as each gives back what it took.
+  let _ = LineBooks.of(&m)
   while Os.times_asked() == 0 unbounded {
     let mark = m.arena.mark()
     let letter = Letters.take(&w.lines.box)

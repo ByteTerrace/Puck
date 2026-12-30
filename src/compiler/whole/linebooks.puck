@@ -18,6 +18,10 @@ const file: [u8] = "/lines"
 
 /// The book of the command [m], one or none: a compiler without a digest of its prover has none, and neither has a
 /// command without a folder for its cache.
+///
+/// The book lies in the room of [m] from the first call on. So whoever gives that memory back between two pieces of
+/// work ([Shell.Shell.arena]) asks for it once before its first mark, or the second piece would read a book that is
+/// gone.
 export positional fn of(m: &Shell.Shell) -> &[CachedLines.Book] {
   if m.lines == null {
     let held: &[u64] = m.room.zeros(size(CachedLines.Book) / 8 + 1)

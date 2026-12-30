@@ -20,12 +20,14 @@ import CommandLine
 import Commands
 import Examining
 import Excerpts
+import Integers
 import JsonRooms
 import Lists
 import Making
 import IdMaps
 import Interners
 import Os
+import Paths
 import Performing
 import Sampler
 import Seeding
@@ -35,6 +37,7 @@ import Supplies
 import Systems
 import Texts
 import Usage
+import Views
 import Worldmaking
 import Worlds
 
@@ -98,24 +101,13 @@ struct Look {
 
 positional fn look_at(at: ptr) -> &[Look] where length(result) == 1 { return view_from_pointer(&[Look], at, 1) }
 
-// The last part of a path, as either system writes it.
-positional fn file_name(path: [u8]) -> [u8] {
-  var from: u64 = 0
-  for k in 0..length(path) { if path[k] == '/' or path[k] == '\\' { from = k + 1 } }
-  return path[from..]
-}
-
-example {
-  file_name("/usr/lib/libc.so.6") == "libc.so.6" and file_name("\\Device\\one\\puck.exe") == "puck.exe"
-  file_name("puck") == "puck" and file_name("") == ""
-}
-
 fn put_region(given: ptr, from: u64, bytes: u64, file: ptr) {
   let l = &look_at(given)[0]
   let here = wrap(from + (u64(min(l.round, most_rounds)) << round_bits))
   if any(for one in l.regions.used() { one.at == here and one.bytes == bytes }) { return }
   let path = l.room.joined([if file == null then "" else Bytes.borrow_c_string(p = file)])
-  let name = file_name(path)
+  // By the rules of Windows both \ and / stand between two parts, so this serves the paths of either system.
+  let name = Paths.name_by(path, .windows)
   var text: [u8] = ""
   if name == "" or name == l.own {
     let made: &[u8] = l.room.zeros(min(bytes, 1 << 28))
@@ -648,7 +640,7 @@ positional fn find_images(w: &Work, images: [Image]) {
         m.room.push(&w.pieces, Piece(at = sat(region.at + at), bytes = bytes, question = question, origin = 0))
         break
       }
-      at = (at + max((bytes + 4095) & ~4095u64, 4096))
+      at = (at + max(Integers.align_down(x = bytes + 4095, to = 4096), 4096))
     }
   }
 }
@@ -782,7 +774,10 @@ positional fn ranked(t: &Tally, room: &Supplies.Supply) -> [Count] {
 positional fn spot_of(w: &Work, k: u64) -> CodeMaps.Spot {
   let place = w.places[k] else { return CodeMaps.Spot() }
   let q = w.asked.questions.get(place.question) else { return CodeMaps.Spot() }
-  let at = first_position(for x in q.offsets where x == place.offset) else { return CodeMaps.Spot() }
+  // The offsets rise and each is there once, so the first that is not below is the place, if any is.
+  let at = Views.partition_point(items = q.offsets, before = (it) { it < place.offset })
+  let found = q.offsets[at] else { return CodeMaps.Spot() }
+  if found != place.offset { return CodeMaps.Spot() }
   return q.spots[at] else CodeMaps.Spot()
 }
 

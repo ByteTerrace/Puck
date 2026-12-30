@@ -21,6 +21,7 @@ import Relations
 import Results
 import Spans
 import Types
+import Views
 import Whereabouts
 
 const nowhere: u32 = Core.nowhere
@@ -332,7 +333,7 @@ positional fn known_still(k: &Proof.Knowledge, all: u64) {
 
 // Whether the question that is asked now has met the atom [atom] before.
 positional fn is_met(k: &Proof.Knowledge, atom: u32) -> bool {
-  for _ in k.met.count..max(k.met.count, sat(atom + 1)) { k.room.push(&k.met, 0) }
+  k.room.extend_zeroed(&k.met, u64(sat(atom + 1)))
   if (k.met.get(atom) else k.question) == k.question { return true }
   let _ = k.met.set(index = atom, item = k.question)
   return false
@@ -736,7 +737,7 @@ positional fn goes_on_with(k: &Proof.Knowledge, way: Proof.Way) {
 // links in a chain, and each is asked of each way.
 positional fn orders(k: &Proof.Knowledge, part: Spans.Span) {
   let end = sat(part.at + part.count)
-  for _ in k.by_atom.count..max(k.by_atom.count, end) { k.room.push(&k.by_atom, 0) }
+  k.room.extend_zeroed(&k.by_atom, u64(end))
   let places = &k.by_atom.used()[part.at..end] else { return }
   for n in 0..length(places) { places[n] = wrap(part.at + u32(min(n, greatest(u32)))) }
   let all = k.ranges.used()
@@ -749,19 +750,11 @@ positional fn orders(k: &Proof.Knowledge, part: Spans.Span) {
 
 // The range of the first of the rows [part] that is of the atom [atom].
 positional fn found_in(k: &Proof.Knowledge, part: Spans.Span, atom: u32) -> Bounds.Range? {
-  let end = sat(part.at + part.count)
-  var low = part.at
-  var high = end
-  // Each turn halves what is left of the rows.
-  for _ in 0..bits(u32) {
-    if low >= high { break }
-    let middle = wrap(low + (high - low) / 2)
-    let row = k.by_atom.get(middle) else { return none }
-    let it = k.ranges.get(row) else { return none }
-    if it.atom < atom { low = (middle + 1) } else { high = middle }
-  }
-  if low >= end { return none }
-  let row = k.by_atom.get(low) else { return none }
+  let rows = k.by_atom.used()[part.at..sat(part.at + part.count)] else { return none }
+  let all = k.ranges.used()
+  // [orders] put the rows in the order of their atoms.
+  let low = Views.partition_point(items = rows, before = (row) { (all[row] else Proof.Narrowed()).atom < atom })
+  let row = rows[low] else { return none }
   let it = k.ranges.get(row) else { return none }
   if it.atom != atom { return none }
   return it.range
