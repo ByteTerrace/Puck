@@ -10,12 +10,14 @@
 raw module ManagedIdentities
 import Admissions
 import Credentials
+import Decimals
 import Durations
 import Http
 import HttpMessages
 import HttpRequests
 import Instants
 import Jobs
+import Json
 import JsonTrees
 import Lists
 import Secrets
@@ -231,14 +233,25 @@ positional fn send_request(
   return HttpRequests.send(&j, &request, &response)
 }
 
-// An absolute expiry takes precedence, even at the Unix epoch. Use the same clock reading for a relative
-// lifetime and for the test of whether the token still holds.
+// A Unix second or an RFC 3339 timestamp takes precedence. Fall back to a relative lifetime for
+// an unrecognized date, but never for a number outside the calendar.
 positional fn end_of(d: &JsonTrees.Tree, now: Instants.Instant) -> Instants.Instant? {
-  if let seconds = d.amount_of("expires_on") {
+  let field = d.member(0, "expires_on")
+  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+  // Json.whole reads a prefix. A year at the front of a date is not a Unix second.
+  let number = Decimals.read(text, 0)
+  if number.end != 0 and number.end == length(text) {
+    if let whole = Json.whole(Json.look(text)) {
+      let seconds: i64 in Instants.first_unix..=Instants.last_unix = whole else { return none }
+      return Instants.from_unix(seconds)
+    }
+    // As in JsonTrees.amount, discard the fraction of a plain count of seconds.
+    if any(for c in text { c == 'e' or c == 'E' }) { return none }
+    let seconds = d.amount(field) else { return none }
     if seconds > Instants.last_unix { return none }
     return Instants.from_unix(i64(seconds))
   }
-  if let at = TimeTexts.read_rfc3339(text = d.text_of("expires_on")) { return at }
+  if let at = TimeTexts.read_rfc3339(text = text) { return at }
   let life = d.amount_of("expires_in") else { return none }
   return now.plus_seconds(life)
 }
@@ -257,6 +270,25 @@ example {
   end_of(&d, now) == Instants.from_unix(1)
   d.read_from("{}", &j.room) and end_of(&d, now) == none
   d.read_from("{\"expires_on\":253402300800}", &j.room) and end_of(&d, now) == none
+  not j.room.short
+}
+
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 16384]))
+  j.room.open(&j.arena.source)
+  let d = stack(JsonTrees.Tree)
+  let now = Instants.from_unix(100)
+  d.read_from("{\"expires_on\":-1,\"expires_in\":300}", &j.room)
+  end_of(&d, now) == Instants.from_unix(-1)
+  d.read_from("{\"expires_on\":\"-62135596800\",\"expires_in\":300}", &j.room)
+  end_of(&d, now) == Instants.first
+  d.read_from("{\"expires_on\":18446744073709551616,\"expires_in\":300}", &j.room)
+  end_of(&d, now) == none
+  d.read_from("{\"expires_on\":1.5e2,\"expires_in\":300}", &j.room)
+  end_of(&d, now) == Instants.from_unix(150)
+  d.read_from("{\"expires_on\":\"200.5\"}", &j.room)
+  end_of(&d, now) == Instants.from_unix(200)
   not j.room.short
 }
 
