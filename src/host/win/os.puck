@@ -1451,15 +1451,25 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
   return run_program_costed(path = path, arguments = arguments, to = to, started = started, cost = stack(Cost))
 }
 
-/// What a program and those that it started cost, as the system counted it. `none` is what it does not tell.
+/// What a program and those that it started cost, as the system counted it. A member is `none` where the system does
+/// not tell it. Windows and Linux count each in another way, so numbers of one are not held against those of the other.
 export struct Cost {
-  cpu_ns: u64? = none      /// the time of all of them on processors, in their own code and in the system's
-  peak_bytes: u64? = none  /// the most memory that one of them had committed at a time, whether it was touched or not
+  /// The time on processors, in their own code and in the system's, summed. On Windows of every process of the
+  /// program's job, also one that still runs. On Linux of the program and of the children that it waited for.
+  cpu_ns: u64? = none
+  /// The most memory that one of those processes had at a time, not their sum. On Windows what it had committed,
+  /// touched or not (the job's `PeakProcessMemoryUsed`). On Linux what it had resident.
+  peak_bytes: u64? = none
 }
 
 /// Does what [run_program_told] does, and has [cost] tell what the program cost, also one that faulted or that
-/// [end_process] ended. What it started and left running counts with what it had used when the program ended, and runs
-/// on. What it started apart from itself does not count. A program that did not start leaves `none` in both.
+/// [end_process] ended. Every call sets both members. Both stay `none` if the program did not start, if Windows gave no
+/// job or did not start it in one (it runs all the same), or if the wait for its end failed. One member stays `none` if
+/// the query of the job for it failed, and the peak also if it was 0: a process holds memory from its start, so 0 says
+/// that Windows counted none.
+///
+/// What the program started and left running counts with what it had used when the program ended, and runs on. A child
+/// that breaks away from the job (`CREATE_BREAKAWAY_FROM_JOB`) runs on uncounted, and so does what it starts.
 export fn run_program_costed(path: ptr, arguments: [u8], to: u64, started: ptr, cost: &Cost) -> u32? {
   cost = Cost()
   if to != 0 and SetHandleInformation(handle = ptr(to), mask = handle_flag_inherit, flags = handle_flag_inherit) == 0 {
