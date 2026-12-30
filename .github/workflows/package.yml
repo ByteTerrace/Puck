@@ -1,24 +1,14 @@
 name: Package puckc
 
-# Makes the files of a release of `puckc` and tries them, and publishes nothing. check.yml calls it for each push to
-# `vnext`, so a release has been tried before anybody wants one, and release.yml for a tag.
-#
-# A release is what these jobs hand on as `release`:
-#
-#   puckc-release.txt          the list: each file with whom it is for, its path, its SHA-256 and its size
-#                              (tools/release/compilerreleases.puck has its form, spec/release.md §1 its manners)
-#   puckc-154-linux-x64.tar    the files for `all` and for that system, in one folder `puckc-154`
-#   puckc-154-win-x64.tar
-#
-# All of it comes out of Git at one commit. The compilers are the seed of that commit, which `seed` below makes anew from
-# the sources of the same commit on both systems.
+# Both pushes and tags exercise the exact files that release.yml would publish.
+# The seed jobs prove the committed bytes independently of the checkout-free trials.
 
 on:
   workflow_call:
     inputs:
       landing:
         default: ""
-        description: The number of the landing that the commit has to be. Without it the last one that the history names.
+        description: The validated tag number, or empty to try the latest seed in this branch.
         type: string
 
 permissions: {}
@@ -29,7 +19,7 @@ defaults:
 
 jobs:
   seed:
-    name: Make the seed anew (${{ matrix.system }})
+    name: ${{ matrix.system }} / Reproduce both seeds
     permissions:
       contents: read
     runs-on: ${{ matrix.system == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
@@ -57,7 +47,7 @@ jobs:
     timeout-minutes: 30
 
   pack:
-    name: Pack
+    name: Pack both archives and the VS Code extension
     outputs:
       landing: ${{ steps.landing.outputs.landing }}
     permissions:
@@ -70,56 +60,44 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - env:
+      - name: Identify the seed
+        env:
           ASKED: ${{ inputs.landing }}
         id: landing
-        name: Say which landing this is
         run: |
-          shopt -s nocasematch
-          if [ -n "$ASKED" ]; then
-            [[ "$ASKED" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::'$ASKED' is no number of a landing"; exit 1; }
-            git merge-base --is-ancestor HEAD origin/vnext || { echo '::error::This commit is not on vnext'; exit 1; }
-            subject=$(git log -1 --format=%s)
-            [[ "$subject" =~ (^|[^a-z])landing\ $ASKED([^0-9]|$) ]] || {
-              echo "::error::The subject of this commit does not name landing $ASKED: $subject"
-              exit 1
-            }
-            landing=$ASKED
-          else
-            landing=
-            while read -r subject; do
-              if [[ "$subject" =~ landing\ ([1-9][0-9]*) ]]; then landing=${BASH_REMATCH[1]}; break; fi
-            done < <(git log --format=%s)
-          fi
-          [ -n "$landing" ]
-          echo "landing=$landing" >> "$GITHUB_OUTPUT"
-      - name: Link the program that writes and checks the list
+          subject=$(git log -1 --format=%s -- bootstrap/seed/puckc)
+          [[ $subject =~ ^Rebuild\ the\ seed\ for\ landing\ ([1-9][0-9]{0,8})$ ]] || {
+            echo '::error::The last seed commit does not name a landing'
+            exit 1
+          }
+          number=${BASH_REMATCH[1]}
+          [[ -z $ASKED || $ASKED == "$number" ]]
+          echo "landing=$number" >> "$GITHUB_OUTPUT"
+      - name: Link the list checker for both systems
         run: |
           mkdir -p out/tools
-          ./bootstrap/seed/puckc link tools/release --platform linux --out-file out/tools/puckc-release --cache-at out/cache > link.txt || { cat link.txt; exit 1; }
-          ./bootstrap/seed/puckc link tools/release --platform windows --out-file out/tools/puckc-release.exe --cache-at out/cache > link.txt || { cat link.txt; exit 1; }
-          cp -R worlds/cells out/tools/cells
-          cp -R tools/outside out/tools/outside
-      # `src/compiler`, `src/puckc` and `tests/twins` are there for `puckc ask` and `puckc page`, which read the sources of
-      # the whole engine wherever they find `src/node`.
-      - env:
-          LANDING: ${{ steps.landing.outputs.landing }}
-        name: Take the files out of Git and pack them
+          ./bootstrap/seed/puckc link tools/release --platform linux --out-file out/tools/puckc-release --cache-at out/cache
+          ./bootstrap/seed/puckc link tools/release --platform windows --out-file out/tools/puckc-release.exe --cache-at out/cache
+          cp -R worlds/cells tools/outside tools/release/try.sh out/tools/
+      - name: Set up Node for the editor
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+      - name: Build the extension with the seeds and library of this commit
+        working-directory: editors/vscode
         run: |
-          mkdir -p out/tree/{all,linux-x64,win-x64} out/release
-          git archive HEAD -- LICENSE.md ACKNOWLEDGMENTS.md src explain spec/lang.md spec/arithmetic.md tests/twins | tar --extract --directory out/tree/all
-          git archive HEAD:bootstrap/seed -- puckc | tar --extract --directory out/tree/linux-x64
-          git archive HEAD:bootstrap/seed -- puckc.exe | tar --extract --directory out/tree/win-x64
-          out/tools/puckc-release write vnext "$LANDING" out/tree out/release/puckc-release.txt | tee -a "$GITHUB_STEP_SUMMARY"
-          for platform in linux-x64 win-x64; do
-            mkdir -p "out/stage/$platform/puckc-$LANDING"
-            cp -R out/tree/all/. "out/tree/$platform/." "out/stage/$platform/puckc-$LANDING"
-            # The same commit gives the same bytes: no clock, no user and no order of a disk is in the file.
-            tar --create --file "out/release/puckc-$LANDING-$platform.tar" --format=ustar --sort=name \
-              --mtime="@$(git show --no-patch --format=%ct HEAD)" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
-              --directory "out/stage/$platform" "puckc-$LANDING"
-          done
-          (cd out/release && sha256sum -- *) | tee -a "$GITHUB_STEP_SUMMARY"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run server
+          npm run package
+          unzip -tq puck.vsix
+          unzip -p puck.vsix extension/server/linux-x64/puckc | cmp - ../../bootstrap/seed/puckc
+          unzip -p puck.vsix extension/server/win32-x64/puckc.exe | cmp - ../../bootstrap/seed/puckc.exe
+          unzip -p puck.vsix extension/server/src/std/text/texts.puck | cmp - ../../src/std/text/texts.puck
+          unzip -p puck.vsix extension/dist/extension.js > ../bundle.js
+          test -s ../bundle.js
+      - name: Pack the release and list its digests
+        run: bash tools/release/pack.sh "${{ steps.landing.outputs.landing }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Hand on the release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -133,12 +111,12 @@ jobs:
           if-no-files-found: error
           name: trial
           path: out/tools
-          retention-days: 14
+          retention-days: 3
     timeout-minutes: 15
 
   # On a machine without a checkout, as somebody has it who downloads a release.
   try:
-    name: Try it without a checkout (${{ matrix.system }})
+    name: ${{ matrix.system }} / Install without a checkout
     needs: pack
     permissions: {}
     runs-on: ${{ matrix.system == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
@@ -155,30 +133,9 @@ jobs:
           path: trial
       - env:
           LANDING: ${{ needs.pack.outputs.landing }}
-          PLATFORM: ${{ matrix.system == 'windows' && 'win-x64' || 'linux-x64' }}
-          SUFFIX: ${{ matrix.system == 'windows' && '.exe' || '' }}
           SYSTEM: ${{ matrix.system }}
-          TAR: ${{ matrix.system == 'windows' && '/c/Windows/System32/tar.exe' || 'tar' }}
-        name: Unpack it, hold it against its list and work with it
-        run: |
-          chmod +x "trial/puckc-release$SUFFIX"
-          mkdir installed work
-          "$TAR" -xf "release/puckc-$LANDING-$PLATFORM.tar" -C installed
-          "trial/puckc-release$SUFFIX" check release/puckc-release.txt "$PLATFORM" "installed/puckc-$LANDING"
-          puckc="$PWD/installed/puckc-$LANDING/puckc$SUFFIX"
-          cp -R trial/cells trial/outside work
-          cd work
-          try() { echo "::group::puckc $*"; "$puckc" "$@"; echo '::endgroup::'; }
-          try link outside/turned.puck --platform "$SYSTEM" --out-file "turned$SUFFIX"
-          printf 'one\ntwo\n' > lines.txt
-          "./turned$SUFFIX" lines.txt turned.txt
-          printf 'two\none\n' | cmp - turned.txt
-          try check cells
-          try run cells --headless --ticks 60
-          try ask Lists.push_all
-          try explain T011
-          # Nothing that it installed has changed, but for what it made beside it.
-          [ ! -e "../installed/puckc-$LANDING/out" ] || echo '::warning::puckc writes into the folder that it is installed in'
+        name: Verify the downloads, unpack and use the compiler
+        run: bash trial/try.sh "$LANDING" "$SYSTEM"
     strategy:
       fail-fast: false
       matrix:
