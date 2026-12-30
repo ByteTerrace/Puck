@@ -1428,9 +1428,7 @@ positional fn ratio_of_words(
   short.by = ratio.by.meet(full)
   let has_room = not short.over.is_empty() and not short.by.is_empty() and room_for(short, all) != none
   if not is_near or not has_room { return far_ratio(&l, ratio, x, y, all) }
-  let zero = l.zero(Pir.single(kind = .u64))
-  let more = l.both(.bits_or, .proved, past_word(&l, x), if ratio.is_number then zero else past_word(&l, y))
-  let row = l.put(Pir.Step(op = .branch, answers = .mostly), stack([l.both(.equal, .proved, more, zero)]))
+  let row = l.put(Pir.Step(op = .branch, answers = .mostly), stack([are_one_word(&l, ratio, x, y)]))
   let outer = l.region
   let first = l.c.region(row)
   let other = l.c.region(row)
@@ -1439,15 +1437,30 @@ positional fn ratio_of_words(
     own.other = other
   }
   l.region = first
-  short.x = proved(&l, l.narrowed(x, half_type), short.over)
-  if not ratio.is_number { short.y = claimed(&l, l.narrowed(y, half_type), short.by, true) }
-  let _ = l.put(Pir.Step(op = .yield), stack([short_ratio(&l, short, all)]))
+  let _ = l.put(Pir.Step(op = .yield), stack([word_ratio(&l, short, x, y, all)]))
   l.region = other
   let _ = l.put(Pir.Step(op = .yield), stack([far_ratio(&l, ratio, x, y, all)]))
   l.region = outer
   let made = l.fresh(half_type)
   l.c.set_gives(row, stack([made]))
   return made
+}
+
+// A truth of the program: each of the numbers of [ratio], in the words [x] and [y], is what its lowest word says. A
+// quotient by a number has no [y] to ask.
+positional fn are_one_word(l: &Lowered.Lowered, ratio: Ratio, x: [u32], y: [u32]) -> u32 {
+  let zero = l.zero(Pir.single(kind = .u64))
+  let more = l.both(.bits_or, .proved, past_word(&l, x), if ratio.is_number then zero else past_word(&l, y))
+  return l.both(.equal, .proved, more, zero)
+}
+
+// The quotient [short] of the lowest words of [x] and [y], where [are_one_word] holds. [short] says of its two numbers
+// only what one word holds.
+positional fn word_ratio(l: &Lowered.Lowered, short: Ratio, x: [u32], y: [u32], all: Bounds.Range) -> u32 {
+  var own = short
+  own.x = proved(&l, l.narrowed(x, half_type), short.over)
+  if not short.is_number { own.y = claimed(&l, l.narrowed(y, half_type), short.by, true) }
+  return short_ratio(&l, own, all)
 }
 
 // The same of one that there is [room_for].

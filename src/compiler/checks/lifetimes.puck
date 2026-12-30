@@ -1000,6 +1000,11 @@ positional fn outdate(l: &Lifetimes, was: u32, from: [u32], count: u32) {
     l.room.push(&l.desk, older)
   }
   if made != empty {
+    // The old name has grown with what the other had, under the names that that has now.
+    for n in 0..size(&l, made) {
+      let before = abode(&l, member(&l, made, n))
+      related(&l, noted(&l, to + n), in_place(&l, before.kin, made, to), in_place(&l, before.elders, made, to))
+    }
     instead(&l, &l.now, made, to)
     if l.now.pick != nowhere { instead(&l, &l.before, made, to) }
     for at in from {
@@ -1014,19 +1019,20 @@ positional fn outdate(l: &Lifetimes, was: u32, from: [u32], count: u32) {
 // that it is what those before the last one gave.
 const of_before: u64 = 1
 
-// The memory that stands for all that calls gave where they give [k], which is [one], but for the last time.
+// The memory that stands for all that calls gave where they give [k], which is [one], but for the last time. What it
+// grew with is for [outdate] to say, once all that the call outdates has its name.
 positional fn earlier(l: &Lifetimes, k: u32, one: Abodes.Abode) -> u32 {
   var of = one
   of.way = one.way | of_before
+  of.kin = empty
+  of.elders = empty
   let made = memory(&l, of)
   let had = abode(&l, made)
   let source = both(&l, had.source, one.source)
   let lies = both(&l, had.lies, one.lies)
-  let kin = both(&l, had.kin, one.kin)
   if let row = &l.g.all.used()[made] {
     row.source = source
     row.lies = lies
-    row.kin = kin
     row.ender = one.ender
   }
   l.now.made = SetPools.with(&l.sets, l.now.made, made)
@@ -3103,13 +3109,22 @@ positional fn say_took(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sha
     is_known = true
   }
   if not is_known { say(&l, .takes, what, Summaries.Entry(rest = Summaries.outside | over)) }
-  // Of two that grew from each other one is said beside the other, as whoever ends one ends both.
+  // Of two of which one grew from the other, that one is said to have grown from the other, as whoever ends one ends
+  // both: over any number of steps, so that one between them that nobody keeps does not part them. A block that was
+  // said before this one says nothing of it, so what grew from this one is said here, the other way round.
   for m in 0..size(&l, base.kin) {
     let other = member(&l, base.kin, m)
+    if other == k { continue }
+    let is_elder = has(&l, base.elders, other)
     if base_of(&l, other).kind == .room {
-      if has(&l, done, other) { say(&l, .grows, what, site_of(&l, other, 0)) }
-    } else if let of = entry_of(&l, other) {
-      say(&l, .grows, what, Summaries.but(of, of.rest | Summaries.present))
+      if not has(&l, done, other) { continue }
+      if is_elder {
+        say(&l, .grows, what, site_of(&l, other, 0))
+      } else {
+        say(&l, .grows, site_of(&l, other, 0), what)
+      }
+    } else if is_elder {
+      if let of = entry_of(&l, other) { say(&l, .grows, what, Summaries.but(of, of.rest | Summaries.present)) }
     }
   }
 }
@@ -3253,7 +3268,7 @@ positional fn tells_all(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
   }
 }
 
-// What grew from a block of [of] or what that grew from.
+// What grew from a block of [of] or what that grew from, over any number of steps ([grown_of]).
 positional fn kin(l: &Lifetimes, of: u32) -> u32 {
   var made = empty
   for n in 0..size(&l, of) { made = both(&l, made, base_of(&l, member(&l, of, n)).kin) }
@@ -3721,8 +3736,8 @@ positional fn take_room(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
       let base = abode(&l, member(&l, had, m)).base
       if can_grow(&l, base) { earlier = SetPools.with(&l.sets, earlier, base) }
     }
+    grown_of(&l, own, SetPools.without(&l.sets, earlier, mine))
     earlier = SetPools.without(&l.sets, both(&l, earlier, kin(&l, earlier)), mine)
-    grown_together(&l, own, earlier)
     let before = both(&l, l.now.dead, l.now.asked)
     let had_ended = l.now.ended
     let views = SetPools.without(&l.sets, both(&l, had, earlier), mine)
@@ -3758,16 +3773,47 @@ positional fn can_grow(l: &Lifetimes, base: u32) -> bool {
   return base != outer and not one.is_sum and (one.kind == .room or one.kind == .found or one.kind == .place)
 }
 
-// Notes of the memory [k] and each of [others] that one grew from the other.
-positional fn grown_together(l: &Lifetimes, k: u32, others: u32) {
-  grown_from(&l, k, others)
-  for m in 0..size(&l, others) { grown_from(&l, member(&l, others, m), SetPools.one(k)) }
+// Notes that the memory [k] grew from each of [others], and so from all that those grew from. A block that grew where
+// it lay is the one that it grew from, over any number of steps: whoever gives back `c` of `b = grow(a)` and
+// `c = grow(b)` ends `a`, and whoever gives back `a` ends `c`. So each block has all that it grew from and all that
+// grew from it ([Abodes.Abode.kin]), and what grows from [k] later has all of this at once.
+//
+// Two that only meet in a third one have nothing to do with each other: of `one = if first then v else w`, grown, the
+// new block has both, and giving back `v` ends it and not `w`. To put all that meet into one class would end, at each
+// cut, every list of a struct of which one function grew one without saying which.
+positional fn grown_of(l: &Lifetimes, k: u32, others: u32) {
+  var elders = others
+  for m in 0..size(&l, others) { elders = both(&l, elders, abode(&l, member(&l, others, m)).elders) }
+  elders = SetPools.without(&l.sets, elders, SetPools.one(k))
+  if elders == empty { return }
+  let own = abode(&l, k)
+  let younger = SetPools.with(&l.sets, SetPools.without(&l.sets, own.kin, own.elders), k)
+  for m in 0..size(&l, younger) { related(&l, member(&l, younger, m), elders, elders) }
 }
 
-// Notes that the memory [k] grew from [of], or that from it.
-positional fn grown_from(l: &Lifetimes, k: u32, of: u32) {
-  let kin = both(&l, abode(&l, k).kin, of)
-  if let row = &l.g.all.used()[k] { row.kin = kin }
+// Notes of the memory [k] that it has to do with each of [kin] by growing, of which it grew from [elders], and of each
+// of those the same of [k]. Nothing is added that follows from it over more steps: [grown_of] does that.
+positional fn related(l: &Lifetimes, k: u32, kin: u32, elders: u32) {
+  let mine = SetPools.one(k)
+  let own = abode(&l, k)
+  let all = SetPools.without(&l.sets, both(&l, own.kin, both(&l, kin, elders)), mine)
+  let before = SetPools.without(&l.sets, both(&l, own.elders, elders), mine)
+  if let row = &l.g.all.used()[k] {
+    row.kin = all
+    row.elders = before
+  }
+  for m in 0..size(&l, kin) {
+    let other = member(&l, kin, m)
+    if other == k { continue }
+    let one = abode(&l, other)
+    let its = both(&l, one.kin, mine)
+    // What [k] did not grow from grew from it.
+    let grew = if has(&l, elders, other) then one.elders else both(&l, one.elders, mine)
+    if let row = &l.g.all.used()[other] {
+      row.kin = its
+      row.elders = grew
+    }
+  }
 }
 
 // ---- Calls
@@ -4089,7 +4135,7 @@ positional fn grows(
       let base = abode(&l, member(&l, from, n)).base
       if base != own and can_grow(&l, base) { others = SetPools.with(&l.sets, others, base) }
     }
-    grown_together(&l, own, others)
+    grown_of(&l, own, others)
   }
 }
 
@@ -5839,7 +5885,8 @@ positional fn hands_on(l: &Lifetimes, types: &Types.Table, step: Core.Step, firs
 }
 
 // The memory that is as old as [k] once the turn of [loop] is over that made it: that of an earlier turn. What a loop
-// in that made in its last turn but one, and what it made in its last, are both that.
+// in that made in its last turn but one, and what it made in its last, are both that. What it grew with is for
+// [next_turn] to say, once all of the turn has its age.
 positional fn aged(l: &Lifetimes, k: u32, loop: u32) -> u32 {
   let one = abode(&l, k)
   let base = abode(&l, one.base)
@@ -5848,15 +5895,14 @@ positional fn aged(l: &Lifetimes, k: u32, loop: u32) -> u32 {
   of.source = empty
   of.lies = empty
   of.kin = empty
+  of.elders = empty
   let aged_one = memory(&l, of)
   let had = abode(&l, aged_one)
   let source = both(&l, had.source, base.source)
   let lies = both(&l, had.lies, base.lies)
-  let kin = both(&l, had.kin, base.kin)
   if let row = &l.g.all.used()[aged_one] {
     row.source = source
     row.lies = lies
-    row.kin = kin
     // Where only one of an earlier turn was given back, it is that which says where.
     if base.ender != 0 { row.ender = base.ender }
   }
@@ -6068,6 +6114,14 @@ positional fn next_turn(
     }
     let there = aged(&l, k, first)
     note(&l, to + k, there)
+  }
+  // Blocks of one turn that grew from each other did so under their new names too: what is carried on leads to those,
+  // and a cut of one of them ends the other. The next turn makes its own under the old names.
+  for k in 1..max(count, 1) {
+    let there = noted(&l, to + k)
+    if there == 0 or abode(&l, k).base != k { continue }
+    let before = abode(&l, k)
+    related(&l, abode(&l, there).base, renamed(&l, before.kin, to, count), renamed(&l, before.elders, to, count))
   }
   let made = l.desk.count
   own_all(&l)

@@ -1,0 +1,205 @@
+// A block that grew from a block that grew from a first one can lie where the first did, over any number of steps and
+// however many functions they went through: a cut or a release of the last one ends the first.
+module Kin
+import Memory
+
+struct Holds { block: &[u32] = [] }
+
+fn longer(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; length(block) + 8], &from, block) else { return none }
+  return made
+}
+
+fn wider(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; length(block) + 1], &from, block) else { return none }
+  return made
+}
+
+fn cut(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; 8], &from, block) else { return none }
+  return made
+}
+
+fn drop(block: &[u32], from: &Memory.Source) { let _ = resize([u32; 0], &from, block) }
+
+fn twice_grown(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  drop(block = v2, from = &from)
+  return v0[24]  // says E019
+}
+
+fn grown_by_two_functions(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = wider(block = v1, from = &from) else { return 1000 }
+  let v3 = cut(block = v2, from = &from) else { return 1000 }
+  return v3[0] else v0[24]  // says E019
+}
+
+fn grown_here_and_then_behind_a_function(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = resize([u32; 33], &from, v0) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  drop(block = v2, from = &from)
+  return v0[24]  // says E019
+}
+
+fn cut_here(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  let v3 = longer(block = v2, from = &from) else { return 1000 }
+  let _ = resize([u32; 8], &from, v3)
+  return v0[24]  // says E019
+}
+
+fn in_a_member(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let h = stack(Holds)
+  h.block = v0
+  h.block = longer(block = h.block, from = &from) else { return 1000 }
+  h.block = longer(block = h.block, from = &from) else { return 1000 }
+  drop(block = h.block, from = &from)
+  return v0[24]  // says E019
+}
+
+fn through_a_part(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let part = v0[0..25]
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  drop(block = v2, from = &from)
+  return part[24]  // says E019
+}
+
+fn grows_and_drops(block: &[u32], from: &Memory.Source) {
+  let v1 = longer(block = block, from = &from) else { return }
+  let v2 = longer(block = v1, from = &from) else { return }
+  drop(block = v2, from = &from)
+}
+
+fn all_in_a_function(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  grows_and_drops(block = v0, from = &from)
+  return v0[24]  // says E019
+}
+
+// The block in the middle is one that nobody keeps.
+fn twice(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let one = longer(block = block, from = &from) else { return none }
+  let two = longer(block = one, from = &from) else { return none }
+  return two
+}
+
+fn after_a_function_that_grows_twice(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v2 = twice(block = v0, from = &from) else { return 1000 }
+  let v3 = resize([u32; 8], &from, v2) else { return 1000 }
+  if v3[0] != 0 { return 1 }
+  return v0[24]  // says E019
+}
+
+fn twice_and_keeps(block: &[u32], from: &Memory.Source, keep: &Holds) -> &[u32]? {
+  let one = longer(block = block, from = &from) else { return none }
+  keep.block = one
+  let two = longer(block = one, from = &from) else { return none }
+  return two
+}
+
+fn after_a_function_that_keeps_the_middle(from: &Memory.Source) -> u32 {
+  let h = stack(Holds)
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v2 = twice_and_keeps(block = v0, from = &from, keep = &h) else { return 1000 }
+  drop(block = v2, from = &from)
+  return v0[24]  // says E019
+}
+
+// What a turn carries on grew from each other under the names that they have in the next one too.
+fn cut_of_the_first_of_the_turn_before(from: &Memory.Source) -> u32 {
+  let p = alloc([u32; 25], &from) else { return 1000 }
+  let q = alloc([u32; 25], &from) else { return 1000 }
+  var a = p
+  var b = q
+  for n in 0..3 {
+    if n == 2 {
+      drop(block = a, from = &from)
+      return b[0] else 0  // says E019
+    }
+    let x = alloc([u32; 25], &from) else { return 1000 }
+    let y = longer(block = x, from = &from) else { return 1000 }
+    a = x
+    b = y
+  }
+  return 0
+}
+
+fn cut_of_the_last_of_the_turn_before(from: &Memory.Source) -> u32 {
+  let p = alloc([u32; 25], &from) else { return 1000 }
+  let q = alloc([u32; 25], &from) else { return 1000 }
+  var a = p
+  var b = q
+  for n in 0..3 {
+    if n == 2 {
+      drop(block = b, from = &from)
+      return a[0]  // says E019
+    }
+    let x = alloc([u32; 25], &from) else { return 1000 }
+    let y = longer(block = x, from = &from) else { return 1000 }
+    a = x
+    b = y
+  }
+  return 0
+}
+
+fn cut_of_one_from_before_the_loop(from: &Memory.Source) -> u32 {
+  let p = alloc([u32; 25], &from) else { return 1000 }
+  var b = alloc([u32; 25], &from) else { return 1000 }
+  for n in 0..3 {
+    if n == 2 {
+      drop(block = p, from = &from)
+      return b[0] else 0  // says E019
+    }
+    let y = longer(block = p, from = &from) else { return 1000 }
+    b = y
+  }
+  return 0
+}
+
+// What releases may do so on one way only.
+fn cut_if(block: &[u32], n: u32, from: &Memory.Source) -> &[u32]? {
+  if n == 0 { return block }
+  return cut(block = block, from = &from)
+}
+
+fn cut_on_one_way(from: &Memory.Source, n: u32) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let v2 = longer(block = v1, from = &from) else { return 1000 }
+  let v3 = cut_if(block = v2, n = n, from = &from) else { return 1000 }
+  return v0[24]  // says E019
+}
+
+fn grows_and_releases(block: &[u32], from: &Memory.Source) {
+  let more = resize([u32; length(block) + 4], &from, block) else { return }
+  drop(block = more, from = &from)
+}
+
+fn released_by_one_that_grows_first(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  grows_and_releases(block = v1, from = &from)
+  return v0[24]  // says E019
+}
+
+fn same(block: &[u32]) -> &[u32] { return block }
+
+fn handed_on_between_two_growths(from: &Memory.Source) -> u32 {
+  let v0 = alloc([u32; 25], &from) else { return 1000 }
+  let v1 = longer(block = v0, from = &from) else { return 1000 }
+  let given = same(block = v1)
+  let v2 = longer(block = given, from = &from) else { return 1000 }
+  drop(block = v2, from = &from)
+  return v0[24]  // says E019
+}
