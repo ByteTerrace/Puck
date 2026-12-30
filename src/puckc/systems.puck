@@ -170,7 +170,7 @@ positional struct Whole { word: [u8] files: [u8] }
 const wholes: [Whole; Program] = [
   puckc = (
     "puckc",
-    "tests/looktrials tests/stagetrials tests/waytrials src/host/map.puck src/host/pkm.puck src/host/plan.puck src/host/pool.puck src/host/team.puck"
+    "tests/looktrials tests/stagetrials tests/texttrials tests/waytrials src/host/map.puck src/host/pkm.puck src/host/plan.puck src/host/pool.puck src/host/team.puck"
   ),
   channel = (
     "channel",
