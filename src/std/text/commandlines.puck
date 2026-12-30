@@ -241,6 +241,13 @@ positional fn option_at(command: Command, shared: [Option], s: u32 in 0..most_op
   return shared[sat(u64(s) - length(command.options))] else Option()
 }
 
+/// Returns the option [name] as [command] declares it, or else as [shared] does, or `none` if neither has it. So who
+/// has only the name of an option learns its kind, and with that how many words behind it are its own ([arity]).
+export positional fn option_named(command: Command, shared: [Option], name: [u8]) -> Option? {
+  let s = slot_of(command, shared, name) else { return none }
+  return option_at(command, shared, s)
+}
+
 /// Returns how many words behind its name belong to [option], at most where its value may be left out.
 export positional fn arity(option: Option) -> u32 in 0..=1 { return if option.kind == .toggle then 0 else 1 }
 
@@ -490,14 +497,16 @@ export positional fn times_given(parsed: &Parsed, option: Option) -> u32 {
 /// Returns whether [option] is there.
 export positional fn given(parsed: &Parsed, option: Option) -> bool { return times_given(&parsed, option) > 0 }
 
-/// Returns the value of the [nth] time, from 0, that [option] stands in [parsed], or `none`. That of a [Kind.toggle] is
-/// empty, and so is one that was left out.
+/// Returns the value of the [nth] time, from 0, that [option] stands in [parsed], or `none` if it does not stand so
+/// often or the command does not declare it. That of a [Kind.toggle] is empty, and so is one that was left out.
+///
+/// Like all that asks by an option, it goes by the name of [option] alone: what the option is, the command says.
 export positional fn nth_value(parsed: &Parsed, option: Option, nth: u32) -> [u8]? {
   let s = slot_of(parsed.command, parsed.shared, option.name) else { return none }
   if nth >= parsed.times[s] { return none }
   var at: u64 = parsed.begins[s]
   for _ in 0..nth { at = parsed.follows[at] else { return none } }
-  if option.kind == .toggle { return "" }
+  if option_at(parsed.command, parsed.shared, s).kind == .toggle { return "" }
   let behind = at + 1
   let word = parsed.words[behind] else { return "" }
   if (parsed.roles[behind] else .unread) != .value { return "" }
@@ -507,22 +516,39 @@ export positional fn nth_value(parsed: &Parsed, option: Option, nth: u32) -> [u8
 /// Returns the value of [option], or `none` if it is not there.
 export positional fn value(parsed: &Parsed, option: Option) -> [u8]? { return nth_value(&parsed, option, 0) }
 
-/// Returns the number of a [Kind.number]: the one given, or else the [Option.usual] that the command declares for it.
-/// It is `none` without both, and for an option of another kind.
+/// Returns the number of a [Kind.number]: the first one given, or else the [Option.usual] that the command declares for
+/// it. It is `none` without both, and for an option that the command declares as another kind.
 export positional fn number(parsed: &Parsed, option: Option) -> u64? {
-  let s = slot_of(parsed.command, parsed.shared, option.name) else { return none }
-  let declared = option_at(parsed.command, parsed.shared, s)
+  let declared = option_named(parsed.command, parsed.shared, option.name) else { return none }
   if declared.kind != .number { return none }
-  if parsed.times[s] == 0 { return declared.usual }
-  let word = value(&parsed, option) else { return none }
+  if times_given(&parsed, declared) == 0 { return declared.usual }
+  return nth_number(&parsed, declared, 0)
+}
+
+/// Returns the number of the [nth] time, from 0, that a [Kind.number] stands in [parsed], or `none` if it does not
+/// stand so often or is of another kind. The [Option.usual] is not among them: [number] gives it.
+export positional fn nth_number(parsed: &Parsed, option: Option, nth: u32) -> u64? {
+  let declared = option_named(parsed.command, parsed.shared, option.name) else { return none }
+  if declared.kind != .number { return none }
+  let word = nth_value(&parsed, declared, nth) else { return none }
   return Texts.parse_u64(text = word)
 }
 
-/// Returns which of the words of a [Kind.choice] was given, from 0 as [Option.value] has them, or `none`.
-export positional fn choice(parsed: &Parsed, option: Option) -> u32? {
-  if option.kind != .choice { return none }
-  let word = value(&parsed, option) else { return none }
-  let left = stack(Texts.Cursor(rest = option.value))
+/// Returns which of the words of a [Kind.choice] was given, from 0 as the [Option.value] of the command has them: that
+/// of the first time. It is `none` without one, and for an option of another kind.
+export positional fn choice(parsed: &Parsed, option: Option) -> u32? { return nth_choice(&parsed, option, 0) }
+
+/// As [choice] for the [nth] time, from 0, that [option] stands in [parsed], or `none` if it does not stand so often.
+export positional fn nth_choice(parsed: &Parsed, option: Option, nth: u32) -> u32? {
+  let declared = option_named(parsed.command, parsed.shared, option.name) else { return none }
+  if declared.kind != .choice { return none }
+  let word = nth_value(&parsed, declared, nth) else { return none }
+  return place_among(declared.value, word)
+}
+
+// Returns which of the words of [values], which have a `|` between them, [word] is, from 0, or `none`.
+positional fn place_among(values: [u8], word: [u8]) -> u32? {
+  let left = stack(Texts.Cursor(rest = values))
   var n: u32 = 0
   while left.rest != "" bound greatest(u32) {
     if left.read_part('|') == word { return n }
@@ -531,17 +557,25 @@ export positional fn choice(parsed: &Parsed, option: Option) -> u32? {
   return none
 }
 
-/// Returns the number of a [Kind.hex], or `none` if it is not there or is more than a `u128` holds.
-export positional fn hex_number(parsed: &Parsed, option: Option) -> u128? {
-  if option.kind != .hex { return none }
-  let word = value(&parsed, option) else { return none }
+/// Returns the number of a [Kind.hex]: that of the first time. It is `none` without one, for an option of another kind,
+/// and for digits that are more than a `u128` holds: a command that takes more than 32 of them reads them with [value].
+export positional fn hex_number(parsed: &Parsed, option: Option) -> u128? { return nth_hex_number(&parsed, option, 0) }
+
+/// As [hex_number] for the [nth] time, from 0, that [option] stands in [parsed], or `none` if it does not stand so
+/// often.
+export positional fn nth_hex_number(parsed: &Parsed, option: Option, nth: u32) -> u128? {
+  let declared = option_named(parsed.command, parsed.shared, option.name) else { return none }
+  if declared.kind != .hex { return none }
+  let word = nth_value(&parsed, declared, nth) else { return none }
   return Texts.parse_hexadecimal(text = word)
 }
 
-/// Gives the halves of the [nth] value, from 0, of a [Kind.pair] or a [Kind.assignment] in [to], or returns `false`.
+/// Gives the halves of the [nth] value, from 0, of a [Kind.pair] or a [Kind.assignment] in [to]. It returns `false` and
+/// leaves [to] as it is if [option] does not stand so often or is of another kind.
 export positional fn nth_pair(parsed: &Parsed, option: Option, nth: u32, to: &Pair) -> bool {
-  if option.kind != .pair and option.kind != .assignment { return false }
-  let word = nth_value(&parsed, option, nth) else { return false }
+  let declared = option_named(parsed.command, parsed.shared, option.name) else { return false }
+  if declared.kind != .pair and declared.kind != .assignment { return false }
+  let word = nth_value(&parsed, declared, nth) else { return false }
   let cut = first_position(for c in word where c == '=') else { return false }
   to = Pair(name = word[0..cut], value = word[cut + 1..])
   return true
@@ -929,6 +963,55 @@ fn reads_types() -> bool {
         and given(&to, trial_loud)
         and number(&to, trial_loud) == none
   })
+}
+
+// Whoever asks may have the name of an option and nothing else of it: each accessor goes by what the command declares.
+fn reads_by_name() -> bool {
+  let words: [[u8]] = ["a", "--platform", "web", "--seed", "0fA9", "--data", "x=1", "--times", "7", "--loud"]
+  return tried(words = words, does = (to, why, outcome) {
+    let pair = stack(Pair)
+    let has_pair = nth_pair(&to, Option(name = trial_data.name), 0, &pair)
+    outcome == .read
+        and (choice(&to, Option(name = trial_platform.name)) else 9) == 2
+        and (hex_number(&to, Option(name = trial_seed.name)) else 0) == 0x0FA9
+        and (number(&to, Option(name = trial_times.name)) else 0) == 7
+        and (value(&to, Option(name = trial_times.name)) else "") == "7"
+        and (value(&to, Option(name = trial_loud.name, kind = .text)) else "?") == ""
+        and has_pair
+        and pair.value == "1"
+        and choice(&to, Option(name = "--absent", value = "a|b", kind = .choice)) == none
+  })
+}
+
+// Each kind of value may stand more than once, and each time of it is asked for.
+fn reads_many() -> bool {
+  let n = stack(Option(name = "--n", value = "<n>", kind = .number, usual = 5, multiple = true))
+  let c = stack(Option(name = "--c", value = "a|b|c", kind = .choice, multiple = true))
+  let h = stack(Option(name = "--h", value = "<hex>", kind = .hex, high = 2, multiple = true))
+  let command = stack(Command(options = [n, c, h]))
+  let to = stack(Parsed)
+  let why = stack(Problem)
+  if parse(command, [], [], &to, &why) != .read { return false }
+  if (number(&to, n) else 0) != 5 or nth_number(&to, n, 0) != none or choice(&to, c) != none { return false }
+  let words: [[u8]] = ["--n", "1", "--c", "c", "--h", "a", "--n", "2", "--c", "b", "--h", "1f"]
+  if parse(command, [], words, &to, &why) != .read { return false }
+  if (number(&to, n) else 0) != 1 or (nth_number(&to, n, 1) else 0) != 2 or nth_number(&to, n, 2) != none {
+    return false
+  }
+  if (choice(&to, c) else 9) != 2 or (nth_choice(&to, c, 1) else 9) != 1 or nth_choice(&to, c, 2) != none {
+    return false
+  }
+  if (hex_number(&to, h) else 0) != 10 or (nth_hex_number(&to, h, 1) else 0) != 31 { return false }
+  if nth_hex_number(&to, h, 2) != none or nth_number(&to, c, 0) != none or nth_choice(&to, h, 0) != none {
+    return false
+  }
+  let found = option_named(command, [], "--c") else { return false }
+  return found.kind == .choice and arity(found) == 1 and option_named(command, [], "--x") == none
+}
+
+example {
+  reads_by_name()
+  reads_many()
 }
 
 // A value that reads as an option of one dash is no second time of that option.
