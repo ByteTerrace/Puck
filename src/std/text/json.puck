@@ -63,8 +63,8 @@ export fn read_next(r: &Reader, to: &T) -> bool where T in data { }
 
 /// Writes [value], of any type that is data, behind what [w] holds. Returns `false` if something in it has no form in
 /// JSON, such as a text that is no UTF-8, or a [Value] that [put_value] does not take. Whether all of it fits is what
-/// [written] says. The names of a list of [Entry] are not compared: two entries with one name are both written, and a
-/// reader refuses that text unless it allows repeated names.
+/// [written] says. It returns `false` too for a list of [Entry] with one name twice (`repeated`), since a reader
+/// refuses that text. To find one, the names are sorted ([are_all_apart]).
 export fn write(w: &Writer, value: T) -> bool where T in data { }
 
 /// Writes [value] in the canonical form of RFC 8785: without blanks, with the names of each object in order, and with
@@ -2999,6 +2999,44 @@ workload(n: u32 in 1..=20, seed: u64) {
   let keys = stack([u64; 20])
   for i in 0..n { keys[i] = hash(i, seed) }
   next_in_order(stack([u32; 40]), n, 0, 0, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+}
+
+// Does that by holding each against each, for what has no room to be sorted.
+positional fn are_apart_in_pairs(count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+  for i in 1..count bound Views.most {
+    for k in 0..i bound Views.most { if not is_before(a = k, b = i) and not is_before(a = i, b = k) { return false } }
+  }
+  return true
+}
+
+example {
+  let keys: [u64] = [3, 1, 2, 1]
+  for n in stack([0u64, 1, 2, 3]) { are_apart_in_pairs(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) }) }
+  not are_apart_in_pairs(4, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+}
+
+/// Returns whether no two of [count] things are alike by [is_before], which says of the places `a` and `b` whether that
+/// of `a` comes first. Up to [most_sorted] of them are sorted, in the frame, which takes n log n comparisons for n of
+/// them. Of more, each is held against each.
+export positional fn are_all_apart(count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+  if count > 1 and count <= most_sorted {
+    let order = stack([u32; 2 * min(count, most_sorted)])
+    return next_in_order(order, count, 0, 0, is_before) != none
+  }
+  return are_apart_in_pairs(count, is_before)
+}
+
+example {
+  let keys = stack([u64; 2049])
+  for i in 0..2049 { keys[i] = 2049 - u64(i) }
+  for n in stack([0u64, 1, 2, 3, 2048]) {
+    are_all_apart(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  }
+  keys[1] = keys[0]
+  are_all_apart(1, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  for n in stack([2u64, 3, 2048, 2049]) {
+    not are_all_apart(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  }
 }
 
 // Sorts [places] by [is_before] with [room]. It stands by itself so that the memory check judges [next_in_order] whole,

@@ -246,9 +246,11 @@ target and in a constant, and costs what the same code by hand does.
 
 A `Json.Value` is written with its bytes, after a check: a reader that allows nothing has to take them. A remark, a comma
 behind the last element, half of a surrogate pair or a name twice makes `write` return `false` with the fault of such a
-reader, also where the reader that the value came from allowed it. The check is a pass over the value. The names of a list
-of entries are not compared by `write`, so two entries with one name are written, and a reader refuses that text unless it
-allows repeated names. `write_canonical` refuses them.
+reader, also where the reader that the value came from allowed it. The check is a pass over the value.
+
+Two entries with one name in a list of entries are a fault (`repeated`), since a reader refuses that text. To find them
+`write` sorts the names of each such list in the frame, which takes n log n comparisons up to `Json.most_sorted` names.
+Of more, it holds each against each.
 
 The same value gives the same bytes on every machine and target.
 
