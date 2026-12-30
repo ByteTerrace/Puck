@@ -521,8 +521,7 @@ fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
   return true
 }
 
-// For two views of one length. The shipped compiler calls this by name where it makes `==` of views, and one made of
-// these sources calls [equals]: so it stays apart from [equals] until the seed is made anew.
+// For two views of one length, which [equals] has asked.
 fn equal(a: [u8], b: [u8]) -> bool where length(a) == length(b) {
   let n = length(a)
   // Loads from opposite ends may overlap, avoiding a tail loop.
