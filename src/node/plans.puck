@@ -865,7 +865,7 @@ export fn dress(p: &Plan) -> Refusals.Why {
   let exports = p.exports
   for k in 0u32..offers_count {
     let name = offer_name(Offer(k) else .over)
-    let nth = first_position(for one in exports where Views.equal(a = one.key, b = name)) else {
+    let nth = first_position(for one in exports where Views.equals(a = one.key, b = name)) else {
       p.offers[k] = none
       continue
     }

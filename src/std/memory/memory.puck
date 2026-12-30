@@ -50,7 +50,9 @@ export const aligned: u64 = 16
 /// A source pairs two allocator functions with the context they share. `alloc` and `resize` call them by address using
 /// the Puck calling convention. Both return an address that is a multiple of [aligned], or `null` on failure. The
 /// compiler finds the members by position, so their order is fixed.
-export struct Source {
+///
+/// The addresses in a source say nothing about the contents of its allocations.
+export struct Source without == {
   /// The allocation function takes [of] and a byte count and returns the address of a zeroed block. A request for zero
   /// bytes also returns a nonzero address if it succeeds.
   take: ptr

@@ -184,7 +184,7 @@ struct Value { at: u32 count: u32 }
 ///     if not p.read(spelling = "ca[rt]", from = &arena.source) { log(p.message(stack([u8; 128]))) }
 ///
 /// Its memory is from the source that [read] was given, and holds as long as that.
-export struct Pattern {
+export struct Pattern without == {
   allows: PatternSyntax.Allows = .none    /// What is taken beside the syntax. Set it before [read].
   /// How many states the machine may have, at most [PatternTerms.most_states]. Set it before [read]. A table takes four
   /// bytes for each state and each letter that the pattern tells apart.

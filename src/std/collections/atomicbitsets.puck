@@ -21,7 +21,7 @@
 /// combine two sets, separately for each membership word they write. There is no publication for a skipped word.
 ///
 /// A scan reads one word after the other and works on numbers that others add or remove meanwhile, so its answer need
-/// not have been true at any one moment. That applies to [is_empty], [count], [equal], [intersects], [is_subset],
+/// not have been true at any one moment. That applies to [is_empty], [count], [equals], [intersects], [is_subset],
 /// [intersection_count], the searches and the range queries. A change of many numbers, such as [add_range],
 /// [union_with] or [clear], goes word by word. Other threads can see half of it. Each word changes in one step, so what
 /// they do to its other numbers stays. Synchronize separately if you need one picture of the whole set.
@@ -31,7 +31,7 @@
 /// numbers. Bit `k` of the summary means that word `k` has had a member at some time. A walk skips the words that never
 /// had one: [each], [first], [next], [first_from], [is_empty] and [clear] do. [first_from], and [first], [next] and
 /// [is_empty] with it, read the word that they start in without asking. A set bit promises no member, because the word
-/// can have become empty again. Sets with the same members can therefore have different summaries. Use [equal] to
+/// can have become empty again. Sets with the same members can therefore have different summaries. Use [equals] to
 /// compare them. [Set] has no `==`, `!=` or `hash`.
 ///
 /// The bit is set by a step of its own, behind the one that puts the member into its word. A walk finds every member
@@ -522,7 +522,7 @@ workload(number: u32 in 0..usual, at: u32 in 0..usual / 2, count: u32 in 0..=usu
 // ---- Two sets
 
 /// Returns whether a scan finds the same members in both sets. It ignores the summaries.
-export fn equal(a: &Set(N), b: &Set(N)) -> bool where N in 1..=most {
+export fn equals(a: &Set(N), b: &Set(N)) -> bool where N in 1..=most {
   for at in 0..words_of(N) { if word(of = &a, at = at) != word(of = &b, at = at) { return false } }
   return true
 }
@@ -532,7 +532,7 @@ workload(seed: u64) {
   let b = stack(Set(usual))
   draw(to = &a, seed = seed)
   draw(to = &b, seed = seed)
-  equal(a = &a, b = &b)
+  equals(a = &a, b = &b)
 }
 
 /// Returns whether a scan finds a member that both sets have.
@@ -724,9 +724,9 @@ example {
   let set = stack(Set(4096))
   set.add(70) and set.add(4095)
   let empty = stack(Set(4096))
-  not set.equal(&empty)
+  not set.equals(&empty)
   set.clear()
-  set.words != empty.words and set.equal(&empty)
+  set.words != empty.words and set.equals(&empty)
   set.is_empty() and set.first() == none and set.last() == none and set.count() == 0
   set.add(71) and set.add(3000)
   set.first() == 71 and set.next(71) == 3000 and set.next(3000) == none
@@ -893,7 +893,7 @@ fn agrees(
       and is_same(set.first(), same.first())
       and is_same(set.last(), same.last())
       and is_same(set.first_absent(), same.first_absent())
-      and set.equal(&other) == same.equal(beside)
+      and set.equals(&other) == same.equals(beside)
       and set.intersects(&other) == same.intersects(beside)
       and set.is_subset(&other) == same.is_subset(beside)
       and set.intersection_count(&other) == same.intersection_count(beside)

@@ -1263,7 +1263,7 @@ const largest: u32 = {
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
   Unequal fixed lengths give `R011`. The compiler may call
-  `Views.equal` from std for this, so that module has to be among its inputs even without an import.
+  `Views.equals` from std for this, so that module has to be among its inputs even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
   can differ in length across rows. Such a list can be [another

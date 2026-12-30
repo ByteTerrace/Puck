@@ -14,7 +14,7 @@ struct Box { item: T } where T in any
 enum Result { empty some(Keys.Key) }
 positional struct Pair { key: Keys.Key value: u32 }
 
-// says T011 "Key" "equal" "members"
+// says T011 "Key" "equals" "members"
 fn direct(a: Keys.Key, b: Keys.Key) -> bool { return a == b }
 // says T011 "Key"
 fn refs(a: &Keys.Key, b: &Keys.Key) -> bool { return a != b }

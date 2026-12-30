@@ -30,8 +30,8 @@ const spoken_bytes: u32 = 64
 /// The name of a text in an [Interner]. A missing name is `none` of `Name?`.
 export id Name: u32 with IdRanges, IdSets
 
-/// A table of interned texts in the order of their names.
-export struct Interner {
+/// A table of interned texts in the order of their names. Compare tables with [equals].
+export struct Interner without == {
   /// The texts in the order of their names, borrowed or copied. Leave their contents and order unchanged.
   texts: Lists.List([u8])
   /// Maps text hashes to candidate positions in [texts]. Maintain both fields through the table's functions.
@@ -43,6 +43,41 @@ export fn count(of: &Interner) -> u32 { return of.texts.count }
 
 /// Returns whether the table holds no text.
 export fn is_empty(of: &Interner) -> bool { return of.texts.count == 0 }
+
+/// Returns whether both tables hold the same texts in the same order, whatever their capacities or seeds.
+export fn equals(a: &Interner, b: &Interner) -> bool {
+  let left = a.texts.used()
+  let right = b.texts.used()
+  return length(left) == length(right) and all(for i in 0..length(left) { left[i] == right[i] })
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let a = stack(Interner)
+  let b = stack(Interner)
+  a.index.seed = 1
+  b.index.seed = 77
+  b.reserve(least = 32, from = &arena.source)
+  a.equals(&b) and b.equals(&a)
+  // Different capacities, seeds, growth and borrowed versus copied bytes.
+  let buf = stack([u8; 5])
+  Views.copy_items(to = &buf, from = "width")
+  a.intern("width", &arena.source) != none and a.intern("height", &arena.source) != none
+  b.intern_copy(buf, &arena.source) != none and b.intern_copy("height", &arena.source) != none
+  buf[0] = 'x'
+  a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
+  // One more text or a different last text breaks equality.
+  b.intern("depth", &arena.source) != none and not a.equals(&b) and not b.equals(&a)
+  a.intern("other", &arena.source) != none and not a.equals(&b) and not b.equals(&a)
+  // Unused slots left behind by [clear] do not affect equality; insertion order does because names differ.
+  a.clear()
+  b.clear()
+  a.equals(&b)
+  a.intern("a", &arena.source) != none and a.intern("b", &arena.source) != none
+  b.intern("b", &arena.source) != none and b.intern("a", &arena.source) != none
+  not a.equals(&b)
+}
 
 /// Returns the texts in the order of their names, as a read-only view. Take it anew after any change to the table.
 export fn used(of: &Interner) -> [[u8]] { return of.texts.used() }

@@ -222,7 +222,7 @@ export struct Row {
 export const most_deep: u32 = Pir.most_nested
 
 /// The reason neither equality nor hashing is defined for a value containing the named struct.
-export const no_equality: [u8] = "`{a}` declares `without ==`\nhelp: Call its module's `equal` if it has one, otherwise compare members. Hash only the members used for equality."
+export const no_equality: [u8] = "`{a}` declares `without ==`\nhelp: Call its module's `equals` if it has one, otherwise compare members. Hash only the members used for equality."
 
 /// The bytes of a type of which there can be no value.
 export const too_large: u32 = greatest(u32)

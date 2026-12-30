@@ -405,7 +405,7 @@ positional fn resolved(t: &Worker, k: &Known, one: Version, own: u32, link: Weav
     }
     relied {
       return if link.number == Weaving.folds_word then relied(&t, &k, Relied.hashes, "fold_word")
-          else if link.number == Weaving.equal_bytes then relied(&t, &k, Relied.views, "equal")
+          else if link.number == Weaving.equal_bytes then relied(&t, &k, Relied.views, "equals")
           else relied(&t, &k, Relied.views, "equal_secret")
     }
     text { return ConstantTables.text_table(&t.tables, &t.o, link.number) }

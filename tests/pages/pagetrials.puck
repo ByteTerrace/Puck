@@ -67,7 +67,7 @@ fn sets(a: &[u64], b: [u64]) -> u32 {
   h = wrap(h * 3 + (BitWords.next_absent(of = a, after = 70) else 5))
   h = wrap(h * 3 + (if BitWords.intersects(a = a, b = b) then 1 else 0))
   h = wrap(h * 3 + (if BitWords.is_subset(a = b, of = a) then 1 else 0))
-  h = wrap(h * 3 + (if BitWords.equal(a = a, b = b) then 1 else 0))
+  h = wrap(h * 3 + (if BitWords.equals(a = a, b = b) then 1 else 0))
   h = wrap(h * 3 + BitWords.count_range(of = a, at = 3, count = greatest(u32)))
   h = wrap(h * 3 + (if BitWords.intersects_range(of = a, at = 130, count = greatest(u32)) then 1 else 0))
   // All of the numbers that it has a bit for, less the first few and the last few.

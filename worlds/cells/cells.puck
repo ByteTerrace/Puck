@@ -254,7 +254,7 @@ fn arrange(s: &State, r: &Drill.Report) -> u32 {
     keys[i] = Morton.encode2(cell = (i32(p.x >> 28), i32(p.y >> 28))) & 255
     ids[i] = i
   }
-  Sorts.sort_by_key(keys = keys, ids = ids, scratch = stack([u64; n]), scratch_ids = spare)
+  Sorts.sort_pairs(keys = keys, ids = ids, scratch = stack([u64; n]), scratch_ids = spare)
   for k in 0..257 { s.starts[k] = 0 }
   for i in 0..n {
     s.order[i] = u16(ids[i] & 16383)

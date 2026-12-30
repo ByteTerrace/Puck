@@ -29,7 +29,7 @@ const priced = 16
 const scratch = 8 * priced
 
 /// Storage for a sequence of immutable integers. Start with a writable buffer, as in `Pool(words = buffer)`.
-export struct Pool {
+export struct Pool without == {
   /// Backing storage. Releasing words leaves their contents intact.
   words: &[u64]
   /// The number of words in use.

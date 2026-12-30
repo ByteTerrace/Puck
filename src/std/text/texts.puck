@@ -1343,7 +1343,7 @@ example {
 ///
 /// A piece may be a part of what the writer holds. Where it reaches past [used], into the place that it is written to,
 /// it is written as if byte after byte.
-export struct Writer {
+export struct Writer without == {
   /// The room. No writer says that it holds more than that.
   to: &[u8]
   /// How many bytes stand in it. To leave a gap or go back, set it, as the bytes in [to] can be changed.

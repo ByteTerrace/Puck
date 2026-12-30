@@ -19,7 +19,7 @@ const most_bytes: u64 = 1 << 40
 export struct Piece { at: u64 = 0 bytes: u64 = 0 used: u64 = 0 is_free: bool = false }
 
 /// The stretch from [start] to [end], a multiple of [step] each.
-export struct Space { rows: &[Piece] count: u32 = 0 start: u64 end: u64 }
+export struct Space without == { rows: &[Piece] count: u32 = 0 start: u64 end: u64 }
 
 /// Where a piece lies, and how many of its first bytes somebody had before.
 export struct Taken { at: u64 = 0 used: u64 = 0 }

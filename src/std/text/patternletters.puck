@@ -38,7 +38,7 @@ export positional struct Range { low: u32 high: u32 }
 
 /// A set of characters that is being put together, in room of the caller. Its ranges stand in order, and no two of them
 /// touch or lie over each other, so the room holds what the set is, however it was said.
-export struct Draft {
+export struct Draft without == {
   ranges: &[Range] = []
   count: u32 = 0       /// How many of [ranges] are used.
   is_full: bool = false   /// Whether a range did not fit. Then the set lacks it.
@@ -271,6 +271,35 @@ positional fn put_range(to: &[Range], at: u64, value: Range) -> bool {
   return true
 }
 
+/// Returns whether both drafts hold the same characters. Check [Draft.is_full] separately for additions that failed. A
+/// count past the end of either buffer gives `false`.
+export fn equals(a: Draft, b: Draft) -> bool {
+  let left = a.ranges[0..a.count] else { return false }
+  let right = b.ranges[0..b.count] else { return false }
+  return left == right
+}
+
+example {
+  let a = stack(Draft(ranges = stack([Range; 2])))
+  let b = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &b, low = 20, high = 22)
+  clear(draft = &b)
+  a.equals(b)
+  add(to = &a, low = 1, high = 2)
+  add(to = &b, low = 9, high = 9)
+  add(to = &b, low = 2, high = 2)
+  add(to = &b, low = 1, high = 1)
+  not a.equals(b) and not b.equals(a)
+  add(to = &a, low = 9, high = 9)
+  a.equals(b) and b.equals(a)
+  add(to = &a, low = 15, high = 15)
+  a.is_full and a.equals(b)
+  add(to = &b, low = 10, high = 10)
+  not a.equals(b) and not b.equals(a)
+  let short = Draft(count = 1)
+  not short.equals(short)
+}
+
 /// Returns whether [draft] holds the character [c].
 export fn contains(draft: Draft, c: u32) -> bool {
   var low: u32 = 0
@@ -330,7 +359,7 @@ export fn size_of(draft: Draft) -> u32 {
 }
 
 /// The sets that a pattern names, each once.
-export struct Pool {
+export struct Pool without == {
   ranges: &[Range] = []        /// The ranges of all sets, one behind the other.
   used: u32 = 0
   sets: &[Spans.Span] = []     /// Where each set lies in [ranges].
@@ -368,12 +397,8 @@ positional fn ranges_hash(ranges: [Range], count: u32, seed: u64) -> u64 {
 // Whether the set numbered [number] in [pool] has the ranges of [draft].
 positional fn same_set(pool: &Pool, draft: Draft, number: u32) -> bool {
   let span = pool.sets[number] else { return false }
-  if span.count != draft.count { return false }
-  return all(for k in 0..draft.count {
-    let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
-    let want = draft.ranges[k] else Range(2, 0)
-    have.low == want.low and have.high == want.high
-  })
+  let ranges = span.writable_view(pool.ranges) else { return false }
+  return draft.equals(Draft(ranges = ranges, count = span.count))
 }
 
 /// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there already keeps its
@@ -428,7 +453,7 @@ example {
 const ascii = 128
 
 /// The letters of a pattern: the runs of characters that it cannot tell apart, and the letter of each.
-export struct Alphabet {
+export struct Alphabet without == {
   starts: &[u32] = []      /// The first character of each run, in order. The first is 0.
   of_run: &[u8] = []       /// The letter of each run.
   runs: u32 = 0
