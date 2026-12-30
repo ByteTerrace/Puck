@@ -1221,7 +1221,7 @@ by length and contents, as on its own. Ordered vector comparisons need
 
 Write `struct S without == { ... }` when comparing all members makes no sense.
 Then `==`, `!=` and `hash` refuse an `S` or a value containing one (`T011`).
-Use the module's `equal` if it has one, otherwise compare the members that matter.
+Use the module's comparison function, such as `IdSets.equals`, or compare the members that matter.
 
 Constant tables accept nested lists, fixed-length byte strings and
 comprehensions. In a typed constant a block yields the last expression
@@ -1368,14 +1368,14 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 
 ### Ids
 
-A row of a table is named by an id: a number that the checker keeps apart from every number and from the ids of every
-other table. A module declares each such type:
+An id names a row. The checker keeps its type apart from plain numbers and every other id type.
+A module declares each such type:
 
 ```puck
 module Values
 
-/// Names one value. A table makes them.
-export id Value: u32 with Tables
+/// Names a row in an id list.
+export id Value: u32 with IdLists, IdRanges, IdSets
 
 export struct Step { gives: Value? takes: Value? }
 ```
@@ -1388,8 +1388,11 @@ module and those behind `with` make an id from a number:
 |---|---|
 | `Value.named(number = n)` | `Value?`: the id with that number, `none` for 0 and above the greatest |
 
-Every other module gets ids from a table, which makes them as rows are pushed, and gives them to a table. What every
-module can do with them:
+[IdLists](../src/std/collections/idlists.puck) makes ids on push and when reading text.
+[IdRanges](../src/std/collections/idranges.puck) and [IdSets](../src/std/collections/idsets.puck) make them when
+walking consecutive ids or set members. [IdMaps](../src/std/collections/idmaps.puck) uses ids it receives, so it
+needs no place behind `with`. A dot call looks up the function in the module declaring the receiver's type.
+What every module can do with an id:
 
 | Form | Meaning |
 |---|---|

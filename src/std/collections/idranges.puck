@@ -1,0 +1,56 @@
+/// Consecutive ids from a single push of many rows or a walk over a whole list. A range keeps only the first id and the
+/// count. Use `IdLists.IdList` to keep the rows and `IdSets.IdSet` for a selection with gaps. Include `IdRanges` behind
+/// `with` so [get] and [each] can make ids.
+module IdRanges
+
+/// Consecutive ids as returned by `IdLists.push_all` and `IdLists.ids`. The range starts empty when zero-initialized.
+export struct IdRange {
+  /// The first id, or `none` in an empty range.
+  start: I?
+  /// How many ids the range has.
+  count: u32 = 0
+} where I in id
+
+id Point: u32
+
+/// Returns the id at zero-based position [at]. Returns `none` when [at] reaches [IdRange.count], the range has no first
+/// id or the number would exceed the id type's limit.
+export fn get(of: IdRange(I), at: u32) -> I? where I in id {
+  if at >= of.count { return none }
+  let first = of.start else { return none }
+  let number: u32 = u32(first.number) + at else { return none }
+  return I.named(number = number)
+}
+
+workload(n: u32 in 100..=40000, pick: u32) {
+  get(of = IdRange(start = Point.named(number = 1), count = n), at = pick % n)
+}
+
+/// Calls [do] in increasing id order until [get] gives `none`.
+export fn each(of: IdRange(I), do: fn(id: I)) where I in id {
+  for at in 0..of.count {
+    let one = of.get(at) else { break }
+    do(id = one)
+  }
+}
+
+workload(n: u32 in 100..=40000) {
+  var met: u32 = 0
+  each(of = IdRange(start = Point.named(number = 1), count = n), do = (_) { wrap(met += 1) })
+}
+
+/// Returns whether [IdRange.count] is zero.
+export fn is_empty(of: IdRange(I)) -> bool where I in id { return of.count == 0 }
+
+example {
+  let bare = stack(IdRange(Point))
+  bare.is_empty() and bare.count == 0 and bare.get(0) == none
+  var met: u32 = 0
+  each(of = IdRange(start = Point.named(number = 5), count = 3), do = (one) {
+    if Point.named(number = wrap(5 + met)) == one { wrap(met += 1) }
+  })
+  met == 3
+  // A number and a position that have no sum.
+  let far = IdRange(start = Point.named(number = greatest(u32)), count = 2)
+  far.get(0) == Point.named(number = greatest(u32)) and far.get(1) == none
+}

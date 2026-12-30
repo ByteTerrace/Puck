@@ -3,32 +3,33 @@
 /// zeroed as one block. `--code` shows both.
 // puckc check prints "All checks passed"
 // A source is called through `r11`, also where the function that asks it was taken into its caller.
-// puckc ask Tables.push --code lacks "call r11"
-// puckc ask Tables.push --code prints "call Tables.push_grown"
+// puckc ask IdLists.push --code lacks "call r11"
+// puckc ask IdLists.push --code prints "call IdLists.push_grown"
 // Whether the rows had room is asked by the jumps of the comparisons alone, with no truth value in a register.
-// puckc ask Tables.push --code lacks "setb"
-// puckc ask Tables.cover_set --code lacks "call r11"
-// puckc ask Tables.cover_set --code lacks "mov qword ptr [{..} + 8*{..}], 0"
+// puckc ask IdLists.push --code lacks "setb"
+// puckc ask IdSets.cover --code lacks "call r11"
+// puckc ask IdSets.cover --code lacks "mov qword ptr [{..} + 8*{..}], 0"
 // puckc ask Growable.extend_zeroed --code prints "call wide erase"
 module RoomyTables
 import Arenas
+import IdLists
+import IdSets
 import Memory
-import Tables
 
-id Entry: u32 with Tables
+id Entry: u32 with IdLists, IdRanges, IdSets
 
-fn covered(set: &Tables.IdSet(Entry), table: &Tables.Table(Entry, u32), from: &Memory.Source) -> bool {
+fn covered(set: &IdSets.IdSet(Entry), table: &IdLists.IdList(Entry, u32), from: &Memory.Source) -> bool {
   let last = table.newest else { return false }
-  return set.cover_set(last = last, from = &from) and set.add(last) == true
+  return set.cover(last = last, from = &from) and set.add(last) == true
 }
 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let table = stack(Tables.Table(Entry, u32))
+  let table = stack(IdLists.IdList(Entry, u32))
   let first = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
   let second = match table.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
   table.get(first) == 7 and table.get(second) == 8
-  let set = stack(Tables.IdSet(Entry))
+  let set = stack(IdSets.IdSet(Entry))
   covered(set = &set, table = &table, from = &arena.source) and set.contains(second) and not set.contains(first)
 }

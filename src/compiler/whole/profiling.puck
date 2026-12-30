@@ -23,6 +23,7 @@ import Excerpts
 import JsonRooms
 import Lists
 import Making
+import IdMaps
 import Interners
 import Os
 import Performing
@@ -32,7 +33,6 @@ import Shell
 import Stores
 import Supplies
 import Systems
-import Tables
 import Texts
 import Usage
 import Worldmaking
@@ -755,7 +755,7 @@ positional fn called(w: &Work, i: u32) -> Called {
 // How often something was met. [order] is the `rank` of its name in [Tally.names].
 struct Count { order: u64 = 0 name: [u8] = "" count: u64 = 0 }
 
-struct Tally { names: Interners.Interner counts: Tables.Beside(Interners.Name, u64) }
+struct Tally { names: Interners.Interner counts: IdMaps.IdMap(Interners.Name, u64) }
 
 positional fn add(t: &Tally, room: &Supplies.Supply, name: [u8], count: u64) {
   let own = t.names.intern(name, &room.from) else {
@@ -763,7 +763,7 @@ positional fn add(t: &Tally, room: &Supplies.Supply, name: [u8], count: u64) {
     return
   }
   if not room.grow((from) { t.counts.cover(last = own, from = &from) }) { return }
-  let _ = t.counts.set_beside(id = own, item = sat((t.counts.get_beside(own) else 0) + count))
+  let _ = t.counts.set(id = own, item = sat((t.counts.get(own) else 0) + count))
 }
 
 // All that was met, the most first.
@@ -771,9 +771,9 @@ positional fn ranked(t: &Tally, room: &Supplies.Supply) -> [Count] {
   let all: &[Count] = room.zeros(t.names.count())
   let met = t.names.ids()
   for k in 0..length(all) {
-    let own = met.get_run(u32(k)) else { break }
+    let own = met.get(u32(k)) else { break }
     let name = t.names.text(own) else { break }
-    all[k] = Count(order = rank(own), name = name, count = t.counts.get_beside(own) else 0)
+    all[k] = Count(order = rank(own), name = name, count = t.counts.get(own) else 0)
   }
   room.sort(items = &all, less = (a, b) { if a.count != b.count { a.count > b.count } else { a.order < b.order } })
   return all

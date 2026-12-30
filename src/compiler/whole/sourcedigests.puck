@@ -18,6 +18,8 @@
 raw module SourceDigests
 import Arenas
 import Grammar
+import IdMaps
+import IdSets
 import Interners
 import Lists
 import Memory
@@ -25,7 +27,6 @@ import Referents
 import Sha256
 import SourceNames
 import Supplies
-import Tables
 import Texts
 import Views
 import Words
@@ -92,12 +93,12 @@ export struct Noted { name: Interners.Name? }
 /// A way through the source. It is for one digest.
 export struct Walk {
   room: Supplies.Supply
-  modules: Tables.Beside(Interners.Name, Module)  // By the names of the modules,
-  known: Tables.Beside(Interners.Name, Known)     // and what is known of each.
+  modules: IdMaps.IdMap(Interners.Name, Module)  // By the names of the modules,
+  known: IdMaps.IdMap(Interners.Name, Known)     // and what is known of each.
   read: SourceNames.Reading
   items: Lists.List(Item)
   // By name 1 + the first item that has it, and so on by [Item.next].
-  first: Tables.Beside(Interners.Name, u32)
+  first: IdMaps.IdMap(Interners.Name, u32)
   waiting: Lists.List(u32)    // The items that were met, with those once more of which more counts now.
   homes: Lists.List(Noted)    // The modules that declare a type which was met.
   instances: Lists.List(Instance)
@@ -105,10 +106,10 @@ export struct Walk {
   edges: Lists.List(Edge)
   kept: Lists.List(Kept)
   // The names that arguments have in calls of which nobody knows here what they call.
-  unmet: Tables.IdSet(Interners.Name)
+  unmet: IdSets.IdSet(Interners.Name)
   behind: Lists.List(Noted)   // The names behind a dot that call what nobody noted.
   // The names in the item at hand that stand for no variable and no item.
-  strays: Tables.IdSet(Interners.Name)
+  strays: IdSets.IdSet(Interners.Name)
   met: u32                    // How many items have a number,
   numbered: u32               // and how many modules.
   part: Lists.List(u8)        // What is written of the item at hand.
@@ -134,7 +135,7 @@ export positional fn add(w: &Walk, one: Module) {
     return
   }
   if w.module_at(own).tree != 0 { return }
-  let _ = w.modules.set_beside(id = own, item = one)
+  let _ = w.modules.set(id = own, item = one)
 }
 
 positional fn intern(w: &Walk, text: [u8]) -> Interners.Name? { return w.read.intern(text, &w.room) }
@@ -148,30 +149,30 @@ positional fn text_of(w: &Walk, name: Interners.Name?) -> [u8] {
 
 positional fn module_at(w: &Walk, module: Interners.Name?) -> Module {
   let own = module else { return Module() }
-  return w.modules.get_beside(own) else Module()
+  return w.modules.get(own) else Module()
 }
 
 // What [known] has of the module [module].
-positional fn known_at(known: &Tables.Beside(Interners.Name, Known), module: Interners.Name?) -> Known {
+positional fn known_at(known: &IdMaps.IdMap(Interners.Name, Known), module: Interners.Name?) -> Known {
   let own = module else { return Known() }
-  return known.get_beside(own) else Known()
+  return known.get(own) else Known()
 }
 
 // 1 + the first item that has the name [name], or 0.
 positional fn first_at(w: &Walk, name: Interners.Name?) -> u32 {
   let own = name else { return 0 }
-  return w.first.get_beside(own) else 0
+  return w.first.get(own) else 0
 }
 
 // Puts [name] into [to], which takes memory from [room].
-positional fn note_name(to: &Tables.IdSet(Interners.Name), name: Interners.Name?, room: &Supplies.Supply) {
+positional fn note_name(to: &IdSets.IdSet(Interners.Name), name: Interners.Name?, room: &Supplies.Supply) {
   let own = name else { return }
-  if not room.grow((from) { to.cover_set(last = own, from = &from) }) { return }
+  if not room.grow((from) { to.cover(last = own, from = &from) }) { return }
   let _ = to.add(own)
 }
 
 // Whether [noted] has [name].
-positional fn is_noted(noted: &Tables.IdSet(Interners.Name), name: Interners.Name?) -> bool {
+positional fn is_noted(noted: &IdSets.IdSet(Interners.Name), name: Interners.Name?) -> bool {
   let own = name else { return false }
   return noted.contains(own)
 }
@@ -202,7 +203,7 @@ positional fn counts(kind: Grammar.SyntaxKind) -> bool {
 // Has the items of a module be known by their names.
 positional fn list(w: &Walk, module: Interners.Name?) {
   let of = module else { return }
-  let row = w.known.row_beside(of) else { return }
+  let row = w.known.row(of) else { return }
   let own = &row[0] else { return }
   if own.is_listed { return }
   own.is_listed = true
@@ -226,9 +227,9 @@ positional fn list(w: &Walk, module: Interners.Name?) {
     at = all.pop() else { break }
     let name = w.intern(tree.titled(at)) else { break }
     if not w.room.grow((from) { w.first.cover(last = name, from = &from) }) { break }
-    let next = w.first.get_beside(name) else 0
+    let next = w.first.get(name) else 0
     let made = w.room.put(&w.items, Item(module = module, node = at, name = name, next = next))
-    let _ = w.first.set_beside(id = name, item = wrap(made + 1))
+    let _ = w.first.set(id = name, item = wrap(made + 1))
   }
 }
 
@@ -308,7 +309,7 @@ positional fn meet_spoken(w: &Walk, module: Interners.Name?, text: [u8]) -> u32 
 // Notes that a value can have a type of the module.
 positional fn settle_in(w: &Walk, module: Interners.Name?) {
   let of = module else { return }
-  let row = w.known.row_beside(of) else { return }
+  let row = w.known.row(of) else { return }
   let own = &row[0] else { return }
   if not own.is_home { w.room.push(&w.homes, Noted(name = module)) }
   own.is_home = true
@@ -438,7 +439,7 @@ positional fn put_text(w: &Walk, sign: Sign, text: [u8]) {
 // The number that the module [module] has in the digest, which it gets where it is named first.
 positional fn known_as(w: &Walk, module: Interners.Name?) -> u32 {
   let of = module else { return 0 }
-  let row = w.known.row_beside(of) else { return 0 }
+  let row = w.known.row(of) else { return 0 }
   let own = &row[0] else { return 0 }
   if own.number == 0 {
     wrap(w.numbered += 1)
@@ -763,7 +764,7 @@ positional fn put_words(w: &Walk, k: u32) {
   w.put_number(w.known_as(one.module))
   w.room.push(&w.part, u8(one.extent))
   w.read.read(&tree, one.node, &w.room)
-  w.strays.clear_set()
+  w.strays.clear()
   let end = w.end_of(&tree, one)
   let first = tree.node(one.node).first
   var at = if tree.is_exported(one.node) then sat(first + 1) else first

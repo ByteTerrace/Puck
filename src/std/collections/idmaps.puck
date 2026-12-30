@@ -1,0 +1,195 @@
+/// One extra value for every covered id of an [IdLists.IdList]. Call [follow] after pushing rows to give each new id a
+/// zeroed value. For membership alone use `IdSets.IdSet`. For sparse or unrelated keys use `Maps.Map` for values or
+/// `Sets.Set` for membership. A [Lists.List] takes positions starting at zero.
+module IdMaps
+import Arenas
+import Growable
+import IdLists
+import IdRanges
+import Lists
+import Memory
+
+id Key: u32 with IdLists, IdRanges
+const most_keys: u32 = 40000
+
+/// A value of type `T` for each id through [covered]. A new map covers no ids. Use [follow] to cover the ids of a list
+/// and [equals] to compare maps by their values.
+export struct IdMap without == {
+  // As in [IdLists.IdList], the row of an id lies at its number.
+  rows: Lists.List(T)
+  /// The last id that has a row here, or `none` if none has.
+  covered: I?
+} where I in id, T in any
+
+/// Ensures that [of] has a row for each id up to [last], returning `false` without changes if [from] cannot grow it.
+/// New rows are zero bytes. It never has fewer rows afterwards: [follow] does that.
+export fn cover(of: &IdMap(I, T), last: I, from: &Memory.Source) -> bool where I in id, T in zeroed {
+  let end = u64(last.number) + 1
+  if end <= of.rows.count { return true }
+  if not Growable.extend_zeroed(of = &of.rows, count = end, from = &from) { return false }
+  of.covered = last
+  return true
+}
+
+/// Makes [of] cover exactly the ids of [list], zeroing new rows and dropping rows past the last id. Returns `false`
+/// without changes if [from] cannot grow the map. Call [clear] when you clear the list. Once the list reuses an id,
+/// [follow] cannot tell that it names a different row.
+export fn follow(
+  of: &IdMap(I, T),
+  list: &IdLists.IdList(I, U),
+  from: &Memory.Source,
+) -> bool where I in id, T in zeroed, U in any {
+  let last = list.newest else {
+    of.clear()
+    return true
+  }
+  let end = u64(last.number) + 1
+  if end < of.rows.count {
+    of.rows.truncate(end)
+    of.covered = last
+    return true
+  }
+  return of.cover(last = last, from = &from)
+}
+
+/// Returns the row beside [id] by value, or `none` if [of] does not cover it.
+export fn get(of: &IdMap(I, T), id: I) -> T? where I in id, T in any {
+  return of.rows.used()[id.number] else none
+}
+
+// Reads beside a table in a loop.
+workload(held: u32 in 100..=most_keys) {
+  let beside = stack(IdMap(Key, u32))
+  beside.rows = Lists.List(memory = stack([u32; most_keys + 1]))
+  let bare = stack(Memory.Source)
+  let last = Key.named(number = held) else { return }
+  cover(of = &beside, last = last, from = &bare)
+  var total: u32 = 0
+  IdRanges.IdRange(start = Key.named(number = 1), count = held).each(do = (one) {
+    total = wrap(total + (beside.get(one) else 0))
+  })
+  beside.set(id = last, item = total)
+  get(of = &beside, id = last)
+}
+
+/// Returns a writable view of the one row beside [id], or `none` if [of] does not cover it. Take it anew after [follow]
+/// or [cover].
+export fn row(of: &IdMap(I, T), id: I) -> &[T]? where I in id, T in any {
+  let at = u64(id.number)
+  return of.rows.used()[at..at + 1] else none
+}
+
+/// Replaces the row beside [id] with [item], returning `false` without changes if [of] does not cover it.
+export fn set(of: &IdMap(I, T), id: I, item: T) -> bool where I in id, T in any {
+  let all = of.rows.used()
+  all[id.number] = item else { return false }
+  return true
+}
+
+/// Returns how many ids [of] covers.
+export fn count(of: &IdMap(I, T)) -> u32 where I in id, T in any { return sat(of.rows.count - 1) }
+
+/// Returns whether the map covers no ids. An id with a zeroed value still counts.
+export fn is_empty(of: &IdMap(I, T)) -> bool where I in id, T in any { return of.covered == none }
+
+/// Returns whether both maps cover the same ids and give the same value for each.
+export fn equals(a: &IdMap(I, T), b: &IdMap(I, T)) -> bool where I in id, T in any {
+  let left = a.rows.used()
+  let right = b.rows.used()
+  return length(left) == length(right) and all(for i in 1..length(left) { left[i] == right[i] })
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let a = stack(IdMap(Key, u32))
+  let b = stack(IdMap(Key, u32))
+  let id = Key.named(number = 2) else { return false }
+  a.is_empty() and a.equals(&b)
+  a.cover(last = id, from = &arena.source) and not a.is_empty() and not a.equals(&b)
+  b.cover(last = id, from = &arena.source) and a.equals(&b)
+  b.set(id = id, item = 1) and not a.equals(&b)
+  a.set(id = id, item = 1) and a.equals(&b)
+}
+
+/// Drops all rows and keeps the memory, so that [of] covers no id.
+export fn clear(of: &IdMap(I, T)) where I in id, T in any {
+  of.rows.clear()
+  of.covered = none
+}
+
+/// Returns the memory to its original source [from], so that [of] covers no id.
+export fn free(of: &IdMap(I, T), from: &Memory.Source) ends of where I in id, T in zeroed {
+  Growable.free(of = &of.rows, from = &from)
+  of.covered = none
+}
+
+// A side table that is shorter than the table has no row for the ids past its end, and a row that comes again is zero.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let table = stack(IdLists.IdList(Key, u32))
+  let beside = stack(IdMap(Key, u32))
+  let first = match table.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
+  beside.count() == 0 and beside.get(first) == none and not beside.set(id = first, item = 1)
+  beside.follow(list = &table, from = &arena.source) and beside.count() == 1 and beside.covered == first
+  beside.get(first) == 0 and beside.set(id = first, item = 1)
+  let second = match table.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
+  beside.get(second) == none and not beside.set(id = second, item = 2)
+  if let _ = beside.row(second) { return false }
+  beside.follow(list = &table, from = &arena.source) and beside.get(first) == 1
+  let own = beside.row(second) else { return false }
+  length(own) == 1
+  own[0] = 2
+  beside.get(second) == 2
+  table.clear()
+  beside.follow(list = &table, from = &arena.source) and beside.count() == 0 and beside.covered == none
+  table.push(item = 9, from = &arena.source) == .made(first)
+  beside.follow(list = &table, from = &arena.source) and beside.get(first) == 0
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let far = Key.named(number = 1000) else { return false }
+  not beside.cover(last = far, from = &spent.source) and beside.count() == 1 and beside.covered == first
+  // What it covers past the table's last row goes.
+  let fifth = Key.named(number = 5) else { return false }
+  beside.cover(last = fifth, from = &arena.source) and beside.count() == 5 and beside.covered == fifth
+  beside.follow(list = &table, from = &arena.source) and beside.count() == 1 and beside.covered == first
+  beside.get(fifth) == none
+  beside.free(from = &arena.source)
+  beside.count() == 0 and beside.get(first) == none
+}
+
+// Compare a side table with a list, one element for each id that it covers.
+property(steps: [u8x2; 64]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let table = stack(IdLists.IdList(Key, u32))
+  let beside = stack(IdMap(Key, u32))
+  let model = stack(Lists.List(memory = stack([u32; 70])))
+  for step in steps {
+    let kind = step.x % 8
+    let value: u32 = step.y
+    let place = value % 70
+    let one = Key.named(number = place + 1) else { return false }
+    if kind < 3 {
+      match table.push(item = value, from = &arena.source) { made { true } else { false } }
+    } else if kind == 3 {
+      beside.follow(list = &table, from = &arena.source)
+      model.truncate(table.count())
+      for _ in model.count..table.count() { model.push(0) }
+    } else if kind < 6 {
+      let is_there = place < model.count
+      beside.set(id = one, item = value) == is_there
+      model.set(index = place, item = value) == is_there
+    } else if kind == 6 and value < 64 {
+      table.clear()
+      beside.clear()
+      model.clear()
+    }
+    beside.count() == model.count
+    for k in 0..70u32 {
+      let own = Key.named(number = k + 1) else { return false }
+      beside.get(own) == model.get(k)
+    }
+  }
+}

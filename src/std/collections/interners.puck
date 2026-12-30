@@ -1,5 +1,5 @@
 /// Gives each distinct byte string a [Name], an id, in order of first meeting. This is called interning. Compare names
-/// from one table, and keep more for each in a [Tables.Beside] or a [Tables.IdSet].
+/// from one table, and keep more for each in an [IdMaps.IdMap] or an [IdSets.IdSet].
 ///
 ///     let names = stack(Interners.Interner)
 ///     let key = names.intern("width", &arena.source) else { return none }
@@ -13,12 +13,15 @@
 module Interners
 import Arenas
 import Growable
+import IdLists
+import IdMaps
+import IdRanges
+import IdSets
 import Indexes
 import Lists
 import Memory
 import MulCrc
 import Shortages
-import Tables
 import Views
 
 // The texts that the property draws from, with the empty one and one of more than a vector, and room for any of them.
@@ -26,7 +29,7 @@ const spoken: [[u8]; 8] = ["", "a", "b", "ab", "ba", "tide", "a name that is lon
 const spoken_bytes: u32 = 64
 
 /// The name of a text in an [Interner]. A missing name is `none` of `Name?`.
-export id Name: u32 with Tables
+export id Name: u32 with IdLists, IdRanges, IdSets
 
 /// A table of interned texts in the order of their names.
 export struct Interner {
@@ -67,17 +70,17 @@ fn name_of(at: u32) -> Name? {
   return Name.named(number = number)
 }
 
-/// Returns the name of the text that was met last, or `none` in an empty table. It is how far a [Tables.Beside] or a
-/// [Tables.IdSet] has to cover.
+/// Returns the name of the text that was met last, or `none` in an empty table. It is how far an [IdMaps.IdMap] or an
+/// [IdSets.IdSet] has to cover.
 export fn newest(of: &Interner) -> Name? {
   if of.texts.count == 0 { return none }
   return name_of(at = of.texts.count - 1)
 }
 
 /// Returns the names of all texts, in the order of first meeting.
-export fn ids(of: &Interner) -> Tables.Run(Name) {
-  if of.texts.count == 0 { return Tables.Run() }
-  return Tables.Run(start = name_of(at = 0), count = of.texts.count)
+export fn ids(of: &Interner) -> IdRanges.IdRange(Name) {
+  if of.texts.count == 0 { return IdRanges.IdRange() }
+  return IdRanges.IdRange(start = name_of(at = 0), count = of.texts.count)
 }
 
 example {
@@ -88,7 +91,7 @@ example {
   let first = names.intern("width", &arena.source) else { return false }
   let other = names.intern("height", &arena.source) else { return false }
   let all = names.ids()
-  all.count == 2 and all.get_run(0) == first and all.get_run(1) == other and all.get_run(2) == none
+  all.count == 2 and all.get(0) == first and all.get(1) == other and all.get(2) == none
   names.newest() == other
 }
 
