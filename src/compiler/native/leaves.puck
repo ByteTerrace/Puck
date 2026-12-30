@@ -252,7 +252,7 @@ export positional fn extend(s: &Work, a: Lir.Arg, bytes: u32, signed: bool, size
   if a.is_immediate() and bytes >= 1 and bytes < 8 {
     let number = a.immediate()
     return Lir.number(
-      if signed then wrap(Bits.signed(number, 8 * bytes)) else number & Bits.low_mask(count = 8 * bytes),
+      if signed then wrap(u64(Bits.signed(number, 8 * bytes))) else number & Bits.low_mask(count = 8 * bytes),
     )
   }
   return s.make(Lir.Ins(op = .extend, size = size, signed = signed, number = i64(min(bytes, 8))), [a])
