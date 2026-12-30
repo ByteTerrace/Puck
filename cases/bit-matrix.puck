@@ -1,0 +1,45 @@
+// `bit_matrix` multiplies each byte of a `u64` by an 8x8 GF(2) bit-matrix: `vgf2p8affineqb` on ISA 2 and a bit-exact
+// software lowering on ISA 1, ARM64 and WebAssembly. A loop over eight words widens to `zmm` on ISA 2.
+// puckc check --passes
+// puckc ask BitMatrix.one --code --isa upper prints "vgf2p8affineqb xmm"
+// puckc ask BitMatrix.eight --code --isa upper prints "vgf2p8affineqb zmm"
+module BitMatrix
+
+export fn one(x: u64, matrix: u64) -> u64 { return bit_matrix(x, matrix) }
+
+export fn eight(xs: [u64; 8], ms: [u64; 8], out: &[u64; 8]) {
+  for i in 0..8 { out[i] = bit_matrix(xs[i], ms[i]) }
+}
+
+fn reference(x: u64, matrix: u64) -> u64 {
+  var result: u64 = 0
+  for b: u32 in 0..8 {
+    let xb = u32((x >> (8 * b)) & 0xFF)
+    var out_byte: u64 = 0
+    for i: u32 in 0..8 {
+      let row = u32((matrix >> (8 * (7 - i))) & 0xFF)
+      if popcount(row & xb) & 1 != 0 { out_byte = out_byte | (1u64 << i) }
+    }
+    result = result | (out_byte << (8 * b))
+  }
+  return result
+}
+
+example {
+  // GFNI identity matrix (`byte[7 - i] = 1 << i`) preserves every byte; zero matrix clears every byte.
+  let identity: u64 = 0x0102040810204080
+  let x: u64 = 0x0123456789ABCDEF
+  one(x = x, matrix = identity) == x
+  one(x = x, matrix = 0) == 0
+  // Reversing the rows of identity reverses the bits inside each byte.
+  let reverse: u64 = 0x8040201008040201
+  one(x = 0x0102040810204080, matrix = reverse) == 0x8040201008040201
+}
+
+property(x: u64, matrix: u64) { one(x = x, matrix = matrix) == reference(x = x, matrix = matrix) }
+
+property(xs: [u64; 8], ms: [u64; 8]) {
+  let got = stack([u64; 8])
+  eight(xs = xs, ms = ms, out = &got)
+  all(for i in 0..8 { got[i] == reference(x = xs[i], matrix = ms[i]) })
+}

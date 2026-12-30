@@ -346,6 +346,7 @@ positional fn asks_claim(op: Pir.Op, nth: u64, kind: Kinds.Kind, carried: bool) 
       or op == .offset
       or op == .root
       or op == .lanes_lookup
+      or op == .lanes_permute
       or op == .lanes_pairs
       or op == .branch
       or op == .loop

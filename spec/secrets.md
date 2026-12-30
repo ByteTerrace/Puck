@@ -47,7 +47,7 @@ The checker refuses, each with a message and a program in `puckc explain`:
 |---|---|
 | SEC01 | A statement `if`, `while`, `for` or `match` that asks a secret, and a `break` or `return` that hangs on one. |
 | SEC02 | An index, the end of a slice or an address that comes from a secret. |
-| SEC03 | `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt`, `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` and a product of vectors, of a secret. |
+| SEC03 | `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt`, `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `bit_matrix`, `pack`, `positions`, `crc32`, `hash`, `rank` and a product of vectors, of a secret. |
 | SEC04 | A secret that goes into a parameter, a result or memory whose type is public. |
 | SEC05 | `secret` before another type, and in the declaration of a foreign function. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets in a struct. |
 | SEC06 | A side of a choice by a secret that cannot run where the other is meant. |

@@ -47,7 +47,7 @@ export positional fn step(l: &Lowered.Lowered, at: u32, own: Core.Step) -> bool 
     shift_left { l.sets(v, shifted_up(&l, v, a, b)) }
     shift_right { l.sets(v, shifted_down(&l, v, a, b)) }
     complement { l.sets(v, by_type(&l, .complement, v, a)) }
-    rotate_left, rotate_right, deposit, gather {
+    rotate_left, rotate_right, deposit, gather, bit_matrix {
       let type = l.plain(own.type)
       l.sets(v, l.give(Pir.Step(op = own.op.machine()), stack([l.as_type(a, type), l.as_type(b, type)]), type))
     }

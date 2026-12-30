@@ -750,6 +750,85 @@ positional fn load_again(w: &WebDesk.Work, v: u32, place: WebDesk.Slot, more: i6
   w.op(.end)
 }
 
+// Emits 8x8 GF(2) bit-matrix multiply on two `i64` locals [x] and [m] into [out] (bit-exact `VGF2P8AFFINEQB(x, m, 0)`).
+positional fn bit_matrix_word(w: &WebDesk.Work, x: WebDesk.Slot, m: WebDesk.Slot, out: WebDesk.Slot) {
+  let p = w.scratch(.i64)
+  let acc = w.scratch(.i64)
+  w.long(0)
+  w.set(acc)
+  for i: u32 in 0..8 {
+    w.get(x)
+    w.get(m)
+    let shift = 56 - 8 * i
+    if shift != 0 {
+      w.long(i64(shift))
+      w.op(.i64_shr_u)
+    }
+    w.long(0xFF)
+    w.op(.i64_and)
+    w.long(0x0101010101010101)
+    w.op(.i64_mul)
+    w.op(.i64_and)
+    w.set(p)
+    for step_shift in stack([4i64, 2i64, 1i64]) {
+      w.get(p)
+      w.get(p)
+      w.long(step_shift)
+      w.op(.i64_shr_u)
+      w.op(.i64_xor)
+      w.set(p)
+    }
+    w.get(acc)
+    w.get(p)
+    w.long(0x0101010101010101)
+    w.op(.i64_and)
+    if i != 0 {
+      w.long(i64(i))
+      w.op(.i64_shl)
+    }
+    w.op(.i64_or)
+    w.set(acc)
+  }
+  w.get(acc)
+  w.set(out)
+}
+
+positional fn bit_matrix_step(w: &WebDesk.Work, step: Pir.Step) {
+  let a = w.operand(step, 0)
+  let b = w.operand(step, 1)
+  let v = step.results.at
+  if not WebDesk.is_packed(w.value_type(a)) {
+    bit_matrix_word(&w, w.slot_of(a, 0), w.slot_of(b, 0), w.slot_of(v, 0))
+    return
+  }
+  let x = w.scratch(.i64)
+  let m = w.scratch(.i64)
+  let r = w.scratch(.i64)
+  for half in 0..2 {
+    for lane: u8 in 0..2 {
+      w.get(w.slot_of(a, half))
+      w.op(.i64x2_extract_lane)
+      w.byte(lane)
+      w.set(x)
+      w.get(w.slot_of(b, half))
+      w.op(.i64x2_extract_lane)
+      w.byte(lane)
+      w.set(m)
+      bit_matrix_word(&w, x, m, r)
+      if lane == 0 {
+        w.get(r)
+        w.op(.i64x2_splat)
+      } else {
+        w.get(w.slot_of(v, half))
+        w.get(r)
+        w.op(.i64x2_replace_lane)
+        w.byte(1)
+      }
+      w.set(w.slot_of(v, half))
+    }
+  }
+}
+
 positional fn is_apart(w: &WebDesk.Work, step: Pir.Step) {
   for k in 0..2 {
     w.get(w.lane_of(w.operand(step, 2 * k), 0).low)
@@ -799,8 +878,8 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
       }
     }
     lanes_equal, lanes_blend, lanes_sum, lanes_ones, lanes_bits, lanes_least, lanes_above, lanes_pairs, lanes_marks,
-        lanes_lookup, lanes_and, lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots, lanes_reversed,
-        lanes_bits_turned, lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread {
+        lanes_lookup, lanes_permute, lanes_and, lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots,
+        lanes_reversed, lanes_bits_turned, lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread {
       across(&w, step)
     }
     lanes_squeeze { squeeze(&w, step) }
@@ -863,6 +942,7 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     multiply_carryless { by_help(&w, step, "clmul") }
     deposit { by_help(&w, step, "deposit") }
     gather { by_help(&w, step, "gather") }
+    bit_matrix { bit_matrix_step(&w, step) }
     bytes_pack { by_help(&w, step, "pack_bytes") }
     checksum { by_help(&w, step, "crc32") }
     disjoint { is_apart(&w, step) }

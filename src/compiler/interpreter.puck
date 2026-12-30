@@ -1310,7 +1310,7 @@ positional fn broad(row: &Row, x: u128, y: u128, z: u128) -> Broad? {
     made = min(x, y)
   } else if op == .greatest {
     made = max(x, y)
-  } else if op == .multiply_carryless or op == .deposit or op == .gather {
+  } else if op == .multiply_carryless or op == .deposit or op == .gather or op == .bit_matrix {
     made = Evaluator.worded(op, x, y)
   } else if op == .count_ones {
     made = popcount(x)
@@ -1450,10 +1450,10 @@ property(seed: u64) {
 
 const broad_kinds: [Kinds.Kind] = [.u8, .u16, .u32, .u64, .u128, .bool, .ptr]
 const broad_ops: [Pir.Op] = [
-  .add_carry, .subtract_borrow, .multiply_carry, .multiply_wide, .multiply_carryless, .deposit, .gather, .add,
-  .subtract, .multiply, .divide, .remainder, .least, .greatest, .shift_left, .shift_right, .rotate_left, .rotate_right,
-  .count_ones, .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap, .equal, .unequal,
-  .less, .at_most, .greater, .at_least, .prove
+  .add_carry, .subtract_borrow, .multiply_carry, .multiply_wide, .multiply_carryless, .deposit, .gather, .bit_matrix,
+  .add, .subtract, .multiply, .divide, .remainder, .least, .greatest, .shift_left, .shift_right, .rotate_left,
+  .rotate_right, .count_ones, .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap, .equal,
+  .unequal, .less, .at_most, .greater, .at_least, .prove
 ]
 
 // The same of [broad], which may leave more to the evaluator: what it answers is so.

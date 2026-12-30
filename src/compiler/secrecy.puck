@@ -194,6 +194,8 @@ positional fn varies(c: &Edited.Code, step: Pir.Step, at: u32, nth: u32) -> bool
       or op == .lanes_pairs
       or op == .lanes_upper
       or op == .lanes_squeeze
+      or op == .lanes_permute
+      or op == .bit_matrix
       or op == .lanes_pack
       or op == .bytes_pack
       or op.within(.shade_root, .shade_nearest)
