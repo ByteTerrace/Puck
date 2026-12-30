@@ -240,11 +240,10 @@ positional fn adds_beside(w: &Seats.Work, i: Lir.Ins, to: u8, first: Lir.Arg, se
 
 // Works on a value of the frame in its slot, where that gets the result and no register holds it.
 positional fn works_in_place(w: &Seats.Work, i: Lir.Ins, d: Lir.Arg, first: Lir.Arg, second: Lir.Arg) -> bool {
-  if d.register() == none or not w.stays.is_framed(d) or w.stays.kept_for(d.require_id()) != Stays.nowhere {
-    return false
-  }
+  let id = d.register() else { return false }
+  if not w.stays.is_framed(d) or w.stays.kept_for(id) != Stays.nowhere { return false }
   let at = w.spot(first)
-  let home = w.home(d.require_id())
+  let home = w.home(id)
   if not Notes.is_slot(at) or not Notes.same(at, home) or is_near(&w, d) { return false }
   let m = Seats.Mem(base = at.register, disp = at.disp)
   let other = w.spot(second)
@@ -255,7 +254,7 @@ positional fn works_in_place(w: &Seats.Work, i: Lir.Ins, d: Lir.Arg, first: Lir.
   } else {
     return false
   }
-  w.stays.made(d.require_id(), Stays.nowhere)
+  w.stays.made(id, Stays.nowhere)
   return true
 }
 
@@ -538,7 +537,7 @@ positional fn load(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let base = uses[0] else { return }
   let index = uses[1] else { return }
   let m = w.place(base, index, i.scale, i.disp)
-  let vector = d.register() != none and (w.regs.get(d.require_id()) else fault("missing register")).vector
+  let vector = if let id = d.register() then w.regs.must_get(id).vector else false
   if vector {
     let to = w.vector_target(d)
     let name = if i.bytes <= 4 then "movss"
@@ -570,7 +569,7 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let value = uses[2] else { return }
   let m = w.place(base, index, i.scale, i.disp)
   let at = w.spot(value)
-  let vector = value.register() != none and (w.regs.get(value.require_id()) else fault("missing register")).vector
+  let vector = if let id = value.register() then w.regs.must_get(id).vector else false
   if vector {
     let from = w.vector_held(value, Seats.xmm15)
     let name = if i.bytes <= 4 then "movss"

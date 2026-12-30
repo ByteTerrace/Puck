@@ -221,10 +221,10 @@ export positional fn make(s: &Work, ins: Lir.Ins, uses: [Lir.Arg]) -> Lir.Arg {
 export positional fn alike(s: &Work, a: Lir.Arg, b: Lir.Arg) {
   let x = a.register() else { return }
   let y = b.register() else { return }
-  let first = s.code.regs.row(x) else { fault("missing register") }
-  let second = s.code.regs.row(y) else { fault("missing register") }
-  if let one = &first[0] { if one.like == none { one.like = y } }
-  if let one = &second[0] { if one.like == none { one.like = x } }
+  let first = &s.code.regs.must_row(x)[0]
+  if first.like == none { first.like = y }
+  let second = &s.code.regs.must_row(y)[0]
+  if second.like == none { second.like = x }
 }
 
 /// The same for a vector register of [bytes].

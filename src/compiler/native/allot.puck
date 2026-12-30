@@ -45,6 +45,7 @@ export struct Homes {
 const registers: u32 = 64
 // How many classes of priority there are: four for each power of two.
 const classes: u32 = 256
+
 // Points that are counted beside those of a value, so that the shortest ones do not all come ahead of everything.
 const spare_points: u64 = 64
 
@@ -61,9 +62,9 @@ struct Scan {
 positional fn root(s: &Scan, v: Lir.RegId) -> Lir.RegId {
   var at = v
   while true bound greatest(u32) {
-    let up = s.of.at(at) else { return at }
-    let above = s.of.at(up) else { return up }
-    s.of.replace(at, above)
+    let up = s.of.must_get(at) else { return at }
+    let above = s.of.must_get(up) else { return up }
+    s.of.must_set(id = at, item = above)
     at = above
   }
   fault("cycle among coalesced registers")
@@ -122,23 +123,27 @@ positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: Lir.
   let a = s.root(first)
   let b = s.root(second)
   if a == b { return }
-  let one = c.regs.get(a) else fault("missing register")
-  let other = c.regs.get(b) else fault("missing register")
+  let one = c.regs.must_get(a)
+  let other = c.regs.must_get(b)
   if one.vector != other.vector or one.bytes != other.bytes { return }
-  let x = lives.first.at(a)
-  let y = lives.first.at(b)
+  let x = lives.first.must_get(a)
+  let y = lives.first.must_get(b)
   if x == 0 or y == 0 { return }
   if meet(lives.segments.used(), x, y) {
-    if s.partner.at(a) == none { s.partner.replace(a, b) }
-    if s.partner.at(b) == none { s.partner.replace(b, a) }
+    let pa = s.partner.must_row(a)
+    if pa[0] == none { pa[0] = b }
+    let pb = s.partner.must_row(b)
+    if pb[0] == none { pb[0] = a }
     return
   }
   let both = merged(&lives, x, y)
-  lives.first.replace(a, both.head)
-  lives.last.replace(a, both.tail)
-  lives.weight.replace(a, sat(lives.weight.at(a) + lives.weight.at(b)))
-  if s.partner.at(a) == none { s.partner.replace(a, s.partner.at(b)) }
-  s.of.replace(b, a)
+  lives.first.must_set(id = a, item = both.head)
+  lives.last.must_set(id = a, item = both.tail)
+  let weight = lives.weight.must_row(a)
+  weight[0] = sat(weight[0] + lives.weight.must_get(b))
+  let pa = s.partner.must_row(a)
+  if pa[0] == none { pa[0] = s.partner.must_get(b) }
+  s.of.must_set(id = b, item = a)
 }
 
 // Joins what the moves of the loops join, the innermost first, then what the others do.
@@ -165,7 +170,8 @@ positional fn want(s: &Scan, a: Lir.Arg, place: Operations.Place) {
   if not place.in_register or place.number >= registers { return }
   let id = a.register() else { return }
   let at = s.root(id)
-  if s.wish.at(at) == none { s.wish.replace(at, wrap(u8(place.number))) }
+  let wish = s.wish.must_row(at)
+  if wish[0] == none { wish[0] = wrap(u8(place.number)) }
 }
 
 // Has what a call, the entry or the return move to a register of the convention wish for that one.
@@ -217,13 +223,13 @@ positional fn take(s: &Scan, register: u8, from: u32, to: u32) {
 
 // Gives the value [v] a register if one is free for all its stretches.
 positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes, row: Chips.Row, v: Lir.RegId) {
-  let own = c.regs.get(v) else fault("missing register")
-  let chain = lives.first.at(v)
+  let own = c.regs.must_get(v)
+  let chain = lives.first.must_get(v)
   let order = if own.vector then row.vectors else row.generals
   let segments = lives.segments.used()
   var picked: u8? = none
   // The register of the convention, then that of a value that a move joins it to.
-  var wish: u8? = s.wish.at(v)
+  var wish: u8? = s.wish.must_get(v)
   for _ in 0..2 {
     if let r = wish {
       if any(for k in order { k == r }) and s.is_free(segments, r, chain) {
@@ -231,8 +237,8 @@ positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes,
         break
       }
     }
-    let other = s.partner.at(v) else { break }
-    let home = to.of.at(s.root(other))
+    let other = s.partner.must_get(v) else { break }
+    let home = to.of.must_get(s.root(other))
     if not home.in_register { break }
     wish = home.register
   }
@@ -251,7 +257,7 @@ positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes,
     at = one.next
     s.take(chosen, one.from, one.to)
   }
-  to.of.replace(v, Home(in_register = true, register = chosen))
+  to.of.must_set(id = v, item = Home(in_register = true, register = chosen))
   to.used = to.used | (1u64 << (chosen & 63))
 }
 
@@ -282,7 +288,10 @@ export positional fn choose(
   // The values of each class, in a chain.
   let heads = stack([Lir.RegId?; classes])
   if room.short { return }
-  c.regs.each(do = (v, own) { scan.partner.replace(v, own.like) })
+  let regs = c.regs.items()
+  let partners = scan.partner.items()
+  if length(regs) != length(partners) { fault("a row beside the registers has another length than they") }
+  for k in 0..length(regs) { partners[k] = regs[k].like }
   scan.coalesce(&c, &lives)
   scan.wishes(&c, &lives)
   let lost = lives.lost.used()
@@ -299,26 +308,38 @@ export positional fn choose(
     }
   }
   // Push newest first, so ties in a priority class go to the oldest value.
-  c.regs.backwards(do = (v) {
-    var at = lives.first.at(v)
-    if at != 0 and scan.of.at(v) == none {
-      var covered: u64 = 0
-      while at != 0 bound greatest(u32) {
-        let one = lives.segments.used()[at - 1] else { break }
-        covered = (covered + u64(sat(one.to - one.from)))
-        at = one.next
-      }
-      let of_class = class_of(lives.weight.at(v), covered)
-      scan.next.replace(v, heads[of_class])
-      heads[of_class] = v
+  let ids = c.regs.ids()
+  let firsts = lives.first.items()
+  let parents = scan.of.items()
+  let weights = lives.weight.items()
+  let nexts = scan.next.items()
+  if length(firsts) != ids.count
+      or length(parents) != ids.count
+      or length(weights) != ids.count
+      or length(nexts) != ids.count {
+    fault("a row beside the registers has another length than they")
+  }
+  for j in 0..ids.count {
+    let k = ids.count - 1 - j
+    var at = firsts[k]
+    if at == 0 or parents[k] != none { continue }
+    let v = ids.get(k) else { break }
+    var covered: u64 = 0
+    while at != 0 bound greatest(u32) {
+      let one = lives.segments.used()[at - 1] else { break }
+      covered = (covered + u64(sat(one.to - one.from)))
+      at = one.next
     }
-  })
+    let of_class = class_of(weights[k], covered)
+    nexts[k] = heads[of_class]
+    heads[of_class] = v
+  }
   let row = Chips.row(chip)
   for j in 0..classes {
     var chain: Lir.RegId? = heads[classes - 1 - j]
     while true bound greatest(u32) {
       let v = chain else { break }
-      chain = scan.next.at(v)
+      chain = scan.next.must_get(v)
       scan.give(&c, &lives, &to, row, v)
     }
   }
@@ -341,7 +362,7 @@ const per_word: u32 = 64 / LiveRanges.points
 // Whether [a] is a general value that has no register.
 positional fn waits(s: &Scan, c: &Lir.Code, to: &Homes, a: Lir.Arg) -> bool {
   let id = a.register() else { return false }
-  return not (c.regs.get(id) else fault("missing register")).vector and not to.of.at(s.root(id)).in_register
+  return not c.regs.must_get(id).vector and not to.of.must_get(s.root(id)).in_register
 }
 
 // How many registers the encoder needs for [i] beside those of its values.
@@ -375,9 +396,8 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
   if i.op == .compare and i.takes == 0 { return if s.waits(&c, &to, uses[0] else Lir.Arg.absent) then 1 else 0 }
   for k in 0..length(uses) {
     if not s.waits(&c, &to, uses[k]) { continue }
-    if any(for j in 0..k {
-      uses[j].register() != none and s.root(uses[j].require_id()) == s.root(uses[k].require_id())
-    }) {
+    let cur = uses[k].require_id()
+    if any(for j in 0..k { if let prev = uses[j].register() then s.root(prev) == s.root(cur) else false }) {
       continue
     }
     made = (made + 1)
@@ -486,10 +506,25 @@ positional fn relieve(
 ) {
   let generals = Chips.set_of(row.generals)
   let ids = c.regs.ids()
+  let firsts = lives.first.items()
+  let parents = s.of.items()
+  let regs = c.regs.items()
+  let homes = to.of.items()
+  let weights = lives.weight.items()
+  let nexts = s.next.items()
+  if length(firsts) != ids.count
+      or length(parents) != ids.count
+      or length(regs) != ids.count
+      or length(homes) != ids.count
+      or length(weights) != ids.count
+      or length(nexts) != ids.count {
+    fault("a row beside the registers has another length than they")
+  }
   var is_full = true
   for index in 0..ids.count {
-    let v = ids.get(index) else { fault("missing register id") }
-    if lives.first.at(v) == 0 or not s.waits(&c, &to, Lir.Arg.value(v)) { continue }
+    if firsts[index] == 0 { continue }
+    let v = ids.get(index) else { break }
+    if not s.waits(&c, &to, Lir.Arg.value(v)) { continue }
     is_full = false
     break
   }
@@ -510,11 +545,10 @@ positional fn relieve(
     for turn in 0..2 {
       let heads = stack([Lir.RegId?; classes])
       for index in 0..ids.count {
-        let v = ids.get(index) else { fault("missing register id") }
-        let chain = lives.first.at(v)
-        if chain == 0 or s.of.at(v) != none or (c.regs.get(v) else fault("missing register")).vector { continue }
-        let home = to.of.at(v)
-        let weight = u64(lives.weight.at(v))
+        let chain = firsts[index]
+        if chain == 0 or parents[index] != none or regs[index].vector { continue }
+        let home = homes[index]
+        let weight = u64(weights[index])
         if home.in_register != (turn == 0) { continue }
         if home.in_register and (generals >> (home.register & 63)) & 1 == 0 { continue }
         var of_class: u32 in 0..classes = 0
@@ -526,26 +560,27 @@ positional fn relieve(
           if weight == 0 { continue }
           of_class = class_of(u32(weight), 0)
         }
-        s.next.replace(v, heads[of_class])
+        let v = ids.get(index) else { break }
+        nexts[index] = heads[of_class]
         heads[of_class] = v
       }
       for j in 0..classes {
         var at: Lir.RegId? = heads[classes - 1 - j]
         while true bound greatest(u32) {
           let v = at else { break }
-          at = s.next.at(v)
-          let chain = lives.first.at(v)
-          let weight = own_cost * u64(lives.weight.at(v))
+          at = s.next.must_get(v)
+          let chain = lives.first.must_get(v)
+          let weight = own_cost * u64(lives.weight.must_get(v))
           if turn == 0 {
             if strain(segments, spare, costs, chain, 0) <= weight { continue }
-            let home = to.of.at(v)
-            s.shifts(segments, spare, chain, home.register, 1)
-            to.of.replace(v, Home())
+            let home = to.of.must_row(v)
+            s.shifts(segments, spare, chain, home[0].register, 1)
+            home[0] = Home()
             changed = true
           } else {
             if strain(segments, spare, costs, chain, 1) >= weight { continue }
             s.give(&c, &lives, &to, row, v)
-            let home = to.of.at(v)
+            let home = to.of.must_get(v)
             if home.in_register { s.shifts(segments, spare, chain, home.register, -1) }
           }
         }
@@ -577,15 +612,21 @@ positional fn save(
   let sizes: &[u8] = room.zeros(registers)
   if room.short { return }
   let segments = lives.segments.used()
-  let ids = c.regs.ids()
-  for index in 0..ids.count {
-    let v = ids.get(index) else { fault("missing register id") }
-    if s.of.at(v) != none { continue }
-    let home = to.of.at(v)
+  let parents = s.of.items()
+  let homes = to.of.items()
+  let regs = c.regs.items()
+  let firsts = lives.first.items()
+  let count = length(parents)
+  if length(homes) != count or length(regs) != count or length(firsts) != count {
+    fault("a row beside the registers has another length than they")
+  }
+  for index in 0..count {
+    if parents[index] != none { continue }
+    let home = homes[index]
     if not home.in_register or (row.changed >> (home.register & 63)) & 1 == 0 { continue }
-    let bytes = max((c.regs.get(v) else fault("missing register")).bytes, 8)
+    let bytes = max(regs[index].bytes, 8)
     var is_placed = false
-    var at = lives.first.at(v)
+    var at = firsts[index]
     while at != 0 bound greatest(u32) {
       let one = segments[at - 1] else { break }
       at = one.next
@@ -633,18 +674,29 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
   // By instruction the values that begin there.
   let first: &[Lir.RegId?] = room.zeros(points)
   if room.short { return }
-  c.regs.backwards(do = (v) {
-    if s.of.at(v) == none and not to.of.at(v).in_register {
-      let head = lives.first.at(v)
-      if head != 0 {
-        let begins = lives.segments.used()[head - 1] else { fault("missing live range") }
-        let at = begins.from / LiveRanges.points
-        let prior: Lir.RegId? = first[at] else { fault("live range outside function") }
-        s.next.replace(v, prior)
-        first[at] = v
-      }
-    }
-  })
+  let ids = c.regs.ids()
+  let parents = s.of.items()
+  let homes = to.of.items()
+  let firsts = lives.first.items()
+  let nexts = s.next.items()
+  if length(parents) != ids.count
+      or length(homes) != ids.count
+      or length(firsts) != ids.count
+      or length(nexts) != ids.count {
+    fault("a row beside the registers has another length than they")
+  }
+  for j in 0..ids.count {
+    let k = ids.count - 1 - j
+    if parents[k] != none or homes[k].in_register { continue }
+    let head = firsts[k]
+    if head == 0 { continue }
+    let v = ids.get(k) else { break }
+    let begins = lives.segments.used()[head - 1] else { fault("missing live range") }
+    let at = begins.from / LiveRanges.points
+    let prior: Lir.RegId? = first[at] else { fault("live range outside function") }
+    nexts[k] = prior
+    first[at] = v
+  }
   // The slots of 8, 16, 32 and 64 bytes.
   let kept = stack([Lists.List(Slot); 4])
   for at in 0..points {
@@ -652,9 +704,9 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
     var chain: Lir.RegId? = first[at] else { continue }
     while true bound greatest(u32) {
       let v = chain else { break }
-      chain = s.next.at(v)
-      let bytes = (c.regs.get(v) else fault("missing register")).bytes
-      let own = lives.first.at(v)
+      chain = s.next.must_get(v)
+      let bytes = c.regs.must_get(v).bytes
+      let own = lives.first.must_get(v)
       let list = &kept[size_class(bytes)]
       var slot: u32 = 0
       var found = false
@@ -680,18 +732,22 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
         to.slots = sat(to.slots + max(u32(bytes), 8))
         room.push(&list, Slot(at = slot, chain = own))
       }
-      to.of.replace(v, Home(slot = slot))
+      to.of.must_set(id = v, item = Home(slot = slot))
     }
   }
   to.taken = s.taken
   to.words = s.words
   // Flatten the forest once. Roots keep no parent, so later walks through them still terminate.
-  c.regs.each(do = (v, _) {
+  if length(parents) != ids.count or length(homes) != ids.count {
+    fault("a row beside the registers has another length than they")
+  }
+  for k in 0..ids.count {
+    let v = ids.get(k) else { break }
     let whole = s.root(v)
     if whole != v {
-      s.of.replace(v, whole)
-      to.of.replace(v, to.of.at(whole))
+      parents[k] = whole
+      homes[k] = to.of.must_get(whole)
     }
-  })
+  }
   to.whole = s.of
 }

@@ -168,13 +168,14 @@ workload(had: u32 in 0..32, item: u32) {
 
 id Small: u8 with IdLists
 
-/// Fits [map] to [list] as in [IdMaps.follow]. A shortage leaves the map unchanged and marks [of] short.
-export positional fn follow(
+/// Fits [map] to [list] as in [IdMaps.follow]. A shortage leaves the map unchanged and marks [of] short. Like [grow],
+/// this faults outside [open] or [run] and leaves the map alone if [of] is already short.
+export positional discrete fn follow(
   of: &Supply,
   map: &IdMaps.IdMap(I, T),
   list: &IdLists.IdList(I, U),
 ) where I in id, T in zeroed, U in any {
-  let _ = of.grow((from) { map.follow(list = &list, from = &from) })
+  if not gives(&of) or not map.follow(list = &list, from = &of.from) { of.mark_short() }
 }
 
 example {

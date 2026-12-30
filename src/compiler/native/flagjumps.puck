@@ -61,7 +61,7 @@ positional fn ask_flags(w: &Work, c: &Lir.Code, n: u32) {
   let hands = stack([Hand; most_hands])
   var count: u32 = 0
   var value = truth.register() else { return }
-  if w.reads.at(value) != 1 { return }
+  if w.reads.must_get(value) != 1 { return }
   var made = Lir.none_such
   var k = n
   while k != 0 bound greatest(u32) {
@@ -80,7 +80,7 @@ positional fn ask_flags(w: &Work, c: &Lir.Code, n: u32) {
     if i.op != .moves or count >= most_hands { return }
     let from = (c.used(i)[place] else Lir.Arg.absent)
     let id = from.register() else { return }
-    if w.reads.at(id) != 1 { return }
+    if w.reads.must_get(id) != 1 { return }
     let hand = &hands[count] else { return }
     hand = Hand(at = k, place = place)
     count += 1

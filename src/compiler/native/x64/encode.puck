@@ -297,7 +297,7 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   for r: u8 in 0..32 {
     if ((w.stays.kept & changed) >> r) & 1 == 0 { continue }
     let v = w.stays.holds[r].require_id()
-    if any(for d in defs { d.register() != none and w.stays.whole(d.require_id()) == v }) { continue }
+    if any(for d in defs { if let id = d.register() then w.stays.whole(id) == v else false }) { continue }
     let _ = w.move(Notes.register(r), w.home(v))
   }
 }
@@ -331,7 +331,7 @@ positional fn asks_again(c: &Lir.Code, last: Lir.Ins, i: Lir.Ins) -> bool {
   for k in 0..2 {
     let a = before[k] else { return false }
     let b = now[k] else { return false }
-    if not Lir.same(a, b) { return false }
+    if a != b { return false }
   }
   return true
 }
@@ -353,11 +353,9 @@ positional fn goes_on(w: &Seats.Work, c: &Lir.Code, at: u32) -> bool {
       for n in 0..length(defs) {
         let d = defs[n] else { return false }
         let u = uses[n] else { return false }
-        if d.register() == none
-            or u.register() == none
-            or not Notes.same(w.home(d.require_id()), w.home(u.require_id())) {
-          return false
-        }
+        let d_id = d.register() else { return false }
+        let u_id = u.register() else { return false }
+        if not Notes.same(w.home(d_id), w.home(u_id)) { return false }
       }
     } else {
       return false
@@ -421,29 +419,32 @@ positional fn keep_read(
     let cost = lives.cost_at(k)
     for a in s.code.used(one) {
       let id = match a { value(x) { x } else { continue } }
-      if w.homes.at(id).in_register { continue }
-      let v = w.stays.whole(id)
+      if homes.of.must_get(id).in_register { continue }
+      let v = homes.whole.must_get(id) else id
       // A loop around has a register for it, which stays the only one: a write changes one beside the slot.
       if w.stays.kept_for(v) != Stays.nowhere { continue }
-      let had = w.costs.at(v)
+      let cell = w.costs.must_row(v)
+      let had = cell[0]
       if had == 0 {
-        let own = w.regs.get(v) else { fault("missing register") }
-        s.room.push(&readers, Reader(id = v, vector = own.vector))
-        if s.room.short { return }
+        s.room.push(&readers, Reader(id = v, vector = w.regs.must_get(v).vector))
+        if s.room.short { break }
       }
-      w.costs.replace(v, sat(had + cost))
+      cell[0] = sat(had + cost)
     }
+    if s.room.short { break }
   }
   let all = readers.used()
   for k in 0..length(all) {
     let id = all[k].id else { fault("missing loop reader") }
-    all[k].cost = w.costs.at(id)
-    w.costs.replace(id, 0)
+    let cell = w.costs.must_row(id)
+    all[k].cost = cell[0]
+    cell[0] = 0
   }
+  if s.room.short { return }
   // The registers that are left, until none is for one of the two kinds.
   var left = w.generals | w.vectors
   for _ in 0..length(all) {
-    var picked: u64? = none
+    var picked: u64 = 0
     var most: u32 = 0
     for k in 0..length(all) {
       let cost = all[k].cost
@@ -453,8 +454,8 @@ positional fn keep_read(
       most = cost
       picked = k
     }
-    let index = picked else { return }
-    let one = &all[index] else { fault("missing loop reader") }
+    if most == 0 { return }
+    let one = &all[picked]
     let best = one.id else { fault("missing loop register") }
     one.cost = 0
     // What works in registers for a moment has to find one still.

@@ -49,7 +49,7 @@ export positional fn cost_at(l: &Lives, n: u32) -> u32 { return costs[min(l.dept
 
 /// Whether something still needs the value [v] at [point].
 export positional fn is_live(l: &Lives, v: Lir.RegId, point: u32) -> bool {
-  var at = l.first.at(v)
+  var at = l.first.must_get(v)
   while at != 0 bound greatest(u32) {
     let one = l.segments.used()[at - 1] else { return false }
     if one.from <= point and point < one.to { return true }
@@ -199,7 +199,8 @@ positional fn need(m: &Marks, b: u32, mark: Lir.RegId) {
 
 // Puts the points from [from] to [to] behind the stretches of [v], which all begin before them.
 positional fn stretch(l: &Lives, room: &Supplies.Supply, v: Lir.RegId, from: u32, to: u32) {
-  let tail = l.last.at(v)
+  let last = l.last.must_row(v)
+  let tail = last[0]
   if tail != 0 {
     if let s = &l.segments.used()[tail - 1] {
       if from <= s.to {
@@ -210,11 +211,11 @@ positional fn stretch(l: &Lives, room: &Supplies.Supply, v: Lir.RegId, from: u32
   }
   let made = room.put(&l.segments, Segment(from = from, to = to))
   if tail == 0 {
-    l.first.replace(v, wrap(made + 1))
+    l.first.must_set(id = v, item = wrap(made + 1))
   } else if let s = &l.segments.used()[tail - 1] {
     s.next = wrap(made + 1)
   }
-  l.last.replace(v, wrap(made + 1))
+  last[0] = wrap(made + 1)
 }
 
 // Finds the stretches of the value [v], whose operands begin at [start] in [refs].
@@ -325,12 +326,12 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
       let writes = k == 0
       for one in (if writes then c.defined(i) else c.used(i)) {
         let id = match one { value(v) { v } else { continue } }
-        let next = heads.at(id)
-        refs[made] = Ref(at = n, writes = writes, next = next) else { fault("more register uses than operands") }
+        let head = heads.must_row(id)
+        refs[made] = Ref(at = n, writes = writes, next = head[0]) else { fault("more register uses than operands") }
         wrap(made += 1)
-        heads.replace(id, made)
-        let weight: u32 = to.weight.at(id) + cost else greatest(u32)
-        to.weight.replace(id, weight)
+        head[0] = made
+        let weight = to.weight.must_row(id)
+        weight[0] = weight[0] + cost else greatest(u32)
       }
     }
     var written = i.clobbers | Chips.by_itself(chip, i)
@@ -352,10 +353,15 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
   m.work = room.zeros(blocks)
   m.seen = room.zeros(BitWords.words_for(count = blocks))
   if room.short { return }
-  c.regs.each(do = (v, _) {
-    let start = heads.at(v)
-    if start != 0 { to.follow(&c, &room, &g, &m, refs, v, start) }
-  })
+  let ids = c.regs.ids()
+  let starts = heads.items()
+  if length(starts) != ids.count { fault("a row beside the registers has another length than they") }
+  for k in 0..ids.count {
+    let start = starts[k]
+    if start == 0 { continue }
+    let v = ids.get(k) else { break }
+    to.follow(&c, &room, &g, &m, refs, v, start)
+  }
 }
 
 // The first read in a block needs its value across the jump, even when the entry mark was empty.

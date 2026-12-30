@@ -92,8 +92,8 @@ export positional fn register(number: u32) -> Spot {
 
 /// Where the value [number] of [Lir] is.
 export positional fn home(w: &Work, number: Lir.RegId) -> Spot {
-  let own = w.regs.get(number) else fault("missing register")
-  let held = w.homes.at(number)
+  let own = w.regs.must_get(number)
+  let held = w.homes.must_get(number)
   let bytes: u32 = if own.vector and own.bytes > 8 then 16 else 8
   if held.in_register {
     if u32(held.register) >= vector_base { return vector((u32(held.register) - vector_base), bytes) }
@@ -119,7 +119,7 @@ export positional fn spot(w: &Work, a: Lir.Arg) -> Spot {
 
 /// Whether the operand [a] is held in a vector register or in a slot of one.
 export positional fn is_vector(w: &Work, a: Lir.Arg) -> bool {
-  return a.register() != none and (w.regs.get(a.require_id()) else fault("missing register")).vector
+  return if let id = a.register() then w.regs.must_get(id).vector else false
 }
 
 // Has the general register [r] hold what [from] is.

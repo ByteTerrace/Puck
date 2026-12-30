@@ -392,7 +392,7 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   var from = w.vector_held(a, Seats.xmm15)
   var at = u32(i.number & 63) * width
   if at >= 16 {
-    let is_broad = (w.regs.get(a.require_id()) else fault("missing register")).bytes > 32
+    let is_broad = w.regs.must_get(a.require_id()).bytes > 32
     let name = if is_broad then "extracti32x4" else "extracti128"
     w.pair_with(Seats.named(name), if is_broad then 64 else 32, Seats.xmm14, from, i64(at / 16))
     from = Seats.xmm14

@@ -80,11 +80,11 @@ export struct Stays {
 }
 
 /// The value that [v] became one with.
-export positional fn whole(s: &Stays, v: Lir.RegId) -> Lir.RegId { return s.whole_of.at(v) else v }
+export positional fn whole(s: &Stays, v: Lir.RegId) -> Lir.RegId { return s.whole_of.must_get(v) else v }
 
 /// Whether [a] is a value that lives in the frame.
 export positional fn is_framed(s: &Stays, a: Lir.Arg) -> bool {
-  return match a { value(id) { not s.of.at(id).in_register } else { false } }
+  return match a { value(id) { not s.of.must_get(id).in_register } else { false } }
 }
 
 // Finds the labels that a later jump goes to.
@@ -130,8 +130,8 @@ export positional fn open(s: &Stays, c: &Lir.Code, homes: &Allot.Homes, usable: 
       let i = c.ins.used()[k] else { break }
       for one in c.used(i) {
         let id = match one { value(x) { x } else { continue } }
-        if s.of.at(id).in_register { continue }
-        let v = s.whole(id).number
+        if homes.of.must_get(id).in_register { continue }
+        let v = (homes.whole.must_get(id) else id).number
         let had = starts[v] else { return false }
         if turn == 0 {
           starts[v] = sat(had + 1) else { return false }
@@ -196,11 +196,6 @@ export positional fn is_free_behind(s: &Stays, r: u8) -> bool {
   return s.is_free(r, sat(s.at + 1), sat(s.at + points))
 }
 
-/// Whether [a] and [b] are the same operand.
-export positional fn is_same(a: Lir.Arg, b: Lir.Arg) -> bool {
-  return a == b
-}
-
 // What contents are called: a value by the one that it became one with.
 positional fn named(s: &Stays, a: Lir.Arg) -> Lir.Arg {
   return match a { value(id) { .value(s.whole(id)) } else { a } }
@@ -214,7 +209,7 @@ export positional fn find(s: &Stays, a: Lir.Arg) -> u8 {
   while left != 0 bound registers {
     let r: u8 = wrap(u8(tzcnt(left) & 63))
     left = left & wrap(left - 1)
-    if is_same(s.holds[r & 63], wanted) { return r }
+    if s.holds[r & 63] == wanted { return r }
   }
   return nowhere
 }
@@ -368,7 +363,7 @@ positional fn arrive(s: &Stays, room: &Supplies.Supply, to: u32) {
     let one = &s.entries.used()[at - 1] else { return }
     at = one.next
     let r = one.register & 63
-    if (s.full >> r) & 1 == 0 or not is_same(s.holds[r], one.holds) { one.holds = Lir.Arg.absent }
+    if (s.full >> r) & 1 == 0 or s.holds[r] != one.holds { one.holds = Lir.Arg.absent }
   }
 }
 
@@ -399,7 +394,7 @@ export positional fn goes(s: &Stays, room: &Supplies.Supply, label: u32) {
     let one = s.entries.used()[at - 1] else { return }
     at = one.next
     let r = one.register & 63
-    if (s.full >> r) & 1 == 0 or not is_same(s.holds[r], one.holds) { s.torn = true }
+    if (s.full >> r) & 1 == 0 or s.holds[r] != one.holds { s.torn = true }
   }
 }
 
@@ -415,7 +410,7 @@ positional fn asks_kept(s: &Stays, to: u32) {
     while at != 0 bound greatest(u32) {
       let one = s.entries.used()[at - 1] else { return }
       at = one.next
-      is_there = is_there or (one.register == r and is_same(one.holds, s.holds[r & 63]))
+      is_there = is_there or (one.register == r and one.holds == s.holds[r & 63])
     }
     if not is_there { s.torn = true }
   }
@@ -484,7 +479,7 @@ export positional fn begin(s: &Stays, c: &Lir.Code, room: &Supplies.Supply, n: u
       var r = nowhere
       match one {
         value(id) {
-          let home = s.of.at(id)
+          let home = s.of.must_get(id)
           if home.in_register {
             s.busy = s.busy | (1u64 << (home.register & 63))
             continue

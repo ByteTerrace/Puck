@@ -247,16 +247,6 @@ export positional fn flag_of(a: Arg) -> u32? {
   return match a { flag(sum) { sum } else { none } }
 }
 
-/// The buffer address of [a], if any.
-export positional fn buffer_of(a: Arg) -> Address? {
-  return match a { buffer(place) { place } else { none } }
-}
-
-/// The symbol address of [a], if any.
-export positional fn symbol_of(a: Arg) -> Address? {
-  return match a { symbol(place) { place } else { none } }
-}
-
 /// A value of the machine: a register of this form.
 export struct Reg {
   vector: bool = false     /// Whether it goes into a vector register.
@@ -304,9 +294,6 @@ export positional fn reg(c: &Code, room: &Supplies.Supply, vector: bool, bytes: 
     no_ids { fault("no register ids left in this function") }
   }
 }
-
-/// Whether two operands are the same.
-export positional fn same(a: Arg, b: Arg) -> bool { return a == b }
 
 /// A new general register, with the same failure cases as [reg].
 export positional fn word(c: &Code, room: &Supplies.Supply) -> Arg { return c.reg(&room, false, 8) }
@@ -371,16 +358,13 @@ export positional fn open_loop(c: &Code, room: &Supplies.Supply) -> LoopId? {
 /// Ends [loop] with the last instruction. Faults if [loop] is not the innermost open loop.
 export positional fn close_loop(c: &Code, loop: LoopId) {
   if c.loop != loop { fault("closing a loop out of order") }
-  let row = c.loops.row(loop) else { fault("missing loop in this function") }
-  let one = &row[0] else { fault("empty loop row") }
+  let one = &c.loops.must_row(loop)[0]
   one.end = sat(c.ins.count - 1)
   c.loop = one.parent
 }
 
 /// Returns the loop of [id]. An id missing from this function is a fault.
-export positional fn loop_of(c: &Code, id: LoopId) -> Loop {
-  return c.loops.get(id) else fault("missing loop in this function")
-}
+export positional fn loop_of(c: &Code, id: LoopId) -> Loop { return c.loops.must_get(id) }
 
 /// Moves both ends of every loop to the new positions [now] of their instructions. An end outside the map stays where
 /// it was.
@@ -405,7 +389,7 @@ export positional fn add_call(c: &Code, room: &Supplies.Supply, call: Call) -> C
 /// Returns the calling convention of [i]. Faults if the instruction has no id or its row is missing.
 export positional fn call_of(c: &Code, i: Ins) -> Call {
   let id = i.call else { fault("missing call id on a Lir instruction") }
-  return c.calls.get(id) else fault("missing call in this function")
+  return c.calls.must_get(id)
 }
 
 example {
@@ -466,7 +450,10 @@ positional fn only_gives(i: Ins) -> bool {
 /// Counts [a] if it names a register, stopping at the greatest count. The map must cover that register.
 export positional fn count_ref(counts: &IdMaps.IdMap(RegId, u32), a: Arg) {
   match a {
-    value(id) { counts.replace(id, sat(counts.at(id) + 1)) }
+    value(id) {
+      let count = counts.must_row(id)
+      count[0] = sat(count[0] + 1)
+    }
     else { }
   }
 }
@@ -505,14 +492,17 @@ export positional fn drop_unread(c: &Code, room: &Supplies.Supply) {
     for k in 0..i.defines {
       let one = &c.args.used()[u64(i.first) + k] else { continue }
       match one {
-        value(id) { if reads.at(id) == 0 { one = .absent } else { is_read = true } }
+        value(id) { if reads.must_get(id) == 0 { one = .absent } else { is_read = true } }
         else { }
       }
     }
     if i.defines == 0 or is_read or not only_gives(i) { continue }
     for one in c.used(i) {
       match one {
-        value(id) { reads.replace(id, sat(reads.at(id) - 1)) }
+        value(id) {
+          let count = reads.must_row(id)
+          count[0] = sat(count[0] - 1)
+        }
         else { }
       }
     }

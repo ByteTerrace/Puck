@@ -93,15 +93,27 @@ export fn set(of: &IdMap(I, T), id: I, item: T) -> bool where I in id, T in any 
   return true
 }
 
-/// Reads [id] when it must already be covered. Faults on a missing row, even for a map of optional values.
-export positional fn at(of: &IdMap(I, T), id: I) -> T where I in id, T in any {
+/// Returns the value for [id], faulting if [of] does not cover it. Even for optional values, a missing row faults and a
+/// stored `none` is returned.
+export fn must_get(of: &IdMap(I, T), id: I) -> T where I in id, T in any {
   return of.rows.used()[id.number] else fault("missing id map row")
 }
 
-/// Replaces the row of [id]. Faults if the map does not cover it.
-export positional fn replace(of: &IdMap(I, T), id: I, item: T) where I in id, T in any {
+/// Returns a writable view of the value for [id], faulting if [of] does not cover it. Take it anew after [follow] or
+/// [cover].
+export fn must_row(of: &IdMap(I, T), id: I) -> &[T] where I in id, T in any where length(result) == 1 {
+  let at = u64(id.number)
+  return of.rows.used()[at..at + 1] else fault("missing id map row")
+}
+
+/// Replaces the value for [id] with [item], faulting if [of] does not cover it.
+export fn must_set(of: &IdMap(I, T), id: I, item: T) where I in id, T in any {
   of.rows.used()[id.number] = item else { fault("missing id map row") }
 }
+
+/// Returns a writable view of the values in id order, without their ids. Take a new view after [cover], [follow] or
+/// [clear].
+export fn items(of: &IdMap(I, T)) -> &[T] where I in id, T in any { return of.rows.used()[1..] else [] }
 
 example {
   let arena = stack(Arenas.Arena)
@@ -109,12 +121,16 @@ example {
   let map = stack(IdMap(Key, Key?))
   let first = Key.named(number = 1) else { return false }
   let second = Key.named(number = 2) else { return false }
+  length(map.items()) == 0
   map.cover(last = first, from = &arena.source)
-  map.at(first) == none and map.get(second) == none
+  map.must_get(first) == none and map.get(second) == none
   let held: Key? = map.get(first) else { return false }
   held == none
-  map.replace(first, second)
-  map.at(first) == second
+  map.must_set(id = first, item = second)
+  let rows = map.items()
+  map.must_get(first) == second and length(rows) == 1 and rows[0] == second
+  map.must_row(first)[0] = first
+  map.must_get(first) == first
 }
 
 /// Returns how many ids [of] covers.

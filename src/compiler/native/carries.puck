@@ -106,7 +106,8 @@ positional fn reads_in(c: &Lir.Code, from: u32, to: u32, v: Lir.RegId) -> u32 {
 }
 
 positional fn is_made_in(c: &Lir.Code, from: u32, to: u32, a: Lir.Arg) -> bool {
-  return a.register() != none and any(for n in from..sat(to + 1) { made_by(&c, at(&c, n), a.require_id()) })
+  let id = a.register() else { return false }
+  return any(for n in from..sat(to + 1) { made_by(&c, at(&c, n), id) })
 }
 
 // Puts an instruction in front of the one at [n], behind those that went there before.
@@ -209,8 +210,8 @@ positional fn keep(c: &Lir.Code, n: u32) {
 positional fn hands_on(w: &Work, c: &Lir.Code, n: u32) {
   let own = at(&c, n)
   let over = definition(&c, own, 1).register() else { return }
-  if w.writes.at(over) != 1 { return }
-  let asked = w.reads.at(over)
+  if w.writes.must_get(over) != 1 { return }
+  let asked = w.reads.must_get(over)
   var found: u32 = 0
   var last = n
   for k in sat(n + 1)..c.ins.count {
@@ -285,7 +286,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
       }
       t.last = n
       let made = definition(&c, i, 1).register() else { return false }
-      if w.reads.at(made) != 1 or w.writes.at(made) != 1 { return false }
+      if w.reads.must_get(made) != 1 or w.writes.must_get(made) != 1 { return false }
       carry = made
     } else if i.op == .compare {
       if t.asked != 0 or i.takes != 0 or i.size < 4 or i.size > 8 { return false }
@@ -301,7 +302,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
   let compared = at(&c, t.asked)
   let next = use(&c, compared, 0).register() else { return false }
   t.many = use(&c, compared, 1)
-  if w.writes.at(next) != 1 { return false }
+  if w.writes.must_get(next) != 1 { return false }
   if not t.many.is_immediate() and t.many.register() == none { return false }
   if is_made_in(&c, one.head, one.end, t.many) { return false }
   t.next = next
@@ -365,7 +366,7 @@ positional fn are_of_counter(w: &Work, c: &Lir.Code, t: &Turns) -> bool {
     let made = definition(&c, i, 0)
     if not is_value(use(&c, i, 0), counter) or at(&c, t.counted).size != 8 { return false }
     let id = made.register() else { return false }
-    if w.writes.at(id) != 1 or reads_in(&c, n, t.end, id) != w.reads.at(id) { return false }
+    if w.writes.must_get(id) != 1 or reads_in(&c, n, t.end, id) != w.reads.must_get(id) { return false }
   }
   return true
 }
@@ -422,13 +423,15 @@ positional fn says_below(w: &Work, c: &Lir.Code, t: &Turns, cond: Notes.Conditio
   if compared.op != .compare or compared.takes != 0 or compared.tests != 0 { return false }
   if compared.size != at(&c, t.asked).size { return false }
   // One that is made once is the same at both places.
-  for a in stack([t.from, t.many]) { if a.register() != none and w.writes.at(a.require_id()) != 1 { return false } }
+  for a in stack([t.from, t.many]) {
+    if let id = a.register() { if w.writes.must_get(id) != 1 { return false } }
+  }
   let a = use(&c, compared, 0)
   let b = use(&c, compared, 1)
-  let is_none = Lir.same(a, t.many) and b == .number(0) and cond == .equal
+  let is_none = a == t.many and b == .number(0) and cond == .equal
   if is_none and t.from == .number(0) { return true }
-  return (Lir.same(a, t.from) and Lir.same(b, t.many) and cond == .above_or_equal)
-      or (Lir.same(a, t.many) and Lir.same(b, t.from) and cond == .below_or_equal)
+  return (a == t.from and b == t.many and cond == .above_or_equal)
+      or (a == t.many and b == t.from and cond == .below_or_equal)
 }
 
 // Has the sum of the loop [t] keep its carry in the flag from turn to turn.
@@ -438,7 +441,7 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
   let after = t.next else { fault("missing loop increment") }
   let size = at(&c, t.asked).size
   let left = c.word(&room)
-  let outside = sat(w.reads.at(counter) - reads_in(&c, t.head, t.end, counter))
+  let outside = sat(w.reads.must_get(counter) - reads_in(&c, t.head, t.end, counter))
   // In front of it: how many turns are left. One runs in any case.
   if back_cond(&c, t) == .unequal or t.is_entered {
     if t.from == .number(0) {
@@ -480,7 +483,7 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
   }
   // The end of a turn. A counter that nobody else reads has nothing to count.
   let compared = at(&c, t.asked)
-  let is_read = reads_in(&c, t.head, t.end, counter) != 1 or w.reads.at(after) != 2 or outside != 0
+  let is_read = reads_in(&c, t.head, t.end, counter) != 1 or w.reads.must_get(after) != 2 or outside != 0
   c.ins.used()[t.asked] = Lir.Ins(statement = compared.statement) else { return }
   add(&w, &c, &room, t.end, Lir.Ins(op = .count_down, size = size), [left], [left])
   for n in sat(t.head + 1)..t.end {
@@ -499,7 +502,7 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
   back.cond = .unequal
   c.ins.used()[t.end] = back else { return }
   // Behind it the carry is a value again, if somebody reads it: 0 and the flag, which takes no `setb`.
-  if w.reads.at(carry) > 1 {
+  if w.reads.must_get(carry) > 1 {
     let none_ = Lir.number(0)
     let to = Lir.Arg.value(carry)
     add(&w, &c, &room, sat(t.end + 1), Lir.Ins(op = .overflows), [to, Lir.Arg.absent], [none_, none_, flag(alone)])
@@ -580,14 +583,14 @@ positional fn find_woven(p: &Pair, w: &Work, c: &Lir.Code, n: u32) -> bool {
     if i.cold != at(&c, n).cold { return false }
     if i.op != .overflows {
       if not (keeps(&c, i) or can_keep(&c, i)) { return false }
-      for one in carries { if one.register() != none and read_by(&c, i, one.require_id()) { return false } }
+      for one in carries { if let id = one.register() { if read_by(&c, i, id) { return false } } }
       continue
     }
     if not is_step(i) or i.size != 8 { return false }
     let had = use(&c, i, 2)
     var of: u32 in 0..2 = 0
     if had.register() != none {
-      if Lir.same(had, carries[1]) { of = 1 } else if not Lir.same(had, carries[0]) { return false }
+      if had == carries[1] { of = 1 } else if had != carries[0] { return false }
     } else {
       // The second one has to begin while the first one goes on.
       if had != .number(0) or begun == 2 { return false }
@@ -600,7 +603,7 @@ positional fn find_woven(p: &Pair, w: &Work, c: &Lir.Code, n: u32) -> bool {
     if of == 0 { p.one[k] = true } else { p.two[k] = true }
     let over = definition(&c, i, 1)
     if let id = over.register() {
-      if w.reads.at(id) != 1 or w.writes.at(id) != 1 { return false }
+      if w.reads.must_get(id) != 1 or w.writes.must_get(id) != 1 { return false }
     }
     carries[of] = over
     if begun == 2 and carries[0] == .absent and carries[1] == .absent {
@@ -656,9 +659,9 @@ positional fn is_ready(p: &Pair, c: &Lir.Code, k: u32 in 0..most_long, done: [bo
   for x in 0..k {
     if done[x] { continue }
     let i = at(&c, sat(p.first + x))
-    for a in c.used(own) { if a.register() != none and made_by(&c, i, a.require_id()) { return false } }
+    for a in c.used(own) { if let id = a.register() { if made_by(&c, i, id) { return false } } }
     for a in c.defined(own) {
-      if a.register() != none and (made_by(&c, i, a.require_id()) or read_by(&c, i, a.require_id())) { return false }
+      if let id = a.register() { if made_by(&c, i, id) or read_by(&c, i, id) { return false } }
     }
   }
   return true
@@ -749,12 +752,17 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply, features: Featur
   let has_two = Features.has(features, .adx)
   let p = stack(Pair)
   if has_two {
-    for n in 0..count { if is_step(at(&c, n)) and find_woven(&p, &w, &c, n) { part(&w, &p, &c, &room) } }
+    for n in 0..count {
+      if room.short { return }
+      if is_step(at(&c, n)) and find_woven(&p, &w, &c, n) { part(&w, &p, &c, &room) }
+    }
   }
+  if room.short { return }
   for n in 0..count { if is_step(at(&c, n)) { hands_on(&w, &c, n) } }
   if has_two and not Features.has(features, .avx512) {
     var n: u32 = 0
     while n < count bound greatest(u32) {
+      if room.short { return }
       if is_step(at(&c, n)) and find(&p, &c, n) {
         weave(&w, &p, &c, &room)
         n = (n + p.count)

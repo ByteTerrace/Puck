@@ -562,9 +562,12 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
       }
       return
     }
-    if from.buffer_of() != none {
-      zero_buffer(&w, m, count)
-      return
+    match from {
+      buffer {
+        zero_buffer(&w, m, count)
+        return
+      }
+      else { }
     }
   }
   let left = w.scratch()

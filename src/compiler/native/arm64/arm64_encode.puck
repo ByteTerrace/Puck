@@ -244,18 +244,20 @@ positional fn receive(w: &ArmPlaces.Work, places: [Operations.Place], defs: [Lir
   for j in 0..length(defs) {
     let p = places[j] else { break }
     let d = defs[j] else { break }
-    if not p.in_register or d.register() == none { continue }
+    if not p.in_register { continue }
+    let id = d.register() else { continue }
     let from = ArmPlaces.register(p.number)
-    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.require_id()), from = from))
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(id), from = from))
   }
   w.move_all(&list)
   // The words on the stack come second: they read no register that the first moves write.
   for j in 0..length(defs) {
     let p = places[j] else { break }
     let d = defs[j] else { break }
-    if p.in_register or d.register() == none { continue }
+    if p.in_register { continue }
+    let id = d.register() else { continue }
     let from = ArmPlaces.memory(base, sat(past + 8 * i64(p.number)), 8)
-    w.move(w.home(d.require_id()), from)
+    w.move(w.home(id), from)
   }
 }
 
@@ -414,13 +416,14 @@ positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8
   var from: u32 = x16
   var past: i64 = disp
   var buffer: u32 = 0
-  if let place = base.buffer_of() {
-    buffer = sat(place.at + 1)
-    let start = w.frame.buffers[place.at] else 0
-    from = fp
-    past = (past + start + place.past)
-  } else {
-    from = w.real(base, x16)
+  match base {
+    buffer(place) {
+      buffer = sat(place.at + 1)
+      let start = w.frame.buffers[place.at] else 0
+      from = fp
+      past = (past + start + place.past)
+    }
+    else { from = w.real(base, x16) }
   }
   if index.is_immediate() {
     let nth: i64 = wrap(index.immediate())
@@ -676,8 +679,8 @@ positional fn fixed_out(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, from: [
   let list = stack(Lists.List(ArmPlaces.Move))
   for k in 0..length(from) {
     let d = def(&s, i, wrap(u32(k)))
-    if d.register() == none { continue }
-    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.require_id()), from = ArmPlaces.general(from[k])))
+    let id = d.register() else { continue }
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(id), from = ArmPlaces.general(from[k])))
   }
   w.move_all(&list)
 }
@@ -1032,7 +1035,7 @@ positional fn counter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 positional fn stop(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let base = arg(&s, i, 0)
   let index = arg(&s, i, 1)
-  let fixed: Lir.Address? = if index == .absent then base.symbol_of() else none
+  let fixed: Lir.Address? = if index == .absent then match base { symbol(place) { place } else { none } } else none
   if fixed == none {
     let named = reach(&w, base, index, i.scale, i.disp)
     w.m.add_number(x16, named.base, named.disp)
@@ -1123,8 +1126,8 @@ positional fn all_at_once(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   for k in 0..length(defs) {
     let d = defs[k] else { break }
     let u = uses[k] else { break }
-    if d.register() == none { continue }
-    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.require_id()), from = w.spot(u)))
+    let id = d.register() else { continue }
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(id), from = w.spot(u)))
   }
   w.move_all(&list)
 }
@@ -1291,7 +1294,7 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       let d = def(&s, i, 0)
       let from = arg(&s, i, 0)
       if i.member == 0 {
-        if d.register() != none { w.move(w.home(d.require_id()), w.spot(from)) }
+        if let id = d.register() { w.move(w.home(id), w.spot(from)) }
       } else {
         let a = w.read_in_vector(from, ArmPlaces.first_vector)
         let r = w.open_vector(d, ArmPlaces.first_vector)

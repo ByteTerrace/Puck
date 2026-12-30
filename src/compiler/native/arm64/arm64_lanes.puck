@@ -462,8 +462,8 @@ positional fn scatter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let list = stack(Lists.List(ArmPlaces.Move))
   for j in 0..count {
     let d = def(&s, i, j)
-    if d.register() == none { continue }
-    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.require_id()), from = ArmPlaces.general(j)))
+    let id = d.register() else { continue }
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(id), from = ArmPlaces.general(j)))
   }
   w.move_all(&list)
 }

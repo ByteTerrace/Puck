@@ -15,6 +15,7 @@ import Lir
 import IdMaps
 import Lists
 import Supplies
+import Views
 
 /// [Lir.Ins.takes]: the second operand lies in memory,
 export const second_in_memory: u8 = 1
@@ -112,7 +113,7 @@ positional fn is_same_place(c: &Lir.Code, load: Lir.Ins, store: Lir.Ins) -> bool
   if load.scale != store.scale or load.disp != store.disp { return false }
   let from = c.used(load)
   let to = c.used(store)
-  return all(for k in 0..2 { Lir.same(from[k] else Lir.Arg.absent, to[k] else Lir.Arg.absent) })
+  return all(for k in 0..2 { (from[k] else Lir.Arg.absent) == (to[k] else Lir.Arg.absent) })
 }
 
 // Whether a load at [from] can move down to [to], and what else is read there is still what it was behind [since]:
@@ -125,8 +126,8 @@ positional fn holds_still(c: &Lir.Code, from: u32, since: u32, to: u32, other: L
     if i.cold != load.cold or not lets_by(i) { return false }
     for made in c.defined(i) {
       if made.register() == none { continue }
-      if any(for one in address { Lir.same(one, made) }) { return false }
-      if at > since and Lir.same(made, other) { return false }
+      if any(for one in address { one == made }) { return false }
+      if at > since and made == other { return false }
     }
   }
   return true
@@ -140,8 +141,8 @@ positional fn is_passed(
   v: Lir.Arg,
 ) -> bool {
   let id = v.register() else { return false }
-  if (c.regs.get(id) else fault("missing register")).vector { return false }
-  return reads.at(id) == 1 and writes.at(id) == 1
+  if c.regs.must_get(id).vector { return false }
+  return reads.must_get(id) == 1 and writes.must_get(id) == 1
 }
 
 // Has the store at [n] be a change in memory, if it writes back what a sum, a difference or the bits of what lay there
@@ -283,17 +284,15 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   BitOps.take(&c, &room)
   // What both took away reads nothing now, so it is counted again.
   if room.short { return }
-  reads.clear()
-  room.follow(&reads, &c.regs)
-  if room.short { return }
+  Views.fill(to = reads.items(), value = 0)
   for i in c.ins.used() { for a in c.used(i) { Lir.count_ref(&reads, a) } }
   for n in 0..c.ins.count {
     let load = c.ins.used()[n] else { break }
     if load.op != .load or load.order != 0 or load.member != 0 { continue }
     let got = c.defined(load)[0] else { continue }
     let id = got.register() else { continue }
-    if reads.at(id) != 1 { continue }
-    if (c.regs.get(id) else fault("missing register")).vector { continue }
+    if reads.must_get(id) != 1 { continue }
+    if c.regs.must_get(id).vector { continue }
     let at = reader(&c, n, id)
     if at == 0 { continue }
     if narrows_load(&c, &room, n, at) { continue }

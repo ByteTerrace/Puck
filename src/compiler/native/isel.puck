@@ -209,7 +209,7 @@ positional fn fits_disp(n: i64) -> bool { return n >= -(1 << 30) and n <= 1 << 3
 
 // Whether [a], an address of a symbol without an index, is one of its bytes or its beginning.
 positional fn lies_in(s: &Leaves.Work, a: Address) -> bool {
-  let place = a.base.symbol_of() else { return false }
+  let place = match a.base { symbol(place) { place } else { return false } }
   let at = i64(place.past) + i64(a.disp)
   if at == 0 { return true }
   let symbol = s.symbols.used()[place.at] else { return false }
@@ -253,7 +253,7 @@ positional fn reach(w: &Work, step: Pir.Step) {
   // An address of a symbol is written as a place in the program, and there is one for the bytes of the symbol alone.
   // `index` counts modulo 2^64, so a side that nothing takes can name a place before them or far behind them: that
   // address is a number like any other and is worked out in a register.
-  if made.base.symbol_of() != none and made.index == .absent and not lies_in(&s, made) {
+  if match made.base { symbol { true } else { false } } and made.index == .absent and not lies_in(&s, made) {
     let base = s.make(Lir.Ins(op = .address), [made.base, Lir.Arg.absent])
     made = Address(base = s.alu(0, 8, base, Lir.number(wrap(i64(made.disp)))))
   }

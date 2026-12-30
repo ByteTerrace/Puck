@@ -94,9 +94,9 @@ export positional fn is_small(value: u64, size: u8) -> bool { return size <= 4 o
 
 /// The place that the value [number] has for good: a register, or its slot.
 export positional fn home(w: &Work, number: Lir.RegId) -> Notes.Spot {
-  let home = w.homes.at(number)
+  let home = w.homes.must_get(number)
   if home.in_register { return Notes.register(home.register) }
-  let bytes = max(u32((w.regs.get(number) else fault("missing register")).bytes), 8)
+  let bytes = max(u32(w.regs.must_get(number).bytes), 8)
   let down = i64(w.frame.slots) + home.slot + bytes
   return Notes.slot(rbp, sat(i32(-down)), u8(min(bytes, 64) / 8))
 }
@@ -214,7 +214,7 @@ export positional fn get(w: &Work, to: u8, a: Lir.Arg) {
 export positional fn put(w: &Work, a: Lir.Arg, from: u8) {
   let id = a.register() else { return }
   let _ = w.move(w.home(id), Notes.register(from))
-  if w.homes.at(id).in_register { return }
+  if w.homes.must_get(id).in_register { return }
   let kept = w.stays.kept_for(id)
   if kept != Stays.nowhere { let _ = w.move(Notes.register(kept), Notes.register(from)) }
   w.stays.made(id, from)
@@ -505,7 +505,7 @@ export positional fn giving(w: &Work, d: Lir.Arg, a: Lir.Arg) -> Move {
 /// The move that gives it what is at [from].
 export positional fn taking(w: &Work, d: Lir.Arg, from: Notes.Spot) -> Move {
   let id = d.require_id()
-  let kept = if w.homes.at(id).in_register then Stays.nowhere else w.stays.kept_for(id)
+  let kept = if w.homes.must_get(id).in_register then Stays.nowhere else w.stays.kept_for(id)
   if kept != Stays.nowhere { return Move(to = Notes.register(kept), from = from, gives = d) }
   return Move(to = w.home(id), from = from, gives = d)
 }
@@ -583,16 +583,20 @@ export positional fn move_all(w: &Work, moves: &[Move]) {
   }
   // A register that a loop keeps for a value is written beside its slot, which has it at every place.
   for m in moves {
-    if m.to.at != .register or not w.stays.is_framed(m.gives) { continue }
-    let _ = w.move(w.home(m.gives.require_id()), m.to)
+    if m.to.at != .register { continue }
+    let id = m.gives.register() else { continue }
+    if w.homes.must_get(id).in_register { continue }
+    let _ = w.move(w.home(id), m.to)
   }
   // Now each value of the frame that was made is where it came from, if nothing was written there.
   for m in moves {
     if m.to.at == .register { lost(moves, m.to.register) }
-    if w.stays.is_framed(m.gives) { w.stays.made(m.gives.require_id(), Stays.nowhere) }
+    if let id = m.gives.register() { if not w.homes.must_get(id).in_register { w.stays.made(id, Stays.nowhere) } }
   }
   for m in moves {
-    if not w.stays.is_framed(m.gives) or m.from.at != .register { continue }
-    w.stays.made(m.gives.require_id(), m.from.register)
+    if m.from.at != .register { continue }
+    let id = m.gives.register() else { continue }
+    if w.homes.must_get(id).in_register { continue }
+    w.stays.made(id, m.from.register)
   }
 }

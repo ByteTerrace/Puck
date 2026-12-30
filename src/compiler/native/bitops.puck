@@ -41,7 +41,7 @@ positional fn is_one_bit(n: u64) -> bool { return n != 0 and n & wrap(n - 1) == 
 
 /// Whether [i] writes [v].
 export positional fn makes(c: &Lir.Code, i: Lir.Ins, v: Lir.Arg) -> bool {
-  return any(for d in c.defined(i) { Lir.same(d, v) })
+  return any(for d in c.defined(i) { d == v })
 }
 
 /// The instruction in front of the one at [n] that writes [v], in the same straight line and at most [reach] back.
@@ -66,7 +66,7 @@ export positional fn maker(c: &Lir.Code, n: u32, v: Lir.Arg) -> u32? {
 // that one reads is the same at [n].
 positional fn only(w: &Work, c: &Lir.Code, n: u32, v: Lir.Arg) -> u32? {
   let id = v.register() else { return none }
-  if w.reads.at(id) != 1 or w.writes.at(id) != 1 { return none }
+  if w.reads.must_get(id) != 1 or w.writes.must_get(id) != 1 { return none }
   let k = maker(&c, n, v) else { return none }
   let own = at(&c, k)
   if own.takes != 0 or own.defines != 1 or own.tests != 0 { return none }
@@ -83,11 +83,11 @@ positional fn only(w: &Work, c: &Lir.Code, n: u32, v: Lir.Arg) -> u32? {
 positional fn lowest_of(c: &Lir.Code, own: Lir.Ins, x: Lir.Arg) -> Lir.Bit? {
   let a = use(&c, own, 0)
   let b = use(&c, own, 1)
-  if own.op == .negate and Lir.same(a, x) { return .lowest }
+  if own.op == .negate and a == x { return .lowest }
   if own.op != .alu { return none }
-  if own.member == 5 and Lir.same(a, x) and is_number(b, 1, own.size) { return .clear_lowest }
-  if own.member == 0 and Lir.same(a, x) and is_number(b, greatest(u64), own.size) { return .clear_lowest }
-  if own.member == 5 and is_number(a, 0, own.size) and Lir.same(b, x) { return .lowest }
+  if own.member == 5 and a == x and is_number(b, 1, own.size) { return .clear_lowest }
+  if own.member == 0 and a == x and is_number(b, greatest(u64), own.size) { return .clear_lowest }
+  if own.member == 5 and is_number(a, 0, own.size) and b == x { return .lowest }
   return none
 }
 
@@ -425,7 +425,7 @@ positional fn rounding(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) -
     let down = only(&w, &c, odd, use(&c, bit, 0)) else { continue }
     let shift = at(&c, down)
     if shift.op != .shift or shift.member == 0 or shift.size != 8 or a.register() == none { continue }
-    if not Lir.same(use(&c, shift, 0), a) or not is_number(use(&c, shift, 1), places, 8) { continue }
+    if use(&c, shift, 0) != a or not is_number(use(&c, shift, 1), places, 8) { continue }
     // What is added to must be the same at the sum as it was at the shift.
     if any(for j in sat(down + 1)..n { makes(&c, at(&c, j), a) }) { continue }
     var made = i
@@ -446,14 +446,14 @@ positional fn absolute(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) {
   if i.cond != .greater or i.tests != 0 { return }
   let a = use(&c, i, 0)
   let b = use(&c, i, 1)
-  if not Lir.same(a, use(&c, i, 2)) or not Lir.same(b, use(&c, i, 3)) { return }
+  if a != use(&c, i, 2) or b != use(&c, i, 3) { return }
   for turn in 0..2u32 {
     let x = if turn == 0 then a else b
     let opposite = if turn == 0 then b else a
     let id = opposite.register() else { continue }
     if x.register() == none { continue }
     // Both operands of the choice read it twice: once to compare, and once to give.
-    if w.reads.at(id) != 2 or w.writes.at(id) != 1 { continue }
+    if w.reads.must_get(id) != 2 or w.writes.must_get(id) != 1 { continue }
     let k = maker(&c, n, opposite) else { continue }
     let own = at(&c, k)
     if own.size != i.size or own.takes != 0 or (lowest_of(&c, own, x) else .clear_lowest) != .lowest { continue }
