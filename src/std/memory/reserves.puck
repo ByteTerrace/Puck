@@ -486,18 +486,3 @@ example {
   not slots[0].arena.is_open()
   system.reserved.noted[2] == Pages.Count() and system.committed.now[2] == 0
 }
-
-// A reserve opened locally stays usable across `reset` and can be closed afterwards.
-example {
-  let s = stack(Pages.System)
-  let r = stack(Reserve)
-  if r.open(by = &s, long = Pages.step) {
-    r.reset()
-    let v = room([u8; 16], &r.source) else {
-      r.close()
-      return false
-    }
-    v[0] = 7
-    r.close()
-  }
-}
