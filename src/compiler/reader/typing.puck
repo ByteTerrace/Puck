@@ -343,9 +343,13 @@ positional fn type_named(s: &Subjects.Subject, name: u32) -> u32 {
 
 positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   // An array behind the `?` lies whole, whatever the place, so that what is told is that the choice cannot hold it.
-  let is_array = s.kind(s.part(node, 0)) == .ArrayType
-  let of = nested_said(&s, s.part(node, 0), if at == .result and not is_array then .result else .element)
-      else s.desk.unknown
+  // Nested `?` keeps the outer place so `[u8]??` follows the same placement rule as `[u8]?`.
+  let inner_kind = s.kind(s.part(node, 0))
+  let is_array = inner_kind == .ArrayType
+  let inner_at: Place = if is_array then .element
+      else if at == .result or inner_kind == .MaybeType then at
+      else .element
+  let of = nested_said(&s, s.part(node, 0), inner_at) else s.desk.unknown
   if not s.is_known(of) { return s.desk.unknown }
   let row = s.row(of)
   if row.traits & .in_place != .none {
@@ -1851,6 +1855,14 @@ positional fn write(s: &Subjects.Subject, to: &Lists.List(u8), type: u32) depth 
     }
     maybe {
       write(&s, &put, is.of) else { s.kept.push_all(&put, "...") }
+      let of = s.row(is.of).is
+      if of.form == .plain and of.low != 0 {
+        let all = s.limits(is.of)
+        s.kept.push_all(&put, " in ")
+        s.kept.push_all(&put, shown_number(&s, of.kind, all.low))
+        s.kept.push_all(&put, "..=")
+        s.kept.push_all(&put, shown_number(&s, of.kind, all.high))
+      }
       s.kept.push(&put, '?')
     }
     entry { s.kept.push_all(&put, "fn") }

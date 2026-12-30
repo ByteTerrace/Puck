@@ -778,6 +778,11 @@ export positional fn stored(
     // A value that is itself of what may be none here is there, whatever it holds: a `T?` where a `T??` is due.
     if own.is == .value and from.form == .maybe and not goes_to(&c, own.type, is.of) {
       if goes_to(&c, from.of, is.of) { return retyped(&c, own.value, type) }
+      // Inside an `else`, unwrap one layer of a nested optional (`T??` -> `T?`).
+      if c.fails != nowhere and c.s.row(from.of).is.form == .maybe and (from.of == type or goes_to(&c, from.of, type)) {
+        let opened = asked(&c, own, node)
+        return if opened.type == type then opened.value else retyped(&c, opened.value, type)
+      }
       Operators.mismatch(&c, own, type, node)
       return nowhere
     }

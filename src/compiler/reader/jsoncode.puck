@@ -244,6 +244,17 @@ positional fn why_not(w: &Work, c: &Writing.Writer, type: u32) -> [u8] {
   return nested_why(&w, &c, type) else "its structs stand in each other too deep"
 }
 
+// Why [type] cannot be allocated as zeroed elements by `JsonRooms.read_in`, or nothing if it can.
+positional fn why_not_zeroed(c: &Writing.Writer, type: u32) -> [u8] {
+  if c.s.row(type).traits & .has_zero == .none {
+    return "its elements begin as zeros, which are no value of their type"
+  }
+  if c.s.row(type).traits & .fills != .none {
+    return "its elements begin as zeros, and a `T?` in them has a `none` that is not 0"
+  }
+  return ""
+}
+
 positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth Desks.most_nested bound Views.most {
   let it = led(&c, type)
   let row = c.s.row(it)
@@ -261,28 +272,54 @@ positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth 
   match shape_of(&w, &c, it) {
     nothing { return c.s.kept.joined(["nothing in JSON stands for `", Typing.told(&c.s, it), "`"]) }
     whole, wide, fixed, unit, float, truth, vector, word, flags, text, any, own { return "" }
-    optional { return nested_why(&w, &c, inner(&c, it)) }
+    optional {
+      let inside = inner(&c, it)
+      let held = shape_of(&w, &c, inside)
+      if held == .optional or held == .perhaps {
+        return "JSON has only one `null`, so nested optionals cannot be told apart"
+      }
+      return nested_why(&w, &c, inside)
+    }
     list, crowd { return nested_why(&w, &c, of) }
     grown, perhaps {
       let each = if row.is.form == .view then of else given(&c, it, 0)
+      if row.is.form != .view {
+        let held = shape_of(&w, &c, each)
+        if held == .optional or held == .perhaps {
+          return "JSON has only one `null`, so nested optionals cannot be told apart"
+        }
+      }
       if needs and not takes_room(w.does) {
         return "a view of many elements needs memory: read it with `JsonRooms.read_in` and a supply"
       }
-      if needs and c.s.row(each).traits & .has_zero == .none {
-        return "its elements begin as zeros, which are no value of their type"
-      }
-      if needs and c.s.row(each).traits & .fills != .none {
-        return "its elements begin as zeros, and a `T?` in them has a `none` that is not 0"
+      if needs {
+        let zero_why = why_not_zeroed(&c, each)
+        if zero_why != "" { return zero_why }
       }
       return nested_why(&w, &c, each)
     }
-    entries { return nested_why(&w, &c, given(&c, it, 0)) }
+    entries {
+      let each = given(&c, it, 0)
+      if needs and takes_room(w.does) {
+        let zero_why = why_not_zeroed(&c, each)
+        if zero_why != "" { return zero_why }
+      }
+      return nested_why(&w, &c, each)
+    }
     map {
-      let key = shape_of(&w, &c, given(&c, it, 0))
+      let key_type = given(&c, it, 0)
+      let value_type = given(&c, it, 1)
+      let key = shape_of(&w, &c, key_type)
       if key != .word and key != .whole {
         return "the keys of a map are names in JSON, so they have to be whole numbers or an enum"
       }
-      return nested_why(&w, &c, given(&c, it, 1))
+      if needs and takes_room(w.does) {
+        let key_why = why_not_zeroed(&c, key_type)
+        if key_why != "" { return key_why }
+        let val_why = why_not_zeroed(&c, value_type)
+        if val_why != "" { return val_why }
+      }
+      return nested_why(&w, &c, value_type)
     }
     variant {
       for one in c.s.parts(it) {

@@ -95,10 +95,14 @@ positional fn goes(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, v
   }
 }
 
-// 1 if a value of [type] is a view or a reference, and else 0.
+// 1 if a value of [type] is a view or a reference (possibly optional), and else 0.
 positional fn types_of_view(w: &Walk, types: &Types.Table, type: u32) -> u32 {
-  let form = types.row(type).is.form
-  return if form == .view or form == .reference then 1 else 0
+  var row = types.row(type)
+  for _ in 0..Types.most_deep {
+    if row.is.form != .maybe { break }
+    row = types.row(row.is.of)
+  }
+  return if row.is.form == .view or row.is.form == .reference then 1 else 0
 }
 
 // Holds what is put into the memory at the place that [step] reads first: its operand [nth].

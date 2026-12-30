@@ -2,8 +2,10 @@ module Elements
 import Arenas
 import Growable
 import IdLists
+import Json
 import Lists
 import Maps
+import Queues
 import Supplies
 
 id Loop: u32
@@ -110,6 +112,79 @@ example {
   texts.get(2) == none and texts.get(0) != none
   if let first = texts.get(0) { first == none } else { false }
   if let second = texts.get(1) { (second else "") == "hello" } else { false }
+}
+
+struct JsonWrap { a: T b: T? } where T in any
+
+// Reference `if let` through open `T?` must test the optional's pattern, not a byte at offset 0.
+fn read_place(items: &[T?], fallback: T) -> T where T in any {
+  if let slot = &items[0] { return slot }
+  return fallback
+}
+
+// Versions with equal byte size and distinct `none` patterns must stay distinct at runtime.
+fn pick_opt(cond: bool, a: T, b: T) -> T where T in any {
+  let m: T? = if cond then a else none
+  return m else b
+}
+
+example {
+  // Niche-encoded and nested optionals through `&items[0]` (`opened_place`).
+  let bs = stack([bool?; 1])
+  bs[0] = none
+  read_place(items = bs, fallback = true) == true
+  bs[0] = false
+  read_place(items = bs, fallback = true) == false
+  let ls = stack([Loop?; 1])
+  let l1 = Loop.named(number = 1) else { return false }
+  let l256 = Loop.named(number = 256) else { return false }
+  ls[0] = none
+  read_place(items = ls, fallback = l1) == l1
+  ls[0] = l256
+  read_place(items = ls, fallback = l1) == l256
+  let rs = stack([u32 in 0..=9?; 1])
+  rs[0] = none
+  read_place(items = rs, fallback = 5) == 5
+  rs[0] = 0
+  read_place(items = rs, fallback = 5) == 0
+  let ds = stack([bool??; 1])
+  let inner_none: bool? = none
+  ds[0] = none
+  read_place(items = ds, fallback = true) == true
+  ds[0] = inner_none
+  read_place(items = ds, fallback = true) == none
+
+  // Same 4-byte size, different `none` patterns, in both orders.
+  let a1: u32 in 1..=9? = none
+  let a2: u32 in 1..=9? = 5
+  let b1: u32 in 0..=9? = none
+  let b2: u32 in 0..=9? = 0
+  let c1: Loop? = none
+  let c2: Loop? = l1
+  pick_opt(cond = true, a = a1, b = a2) == a1 and pick_opt(cond = false, a = a1, b = a2) == a2
+  pick_opt(cond = true, a = b1, b = b2) == b1 and pick_opt(cond = false, a = b1, b = b2) == b2
+  pick_opt(cond = true, a = c1, b = c2) == c1 and pick_opt(cond = false, a = c1, b = c2) == c2
+  pick_opt(cond = true, a = c1, b = c2) == c1 and pick_opt(cond = true, a = b1, b = b2) == b1
+  pick_opt(cond = true, a = a1, b = a2) == a1
+
+  // Typed `let ... else` unwraps one layer of `X??` to `X?`.
+  let q = stack(Queues.Queue(Loop?, 4))
+  q.push(none) and q.push(l1)
+  let q0: Loop? = q.pop() else { return false }
+  let q1: Loop? = q.pop() else { return false }
+  q0 == none and q1 == l1 and q.pop() == none
+
+  // JSON read/write of a generic struct with `T?`, `null` and missing member.
+  let w = stack(JsonWrap(a = 5u32, b = none))
+  let writer = stack(Json.Writer(to = stack([u8; 64])))
+  writer.write(w)
+  let text = writer.written() else { return false }
+  let out = stack(JsonWrap(a = 0u32, b = 9u32))
+  let r = stack(Json.Reader(text = text))
+  r.read(&out) and out.a == 5 and out.b == none
+  let miss = stack(JsonWrap(a = 0u32, b = 9u32))
+  let rm = stack(Json.Reader(text = "{\"a\":7}"))
+  rm.read(&miss) and miss.a == 7 and miss.b == 9
 }
 
 raw module Patterns

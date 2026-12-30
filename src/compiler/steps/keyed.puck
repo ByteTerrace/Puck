@@ -34,6 +34,7 @@ export struct Says {
   threads: [Pir.Type]       /// The types of what the blocks among these change.
   counts: Counts = .begins
   is_bare: bool = false     /// Whether somebody calls it who is asked for nothing that its head says.
+  is_carded: bool = false   /// Whether it is called from a shader and has numbers of at least 32 bits.
   veiled: u64 = 0           /// Which of the values that blocks change are secrets.
 }
 
@@ -108,6 +109,7 @@ export positional fn name(o: &Output.Output, own: Modules.Function, says: Says) 
     o.now.push_all(&to, "'f")
     o.now.push_number(&to, says.function)
   }
+  if says.is_carded and own.role != .pass and own.marks & .shades == .none { o.now.push_all(&to, "'card") }
   if says.counts == .goes_on { o.now.push_all(&to, "'recursive") }
   if says.counts == .asks { o.now.push_all(&to, "'handed") }
   if says.counts == .loops { o.now.push_all(&to, "'loop") }

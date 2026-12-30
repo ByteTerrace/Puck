@@ -1,10 +1,15 @@
 module Lamps
 export enum Slot { empty full(T) } where T in any
 export struct Lamp { light: Slot(T) } where T in any
+export struct Box { item: T } where T in any
 
 state {
   lamp: Lamp(bool?) = Lamp(light = .empty)
   levels: [Slot(u32?); 2] = .empty
+  // Range widens from 1..=9 to 0..=9 so `none` changes from 0 to 0xFFFFFFFF across saves.
+  dial: Box(u32 in 0..=9?) = Box(item = 9)
+  set_dial: Box(u32 in 0..=9?) = Box(item = none)
+  retired previous
 }
 
 // Even an unset light in the old save belongs to an existing lamp.

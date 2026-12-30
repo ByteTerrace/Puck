@@ -1533,6 +1533,7 @@ positional fn type_argument(p: &Parser) {
     let start = p.start
     let end = p.end
     p.declared_range()
+    p.close(from, .RangedType)
     if p.kind != .Question {
       p.tell(
         .S002,
@@ -1544,7 +1545,6 @@ positional fn type_argument(p: &Parser) {
       )
       return
     }
-    p.close(from, .RangedType)
   }
   while p.accept(.Question) bound Views.most { p.close(from, .MaybeType) }
 }

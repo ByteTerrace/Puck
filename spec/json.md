@@ -184,7 +184,7 @@ A type is data if every part of it is one of these. Else the call that asks for 
 | `enum` | the name of the variant. One that holds something is `{"name": what it holds}` |
 | `enum E as "kind"` | an object whose member `kind` has the name, beside the members of what the variant holds |
 | `flags` | a list of the names that are set |
-| `T?` | the value or `null` |
+| `T?` | the value or `null` (nested optionals such as `T??` are not JSON data, as JSON has only one `null`) |
 | `[T; N]` | a list of exactly N |
 | `struct` | an object with a member for each |
 | `positional struct` | a list in the order of the members. The last ones can be missing if they begin with something |
