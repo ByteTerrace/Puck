@@ -53,8 +53,13 @@ export const most_symbols = greatest(u8) + 1
 /// Transition marker for rejection, outside the range of valid state numbers below [most_states].
 export const reject: u8 = greatest(u8)
 
-/// The packed word width in bits, `narrow` for 32 or `wide` for 64.
-export enum Width: u32 { narrow = bits(u32) wide = bits(u64) }
+/// The width determines how many low bits identify a shift.
+export enum Width: u32 {
+  /// A 32-bit word uses five bits per shift.
+  narrow = bits(u32)
+  /// A 64-bit word uses six bits per shift.
+  wide = bits(u64)
+}
 
 // The largest state or shift is a mask of six ones. Masking with `last` bounds indices into arrays of [most_states]
 // and extracts a wide running value's shift.
@@ -167,7 +172,8 @@ export fn pack_symbol(
 
 example {
   let cycle: [u8] = [1, 0]
-  // An offset past the word, one offset for two states, and a symbol that the table lacks.
+  // An offset past the word, too few offsets, and a symbol that the table lacks.
+  pack_symbol(table = cycle, symbols = 1, shifts = [0], width = .narrow, symbol = 0) == none
   pack_symbol(table = cycle, symbols = 1, shifts = [0, 32], width = .narrow, symbol = 0) == none
   pack_symbol(table = cycle, symbols = 1, shifts = [0, 32], width = .wide, symbol = 0) == 32
   pack_symbol(table = cycle, symbols = 1, shifts = [5, 5], width = .narrow, symbol = 0) == none
@@ -177,9 +183,29 @@ example {
   pack_symbol(table = cycle, symbols = 1, shifts = [0, 1], width = .narrow, symbol = 0) == 1
 }
 
+// The last window contains just one bit and zeros above it. Force each bit value, then require an impossible 2.
+example {
+  for width in stack([Width.narrow, .wide]) {
+    let top = u32(width) - 1
+    let high = u8(top)
+    let table: [u8] = [1, 1]
+    pack_symbol(table = table, symbols = 1, shifts = [high, 0], width = width, symbol = 0) == 0
+    pack_symbol(table = table, symbols = 1, shifts = [high, 1], width = width, symbol = 0) == ((u64(1) << top) | 2)
+    pack_symbol(table = table, symbols = 1, shifts = [high, 2], width = width, symbol = 0) == none
+  }
+}
+
+// Only shift zero is live. Rejection must persist at every other shift too, so every window needs a one.
+// The smallest word sets the top bit and then every fifth bit down to bit 1.
+example {
+  let word = pack_symbol(table = [reject], symbols = 1, shifts = [0], width = .narrow, symbol = 0) else { return false }
+  word == 0x84210842
+  for shift in 0..bits(u32) { (word >> shift) & 31 != 0 }
+}
+
 /// Packs one symbol as [pack_symbol] does, or returns `none` if it cannot be packed, reusing [of] to avoid scanning the
 /// entire table for each symbol. Pass the result of [known_of] for the same unchanged [table] and [symbols]. A table of
-/// another size than [of] records gives `none`, as does an entry of this symbol that [of] rules out. A change to
+/// another size than [of] records returns `none`, as does an entry of this symbol that [of] rules out. A change to
 /// another symbol's entries is not seen.
 export fn pack_known(
   of: Known,
@@ -218,15 +244,18 @@ example {
   let shifts: [u8] = [0, 5]
   pack_known(of = kept, table = table, symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == 5
   // The table changed under `kept`: state 1 now names no state, then rejects, which `kept` knows nothing of.
-  table[1] = 9
+  table[1] = 2
   pack_known(of = kept, table = table, symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == none
   table[1] = reject
   pack_known(of = kept, table = table, symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == none
+  let rejecting = known_of(table = table, symbols = 1)
+  table[1] = 2
+  pack_known(of = rejecting, table = table, symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == none
   // A table of three rows is not the one of two that `kept` was read from.
   pack_known(of = kept, table = [1, 0, 0], symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == none
 }
 
-/// Tests whether every symbol in [table] can be packed at [shifts] in words of [width]. Invalid tables or offsets
+/// Returns whether every symbol in [table] can be packed at [shifts] in words of [width]. Invalid tables or offsets
 /// return `false`.
 export fn fits(table: [u8], symbols: u32 in 1..=most_symbols, shifts: [u8], width: Width) -> bool {
   let of = known_of(table = table, symbols = symbols)
@@ -235,8 +264,15 @@ export fn fits(table: [u8], symbols: u32 in 1..=most_symbols, shifts: [u8], widt
   })
 }
 
+// At offsets 0 and 1, the first column conflicts on bit 1. The second fits.
+example {
+  not fits(table = [], symbols = 1, shifts = [], width = .narrow)
+  not fits(table = [1, 1, 1, 0], symbols = 2, shifts = [0, 1], width = .narrow)
+}
+
 /// Converts the bit mask [states] to a bit mask of their shifts. Supply one valid offset per state. Selecting every
-/// state gives the mask of nonrejecting shifts. Handle an unproved [most_states] limit on [shifts] with `else`.
+/// state returns the mask of nonrejecting shifts. Bits beyond the last state have no effect. Handle an unproved
+/// [most_states] limit on [shifts] with `else`.
 export fn mask_of(shifts: [u8], states: u64) -> u64 where length(shifts) <= most_states {
   var set: u64 = 0
   for state in 0..length(shifts) {
@@ -246,6 +282,9 @@ export fn mask_of(shifts: [u8], states: u64) -> u64 where length(shifts) <= most
 }
 
 example {
+  mask_of(shifts = [], states = greatest(u64)) == 0
+  mask_of(shifts = [63], states = 0) == 0
+  mask_of(shifts = [63], states = 1) == u64(1) << 63
   // States 0 and 2 stand at shifts 0 and 10.
   mask_of(shifts = tallied, states = 5) == (1 | (1 << 10))
   mask_of(shifts = tallied, states = greatest(u64)) == (1 | (1 << 5) | (1 << 10) | (1 << 15) | (1 << 20) | (1 << 25))
@@ -312,9 +351,17 @@ fn sample_bytes(to: &[u8], seed: u64) {
   for i in 0..length(to) { to[i] = wrap(seed >> (i % bits(u64))) }
 }
 
+// Each byte starts one bit later. The pattern repeats after all seed bits have been used.
+example {
+  let bytes = stack([u8; sampled])
+  sample_bytes(to = bytes, seed = 0x8000000000000001)
+  bytes[0] == 1 and bytes[1] == 0 and bytes[56] == 128 and bytes[63] == 1
+  bytes[0..bits(u64)] == bytes[bits(u64)..2 * bits(u64)]
+}
+
 /// Processes [bytes] in order and returns the final running value. Initialize [running] with the starting state's shift
 /// or the result of an earlier call. Supply a packed word for each byte encountered. Only the low five or six bits
-/// select the next shift. Use [state_of] to decode the result.
+/// select the next shift. Empty input preserves [running] including its high bits. Use [state_of] to decode the result.
 export fn run(words: [T; most_symbols], running: T, bytes: [u8]) -> T where T in u32, u64 {
   var state = running
   for i in 0..length(bytes) { state = words[bytes[i]] >> (state & (bits(T) - 1)) }
@@ -324,6 +371,21 @@ export fn run(words: [T; most_symbols], running: T, bytes: [u8]) -> T where T in
 example {
   let ended = run(words = wide_counts, running = u64(wide_tallied[0]), bytes = ones)
   state_of(shifts = wide_tallied, running = ended) == 1
+}
+
+// Test every transition independently of the table generator, including the last byte.
+example {
+  most_symbols == 256
+  run(words = counts, running = greatest(u32), bytes = []) == greatest(u32)
+  for s in 0..length(tallied) {
+    for b in stack([0u8, 1, 255]) {
+      let want = if b == 0 then s else (s + 1) % length(tallied)
+      let short = run(words = counts, running = u32(tallied[s]), bytes = stack([b]))
+      let long = run(words = wide_counts, running = u64(wide_tallied[s]), bytes = stack([b]))
+      state_of(shifts = tallied, running = short) == want
+      state_of(shifts = wide_tallied, running = long) == want
+    }
+  }
 }
 
 workload narrow(seed: u64) {
@@ -341,7 +403,7 @@ workload wide(seed: u64) {
 /// Runs four equal-length byte streams against one 32-bit table, returning `none` for unequal lengths. Lanes of
 /// [running] correspond to [a], [b], [c] and [d] in order. Independent shifts let the processor overlap steps up to its
 /// load throughput. Split one stream only if the machine can synchronize each later chunk by starting a few symbols
-/// early in a suitable state.
+/// early in a suitable state. Four empty streams preserve [running]. Read-only streams may overlap.
 export fn run_four(words: [u32; most_symbols], a: [u8], b: [u8], c: [u8], d: [u8], running: u32x4) -> u32x4? {
   let n = length(a)
   if length(b) != n or length(c) != n or length(d) != n { return none }
@@ -370,6 +432,21 @@ property(bytes: [u8], starts: u32x4) {
   ends.y == run(words = counts, running = starts.y, bytes = b)
   ends.z == run(words = counts, running = starts.z, bytes = c)
   ends.w == run(words = counts, running = starts.w, bytes = d)
+}
+
+// Four overlapping slices need distinct results from the same start.
+example {
+  let stream: [u8] = [0, 0, 0, 1, 1, 1]
+  let start: u32x4 = (0, 0, 0, 0)
+  let ends = run_four(
+    words = counts,
+    a = stream[0..3],
+    b = stream[1..4],
+    c = stream[2..5],
+    d = stream[3..6],
+    running = start,
+  ) else { return false }
+  (ends.x & 31) == 0 and (ends.y & 31) == 5 and (ends.z & 31) == 10 and (ends.w & 31) == 15
 }
 
 // Each of `b`, `c` and `d` in turn is a byte shorter than the rest.
