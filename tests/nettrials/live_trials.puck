@@ -26,6 +26,7 @@ import AzureBlobs
 import AzureChains
 import BlobLinks
 import Credentials
+import Durations
 import Entra
 import EntraApps
 import EntraDevice
@@ -157,7 +158,7 @@ positional fn sign_in(j: &Jobs.Job, to: &Credentials.Credential, name: [u8]) -> 
   if token == "" {
     return AzureChains.usual(&j, &to, &stack(AzureChains.Options(identity = j.variable("PUCK_LIVE_IDENTITY"))))
   }
-  Credentials.token(&j.base_of()[0], &to, token, 0)
+  Credentials.token(&j.base_of()[0], &to, token, none)
   return true
 }
 
@@ -291,7 +292,7 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
   let headers = stack(BlobLinks.Terms(
     name = one,
     permissions = "r",
-    start = sat(j.now() - 60),
+    start = j.now().minus(Durations.minutes(1)),
     cache_control = "no-store",
     content_disposition = "attachment; filename=\"a b.zip\"",
     content_encoding = "identity",
@@ -373,7 +374,12 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
   TrialRuns.works(&r, &j, "a link for one user, with their token", is_in and reads(&j, personal, &who, one, "1"))
   let is_alone = reads(&j, personal, &nobody, one, "1")
   TrialRuns.fails(&r, &j, "and without it", is_alone, .refused, "AuthenticationFailed")
-  let week = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = BlobLinks.week)))
+  let week = Storage.link(
+    &j,
+    &box,
+    one,
+    &stack(Storage.Link(may = .read, seconds = u32(BlobLinks.week.whole_seconds()) else 0)),
+  )
   TrialRuns.works(&r, &j, "a link for seven days", reads(&j, week, &nobody, one, "1"))
   let short = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = 3)))
   Surroundings.sleep(8000)

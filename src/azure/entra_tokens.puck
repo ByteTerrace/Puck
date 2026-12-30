@@ -193,11 +193,10 @@ positional fn read_token(
   }
   let life = d.amount_of("expires_in") else 0
   if life == 0 { return j.fail(.failed, [s.name, ": the token endpoint did not say how long the token holds"]) }
-  let now = j.now()
   to.value = Secrets.lying(d.text_of("access_token"))
-  to.expires = sat(now + life)
+  to.expires = j.in_seconds(life)
   let early = d.amount_of("refresh_in") else 0
-  if early > 0 and early < life { to.refresh_at = sat(now + early) }
+  if early > 0 and early < life { to.refresh_at = j.in_seconds(early) }
   let refresh = d.text_of("refresh_token")
   if refresh != "" and is_for_user(s.way) {
     let next = stack(Admissions.Grant)

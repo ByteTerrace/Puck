@@ -392,16 +392,16 @@ positional fn try_steps(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
   let _ = call(&m, &t, "start", "\"paths\":[\"worlds/slice\"],\"paused\":true")
-  let began = Time.now()
+  let began = Time.timer()
   let far = lines(&m, &t, "step(3000)")
-  let took = sat(Time.now() - began)
+  let took = Time.timer().since(began)
   let is_there = is_done(far) and member(far, "/lines/0/tick") == "3000"
   expect(
     &m,
     &b,
     "a step waits for no clock",
-    is_there and took < 5000000000,
-    m.room.joined([far, " ", m.room.decimal(took)]),
+    is_there and took.whole_seconds() < 5,
+    m.room.joined([far, " ", m.room.decimal(took.nanoseconds)]),
   )
   let _ = close(&t)
 }
@@ -520,9 +520,9 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     let before: [u8] = text[0..at] else ""
     let after: [u8] = text[sat(at + length(front))..] else ""
     if not write(&b, path, m.room.joined([before, "const mark: u32 = ", one.new, after])) { is_there = false }
-    let began = Time.now()
+    let began = Time.timer()
     var said: [u8] = ""
-    while member(said, "/lines/0/value") != one.new and sat(Time.now() - began) < 10000000000 bound 2000 {
+    while member(said, "/lines/0/value") != one.new and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
       Time.pause(50)
       put(&m, &t, one.shown)
       said = line_of(&m, &t)
@@ -542,9 +542,9 @@ positional fn changed(m: &Program.Program, b: &Bench, t: &Talk, path: [u8], by: 
   let at = Texts.find(text = text, part = by.from) else { return "the text to change is not there" }
   let rest = text[at + length(by.from)..]
   if not write(&b, path, m.room.joined([text[0..at], by.to, rest])) { return "cannot write" }
-  let began = Time.now()
+  let began = Time.timer()
   var said: [u8] = ""
-  while not has(said, by.value) and sat(Time.now() - began) < 10000000000 bound 2000 {
+  while not has(said, by.value) and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
     Time.pause(20)
     put(&m, &t, by.line)
     said = line_of(&m, &t)

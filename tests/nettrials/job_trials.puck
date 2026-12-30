@@ -1,5 +1,6 @@
 /// The trials of what several jobs share, and of files that do not say how large they are.
 raw module JobTrials
+import Instants
 import Jobs
 import Storage
 import Surroundings
@@ -96,7 +97,7 @@ fn learns(given: ptr) -> u32 {
   let all = &Race(given)
   let b = &view_from_pointer(&[Jobs.Base], all.base, 1)[0]
   let _ = number_in(&all)
-  b.learn_clock(here + off, 5)
+  b.learn_clock(Instants.from_unix(here + off), 5)
   atomic_add(u32, address(all.running), greatest(u32))
   return 0
 }

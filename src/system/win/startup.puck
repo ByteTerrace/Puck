@@ -35,7 +35,7 @@ const holds: Services.Startup = Services.Startup(
   random = random,
   pause = pause,
   now = now,
-  seconds = seconds,
+  unix_nanoseconds = unix_nanoseconds,
 )
 
 export fn rules() -> Paths.Rules { return .windows }
@@ -53,7 +53,7 @@ const load_library_search_system32: u32 = 0x800
 const bcrypt_use_system_preferred_rng: u32 = 0x2
 const second_ns = 1000000000
 const filetime_1970: u64 = 116444736000000000  // 1970 as a `FILETIME`, which counts from 1601 on
-const filetime_second = 10000000               // a `FILETIME` counts tenths of a microsecond
+const filetime_step = 100                      // the nanoseconds of one step of a `FILETIME`
 const variable_units = 512                     // of the name of a variable, with the NUL
 const library_units = 32                       // of the name of a library, with the NUL
 
@@ -271,8 +271,8 @@ export fn now() -> u64 {
   return wrap((count[0] / f) * second_ns + ((count[0] % f) * second_ns) / f)
 }
 
-export fn seconds() -> u64 {
+export fn unix_nanoseconds() -> u64 {
   let time = stack([0u64])
   GetSystemTimeAsFileTime(time = address(time))
-  return sat(time[0] - filetime_1970) / filetime_second
+  return sat(sat(time[0] - filetime_1970) * filetime_step)
 }

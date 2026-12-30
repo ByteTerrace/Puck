@@ -110,8 +110,8 @@ export struct Startup {
   pause: fn(milliseconds: u32)
   /// The nanoseconds of a clock that only goes forward, also while the machine sleeps.
   now: fn() -> u64
-  /// The seconds since 1970 by the clock of the machine.
-  seconds: fn() -> u64
+  /// The nanoseconds since 1970 by the clock of the machine, as fine as that tells them. They last until 2554.
+  unix_nanoseconds: fn() -> u64
 }
 
 /// The three streams that a program begins with.

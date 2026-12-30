@@ -254,7 +254,13 @@ Which of two neighbours to take:
 - [Layers](pictures/layers.puck) puts layers of depth before and behind one another, and says where a light throws the shadow of one onto another.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
-- For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
-  [Xml](text/xml.puck). A key goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give
-  `secret` bytes. [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
-  [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.
+- For a day of the calendar take [Dates](time/dates.puck), for the time on a clock [TimesOfDay](time/timesofday.puck), for
+  a moment [Instants](time/instants.puck), and for how long something took [Durations](time/durations.puck). None of these
+  goes where another is due. "A day later" is `plus_days` of a date, and 24 hours later is `plus` of an instant. A function
+  that has to know what time it is takes an instant, and only a program asks the clock ([Time](../system/time.puck)). The
+  seconds since 1970 come in and go out by `Instants.from_unix` and `unix_seconds`, for what counts so elsewhere.
+  [TimeTexts](text/timetexts.puck) writes and reads the texts of RFC 3339 and of HTTP. There are no time zones yet.
+- For the texts of these services, [Base64](text/base64.puck), [Urls](text/urls.puck) and [Xml](text/xml.puck). A key
+  goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give `secret` bytes.
+  [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and [Sha1](hashing/sha1.puck) only for the names
+  that a protocol makes with it: it is no longer safe for anything else.
