@@ -249,9 +249,46 @@ const tens: [u64; tens_in_word] = [for i in 0..tens_in_word {
 export positional fn whole_of(text: [u8], of: Decimal) -> u256? {
   if of.end == 0 { return none }
   if of.digits == 0 or (of.power == 0 and not of.is_cut) { return of.digits }
+  if let scale = tens[of.power] {
+    let head = mul_wide(of.digits, scale)
+    if not of.is_cut { return head }
+    // A plain number has no point, exponent or leading zeros. A cut leaves at
+    // least one digit after the first 19. Both positions fit since even the
+    // longest text leaves room in a word for 19 more. A changed power need
+    // not count the remaining digits, so check where they end.
+    let start = wrap(of.from + u64(of.is_negative) + most_digits)
+    if of.is_plain and of.end == wrap(start + u64(of.power)) {
+      let tail = all_digits(text, start, 0)
+      return head + tail.digits
+    }
+  }
   let all = stack(Apart)
   if not take_apart(text, of, &all) or any(for part in all.behind { part != 0 }) { return none }
   return all.front
+}
+
+property(size: u32 in 1..=Texts.longest_number, minus: bool) {
+  let text = stack([u8; Texts.longest_number + 3])
+  text[0] = '['
+  text[1] = '-'
+  for i in 0..size { text[2 + i] = '1' + u8(i % 9) }
+  text[2 + size] = ']'
+  var of = read(text, if minus then 1 else 2)
+  of.end == 2 + size
+  whole_of(text, of) == old_whole(text, of)
+  of.power = of.power - 1 else { return false }
+  whole_of(text, of) == old_whole(text, of)
+  of.power = of.power + 2 else { return false }
+  whole_of(text, of) == old_whole(text, of)
+}
+
+example {
+  whole("12345678901234567890000000000000000001") == 12345678901234567890000000000000000001
+  whole("12345678901234567890000000000000000000") == 12345678901234567890000000000000000000
+  whole("1234567890123456789.01e2") == 123456789012345678901
+  whole("1234567890123456789.01e1") == none
+  whole("1234567890123456789.01") == none
+  whole("1e19") == 10000000000000000000
 }
 
 workload(n: u32 in 1..=30, seed: u64) {
@@ -275,6 +312,10 @@ example {
   whole("1234567890.1234567890123e13") == 12345678901234567890123
   whole("0.00000000000000000000000001e26") == 1
   whole("1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000001") == none
+  let text = "[-12345678901234567891]"
+  var of = read(text, 1)
+  of.power = 3
+  whole_of(text, of) == 1234567890123456789100
 }
 
 // So many zeros that digits are left out behind them, however few stand in front. Twice as many as fit is a choice: at
