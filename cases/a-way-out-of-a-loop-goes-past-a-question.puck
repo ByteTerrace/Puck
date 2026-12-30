@@ -25,6 +25,26 @@ fn of_one_turn(x: u32, y: u32) -> u32 {
   return wrap(h + y)
 }
 
+// The same with nothing beside the loop but a return.
+fn beside_a_return(x: u32, y: u32) -> u32 {
+  var h: u32 = 6
+  if x > 0 {
+    if y == 3 { return 5 }
+    h = 9
+  } else {
+    var p = y
+    for _ in 0..1 {
+      p = wrap(p + 1)
+      if p != 7 { break }
+    }
+  }
+  return wrap(h + y)
+}
+
+property(x: u32 in 0..3, y: u32 in 0..16) {
+  beside_a_return(x = x, y = y) == (if x > 0 then (if y == 3 then 5 else 9 + y) else 6 + y)
+}
+
 fn by_break(x: u32, y: u32) -> u32 {
   var h: u32 = 7
   if x > 3 {

@@ -670,8 +670,9 @@ positional fn given_from(c: &Lir.Code, label: u32, value: Lir.Arg) -> u64? {
 }
 
 // A side that knows the answer to a question goes on right behind that, where a jump stands that takes moves along past
-// a question of its own. Gives what the moves make of a value for who comes from that side.
-positional fn goes_to_a_jump_that_moves() -> u64? {
+// a question of its own. Gives what the moves make of a value for who comes from that side. The other side has the
+// question asked if [is_asked]. Else it knows the answer too, and nothing runs into the jump any more.
+positional fn goes_to_a_jump_that_moves(is_asked: bool) -> u64? {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 17]))
   let room = stack(Supplies.Supply)
@@ -689,7 +690,7 @@ positional fn goes_to_a_jump_that_moves() -> u64? {
   give(&c, &room, value, 0)
   c.jump(&room, join)
   c.bind(&room, second)
-  let _ = c.add(&room, Lir.Ins(op = .moves), [value], [side])
+  let _ = c.add(&room, Lir.Ins(op = .moves), [value], [if is_asked then side else Lir.number(1)])
   c.bind(&room, join)
   ask_zero(&c, &room, value, .unequal, away)
   c.jump(&room, end)
@@ -705,4 +706,6 @@ positional fn goes_to_a_jump_that_moves() -> u64? {
   return given_from(&c, jump.label, given)
 }
 
-example { goes_to_a_jump_that_moves() == 7 }
+example { goes_to_a_jump_that_moves(true) == 7 }
+
+example { goes_to_a_jump_that_moves(false) == 7 }
