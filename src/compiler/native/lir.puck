@@ -9,13 +9,13 @@
 /// All tables are lists by number, so each question of the back end is a look-up.
 module Lir
 import Arenas
+import IdLists
 import Kinds
 import Lists
 import Notes
 import Operations
 import Spans
 import Supplies
-import IdLists
 
 /// In place of a number: there is none.
 export const none_such: u32 = greatest(u32)

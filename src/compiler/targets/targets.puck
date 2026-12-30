@@ -357,7 +357,7 @@ positional fn compile_once(
     if w.s.fault != .none or out.fault != .none or length(out.bytes) == 0 { return none }
     return short.asked
   }
-  let ok = (w.s.fault == .none and out.fault == .none) or w.s.fault == .room or out.fault == .room
+  let ok = w.s.fault == .room or out.fault == .room
   return if ok then short.asked else none
 }
 
