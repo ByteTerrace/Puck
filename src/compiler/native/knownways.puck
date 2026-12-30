@@ -47,8 +47,10 @@ struct Work {
 // The moves [moves] are made in front of the instruction [at] too, or of the jump that is put there.
 struct Copy { at: u32 = 0 moves: u32 = 0 }
 
-// How many moves one jump takes along.
-const most_moves: u32 = 8
+// How many values one jump moves along, at most. A way through a loop moves all that the loop carries, at each join that
+// it goes past, and those that the allocator puts in one place cost nothing. A dispatch loop of an interpreter carries
+// about ten.
+const most_moves: u32 = 64
 
 // The jump that a question ends with: to [label] if [value] and [number] compare as [cond] says in [size] bytes, and
 // else on with the instruction [next]. Between its label and that, from the instruction [first] to [jump], values move.

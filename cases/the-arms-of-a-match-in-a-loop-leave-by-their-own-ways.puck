@@ -1,5 +1,6 @@
 // puckc check --passes
 // puckc ask ArmsThatLeave.walked --code prints 7 times "cmp "
+// puckc ask ArmsThatLeave.loaded --code prints 37 times "cmp "
 /// A side of a branch in an arm of a `match` says with a number where it goes: out of the loop, or on to what stands
 /// behind the `match`. It goes there at once, and nothing asks the number again. The interpreter runs the questions one
 /// after the other, so `check --each` compares the two.
@@ -106,3 +107,48 @@ example {
   chained(code = stack([3u8, 3, 2]), stop = 8) == Walk(at = 2, turns = 3, sum = 14)
   valued(code = stack([3u8, 3, 2]), stop = 8) == Walk(at = 2, turns = 3, sum = 14)
 }
+
+// The same with ten variables carried round. Each way moves all of them at each place that it goes past.
+fn loaded(code: [u8], stop: u32 in 0..=8) -> u64 {
+  var here: u32 = 0
+  var turns: u32 = 0
+  var a: u64 = 1
+  var b: u64 = 2
+  var c: u64 = 3
+  var d: u64 = 4
+  var e: u64 = 5
+  var f: u64 = 6
+  var g: u64 = 7
+  var h: u64 = 8
+  while turns < stop bound 8 {
+    let op = code[here] else { break }
+    turns += 1
+    var made: u64 = 0
+    match op {
+      0 { break }
+      1 {
+        here = wrap(here + 3)
+        continue
+      }
+      2 {
+        if a > 10 { break }
+        made = wrap(a * 2 + 1)
+        a = made
+      }
+      3 { b = wrap(b * 3) }
+      4 { c = wrap(c * 5) }
+      5 { d = d ^ a }
+      6 { e = e ^ b }
+      7 { f = wrap(f + c) }
+      8 { g = wrap(g + d) }
+      9 { h = h >> 1 }
+      else { made = 7 }
+    }
+    here = wrap(here + 1)
+  }
+  return a ^ b ^ c ^ d ^ e ^ f ^ g ^ h ^ u64(here)
+}
+
+// Eight turns: 3 makes `b` 6, 2 makes `a` 3 and then 7, and the arms from 4 on change one variable each. The arm for 0
+// ends the walk.
+example { loaded(code = stack([3u8, 2, 2, 4, 5, 6, 7, 0]), stop = 8) == 19 }
