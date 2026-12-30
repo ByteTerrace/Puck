@@ -104,14 +104,8 @@ positional fn read_all(t: &Tree, r: &Json.Reader, from: u64, names: &Lists.List(
     }
     // What is open ends, and perhaps what is around it too.
     while true bound Json.deepest + 1 {
-      let own = open.pop() else { return 0 }
-      if let node = &t.nodes.used()[own.node] {
-        node.length = own.count
-        node.end = t.nodes.count
-      }
-      if own.is_doubtful and not settle(&t, &r, own.node, &names, &more) { return 0 }
-      at = r.out_of(at)
-      if more.short { return 0 }
+      at = close(&t, &r, at, &open, &names, &more)
+      if at == 0 { return 0 }
       if r.deep <= first or open.count == 0 { return at }
       at = go_on(&t, &r, at, &open, &more)
       if at == 0 { return 0 }
@@ -119,6 +113,25 @@ positional fn read_all(t: &Tree, r: &Json.Reader, from: u64, names: &Lists.List(
     }
   }
   return r.stop(.ended, length(r.text))
+}
+
+// Ends the innermost one that is open, whose bracket stands at [at], and returns the place behind it, or 0.
+positional fn close(
+  t: &Tree,
+  r: &Json.Reader,
+  at: u64,
+  open: &Lists.List(Open),
+  names: &Lists.List(u64),
+  more: &Supplies.Supply,
+) -> u64 {
+  let own = open.pop() else { return 0 }
+  if let node = &t.nodes.used()[own.node] {
+    node.length = own.count
+    node.end = t.nodes.count
+  }
+  if own.is_doubtful and not settle(&t, &r, own.node, &names, &more) { return 0 }
+  let behind = r.out_of(at)
+  return if more.short then 0 else behind
 }
 
 positional fn count(open: &Lists.List(Open)) {
