@@ -22,6 +22,20 @@ import Lists
 import Memory
 import Texts
 
+/// Returns the rows in order of making, without their ids. Take a new view after growth or clearing the list.
+export fn items(of: &IdList(I, T)) -> [T] where I in id, T in any {
+  return of.rows.used()[1..] else []
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let list = stack(IdList(Row, u32))
+  length(list.items()) == 0
+  match list.push_all(items = [7, 8], from = &arena.source) { made { true } else { return false } }
+  list.items() == [7, 8]
+}
+
 // The ids of the tests, one with more numbers than any list holds and one with 255.
 id Row: u32 with IdRanges
 id Few: u8 with IdRanges
@@ -526,4 +540,25 @@ workload(number: u32 in 1..=most_rows) {
   write(id = one, mark = "v", to = &text)
   let written = text.written() else { return }
   let back: Row? = read(text = written, mark = "v")
+}
+
+/// Calls [do] with each id from newest to oldest. As with [each], the block must not clear, grow or free the list.
+export fn backwards(of: &IdList(I, T), do: fn(id: I)) where I in id, T in any {
+  let count = of.count()
+  for k in 0..count {
+    let id = I.named(number = count - k) else { fault("missing id in list") }
+    do(id = id)
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let list = stack(IdList(Row, u32))
+  var met: u32 = 0
+  list.backwards(do = (_) { wrap(met += 1) })
+  met == 0
+  match list.push_all(items = [1, 2, 3], from = &arena.source) { made { true } else { return false } }
+  list.backwards(do = (id) { met = wrap(met * 10 + id.number) })
+  met == 321
 }

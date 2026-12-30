@@ -73,7 +73,7 @@ export struct Work {
 }
 
 /// A number of one word, or of two.
-export struct Words { low: Lir.Arg = Lir.Arg() high: Lir.Arg = Lir.Arg() }
+export struct Words { low: Lir.Arg = Lir.Arg.absent high: Lir.Arg = Lir.Arg.absent }
 
 /// A division of whole numbers that was written: of [a] by [b], both of [kind]. A processor gives the quotient and what
 /// it leaves at once. A quotient by products leaves the rest open.
@@ -189,7 +189,7 @@ export positional fn leaves_of(s: &Work, value: u32) -> [Lir.Arg] {
 /// Leaf [k] of [value]. A single number stands for every lane.
 export positional fn leaf(s: &Work, value: u32, k: u32) -> Lir.Arg {
   let all = s.leaves_of(value)
-  return all[k] else (all[0] else Lir.Arg(what = .number))
+  return all[k] else (all[0] else Lir.number(0))
 }
 
 /// The number of the symbol [name], which it gets here if the code has not named it yet.
@@ -205,7 +205,7 @@ export positional fn named(s: &Work, sort: CodeNames.Sort, name: [u8], bytes: u3
 
 /// The address of the symbol [symbol] as an operand.
 export positional fn address_of(symbol: u32, past: i32) -> Lir.Arg {
-  return Lir.Arg(what = .symbol, value = symbol, past = past)
+  return Lir.Arg.symbol(Lir.Address(at = symbol, past = past))
 }
 
 /// Adds [ins], which defines one general register, and gives that.
@@ -219,11 +219,12 @@ export positional fn make(s: &Work, ins: Lir.Ins, uses: [Lir.Arg]) -> Lir.Arg {
 
 /// Says that a copy is saved if [a] and [b] share a register.
 export positional fn alike(s: &Work, a: Lir.Arg, b: Lir.Arg) {
-  if a.what != .value or b.what != .value { return }
-  let x: u32 = a.value
-  let y: u32 = b.value
-  if let one = &s.code.regs.used()[x] { if one.like == 0 { one.like = wrap(y + 1) } }
-  if let one = &s.code.regs.used()[y] { if one.like == 0 { one.like = wrap(x + 1) } }
+  let x = a.register() else { return }
+  let y = b.register() else { return }
+  let first = s.code.regs.row(x) else { fault("missing register") }
+  let second = s.code.regs.row(y) else { fault("missing register") }
+  if let one = &first[0] { if one.like == none { one.like = y } }
+  if let one = &second[0] { if one.like == none { one.like = x } }
 }
 
 /// The same for a vector register of [bytes].
@@ -241,16 +242,16 @@ export positional fn put(s: &Work, ins: Lir.Ins, defs: [Lir.Arg], uses: [Lir.Arg
 /// Gives each of [to] the value at the same place of [from], all at once.
 export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
   if length(to) == 0 { return }
-  for k in 0..length(to) { s.alike(to[k], from[k] else Lir.Arg()) }
+  for k in 0..length(to) { s.alike(to[k], from[k] else Lir.Arg.absent) }
   s.put(Lir.Ins(op = .moves), to, from)
 }
 
 /// [a] with its low [bytes] extended to `size` bytes.
 export positional fn extend(s: &Work, a: Lir.Arg, bytes: u32, signed: bool, size: u8) -> Lir.Arg {
   // A number stays one: a division by it takes no division instruction only while it is one.
-  if a.what == .number and bytes >= 1 and bytes < 8 {
+  if a.is_immediate() and bytes >= 1 and bytes < 8 {
     let mask = greatest(u64) >> ((64 - 8 * bytes) & 63)
-    let low = a.number & mask
+    let low = a.immediate() & mask
     let is_below = signed and low > mask >> 1
     return Lir.number(if is_below then low | ~mask else low)
   }
@@ -267,9 +268,9 @@ export positional fn whole(s: &Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
 export positional fn alu(s: &Work, member: u8, size: u8, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
   // Adding, taking away and the bits of `or` and `xor` with 0 give the word itself. In 4 bytes they also clear what
   // stands above, so there they are written.
-  if size == 8 and b.what == .number and b.number == 0 and member != 4 { return a }
+  if size == 8 and b == .number(0) and member != 4 { return a }
   // So does a sum, an `or` and an `xor` with the 0 in front, as the lower half of `(wide << 64) | word` has it.
-  if size == 8 and a.what == .number and a.number == 0 and (member == 0 or member == 1 or member == 6) { return b }
+  if size == 8 and a.is_immediate() and a.immediate() == 0 and (member == 0 or member == 1 or member == 6) { return b }
   return s.make(Lir.Ins(op = .alu, size = size, member = member), [a, b])
 }
 

@@ -10,6 +10,8 @@
 module Lir
 import Arenas
 import IdLists
+import IdMaps
+import IdRanges
 import Kinds
 import Lists
 import Notes
@@ -51,7 +53,7 @@ export enum Op: u8 {
   absolute = 22
   saturate = 23        /// d = u0 (add or sub by [Ins.member]) u1, stopped at the ends of 64 bits of [Ins.signed].
   overflows = 24       /// d0 = u0 (op by [Ins.member]) u1 with the carry u2, d1 = whether that left the type.
-                       /// Either carry can be a [What.flag]: then it is there and in no register.
+                       /// Either carry can be a [Arg.flag]: then it is there and in no register.
   divide = 25          /// d0 = the quotient of u0 by u1, d1 = the rest; either may be left out.
   wide = 26            /// d0, d1 = the low and the high word of u0 * u1, by [Ins.signed].
   carryless = 27       /// The same without carries.
@@ -202,33 +204,64 @@ export struct Ins {
   told: u64 = uncounted
 }
 
-/// What an operand is.
-export enum What: u8 {
-  none = 0             /// Nothing: an index that is not there.
-  value = 1            /// The register [Arg.value].
-  number = 2           /// [Arg.number].
-  buffer = 3           /// The address of buffer [Arg.value], [Arg.past] bytes in.
-  symbol = 4           /// The address of symbol [Arg.value], [Arg.past] bytes in.
-  contents = 5         /// The 8 bytes at symbol [Arg.value].
-  /// The carry of a sum, which a flag of the processor has. Of which one of two that go at once says [Arg.value]
-  /// ([Carries]).
-  flag = 6
+/// A virtual register of one function, named by a row of [Code.regs]. Physical registers are numbers in the processor's
+/// calling convention and bits of [Ins.clobbers].
+export id RegId: u32 with IdLists, IdRanges
+
+/// An address [past] bytes into a buffer or symbol numbered [at].
+export struct Address { at: u32 past: i32 = 0 }
+
+/// An operand. Only [Arg.value] names a virtual register.
+export enum Arg {
+  absent              /// No operand, for example an address with no index.
+  value(RegId)
+  number(u64)
+  buffer(Address)
+  symbol(Address)
+  contents(u32)       /// The eight bytes at this symbol.
+  flag(u32)           /// Which sum has its carry in a flag of the processor ([Carries]).
 }
 
-/// An operand.
-export struct Arg {
-  what: What = .none
-  value: u32 = 0
-  past: i32 = 0
-  number: u64 = 0
+/// The virtual register of [a], if it names one.
+export positional fn register(a: Arg) -> RegId? {
+  return match a { value(id) { id } else { none } }
+}
+
+/// The virtual register of [a]. Faults on any other operand.
+export positional fn require_id(a: Arg) -> RegId {
+  return match a { value(id) { id } else { fault("expected a virtual register") } }
+}
+
+/// Whether [a] is an immediate number.
+export positional fn is_immediate(a: Arg) -> bool {
+  return match a { number { true } else { false } }
+}
+
+/// The bits of an immediate number. Faults on any other operand.
+export positional fn immediate(a: Arg) -> u64 {
+  return match a { number(bits) { bits } else { fault("expected an immediate number") } }
+}
+
+/// The sum whose carry is in a flag, if [a] is such a carry.
+export positional fn flag_of(a: Arg) -> u32? {
+  return match a { flag(sum) { sum } else { none } }
+}
+
+/// The buffer address of [a], if any.
+export positional fn buffer_of(a: Arg) -> Address? {
+  return match a { buffer(place) { place } else { none } }
+}
+
+/// The symbol address of [a], if any.
+export positional fn symbol_of(a: Arg) -> Address? {
+  return match a { symbol(place) { place } else { none } }
 }
 
 /// A value of the machine: a register of this form.
 export struct Reg {
   vector: bool = false     /// Whether it goes into a vector register.
   bytes: u8 = 8            /// 8, 16 or 32.
-  wish: u8 = 255           /// The register that a convention has for it, as in [Assembler], or 255.
-  like: u32 = 0            /// A value and 1 whose register would save a move, or 0.
+  like: RegId? = none      /// A value whose register would save a move.
 }
 
 /// The instructions from [head] through [end]. Only an inner loop has a [parent].
@@ -247,7 +280,7 @@ export struct Call {
 export struct Code {
   ins: Lists.List(Ins)
   args: Lists.List(Arg)
-  regs: Lists.List(Reg)
+  regs: IdLists.IdList(RegId, Reg)
   calls: IdLists.IdList(CallId, Call)
   places: Lists.List(Operations.Place)
   buffers: Lists.List(u32)   /// The bytes of each buffer, a multiple of 16.
@@ -263,22 +296,23 @@ export struct Code {
   statement: u32             /// and where in the source they come from.
 }
 
-/// A new register.
+/// A new virtual register. A shortage gives [Arg.absent] and marks [room] short. Exhausting the ids faults.
 export positional fn reg(c: &Code, room: &Supplies.Supply, vector: bool, bytes: u8) -> Arg {
-  let number = room.put(&c.regs, Reg(vector = vector, bytes = bytes))
-  return Arg(what = .value, value = number)
+  match room.put_row(&c.regs, Reg(vector = vector, bytes = bytes)) {
+    made(id) { return .value(id) }
+    no_room { return .absent }
+    no_ids { fault("no register ids left in this function") }
+  }
 }
 
 /// Whether two operands are the same.
-export positional fn same(a: Arg, b: Arg) -> bool {
-  return a.what == b.what and a.value == b.value and a.past == b.past and a.number == b.number
-}
+export positional fn same(a: Arg, b: Arg) -> bool { return a == b }
 
-/// A new general register.
+/// A new general register, with the same failure cases as [reg].
 export positional fn word(c: &Code, room: &Supplies.Supply) -> Arg { return c.reg(&room, false, 8) }
 
 /// A number as an operand.
-export positional fn number(of: u64) -> Arg { return Arg(what = .number, number = of) }
+export positional fn number(of: u64) -> Arg { return .number(of) }
 
 /// A new label.
 export positional fn label(c: &Code) -> u32 {
@@ -375,7 +409,7 @@ export positional fn call_of(c: &Code, i: Ins) -> Call {
 }
 
 example {
-  size(Ins) == 80 and size(Loop) == 12
+  size(Ins) == 80 and size(Loop) == 12 and size(Arg) == 16
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let room = stack(Supplies.Supply)
@@ -409,6 +443,8 @@ example {
   c.open_loop(&room) == none and room.short and c.loop == none and c.loops.is_empty()
   room.open(&arena.source)
   c.add_call(&room, Call()) == none and room.short and c.calls.is_empty()
+  room.open(&arena.source)
+  c.word(&room) == .absent and room.short and c.regs.is_empty()
 }
 
 // Whether [i] does no more than give what it defines: it writes no memory, orders nothing and cannot stop the program.
@@ -427,20 +463,40 @@ positional fn only_gives(i: Ins) -> bool {
   }
 }
 
+/// Counts [a] if it names a register, stopping at the greatest count. The map must cover that register.
+export positional fn count_ref(counts: &IdMaps.IdMap(RegId, u32), a: Arg) {
+  match a {
+    value(id) { counts.replace(id, sat(counts.at(id) + 1)) }
+    else { }
+  }
+}
+
+/// Counts how often the instructions of [c] read and write each register. Discard both maps on a shortage.
+export positional fn count_uses(
+  c: &Code,
+  room: &Supplies.Supply,
+  reads: &IdMaps.IdMap(RegId, u32),
+  writes: &IdMaps.IdMap(RegId, u32),
+) {
+  reads.clear()
+  writes.clear()
+  room.follow(&reads, &c.regs)
+  room.follow(&writes, &c.regs)
+  if room.short { return }
+  for i in c.ins.used() {
+    for a in c.used(i) { count_ref(&reads, a) }
+    for a in c.defined(i) { count_ref(&writes, a) }
+  }
+}
+
 /// Leaves out each result that nothing reads, and each instruction that gives nothing else, such as the high words of a
 /// number of which only the low ones are asked. It goes from the last to the first, so that what only such a one reads
 /// goes with it.
 export positional fn drop_unread(c: &Code, room: &Supplies.Supply) {
-  let reads: &[u32] = room.zeros(c.regs.count)
+  let reads = stack(IdMaps.IdMap(RegId, u32))
+  room.follow(&reads, &c.regs)
   if room.short { return }
-  for n in 0..c.ins.count {
-    let i = c.ins.used()[n] else { break }
-    for one in c.used(i) {
-      if one.what != .value { continue }
-      let had = reads[one.value] else { continue }
-      reads[one.value] = sat(had + 1) else { continue }
-    }
-  }
+  for i in c.ins.used() { for a in c.used(i) { count_ref(&reads, a) } }
   for back in 0..c.ins.count {
     let n = wrap(c.ins.count - 1 - back)
     let i = c.ins.used()[n] else { continue }
@@ -448,17 +504,41 @@ export positional fn drop_unread(c: &Code, room: &Supplies.Supply) {
     var is_read = false
     for k in 0..i.defines {
       let one = &c.args.used()[u64(i.first) + k] else { continue }
-      if one.what != .value { continue }
-      if (reads[one.value] else 1) == 0 { one = Arg() } else { is_read = true }
+      match one {
+        value(id) { if reads.at(id) == 0 { one = .absent } else { is_read = true } }
+        else { }
+      }
     }
     if i.defines == 0 or is_read or not only_gives(i) { continue }
     for one in c.used(i) {
-      if one.what != .value { continue }
-      let had = reads[one.value] else { continue }
-      reads[one.value] = sat(had - 1) else { continue }
+      match one {
+        value(id) { reads.replace(id, sat(reads.at(id) - 1)) }
+        else { }
+      }
     }
     c.ins.used()[n] = Ins(cold = i.cold, statement = i.statement) else { continue }
   }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Code)
+  let live = c.word(&room)
+  let dead = c.word(&room)
+  let last = c.word(&room)
+  let id = live.register() else { return false }
+  live != dead and id.number == 1 and live != Arg.contents(id.number)
+  let _ = c.add(&room, Ins(op = .wide), [live, dead], [number(3), number(4)])
+  let _ = c.add(&room, Ins(op = .negate), [last], [dead])
+  let _ = c.add(&room, Ins(op = .store), [], [live, .absent, .contents(dead.require_id().number)])
+  c.drop_unread(&room)
+  let first = c.ins.get(0) else { return false }
+  first.op == .wide and c.defined(first) == [live, .absent]
+  let second = c.ins.get(1) else { return false }
+  second.op == .nothing and not room.short
 }
 
 /// The operands that [i] defines.

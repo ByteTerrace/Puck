@@ -371,8 +371,8 @@ positional fn quotient_by_constant(
   y: Lir.Arg,
   bits: u32 in 0..=62,
 ) -> Quotient? {
-  let is_below = y.number >> 63 != 0
-  let size: u64 = if is_below then wrap(0 - y.number) else y.number
+  let is_below = y.immediate() >> 63 != 0
+  let size: u64 = if is_below then wrap(0 - y.immediate()) else y.immediate()
   if size == 0 { return none }
   let zeros = u32(tzcnt(size)) & 63
   if zeros > bits { return none }
@@ -386,7 +386,7 @@ positional fn quotient_by_constant(
   let near_ = s.alu(0, 8, if up == 0 then far_ else s.shifted(0, 8, far_, Lir.number(up)), Lir.number(half))
   let made = over_constant(&s, .u64, near_, c, wrap(u64(top)), 0)
   let all = Lir.number(greatest(u64))
-  let turned = if not is_below then sign else if sign.what == .number then all else s.alu(6, 8, sign, all)
+  let turned = if not is_below then sign else if sign.is_immediate() then all else s.alu(6, 8, sign, all)
   return Quotient(size = made, sign = turned)
 }
 
@@ -411,7 +411,7 @@ positional fn short_quotient(
   // The rounding may make it one more.
   let highest = IselRanges.quotient_most(reach.first, reach.second, bits) + 1
   let end = if kind == .fixed32 then most_32 else most
-  if y.what == .number {
+  if y.is_immediate() {
     if let made = quotient_by_constant(&s, x, reach.first, y, bits) {
       let held_ = if highest <= end then made.size
           else s.select(Lir.Ins(cond = .above), made.size, Lir.number(end), Lir.number(end), made.size)
@@ -432,7 +432,7 @@ positional fn short_quotient(
     s.put(Lir.Ins(op = .divide, size = size), [q, rest], [low, b])
   } else {
     let high = s.shifted(1, 8, a, Lir.number(64 - bits))
-    s.put(Lir.Ins(op = .divide_long, member = 1), [q, Lir.Arg(), rest], [low, high, b])
+    s.put(Lir.Ins(op = .divide_long, member = 1), [q, Lir.Arg.absent, rest], [low, high, b])
   }
   // One more where twice the rest, and the lowest bit of the quotient for a tie, are more than the divisor. None of them
   // has the top bit, so that has room.
@@ -441,8 +441,8 @@ positional fn short_quotient(
   let is_up = carried(&s, with_borrow, b, twice, Lir.number(0)).carry
   var made = carried(&s, with_carry, q, Lir.number(0), is_up).word
   if highest > end { made = s.select(Lir.Ins(cond = .above), made, Lir.number(end), Lir.number(end), made) }
-  let sign = if second.what == .number then first
-      else if first.what == .number then second
+  let sign = if second.is_immediate() then first
+      else if first.is_immediate() then second
       else s.alu(6, 8, first, second)
   return size_with(&s, made, sign)
 }
@@ -475,12 +475,12 @@ positional fn quotient(
     let ins = Lir.Ins(op = .fixed_divide, number = bits)
     return fixed_ends(&s, s.make(ins, [x, y]), kind)
   }
-  if kind.is_integer() and b.what == .number {
+  if kind.is_integer() and b.is_immediate() {
     // The constant with its sign, whatever stands above the bytes of its kind.
     let up: u32 = (64 - 8 * min(kind.bytes(), 8))
-    let raised_: i64 = wrap(b.number << (up & 63))
+    let raised_: i64 = wrap(b.immediate() << (up & 63))
     let is_below = kind.is_signed() and raised_ < 0
-    let d: u64 = if is_below then wrap(u64(raised_ >> (up & 63))) else b.number & high_end(kind)
+    let d: u64 = if is_below then wrap(u64(raised_ >> (up & 63))) else b.immediate() & high_end(kind)
     let c: u64 = if is_below then wrap(0 - d) else d
     if c > 0 {
       let all = IselRanges.limits(kind)

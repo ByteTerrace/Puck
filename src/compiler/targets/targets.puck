@@ -124,9 +124,11 @@ export positional fn compile(w: &Isel.Work, m: &Pir.Module, outside: bool, from:
   }
   let lives = stack(LiveRanges.Lives)
   LiveRanges.find(&s.code, s.chip, &s.room, &lives)
-  if not s.hides { KnownWays.drop_dead(&s.code, &lives) }
   let homes = stack(Allot.Homes)
-  if not s.room.short { Allot.choose(&s.code, &lives, s.chip, &s.room, &homes) }
+  if not s.room.short {
+    if not s.hides { KnownWays.drop_dead(&s.code, &lives) }
+    Allot.choose(&s.code, &lives, s.chip, &s.room, &homes)
+  }
   if s.room.short {
     s.refuse(.room)
     return

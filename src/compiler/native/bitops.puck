@@ -11,6 +11,7 @@
 /// Costs a walk over the instructions for the counts, and at each that could be one a few steps back.
 module BitOps
 import Lir
+import IdMaps
 import Notes
 import Supplies
 
@@ -24,16 +25,16 @@ const most_short_mask: u64 = 0xFFFFFFFF
 const least_field: u64 = 0x80
 
 struct Work {
-  reads: &[u32]          // By value how many operands read it,
-  writes: &[u32]         // and how many write it.
+  reads: IdMaps.IdMap(Lir.RegId, u32)          // By value how many operands read it,
+  writes: IdMaps.IdMap(Lir.RegId, u32)         // and how many write it.
 }
 
 positional fn at(c: &Lir.Code, n: u32) -> Lir.Ins { return c.ins.used()[n] else Lir.Ins() }
-positional fn use(c: &Lir.Code, i: Lir.Ins, k: u32) -> Lir.Arg { return c.used(i)[k] else Lir.Arg() }
+positional fn use(c: &Lir.Code, i: Lir.Ins, k: u32) -> Lir.Arg { return c.used(i)[k] else Lir.Arg.absent }
 positional fn all_of(size: u8) -> u64 { return if size == 4 then most_short_mask else greatest(u64) }
 
 positional fn is_number(a: Lir.Arg, number: u64, size: u8) -> bool {
-  return a.what == .number and a.number & all_of(size) == number & all_of(size)
+  return match a { number(bits) { bits & all_of(size) == number & all_of(size) } else { false } }
 }
 
 positional fn is_one_bit(n: u64) -> bool { return n != 0 and n & wrap(n - 1) == 0 }
@@ -45,7 +46,7 @@ export positional fn makes(c: &Lir.Code, i: Lir.Ins, v: Lir.Arg) -> bool {
 
 /// The instruction in front of the one at [n] that writes [v], in the same straight line and at most [reach] back.
 export positional fn maker(c: &Lir.Code, n: u32, v: Lir.Arg) -> u32? {
-  if v.what != .value { return none }
+  if v.register() == none { return none }
   let cold = at(&c, n).cold
   for back in 1..=reach {
     if back > n { return none }
@@ -64,12 +65,13 @@ export positional fn maker(c: &Lir.Code, n: u32, v: Lir.Arg) -> u32? {
 // The instruction that makes [v] for the one at [n], which can take its place: nothing else reads [v], and what
 // that one reads is the same at [n].
 positional fn only(w: &Work, c: &Lir.Code, n: u32, v: Lir.Arg) -> u32? {
-  if v.what != .value or (w.reads[v.value] else 0) != 1 or (w.writes[v.value] else 0) != 1 { return none }
+  let id = v.register() else { return none }
+  if w.reads.at(id) != 1 or w.writes.at(id) != 1 { return none }
   let k = maker(&c, n, v) else { return none }
   let own = at(&c, k)
   if own.takes != 0 or own.defines != 1 or own.tests != 0 { return none }
   for one in c.used(own) {
-    if one.what != .value { continue }
+    if one.register() == none { continue }
     if any(for j in sat(k + 1)..n { makes(&c, at(&c, j), one) }) { return none }
   }
   return k
@@ -93,7 +95,7 @@ positional fn lowest_of(c: &Lir.Code, own: Lir.Ins, x: Lir.Arg) -> Lir.Bit? {
 positional fn shifted_up(w: &Work, c: &Lir.Code, n: u32, v: Lir.Arg, base: u64, size: u8) -> u32? {
   let k = only(&w, &c, n, v) else { return none }
   let i = at(&c, k)
-  if i.op != .shift or i.member != 0 or i.size != size or use(&c, i, 1).what != .value { return none }
+  if i.op != .shift or i.member != 0 or i.size != size or use(&c, i, 1).register() == none { return none }
   return if is_number(use(&c, i, 0), base, size) then k else none
 }
 
@@ -117,13 +119,13 @@ positional fn ones_at(w: &Work, c: &Lir.Code, k: u32) -> Ones? {
     let inner = shifted_up(&w, &c, k, a, all, i.size) else { return none }
     return Ones(all = all, count = use(&c, at(&c, inner), 1), inner = inner)
   }
-  if i.op != .shift or i.member != 1 or a.what != .number { return none }
-  let ones = a.number & all
+  if i.op != .shift or i.member != 1 or not a.is_immediate() { return none }
+  let ones = a.immediate() & all
   if ones == 0 or ones & wrap(ones + 1) != 0 { return none }
   let inner = only(&w, &c, k, b) else { return none }
   let less = at(&c, inner)
   let count = use(&c, less, 1)
-  if less.op != .alu or less.member != 5 or count.what != .value { return none }
+  if less.op != .alu or less.member != 5 or count.register() == none { return none }
   if not is_number(use(&c, less, 0), u64(popcount(ones)), less.size) { return none }
   return Ones(all = ones, count = count, inner = inner)
 }
@@ -132,7 +134,7 @@ positional fn ones_at(w: &Work, c: &Lir.Code, k: u32) -> Ones? {
 
 // The cycles until [v] is there, from where the straight line of the instruction at [n] begins.
 positional fn ready(c: &Lir.Code, n: u32, v: Lir.Arg, left: u32 in 0..=4) -> u32 depth 5 bound 65536 {
-  if v.what != .value or left == 0 { return 0 }
+  if v.register() == none or left == 0 { return 0 }
   let k = maker(&c, n, v) else { return 0 }
   let i = at(&c, k)
   if i.op == .moves { return 0 }
@@ -170,7 +172,7 @@ positional fn drop(c: &Lir.Code, k: u32) {
 // Has the instruction at [n] use [uses] in place of what it used.
 positional fn rewrite(c: &Lir.Code, room: &Supplies.Supply, n: u32, made: Lir.Ins, uses: [Lir.Arg]) {
   var next = made
-  let result = c.defined(at(&c, n))[0] else Lir.Arg()
+  let result = c.defined(at(&c, n))[0] else Lir.Arg.absent
   next.first = c.args.count
   next.uses = u32(min(length(uses), u64(greatest(u32))))
   if next.defines != 0 {
@@ -199,13 +201,13 @@ positional fn bits_of_and(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32
   for turn in 0..2u32 {
     let x = if turn == 0 then p0 else p1
     let other = if turn == 0 then p1 else p0
-    if x.what != .value { continue }
+    if x.register() == none { continue }
     let k = only(&w, &c, n, other) else { continue }
     let own = at(&c, k)
     if own.size != i.size { continue }
     if let bit = lowest_of(&c, own, x) {
       drop(&c, k)
-      become(&c, &room, n, bit, x, Lir.Arg())
+      become(&c, &room, n, bit, x, Lir.Arg.absent)
       return
     }
   }
@@ -223,7 +225,7 @@ positional fn bits_of_and(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32
         become(&c, &room, n, .low, x, mask.count)
         return
       }
-      if own.op == .invert and x.what == .value {
+      if own.op == .invert and x.register() != none {
         let turned = use(&c, own, 0)
         if let up = shifted_up(&w, &c, k, turned, 1, i.size) {
           let count = use(&c, at(&c, up), 1)
@@ -234,15 +236,15 @@ positional fn bits_of_and(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32
             return
           }
         }
-        if turned.what == .value {
+        if turned.register() != none {
           drop(&c, k)
           become(&c, &room, n, .without, turned, x)
           return
         }
       }
     }
-    if other.what != .number or x.what != .value { continue }
-    let mask = other.number & all_of(i.size)
+    if not other.is_immediate() or x.register() == none { continue }
+    let mask = other.immediate() & all_of(i.size)
     // A field of a number: `bextr` takes the place of a shift and an `and` that holds its mask in 4 bytes or more.
     // Behind the shift `movzx` or `mov` takes a field of 1, 2 or 4 bytes.
     if mask >= least_field
@@ -259,19 +261,19 @@ positional fn bits_of_and(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32
         if down.op == .shift
             and down.member == 1
             and down.size == i.size
-            and of.what == .value
-            and by.what == .number
-            and by.number < 64
-            and sat(by.number + count) <= 8 * u64(i.size) {
+            and of.register() != none
+            and by.is_immediate()
+            and by.immediate() < 64
+            and sat(by.immediate() + count) <= 8 * u64(i.size) {
           drop(&c, k)
-          become(&c, &room, n, .field, of, Lir.number(by.number | (count << 8)))
+          become(&c, &room, n, .field, of, Lir.number(by.immediate() | (count << 8)))
           return
         }
       }
     }
     // All bits but one of a word, which no number in an instruction holds: `btr` takes the bit's number, one byte.
-    let off = ~other.number
-    if i.size == 8 and is_one_bit(off) and not Notes.is_small(other.number) and not is_copied(&c, x) {
+    let off = ~other.immediate()
+    if i.size == 8 and is_one_bit(off) and not Notes.is_small(other.immediate()) and not is_copied(&c, x) {
       become(&c, &room, n, .clear, x, Lir.number(u64(tzcnt(off))))
       return
     }
@@ -286,7 +288,7 @@ positional fn bits_of_or(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32)
   for turn in 0..2u32 {
     let x = if turn == 0 then p0 else p1
     let other = if turn == 0 then p1 else p0
-    if x.what != .value { continue }
+    if x.register() == none { continue }
     if let k = only(&w, &c, n, other) {
       let own = at(&c, k)
       if own.size != i.size { continue }
@@ -294,7 +296,7 @@ positional fn bits_of_or(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32)
         if let bit = lowest_of(&c, own, x) {
           if bit == .clear_lowest {
             drop(&c, k)
-            become(&c, &room, n, .up_to_lowest, x, Lir.Arg())
+            become(&c, &room, n, .up_to_lowest, x, Lir.Arg.absent)
             return
           }
         }
@@ -310,11 +312,11 @@ positional fn bits_of_or(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32)
     }
     // One bit that no number in an instruction holds, as `movabs` and `or` otherwise take ten bytes and a register.
     if i.size == 8
-        and other.what == .number
-        and is_one_bit(other.number)
-        and not Notes.is_small(other.number)
+        and other.is_immediate()
+        and is_one_bit(other.immediate())
+        and not Notes.is_small(other.immediate())
         and not is_copied(&c, x) {
-      become(&c, &room, n, if i.member == 1 then .set else .flip, x, Lir.number(u64(tzcnt(other.number))))
+      become(&c, &room, n, if i.member == 1 then .set else .flip, x, Lir.number(u64(tzcnt(other.immediate()))))
       return
     }
   }
@@ -327,10 +329,10 @@ positional fn bits_of_or(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32)
 struct Order { cond: Notes.Condition a: Lir.Arg b: Lir.Arg }
 
 positional fn by_carry(cond: Notes.Condition, size: u8, a: Lir.Arg, b: Lir.Arg) -> Order? {
-  if (cond != .above and cond != .below_or_equal) or a.what != .value { return none }
-  if b.what == .value { return Order(cond = if cond == .above then .below else .above_or_equal, a = b, b = a) }
-  if b.what != .number or b.number & all_of(size) == all_of(size) { return none }
-  let next = wrap((b.number & all_of(size)) + 1)
+  if (cond != .above and cond != .below_or_equal) or a.register() == none { return none }
+  if b.register() != none { return Order(cond = if cond == .above then .below else .above_or_equal, a = b, b = a) }
+  if not b.is_immediate() or b.immediate() & all_of(size) == all_of(size) { return none }
+  let next = wrap((b.immediate() & all_of(size)) + 1)
   // Where only the greater number takes a register, the comparison stays.
   if size == 8 and not Notes.is_small(next) { return none }
   return Order(cond = if cond == .above then .above_or_equal else .below, a = a, b = Lir.number(next))
@@ -365,7 +367,7 @@ positional fn counted(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) ->
   for slot in 0..(if i.member == 0 then 2u32 else 1) {
     let value = use(&c, i, 1 - slot)
     let other = use(&c, i, slot)
-    if other.what != .value { continue }
+    if other.register() == none { continue }
     let k = only(&w, &c, n, value) else { continue }
     let own = at(&c, k)
     // `only` leaves out what has a test of its own.
@@ -388,7 +390,7 @@ positional fn counted(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) ->
       a = order.a
       b = order.b
     }
-    if (cond != .below and cond != .above_or_equal) or a.what != .value { continue }
+    if (cond != .below and cond != .above_or_equal) or a.register() == none { continue }
     var made = i
     made.op = .bits
     made.member = u8(Lir.Bit.counting)
@@ -408,9 +410,9 @@ positional fn counted(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) ->
 positional fn rounding(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) -> bool {
   let i = at(&c, n)
   let half = use(&c, i, 1)
-  if i.size != 8 or half.what != .number { return false }
-  if half.number == 0 or half.number & wrap(half.number + 1) != 0 { return false }
-  let places = u64(popcount(half.number)) + 1
+  if i.size != 8 or not half.is_immediate() { return false }
+  if half.immediate() == 0 or half.immediate() & wrap(half.immediate() + 1) != 0 { return false }
+  let places = u64(popcount(half.immediate())) + 1
   if places >= 64 { return false }
   let sum = only(&w, &c, n, use(&c, i, 0)) else { return false }
   let own = at(&c, sum)
@@ -422,7 +424,7 @@ positional fn rounding(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) -
     if bit.op != .alu or bit.member != 4 or not is_number(use(&c, bit, 1), 1, bit.size) { continue }
     let down = only(&w, &c, odd, use(&c, bit, 0)) else { continue }
     let shift = at(&c, down)
-    if shift.op != .shift or shift.member == 0 or shift.size != 8 or a.what != .value { continue }
+    if shift.op != .shift or shift.member == 0 or shift.size != 8 or a.register() == none { continue }
     if not Lir.same(use(&c, shift, 0), a) or not is_number(use(&c, shift, 1), places, 8) { continue }
     // What is added to must be the same at the sum as it was at the shift.
     if any(for j in sat(down + 1)..n { makes(&c, at(&c, j), a) }) { continue }
@@ -448,9 +450,10 @@ positional fn absolute(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) {
   for turn in 0..2u32 {
     let x = if turn == 0 then a else b
     let opposite = if turn == 0 then b else a
-    if x.what != .value or opposite.what != .value { continue }
+    let id = opposite.register() else { continue }
+    if x.register() == none { continue }
     // Both operands of the choice read it twice: once to compare, and once to give.
-    if (w.reads[opposite.value] else 0) != 2 or (w.writes[opposite.value] else 0) != 1 { continue }
+    if w.reads.at(id) != 2 or w.writes.at(id) != 1 { continue }
     let k = maker(&c, n, opposite) else { continue }
     let own = at(&c, k)
     if own.size != i.size or own.takes != 0 or (lowest_of(&c, own, x) else .clear_lowest) != .lowest { continue }
@@ -471,7 +474,7 @@ positional fn uncut(w: &Work, c: &Lir.Code, n: u32) {
   let k = only(&w, &c, n, use(&c, i, 1)) else { return }
   let cut = at(&c, k)
   let of = use(&c, cut, 0)
-  if cut.op != .alu or cut.member != 4 or of.what != .value { return }
+  if cut.op != .alu or cut.member != 4 or of.register() == none { return }
   if not is_number(use(&c, cut, 1), wrap(8 * u64(i.size) - 1), cut.size) { return }
   c.args.used()[sat(sat(u64(i.first) + i.defines) + 1)] = of else { return }
   drop(&c, k)
@@ -500,27 +503,27 @@ positional fn asked_of(w: &Work, c: &Lir.Code, k: u32, a: Lir.Arg, b: Lir.Arg) -
     let one = if turn == 0 then a else b
     let other = if turn == 0 then b else a
     let up = shifted_up(&w, &c, k, one, 1, size) else { continue }
-    if other.what == .value {
+    if other.register() != none {
       let count = use(&c, at(&c, up), 1)
       drop(&c, up)
       return Asked(of = other, by = count, bit = true)
     }
   }
-  if b.what != .number or not is_one_bit(b.number & all_of(size)) { return Asked(of = a, by = b) }
-  let mask = b.number & all_of(size)
+  if not b.is_immediate() or not is_one_bit(b.immediate() & all_of(size)) { return Asked(of = a, by = b) }
+  let mask = b.immediate() & all_of(size)
   // Bit `n` of `x` is the lowest one of `x >> n`.
   if mask == 1 {
     if let down = only(&w, &c, k, a) {
       let own = at(&c, down)
       let of = use(&c, own, 0)
       let count = use(&c, own, 1)
-      if own.op == .shift and own.member != 0 and own.size == size and of.what == .value {
-        if count.what == .value {
+      if own.op == .shift and own.member != 0 and own.size == size and of.register() != none {
+        if count.register() != none {
           drop(&c, down)
           return Asked(of = of, by = count, bit = true)
         }
-        if count.what == .number and count.number < 8 * u64(size) {
-          let one = 1u64 << (count.number & 63)
+        if count.is_immediate() and count.immediate() < 8 * u64(size) {
+          let one = 1u64 << (count.immediate() & 63)
           drop(&c, down)
           if one <= most_short_mask { return Asked(of = of, by = Lir.number(one)) }
           return Asked(of = of, by = count, bit = true)
@@ -547,21 +550,23 @@ positional fn test_bits(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) 
   }
   let a = use(&c, i, 0)
   let b = use(&c, i, 1)
-  if b.what != .number { return }
+  if not b.is_immediate() { return }
   let k = only(&w, &c, n, a) else { return }
   let own = at(&c, k)
   if own.op != .alu or own.member != 4 or own.size != i.size { return }
   var x = use(&c, own, 0)
   var y = use(&c, own, 1)
-  if x.what == .number {
+  if x.is_immediate() {
     let was = x
     x = y
     y = was
   }
-  if x.what != .value { return }
-  let asked_bit = b.number & all_of(i.size)
+  if x.register() == none { return }
+  let asked_bit = b.immediate() & all_of(i.size)
   let turns = asked_bit != 0
-  if turns and not (y.what == .number and is_one_bit(asked_bit) and y.number & all_of(i.size) == asked_bit) { return }
+  if turns and not (y.is_immediate() and is_one_bit(asked_bit) and y.immediate() & all_of(i.size) == asked_bit) {
+    return
+  }
   if is_taken(&w, &c, k, x, y) or is_taken(&w, &c, k, y, x) { return }
   let asked = asked_of(&w, &c, k, x, y)
   drop(&c, k)
@@ -595,22 +600,8 @@ positional fn mask_alone(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32)
 /// front of it before that becomes something else by itself.
 export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   let w = stack(Work)
-  w.reads = room.zeros(c.regs.count)
-  w.writes = room.zeros(c.regs.count)
+  c.count_uses(&room, &w.reads, &w.writes)
   if room.short { return }
-  for n in 0..c.ins.count {
-    let i = c.ins.used()[n] else { break }
-    for one in c.used(i) {
-      if one.what != .value { continue }
-      let had = w.reads[one.value] else { continue }
-      w.reads[one.value] = sat(had + 1) else { continue }
-    }
-    for one in c.defined(i) {
-      if one.what != .value { continue }
-      let had = w.writes[one.value] else { continue }
-      w.writes[one.value] = sat(had + 1) else { continue }
-    }
-  }
   for back in 0..c.ins.count {
     let n = wrap(c.ins.count - 1 - back)
     let i = c.ins.used()[n] else { continue }

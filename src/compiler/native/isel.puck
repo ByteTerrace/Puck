@@ -36,8 +36,8 @@ import Verifier
 
 /// The bytes that an address is made of.
 export struct Address {
-  base: Lir.Arg = Lir.Arg()
-  index: Lir.Arg = Lir.Arg()
+  base: Lir.Arg = Lir.Arg.absent
+  index: Lir.Arg = Lir.Arg.absent
   scale: u8 = 1
   disp: i32 = 0
 }
@@ -68,7 +68,7 @@ export struct Later { region: u32 = 0 from: u32 = 0 done: u32 = 0 inner: End = E
 export struct End {
   targets: Spans.Span = Spans.Span()  // What gets the values that it hands on, in the leaves.
   head: u32 = 0                       // For a loop: where it begins again,
-  counter: Lir.Arg = Lir.Arg()        // what counts its turns, if anything does,
+  counter: Lir.Arg = Lir.Arg.absent        // what counts its turns, if anything does,
   counts: bool = false                // whether it stops at so many,
   turns: u32 = 0                      // and how many.
   gives: Spans.Span = Spans.Span()    // What the loop gives, by value.
@@ -186,7 +186,7 @@ positional fn address(w: &Work, value: u32) -> Address {
 }
 
 // What [index] elements of `each` bytes are in an address: the index, or one made of it, and the factor of the address.
-struct Strided { index: Lir.Arg = Lir.Arg() scale: u8 = 1 }
+struct Strided { index: Lir.Arg = Lir.Arg.absent scale: u8 = 1 }
 
 // An address multiplies by 1, 2, 4 and 8, and an `lea` in front of it by 3, 5 and 9, so that only other sizes take a
 // multiplication.
@@ -209,9 +209,10 @@ positional fn fits_disp(n: i64) -> bool { return n >= -(1 << 30) and n <= 1 << 3
 
 // Whether [a], an address of a symbol without an index, is one of its bytes or its beginning.
 positional fn lies_in(s: &Leaves.Work, a: Address) -> bool {
-  let at = i64(a.base.past) + i64(a.disp)
+  let place = a.base.symbol_of() else { return false }
+  let at = i64(place.past) + i64(a.disp)
   if at == 0 { return true }
-  let symbol = s.symbols.used()[a.base.value] else { return false }
+  let symbol = s.symbols.used()[place.at] else { return false }
   return at > 0 and at < i64(symbol.bytes)
 }
 
@@ -228,12 +229,12 @@ positional fn reach(w: &Work, step: Pir.Step) {
     let kind = s.type_of(which).kind
     let i = s.leaf(which, 0)
     let each = step.number
-    if i.what == .number and each >= 0 and each <= 1 << 20 and fits_disp(wrap(i.number)) {
-      let n: i64 = wrap(i.number)
+    if i.is_immediate() and each >= 0 and each <= 1 << 20 and fits_disp(wrap(i.immediate())) {
+      let n: i64 = wrap(i.immediate())
       past = sat(n * each)
     } else {
       let strided = stride(&s, s.whole(i, kind), wrap(u64(each)))
-      if made.index.what != .none {
+      if made.index != .absent {
         made = Address(
           base = s.make(Lir.Ins(op = .address, scale = made.scale, disp = made.disp), [made.base, made.index]),
         )
@@ -252,8 +253,8 @@ positional fn reach(w: &Work, step: Pir.Step) {
   // An address of a symbol is written as a place in the program, and there is one for the bytes of the symbol alone.
   // `index` counts modulo 2^64, so a side that nothing takes can name a place before them or far behind them: that
   // address is a number like any other and is worked out in a register.
-  if made.base.what == .symbol and made.index.what == .none and not lies_in(&s, made) {
-    let base = s.make(Lir.Ins(op = .address), [made.base, Lir.Arg()])
+  if made.base.symbol_of() != none and made.index == .absent and not lies_in(&s, made) {
+    let base = s.make(Lir.Ins(op = .address), [made.base, Lir.Arg.absent])
     made = Address(base = s.alu(0, 8, base, Lir.number(wrap(i64(made.disp)))))
   }
   if w.waits(value) {
@@ -263,13 +264,22 @@ positional fn reach(w: &Work, step: Pir.Step) {
   }
   let base = made.base
   // An address inside of a buffer or a table is a number that needs no register.
-  if made.index.what == .none and (base.what == .buffer or base.what == .symbol) {
-    var same = base
-    same.past = wrap(i32((i64(base.past) + made.disp)))
-    s.set(value, [same])
-    return
+  if made.index == .absent {
+    match base {
+      buffer(place) {
+        let same = Lir.Address(at = place.at, past = wrap(i32(i64(place.past) + made.disp)))
+        s.set(value, [Lir.Arg.buffer(same)])
+        return
+      }
+      symbol(place) {
+        let same = Lir.Address(at = place.at, past = wrap(i32(i64(place.past) + made.disp)))
+        s.set(value, [Lir.Arg.symbol(same)])
+        return
+      }
+      else { }
+    }
   }
-  if made.index.what == .none and made.disp == 0 {
+  if made.index == .absent and made.disp == 0 {
     s.set(value, [base])
     return
   }
@@ -352,7 +362,7 @@ positional fn vector_test(w: &Work, step: Pir.Step) -> Test? {
     let joined = reads[slot] else { return none }
     let other = reads[1 - slot] else { return none }
     let zero = s.leaf(other, 0)
-    if zero.what != .number or zero.number != 0 { continue }
+    if not zero.is_immediate() or zero.immediate() != 0 { continue }
     let own = s.body.values[joined] else { continue }
     let maker = s.body.steps[own.step] else { continue }
     if maker.results.at != joined or maker.op != .lanes_or { continue }
@@ -558,14 +568,13 @@ positional fn root_comparison(w: &Work, step: Pir.Step) -> bool {
     if s.type_of(of).kind != .u128 { continue }
     let below = op == .less
     let r = s.whole(s.leaf(radius, 0), s.type_of(radius).kind)
-    let given: i64 = wrap(r.number)
-    if r.what == .number and given <= 0 {
+    if r.is_immediate() and wrap(i64(r.immediate())) <= 0 {
       s.set(value, [Lir.number(if below then 0 else 1)])
       return true
     }
     var edge = IselWide.Pair(low = Lir.number(0), high = Lir.number(0))
-    if r.what == .number {
-      let product = u128(r.number) * u128(wrap(r.number - 1))
+    if r.is_immediate() {
+      let product = u128(r.immediate()) * u128(wrap(r.immediate() - 1))
       edge = IselWide.Pair(low = Lir.number(wrap(u64(product))), high = Lir.number(wrap(u64(product >> 64))))
     } else {
       let low = s.code.word(&s.room)
@@ -574,7 +583,7 @@ positional fn root_comparison(w: &Work, step: Pir.Step) -> bool {
       edge = IselWide.Pair(low = low, high = high)
     }
     let test = IselWide.compare(&s, if below then .at_most else .greater, false, w.pair(of, 0), edge)
-    if r.what == .number {
+    if r.is_immediate() {
       s.set(value, [test])
       return true
     }
@@ -670,7 +679,7 @@ positional fn turn(w: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, a: u3
   let s = &w.s
   if from == .float32 or to == .float32 {
     let x = s.leaf(a, if Leaves.is_pair(from) then sat(2 * k) else k)
-    let high = if Leaves.is_pair(from) then s.leaf(a, sat(sat(2 * k) + 1)) else Lir.Arg()
+    let high = if Leaves.is_pair(from) then s.leaf(a, sat(sat(2 * k) + 1)) else Lir.Arg.absent
     s.room.push(&made, IselFloats.converted(&s, op, from, to, x, high))
     return
   }
@@ -801,8 +810,7 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   let out = s.define(value)
   if step.op == .stamp {
     let counter = s.leaf(reads[1] else 0, 0)
-    let given: i64 = wrap(counter.number)
-    let number: i64 = if counter.what == .number then given else 0
+    let number: i64 = match counter { number(bits) { wrap(i64(bits)) } else { 0 } }
     s.put(Lir.Ins(op = .stamp, number = number), out, [base])
     return
   }
@@ -818,7 +826,7 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   let unread = (s.uses[value] else 0) == 0
   let loops = member >= 2 and member <= 4 and not unread
   let ins = Lir.Ins(op = .atomic, size = Leaves.size_of(kind), member = member, number = if unread then 1 else 0)
-  let second = if member == 5 then s.leaf(reads[2] else 0, 0) else Lir.Arg()
+  let second = if member == 5 then s.leaf(reads[2] else 0, 0) else Lir.Arg.absent
   s.put(ins, out, [base, s.leaf(reads[1] else 0, 0), second])
 }
 
@@ -826,7 +834,7 @@ positional fn frame_bytes(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
   let number = w.buffer[value] else 0
-  let from = Lir.Arg(what = .buffer, value = number)
+  let from = Lir.Arg.buffer(Lir.Address(at = number))
   let bytes = s.code.buffers.get(number) else 0
   s.set(value, [from])
   if step.operands.count == 0 {
@@ -835,9 +843,9 @@ positional fn frame_bytes(w: &Work, step: Pir.Step) {
   }
   let v = s.body.reads(step)[0] else 0
   var n = s.leaf(v, 0)
-  if n.what == .number {
-    if n.number == 0 { return }
-    n = Lir.number(Integers.align_up(x = min(n.number, u64(bytes)), to = 8) else u64(bytes))
+  if n.is_immediate() {
+    if n.immediate() == 0 { return }
+    n = Lir.number(Integers.align_up(x = min(n.immediate(), u64(bytes)), to = 8) else u64(bytes))
   } else {
     n = s.alu(4, 8, s.alu(0, 8, s.whole(n, s.type_of(v).kind), Lir.number(7)), Lir.number(~7u64))
   }
@@ -1166,8 +1174,8 @@ positional fn jump_part(w: &Work, one: Due, waiting: &Lists.List(Due)) {
     }
   } else {
     let own = s.leaf(one.value, 0)
-    if own.what == .number {
-      if (own.number != 0) == holds { s.code.jump(&s.room, to) }
+    if own.is_immediate() {
+      if (own.immediate() != 0) == holds { s.code.jump(&s.room, to) }
       return
     }
   }
@@ -1720,7 +1728,7 @@ positional fn shape_of(list: [u8], count: u32, in_loop: bool, nth: u32, share: u
     let i = w.s.code.ins.used()[k] else { break }
     if i.op == .table { made.tables = sat(made.tables + 1) }
     if i.op != .compare { continue }
-    if made.compares == 0 { made.first = (w.s.code.used(i)[1] else Lir.Arg()).number }
+    if made.compares == 0 { made.first = (w.s.code.used(i)[1] else Lir.number(0)).immediate() }
     made.compares = sat(made.compares + 1)
   }
   return made
@@ -1792,11 +1800,11 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
   var at = End(counts = most != 0 and step.traits & .ends != .ends, turns = most)
   if indexed {
     let made = s.define(body.params.at)
-    at.counter = made[0] else Lir.Arg()
+    at.counter = made[0] else Lir.Arg.absent
   } else if at.counts {
     at.counter = s.code.word(&s.room)
   }
-  if at.counter.what != .none {
+  if at.counter != .absent {
     s.room.push(&to, at.counter)
     s.room.push(&from, Lir.number(0))
   }
@@ -1898,7 +1906,7 @@ const most_parts: u32 = greatest(u32)
 // Counts the turn, and goes on with the next one if the flags say so by [cond], or always.
 positional fn goes_round(w: &Work, at: End, cond: Notes.Condition?) {
   let s = &w.s
-  if at.counter.what != .none {
+  if at.counter != .absent {
     s.put(Lir.Ins(op = .step, number = 1), [at.counter], [at.counter])
   }
   if at.counts {

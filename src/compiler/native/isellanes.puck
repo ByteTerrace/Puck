@@ -55,10 +55,10 @@ positional fn all_lanes(s: &Leaves.Work, value: Lir.Arg, width: u32, bytes: u8) 
   // instructions to get into every lane. Equal ones are one constant. 0 is the exception: a `broadcast` of it is one
   // `xorps` of a register with itself, which reads nothing. With VEX that clears all 32 or 64 bytes (Intel SDM Vol. 1
   // §15.5), and a function with a vector of either has VEX.
-  if value.what == .number and value.number != 0 and width != 0 and bytes >= 16 {
+  if value.is_immediate() and value.immediate() != 0 and width != 0 and bytes >= 16 {
     let lanes = stack([u64; most_lanes])
     let count = min(u32(bytes) / width, most_lanes)
-    for k in 0..count { lanes[k] = value.number }
+    for k in 0..count { lanes[k] = value.immediate() }
     return pooled(&s, lanes[0..count], width, bytes)
   }
   let ins = Lir.Ins(op = .broadcast, size = bytes, number = i64(min(width, 8)))
@@ -87,7 +87,7 @@ positional fn pooled(s: &Leaves.Work, lanes: [u64], width: u32, bytes: u8) -> Li
   let symbol = s.named(.table, name.used(), u32(bytes))
   if symbol == before { s.room.push(&s.pooled, CodeNames.Pooled(symbol = symbol, bytes = data)) }
   let load = Lir.Ins(op = .load, bytes = bytes)
-  return s.make_vector(load, bytes, [Leaves.address_of(symbol, 0), Lir.Arg()])
+  return s.make_vector(load, bytes, [Leaves.address_of(symbol, 0), Lir.Arg.absent])
 }
 
 /// The leaf that is a vector of the type [type], whose lanes are [lanes].
@@ -137,16 +137,16 @@ positional fn build(s: &Leaves.Work, value: u32, lanes: [Lir.Arg]) {
     let from = min(u64(p) * h.per, length(lanes))
     let part = lanes[from..min(from + h.per, length(lanes))] else { break }
     // Lanes that are all numbers lie beside the code, and those that are all one go the way of one number.
-    let first = (part[0] else Lir.Arg()).number
-    if h.bytes >= 16 and all(for one in part { one.what == .number }) {
-      if all(for one in part { one.number == first }) {
+    if h.bytes >= 16 and all(for one in part { one.is_immediate() }) {
+      let first = (part[0] else Lir.number(0)).immediate()
+      if all(for one in part { one.immediate() == first }) {
         s.room.push(&leaves, all_lanes(&s, Lir.number(first), h.width, h.bytes))
         continue
       }
       let numbers: &[u64] = s.room.zeros(length(part))
       for k in 0..length(numbers) {
         let one = part[k] else { break }
-        numbers[k] = one.number
+        numbers[k] = one.immediate()
       }
       s.room.push(&leaves, pooled(&s, numbers, h.width, h.bytes))
       continue
@@ -516,7 +516,7 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
   let h = shape_of(&s, type)
   let signed = type.kind.is_signed()
   let by = s.leaf(b, 0)
-  let is_fixed = not Leaves.is_packed(s.type_of(b)) and by.what == .number
+  let is_fixed = not Leaves.is_packed(s.type_of(b)) and by.is_immediate()
   // Down with its sign, a lane of 8 bytes is shifted with AVX-512 alone, and one of 1 byte never. That has rotations
   // of lanes of 4 and 8 bytes too, by one number in both directions and by a count for each lane to the left.
   let rotates = op == .rotate_left or op == .rotate_right
@@ -525,7 +525,7 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
   let is_signed_down = op == .shift_right and signed and (h.width == 1 or (h.width == 8 and not wide))
   let is_hard = (rotates and not is_turned) or is_signed_down
   if is_fixed and not is_hard {
-    let count = by.number
+    let count = by.immediate()
     if h.width == 1 {
       // By pairs of bytes, and then the bits that came from the neighbour are cleared.
       let kept: u64 = if op == .shift_left then (0xFF << (count & 7)) & 0xFF else 0xFF >> (count & 7)
@@ -1167,7 +1167,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     lanes_of(&s, a, &x)
     let out = stack(Lists.List(Lir.Arg))
     let from = s.type_of(a).kind
-    for one in x.used() { s.room.push(&out, IselFloats.converted(&s, op, from, .float32, one, Lir.Arg())) }
+    for one in x.used() { s.room.push(&out, IselFloats.converted(&s, op, from, .float32, one, Lir.Arg.absent)) }
     s.set(value, out.used())
   } else if Leaves.is_pair(gives.kind) != Leaves.is_pair(s.type_of(a).kind)
       and (op == .wrap or op == .convert or op == .raw or op == .narrow) {

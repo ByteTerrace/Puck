@@ -50,7 +50,8 @@ const most_moves: u32 = 8
 // The jump that a question ends with: to [label] if [value] and [number] compare as [cond] says in [size] bytes, and
 // else on with the instruction [next]. Between its label and that, from the instruction [first] to [jump], values move.
 struct Question {
-  first: u32 = 0 jump: u32 = 0 value: u32 = 0 number: u64 = 0 size: u8 = 0 cond: Notes.Condition = .equal label: u32 = 0
+  first: u32 = 0 jump: u32 = 0 value: Lir.RegId number: u64 = 0 size: u8 = 0 cond: Notes.Condition = .equal
+  label: u32 = 0
   next: u32 = 0 given: u64 = 0
 }
 
@@ -87,7 +88,8 @@ positional fn question(w: &Work, c: &Lir.Code, at: u32) -> Question? {
   let uses = c.used(ask)
   let a = uses[0] else { return none }
   let b = uses[1] else { return none }
-  if a.what != .value or b.what != .number { return none }
+  let id = a.register() else { return none }
+  if not b.is_immediate() { return none }
   let past_it = w.behind[n] else 0
   if past_it == 0 { return none }
   let m = acts(&w, &c, past_it - 1, true)
@@ -102,8 +104,8 @@ positional fn question(w: &Work, c: &Lir.Code, at: u32) -> Question? {
   return Question(
     first = from,
     jump = m,
-    value = a.value,
-    number = b.number,
+    value = id,
+    number = b.immediate(),
     size = ask.size,
     cond = jump.cond,
     label = jump.label,
@@ -154,8 +156,8 @@ positional fn told(w: &Work, c: &Lir.Code, n: u32, q: Question, is_taken: bool) 
   let uses = c.used(ask)
   let a = uses[0] else { return none }
   let b = uses[1] else { return none }
-  if a.what != .value or a.value != q.value or b.what != .number { return none }
-  return follows(q, if is_taken then jump.cond else Notes.other(jump.cond), ask.size, b.number)
+  if a.register() != q.value or not b.is_immediate() { return none }
+  return follows(q, if is_taken then jump.cond else Notes.other(jump.cond), ask.size, b.immediate())
 }
 
 // What the instruction `i` says of the value that a question asks.
@@ -163,23 +165,21 @@ enum Says: u8 { nothing = 0 other = 1 number = 2 unknown = 3 }
 
 // What [i] says of the value of [q], which is another one in front of it then, or [Question.given].
 positional fn says(c: &Lir.Code, q: &Question, i: Lir.Ins) -> Says {
-  let k = first_position(for d in c.defined(i) where d.what == .value and d.value == q.value) else { return .nothing }
+  let k = first_position(for d in c.defined(i) where d.register() == q.value) else { return .nothing }
   if i.op != .moves { return .unknown }
   let from = c.used(i)[k] else { return .unknown }
-  if from.what == .number {
-    q.given = from.number
+  if from.is_immediate() {
+    q.given = from.immediate()
     return .number
   }
-  if from.what != .value { return .unknown }
-  q.value = from.value
+  q.value = from.register() else { return .unknown }
   return .other
 }
 
 // The answer to the question [asked] behind `label` where the instruction [from] is done, or its jump is taken, and the
 // moves that stand in [Work.copies] from [first] on.
 positional fn answer(w: &Work, c: &Lir.Code, from: u32, is_taken: bool, asked: Question, first: u32) -> bool? {
-  let q = stack(Question)
-  q = asked
+  let q = stack(asked)
   // Backwards through what moves in front of the question, and through what this jump takes along already.
   var at = w.before[acts(&w, &c, q.first, true)] else 0
   while at > q.first bound greatest(u32) {
@@ -443,8 +443,9 @@ export positional fn drop_dead(c: &Lir.Code, lives: &LiveRanges.Lives) {
     if i.op != .moves { continue }
     for k in 0..i.defines {
       let one = &c.args.used()[u64(i.first) + k] else { break }
-      if one.what != .value or lives.is_live(one.value, wrap(LiveRanges.points * (n + 1) - 1)) { continue }
-      one = Lir.Arg()
+      let id = one.register() else { continue }
+      if lives.is_live(id, wrap(LiveRanges.points * (n + 1) - 1)) { continue }
+      one = Lir.Arg.absent
     }
   }
 }

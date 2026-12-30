@@ -93,6 +93,30 @@ export fn set(of: &IdMap(I, T), id: I, item: T) -> bool where I in id, T in any 
   return true
 }
 
+/// Reads [id] when it must already be covered. Faults on a missing row, even for a map of optional values.
+export positional fn at(of: &IdMap(I, T), id: I) -> T where I in id, T in any {
+  return of.rows.used()[id.number] else fault("missing id map row")
+}
+
+/// Replaces the row of [id]. Faults if the map does not cover it.
+export positional fn replace(of: &IdMap(I, T), id: I, item: T) where I in id, T in any {
+  of.rows.used()[id.number] = item else { fault("missing id map row") }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let map = stack(IdMap(Key, Key?))
+  let first = Key.named(number = 1) else { return false }
+  let second = Key.named(number = 2) else { return false }
+  map.cover(last = first, from = &arena.source)
+  map.at(first) == none and map.get(second) == none
+  let held: Key? = map.get(first) else { return false }
+  held == none
+  map.replace(first, second)
+  map.at(first) == second
+}
+
 /// Returns how many ids [of] covers.
 export fn count(of: &IdMap(I, T)) -> u32 where I in id, T in any { return sat(of.rows.count - 1) }
 

@@ -29,8 +29,8 @@ const orn_r: u16 = row("orn Rd,Rn,Rm,Yh")
 const and_r: u16 = row("and Rd,Rn,Rm,Yh")
 const bic_r: u16 = row("bic Rd,Rn,Rm,Yh")
 
-positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg() }
-positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.defined(i)[k] else Lir.Arg() }
+positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg.absent }
+positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.defined(i)[k] else Lir.Arg.absent }
 
 // The size of a lane of [bytes] as an instruction names it: 0 for 1 byte to 3 for 8.
 positional fn size_of(bytes: u32) -> u32 in 0..4 {
@@ -95,7 +95,7 @@ positional fn take_half(w: &ArmPlaces.Work, r: u32, a: Lir.Arg, half: u32) {
 
 // Gives the definition [d] the vector in [v]: all of it, or its lane 0 of [bytes] to a general register.
 positional fn give(w: &ArmPlaces.Work, d: Lir.Arg, v: u32, bytes: u32) {
-  if d.what != .value { return }
+  if d.register() == none { return }
   if w.is_vector(d) {
     w.close_vector(d, v)
     return
@@ -462,8 +462,8 @@ positional fn scatter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let list = stack(Lists.List(ArmPlaces.Move))
   for j in 0..count {
     let d = def(&s, i, j)
-    if d.what != .value { continue }
-    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.value), from = ArmPlaces.general(j)))
+    if d.register() == none { continue }
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.require_id()), from = ArmPlaces.general(j)))
   }
   w.move_all(&list)
 }

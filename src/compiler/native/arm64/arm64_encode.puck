@@ -244,18 +244,18 @@ positional fn receive(w: &ArmPlaces.Work, places: [Operations.Place], defs: [Lir
   for j in 0..length(defs) {
     let p = places[j] else { break }
     let d = defs[j] else { break }
-    if not p.in_register or d.what != .value { continue }
+    if not p.in_register or d.register() == none { continue }
     let from = ArmPlaces.register(p.number)
-    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.value), from = from))
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.require_id()), from = from))
   }
   w.move_all(&list)
   // The words on the stack come second: they read no register that the first moves write.
   for j in 0..length(defs) {
     let p = places[j] else { break }
     let d = defs[j] else { break }
-    if p.in_register or d.what != .value { continue }
+    if p.in_register or d.register() == none { continue }
     let from = ArmPlaces.memory(base, sat(past + 8 * i64(p.number)), 8)
-    w.move(w.home(d.value), from)
+    w.move(w.home(d.require_id()), from)
   }
 }
 
@@ -352,8 +352,8 @@ positional fn condition(c: Notes.Condition) -> u32 {
   }
 }
 
-positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg() }
-positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.defined(i)[k] else Lir.Arg() }
+positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg.absent }
+positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.defined(i)[k] else Lir.Arg.absent }
 
 positional fn wide(size: u8) -> bool { return size > 4 }
 
@@ -369,8 +369,8 @@ positional fn compared(w: &ArmPlaces.Work, size: u8, a: Lir.Arg, b: Lir.Arg) {
     return
   }
   let first = w.real(a, x14)
-  if b.what == .number and b.number < 4096 {
-    w.m.compare_number(wide(size), first, wrap(u32(b.number)))
+  if b.is_immediate() and b.immediate() < 4096 {
+    w.m.compare_number(wide(size), first, wrap(u32(b.immediate())))
   } else {
     w.m.compare(wide(size), first, w.read(b, x15))
   }
@@ -413,18 +413,19 @@ struct Reach { base: u32 disp: i64 buffer: u32 }
 positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> Reach {
   var from: u32 = x16
   var past: i64 = disp
-  let buffer: u32 = if base.what == .buffer then sat(base.value + 1) else 0
-  if base.what == .buffer {
-    let start = w.frame.buffers[base.value] else 0
+  var buffer: u32 = 0
+  if let place = base.buffer_of() {
+    buffer = sat(place.at + 1)
+    let start = w.frame.buffers[place.at] else 0
     from = fp
-    past = (past + start + base.past)
+    past = (past + start + place.past)
   } else {
     from = w.real(base, x16)
   }
-  if index.what == .number {
-    let nth: i64 = wrap(index.number)
+  if index.is_immediate() {
+    let nth: i64 = wrap(index.immediate())
     past = sat(past + sat(nth * i64(scale)))
-  } else if index.what != .none {
+  } else if index != .absent {
     let which = w.read(index, x17)
     let shift = min(tzcnt(u32(max(scale, 1))), 3)
     w.m.i(add_r, "fdnms", [1, x16, from, which, shift])
@@ -613,7 +614,7 @@ positional fn overflows(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   } else {
     let takes = i.member == 5
     let carry = arg(&s, i, 2)
-    if carry.what == .number and carry.number == 0 {
+    if carry == .number(0) {
       w.m.rrr(if takes then subs_r else adds_r, is_wide, x8, a, b)
     } else {
       let c = w.read(carry, x13)
@@ -641,11 +642,11 @@ positional fn quotient(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let by = arg(&s, i, 1)
   let a = w.read(arg(&s, i, 0), x14)
   let b = w.read(by, x15)
-  let known = by.what == .number
-  if not known or by.number == 0 {
+  let known = by.is_immediate()
+  if not known or by.immediate() == 0 {
     w.m.jump_if_zero(b, is_wide, true, division_label(&w))
   }
-  if i.signed and (not known or by.number == greatest(u64)) {
+  if i.signed and (not known or by.immediate() == greatest(u64)) {
     let fine = w.m.n.new_label()
     w.m.by_name("cmn Pn,Ui,Lh", "fni", [if is_wide then 1 else 0, b, 1])
     w.m.jump_if(Arm64Moves.ne, fine)
@@ -654,7 +655,7 @@ positional fn quotient(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     w.m.n.bind(fine)
   }
   w.m.rrr(if i.signed then sdiv else udiv, is_wide, x13, a, b)
-  if rest.what == .value { w.m.i(msub, "fdnma", [if is_wide then 1 else 0, x8, x13, b, a]) }
+  if rest.register() != none { w.m.i(msub, "fdnma", [if is_wide then 1 else 0, x8, x13, b, a]) }
   w.close(made, x13)
   w.close(rest, x8)
 }
@@ -664,7 +665,7 @@ positional fn fixed_in(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, to: [u32
   let list = stack(Lists.List(ArmPlaces.Move))
   for k in 0..length(to) {
     let u = arg(&s, i, wrap(u32(k)))
-    if u.what == .none { continue }
+    if u == .absent { continue }
     w.m.n.room.push(&list, ArmPlaces.Move(to = ArmPlaces.general(to[k]), from = w.spot(u)))
   }
   w.move_all(&list)
@@ -675,8 +676,8 @@ positional fn fixed_out(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, from: [
   let list = stack(Lists.List(ArmPlaces.Move))
   for k in 0..length(from) {
     let d = def(&s, i, wrap(u32(k)))
-    if d.what != .value { continue }
-    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.value), from = ArmPlaces.general(from[k])))
+    if d.register() == none { continue }
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.require_id()), from = ArmPlaces.general(from[k])))
   }
   w.move_all(&list)
 }
@@ -685,7 +686,7 @@ positional fn wide_product(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let a = w.read(arg(&s, i, 0), x14)
   let b = w.read(arg(&s, i, 1), x15)
   w.m.rrr(if i.signed then smulh else umulh, true, x13, a, b)
-  if def(&s, i, 0).what == .value {
+  if def(&s, i, 0).register() != none {
     w.m.i(madd, "fdnma", [1, x8, a, b, zr])
     w.close(def(&s, i, 0), x8)
   }
@@ -914,9 +915,9 @@ positional fn shift_pair(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 positional fn zero_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.move(ArmPlaces.general(x16), w.spot(arg(&s, i, 0)))
   let count = arg(&s, i, 1)
-  if count.what == .number and count.number <= 128 {
+  if count.is_immediate() and count.immediate() <= 128 {
     for k in 0..16u32 {
-      if u64(k) * 8 >= count.number { break }
+      if u64(k) * 8 >= count.immediate() { break }
       w.m.write(zr, x16, 8 * i64(k), 8)
     }
     return
@@ -927,7 +928,7 @@ positional fn zero_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let done = w.m.n.new_label()
   // A count that is a number is above 128 here, so the loop is never empty. A way around it would be one on which the
   // check sees no zeros.
-  if count.what != .number {
+  if not count.is_immediate() {
     w.m.compare(true, x16, x17)
     w.m.jump_if(Arm64Moves.eq, done)
   }
@@ -1031,14 +1032,14 @@ positional fn counter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 positional fn stop(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let base = arg(&s, i, 0)
   let index = arg(&s, i, 1)
-  let fixed = base.what == .symbol and index.what == .none
-  if not fixed {
+  let fixed: Lir.Address? = if index == .absent then base.symbol_of() else none
+  if fixed == none {
     let named = reach(&w, base, index, i.scale, i.disp)
     w.m.add_number(x16, named.base, named.disp)
   }
   w.m.by_name("udf #i", "i", [1])
-  if fixed {
-    w.m.n.link(0, .distance, base.value, wrap(i32((i64(base.past) + i.disp) & 0x7FFFFFFF)))
+  if let place = fixed {
+    w.m.n.link(0, .distance, place.at, wrap(i32((i64(place.past) + i.disp) & 0x7FFFFFFF)))
   } else {
     w.m.n.put(0)
   }
@@ -1122,8 +1123,8 @@ positional fn all_at_once(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   for k in 0..length(defs) {
     let d = defs[k] else { break }
     let u = uses[k] else { break }
-    if d.what != .value { continue }
-    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.value), from = w.spot(u)))
+    if d.register() == none { continue }
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.require_id()), from = w.spot(u)))
   }
   w.move_all(&list)
 }
@@ -1187,8 +1188,8 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       let a = w.read(arg(&s, i, 0), x14)
       let by = arg(&s, i, 1)
       let r = w.open(d, x14)
-      if by.what == .number {
-        shift_by(&w, i.member, i.size, r, a, wrap(u32(by.number & 63)))
+      if by.is_immediate() {
+        shift_by(&w, i.member, i.size, r, a, wrap(u32(by.immediate() & 63)))
       } else {
         let op = if i.member == 0 then lslv else if i.member == 1 then lsrv else asrv
         w.m.rrr(op, wide(i.size), r, a, w.read(by, x15))
@@ -1290,7 +1291,7 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       let d = def(&s, i, 0)
       let from = arg(&s, i, 0)
       if i.member == 0 {
-        if d.what == .value { w.move(w.home(d.value), w.spot(from)) }
+        if d.register() != none { w.move(w.home(d.require_id()), w.spot(from)) }
       } else {
         let a = w.read_in_vector(from, ArmPlaces.first_vector)
         let r = w.open_vector(d, ArmPlaces.first_vector)
@@ -1380,7 +1381,7 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
 
 positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes) -> u32 {
   w.homes = homes.of
-  w.regs = s.code.regs.used()
+  w.regs = s.code.regs
   w.m.n.labels = s.code.labels
   w.m.features = s.features
   let cold = w.m.n.new_label()

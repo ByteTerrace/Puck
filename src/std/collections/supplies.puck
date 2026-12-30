@@ -44,6 +44,7 @@ import Shortages
 import Sorts
 import Spans
 import IdLists
+import IdMaps
 import Texts
 import Views
 
@@ -166,6 +167,32 @@ workload(had: u32 in 0..32, item: u32) {
 }
 
 id Small: u8 with IdLists
+
+/// Fits [map] to [list] as in [IdMaps.follow]. A shortage leaves the map unchanged and marks [of] short.
+export positional fn follow(
+  of: &Supply,
+  map: &IdMaps.IdMap(I, T),
+  list: &IdLists.IdList(I, U),
+) where I in id, T in zeroed, U in any {
+  let _ = of.grow((from) { map.follow(list = &list, from = &from) })
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let rows = stack(IdLists.IdList(Small, u8))
+  let id = match rows.push(item = 1, from = &arena.source) { made(key) { key } else { return false } }
+  let map = stack(IdMaps.IdMap(Small, u32))
+  let room = stack(Supply)
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  room.open(&spent.source)
+  room.follow(&map, &rows)
+  room.short and map.is_empty()
+  room.open(&arena.source)
+  room.follow(&map, &rows)
+  not room.short and map.get(id) == 0
+}
 
 /// Appends [item] as in [IdLists.push]. Only a shortage marks [of] short. Like [grow], this faults outside [open] or
 /// [run] and leaves the table alone if [of] is already short.
