@@ -31,6 +31,7 @@ import Grains
 import Guarding
 import Hearing
 import Inspecting
+import Interners
 import Linked
 import Lists
 import Merged
@@ -101,6 +102,8 @@ export struct Order {
 
 export struct Making {
   program: Sourcing.Program
+  /// Qualified names to compare under [Order.all_functions]. An empty set selects all plain functions.
+  selected: Interners.Interner
   versions: Versions.Versions
   press: Printing.Press
   kept: Arenas.Arena
@@ -894,6 +897,10 @@ positional fn asks_all(h: &Making) {
         continue
       }
       if any(for param in (f.params.view(m.params.used()) else []) { is_handed(&types, param) }) { continue }
+      if not h.selected.is_empty() {
+        let name = h.room.joined([types.run(unit.name), ".", types.run(f.name)])
+        if not h.selected.contains(name) { continue }
+      }
       let _ = h.versions.asked(k, n, 0)
     }
   }

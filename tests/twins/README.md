@@ -53,12 +53,14 @@ do not count toward it.
 
 All source functions compete. Behavior includes normalized body matches in every revision. The test
 also tries lowering the program slices that recorded no diagnostics or stopped draws in `programs.tsv`.
+Like `ask --alike`, the ranking uses lowered evidence only for functions with comparable written
+parameter types and the same written result. Both use the name lookup reader and skip source rewrite rules.
 The output marks pairs where both functions lowered. A parse gap or a failed lowering makes the run
 fail even though it prints the available results. Older sources can use language features the current
 compiler no longer accepts.
 
 The partial replay found the right side in the first five for 4 of 38 shared rows by behavior (2 wrong
-shown), 7 by words and types (10 wrong shown), and 8 by both (10 wrong shown), with every hit at rank 1.
+shown), 9 by words and types (11 wrong shown), and 10 by both (11 wrong shown), with every hit at rank 1.
 Only 27 rows named two functions. Only rows 13–15 supplied lowered instructions for both sides. Rows 8, 16
 and 17 matched by normalized body alone in the behavior search. The combined search kept all four behavior
 matches.

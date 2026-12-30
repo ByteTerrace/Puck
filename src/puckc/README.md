@@ -195,17 +195,29 @@ dependencies. A lookup cannot certify the whole program.
 `puckc ask Module.function --alike [<path>...]` suggests up to five other functions to review, ranking
 behavioral matches before word-and-type matches and `src/std` first within each tier. It takes the same
 paths, `--and` and `--root` as a name lookup. Without paths it searches the checkout's programs (including
-`tools`) and worlds. Use narrower paths if more than one declaration has that name. The first lookup
-records the functions in the name cache. A change to a program can affect its callees and callers, so the
-next lookup recomputes that program's comparisons.
+`tools`) and worlds. Use narrower paths if more than one declaration has that name.
+
+The name cache keeps words, written types and normalized body tokens by source file. For instruction,
+loop and sample comparisons, the search selects functions with the same written result and parameter
+types in any order, ignoring trailing `in` ranges. Parameter types that start with a capital letter
+count alike so records can match across renames. This filter can miss the same computation with a
+different number of parameters or a different spelling of a type.
+
+The search uses the first program that includes each file. It reads selected modules and their
+dependencies as for a name lookup, then lowers the selected functions and their callees without
+applying source rewrite rules. A change in a dependency can repeat that work unless every selected
+function in the file uses only built-in scalars, its parameters and literals. Where the compiler
+can trace all calls and tables, it reuses samples by the content of the lowered code and everything
+it calls. Use `--cache-report` to see phase times.
 
 Each suggestion includes the signature, the first sentence of the doc comment when present, and the
 evidence. Behavioral evidence compares normalized body tokens, loop updates, instruction fingerprints, and
-sampled results on supported scalar inputs or a single byte view across up to four lowered arguments. For
+sampled results on supported scalar inputs or a single byte view. The search tries argument permutations
+for up to four lowered arguments and uses the declared order above that limit. For
 small straight-line functions the compiler also tries to prove equality or find a counterexample for the
 paired lowered inputs. Word-and-type evidence requires either the same written signature (ignoring `in`
 range constraints) with the same name or at least two shared words, or the same name with the same non-void
-return type, a shared parameter type, and either two shared summary words or a multi-word name. At most one
+return type and either a multi-word name or a shared parameter type and two shared summary words. At most one
 closing line tells whether this function was compared by behavior or only by words. Check source contracts
 and intent before sharing a function.
 

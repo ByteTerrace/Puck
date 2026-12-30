@@ -78,6 +78,7 @@ export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   a.flush()
   a.text.arena.close()
   a.book.close(&m)
+  if CommandLines.given(&typed, CommandLine.opt_alike) { m.lap("writing the caches and closing the programs") }
   return code
 }
 
@@ -109,7 +110,7 @@ positional fn say_hit_reasons(
     first = say_reason(
       &a,
       first,
-      if hit.same_types then "Same signature and similar words." else "Same name, shared types and similar words.",
+      if hit.same_types then "Same signature and similar words." else "Same name and result type.",
     )
   }
   if length(hit.left) > 0 {
@@ -145,13 +146,13 @@ positional fn say_alike_scope(a: &Answer, own: Similar.Function, any_hits: bool)
   } else if b.limited {
     a.say("Compared behavior, words and types in the declared argument order only.\n")
   } else if not any_hits {
-    a.say("Compared behavior, words and types; generic and effectful functions were compared by words and types only.\n")
+    a.say("Compared lowered code only for similar parameter types and the same written result. Other functions supplied source evidence only.\n")
   }
 }
 
 positional fn alike(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   let rows = stack(Lists.List(Similar.Function))
-  if not Alike.gather(&m, &a.book, &rows) {
+  let spans = Alike.gather(&m, &a.book, &rows) else {
     Shell.warn("puckc: cannot finish the comparison because a program or its index is incomplete\n")
     return 1
   }
@@ -168,11 +169,16 @@ positional fn alike(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
     ]))
     return 1
   }
+  if not Alike.compare(&m, &a.book, spans, all, u32(query)) {
+    Shell.warn("puckc: cannot finish comparing functions because lowering or reading the comparisons failed\n")
+    return 1
+  }
   let own = all[query]
   let hits = Similar.nearest(&m.room, all, u32(query), .both)
   a.say(if length(hits) == 0 then "No similar functions found for " else "Possible matches for ")
   a.say(asked)
   a.say(".\n")
+  m.lap("ranking the matches")
   let desk = if any(for hit in hits { length(hit.left) > 0 }) then BitProofs.desk_for(&m.room) else []
   let t = &a.book.now.table
   for hit in hits {
@@ -197,6 +203,7 @@ positional fn alike(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
     }
     say_hit_reasons(&a, &m, desk, own, f, hit)
   }
+  m.lap("proving and displaying the matches")
   say_alike_scope(&a, own, length(hits) > 0)
   if m.lacks() or m.room.short or a.text.room.short {
     Shell.warn("puckc: cannot finish comparing functions because memory ran out\n")

@@ -311,8 +311,8 @@ positional fn updates(m: &Shell.Shell, b: &Pir.Body) -> [Update] {
   return seen.used()
 }
 
-/// The name belongs to the lowered program. The evidence lives in the command arena.
-export struct Named { name: [u8] standard: bool behavior: Behavior }
+/// One body in the lowered program. The name and row expire when the program closes.
+export struct Named { name: [u8] standard: bool row: u32 behavior: Behavior = Behavior() }
 
 positional fn behavior(
   m: &Shell.Shell,
@@ -377,7 +377,10 @@ positional fn behavior(
 
 positional fn polish_all(m: &Shell.Shell, h: &Making.Making) -> [bool]? {
   let crew = Commands.deep_crew(&m)
-  let order = Making.Order(polishes = true, is_library = true, keeps_on = true, crew = crew, all_functions = true)
+  // A hint uses the same reading as a name lookup. Versions still proves the selected code as it lowers it.
+  // Skip the source rewrite rules because they require proofs from a full reading.
+  h.program.skims = true
+  let order = Making.Order(is_library = true, keeps_on = true, crew = crew, all_functions = true)
   if not Making.steps(&h, order) { return none }
   let names = stack(Lists.List([u8]))
   let is_std: &[bool] = h.room.zeros(h.steps.symbols.count)
@@ -392,8 +395,10 @@ positional fn polish_all(m: &Shell.Shell, h: &Making.Making) -> [bool]? {
   return is_std
 }
 
-positional fn measure_all(m: &Shell.Shell, h: &Making.Making, is_std: [bool], to: &Lists.List(Named)) -> bool {
-  let r = stack(Interpreter.Run)
+/// Lowers the selected functions and opens the interpreter on the result. Returns false on failure. Check the program
+/// diagnostics separately because sound modules can still supply bodies.
+export positional fn prepare(m: &Shell.Shell, h: &Making.Making, r: &Interpreter.Run, to: &Lists.List(Named)) -> bool {
+  let is_std = polish_all(&m, &h) else { return false }
   r.module = h.steps
   r.base = 4096
   r.memory = h.room.zeros(samples)
@@ -406,21 +411,33 @@ positional fn measure_all(m: &Shell.Shell, h: &Making.Making, is_std: [bool], to
     let f = h.steps.functions.get(row) else { return false }
     let name = Pir.text(of = &h.steps, symbol = f.name)
     if Texts.find(text = name, part = "'") != none { continue }
-    let b = stack(Pir.Body)
-    if not Pir.show(of = &h.steps, function = f, to = &b) { return false }
     let standard = is_std[f.name] else false
     let qualified = if Texts.find(text = name, part = ".") != none then name else h.room.joined([root, ".", name])
-    let one = behavior(&m, &h, &r, row, f, &b) else { return false }
-    h.room.push(&to, Named(name = qualified, standard = standard, behavior = one))
+    if not h.selected.is_empty() and not h.selected.contains(qualified) { continue }
+    h.room.push(&to, Named(name = qualified, standard = standard, row = row))
   }
   return not h.room.short and not m.room.short
+}
+
+/// Measures one function from [prepare]. Returns none if its body or a result is missing.
+export positional fn measure(m: &Shell.Shell, h: &Making.Making, r: &Interpreter.Run, row: u32) -> Behavior? {
+  let f = h.steps.functions.get(row) else { return none }
+  let b = stack(Pir.Body)
+  if not Pir.show(of = &h.steps, function = f, to = &b) { return none }
+  return behavior(&m, &h, &r, row, f, &b)
 }
 
 /// Lowers the selected functions and appends each named body. Returns false on a compiler or allocation failure. Check
 /// the program diagnostics separately, since sound modules can still yield comparisons.
 export positional fn scan(m: &Shell.Shell, h: &Making.Making, to: &Lists.List(Named)) -> bool {
-  let is_std = polish_all(&m, &h) else { return false }
-  return measure_all(&m, &h, is_std, &to)
+  let first = to.count
+  let r = stack(Interpreter.Run)
+  if not prepare(&m, &h, &r, &to) { return false }
+  for k in first..to.count {
+    let one = &to.used()[k] else { return false }
+    one.behavior = measure(&m, &h, &r, one.row) else { return false }
+  }
+  return not h.room.short and not m.room.short
 }
 
 positional fn gates(w: &BitProofs.Walk, code: Formula, order: [u32], out: &Lists.List(Spans.Span)) -> bool {
