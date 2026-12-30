@@ -1706,7 +1706,7 @@ positional fn drawn(seed: u64, index: u32, count: u32) -> u128 {
   let all = greatest(u128) >> (128 - clamp(count, 1, 128))
   let way = draw & 7
   let one = u128(1) << ((draw >> 8) % clamp(count, 1, 128))
-  let any = Integers.u128_of(SplitMix64.at(seed = seed, index = 2 * u64(index) + 3), draw)
+  let any = Integers.u128_of(high = SplitMix64.at(seed = seed, index = 2 * u64(index) + 3), low = draw)
   let made = if way < 3 then u128((draw >> 8) & 15)
       else if way == 3 then wrap(one - 1)
       else if way == 4 then one

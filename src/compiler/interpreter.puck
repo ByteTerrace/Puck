@@ -743,7 +743,7 @@ positional fn quick(
     match how {
       other, constant { break }
       constant_wide {
-        lanes[row.to] = Integers.u128_of(row.span, row.least) else { break }
+        lanes[row.to] = Integers.u128_of(high = row.span, low = row.least) else { break }
         wrap(here += 1)
         wrap(ran += 1)
         continue
@@ -811,7 +811,10 @@ positional fn quick(
       }
       take_wide {
         let all = lanes[row.c] else { break }
-        if all < Integers.u128_of(row.first, row.least) or all > Integers.u128_of(row.second, row.span) { break }
+        if all < Integers.u128_of(high = row.first, low = row.least)
+            or all > Integers.u128_of(high = row.second, low = row.span) {
+          break
+        }
         lanes[row.to] = all else { break }
         wrap(here += 1)
         wrap(ran += 1)

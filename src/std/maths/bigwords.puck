@@ -897,7 +897,7 @@ const top_bit: u64 = 1 << (word_bits - 1)
 // "Improved division by invariant integers", 2011). The high word is a difference and not `~d`, which is the same
 // number, because the compiler then knows that it is less than [d] and that one `div` is enough.
 positional fn reciprocal(d: u64 in top_bit..=greatest(u64)) -> u64 {
-  return wrap(Integers.u128_of(greatest(u64) - d, greatest(u64)) / d)
+  return wrap(Integers.u128_of(high = greatest(u64) - d, low = greatest(u64)) / d)
 }
 
 positional struct Part { quotient: u64 rest: u64 }
@@ -905,7 +905,7 @@ positional struct Part { quotient: u64 rest: u64 }
 // Divides the number with the words [high] and [low] by [d], whose [reciprocal] is [v]. [high] has to be less than [d]
 // (algorithm 4 of the same paper).
 positional fn divided(high: u64, low: u64, d: u64, v: u64) -> Part {
-  let guess: u128 = wrap(mul_wide(v, high) + Integers.u128_of(high, low))
+  let guess: u128 = wrap(mul_wide(v, high) + Integers.u128_of(high = high, low = low))
   let below: u64 = wrap(guess)
   let q: u64 = upper(guess)
   // The guess is `q + 1`. Its product with [d] is subtracted in two steps, so that the first need not wait for `q * d`.
@@ -937,7 +937,7 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
   }
   if an == 2 {
     let high = x[1]
-    let low = Integers.u128_of(high % by, x[0])
+    let low = Integers.u128_of(high = high % by, low = x[0])
     z[1] = high / by
     z[0] = wrap(low / by)
     let rest: u64 = low % by
@@ -996,7 +996,7 @@ positional fn reciprocal_of_two(d1: u64 in top_bit..=greatest(u64), d0: u64) -> 
   p = wrap(p + (t >> word_bits))
   if p < t >> word_bits {
     v = v - 1
-    if Integers.u128_of(p, below) >= Integers.u128_of(d1, d0) { v = v - 1 }
+    if Integers.u128_of(high = p, low = below) >= Integers.u128_of(high = d1, low = d0) { v = v - 1 }
   }
   return v
 }
@@ -1004,12 +1004,12 @@ positional fn reciprocal_of_two(d1: u64 in top_bit..=greatest(u64), d0: u64) -> 
 // Divides the three words [n2], [n1], [n0] by [d1], [d0] using [v] from [reciprocal_of_two] (Möller and Granlund,
 // algorithm 5). The top two dividend words must form a number smaller than the divisor.
 positional fn guessed(n2: u64, n1: u64, n0: u64, d1: u64, d0: u64, v: u64) -> u64 {
-  let d = Integers.u128_of(d1, d0)
-  let guess: u128 = wrap(mul_wide(v, n2) + Integers.u128_of(n2, n1))
+  let d = Integers.u128_of(high = d1, low = d0)
+  let guess: u128 = wrap(mul_wide(v, n2) + Integers.u128_of(high = n2, low = n1))
   let below: u64 = wrap(guess)
   let q: u64 = upper(guess)
   let r1: u64 = wrap(n1 - u128(q) * d1)
-  let r: u128 = wrap(Integers.u128_of(r1, n0) - mul_wide(d0, q) - d)
+  let r: u128 = wrap(Integers.u128_of(high = r1, low = n0) - mul_wide(d0, q) - d)
   let over = r >> word_bits >= below
   let q1 = if over then q else wrap(q + 1)
   let r2 = if over then wrap(r + d) else r
@@ -1537,7 +1537,7 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
 // Returns the remainder of [of] by [prime].
 positional fn left(of: [u64]) -> u64 {
   var rest: u64 = 0
-  for k in 0..length(of) bound ample { rest = Integers.u128_of(rest, of[length(of) - 1 - k]) % prime }
+  for k in 0..length(of) bound ample { rest = Integers.u128_of(high = rest, low = of[length(of) - 1 - k]) % prime }
   return rest
 }
 
@@ -1805,7 +1805,7 @@ property(n: u32 in 0..=lengthy, by: u32 in 0..=2 * word_bits, kind: u32 in 0..4)
     let whole = u64(by / word_bits)
     let high = if i >= whole then word(a, i - whole) else 0
     let low = if i > whole then word(a, i - whole - 1) else 0
-    up[i] == upper(wrap(Integers.u128_of(high, low) << (by % word_bits)))
+    up[i] == upper(wrap(Integers.u128_of(high = high, low = low) << (by % word_bits)))
   }
 }
 
@@ -1845,20 +1845,21 @@ const edges: [u64; 8] = [0, 1, 2, tens - 1, tens, top_bit, greatest(u64) - 1, gr
 property(which: u32x4 in 0..8, seed: u64x2, drawn_ones: bool, by: u32 in 0..128) {
   let a: [u64] = [if drawn_ones then seed.x else edges[which.x], edges[which.y]]
   let b: [u64] = [if drawn_ones then seed.y else edges[which.z], edges[which.w]]
-  let x = Integers.u128_of(a[1], a[0])
-  let y = Integers.u128_of(b[1], b[0])
+  let x = Integers.u128_of(high = a[1], low = a[0])
+  let y = Integers.u128_of(high = b[1], low = b[0])
   let out = stack([u64; 4])
   let short = stack([u64; 2])
   add(a = a, b = b, out = out)
-      and Integers.u128_of(out[1], out[0]) == wrap(x + y)
+      and Integers.u128_of(high = out[1], low = out[0]) == wrap(x + y)
       and out[2] == (if wrap(x + y) < x then 1 else 0)
-  subtract(a = a, b = b, out = short) == (x >= y) and Integers.u128_of(short[1], short[0]) == wrap(x - y)
+  subtract(a = a, b = b, out = short) == (x >= y) and Integers.u128_of(high = short[1], low = short[0]) == wrap(x - y)
   compare(a = a, b = b) == (if x < y then -1 else if x == y then 0 else 1)
   multiply(a = a, b = b, out = out)
-      and u256(x) * y == ((u256(Integers.u128_of(out[3], out[2])) << 128) | Integers.u128_of(out[1], out[0]))
-  shift_right(a = a, by = by, out = short) and Integers.u128_of(short[1], short[0]) == x >> by
+      and u256(x) * y == ((u256(Integers.u128_of(high = out[3], low = out[2])) << 128)
+              | Integers.u128_of(high = out[1], low = out[0]))
+  shift_right(a = a, by = by, out = short) and Integers.u128_of(high = short[1], low = short[0]) == x >> by
   let _ = shift_left(a = a, by = by, out = short)
-  Integers.u128_of(short[1], short[0]) == wrap(x << by)
+  Integers.u128_of(high = short[1], low = short[0]) == wrap(x << by)
   let text = stack([u8; 2 * (digits + 1)])
   let count = write_decimal(a = a, out = text) else { return false }
   let shown = text[0..count] else { return false }
@@ -1866,7 +1867,8 @@ property(which: u32x4 in 0..8, seed: u64x2, drawn_ones: bool, by: u32 in 0..128)
   if y != 0 {
     let quotient = stack([u64; 2])
     divide(n = a, d = b, quotient = quotient, remainder = short)
-    Integers.u128_of(quotient[1], quotient[0]) == x / y and Integers.u128_of(short[1], short[0]) == x % y
+    Integers.u128_of(high = quotient[1], low = quotient[0]) == x / y
+        and Integers.u128_of(high = short[1], low = short[0]) == x % y
   }
 }
 
