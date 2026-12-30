@@ -361,8 +361,6 @@ export positional fn start(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [
   order.windows = asked.is_windows
   order.crew = Commands.deep_crew(&m)
   order.through = asked.through
-  // What plays is made as fast as it can be.
-  order.polishes = asked.is_store
   // Who ships a world has to say what becomes of a state that no longer fits.
   order.cuts = asked.is_store
   resume(&m, name, &asked, folder, &order)

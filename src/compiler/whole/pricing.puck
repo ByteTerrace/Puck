@@ -271,12 +271,12 @@ export positional fn said(m: &Shell.Shell, paths: [Shell.Path], module: [u8], fu
     let order = stack(Making.Order(
       target = .x64,
       windows = true,
-      polishes = true,
       examples = true,
       crew = Commands.deep_crew(&m),
       workloads = true,
       callers = true,
       also = plain,
+      lines = true,
     ))
     let line = stack(Lists.List(u8))
     let tests = stack(Lists.List(Modules.Test))

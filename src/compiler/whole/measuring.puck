@@ -374,10 +374,10 @@ positional fn timed_all(
   let order = stack(Making.Order(
     target = which,
     windows = w.host.windows,
-    polishes = true,
     crew = Commands.deep_crew(&m),
     workloads = true,
     also = against,
+    lines = true,
   ))
   let is_made = Making.steps(&h, order)
   Shell.say(h.program.messages.used())
