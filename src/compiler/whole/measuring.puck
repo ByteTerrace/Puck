@@ -374,7 +374,7 @@ positional fn timed_all(
   let order = stack(Making.Order(
     target = which,
     windows = w.host.windows,
-    polishes = true,
+    lines = true,
     crew = Commands.deep_crew(&m),
     workloads = true,
     also = against,

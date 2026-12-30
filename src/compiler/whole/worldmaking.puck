@@ -103,7 +103,6 @@ export struct Order {
   before_before: [u8] = []   /// and of the one that it names as the table before it.
   /// Whether a state may lose what no longer fits, as a range that got narrower: a local run holds it and tells.
   cuts: bool = false
-  polishes: bool = false     /// Whether the steps go through the passes ([Polishing]).
   maps: bool = false         /// Whether [Maker.maps] gets where the code of each image comes from.
   keeps_steps: bool = false  /// Whether the steps of each module are kept as text in [Maker.steps].
 }
@@ -246,7 +245,7 @@ positional fn keeps(w: &Maker) {
 }
 
 /// Composes the plan of the world or node [name]. Returns `false`, and tells why in the messages of [Maker.program],
-/// where there is none.
+/// where there is none. The code of its images goes through the passes, as all code that is played or stored does.
 export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   let by = &system(&w)[0]
   w.takings.clear()
@@ -259,7 +258,7 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   }
   keeps(&w)
   Sourcing.needs(&w.program, shader_math)
-  w.program.lines = order.polishes
+  w.program.lines = true
   // The digest of the source asks what the names in it stand for.
   w.program.keeps_names = true
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
@@ -401,7 +400,7 @@ export positional fn modules(w: &Maker, order: Order) -> bool {
   let by = &system(&w)[0]
   keeps(&w)
   Sourcing.needs(&w.program, shader_math)
-  w.program.lines = order.polishes
+  w.program.lines = true
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
   let known = known_modules(&w)
   if w.program.wrong > 0 { return false }
@@ -1428,7 +1427,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   }
   note_called(&w, &v, starts.used())
   // The code of the lines with `=>` that speak of what the sheet has, which the passes use.
-  let aside: [u32] = if w.program.lines then Upholding.ask_lines(&w.room, &w.program, &v) else []
+  let aside = Upholding.ask_lines(&w.room, &w.program, &v)
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not Verifier.verify(of = &v.o.m, told = &told, from = &v.o.room.from) {
     let line = w.room.joined(["puckc bug checking code. Report with a minimal program. ", Texts.shortened(w = &told)])
@@ -1463,28 +1462,26 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   }
   // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
-  if order.polishes {
-    let before = w.program.wrong
-    let _ = Upholding.uphold(&w.room, &w.program, &v, &m, [], order.crew, &system(&w)[0])
-    Sourcing.settle(&w.program)
-    if w.program.wrong > before { return false }
-    // In front of the split, which leaves out the code of the lines.
-    let did = stack(Polishing.Polish)
-    let came = Swaps.swap_all(&m, &w.room, &system(&w)[0], aside, roots.used(), false, &did)
-    w.kept_calls = sat(w.kept_calls + did.kept)
-    if came != .done { return refuse(&w, sheet.name, Swaps.said(came)) }
-    // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
-    if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew) {
-      return refuse(&w, sheet.name, no_memory)
-    }
-    if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
-      return refuse(&w, sheet.name, no_memory)
-    }
-    w.untaken = w.room.joined([w.untaken, did.untaken])
-    if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
-      let line = w.room.joined(["puckc bug optimizing. Report with a minimal program. ", Texts.shortened(w = &told)])
-      return refuse(&w, sheet.name, line)
-    }
+  let before = w.program.wrong
+  let _ = Upholding.uphold(&w.room, &w.program, &v, &m, [], order.crew, &system(&w)[0])
+  Sourcing.settle(&w.program)
+  if w.program.wrong > before { return false }
+  // In front of the split, which leaves out the code of the lines.
+  let did = stack(Polishing.Polish)
+  let came = Swaps.swap_all(&m, &w.room, &system(&w)[0], aside, roots.used(), false, &did)
+  w.kept_calls = sat(w.kept_calls + did.kept)
+  if came != .done { return refuse(&w, sheet.name, Swaps.said(came)) }
+  // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
+  if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew) {
+    return refuse(&w, sheet.name, no_memory)
+  }
+  if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
+    return refuse(&w, sheet.name, no_memory)
+  }
+  w.untaken = w.room.joined([w.untaken, did.untaken])
+  if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
+    let line = w.room.joined(["puckc bug optimizing. Report with a minimal program. ", Texts.shortened(w = &told)])
+    return refuse(&w, sheet.name, line)
   }
   let row = Targets.row(order.target)
   // Holds the steps that go to WebAssembly, for as long as an image is made of them.
@@ -1540,7 +1537,7 @@ positional fn emitted(
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
   }
   // One step of the branches that ask one number, behind all that changes steps.
-  if row.registers and order.polishes and not Polishing.ways(&m, &v.o.room, &system(&w)[0]) {
+  if row.registers and not Polishing.ways(&m, &v.o.room, &system(&w)[0]) {
     return refuse(&w, sheet.name, no_memory)
   }
   if not row.registers { return web(&w, &origins, &v, &m, roots.used(), &sheet, &told) }
@@ -1870,8 +1867,8 @@ positional fn goal(order: Order) -> Linked.Goal {
     which = row.base,
     wide = if Targets.is_above(order.target) then order.target else row.base,
     platform = if order.windows then .win64 else .sysv,
-    // It is worth its time where the passes are: they bring a loop to the form that it takes.
-    wider = order.polishes,
+    // It is worth its time, since the passes bring a loop to the form that it takes.
+    wider = true,
   )
 }
 

@@ -666,6 +666,10 @@ and refuses a program with another module of that name.
 Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
 twice, and what a pass reads six times more, once for each pass that reads it.
 
+All code that a command writes to be played or stored went through the optimization passes, which is the form that
+`check` runs: that of `compose` and `build` as of `link` and `run`. So a line with `=>` of a module counts in all of
+them.
+
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a
 program for one. No browser is needed to try them: `check --platform web` runs each test as WebAssembly too, `states` plays
 every world as that, and so do `run --platform web` and, for browsers with wide arithmetic, `run --platform web --isa upper`. What passed
@@ -822,7 +826,7 @@ is cached by the whole puckc.
 
 `check` proves each line with `=>` of an `identity` for every version of its function, or tries all inputs where these are
 few, and tells one that nothing shows to hold. Then it weighs what the two sides cost. Both are cached in the file
-`lines` for every command that decides lines: `check`, its cases too, `link`, `compose`, `run` and `ask --code`. Each has
+`lines` for every command that decides lines: `check`, its cases too, `link`, `compose`, `build`, `run` and `ask --code`. Each has
 a [key](../compiler/cache/cached_lines.puck) of its own:
 
 - That a line holds goes by the code of the prover, by how hard it was told to look, by the code of both sides and of

@@ -163,7 +163,6 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,
     windows = system == .windows,
-    polishes = true,
     crew = Commands.deep_crew(&m),
   ))
   var program: [u8] = ""

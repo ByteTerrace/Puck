@@ -138,18 +138,8 @@ positional fn tell_worlds(m: &Shell.Shell, sources: [Assembling.Source]) {
   )
 }
 
-// What [link] has made: a program as it ships, so its steps go through the passes.
+// What [link] has made.
 positional fn order_of(system: Systems.System, asked: Asked, crew: Crews.Crew) -> Making.Order {
   let target: Targets.Which = if system == .web then .web else if asked.upper then .x64_wide else .x64
-  return Making.Order(
-    target = target,
-    windows = system == .windows,
-    polishes = true,
-    window = asked.window,
-    crew = crew,
-  )
-}
-
-example {
-  for system in stack([Systems.System.linux, .windows, .web]) { order_of(system, Asked(), Crews.Crew()).polishes }
+  return Making.Order(target = target, windows = system == .windows, window = asked.window, crew = crew)
 }

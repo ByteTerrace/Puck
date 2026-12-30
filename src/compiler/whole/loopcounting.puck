@@ -72,7 +72,7 @@ export positional fn loops(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let order = stack(Making.Order(
     target = which,
     windows = Systems.own == .windows,
-    polishes = true,
+    lines = true,
     examples = true,
     crew = Commands.deep_crew(&m),
     workloads = true,
