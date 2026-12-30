@@ -295,6 +295,14 @@ example {
   transpose(&square)
   square[63] == 1 and square[0] == 0 and square[5] == 1 << 5 and square[9] == 1 << 5
   count(for row in square where row != 0) == 3
+  // Two bits that are each other's mirror stay.
+  for i in 0..64u32 { square[i] = 0 }
+  square[59] = 1 << 4
+  square[4] = 1 << 59
+  square[63] = 1
+  square[0] = 1 << 63
+  transpose(&square)
+  square[59] == 1 << 4 and square[4] == 1 << 59 and square[63] == 1 and square[0] == 1 << 63
 }
 
 // Bit by bit is the plain form, and twice is nothing.
