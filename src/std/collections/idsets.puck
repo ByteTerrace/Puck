@@ -32,6 +32,8 @@ positional fn number_of(id: I?) -> u32 where I in id {
 }
 
 id Member: u32 with IdLists
+
+id Few: u8 in 1..=10
 const most_members: u32 = 40000
 const room_words: u64 = BitWords.words_for(count = most_members + 1)
 
@@ -104,6 +106,29 @@ workload(held: u32 in 100..=most_members, pick: u32) {
 export fn count(of: &IdSet(I)) -> u32 where I in id {
   // No set has more members than ids have numbers.
   return u32(min(BitWords.count(of = of.words.used()), greatest(u32)))
+}
+
+/// Returns how many ids fit in the allocated words, excluding bit zero and counting up to the greatest `u32`. As with
+/// [IdLists.capacity], the id type can run out of numbers first.
+export fn capacity(of: &IdSet(I)) -> u32 where I in id {
+  return sat(u32(length(of.words.memory) * BitWords.word_bits - 1))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * size(u64)]))
+  let set = stack(IdSet(Member))
+  set.capacity() == 0
+  let last = Member.named(number = 127) else { return false }
+  let past = Member.named(number = 128) else { return false }
+  set.cover(last = last, from = &arena.source) and set.capacity() == 127
+  not set.cover(last = past, from = &arena.source) and set.capacity() == 127
+}
+
+example {
+  let set = stack(IdSet(Few))
+  set.words = Lists.List(memory = stack([u64; 1]))
+  set.capacity() == 63 and Few.named(number = 11) == none
 }
 
 /// Returns whether the set has no members.

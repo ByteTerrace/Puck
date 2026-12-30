@@ -316,6 +316,21 @@ workload(held: u32 in least_rows..=most_rows, pick: u32) {
   set(of = &list, id = one, item = pick)
 }
 
+/// Replaces the row of [id] with [item], faulting if its number exceeds the current count.
+export fn must_set(of: &IdList(I, T), id: I, item: T) where I in id, T in any {
+  if not of.set(id = id, item = item) { fault("missing id list row") }
+}
+
+example {
+  let list = stack(IdList(Row, u32))
+  list.rows = Lists.List(memory = stack([u32; 3]))
+  let bare = stack(Memory.Source)
+  let first = match list.push(item = 7, from = &bare) { made(x) { x } else { return false } }
+  let last = match list.push(item = 8, from = &bare) { made(x) { x } else { return false } }
+  list.must_set(id = last, item = 9)
+  list.must_get(first) == 7 and list.must_get(last) == 9
+}
+
 /// Returns how many rows the list holds.
 export fn count(of: &IdList(I, T)) -> u32 where I in id, T in any { return sat(of.rows.count - 1) }
 

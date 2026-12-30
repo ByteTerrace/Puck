@@ -136,6 +136,23 @@ example {
 /// Returns how many ids [of] covers.
 export fn count(of: &IdMap(I, T)) -> u32 where I in id, T in any { return sat(of.rows.count - 1) }
 
+/// Returns how many rows the allocation holds, including covered rows and excluding slot zero. As with
+/// [IdLists.capacity], the id type can run out of numbers first.
+export fn capacity(of: &IdMap(I, T)) -> u32 where I in id, T in any { return sat(of.rows.capacity() - 1) }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 3 * size(u32)]))
+  let map = stack(IdMap(Key, u32))
+  map.capacity() == 0
+  let last = Key.named(number = 2) else { return false }
+  let past = Key.named(number = 3) else { return false }
+  map.cover(last = last, from = &arena.source) and map.capacity() == 2
+  not map.cover(last = past, from = &arena.source)
+  map.clear()
+  map.capacity() == 2
+}
+
 /// Returns whether the map covers no ids. An id with a zeroed value still counts.
 export fn is_empty(of: &IdMap(I, T)) -> bool where I in id, T in any { return of.covered == none }
 
