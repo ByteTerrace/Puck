@@ -134,8 +134,8 @@ export fn is_program(program: ptr, length: u64) -> bool {
   return head.puck == magic_puck and head.frame == magic_frame
 }
 
-/// Where the rows of the code table begin in a program for [Target.processor], behind their number: after the head,
-/// the passes, the processor and what the vertex of each pass gives.
+/// Where the rows of the code table begin in a program for [Target.processor], behind their number: after the head, the
+/// passes, the processor and what the vertex of each pass gives.
 export fn rows_at(program: ptr) -> u64 {
   let passes = min(Program(program).passes, most_passes)
   return size(Program) + u64(passes) * size(Pass) + 4 + u64(passes) * size(Outputs) + 4

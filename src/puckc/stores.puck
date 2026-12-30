@@ -114,8 +114,8 @@ export positional fn without_window(m: &Shell.Shell, text: [u8], system: Systems
 }
 
 /// The declaration [text] of the node of [system] with the card that draws on the processors: `Offscreen()` in place of
-/// its window and `SoftwareCard()` in place of `VulkanCard()`. Returns `none` where either line is not there, as in
-/// the node of a page: a node with another card must not pass for this one.
+/// its window and `SoftwareCard()` in place of `VulkanCard()`. Returns `none` where either line is not there, as in the
+/// node of a page: a node with another card must not pass for this one.
 export positional fn with_software_card(m: &Shell.Shell, text: [u8], system: Systems.System) -> [u8]? {
   let windows = Systems.windows_of(system)
   if windows == "" { return none }

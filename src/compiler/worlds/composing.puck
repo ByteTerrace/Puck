@@ -70,7 +70,8 @@ export struct Laid { name: [u8] text: [u8] bytes: u32 }
 /// A part of the state that the passes of a module show: the member [member] of the module's own state, or of the
 /// module that the input [input] names. It lies at [offset] in what they read.
 export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 }
-/// A pass: its shaders and how often they run. Where the stages are made as machine code too, [stages] has their images.
+/// A pass: its shaders and how often they run. Where the stages are made as machine code too, [stages] has their
+/// images.
 export struct Pass {
   vertex: [u8]
   fragment: [u8]
@@ -84,8 +85,8 @@ export struct Pass {
 
 /// The stages of a pass as machine code ([graphics_processor]): their images for every processor of the kind that the
 /// code table is for, those for processors with the upper instructions, which are the same ones where the code is the
-/// same, how many outputs the vertex has beside the position, and a bit for each of them that is whole numbers. Those of
-/// a kernel's fragment are zeros.
+/// same, how many outputs the vertex has beside the position, and a bit for each of them that is whole numbers. Those
+/// of a kernel's fragment are zeros.
 export struct Stages {
   vertex: [u8] = ""
   fragment: [u8] = ""
@@ -976,8 +977,8 @@ positional fn place(w: &Work) {
 const pass_operations: u64 = 5
 // The bits of 1 as a `float32`: a colour through which nothing is seen.
 const opaque: u32 = 0x3f800000
-/// Whom the shaders of a frame are for: a card that takes SPIR-V by Vulkan, a page that takes WGSL, or a card that draws
-/// on the processors and takes machine code.
+/// Whom the shaders of a frame are for: a card that takes SPIR-V by Vulkan, a page that takes WGSL, or a card that
+/// draws on the processors and takes machine code.
 export const graphics_vulkan: u32 = 1
 export const graphics_web: u32 = 2
 export const graphics_processor: u32 = Blueprints.processor

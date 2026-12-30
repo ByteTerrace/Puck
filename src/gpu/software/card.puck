@@ -490,14 +490,9 @@ positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.C
         d.tests = pass.mode == FramePrograms.tests_depth
         d.number = i
         let vertex = p.stages[i][0]
-        b.set_up(
-          &d,
-          pass.vertices,
-          pass.instances,
-          (nth, instance, out) {
-            shade_vertex(at = vertex, frame = address(d.record), vertex = nth, instance = instance, out = out)
-          },
-        )
+        b.set_up(&d, pass.vertices, pass.instances, (nth, instance, out) {
+          shade_vertex(at = vertex, frame = address(d.record), vertex = nth, instance = instance, out = out)
+        })
         triangles = triangles + u64(d.count) * u64(d.bytes)
         b.count = sat(b.count + 1)
       }

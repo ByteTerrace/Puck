@@ -100,12 +100,7 @@ export const words: [Word] = [
     "positional fn name(a: Type) { ... }",
     "A function or a struct whose parts are given without their names: `name(1)`."
   ),
-  (
-    "discrete",
-    .item,
-    "discrete fn name() { ... }",
-    "A function that is never copied into its callers."
-  ),
+  ("discrete", .item, "discrete fn name() { ... }", "A function that is never copied into its callers."),
   (
     "export",
     .item,
@@ -576,18 +571,8 @@ export const words: [Word] = [
     "keep_stores(p)",
     "Keeps every store in front of it to what the address p leads to, as if somebody read it there."
   ),
-  (
-    "erase",
-    .function,
-    "erase(&v)",
-    "Writes zeros over all that the view shows, and no pass leaves them out."
-  ),
-  (
-    "reveal",
-    .function,
-    "reveal(x)",
-    "Gives a secret as a public value. What it gives may be told."
-  ),
+  ("erase", .function, "erase(&v)", "Writes zeros over all that the view shows, and no pass leaves them out."),
+  ("reveal", .function, "reveal(x)", "Gives a secret as a public value. What it gives may be told."),
   (
     "fault",
     .function,
@@ -673,12 +658,7 @@ export const words: [Word] = [
     "sha1_msg2(words = a, last = b)",
     "The second step to the next words of SHA-1. Only where the processor has that."
   ),
-  (
-    "aes_round",
-    .function,
-    "aes_round(state = x, key = k)",
-    "A round of AES. Only where the processor has that."
-  ),
+  ("aes_round", .function, "aes_round(state = x, key = k)", "A round of AES. Only where the processor has that."),
   (
     "aes_last_round",
     .function,

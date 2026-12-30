@@ -100,8 +100,8 @@ export positional fn first(words: [u8]) -> [u8] {
   return words
 }
 
-/// How the item [node] of [tree] is declared: its text without `export` and without its block. Of a constant that is
-/// a list of more than [values] values, or that takes more than 16 lines, what stands in front of its `=`.
+/// How the item [node] of [tree] is declared: its text without `export` and without its block. Of a constant that is a
+/// list of more than [values] values, or that takes more than 16 lines, what stands in front of its `=`.
 export positional fn head(tree: &Grammar.Tree, node: u32, values: u32) -> [u8] {
   var whole = tree.span(node)
   if tree.is_exported(node) { whole.start = tree.tokens.token(tree.node(node).first + 1 else 0).start }

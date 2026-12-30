@@ -23,7 +23,9 @@ export positional fn begin(to: &Lines, most: u32, by: &Pages.System) -> bool {
   to.room = Os.reserve(bytes = u64(most) + 1)
   Letters.open(&to.box, &by)
   to.closing = Letters.draft(&to.box, .closed, 0)
-  return to.room != null and to.closing != 0 and Os.thread(start = address(listen), given = address(to), stack = 1 << 20)
+  return to.room != null
+      and to.closing != 0
+      and Os.thread(start = address(listen), given = address(to), stack = 1 << 20)
 }
 
 fn listen(given: ptr) -> u32 {

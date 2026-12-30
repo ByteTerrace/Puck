@@ -391,8 +391,10 @@ positional fn find_spot(w: &Refactors.Work, every: [Symbols.Name], there: Spot, 
   }
   // Nobody notes the name that a call gives to a value. It is that of the parameter.
   let tree = &w.tree(there.page)[0].tree
-  let token = first(for k in 0..u32(min(length(tree.tokens.kinds), u64(greatest(u32))))
-    where tree.tokens.token(k).start == there.at { k }) else { return }
+  let token = first(for k in 0..u32(min(
+    length(tree.tokens.kinds),
+    u64(greatest(u32)),
+  )) where tree.tokens.token(k).start == there.at { k }) else { return }
   let kind = page(&w, there.page).kind
   if kind == .World or kind == .Node {
     find_in_world(&w, every, there, token, &to)

@@ -764,8 +764,8 @@ export const verb_loops: [u8] = "loops"
 export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
-  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_worktree, verb_mcp, verb_language,
-  verb_measure, verb_loops
+  verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_worktree, verb_mcp, verb_language, verb_measure,
+  verb_loops
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
