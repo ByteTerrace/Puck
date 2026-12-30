@@ -29,11 +29,13 @@ const most_tried = 32
 // For a width that the type says, take `load` and `store`. These take one that is known only while the program runs.
 
 /// Returns the number that the [count] bytes of [bytes] from [at] on are, the lowest first. Bytes behind the end of
-/// [bytes] are zeros, and so are those that `T` has no room for. [zero] is the 0 of `T`.
+/// [bytes] are zeros, and those that `T` has no room for are left out. [zero] says which type `T` is and nothing else:
+/// its value is not read. It takes one load, or a turn for each byte where less than a whole `T` is left in [bytes].
 export positional fn read_number(bytes: [u8], at: u32, count: u32, zero: T) -> T where T in unsigned {
   let from = bytes[min(at, length(bytes))..]
-  if let whole = load(T, from) { return if count < size(T) then whole & ~(~zero << (8 * count)) else whole }
-  var number = zero
+  let none = T(0)
+  if let whole = load(T, from) { return if count < size(T) then whole & ~(~none << (8 * count)) else whole }
+  var number = none
   for k in 0..min(count, size(T), length(from)) { number = number | (T(from[k]) << (8 * k)) }
   return number
 }
@@ -51,11 +53,19 @@ example {
   read_number("\u{1}", greatest(u32), 4, 0u32) == 0
 }
 
+// The last argument names the type and no more: whatever it holds, by a whole load and byte by byte.
+property(bytes: [u8; 8], n: u32 in 0..=8, count: u32 in 0..=8, held: u32) {
+  read_number(bytes[0..n], 0, count, held) == read_number(bytes[0..n], 0, count, 0u32)
+  read_number(bytes[0..n], 0, count, greatest(u128)) == read_number(bytes[0..n], 0, count, 0u128)
+}
+
 // A field of 4 or 8 bytes of a record, or a part of one.
 workload usual(at: u32 in 0..=64, count: u32 in 1..=8) { let _ = read_number(stack([u8; 72]), at, count, 0u64) }
 
 /// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
-/// [count] is more than `T` has, zeros follow. It stops at the end of [to].
+/// [count] is more than `T` has, zeros follow. It stops at the end of [to] and does not tell: whoever must know that all
+/// was written holds [at] + [count] against the length of [to]. It takes one store for a whole `T` that fits, and else
+/// a turn for each byte.
 export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
   let into = &to[min(at, length(to))..]
   if count == size(T) and length(into) >= size(T) {
