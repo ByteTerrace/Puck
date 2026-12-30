@@ -1,0 +1,33 @@
+/// Two entries of one name are never written, by no way of writing a list of them.
+module JsonEntries
+import Arenas
+import Json
+import JsonRooms
+import Lists
+import Supplies
+
+struct Table { m: [Json.Entry(u32)] }
+
+positional fn fault_of(all: [Json.Entry(u32)], is_canonical: bool) -> Json.Fault {
+  let w = stack(Json.Writer(to = stack([u8; 200])))
+  let done = if is_canonical then w.write_canonical(Table(m = all)) else w.write(Table(m = all))
+  return if done then .none else w.fault
+}
+
+example {
+  let apart: [Json.Entry(u32)] = [Json.Entry(name = "b", value = 1), Json.Entry(name = "a", value = 2)]
+  let twice: [Json.Entry(u32)] = [
+    Json.Entry(name = "a", value = 1),
+    Json.Entry(name = "b", value = 2),
+    Json.Entry(name = "a", value = 3)
+  ]
+  fault_of(apart, false) == .none and fault_of(apart, true) == .none and fault_of([], false) == .none
+  fault_of(twice, false) == .repeated and fault_of(twice, true) == .repeated
+  let w = stack(Json.Writer(to = stack([u8; 200])))
+  w.write(Table(m = apart)) and w.written() == "{\"m\":{\"b\":1,\"a\":2}}"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  JsonRooms.text_of(value = Table(m = twice), indent = 0, more = &more) == none and not more.short
+}
