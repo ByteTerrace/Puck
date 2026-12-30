@@ -233,6 +233,19 @@ positional fn send_request(
   return HttpRequests.send(&j, &request, &response)
 }
 
+// Reads a nonnegative whole or plain fractional count of seconds, validating all digits behind any point.
+positional fn read_nonnegative_seconds(d: &JsonTrees.Tree, field: u32) -> u64? {
+  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+  let number = Decimals.read(text, 0)
+  if number.end == 0 or number.end != length(text) or number.is_negative { return none }
+  if let whole = Json.whole(Json.look(text)) {
+    let seconds: u64 = whole else { return none }
+    return seconds
+  }
+  if any(for c in text { c == 'e' or c == 'E' }) { return none }
+  return Texts.parse_u64(text = Texts.nth_part(text, '.', 0))
+}
+
 // A Unix second or an RFC 3339 timestamp takes precedence. Fall back to a relative lifetime for
 // an unrecognized date, but never for a number outside the calendar.
 positional fn end_of(d: &JsonTrees.Tree, now: Instants.Instant) -> Instants.Instant? {
@@ -245,14 +258,12 @@ positional fn end_of(d: &JsonTrees.Tree, now: Instants.Instant) -> Instants.Inst
       let seconds: i64 in Instants.first_unix..=Instants.last_unix = whole else { return none }
       return Instants.from_unix(seconds)
     }
-    // As in JsonTrees.amount, discard the fraction of a plain count of seconds.
-    if any(for c in text { c == 'e' or c == 'E' }) { return none }
-    let seconds = d.amount(field) else { return none }
+    let seconds = read_nonnegative_seconds(&d, field) else { return none }
     if seconds > Instants.last_unix { return none }
     return Instants.from_unix(i64(seconds))
   }
   if let at = TimeTexts.read_rfc3339(text = text) { return at }
-  let life = d.amount_of("expires_in") else { return none }
+  let life = read_nonnegative_seconds(&d, d.member(0, "expires_in")) else { return none }
   return now.plus_seconds(life)
 }
 
@@ -289,6 +300,14 @@ example {
   end_of(&d, now) == Instants.from_unix(150)
   d.read_from("{\"expires_on\":\"200.5\"}", &j.room)
   end_of(&d, now) == Instants.from_unix(200)
+  d.read_from("{\"expires_in\":3.6e3}", &j.room)
+  end_of(&d, now) == Instants.from_unix(3700)
+  d.read_from("{\"expires_in\":3600e0}", &j.room)
+  end_of(&d, now) == Instants.from_unix(3700)
+  d.read_from("{\"expires_in\":\"300.5\"}", &j.room)
+  end_of(&d, now) == Instants.from_unix(400)
+  d.read_from("{\"expires_in\":\"300.bad\"}", &j.room) and end_of(&d, now) == none
+  d.read_from("{\"expires_in\":1.5e-1}", &j.room) and end_of(&d, now) == none
   not j.room.short
 }
 
