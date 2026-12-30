@@ -26,9 +26,8 @@ const most_ties: u32 = 8
 export positional fn move(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   // Paths begin with the first operand that cannot be a name, or behind an option of the command's own.
   let found = stack(Lists.List(Shell.Path))
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
-  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+  let one = stack(CommandLines.items(&typed))
+  while one.next() bound CommandLines.most_words {
     if not one.is_operand {
       if any(for other in typed.shared { other.name == one.name }) { continue }
       break

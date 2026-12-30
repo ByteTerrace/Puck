@@ -85,9 +85,8 @@ export positional fn judge(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let share = clamp(percent, CommandLine.opt_share.low, CommandLine.opt_share.high) * 10
   let is_json = CommandLines.given(&typed, CommandLine.opt_json)
   // Which side a file is of hangs on whether `--judge` or `--compare-runs` stands in front of it last.
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
-  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+  let one = stack(CommandLines.items(&typed))
+  while one.next() bound CommandLines.most_words {
     if one.is_operand {
       m.room.push(&files[side], m.room.copy(one.value))
     } else if one.name == CommandLine.opt_judge.name {

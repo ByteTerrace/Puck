@@ -1058,9 +1058,8 @@ export positional fn read_options(
     m.room.push(&to.hosts, Shell.Path(text = m.room.copy(name)))
   }
   // What `--data` and `--text` give is one table in the order of the words.
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
-  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+  let one = stack(CommandLines.items(&typed))
+  while one.next() bound CommandLines.most_words {
     let is_export = one.name == CommandLine.opt_export.name
     let is_data = one.name == CommandLine.opt_data.name
     if not is_data and not is_export and one.name != CommandLine.opt_text.name { continue }
