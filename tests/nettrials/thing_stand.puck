@@ -94,7 +94,7 @@ export positional fn put(t: &Stands.Talk, box: [u8], name: [u8], pieces: [[u8]],
 
 positional fn put_date(t: &Stands.Talk, at: Instants.Instant) {
   let j = &Stands.job_of(&t)[0]
-  let text = TimeTexts.http(at = at, to = &stack([u8; TimeTexts.longest]))
+  let text = TimeTexts.http(at = at, to = &stack([u8; TimeTexts.longest])) else { return }
   Stands.put_header(&t, "Last-Modified", j.room.copy(text))
 }
 

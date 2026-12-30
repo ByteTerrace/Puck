@@ -256,12 +256,16 @@ Which of two neighbours to take:
 - [Layers](pictures/layers.puck) puts layers of depth before and behind one another, and says where a light throws the shadow of one onto another.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
-- For a day of the calendar take [Dates](time/dates.puck), for the time on a clock [TimesOfDay](time/timesofday.puck), for
-  a moment [Instants](time/instants.puck), and for how long something took [Durations](time/durations.puck). None of these
-  goes where another is due. "A day later" is `plus_days` of a date, and 24 hours later is `plus` of an instant. A function
-  that has to know what time it is takes an instant, and only a program asks the clock ([Time](../system/time.puck)). The
-  seconds since 1970 come in and go out by `Instants.from_unix` and `unix_seconds`, for what counts so elsewhere.
-  [TimeTexts](text/timetexts.puck) writes and reads the texts of RFC 3339 and of HTTP. There are no time zones yet.
+- [Dates](time/dates.puck) counts calendar days in years 1 through 9999. Use `date.plus_days(1)` for tomorrow and
+  `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
+  [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole
+  seconds since 1970 and `unix_seconds` rounds down to the containing second, even before 1970.
+  [Durations](time/durations.puck) has lengths of elapsed time and readings of a timer. Use
+  `at.plus(Durations.hours(24))` for 24 hours later. A program gets moments from [Time.now](../system/time.puck)
+  and measures elapsed time with `Time.timer().since(start)`. Pass the moment to code that needs it.
+  [TimeTexts](text/timetexts.puck) reads and writes calendar dates and RFC 3339 timestamps with an offset, writing UTC.
+  For HTTP it writes IMF-fixdate and reads all three forms in years 1900 through 9999. Give `read_http` the current
+  moment to resolve a two-digit year. A named time zone needs rules outside these modules.
 - For the texts of these services, [Base64](text/base64.puck), [Urls](text/urls.puck) and [Xml](text/xml.puck). A key
   goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give `secret` bytes.
   [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and [Sha1](hashing/sha1.puck) only for the names

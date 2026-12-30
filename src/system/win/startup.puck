@@ -262,15 +262,38 @@ export fn random(to: &[u8]) -> u32 {
 
 export fn pause(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 
+// Scale just the remainder. On a counter above 18 GHz even that product can need more than 64 bits.
+positional fn timer_nanoseconds(count: u64, frequency: u64 in 1..) -> u64 {
+  let seconds = count / frequency
+  let rest = count % frequency
+  let scaled: u64 = rest * second_ns else {
+    return u64(min(u128(count) * second_ns / frequency, greatest(u64)))
+  }
+  return sat(sat(seconds * second_ns) + scaled / frequency)
+}
+
+example {
+  timer_nanoseconds(20000000000, 40000000000) == 500000000
+  timer_nanoseconds(18446744074, 1) == greatest(u64)
+  timer_nanoseconds(3, 10000000) == 300
+  timer_nanoseconds(1, 3) == 333333333
+}
+
+property(count: u64, frequency: u64 in 1..) {
+  timer_nanoseconds(count, frequency) == min(u128(count) * 1000000000 / frequency, greatest(u64))
+}
+
+/// Nanoseconds on the performance counter, rounded down and capped at the largest u64.
 export fn now() -> u64 {
   let count = stack([0u64])
   let frequency = stack([0u64])
   QueryPerformanceCounter(count = address(count))
   QueryPerformanceFrequency(frequency = address(frequency))
-  let f = max(frequency[0], 1)
-  return wrap((count[0] / f) * second_ns + ((count[0] % f) * second_ns) / f)
+  let f: u64 in 1.. = frequency[0] else fault("QueryPerformanceFrequency gave a zero frequency")
+  return timer_nanoseconds(count[0], f)
 }
 
+/// Nanoseconds since 1970 UTC in steps of 100 nanoseconds, clamped to the u64 range.
 export fn unix_nanoseconds() -> u64 {
   let time = stack([0u64])
   GetSystemTimeAsFileTime(time = address(time))
