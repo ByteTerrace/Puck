@@ -6,6 +6,7 @@
 /// type open. A function that the walks cannot take stays as it was too: [Polish.left] counts those and
 /// [Polish.untaken] names them, which whoever makes a program says ([untaken_words]).
 raw module Polishing
+import Traces
 import Arenas
 import Clearings
 import Crews
@@ -92,6 +93,7 @@ struct Desk {
   callers: [u32]
   gate: Crews.Gate
   waits: &[u32]                 // Of each function how many that it calls are not done yet.
+  after: &[u32]                 // Of each the one that it waited for last, from 1, where a trace asks.
   ready: &[u32]                 // Those that wait for none, of which there are
   count: u32
   left: u32                     // How many are not done yet.
@@ -200,6 +202,7 @@ positional fn works(
   d.settled = notes.zeros(count)
   d.waits = notes.zeros(count)
   d.ready = notes.zeros(count)
+  d.after = notes.zeros(if order.crew.trace.book == 0 then 0 else count)
   d.left = count
   if notes.short { return false }
   for k in 0..count {
@@ -298,6 +301,18 @@ positional fn plans(d: &Desk, m: &Pir.Module, notes: &Supplies.Supply) {
   }
 }
 
+positional fn steps_in(d: &Desk, row: u32) -> u64 {
+  let body = &d.bodies[row] else { return 0 }
+  return length(body.steps)
+}
+
+// The name of the function in [row], or nothing.
+positional fn name_in(d: &Desk, row: u32) -> [u8] {
+  let m = &d.m[0] else { return "" }
+  let f = m.functions.get(row) else { return "" }
+  return Pir.text(of = &m, symbol = f.name)
+}
+
 // Works on one function after the other that waits for none, until all are done.
 fn work(given: ptr) -> u32 {
   let h = &view_from_pointer(&[Hand], given, 1)[0]
@@ -321,7 +336,18 @@ fn work(given: ptr) -> u32 {
     d.count = sat(d.count - 1)
     let row = d.ready[d.count] else { break }
     Crews.let_go(crew, &d.gate)
+    let begun = Traces.begin(crew.trace)
     function(&d, &h, row)
+    Traces.end(
+      crew.trace,
+      begun,
+      Traces.Piece(
+        stage = .passes,
+        name = name_in(&d, row),
+        amount = steps_in(&d, row),
+        after = name_in(&d, sat((d.after[row] else 0) - 1)),
+      ),
+    )
     h.work.reset(to = 0)
     h.half.reset(to = 0)
     Crews.hold(crew, &d.gate)
@@ -329,6 +355,7 @@ fn work(given: ptr) -> u32 {
       let left: u32 = sat((d.waits[one] else 1) - 1)
       Pools.note(&d.waits, one, left)
       if left != 0 { continue }
+      Pools.note(&d.after, one, sat(row + 1))
       Pools.note(&d.ready, d.count, one)
       d.count = sat(d.count + 1)
     }

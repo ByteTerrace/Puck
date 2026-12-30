@@ -729,7 +729,7 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
     now[n] = c.ins.count else { break }
     room.push(&c.ins, had[n])
   }
-  c.move_loops(now)
+  c.move_loops(now, now)
 }
 
 /// Has the carries of [c] stay in the flag where they can, on a processor with [features]. Two long sums, one behind

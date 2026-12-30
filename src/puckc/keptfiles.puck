@@ -51,6 +51,7 @@ export struct Store {
   files: Lists.List(Kept)
   places: Indexes.Index
   folders: Lists.List(Folder)
+  folder_places: Indexes.Index  // Finds those by their paths.
   gone: Lists.List(u64)    // The trees of texts that were replaced.
   round: u32
   read: u32                /// How many files were read in this round.
@@ -221,11 +222,29 @@ export positional fn settle(s: &Store, needed: [u64]) {
 
 // ---- Folders
 
+positional fn is_at_path(all: [Folder], at: u32, path: [u8]) -> bool {
+  let one = all[at] else { return false }
+  return one.path == path
+}
+
 positional fn folder_number(s: &Store, path: [u8]) -> u32 {
-  if let known = first_position(for one in s.folders.used() where one.path == path) { return wrap(u32(known)) }
+  let all = s.folders.used()
+  if let known = s.folder_places.find_text(text = path, same = (k) { is_at_path(all, k, path) }) { return known }
+  let at = s.folders.count
   let made = stack(Folder)
   made.path = s.room.copy(path)
   s.room.push(&s.folders, made)
+  // Where the list could not take it, the number stands for a folder that is not there, and no path is found by it.
+  let _ = Growable.find_or_insert_text(
+    into = &s.folder_places,
+    text = made.path,
+    number = min(at, Indexes.most),
+    same = (_) { false },
+    from = &s.room.from,
+  ) else {
+    s.room.mark_short()
+    return at
+  }
   return s.folders.count - 1 else 0
 }
 

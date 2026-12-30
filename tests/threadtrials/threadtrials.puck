@@ -1,17 +1,18 @@
 /// Trials of what threads share without a lock: they run several threads against each such module of the library.
 ///
-///     puckc link tests/threadtrials src/node/places.puck src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/threadtrials.exe
+///     puckc link tests/threadtrials src/node/places.puck src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/compiler/traces.puck src/host/win --platform windows --out-file out/threadtrials.exe
 ///     out/threadtrials.exe
 ///
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/host/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PlaceTrials, Places, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Threads, TickEnvs, TurnTrials, WakeTrials
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PlaceTrials, Places, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Texts, Threads, TickEnvs, TraceTrials, Traces, TurnTrials, Views, WakeTrials
 import Console
 import Crews
 import Environment
 import Lists
 import Os
+import Pages
 import PlaceTrials
 import PresentBuffers
 import Program
@@ -21,6 +22,7 @@ import SetTrials
 import StampTrials
 import SystemErrors
 import Texts
+import TraceTrials
 import TurnTrials
 import WakeTrials
 
@@ -50,6 +52,7 @@ fn command(start: ptr) -> u32 {
   for sound in stack([false, true]) { if not ring(sound = sound, milliseconds = milliseconds) { is_right = false } }
   for readers in 1u32..=2 { if not stamps(readers = readers, milliseconds = milliseconds) { is_right = false } }
   if not turns(milliseconds = milliseconds) { is_right = false }
+  if not traces(by = &m.system, milliseconds = milliseconds) { is_right = false }
   Console.write(if is_right then "All held.\n" else "Not all held.\n")
   return m.end(if is_right then 0 else 1)
 }
@@ -112,6 +115,17 @@ fn waking() -> bool {
   let t = &view_from_pointer(&[WakeTrials.Trial], memory, 1)[0]
   tell(WakeTrials.waiters, " threads that wait for a word, with a wake of none and one of all")
   return told(wrong = WakeTrials.run(t = &t), crew = &t.crew)
+}
+
+fn traces(by: &Pages.System, milliseconds: u32) -> bool {
+  let memory = Os.reserve(bytes = size(TraceTrials.Trial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[TraceTrials.Trial], memory, 1)[0]
+  tell(TraceTrials.leads, " crews at once that tell a trace: ")
+  let wrong = TraceTrials.run(t = &t, by = &by, milliseconds = milliseconds)
+  tell(t.told, " pieces in ")
+  tell(t.rounds, " rounds")
+  return told(wrong = wrong, crew = &t.crew)
 }
 
 fn set(walkers: u32 in 1..=2, milliseconds: u32) -> bool {

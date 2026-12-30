@@ -7,6 +7,7 @@ import Kinds
 import Lists
 import Pir
 import Supplies
+import Texts
 
 /// The kind in which a register holds a value of [kind], or `none` for a kind that cannot cross.
 export positional fn word_of(kind: Kinds.Kind) -> Kinds.Kind? {
@@ -76,39 +77,31 @@ export positional fn has_vectors(m: &Pir.Module, f: Pir.Function) -> bool {
 // Reads the kinds up to [end] from [text], which begins with one. Returns what is left behind that.
 positional fn read_kinds(room: &Supplies.Supply, text: [u8], end: u8, to: &Conventions.Signature, gives: bool) -> [u8] {
   let kinds = stack(Lists.List(Kinds.Kind))
-  var from: u64 = 0
-  var at: u64 = 0
-  while at <= length(text) bound 4294967295 {
-    let c = text[at] else end
-    if c == ',' or c == end {
-      let word = text[from..at] else ""
-      if word == "..." { to.variadic = true }
-      if let kind = Kinds.named(text = word) { room.push(&kinds, kind) }
-      from = at + 1
-      if c == end { break }
-    }
-    at += 1
+  let behind = stack(Texts.Cursor(rest = text))
+  let words = stack(Texts.Cursor(rest = behind.read_part(end)))
+  // An empty part behind the last comma names no kind, so the loop need not see it.
+  while words.rest != "" bound greatest(u32) {
+    let word = words.read_part(',')
+    if word == "..." { to.variadic = true }
+    if let kind = Kinds.named(text = word) { room.push(&kinds, kind) }
   }
   if gives { to.gives = kinds.used() } else { to.takes = kinds.used() }
-  return text[min(from, length(text))..]
+  return behind.rest
 }
 
 /// Reads what [Conventions.write] wrote.
 export positional fn read(room: &Supplies.Supply, text: [u8], s: &Conventions.Signature) {
   s.convention = .puck
   s.variadic = false
-  var rest = text
-  if (rest[0..6] else "") == "win64 " {
+  let r = stack(Texts.Cursor(rest = text))
+  if r.consume_prefix("win64 ") {
     s.convention = .win64
-    rest = rest[6..] else ""
-  } else if (rest[0..5] else "") == "sysv " {
+  } else if r.consume_prefix("sysv ") {
     s.convention = .sysv
-    rest = rest[5..] else ""
-  } else if (rest[0..2] else "") == "c " {
+  } else if r.consume_prefix("c ") {
     s.convention = .c
-    rest = rest[2..] else ""
   }
   // Behind `fn(` and before `->`.
-  let behind = read_kinds(&room, rest[3..] else "", ')', &s, false)
+  let behind = read_kinds(&room, r.rest[3..] else "", ')', &s, false)
   let _ = read_kinds(&room, behind[2..] else "", ' ', &s, true)
 }
