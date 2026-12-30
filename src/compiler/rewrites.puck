@@ -2,6 +2,7 @@
 /// The code is a list of nodes, which whoever has it makes as far as a rule asks for them.
 module Rewrites
 import Arenas
+import Bits
 import Bounds
 import Edges
 import Integers
@@ -387,7 +388,7 @@ fn one(term: Rules.Term, a: Given, b: Given, c: Given, found: Found, work: &Work
     }
     one { return number(value = if node.kind.is_fixed() then 1i128 << node.kind.fraction() else 1) }
     odd { return is(truth = x & 1 == 1) }
-    power { return is(truth = x > 0 and x & (x - 1) == 0) }
+    power { return is(truth = Bits.is_power_of_two(x = x)) }
     log, fill {
       if x < 0 { return none }
       let length = 128 - lzcnt(u128(x))
