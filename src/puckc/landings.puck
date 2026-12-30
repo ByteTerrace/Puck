@@ -56,16 +56,21 @@ export const groups: [Group] = [
 ]
 
 /// What a group is: its name as `--only` and the table say it, the group that has to be over before it starts, if one
-/// has to, how many cores it takes, what it runs, the files that it keeps in the folder of the landing for the next one
-/// (a blank between two, none where [Row.against] says why), what it holds against the landing before, and what makes
-/// it `BAD` beside comparing nothing.
+/// has to, how many cores it takes, whether it runs from an empty cache, what it runs, the files that it keeps in the
+/// folder of the landing for the next one (a blank between two, none where [Row.against] says why), what it holds
+/// against the landing before, and what makes it `BAD` beside comparing nothing.
 ///
 /// The seed runs first and alone. All other groups run side by side, each once the cores that it takes are free, the
 /// earlier of the table first.
+///
+/// A group that checks the compiler or the library runs [Row.cold], from an empty cache that no other group has. With
+/// verdicts at hand a check reads only the files that lack one. That is a smaller program, in which functions have
+/// fewer callers and go into each other elsewhere, so it tries other machine code than a check of all of it.
 export positional struct Row {
   name: [u8]
   after: Group?
   cores: u32
+  cold: bool
   runs: [u8]
   keeps: [u8]
   against: [u8]
@@ -78,6 +83,7 @@ export const rows: [Row; Group] = [
     "seed",
     none,
     8,
+    false,
     "seed, by the compiler of `--seed-by`, and once more by the seed that it made",
     "",
     "nothing: the two seeds are held against each other, and every landing keeps its own",
@@ -87,6 +93,7 @@ export const rows: [Row; Group] = [
     "cases",
     none,
     3,
+    true,
     "check --each cases",
     "cases-new.txt",
     "what each failing program says",
@@ -96,6 +103,7 @@ export const rows: [Row; Group] = [
     "std-web",
     none,
     3,
+    true,
     "check src/std --passes --platform web --isa both",
     "std-web-isas-apart.txt",
     "the blocks that did not run both ways: no more of them and no other one",
@@ -105,6 +113,7 @@ export const rows: [Row; Group] = [
     "passes",
     none,
     2,
+    true,
     "check --each --passes of some cases and of those that are new or changed",
     "",
     "nothing: they have to pass by themselves",
@@ -114,6 +123,7 @@ export const rows: [Row; Group] = [
     "old-cases",
     none,
     2,
+    false,
     "check --each of the new and changed cases by the seed of the landing before",
     "",
     "that seed, under which a case that passes catches nothing by itself, which is told",
@@ -123,6 +133,7 @@ export const rows: [Row; Group] = [
     "explain",
     none,
     2,
+    true,
     "explain --check",
     "explain.out",
     "the cases that fail, each with what it says",
@@ -132,6 +143,7 @@ export const rows: [Row; Group] = [
     "worlds-1",
     none,
     2,
+    false,
     "run of each world for 60 ticks with seed 7 on one core, two at a time",
     "worlds.txt w",
     "the digests, and where they differ the text of the states, which has to be the same",
@@ -141,6 +153,7 @@ export const rows: [Row; Group] = [
     "worlds-counted",
     .worlds_1,
     2,
+    false,
     "run of each world for a minute of its ticks on one core, whose instructions the processor counts, two at a time",
     "worlds-counted.txt",
     "the instructions of a tick, with both numbers of each world that takes 1 percent more or less",
@@ -150,6 +163,7 @@ export const rows: [Row; Group] = [
     "worlds-check",
     none,
     2,
+    false,
     "check of each world, two at a time",
     "worlds-apart.txt",
     "the failures that out/known-world-checks.txt knows, and the blocks that did not run both ways",
@@ -159,6 +173,7 @@ export const rows: [Row; Group] = [
     "web-link",
     none,
     1,
+    false,
     "link --platform web of each world",
     "web",
     "the images, of which other bytes are told and no image where one was is wrong",
@@ -168,6 +183,7 @@ export const rows: [Row; Group] = [
     "web-compose",
     none,
     2,
+    false,
     "compose --platform web of each world, two at a time",
     "compose",
     "the digests of what each is composed of, of which other ones are told",
@@ -177,6 +193,7 @@ export const rows: [Row; Group] = [
     "systemtrials",
     none,
     1,
+    false,
     "the trials of src/system on this system, and of the stops of a hosted program",
     "",
     "nothing: they have to hold by themselves",
@@ -186,6 +203,7 @@ export const rows: [Row; Group] = [
     "trials",
     none,
     2,
+    false,
     "the trials of `check` and its caches and of the depth of cycles of calls, each a program that runs the seed",
     "",
     "nothing: they have to hold by themselves",
@@ -195,6 +213,7 @@ export const rows: [Row; Group] = [
     "hold",
     none,
     1,
+    false,
     "check of each program of each folder of out/held, whose first line says whether it is wrong or right",
     "held.txt",
     "what is said of each program, in hold-<folder>.txt",
@@ -204,6 +223,7 @@ export const rows: [Row; Group] = [
     "kept",
     none,
     1,
+    false,
     "check of each program of out/reproductions",
     "reproductions.txt",
     "the first answer of each, which has to stay",
@@ -213,16 +233,18 @@ export const rows: [Row; Group] = [
     "format",
     none,
     1,
+    false,
     "format --check src worlds cases",
     "",
     "nothing: each file has to be written as the formatter writes it, or be a case that is meant to be refused",
     "a file that needs formatting, one that it cannot read outside the cases that are meant to be refused, none of those told at all, or an end that is no success and no refusal"
   ),
-  links = ("links", none, 1, "check --links", "", "nothing: it has to pass by itself", "a broken link"),
+  links = ("links", none, 1, false, "check --links", "", "nothing: it has to pass by itself", "a broken link"),
   covered = (
     "covered",
     none,
     1,
+    false,
     "no program: it holds the Puck files that Git has under src, tools and tests to those of `--program`",
     "",
     "nothing: each file has to be in a program, or in the list of those that no check takes here, with why",
@@ -232,6 +254,7 @@ export const rows: [Row; Group] = [
     "worlds-8",
     .worlds_1,
     8,
+    false,
     "the runs of `worlds-1` on eight cores, one at a time",
     "",
     "nothing from before: the digests of `worlds-1`, which have to be the same",
@@ -241,6 +264,7 @@ export const rows: [Row; Group] = [
     "own",
     none,
     8,
+    true,
     "check --program puckc: the compiler, puckc, the library and what this system runs of src/system and src/host, and which functions the memory check did not judge whole",
     "own-apart.txt own-unjudged.txt",
     "the blocks that did not run both ways: no more of them and no other one; the functions not judged whole for memory: no more of them",
@@ -250,6 +274,7 @@ export const rows: [Row; Group] = [
     "own-web",
     none,
     4,
+    true,
     "the check of `own` with --passes --platform web: what the passes make of it, and as WebAssembly",
     "own-web-apart.txt",
     "the blocks that did not run both ways: no more of them and no other one",
@@ -259,6 +284,7 @@ export const rows: [Row; Group] = [
     "programs",
     none,
     8,
+    true,
     "check --program of each other program of the checkout, side by side, two cores each",
     "programs-apart.txt",
     "the blocks of each that did not run both ways: no more of them and no other one",
@@ -268,6 +294,7 @@ export const rows: [Row; Group] = [
     "scribble",
     none,
     8,
+    true,
     "the check of `own` with --scribble",
     "scribble-apart.txt",
     "the blocks that did not run both ways: no more of them and no other one",
@@ -277,6 +304,7 @@ export const rows: [Row; Group] = [
     "states",
     none,
     8,
+    false,
     "states",
     "",
     "the lines in short that out/known-states.txt knows",
@@ -286,6 +314,7 @@ export const rows: [Row; Group] = [
     "pages",
     none,
     8,
+    false,
     "page, and each of its worlds played under node by tests/pagevisits/plays.mjs",
     "",
     "nothing: each world has to play",
@@ -295,6 +324,7 @@ export const rows: [Row; Group] = [
     "lanes",
     none,
     2,
+    false,
     "loops of src/std and of each world",
     "lanes.txt",
     "how many of the loops of each run in lanes",
@@ -323,6 +353,7 @@ example {
     if let before = row.after { u32(before) < k and before != .seed }
   }
   rows[.worlds_8].after == Group.worlds_1
+  for one in stack([Group.cases, .std_web, .passes, .explain, .own, .own_web, .programs, .scribble]) { rows[one].cold }
   Texts.find(text = rows[.std_web].runs, part = "--isa both") != none
 }
 
@@ -1049,8 +1080,14 @@ example {
 
 // ---- The table
 
-/// A group in the table: whether it ran at all, its verdict and how many seconds it took.
-export struct Line { name: [u8] = "" ran: bool = false verdict: Verdict = .bad seconds: u64 = 0 }
+/// A group in the table: whether it ran at all, its verdict, how many seconds it took and whether from an empty cache.
+export struct Line {
+  name: [u8] = ""
+  ran: bool = false
+  verdict: Verdict = .bad
+  seconds: u64 = 0
+  cold: bool = false
+}
 
 // The widths of the columns: the longest name with a blank behind it, and the longest word of a verdict with one.
 const name_width: u32 = 15
@@ -1065,7 +1102,7 @@ export positional fn table(room: &Supplies.Supply, lines: [Line], total: u64, to
     put_padded(&room, &to, one.name, name_width)
     put_padded(&room, &to, word_of(if one.ran then one.verdict else .bad), verdict_width)
     if one.ran {
-      room.push_all(&to, room.joined([" ", room.decimal(one.seconds), " s\n"]))
+      room.push_all(&to, room.joined([" ", room.decimal(one.seconds), if one.cold then " s, cold\n" else " s\n"]))
     } else {
       room.push_all(&to, " did not run\n")
     }
@@ -1089,6 +1126,9 @@ example {
   let text = stack(Lists.List(u8))
   let good = table(&room, [Line(name = "seed", ran = true, verdict = .ok, seconds = 7)], 9, &text)
   good == 0 and text.used() == "seed           ok      7 s\ntotal                  9 s\n"
+  let empty = stack(Lists.List(u8))
+  table(&room, [Line(name = "own", ran = true, verdict = .ok, seconds = 7, cold = true)], 9, &empty) == 0
+  Texts.starts_with(text = empty.used(), front = "own            ok      7 s, cold\n")
   let other = stack(Lists.List(u8))
   let lines: [Line] = [Line(name = "seed", ran = true, verdict = .ok), Line(name = "own")]
   table(&room, lines, 9, &other) == 1
