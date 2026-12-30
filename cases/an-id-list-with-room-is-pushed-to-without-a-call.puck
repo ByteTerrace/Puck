@@ -1,0 +1,35 @@
+/// A push to an id list whose rows have room asks no source and calls no function that would: taking room stands behind
+/// a call that only a full or empty list makes. An id of a set is covered without a store in a loop: new words are
+/// zeroed as one block. `--code` shows both.
+// puckc check prints "All checks passed"
+// A source is called through `r11`, also where the function that asks it was taken into its caller.
+// puckc ask IdLists.push --code lacks "call r11"
+// puckc ask IdLists.push --code prints "call IdLists.push_grown"
+// Whether the rows had room is asked by the jumps of the comparisons alone, with no truth value in a register.
+// puckc ask IdLists.push --code lacks "setb"
+// puckc ask IdSets.cover --code lacks "call r11"
+// puckc ask IdSets.cover --code lacks "mov qword ptr [{..} + 8*{..}], 0"
+// puckc ask Growable.extend_zeroed --code prints "call wide erase"
+module RoomyIdLists
+import Arenas
+import IdLists
+import IdSets
+import Memory
+
+id Entry: u32 with IdLists
+
+fn covered(set: &IdSets.IdSet(Entry), list: &IdLists.IdList(Entry, u32), from: &Memory.Source) -> bool {
+  let last = list.newest else { return false }
+  return set.cover(last = last, from = &from) and set.add(last) == true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let list = stack(IdLists.IdList(Entry, u32))
+  let first = match list.push(item = 7, from = &arena.source) { made(x) { x } else { return false } }
+  let second = match list.push(item = 8, from = &arena.source) { made(x) { x } else { return false } }
+  list.get(first) == 7 and list.get(second) == 8
+  let set = stack(IdSets.IdSet(Entry))
+  covered(set = &set, list = &list, from = &arena.source) and set.contains(second) and not set.contains(first)
+}

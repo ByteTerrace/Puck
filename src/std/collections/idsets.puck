@@ -1,0 +1,348 @@
+/// Dense membership for typed ids, one bit per id through [IdSet.covered], growing from a [Memory.Source] outside saved
+/// state. Call [follow] to match an [IdLists.IdList] or [cover] for another id source such as `Interners.Interner`. Use
+/// `IdMaps.IdMap` for a value per id, `BitSets.Set` for a fixed range of small integers in saved state, or `Sets.Set`
+/// and `Maps.Map` for sparse or unrelated keys. A [Lists.List] takes zero-based positions.
+///
+///     let seen = stack(IdSets.IdSet(Value))
+///     if not seen.follow(list = &values, from = &arena.source) { return none }
+///     let _ = seen.add(made)
+///
+/// Include `IdSets` behind `with` to walk members with [first], [next] or [each]; [add], [remove] and [contains] do not
+/// need it.
+module IdSets
+import Arenas
+import BitWords
+import Growable
+import IdLists
+import Lists
+import Memory
+
+/// A set of ids of type `I`, one bit each through [covered]. A new set covers no ids. Use [follow] to cover the ids of
+/// a list and [equals] to compare sets by their members.
+export struct IdSet without == {
+  // Bit `n` is for the id with the number `n`, and bit 0 stays zero. The bits above [covered] stay zero too.
+  words: Lists.List(u64)
+  /// The last id that this set can hold, or `none` if it can hold none.
+  covered: I?
+} where I in id
+
+positional fn number_of(id: I?) -> u32 where I in id {
+  let one = id else { return 0 }
+  return one.number
+}
+
+id Member: u32 with IdLists
+const most_members: u32 = 40000
+const room_words: u64 = BitWords.words_for(count = most_members + 1)
+
+/// Ensures that [of] can hold each id up to [last], returning `false` without changes to what it holds if [from] cannot
+/// grow it. It never can hold fewer afterwards: [follow] does that.
+export fn cover(of: &IdSet(I), last: I, from: &Memory.Source) -> bool where I in id {
+  if u32(last.number) <= number_of(of.covered) { return true }
+  let words = BitWords.words_for(count = u64(last.number) + 1)
+  // An id in a word that the set has needs no more.
+  if words > of.words.count and not Growable.extend_zeroed(of = &of.words, count = words, from = &from) { return false }
+  of.covered = last
+  return true
+}
+
+/// Makes [of] cover exactly the ids of [list], dropping members past the last id. Returns `false` without changes if
+/// [from] cannot grow the set. Call [clear] when you clear the list, before it reuses any ids.
+export fn follow(of: &IdSet(I), list: &IdLists.IdList(I, T), from: &Memory.Source) -> bool where I in id, T in any {
+  let last = list.newest else {
+    of.words.clear()
+    of.covered = none
+    return true
+  }
+  if u32(last.number) >= number_of(of.covered) { return of.cover(last = last, from = &from) }
+  let after: u32 = u32(last.number) + 1 else { return false }
+  of.words.truncate(BitWords.words_for(count = after))
+  BitWords.remove_range(from = of.words.used(), at = after, count = greatest(u32))
+  of.covered = last
+  return true
+}
+
+/// Adds [id], returning `true` for a new member, `false` for one that was there, and `none` without changes if [to]
+/// does not cover it.
+export fn add(to: &IdSet(I), id: I) -> bool? where I in id {
+  if u32(id.number) > number_of(to.covered) { return none }
+  return BitWords.add(to = to.words.used(), number = id.number) else none
+}
+
+workload(held: u32 in 100..=most_members, pick: u32) {
+  let set = stack(IdSet(Member))
+  set.words = Lists.List(memory = stack([u64; room_words]))
+  let bare = stack(Memory.Source)
+  let last = Member.named(number = held) else { return }
+  cover(of = &set, last = last, from = &bare)
+  let one = Member.named(number = pick % held + 1) else { return }
+  add(to = &set, id = one)
+}
+
+/// Removes [id], returning `false` if it was not there.
+export fn remove(from: &IdSet(I), id: I) -> bool extra where I in id {
+  return BitWords.remove(from = from.words.used(), number = id.number)
+}
+
+/// Returns whether [id] is a member, which is `false` for an id that [of] does not cover.
+export fn contains(of: &IdSet(I), id: I) -> bool where I in id {
+  return BitWords.contains(of = of.words.used(), number = id.number)
+}
+
+workload(held: u32 in 100..=most_members, pick: u32) {
+  let set = stack(IdSet(Member))
+  set.words = Lists.List(memory = stack([u64; room_words]))
+  let bare = stack(Memory.Source)
+  let last = Member.named(number = held) else { return }
+  cover(of = &set, last = last, from = &bare)
+  let _ = set.add(last)
+  let one = Member.named(number = pick % held + 1) else { return }
+  contains(of = &set, id = one)
+}
+
+/// Counts the members.
+export fn count(of: &IdSet(I)) -> u32 where I in id {
+  // No set has more members than ids have numbers.
+  return u32(min(BitWords.count(of = of.words.used()), greatest(u32)))
+}
+
+/// Returns whether the set has no members.
+export fn is_empty(of: &IdSet(I)) -> bool where I in id { return BitWords.is_empty(of = of.words.used()) }
+
+/// Removes all members. The set covers what it covered.
+export fn clear(of: &IdSet(I)) where I in id { BitWords.clear(of = of.words.used()) }
+
+/// Returns the memory to its original source [from], so that [of] covers no id.
+export fn free(of: &IdSet(I), from: &Memory.Source) ends of where I in id {
+  Growable.free(of = &of.words, from = &from)
+  of.covered = none
+}
+
+/// Calls [do] with each member in order of making. The walk reads 64 ids at a time, as [BitWords.each] does.
+export fn each(of: &IdSet(I), do: fn(id: I)) where I in id {
+  BitWords.each(of = of.words.used(), do = (number) {
+    if let one = I.named(number = number) { do(id = one) }
+  })
+}
+
+// About one id in eight is a member.
+workload(held: u32 in 100..=most_members) {
+  let set = stack(IdSet(Member))
+  set.words = Lists.List(memory = stack([u64; room_words]))
+  let bare = stack(Memory.Source)
+  let last = Member.named(number = held) else { return }
+  cover(of = &set, last = last, from = &bare)
+  for k in 0..held / 8 { if let one = Member.named(number = k * 8 + 1) { let _ = set.add(one) } }
+  var met: u32 = 0
+  each(of = &set, do = (_) { wrap(met += 1) })
+}
+
+/// Returns the member with the lowest id number, or `none` if the set is empty.
+export fn first(of: &IdSet(I)) -> I? where I in id {
+  let number = BitWords.first(of = of.words.used()) else { return none }
+  return I.named(number = number)
+}
+
+/// Returns the first member made after [after], or `none` if there is none.
+export fn next(of: &IdSet(I), after: I) -> I? where I in id {
+  let number = BitWords.next(of = of.words.used(), after = after.number) else { return none }
+  return I.named(number = number)
+}
+
+/// Returns whether the sets have the same members, whatever each of them covers.
+export fn equals(a: &IdSet(I), b: &IdSet(I)) -> bool where I in id {
+  return BitWords.equal(a = a.words.used(), b = b.words.used())
+}
+
+// Equal members in separate allocations, with an extra word in just one set.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let a = stack(IdSet(Member))
+  let b = stack(IdSet(Member))
+  let low = Member.named(number = 1) else { return false }
+  let high = Member.named(number = 64) else { return false }
+  a.cover(last = low, from = &arena.source) and b.cover(last = high, from = &arena.source)
+  a.equals(&b) and b.equals(&a)
+  a.add(low) == true and b.add(low) == true and a.equals(&b) and b.equals(&a)
+  b.add(high) == true and not a.equals(&b) and not b.equals(&a)
+}
+
+/// Returns whether the sets have at least one member in common.
+export fn intersects(a: &IdSet(I), b: &IdSet(I)) -> bool where I in id {
+  return BitWords.intersects(a = a.words.used(), b = b.words.used())
+}
+
+/// Returns whether every member of [a] is a member of [of]. An empty set is a subset of every set.
+export fn is_subset(a: &IdSet(I), of: &IdSet(I)) -> bool where I in id {
+  return BitWords.is_subset(a = a.words.used(), of = of.words.used())
+}
+
+/// Counts members common to both sets.
+export fn intersection_count(a: &IdSet(I), b: &IdSet(I)) -> u32 where I in id {
+  return u32(min(BitWords.intersection_count(a = a.words.used(), b = b.words.used()), greatest(u32)))
+}
+
+/// Adds every member of [other]. Returns `false` without changes if [other] covers more than [to], also where it has no
+/// member there.
+export fn union_with(to: &IdSet(I), other: &IdSet(I)) -> bool where I in id {
+  if number_of(other.covered) > number_of(to.covered) { return false }
+  BitWords.union_with(to = to.words.used(), other = other.words.used()) else { return false }
+  return true
+}
+
+workload(held: u32 in 100..=most_members) {
+  let to = stack(IdSet(Member))
+  let other = stack(IdSet(Member))
+  to.words = Lists.List(memory = stack([u64; room_words]))
+  other.words = Lists.List(memory = stack([u64; room_words]))
+  let bare = stack(Memory.Source)
+  let last = Member.named(number = held) else { return }
+  cover(of = &to, last = last, from = &bare)
+  cover(of = &other, last = last, from = &bare)
+  let _ = other.add(last)
+  union_with(to = &to, other = &other)
+}
+
+/// Keeps only members common to both sets.
+export fn intersect_with(of: &IdSet(I), other: &IdSet(I)) where I in id {
+  BitWords.intersect_with(of = of.words.used(), other = other.words.used())
+}
+
+/// Removes every member of [other].
+export fn difference_with(from: &IdSet(I), other: &IdSet(I)) where I in id {
+  BitWords.difference_with(from = from.words.used(), other = other.words.used())
+}
+
+/// Keeps the members that are in exactly one of the two sets. Returns `false` without changes if [other] covers more
+/// than [of].
+export fn symmetric_difference_with(of: &IdSet(I), other: &IdSet(I)) -> bool where I in id {
+  if number_of(other.covered) > number_of(of.covered) { return false }
+  BitWords.symmetric_difference_with(of = of.words.used(), other = other.words.used()) else { return false }
+  return true
+}
+
+// What a set does not cover it does not hold, and it says so where it was asked to. Dropped ids stay dropped.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let list = stack(IdLists.IdList(Member, u32))
+  let set = stack(IdSet(Member))
+  let first = match list.push(item = 1, from = &arena.source) { made(x) { x } else { return false } }
+  set.add(first) == none and not set.contains(first) and set.first() == none and set.is_empty()
+  set.follow(list = &list, from = &arena.source) and set.covered == first
+  set.add(first) == true and set.add(first) == false
+  for k in 2..=10 { match list.push(item = k, from = &arena.source) { made { true } else { false } } }
+  let last = list.newest else { return false }
+  set.add(last) == none and not set.contains(last) and not set.remove(last) and set.count() == 1
+  let wider = stack(IdSet(Member))
+  wider.follow(list = &list, from = &arena.source) and wider.add(last) == true
+  not set.union_with(&wider) and not set.symmetric_difference_with(&wider) and set.count() == 1
+  wider.union_with(&set) and wider.first() == first and wider.next(first) == last
+  wider.next(last) == none
+  set.follow(list = &list, from = &arena.source) and set.add(last) == true and set.contains(first)
+  // A list of one row again: the last id is past what the set covers, and does not come back with the next rows.
+  list.clear()
+  list.push(item = 1, from = &arena.source) == .made(first)
+  set.follow(list = &list, from = &arena.source) and set.count() == 1 and not set.contains(last)
+  for k in 2..=10 { match list.push(item = k, from = &arena.source) { made { true } else { false } } }
+  set.follow(list = &list, from = &arena.source) and not set.contains(last) and set.count() == 1
+  set.clear()
+  set.is_empty() and set.covered == last
+  list.clear()
+  set.follow(list = &list, from = &arena.source) and set.covered == none
+  set.free(from = &arena.source)
+  set.covered == none and set.add(first) == none
+}
+
+// Compare two sets that cover 200 and 130 ids with one flag for each id.
+property(steps: [u8x2; 64]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let set = stack(IdSet(Member))
+  let other = stack(IdSet(Member))
+  let top = Member.named(number = 200) else { return false }
+  let middle = Member.named(number = 130) else { return false }
+  set.cover(last = top, from = &arena.source) and other.cover(last = middle, from = &arena.source)
+  let flags = stack([bool; 200])
+  let others = stack([bool; 200])
+  for step in steps {
+    let place = step.y % 210
+    let one = Member.named(number = u32(place) + 1) else { return false }
+    let was = flags[place] else false
+    let had = others[place] else false
+    match step.x % 10 {
+      0, 1 {
+        if place < 200 {
+          set.add(one) == not was
+          flags[place] = true
+        } else {
+          set.add(one) == none
+        }
+      }
+      2 {
+        if place < 130 {
+          other.add(one) == not had
+          others[place] = true
+        } else {
+          other.add(one) == none
+        }
+      }
+      3 {
+        set.remove(one) == was
+        if place < 200 { flags[place] = false }
+      }
+      4 {
+        set.union_with(&other)
+        for i in 0..200 { flags[i] = flags[i] or others[i] }
+      }
+      5 {
+        not other.union_with(&set) and not other.symmetric_difference_with(&set)
+      }
+      6 {
+        if step.y < 128 {
+          set.intersect_with(&other)
+          for i in 0..200 { flags[i] = flags[i] and others[i] }
+        } else {
+          other.intersect_with(&set)
+          for i in 0..200 { others[i] = others[i] and flags[i] }
+        }
+      }
+      7 {
+        set.difference_with(&other)
+        for i in 0..200 { flags[i] = flags[i] and not others[i] }
+      }
+      8 {
+        set.symmetric_difference_with(&other)
+        for i in 0..200 { flags[i] = flags[i] != others[i] }
+      }
+      else {
+        if step.y < 32 {
+          set.clear()
+          for i in 0..200 { flags[i] = false }
+        }
+      }
+    }
+    for i in 0..200u32 {
+      let own = Member.named(number = i + 1) else { return false }
+      set.contains(own) == flags[i] and other.contains(own) == others[i]
+    }
+    set.count() == count(for flag in flags where flag)
+    set.is_empty() == not any(for flag in flags { flag })
+    var at: u32 = 0
+    var is_in_order = true
+    var walked: Member? = set.first()
+    set.each(do = (own) {
+      let place_of_it = first(for i in 0..200u32 where i >= at and flags[i]) else 200
+      is_in_order = is_in_order and Member.named(number = wrap(place_of_it + 1)) == own and walked == own
+      walked = set.next(own)
+      at = wrap(place_of_it + 1)
+    })
+    is_in_order and walked == none
+    not any(for i in 0..200u32 where i >= at { flags[i] })
+    set.equals(&other) == all(for i in 0..200 { flags[i] == others[i] })
+    set.intersects(&other) == any(for i in 0..200 { flags[i] and others[i] })
+    set.is_subset(&other) == all(for i in 0..200 { not flags[i] or others[i] })
+    set.intersection_count(&other) == count(for i in 0..200 where flags[i] and others[i])
+  }
+}

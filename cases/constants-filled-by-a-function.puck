@@ -1,6 +1,6 @@
 // The block of a constant array ends with a view of its elements, such as that of an array that a function filled, also
 // out of order.
-module Tables
+module FilledArrays
 struct Pair { low: u8 = 0 high: u8 = 0 }
 fn fill(out: &[u32]) { for i in 0..length(out) { out[length(out) - 1 - i] = wrap(u32(i)) } }
 export const falling: [u32; 4] = {
