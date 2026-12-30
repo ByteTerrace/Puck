@@ -45,7 +45,7 @@ positional fn put_time(to: &[u8; longest_time], time: TimesOfDay.TimeOfDay) {
   put_two(&to[6..8], time.second_of_minute())
 }
 
-/// Writes a ten-byte calendar date such as `0001-01-01` or `9999-12-31`.
+/// Writes [date] into [to] as ten bytes, such as `0001-01-01` or `9999-12-31`.
 export fn date(date: Dates.Date, to: &[u8; longest]) -> [u8] {
   put_date(&to[0..longest_day], date)
   return to[0..longest_day]
@@ -203,8 +203,9 @@ positional fn part_of_second(digits: [u8]) -> u32 in 0..1000000000 {
 }
 
 /// Reads an RFC 3339 timestamp with T or t and a required offset (Z, z or ±hh:mm). Both zero offsets give UTC. Keeps
-/// the first nine fractional digits. A known leap second counts as the preceding second. Returns `none` for invalid
-/// text or a local or UTC year outside 1 to 9999.
+/// the first nine fractional digits after checking that every fractional byte is a digit. Leap seconds in the 1972
+/// through 2016 IERS table count as the preceding second; any unlisted or later leap second returns `none`. Returns
+/// `none` for invalid text or a local or UTC year outside 1 to 9999.
 export fn read_rfc3339(text: [u8]) -> Instants.Instant? {
   let date = read_front(text) else { return none }
   let between = text[10] else { return none }
@@ -335,8 +336,9 @@ positional fn http_moment(
 }
 
 /// Reads an HTTP date in IMF-fixdate, RFC 850 or asctime form. A two-digit year means the latest matching timestamp at
-/// most 50 years after [now]. A known leap second counts as the preceding second. Returns `none` for malformed text, a
-/// wrong weekday, an impossible date or a year outside 1900 to 9999.
+/// most 50 years after [now], with February 29 mapping to February 28 on the fiftieth anniversary. Leap seconds in the
+/// 1972 through 2016 IERS table count as the preceding second; any unlisted or later leap second returns `none`.
+/// Returns `none` for malformed text, a wrong weekday, an impossible date or a year outside 1900 to 9999.
 export fn read_http(text: [u8], now: Instants.Instant) -> Instants.Instant? {
   if length(text) == 29 {
     if text[3..5] != ", " or text[7] != ' ' or text[11] != ' ' or text[16] != ' ' or text[25..29] != " GMT" {
@@ -417,4 +419,36 @@ example {
   read_date(text = "1953-03-07") == Dates.date(year = 1953, month = 3, day = 7)
       and read_date(text = "2026-02-30") == none
   read_date(text = "2015-08-30T") == none
+}
+
+example {
+  // Leap-second non-hour offset and post-2016 rejection.
+  read_rfc3339(text = "2017-01-01T05:29:60+05:30") == Instants.from_unix(1483228799)
+  read_rfc3339(text = "2026-12-31T23:59:60Z") == none
+  // February 29 maps to February 28 fifty years later.
+  let leap_now = read_rfc3339(text = "2020-02-29T12:00:00Z") else { return false }
+  read_http(text = "Friday, 28-Feb-70 12:00:00 GMT", now = leap_now) == read_rfc3339(text = "2070-02-28T12:00:00Z")
+  read_http(text = "Saturday, 28-Feb-70 12:00:01 GMT", now = leap_now) == read_rfc3339(text = "1970-02-28T12:00:01Z")
+  read_http(text = "Friday, 28-Feb-70 12:00:01 GMT", now = leap_now) == none
+  // 50-year cutoff near the calendar bounds 1900 and 9999.
+  let far_now = read_rfc3339(text = "9950-01-01T00:00:00Z") else { return false }
+  read_http(text = "Saturday, 01-Jan-00 00:00:00 GMT", now = far_now) == none
+  read_http(text = "Monday, 01-Jan-00 00:00:01 GMT", now = far_now) == read_rfc3339(text = "9900-01-01T00:00:01Z")
+  let early_now = read_rfc3339(text = "1900-01-01T00:00:00Z") else { return false }
+  read_http(text = "Sunday, 01-Jan-99 00:00:00 GMT", now = early_now) == none
+  // asctime leap second, pre-1900 rejection and wrong weekday.
+  read_http(text = "Sat Dec 31 23:59:60 2016", now = leap_now) == Instants.from_unix(1483228799)
+  read_http(text = "Sun Jan  1 00:00:00 1899", now = leap_now) == none
+  read_http(text = "Mon Nov  6 08:49:37 1994", now = leap_now) == none
+  // All seven RFC 850 weekday names (lengths 30 through 33).
+  let mid = read_rfc3339(text = "1995-01-01T00:00:00Z") else { return false }
+  for one in stack([
+    "Sunday, 01-Jan-95 00:00:00 GMT",
+    "Monday, 02-Jan-95 00:00:00 GMT",
+    "Tuesday, 03-Jan-95 00:00:00 GMT",
+    "Wednesday, 04-Jan-95 00:00:00 GMT",
+    "Thursday, 05-Jan-95 00:00:00 GMT",
+    "Friday, 06-Jan-95 00:00:00 GMT",
+    "Saturday, 07-Jan-95 00:00:00 GMT",
+  ]) { read_http(text = one, now = mid) != none }
 }
