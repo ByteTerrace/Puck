@@ -170,9 +170,12 @@ Which of two neighbours to take:
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and an [interner](collections/interners.puck) gives each text an id,
   its name, so that a name is taken for no other number.
-- [Tables](collections/tables.puck) for rows that are named by an id type of yours, `export id Value: u32 with Tables`:
-  a `Table` makes the ids and keeps a row for each, a `Beside` keeps more for the same ids, an `IdSet` is a set of them,
-  a bit each, and a `Run` is ids that follow each other. Rows that die one by one are a population.
+- [IdLists](collections/idlists.puck) gives each pushed row a typed id, starting at 1: declare
+  `export id Value: u32 with IdLists`. Use [IdRanges](collections/idranges.puck) to walk consecutive ids (add `IdRanges`
+  behind `with`), [IdMaps](collections/idmaps.puck) for another value per id (no `with` needed), and
+  [IdSets](collections/idsets.puck) for membership at one bit per id (add `IdSets` behind `with` to walk members).
+  `IdLists.write` and `IdLists.read` turn an id into text and back.
+  Rows that die one by one in a state belong in a population.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A `Queues.Queue(Order, 8)` holds up to eight orders. Its `pop` moves the others up and restores the last slot
   so the bytes and hash of a queue started with its defaults depend only on what still waits. A ring has any size,

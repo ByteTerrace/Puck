@@ -35,6 +35,7 @@ import Graphs
 import KeptFiles
 import Lists
 import NameTable
+import IdMaps
 import Interners
 import OwnCode
 import Pages
@@ -49,7 +50,6 @@ import Sourcing
 import Spans
 import Symbols
 import Systems
-import Tables
 import Texts
 import Verdicts
 import Views
@@ -213,7 +213,7 @@ positional fn list_files(b: &Book, m: &Shell.Shell, paths: [Shell.Path], to: &Li
 
 // Who has the modules of a program that is put together: by name the first file of a list of them, and each further
 // file with another text that declares a name, which the program is refused for.
-struct Shelf { names: Interners.Interner files: Tables.Beside(Interners.Name, u32) others: Lists.List(Other) }
+struct Shelf { names: Interners.Interner files: IdMaps.IdMap(Interners.Name, u32) others: Lists.List(Other) }
 
 // Such a file, and the name.
 struct Other { name: [u8] = "" at: u32 = 0 }
@@ -235,7 +235,7 @@ positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
         continue
       }
       if m.room.grow((from) { to.files.cover(last = name, from = &from) }) {
-        let _ = to.files.set_beside(id = name, item = at)
+        let _ = to.files.set(id = name, item = at)
       }
     }
   }
@@ -243,7 +243,7 @@ positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
 
 positional fn on_shelf(s: &Shelf, name: [u8]) -> u32? {
   let own = s.names.find(name) else { return none }
-  return s.files.get_beside(own)
+  return s.files.get(own)
 }
 
 // Says of the first name that the program of [g] has from two files of its own where these are, and returns whether

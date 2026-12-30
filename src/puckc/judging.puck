@@ -19,11 +19,11 @@ import Excerpts
 import Json
 import JsonRooms
 import Lists
+import IdMaps
 import Interners
 import Samples
 import Shell
 import Supplies
-import Tables
 import Texts
 import Views
 
@@ -74,7 +74,7 @@ struct Work {
   runs: [u32; 2]       // How many runs the files read so far have, by the side that they are of,
   most: u32            // and how many of these the one at hand has, by its row that comes most often.
   // By side, and in it by question, the number behind that of its last run.
-  met: [Tables.Beside(Interners.Name, u32); 2]
+  met: [IdMaps.IdMap(Interners.Name, u32); 2]
 }
 
 /// Does `measure --judge` with the words behind `measure`. Returns the exit code.
@@ -193,8 +193,8 @@ positional fn note(
     return
   }
   if not room.grow((source) { w.met[side].cover(last = question, from = &source) }) { return }
-  let run = max(w.met[side].get_beside(question) else 0, from)
-  let _ = w.met[side].set_beside(id = question, item = sat(run + 1))
+  let run = max(w.met[side].get(question) else 0, from)
+  let _ = w.met[side].set(id = question, item = sat(run + 1))
   w.most = max(w.most, sat(sat(run + 1) - from))
   room.push(&w.readings, Reading(question = question, side = side, run = run, number = raw(own)))
 }
@@ -210,23 +210,23 @@ positional fn judged(w: &Work, room: &Supplies.Supply, runs: u32, share: unit64 
   for k in 0..length(numbers) { numbers[k] = nothing }
   let asked = w.names.ids()
   // Where the numbers of each question begin.
-  let starts = stack(Tables.Beside(Interners.Name, u64))
+  let starts = stack(IdMaps.IdMap(Interners.Name, u64))
   if let last = w.names.newest() {
     let _ = room.grow((from) { starts.cover(last = last, from = &from) })
   }
   for k in 0..count {
-    let question = asked.get_run(k) else { break }
-    let _ = starts.set_beside(id = question, item = 2 * u64(runs) * k)
+    let question = asked.get(k) else { break }
+    let _ = starts.set(id = question, item = 2 * u64(runs) * k)
   }
   for one in w.readings.used() {
     let question = one.question else { continue }
-    let start = starts.get_beside(question) else { continue }
+    let start = starts.get(question) else { continue }
     numbers[sat(start + (u64(one.side) * runs + one.run))] = one.number else { continue }
   }
   let all: &[Question] = room.zeros(count)
   for k in 0..length(all) {
     // `all` has a place for each name, or none at all.
-    let question = asked.get_run(wrap(u32(k))) else { break }
+    let question = asked.get(wrap(u32(k))) else { break }
     all[k].name = w.names.text(question) else { break }
     let from = 2 * u64(runs) * k
     let a = numbers[from..from + runs] else { break }

@@ -17,10 +17,10 @@ import Decimals
 import Excerpts
 import Fits
 import Lists
+import IdMaps
 import Interners
 import Shell
 import Supplies
-import Tables
 import Texts
 import Views
 
@@ -243,18 +243,18 @@ positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
   let runs: &[u32] = room.zeros(w.names.count())
   // Where each name stands in the two.
   let named = w.names.ids()
-  let positions = stack(Tables.Beside(Interners.Name, u32))
+  let positions = stack(IdMaps.IdMap(Interners.Name, u32))
   if let last = w.names.newest() {
     let _ = room.grow((from) { positions.cover(last = last, from = &from) })
   }
   for at in 0..named.count {
-    let name = named.get_run(at) else { break }
-    let _ = positions.set_beside(id = name, item = at)
+    let name = named.get(at) else { break }
+    let _ = positions.set(id = name, item = at)
   }
   for row in 0..w.rows.count {
     let entry = w.rows.get(row) else { break }
     let name = entry.name else { continue }
-    let position = positions.get_beside(name) else { continue }
+    let position = positions.get(name) else { continue }
     for k in 0..=each {
       let one = cell_of(&w, row, k)
       var of = one.of
@@ -276,7 +276,7 @@ positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
       continue
     }
     // `runs` has a place for each name, or none at all.
-    let name = named.get_run(wrap(u32(position))) else { break }
+    let name = named.get(wrap(u32(position))) else { break }
     let text = w.names.text(name) else { break }
     room.push(&names, text)
     room.push(&wholes, from_raw(own[0] / by))
