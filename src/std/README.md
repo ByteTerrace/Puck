@@ -74,6 +74,11 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
+- [Fonts](text/fonts.puck) for the metrics of a font as a table of numbers: the glyph of a scalar, its advance and its
+  places, and the kerning of two glyphs. `sealed` checks a table that is part of a program, and `checked` one that is
+  loaded, once. A tick and a shader can read it.
+  [TextLayouts](text/textlayouts.puck) places the glyphs of a text by such a table, in whole units: `lay` writes where
+  each stands, with breaks between words, alignment and anchors, and `measure` says what it takes, also in a tick.
 - [CommandLines](text/commandlines.puck) for the arguments of a program: its commands, options and operands are declared
   once, as structs, and from that come their typed values, the refusal that says what is wrong with which word, and the
   help. It takes no memory and prints nothing. The program gets its words from [`src/system`](../system/README.md).
@@ -247,6 +252,10 @@ Which of two neighbours to take:
   [Jwts](net/jwts.puck) for a sign-in.
 - [Cameras](pictures/cameras.puck) follow a body over ground, as state that a tick keeps, and project places for passes.
 - [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
+- [FontInks](pictures/fontinks.puck) draws letters from the ink of a baked font in a pass: the corners of the quad of a
+  letter, the distance to its outline at a place, and how much of a pixel is inside.
+- [DotFont](pictures/dotfont.puck) has the letters of DotLetters as a baked font, which needs no file: its metrics for a
+  layout and its ink for FontInks.
 - [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
 - [Cels](pictures/cels.puck) paints with them by ten rules, so that every game looks like the work of one hand: two values
   for a form, shade that is a colour, one tear for all edges, ink, air in steps. [Slants](pictures/slants.puck) shows a
