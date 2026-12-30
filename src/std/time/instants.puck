@@ -114,10 +114,10 @@ positional fn order_of(at: Instant) -> u128 { return (u128(at.second) << 64) | a
 /// Whether [at] comes before [other].
 export positional fn is_before(at: Instant, other: Instant) -> bool { return order_of(at) < order_of(other) }
 
-/// Returns the one of the two that comes first.
+/// Returns the earlier of [a] and [b].
 export positional fn earlier(a: Instant, b: Instant) -> Instant { return if is_before(b, a) then b else a }
 
-/// Returns the one of the two that comes last.
+/// Returns the later of [a] and [b].
 export positional fn later(a: Instant, b: Instant) -> Instant { return if is_before(a, b) then b else a }
 
 /// Adds [after] to [at] to the nanosecond. Returns `none` past [last].
@@ -225,8 +225,8 @@ example {
   from_unix_nanoseconds(greatest(u64)) == epoch.plus(Durations.longest)
 }
 
-/// Adds [seconds] whole seconds, preserving the fractional part, or returns `none` past [last]. Use this for counts too
-/// large to express in nanoseconds as a [Durations.Duration].
+/// Adds [seconds] whole seconds to [at], preserving the fractional part, or returns `none` past [last]. Use this for
+/// counts too large to express in nanoseconds as a [Durations.Duration].
 export positional fn plus_seconds(at: Instant, seconds: u64) -> Instant? {
   let end: u64 in seconds_of_day..end_second = at.second + seconds else { return none }
   return Instant(second = end, nanosecond = at.nanosecond)
@@ -236,6 +236,9 @@ example {
   let now = from_unix(0)
   let long = Durations.most_seconds + 1
   plus_seconds(now, long) == from_unix(long)
+  plus_seconds(from_unix_nanoseconds(123456789), long) == from_unix(long).plus(Durations.Duration(
+        nanoseconds = 123456789,
+      ))
   plus_seconds(now, greatest(u64)) == none
   plus_seconds(last, 0) == last and plus_seconds(last, 1) == none
   plus_seconds(first, last_unix - first_unix) == last.to_the_second()

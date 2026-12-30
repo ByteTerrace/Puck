@@ -156,7 +156,7 @@ property(number: u32 in 9 * most_tried..10 * most_tried) { is_right(number) }
 property(number: u32 in 10 * most_tried..11 * most_tried) { is_right(number) }
 property(number: u32 in 11 * most_tried..last_number) { is_right(number) }
 
-/// Returns the day of the week.
+/// Returns the day of the week for [date], from Monday (1) through Sunday (7).
 export positional fn weekday(date: Date) -> Weekday { return Weekday((date.number + 6) % 7 + 1) }
 
 example {
@@ -219,4 +219,31 @@ example {
 
 property(year: u32 in 1..=9999) {
   is_leap_year(year) == (year % 400 == 0 or (year % 4 == 0 and year % 100 != 0))
+}
+
+property(number: u32 in 1..last_number) {
+  let today = u32(weekday(nth(number)))
+  let tomorrow = u32(weekday(nth(number + 1)))
+  tomorrow == (if today == 7 then 1 else today + 1)
+}
+
+property(year: u32 in 1..=9999, month: u32 in 1..=12) {
+  let expected: u32 = if month == 2 then (if is_leap_year(year) then 29 else 28)
+      else if month == 4 or month == 6 or month == 9 or month == 11 then 30
+      else 31
+  days_in(year, month) == expected
+}
+
+property(number: u32 in 1..=last_number, months: i32 in -120000..=120000) {
+  let d = nth(number)
+  let p = parts(d)
+  let total = i64(p.year - 1) * 12 + (p.month - 1) + months
+  if total < 0 or total >= 9999 * 12 {
+    plus_months(d, months) == none
+  } else {
+    let want_year: u32 in 1..=9999 = u32(total / 12 + 1) else { return false }
+    let want_month: u32 in 1..=12 = u32(total % 12 + 1) else { return false }
+    let got = plus_months(d, months) else { return false }
+    parts(got) == Parts(year = want_year, month = want_month, day = min(p.day, days_in(want_year, want_month)))
+  }
 }

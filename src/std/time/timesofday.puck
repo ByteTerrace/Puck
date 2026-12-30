@@ -30,10 +30,10 @@ export fn time_of_day(
 /// Returns the hour, from 0 to 23.
 export positional fn hour(time: TimeOfDay) -> u32 in 0..24 { return time.second / 3600 }
 
-/// Returns the minute of the hour.
+/// Returns the minute of the hour, from 0 to 59.
 export positional fn minute(time: TimeOfDay) -> u32 in 0..60 { return time.second / 60 % 60 }
 
-/// Returns the second of the minute.
+/// Returns the second of the minute, from 0 to 59.
 export positional fn second_of_minute(time: TimeOfDay) -> u32 in 0..60 { return time.second % 60 }
 
 /// Whether [time] comes before [other] on the clock.
