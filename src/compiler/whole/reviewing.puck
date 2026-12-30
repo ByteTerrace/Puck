@@ -282,7 +282,7 @@ struct Round {
   unended: Examining.Untried = Examining.Untried()
   more: More = More()
   partial: [u8] = ""      /// Which blocks did not run both ways, or in part ([Examining.one_way_words]),
-  apart: [u8] = ""        /// and a line for each of them ([Examining.Session.apart]).
+  apart: [u8] = ""        /// and a line for each of them ([Examining.half_lines]).
 }
 
 // What the ways of a check tell beside what is wrong (`Examining.Told`), in memory of the command.
@@ -309,7 +309,9 @@ positional fn reading(
   h.program.lines_known = LineBooks.of(&m)
   w.program.effort = asked.tries.effort
   Verdicts.hand_over(&m, &v, &h)
+  let steps = asked.tries.effort.test_steps
   if v.left == 0 {
+    say_halves(&m, &v, &round, ways[0] else .plain, steps)
     Sourcing.settle(&h.program)
     say(&m, &h.program, asked.json)
     Worldmaking.close(&w)
@@ -328,7 +330,8 @@ positional fn reading(
   Verdicts.learns(&m, &v, &h)
   holds_still = Verdicts.still_hold(&m, &v)
   add(&m, &round.more, told)
-  round.partial = Examining.one_way_words(&m.room, told, h.program.effort.test_steps)
+  Verdicts.take_halves(&m, &v, told.halves.used())
+  say_halves(&m, &v, &round, ways[0] else .plain, steps)
   for way in (ways[1..] else []) {
     if not holds_still or not has_begun or h.program.wrong != 0 { break }
     let found = stack(Examining.Told)
@@ -343,9 +346,8 @@ positional fn reading(
     }
     let _ = Examining.go(&s, &h, crew, &found, own, &m.system, way)
     add(&m, &round.more, found)
-    say_partial(&m, &round, told, found, way, h.program.effort.test_steps)
+    say_partial(&m, &round, told.halves.used(), found.halves.used(), way, steps)
   }
-  round.apart = m.room.copy(s.apart.used())
   Examining.end(&s, &h)
   let is_right = has_begun and h.program.wrong == 0
   // The declarations of worlds and nodes are held against the modules where those are right.
@@ -383,21 +385,26 @@ positional fn reading(
   return holds_still
 }
 
+// Says in [round] which blocks did not run both ways, or in part, in [way], the first one: those of the sources that
+// were checked and those that [v] knows of the others, so a source that is known does not read as one that ran whole.
+positional fn say_halves(m: &Shell.Shell, v: &Verdicts.Book, round: &Round, way: Examining.Way, steps: u32) {
+  let halves = Verdicts.all_halves(&m, &v)
+  round.partial = Examining.one_way_words(&m.room, halves, steps)
+  round.apart = Examining.half_lines(&m.room, halves, way)
+}
+
 // Puts behind [Round.partial] which blocks did not run both ways, or in part, in [way], where that is not what [first]
 // says of the first way. The interpreter gives up the same ones for all, and the code of a block takes more stack in one than in another.
 positional fn say_partial(
   m: &Shell.Shell,
   round: &Round,
-  first: Examining.Told,
-  found: Examining.Told,
+  first: [Examining.Half],
+  found: [Examining.Half],
   way: Examining.Way,
   steps: u32,
 ) {
-  var own = Examining.Told(stacked = found.stacked, halted = found.halted, parted = found.parted)
-  if own.stacked.count == first.stacked.count and own.stacked.at == first.stacked.at { own.stacked.count = 0 }
-  if own.halted.count == first.halted.count and own.halted.at == first.halted.at { own.halted.count = 0 }
-  if own.parted.count == first.parted.count and own.parted.at == first.parted.at { own.parted.count = 0 }
-  let words = Examining.one_way_words(&m.room, own, steps)
+  round.apart = m.room.joined([round.apart, Examining.half_lines(&m.room, found, way)])
+  let words = Examining.one_way_words(&m.room, Examining.not_said(&m.room, first, found), steps)
   if words == "" { return }
   let front: [u8] = if round.partial == "" then "" else ". "
   round.partial = m.room.joined([round.partial, front, Examining.name_of(way), ": ", words])
@@ -460,8 +467,9 @@ positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, to
     for k in 0..p.units.count {
       if v.units.get(k) != at { continue }
       let own = told.units[k] else Examining.Tally()
-      // What is kept says nothing of a block without its run as machine code, so the next check would not either, and
-      // the same holds for one that takes secrets and did not run twice.
+      // What is kept says nothing of a block that this processor lacks an instruction for, so the next check would not
+      // either, and the same holds for one that takes secrets and did not run twice. Those that did not run both ways
+      // are kept with it ([Verdicts.Book.halves]).
       if not Sourcing.is_sound(&p, k) or own.asks or own.untried or own.twice != own.hidden { is_right = false }
       made.hidden = sat(made.hidden + own.hidden)
       made.twice = sat(made.twice + own.twice)

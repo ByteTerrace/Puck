@@ -923,12 +923,7 @@ positional fn taken_place(w: &Work, b: &Readers.Reader) -> u64 {
 
 // The symbol of the table or cell that begins at the byte [at] of the constants, or [nowhere].
 positional fn table_at(w: &Work, at: u64) -> u32 {
-  var from: u64 = 0
-  var end: u64 = length(w.starts)
-  while from < end bound 64 {
-    let middle = from + (end - from) / 2
-    if (w.starts[middle] else nowhere) < at { from = middle + 1 } else { end = middle }
-  }
+  let from = Views.partition_point(items = w.starts, before = (start) { start < at })
   return if from < length(w.starts) and w.starts[from] == at then (w.tables[from] else nowhere) else nowhere
 }
 

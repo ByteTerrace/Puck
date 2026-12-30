@@ -9,10 +9,10 @@
 /// Functions are looked up by their symbols, so linking costs what the code has of bytes and places, and a sort of the
 /// functions.
 module Placing
+import Traces
 import Arenas
 import BuildCaches
 import CachedCode
-import Clocks
 import CodeKeys
 import Coding
 import Crews
@@ -73,8 +73,7 @@ export struct Linker {
   wide_at: Lists.List(u32)
   made: u32                      /// How many functions of the module were made, once or for both targets,
   cached: u32                    /// and how many the store had from another build.
-  clock: Clocks.Clock
-  spent: u64                     /// How much of the time of [clock] the code of functions took.
+  trace: Traces.Trace            /// Where the code of each function is told, if somebody asks. Set it before [link].
 }
 
 /// Opens [l] for code of [goal]. Returns `false` if the system gives no memory. What [link] adds to the names of a
@@ -204,12 +203,18 @@ positional fn ask(l: &Linker, m: &Pir.Module, name: u32, wide: bool, cache: &Bui
   // With its name, by which what is known of its steps is found. The name is no part of the key.
   let f = m.functions.get(what.row) else { return asked }
   l.see(&m)
+  let begun = Traces.begin(l.trace)
   let which = l.target_of(name, wide)
   l.scratch.reset(0)
   let passing = stack(Supplies.Supply)
   passing.open(&l.scratch.source)
   asked.key = l.room.copy(Kept.key_of(&l.keys, &m, l.names, f, l.goal, which, &passing))
   if asked.key != "" { asked.there = cache.find(asked.key) }
+  if asked.there != "" and not cache.verifies {
+    let text = Pir.text(of = &m, symbol = name)
+    let bytes = length(asked.there)
+    Traces.end(l.trace, begun, Traces.Piece(stage = .code, name = text, amount = bytes, is_kept = true))
+  }
   return asked
 }
 
@@ -259,11 +264,12 @@ positional fn piece(
     wrap(l.cached += 1)
     return l.keep(&m, asked.name, row, &made)
   }
-  let began = Clocks.now(l.clock)
   if asked.text == "" or not Kept.read(&passing, asked.text, &made) {
+    let begun = Traces.begin(l.trace)
     if not l.make(&m, asked, &made, &told) { return none }
+    let name = Pir.text(of = &m, symbol = asked.name)
+    Traces.end(l.trace, begun, Traces.Piece(stage = .code, name = name, amount = length(made.bytes)))
   }
-  wrap(l.spent += Clocks.now(l.clock) - began)
   if row != 0 { wrap(l.made += 1) }
   // Where a statement stands in its source is no part of the key, so code that says it is not kept. A store that is
   // verified compares what is put in ([BuildCaches.Cache.verifies]).
@@ -292,10 +298,7 @@ positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, 
   let texts = stack(Supplies.Supply)
   texts.open(&l.aside.source)
   l.see(&m)
-  let before = l.clock
-  let began = Clocks.now(before)
   Waves.make(l.crew, l.hands, &m, &l.keys.seen, l.names, l.goal, jobs.used(), &l.room, &by)
-  wrap(l.spent += Clocks.now(before) - began)
   // The texts lie where the next wave writes its own.
   for k in 0..jobs.count {
     let job = jobs.get(k) else { break }
@@ -328,10 +331,7 @@ positional fn together(l: &Linker, m: &Pir.Module, wave: &[Asked], cache: &Build
   }
   if jobs.count <= 1 { return }
   l.see(&m)
-  let before = l.clock
-  let began = Clocks.now(before)
   Waves.make(l.crew, l.hands, &m, &l.keys.seen, l.names, l.goal, jobs.used(), &l.room, &by)
-  wrap(l.spent += Clocks.now(before) - began)
   for k in 0..jobs.count {
     let job = jobs.get(k) else { break }
     let at = of.get(k) else { break }
@@ -351,7 +351,7 @@ struct Reached {
 }
 
 positional fn enter(room: &Supplies.Supply, of: &Lists.List(u32), symbol: u32, number: u32) {
-  while of.count <= symbol and not room.short bound nowhere { room.push(&of, 0) }
+  room.extend_zeroed(&of, u64(symbol) + 1)
   let _ = of.set(index = symbol, item = number)
 }
 

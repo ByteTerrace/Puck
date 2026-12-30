@@ -184,9 +184,8 @@ positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
 
 // The byte behind the line of [text] in which the byte [at] lies.
 positional fn line_end(text: [u8], at: u64) -> u64 {
-  var end = at
-  while end < length(text) and text[end] != '\n' bound Views.most { end += 1 }
-  return end
+  // Behind the end of [text] the part is empty, so the sum never saturates.
+  return sat(at + Texts.end_of_part(text[at..] else "", '\n'))
 }
 
 // What the comment says that begins at the byte [at] of [text], without the spaces behind it.
@@ -209,8 +208,7 @@ positional fn note_at(fm: &Formatter, i: u32) -> u64? {
 positional fn source_column(fm: &Formatter, i: u32, at: u64) -> u32 {
   let source = fm.tree.tokens.source
   let here = sat(u64(fm.tree.tokens.gap(i)) + at)
-  var first = here
-  while first > 0 and (source[first - 1] else 0) != '\n' bound Views.most { first -= 1 }
+  let first = Texts.line_start(source, here)
   return Utf8.count(bytes = source[first..here] else "")
 }
 

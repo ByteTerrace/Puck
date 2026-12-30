@@ -804,7 +804,9 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   for k in 0..done.count { c.room.push(&c.order, done.get(done.count - 1 - k) else first) }
   // The loops: the blocks from which a way back can be reached without its head.
   let loops_at = c.loops.count
-  let words = blocks / 64 + 1
+  // A word for each 64 of its blocks and none to spare: [bit] reads on into what follows, so it is asked about blocks
+  // of this function alone, or about [nowhere].
+  let words = BitWords.words_for(count = blocks)
   for latch in latches.used() {
     let head = &c.blocks.used()[latch.head] else { break }
     if head.loop == 0 {
@@ -855,19 +857,12 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     }
   }
   // Each loop behind those within it, which have fewer blocks.
-  let is_done: &[bool] = c.work.zeros(sat(c.loops.count - loops_at))
-  for _ in loops_at..c.loops.count {
-    var next: u32 = nowhere
-    for k in loops_at..c.loops.count {
-      let one = c.loops.get(k) else { break }
-      let had = is_done[k - loops_at] else true
-      if had { continue }
-      if next == nowhere or one.steps < (c.loops.get(next) else Loop()).steps { next = k }
-    }
-    if next == nowhere { break }
-    is_done[next - loops_at] = true else { break }
-    c.choose_end(next, loops_at)
-  }
+  let by_steps: &[u32] = c.work.zeros(sat(c.loops.count - loops_at))
+  for k in 0..length(by_steps) { by_steps[k] = u64(loops_at) + k }
+  c.work.sort(items = by_steps, less = (a, b) {
+    (c.loops.get(a) else Loop()).steps < (c.loops.get(b) else Loop()).steps
+  })
+  for next in by_steps { c.choose_end(next, loops_at) }
   c.work_arena.reset(mark)
   let loops = Spans.between(at = loops_at, end = c.loops.count)
   return Graph(first = first, order = all, loops = loops, cycle = own.cycle, lacks = lacks)

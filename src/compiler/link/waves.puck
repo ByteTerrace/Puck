@@ -4,6 +4,7 @@
 ///
 /// A wave costs what its functions cost, and one step of a counter for each.
 raw module Waves
+import Traces
 import Arenas
 import Coding
 import Crews
@@ -58,6 +59,7 @@ struct Shared {
   executable: bool
   wider: bool
   by: ptr
+  trace: Traces.Trace
   jobs: ptr
   count: u32
   next: u32
@@ -99,6 +101,7 @@ fn work(given: ptr) -> u32 {
     let name = Pir.text(of = &m, symbol = f.name)
     f.name = 0
     let which = Targets.Which(job.which) else { continue }
+    let begun = Traces.begin(s.trace)
     let made = stack(Linked.Fresh)
     // What fails here is made once more by the caller, which tells why.
     let told = stack(Texts.Writer(to = stack([u8; 16])))
@@ -106,6 +109,7 @@ fn work(given: ptr) -> u32 {
     let room = stack(Supplies.Supply)
     room.open(&hand.kept.source)
     job.text = Kept.written(&room, &made)
+    Traces.end(s.trace, begun, Traces.Piece(stage = .code, name = name, amount = length(made.bytes)))
   }
   return 0
 }
@@ -137,6 +141,7 @@ export positional fn make(
   s.executable = goal.executable
   s.wider = goal.wider
   s.by = address(by)
+  s.trace = crew.trace
   s.jobs = address(jobs)
   s.count = count
   let cores = stack(Lists.List(u64))

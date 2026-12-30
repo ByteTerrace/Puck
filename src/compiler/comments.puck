@@ -224,13 +224,7 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
   var at: u32 = 0
   while at <= length(path) bound nowhere {
     let rest = path[at..]
-    var end: u32 = wrap(at + wrap(u32(length(rest))))
-    for k in 0..length(rest) {
-      if rest[k] == '.' {
-        end = wrap(at + wrap(u32(k)))
-        break
-      }
-    }
+    let end = wrap(u32(at + Texts.end_of_part(rest, '.')))
     let part = path[at..end] else ""
     let is_first = at == 0
     if not is_first {
@@ -473,9 +467,8 @@ positional fn code_end(text: [u8]) -> u32? {
 
 // Whether the last name of [name] has an underscore inside, and [name] a small letter.
 positional fn is_code_name(name: [u8]) -> bool {
-  var last: u64 = 0
-  for k in 0..length(name) { if name[k] == '.' { last = k + 1 } }
-  let own = name[last..]
+  let from = if let at = Texts.last_position(name, '.') then at + 1 else 0
+  let own = name[from..]
   var has_line = false
   for k in 1..length(own) { if own[k] == '_' and k + 1 < length(own) { has_line = true } }
   return has_line and (own[0] else '_') != '_' and any(for b in name { b >= 'a' and b <= 'z' })

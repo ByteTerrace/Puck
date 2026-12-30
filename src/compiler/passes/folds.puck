@@ -13,6 +13,7 @@
 /// - A sum with a constant has that behind it, and a chain of these is one.
 /// - What is worked out in 128 bits, or divided in 64, is done in fewer where the numbers fit.
 module Folds
+import Bits
 import Evaluator
 import Kinds
 import Pir
@@ -1665,11 +1666,11 @@ export positional fn exact(op: Pir.Op, a: Pools.Range, b: Pools.Range) -> Pools.
   return any
 }
 
-// The least number of set bits alone that is no less than [n].
+// The least number of set bits alone that is no less than [n], and -1 for one below zero.
 positional fn ones(n: i128) -> i128 {
-  var all = n
-  for k in 0..7 { all = all | (all >> (1i128 << k)) }
-  return max(all, n)
+  let as_word: u128 = wrap(n)
+  let mask: u128 = Bits.low_mask(count = Bits.bit_length(x = as_word))
+  return wrap(mask)
 }
 
 // Between which numbers the step [row] of [kids] always gives one.

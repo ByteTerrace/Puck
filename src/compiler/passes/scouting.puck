@@ -17,6 +17,7 @@ import Pools
 import Spans
 import Supplies
 import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 // The most bytes of a buffer that is taken apart. A larger one is a row that is gone through by an index.
@@ -561,24 +562,10 @@ export positional fn takes_time(op: Pir.Op) -> bool {
 
 /// Which of [steps] is the first that is no step before [first].
 export positional fn first_change(steps: [Change], first: u32) -> u64 {
-  var low: u64 = 0
-  var high = length(steps)
-  while low < high bound 64 {
-    let mid = low + (high - low) / 2
-    let one = steps[mid] else { return length(steps) }
-    if one.step < first { low = mid + 1 } else { high = mid }
-  }
-  return low
+  return Views.partition_point(items = steps, before = (one) { one.step < first })
 }
 
 /// The same for writes to memory.
 export positional fn first_write(steps: [Write], first: u32) -> u64 {
-  var low: u64 = 0
-  var high = length(steps)
-  while low < high bound 64 {
-    let mid = low + (high - low) / 2
-    let one = steps[mid] else { return length(steps) }
-    if one.step < first { low = mid + 1 } else { high = mid }
-  }
-  return low
+  return Views.partition_point(items = steps, before = (one) { one.step < first })
 }

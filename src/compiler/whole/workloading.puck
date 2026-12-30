@@ -8,6 +8,7 @@ import Interpreter
 import Framing
 import Lists
 import Memory
+import Pcg32
 import Pir
 import PirText
 import Sha256
@@ -24,29 +25,8 @@ export const cases: u32 = 1000
 
 // ---- Numbers
 
-// The generator of the cases (O'Neill, PCG: A Family of Simple Fast Space-Efficient Statistically Good Algorithms for
-// Random Number Generation, 2014).
-struct Dice { state: u64 }
-
-positional fn roll(d: &Dice) -> u32 {
-  let was = d.state
-  d.state = wrap(wrap(was * 6364136223846793005) + 3)
-  let x: u32 = wrap(u32(((was >> 18) ^ was) >> 27))
-  let by = u32(was >> 59)
-  return (x >> by) | (x << ((32 - by) & 31))
-}
-
-positional fn seed(d: &Dice, name: [u8]) {
-  let digest = stack([u8; 32])
-  Sha256.hash(data = name, out = digest)
-  d.state = 0
-  let _ = roll(&d)
-  d.state = wrap(d.state + load(u64, digest))
-  let _ = roll(&d)
-}
-
 // Draws each number evenly within its range. Returns `false` where the facts of the block do not allow these.
-positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dice, to: &Domains.Input) {
+positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Pcg32.Stream, to: &Domains.Input) {
   Emptied.empty(&to.numbers, true)
   Emptied.empty(&to.runs, true)
   for one in i.items.used() {
@@ -65,9 +45,9 @@ positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dice, to: &Domai
   }
 }
 
-positional fn drawn(d: &Dice, one: Domains.Item) -> u256 {
+positional fn drawn(d: &Pcg32.Stream, one: Domains.Item) -> u256 {
   var n: u256 = 0
-  for _ in 0..5 { n = (n << 32) | roll(&d) }
+  for _ in 0..5 { n = (n << 32) | d.next() }
   let far = if one.span == greatest(u256) then n else n % max((one.span + 1), 1)
   return wrap(one.low + far)
 }
@@ -282,11 +262,13 @@ export positional fn gather(
   for one in ((asked.values.view(m.values.used()) else [])[0..asked.params.count] else []) {
     for _ in 0..one.type.lanes { r.push(&types, one.type) }
   }
-  let d = stack(Dice)
-  seed(&d, name)
+  // The stream 1 of PCG32, begun at the first eight bytes of the hash of the name.
+  let digest = stack([u8; 32])
+  Sha256.hash(data = name, out = digest)
+  let d = stack(Pcg32.stream(seed = load(u64, digest), id = 1))
   if seed != 0 {
     d.state = wrap(d.state + wrap(seed * 0x9E3779B97F4A7C15))
-    let _ = roll(&d)
+    let _ = d.next()
   }
   let now = stack(Domains.Input)
   let limit = sat(2 * most)
