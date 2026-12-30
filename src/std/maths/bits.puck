@@ -109,12 +109,14 @@ property(marks: u64) {
 // per tick.
 workload grid(marks: u64) { prefix_xor(marks = marks) }
 
-/// Returns a mask with the lowest [count] bits set (`0` when [count] is `0`; all bits set at `bits(T)`).
-export fn low_mask(count: u32 in 0..=bits(T)) -> T where T in unsigned {
-  return if count == 0 then 0 else greatest(T) >> T(bits(T) - count)
+/// Returns a mask with the lowest [count] bits set (`0` when [count] is `0`; all bits set at `bits(T)`). A signed type
+/// holds no mask with its sign bit set: there [count] is less than `bits(T)`, and the mask is not below zero.
+export fn low_mask(count: u32 in 0..=bits(T)) -> T in 0.. where T in integer where count <= popcount(greatest(T)) {
+  return if count == 0 then 0 else greatest(T) >> T(popcount(greatest(T)) - count)
 }
 
 property(count: u32 in 0..=bits(T)) {
+  if count > popcount(greatest(T)) { return true }
   let mask: T = low_mask(count = count)
   popcount(mask) == count and mask & wrap(mask + 1) == 0
 }
@@ -122,8 +124,11 @@ property(count: u32 in 0..=bits(T)) {
 // Check the empty and full masks.
 identity() {
   low_mask(count = 0) => 0
-  low_mask(count = bits(T)) => greatest(T)
+  low_mask(count = popcount(greatest(T))) => greatest(T)
 }
+
+// The masks of a signed type, whose longest has every bit but that of the sign.
+example { low_mask(count = 127) == greatest(i128) and low_mask(count = 7) == greatest(i8) }
 
 // Gallery model, not recorded: a game search masks the first [count] of the 64 cells of a grid.
 workload grid(count: u32 in 0..=word) {
@@ -167,10 +172,13 @@ property(from: u32 in 0..=64, end: u32 in 0..=64, nth: u32 in 0..64) {
   ((mask_between(from, end) >> nth) & 1 != 0) == (nth >= from and nth < end)
 }
 
-/// Returns the minimum number of bits needed to represent [x] (`0` for `0`; `4` for `8..=15`).
-export fn bit_length(x: T) -> u32 in 0..=bits(T) where T in unsigned { return bits(T) - lzcnt(x) }
+/// Returns the minimum number of bits needed to represent [x] (`0` for `0`; `4` for `8..=15`). A signed [x] is not
+/// below zero, and then needs fewer than all the bits of its type.
+export fn bit_length(x: T in 0..) -> u32 in 0..=bits(T) where T in integer where result <= popcount(greatest(T)) {
+  return bits(T) - lzcnt(x)
+}
 
-property(x: T) {
+property(x: T in 0..) {
   let n = bit_length(x = x)
   x <= low_mask(count = n)
   n == 0 or x > low_mask(count = n - 1)
@@ -180,9 +188,12 @@ property(x: T) {
 identity() { bit_length(x = T(0)) => 0 }
 
 property(count: u32 in 0..=bits(T)) {
+  if count > popcount(greatest(T)) { return true }
   let mask: T = low_mask(count = count)
   bit_length(x = mask) == count
 }
+
+example { bit_length(x = greatest(i128)) == 127 and bit_length(x = greatest(u128)) == 128 }
 
 /// Isolates the lowest set bit of [x], or returns `0` if [x] is `0`.
 export fn lowest_bit(x: T) -> T in 0..=x where T in unsigned { return x & wrap(0 - x) }
