@@ -170,6 +170,12 @@ export const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Run WebAssembly code on this machine.",
 )
+export const opt_card: CommandLines.Option = CommandLines.Option(
+  name = "--card",
+  value = "software",
+  kind = .choice,
+  says = "Draw on the processors into memory, with no window, in place of the graphics card.",
+)
 export const opt_platform_web_check: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "web",
@@ -796,7 +802,7 @@ export positional fn with_command(
       options = [
         opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_web_run, opt_isa, opt_data,
         opt_text, opt_network, opt_find, opt_split_screen, opt_record, opt_verify_replay, opt_replay, opt_export,
-        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins
+        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_card
       ],
       notes = [noted(opt_isa, upper_on_web)],
     ))
@@ -1285,6 +1291,13 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_devices, opt_ticks) }
       if Os.system == "web" { return refused("a page does not take", opt_devices.name) }
     }
+    // The card on the processors is drawn with in frames, by a node of this system whose window it takes away.
+    if CommandLines.given(&parsed, opt_card) {
+      for o in stack([opt_headless, opt_ticks, opt_devices, opt_platform_web_run]) {
+        if CommandLines.given(&parsed, o) { return conflict(opt_card, o) }
+      }
+      if Os.system == "web" { return refused("a page does not take", opt_card.name) }
+    }
   }
   if name == verb_states and CommandLines.given(&parsed, opt_one) and (CommandLines.given(&parsed, opt_keep) or n > 0) {
     return refused("omit world names and --keep with", opt_one.name)
@@ -1623,6 +1636,12 @@ example {
   not accepts("run", ["a", "--devices", "none", "--headless"])
   not accepts("run", ["a", "--devices", "pipe", "--ticks", "2"])
   not accepts("run", ["a", "--no-gamepads"])
+  accepts("run", ["a", "--card", "software"]) == (Os.system != "web")
+  accepts("run", ["a", "--card", "software", "--frames", "2"]) == (Os.system != "web")
+  not accepts("run", ["a", "--card", "vulkan"])
+  not accepts("run", ["a", "--card", "software", "--headless"])
+  not accepts("run", ["a", "--card", "software", "--ticks", "2"])
+  not accepts("run", ["a", "--card", "software", "--platform", "web"])
   accepts("run", ["a", "--data", "level="])
   not accepts("run", ["a", "--export", "level="])
   not accepts("run", ["a", "--data", "level=a", "--text", "level=b"])

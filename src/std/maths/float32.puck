@@ -1,0 +1,238 @@
+/// The functions of a shader on one `float32`, for code that draws on a processor (`spec/pir.md` §3, the `shade`
+/// steps): a card has them as instructions, and a processor has none but the square root. The stages of a frame program
+/// call them for those steps. Angles are in radians, as the steps have them. [Angles] takes turns, and its `float32`
+/// functions are those steps behind a multiplication, so they run on a card alone: source that draws says turns, and
+/// what it becomes on a processor comes here.
+///
+/// They are for presentation. Each is within a few of the last bits of the exact result where the numbers are of the
+/// size that a picture has, and none is the same in its last bits as a card. No simulation can call them: a `float32`
+/// is no state. The sine, the cosine and the angle are those of [Angles] in fixed point.
+///
+/// A processor has no step from a `float32` to a whole number here, so [floor_i32] and its neighbours take the bits
+/// apart (`raw`).
+module Float32
+import Angles
+
+const pi: float32 = 3.14159265
+const half_pi: float32 = 1.57079633
+const ln2: float32 = 0.693147181
+const ln2_high: float32 = 0.693145752
+const ln2_low: float32 = 0.00000142860677
+const one_over_ln2: float32 = 1.44269504
+// 1 over a turn in radians, with 64 bits behind the point.
+const turns_per_radian: u64 = 0x28BE60DB9391054A
+// 2 to the power -30, and the radians of as much of a turn.
+const step: float32 = 0.000000000931322574615478515625
+const radians_per_step: float32 = 0.0000000058516723170686385
+
+// The whole number toward zero from [x], held to the ends of `i32`. What is no number gives the least.
+positional fn truncated(x: float32) -> i32 {
+  let bits = raw(x)
+  let power = (bits >> 23) & 255
+  let is_negative = bits >> 31 != 0
+  if power < 127 { return 0 }
+  if power >= 158 {
+    return if is_negative or (power == 255 and bits & 0x7FFFFF != 0) then least(i32) else greatest(i32)
+  }
+  let digits: u32 = (bits & 0x7FFFFF) | 0x800000
+  let size: u32 = if power >= 150 then digits << min(power - 150, 7) else digits >> min(150 - power, 23)
+  let whole = i32(size & 0x7FFFFFFF)
+  return if is_negative then -whole else whole
+}
+
+/// Returns the whole number below [x], held to the ends of `i32`. What is no number gives the least.
+export positional fn floor_i32(x: float32) -> i32 {
+  let toward_zero = truncated(x)
+  if float32(toward_zero) > x { return toward_zero - 1 else least(i32) }
+  return toward_zero
+}
+
+/// Returns the whole number below [x], held to the ends of `u32`. What is no number gives 0.
+export positional fn floor_u32(x: float32) -> u32 {
+  let bits = raw(x)
+  let power = (bits >> 23) & 255
+  if bits >> 31 != 0 or power < 127 or (power == 255 and bits & 0x7FFFFF != 0) { return 0 }
+  if power >= 159 { return greatest(u32) }
+  let digits: u32 = (bits & 0x7FFFFF) | 0x800000
+  return if power >= 150 then wrap(digits << min(power - 150, 8)) else digits >> min(150 - power, 23)
+}
+
+/// Returns the whole number nearest to [x], the even one from the middle, as `round` and a card have it, held to the
+/// ends of `i32`. What is no number gives the least.
+export positional fn nearest_i32(x: float32) -> i32 {
+  let low = floor_i32(x)
+  let rest = x - float32(low)
+  if rest > 0.5 or (rest == 0.5 and low & 1 != 0) { return low + 1 else greatest(i32) }
+  return low
+}
+
+/// Returns the whole number nearest to [x], the even one from the middle, held to the ends of `u32`.
+export positional fn nearest_u32(x: float32) -> u32 {
+  let low = floor_u32(x)
+  let rest = x - float32(low)
+  if rest > 0.5 or (rest == 0.5 and low & 1 != 0) { return low + 1 else greatest(u32) }
+  return low
+}
+
+/// Returns the whole number below [x] as a `float32`. From 2 to the 23 on, every `float32` is whole.
+export positional fn floor(x: float32) -> float32 {
+  if not (abs(x) < 8388608.0) { return x }
+  return float32(floor_i32(x))
+}
+
+/// Returns what [x] lies above the whole number below it, from 0 up to but not 1.
+export positional fn fract(x: float32) -> float32 {
+  let rest = x - floor(x)
+  // A small number below zero gives 1 by rounding, which is none of them.
+  return if rest >= 1.0 then 0.99999994 else rest
+}
+
+// The part of a turn that lies beyond whole turns in the angle of [x], without its sign, for an [x] that is finite.
+positional fn part_of_turn(x: float32) -> unit64 {
+  let bits = raw(x) & 0x7FFFFFFF
+  let power = bits >> 23
+  let digits = (bits & 0x7FFFFF) | 0x800000
+  // [x] is `digits * 2^(power - 150)`, and a unit of the result is 2^-62 turns.
+  let product = u128(digits) * u128(turns_per_radian)
+  let moved: u128 = if power >= 152 then wrap(product << min(power - 152, 127)) else product >> min(152 - power, 127)
+  return unit_from_raw(wrap(i64(moved & 0x3FFFFFFFFFFFFFFF)))
+}
+
+// A sine or a cosine of [Angles] as a `float32`.
+positional fn from_unit(u: unit64) -> float32 { return float32(wrap(i32(raw(u) >> 32))) * step }
+
+/// Returns the sine of the angle [x], or 0 for what is no finite number.
+export positional fn sin(x: float32) -> float32 {
+  let bits = raw(x) & 0x7FFFFFFF
+  if bits >= 0x7F800000 { return 0.0 }
+  // Below 2^-12 the sine is the angle in every bit that a `float32` has.
+  if bits < 0x39800000 { return x }
+  let s = from_unit(Angles.sincos(turns = part_of_turn(x)).x)
+  return if x < 0.0 then -s else s
+}
+
+/// Returns the cosine of the angle [x], or 0 for what is no finite number.
+export positional fn cos(x: float32) -> float32 {
+  if raw(x) & 0x7FFFFFFF >= 0x7F800000 { return 0.0 }
+  return from_unit(Angles.sincos(turns = part_of_turn(x)).y)
+}
+
+// 2 to the power [n].
+positional fn power_of_two(n: i32 in -126..=127) -> float32 { return float32_from_raw(u32(n + 127) << 23) }
+
+/// Returns e to the power [x]: 0 far below zero, and infinity far above.
+export positional fn exp(x: float32) -> float32 {
+  if not (x > -87.0) { return if x <= -87.0 then 0.0 else x }
+  if x > 88.7 { return float32_from_raw(0x7F800000) }
+  let halvings = nearest_i32(x * one_over_ln2)
+  let n = float32(halvings)
+  let r = x - n * ln2_high - n * ln2_low
+  let series = 1.0
+      + r * (1.0 + r * (0.5 + r * (0.166666667 + r * (0.0416664903 + r * (0.00833336498 + r * 0.00139304785)))))
+  // In two steps, since 2 to the 128 is no `float32` though the result can be one.
+  let first = clamp(halvings, -126, 127)
+  let second = clamp(halvings - first, -126, 127)
+  return series * power_of_two(first) * power_of_two(second)
+}
+
+// The natural logarithm of [x], which is above zero and no infinity.
+positional fn ln(x: float32) -> float32 {
+  var bits = raw(x)
+  var power: i32 = 0
+  // One that is too small for a whole first bit gets it by 2 to the 23.
+  if bits < 0x00800000 {
+    bits = raw(x * 8388608.0)
+    power = -23
+  }
+  // The digits from the root of a half up to that of two.
+  let moved = wrap(bits + (0x3F800000 - 0x3F3504F3))
+  power += i32(moved >> 23) - 127
+  let m = float32_from_raw((moved & 0x7FFFFF) + 0x3F3504F3)
+  let t = (m - 1.0) / (m + 1.0)
+  let s = t * t
+  let series = 2.0 * t * (1.0 + s * (0.333333333 + s * (0.2 + s * (0.142857143 + s * 0.111111111))))
+  let n = float32(power)
+  return n * ln2_high + (series + n * ln2_low)
+}
+
+/// Returns [x] to the power [y], for an [x] that is not below zero: 0 to a power above zero is 0, and any number to the
+/// power 0 is 1.
+export positional fn pow(x: float32, y: float32) -> float32 {
+  if y == 0.0 { return 1.0 }
+  if not (x > 0.0) { return if y > 0.0 then 0.0 else float32_from_raw(0x7F800000) }
+  if raw(x) >= 0x7F800000 { return if y > 0.0 then x else 0.0 }
+  return exp(y * ln(x))
+}
+
+// The 24 first bits of [v] as a whole number whose bit 62 is the first bit of a number of the power [top].
+positional fn leg(v: float32, top: u32) -> fixed64 {
+  let bits = raw(v) & 0x7FFFFFFF
+  let power = bits >> 23
+  // A number that is too small for a whole first bit has the power of the smallest that is not.
+  let digits = if power == 0 then bits & 0x7FFFFF else (bits & 0x7FFFFF) | 0x800000
+  let whole = wrap(i64((u64(digits) << 39) >> min(sat(top - max(power, 1)), 63)))
+  return from_raw(if raw(v) >> 31 != 0 then wrap(-whole) else whole)
+}
+
+/// Returns the angle of the point ([x], [y]) from the positive x axis, from minus pi to pi, and 0 at the origin and for
+/// what is no number.
+export positional fn atan2(y: float32, x: float32) -> float32 {
+  let far = max(abs(x), abs(y))
+  if not (far > 0.0) or x != x or y != y { return 0.0 }
+  // Only the direction counts, so both are scaled by what gives the longer one all the bits of a `fixed64`.
+  let top = max(raw(far) >> 23, 1)
+  let turns = Angles.from_vector(v = (leg(x, top), leg(y, top))) else { return 0.0 }
+  var steps = wrap(i32(raw(turns) >> 32))
+  if steps > 0x20000000 { steps = wrap(steps - 0x40000000) }
+  return float32(steps) * radians_per_step
+}
+
+/// Returns 0 where [x] is at most [from], 1 where it is at least [to], and a smooth step between them.
+export positional fn smoothstep(from: float32, to: float32, x: float32) -> float32 {
+  let t = min(max((x - from) / (to - from), 0.0), 1.0)
+  return t * t * (3.0 - 2.0 * t)
+}
+
+// Whether [a] is within [by] of [b].
+positional fn near(a: float32, b: float32, by: float32) -> bool { return abs(a - b) <= by }
+
+example {
+  floor_i32(2.5) == 2 and floor_i32(-2.5) == -3 and floor_i32(-0.25) == -1 and floor_i32(0.99) == 0
+  floor_i32(7.0) == 7 and floor_i32(-7.0) == -7 and floor_i32(16777216.0) == 16777216
+  floor_i32(3000000000.0) == greatest(i32) and floor_i32(-3000000000.0) == least(i32)
+  floor_i32(float32_from_raw(0x7FC00000)) == least(i32)
+  floor_u32(2.5) == 2 and floor_u32(-2.5) == 0 and floor_u32(4000000000.0) == 4000000000
+  floor_u32(5000000000.0) == greatest(u32) and floor_u32(float32_from_raw(0x7FC00000)) == 0
+  nearest_i32(2.5) == 2 and nearest_i32(3.5) == 4 and nearest_i32(-2.5) == -2 and nearest_i32(-3.5) == -4
+  nearest_i32(2.4) == 2 and nearest_i32(2.6) == 3 and nearest_i32(3000000000.0) == greatest(i32)
+  nearest_u32(0.5) == 0 and nearest_u32(1.5) == 2 and nearest_u32(5000000000.0) == greatest(u32)
+  floor(-0.5) == -1.0 and floor(123456789000.0) == 123456789000.0
+  fract(2.75) == 0.75 and fract(-0.25) == 0.75 and fract(5.0) == 0.0
+  fract(-0.00000001) < 1.0
+}
+
+example {
+  near(sin(0.0), 0.0, 0.000001) and near(sin(half_pi), 1.0, 0.000001) and near(sin(pi), 0.0, 0.000001)
+  near(sin(0.5), 0.479425539, 0.000001) and near(sin(-2.0), -0.909297427, 0.000001)
+  near(sin(100.0), -0.506365641, 0.00001)
+  // A large angle is reduced by more bits of a turn than it has itself, and one near zero is its own sine.
+  near(sin(100000.0), 0.0357487980, 0.000001) and sin(0.00001) == 0.00001 and sin(-0.00001) == -0.00001
+  sin(float32_from_raw(0x7F800000)) == 0.0 and cos(float32_from_raw(0x7FC00000)) == 0.0
+  near(cos(0.0), 1.0, 0.000001) and near(cos(pi), -1.0, 0.000001) and near(cos(1.0), 0.540302306, 0.000001)
+  near(cos(-4.0), -0.653643621, 0.000001)
+  near(exp(0.0), 1.0, 0.000001) and near(exp(1.0), 2.71828183, 0.000001) and near(exp(-1.0), 0.367879441, 0.0000001)
+  near(exp(10.0), 22026.4658, 0.01) and exp(-200.0) == 0.0 and raw(exp(200.0)) == 0x7F800000
+  near(pow(2.0, 10.0), 1024.0, 0.01) and near(pow(9.0, 0.5), 3.0, 0.00001) and near(pow(0.5, 2.0), 0.25, 0.000001)
+  pow(0.0, 2.0) == 0.0 and pow(5.0, 0.0) == 1.0 and near(pow(10.0, -2.0), 0.01, 0.0000001)
+  near(pow(0.2, 2.2), 0.0289911763, 0.000001)
+  near(atan2(1.0, 1.0), 0.785398163, 0.00002) and near(atan2(1.0, 0.0), half_pi, 0.00002)
+  near(atan2(0.0, -1.0), pi, 0.00002) and near(atan2(-1.0, -1.0), -2.35619449, 0.00002)
+  near(atan2(-0.5, 2.0), -0.244978663, 0.00002) and atan2(0.0, 0.0) == 0.0
+  // Only the direction counts, at every size.
+  // Both of these are too small for a whole first bit, and the two after them near the largest.
+  let small = float32_from_raw(0x00000400)
+  near(atan2(small, small), 0.785398163, 0.00002)
+  near(atan2(30000000000000000000000000000000000000.0, -30000000000000000000000000000000000000.0), 2.35619449, 0.00002)
+  smoothstep(0.0, 1.0, -1.0) == 0.0 and smoothstep(0.0, 1.0, 2.0) == 1.0 and smoothstep(0.0, 2.0, 1.0) == 0.5
+  near(smoothstep(1.0, 0.0, 0.25), 0.84375, 0.000001)
+}

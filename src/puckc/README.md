@@ -456,6 +456,15 @@ builds, restarts and momentarily empty files.
 `--export <name=file>` writes at the end what a world [exports](../../spec/lang.md#ports) as `name` into a file, without the
 zeros behind it.
 
+`--card software` has the node draw with [SoftwareCard](../gpu/software/card.puck), the card that draws on the
+processors, in the place of `VulkanCard()`. No window opens: the node gets [Offscreen](../os/offscreen.puck) in the
+place of that of the system, and the picture stays in memory, 1280 by 720. With `--frames n` it draws n frames with no
+wait between them and tells what each pass took, in the table that it prints for any card. When the run ends, the last
+frame is stored as a file of the kind PPM, and a line of the log that begins with `picture:` names it. A frame program
+that the launcher cannot map is refused (`FRM10`) and not drawn. The option is refused beside `--headless`, `--ticks`,
+`--devices` and `--platform web`, and where the node of the run is made already or has no `VulkanCard()`: no other card
+takes its place.
+
 `--network` lets the world in the window, or with `--headless` the one that would be in it, send and get
 [datagrams](../../spec/input.md#9-datagrams-between-machines) over UDP. Without it a world can ask for that and gets
 nothing. `puckc page --serve --network` does the same for pages. `--find mate.local` looks this machine up before the

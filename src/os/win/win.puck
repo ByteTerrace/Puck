@@ -1152,6 +1152,9 @@ fn forget_display(host: Host, s: &Block) {
   s.adapter = 0
 }
 
+// A window is drawn by a card of the system.
+export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool { return false }
+
 // Estimates the last refresh start from D3DKMTGetScanLine, treating vblank as elapsed time 0 (<=0.5 ms error). DWM
 // timing is unused: it is desktop-wide and can describe the wrong monitor, and on a 60 Hz display its count ran at
 // 63.75 Hz with times 9 ms off.

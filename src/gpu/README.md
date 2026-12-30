@@ -6,6 +6,13 @@ the one that it has: [VulkanCard](vulkan/card.puck) on Windows and Linux, and [W
 is read and which bytes a pass gets. Under Vulkan this side keeps the swapchains, the pace, the barriers and what a frame
 still uses, and a browser keeps these from a page.
 
+[SoftwareCard](software/card.puck) draws on the processors, for a machine with no card that a node knows, and where
+`puckc run --card software` asks for it. The stages of its frame programs are machine code
+([frame programs](../../spec/frame.md#4-the-frame-program)), which the launcher maps as it maps the code of a world.
+It draws into the `gpu` pool of the node, which [Cards](cards.puck) hands over with `lend`, and puts each band of the
+picture where `Os.frame_buffer` says. Where the system names no such place, the picture stays with the card, and the
+last one is stored as a file when it closes.
+
 The rest is about Vulkan. Its [bindings](vulkan/vulkan.puck) come from [engine.txt](../../tools/bindings/vulkan/engine.txt)
 and the matching SDK registry. Change the list and run
 [puck-vulkan](../../tools/bindings/vulkan/vulkan.puck) in the checkout.
