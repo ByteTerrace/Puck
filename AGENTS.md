@@ -81,7 +81,8 @@ Keep plans and diaries out of the repository.
 ## Building, measuring, landing
 Before editing, open the [skill file](.claude/skills/puck-vnext/SKILL.md).
 Use only its [Tests](.claude/skills/puck-vnext/SKILL.md#tests) section to choose what to run.
-Tools are commands of `puckc`. Mend it where it is slow or wrong; do not script around it.
+Tools are commands of `puckc`. Where it is slow or wrong, that is a find: report it, use what works until it is mended,
+and leave no script beside it unsaid.
 Tests stand beside the code. Each unrelated fault gets its own commit with a case.
 Timings come from the Steam Deck (Zen 2) and the Steam Machine (Zen 4), on one
 [named core](src/puckc/README.md#the-machines-that-measure), not from a busy machine or a development PC.
