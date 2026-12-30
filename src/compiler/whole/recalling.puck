@@ -3,11 +3,11 @@
 /// so that nothing has to be said again.
 ///
 /// What a result hangs on is the stamp of its module and what its proof and its checks read of the function: its text,
-/// and all that they are handed of it. The stamp is the text of the module without the bodies of its functions, what
+/// and all that they are handed of it. The stamp is the tokens of the module without the bodies of its functions, what
 /// the summaries say of them, and the stamps of the modules that it imports. So a change in a body proves and checks
-/// that function again, and one in a declaration all of its module and of those that import it. A module that ran code
-/// to make a constant, and a function whose result a type can take, keep their bodies in the stamp, since declarations
-/// hang on them.
+/// that function again, one in a declaration all of its module and of those that import it, and one in a comment
+/// outside of the functions none. A module that ran code to make a constant, and a function whose result a type can
+/// take, keep their bodies in the stamp, since declarations hang on them.
 ///
 /// A text does not say what a function is: the stages of two passes, a function and the one that answers for it, the
 /// functions that the elements of one table choose and a `tick` beside the script that it was written from can each
@@ -22,10 +22,12 @@
 /// It costs for each function a walk of its code, and for each type and constant that it reaches one digest in its
 /// module.
 module Recalling
+import Arenas
 import BuildCaches
 import Core
 import Crews
 import Exacts
+import Grammar
 import Growable
 import Lists
 import Maps
@@ -34,6 +36,7 @@ import Proven
 import Sha256
 import Spans
 import Subjects
+import Supplies
 import Types
 import Views
 import Writing
@@ -85,24 +88,17 @@ export positional fn stamp(
   c.s.kept.push_all(&all, compiler)
   c.s.kept.push_all(&all, imported)
   c.s.kept.push_all(&all, ran_imports)
-  // The text of the module, around the bodies that nothing outside of them hangs on.
-  let text = stack(Lists.List(u8))
-  let source = c.s.tree.tokens.source
-  let whole = c.s.tree.span(node)
-  var at = whole.start
+  // The tokens of the module, around the bodies that nothing outside of them hangs on.
+  let bodies = stack(Lists.List(u32))
   if not ran_code {
     for f in c.s.m.functions.used() {
       if f.node == nowhere or f.role != .plain or f.formula != 0 or f.marks & .imported != .none { continue }
       let block = c.s.child(f.node, .Block)
-      if block == nowhere { continue }
-      let body = c.s.tree.span(block)
-      // They stand in the order of the source; one that does not is left in the text.
-      if body.start < at or body.end > whole.end { continue }
-      c.s.kept.push_all(&text, source[at..body.start] else "")
-      at = body.end
+      if block != nowhere { c.s.kept.push(&bodies, block) }
     }
   }
-  c.s.kept.push_all(&text, source[at..whole.end] else "")
+  let text = stack(Lists.List(u8))
+  put_tokens(&text, &c.s.kept, &c.s.tree, node, bodies.used())
   digest(&c, &all, text.used())
   // What the summaries say of each function, which proofs and checks of its callers know of a call.
   let said = stack(Lists.List(u8))
@@ -125,13 +121,90 @@ export positional fn stamp(
   return made.used()
 }
 
-/// The digest of the whole text of the module that [c] has read, whose node is [node], and of [imported], this for each
+// Puts behind [to] what the parser reads of the tokens of the node [node] of [tree], but for those of the nodes
+// [without], which stand in the order of the source. Of each token that is its text, whether it touches the one before
+// it, as the two parts of `+=` do, and where it begins a line how deep it stands. A comment, a blank line and the blanks
+// in front of a comment are none of these, so no result falls for them: none that is kept says a place or a piece of the
+// text, since only what nothing was told of is kept.
+positional fn put_tokens(to: &Lists.List(u8), room: &Supplies.Supply, tree: &Grammar.Tree, node: u32, without: [u32]) {
+  let whole = tree.node(node)
+  var at = whole.first
+  var next: u32 = 0
+  while at < whole.end bound greatest(u32) {
+    if next < length(without) {
+      let left_out = tree.node(without[next] else 0)
+      // One that does not stand behind those before it stays in.
+      if left_out.first < at or left_out.end > whole.end {
+        next = sat(next + 1)
+        continue
+      }
+      if left_out.first == at and left_out.end > at {
+        at = left_out.end
+        next = sat(next + 1)
+        continue
+      }
+    }
+    let is_front = at == 0 or tree.tokens.begins_line(at)
+    let how: u32 = if is_front then 2 + 4 * min(tree.tokens.column(at), 1 << 24)
+        else if tree.tokens.token(at).start == tree.tokens.gap(at) then 0
+        else 1
+    let text = tree.tokens.text(at)
+    room.push_bytes(&to, how)
+    room.push_bytes(&to, u32(min(length(text), greatest(u32))))
+    room.push_all(&to, text)
+    at = sat(at + 1)
+  }
+}
+
+// What [stamp] has of the text of the module [source], with its bodies left out, or in with [keeps] as for a module
+// whose constants took code. Nothing where [source] does not read.
+positional fn tokens_of(source: [u8], keeps: bool, room: &Supplies.Supply) -> [u8] {
+  let parsed = stack(Grammar.Parsed)
+  if not Grammar.read(source = source, to = &parsed, from = &room.from) { return "" }
+  var module: u32 = 0
+  let bodies = stack(Lists.List(u32))
+  for id in 1..max(u32(min(length(parsed.tree.kinds), greatest(u32))), 1) {
+    if parsed.tree.kind(id) == .Module { module = id }
+    if keeps or parsed.tree.kind(id) != .Function { continue }
+    let block = parsed.tree.child(id, .Block)
+    if block != Grammar.nowhere { room.push(&bodies, block) }
+  }
+  let to = stack(Lists.List(u8))
+  put_tokens(&to, &room, &parsed.tree, module, bodies.used())
+  return to.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let first = tokens_of("module A\nconst n: u32 = 1\nfn a() -> u32 { return n }\n", false, &room)
+  first != ""
+  // Comments, blank lines and blanks in front of a comment say nothing, between declarations or in a body.
+  let commented = "// New.\nmodule  A\n\nconst n: u32 = 1   // One.\n// More.\nfn a() -> u32 {\n  // In.\n  return n\n}\n"
+  tokens_of(commented, false, &room) == first
+  // A head does, and so does a constant.
+  tokens_of("module A\nconst n: u32 = 1\nfn a() -> u64 { return n }\n", false, &room) != first
+  tokens_of("module A\nconst n: u32 = 2\nfn a() -> u32 { return n }\n", false, &room) != first
+  // A body does where it is left in, and only there.
+  let other = "module A\nconst n: u32 = 1\nfn a() -> u32 { return n + 1 }\n"
+  tokens_of(other, false, &room) == first
+  let kept = tokens_of("module A\nconst n: u32 = 1\nfn a() -> u32 { return n }\n", true, &room)
+  tokens_of(other, true, &room) != kept
+  // How deep a line stands and whether two tokens touch can say how they are read.
+  tokens_of("module A\n  const n: u32 = 1\nfn a() -> u32 { return n }\n", false, &room) != first
+  tokens_of("module A\nconst n: u32 = - 1", false, &room) != tokens_of("module A\nconst n: u32 = -1", false, &room)
+}
+
+/// The digest of all tokens of the module that [c] has read, whose node is [node], and of [imported], this for each
 /// module that it imports.
 export positional fn whole(c: &Writing.Writer, node: u32, imported: [u8]) -> [u8] {
-  let span = c.s.tree.span(node)
+  let text = stack(Lists.List(u8))
+  put_tokens(&text, &c.s.kept, &c.s.tree, node, [])
   let all = stack(Lists.List(u8))
   c.s.kept.push_all(&all, imported)
-  digest(&c, &all, c.s.tree.tokens.source[span.start..span.end] else "")
+  digest(&c, &all, text.used())
   return hashed(&c, all.used())
 }
 
