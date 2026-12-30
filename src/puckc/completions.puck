@@ -1147,7 +1147,7 @@ positional fn visible(d: &OpenTexts.Desk, p: &Place, tree: &Grammar.Tree, to: &L
     if not is_seen { continue }
     let first: u32 = if is_let then 1 else 0
     for nth in 0..8 {
-      let at = tree.own_token_of(id = node, kind = .Name, nth = nth) else { break }
+      let at = bound_at(&tree, node, nth) else { break }
       let name = tree.tokens.text(at)
       if nth < first and kind != .Bindings { continue }
       if is_reserved(name) or name == filler or name == "_" { continue }
@@ -1156,6 +1156,34 @@ positional fn visible(d: &OpenTexts.Desk, p: &Place, tree: &Grammar.Tree, to: &L
       if kind == .Parameter { break }
     }
   }
+}
+
+// The token of the name number [nth], from 0, that the node [node] declares, or none. Where a `let` takes several
+// values apart, each of their names is a node of its own inside the bindings, so those count all the names they hold.
+positional fn bound_at(tree: &Grammar.Tree, node: u32, nth: u32) -> u32? {
+  if tree.kind(node) != .Bindings { return tree.own_token_of(id = node, kind = .Name, nth = nth) }
+  let whole = tree.node(node)
+  var left = nth
+  for k in whole.first..max(whole.first, whole.end) {
+    if (tree.tokens.kinds[k] else .End) != .Name { continue }
+    if left == 0 { return k }
+    sat(left -= 1)
+  }
+  return none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let t = stack(Grammar.Parsed)
+  let source = "module M\nfn f() {\n  let (left, right) = (1, 2)\n}"
+  if not Grammar.read(source = source, to = &t, from = &arena.source) or t.book.mistakes.count != 0 { return false }
+  let split = first(for n in 1..t.tree.node(0).next where t.tree.kind(n) == .Bindings { n }) else { return false }
+  let left = bound_at(&t.tree, split, 0) else { return false }
+  let right = bound_at(&t.tree, split, 1) else { return false }
+  t.tree.tokens.text(left) == "left"
+  t.tree.tokens.text(right) == "right"
+  bound_at(&t.tree, split, 2) == none
 }
 
 // Puts the variables and parameters that are there at the cursor, or with [only_types] the types alone that the item
