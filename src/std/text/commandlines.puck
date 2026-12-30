@@ -361,11 +361,11 @@ fn says_digits() -> bool {
   let command = stack(Command(options = [
       Option(name = "-a", value = "<h>", kind = .hex, high = 4),
       Option(name = "-b", value = "<h>", kind = .hex),
-      Option(name = "-c", value = "<h>", kind = .hex, low = 3)
+      Option(name = "-c", value = "<h>", kind = .hex, low = 2)
     ]))
   let to = stack(Parsed)
   let why = stack(Problem)
-  if parse(command, [], ["-a", "f", "-b", "0123456789abcdef", "-c", "abc"], &to, &why) != .read { return false }
+  if parse(command, [], ["-a", "f", "-b", "0123456789abcdef", "-c", "ab"], &to, &why) != .read { return false }
   let first = stack(Texts.Writer(to = stack([u8; 100])))
   if parse(command, [], ["-a", "g"], &to, &why) != .refused { return false }
   say(why, &first)
@@ -373,11 +373,11 @@ fn says_digits() -> bool {
   if parse(command, [], ["-b", "g"], &to, &why) != .refused { return false }
   say(why, &second)
   let third = stack(Texts.Writer(to = stack([u8; 100])))
-  if parse(command, [], ["-c", "ab"], &to, &why) != .refused { return false }
+  if parse(command, [], ["-c", "a"], &to, &why) != .refused { return false }
   say(why, &third)
   return (first.written() else "") == "expected 1 to 4 hexadecimal digits for `-a`"
       and (second.written() else "") == "expected hexadecimal digits for `-b`"
-      and (third.written() else "") == "expected 3 or more hexadecimal digits for `-c`"
+      and (third.written() else "") == "expected 2 or more hexadecimal digits for `-c`"
 }
 
 example {
@@ -1132,7 +1132,8 @@ export positional fn write_line_help(line: CommandLine, name: [u8], to: &Texts.W
   write_line(line, &to)
 }
 
-// The whole help of a command says each rule where it holds: of a shared option too, and of both that exclude.
+// The whole help of a command says each rule where it holds, of a shared option too and of both that exclude, and each
+// note under its option alone.
 fn says_rules() -> bool {
   let command = stack(Command(
     name = "c",
@@ -1143,11 +1144,12 @@ fn says_rules() -> bool {
       Rule(option = "--a", other = "--s"),
       Rule(option = "--b", other = "--s", relation = .excludes)
     ],
+    notes = [Note(option = "--b", says = "Note.")],
   ))
   let page = stack(Texts.Writer(to = stack([u8; 400])))
   write_help("p", command, [Option(name = "--s", says = "S.")], &page)
   let text = page.written() else { return false }
-  return text == "p c\n  Do.\n  --a\n      A.\n      Not with --b.\n      Requires --s.\n  --b\n      B.\n      Not with --a.\n      Not with --s.\nOptions for every command\n  --s\n      S.\n      Not with --b.\nA value stands behind its option and a space. -h or --help shows help.\n"
+  return text == "p c\n  Do.\n  --a\n      A.\n      Not with --b.\n      Requires --s.\n  --b\n      B.\n      Not with --a.\n      Not with --s.\n      Note.\nOptions for every command\n  --s\n      S.\n      Not with --b.\nA value stands behind its option and a space. -h or --help shows help.\n"
 }
 
 example {
@@ -1563,9 +1565,12 @@ fn refuses_operands() -> bool {
   let few = stack(Command(name = "c", least = 2, most = 1))
   let many = stack(Command(least = 1024))
   let noted = stack(Command(name = "c", notes = [Note(option = "-z", says = "Z.")]))
+  // Each of these stands at a bound, which is taken.
   let right = stack(Command(least = 1023, most = 1023, options = [
       Option(name = "-s", value = "<h>", kind = .hex, high = 4),
-      Option(name = "-t", value = "<t>", kind = .text, optional = true, operand_ending = ".x")
+      Option(name = "-t", value = "<t>", kind = .text, optional = true, operand_ending = ".x"),
+      Option(name = "-l", value = "<n>", kind = .number, low = 1, high = 9, usual = 1),
+      Option(name = "-h1", value = "<n>", kind = .number, low = 1, high = 9, usual = 9)
     ]))
   return unsound_as(few, "the fewest operands are more than the most in command `c`")
       and unsound_as(many, "more operands are asked for than a command reads words")
@@ -1648,4 +1653,19 @@ property(a: [u8; 3], b: [u8; 3], n: u32 in 0..=3, m: u32 in 0..=3) {
     if outcome == .read then operand(&to, to.operands) == none and (to.operands == 0 or kept != "")
         else outcome == .help or why.fault != .sound
   })
+}
+
+// A command has at most [most_options] options, with those that every command takes.
+fn holds_options() -> bool {
+  let all = stack([Option; 65])
+  for i in 0..65 { all[i] = Option(name = "-a") }
+  let command = stack(Command(options = all[0..64]))
+  let why = stack(Problem)
+  // So many are judged one by one, and these share a name.
+  if sound(command, [], &why) or why.fault != .unsound { return false }
+  return not sound(command, all[64..65], &why) and why.fault == .too_many_options
+}
+
+example {
+  holds_options()
 }
