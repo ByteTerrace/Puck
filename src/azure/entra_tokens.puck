@@ -12,6 +12,7 @@ import EntraTenants
 import Http
 import HttpMessages
 import HttpRequests
+import Instants
 import Jobs
 import JsonTrees
 import Jwts
@@ -173,6 +174,36 @@ export positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
   return if code == "temporarily_unavailable" then .busy else other
 }
 
+// Both intervals start at the same reading, even across a change of second.
+positional fn set_times(now: Instants.Instant, d: &JsonTrees.Tree, to: &Admissions.Grant) -> bool {
+  let life = d.amount_of("expires_in") else { return false }
+  if life == 0 { return false }
+  let end = now.plus_seconds(life) else { return false }
+  to.expires = end
+  to.refresh_at = none
+  if let early = d.amount_of("refresh_in") {
+    if early > 0 and early < life { to.refresh_at = now.plus_seconds(early) }
+  }
+  return true
+}
+
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 16384]))
+  j.room.open(&j.arena.source)
+  let d = stack(JsonTrees.Tree)
+  let grant = stack(Admissions.Grant)
+  let now = Instants.from_unix(100)
+  d.read_from("{\"expires_in\":2,\"refresh_in\":1}", &j.room)
+  set_times(now, &d, &grant)
+  grant.expires == Instants.from_unix(102) and grant.refresh_at == Instants.from_unix(101)
+  not set_times(Instants.last, &d, &grant)
+  d.read_from("{\"expires_in\":1,\"refresh_in\":1}", &j.room)
+  set_times(now, &d, &grant) and grant.refresh_at == none
+  d.read_from("{\"expires_in\":0}", &j.room) and not set_times(now, &d, &grant)
+  not j.room.short
+}
+
 positional fn read_token(
   j: &Jobs.Job,
   s: &Setup,
@@ -191,12 +222,10 @@ positional fn read_token(
   if nonce != "" and not has_nonce(&j, proof, nonce) {
     return j.fail(.failed, [s.name, ": the answer is not that of this sign-in, since its nonce is another one"])
   }
-  let life = d.amount_of("expires_in") else 0
-  if life == 0 { return j.fail(.failed, [s.name, ": the token endpoint did not say how long the token holds"]) }
+  if not set_times(j.now(), &d, &to) {
+    return j.fail(.failed, [s.name, ": the token endpoint gave no usable lifetime"])
+  }
   to.value = Secrets.lying(d.text_of("access_token"))
-  to.expires = j.in_seconds(life)
-  let early = d.amount_of("refresh_in") else 0
-  if early > 0 and early < life { to.refresh_at = j.in_seconds(early) }
   let refresh = d.text_of("refresh_token")
   if refresh != "" and is_for_user(s.way) {
     let next = stack(Admissions.Grant)
