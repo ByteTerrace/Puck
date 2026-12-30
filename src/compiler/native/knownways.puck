@@ -384,6 +384,12 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
     let i = had[n] else { break }
     let side = if i.cold then 1 else 0
     now[n] = c.ins.count else { break }
+    // In front of the moves that a jump here takes along: who comes by this label takes that jump too, and needs them.
+    let inner = w.within[n] else 0
+    if inner != 0 and (refs[inner - 1] else 0) != 0 {
+      room.push(&c.ins, Lir.Ins(op = .label, cold = i.cold, label = inner - 1, statement = i.statement))
+      ended[side] = false
+    }
     let to = w.jumps[n] else 0
     while copied < w.copies.count bound greatest(u32) {
       let one = w.copies.get(copied) else { break }
@@ -408,11 +414,6 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
       ended[side] = true
       // It stands in front of a loop that begins here.
       now[n] = c.ins.count else { break }
-    }
-    let inner = w.within[n] else 0
-    if inner != 0 and (refs[inner - 1] else 0) != 0 {
-      room.push(&c.ins, Lir.Ins(op = .label, cold = i.cold, label = inner - 1, statement = i.statement))
-      ended[side] = false
     }
     if i.op == .label and (refs[i.label] else 0) != 0 { ended[side] = false }
     if ended[side] {
@@ -635,3 +636,65 @@ example {
   let made = sent_on()
   made.stepped == 1 and made.home == 0
 }
+
+// The number that [value] has at the return to which the code runs from [label] on, if a move gives it one on the way.
+// It follows the jumps that hang on nothing, and at the others goes straight on.
+positional fn given_from(c: &Lir.Code, label: u32, value: Lir.Arg) -> u64? {
+  var to = label
+  var made: u64? = none
+  for _ in 0..most_passed {
+    let from = first(for k in 0..c.ins.count where ins(&c, k).op == .label and ins(&c, k).label == to { k }) else {
+      return none
+    }
+    for n in from..c.ins.count {
+      let i = ins(&c, n)
+      if i.op == .leave { return made }
+      if i.op == .jump {
+        to = i.label
+        break
+      }
+      let k = first_position(for d in c.defined(i) where d == value) else { continue }
+      let given = c.used(i)[k] else { return none }
+      made = if given.is_immediate() then given.immediate() else none
+    }
+  }
+  return none
+}
+
+// A side that knows the answer to a question goes on right behind that, where a jump stands that takes moves along past
+// a question of its own. Gives what the moves make of a value for who comes from that side.
+positional fn goes_to_a_jump_that_moves() -> u64? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 17]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let c = stack(Lir.Code)
+  let side = c.word(&room)
+  let value = c.word(&room)
+  let known = c.word(&room)
+  let given = c.word(&room)
+  let second = c.label()
+  let join = c.label()
+  let away = c.label()
+  let end = c.label()
+  ask_zero(&c, &room, side, .equal, second)
+  give(&c, &room, value, 0)
+  c.jump(&room, join)
+  c.bind(&room, second)
+  let _ = c.add(&room, Lir.Ins(op = .moves), [value], [side])
+  c.bind(&room, join)
+  ask_zero(&c, &room, value, .unequal, away)
+  c.jump(&room, end)
+  c.bind(&room, away)
+  stops(&c, &room)
+  c.bind(&room, end)
+  let _ = c.add(&room, Lir.Ins(op = .moves), [given, known], [Lir.number(7), Lir.number(1)])
+  ask_zero(&c, &room, known, .equal, away)
+  stops(&c, &room)
+  take(&c, &room)
+  // The first jump of the code is that of the side with 0.
+  let jump = first(for i in c.ins.used() where i.op == .jump) else { return none }
+  return given_from(&c, jump.label, given)
+}
+
+example { goes_to_a_jump_that_moves() == 7 }
