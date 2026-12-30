@@ -283,7 +283,7 @@ twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map
 ### Names that are sorted
 
 `write_canonical` puts the names of a list of entries, or of a map whose keys are numbers, in order, and `write` sorts
-those of a list of entries to find two alike. For n names, with `Json.most_sorted` = 2,048:
+those of a list of entries to find two alike. For n names, with `JsonCodecs.most_sorted` = 2,048:
 
 | Names | Memory beside the frame | Comparisons |
 |---|---|---|

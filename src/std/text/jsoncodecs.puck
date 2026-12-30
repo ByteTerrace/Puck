@@ -1,0 +1,364 @@
+/// What the code that the compiler writes for a type calls, beside the pieces of Json that a module with its own
+/// `read_json` or `write_json` calls too. A program that reads and writes JSON needs none of it by name: the compiler
+/// has this module read for every one that asks Json for such code.
+module JsonCodecs
+import ByteWords
+import Decimals
+import Json
+import Sorts
+import Texts
+import Views
+
+/// Goes on to the value of the member whose name stands at [at], if that is the one asked for with its quotes and its
+/// colon just like this, or returns 0. So a member that comes where it is expected is found by a comparison. The name
+/// with all that has [n] bytes, which are those of [word].
+export positional fn past_word(r: &Json.Reader, at: u64, word: u64, n: u32 in 1..=8) -> u64 {
+  let eight = r.text[at..][0..8] else { return 0 }
+  if (load(u64, eight) ^ word) << (64 - 8 * n) != 0 { return 0 }
+  return behind_colon(&r, (at + n))
+}
+
+// A name that is mostly the one that is expected.
+workload(turn: u32 in 0..10) {
+  let text = stack([u8; 40])
+  store(u64, text, ByteWords.first_word(if turn == 0 then "\"in\":1" else "\"id\":1"))
+  past_word(&stack(Json.Reader(text = text)), 0, ByteWords.first_word("\"id\":"), 5)
+}
+
+/// Does that for one of up to 16 bytes, which begins with [first] and ends with [last].
+export positional fn past_words(r: &Json.Reader, at: u64, first: u64, last: u64, n: u32 in 9..=16) -> u64 {
+  let all = r.text[at..][0..16] else { return 0 }
+  if load(u64, all) != first or load(u64, all[n - 8..]) != last { return 0 }
+  return behind_colon(&r, (at + n))
+}
+
+/// Does that for one of any length, which begins with [first].
+export positional fn past_long(r: &Json.Reader, at: u64, first: u64, front: [u8]) -> u64 {
+  let eight = r.text[at..][0..8] else { return 0 }
+  if load(u64, eight) != first or (r.text[at..at + length(front)] else "") != front { return 0 }
+  return behind_colon(&r, (at + length(front)))
+}
+
+workload(seed: u64) {
+  let text = stack([u8; 60])
+  for i in 0..60 { text[i] = 'a' + u8((seed >> (i % 8)) % 26) }
+  past_long(&stack(Json.Reader(text = text)), 0, load(u64, text), text[0..30])
+}
+
+positional fn behind_colon(r: &Json.Reader, at: u64) -> u64 {
+  // Mostly there is no blank or one.
+  if let two = r.text[at..][0..2] {
+    if two[0] > ' ' and two[0] != '/' { return at }
+    if two[0] == ' ' and two[1] > ' ' and two[1] != '/' { return at + 1 }
+  }
+  let value = Json.past_blanks(&r, at)
+  return if value >= length(r.text) then 0 else value
+}
+
+/// Notes that the object that ends at [at] lacks a member, and returns 0. The first bit of [bits] says which of
+/// [names], one on each line.
+export positional fn lacks(r: &Json.Reader, at: u64, bits: u64, names: [u8]) -> u64 {
+  let _ = Json.stop(&r, .missing, at)
+  return Json.stop_in(&r, Texts.nth_part(names, '\n', tzcnt(bits)), "a value")
+}
+
+workload(nth: u32 in 0..4) {
+  lacks(&stack(Json.Reader(text = "{}")), 1, 1u64 << nth, "id\nname\nprice\non")
+}
+
+/// Returns [of] with its sign, or `none` if no `i64` holds that.
+export positional fn signed(of: Json.Whole) -> i64? {
+  if of.size <= greatest(i64) { return if of.is_negative then -i64(of.size) else i64(of.size) }
+  return if of.is_negative and of.size == 1 << 63 then least(i64) else none
+}
+
+/// Does what [signed] does for up to 256 bits.
+export positional fn signed_wide(of: Json.Wide) -> i256? {
+  let size: i256 = of.size else { return if of.is_negative and of.size == 1 << 255 then least(i256) else none }
+  return if of.is_negative then -size else size
+}
+
+property(n: i64) { signed(Json.Whole(size = wrap(u64(if n < 0 then 0 - i128(n) else n)), is_negative = n < 0)) == n }
+
+/// Returns the `fixed64` nearest to [of], or `none` if it lies outside.
+export positional fn fixed_at(r: &Json.Reader, of: Decimals.Decimal) -> fixed64? {
+  return Decimals.fixed64_of(r.text, of)
+}
+
+/// Returns the `unit64` nearest to [of], or `none` if it lies outside.
+export positional fn unit_at(r: &Json.Reader, of: Decimals.Decimal) -> unit64? { return Decimals.unit64_of(r.text, of) }
+
+/// Returns the `float32` nearest to [of], or `none` if it lies outside.
+export positional fn float_at(r: &Json.Reader, of: Decimals.Decimal) -> float32? {
+  return Decimals.float32_of(r.text, of)
+}
+
+/// Returns the whole number that the name [text] of a member is, for a map whose keys are numbers. Each has one
+/// spelling only, that of [put_key].
+export positional fn key_of(text: [u8]) -> Json.Whole {
+  let is_negative = Texts.starts_with(text = text, front = "-")
+  let size = Texts.parse_u64(text = text[(if is_negative then 1 else 0)..] else "") else { return Json.Whole() }
+  return if is_negative and size == 0 then Json.Whole() else Json.Whole(size = size, is_negative = is_negative, end = 1)
+}
+
+workload(value: u32) { key_of(Texts.decimal(value, stack([u8; Texts.longest_number]))) }
+
+/// Does that for a whole number, whose digits are the name.
+export positional fn put_key(w: &Json.Writer, at: u64, is_first: bool, key: T) -> u64 where T in integer {
+  return Json.put_name(&w, at, is_first, Texts.decimal(key, stack([u8; Texts.longest_number])))
+}
+
+workload(key: u32) {
+  let w = stack(Json.Writer(to = stack([u8; 64])))
+  put_key(&w, 0, false, key)
+}
+
+/// So many names of one object are merged in the frame of the code that writes them, and twice as many are sorted there
+/// without a second half. More are sorted in batches, or in the room of a writer ([next_in_order]).
+export const most_sorted: u64 = 2048
+
+/// Returns which of [count] things is number [nth] in the order of [is_before], or `none` if two are alike. It is asked
+/// for each [nth] from 0 on, with what it gave for the one before as [last], and with the same [order], whose places it
+/// sorts them in. So it takes no other memory, for any count:
+///
+/// - Up to half as many things as there are places are merged, with the other half as room, at the first call: n log2 n
+///   comparisons at most.
+/// - Up to as many as there are places are sorted in them at the first call, in about n log2 n comparisons.
+/// - More of them come in batches of as many as there are places. Each batch takes a walk over all, so n things and m
+///   places take about 2n^2/m + n log2 m comparisons, and n^2 log2 m / m at most.
+///
+/// Two that are alike are told at the first call, or with batches where their turn comes. With no places at all the
+/// things are taken as they stand and nothing is asked: [order_room] gives that for a text that is written once more.
+export positional fn next_in_order(
+  order: &[u32],
+  count: u64,
+  nth: u64,
+  last: u64,
+  is_before: fn(a: u64, b: u64) -> bool,
+) -> u64? where result < count {
+  let size = length(order)
+  let half = size / 2
+  if count <= half {
+    let places = &order[0..count]
+    if nth == 0 {
+      for i in 0..count { places[i] = wrap(u32(i)) }
+      sort_places(places, &order[half..half + count], is_before)
+      // Those that are alike stand beside each other now.
+      for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
+    }
+    let one = places[nth] else { return none }
+    if one >= count { return none }
+    return one
+  }
+  if size == 0 { return if nth < count then nth else none }
+  let turn = nth % size
+  if turn == 0 {
+    // What the batches before did not take: nothing that comes before [last], and not that one itself. One that is
+    // alike with it comes first then, and is told.
+    let kept = Sorts.least_numbers(
+      to = order,
+      count = count,
+      is_wanted = (n) { nth == 0 or (n != last and not is_before(a = n, b = last)) },
+      is_before = (a, b) { is_before(a = a, b = b) },
+    )
+    if kept == 0 or (nth != 0 and not is_before(a = last, b = order[0] else 0)) { return none }
+    for k in 1..kept { if not is_before(a = order[k - 1] else 0, b = order[k] else 0) { return none } }
+  }
+  let one = order[turn] else { return none }
+  if one >= count { return none }
+  return one
+}
+
+// Every count on both sides of each limit of 8 places, against a plain search, and with two that are alike.
+property(seed: u64, n: u32 in 0..=26, twice: bool) {
+  let keys = stack([u64; 26])
+  // Each key once, in an order that the seed makes.
+  for i in 0..n {
+    let at = hash(i, seed) % (u64(i) + 1)
+    keys[i] = keys[at] else 0
+    keys[at] = i
+  }
+  let from = hash(100u64, seed) % 26
+  let to = hash(101u64, seed) % 26
+  let is_twice = twice and n > 1 and from < n and to < n and from != to
+  if is_twice { keys[to] = keys[from] else 0 }
+  let order = stack([u32; 8])
+  var last: u64 = 0
+  for nth in 0..n {
+    let one = next_in_order(&order, n, nth, last, (a, b) { (keys[a] else 0) < (keys[b] else 0) }) else {
+      return is_twice
+    }
+    // What is given comes behind as many as have gone before.
+    if not is_twice and count(for k in 0..n where keys[k] < (keys[one] else 0)) != nth { return false }
+    last = one
+  }
+  return not is_twice
+}
+
+// Few names, sorted at once.
+workload(n: u32 in 1..=20, seed: u64) {
+  let keys = stack([u64; 20])
+  for i in 0..n { keys[i] = hash(i, seed) }
+  next_in_order(stack([u32; 40]), n, 0, 0, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+}
+
+/// Returns whether no two of [count] things are alike by [is_before], which says of the places `a` and `b` whether that
+/// of `a` comes first. They are sorted in the frame as [next_in_order] does it, with places for twice [most_sorted].
+export positional fn are_all_apart(count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+  if count < 2 { return true }
+  let order = stack([u32; 2 * min(count, most_sorted)])
+  return is_walked(order, count, is_before)
+}
+
+// Merged, sorted in place, and in batches, with two alike at both ends of a batch and across two.
+example {
+  let keys = stack([u64; 8193])
+  for i in 0..8193 { keys[i] = 8193 - u64(i) }
+  for n in stack([0u64, 1, 2, 3, 2048, 2049, 4096, 4097, 8192, 8193]) {
+    are_all_apart(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  }
+  // The two greatest of the first batch of 4096.
+  keys[4098] = keys[4097]
+  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  keys[4098] = 8193 - 4098
+  // One of the first batch and one of the second.
+  keys[4096] = keys[4097]
+  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  keys[4096] = 8193 - 4096
+  // The last of the second batch and the one name of the third.
+  keys[1] = keys[0]
+  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+}
+
+/// Does what [are_all_apart] does for what [w] writes, with the room of [w] for more than the frame sorts
+/// ([order_room]).
+export positional fn are_apart_for(w: &Json.Writer, count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+  if count < 2 { return true }
+  let order = stack([u32; 2 * min(count, most_sorted)])
+  let room = order_room(&w, order, count)
+  return is_walked(room, count, is_before)
+}
+
+// Asks [next_in_order] for each of [count] things, and returns whether it gave all of them.
+positional fn is_walked(order: &[u32], count: u64, is_before: fn(a: u64, b: u64) -> bool) -> bool {
+  var last: u64 = 0
+  var nth: u64 = 0
+  while nth < count bound Views.most {
+    last = next_in_order(&order, count, nth, last, is_before) else { return false }
+    nth += 1
+  }
+  return true
+}
+
+// All of 2,049 and of 100,000 names, by their digits, with the places that the written code has in its frame.
+workload many(n: u32 in 2049..=2049) {
+  is_walked(stack([u32; 2 * most_sorted]), n, (a, b) { is_number_before(a, b) })
+}
+
+workload very_many(n: u32 in 100000..=100000) {
+  is_walked(stack([u32; 2 * most_sorted]), n, (a, b) { is_number_before(a, b) })
+}
+
+// The same with a place for each, as a supply gives it.
+workload very_many_roomed(n: u32 in 100000..=100000) {
+  is_walked(stack([u32; 100000]), n, (a, b) { is_number_before(a, b) })
+}
+
+/// Returns the places in which [next_in_order] brings [count] names into order for [w]: [frame], if it has one for
+/// each, else as many of [Json.Writer.order], which sorts them all at once. If that has too few, [frame] has to do it
+/// in batches, unless whoever made [w] gives more and writes once more ([Json.Writer.is_roomed]). Then it returns no
+/// places, so that no time goes into an order that is thrown away, and notes the fault [Json.Fault.many].
+export positional fn order_room(w: &Json.Writer, frame: &[u32], count: u64) -> &[u32] {
+  if count <= length(frame) { return frame }
+  // The places of a list stay taken while what it holds is written, so each takes its own.
+  let from = w.taken
+  w.taken = sat(from + count)
+  if let room = w.order[from..][0..count] { return room }
+  if not w.is_roomed { return frame }
+  w.fault = .many
+  return frame[0..0]
+}
+
+example {
+  let w = stack(Json.Writer(to = stack([u8; 16]), order = stack([u32; 8])))
+  let frame = stack([u32; 2])
+  length(order_room(&w, frame, 2)) == 2 and w.taken == 0
+  length(order_room(&w, frame, 5)) == 5 and w.taken == 5
+  length(order_room(&w, frame, 4)) == 2 and w.taken == 9 and w.fault == .none
+  w.clear()
+  w.is_roomed = true
+  length(order_room(&w, frame, 9)) == 0 and w.fault == .many and w.taken == 9
+}
+
+// Sorts [places] by [is_before] with [room]. It stands by itself so that the memory check judges [next_in_order] whole,
+// which it does not where the call of the sort stands there.
+positional fn sort_places(
+  places: &[u32],
+  room: &[u32],
+  is_before: fn(a: u64, b: u64) -> bool,
+) where length(places) <= length(room) {
+  Sorts.sort(items = places, scratch = room, less = (a, b) { is_before(a = a, b = b) })
+}
+
+// The last two stand in the other order by their bytes in UTF-8.
+const tried_names: [[u8]; 6] = ["b", "a", "ab", "", "\u{10000}", "\u{E000}"]
+
+// Which of [names] is number [nth] in the canonical order, by a plain search, if no two are alike.
+positional fn searched(names: [[u8]], nth: u64) -> u64? {
+  return first_position(for one in names where count(for other in names where Json.is_name_before(other, one)) == nth)
+}
+
+// Whether [next_in_order] with [order] gives what that search does, or `none` at some place if [is_twice].
+positional fn is_as_searched(names: [[u8]], order: &[u32], is_twice: bool) -> bool {
+  var last: u64 = 0
+  for nth in 0..length(names) {
+    let one = next_in_order(&order, length(names), nth, last, (a, b) {
+      if a >= length(names) or b >= length(names) { false } else { Json.is_name_before(names[a], names[b]) }
+    }) else { return is_twice }
+    if not is_twice and one != (searched(names, nth) else length(names)) { return false }
+    last = one
+  }
+  return not is_twice
+}
+
+// Sorted, and by walks for want of places.
+property(picks: u32 in 0..7776, n: u32 in 0..=5) {
+  let names = stack([[u8]; 5])
+  var left = picks
+  for i in 0..5 {
+    names[i] = tried_names[left % 6]
+    left /= 6
+  }
+  let all = names[0..n]
+  let is_twice = any(for i in 0..length(all) { any(for k in 0..i { all[k] == all[i] }) })
+  is_as_searched(all, stack([u32; 10]), is_twice) and is_as_searched(all, stack([u32; 2]), is_twice)
+}
+
+example {
+  let order = stack([u32; 6])
+  // A name that is there twice behind the first one.
+  let twice: [[u8]] = ["a", "b", "b"]
+  is_as_searched(twice, order, true) and is_as_searched(twice, stack([u32; 2]), true)
+  next_in_order(order, 3, 0, 0, (a, b) {
+    if a >= 3 or b >= 3 { false } else { Json.is_name_before(twice[a], twice[b]) }
+  }) == none
+  is_as_searched([], order, false)
+  // UTF-16 has the scalar with four bytes of UTF-8 first.
+  let units: [[u8]] = ["\u{E000}", "\u{10000}"]
+  searched(units, 0) == 1 and is_as_searched(units, order, false)
+}
+
+/// Returns whether the digits of [a] come before those of [b] in the canonical order of names.
+export positional fn is_number_before(a: T, b: T) -> bool where T in integer {
+  let one = Texts.decimal(a, stack([u8; Texts.longest_number]))
+  return Json.is_name_before(one, Texts.decimal(b, stack([u8; Texts.longest_number])))
+}
+
+example {
+  let keys: [u32] = [10, 9, 1]
+  let order = stack([u32; 6])
+  next_in_order(order, 3, 0, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 2
+  next_in_order(order, 3, 2, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 1
+}
+
+workload(a: u32, b: u32) { is_number_before(a, b) }

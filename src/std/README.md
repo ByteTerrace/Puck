@@ -85,6 +85,8 @@ Which of two neighbours to take:
   values is what the text has to keep to. Its `look` takes a few things out of a long document without the rest.
   [JsonSupplies](text/jsonsupplies.puck) does the same with a supply, for lists and maps of any length, and takes a document that
   arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
+  [JsonCodecs](text/jsoncodecs.puck) has what the code calls that the compiler writes for a type, and what sorts the
+  names of an object.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
 - For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled

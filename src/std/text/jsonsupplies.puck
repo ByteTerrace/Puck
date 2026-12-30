@@ -261,7 +261,7 @@ workload(is_canonical: bool) {
 /// name. Returns whether it has to be written once more.
 ///
 /// Where [more] has no memory for that order, that is no shortage: the second time the names are sorted in batches
-/// ([Json.next_in_order]).
+/// ([JsonCodecs.next_in_order]).
 export positional fn makes_room(w: &Json.Writer, more: &Supplies.Supply) -> bool {
   if more.short { return false }
   let unroomed = w.unroomed

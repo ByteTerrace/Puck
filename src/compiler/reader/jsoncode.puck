@@ -28,7 +28,6 @@ import Kinds
 import Lists
 import Literals
 import Modules
-import Relied
 import Stirring
 import Subjects
 import Types
@@ -708,34 +707,6 @@ positional fn read_into(
   }
 }
 
-// ---- Where the library has what the code calls
-//
-// Each call is written to the home that the program declares it in. So a module or a function of the library can get
-// another home without the compiler and the library having to change at one time.
-
-// Whether JsonCodecs has the function [name].
-positional fn is_codec(c: &Writing.Writer, name: [u8]) -> bool {
-  let at = c.s.module_named(c.s.run(Relied.json_codecs))
-  return at != nowhere and Calling.function_of(&c, at, name) != nowhere
-}
-
-// The front of a call of [name] with the reader or writer [of] as its first argument: a function of JsonCodecs, or else
-// one of the module of [of].
-positional fn on(c: &Writing.Writer, of: [u8], name: [u8]) -> [u8] {
-  return if is_codec(&c, name) then c.s.kept.joined([Relied.json_codecs, ".", name, "(&", of, ", "])
-      else c.s.kept.joined([of, ".", name, "("])
-}
-
-// The front of a call of [name] without one: a function of JsonCodecs, or else of Json.
-positional fn of_json(c: &Writing.Writer, name: [u8]) -> [u8] {
-  return c.s.kept.joined([if is_codec(&c, name) then Relied.json_codecs else "Json", ".", name, "("])
-}
-
-// The module that has `most_sorted` and what goes with it.
-positional fn sorting(c: &Writing.Writer) -> [u8] {
-  return if is_codec(&c, "next_in_order") then Relied.json_codecs else "Json"
-}
-
 // The module for JSON with a supply.
 const supplied: [u8] = "JsonSupplies"
 
@@ -811,8 +782,7 @@ positional fn read_each(w: &Work, c: &Writing.Writer, to: [u8], of: u32, name: [
   }
   put(&w, &c, ["at = r.next_", if is_named then "member" else "element", "(at)\nif at == 0 { return 0 }\n}\n"])
   if is_named {
-    let keep = if takes_room(w.does) then c.s.kept.joined([supplied, ".keep_last(&r, &"])
-        else c.s.kept.joined([on(&c, "r", "keep_last"), "&"])
+    let keep = if takes_room(w.does) then c.s.kept.joined([supplied, ".keep_last(&r, &"]) else "r.keep_last(&"
     put(
       &w,
       &c,
@@ -846,7 +816,7 @@ positional fn read_map(w: &Work, c: &Writing.Writer, place: [u8], type: u32, nam
     match_words(&w, &c, n, key, lies_out)
   } else {
     let whole = fresh(&w, &c, "whole")
-    put(&w, &c, ["let ", whole, " = ", of_json(&c, "key_of"), n, ".text)\nif ", whole, ".end == 0 ", lies_out])
+    put(&w, &c, ["let ", whole, " = ", "JsonCodecs.key_of(", n, ".text)\nif ", whole, ".end == 0 ", lies_out])
     whole_into(&w, &c, k, whole, key, lies_out)
   }
   put(&w, &c, ["if ", place, ".contains(", k, ") and r.allows & .repeated_names == .none "])
@@ -872,11 +842,9 @@ positional fn read_number(w: &Work, c: &Writing.Writer, place: [u8], type: u32, 
     return
   }
   let x = fresh(&w, &c, "x")
-  let turns = on(
-    &c,
-    "r",
-    if is.kind == .fixed64 then "fixed_at" else if is.kind == .unit64 then "unit_at" else "float_at",
-  )
+  let turns = if is.kind == .fixed64 then "JsonCodecs.fixed_at(&r, "
+      else if is.kind == .unit64 then "JsonCodecs.unit_at(&r, "
+      else "JsonCodecs.float_at(&r, "
   put(&w, &c, ["let ", v, " = r.read_decimal(at)\nif ", v, ".end == 0 ", fails])
   put(&w, &c, ["let ", x, " = ", turns, v, ") else ", lies_out])
   put(&w, &c, [place, " = ", x, if is.low == 0 then "\n" else " else ", if is.low == 0 then "" else lies_out])
@@ -895,7 +863,13 @@ positional fn whole_into(w: &Work, c: &Writing.Writer, place: [u8], v: [u8], typ
   var from = c.s.kept.joined([v, ".size"])
   if is.kind.is_signed() {
     from = fresh(&w, &c, "x")
-    put(&w, &c, ["let ", from, " = ", of_json(&c, if is_wide then "signed_wide" else "signed"), v, ") else ", lies_out])
+    put(
+      &w,
+      &c,
+      [
+        "let ", from, " = ", if is_wide then "JsonCodecs.signed_wide(" else "JsonCodecs.signed(", v, ") else ", lies_out
+      ],
+    )
   } else {
     put(&w, &c, ["if ", v, ".is_negative and ", v, ".size != 0 ", lies_out])
   }
@@ -940,13 +914,12 @@ positional fn read_variant(
   let v = fresh(&w, &c, "v")
   if tag != 0 {
     let word = quoted(&c, c.s.text(tag))
-    put(&w, &c, ["let ", v, " = ", on(&c, "r", "tag_of"), "at, ", word, ")\nif ", v, ".end == 0 ", fails])
+    put(&w, &c, ["let ", v, " = ", "r.tag_of(at, ", word, ")\nif ", v, ".end == 0 ", fails])
     put(&w, &c, ["match Json.word_of(", v, ".text) {\n"])
     for one in all {
       arm(&w, &c, called(&c, one), v, lies_out)
       if one.type == 0 {
-        let only = if takes_room(w.does) then c.s.kept.joined([supplied, ".only_tag(&r, at, "])
-            else c.s.kept.joined([on(&c, "r", "only_tag"), "at, "])
+        let only = if takes_room(w.does) then c.s.kept.joined([supplied, ".only_tag(&r, at, "]) else "r.only_tag(at, "
         put(&w, &c, ["at = ", only, word, behind(w.does), ")\nif at == 0 { return 0 }\n"])
         put(&w, &c, [place, " = .", c.s.text(one.name), "\n}\n"])
         continue
@@ -987,17 +960,13 @@ positional fn read_variant(
   for one in all {
     if one.type == 0 { continue }
     arm(&w, &c, called(&c, one), n, lies_out)
-    put(&w, &c, ["at = ", on(&c, "r", "last_of"), n, ".end, ", n, ".text)\n"])
+    put(&w, &c, ["at = ", "r.last_of(", n, ".end, ", n, ".text)\n"])
     let held = local(&w, &c, one.type)
     read_into(&w, &c, held, one.type, called(&c, one)) else { too_deep(&c) }
     put(&w, &c, [place, " = .", c.s.text(one.name), "(", held, ")\n}\n"])
   }
   put(&w, &c, ["else ", lies_out, "}\nat = r.next_member(at)\nif at == 0 { return 0 }\n"])
-  put(
-    &w,
-    &c,
-    ["if not r.is_end(at) and ", on(&c, "r", "has_name"), "at, ", n, ".text) { return r.again(", n, ".text, at) }\n"],
-  )
+  put(&w, &c, ["if not r.is_end(at) and ", "r.has_name(at, ", n, ".text) { return r.again(", n, ".text, at) }\n"])
   put(&w, &c, ["if not r.is_end(at) ", lies_out, "at = r.out_of(at)\n"])
   if has_bare { put(&w, &c, ["}\n"]) }
 }
@@ -1087,7 +1056,7 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
     put(&w, &c, ["{ return r.again(", quoted(&c, name), ", before) }\n", seen, " = ", seen, " | ", bit, "\nat = ", v])
     put(&w, &c, ["\nnth = ", many, "\n"])
     // Only the last one is read, as reading an earlier one would change what a struct holds that the last leaves out.
-    put(&w, &c, ["if is_loose and ", on(&c, "r", "comes_again"), "at, ", quoted(&c, name), ") {\nat = r.pass(at)\n"])
+    put(&w, &c, ["if is_loose and ", "r.comes_again(at, ", quoted(&c, name), ") {\nat = r.pass(at)\n"])
     put(&w, &c, ["if at == 0 { return 0 }\n} else {\n"])
     // Where a text or a list may be left out, `null` says that there is none.
     let is_view = c.s.row(all[k].type).is.form == .view and all[k].start != 0
@@ -1132,7 +1101,7 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
     put(
       &w,
       &c,
-      ["if ", seen, " & ", bits, " != ", bits, " { return ", on(&c, "r", "lacks"), "at, ~", seen, " & ", bits, ", "],
+      ["if ", seen, " & ", bits, " != ", bits, " { return ", "JsonCodecs.lacks(&r, at, ~", seen, " & ", bits, ", "],
     )
     put(&w, &c, [quoted(&c, missing.used()), ") }\n"])
   }
@@ -1144,12 +1113,12 @@ positional fn front_of(c: &Writing.Writer, name: [u8]) -> [u8] {
   let front = c.s.kept.joined([named(&c, name), ":"])
   let n = length(front)
   let first = number(&c, ByteWords.first_word(front[0..min(n, 8)]))
-  if n <= 8 { return c.s.kept.joined([on(&c, "r", "past_word"), "at, ", first, ", ", number(&c, n), ")"]) }
+  if n <= 8 { return c.s.kept.joined(["JsonCodecs.past_word(&r, at, ", first, ", ", number(&c, n), ")"]) }
   if n <= 16 {
     let last = number(&c, ByteWords.first_word(front[n - 8..]))
-    return c.s.kept.joined([on(&c, "r", "past_words"), "at, ", first, ", ", last, ", ", number(&c, n), ")"])
+    return c.s.kept.joined(["JsonCodecs.past_words(&r, at, ", first, ", ", last, ", ", number(&c, n), ")"])
   }
-  return c.s.kept.joined([on(&c, "r", "past_long"), "at, ", first, ", ", quoted(&c, front), ")"])
+  return c.s.kept.joined(["JsonCodecs.past_long(&r, at, ", first, ", ", quoted(&c, front), ")"])
 }
 
 // The arm that gives the member [name] its number.
@@ -1319,7 +1288,7 @@ positional fn write_each(w: &Work, c: &Writing.Writer, place: [u8], type: u32) {
     put(&w, &c, ["let ", all, " = ", if is.form == .record then used(&c, place) else place, "\n"])
     // A reader refuses a name that an object has twice. The canonical form finds that while it puts them in order.
     if w.does != .write_canonical {
-      put(&w, &c, ["if not ", of_json(&c, "are_apart_for"), "&w, length(", all, "), (a, b) {\n"])
+      put(&w, &c, ["if not ", "JsonCodecs.are_apart_for(&w, length(", all, "), (a, b) {\n"])
       put(&w, &c, ["if a >= length(", all, ") or b >= length(", all, ") { false } else { "])
       put(&w, &c, ["Json.is_plain_before(", all, "[a].name, ", all, "[b].name) }\n"])
       put(&w, &c, ["}) {\nw.fault = .repeated\nreturn at\n}\n"])
@@ -1368,14 +1337,9 @@ positional fn write_map(w: &Work, c: &Writing.Writer, place: [u8], type: u32) {
   } else {
     let all = fresh(&w, &c, "all")
     put(&w, &c, ["let ", all, " = ", entries, "\n"])
-    let nth = each_of(
-      &w,
-      &c,
-      all,
-      c.s.kept.joined([of_json(&c, "is_number_before"), all, "[a].key, ", all, "[b].key)"]),
-    )
+    let nth = each_of(&w, &c, all, c.s.kept.joined(["JsonCodecs.is_number_before(", all, "[a].key, ", all, "[b].key)"]))
     put(&w, &c, ["let ", one, " = ", all, "[", nth, "]\n"])
-    put(&w, &c, ["at = ", on(&c, "w", "put_key"), "at, ", n, " == 0, ", one, ".key)\n", n, " = 1\n"])
+    put(&w, &c, ["at = ", "JsonCodecs.put_key(&w, at, ", n, " == 0, ", one, ".key)\n", n, " = 1\n"])
   }
   write_from(&w, &c, c.s.kept.joined([one, ".value"]), value) else { too_deep(&c) }
   put(&w, &c, ["}\nat = if ", n, " == 0 then ", said(&c, "{}"), " else w.put_close(at, '}')\n"])
@@ -1394,26 +1358,15 @@ positional fn each_of(w: &Work, c: &Writing.Writer, all: [u8], is_before: [u8]) 
   let last = fresh(&w, &c, "last")
   let least = fresh(&w, &c, "least")
   let places = fresh(&w, &c, "places")
-  // Two places in the frame for each name, up to [Json.most_sorted] of them, and for more the room of the writer.
-  put(&w, &c, ["let ", order, " = stack([u32; 2 * min(length(", all, "), ", sorting(&c), ".most_sorted)])\n"])
-  put(&w, &c, ["let ", places, " = ", of_json(&c, "order_room"), "&w, ", order, ", length(", all, "))\n"])
+  // Two places in the frame for each name, up to `JsonCodecs.most_sorted` of them, and for more the room of the writer.
+  put(&w, &c, ["let ", order, " = stack([u32; 2 * min(length(", all, "), ", "JsonCodecs.most_sorted)])\n"])
+  put(&w, &c, ["let ", places, " = ", "JsonCodecs.order_room(&w, ", order, ", length(", all, "))\n"])
   put(&w, &c, ["var ", last, ": u64 = 0\nfor ", i, " in 0..length(", all, ") {\n"])
   put(
     &w,
     &c,
     [
-      "let ",
-      least,
-      " = ",
-      of_json(&c, "next_in_order"),
-      "&",
-      places,
-      ", length(",
-      all,
-      "), ",
-      i,
-      ", ",
-      last,
+      "let ", least, " = ", "JsonCodecs.next_in_order(", "&", places, ", length(", all, "), ", i, ", ", last,
       ", (a, b) {\n"
     ],
   )
