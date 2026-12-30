@@ -126,7 +126,7 @@ positional fn tenant_in(j: &Jobs.Job, response: &HttpRequests.Response, domain: 
 positional fn failed(j: &Jobs.Job, response: &HttpRequests.Response, what: [u8], has_text: bool) -> bool {
   let d = stack(JsonTrees.Tree)
   let _ = d.read_from(response.body, &j.room)
-  let error = d.member(0, "error")
+  let error: u32? = d.member(0, "error")
   let inner = d.text(d.member(d.member(error, "innererror"), "code"))
   let code = if inner != "" then inner else d.text(d.member(error, "code"))
   return HttpRequests.fail_with_status(
@@ -316,16 +316,16 @@ export positional fn list(j: &Jobs.Job, vault: [u8], who: &Credentials.Credentia
   let d = stack(JsonTrees.Tree)
   let first = j.room.joined(["?maxresults=", page_size, "&"])
   if not call(&j, vault, &who, "listing the secrets", "GET", first, page.marker, "", &d) { return false }
-  let all = d.member(0, "value")
+  let all: u32? = d.member(0, "value")
   if d.kind(all) != .list { return j.fail(.failed, ["listing the secrets: the answer is no list"]) }
   let secrets = stack(Lists.List(Properties))
-  var at = d.first_of(all)
-  while at != JsonTrees.nowhere bound greatest(u32) {
+  var at: u32? = d.first_of(all)
+  while at != none bound greatest(u32) {
     // `https://<vault>/secrets/<name>`
     let id = stack(Urls.Url)
     let name = if Urls.read(text = d.text(d.member(at, "id")), to = &id) then Texts.nth_part(id.path, '/', 2) else ""
     if not is_name(name) { return j.fail(.failed, ["listing the secrets: one of them has no name"]) }
-    let own = d.member(at, "attributes")
+    let own: u32? = d.member(at, "attributes")
     j.room.push(
       &secrets,
       Properties(

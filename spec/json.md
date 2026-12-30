@@ -241,7 +241,9 @@ target and in a constant, and costs what the same code by hand does.
   decimal of the nearest binary64 is the same number: all up to 2^53 are, and 10^17 is. Any other is a fault (`outside`)
   and belongs into a text, such as 2^53 + 1 and 2^56, for which JavaScript writes 72057594037927940. So no two values that a
   type tells apart have one form. A `Json.Value` is a fault too (`kind`), since nobody put its bytes into that form.
-  `JsonTrees.write` does so with a writer that is `is_canonical`.
+  `JsonTrees.write` does so with a writer that is `is_canonical`. `JsonTrees.equals` says whether two values have one such
+  text, so `1`, `1.0` and `1e0` are one value and the order of names counts for nothing. A number that has no canonical
+  form equals only the same number, digit for digit.
 - **JSON Lines** by `end_line` behind each value, and `read_next` until `is_done`.
 
 A `Json.Value` is written with its bytes, after a check: a reader that allows nothing has to take them. A remark, a comma

@@ -34,7 +34,7 @@ example {
   )
   JsonTrees.text_of(&claimed, "iss") == "joe"
   JsonTrees.amount_of(&claimed, "exp") == 1300819380
-  let root = JsonTrees.member(&claimed, 0, "http://example.com/is_root")
+  let root: u32? = JsonTrees.member(&claimed, 0, "http://example.com/is_root")
   JsonTrees.truth(&claimed, root) == true
   not claims(&j, "eyJ0eXAiOiJKV1QifQ", &claimed)
 }

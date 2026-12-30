@@ -298,6 +298,100 @@ workload(n: u32 in 1..=30, seed: u64) {
   whole_of(text, read(text, 0))
 }
 
+// A number as it is written: its digits from the first that is not 0 to the end of them, and the power of ten of that
+// first digit. [is_far] if its exponent has more than [longest_written] says.
+struct Spelled {
+  first: u64 = 0 end: u64 = 0 power: i64 = 0 is_negative: bool = false is_zero: bool = true is_far: bool = false
+}
+
+positional fn spelled(text: [u8]) -> Spelled {
+  let is_negative = (text[0] else 0) == '-'
+  var at: u64 = if is_negative then 1 else 0
+  var first: u64? = none
+  var point: u64? = none
+  while at < length(text) bound Views.most {
+    let c = text[at]
+    if c | 0x20 == 'e' { break }
+    if c == '.' { point = at } else if c != '0' and first == none { first = at }
+    at += 1
+  }
+  let end = at
+  let begins = first else { return Spelled() }
+  let dot = point else end
+  // How far in front of the point the digit stands, or how far behind it.
+  var power: i64 = sat(i64(min(dot, u64(longest_written))) - i64(min(begins, u64(longest_written))))
+  if begins < dot { power = sat(power - 1) }
+  let sign = text[end + 1] else 0
+  var size: i64 in 0..=longest_written = 0
+  for i in sat(end + (if sign == '+' or sign == '-' then 2 else 1))..length(text) {
+    size = min(size * 10 + ((text[i] else 0) & 15), longest_written)
+  }
+  power = sat(power + (if sign == '-' then -size else size))
+  return Spelled(
+    first = begins,
+    end = end,
+    power = power,
+    is_negative = is_negative,
+    is_zero = false,
+    is_far = size == longest_written,
+  )
+}
+
+/// Returns whether [a] and [b], each a text that is one number and nothing else as [read] takes it, are the same
+/// number, however each is written: `1`, `1.0` and `10e-1` are, and so are `0` and `-0`. It compares every digit, so it
+/// tells apart what no type holds. Of an exponent from 2^58 on only the same text is the same number.
+export positional fn is_same_number(a: [u8], b: [u8]) -> bool {
+  if a == b { return true }
+  let x = spelled(a)
+  let y = spelled(b)
+  if x.is_zero or y.is_zero { return x.is_zero and y.is_zero }
+  if x.is_far or y.is_far or x.is_negative != y.is_negative or x.power != y.power { return false }
+  var i = x.first
+  var k = y.first
+  while i < x.end or k < y.end bound Views.most {
+    if i < x.end and (a[i] else 0) == '.' {
+      i += 1
+    } else if k < y.end and (b[k] else 0) == '.' {
+      k += 1
+    } else {
+      // Behind the last digit of the shorter one stand zeros.
+      let one = if i < x.end then (a[i] else '0') else '0'
+      let other = if k < y.end then (b[k] else '0') else '0'
+      if one != other { return false }
+      i = sat(i + 1)
+      k = sat(k + 1)
+    }
+  }
+  return true
+}
+
+example {
+  is_same_number("1", "1.0") and is_same_number("1.0", "10e-1") and is_same_number("100", "1E+2")
+  is_same_number("0", "-0.000e99") and is_same_number("0.05", "5e-2") and is_same_number("-12.50", "-125e-1")
+  is_same_number("100000000000000000001", "100000000000000000001.000")
+  is_same_number("123456789012345678901234567890e10", "1234567890123456789012345678900000000000")
+  not is_same_number("1", "-1") and not is_same_number("1", "10") and not is_same_number("1.5", "15")
+  not is_same_number("100000000000000000001", "100000000000000000002") and not is_same_number("0", "1e-400")
+  not is_same_number("1e99999999999999999999", "1e88888888888888888888")
+  is_same_number("1e99999999999999999999", "1e99999999999999999999")
+}
+
+// Each number against itself with a point and zeros, with an exponent, and against the next one.
+property(n: u64, zeros: u32 in 1..=8) {
+  let w = stack(Texts.Writer(to = stack([u8; 40])))
+  w.write_number(n)
+  let plain = w.written() else ""
+  let shifted = stack(Texts.Writer(to = stack([u8; 80])))
+  shifted.write_number(n)
+  shifted.write("00000000"[0..zeros])
+  shifted.write("e-")
+  shifted.write_number(zeros)
+  let other = stack(Texts.Writer(to = stack([u8; 40])))
+  other.write_number(wrap(n + 1))
+  is_same_number(plain, shifted.written() else "")
+  not is_same_number(other.written() else "", shifted.written() else "")
+}
+
 positional fn whole(text: [u8]) -> u256? { return whole_of(text, read(text, 0)) }
 
 example {

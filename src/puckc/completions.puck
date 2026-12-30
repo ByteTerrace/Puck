@@ -1447,7 +1447,7 @@ export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
 }
 
 /// Answers with the candidate [given] of [j] and what its comment says.
-export positional fn resolve(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) -> bool {
+export positional fn resolve(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32?) -> bool {
   let r = &d.shell()[0].room
   let whole = j.written(given)
   d.reply.write(",\"result\":")
