@@ -141,10 +141,18 @@ export struct Rectangle {
   joins_columns: bool = false
 }
 
-/// Computes the cell number for zero-based [row] and [column]. Check both coordinates against the rectangle first. This
-/// calculation does not validate them.
-export fn cell(of: Rectangle, row: u32 in 0..longest_side, column: u32 in 0..longest_side) -> u32 {
+/// Returns the cell number at zero-based [row] and [column]. Outside the rectangle the call fails, even on a wrapping
+/// edge. If either coordinate might be outside, use `else none` for an optional number.
+export fn cell(of: Rectangle, row: u32, column: u32) -> u32 where row < of.rows and column < of.columns {
   return row * of.columns + column
+}
+
+property(row: u32, column: u32) {
+  let map = Rectangle(rows = 9, columns = 19, joins_rows = true)
+  let number: u32? = map.cell(row = row, column = column) else none
+  if row >= map.rows or column >= map.columns { return number == none }
+  let inside: u32 = map.cell(row = row, column = column)
+  number == inside and map.row_of(inside) == row and map.column_of(inside) == column
 }
 
 /// Returns the row of [cell]. A number past the last cell returns a row past the last one.
@@ -153,7 +161,8 @@ export fn row_of(of: Rectangle, cell: u32) -> u32 { return cell / of.columns }
 /// Returns the column of [cell], taking the remainder even for a number past the last cell.
 export fn column_of(of: Rectangle, cell: u32) -> u32 { return cell % of.columns }
 
-/// Returns whether the rectangle has a cell at [row] and [column].
+/// Returns whether the rectangle has a cell at [row] and [column]. This test returns `false` outside the rectangle,
+/// even if steps wrap at its edges.
 export fn in_bounds(of: Rectangle, row: u32, column: u32) -> bool { return row < of.rows and column < of.columns }
 
 example {
@@ -350,7 +359,7 @@ property(radius: u32 in 0..=tried_radius, direction: u32 in 0..most_directions) 
   let near = stack([u64; tried_words])
   for cell in 0..side * side {
     let (down_by, right_by) = (i32(cell / side) - i32(radius), i32(cell % side) - i32(radius))
-    if max(max(abs(down_by), abs(right_by)), abs(down_by + right_by)) <= radius { set(to = near, cell = cell) }
+    if max(max(abs(down_by), abs(right_by)), abs(down_by + right_by)) <= radius { mark_cell(to = near, cell = cell) }
   }
   for cell in 0..side * side {
     BitWords.contains(of = hexagon.cells, number = cell) == is_set(of = near, cell = cell)
@@ -476,7 +485,7 @@ fn fill_half(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = wrap(wrap
 
 fn is_set(of: [u64], cell: u32) -> bool { return ((of[cell / word] else 0) >> (cell % word)) % 2 == 1 }
 
-fn set(to: &[u64], cell: u32) {
+fn mark_cell(to: &[u64], cell: u32) {
   if is_set(of = to, cell = cell) { return }
   to[cell / word] = wrap(to[cell / word] + (1 << u64(cell % word))) else { return }
 }
@@ -523,7 +532,7 @@ fn draw(to: &[u64], from: [u64], cells: u32 in 1.., seed: u64) {
   let way = few % 5
   if way == 0 {
     let one = u32(few >> bits(u32)) % cells
-    if is_set(of = from, cell = one) { set(to = to, cell = one) }
+    if is_set(of = from, cell = one) { mark_cell(to = to, cell = one) }
     return
   }
   for i in 0..length(to) {
@@ -545,7 +554,7 @@ fn prepare(of: &Trial, by: Drawn, memory: &[u64]) -> bool {
   let seed = by.seed
   let cells = by.rows * by.columns
   let whole = stack([u64; tried_words])
-  for i in 0..cells { set(to = whole, cell = i) }
+  for i in 0..cells { mark_cell(to = whole, cell = i) }
   of.rectangle = rectangle
   if not lay_out(of = &of.shape, rectangle = rectangle, memory = memory) { return false }
   // Give about a third of the test grids holes.
@@ -652,8 +661,8 @@ property(by: Drawn, direction: u32 in 0..=most_directions) {
   for cell in 0..cells {
     if not is_set(of = trial.cells, cell = cell) { continue }
     if let next = walk(on = on, existing = trial.existing, cell = cell, direction = direction) {
-      set(to = wanted, cell = next)
-      set(to = stayed, cell = cell)
+      mark_cell(to = wanted, cell = next)
+      mark_cell(to = stayed, cell = cell)
     }
   }
   let there = stack([u64; tried_words])
@@ -710,10 +719,10 @@ property(by: Drawn) {
   joined = trial.cells
   for cell in 0..cells {
     if not is_set(of = trial.cells, cell = cell) { continue }
-    set(to = wanted, cell = cell)
+    mark_cell(to = wanted, cell = cell)
     for direction in 0..most_directions {
       let next = walk(on = on, existing = trial.existing, cell = cell, direction = direction) else { continue }
-      set(to = wanted, cell = next)
+      mark_cell(to = wanted, cell = next)
     }
   }
   let expanded = stack([u64; tried_words])
@@ -732,7 +741,7 @@ property(by: Drawn, start: u32, steps: u32 in 0..=tried_steps) {
   shape.lay_out(rectangle = rectangle, memory = stack([u64; tried_memory]))
   let cells = by.rows * by.columns
   let near = stack([[u64; tried_words]; tried_steps + 1])
-  set(to = near[0], cell = start % cells)
+  mark_cell(to = near[0], cell = start % cells)
   for i in 0..steps { shape.expand(to = near[i + 1], cells = near[i]) }
   for cell in 0..cells {
     let down_by = i32(cell / by.columns) - i32(start % cells / by.columns)
@@ -798,7 +807,7 @@ property(by: Drawn, direction: u32 in 0..=most_directions) {
     var cell = start
     for _ in 0..cells {
       cell = walk(on = on, existing = trial.existing, cell = cell, direction = direction) else { break }
-      set(to = wanted, cell = cell)
+      mark_cell(to = wanted, cell = cell)
       if is_set(of = trial.others, cell = cell) { break }
     }
   }
@@ -909,7 +918,7 @@ property(by: Drawn) {
   let waiting = stack([u32; tried_rows * tried_columns + 1])
   for start in 0..cells {
     if not is_set(of = trial.cells, cell = start) or is_set(of = wanted, cell = start) { continue }
-    set(to = wanted, cell = start)
+    mark_cell(to = wanted, cell = start)
     waiting[0] = start
     var count: u32 = 1
     // Each cell enters the queue at most once. Allow one extra iteration to detect completion.
@@ -919,7 +928,7 @@ property(by: Drawn) {
       for direction in 0..most_directions {
         let next = walk(on = on, existing = trial.existing, cell = cell, direction = direction) else { continue }
         if not is_set(of = trial.others, cell = next) or is_set(of = wanted, cell = next) { continue }
-        set(to = wanted, cell = next)
+        mark_cell(to = wanted, cell = next)
         waiting[count] = next else { break }
         count = min(count + 1, tried_rows * tried_columns)
       }
@@ -939,7 +948,7 @@ property(direction: u32 in 0..most_directions, start: u32 in 0..64) {
   let on = Rectangle(rows = 9, columns = 9, directions = 8, joins_columns = true)
   grid.lay_out(rectangle = on, memory = stack([u64; tried_memory]))
   let one = stack([u64; 1])
-  set(to = one, cell = start)
+  mark_cell(to = one, cell = start)
   let short = stack([u64; 1])
   not grid.shift(to = short, cells = one, direction = direction)
   not grid.expand(to = short, cells = one)
@@ -1412,59 +1421,130 @@ export const most_side: u32 = 128
 ///     let near = stack(Grids.Grid(19, 19))
 ///     stones.expand_grid(to = &near, directions = Grids.sides)
 ///
+/// The save layout records the cell count alone. Adding rows preserves every cell. A release that reduces the count
+/// requires a `migrate` block. Write one whenever you change the width, even if the count stays the same or grows. For
+/// example, bit 16 moves from row 1 to row 2 when a 4 by 16 board becomes 8 by 8.
+///
+/// Coordinates start at zero. Handle an unproved coordinate with `else`. For example, [contains] with `else none`
+/// distinguishes an absent member (`false`) from a position outside the board (`none`). The coordinates from [each] and
+/// the searches need no further check on a board of the same dimensions.
+///
 /// Operations with a `to` parameter add to it. Keep it disjoint from the sets that they read.
 export struct Grid {
-  /// One bit per cell. Keep bits at `R * C` and above zero when writing words directly. Counts include them.
+  /// One bit per cell. Keep bits at `R * C` and above zero when writing words directly. Counts include them up to the
+  /// number of cells.
   words: [u64; BitWords.words_for(count = R * C)] bits R * C
 } where R in 1..=most_side, C in 1..=most_side
 
-// The number of the cell at [row] and [column] of a board of [columns], which is below 2^14 and so never wraps.
-fn grid_cell(row: u32, column: u32, columns: u64 in 1..=most_side) -> u32 {
-  return wrap(row * u32(columns) + column)
+// Both saved fields use one word. Dropping the bit count would hide the loss of the last row from a release.
+struct ShortBoard { board: Grid(3, 16) }
+struct TallBoard { board: Grid(4, 16) }
+
+const three_rows: [u8; 32] = layout(ShortBoard)
+const four_rows: [u8; 32] = layout(TallBoard)
+example { three_rows != four_rows }
+
+// Callers prove both coordinates fit their board before flattening. A column past the edge could name the next row.
+// The last cell is R * C - 1, so its word exists even when the last word has padding.
+fn grid_cell(row: u32 in 0..most_side, column: u32 in 0..most_side, columns: u64 in 1..=most_side) -> u32 {
+  return row * u32(columns) + column
 }
 
-/// Adds the cell at [row] and [column], returning `true` for a new member.
+/// Adds the cell at [row] and [column], returning `true` for a new member and `false` for a duplicate. Outside the
+/// board the call fails without changes. Use `else none` to distinguish failure from a duplicate.
 export fn add(
   to: &Grid(R, C),
   row: u32 in 0..R,
   column: u32 in 0..C,
 ) -> bool extra where R in 1..=most_side, C in 1..=most_side {
-  let added = BitWords.add(to = to.words, number = grid_cell(row = row, column = column, columns = C)) else {
-    return false
-  }
-  return added
+  return BitWords.add(to = to.words, number = grid_cell(row = row, column = column, columns = C)) else false
 }
 
-/// Removes the cell at [row] and [column], returning `false` if it was absent, as a cell off the board is.
-export fn remove(from: &Grid(R, C), row: u32, column: u32) -> bool extra where R in 1..=most_side, C in 1..=most_side {
-  if row >= R or column >= C { return false }
+/// Removes the cell at [row] and [column], returning `false` if absent and `true` otherwise. Outside the board the call
+/// fails without changes. Use `else none` to distinguish failure from absence.
+export fn remove(
+  from: &Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+) -> bool extra where R in 1..=most_side, C in 1..=most_side {
   return BitWords.remove(from = from.words, number = grid_cell(row = row, column = column, columns = C))
 }
 
-/// Returns whether the cell at [row] and [column] is a member, which is `false` off the board.
-export fn contains(of: Grid(R, C), row: u32, column: u32) -> bool where R in 1..=most_side, C in 1..=most_side {
-  if row >= R or column >= C { return false }
+/// Returns whether the cell at [row] and [column] is a member. Outside the board the call fails. Use `else none` to
+/// distinguish failure from an absent cell.
+export fn contains(
+  of: Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+) -> bool where R in 1..=most_side, C in 1..=most_side {
   return BitWords.contains(of = of.words, number = grid_cell(row = row, column = column, columns = C))
 }
 
-// A column past the edge can alias the next row. A very large row can wrap back to the first.
+/// Adds the cell at [row] and [column] when [on] is true and removes it otherwise. Outside the board the call takes the
+/// caller's `else` without changing the set.
+export fn set(
+  of: &Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+  on: bool,
+) where R in 1..=most_side, C in 1..=most_side {
+  BitWords.set(of = of.words, number = grid_cell(row = row, column = column, columns = C), on = on) else { return }
+}
+
+/// Toggles membership at [row] and [column]. Outside the board the call takes the caller's `else` without changing the
+/// set.
+export fn flip(of: &Grid(R, C), row: u32 in 0..R, column: u32 in 0..C) where R in 1..=most_side, C in 1..=most_side {
+  BitWords.flip(of = of.words, number = grid_cell(row = row, column = column, columns = C)) else { return }
+}
+
+// Try both ways to alias a real cell, and a padding bit that a word lookup alone would accept.
 example {
   let grid = stack(Grid(2, 2))
   grid.add(row = 1, column = 0)
   grid.add(row = 0, column = 0)
-  not grid.contains(row = 0, column = 2) and not grid.remove(row = 0, column = 2)
-  not grid.contains(row = 1 << 31, column = 0) and not grid.remove(row = 1 << 31, column = 0)
   grid.count() == 2
-  // Poison the first padding bit to distinguish rejecting the row from looking up an absent member.
-  grid.words[0] = 1 << 4
-  not grid.contains(row = 2, column = 0) and not grid.remove(row = 2, column = 0)
-  grid.words[0] == 1 << 4
+  grid.words[0] = grid.words[0] | (1 << 4)
+  let before = grid.words[0]
+  let map = Rectangle(rows = 2, columns = 2)
+  let rows: [u32] = [0, 2, 1 << 31, greatest(u32)]
+  let columns: [u32] = [0, 2, greatest(u32)]
+  for row in rows {
+    for column in columns {
+      if row == 0 and column == 0 { continue }
+      let number: u32? = map.cell(row = row, column = column) else none
+      let has: bool? = grid.contains(row = row, column = column) else none
+      let removed: bool? = grid.remove(row = row, column = column) else none
+      let added: bool? = grid.add(row = row, column = column) else none
+      number == none and has == none and removed == none and added == none
+      let next: Cell(2, 2)? = grid.next(row = row, column = column) else none
+      let from: Cell(2, 2)? = grid.first_from(row = row, column = column) else none
+      let previous: Cell(2, 2)? = grid.previous(row = row, column = column) else none
+      let free: Cell(2, 2)? = grid.next_absent(row = row, column = column) else none
+      next == none and from == none and previous == none and free == none
+      var refused: u32 = 0
+      grid.set(row = row, column = column, on = false) else { refused += 1 }
+      grid.flip(row = row, column = column) else { refused += 1 }
+      refused == 2 and grid.words[0] == before
+    }
+  }
+  not grid.remove(row = 1, column = 1) and not grid.contains(row = 1, column = 1)
 }
 
-/// Counts the members.
+/// Counts the members, up to the number of cells on the board.
 export fn count(of: Grid(R, C)) -> u32 where R in 1..=most_side, C in 1..=most_side {
-  // The bits past the board are zero, so the minimum changes no count. It gives the checker the range.
+  // With zero padding this minimum preserves the count and proves it fits in a u32.
   return u32(min(BitWords.count(of = of.words), R * C))
+}
+
+example {
+  size(Grid(8, 8)) == size(u64) and size(Grid(10, 10)) == 2 * size(u64)
+  let grid = stack(Grid(4, 16))
+  grid.add(row = 1, column = 0)
+  let taller = stack(Grid(5, 16))
+  taller.words[0] = grid.words[0]
+  taller.count() == 1 and taller.contains(row = 1, column = 0)
+  taller.complement_grid()
+  taller.count() == 79
 }
 
 /// Returns whether the set has no members.
@@ -1474,6 +1554,247 @@ export fn is_empty(of: Grid(R, C)) -> bool where R in 1..=most_side, C in 1..=mo
 
 /// Removes all members.
 export fn clear(of: &Grid(R, C)) where R in 1..=most_side, C in 1..=most_side { BitWords.clear(of = of.words) }
+
+/// Calls [do] for each member from left to right, one row at a time from the top. Each word schedules its visits when
+/// read. Changing that word leaves its visits unchanged. Changes to later words affect their visits. Use [next] to stop
+/// early or to see changes in the current word.
+export fn each(
+  of: Grid(R, C),
+  do: fn(row: u32 in 0..R, column: u32 in 0..C),
+) where R in 1..=most_side, C in 1..=most_side {
+  BitWords.each(of = of.words, do = (number) {
+    let row = number / C
+    if row < R { do(row = row, column = number % C) }
+  })
+}
+
+/// A cell has zero-based coordinates within a [Grid] of the same dimensions.
+export struct Cell {
+  /// Row from the top.
+  row: u32 in 0..R
+  /// Column from the left.
+  column: u32 in 0..C
+} where R in 1..=most_side, C in 1..=most_side
+
+// A search for a free cell can find the first padding bit, even on a full board.
+fn position(of: Grid(R, C), number: u32?) -> Cell(R, C)? where R in 1..=most_side, C in 1..=most_side {
+  let index = number else { return none }
+  let row = index / C
+  if row >= R { return none }
+  return Cell(row = row, column = index % C)
+}
+
+/// Returns the first member in row-major order, or `none` for an empty set.
+export fn first(of: Grid(R, C)) -> Cell(R, C)? where R in 1..=most_side, C in 1..=most_side {
+  return of.position(BitWords.first(of = of.words))
+}
+
+/// Returns the first member strictly after [row] and [column] in row-major order, or `none` if there is none. An
+/// off-board start takes the caller's `else`.
+export fn next(
+  of: Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+) -> Cell(R, C)? where R in 1..=most_side, C in 1..=most_side {
+  let after = grid_cell(row = row, column = column, columns = C)
+  return of.position(BitWords.next(of = of.words, after = after))
+}
+
+/// Returns the first member at or after [row] and [column] in row-major order, or `none` if there is none. An off-board
+/// start takes the caller's `else`.
+export fn first_from(
+  of: Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+) -> Cell(R, C)? where R in 1..=most_side, C in 1..=most_side {
+  let from = grid_cell(row = row, column = column, columns = C)
+  return of.position(BitWords.first_from(of = of.words, from = from))
+}
+
+/// Returns the last member in row-major order, or `none` for an empty set.
+export fn last(of: Grid(R, C)) -> Cell(R, C)? where R in 1..=most_side, C in 1..=most_side {
+  return of.position(BitWords.last(of = of.words))
+}
+
+/// Returns the last member strictly before [row] and [column] in row-major order, or `none` if there is none. An
+/// off-board start takes the caller's `else`.
+export fn previous(
+  of: Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+) -> Cell(R, C)? where R in 1..=most_side, C in 1..=most_side {
+  let before = grid_cell(row = row, column = column, columns = C)
+  return of.position(BitWords.previous(of = of.words, before = before))
+}
+
+/// Returns the first missing cell in row-major order, or `none` for a full board.
+export fn first_absent(of: Grid(R, C)) -> Cell(R, C)? where R in 1..=most_side, C in 1..=most_side {
+  return of.position(BitWords.first_absent(of = of.words))
+}
+
+/// Returns the first missing cell strictly after [row] and [column] in row-major order, or `none` if there is none. An
+/// off-board start takes the caller's `else`.
+export fn next_absent(
+  of: Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+) -> Cell(R, C)? where R in 1..=most_side, C in 1..=most_side {
+  let after = grid_cell(row = row, column = column, columns = C)
+  return of.position(BitWords.next_absent(of = of.words, after = after))
+}
+
+example {
+  let grid = stack(Grid(3, 65))
+  grid.first() == none and grid.last() == none
+  grid.set(row = 1, column = 0, on = true)
+  grid.flip(row = 0, column = 63)
+  grid.add(row = 0, column = 64)
+  grid.add(row = 2, column = 64)
+  let a = grid.first() else { return false }
+  let b = grid.next(row = a.row, column = a.column) else { return false }
+  let c = grid.next(row = b.row, column = b.column) else { return false }
+  let d = grid.last() else { return false }
+  a.row == 0 and a.column == 63 and b.row == 0 and b.column == 64
+  c.row == 1 and c.column == 0 and d.row == 2 and d.column == 64
+  grid.previous(row = c.row, column = c.column) == b
+  grid.previous(row = a.row, column = a.column) == none
+  grid.first_from(row = b.row, column = b.column) == b
+  grid.first_from(row = 1, column = 1) == d
+  grid.next(row = d.row, column = d.column) == none
+  let order: [Cell(3, 65)] = [a, b, c, d]
+  var visits: u32 = 0
+  var in_order = true
+  grid.each(do = (row, column) {
+    in_order = in_order and visits < length(order) and order[visits].row == row and order[visits].column == column
+    wrap(visits += 1)
+  })
+  in_order and visits == length(order)
+  // Clearing on the first visit must leave bit 63 scheduled but cancel visits in later words.
+  grid.add(row = 0, column = 0)
+  visits = 0
+  grid.each(do = (row, column) {
+    grid.clear()
+    wrap(visits += 1)
+  })
+  visits == 2 and grid.is_empty()
+  grid.complement_grid()
+  grid.first_absent() == none and grid.next_absent(row = 2, column = 63) == none
+  grid.set(row = d.row, column = d.column, on = false)
+  grid.first_absent() == d and grid.next_absent(row = 0, column = 64) == d
+}
+
+/// Adds [count] cells to the right starting at [row] and [column]. An empty range changes nothing. An off-board start
+/// or a range extending past the row takes the caller's `else` without changes.
+export fn add_range(
+  to: &Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+  count: u32,
+) where R in 1..=most_side, C in 1..=most_side where column + count <= C {
+  let at = grid_cell(row = row, column = column, columns = C)
+  BitWords.add_range(to = to.words, at = at, count = count) else { return }
+}
+
+/// Removes [count] cells to the right starting at [row] and [column]. An empty range changes nothing. As in
+/// [add_range], a range outside the row takes the caller's `else` without changes.
+export fn remove_range(
+  from: &Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+  count: u32,
+) where R in 1..=most_side, C in 1..=most_side where column + count <= C {
+  BitWords.remove_range(from = from.words, at = grid_cell(row = row, column = column, columns = C), count = count)
+}
+
+/// Toggles [count] cells to the right starting at [row] and [column]. An empty range changes nothing. As in
+/// [add_range], a range outside the row takes the caller's `else` without changes.
+export fn flip_range(
+  of: &Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+  count: u32,
+) where R in 1..=most_side, C in 1..=most_side where column + count <= C {
+  let at = grid_cell(row = row, column = column, columns = C)
+  BitWords.flip_range(of = of.words, at = at, count = count) else { return }
+}
+
+/// Counts members among [count] cells to the right starting at [row] and [column], returning zero for an empty range.
+/// As in [add_range], a range outside the row takes the caller's `else`.
+export fn count_range(
+  of: Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+  count: u32,
+) -> u32 where R in 1..=most_side, C in 1..=most_side where column + count <= C and result <= count {
+  let at = grid_cell(row = row, column = column, columns = C)
+  return min(BitWords.count_range(of = of.words, at = at, count = count), count)
+}
+
+/// Returns whether all [count] cells to the right starting at [row] and [column] are members, including `true` for an
+/// empty range. As in [add_range], a range outside the row takes the caller's `else`.
+export fn contains_range(
+  of: Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+  count: u32,
+) -> bool where R in 1..=most_side, C in 1..=most_side where column + count <= C {
+  return BitWords.contains_range(of = of.words, at = grid_cell(row = row, column = column, columns = C), count = count)
+}
+
+/// Returns whether any of [count] cells to the right starting at [row] and [column] is a member, or `false` for an
+/// empty range. As in [add_range], a range outside the row takes the caller's `else`.
+export fn intersects_range(
+  of: Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+  count: u32,
+) -> bool where R in 1..=most_side, C in 1..=most_side where column + count <= C {
+  return BitWords.intersects_range(
+    of = of.words,
+    at = grid_cell(row = row, column = column, columns = C),
+    count = count,
+  )
+}
+
+example {
+  let grid = stack(Grid(3, 70))
+  grid.add_range(row = 1, column = 1, count = 69)
+  grid.contains_range(row = 1, column = 1, count = 69)
+  grid.flip_range(row = 1, column = 56, count = 5)
+  grid.remove_range(row = 1, column = 60, count = 10)
+  let free: u32 = 70 - grid.count_range(row = 1, column = 0, count = 70)
+  free == 15 and grid.count() == 55
+  grid.intersects_range(row = 1, column = 55, count = 2)
+  not grid.intersects_range(row = 1, column = 56, count = 14)
+  grid.contains_range(row = 1, column = 56, count = 0)
+  not grid.intersects_range(row = 1, column = 55, count = 0)
+  let too_many = grid.count()
+  var refused: u32 = 0
+  grid.add_range(row = 1, column = 16, count = too_many) else { refused += 1 }
+  grid.remove_range(row = 1, column = 16, count = too_many) else { refused += 1 }
+  grid.flip_range(row = 1, column = 16, count = too_many) else { refused += 1 }
+  refused == 3 and grid.count() == 55
+}
+
+/// Returns whether both sets have the same cells, as `==` does.
+export fn equal(a: Grid(R, C), b: Grid(R, C)) -> bool where R in 1..=most_side, C in 1..=most_side {
+  return a == b
+}
+
+/// Returns whether the sets share at least one cell.
+export fn intersects(a: Grid(R, C), b: Grid(R, C)) -> bool where R in 1..=most_side, C in 1..=most_side {
+  return BitWords.intersects(a = a.words, b = b.words)
+}
+
+/// Returns whether every member of [a] belongs to [of]. An empty set is a subset of every set.
+export fn is_subset(a: Grid(R, C), of: Grid(R, C)) -> bool where R in 1..=most_side, C in 1..=most_side {
+  return BitWords.is_subset(a = a.words, of = of.words)
+}
+
+/// Counts the cells common to both sets.
+export fn intersection_count(a: Grid(R, C), b: Grid(R, C)) -> u32 where R in 1..=most_side, C in 1..=most_side {
+  return u32(min(BitWords.intersection_count(a = a.words, b = b.words), R * C))
+}
 
 /// Adds every member of [other].
 export fn union_with(to: &Grid(R, C), other: Grid(R, C)) where R in 1..=most_side, C in 1..=most_side {
@@ -1488,6 +1809,26 @@ export fn intersect_with(of: &Grid(R, C), other: Grid(R, C)) where R in 1..=most
 /// Removes every member of [other].
 export fn difference_with(from: &Grid(R, C), other: Grid(R, C)) where R in 1..=most_side, C in 1..=most_side {
   BitWords.difference_with(from = from.words, other = other.words)
+}
+
+/// Keeps cells in exactly one of the two sets. For two positions this leaves the cells that changed.
+export fn symmetric_difference_with(of: &Grid(R, C), other: Grid(R, C)) where R in 1..=most_side, C in 1..=most_side {
+  BitWords.symmetric_difference_with(of = of.words, other = other.words)
+}
+
+example {
+  let a = stack(Grid(19, 19))
+  let b = stack(Grid(19, 19))
+  b.add(row = 18, column = 18)
+  a.is_subset(b) and not b.is_subset(a) and not a.intersects(b) and not a.equal(b)
+  a.add(row = 18, column = 18)
+  a.equal(b) and a.intersects(b)
+  b.add(row = 0, column = 1)
+  a.is_subset(b) and not b.is_subset(a) and a.intersection_count(b) == 1
+  a.symmetric_difference_with(b)
+  a.count() == 1 and a.contains(row = 0, column = 1)
+  a.symmetric_difference_with(a)
+  a.is_empty()
 }
 
 // Bits 0, [stride], twice [stride] and so on of two words, and none for a stride of 0, which no board has.
@@ -1565,7 +1906,6 @@ example {
   let a = stack(Grid(6, 10))
   a.add(row = 2, column = 3) and not a.add(row = 2, column = 3) and a.contains(row = 2, column = 3)
   a.words[0] == 1 << 23
-  not a.contains(row = 6, column = 0) and not a.contains(row = 0, column = 10) and not a.remove(row = 0, column = 23)
   a.complement_grid()
   a.count() == 59 and a.words[0] >> 60 == 0 and not a.contains(row = 2, column = 3)
   let b = stack(Grid(6, 10))
@@ -1602,7 +1942,6 @@ example {
   seen.count() == most_side + 1 and seen.contains(row = last, column = last)
   seen.complement_grid()
   seen.count() == most_side * most_side - (most_side + 1)
-  not seen.remove(row = greatest(u32), column = greatest(u32))
 }
 
 // ---- Moving a whole board
@@ -1707,7 +2046,7 @@ property(distance: i32 in -most_step..=most_step) {
 
 // Add every cell of the board to [to], cell by cell.
 fn fill_board(to: &Grid(R, C)) where R in 1..=most_side, C in 1..=most_side {
-  for cell in 0..u32(R * C) { set(to = to.words, cell = cell) }
+  for cell in 0..u32(R * C) { mark_cell(to = to.words, cell = cell) }
 }
 
 // Draw a set of the cells of the board into [to], which is empty.
@@ -1731,7 +2070,7 @@ fn walk_around(
     if not is_set(of = of.words, cell = cell) { continue }
     for direction in first..past {
       let next = walk(on = board_of, existing = whole.words, cell = cell, direction = direction) else { continue }
-      set(to = wanted.words, cell = next)
+      mark_cell(to = wanted.words, cell = next)
     }
   }
 }
@@ -2009,7 +2348,7 @@ fn walk_rays(
       var cell = start
       for _ in 0..most_side {
         cell = walk(on = board_of, existing = whole.words, cell = cell, direction = direction) else { break }
-        set(to = wanted.words, cell = cell)
+        mark_cell(to = wanted.words, cell = cell)
         if is_set(of = taken.words, cell = cell) { break }
       }
     }
@@ -2363,7 +2702,7 @@ positional fn flood_holds(
   let waiting = stack([u32; tried_rows * tried_columns + 1])
   for start in 0..u32(R * C) {
     if not is_set(of = of.words, cell = start) or is_set(of = wanted.words, cell = start) { continue }
-    set(to = wanted.words, cell = start)
+    mark_cell(to = wanted.words, cell = start)
     waiting[0] = start
     var queued: u32 = 1
     while queued > 0 bound tried_rows * tried_columns + 1 {
@@ -2372,7 +2711,7 @@ positional fn flood_holds(
       for direction in 0..directions {
         let next = walk(on = board_of, existing = whole.words, cell = cell, direction = direction) else { continue }
         if not is_set(of = through.words, cell = next) or is_set(of = wanted.words, cell = next) { continue }
-        set(to = wanted.words, cell = next)
+        mark_cell(to = wanted.words, cell = next)
         waiting[queued] = next else { break }
         queued = min(queued + 1, tried_rows * tried_columns)
       }
