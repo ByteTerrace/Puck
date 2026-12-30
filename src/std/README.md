@@ -246,6 +246,8 @@ Which of two neighbours to take:
 - [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
 - [FontInks](pictures/fontinks.puck) draws letters from the ink of a baked font in a pass: the corners of the quad of a
   letter, the distance to its outline at a place, and how much of a pixel is inside.
+- [DotFont](pictures/dotfont.puck) has the letters of DotLetters as a baked font, which needs no file: its metrics for a
+  layout and its ink for FontInks.
 - [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
 - [Cels](pictures/cels.puck) paints with them by ten rules, so that every game looks like the work of one hand: two values
   for a form, shade that is a colour, one tear for all edges, ink, air in steps. [Slants](pictures/slants.puck) shows a
