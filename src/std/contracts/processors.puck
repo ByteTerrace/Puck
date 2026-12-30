@@ -18,6 +18,9 @@ export positional fn named(name: [u8]) -> Processor {
 export const stack_most: u64 = 768 << 10
 /// The most that a world may be counted with (`spec/budget.md` §2), which its code stays below for each processor.
 export const counted_most: u64 = 512 << 10
+/// The most loops that may run on several cores inside each other, through the calls of a world. Each has the host
+/// under its steps, which takes stack that is counted for no world and that [stack_most] has beside [counted_most].
+export const split_levels_most: u64 = 16
 
 example {
   named("x86-64") == .x86_64 and named("arm64") == .arm64 and named("web") == .web
