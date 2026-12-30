@@ -28,6 +28,7 @@ import Arenas
 import Growable
 import Lists
 import Memory
+import Shortages
 import Spans
 import SplitMix64
 import Views
@@ -929,10 +930,8 @@ example {
   let tight = stack(Arenas.Arena)
   tight.over(stack([u8; 48]))
   for keeps in stack([true, false]) {
-    let source = stack(arena.source)
-    source.keeps = keeps
-    let short = stack(tight.source)
-    short.keeps = keeps
+    let source = stack(Shortages.source_of(arena = &arena, keeps = keeps, secret = 0, stays_from = 0))
+    let short = stack(Shortages.source_of(arena = &tight, keeps = keeps, secret = 0, stays_from = 0))
     arena.reset(0)
     graph.mark_reachable(marks = stack([true, false, false, false, false]), from = &source) and arena.in_use() == 0
     let numbers = stack([u32; 5])

@@ -1,0 +1,34 @@
+// Only a `raw` module may make a `Memory.Source` or change its members; any module may copy one as a whole.
+module SourceNotRaw
+import Arenas
+import Buffers
+import Memory
+
+struct Forged { s: Memory.Source = Memory.Source(keeps = true) }  // says E012
+
+export fn copy_only() -> bool {
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 256]))
+  let buf = stack(Buffers.Buffer)
+  buf.over(room = stack([u8; 16]), next = &next.source)
+  let copy = stack(buf.source)
+  let block = room([u8; 8], &copy) else { return false }
+  block[0] = 1
+  return copy.frees and not copy.keeps
+}
+
+export fn cannot_mutate() {
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 256]))
+  let buf = stack(Buffers.Buffer)
+  buf.over(room = stack([u8; 16]), next = &next.source)
+  let a = stack(buf.source)
+  a.keeps = true  // says E012
+  a.frees = false  // says E012
+  a.stays_from = 64  // says E012
+  a.secret = 7  // says E012
+  var b = buf.source
+  b.keeps = true  // says E012
+  let c = Memory.Source(keeps = true)  // says E012
+  let _ = c
+}

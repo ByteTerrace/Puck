@@ -601,6 +601,10 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
       return Call(what = .address, type = own.type)
     }
   }
+  if not c.s.m.is_raw and Rooms.is_source_type(&c, own.type) {
+    Rooms.needs_raw(&c.s, node, "`Memory.Source(...)`")
+    return Call(made = c.broken())
+  }
   var type = own.type
   // A struct that is made where one of it or `none` is due is the one that is due.
   let due = Settling.inner_of(&c, want)

@@ -79,7 +79,8 @@ export fn resize(of: &Buffer, at: ptr, had: u64, bytes: u64) -> ptr {
   }
   let own = of.first.resize(at = at, had = had, bytes = bytes)
   if own != null { return own }
-  // Only a block that grows is refused, so all of its bytes move.
+  // Only a live block of the buffer that grows moves on; any other refusal is an invalid request.
+  if bytes <= had or not of.first.holds(at = at, bytes = had) { return null }
   let block = room([u8; bytes], &of.next) else { return null }
   Bytes.copy(to = address(block), from = at, count = had)
   let _ = of.first.resize(at = at, had = had, bytes = 0)
@@ -212,4 +213,25 @@ example {
   Growable.push_all(to = &text, items = "abcdefgh", from = &buffer.source)
   Growable.push_all(to = &text, items = text.used(), from = &buffer.source)
   text.used() == "abcdefghabcdefgh"
+}
+
+// A refused shrink, double release or grow of a block no longer in the buffer must not allocate or write in `next`.
+example {
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 256]))
+  let live = room([u8; 32], &next.source) else { return false }
+  for i in 0..32 { live[i] = 0xAB }
+  let used_before = next.in_use()
+
+  let buffer = stack(Buffer)
+  buffer.over(room = stack([u8; 64]), next = &next.source)
+  let b = buffer.take(32)
+  if b == null { return false }
+  for i in 0..32 { store(u8, b + i, 0x55) }
+  buffer.resize(at = b, had = 32, bytes = 0) != null
+  // Second release and grow of the already-freed block must both fail without touching `next`.
+  buffer.resize(at = b, had = 32, bytes = 0) == null
+  buffer.resize(at = b, had = 32, bytes = 16) == null
+  buffer.resize(at = b, had = 32, bytes = 64) == null
+  next.in_use() == used_before and all(for x in live { x == 0xAB })
 }
