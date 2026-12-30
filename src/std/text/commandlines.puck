@@ -1655,15 +1655,18 @@ property(a: [u8; 3], b: [u8; 3], n: u32 in 0..=3, m: u32 in 0..=3) {
   })
 }
 
-// A command has at most [most_options] options, with those that every command takes.
+// A command has at most [most_options] options, with those that every command takes: [sound] and [parse] agree on it.
 fn holds_options() -> bool {
   let all = stack([Option; 65])
   for i in 0..65 { all[i] = Option(name = "-a") }
   let command = stack(Command(options = all[0..64]))
+  let to = stack(Parsed)
   let why = stack(Problem)
   // So many are judged one by one, and these share a name.
   if sound(command, [], &why) or why.fault != .unsound { return false }
-  return not sound(command, all[64..65], &why) and why.fault == .too_many_options
+  if parse(command, [], [], &to, &why) != .read { return false }
+  if sound(command, all[64..65], &why) or why.fault != .too_many_options { return false }
+  return parse(command, all[64..65], [], &to, &why) == .refused and why.fault == .too_many_options
 }
 
 example {
