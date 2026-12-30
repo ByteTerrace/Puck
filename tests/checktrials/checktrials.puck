@@ -22,6 +22,7 @@
 /// - Whether a mistake in a test or a comment leaves those who name the module to be tried, and any other one leaves
 ///   them out, and whether a check that knows them says the same of either as one that knows nothing.
 /// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
+/// - Whether two programs that teach a module they share something else are each known after the other was checked.
 /// - Whether a source with blocks that did not run both ways is known the next time, and the report still names each of
 ///   them in the same words, also beside a source that is checked again, at another path and on one core. And whether
 ///   one is checked again each time of which the report leaves something out: a block without an instruction of the
@@ -127,6 +128,7 @@ fn command(start: ptr) -> u32 {
   try_bare(&r)
   try_doubled(&r)
   try_faults(&r)
+  try_programs(&r)
   try_one_way(&r)
   try_kept_halves(&r)
   try_not_kept(&r)
@@ -638,6 +640,25 @@ positional fn try_learned(r: &Run) {
   says(&r, "  and behind a mistake in that one", words, false, "error E019")
   write(&r, "learned/filler.puck", room.joined([empty, "fn less() -> u32 { return 1 }\n"]))
   says(&r, "  and it passes once nobody does", words, true, "All checks passed")
+}
+
+// Two programs of one folder, of which the second has the module that teaches the other two something. Each verdict is
+// kept beside the other, so a change of program has nothing to check.
+positional fn try_programs(r: &Run) {
+  write(&r, "programs/shelf.puck", shelf)
+  write(&r, "programs/filler.puck", filler)
+  write(&r, "programs/reader.puck", reader)
+  let kept = path(&r, "programs/kept")
+  let flags = stack(["--cache-at", kept, "--cache-report"])
+  let shelf_at = path(&r, "programs/shelf.puck")
+  let reader_at = path(&r, "programs/reader.puck")
+  let filler_at = path(&r, "programs/filler.puck")
+  let one = stack(["check", shelf_at, reader_at, flags[0], flags[1], flags[2]])
+  let other = stack(["check", shelf_at, reader_at, filler_at, flags[0], flags[1], flags[2]])
+  says(&r, "one of two programs that share modules passes", one, true, "2 files to check")
+  says(&r, "  and the other, which teaches them something", other, true, "All checks passed")
+  says(&r, "  and the first again has nothing to check", one, true, no_file)
+  says(&r, "  nor has the second", other, true, no_file)
 }
 
 // ---- What did not run both ways
