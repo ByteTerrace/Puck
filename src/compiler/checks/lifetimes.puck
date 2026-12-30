@@ -5291,6 +5291,7 @@ positional fn walk_joined(
     l.room.mark_short()
     return made
   }
+  facts.asked = facts.asked | told.asked
   // What it could not know the caller does not know either.
   if inner.gaps != .none { l.gaps = l.gaps | .deep | (inner.gaps & .unread) }
   let rows = stack(Lists.List(Modules.Kept))

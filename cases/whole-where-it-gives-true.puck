@@ -1,5 +1,5 @@
-// Missing: where the function gives `true` it left the view as it was or took it anew, and where it reset the arena and
-// had no room it gives `false`. A caller that asks for that first reads what is whole.
+/// Where the function gives `true` it left the view as it was or took it anew, and where it reset the arena and had no
+/// room it gives `false`. A caller that asks for that first reads what is whole.
 module WholeWhereItGivesTrue
 import Arenas
 
@@ -15,5 +15,5 @@ fn is_ready(m: &Machine, asked: u32) -> bool {
 }
 fn runs(m: &Machine) -> u32 {
   if not is_ready(m = &m, asked = 3) { return 0 }
-  return m.lanes[0] else 1  // says E019
+  return m.lanes[0] else 1
 }

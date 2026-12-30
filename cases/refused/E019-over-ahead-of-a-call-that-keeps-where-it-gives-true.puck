@@ -1,0 +1,20 @@
+/// A function that gives `true` with the view as it was gives it over where it was over ahead of the call.
+module OverAheadOfACallThatKeepsWhereItGivesTrue
+import Arenas
+
+struct Machine { arena: Arenas.Arena lanes: &[u32] known: u32 }
+
+fn is_ready(m: &Machine, asked: u32) -> bool {
+  if m.known == asked { return true }
+  m.known = 0
+  m.arena.reset(0)
+  m.lanes = alloc([u32; 4], &m.arena.source) else { return false }
+  m.known = asked
+  return true
+}
+fn runs(m: &Machine) -> u32 {
+  m.lanes = alloc([u32; 4], &m.arena.source) else { return 0 }
+  m.arena.reset(0)
+  if not is_ready(m = &m, asked = 3) { return 0 }
+  return m.lanes[0] else 1  // says E019
+}
