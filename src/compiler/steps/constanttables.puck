@@ -3,6 +3,7 @@
 ///
 /// A table that there is already is found by its hash.
 module ConstantTables
+import Arenas
 import Edges
 import Growable
 import Indexes
@@ -281,12 +282,7 @@ export positional fn lays(
 
 // The low [size] bytes of [number] at [at] of [image].
 positional fn puts(image: &[u8], at: u32, size: u32, number: Edges.End) {
-  let bits = number.bits()
-  for k in 0..min(size, 32) {
-    let to = u64(at) + k
-    if to >= length(image) { return }
-    image[to] = wrap(u8(bits >> (8 * k)))
-  }
+  Views.write_number(image, at, min(size, 32), number.bits())
 }
 
 /// The number of [kind] that lies at [at] of [image].
@@ -340,7 +336,7 @@ positional fn placed(o: &Output.Output, home: u32, number: Edges.End, to: &Lists
   let m = &(o.others[home] else Modules.Shown(name = 0)).module[0] else { return at }
   let own = m.constants.get(-1 - clamp(near, -greatest(u32), -1)) else { return at }
   let types = &o.types[0] else { return at }
-  while to.count % 16 != 0 bound 16 { o.now.push(&to, 0) }
+  o.now.fill_to(&to, 16, 0)
   let from = to.count
   let kind = types.row(types.atoms(own.type)[0] else 0).is.kind
   for one in (own.numbers.view(m.numbers.used()) else []) {
@@ -348,6 +344,26 @@ positional fn placed(o: &Output.Output, home: u32, number: Edges.End, to: &Lists
     for k in 0..max(kind.bytes(), 1) { o.now.push(&to, wrap(u8(bits >> (8 * k)))) }
   }
   return from
+}
+
+// Where the memory ends between two tables the padding appends nothing, and the function comes to its end.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1]))
+  let o = stack(Output.Output)
+  o.now.open(&arena.source)
+  let modules = stack([Modules.Module; 1])
+  modules[0].constants = Lists.List(memory = stack([Modules.Constant; 1]), count = 1)
+  o.others = stack([Modules.Shown(name = 0, module = modules)])
+  let types = stack([Types.Table; 1])
+  types[0].arena.over(stack([u8; 1 << 14]))
+  types[0].rows_room.over(stack([u8; 1 << 14]))
+  types[0].runs_room.over(stack([u8; 1 << 12]))
+  types[0].work.over(stack([u8; 1 << 12]))
+  if not Types.start(&types[0]) { return false }
+  o.types = types
+  let to = stack(Lists.List(memory = stack([u8; 1]), count = 1))
+  placed(&o, 0, Edges.of(-1), &to) == 1 and to.count == 1 and o.now.short
 }
 
 /// The name of the cell that the module [home] calls [name].

@@ -13,6 +13,7 @@ module Allot
 import Arenas
 import BitWords
 import Chips
+import Integers
 import LiveRanges
 import Lir
 import IdMaps
@@ -20,6 +21,7 @@ import IdRanges
 import Lists
 import Operations
 import Supplies
+import Views
 
 /// Where a virtual register lives, in physical register [register] or [slot] bytes into the frame slots.
 export struct Home { in_register: bool = false register: u8 = 0 slot: u32 = 0 }
@@ -426,7 +428,7 @@ positional fn spares(s: &Scan, c: &Lir.Code, to: &Homes, row: Chips.Row, costs: 
   let had = Chips.set_of(row.generals) & (row.changed | to.used)
   let count = i32(popcount(had))
   var is_short = false
-  for first in 0..(u64(c.ins.count) + per_word - 1) / per_word {
+  for first in 0..Integers.ceil_divide(a = u64(c.ins.count), b = u64(per_word)) {
     // In four bits for each instruction how many registers are taken there, which are fewer than 16.
     var taken: u64 = 0
     var left = had
@@ -458,7 +460,7 @@ positional fn strain(segments: [LiveRanges.Segment], spare: [i32], costs: [u32],
   while at != 0 bound greatest(u32) {
     let one = segments[at - 1] else { break }
     at = one.next
-    let end = (u64(one.to) + LiveRanges.points - 1) / LiveRanges.points
+    let end = Integers.ceil_divide(a = u64(one.to), b = u64(LiveRanges.points))
     for n in max(u64(one.from) / LiveRanges.points, next)..end {
       if (spare[n] else least) < least { all = sat(all + 2 * u64(costs[n] else 0)) }
     }
@@ -495,7 +497,7 @@ positional fn shifts(s: &Scan, segments: [LiveRanges.Segment], spare: &[i32], ch
   while at != 0 bound greatest(u32) {
     let one = segments[at - 1] else { break }
     at = one.next
-    let end = (u64(one.to) + LiveRanges.points - 1) / LiveRanges.points
+    let end = Integers.ceil_divide(a = u64(one.to), b = u64(LiveRanges.points))
     for n in max(u64(one.from) / LiveRanges.points, next)..end {
       let had = spare[n] else { break }
       spare[n] = sat(had + by) else { break }
@@ -647,13 +649,9 @@ positional fn save(
       let one = segments[at - 1] else { break }
       at = one.next
       // The first cold call whose window does not lie in front of the stretch.
-      var low: u32 = 0
-      var high = calls.count
-      while low < high bound 32 {
-        let middle = low + (high - low) / 2
-        let n = calls.used()[middle] else { break }
-        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = (middle + 1) } else { high = middle }
-      }
+      let low = u32(Views.partition_point(items = calls.used(), before = (n) {
+        u64(n) * LiveRanges.points + 2 < u64(one.from)
+      }))
       for k in low..calls.count {
         let n = calls.used()[k] else { break }
         if u64(n) * LiveRanges.points + 3 > u64(one.to) { break }

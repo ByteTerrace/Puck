@@ -7,6 +7,7 @@
 /// round.
 module ForkTrials
 import Arenas
+import Bits
 import Lists
 import Pir
 import Polishing
@@ -67,15 +68,15 @@ positional fn say_at(c: &Chain, text: [u8], at: u32, behind: [u8]) {
 positional fn low_bits(c: &Chain, number: i128) -> u64 {
   let one = kinds[c.kind]
   let all: u64 = wrap(number)
-  return all & (greatest(u64) >> (64 - one.wide))
+  return all & Bits.low_mask(count = one.wide)
 }
 
 // The number of the type of [c] that has the low bits of [number].
 positional fn in_type(c: &Chain, number: i128) -> i128 {
   let one = kinds[c.kind]
   let low = low_bits(&c, number)
-  if not one.signed or (low >> (one.wide - 1)) & 1 == 0 { return i128(low) }
-  return wrap(i128(low) - (1i128 << one.wide))
+  if not one.signed { return i128(low) }
+  return i128(Bits.signed(low, one.wide))
 }
 
 positional fn lowest(c: &Chain) -> i128 {

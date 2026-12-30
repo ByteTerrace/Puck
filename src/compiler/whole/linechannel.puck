@@ -11,6 +11,7 @@ import Consoling
 import InputLines
 import JsonRooms
 import Letters
+import LineBooks
 import Os
 import Shell
 import Supplies
@@ -77,6 +78,8 @@ fn answer(given: ptr) -> u32 {
     if w.m.open(start = c.start) and w.told.open(by = &w.m.system, first = 1 << 20) and Consoling.new_id(&w.session) {
       w.room.open(&w.told.source)
       w.place.root = view_from_pointer([u8], c.root, min(c.root_bytes, Shell.longest))
+      // It stays from line to line, as [work] gives back what each one took.
+      let _ = LineBooks.of(&w.m)
       work(&c, &w)
       w.place.node.close()
     }

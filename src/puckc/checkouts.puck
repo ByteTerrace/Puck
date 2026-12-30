@@ -1,10 +1,12 @@
 /// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on. It
 /// knows no compiler.
 raw module Checkouts
+import Tracing
 import Arenas
 import CommandLine
 import Files
 import Grammar
+import Interners
 import Systems
 import Texts
 import Lists
@@ -48,9 +50,18 @@ export positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(
       return one.text
     }
   }
+  // The paths that [to] has, each once: an interner gives a text one name, so a new one adds to its count.
+  let held = stack(Interners.Interner)
+  for one in to.used() {
+    if held.intern(one.text, &m.room.from) == none { m.room.mark_short() }
+  }
   for one in all.used() {
-    if any(for other in to.used() { other.text == one.text }) { continue }
-    m.room.push(&to, one)
+    let had = held.count()
+    if held.intern(one.text, &m.room.from) == none {
+      m.room.mark_short()
+      break
+    }
+    if held.count() > had { m.room.push(&to, one) }
   }
   if not is_whole { return none }
   return ""
@@ -258,7 +269,7 @@ export positional fn take_settings(m: &Shell.Shell, typed: &CommandLines.Parsed)
       return false
     }
   }
-  return true
+  return Tracing.open(&m, &typed)
 }
 
 /// Whether [text] has the module [name].

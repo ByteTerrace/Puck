@@ -254,7 +254,7 @@ positional fn run_ways(
     }
     if nth == 0 { told = first }
     let _ = Examining.go(&s, &h, crew, &told, own, &m.system, way)
-    say_unrun(&m, told, h.program.effort, way)
+    say_unrun(&m, &told, h.program.effort, way)
     put_more(&m, &h.program, if nth == 0 then 0 else to.heard.count, &from, &to)
     if nth == 0 { is_right = h.program.wrong == 0 }
   }
@@ -263,7 +263,7 @@ positional fn run_ways(
 }
 
 // Says which blocks had no run in [way], or none to its end within [effort], by what [told] counts.
-positional fn say_unrun(m: &Shell.Shell, told: Examining.Told, effort: Effort.Effort, way: Examining.Way) {
+positional fn say_unrun(m: &Shell.Shell, told: &Examining.Told, effort: Effort.Effort, way: Examining.Way) {
   let untried = Examining.untried_words(&m.room, told.untried)
   if untried != "" { Shell.warn(m.room.joined([untried, ".\n"])) }
   let unended = Examining.unended_words(&m.room, told.unended)
@@ -273,7 +273,7 @@ positional fn say_unrun(m: &Shell.Shell, told: Examining.Told, effort: Effort.Ef
   if unpaired != "" and way != .reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
   let unread = Examining.unread_words(&m.room, told.unread.count, told.unread.at, effort.test_seconds)
   if unread != "" { Shell.warn(m.room.joined([unread, ".\n"])) }
-  let partial = Examining.one_way_words(&m.room, told, effort.test_steps)
+  let partial = Examining.one_way_words(&m.room, told.halves.used(), effort.test_steps)
   if partial != "" { Shell.warn(m.room.joined([partial, ".\n"])) }
 }
 

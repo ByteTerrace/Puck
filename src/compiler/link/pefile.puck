@@ -354,11 +354,14 @@ positional fn name_processor(f: &File, resources: &[u8]) {
   let name = Binaries.machine(f.chip).architecture
   if name == "amd64" { return }
   let before = length(manifest) - length("amd64\"")
-  for at in 0..length(resources) {
-    let there: [u8] = resources[at..at + length(manifest)] else ""
-    if there != manifest { continue }
-    let room = &resources[at + before..at + before + length(name)] else { return }
+  // No two places of the manifest overlap, and writing a name makes none, so the search goes on behind each.
+  var from: u64 = 0
+  while true bound greatest(u32) {
+    let at = Texts.find(text = resources[from..] else "", part = manifest) else { break }
+    let there = from + at
+    let room = &resources[there + before..there + before + length(name)] else { return }
     Views.copy(to = room, from = name)
+    from = there + length(manifest)
   }
 }
 

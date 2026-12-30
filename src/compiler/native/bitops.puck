@@ -10,6 +10,7 @@
 ///
 /// Costs a walk over the instructions for the counts, and at each that could be one a few steps back.
 module BitOps
+import Bits
 import Lir
 import IdMaps
 import Notes
@@ -36,8 +37,6 @@ positional fn all_of(size: u8) -> u64 { return if size == 4 then most_short_mask
 positional fn is_number(a: Lir.Arg, number: u64, size: u8) -> bool {
   return match a { number(bits) { bits & all_of(size) == number & all_of(size) } else { false } }
 }
-
-positional fn is_one_bit(n: u64) -> bool { return n != 0 and n & wrap(n - 1) == 0 }
 
 /// Whether [i] writes [v].
 export positional fn makes(c: &Lir.Code, i: Lir.Ins, v: Lir.Arg) -> bool {
@@ -273,7 +272,10 @@ positional fn bits_of_and(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32
     }
     // All bits but one of a word, which no number in an instruction holds: `btr` takes the bit's number, one byte.
     let off = ~other.immediate()
-    if i.size == 8 and is_one_bit(off) and not Notes.is_small(other.immediate()) and not is_copied(&c, x) {
+    if i.size == 8
+        and Bits.is_power_of_two(x = off)
+        and not Notes.is_small(other.immediate())
+        and not is_copied(&c, x) {
       become(&c, &room, n, .clear, x, Lir.number(u64(tzcnt(off))))
       return
     }
@@ -313,7 +315,7 @@ positional fn bits_of_or(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32)
     // One bit that no number in an instruction holds, as `movabs` and `or` otherwise take ten bytes and a register.
     if i.size == 8
         and other.is_immediate()
-        and is_one_bit(other.immediate())
+        and Bits.is_power_of_two(x = other.immediate())
         and not Notes.is_small(other.immediate())
         and not is_copied(&c, x) {
       become(&c, &room, n, if i.member == 1 then .set else .flip, x, Lir.number(u64(tzcnt(other.immediate()))))
@@ -509,7 +511,7 @@ positional fn asked_of(w: &Work, c: &Lir.Code, k: u32, a: Lir.Arg, b: Lir.Arg) -
       return Asked(of = other, by = count, bit = true)
     }
   }
-  if not b.is_immediate() or not is_one_bit(b.immediate() & all_of(size)) { return Asked(of = a, by = b) }
+  if not b.is_immediate() or not Bits.is_power_of_two(x = b.immediate() & all_of(size)) { return Asked(of = a, by = b) }
   let mask = b.immediate() & all_of(size)
   // Bit `n` of `x` is the lowest one of `x >> n`.
   if mask == 1 {
@@ -564,7 +566,10 @@ positional fn test_bits(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) 
   if x.register() == none { return }
   let asked_bit = b.immediate() & all_of(i.size)
   let turns = asked_bit != 0
-  if turns and not (y.is_immediate() and is_one_bit(asked_bit) and y.immediate() & all_of(i.size) == asked_bit) {
+  if turns
+      and not (y.is_immediate()
+          and Bits.is_power_of_two(x = asked_bit)
+          and y.immediate() & all_of(i.size) == asked_bit) {
     return
   }
   if is_taken(&w, &c, k, x, y) or is_taken(&w, &c, k, y, x) { return }

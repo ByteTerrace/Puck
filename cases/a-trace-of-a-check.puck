@@ -1,0 +1,27 @@
+// `--trace` writes what each thread of a command worked on, and the command sums it up at its end: a line for each
+// phase and one for each stage that told a piece. A stage that worked and has no line here tells nothing.
+// puckc check --trace out/own/trace.json prints "trace: {..}trace.json has "
+// puckc check --trace out/own/trace.json prints "  read: "
+// puckc check --trace out/own/trace.json prints "  file: "
+// puckc check --trace out/own/trace.json prints "  module: "
+// puckc check --trace out/own/trace.json prints "  body: "
+// puckc check --trace out/own/trace.json prints "  summary: "
+// puckc check --trace out/own/trace.json prints "  proof: "
+// puckc check --trace out/own/trace.json prints "  check: "
+// puckc check --trace out/own/trace.json prints "  steps: "
+// puckc check --trace out/own/trace.json prints "  passes: "
+// puckc check --trace out/own/trace.json prints "  code: "
+// puckc check --trace out/own/trace.json prints "  what is asked: "
+// puckc check --trace out/own/trace.json prints "  face: 1, "
+// puckc check --trace out/own/trace.json prints "  block: "
+// puckc check --trace out/own/trace.json prints "  native: "
+// puckc check --trace out/own/trace.json lacks "the trace is not whole"
+// puckc check --trace out/own/trace.json lacks " took "
+// puckc check --cache-report lacks " took "
+module Traced
+
+positional fn doubled(a: u32 in 0..=1000) -> u32 { return a * 2 }
+
+example { doubled(2) == 4 }
+
+property(a: u32 in 0..=1000) { doubled(a) == a + a }

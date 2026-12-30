@@ -142,8 +142,8 @@ export positional fn run(
       let time = if tries then slowest_time else time_of(trials.used(), f.name, at)
       if time >= least {
         let turns: u64 in 1..=most = clamp(c.step(at).number, 1, most)
-        let few: u64 = (turns + (ranges - 1)) / ranges
-        let short: u64 = (range * turns + (time - 1)) / time
+        let few: u64 = Integers.ceil_divide(a = turns, b = ranges)
+        let short: u64 = Integers.ceil_divide(a = range * turns, b = time)
         let grain: u32 = clamp(max(few, short))
         let found = taken(&c, &to, &m, &l, &w, f, at, grain, sat(number + 1))
         let instead = found.at
@@ -655,7 +655,7 @@ positional fn counted(c: &Edited.Code, l: &FreeTurns.Loop, at: u32, slots: [Edit
 // A place for a value of [type] behind the first [end] bytes.
 positional fn place_for(end: &[u32; 1], type: Pir.Type) -> u32 {
   let bytes: u32 = max(type.kind.bytes(), 1)
-  let at: u64 = (u64(end[0]) + (bytes - 1)) / bytes * bytes
+  let at: u64 = Integers.align_down(x = u64(end[0]) + (bytes - 1), to = u64(bytes))
   end[0] = clamp(at + u64(bytes) * type.lanes)
   return clamp(at)
 }
@@ -784,7 +784,7 @@ positional fn lay_out(c: &Edited.Code, w: &Work, x: &Split) {
     let way = (carries[k] else FreeTurns.Carry(way = .counts, step = 0, op = .nothing)).way
     if way == .gathers { c.room.push(&x.sums, Held(value = k, at = place_for(&own, c.type(slots[k].param)))) }
   }
-  x.stride = sat(sat(own[0] + (line - 1)) / line * line + line)
+  x.stride = sat(Integers.align_down(x = sat(own[0] + (line - 1)), to = line) + line)
   x.room = max(16, if x.sums.count == 0 then end[0] else sat(x.cells + sat(x.stride * places)))
 }
 

@@ -39,7 +39,7 @@ export struct Says {
 }
 
 positional fn number(o: &Output.Output, to: &Lists.List(u8), value: u64) {
-  for k in 0..8u32 { o.now.push(&to, wrap(u8(value >> (8 * k)))) }
+  o.now.push_bytes(&to, value)
 }
 
 positional fn kind_into(o: &Output.Output, to: &Lists.List(u8), type: Pir.Type) {
