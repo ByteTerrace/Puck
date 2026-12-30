@@ -218,13 +218,6 @@ positional fn numbers(c: &Writing.Writer, at: u32, from: u32, node: u32, to: &Li
 export positional fn start(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   let all = stack(Lists.List(Edges.End))
   let row = c.s.row(type)
-  // `0` for a struct begins it as its type says, as it does each struct of an array, and there is no run for that.
-  if row.is.form == .record {
-    let own = Typing.ungrouped(&c.s, node)
-    let startable: Types.Traits = .has_zero | .can_start
-    let is_zero = c.s.kind(own) == .Number and c.s.word(own, 0) == "0"
-    if is_zero and row.traits & startable == startable { return 0 }
-  }
   if row.is.form != .array { return if value(&c, node, type, &all) then Constants.run_of(&c, all.used()) else 0 }
   // An array begins with what a list says of each element, as a table that has a name, or with one value for all.
   let inner = Typing.ungrouped(&c.s, node)
@@ -245,8 +238,9 @@ export positional fn start(c: &Writing.Writer, node: u32, type: u32) -> u32 {
 }
 
 // Whether elements of the type [of] can begin with what [node] says for them, or why not. Only numbers and names of
-// an enum can be said for all at once; of others `0` alone, which begins each as its type says and gives no run. An
-// array of structs that hold arrays, or of what leads somewhere, has no value to begin with at all.
+// an enum can be said for all at once; of others `0` alone, which begins each as its type says and gives no run. It is
+// no value of a struct, so for structs it goes on to be read as their value, which tells that. An array of structs that
+// hold arrays, or of what leads somewhere, has no value to begin with at all.
 positional fn can_begin(c: &Writing.Writer, node: u32, inner: u32, of: u32, is_named: bool) -> bool {
   let row = c.s.row(of)
   if row.is.form == .maybe { return true }
@@ -255,6 +249,7 @@ positional fn can_begin(c: &Writing.Writer, node: u32, inner: u32, of: u32, is_n
   if not is_listed and not is_number {
     let startable: Types.Traits = .has_zero | .can_start
     let is_zero = c.s.kind(inner) == .Number and c.s.word(inner, 0) == "0"
+    if is_zero and row.is.form == .record { return true }
     if not is_zero or row.traits & startable != startable { begins_as_members_say(&c, node) }
     return false
   }

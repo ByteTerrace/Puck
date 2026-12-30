@@ -1840,11 +1840,15 @@ export positional fn beside(l: &Lowered.Lowered, op: Pir.Op, v: u32, lane: u32, 
 /// core that is wider than any type it is that one.
 export struct Counted { x: u32 = nowhere v: u32 = nowhere range: Bounds.Range = Bounds.any times: i256 = 0 }
 
-/// So many [times] the number [v], or its lane [lane] less 1 if that is not 0.
+/// So many [times] the number [v], or its lane [lane] less 1 if that is not 0, with the range that it has where the
+/// step that is written takes it.
 export positional fn part_of(l: &Lowered.Lowered, v: u32, lane: u32, times: i256) -> Counted {
+  // Not the range where [v] was made: an argument that was cut to its parameter is the same value still, and by its own
+  // whole range a sum of it can be wider than any number that there is code for.
+  let range = l.range_here(v)
   let is_long = l.words_in(v) > 0 or l.body.value(v).is == .constant
-  if is_long and lane == 0 { return Counted(v = v, range = l.range(v), times = times) }
-  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, (lane - 1)), range = l.range(v), times = times)
+  if is_long and lane == 0 { return Counted(v = v, range = range, times = times) }
+  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, (lane - 1)), range = range, times = times)
 }
 
 /// Whether the sum of [all] and [plus] is at most 0. What counts below zero goes to the other side, so that no part of

@@ -1,0 +1,56 @@
+// A default says a value of the type of the member, and `0` is no value of a struct: not for a member, a field of the
+// state, an array of structs or what is nested in them, whatever the struct begins as.
+module Member
+struct Out { a: u32 = 3 }
+// says T001 "must have type `Out`"
+struct P { b: Out = 0 }
+
+module Zeros
+struct Out { a: u32 = 0 }
+// says T001 "must have type `Out`"
+struct P { b: Out = 0 }
+
+module Array
+struct Out { a: u32 = 3 }
+// says T001 "must have type `Out`"
+struct P { q: [Out; 2] = 0 }
+
+module Field
+struct Out { a: u32 = 0 }
+// says T001 "must have type `Out`"
+state { p: Out = 0 }
+
+module Fields
+struct Out { a: u32 = 3 }
+// says T001 "must have type `Out`"
+state { all: [Out; 2] = 0 }
+
+module Nested
+struct Out { a: u32 = 0 }
+// says T001 "must have type `Out`"
+struct P { q: [[Out; 2]; 2] = 0 }
+
+module Held
+struct Out { a: [u32; 4] }
+// says T001 "must have type `Out`"
+struct P { b: Out = 0 }
+
+module Rows
+struct Out { a: [u32; 4] }
+// says T001 "must have type `Out`"
+struct P { q: [Out; 2] = 0 }
+
+module Without
+struct Out { a: u32 }
+// says T001 "must have type `Out`"
+struct P { b: Out = 0 }
+
+module Grouped
+struct Out { a: u32 = 3 }
+// says T001 "must have type `Out`"
+struct P { b: Out = (0) }
+
+module Payload
+struct Out { a: u32 = 3 }
+// says T001 "must have type `Out`"
+enum Held { nothing some(Out) = 0 }
