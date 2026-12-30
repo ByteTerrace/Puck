@@ -900,14 +900,16 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
     lanes_bits, lanes_marks {
       let width: u32 = if op == .lanes_bits then 1 else h.width
       var found = Lir.number(0)
-      if width == 2 {
-        let x = stack(Lists.List(Lir.Arg))
-        lanes_of(&s, a, &x)
-        for k in 0..x.count {
-          let one = x.get(k) else { break }
-          let top = s.alu(4, 8, s.shifted(1, 8, one, Lir.number(15)), Lir.number(1))
-          found = s.alu(1, 8, found, s.shifted(0, 8, top, Lir.number(k)))
-        }
+      if width == 2 and s.chip == .x64 and h.pieces == 1 and h.bytes == 32 {
+        // No instruction takes the top bits of lanes of 2 bytes. The upper bytes go side by side in each half, with
+        // zeros above, and the bits of the upper half then come down behind the 8 of the lower one.
+        let order = stack([1u64, 3, 5, 7, 9, 11, 13, 15, 128, 128, 128, 128, 128, 128, 128, 128])
+        let places = stack([u64; 32])
+        for k in 0..32 { places[k] = order[k % 16] }
+        let which = constant(&s, Pir.vector(kind = .u8, lanes = 32), places)
+        let bytes = made(&s, said(.vector, .lanes_lookup, 1, false, 32, 0), 32, [s.leaf(a, 0), which])
+        let bits = s.make(Lir.Ins(op = .top_bits, size = 32, disp = 1), [bytes])
+        found = s.alu(4, 8, s.alu(1, 8, bits, s.shifted(1, 8, bits, Lir.number(8))), Lir.number(0xFFFF))
       } else {
         for p in 0..h.pieces {
           let ins = Lir.Ins(op = .top_bits, size = h.bytes, disp = wrap(i32(width)))
