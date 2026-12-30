@@ -19,9 +19,12 @@
 /// - A check that may count is shown, so the others are not vacuous.
 /// - A text that is closed before its first check comes out is checked all the same.
 /// - A trial of the blocks of a text is shown on that text, and not on a newer one.
+/// - What a check said of a file goes with the file, and what it said of another program's file goes once it says it no
+///   longer.
 ///
 /// To see that it notices: have `is_shown` in `opentexts.puck` return `came == .whole`, without `and not was_ended`.
-/// The cut check is then shown, and it fails.
+/// The cut check is then shown, and it fails. Or have `show_whole` not call `take_back`: what was said of a text that
+/// is gone, and of the other program's file, then stays, and both fail.
 raw module TextTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Errands, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Letters, Looks, Memory, OpenTexts, Os, Pages, Polishing, PresentBuffers, Remarks, Replies, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
 import Errands
 import Grammar
@@ -46,6 +49,8 @@ fn command(start: ptr) -> u32 {
   var is_right = checks(&m)
   if not tries(&m) { is_right = false }
   if not closed_early(&m) { is_right = false }
+  if not gone(&m) { is_right = false }
+  if not shared(&m) { is_right = false }
   Shell.say(if is_right then "All held.\n" else "Not all held.\n")
   return if is_right then 0 else 1
 }
@@ -63,6 +68,60 @@ positional fn closed_early(m: &Shell.Shell) -> bool {
   let held = (d.programs.get(program) else OpenTexts.Program()).held
   d.keep()
   return hold(held != 0, "nothing is kept of it") and is_right
+}
+
+// Goes on until no check runs and none is due.
+positional fn rest(d: &OpenTexts.Desk) {
+  for _ in 0..patience {
+    let wait = d.go_on()
+    drain(&d)
+    if d.running == 0 and wait == greatest(u64) { return }
+    Os.sleep_ms(milliseconds = 1)
+  }
+}
+
+// How many remarks of a check the document [at] has.
+positional fn said(d: &OpenTexts.Desk, at: u32) -> u32 {
+  let own = &d.document(at)[0] else { return 0 }
+  return own.whole.remarks.count
+}
+
+// What was said of a file that neither an editor nor the disk has any more is taken back.
+positional fn gone(m: &Shell.Shell) -> bool {
+  let d = stack(OpenTexts.Desk)
+  let at = opened(&m, &d, "module Text\nexport fn f() -> u32 { return missing }\n")
+  if at == OpenTexts.nowhere { return hold(false, "no memory") }
+  rest(&d)
+  var is_right = hold(said(&d, at) > 0, "the check shows no mistake")
+  d.close_document(at)
+  rest(&d)
+  is_right = hold(said(&d, at) == 0, "what was said of a text that is gone stays") and is_right
+  d.keep()
+  return is_right
+}
+
+// A program says something of a file that is checked by itself, and then no longer does.
+positional fn shared(m: &Shell.Shell) -> bool {
+  let d = stack(OpenTexts.Desk)
+  if not d.open(&m) { return hold(false, "no memory") }
+  d.home = ""
+  d.out = ""
+  let one = m.whole("out/texttrials/shared/x.puck")
+  let other = m.whole("out/texttrials/shared/a.puck")
+  let alone = stack([Shell.Path(text = one)])
+  let both = stack([Shell.Path(text = m.whole("out/texttrials/shared"))])
+  if not d.add_program(alone) or not d.add_program(both) { return hold(false, "no room for a program") }
+  // The second of two texts that declare one module is where that is said, so the other one's is opened first.
+  let second = d.open_document("file:///a.puck", other, "1", "module X\n")
+  rest(&d)
+  let at = d.open_document("file:///x.puck", one, "1", "module X\n")
+  rest(&d)
+  var is_right = hold(said(&d, at) > 0, "the other program says nothing of the first one's file") and is_right
+  is_right = hold(d.change(second, "2", "module A\n"), "no memory for a text") and is_right
+  rest(&d)
+  is_right = hold(said(&d, at) == 0, "what the other program no longer says stays") and is_right
+  d.keep()
+  return is_right
 }
 
 // Says [what] if it does not hold. Returns whether it does.
