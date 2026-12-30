@@ -681,7 +681,10 @@ named; one that left the list is noted, so the list can only shrink. A landing b
 group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
-lanes. A program with fewer loops in lanes and more that stay than in the landing before is `BAD`.
+lanes, and keeps the list of them. A loop of the source that both landings have is `BAD` if fewer of its copies run in
+lanes and more stay. Loops that are gone or new are counted and are not `BAD`. A program whose loops the landing before
+did not list is held by its two counts, so that fewer in lanes and more that stay are `BAD`, and leaves the group
+`unheld`.
 
 `worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
 A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until
