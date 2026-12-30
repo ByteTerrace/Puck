@@ -2405,10 +2405,10 @@ positional fn member_of(v: Value, part: [u8]) -> Value {
   return Value(text = v.text, at = greatest(u64))
 }
 
-/// Returns whether the [name] of a member, as it stands in the text, is [part] of a JSON Pointer. Its escapes are taken
-/// as [Allows.none] takes them.
+/// Returns whether the [name] of a member, as it stands in the text, is [part] of a JSON Pointer. Half of a surrogate
+/// pair in it is U+FFFD.
 export positional fn is_part(name: [u8], part: [u8]) -> bool {
-  let r = stack(Reader(text = name))
+  let r = stack(Reader(text = name, allows = .halves))
   var at: u64 = 0
   // How much of the part is said.
   var said_to: u64 = 0
@@ -2456,8 +2456,9 @@ positional fn past_part(part: [u8], at: u64, byte: u8) -> u64? {
   return none
 }
 
-// Whether [raw], a text as it stands between its quotes, says [name].
-positional fn is_name(raw: [u8], name: [u8]) -> bool { return says(raw, name, .none) }
+// Whether [raw], a text as it stands between its quotes, says [name]. Half of a pair says U+FFFD here, since a value
+// does not know whether its reader allowed one.
+positional fn is_name(raw: [u8], name: [u8]) -> bool { return says(raw, name, .halves) }
 
 // Does that for a text that a reader who [allows] that takes.
 positional fn says(raw: [u8], name: [u8], allows: Allows) -> bool {
@@ -2529,9 +2530,9 @@ workload(n: u32 in 0..=20, seed: u64) {
 }
 
 /// Returns the text that [v] is, or `none` if it is none, or none that is right, or if [buffer] is too short for one
-/// with escapes. Without these it is shown where it lies.
+/// with escapes. Without these it is shown where it lies. Half of a surrogate pair is U+FFFD, as with [Allows.halves].
 export positional fn text_of(v: Value, buffer: &[u8]) -> [u8]? {
-  let r = stack(Reader(text = v.text, buffer = &buffer))
+  let r = stack(Reader(text = v.text, allows = .halves, buffer = &buffer))
   if kind(v) != .text { return none }
   let own = r.read_text(v.at)
   if own.end == 0 { return none }

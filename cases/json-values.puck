@@ -63,3 +63,10 @@ example {
   not w.write(out) and w.fault == .many
   JsonRooms.makes_room(&w, &more) and w.write(out) and w.written() == "{\"v\":{\"a\":1,\"b\":2,\"c\":3},\"id\":7}"
 }
+
+// Half of a surrogate pair says U+FFFD to whoever asks a value, as to a reader that allows it.
+example {
+  let v = Json.look("{\"\\ud800\":1,\"t\":\"a\\udc00\"}")
+  v.member("\u{FFFD}").whole() == 1 and v.member("t").text_of(stack([u8; 8])) == "a\u{FFFD}"
+  v.at_pointer("/\u{FFFD}").whole() == 1
+}
