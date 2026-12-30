@@ -30,7 +30,7 @@ const holds: Services.Startup = Services.Startup(
   random = random,
   pause = pause,
   now = now,
-  seconds = seconds,
+  unix_nanoseconds = unix_nanoseconds,
 )
 
 export fn rules() -> Paths.Rules { return .linux }
@@ -41,6 +41,7 @@ const not_supported: u32 = 95
 const mem_reserve = 0x2000
 const mem_release = 0x8000
 const millisecond_ns = 1000000
+const second_ns = 1000000000
 const most_reserved = 1 << 40   // bytes, more than a page can have
 
 positional fn told(number: i64) -> Services.Answer {
@@ -78,7 +79,8 @@ export fn pause(milliseconds: u32) {
 
 export fn now() -> u64 { return now_of_page() }
 
-export fn seconds() -> u64 { return seconds_of_page() }
+// The page tells whole seconds.
+export fn unix_nanoseconds() -> u64 { return sat(seconds_of_page() * second_ns) }
 
 // ---- Memory
 

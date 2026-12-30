@@ -1108,7 +1108,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     BlobLinks.Terms(name = "a", version = "a", snapshot = "b", permissions = "r"),
     BlobLinks.Terms(name = "a", permissions = "r", addresses = "192.0.2.9-192.0.2.1"),
     BlobLinks.Terms(name = "a", permissions = "r", correlation = "x"),
-    BlobLinks.Terms(name = "a", permissions = "r", start = sat(j.now() + 60), expiry = sat(j.now() + 60)),
+    BlobLinks.Terms(name = "a", permissions = "r", start = j.in_seconds(60), expiry = j.in_seconds(60)),
     BlobLinks.Terms(
       name = "a",
       permissions = "r",
@@ -1122,7 +1122,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let later = AzureBlobs.delegated_link(
     &j,
     &box,
-    &stack(BlobLinks.Terms(name = "plain", permissions = "r", start = sat(j.now() + 600))),
+    &stack(BlobLinks.Terms(name = "plain", permissions = "r", start = j.in_seconds(600))),
   )
   TrialRuns.fails(&r, &j, "one that begins later", reads(&j, later, &nobody, "plain", "plain"), .refused, "time frame")
   // The clock of the machine is ahead, and the key of the service would end too late.
@@ -1133,7 +1133,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   make_app(&r, &fresh, &app)
   let is_open = Entra.client_credentials(&fresh, &who, &app, &stack(Entra.Options))
       and open(&r, &fresh, &mine, "tokens", &who)
-  let week = stack(Storage.Link(may = .read, seconds = BlobLinks.week))
+  let week = stack(Storage.Link(may = .read, seconds = u32(BlobLinks.week.whole_seconds()) else 0))
   let base = &fresh.base_of()[0]
   let right = base.ahead
   base.ahead = sat(right + 7)
@@ -1168,7 +1168,7 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     ]))
   let claims = stack(JsonTrees.Tree)
   let _ = Jwts.claims(&j, ticket, &claims)
-  Credentials.token(&j.base_of()[0], &user, ticket, 0)
+  Credentials.token(&j.base_of()[0], &user, ticket, none)
   let personal = AzureBlobs.delegated_link(
     &j,
     &box,
@@ -1419,7 +1419,7 @@ positional fn forbidden(r: &TrialRuns.Run) {
   let options = stack(Entra.Options)
   let app = stack(EntraApps.App)
   let source = stack(Credentials.Credential)
-  Credentials.token(&j.base_of()[0], &source, "x", 0)
+  Credentials.token(&j.base_of()[0], &source, "x", none)
   let _ = EntraApps.with_federated_credential(&j, &app, EntraStand.tenant, EntraStand.app, &source, "")
   TrialRuns.fails(
     &r,

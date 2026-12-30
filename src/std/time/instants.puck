@@ -1,0 +1,182 @@
+/// Moments, the same all over the world: when a file was written, when a token ends. An [Instant] is a second and a
+/// nanosecond in UTC, in the years 1 to 9999. [utc_date] and [utc_time] say what a calendar and a clock show then.
+///
+/// Whoever needs to know what time it is takes an `Instant` called `now`, so that a test can give any. A program gets
+/// one from `Time.now` of `src/system`. A world has no clock.
+///
+/// Systems, tokens and browsers count the seconds since 1970. [from_unix] and [unix_seconds] lead from those and back,
+/// and nothing else here knows of that year. A leap second counts as the one before, as with all of these.
+module Instants
+import Dates
+import Durations
+import TimesOfDay
+
+const seconds_of_day = TimesOfDay.seconds_of_day
+const nanoseconds_of_second = TimesOfDay.nanoseconds_of_second
+const last_day = 3652059
+// Behind the last second there is.
+const end_second: u64 = (last_day + 1) * seconds_of_day
+
+/// A moment. It has no start value: one that is not there yet is an `Instant?`.
+export struct Instant {
+  /// The whole seconds, counted so that the day [Dates.nth] of `n` starts at `n * 86400`. So 0 is no moment.
+  second: u64 in seconds_of_day..end_second
+  /// The nanoseconds since that second began.
+  nanosecond: u32 in 0..nanoseconds_of_second
+}
+
+/// The first moment there is: the start of the year 1.
+export const first: Instant = Instant(second = seconds_of_day, nanosecond = 0)
+/// The last moment there is: the last nanosecond of the year 9999.
+export const last: Instant = Instant(second = end_second - 1, nanosecond = nanoseconds_of_second - 1)
+/// [first] and [last] in seconds since 1970.
+export const first_unix: i64 = -62135596800
+export const last_unix: i64 = 253402300799
+
+/// Returns the moment at which it is [time] on [date] in UTC.
+export positional fn at_utc(date: Dates.Date, time: TimesOfDay.TimeOfDay) -> Instant {
+  return Instant(second = u64(date.number) * seconds_of_day + time.second, nanosecond = time.nanosecond)
+}
+
+/// Returns the day that it is in UTC at [at].
+export positional fn utc_date(at: Instant) -> Dates.Date { return Dates.nth(at.second / seconds_of_day) }
+
+/// Returns the time that it is in UTC at [at].
+export positional fn utc_time(at: Instant) -> TimesOfDay.TimeOfDay {
+  return TimesOfDay.TimeOfDay(second = at.second % seconds_of_day, nanosecond = at.nanosecond)
+}
+
+property(day: u32 in 1..=last_day, time: TimesOfDay.TimeOfDay) {
+  let at = at_utc(Dates.nth(day), time)
+  utc_date(at) == Dates.nth(day) and utc_time(at) == time
+}
+
+// The [Instant.second] at which 1970 starts.
+const unix_start: i64 = i64(seconds_of_day) - first_unix
+
+/// Returns the moment that is so many whole [seconds] behind the start of 1970, or in front of it if they are below 0.
+export positional fn from_unix(seconds: i64 in first_unix..=last_unix) -> Instant {
+  return Instant(second = u64(seconds + unix_start), nanosecond = 0)
+}
+
+workload(seconds: i64 in first_unix..=last_unix) { from_unix(seconds) }
+
+/// Returns the moment that is so many [nanoseconds] behind the start of 1970, as systems tell it.
+export positional fn from_unix_nanoseconds(nanoseconds: u64) -> Instant {
+  return Instant(
+    second = nanoseconds / nanoseconds_of_second + u64(unix_start),
+    nanosecond = u32(nanoseconds % nanoseconds_of_second),
+  )
+}
+
+/// Returns the whole seconds from the start of 1970 to [at], below 0 for what was before. The part of a second is
+/// dropped, also there: a moment lies at that second or behind it.
+export positional fn unix_seconds(at: Instant) -> i64 in first_unix..=last_unix { return i64(at.second) - unix_start }
+
+property(seconds: i64 in first_unix..=last_unix) { unix_seconds(from_unix(seconds)) == seconds }
+
+property(nanoseconds: u64) {
+  let at = from_unix_nanoseconds(nanoseconds)
+  unix_seconds(at) == i64(nanoseconds / 1000000000) and at.nanosecond == nanoseconds % 1000000000
+}
+
+example {
+  from_unix(0) == at_midnight(1970, 1, 1) and from_unix(951782400) == at_midnight(2000, 2, 29)
+  from_unix(-1) == at_utc(
+        Dates.date(year = 1969, month = 12, day = 31) else Dates.first,
+        TimesOfDay.time_of_day(hour = 23, minute = 59, second = 59, nanosecond = 0),
+      )
+  from_unix(first_unix) == first and unix_seconds(last) == last_unix
+  utc_date(first) == Dates.first and utc_date(last) == Dates.last
+  size(stack([first])) == 16
+}
+
+positional fn at_midnight(year: u32 in 1..=9999, month: u32 in 1..=12, day: u32 in 1..=31) -> Instant {
+  return at_utc(Dates.date(year = year, month = month, day = day) else Dates.first, TimesOfDay.TimeOfDay())
+}
+
+/// Returns [at] without its part of a second, for formats that have no room for one.
+export positional fn to_the_second(at: Instant) -> Instant { return Instant(second = at.second, nanosecond = 0) }
+
+// Both numbers in one, so that comparing takes no jump. The bits between them are 0.
+positional fn order_of(at: Instant) -> u128 { return (u128(at.second) << 64) | at.nanosecond }
+
+/// Whether [at] comes before [other].
+export positional fn is_before(at: Instant, other: Instant) -> bool { return order_of(at) < order_of(other) }
+
+/// Returns the one of the two that comes first.
+export positional fn earlier(a: Instant, b: Instant) -> Instant { return if is_before(b, a) then b else a }
+
+/// Returns the one of the two that comes last.
+export positional fn later(a: Instant, b: Instant) -> Instant { return if is_before(a, b) then b else a }
+
+/// Returns the moment at which [after] has gone by from [at] on, or `none` behind the year 9999.
+export positional fn plus(at: Instant, after: Durations.Duration) -> Instant? {
+  let part = at.nanosecond + u32(after.nanoseconds % nanoseconds_of_second)
+  let is_over = part >= nanoseconds_of_second
+  let second = at.second + after.nanoseconds / nanoseconds_of_second + (if is_over then 1 else 0)
+  if second >= end_second { return none }
+  return Instant(second = second, nanosecond = if is_over then part - nanoseconds_of_second else part)
+}
+
+workload(second: u64 in seconds_of_day..end_second, nanosecond: u32 in 0..nanoseconds_of_second, length: u64) {
+  plus(Instant(second = second, nanosecond = nanosecond), Durations.Duration(nanoseconds = length))
+}
+
+/// Returns the moment from which on [before] has gone by at [at], or `none` in front of the year 1.
+export positional fn minus(at: Instant, before: Durations.Duration) -> Instant? {
+  let part = i32(at.nanosecond) - i32(before.nanoseconds % nanoseconds_of_second)
+  let is_under = part < 0
+  let second = i64(at.second) - i64(before.nanoseconds / nanoseconds_of_second) - (if is_under then 1 else 0)
+  if second < seconds_of_day { return none }
+  return Instant(second = second, nanosecond = if is_under then part + nanoseconds_of_second else part)
+}
+
+// The nanoseconds from the day in front of the year 1 on.
+positional fn nanoseconds_of(at: Instant) -> u128 in 0..1 << 80 {
+  return u128(at.second) * nanoseconds_of_second + at.nanosecond
+}
+
+/// Returns how much time goes by from [earlier] to [at]. It is `none` if [at] comes first, or if that is longer than a
+/// [Durations.Duration] can be, 584 years. For the days between two dates take [Dates.days_between].
+export positional fn since(at: Instant, earlier: Instant) -> Durations.Duration? {
+  // Below 0 it wraps to a number that is too long as well.
+  let all: u128 = wrap(nanoseconds_of(at) - nanoseconds_of(earlier))
+  if all >> 64 != 0 { return none }
+  return Durations.Duration(nanoseconds = u64(all))
+}
+
+property(a: Instant, b: Instant, length: Durations.Duration) {
+  let of_a = i128(nanoseconds_of(a))
+  let of_b = i128(nanoseconds_of(b))
+  is_before(a, b) == (of_a < of_b)
+  nanoseconds_of(earlier(a, b)) == min(of_a, of_b) and nanoseconds_of(later(a, b)) == max(of_a, of_b)
+  let apart = of_b - of_a
+  if let some = since(b, a) { i128(some.nanoseconds) == apart } else { apart < 0 or apart > greatest(u64) }
+  if let sum = plus(a, length) {
+    nanoseconds_of(sum) == of_a + length.nanoseconds
+  } else {
+    of_a + length.nanoseconds > nanoseconds_of(last)
+  }
+  if let rest = minus(a, length) {
+    nanoseconds_of(rest) == of_a - length.nanoseconds
+  } else {
+    of_a - length.nanoseconds < nanoseconds_of(first)
+  }
+}
+
+// Of moments that lie close together, also in the same second.
+property(a: Instant, length: Durations.Duration, most: u64 in 1..=3000000000) {
+  let step = Durations.Duration(nanoseconds = length.nanoseconds % most)
+  if let b = plus(a, step) {
+    since(b, a) == step and minus(b, step) == a and not is_before(b, a) and is_before(a, b) == (step.nanoseconds > 0)
+    since(a, b) == (if step.nanoseconds == 0 then step else none)
+  }
+}
+
+example {
+  plus(last, Durations.Duration(nanoseconds = 1)) == none and minus(first, Durations.Duration(nanoseconds = 1)) == none
+  let eve = from_unix(1798675200)
+  plus(eve, Durations.hours(24)) == from_unix(1798761600) and since(from_unix(1798761600), eve) == Durations.hours(24)
+  since(last, first) == none and since(eve, eve) == Durations.Duration()
+}

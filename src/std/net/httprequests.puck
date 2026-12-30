@@ -14,13 +14,15 @@
 /// may not do something may not do it a second later either. This is the one rule for all services, and its numbers are
 /// those of `RetryOptions` and `DelayStrategy` in Azure.Core.
 module HttpRequests
-import Dates
+import Durations
 import Http
 import HttpMessages
+import Instants
 import Jobs
 import Lists
 import Surroundings
 import Texts
+import TimeTexts
 import Urls
 
 // Milliseconds.
@@ -179,27 +181,30 @@ export positional fn is_retryable(status: u32, why: Jobs.Why) -> bool {
 }
 
 /// Returns the milliseconds that [response] asks to wait, or `none` if it does not say.
-export positional fn retry_after(response: &Response, now: u64) -> u64? {
+export positional fn retry_after(response: &Response, now: Instants.Instant) -> u64? {
   for name in stack(["retry-after-ms", "x-ms-retry-after-ms"]) {
     if let some = Texts.parse_u64(text = header(&response, name)) { return some }
   }
   let text = header(&response, "retry-after")
   if text == "" { return none }
   if let seconds = Texts.parse_u64(text = text) { return sat(seconds * second) }
-  let at = Dates.read_http(text = text) else { return none }
-  return sat(sat(at - now) * second)
+  let at = TimeTexts.read_http(text = text) else { return none }
+  if at.is_before(now) { return 0 }
+  return (at.since(now) else Durations.longest).whole_milliseconds()
 }
 
 example {
   let headers = stack([Http.Header(name = "Retry-After", value = "7")])
   let response = stack(Response(status = 503, headers = headers))
-  retry_after(&response, 0) == 7000
+  let there = Instants.from_unix(1440938160)
+  retry_after(&response, there) == 7000
   headers[0].value = "Sun, 30 Aug 2015 12:36:00 GMT"
-  retry_after(&response, 1440938150) == 10000 and retry_after(&response, 1440938170) == 0
+  retry_after(&response, Instants.from_unix(1440938150)) == 10000
+  retry_after(&response, Instants.from_unix(1440938170)) == 0
   headers[0].value = "soon"
-  retry_after(&response, 0) == none
+  retry_after(&response, there) == none
   headers[0] = Http.Header(name = "x-ms-retry-after-ms", value = "20")
-  retry_after(&response, 0) == 20
+  retry_after(&response, there) == 20
 }
 
 // The longest that anybody waits between two tries.

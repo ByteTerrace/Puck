@@ -236,9 +236,12 @@ export positional fn write_process(
   return put(&m, turn_file(&m, p, turn, name), text, .visible, .anything, &why)
 }
 
+/// The seconds since 1970, by which the records say when something was.
+export fn now() -> u64 { return u64(max(Time.now().unix_seconds(), 0)) }
+
 /// Notes that the turn [turn] took a message or is to stop, in the file at [path].
 export positional fn write_noted(m: &Program.Program, path: [u8], turn: u32, why: &SystemErrors.Failure) -> bool {
-  let it = Records.Noted(turn = turn, at = Time.seconds())
+  let it = Records.Noted(turn = turn, at = now())
   let text = JsonRooms.text_of(value = it, indent = 0, more = &m.room) else ""
   return put(&m, path, text, .stored, .anything, &why)
 }
@@ -396,7 +399,7 @@ positional fn look(m: &Program.Program, store: [u8], id: [u8], to: &Seen) -> boo
   // Something can also be said beside the events, by a CLI that ends before it sends any.
   let errors = if has_end and not told.is_good then tail(&m, turn_file(&m, p, turn, ".errors.txt"), 400) else ""
   let is_refused = told.refusal != "" or (told.error == "" and Readings.says_limit(errors, &m.room))
-  let state = Records.state_of(seen, told.is_good, is_refused, Time.seconds())
+  let state = Records.state_of(seen, told.is_good, is_refused, now())
   let left = stack(Lists.List(u32))
   let _ = waiting(&m, p, &left)
   let session = if told.session == "" then to.claim.session else told.session
