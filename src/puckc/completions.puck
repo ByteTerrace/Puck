@@ -1268,6 +1268,41 @@ positional fn led(d: &OpenTexts.Desk, p: &Place, token: u32, goal: &Goals.Goal) 
   return if tree.tokens.text(token - 2) == goal.home then 0 else 1
 }
 
+// The node whose parts are the values that a call of what [node] declares takes by name, or [nowhere]: a struct and a
+// state block take their own fields, and a function takes its parameters.
+positional fn values_of(tree: &Grammar.Tree, node: u32) -> u32 {
+  let kind = tree.kind(node)
+  return if kind == .Struct or kind == .State then node else parameters(&tree, node)
+}
+
+// Whether the node [node] is a variant that holds a value, as `food(u32)` does.
+positional fn has_payload(tree: &Grammar.Tree, node: u32) -> bool {
+  if tree.kind(node) != .EnumValue { return false }
+  let span = tree.span(node)
+  let whole = tree.tokens.source[span.start..span.end] else ""
+  let behind = Texts.trimmed(whole[length(tree.own_name(node, 0))..] else "")
+  return (behind[0] else ' ') == '('
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let t = stack(Grammar.Parsed)
+  let source = "module M\nstruct S { a: u32 }\nstate { b: u32 }\nfn f(c: u32) {}\nenum E { g(u32) h }"
+  if not Grammar.read(source = source, to = &t, from = &arena.source) or t.book.mistakes.count != 0 { return false }
+  let made = Goals.item_of(&t.tree, 1, "S")
+  let state = Goals.item_of(&t.tree, 1, "state")
+  let called = Goals.item_of(&t.tree, 1, "f")
+  let choice = Goals.item_of(&t.tree, 1, "E")
+  let first_variant = sat(choice + 1)
+  values_of(&t.tree, made) == made
+  values_of(&t.tree, state) == state
+  t.tree.kind(values_of(&t.tree, called)) == .Parameters
+  has_payload(&t.tree, first_variant)
+  t.tree.kind(first_variant) == .EnumValue
+  count(for n in first_variant..max(first_variant, t.tree.node(choice).next) where has_payload(&t.tree, n)) == 1
+}
+
 // Puts the names of what the call around the cursor takes and does not have yet.
 positional fn put_labels(d: &OpenTexts.Desk, p: &Place) {
   let tree = &OpenTexts.file_at(p.file)[0].tree
@@ -1293,9 +1328,9 @@ positional fn put_labels(d: &OpenTexts.Desk, p: &Place) {
   let of = &OpenTexts.file_at(goal.file)[0].tree
   let kind = of.kind(goal.node)
   if of.is_positional(goal.node) { return }
-  let all = if kind == .Struct then goal.node else parameters(&of, goal.node)
+  let all = values_of(&of, goal.node)
   if all == nowhere { return }
-  var skip = if kind == .Struct then 0 else led(&d, &p, call.name, &goal)
+  var skip = if all == goal.node then 0 else led(&d, &p, call.name, &goal)
   for node in sat(all + 1)..max(sat(all + 1), of.node(all).next) {
     if of.kind(node) != .Parameter and not Symbols.is_member(&of, node) { continue }
     if skip > 0 {
@@ -1348,15 +1383,16 @@ export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   let goal = stack(Goals.Goal)
   if call.name == nowhere or not find_called(&d, &p, call.name, &goal) { return Hovers.nothing(&d) }
   let own = &OpenTexts.file_at(goal.file)[0].tree
-  let kind = own.kind(goal.node)
-  let all = if kind == .Struct then goal.node else parameters(&own, goal.node)
+  // A variant takes the one value that it holds, which has a type and no name.
+  let is_payload = has_payload(&own, goal.node)
+  let all = if is_payload then goal.node else values_of(&own, goal.node)
   if all == nowhere { return Hovers.nothing(&d) }
   let r = &d.shell()[0].room
   let label = stack(Lists.List(u8))
   let places = stack(Lists.List(Grammar.Span))
-  r.push_all(&label, if goal.name == "" then goal.home else goal.name)
+  r.push_all(&label, if is_payload then goal.member else if goal.name == "" then goal.home else goal.name)
   r.push(&label, '(')
-  let skip = if kind == .Struct then 0 else led(&d, &p, call.name, &goal)
+  let skip = if all == goal.node then 0 else led(&d, &p, call.name, &goal)
   // The name in front of `=` says which one the cursor is in, and else their number does.
   var nth = call.nth
   var last = p.before
@@ -1365,7 +1401,9 @@ export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   let is_named = tree.tokens.text(sat(last + 2)) == "="
   var k: u32 = 0
   for node in sat(all + 1)..max(sat(all + 1), own.node(all).next) {
-    if own.kind(node) != .Parameter and not Symbols.is_member(&own, node) { continue }
+    let is_value = if is_payload then node == sat(all + 1)
+        else own.kind(node) == .Parameter or Symbols.is_member(&own, node)
+    if not is_value { continue }
     sat(k += 1)
     if k <= skip { continue }
     if places.count > 0 { r.push_all(&label, ", ") }
@@ -1376,7 +1414,7 @@ export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
     r.push(&places, Grammar.Span(from, Replies.units(label.used())))
   }
   r.push(&label, ')')
-  if kind != .Struct {
+  if all != goal.node {
     let head = shape(&d, &own, goal.node)
     if let arrow = Texts.find(text = head, part = "->") {
       r.push(&label, ' ')
