@@ -214,8 +214,8 @@ positional fn trial(
   return held
 }
 
-/// `systemtrials`: the promises of `src/system` on this system, and a stop under a host, where the world's is the
-/// host's and one outside every world is the program's, each told once.
+/// `systemtrials`: the promises of `src/system` on this system, a stop under a host, where the world's is the host's
+/// and one outside every world is the program's, each told once, and what the host tells of the cost of a program.
 export positional fn system_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let promised = trial(&m, &of, &t, "systemtrials", [
       "tests/systemtrials/promises.puck",
@@ -236,7 +236,17 @@ export positional fn system_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
     [],
     "hs",
   )
-  t.compared(&m, sat(promised + stopped))
+  let costed = trial(
+    &m,
+    &of,
+    &t,
+    "hostcosts",
+    ["tests/systemtrials/promises.puck", "tests/systemtrials/hostcosts.puck"],
+    host_sources(&m),
+    [],
+    "hc",
+  )
+  t.compared(&m, sat(sat(promised + stopped) + costed))
 }
 
 /// `trials`: the programs that try the compiler as a command: what `check` says and keeps, and the depth of cycles of
