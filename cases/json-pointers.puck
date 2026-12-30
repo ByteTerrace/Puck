@@ -117,3 +117,12 @@ example {
   more.push_all(&path, "No value begins here")
   Texts.ends_with(text = says(deep.used(), line), end = path.used())
 }
+
+// A `/` that begins no remark is a fault where it stands, and the reader comes to an end.
+example {
+  let line = stack([u8; 200])
+  says("[1, /x]", line) == "1:5: /1: No value begins here"
+  says("/x", line) == "1:1: No value begins here"
+  says("1 /", line) == "1:3: Nothing may follow the value"
+  says("[1 /* ", line) == "1:4: /0: This remark has no end"
+}

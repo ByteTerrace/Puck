@@ -228,11 +228,12 @@ positional fn past_many(r: &Reader, from: u64) -> u64 {
       while at < length(text) and Texts.is_blank(c = text[at]) bound in_block { at += 1 }
     }
     if at >= length(text) or text[at] != '/' or r.allows & .comments == .none { return at }
-    let end = past_remark(text, at)
-    if end == 0 {
+    let end = past_remark(text, at) else {
       let _ = stop(&r, .remark, at)
       return length(text)
     }
+    // A `/` that begins no remark stays for whoever reads it.
+    if end == at { return at }
     at = end
   }
   return length(text)
@@ -245,13 +246,13 @@ workload(n: u32 in 1..=24) {
   past_many(&stack(Reader(text = text)), 0)
 }
 
-// The place behind the remark that begins at [at], [at] itself if none does there, or 0 if it has no end.
-positional fn past_remark(text: [u8], at: u64) -> u64 {
+// The place behind the remark that begins at [at], [at] itself if none does there, or `none` if it has no end.
+positional fn past_remark(text: [u8], at: u64) -> u64? {
   let rest = text[at..] else { return at }
   let next = rest[1] else { return at }
   if next == '/' { return at + Texts.end_of_part(rest, '\n') }
   if next != '*' { return at }
-  let end = Texts.find(text = rest[2..], part = "*/") else { return 0 }
+  let end = Texts.find(text = rest[2..], part = "*/") else { return none }
   return at + 2 + end + 2
 }
 
@@ -2029,13 +2030,22 @@ positional fn blanks_end(text: [u8], from: u64) -> u64 {
   while at < length(text) bound Views.most {
     let end = spaces_end(text, at)
     if (text[end] else 0) != '/' { return end }
-    let behind = past_remark(text, end)
     // A remark without an end leaves nothing, and a `/` that begins none is for whoever reads it.
-    if behind == 0 { return length(text) }
+    let behind = past_remark(text, end) else { return length(text) }
     if behind == end { return end }
     at = behind
   }
   return at
+}
+
+example {
+  blanks_end("a", 0) == 0 and blanks_end(" a", 0) == 1 and blanks_end("\t\n a", 0) == 3 and blanks_end("a", 1) == 1
+  blanks_end("/**/a", 0) == 4 and blanks_end(" /**/ a", 0) == 6 and blanks_end(" //\n/*/*/ a", 0) == 10
+  blanks_end("/", 0) == 0
+  blanks_end(" /x", 0) == 1
+  blanks_end("/* a", 0) == 4
+  blanks_end(" // a", 0) == 5
+  blanks_end("x /**/ y", 1) == 7
 }
 
 // The place of the first byte from [from] on that is no blank.
@@ -2277,8 +2287,7 @@ positional fn past_brackets_apart(text: [u8], from: u64) -> u64 {
     if c == '"' {
       at = text_end(text, at + 1)
     } else if c == '/' {
-      let behind = past_remark(text, at)
-      if behind == 0 { break }
+      let behind = past_remark(text, at) else { break }
       if behind > at {
         at = behind
         continue
@@ -2292,6 +2301,13 @@ positional fn past_brackets_apart(text: [u8], from: u64) -> u64 {
     at += 1
   }
   return length(text)
+}
+
+example {
+  past_brackets_apart("[]]", 0) == 2 and past_brackets_apart("{}\"", 0) == 2 and past_brackets_apart("x[]", 1) == 3
+  past_brackets_apart("[\"]\\\"]\"]x", 0) == 8 and past_brackets_apart("[[1],{}] ", 0) == 8
+  past_brackets_apart("[/*]*/1]x", 0) == 8 and past_brackets_apart("[//]\n]x", 0) == 6
+  past_brackets_apart("[/]x", 0) == 3 and past_brackets_apart("[/* ]", 0) == 5 and past_brackets_apart("[1", 0) == 2
 }
 
 // A value of many blocks, with remarks in the second.
@@ -2428,6 +2444,12 @@ export positional fn is_part(name: [u8], part: [u8]) -> bool {
   return said_to == length(part)
 }
 
+example {
+  is_part("a\\/b\\u007e", "a~1b~0") and is_part("a/b", "a~1b") and is_part("\\\\", "\\")
+  not is_part("\\", "") and not is_part("\\\\", "") and not is_part("\\x", "x") and not is_part("\\u00e9", "e")
+  not is_part("ab", "a") and not is_part("a", "ab")
+}
+
 workload(n: u32 in 1..=20, seed: u64) {
   let name = stack([u8; 20])
   put_letters(&name, seed)
@@ -2439,6 +2461,12 @@ export positional fn is_plain_part(name: [u8], part: [u8]) -> bool {
   var said_to: u64 = 0
   for c in name { said_to = past_part(part, said_to, c) else { return false } }
   return said_to == length(part)
+}
+
+example {
+  is_plain_part("a/b~", "a~1b~0") and is_plain_part("\\", "\\") and is_plain_part("", "")
+  not is_plain_part("a", "") and not is_plain_part("", "a") and not is_plain_part("/", "~0")
+  not is_plain_part("~", "~1") and not is_plain_part("/", "~x") and not is_plain_part("~", "~")
 }
 
 workload(n: u32 in 1..=20, seed: u64) {
@@ -2776,6 +2804,22 @@ export positional fn put_value(w: &Writer, at: u64, value: Value) -> u64 {
     return at
   }
   return put(&w, at, value.text[value.at..end] else "")
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 16])))
+  w.used = w.put_value(0, look(" [1] "))
+  w.written() == "[1]"
+  w.used = w.put_value(w.used, look(""))
+  w.written() == "[1]null"
+  w.used = w.put_value(w.used, look("truex"))
+  w.fault == .behind and w.used == 7 and w.unroomed == 0
+  let small = stack(Writer(to = stack([u8; 16]), names = stack([u64; 4])))
+  small.used = small.put_value(0, look("{\"a\":1,\"b\":2} "))
+  small.fault == .many and small.used == 0 and small.unroomed == 13
+  let canonical = stack(Writer(to = stack([u8; 16]), is_canonical = true))
+  canonical.used = canonical.put_value(0, look("1"))
+  canonical.fault == .kind
 }
 
 workload(n: u32 in 0..=20, seed: u64) {
