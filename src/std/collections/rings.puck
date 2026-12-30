@@ -144,7 +144,7 @@ workload(head: u32 in 0..samples, held: u32 in 0..=samples) {
 export fn is_empty(of: &Ring(T)) -> bool where T in any { return of.count == 0 }
 
 /// Returns whether both rings hold the same elements in order from oldest to newest, whatever their capacities or
-/// starting positions.
+/// starting positions. Elements must support `==` in generic code.
 export fn equals(a: &Ring(T), b: &Ring(T)) -> bool where T in any {
   let n = a.count
   if n != b.count { return false }
@@ -166,11 +166,12 @@ example {
   let room_b = stack([u32; 8])
   for i in 0..8 { room_b[i] = 99 }
   let a = stack(Ring(memory = room_a, head = 4))
-  let b = stack(Ring(memory = room_b, head = 5))
+  let b = stack(Ring(memory = room_b, head = 2))
   bare.equals(&a) and a.equals(&bare) and a.equals(&b) and b.equals(&a)
-  // Wrapped across the end of `a`, contiguous in `b`, with different unused slots behind both.
+  // Wrapped across the end of `a`, contiguous in `b`.
   a.push(1) and a.push(2) and a.push(3) and a.pop() == 1 and a.push(4) and a.push(5)
   b.push(9) and b.pop() == 9 and b.push(2) and b.push(3) and b.push(4) and b.push(5)
+  length(a.used().second) == 1 and length(b.used().second) == 0
   a.head != b.head and a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
   // One more element, or a difference at the start, across the wrap, or at the end, breaks equality.
   b.push(6) and not a.equals(&b) and not b.equals(&a)
@@ -181,6 +182,11 @@ example {
   not a.equals(&b) and not b.equals(&a)
   b.set(index = 3, item = 5) and a.equals(&b)
   b.set(index = 0, item = 7) and not a.equals(&b) and not b.equals(&a)
+  // Even with the same head and capacity, the slots outside the queue can differ.
+  a.drop_first(1)
+  b.drop_first(1)
+  let c = stack(Ring(memory = stack([5u32, 99, 3, 4]), head = 2, count = 3))
+  room_a[1] != c.memory[1] and a.equals(&c) and c.equals(&a) and a.equals(&b)
   let ord_a = stack(Ring(memory = stack([Order; 2]), head = 1))
   let ord_b = stack(Ring(memory = stack([Order; 5]), head = 3))
   ord_a.push(Order(unit = 1)) and ord_a.push(Order(unit = 2))

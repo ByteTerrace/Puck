@@ -1,7 +1,10 @@
 // Comparing collections and buffer-holding structs by `==` would compare unused slots, capacities, seeds or addresses.
 module CollectionComparisons
+import Arenas
+import AtomicBitSets
 import BigIntegers
 import BroadPhase
+import Devices
 import Graphs
 import Grids
 import Indexes
@@ -9,15 +12,60 @@ import Interners
 import Json
 import Lists
 import Maps
+import Memory
+import PatternLetters
 import Patterns
+import PatternSyntax
+import PatternTables
+import PatternTerms
 import Rings
 import Secrets
 import Sets
 import Spaces
+import Supplies
 import Texts
+
+struct Bag { items: Lists.List(u32) }
+
+// says T026 "A view cannot be an enum payload"
+enum WithList { empty full(Lists.List(u32)) }
+
+// A secret holds its address as a number, so it can be a payload.
+enum Message { empty token(Secrets.Secret) }
 
 // says T011 "List" "equals"
 fn lists(a: &Lists.List(u32), b: &Lists.List(u32)) -> bool { return a == b }
+
+example {
+  let bag = stack(Bag)
+  bag == bag  // says T011 "List" "equals"
+  let message = Message.empty
+  message == message  // says T011 "Secret" "equals"
+  let bits = stack(AtomicBitSets.Set(64))
+  bits == bits  // says T011 "Set" "equals"
+  let events = stack(Devices.Ring)
+  events == events  // says T011 "Ring" "members"
+  let source = stack(Memory.Source)
+  source == source  // says T011 "Source" "equals"
+  let supply = stack(Supplies.Supply)
+  supply == supply  // says T011 "Source" "equals"
+  let arena = stack(Arenas.Arena)
+  arena == arena  // says T011 "Source" "equals"
+  let draft = stack(PatternLetters.Draft)
+  draft == draft  // says T011 "Draft" "equals"
+  let pool = stack(PatternLetters.Pool)
+  pool == pool  // says T011 "Pool" "equals"
+  let alphabet = stack(PatternLetters.Alphabet)
+  alphabet == alphabet  // says T011 "Alphabet" "equals"
+  let tree = stack(PatternSyntax.Tree)
+  tree == tree  // says T011 "Tree" "equals"
+  let reader = stack(PatternSyntax.Reader)
+  reader == reader  // says T011 "Reader" "equals"
+  let search = stack(PatternTables.Search)
+  search == search  // says T011 "Search" "equals"
+  let store = stack(PatternTerms.Store)
+  store == store  // says T011 "Store" "equals"
+}
 
 // says T011 "List" "equals"
 fn list_hash(a: &Lists.List(u32)) -> u64 { return hash(a) }

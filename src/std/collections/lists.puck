@@ -48,7 +48,8 @@ export fn used(of: &List(T)) -> &[T] where T in any { return of.memory[0..of.cou
 /// Returns whether the list holds no element.
 export fn is_empty(of: &List(T)) -> bool where T in any { return of.count == 0 }
 
-/// Returns whether both lists hold the same elements in the same order, whatever their capacities.
+/// Returns whether both lists hold the same elements in the same order, whatever their capacities. Elements must
+/// support `==` in generic code. For a list of views, compare the views one by one.
 export fn equals(a: &List(T), b: &List(T)) -> bool where T in any {
   let left = a.used()
   let right = b.used()

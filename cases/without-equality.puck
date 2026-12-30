@@ -1,7 +1,7 @@
 module Keys
 export positional struct Key without == { value: u32 hint: u32 }
 
-export fn equal(a: Key, b: Key) -> bool { return a.value == b.value }
+export fn equals(a: Key, b: Key) -> bool { return a.value == b.value }
 
 struct without without == { x: u32 }
 
@@ -35,7 +35,7 @@ example {
   let plain_named = Plain.without(x = 3)
   let extracted = match wrapped { empty { 0 } some(k) { k.value } }
   items[0].value == 0
-      and Keys.equal(a = items[1], b = Keys.Key(7, 2))
+      and Keys.equals(a = items[1], b = Keys.Key(7, 2))
       and size(Keys.Key) == size(Pair)
       and pair != other
       and hash(pair) == hash(without(item = pair))

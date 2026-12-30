@@ -169,7 +169,8 @@ Which of two neighbours to take:
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and an [interner](collections/interners.puck) gives each text an id,
-  its name, so that a name is taken for no other number.
+  its name, so that a name is taken for no other number. Compare contents with `a.equals(&b)`. Order matters for
+  lists, rings and interners. Maps and sets can have their keys in different orders.
 - [IdLists](collections/idlists.puck) gives each pushed row a typed id, starting at 1: declare
   `export id Value: u32 with IdLists`. Use [IdRanges](collections/idranges.puck) to walk consecutive ids (add `IdRanges`
   behind `with`), [IdMaps](collections/idmaps.puck) for another value per id (no `with` needed), and
@@ -193,7 +194,8 @@ Which of two neighbours to take:
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, how many edges away each is, and an order with each
-  behind what it leads to or in front of it.
+  behind what it leads to or in front of it. From a vertex to itself, `shortest_path` gives that vertex alone.
+  Use `shortest_cycle` for a way back that takes at least one edge.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.

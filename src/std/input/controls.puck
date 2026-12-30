@@ -122,7 +122,7 @@ export positional fn name(control: u32) -> [u8] {
 export fn number(name: [u8]) -> u32 in 0..most {
   let front = name[0..4] else ""
   let short = if front == "key." then (name[4..] else "") else name
-  for it in named { if Views.equal(a = it.name, b = short) and it.number < most { return it.number } }
+  for it in named { if Views.equals(a = it.name, b = short) and it.number < most { return it.number } }
   return 0
 }
 

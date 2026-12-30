@@ -834,11 +834,11 @@ const said_to_node: [ForNode] = [
 
 // Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
 positional fn check_request(w: &Work, id: u32, named: [u8], of: Shared) {
-  let nth = first_position(for it in said_to_node where Views.equal(a = it.name, b = named)) else { return }
+  let nth = first_position(for it in said_to_node where Views.equals(a = it.name, b = named)) else { return }
   let one = said_to_node[nth]
   let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
   if of.is == .state {
-    if Views.equal(a = type, b = one.type) { return }
+    if Views.equals(a = type, b = one.type) { return }
     if one.many and Texts.starts_with(text = type, front = one.type) { return }
     // A seat with several places can have one for each.
     if one.name == "haptics" and Texts.starts_with(text = type, front = "[Haptics.Effects; ") { return }

@@ -74,6 +74,7 @@ export fn count(of: &Map(K, V)) -> u32 where K in any, V in any { return of.entr
 export fn is_empty(of: &Map(K, V)) -> bool where K in any, V in any { return of.entries.count == 0 }
 
 /// Returns whether both maps hold the same keys with the same values, in any order, whatever their capacities or seeds.
+/// Values must support `==` in generic code. For other values, compare counts and use [get] to check each value.
 export fn equals(a: &Map(K, V), b: &Map(K, V)) -> bool where K in any, V in any {
   if a.count() != b.count() { return false }
   let other = b.used()
@@ -87,25 +88,32 @@ export fn equals(a: &Map(K, V), b: &Map(K, V)) -> bool where K in any, V in any 
 
 example {
   let bare = stack(Map(u32, u32))
+  let room_a = stack([Entry(u32, u32); 4])
+  let room_b = stack([Entry(u32, u32); 8])
   let a = stack(Map(u32, u32))
-  a.entries = Lists.List(memory = stack([Entry(u32, u32); 4]))
+  a.entries = Lists.List(memory = room_a)
   a.index.slots = stack([u64; 8])
   a.index.seed = 1
   let b = stack(Map(u32, u32))
-  b.entries = Lists.List(memory = stack([Entry(u32, u32); 8]))
+  b.entries = Lists.List(memory = room_b)
   b.index.slots = stack([u64; 16])
   b.index.seed = 99
   bare.equals(&a) and a.equals(&bare) and a.equals(&b) and b.equals(&a)
   // Different insertion order, capacity, seed and unused entry slots behind `count`.
   a.put(key = 1, value = 10) and a.put(key = 2, value = 20) and a.put(key = 3, value = 30) and a.remove(3) == 30
-  b.put(key = 9, value = 90) and b.put(key = 2, value = 20) and b.put(key = 1, value = 10) and b.swap_remove(9) == 90
+  b.put(key = 9, value = 90) and b.put(key = 1, value = 10) and b.put(key = 2, value = 20) and b.swap_remove(9) == 90
+  a.place_of(1) == 0 and b.place_of(1) == 1
+  room_a[2].value != room_b[2].value
   a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
   // One more key, a missing key or a different value at the end breaks equality.
   b.put(key = 3, value = 30) and not a.equals(&b) and not b.equals(&a)
   a.put(key = 3, value = 31) and not a.equals(&b) and not b.equals(&a)
   a.put(key = 3, value = 30) and a.equals(&b)
   b.remove(3) == 30 and b.put(key = 4, value = 30) and not a.equals(&b) and not b.equals(&a)
-  // Optional values distinguish an absent key from one whose stored value is `none`.
+}
+
+// Optional values distinguish an absent key from one whose stored value is `none`.
+example {
   let opt_a = stack(Map(u32, u32?))
   opt_a.entries = Lists.List(memory = stack([Entry(u32, u32?); 4]))
   opt_a.index.slots = stack([u64; 8])
@@ -113,8 +121,10 @@ example {
   opt_b.entries = Lists.List(memory = stack([Entry(u32, u32?); 4]))
   opt_b.index.slots = stack([u64; 8])
   opt_a.put(key = 1, value = none) and not opt_a.equals(&opt_b)
+  opt_b.put(key = 2, value = none) and not opt_a.equals(&opt_b) and not opt_b.equals(&opt_a)
+  opt_b.clear()
   opt_b.put(key = 1, value = none) and opt_a.equals(&opt_b)
-  opt_b.put(key = 1, value = 0) and not opt_a.equals(&opt_b)
+  opt_b.put(key = 1, value = 0) and not opt_a.equals(&opt_b) and not opt_b.equals(&opt_a)
 }
 
 /// Returns how many keys the map can hold in its present storage. The entry list or the [Indexes.capacity] of the index

@@ -1986,7 +1986,7 @@ positional fn name_data(p: &Plans.Plan) {
       let one = &given[k]
       let name = one.name[0..length(data[i].key)] else { continue }
       let ends = length(name) == length(one.name) or one.name[length(name)] == 0
-      if ends and Views.equal(a = name, b = data[i].key) { named = named | (1 << k) }
+      if ends and Views.equals(a = name, b = data[i].key) { named = named | (1 << k) }
     }
     data[i].named = named
   }
@@ -5996,7 +5996,7 @@ positional fn hear_people(node: &State, now: u32) {
 /// author runs could not have its save, `5` on host-table mismatch (ABI01) or startup failure, or
 /// [Boots.replay_parted].
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
-  if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return exit_no_start }  // ABI01: host log is unusable.
+  if not Bytes.equals(a = host, b = address(host_interface_hash), count = 32) { return exit_no_start }  // ABI01: host log is unusable.
   Shared(address(shared)).boot = boot
   Shared(address(shared)).data = address(node.data)
   let bad = begin(host, &node, stack([u8; why_room]))

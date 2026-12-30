@@ -253,7 +253,7 @@ const shapes: [Shape] = [
   ),
   Shape(does = .set_intersection, text = "BitWords.intersect_with(of = #a, other = #b)\n  return 0", of = .words),
   Shape(does = .set_difference, text = "BitWords.difference_with(from = #a, other = #b)\n  return 0", of = .words),
-  Shape(does = .bytes_equal, text = "return if Views.equal(a = #a, b = #b) then 1 else 2", of = .bytes),
+  Shape(does = .bytes_equal, text = "return if Views.equals(a = #a, b = #b) then 1 else 2", of = .bytes),
   Shape(does = .bytes_less, text = "return if Views.is_less(a = #a, b = #b) then 1 else 2", of = .bytes),
   Shape(does = .bytes_zero, text = "return if Views.is_zero(of = #a) then 1 else 2", of = .bytes),
   Shape(does = .bytes_clear, text = "Views.clear(of = #a)\n  return 0", of = .bytes),

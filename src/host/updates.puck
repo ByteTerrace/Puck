@@ -363,7 +363,7 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
   // The slice covers channel, server, and the five digests, which lie behind each other.
   if current.sequence == r.sequence
       and current.attempts == 0
-      and Bytes.equal(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes) {
+      and Bytes.equals(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes) {
     return true
   }
   Terminal.refuse(

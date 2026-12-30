@@ -66,7 +66,7 @@ Boxes.overlap3                     -        -     -     -             -         
 Bytes.append_c_string              -        -     -     -             -                  -           -      -  glibc strlen and memcpy, 32 bytes, names of 4 to 40 bytes; behind: its length is asked byte by byte; paths
 Bytes.copy                         -        -     -     -             -                  -           -      -  glibc memcpy, 64 bytes, names of 4 to 40 bytes
 Bytes.write_decimal                -        -     -     -             -                  -           -      -  two digits for a division, from a table, numbers of 2 to 64 bits; behind: a digit for a division; numbers in messages
-Bytes.equal                        -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes; behind: 8 bytes at a time, then one by one
+Bytes.equals                       -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes; behind: 8 bytes at a time, then one by one
 Bytes.fill                         -        -     -     -             -                  -           -      -  glibc memset, 64 bytes, names of 4 to 40 bytes; behind: 8 bytes at a time
 Bytes.borrow_c_string              -        -     -     -             -                  -           -      -  glibc strlen, 32 bytes; behind: byte by byte; as Bytes.c_string_length
 Bytes.c_string_length              -        -     -     -             -                  -           -      -  glibc strlen, 32 bytes, names of 4 to 40 bytes; behind: byte by byte, since it may not read past the zero; paths and a driver's names
@@ -172,7 +172,7 @@ Views.is_less                      -        -     -     -             -         
 Views.is_zero                      -        -     -     -             -                  -           -      -  AVX2, 64 bytes, names of 4 to 40 bytes, the best by 8 bytes whose last overlap; behind: by its loop; level from 256 on
 Views.clear                        -        -     -     -             -                  -           -      -  glibc memset, 64 bytes, names of 4 to 40 bytes
 Views.copy                         -        -     -     -             -                  -           -      -  glibc memcpy, 64 bytes, names of 4 to 40 bytes
-Views.equal                        -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes
+Views.equals                       -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes
 Integers.align_down             17.6     19.1  34.1  34.8  9326ff22586e.95fe  9326ff22586e.95fe  17.00  36.00  LLVM 22 for znver2
 Integers.align_up                  -        -  22.5     -             -       fbb3426c3fd7.6273      -      -  LLVM 22 for znver2; behind: the end of the type is asked before the sum, and LLVM asks its carry after
 Integers.ceil_divide               -        -  32.5  37.5             -       9780c100d2d6.b272      -  36.01  LLVM 22 for znver2, div
