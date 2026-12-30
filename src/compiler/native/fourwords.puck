@@ -32,7 +32,7 @@ export positional fn run(c: &Edited.Code, ordered: bool) {
 }
 
 positional fn put(c: &Edited.Code, like: u32, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
-  let value = c.fresh(type, nowhere, "four", wrap(c.values.count))
+  let value = c.fresh(type, nowhere, "four", c.values.count)
   var own = row
   own.mark = c.step(like).mark
   let _ = c.add(own, reads, [value], at)
@@ -292,8 +292,8 @@ positional fn counts(c: &Edited.Code, at: u32, uses: [u32]) -> bool {
   if is_borrow and not is_more {
     // One more, and the carry taken away from that.
     let all = constant(&c, type, if type.kind == .u32 then greatest(u32) else greatest(u64), at)
-    made = c.fresh(type, nowhere, "four", wrap(c.values.count))
-    let left = c.fresh(truth, nowhere, "four", wrap(c.values.count))
+    made = c.fresh(type, nowhere, "four", c.values.count)
+    let left = c.fresh(truth, nowhere, "four", c.values.count)
     let _ = c.add(Pir.Step(op = .subtract_borrow, mark = step.mark), [number, all, asks], [made, left], at)
   } else {
     var holds = asks

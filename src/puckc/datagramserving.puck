@@ -133,7 +133,7 @@ positional fn write_front(out: &[u8; 10], kind: u8, long: u64) -> u64 in 2..=10 
   }
   if long < 65536 {
     out[1] = 126
-    store(u16, out[2..4], bswap(u16(wrap(long))))
+    store(u16, out[2..4], bswap(u16(long)))
     return 4
   }
   out[1] = 127

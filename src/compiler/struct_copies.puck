@@ -318,7 +318,7 @@ positional fn place(c: &Edited.Code, w: &Work) {
 
 // The value [number] in each lane of [type], before the last write.
 positional fn constant(c: &Edited.Code, w: &Work, type: Pir.Type, number: u64) -> u32 {
-  let made = c.fresh(type, nowhere, "filled", wrap(c.values.count))
+  let made = c.fresh(type, nowhere, "filled", c.values.count)
   let row = Pir.Step(op = .constant, extra = c.lanes_of(number, type), mark = c.step(w.last).mark)
   let _ = c.add(row, c.no_values(), [made], w.last)
   return made
@@ -477,7 +477,7 @@ positional fn pieces(c: &Edited.Code, w: &Work, all: [Write], bytes: u32) {
       if it.stretch == stretch and it.from == from and it.at == at and it.bytes == one.bytes { value = it.value }
     }
     if value == nowhere {
-      value = c.fresh(type_of(one.bytes), nowhere, "copied", wrap(c.values.count))
+      value = c.fresh(type_of(one.bytes), nowhere, "copied", c.values.count)
       let read = Pir.Step(op = .load, traits = traits, mark = c.step(w.last).mark, number = at)
       let _ = c.add(read, [from], [value], point)
       c.room.push(&w.pieces, Piece(stretch = stretch, from = from, at = at, bytes = one.bytes, value = value))
@@ -493,32 +493,32 @@ positional fn repeat(c: &Edited.Code, w: &Work, to: i64, from: u32, at: i64, val
   let mark = c.step(w.last).mark
   let word = Pir.single(kind = .u64)
   let start = constant(&c, &w, word, 0)
-  let gives = c.fresh(word, nowhere, "copied", wrap(c.values.count))
+  let gives = c.fresh(word, nowhere, "copied", c.values.count)
   let loop = c.add(Pir.Step(op = .loop, traits = .ends, mark = mark, number = turns), [start], [gives], w.last)
   let body = c.region(loop)
   if let row = &c.steps.used()[loop] { row.region = body }
-  let past = c.fresh(word, nowhere, "past", wrap(c.values.count))
+  let past = c.fresh(word, nowhere, "past", c.values.count)
   c.set_params(body, [past])
   var what = value
   if what == nowhere {
-    let there = c.fresh(Pir.single(kind = .ptr), nowhere, "from", wrap(c.values.count))
+    let there = c.fresh(Pir.single(kind = .ptr), nowhere, "from", c.values.count)
     let _ = c.append(Pir.Step(op = .index, mark = mark, number = 1), [from, past], [there], body)
-    what = c.fresh(type_of(size), nowhere, "copied", wrap(c.values.count))
+    what = c.fresh(type_of(size), nowhere, "copied", c.values.count)
     let _ = c.append(Pir.Step(op = .load, traits = .loose, mark = mark, number = at), [there], [what], body)
   }
-  let here = c.fresh(Pir.single(kind = .ptr), nowhere, "to", wrap(c.values.count))
+  let here = c.fresh(Pir.single(kind = .ptr), nowhere, "to", c.values.count)
   let _ = c.append(Pir.Step(op = .index, mark = mark, number = 1), [w.to, past], [here], body)
   let _ = c.append(Pir.Step(op = .store, traits = .loose, mark = mark, number = to), [what, here], c.no_values(), body)
   let numbers = stack([u64(size), size * u64(turns)])
   let held = stack([u32; 2])
   for k in 0..2 {
-    held[k] = c.fresh(word, nowhere, "bytes", wrap(c.values.count))
+    held[k] = c.fresh(word, nowhere, "bytes", c.values.count)
     let row = Pir.Step(op = .constant, mark = mark, extra = c.lanes_of(numbers[k], word))
     let _ = c.append(row, c.no_values(), [held[k]], body)
   }
-  let next = c.fresh(word, nowhere, "past", wrap(c.values.count))
+  let next = c.fresh(word, nowhere, "past", c.values.count)
   let _ = c.append(Pir.Step(op = .add, mark = mark), [past, held[0]], [next], body)
-  let more = c.fresh(Pir.single(kind = .bool), nowhere, "more", wrap(c.values.count))
+  let more = c.fresh(Pir.single(kind = .bool), nowhere, "more", c.values.count)
   let _ = c.append(Pir.Step(op = .less, mark = mark), [next, held[1]], [more], body)
   let _ = c.append(Pir.Step(op = .next, traits = .optional, mark = mark), [next, more], c.no_values(), body)
 }

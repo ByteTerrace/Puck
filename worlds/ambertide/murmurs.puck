@@ -146,7 +146,7 @@ tick {
       wrap(left += tone * (8 - voices[v].pan) / 8)
       wrap(right += tone * (8 + voices[v].pan) / 8)
       wrap(voices[v].phase += voices[v].pace)
-      voices[v].pace = wrap(voices[v].pace + u32(wrap(voices[v].bends)))
+      voices[v].pace = wrap(voices[v].pace + u32(voices[v].bends))
       wrap(voices[v].level -= voices[v].level >> 11)
     }
     let l: i32 in -14000..=14000 = clamp(left)
