@@ -484,6 +484,10 @@ positional fn begins_end(c: &Writing.Writer, state: &Invoked) {
     is_all(&state, Operators.known_by(made.number, if own.does == .bits then 0 else made.type))
     return
   }
+  if made.is_broken {
+    is_all(&state, c.broken())
+    return
+  }
   let one = argument(&c, &state, 0)
   is_all(&state, Rooms.no_type_there(&c, node, one))
 }

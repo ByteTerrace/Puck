@@ -584,7 +584,9 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
   `float32`. A numeric property covers each remaining type.
 
 `bits(T)` gives a bare integer usable in ranges. `least(T)` and `greatest(T)`
-give the bounds. Integer bounds act as literals and supply width for `~`,
+give the bounds of a number type: an integer, a fixed-point type or a floating-point type. No other type has any, and
+asking [`bool`, a vector or another type](../cases/refused/T006-bounds.puck) is refused (`T006`). Integer bounds act as
+literals and supply width for `~`,
 `wrap` and `sat`. `unsigned(T)` and `signed(T)` preserve width. `wide(T)`
 doubles it. `unit(T)` maps fixed point to `unit64` and preserves `float32`.
 
