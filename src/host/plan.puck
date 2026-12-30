@@ -1,5 +1,6 @@
 /// Minimal parser of a plan and its code table for the host (`spec/plan.md` §3, `spec/budget.md` §2): extracts code
-/// images, block offsets, and pool capacities.
+/// images, block offsets, and pool capacities. Of a frame program whose stages are machine code (`spec/frame.md` §4) it
+/// has the rows of its code table alone, so that the host maps these images as it maps those of a plan.
 module Plan
 import PlanDigests
 import Processors
@@ -24,8 +25,8 @@ export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
 
 /// Parsed plan. Views borrow from the bytes of the plan and the table, which must outlive this [Plan].
 export struct Plan {
-  file: [u8]           /// all bytes of the plan
-  table: [u8]          /// all bytes of its code table
+  file: [u8]           /// all bytes of the plan, or nothing for a frame program
+  table: [u8]          /// all bytes of its code table, or of the frame program that has the rows
   node: bool           /// `true` for a node plan, `false` for a world plan
   arena: u32           /// arena size in bytes (multiple of 64)
   entry: u32           /// entry block code index (`0xFFFFFFFF` if no block matches the entry index)
@@ -38,6 +39,7 @@ export struct Plan {
   of_blocks: [u8]      /// raw code index of each block, consumed by [code_of]
   pool_count: u32
   pools: [u8]          /// raw pools section consumed by [pool_bytes]
+  stages: bool         /// `true` for a frame program: it has no blocks, and [code_of] gives each row of its code table
 }
 
 /// Image digest of a code entry (empty if it has none that runs here), the ISA that the plan lists it for, and 8-byte
@@ -91,6 +93,7 @@ export fn read(
 ) -> Read {
   plan.file = file
   plan.table = table
+  plan.stages = false
   let r = stack(Readers.Reader)
   r.rest = file
   let magic = r.take(length(PlanDigests.magic))
@@ -138,6 +141,31 @@ export fn read(
   return if pools(budget = budget, plan = &plan) then .good else .damaged
 }
 
+/// Makes [plan] that of the frame program [program], whose [count] rows of a code table are [rows], which the caller
+/// has found to be whole (`FramePrograms.check`). It has no arena, no blocks and no pools. Returns `false` if there are
+/// more rows than a plan can have codes.
+export fn of_stages(program: [u8], count: u32, rows: [u8], plan: &Plan) -> bool {
+  if count > most_codes { return false }
+  plan = Plan(
+    file = "",
+    table = program,
+    node = false,
+    arena = 0,
+    entry = no_entry,
+    entry_at = 0,
+    run = 0,
+    codes = count,
+    code = rows,
+    code_pool = 0,
+    block_count = 0,
+    of_blocks = "",
+    pool_count = 0,
+    pools = "",
+    stages = true,
+  )
+  return true
+}
+
 // Reads the code table of [plan], which has to be that of the plan [name].
 fn codes(name: [u8; 32], processor: Processors.Processor, plan: &Plan) -> Read {
   let r = stack(Readers.Reader)
@@ -181,6 +209,7 @@ fn pools(budget: [u8], plan: &Plan) -> bool {
 
 /// Returns the code index assigned to block [index], or `none` if out of range or if the block has no code.
 export fn code_of(plan: &Plan, index: u32) -> u32? {
+  if plan.stages { return if index < plan.codes then index else none }
   if index >= plan.block_count { return none }
   let r = stack(Readers.Reader)
   r.rest = plan.of_blocks

@@ -17,6 +17,9 @@
 /// numbers of its own has shaders with those numbers too. What a card has no instruction for is taken from `ShaderMath`
 /// (src/compiler/shader_math.puck), which has to be among the sources then.
 ///
+/// Where the order asks for [Order.stages], each stage of a pass is made as machine code too ([ProcessorStages]): an
+/// image of its own, out of a copy of the steps, which calls `Float32` for what a processor has no step for.
+///
 /// No image goes out before the last check for secrets ([Inspecting]). What is not made yet is refused with words: code
 /// for a target whose code nobody places.
 ///
@@ -52,6 +55,7 @@ import Pir
 import Polishing
 import Placing
 import Planfaces
+import ProcessorStages
 import Processors
 import Purposes
 import Referents
@@ -105,7 +109,16 @@ export struct Order {
   cuts: bool = false
   maps: bool = false         /// Whether [Maker.maps] gets where the code of each image comes from.
   keeps_steps: bool = false  /// Whether the steps of each module are kept as text in [Maker.steps].
+  /// Whether the stages of the passes are made as machine code too, for a card that draws on the processors, beside the
+  /// shaders (`spec/frame.md` §4, target 3). Only a target with registers has such.
+  stages: bool = false
+  /// Whether the steps of each stage are kept in [Maker.lowered], as they were lowered and before the passes, for
+  /// whoever holds the images against them.
+  keeps_stages: bool = false
 }
+
+/// The steps of a stage of a pass as they were lowered, and the name of the function that is its export.
+export struct StageSteps { name: [u8] module: Pir.Module }
 
 /// A function that a world has run: [name] of the module of the unit [unit], which the digest of its source begins
 /// with.
@@ -166,6 +179,9 @@ export struct Maker {
   steps: Lists.List(Steps)       /// If [Order.keeps_steps] asks for them,
   played: Lists.List(Played)     /// and whose code they are.
   maps: Lists.List(CodeMaps.Map)   /// If [Order.maps] asks for them.
+  /// If [Order.keeps_stages] asks for them: the stages in the order of their images, which is that of the rows of the
+  /// frame program where each module has one instance.
+  lowered: Lists.List(StageSteps)
   maps_code: bool
   rooted: Lists.List(Rooted)     // What the digest of the world begins with,
   called: Lists.List(Called)     // and what the code of that reaches, which the digest may not leave out.
@@ -253,6 +269,7 @@ positional fn keeps(w: &Maker) {
 export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   let by = &system(&w)[0]
   w.takings.clear()
+  w.lowered.clear()
   w.blocks = 0
   if length(order.before) > 0 {
     let at = first_position(for home in w.homes.used() where is_called(home, name)) else {
@@ -260,8 +277,12 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
     }
     if not running(&w, u32(at), order) { return false }
   }
+  if order.stages and not Targets.row(order.target).registers {
+    return refuse(&w, name, "the code of a page cannot run stages on processors, which only a program for a machine can")
+  }
   keeps(&w)
   Sourcing.needs(&w.program, shader_math)
+  if order.stages { Sourcing.needs(&w.program, ProcessorStages.library) }
   w.program.lines = true
   // The digest of the source asks what the names in it stand for.
   w.program.keeps_names = true
@@ -404,6 +425,7 @@ export positional fn modules(w: &Maker, order: Order) -> bool {
   let by = &system(&w)[0]
   keeps(&w)
   Sourcing.needs(&w.program, shader_math)
+  if order.stages { Sourcing.needs(&w.program, ProcessorStages.library) }
   w.program.lines = true
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
   let known = known_modules(&w)
@@ -979,6 +1001,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   if asked.source == "" or asked.pictures == "" { return refuse(&w, name, "the source of this has no digest") }
   asked.processor = row.processor
   asked.graphics = if not row.registers then Composing.graphics_web else Composing.graphics_vulkan
+  asked.stages = order.stages
   asked.cuts = order.cuts
   asked.before = order.before
   asked.before_table = order.before_table
@@ -1420,6 +1443,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   }
   let stages = stages_of(&w, &v, &s, k)
   if length(stages) > 0 { asks_math(&w, &v) }
+  if length(stages) > 0 and order.stages { asks_floats(&w, &v) }
   v.make()
   for one in v.all.used() {
     if one.lacks == nowhere { continue }
@@ -1439,7 +1463,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   Inspecting.origins(&origins, &v, &w.room)
   // Before anything works on the steps: the last check holds the code against what stood here.
   Inspecting.counted(&origins, &v, &w.room)
-  if not passes(&w, &v, &s, stages, order, &sheet) { return false }
+  if not passes(&w, &origins, &v, &s, stages, order, &sheet) { return false }
   let m = stack(Pir.Module)
   m = v.o.m
   if order.keeps_steps {
@@ -1665,9 +1689,28 @@ positional fn asks_math(w: &Maker, v: &Versions.Versions) {
   }
 }
 
+// Asks for each function of `Float32` that a stage on a processor can call ([ProcessorStages.functions]).
+positional fn asks_floats(w: &Maker, v: &Versions.Versions) {
+  let types = &Sourcing.table(&w.program)[0] else { return }
+  for k in 0..w.program.units.count {
+    let unit = w.program.units.get(k) else { break }
+    if unit.read == 0 or types.run(unit.name) != ProcessorStages.library { continue }
+    let m = &(w.program.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    for n in 0..m.functions.count {
+      let f = m.functions.get(n) else { break }
+      let name = types.run(f.name)
+      let is_called = any(for one in ProcessorStages.functions { one == name })
+      if is_called and f.marks & .imported == .none and f.opens == 0 and f.first == nowhere {
+        let _ = v.asked(k, n, 0)
+      }
+    }
+  }
+}
+
 // Makes the shaders of the passes and says in [sheet] what each pass draws, as a plan has it (`spec/plan.md`).
 positional fn passes(
   w: &Maker,
+  origins: &Inspecting.Origins,
   v: &Versions.Versions,
   s: &Subjects.Subject,
   stages: [Stages],
@@ -1684,9 +1727,27 @@ positional fn passes(
     var clear: [u32] = []
     if one.clears { clear = w.room.copy([one.clear.x, one.clear.y, one.clear.z, one.clear.w]) }
     // A kernel runs once for each element, and takes so many words for what it gives.
+    var machine = Composing.Stages()
+    if order.stages {
+      // A fragment reads its inputs where its vertex left them, so what that gives goes on to it.
+      let outputs = stack(ProcessorStages.Outputs)
+      let first = stack(Staged)
+      if not staged(&w, &origins, &v, stages[n].first, order, sheet.name, &outputs, &first) { return false }
+      machine.vertex = first.low
+      machine.vertex_upper = first.upper
+      machine.outputs = outputs.count
+      machine.flat = outputs.flat
+      let second = stack(Staged(low = w.room.zeros(Pens.digest_bytes), upper = w.room.zeros(Pens.digest_bytes)))
+      if not is_kernel and not staged(&w, &origins, &v, stages[n].second, order, sheet.name, &outputs, &second) {
+        return false
+      }
+      machine.fragment = second.low
+      machine.fragment_upper = second.upper
+    }
     all[n] = Composing.Pass(
       vertex = vertex,
       fragment = fragment,
+      stages = machine,
       vertices = if is_kernel then one.elements else one.vertices,
       instances = if is_kernel then one.words else one.instances,
       mode = if is_kernel then 2 else if one.depth then 1 else 0,
@@ -1717,6 +1778,145 @@ positional fn shader(w: &Maker, v: &Versions.Versions, symbol: u32, order: Order
     w.room.push(&w.images, Image(digest = name_of, bytes = own))
   }
   return name_of
+}
+
+// The digests of the images of a stage as machine code, of which [upper] is [low] where the code is the same.
+struct Staged { low: [u8] = "" upper: [u8] = "" }
+
+// Makes the images of the stage with the symbol [symbol], keeps them beside the others and says their digests in [made].
+// [outputs] is what a vertex gives, which a vertex stage says and a fragment stage is given.
+positional fn staged(
+  w: &Maker,
+  origins: &Inspecting.Origins,
+  v: &Versions.Versions,
+  symbol: u32,
+  order: Order,
+  module: [u8],
+  outputs: &ProcessorStages.Outputs,
+  made: &Staged,
+) -> bool {
+  let by = &system(&w)[0]
+  let name = w.room.copy(Pir.text(of = &v.o.m, symbol = symbol))
+  // The image is made of a copy of the steps, which the lowering and the passes change where it lies.
+  let held = stack(Arenas.Arena)
+  if not held.open(by = &by, first = first_bytes) { return refuse(&w, module, no_memory) }
+  held.count_as(u32(Purposes.Purpose.realms))
+  let rows = stack(Supplies.Supply)
+  rows.open(&held.source)
+  let is_made = stage_image(&w, &origins, &v, &rows, name, order, module, &outputs, &made)
+  held.close()
+  return is_made
+}
+
+positional fn stage_image(
+  w: &Maker,
+  origins: &Inspecting.Origins,
+  v: &Versions.Versions,
+  rows: &Supplies.Supply,
+  name: [u8],
+  order: Order,
+  module: [u8],
+  outputs: &ProcessorStages.Outputs,
+  made: &Staged,
+) -> bool {
+  let by = &system(&w)[0]
+  let m = stack(Pir.Module)
+  m = v.o.m
+  Edited.own_rows(&rows, &m)
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
+  let c = stack(Edited.Code)
+  if not c.arena.open(by = &by, first = first_bytes) { return refuse(&w, module, no_memory) }
+  c.arena.count_as(u32(Purposes.Purpose.realms))
+  c.room.open(&c.arena.source)
+  c.rows.open(&rows.from)
+  let to = stack(Edited.Written)
+  let is_lowered = ProcessorStages.run(&c, &to, &m, name, &told, &outputs)
+  c.arena.close()
+  if not is_lowered {
+    let why: [u8] = if told.used == 0 then no_memory else Texts.shortened(w = &told)
+    return refuse(&w, module, w.room.copy(why))
+  }
+  if not Verifier.verify(of = &m, told = &told, from = &rows.from) {
+    let line = w.room.joined(["puckc bug lowering a stage. Report with a minimal program. ", Texts.shortened(w = &told)])
+    return refuse(&w, module, line)
+  }
+  if order.keeps_stages {
+    let kept = stack(Pir.Module)
+    kept = m
+    Edited.own_rows(&w.room, &kept)
+    w.room.push(&w.lowered, StageSteps(name = name, module = kept))
+  }
+  let entry = Pir.find(of = &m, name = name) else 0
+  let roots = stack([entry])
+  // A stage runs for each pixel, so its steps go through the passes in every build.
+  let did = stack(Polishing.Polish)
+  if not Polishing.run(&m, &rows, &by, Polishing.Order(roots = roots), &did) { return refuse(&w, module, no_memory) }
+  w.untaken = w.room.joined([w.untaken, did.untaken])
+  if not ByBlock.run(&m, roots, &rows, &by, &told) { return refuse(&w, module, Texts.shortened(w = &told)) }
+  if not Polishing.ways(&m, &rows, &by) { return refuse(&w, module, no_memory) }
+  let l = stack(Placing.Linker)
+  var whom = goal(order)
+  whom.wider = true
+  if not Placing.open(&l, whom, &by) { return refuse(&w, module, no_memory) }
+  let is_linked = stage_linked(&w, &l, &origins, &v, &m, entry, name, module, &told, &made)
+  Placing.close(&l)
+  return is_linked
+}
+
+// Links the stage, holds it to the last check and to the stack that a thread has for it, and keeps its images.
+positional fn stage_linked(
+  w: &Maker,
+  l: &Placing.Linker,
+  origins: &Inspecting.Origins,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  entry: u32,
+  name: [u8],
+  module: [u8],
+  told: &Texts.Writer,
+  made: &Staged,
+) -> bool {
+  let by = &system(&w)[0]
+  // No module knows a stage, so the digest of an interface is zeros.
+  let face = stack(Modimage.Face)
+  face.binding = w.room.zeros(Pens.digest_bytes)
+  let image = stack(Modimage.Made)
+  if not Modimage.make(&l, &m, stack([entry]), &face, &w.cache, &told, &by, &image) {
+    return refuse(&w, module, w.room.joined([name, ": ", Texts.shortened(w = &told)]))
+  }
+  if image.imports.count != 0 {
+    return refuse(&w, module, w.room.joined([name, ": a stage on a processor can call nothing outside of its image"]))
+  }
+  if not Inspecting.linked(&w.program, &origins, &v, &m, &image.low_code, &l.scratch) { return false }
+  let two = image.wide != ""
+  if two and not Inspecting.linked(&w.program, &origins, &v, &m, &image.wide_code, &l.scratch) { return false }
+  // Nothing counts the stack of a stage when a plan is made, as it does that of a world: it is refused here.
+  var deepest: u64 = 0
+  for one in counted_of(&w, &m, &image.low_code, stack([entry])) { deepest = max(deepest, one.stack) }
+  if two {
+    for one in counted_of(&w, &m, &image.wide_code, stack([entry])) { deepest = max(deepest, one.stack) }
+  }
+  if deepest > ProcessorStages.stack_most {
+    let line = w.room.joined([
+      name,
+      ": it takes ",
+      w.room.decimal(deepest),
+      " bytes of stack, and a stage has ",
+      w.room.decimal(ProcessorStages.stack_most),
+      " (BUD07)"
+    ])
+    return refuse(&w, module, line)
+  }
+  let low = w.room.copy(image.low)
+  made.low = digest(&w, low)
+  keep_once(&w, made.low, low)
+  made.upper = made.low
+  if two {
+    let wide = w.room.copy(image.wide)
+    made.upper = digest(&w, wide)
+    keep_once(&w, made.upper, wide)
+  }
+  return true
 }
 
 // The stack of the functions at [roots] as it is counted for every processor.

@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, Places, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, SharedWords, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, Stills
+raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Offscreen, Pacer, PassTimes, Places, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, SharedWords, Snapshots, SoftwareCard, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, Stills
 import AtomicBitSets
 import BitWords
 import Boots
@@ -5851,6 +5851,8 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   let worlds = reserve(host, &own, "worlds")
   pools.scratch = reserve(host, &own, "scratch")
   pools.saves = reserve(host, &own, "saves")
+  // A card that draws on the processors draws into memory of the node, which this pool pays for.
+  let gpu = if Cards.memory() then reserve(host, &own, "gpu") else Piece(at = 0, bytes = 0)
   node.retiring_most = own.retiring
   let deepest = own.deepest
   let places = own.worlds
@@ -5861,6 +5863,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
     return "BUD04 the node's worlds or scratch pool is missing or too small; raise it in the node's budget"
   }
   if not paged(host, pools.scratch.at, first) { return "BUD04 the node's scratch pool could not be committed" }
+  Frames.lend(a = window_area(), memory = ptr(gpu.at), bytes = gpu.bytes)
   node.spans[u32(Pool.worlds)].from = worlds.at
   node.spans[u32(Pool.worlds)].end = wrap(worlds.at + worlds.bytes)
   node.spans[u32(Pool.scratch)].from = Integers.align_down(

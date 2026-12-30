@@ -9,9 +9,11 @@
 /// Whether a plan holds together is not asked here.
 module Blueprints
 import Arenas
+import CodeTables
 import Migrations
 import Pens
 import PlanDigests
+import Processors
 import Sha256
 
 /// What a plan is for.
@@ -90,9 +92,22 @@ export struct Pass {
   mode: u32            /// 1 where nearer things cover it, 2 for a kernel, which has no fragment stage, and else 0
   blend: u32
 }
+/// What the vertex of a pass gives beside its position: how many outputs, and a bit for each of them, from the lowest
+/// on, that is whole numbers.
+export struct Outputs { count: u32 flat: u32 }
 /// What a graphics card does for a frame (`spec/plan.md` §6): the bits of the four numbers of the colour that it begins
-/// with, and the passes in their order.
-export struct Frame { clear: [u32] passes: [Pass] }
+/// with, and the passes in their order. A program for the target [processor] says which processor its machine code is
+/// for, the one of the code table that names the program. It has [outputs] for each pass, and in [codes] the images of
+/// the stages in their order, as rows of a code table: for each pass the vertex and then the fragment, or the kernel.
+export struct Frame {
+  clear: [u32]
+  passes: [Pass]
+  processor: Processors.Processor
+  outputs: [Outputs]
+  codes: [CodeTables.Code]
+}
+/// The kind of graphics card that draws on the processors, with the stages as machine code (`spec/frame.md` §4).
+export const processor: u32 = 3
 /// How long a tick and a frame may take on a device, in nanoseconds.
 export struct Target { profile: [u8] tick: u64 frame: u64 }
 /// Memory that a node keeps for one purpose.
@@ -310,6 +325,14 @@ export positional fn pass_frame(p: &Pens.Pen, target: u32, it: &Frame) -> bool {
       blend = p.word(d.blend),
     )
   })
+  if target == processor {
+    it.processor = Processors.Processor(p.word(u32(it.processor))) else .none
+    it.outputs = p.rows(count = count, items = it.outputs, each = (o) {
+      Outputs(count = p.word(o.count), flat = p.word(o.flat))
+    })
+    it.codes = CodeTables.codes(&p, it.codes)
+    if it.processor == .none { return false }
+  }
   return is_one and p.is_whole() and p.bytes.rest == ""
 }
 
