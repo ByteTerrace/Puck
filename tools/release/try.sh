@@ -20,7 +20,6 @@ mkdir installed work
 puckc="$PWD/installed/puckc-$landing/puckc$suffix"
 cp -R trial/cells trial/outside work
 cd work
-"$puckc" help language
 "$puckc" link outside/turned.puck --platform "$2" --out-file "turned$suffix"
 printf 'one\ntwo\n' > lines.txt
 "./turned$suffix" lines.txt turned.txt
@@ -29,6 +28,7 @@ printf 'two\none\n' | cmp - turned.txt
 "$puckc" run cells --headless --ticks 60
 "$puckc" ask Lists.push_all
 "$puckc" explain T011
+"$puckc" help language
 if [[ -e "../installed/puckc-$landing/out" ]]; then
   echo '::warning::puckc writes into the folder that it is installed in'
 fi
