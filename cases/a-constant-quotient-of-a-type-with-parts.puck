@@ -1,0 +1,13 @@
+/// A quotient of two constants is a whole number where their type is one of whole numbers. `fixed64` and `unit64` have
+/// numbers between those, so theirs keeps its part, in the end of a range as in code.
+module ConstantQuotients
+const five: fixed64 = 5
+export fn named(x: fixed64 in 0..=five / 2) -> fixed64 { return x }
+export fn converted(x: fixed64 in 0..=fixed64(5) / 2) -> fixed64 { return x }
+export fn beside(x: fixed64 in 0..=5 / fixed64(2)) -> fixed64 { return x }
+export fn of_whole() -> u64 { let a = stack([u64; 5 / 2]) return length(a) }
+export fn of_typed() -> u64 { let a = stack([u64; u32(5) / 2]) return length(a) }
+example {
+  named(x = 2.5) == 2.5 and converted(x = 2.5) == 2.5 and beside(x = 2.5) == 2.5
+  of_whole() == 2 and of_typed() == 2
+}

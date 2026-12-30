@@ -1277,9 +1277,19 @@ export positional fn counted(s: &Subjects.Subject, node: u32, most: u32) -> u32 
   return 0
 }
 
+/// Whether the constant type [type] has numbers between its whole ones, as `fixed64` has: no count is of such a type,
+/// also where it has no part. One of 0 is of no type.
+export positional fn has_parts(s: &Subjects.Subject, type: u32) -> bool {
+  return type != 0 and not s.row(type).is.kind.is_integer()
+}
+
 positional fn of_constant(s: &Subjects.Subject, node: u32, most: u32) -> u32 {
   let made = constant(&s, node, .u32) else Constant(is_broken = false)
   if made.is_broken { return 0 }
+  if made.is_there and has_parts(&s, made.type) {
+    s.tell(.T001, node, "Indices and lengths must be integers\nhelp: Use an integer value.\nplaceholder: 0", "", "")
+    return 0
+  }
   let r = &s.m.exacts
   let end = r.end(made.number)
   if made.is_there and r.is_whole(made.number) and end.near() >= 1 and end.near() <= most {
@@ -1418,7 +1428,8 @@ positional fn amount_by(
     let made = constant(&s, inner, .u32) else { return 0 }
     let r = &s.m.exacts
     let end = r.end(made.number)
-    if not made.is_there or not r.is_whole(made.number) or end.near() < 0 or end.near() > greatest(u32) { return 0 }
+    let is_count = made.is_there and not has_parts(&s, made.type) and r.is_whole(made.number)
+    if not is_count or end.near() < 0 or end.near() > greatest(u32) { return 0 }
     return Amounts.number(&s.desk, clamp(end.near(), 0, greatest(u32)))
   }
   let own = open_number(&s, inner)
@@ -1609,8 +1620,9 @@ positional fn operated(s: &Subjects.Subject, node: u32, a: Constant, b: Constant
       return Constant(is_broken = true)
     }
     let made = r.divide(a.number, b.number)
-    // A quotient of whole numbers is one.
-    return Constant(number = if both_whole then r.toward_zero(made) else made, type = type, is_there = true)
+    // A quotient of whole numbers is one, but not where their type has parts of one: `fixed64(5) / 2` is 2.5.
+    let is_cut = both_whole and not has_parts(&s, type)
+    return Constant(number = if is_cut then r.toward_zero(made) else made, type = type, is_there = true)
   }
   if not both_whole { return none }
   var made = Bounds.number(op, r.end(a.number), r.end(b.number)) else { return none }
