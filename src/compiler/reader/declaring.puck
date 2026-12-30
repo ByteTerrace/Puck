@@ -48,7 +48,7 @@ export positional fn type(c: &Writing.Writer, at: u32) {
   }
   let name = if own.lanes == 0 then own.name
       else c.s.run(c.s.kept.joined([c.s.text(own.name), "(", c.s.kept.decimal(own.lanes), ")"]))
-  let type = match own.sort {
+  let made = match own.sort {
     record { record(&c, &row, name) }
     state { state(&c, &row) }
     choice, flags { choice(&c, &row, name) }
@@ -57,6 +57,7 @@ export positional fn type(c: &Writing.Writer, at: u32) {
   Opening.end(&c.s)
   // It is read again when what it wants has run.
   if c.s.wanted.count != 0 { return }
+  let type = Typing.measured(&c.s, made, node)
   if type != 0 and c.s.is_known(type) and own.state != .broken {
     for open in c.s.types_in(row.opens) {
       let is_used = any(for one in c.s.parts(type) {
@@ -578,7 +579,7 @@ positional fn choice(c: &Writing.Writer, own: &Modules.Declared, name: u32) -> u
   if not is_right { return 0 }
   by_number(&c, all.used())
   by_number(&c, gone.used())
-  let made = c.s.typed(Types.Type(
+  return c.s.typed(Types.Type(
     form = .choice,
     kind = c.s.row(kind).is.kind,
     marks = if is_set then .set else if counts then .numbered else .none,
@@ -590,11 +591,6 @@ positional fn choice(c: &Writing.Writer, own: &Modules.Declared, name: u32) -> u
     retired = types.enter_parts(gone.used()),
     called = called(&c, node),
   ))
-  if c.s.row(made).has_large_enum {
-    c.s.tell(.R013, node, "This enum is too large to hold its tag and payloads", "", "")
-    return 0
-  }
-  return made
 }
 
 positional fn retired_variant(c: &Writing.Writer, node: u32) {

@@ -197,6 +197,8 @@ export struct Row {
   room: u32 = 0
   /// How many [atoms] a value needs, saturated. A variant reserves atoms even when another variant is chosen.
   atom_count: u32 = 1
+  /// A value that includes the atoms of an enum instance, even inside a record or an optional.
+  has_enum_instance: bool = false
   /// An instance can grow too large inside a member, even when the outer type is a view.
   has_large_enum: bool = false
   /// Of a `T?` that is one number the pattern that stands for `none`, as its bits ([Measures.range_none]); a value is
@@ -1364,6 +1366,7 @@ positional fn know_parts(t: &Table, row: &Row, of: Row) {
   if it.form == .view and not row.says(.sized) { row.atom_count = 2 }
   var inner = max(of.deep, 1)
   row.has_large_enum = of.has_large_enum
+  row.has_enum_instance = (it.form == .choice and it.given != 0) or (it.form == .maybe and of.has_enum_instance)
   if row.has(.open) {
     row.parameters = if it.form == .open then row.compared_opens else of.parameters
     row.payloads = of.payloads
@@ -1373,17 +1376,23 @@ positional fn know_parts(t: &Table, row: &Row, of: Row) {
     let held = t.row(part.type)
     inner = max(inner, held.deep)
     row.has_large_enum = row.has_large_enum or held.has_large_enum
-    if it.form == .record or it.form == .choice { sat(row.atom_count += held.atom_count) }
+    if it.form == .record or it.form == .choice {
+      sat(row.atom_count += held.atom_count)
+      row.has_enum_instance = row.has_enum_instance or held.has_enum_instance
+    }
     if row.has(.open) {
       row.parameters = row.parameters | held.parameters
       row.payloads = row.payloads | held.payloads
     }
   }
-  if it.form == .choice and not row.says(.optional) {
-    row.payloads = row.parameters
+  let is_enum = it.form == .choice and not row.says(.optional)
+  if is_enum { row.payloads = row.parameters }
+  if row.has_enum_instance or is_enum {
     if row.bytes == too_large or row.atom_count > most_atoms { row.has_large_enum = true }
   }
-  let is_around = it.form == .array
+  // A walk also enters the inner type of an optional, even when its tag takes no extra bytes.
+  let is_around = it.form == .maybe
+      or it.form == .array
       or it.form == .population
       or it.form == .view
       or it.form == .record

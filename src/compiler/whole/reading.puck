@@ -570,7 +570,10 @@ export positional fn tests(
   Establishing.anew(&to.proving)
   // The numbers in the types of all tests are worked out before the first one is read.
   prepared(&c, &to.machine, c.s.node)
+  let first = c.s.m.functions.count
   Tests.all(&c, c.s.node)
+  // Tests and their blocks are added after the module's summaries have been checked.
+  if not Auditing.check_instances(c.s.desk.types, &c.s.m, first, &c.s.tree, &c.s.book, &to.work) { return false }
   Establishing.constants(&to.proving, &c)
   Establishing.tests(&to.proving, &c)
   keep_digits(&c)

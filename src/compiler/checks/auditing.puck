@@ -220,7 +220,7 @@ export positional fn summaries(
         if not is_due { continue }
         let f = m.functions.get(at) else { continue }
         let body = stack(Core.Body)
-        if not Core.show(&m.core, f.code, &body) { continue }
+        if not Core.show(&m.core, f.code, &body) { return false }
         walks = sat(walks + 1)
         walked[at] = walks else { return false }
         let asked = Comparables.asked(&types, &m, at, &body)
@@ -264,22 +264,35 @@ export positional fn summaries(
       if not is_round(&order, group) { break }
     }
   }
-  if has_instances {
-    let desk = stack(Desks.Desk)
-    desk.types = tables
-    desk.room.open(&from)
-    for k in 0..m.functions.count {
-      if not Callorder.has_code(&m, k) { continue }
-      let f = m.functions.get(k) else { continue }
-      let body = stack(Core.Body)
-      if not Core.show(&m.core, f.code, &body) { continue }
-      Comparables.check_instances(&desk, &m, &body, &tree, &book)
-      if desk.room.short { return false }
-      work.reset(mark)
-    }
-  }
+  if has_instances and not check_instances(tables, &m, 0, &tree, &book, &work) { return false }
   effects.check(&types, &m, others, &tree, &book)
   return not keep.short
+}
+
+/// Checks enum sizes at calls in the functions of [m] from [first] on, once the summaries are known. Returns false if a
+/// body cannot be read or there is no room for the check.
+export positional fn check_instances(
+  tables: &[Types.Table],
+  m: &Modules.Module,
+  first: u32,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+  work: &Arenas.Arena,
+) -> bool {
+  let mark = work.mark()
+  let desk = stack(Desks.Desk)
+  desk.types = tables
+  desk.room.open(&work.source)
+  for k in first..max(first, m.functions.count) {
+    if not Callorder.has_code(&m, k) { continue }
+    let f = m.functions.get(k) else { return false }
+    let body = stack(Core.Body)
+    if not Core.show(&m.core, f.code, &body) { return false }
+    Comparables.check_instances(&desk, &m, &body, &tree, &book)
+    if desk.room.short { return false }
+    work.reset(mark)
+  }
+  return true
 }
 
 /// Puts the functions of [m] that were not judged whole into [to], by their numbers, in memory of [room].

@@ -139,12 +139,8 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
   let mark = d.begin_whole(from, at)
   let code = copied(&c)
   // A constant has no function left for the checks of calls once its value is known.
-  let calls = any(for step in d.steps.used() where step.op == .call and step.other != 0 {
-    any(for given in c.s.types_in(step.other) { c.s.row(given).without_equality != none })
-  })
-  let hands = any(for one in d.handed.used() where one.is == .function {
-    any(for given in c.s.types_in(one.types) { c.s.row(given).without_equality != none })
-  })
+  let calls = any(for step in d.steps.used() { step.op == .call and step.other != 0 })
+  let hands = any(for one in d.handed.used() { one.is == .function and one.types != 0 })
   if calls or hands { c.s.kept.push(&c.s.constant_calls, code) }
   d.end_whole(mark)
   c.s.kept.push(&c.s.wanted, Subjects.Wanted(code = code, type = type, node = node))

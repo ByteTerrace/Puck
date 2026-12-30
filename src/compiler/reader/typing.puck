@@ -124,8 +124,8 @@ export positional fn declared_by(s: &Subjects.Subject, node: u32) -> Modules.Dec
 
 positional fn view(s: &Subjects.Subject, node: u32, of: u32, writes: bool) -> u32 {
   if not s.is_known(of) { return s.desk.unknown }
-  let _ = node
-  return s.typed(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
+  let type = s.typed(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
+  return measured(&s, type, node)
 }
 
 /// Whether [node] is `[T; ..=n]`, which is a population.
@@ -359,19 +359,6 @@ positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     return s.desk.unknown
   }
   if row.traits & (.hides | .leads) != .none and row.is.form != .view { return no_secret(&s, node, no_place) }
-  // A `?` makes a type one deeper for what walks through it, though not for what holds it ([Types.most_deep]).
-  var layers: u32 = row.deep
-  var inner = of
-  for _ in 0..Types.most_deep {
-    let is = s.row(inner).is
-    if is.form != .maybe { break }
-    layers = sat(layers + 1)
-    inner = is.of
-  }
-  if layers >= Types.most_deep {
-    too_nested(&s, node)
-    return s.desk.unknown
-  }
   if at != .result and at != .local and row.traits & (.holds_view | .floating) != .none {
     s.tell(
       .T032,
@@ -382,7 +369,7 @@ positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     )
     return s.desk.unknown
   }
-  return optional(&s, of)
+  return measured(&s, optional(&s, of), node)
 }
 
 /// The type of one of [of] or none.
@@ -709,14 +696,19 @@ export positional fn filled(s: &Subjects.Subject, type: u32, given: [u32], node:
       }
     }
   }
-  let made = Opens.closed(&s.desk, type, given, node)
+  return measured(&s, Opens.closed(&s.desk, type, given, node), node)
+}
+
+/// Returns [made] if it fits, or reports R013 at [node] and returns the unknown type. An outer declaration can exceed a
+/// limit even when each of its members fits.
+export positional fn measured(s: &Subjects.Subject, made: u32, node: u32) -> u32 {
   let now = s.row(made)
   if now.deep > Types.most_deep {
     too_nested(&s, node)
     return s.desk.unknown
   }
   if now.has_large_enum {
-    s.tell(.R013, node, "This enum is too large to hold its tag and payloads", "", "")
+    s.tell(.R013, node, "This type is too large to hold the enum tag and payloads", "", "")
     return s.desk.unknown
   }
   return made
