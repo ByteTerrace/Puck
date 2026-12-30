@@ -784,7 +784,8 @@ const longest_text: u32 = blocks_tried * size_of_block + size(u64)
 
 /// Returns the 64 bytes of [text] that begin at [from], for a loop that takes a text in
 /// [blocks](../../../spec/lang.md#blocks) and has the last one filled up. Those behind the end of [text] are [pad], and
-/// then the block lies in [buffer], which holds it until the next one is asked for.
+/// then the block lies in [buffer], which holds it until the next one is asked for. [text] may lie in [buffer]. A whole
+/// block costs nothing but the look at the length; a filled one four loads and stores of 32 bytes and a copy.
 export positional fn block_at(
   text: [u8],
   from: u64,
@@ -793,10 +794,17 @@ export positional fn block_at(
 ) -> [u8] where length(result) == size_of_block {
   let rest = text[min(from, length(text))..]
   if let whole = rest[0..size_of_block] { return whole }
+  // The block is made beside [buffer] and then put there whole: [text] can lie in [buffer], and padding written there
+  // first would lie over it.
+  let made = stack([u8; size_of_block])
   let padding = u64x4(u64(pad) * each_byte)
-  store(u64x4, buffer, padding)
-  store(u64x4, buffer[vector..], padding)
-  copy(to = buffer, from = rest[0..min(length(rest), size_of_block)])
+  store(u64x4, made, padding)
+  store(u64x4, made[vector..], padding)
+  copy(to = made, from = rest[0..min(length(rest), size_of_block)])
+  let low = load(u64x4, made)
+  let high = load(u64x4, made[vector..])
+  store(u64x4, buffer, low)
+  store(u64x4, buffer[vector..], high)
   return buffer
 }
 
@@ -804,6 +812,15 @@ export positional fn block_at(
 property(text: [u8; longest_text], n: u32 in 0..=longest_text, from: u32 in 0..=longest_text + size(u64), pad: u8) {
   let block = block_at(text[0..n], from, pad, stack([u8; size_of_block]))
   all(for i in 0..size_of_block { block[i] == (if from + i < n then text[from + i] else pad) })
+}
+
+// A text that lies in the buffer it is filled up in, at every place and of every length that fits.
+property(start: u32 in 0..size_of_block, n: u32 in 0..size_of_block, pad: u8) {
+  let buffer = stack([u8; size_of_block])
+  for i in 0..size_of_block { buffer[i] = u8(i + 1) }
+  let m = min(n, size_of_block - start)
+  let block = block_at(buffer[start..start + m], 0, pad, buffer)
+  all(for i in 0..size_of_block { block[i] == (if i < m then u8(start + i + 1) else pad) })
 }
 
 // Every length at every start, and each block of it with the ones that begin behind its end.
