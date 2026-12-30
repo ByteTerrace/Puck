@@ -231,9 +231,8 @@ positional fn read_options(m: &Shell.Shell, typed: &CommandLines.Parsed, o: &Opt
   o.has_replay = CommandLines.given(&typed, CommandLine.opt_replay)
   o.has_given = length(typed.forwarded) != 0
   for word in typed.forwarded { m.room.push_all(&o.given, m.room.joined([word, "\0"])) }
-  let at = stack([0u64])
-  let one = stack(CommandLines.Item)
-  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+  let one = stack(CommandLines.items(&typed))
+  while one.next() bound CommandLines.most_words {
     if one.is_operand {
       let path = Shell.Path(text = m.room.copy(one.value))
       m.room.push(&o.words, path)

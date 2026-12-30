@@ -182,7 +182,7 @@ export enum Role: u8 {
 
 /// What [parse] read. Ask it for an option with [given], [times_given], [value], [number], [choice], [hex_number] and
 /// [nth_pair], for one time of an option that stands more than once with [nth_value], [nth_number], [nth_choice] and
-/// [nth_hex_number], for an operand with [operand], and for all words in their order with [item].
+/// [nth_hex_number], for an operand with [operand], and for all words in their order with [items].
 export struct Parsed {
   command: Command
   shared: [Option] = []
@@ -197,11 +197,17 @@ export struct Parsed {
   follows: [u16; most_words]          /// and, from each place of an option, where the same one stands next.
 }
 
-/// A word of a command line as it was read: an operand, or an option with its value.
-export struct Item {
-  is_operand: bool = false
-  name: [u8] = ""         /// The option, or nothing for an operand.
-  value: [u8] = ""        /// Its value, or the operand.
+/// Goes over the words of a command line in their order: each operand, and each option with its value.
+///
+///     let all = stack(CommandLines.items(&parsed))
+///     while all.next() bound CommandLines.most_words { ... all.is_operand ... all.name ... all.value ... }
+export struct Items {
+  words: [[u8]] = []
+  roles: [Role] = []
+  behind: u64 = 0             // Where the next one is looked for.
+  is_operand: bool = false    /// Whether [next] came to an operand,
+  name: [u8] = ""             /// the option that it came to, or nothing for an operand,
+  value: [u8] = ""            /// and its value, or the operand.
 }
 
 /// The two halves of a `name=value`.
@@ -524,30 +530,84 @@ export positional fn parse_line(line: CommandLine, words: [[u8]], to: &Parsed, w
   return parse(command, line.shared, words[1..], &to, &why)
 }
 
-/// Gives the word of [parsed] at [at] in [to] and moves [at] behind it, or returns `false` at the end. Begin with 0.
-/// The value of an option comes with it, and behind a `--` all words are operands.
-export positional fn item(parsed: &Parsed, at: &[u64; 1], to: &Item) -> bool {
+/// Returns the words of [parsed], in front of the first of which [next] begins.
+export positional fn items(parsed: &Parsed) -> Items { return Items(words = parsed.words, roles = parsed.roles[0..]) }
+
+/// Goes on to the next one, and returns whether there is one. At the end the members stay as they were. The value of an
+/// option comes with it, and is empty without one. Behind a `--` all words are operands, and that `--` is passed over.
+/// What a command forwards is not among them.
+export positional fn next(of: &Items) -> bool {
   for _ in 0..most_words {
-    let k = at[0]
-    let word = parsed.words[k] else { return false }
-    let role = parsed.roles[k] else { return false }
-    at[0] = k + 1
+    let k = of.behind
+    let word = of.words[k] else { return false }
+    let role = of.roles[k] else { return false }
+    of.behind = k + 1
     match role {
       operand {
-        to = Item(is_operand = true, value = word)
+        of.is_operand = true
+        of.name = ""
+        of.value = word
         return true
       }
       option {
         var its: [u8] = ""
-        let behind = parsed.roles[k + 1] else .unread
-        if behind == .value { its = parsed.words[k + 1] else "" }
-        to = Item(name = word, value = its)
+        let behind = of.roles[k + 1] else .unread
+        if behind == .value { its = of.words[k + 1] else "" }
+        of.is_operand = false
+        of.name = word
+        of.value = its
         return true
       }
       unread, value, end_of_options { }
     }
   }
   return false
+}
+
+// Whether [next] comes, for [words] as [command] reads them, to what [expected] says: `name=value;` for an option and
+// `value;` for an operand. Behind the end it is asked twice more, which changes nothing.
+positional fn walks_as(command: Command, words: [[u8]], expected: [u8]) -> bool {
+  let to = stack(Parsed)
+  let why = stack(Problem)
+  if parse(command, [], words, &to, &why) != .read { return false }
+  let page = stack(Texts.Writer(to = stack([u8; 100])))
+  let all = stack(items(&to))
+  while all.next() bound most_words {
+    // An operand has no name, so one that kept that of an option shows.
+    page.write(all.name)
+    if not all.is_operand { page.write("=") }
+    page.write(all.value)
+    page.write(";")
+  }
+  let was_operand = all.is_operand
+  let name = all.name
+  let value = all.value
+  if all.next() or all.next() { return false }
+  return all.is_operand == was_operand
+      and all.name == name
+      and all.value == value
+      and (page.written() else "") == expected
+}
+
+fn walks_lines() -> bool {
+  let run = stack(Option(name = "-r", value = "<program>", kind = .text, multiple = true, optional = true))
+  let command = stack(Command(
+    options = [Option(name = "-t"), Option(name = "-o", value = "<text>", kind = .text), run],
+  ))
+  let sends = stack(Command(options = [Option(name = "-t")], forwards = true))
+  return walks_as(command, [], "")
+      and walks_as(command, ["a", "-t", "-o", "x", "-r"], "a;-t=;-o=x;-r=;")
+      and walks_as(command, ["-r", "y", "-r", "-t", "b"], "-r=y;-r=;-t=;b;")
+      // A value of one dash is that of the option in front, and no option of its own.
+      and walks_as(command, ["-o", "-t"], "-o=-t;")
+      and walks_as(command, ["-t", "--", "-t", "--"], "-t=;-t;--;")
+      // At the end, behind a `--` that nothing follows.
+      and walks_as(command, ["a", "--"], "a;")
+      and walks_as(sends, ["-t", "a", "--", "-t", "b"], "-t=;a;")
+}
+
+example {
+  walks_lines()
 }
 
 /// Returns how often [option] stands in [parsed], which is 0 too for an option that the command does not declare.
@@ -1671,4 +1731,57 @@ fn holds_options() -> bool {
 
 example {
   holds_options()
+}
+
+// Whether [parse] and [next] read [words] as the head of this module says, which is followed here word by word.
+positional fn walks_each(words: [[u8]]) -> bool {
+  let command = stack(Command(options = [
+      Option(name = "-t", multiple = true),
+      Option(name = "-o", value = "<text>", kind = .text, multiple = true),
+      Option(name = "-r", value = "<text>", kind = .text, multiple = true, optional = true)
+    ]))
+  let to = stack(Parsed)
+  let why = stack(Problem)
+  let outcome = parse(command, [], words, &to, &why)
+  let all = stack(items(&to))
+  var ended = false
+  var is_value = false
+  for k in 0..5 {
+    let word = words[k] else { break }
+    if is_value {
+      is_value = false
+      continue
+    }
+    if word == "--" and not ended {
+      ended = true
+      continue
+    }
+    var name: [u8] = ""
+    var value: [u8] = word
+    if not ended and (word == "-t" or word == "-o" or word == "-r") {
+      name = word
+      value = ""
+      let behind = words[k + 1] else ""
+      // `-o` must have a value, and `-r` takes the word behind it where that begins with no `-`.
+      if word == "-o" and (behind == "" or behind == "--") {
+        return outcome == .refused and why.fault == .missing_value
+      }
+      if word == "-o" or (word == "-r" and behind != "" and (behind[0] else 0) != '-') {
+        value = behind
+        is_value = true
+      }
+    }
+    if outcome == .read {
+      if not all.next() or all.is_operand != (name == "") or all.name != name or all.value != value { return false }
+    }
+  }
+  return outcome == .read and not all.next() and not all.next()
+}
+
+// Of any words, [next] comes to each operand and each option with its value, once and in their order, and then to none.
+property(which: [u8; 5], n: u32 in 0..=5) {
+  let pool = stack(["a", "-", "-t", "-o", "-r", "--"])
+  let words = stack([[u8]; 5])
+  for i in 0..5 { words[i] = pool[which[i] % 6] }
+  walks_each(words[0..n])
 }
