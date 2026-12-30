@@ -1,6 +1,7 @@
 /// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on. It
 /// knows no compiler.
 raw module Checkouts
+import Tracing
 import Arenas
 import CommandLine
 import Files
@@ -258,7 +259,7 @@ export positional fn take_settings(m: &Shell.Shell, typed: &CommandLines.Parsed)
       return false
     }
   }
-  return true
+  return Tracing.open(&m, &typed)
 }
 
 /// Whether [text] has the module [name].

@@ -7,6 +7,7 @@
 /// kept between builds ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does
 /// not ask about. So the walk gets them [bare]: of each nothing but its constants and their numbers.
 raw module Establishing
+import Traces
 import BuildCaches
 import Core
 import Proven
@@ -43,6 +44,7 @@ export struct Provers {
   is_open: bool
   asked: u32                /// How many of [Modules.Module.asked] are proved.
   shows: &[Modules.Shown] = []  /// The other modules as the walk may see them, once the first walk made them.
+  trace: Traces.Trace = Traces.Trace()  /// Where each proof is told, if somebody asks.
 }
 
 /// Has the next walk look at the other modules again, of which more are read by now.
@@ -139,9 +141,18 @@ export positional fn recalls(
 ) -> bool {
   if length(name) == 0 { return false }
   if let store = &cache[0] {
+    let begun = Traces.begin(turn.crew.trace)
     Recalling.take(turn)
     let had = Recalling.proof(&c, &store, name, at)
     Recalling.give_up(turn)
+    if had {
+      let f = c.s.m.functions.get(at) else Modules.Function()
+      Traces.end(
+        turn.crew.trace,
+        begun,
+        Traces.Piece(stage = .proof, home = c.s.text(c.s.m.name), name = c.s.text(f.name), is_kept = true),
+      )
+    }
     return had
   }
   return false
@@ -246,7 +257,9 @@ export positional fn function(p: &Provers, c: &Writing.Writer, at: u32, is_test:
   if (f.role == .test) != is_test or f.marks & .imported != .none or f.state != .known { return }
   let told = c.s.book.mistakes.count
   // What is needless for one of the types that are left open can be there for another, and a mistake says nothing.
+  let begun = Traces.begin(p.trace)
   walk(&p, &c, f.code, f, at, f.opens != 0 or f.whole != nowhere or f.is_wrong, [])
+  Traces.end(p.trace, begun, Traces.Piece(stage = .proof, home = c.s.text(c.s.m.name), name = c.s.text(f.name)))
   let new = c.s.book.mistakes.used()[told..] else []
   if any(for one in new { not Said.remarks(one) }) {
     if let own = &c.s.m.functions.used()[at] { own.is_wrong = true }
