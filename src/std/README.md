@@ -47,8 +47,8 @@ Which of two neighbours to take:
 - The language finds, counts, sums and compares in a view, and fills an array with `all = 0`.
   [Views](memory/views.puck) does what goes beyond that: `copy`, `clear`, `is_zero` and `is_less` for bytes,
   `read_number` and `write_number` for a number of a width that is known only as the program runs, and
-  `copy_items`, `copy_within`, `fill`, `reverse` and `partition_point` for elements of any type. A `copy` or
-  `copy_items` that is not known to fit needs an `else`; `copy_within` answers `false`. [Bytes](memory/bytes.puck)
+  `copy_items`, `copy_within`, `fill`, `reverse` and `partition_point` for elements of any type. A `copy`,
+  `copy_items` or `copy_within` that is not known to fit needs an `else`. [Bytes](memory/bytes.puck)
   takes pointers in `raw` code, with counts that nothing checks.
 - `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
   [Supplies](collections/supplies.puck) for a copy in new memory.

@@ -206,11 +206,11 @@ const shapes: [Shape] = [
   ),
   Shape(
     does = .within_up,
-    text = "let n = i64(length(#a)) - max(#d, #g)\n  return if Views.copy_within(items = #a, to = #d, from = #g, count = n) then 1 else 2",
+    text = "Views.copy_within(items = #a, to = #d, from = #g, count = i64(length(#a)) - max(#d, #g)) else { return 2 }\n  return 1",
   ),
   Shape(
     does = .within_down,
-    text = "let n = i64(length(#a)) - max(#d, #g)\n  return if Views.copy_within(items = #a, to = #g, from = #d, count = n) then 1 else 2",
+    text = "Views.copy_within(items = #a, to = #g, from = #d, count = i64(length(#a)) - max(#d, #g)) else { return 2 }\n  return 1",
   ),
   Shape(does = .reversed, text = "Views.reverse(items = #a)\n  return 0"),
   Shape(does = .filled, text = "Views.fill(to = #a, value = #k)\n  return 0"),
