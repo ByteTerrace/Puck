@@ -19,17 +19,30 @@
 ///       refused { CommandLines.say(why, &line) }
 ///     }
 ///
-/// An option is asked for by itself, so a misspelt one does not compile. [sound] finds what is wrong with a declaration
-/// itself, in a test of the program.
+/// An option is asked for by itself, so a misspelt one does not compile. [sound] and [sound_line] find what is wrong
+/// with a declaration itself, in a test of the program: [parse] takes a declaration as it is.
 ///
 /// [Parsed] shows the words and the declaration, so both have to stay as long as it is asked. Parsing takes no memory,
 /// and nothing here prints or ends the program.
 ///
-/// A word that begins with `-` and has more than that is an option, and the word behind an option that takes a value is
-/// that value, unless it begins with `--` or asks for help. An option whose value may be left out ([Option.optional])
-/// takes the word behind it only where that does not begin with `-` and lacks the ending of [Option.operand_ending].
-/// The value stands behind a space: `--out=a` is refused. All other words are operands. `--` ends the options: what
-/// stands behind it are operands, or, for a command that [Command.forwards], words for another program.
+/// ## How words are read
+///
+/// - A word that begins with `-` and has more than that is an option, and is that of one name as it stands. `-ab` is
+///   not `-a -b`. A `-` alone is an operand, and so is each word that does not begin with `-`.
+/// - The value of an option is the word behind it, behind a space: `--out=a` is refused.
+/// - A value is not empty, does not begin with `--` and does not ask for help. It may begin with one `-`. An option whose
+///   value may be left out ([Option.optional]) takes the word behind it only where that does not begin with `-` and
+///   lacks the ending of [Option.operand_ending].
+/// - A number is decimal digits alone, without a sign or zeros in front, and at most what a `u64` holds. Hexadecimal
+///   digits are of either case and without `0x`. The name of a pair is what stands in front of the first `=`.
+/// - An option stands once, unless it is [Option.multiple].
+/// - No operand is empty.
+/// - `--` ends the options: what stands behind it are operands, or, for a command that [Command.forwards], words for
+///   another program, which are not read.
+/// - `-h` or `--help` anywhere in front of `--` asks for help, also where a value is expected.
+///
+/// A command reads at most [most_words] words and has at most [most_options] options, and the name of a pair takes at
+/// most [most_name] bytes. What is beyond that is refused, never cut off.
 module CommandLines
 import Spellings
 import Texts
@@ -64,13 +77,13 @@ export enum Kind: u8 {
   assignment = 6   /// `name=value` with a value. No two of one option have one name.
 }
 
-/// An option of a command.
+/// An option of a command. [sound] says which of these members go together.
 export struct Option {
   name: [u8] = ""              /// As it is typed, such as `--out`.
   value: [u8] = ""             /// What help shows behind the name, and the words of a [Kind.choice].
   kind: Kind = .toggle
-  low: u64 = 0                 /// The bounds of a [Kind.number] and of the length of a [Kind.hex].
-  high: u64 = greatest(u64)
+  low: u64 = 0                 /// The bounds of a [Kind.number] and of the length of a [Kind.hex], both included.
+  high: u64 = greatest(u64)    /// The greatest `u64` sets no bound.
   usual: u64? = none           /// The number that [number] gives without the option.
   multiple: bool = false       /// Whether it may stand more than once.
   optional: bool = false       /// Whether the value of a [Kind.text] may be left out. It is empty then.
@@ -167,8 +180,9 @@ export enum Role: u8 {
   end_of_options = 4      /// The `--`.
 }
 
-/// What [parse] read. Ask it with [given], [value], [nth_value], [number], [choice], [hex_number], [nth_pair],
-/// [operand] and [item].
+/// What [parse] read. Ask it for an option with [given], [times_given], [value], [number], [choice], [hex_number] and
+/// [nth_pair], for one time of an option that stands more than once with [nth_value], [nth_number], [nth_choice] and
+/// [nth_hex_number], for an operand with [operand], and for all words in their order with [item].
 export struct Parsed {
   command: Command
   shared: [Option] = []
@@ -267,8 +281,9 @@ export positional fn is_hex(word: [u8], low: u64, high: u64) -> bool {
       })
 }
 
-/// Looks whether [word] is one of [values], which have a `|` between them. If not, [why] has the nearest of them, or
-/// all of them.
+/// Looks whether [word] is one of [values], which have a `|` between them. If not, [why] becomes a [Fault.not_a_choice]
+/// of [word] with the nearest of them as [Problem.other], or all of them, and with an empty [Problem.of] for the caller
+/// to fill. Otherwise [why] stays as it is.
 export positional fn chosen(values: [u8], word: [u8], why: &Problem) -> bool {
   var near: [u8] = ""
   let left = stack(Texts.Cursor(rest = values))
@@ -388,7 +403,8 @@ positional fn is_there(parsed: &Parsed, name: [u8]) -> bool {
 
 /// Reads [words], which stand behind the name of [command], into [to]. [shared] are the options that every command of
 /// the program takes. A word in front of `--` that asks for help gives [Outcome.help], whatever else is there, and
-/// [why] has that word. With [Outcome.refused] it has the first thing that is wrong, and [to] is not to be asked.
+/// [why] has that word. With [Outcome.refused] it has the first thing that is wrong. Only with [Outcome.read] is [to]
+/// to be asked.
 export positional fn parse(command: Command, shared: [Option], words: [[u8]], to: &Parsed, why: &Problem) -> Outcome {
   why = Problem()
   to.command = command
@@ -492,7 +508,8 @@ workload(times: u32 in 1..=9) {
 
 /// Reads [words], of which the first one names a command of [line], as [parse] does for the rest. With [Outcome.help]
 /// the [Problem.of] of [why] names the command whose help is asked, or nothing for that of the program:
-/// [write_line_help] takes it.
+/// [write_line_help] takes it. In front of the name only the first word can ask for help: after an unknown one, the
+/// name is what is refused.
 export positional fn parse_line(line: CommandLine, words: [[u8]], to: &Parsed, why: &Problem) -> Outcome {
   let name = words[0] else { return refuses(&why, .missing_command, line.program, "") }
   if asks_help(name) {
