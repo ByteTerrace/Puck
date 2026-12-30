@@ -41,6 +41,10 @@ import Texts
 const nowhere: u32 = Pir.nowhere
 
 // The modules whose calls by address are not followed, and the functions of the threads that are handed a task.
+// `Clocks.` names a module that is gone, whose place `Traces` took. The digests of sources hang on this list, so it
+// stays as long as the seed is one that was made with it: a compiler without it gives other digests than its seed
+// does, and a seed is held byte for byte against the one that made it. It goes in the landing after the one whose
+// seed has `Traces`, which then takes a seed that is made twice.
 const unfollowed: [[u8]] = ["Crews.", "Clocks.", "Traces.", "Faults."]
 const threads: [u8] = "Crews."
 
