@@ -262,7 +262,7 @@ positional fn play_half(
   if s.free_count == 0 { return }
   let nth = u32(s.free[0])
   for i in 0..17 { s.free[i] = s.free[i + 1] }
-  s.free_count = sat(s.free_count - 1)
+  s.free_count = s.free_count - 1
   if s.used_count < voices_most {
     s.used[s.used_count] = nth
     s.used_count += 1

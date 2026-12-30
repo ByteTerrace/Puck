@@ -369,7 +369,7 @@ positional fn draw_row(
   let at_x: i32 = wrap(s.view_x + Fixeds.mul(Fixeds.cosine(angle), along))
   let at_y: i32 = wrap(-s.view_y - Fixeds.mul(Fixeds.sine(angle), along))
   let shade = if s.fixed != 0 then u32(s.fixed)
-      else u32(v.by_far[light][min(wrap(u32(wrap(far))) >> 20, far_lights - 1)])
+      else u32(v.by_far[light][min(wrap(u32(far)) >> 20, far_lights - 1)])
   let colors = shade_of(&s, shade)
   let out = s.screen[0..Pictures.frame_bytes] else { return }
   var at: u32 = place(&v, x1, y)
@@ -517,7 +517,7 @@ positional fn distance_to(s: &Scene, x: i32, y: i32) -> i32 {
   let dy = Fixeds.magnitude(wrap(y - s.view_y))
   let long = max(dx, dy)
   let slope = if long != 0 then Fixeds.div(min(dx, dy), long) else 0
-  let angle = TrigTables.angles[min(wrap(u32(wrap(slope))) >> 5, 2048)]
+  let angle = TrigTables.angles[min(wrap(u32(slope)) >> 5, 2048)]
   return Fixeds.div(long, Fixeds.sine(wrap(angle + Fixeds.ang90)))
 }
 
@@ -770,7 +770,7 @@ positional fn draw_wall(
       let angle: u32 = wrap(r.center + v.angles[x]) >> Fixeds.fine_shift
       column = wrap(r.offset - Fixeds.mul(tangent_or_sine(angle), r.far)) >> 16
       paint.shade = if s.fixed != 0 then u32(s.fixed) else u32(v.by_scale[r.light][clamp(r.scale >> 12, 0, 47)])
-      paint.step = wrap(u32(0xFFFFFFFF / wrap(u32(wrap(r.scale))) else 0))
+      paint.step = wrap(u32(0xFFFFFFFF / wrap(u32(r.scale)) else 0))
     }
     if r.middle != 0 {
       paint.top = top
@@ -1156,7 +1156,7 @@ positional fn draw_masked(
       let column = i32(s.openings[at])
       s.openings[at] = 32767
       let shade = if s.fixed != 0 then u32(s.fixed) else u32(v.by_scale[light][clamp(scale >> 12, 0, 47)])
-      let step: i32 = wrap(u32(0xFFFFFFFF / wrap(u32(wrap(scale))) else 0))
+      let step: i32 = wrap(u32(0xFFFFFFFF / wrap(u32(scale)) else 0))
       let paint = Paint(x = x, step = step, middle = middle, shade = shade)
       let above = s.openings[wrap(w.top_clip + u32(x))] else -1
       let below = s.openings[wrap(w.bottom_clip + u32(x))] else 0

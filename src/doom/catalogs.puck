@@ -247,7 +247,7 @@ positional fn read_sprites(c: &Catalog, of: &Wads.Files) {
   var used: u32 = 0
   let names = stack([u64; 8192])
   let count = min(last - first - 1, 8192)
-  for i in 0..count { names[i] = Wads.name_of(&of, sat(first + 1 + i)) }
+  for i in 0..count { names[i] = Wads.name_of(&of, first + 1 + i) }
   for s in 0..States.sprite_count {
     let four = u64(load(u32, States.sprites[s]))
     c.sprites[s].first = u16(used)
@@ -255,7 +255,7 @@ positional fn read_sprites(c: &Catalog, of: &Wads.Files) {
     for i in 0..count {
       let name = names[i]
       if name & 0xFFFFFFFF != four { continue }
-      let lump: u32 = sat(first + 1 + i)
+      let lump: u32 = first + 1 + i
       let own = if mended then Wads.find(&of, name) else lump
       most = max(most, put(&c, used, wrap(name >> 32), own, false))
       if name >> 48 != 0 { most = max(most, put(&c, used, wrap(name >> 48), lump, true)) }

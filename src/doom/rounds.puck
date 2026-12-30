@@ -94,7 +94,7 @@ export positional fn begin_level(g: &Games.Game, of: &Wads.Files) -> bool {
   g.body_slot = 0
   g.fight_start_count = 0
   for i in 0..4 { g.start_seen[i] = false }
-  let things = Wads.lump(&of, sat(at + u32(Levels.Lump.things)))
+  let things = Wads.lump(&of, at + u32(Levels.Lump.things))
   for i in 0..u32(min(length(things) / 10, 65535)) {
     let spot = Levels.spot(things, i)
     // The first game does not know these, and stops reading at one.
