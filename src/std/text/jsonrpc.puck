@@ -59,7 +59,7 @@ export positional fn read(more: &Supplies.Supply, text: [u8], dialect: Dialect) 
   }
   // RFC 8259 lets a text have half of a surrogate pair. A name twice it only asks against, but [of] takes one of the two,
   // and whoever read the message before may have taken the other (RFC 7493).
-  let whole = stack(Json.Reader(text = text, allows = .halves))
+  let whole = stack(Json.Reader(text = text, allows = .halves, most_deep = read_deep))
   if not JsonRooms.check(&whole, &more) {
     // What is JSON and refused all the same is no parse error.
     match whole.fault {
@@ -146,22 +146,23 @@ positional fn short_of(of: Message) -> Message {
 // ---- Writing. None of these ends its line. Each returns `none` where the message would not be whole: if there was
 // too little memory, which [Supplies.Supply.short] then says, or for what its own words name.
 
-/// A request for [method] with the id [id] as JSON has it, and [params] as JSON or nothing. `none` without an id, as
-/// that is a notification, and without memory.
+/// A request for [method] with the id [id] as JSON has it, and [params] as an object or a list of JSON or nothing.
+/// `none` without an id, as that is a notification, without memory, and if [id] or [params] is not what it stands for:
+/// each is one value of JSON in one line, which [read] takes there.
 export positional fn request(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8]? {
-  if id == "" { return none }
+  if not is_id(&more, id) { return none }
   return call(&more, id, method, params, dialect)
 }
 
-/// A notification of [method] with [params] as JSON or nothing, or `none` without memory.
+/// A notification of [method] with [params] as [request] takes them, or `none` as it does.
 export positional fn notification(more: &Supplies.Supply, method: [u8], params: [u8], dialect: Dialect) -> [u8]? {
   return call(&more, "", method, params, dialect)
 }
 
-/// The answer to the request [id] that it was done, with [value] as JSON. `none` if [id] or [value] is empty, and
-/// without memory.
+/// The answer to the request [id] that it was done, with [value] as JSON. `none` without memory, and if [id] or [value]
+/// is not what it stands for: each is one value of JSON in one line, which [read] takes there.
 export positional fn result(more: &Supplies.Supply, id: [u8], value: [u8], dialect: Dialect) -> [u8]? {
-  if id == "" or value == "" { return none }
+  if not is_id(&more, id) or not fits(&more, value, 1) { return none }
   let to = stack(Lists.List(u8))
   begin(&more, &to, id, dialect)
   more.push_all(&to, "\"result\":")
@@ -172,7 +173,8 @@ export positional fn result(more: &Supplies.Supply, id: [u8], value: [u8], diale
 }
 
 /// The answer to the request [id] that it was not done, by [code] and in the words [says], with [data] as JSON or
-/// nothing. Without an id, as of a message that is no JSON, it is `null`. `none` without memory.
+/// nothing. Without an id, as of a message that is no JSON, it is `null`. `none` without memory, and if [id] or [data]
+/// is not what it stands for, as [result] has it.
 export positional fn error(
   more: &Supplies.Supply,
   id: [u8],
@@ -181,6 +183,8 @@ export positional fn error(
   data: [u8],
   dialect: Dialect,
 ) -> [u8]? {
+  if id != "" and not is_id(&more, id) { return none }
+  if data != "" and not fits(&more, data, 2) { return none }
   let to = stack(Lists.List(u8))
   begin(&more, &to, if id == "" then "null" else id, dialect)
   more.push_all(&to, "\"error\":{\"code\":")
@@ -196,7 +200,41 @@ export positional fn error(
   return to.used()
 }
 
+// As many lists and objects as [read] takes in one another.
+const read_deep: u32 = 64
+
+// Whether [value] is one value of JSON that can stand in a message, [below] levels down in it: what [read] takes there,
+// and in one line.
+positional fn fits(more: &Supplies.Supply, value: [u8], below: u32 in 1..=2) -> bool {
+  if first_position(for c in value where c == '\n' or c == '\r') != none { return false }
+  let r = stack(Json.Reader(text = value, allows = .halves, most_deep = read_deep - below))
+  return JsonRooms.check(&r, &more)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let line = stack(Lists.List(u8))
+  for _ in 0..63 { more.push(&line, '[') }
+  for _ in 0..63 { more.push(&line, ']') }
+  fits(&more, line.used(), 1) and not fits(&more, line.used(), 2)
+  fits(&more, "1", 2) and not fits(&more, "", 1) and not fits(&more, "1\n", 1) and not fits(&more, "\r1", 1)
+  read(&more, result(&more, "1", line.used(), .standard) else "", .standard).kind == .result
+}
+
+// Whether [id] is what a message can have as its id.
+positional fn is_id(more: &Supplies.Supply, id: [u8]) -> bool {
+  let kind = Json.look(id).kind()
+  return (kind == .text or kind == .number or kind == .empty) and fits(&more, id, 1)
+}
+
 positional fn call(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8]? {
+  if params != "" {
+    let kind = Json.look(params).kind()
+    if (kind != .object and kind != .list) or not fits(&more, params, 1) { return none }
+  }
   let to = stack(Lists.List(u8))
   begin(&more, &to, id, dialect)
   more.push_all(&to, "\"method\":")
