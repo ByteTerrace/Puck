@@ -672,12 +672,13 @@ positional fn try_one_way(r: &Run) {
 
 struct Result { code: u32 = 1 text: [u8] = "" }
 
-// [words] for `puckc`, where a `check` or a `link` that names no cache gets one in the folder of these trials. Else it
-// would take that of the checkout, where what an earlier run of them found answers in place of the command: a `check`
-// for all, and a `link` for its lines with `=>`.
+// [words] for `puckc`, where a command that names no cache gets one in the folder of these trials. Every command takes
+// the option, so no list of commands stands here. What starts a `puckc` past [said_of] and [result_of] names a cache
+// itself, and a landing fails if one does not (`out/cache` is there when it ends). Without a cache it would take
+// that of the checkout, where what an earlier run of them found answers in place of the command: a `check` for all, a
+// `link` for its lines with `=>`, and what edits sources, as `rename` does, for the check of what it wrote.
 positional fn kept_apart(r: &Run, words: [[u8]]) -> [[u8]] {
-  let first = words[0] else ""
-  if (first != "check" and first != "link") or any(for one in words { one == "--cache-at" }) { return words }
+  if any(for one in words { one == "--cache-at" }) { return words }
   let all = stack(Lists.List([u8]))
   r.program.room.push_all(&all, words)
   r.program.room.push_all(&all, ["--cache-at", path(&r, "unnamed")])
@@ -1881,12 +1882,10 @@ positional fn try_rights(r: &Run) {
 positional fn stays_closed(r: &Run, what: [u8], words: [[u8]], file: [u8], closed: [u8]) {
   let m = &r.program
   let before = FileSystem.read_whole(file, &m.room, stack(SystemErrors.Failure)) else ""
-  let said = stack(Lists.List(u8))
-  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
-  let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else Children.End(code = 1)
+  let end = said_of(&r, words)
   let is_written = end.code == 0
       and (FileSystem.read_whole(file, &m.room, stack(SystemErrors.Failure)) else "") != before
-  hold(&r, m.room.joined([what, " writes such a file"]), is_written, said.used())
+  hold(&r, m.room.joined([what, " writes such a file"]), is_written, end.text)
   hold(&r, "  and it is still for its owner alone", rights_of(&r, file) == closed, rights_of(&r, file))
 }
 
@@ -1919,13 +1918,9 @@ entry(start: ptr) -> u32 {
 """
 
 positional fn try_profile(r: &Run) {
-  let m = &r.program
   write(&r, "hot/hot.puck", hot)
-  let said = stack(Lists.List(u8))
-  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
-  let words = stack(["profile", path(&r, "hot"), "--json"])
-  let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else Children.End(code = 1)
-  let text = said.used()
+  let end = said_of(&r, stack(["profile", path(&r, "hot"), "--json"]))
+  let text = end.text
   hold(&r, "a program is profiled", end.code == 0, text)
   // The first row of each kind has what was met most.
   let rows = stack(Texts.Cursor(rest = text))
