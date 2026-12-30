@@ -3,7 +3,7 @@ struct Seat { name: [u8; 4] score: i64 }
 struct Pair { a: i32 b: i32 }
 state {
   rounds: u32 = 0
-  seats: [Seat; 3] = 0
+  seats: [Seat; 3]
   pair: Pair = Pair(a = 1, b = 2)
 }
 fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }

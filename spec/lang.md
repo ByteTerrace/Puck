@@ -1369,6 +1369,10 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
   may omit defaulted members. State can omit initialized fields. `stack(T)` initializes defaults, whereas
   [`alloc`](#memory-from-a-source) supplies zero bytes and writes start values only into elements that do not
   [start as zeros](#failure).
+- A default is a value of the member's type, and [`0` is no value of a struct](../cases/refused/near-zero-for-a-struct.puck)
+  (`T001`). A member of a struct type, or an array of structs, that is to
+  [begin as its type says](../cases/a-struct-begins-as-its-type-says.puck) has no default. A state field of a struct
+  with a member that has none needs a value (`A003`), which a constructor says, as in `Seat(score = 0)`.
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), one number for every element (`stock: [u8; 3] = 5`), or constant table names.

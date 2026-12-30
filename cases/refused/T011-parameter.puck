@@ -1,7 +1,7 @@
 // edits mend it
 module Main
 struct Mark { n: u32 = 0 }
-struct Desk { marks: &[Mark] all: [Mark; 4] = 0 }
+struct Desk { marks: &[Mark] all: [Mark; 4] }
 // says T011 placeholder
 fn f(desk: Desk, k: u32 in 0..4) {
   let mark = &desk.all[k]

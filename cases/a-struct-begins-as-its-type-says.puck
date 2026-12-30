@@ -1,0 +1,30 @@
+/// A member of a struct type, and an array of structs, begin as their type says where no default is written: each
+/// member of each struct with its own default, or zero.
+module AsItsTypeSays
+struct One { a: u32 = 3 z: u32 = 0 }
+struct Rows { all: [u32; 4] }
+struct Holding { one: One two: [One; 2] rows: Rows }
+struct Loose { a: u32 z: u32 }
+state {
+  one: One
+  two: [One; 2]
+  nested: [[One; 2]; 2]
+  holding: Holding
+  rows: Rows
+  loose: [Loose; 2]
+  said: Loose = Loose(a = 0, z = 0)
+}
+fn read(own: &State) -> u64 {
+  let holding = u64(own.holding.one.a) + u64(own.holding.two[1].a) + u64(own.holding.rows.all[3])
+  return wrap(u64(own.one.a) * 10000
+      + u64(own.two[1].a) * 1000
+      + u64(own.nested[1][1].a) * 100
+      + holding * 10
+      + u64(own.loose[1].a)
+      + u64(own.said.a)
+      + u64(own.rows.all[0]))
+}
+example {
+  let own = stack(State)
+  read(own = &own) == 33360
+}
