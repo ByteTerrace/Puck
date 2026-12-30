@@ -198,8 +198,9 @@ positional fn has_behavior(hit: Hit) -> bool {
   return hit.body or hit.steps or hit.update or hit.trials > 0
 }
 
-// Require the exact written signature with the same name or at least two shared words, or an exact name with a shared
-// non-void result, shared parameter and either shared summary words or a multi-word name.
+// Requires the exact written signature with the same name or at least two shared words. Without it, the same name and
+// result do if the name has several words, as two authors seldom choose the same by chance. A name of one word also
+// needs a parameter and two words of the summary in common.
 positional fn compare(a: &Function, b: &Function, method: Method, hit: &Hit) {
   if method != .words {
     let x = &a.behavior
@@ -222,7 +223,11 @@ positional fn compare(a: &Function, b: &Function, method: Method, hit: &Hit) {
         a.params[k] == b.params[k]
       })
   hit.same_types = params and result and (length(a.params) > 0 or a.result != none)
-  let cross = same and result and a.result != none and shared(a.params, b.params) > 0 and (summary >= 2 or a.title >= 2)
+  let is_compound = any(for c in Texts.nth_part(a.name, '.', 1) { c == '_' })
+  let cross = same
+      and result
+      and a.result != none
+      and (is_compound or (shared(a.params, b.params) > 0 and summary >= 2))
   if not (hit.same_types and (same or common >= 2)) and not cross { return }
   hit.words = true
   // Even a long summary cannot outweigh an exact name or any behavioral evidence.
