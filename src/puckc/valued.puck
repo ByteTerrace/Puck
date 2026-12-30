@@ -34,9 +34,7 @@ export positional fn open(room: &Supplies.Supply, text: [u8], block: [u8], to: &
 export positional fn root(h: Held) -> u32 { return wrap(u32(length(h.types)) - 1) }
 
 positional fn number_at(h: Held, at: u32, bytes: u32) -> u64 {
-  let whole = stack([u8; 8])
-  for k in 0..min(bytes, 8) { whole[k] = h.block[sat(at + k)] else 0 }
-  return load(u64, whole)
+  return Views.read_number(h.block, at, min(bytes, 8), 0u64)
 }
 
 // The number whose lowest [bytes] bytes are [low], and whose sign is the highest bit of those.
