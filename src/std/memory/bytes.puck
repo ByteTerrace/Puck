@@ -124,23 +124,6 @@ property(n: u32 in 0..=longest_tried) {
   for limit in 0..=longest_tried + 1 { c_string_length(text = text, limit = limit) == min(limit, n) }
 }
 
-/// Appends up to 65,536 bytes of [text] at [to] + [at], stopping at the first NUL. Writes a final NUL and returns its
-/// byte offset from [to]. Nothing says whether [text] was cut: a result of [at] + 65,536 can be either. Allow space for
-/// it and follow the overlap rule of [copy] for [to] + [at]. It walks [text] twice.
-export fn append_c_string(to: ptr, at: u32, text: ptr) -> u64 {
-  let n = c_string_length(text = text, limit = longest_c_string)
-  copy(to = to + at, from = text, count = n)
-  store(u8, to + at + n, '\0')
-  return at + n
-}
-
-example {
-  let path = stack(16)
-  let n = append_c_string(to = path, at = 0, text = "store")
-  append_c_string(to = path, at = min(n, 8), text = "/tmp") == 9
-  equals(a = path, b = "store/tmp", count = 10)
-}
-
 /// Borrows a view at [p] ending before the first NUL or after 65,536 bytes, whichever comes first. Returns an empty
 /// view for `null`, as for an empty text. Nothing says whether the text was cut: who must have all of it asks
 /// [c_string_length] with a limit of their own, which gives the limit back for a text that is longer. The view shows
