@@ -832,11 +832,23 @@ positional fn table_read(c: &Edited.Code, w: &Work, v: u32) -> Pir.Table? {
   return first(for one in w.tables where one.name == step.symbol { one })
 }
 
+// The greatest number that a look-up chooses by: it has 16 bytes to choose from.
+const most_looked_up: u128 = 15
+
 // The number of byte [at] of [table], whose elements have one.
 positional fn element_of(w: &Work, table: Pir.Table, at: u32) -> u8 { return w.data[u64(table.at) + at] else 0 }
 
-// The elements of [table] that the lanes of [index] name.
-positional fn looked_up(c: &Edited.Code, w: &Work, table: Pir.Table, index: Seen, kind: Kinds.Kind) -> Seen {
+// The elements of [table] that the lanes of [index] name. Where only some turns come here ([asked]), the lanes of the
+// others can have any number: what is known of the number holds for the turns that come, and the step below claims it
+// of every lane. So there each lane is cut to the 16 that a look-up chooses from, which changes none that counts.
+positional fn looked_up(
+  c: &Edited.Code,
+  w: &Work,
+  table: Pir.Table,
+  index: Seen,
+  kind: Kinds.Kind,
+  asked: bool,
+) -> Seen {
   if w.lane != 1 or w.element != 1 or table.type.kind.bytes() != 1 or kind.bytes() != 1 { return Seen() }
   let own = exact(&c, &w, index)
   if own.is != .number or own.fixed or own.low < 0 or own.high > 15 or own.high >= table.count { return Seen() }
@@ -849,8 +861,9 @@ positional fn looked_up(c: &Edited.Code, w: &Work, table: Pir.Table, index: Seen
   let all = put(&c, &w, Pir.Step(op = .constant, extra = extra), [], type)
   let claim = Spans.Span(at = c.numbers.count, count = 2)
   c.room.push(&c.numbers, 0)
-  c.room.push(&c.numbers, u128(top))
-  let which = put(&c, &w, Pir.Step(op = .prove, extra = claim), [own.vec], type)
+  c.room.push(&c.numbers, if asked then most_looked_up else u128(top))
+  let among = if asked then two(&c, &w, .bits_and, own.vec, splat(&c, &w, i128(most_looked_up))) else own.vec
+  let which = put(&c, &w, Pir.Step(op = .prove, extra = claim), [among], type)
   let vec = put(&c, &w, Pir.Step(op = .lanes_lookup), [all, which], type)
   let named: Kinds.Kind = if kind == .bool then .u8 else kind
   var made = Seen(is = .number, vec = vec, signed = named.is_signed(), low = greatest(i128), high = least(i128))
@@ -1036,7 +1049,7 @@ positional fn element(c: &Edited.Code, w: &Work, at: u32, step: Pir.Step, kind: 
     let table = first(for one in w.tables where one.name == place.base { one }) else { return Seen() }
     place.is = .number
     place.plus = sat(place.plus + step.number)
-    return looked_up(&c, &w, table, place, kind)
+    return looked_up(&c, &w, table, place, kind, asked)
   }
   if place.is != .place { return Seen() }
   place.first = sat(place.first + step.number)
@@ -1095,7 +1108,7 @@ positional fn worked_out(c: &Edited.Code, w: &Work, at: u32) -> Seen {
   if op == .load { return element(&c, &w, v, step, type.kind, asked) }
   if op == .lookup {
     let table = first(for one in w.tables where one.name == step.symbol { one }) else { return Seen() }
-    return looked_up(&c, &w, table, value_of(&c, &w, v), type.kind)
+    return looked_up(&c, &w, table, value_of(&c, &w, v), type.kind, asked)
   }
   let a = value_of(&c, &w, v)
   if a.is == .none { return Seen() }
@@ -1253,3 +1266,11 @@ example {
 // What asks for another turn is no in the last turn. A turn that reads it for something else is not taken: with the
 // question as one that always holds, the bit of the last turn would be set.
 example { tried("    %c = or %more, %more\n", false, 0) == .refused }
+
+// A table is looked up by a number that is below 16 only in the turns that come to it.
+const looked_up_by_some: [u8] = "    %y = ge %low, %v\n    %c = if %y -> (bool) {\n      %d = sub %low, %v\n      %e = prove %d, 0, 7\n      %u = lookup u8, @t, %e\n      %z = ne %u, %nil\n      yield %z\n    } else {\n      yield %y\n    }\n"
+
+example {
+  tried(looked_up_by_some, false, 3) == .same
+  tried(looked_up_by_some, true, 3) == .same
+}
