@@ -619,6 +619,10 @@ positional fn escape(s: &State, quote: u8) {
 
 fn stops_text(c: u8) -> bool { return c == '"' or c == '\\' or c == '\n' or c == '\r' }
 
+// A bit for each byte of [block] that [stops_text]. It stands apart since [quoted] is code of a node, whose own loops no
+// pass puts into lanes.
+positional fn stops_in(block: [u8; 32]) -> u32 { return positions(for c in block where stops_text(c = c)) }
+
 // Reads a string or a letter.
 positional fn quoted(s: &State) {
   let start = s.at
@@ -632,13 +636,13 @@ positional fn quoted(s: &State) {
   while s.at < length(s.source) bound Views.most {
     if not letter {
       // As much as has nothing to look at.
-      let block = s.source[s.at..][0..32] else ""
-      let stops = positions(for i in 0..32 where stops_text(c = block[i] else '"'))
-      let count = min(tzcnt(stops), 32)
-      if count > 0 {
-        s.book.supply.push_all(&s.pool, block[0..count] else "")
-        wrap(s.at += count)
-        if count == 32 { continue }
+      if let block = s.source[s.at..][0..32] {
+        let count = min(tzcnt(stops_in(block)), 32)
+        if count > 0 {
+          s.book.supply.push_all(&s.pool, block[0..count])
+          wrap(s.at += count)
+          if count == 32 { continue }
+        }
       }
     }
     let c = s.byte(0)
@@ -921,6 +925,11 @@ positional fn begun_before(source: [u8], at: u32, told: u32) -> u32 {
   return at
 }
 
+// Whether [block] has a byte past ASCII. It stands apart as [stops_in] does.
+positional fn passes_ascii(block: [u8; Utf8.size_of_block]) -> bool {
+  return positions(for c in block where c >= ascii_end) != 0
+}
+
 // Tells the ill-formed bytes and the marks that turn the direction of text, in the order of their places. That goes by
 // blocks of 32 bytes, each beside the three before it, and nothing is asked of ASCII behind ASCII. Only a block that has
 // something is read again, scalar by scalar, from the one that was begun where it starts.
@@ -947,8 +956,7 @@ positional fn prescan(source: [u8], book: &Said.Book) {
     // The last block ends with the source, and has some bytes that were looked at.
     let here = clamp(min(u64(at), n - Utf8.size_of_block), Utf8.before, n - Utf8.size_of_block)
     var found: u32 = 0
-    if positions(for c in source[here..here + Utf8.size_of_block] where c >= ascii_end) != 0
-        or source[here - 1] >= ascii_end {
+    if passes_ascii(source[here..here + Utf8.size_of_block]) or source[here - 1] >= ascii_end {
       let text = source[here - Utf8.before..here + Utf8.size_of_block]
       found = (Utf8.faults_in(text) | turns_in(text)) & (greatest(u32) << (sat(at - here) & 31))
     }

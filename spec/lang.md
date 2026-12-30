@@ -1158,7 +1158,11 @@ example {
 
 - `positions(for b in block where c)` is a [query](#queries). Its number is a set as
   [BitWords](../src/std/collections/bitwords.puck) has them: `tzcnt` finds the first place, `popcount` counts them and
-  `bits & (bits - 1)` drops the lowest.
+  `bits & (bits - 1)` drops the lowest. All elements are compared at once where the condition asks numbers of the
+  block, of its neighbours as in `text[i + 2]`, and of `look_up` in constant tables, by comparisons, `min`, `max`, sums,
+  differences and bits, whose values an element has room for on the way, or a constant more or less. A condition by the
+  place `i` itself, a table of more than 16 and a loop of its own stay one after the other, and so does a loop that is
+  written in [code of a node](pir.md#310-byte-loops) itself: put it into a function that does nothing else.
 - `look_up(table, k)` gives the byte `k` of a `[u8; 16]`. It is `table[k]` for a table that one instruction can hold
   (`T018`), and `k` is proved to be in `0..=15` (`R005`), also before an `else`: `b & 15`, or `b >> 4` of a `u8`. Outside of
   that processors differ. Over a block, a constant table is read for 32 bytes at once.
