@@ -80,7 +80,7 @@ example {
 
 /// No threads, for work that is done one part after the other, with the [Crew.trace] of [c] and its [Crew.watch]: it
 /// still hears that somebody ended the work.
-export positional fn alone_of(c: Crew) -> Crew { return Crew(trace = c.trace, watch = c.watch) }
+export positional fn alone_of(c: Crew) -> Crew { return Crew(watch = c.watch, trace = c.trace) }
 
 foreign puck {
   fn together(given: ptr, task: ptr, all: ptr, count: u32)
