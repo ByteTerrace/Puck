@@ -368,7 +368,7 @@ property(text: [u8; 3 * at_once], n: u32 in 0..=3 * at_once, at: u32 in 0..=3 * 
   let written = from_utf8(text = all, to = stack([u16; 3 * at_once])) else { return true }
   if units_of(all) != length(written) { return false }
   let place = min(at, n)
-  if place < n and Utf8.is_tail(all[place] else 0) { return true }
+  if place < n and Utf8.is_tail(all[place]) { return true }
   let front = units_of(all[0..place])
   byte_of(all, front) == place
 }
@@ -378,7 +378,7 @@ property(text: [u8; 2 * at_once], n: u32 in 0..=2 * at_once, unit: u32 in 0..=4 
   let all = text[0..n]
   var want = n
   for k in 0..n {
-    if not Utf8.is_tail(all[k] else 0) and units_of(all[0..k]) >= unit and want == n { want = k }
+    if not Utf8.is_tail(all[k]) and units_of(all[0..k]) >= unit and want == n { want = k }
   }
   byte_of(all, unit) == want
 }
