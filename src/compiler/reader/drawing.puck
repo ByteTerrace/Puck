@@ -14,6 +14,7 @@ module Drawing
 import Core
 import Edges
 import Exacts
+import Integers
 import Lists
 import Modules
 import Operators
@@ -666,7 +667,7 @@ positional fn lay_out(c: &Writing.Writer, read: &Lists.List(Modules.Snapped)) {
   for one in read.used() {
     let row = c.s.row(one.type)
     let align: u64 = max(row.align, 4)
-    let at = ((offset + (align - 1)) / align * align)
+    let at = Integers.align_down(x = offset + (align - 1), to = align)
     offset = (at + row.bytes)
     if offset > greatest(u32) {
       c.s.book.number = greatest(u32)
