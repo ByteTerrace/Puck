@@ -1,0 +1,17 @@
+memory of puckc, committed now and at most:
+  everything else: 0.0 MiB, 508.0 MiB
+  sources and their trees: 0.0 MiB, 147.1 MiB
+  what the checker keeps of modules: 0.0 MiB, 1245.3 MiB
+  the bodies of modules: 0.0 MiB, 1052.2 MiB
+  what reading and proving work in: 0.0 MiB, 1659.3 MiB
+  the types: 26.5 MiB, 26.5 MiB
+  the steps of the program: 0.0 MiB, 6098.2 MiB
+  the passes over the steps: 0.0 MiB, 42.7 MiB
+  the code of functions as it is made: 0.0 MiB, 113.5 MiB
+  the linker's placing and the image: 0.0 MiB, 372.1 MiB
+  the rest of making a program: 1.4 MiB, 2491.3 MiB
+  what the command holds, with the texts that it read: 163.6 MiB, 163.6 MiB
+  what runs the tests: 0.0 MiB, 777.0 MiB
+  the lines with `=>` and the rules: 0.0 MiB, 514.4 MiB
+  the finished bodies of the passes: 0.0 MiB, 345.5 MiB
+  all together: 191.6 MiB, 15557.1 MiB
