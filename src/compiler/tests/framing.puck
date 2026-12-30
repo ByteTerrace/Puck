@@ -40,13 +40,13 @@ export positional fn write(i: &Domains.Inputs, from: &Domains.Input, frame: &[u8
         let from_here: u32 = sat(one.at + sat(n * one.stride))
         let number = numbers[m] else 0
         if part.at != Domains.nowhere {
-          Views.write_number(&frame, sat(from_here + part.at), part.kind.bytes(), number)
+          Views.write_number(&frame, u64(from_here) + part.at, part.kind.bytes(), number)
           continue
         }
         if number != 0 { continue }
         let value = Domains.value_behind(i.inner.used(), at) else { break }
         if let pattern = part.pattern {
-          Views.write_number(&frame, sat(from_here + value.at), value.kind.bytes(), pattern)
+          Views.write_number(&frame, u64(from_here) + value.at, value.kind.bytes(), pattern)
         }
       }
     }
@@ -105,7 +105,7 @@ positional fn number_at(all: [Domains.Item], nth: u32, frame: [u8], from: u32) -
   if one.at != Domains.nowhere { return read_number(frame, sat(from + one.at), one.kind) }
   let value = Domains.value_behind(all, nth) else { return 0 }
   let pattern = one.pattern else { return 0 }
-  return if Views.read_number(frame, sat(from + value.at), value.kind.bytes(), 0u128) != pattern then 1 else 0
+  return if Views.read_number(frame, u64(from) + value.at, value.kind.bytes(), 0u128) != pattern then 1 else 0
 }
 
 /// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.

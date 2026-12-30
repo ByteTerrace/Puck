@@ -403,7 +403,7 @@ positional fn note(
 }
 
 positional fn number_at(bytes: [u8], nth: u32) -> i256 {
-  return wrap(i256(Views.read_number(bytes, sat(32 * nth), 32, 0u256)))
+  return wrap(i256(Views.read_number(bytes, 32 * u64(nth), 32, 0u256)))
 }
 
 // ---- What is tried more often

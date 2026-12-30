@@ -31,7 +31,7 @@ const most_tried = 32
 /// Returns the number that the [count] bytes of [bytes] from [at] on are, the lowest first. Bytes behind the end of
 /// [bytes] are zeros, and those that `T` has no room for are left out. [zero] says which type `T` is and nothing else:
 /// its value is not read. It takes one load, or a turn for each byte where less than a whole `T` is left in [bytes].
-export positional fn read_number(bytes: [u8], at: u32, count: u32, zero: T) -> T where T in unsigned {
+export positional fn read_number(bytes: [u8], at: u64, count: u32, zero: T) -> T where T in unsigned {
   let from = bytes[min(at, length(bytes))..]
   let none = T(0)
   if let whole = load(T, from) { return if count < size(T) then whole & ~(~none << (8 * count)) else whole }
@@ -66,7 +66,7 @@ workload usual(at: u32 in 0..=64, count: u32 in 1..=8) { let _ = read_number(sta
 /// [count] is more than `T` has, zeros follow. It stops at the end of [to] and does not tell: whoever must know that
 /// all was written holds [at] + [count] against the length of [to]. It takes one store for a whole `T` that fits, and
 /// else a turn for each byte.
-export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
+export positional fn write_number(to: &[u8], at: u64, count: u32, number: T) where T in unsigned {
   let into = &to[min(at, length(to))..]
   if count == size(T) and length(into) >= size(T) {
     store(T, into, number)
@@ -248,34 +248,35 @@ const most_apart: u32 = 130
 const tried_lengths: [u32] = [0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200]
 const longest_moved: u32 = tried_lengths[length(tried_lengths) - 1]
 
-/// Copies [count] elements in [items] from [from] to [to] as they were on entry, even on overlap. Takes at most linear
-/// time in [count]. Returns `false` without writing if either range is outside [items] or [count] is negative. An empty
-/// range may start just past the last element.
-export fn copy_within(items: &[T], to: i64, from: i64, count: i64) -> bool where T in any {
-  if count < 0 or from < 0 or to < 0 { return false }
-  // In `u64`, where no sum of the three is taken: as `i64` the ends of the ranges would need 128 bits.
-  let n = u64(count)
-  let start = u64(from)
-  let place = u64(to)
-  if n > length(items) or start > length(items) - n or place > length(items) - n { return false }
-  let source = items[start..start + n]
-  let target = &items[place..place + n]
-  // From the first on is right unless [to] begins inside the range that is read, further up. Ranges that are apart go
-  // this way too, and only for them can the machine code take many elements at once.
-  if place < start or place - start >= n {
-    for i in 0..n { target[i] = source[i] }
-  } else if place > start {
-    for i in 0..n { target[n - 1 - i] = source[n - 1 - i] }
-  }
+// Whether a call of [copy_within] with these numbers was taken, for its tests.
+fn is_moved(items: &[T], to: u64, from: u64, count: u64) -> bool where T in any {
+  copy_within(items = items, to = to, from = from, count = count) else { return false }
   return true
 }
 
+/// Copies [count] elements in [items] from [from] to [to] as they were on entry, even on overlap. Takes at most linear
+/// time in [count]. Both ranges have to be known to lie in [items], or the call needs an `else`, and then nothing is
+/// written. An empty range may start just past the last element.
+export fn copy_within(items: &[T], to: u64, from: u64, count: u64) where T in any where count <= length(items)
+    and from <= length(items) - count
+    and to <= length(items) - count {
+  let source = items[from..from + count]
+  let target = &items[to..to + count]
+  // From the first on is right unless [to] begins inside the range that is read, further up. Ranges that are apart go
+  // this way too, and only for them can the machine code take many elements at once.
+  if to < from or to - from >= count {
+    for i in 0..count { target[i] = source[i] }
+  } else if to > from {
+    for i in 0..count { target[count - 1 - i] = source[count - 1 - i] }
+  }
+}
+
 // Read expected elements from an untouched copy, also on refusal.
-property(was: [u32; 40], to: i64 in -1..=41, from: i64 in -1..=41, count: i64 in -1..=41) {
+property(was: [u32; 40], to: u64 in 0..=41, from: u64 in 0..=41, count: u64 in 0..=41) {
   let items = stack([u32; 40])
   for i in 0..40 { items[i] = was[i] }
-  let fits = count >= 0 and to >= 0 and from >= 0 and count <= 40 - max(to, from)
-  copy_within(items = items, to = to, from = from, count = count) == fits
+  let fits = count <= 40 and max(to, from) <= 40 - count
+  is_moved(items = items, to = to, from = from, count = count) == fits
   for i in 0..40 {
     let at = if fits and i >= to and i < to + count then from + (i - to) else i
     let want = was[at] else { return false }
@@ -286,19 +287,21 @@ property(was: [u32; 40], to: i64 in -1..=41, from: i64 in -1..=41, count: i64 in
 example {
   let bytes: &[u8] = stack(['a', 'b', 'c', 'd', 'e'])
   copy_within(items = bytes[0..0], to = 0, from = 0, count = 0)
-  copy_within(items = bytes, to = 0, from = 0, count = 5) and bytes[..] == "abcde"
-  copy_within(items = bytes, to = 1, from = 0, count = 4) and bytes[..] == "aabcd"
-  copy_within(items = bytes, to = 0, from = 1, count = 4) and bytes[..] == "abcdd"
+  copy_within(items = bytes, to = 0, from = 0, count = 5)
+  bytes[..] == "abcde"
+  copy_within(items = bytes, to = 1, from = 0, count = 4)
+  bytes[..] == "aabcd"
+  copy_within(items = bytes, to = 0, from = 1, count = 4)
+  bytes[..] == "abcdd"
   copy_within(items = bytes, to = 5, from = 5, count = 0)
-  not copy_within(items = bytes, to = -1, from = 0, count = 1)
-  not copy_within(items = bytes, to = 0, from = -1, count = 1)
-  not copy_within(items = bytes, to = 0, from = 0, count = -1)
-  not copy_within(items = bytes, to = 6, from = 0, count = 0)
-  not copy_within(items = bytes, to = greatest(i64), from = 0, count = 1)
-  not copy_within(items = bytes, to = 0, from = least(i64), count = greatest(i64))
-  not copy_within(items = bytes, to = 1, from = 1, count = greatest(i64))
-  not copy_within(items = bytes, to = 0, from = 4294967296, count = 1)
-  not copy_within(items = bytes, to = 4294967296, from = 0, count = 1)
+  not is_moved(items = bytes, to = 6, from = 0, count = 0)
+  not is_moved(items = bytes, to = 0, from = 6, count = 0)
+  not is_moved(items = bytes, to = 0, from = 0, count = 6)
+  not is_moved(items = bytes, to = greatest(u64), from = 0, count = 1)
+  not is_moved(items = bytes, to = 0, from = greatest(u64), count = greatest(u64))
+  not is_moved(items = bytes, to = 1, from = 1, count = greatest(u64))
+  not is_moved(items = bytes, to = 0, from = 4294967296, count = 1)
+  not is_moved(items = bytes, to = 4294967296, from = 0, count = 1)
   bytes[..] == "abcdd"
 }
 
@@ -318,9 +321,9 @@ property(which: u32 in 0..length(tried_lengths)) {
 }
 
 // Up or down by a few places, as a gap opens or closes.
-workload(n: u32 in 0..=64, by: i32 in -4..=4) {
+workload(n: u32 in 0..=64, by: u32 in 0..=8) {
   let items = stack([u32; 72])
-  copy_within(items = items, to = 4 + by, from = 4, count = n)
+  copy_within(items = items, to = by, from = 4, count = n)
 }
 
 /// Gives every element of [to] the value [value], with one store for each. An array needs no function: `all = 7`. For
