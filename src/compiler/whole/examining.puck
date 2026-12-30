@@ -908,8 +908,10 @@ export positional fn go(
   }
   let is_polished = polishes(host, tries)
   var goes_on = true
+  // What only this way reads goes with it ([Making.end_way]). `room` is for what a later one or [end] reads too.
+  let of_way = &h.way_room
   if not Making.begin_way(&h, is_polished) {
-    goes_on = Making.polish(&h, functions_of(&room, s.all.count, true), crew)
+    goes_on = Making.polish(&h, functions_of(&of_way, s.all.count, true), crew)
     if goes_on { Making.keep_polished(&h) }
   }
   if is_polished {
@@ -935,11 +937,11 @@ export positional fn go(
     count_every(&told, one.version.home)
   }
   // Where the cell of each block lies as WebAssembly.
-  let web_places: &[u32] = room.zeros(s.all.count)
+  let web_places: &[u32] = of_way.zeros(s.all.count)
   if goes_on and tries.web {
     let names = stack(Lists.List([u8]))
-    for k in 0..s.all.count { Trying.cell_names(&room, k, &names) }
-    goes_on = Making.through_web(&h, functions_of(&room, s.all.count, false), names.used(), web_places)
+    for k in 0..s.all.count { Trying.cell_names(&of_way, k, &names) }
+    goes_on = Making.through_web(&h, functions_of(&of_way, s.all.count, false), names.used(), web_places)
   }
   if not goes_on {
     // It said why.
@@ -948,7 +950,7 @@ export positional fn go(
     // compiler tells them apart.
     let image = stack(Binaries.Image)
     if Making.program(&h, order_of(host, tries, crew), &image) {
-      run_coded(&h, &room, &image, host, all, of, handed(&s), web_places, &s.keeper, &told, crew, &by, tries, way)
+      run_coded(&h, &of_way, &image, host, all, of, handed(&s), web_places, &s.keeper, &told, crew, &by, tries, way)
     }
   } else {
     for k in 0..length(of.left) {
@@ -959,8 +961,9 @@ export positional fn go(
       Sourcing.complain(&h.program, at, not_tried(&room, h.program.effort.test_steps))
     }
   }
+  let is_short = room.short or of_way.short
   Making.end_way(&h)
-  if room.short { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
+  if is_short { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
   return h.program.wrong == before
 }
 
