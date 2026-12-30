@@ -401,3 +401,85 @@ identity() { inverse_mod_power_of_two(n = T(1)) => 1 }
 identity(n: T) { inverse_mod_power_of_two(n = inverse_mod_power_of_two(n = n)) == n when n % 2 == 1 }
 
 example { wrap(15 * inverse_mod_power_of_two(n = 5u64)) == 3 }
+
+/// Returns the number below [modulus] whose product with [n] leaves the remainder of 1, or `none` if there is none,
+/// which is where [n] and [modulus] have a factor in common. Modulo 1 every number has the inverse 0. For example,
+/// `inverse_mod(n = 3u32, modulus = 11)` gives 4. The time grows with the number of bits of `T`, not with the size of
+/// the numbers, and no memory is taken.
+///
+/// For a modulus of `2^bits(T)`, which `T` cannot hold, use [inverse_mod_power_of_two].
+export fn inverse_mod(n: T, modulus: T in 1..) -> T? where T in unsigned {
+  // The extended algorithm of Euclid. Each remainder is `n` times a factor, but for multiples of the modulus. The
+  // factors take turns in their signs, so their sizes add up, and none of those sizes passes the modulus.
+  var rest = modulus
+  var next: T = n % modulus
+  var back: T = 0
+  var one: T = 1
+  var is_minus = true
+  // Two steps at least halve the remainder, so it is 0 after twice as many steps as `T` has bits.
+  for _ in 0..2 * bits(T) {
+    if next == 0 { break }
+    let times = rest / next
+    let left = rest % next
+    let was: T = wrap(back + times * one)
+    rest = next
+    next = left
+    back = one
+    one = was
+    is_minus = not is_minus
+  }
+  if rest != 1 { return none }
+  if modulus == 1 { return 0 }
+  return if is_minus then wrap(modulus - back) else back
+}
+
+// An inverse is below the modulus and makes 1. Where there is none, the two have a factor in common.
+property(n: T, modulus: T in 1..) {
+  if let x = inverse_mod(n = n, modulus = modulus) {
+    x < modulus
+    product_modulo(n, x, modulus) == 1 % modulus
+    gcd(a = n, b = modulus) == 1
+  } else {
+    gcd(a = n, b = modulus) != 1
+  }
+}
+
+// Small numbers, all of them, against a search for the inverse.
+property(n: u8, modulus: u8 in 1..) {
+  var found: u8? = none
+  for x in 0..u32(modulus) {
+    if u32(n) * x % u32(modulus) == 1 % u32(modulus) {
+      found = u8(x % 256)
+      break
+    }
+  }
+  inverse_mod(n = n, modulus = modulus) == found
+}
+
+example {
+  inverse_mod(n = 3u32, modulus = 11) == 4 and inverse_mod(n = 10u32, modulus = 11) == 10
+  inverse_mod(n = 0u32, modulus = 1) == 0 and inverse_mod(n = 7u32, modulus = 1) == 0
+  inverse_mod(n = 0u32, modulus = 5) == none and inverse_mod(n = 6u32, modulus = 9) == none
+  inverse_mod(n = 1u32, modulus = 2) == 1
+  // The greatest numbers: one less than the modulus is its own inverse.
+  inverse_mod(n = greatest(u8) - 1, modulus = greatest(u8)) == greatest(u8) - 1
+  inverse_mod(n = greatest(u64) - 1, modulus = greatest(u64)) == greatest(u64) - 1
+  inverse_mod(n = greatest(u256) - 1, modulus = greatest(u256)) == greatest(u256) - 1
+  inverse_mod(n = 2u256, modulus = greatest(u256)) == u256(1) << 255
+  // Two numbers of Fibonacci take the most steps of Euclid that their size allows.
+  inverse_mod(n = 7540113804746346429u64, modulus = 12200160415121876738) == 4660046610375530309
+}
+
+workload(n: u64, modulus: u64 in 1..) { inverse_mod(n = n, modulus = modulus) }
+
+
+// `a * b` modulo [m] by doubling, which needs no wider type.
+positional fn product_modulo(a: T, b: T, m: T in 1..) -> T where T in unsigned {
+  var all: T = 0
+  var part: T = a % m
+  for i in 0..bits(T) {
+    if (b >> i) & 1 == 1 { all = if all >= m - part then wrap(all - (m - part)) else wrap(all + part) }
+    part = if part >= m - part then wrap(part - (m - part)) else wrap(part + part)
+  }
+  return all
+}
