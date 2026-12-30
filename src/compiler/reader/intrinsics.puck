@@ -164,9 +164,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
   let _ = d.put(Core.Step(op = .begin, flags = .made, type = type, number = 1), stack([at]))
   Keeping.begun(&c, at)
-  var made = Settling.place(&c, at, type, true)
-  made.is_made = true
-  if not c.is_test { return made }
+  if not c.is_test { return room_made(&c, at, type) }
   var begin: u32 = nowhere
   var inputs: u64 = 0
   if type == c.s.m.state {
@@ -189,11 +187,11 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
       }
     }
   }
-  if begin == nowhere { return made }
+  if begin == nowhere { return room_made(&c, at, type) }
   let owner = (c.s.m.functions.get(begin) else Modules.Function()).owner_read
   if owner != 0 {
     // Another module's state whose `begin` reads an owner begins as its fields say (`spec/lang.md`, tests).
-    if type != c.s.m.state { return made }
+    if type != c.s.m.state { return room_made(&c, at, type) }
     c.s.tell(
       .X005,
       node,
@@ -201,7 +199,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
       c.s.text(owner),
       "",
     )
-    return made
+    return room_made(&c, at, type)
   }
   let given = stack(Lists.List(u32))
   d.room.push(&given, at)
@@ -209,6 +207,14 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   for _ in 0..inputs { d.room.push(&given, d.number(c.s.plain(.ptr), 0)) }
   let _ = d.put(Core.Step(op = .play, node = node, number = begin), given.used())
   Keeping.begun(&c, at)
+  return room_made(&c, at, type)
+}
+
+// The room at [at] as what `stack` gives. It is made behind the last step that fills the room: a read of a place that
+// was made in front of a write stops the compiler (`Settling.load`).
+positional fn room_made(c: &Writing.Writer, at: u32, type: u32) -> Writing.Found {
+  var made = Settling.place(&c, at, type, true)
+  made.is_made = true
   return made
 }
 
@@ -948,11 +954,9 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     return
   }
   let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
-  var made = Settling.place(&c, at, type, true)
-  made.is_made = true
   let _ = d.put(Core.Step(op = .begin, flags = .made, type = type), stack([at]))
   Keeping.begun(&c, at)
-  is_all(&state, made)
+  is_all(&state, room_made(&c, at, type))
 }
 
 // Whether the call [node] of `size` asks about a type, and not about a value that has a name here.
@@ -1073,16 +1077,14 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let type = state.due
     if c.s.row(type).traits & .entries != .none { return refused_function(&c, one) }
     let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
-    var made = Settling.place(&c, at, type, true)
-    made.is_made = true
     if c.s.row(type).traits & .in_place != .none {
-      Constructing.fill(&c, made, given, one)
-      return if given.is == .broken then given else made
+      Constructing.fill(&c, Settling.place(&c, at, type, true), given, one)
+      return if given.is == .broken then given else room_made(&c, at, type)
     }
     let own = Settling.stored(&c, given, type, one)
     if own == nowhere { return c.broken() }
     let _ = d.put(Core.Step(op = .store, type = type), stack([at, own]))
-    return made
+    return room_made(&c, at, type)
   }
   // A value: room of its type, with that in it.
   let own = Settling.value(&c, given, one)
@@ -1097,9 +1099,7 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   }
   let at = d.work(Core.Step(op = .stack, type = d.place_type(found.type, true), node = node), [])
   let _ = d.put(Core.Step(op = .store, type = found.type), stack([at, found.value]))
-  var made = Settling.place(&c, at, found.type, true)
-  made.is_made = true
-  return made
+  return room_made(&c, at, found.type)
 }
 
 // ---- Room of a source
