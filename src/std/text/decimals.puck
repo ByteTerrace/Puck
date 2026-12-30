@@ -11,8 +11,9 @@
 ///
 /// Reading into bits takes the first 19 digits and one or two products (Mushtak and Lemire, Fast Number Parsing Without
 /// Fallback, 2022). Of a longer text the digits that are left out can matter. So both ends of what they can say are
-/// worked out, and where these differ, all digits are compared with what lies halfway between. Writing takes three
-/// products (Giulietti, The Schubfach Way to Render Doubles, 2020). Both read a table of the powers of ten.
+/// worked out, and where these differ, all digits are compared with what lies halfway between. Writing finds the
+/// interval of decimals that read back the same (Giulietti, The Schubfach Way to Render Doubles, 2020), usually from
+/// one product and the width of the interval. Both read a table of the powers of ten.
 module Decimals
 import AsciiWords
 import ByteWords
@@ -967,6 +968,67 @@ const finer_bits = 19
 // The bits of what a number of 64 bits is of, with the one that goes without saying.
 const whole_bits = 53
 
+// The three products rounded as in [times].
+struct Interval { low: u64 middle: u64 high: u64 }
+
+// The half width is below 2^7, so eight bits hold it either way from the middle.
+const fraction_bits = bits(u64) - 8
+const fraction_mask: u64 = (1u64 << fraction_bits) - 1
+
+// In units of 2^-[fraction_bits], cut the middle and the half width down by less than one each.
+// At the lower end their errors subtract, at the upper they add. Within one unit either side
+// of an integer, ask [times] itself. Else neither the integer nor the bit for a remainder can
+// change: even at the lower end more than one unit remains, and [times] ignores less than 2^-63.
+positional fn interval(factor: u128, own: u64 in 1..1 << 54, up: u32 in 0..=6, is_nearer: bool) -> Interval {
+  let n = own << (up + 2)
+  let top = u64(factor >> 64)
+  let product = mul_wide(top, n) + (mul_wide(wrap(u64(factor)), n) >> 64)
+  let middle = rounded(product)
+  let base = u64(product >> 64)
+  let part = wrap(u64(product)) >> (64 - fraction_bits)
+  let width = top >> (64 - fraction_bits - 1 - up)
+  let low = i64(part) - i64(width >> u32(is_nearer))
+  let high = part + width
+  if wrap(u64(low + 1)) & fraction_mask <= 2 or (high + 1) & fraction_mask <= 2 {
+    return Interval(
+      low = times(factor, (own * 4 - (if is_nearer then 1 else 2)) << up),
+      middle = middle,
+      high = times(factor, (own * 4 + 2) << up),
+    )
+  }
+  return Interval(
+    low = wrap(base + u64(low >> fraction_bits)) | 1,
+    middle = middle,
+    high = wrap(base + (high >> fraction_bits)) | 1,
+  )
+}
+
+property(factor: u128, own: u64 in 1..1 << 54, up: u32 in 0..=6, is_nearer: bool) {
+  let span = interval(factor, own, up, is_nearer)
+  span.low == times(factor, (own * 4 - (if is_nearer then 1 else 2)) << up)
+  span.middle == times(factor, (own * 4) << up)
+  span.high == times(factor, (own * 4 + 2) << up)
+}
+
+example {
+  // Six times two thirds gives four. The two cuts together can put it one unit below.
+  let factor = (greatest(u128) / 3) * 2 + 1
+  interval(factor, 1, 0, false).high == 4
+  interval(factor, 2, 0, false).low == 4
+  interval(factor - 1, 1, 0, false).high == 3
+  interval(factor - 1, 2, 0, false).low == 3
+}
+
+// As in [times], a last word of one can come from rounding the power of ten up.
+positional fn rounded(product: u128) -> u64 {
+  return u64(product >> 64) | (if wrap(u64(product)) > 1 then 1 else 0)
+}
+
+example {
+  rounded(0) == 0 and rounded(1) == 0 and rounded(2) == 1
+  rounded((1u128 << 64) | 2) == 1 and rounded((2u128 << 64) | 2) == 3
+}
+
 /// Returns the shortest decimal that [bits_of] reads as the number with the bits [bits] of the format [as], without its
 /// sign, and the nearest one of these. Its digits do not end in 0, and of zero it is `Shortest()`. It is `none` of what
 /// is infinite or no number. The sign and any bits above those of the format are not read.
@@ -986,25 +1048,24 @@ export positional fn shortest_of(bits: u64, as: Format) -> Shortest? {
   let is_nearer = rest == 0 and field > 1
   let power = (twos * tens_of_two - (if is_nearer then tens_of_nearer else 0)) >> tens_bits
   let up: u32 = clamp(twos + ((-power * twos_of_ten_finer) >> finer_bits) + 1, 0, 6)
-  let there = bits_above(-power)
-  let low = times(there, wrap((own * 4 - (if is_nearer then 1 else 2)) << up))
-  let middle = times(there, wrap((own * 4) << up))
-  let high = times(there, wrap((own * 4 + 2) << up))
-  // Only an even number is read for what lies just halfway.
-  let from = u128(low) + (own & 1)
-  let to = u128(high) - (own & 1) else 0
-  let whole = middle / 4
+  let span = interval(bits_above(-power), own, up, is_nearer)
+  // Only an even number is read for what lies just halfway. Even the upper multiplier
+  // is below 2^62, so there is room in a word for 40 more. The factor is at least
+  // half of 2^128, so even for one the upper product gives at least three.
+  let from = wrap(span.low + (own & 1))
+  let to = wrap(span.high - (own & 1))
+  let whole = span.middle / 4
   let tenth = whole / 10
   if tenth != 0 {
-    let has_below = from <= 40 * u128(tenth)
-    let has_above = 40 * u128(tenth) + 40 <= to
+    let has_below = from <= wrap(40 * tenth)
+    let has_above = wrap(40 * tenth + 40) <= to
     if has_below != has_above {
       return without_zeros(Shortest(digits = tenth + (if has_above then 1 else 0), power = power + 1))
     }
   }
-  let has_below = from <= 4 * u128(whole)
-  let has_above = 4 * u128(whole) + 4 <= to
-  let part = middle & 3
+  let has_below = from <= 4 * whole
+  let has_above = wrap(4 * whole + 4) <= to
+  let part = span.middle & 3
   let is_up = if has_below != has_above then has_above else part == 3 or (part == 2 and whole & 1 == 1)
   return without_zeros(Shortest(digits = whole + (if is_up then 1 else 0), power = power))
 }
