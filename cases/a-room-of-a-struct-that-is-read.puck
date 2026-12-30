@@ -125,3 +125,10 @@ export fn each_turn(turns: u32 in 0..=4) -> u32 {
   return sum
 }
 example { each_turn(turns = 3) == 33 }
+
+/// A state that a test makes is read behind the `begin` that ran on it.
+module Begun
+export state { a: u32 = 3 }
+begin { a = 5 }
+tick { }
+example { stack(State) == stack(State) }
