@@ -1139,9 +1139,7 @@ positional fn numbers_said(w: &Maker, own: [Change]) -> [u8] {
 }
 
 // Puts the number [bits] behind [to] in as many bytes for each number, so that where one ends does not hang on it.
-positional fn put_bits(room: &Supplies.Supply, to: &Lists.List(u8), bits: u256) {
-  for byte in 0..32u32 { room.push(&to, wrap(u8((bits >> (8 * byte)) & 0xFF))) }
-}
+positional fn put_bits(room: &Supplies.Supply, to: &Lists.List(u8), bits: u256) { room.push_bytes(&to, bits) }
 
 // Numbers whose halves written one behind the other in digits would be the same text.
 example {

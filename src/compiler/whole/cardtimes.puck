@@ -135,7 +135,7 @@ positional fn read(
     let mean = hundredths(line.read_until('/') else "")
     var end = line.rest
     if let one = line.read_until(' ') { end = one } else { line.rest = "" }
-    if (end[length(end) - 1] else ' ') == '\r' { end = end[0..length(end) - 1] else end }
+    end = Texts.without_end(text = end, end = "\r") else end
     var name = of
     if let nth = Texts.parse_u64(text = of) {
       for one in known { if one.schema == schema { name = (one.names[nth] else Shell.Path(text = of)).text } }

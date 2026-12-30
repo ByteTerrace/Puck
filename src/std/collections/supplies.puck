@@ -720,6 +720,60 @@ workload(had: u32 in 0..=60, item: u32) {
   desk.push_bytes(&text, item)
 }
 
+/// Puts the lowest [count] bytes of [item] behind [to], the lowest first, for a count that is known only as the program
+/// runs: a number that takes [count] bytes. [push_bytes] puts all of one. A shortage appends none of them.
+export positional fn push_low_bytes(
+  of: &Supply,
+  to: &Lists.List(u8),
+  item: T,
+  count: u32 in 0..=size(T),
+) where T in u16, u32, u64, u128, u256 {
+  let bytes = stack([u8; size(T)])
+  store(T, bytes, item)
+  of.push_all(&to, bytes[0..count])
+}
+
+// Behind a byte that is there, each count of them: the byte of place k of the number is k + 1.
+property(count: u32 in 0..=bits(u64) / 8, is_short: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  text = Lists.List(memory = stack([u8; 1]), count = 1)
+  if not is_short { text.memory = stack([u8; 16]) }
+  desk.push_low_bytes(&text, 0x0807060504030201u64, count)
+  if is_short and count > 0 { return true }
+  text.count == 1 + count and all(for k in 0..count { (text.used()[1 + k] else 0) == u8(k + 1) })
+}
+
+// All bytes of the widest, none of them, and a shortage, which appends nothing of the item.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.push_low_bytes(&text, 1u256 << 255, 32)
+  desk.short and text.count == 0
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.push_low_bytes(&text, 0x030201u32, 3)
+  desk.push_low_bytes(&text, 0x0504u16, 0)
+  desk.push_low_bytes(&text, 1u256 << 248, 32)
+  let said = text.used()
+  not desk.short
+      and text.count == 35
+      and said[0..min(length(said), 4)] == "\u{1}\u{2}\u{3}\0"
+      and (said[34] else 0) == 1
+}
+
 /// Puts so many of [with] behind [to] that its length is a multiple of [step]. A shortage appends none of them.
 export positional fn fill_to(of: &Supply, to: &Lists.List(u8), step: u32 in 1.., with: u8) {
   let over = to.count % step

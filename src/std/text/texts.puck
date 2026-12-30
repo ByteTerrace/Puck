@@ -292,6 +292,31 @@ export fn ends_with(text: [u8], end: [u8]) -> bool {
   return length(end) <= length(text) and text[length(text) - length(end)..] == end
 }
 
+/// Returns [text] without [end], or `none` if [text] does not end with it. It is what [ends_with] asks, and says with
+/// its result where the end begins: the length of what it returns and of [end] is that of [text].
+export fn without_end(text: [u8], end: [u8]) -> [u8]? where length(result) + length(end) == length(text) {
+  let at = length(text) - length(end) else { return none }
+  if text[at..] != end { return none }
+  return text[0..at]
+}
+
+// Every text of up to four of two letters, and every end of up to three.
+property(a: u32 in 0..16, b: u32 in 0..8, n: u32 in 0..=4, m: u32 in 0..=3) {
+  let text = stack([u8; 4])
+  for i in 0..4u32 { text[i] = if (a >> i) & 1 == 1 then 'b' else 'a' }
+  let end = stack([u8; 3])
+  for i in 0..3u32 { end[i] = if (b >> i) & 1 == 1 then 'b' else 'a' }
+  let is_there = m <= n and all(for i in 0..m { (text[n - m + i] else 0) == end[i] })
+  let part = without_end(text = text[0..n], end = end[0..m]) else { return not is_there }
+  is_there and part == text[0..sat(n - m)]
+}
+
+example {
+  (without_end(text = "a.puck", end = ".puck") else "") == "a" and without_end(text = "a.puck", end = ".md") == none
+  (without_end(text = ".puck", end = ".puck") else "?") == "" and without_end(text = "ck", end = ".puck") == none
+  (without_end(text = "a", end = "") else "") == "a" and (without_end(text = "", end = "") else "?") == ""
+}
+
 /// Returns how many bytes [a] and [b] have in common at their start.
 export fn shared_prefix_length(a: [u8], b: [u8]) -> u64 {
   let n = min(length(a), length(b))
@@ -526,6 +551,26 @@ example {
   last_position("\0\0\0\0\0\0\0\0\0", 0) == 8
 }
 
+/// Returns what stands behind the last [delimiter] of [text], or all of [text] if there is none: the last of the parts
+/// that [nth_part] counts, such as `price` of `Shop.price`.
+export positional fn last_part(text: [u8], delimiter: u8) -> [u8] where length(result) <= length(text) {
+  let at = last_position(text, delimiter) else { return text }
+  return text[at + 1..]
+}
+
+// Every text of up to five of two bytes: the part ends the text, has no delimiter, and has one in front unless it is
+// all of the text.
+property(which: u32 in 0..32, n: u32 in 0..=5) {
+  let text = stack([u8; 5])
+  for i in 0..5u32 { text[i] = if (which >> i) & 1 == 1 then '.' else 'a' }
+  let all = text[0..n]
+  let part = last_part(all, '.')
+  let before = length(all) - length(part) else { return false }
+  part == all[before..]
+  not any(for c in part { c == '.' })
+  before == 0 or (all[before - 1] else 'a') == '.'
+}
+
 /// Returns the first place from [from] on where [word] stands in [text] as a whole word, or `none` if it does so
 /// nowhere: what lies on both sides of it is no byte of a name ([is_name_byte]). An empty [word] stands nowhere. To
 /// look in a list of words, take [has_word].
@@ -562,11 +607,33 @@ export positional fn trimmed(text: [u8]) -> [u8] {
 }
 
 /// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at its end ([is_blank]). It takes time in
-/// step with what it takes away, and no memory.
-export positional fn trimmed_end(text: [u8]) -> [u8] {
+/// step with what it takes away, and no memory. For other bytes than these, take [trimmed_end_where].
+export positional fn trimmed_end(text: [u8]) -> [u8] { return trimmed_end_where(text, is_blank) }
+
+/// Returns [text] without the bytes at its end of which [is_gone] says so, which is how a caller gives a set of its
+/// own, such as `\r` alone or every byte up to a space. It takes time in step with what it takes away, and no memory.
+export positional fn trimmed_end_where(
+  text: [u8],
+  is_gone: fn(c: u8) -> bool,
+) -> [u8] where length(result) <= length(text) {
   var end = length(text)
-  while end > 0 and is_blank(c = text[end - 1]) bound greatest(u32) { end -= 1 }
+  while end > 0 and is_gone(c = text[end - 1]) bound greatest(u32) { end -= 1 }
   return text[0..end]
+}
+
+// Every short text of a byte of each kind, by two sets that [is_blank] is not: what is left is the front of the text up
+// to its last byte outside of the set.
+property(which: u32, n: u32 in 0..=most_near) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = near_blanks[(which >> (near_bits * i)) & (length(near_blanks) - 1)] }
+  var past_returns: u32 = 0
+  var past_low: u32 = 0
+  for i in 0..n {
+    if text[i] != '\r' { past_returns = i + 1 }
+    if text[i] > ' ' { past_low = i + 1 }
+  }
+  trimmed_end_where(text[0..n], (c) { c == '\r' }) == text[0..past_returns]
+  trimmed_end_where(text[0..n], (c) { c <= ' ' }) == text[0..past_low]
 }
 
 // The blanks, and what somebody could take for one.

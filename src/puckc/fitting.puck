@@ -110,13 +110,6 @@ positional fn ask(w: &Work, room: &Supplies.Supply, whole: [u8], causes: [[u8]])
   return ""
 }
 
-// The next line of [r], without the end that Windows gives it.
-positional fn next_line(r: &Texts.Cursor) -> [u8] {
-  let line = r.read_part('\n')
-  let end = length(line)
-  return if end > 0 and line[end - 1] == '\r' then line[0..end - 1] else line
-}
-
 // The place of the column [name] in the line [head].
 positional fn place_of(head: [u8], name: [u8]) -> u32? {
   var nth: u32 = 0
@@ -133,7 +126,7 @@ positional fn tabs(line: [u8]) -> u64 { return count(for c in line where c == '\
 // Takes the rows of the table [text]. Returns "", or what is wrong with it.
 positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
   let r = stack(Texts.Cursor(rest = text))
-  let head = next_line(&r)
+  let head = r.read_line()
   let columns = tabs(head)
   let places = stack([u32; most_columns])
   for k in 0..w.columns.count {
@@ -149,7 +142,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
   }
   var number: u32 = 1
   while r.rest != "" bound Views.most {
-    let line = next_line(&r)
+    let line = r.read_line()
     sat(number += 1)
     if Texts.trimmed(line) == "" { continue }
     if tabs(line) != columns {

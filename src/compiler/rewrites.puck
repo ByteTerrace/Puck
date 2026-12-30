@@ -236,7 +236,9 @@ fn limits(of: Kinds.Kind) -> Limits? {
   return Limits(low = -ones(count = bits - 1) - 1, high = ones(count = bits - 1))
 }
 
-fn ones(count: u32 in 0..=127) -> i128 in 0.. { return i128((1u128 << count) - 1) }
+fn ones(count: u32 in 0..=127) -> i128 in 0.. { return Bits.low_mask(count = count) }
+
+example { ones(count = 0) == 0 and ones(count = 1) == 1 and ones(count = 127) == greatest(i128) }
 
 fn push(work: &Work, op: Pir.Op, kind: Kinds.Kind, a: u32, number: i128) -> u32? {
   let node = Node(
@@ -391,7 +393,7 @@ fn one(term: Rules.Term, a: Given, b: Given, c: Given, found: Found, work: &Work
     power { return is(truth = Bits.is_power_of_two(x = x)) }
     log, fill {
       if x < 0 { return none }
-      let length = 128 - lzcnt(u128(x))
+      let length = Bits.bit_length(x = x)
       return number(value = if term.is == .fill then ones(count = length) else length - 1)
     }
     inverse { return number(value = Integers.inverse_mod_power_of_two(n = wrap(u64(x)))) }

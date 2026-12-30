@@ -163,16 +163,11 @@ positional fn after_remark(fm: &Formatter) -> bool {
 
 // The comment that begins at the byte [from] of what stands before the token [i], as [op], without the spaces behind it.
 positional fn comment_doc(fm: &Formatter, op: Op, i: u32, from: u32) -> Doc {
-  let text = fm.trivia(i)
-  var end = from
-  var kept = from
-  while end < length(text) and text[end] != '\n' bound Views.most {
-    let c = text[end]
-    end += 1
-    if c != ' ' and (c < 0x09 or c > 0x0D) { kept = end }
-  }
+  let rest = fm.trivia(i)[from..] else ""
+  let line = rest[0..Texts.end_of_part(rest, '\n')]
+  let said = Texts.trimmed_end_where(line, (c) { c == ' ' or (c >= 0x09 and c <= 0x0D) })
   let start = fm.tree.tokens.gap(i)
-  return Doc(op, false, wrap(start + from), wrap(kept - from), i)
+  return Doc(op, false, wrap(start + from), wrap(length(said)), i)
 }
 
 // Puts down the comment that begins at the byte [from] of what stands before the token [i], and returns where it ends.
@@ -190,9 +185,7 @@ positional fn line_end(text: [u8], at: u64) -> u64 {
 
 // What the comment says that begins at the byte [at] of [text], without the spaces behind it.
 positional fn line_said(text: [u8], at: u64) -> [u8] {
-  var end = line_end(text, at)
-  while end > at and (text[end - 1] else 0) <= ' ' bound Views.most { end -= 1 }
-  return text[at..end] else ""
+  return Texts.trimmed_end_where(text[at..line_end(text, at)] else "", (c) { c <= ' ' })
 }
 
 // Where the comment `///` begins that stands on the line of the token before [i], in what stands before [i], or `none`.
