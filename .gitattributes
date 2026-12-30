@@ -3,3 +3,5 @@
 # Preserve compiler inputs and byte-exact signing examples even with core.autocrlf=true.
 *.puck text eol=lf
 spec/vectors/** text eol=lf
+# A font is bytes, on every system.
+*.ttf binary
