@@ -757,6 +757,52 @@ positional fn sound_rules(command: Command, shared: [Option], why: &Problem) -> 
   return true
 }
 
+/// Looks whether [line] is right in itself. It has commands, each with a name of its own that does not ask for help,
+/// and [sound] holds of each of them with [CommandLine.shared]. It returns `false` with the first thing that is wrong
+/// in [why], as [sound] does. A program asks this once, in its tests.
+export positional fn sound_line(line: CommandLine, why: &Problem) -> bool {
+  why = Problem()
+  if length(line.commands) == 0 { return unsound(&why, "", "", "a command line without commands reads none", "") }
+  var k: u64 = 0
+  for command in line.commands {
+    let name = command.name
+    if name == "" { return unsound(&why, "", "", "a command of a command line has no name", "") }
+    if asks_help(name) { return unsound(&why, "", name, "asks for help, so no command has it for a name", "") }
+    if (command_of(line, name) else k) != k { return unsound(&why, "", name, "names two commands", "") }
+    if not sound(command, line.shared, &why) { return false }
+    k += 1
+  }
+  return true
+}
+
+// Whether [sound_line] refuses a line with these [commands] and [shared] options in the words [says].
+positional fn bad_line(commands: [Command], shared: [Option], says: [u8]) -> bool {
+  let why = stack(Problem)
+  if sound_line(CommandLine(program = "p", commands = commands, shared = shared), &why) { return false }
+  let line = stack(Texts.Writer(to = stack([u8; 200])))
+  say(why, &line)
+  return (line.written() else "") == says
+}
+
+fn refuses_lines() -> bool {
+  let a = Command(name = "a", options = [trial_loud])
+  let b = Command(name = "b")
+  let right = stack(CommandLine(commands = [a, b], shared = [trial_out]))
+  return sound_line(right, &stack(Problem))
+      and bad_line([], [], "a command line without commands reads none")
+      and bad_line([a, Command()], [], "a command of a command line has no name")
+      and bad_line([Command(name = "-h")], [], "`-h` asks for help, so no command has it for a name")
+      and bad_line([Command(name = "--help")], [], "`--help` asks for help, so no command has it for a name")
+      and bad_line([a, b, a], [], "`a` names two commands")
+      // What every command takes is judged with each of them.
+      and bad_line([b, a], [trial_loud], "`--loud` names two options in command `a`")
+      and bad_line([b], [Option(name = "o")], "`o` names an option and has no `-` in front of more in command `b`")
+}
+
+example {
+  refuses_lines()
+}
+
 // ---- Words
 
 // Writes [front] and then [word] between backquotes, or nothing for no word.
