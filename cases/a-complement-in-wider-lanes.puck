@@ -1,0 +1,15 @@
+/// `positions` over a block that is shorter than a vector works in lanes wider than an element. The complement of an
+/// unsigned element turns the bits of the element, and none of those above it in the lane.
+// puckc check --passes
+// puckc ask ComplementInWiderLanes.sixteen --code prints "vpmovmskb"
+module ComplementInWiderLanes
+export discrete fn eight(row: [u8; 8]) -> u8 { return positions(for b in row where ~b < 36) }
+export discrete fn sixteen(row: [u8; 16]) -> u16 { return positions(for b in row where ~b > 127) }
+export discrete fn halves(row: [u16; 8]) -> u8 { return positions(for b in row where ~b > 32767) }
+export discrete fn signs(row: [i8; 16]) -> u16 { return positions(for b in row where ~b > 100) }
+example {
+  eight(row = [1, 220, 127, 219, 0, 255, 11, 126]) == 0x22
+  sixteen(row = [1, 220, 127, 219, 0, 255, 11, 126, 126, 127, 1, 255, 1, 106, 254, 1]) == 0xB7D5
+  halves(row = [0, 65535, 32767, 32768, 1, 65280, 255, 9]) == 0xD5
+  signs(row = [-128, -101, -102, 127, 0, -1, 5, 1, 1, 1, 1, 1, 1, 1, 1, -127]) == 0x8005
+}

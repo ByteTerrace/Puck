@@ -1,0 +1,1099 @@
+/// `positions` over a block that is shorter than a vector works in lanes wider than an element: of `u8` in blocks of 8
+/// and 16 and of `u16` in blocks of 8, with a sign and without. Each operation that a lane can have is held against
+/// [bits_of], which no pass takes for such a word, over every value of the element.
+// puckc check --passes
+// puckc ask EveryValueInWiderLanes.flipped_8 --code prints "vpmovzxbd"
+// puckc ask EveryValueInWiderLanes.flipped_16 --code prints "vpmovzxbw"
+// puckc ask EveryValueInWiderLanes.flipped_8 --code prints "vpmovzxwd"
+// puckc ask EveryValueInWiderLanes.signed_flipped_8 --code prints "vpmovsxbd"
+// puckc ask EveryValueInWiderLanes.signed_flipped_16 --code prints "vpmovsxbw"
+// puckc ask EveryValueInWiderLanes.signed_flipped_8 --code prints "vpmovsxwd"
+// Both copies of these take lanes, of the narrow type and of the wide one.
+// puckc ask EveryValueInWiderLanes.flipped_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_both_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_both_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_masked_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_masked_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_down_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_down_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_least_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_least_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_greatest_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_greatest_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_xor_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_xor_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_wide_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_wrapped_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_wrapped_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_twice_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_twice_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_chosen_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.flipped_chosen_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.more_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.more_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.less_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.less_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.down_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.down_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.held_more_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.held_more_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.held_less_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.held_less_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.compared_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.compared_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.between_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.between_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.beside_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.cut_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.cut_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.bits_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.bits_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.room_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.below_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.apart_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.raised_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.topped_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_flipped_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_flipped_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_compared_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_compared_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_down_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_down_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_held_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_held_16 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_below_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_room_8 --code prints 2 times "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_apart_8 --code prints 2 times "movmsk"
+// One copy takes lanes: a block of 16 bytes holds what these work out, and one of 16 numbers of 16 bits does not.
+// puckc ask EveryValueInWiderLanes.flipped_wide_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.beside_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.room_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.below_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.apart_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.raised_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.topped_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_below_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_room_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_apart_16 --code prints 1 time "movmsk"
+// One copy takes lanes: a sum, a product or a shift that has to be cut again, or a sign to be turned, is not taken in
+// lanes wider than the element. The copy of the narrow type is a loop, and in blocks of 8 both are.
+// puckc ask EveryValueInWiderLanes.negated_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.sum_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.times_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.up_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.up_bare_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.held_sum_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.held_difference_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_shifted_16 --code prints 1 time "movmsk"
+// puckc ask EveryValueInWiderLanes.signed_sum_16 --code prints 1 time "movmsk"
+module EveryValueInWiderLanes
+
+// The bits of [count] turns, the first one lowest.
+positional fn bits_of(count: u32 in 0..=64, holds: fn(turn: u32 in 0..64) -> bool) -> u64 {
+  var bits: u64 = 0
+  for i in 0..count {
+    let turn: u32 in 0..64 = clamp(count - 1 - i, 0, 63)
+    bits = wrap(bits << 1)
+    if holds(turn = turn) { bits = bits | 1 }
+  }
+  return bits
+}
+
+// ---- Numbers without a sign
+
+positional fn is_flipped(b: T, c: T, k: T) -> bool where T in u8, u16 { return ~b > k }
+positional fn is_flipped_both(b: T, c: T, k: T) -> bool where T in u8, u16 { return ~b == k or ~b < ~c }
+positional fn is_flipped_masked(b: T, c: T, k: T) -> bool where T in u8, u16 { return ~b & c > k }
+positional fn is_flipped_down(b: T, c: T, k: T) -> bool where T in u8, u16 { return (~b >> 1) > k }
+positional fn is_flipped_least(b: T, c: T, k: T) -> bool where T in u8, u16 { return min(~b, c) > k }
+positional fn is_flipped_greatest(b: T, c: T, k: T) -> bool where T in u8, u16 { return max(~b, c) <= k }
+positional fn is_flipped_xor(b: T, c: T, k: T) -> bool where T in u8, u16 { return ~(b ^ c) <= k }
+positional fn is_flipped_wide(b: T, c: T, k: T) -> bool where T in u8, u16 { return i64(~b) - i64(c) > 3 }
+positional fn is_flipped_wrapped(b: T, c: T, k: T) -> bool where T in u8, u16 { return wrap(~b + 1) > k }
+positional fn is_flipped_twice(b: T, c: T, k: T) -> bool where T in u8, u16 { return ~(~b) > k }
+positional fn is_flipped_chosen(b: T, c: T, k: T) -> bool where T in u8, u16 {
+  return (if b > c then ~b else ~c) > k
+}
+positional fn is_negated(b: T, c: T, k: T) -> bool where T in u8, u16 { return wrap(-b) > k }
+positional fn is_sum(b: T, c: T, k: T) -> bool where T in u8, u16 { return wrap(b + c) > k }
+positional fn is_more(b: T, c: T, k: T) -> bool where T in u8, u16 { return wrap(b + 200) > k }
+positional fn is_less(b: T, c: T, k: T) -> bool where T in u8, u16 { return wrap(b - 3) > k }
+positional fn is_times(b: T, c: T, k: T) -> bool where T in u8, u16 { return wrap(b * 4) > k }
+positional fn is_up(b: T, c: T, k: T) -> bool where T in u8, u16 { return wrap(b << 3) > k }
+positional fn is_up_bare(b: T, c: T, k: T) -> bool where T in u8, u16 { return (b << 4) > k }
+positional fn is_down(b: T, c: T, k: T) -> bool where T in u8, u16 { return b >> 3 > k }
+positional fn is_held_more(b: T, c: T, k: T) -> bool where T in u8, u16 { return sat(b + 200) > k }
+positional fn is_held_less(b: T, c: T, k: T) -> bool where T in u8, u16 { return sat(b - 100) < k }
+positional fn is_held_sum(b: T, c: T, k: T) -> bool where T in u8, u16 { return sat(b + c) > k }
+positional fn is_held_difference(b: T, c: T, k: T) -> bool where T in u8, u16 { return sat(b - c) > k }
+positional fn is_compared(b: T, c: T, k: T) -> bool where T in u8, u16 {
+  return (b > c and b >= k) or (b <= c and b < k) or b == k
+}
+positional fn is_far(b: T, c: T, k: T) -> bool where T in u8, u16 { return abs(i64(b) - i64(c)) > i64(k) }
+positional fn is_between(b: T, c: T, k: T) -> bool where T in u8, u16 {
+  return (min(b, k) == b and max(b, c) > k) or clamp(b, 5, max(c, 5)) == 7
+}
+positional fn is_beside(b: T, c: T, k: T) -> bool where T in u8, u16 {
+  return (i64(b) - 100 > -3 and -i64(b) > -240) or i64(b) + i64(c) == i64(k)
+}
+positional fn is_cut(b: T, c: T, k: T) -> bool where T in u8, u16 { return wrap(u8(wrap(b + 5))) > 3 }
+positional fn is_bits(b: T, c: T, k: T) -> bool where T in u8, u16 { return (b | 0x20) ^ 0x55 > k and b & c != 0 }
+
+// What a narrower element does not hold, in a type that does.
+positional fn is_room(b: T, c: T, k: T) -> bool where T in u8, u16 { return i32(b) * 4 + 1 > i32(c) * 5 }
+positional fn is_below(b: T, c: T, k: T) -> bool where T in u8, u16 { return -i32(b) > -i32(c) }
+positional fn is_apart(b: T, c: T, k: T) -> bool where T in u8, u16 {
+  return max(i32(b) - i32(c), i32(c) - i32(b)) > i32(k)
+}
+positional fn is_raised(b: T, c: T, k: T) -> bool where T in u8, u16 { return u32(b) << 3 > u32(c) }
+positional fn is_topped(b: T, c: T, k: T) -> bool where T in u8, u16 { return min(i32(b) + i32(c), 255) == i32(k) }
+
+fn room_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_room(b[i], c[i], k))
+}
+fn room_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_room(b[i], c[i], k))
+}
+fn below_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_below(b[i], c[i], k))
+}
+fn below_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_below(b[i], c[i], k))
+}
+fn apart_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_apart(b[i], c[i], k))
+}
+fn apart_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_apart(b[i], c[i], k))
+}
+fn raised_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_raised(b[i], c[i], k))
+}
+fn raised_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_raised(b[i], c[i], k))
+}
+fn topped_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_topped(b[i], c[i], k))
+}
+fn topped_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_topped(b[i], c[i], k))
+}
+
+fn flipped_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped(b[i], c[i], k))
+}
+fn flipped_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped(b[i], c[i], k))
+}
+fn flipped_both_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_both(b[i], c[i], k))
+}
+fn flipped_both_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_both(b[i], c[i], k))
+}
+fn flipped_masked_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_masked(b[i], c[i], k))
+}
+fn flipped_masked_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_masked(b[i], c[i], k))
+}
+fn flipped_down_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_down(b[i], c[i], k))
+}
+fn flipped_down_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_down(b[i], c[i], k))
+}
+fn flipped_least_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_least(b[i], c[i], k))
+}
+fn flipped_least_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_least(b[i], c[i], k))
+}
+fn flipped_greatest_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_greatest(b[i], c[i], k))
+}
+fn flipped_greatest_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_greatest(b[i], c[i], k))
+}
+fn flipped_xor_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_xor(b[i], c[i], k))
+}
+fn flipped_xor_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_xor(b[i], c[i], k))
+}
+fn flipped_wide_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_wide(b[i], c[i], k))
+}
+fn flipped_wide_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_wide(b[i], c[i], k))
+}
+fn flipped_wrapped_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_wrapped(b[i], c[i], k))
+}
+fn flipped_wrapped_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_wrapped(b[i], c[i], k))
+}
+fn flipped_twice_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_twice(b[i], c[i], k))
+}
+fn flipped_twice_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_twice(b[i], c[i], k))
+}
+fn flipped_chosen_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_flipped_chosen(b[i], c[i], k))
+}
+fn flipped_chosen_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_flipped_chosen(b[i], c[i], k))
+}
+fn negated_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_negated(b[i], c[i], k))
+}
+fn negated_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_negated(b[i], c[i], k))
+}
+fn sum_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_sum(b[i], c[i], k))
+}
+fn sum_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_sum(b[i], c[i], k))
+}
+fn more_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_more(b[i], c[i], k))
+}
+fn more_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_more(b[i], c[i], k))
+}
+fn less_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_less(b[i], c[i], k))
+}
+fn less_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_less(b[i], c[i], k))
+}
+fn times_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_times(b[i], c[i], k))
+}
+fn times_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_times(b[i], c[i], k))
+}
+fn up_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_up(b[i], c[i], k))
+}
+fn up_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_up(b[i], c[i], k))
+}
+fn up_bare_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_up_bare(b[i], c[i], k))
+}
+fn up_bare_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_up_bare(b[i], c[i], k))
+}
+fn down_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_down(b[i], c[i], k))
+}
+fn down_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_down(b[i], c[i], k))
+}
+fn held_more_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_held_more(b[i], c[i], k))
+}
+fn held_more_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_held_more(b[i], c[i], k))
+}
+fn held_less_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_held_less(b[i], c[i], k))
+}
+fn held_less_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_held_less(b[i], c[i], k))
+}
+fn held_sum_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_held_sum(b[i], c[i], k))
+}
+fn held_sum_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_held_sum(b[i], c[i], k))
+}
+fn held_difference_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_held_difference(b[i], c[i], k))
+}
+fn held_difference_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_held_difference(b[i], c[i], k))
+}
+fn compared_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_compared(b[i], c[i], k))
+}
+fn compared_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_compared(b[i], c[i], k))
+}
+fn far_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_far(b[i], c[i], k))
+}
+fn far_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_far(b[i], c[i], k))
+}
+fn between_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_between(b[i], c[i], k))
+}
+fn between_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_between(b[i], c[i], k))
+}
+fn beside_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_beside(b[i], c[i], k))
+}
+fn beside_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_beside(b[i], c[i], k))
+}
+fn cut_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_cut(b[i], c[i], k))
+}
+fn cut_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_cut(b[i], c[i], k))
+}
+fn bits_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in u8, u16 {
+  return positions(for i in 0..8 where is_bits(b[i], c[i], k))
+}
+fn bits_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in u8, u16 {
+  return positions(for i in 0..16 where is_bits(b[i], c[i], k))
+}
+
+// The number of the first operation that gives other bits in lanes than one turn after the other, or 0.
+fn wrong_8(b: [T; 8], c: [T; 8], k: T) -> u32 where T in u8, u16 {
+  if flipped_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 1
+  }
+  if flipped_both_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_both(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 2
+  }
+  if flipped_masked_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_masked(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 3
+  }
+  if flipped_down_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_down(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 4
+  }
+  if flipped_least_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_least(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 5
+  }
+  if flipped_greatest_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_greatest(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 6
+  }
+  if flipped_xor_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_xor(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 7
+  }
+  if flipped_wide_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_wide(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 8
+  }
+  if flipped_wrapped_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_wrapped(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 9
+  }
+  if flipped_twice_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_twice(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 10
+  }
+  if flipped_chosen_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_flipped_chosen(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 11
+  }
+  if negated_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_negated(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 12
+  }
+  if sum_8(b = b, c = c, k = k) != bits_of(8, (i) { is_sum(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 13
+  }
+  if more_8(b = b, c = c, k = k) != bits_of(8, (i) { is_more(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 14
+  }
+  if less_8(b = b, c = c, k = k) != bits_of(8, (i) { is_less(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 15
+  }
+  if times_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_times(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 16
+  }
+  if up_8(b = b, c = c, k = k) != bits_of(8, (i) { is_up(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 17
+  }
+  if up_bare_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_up_bare(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 18
+  }
+  if down_8(b = b, c = c, k = k) != bits_of(8, (i) { is_down(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 19
+  }
+  if held_more_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_held_more(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 20
+  }
+  if held_less_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_held_less(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 21
+  }
+  if held_sum_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_held_sum(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 22
+  }
+  if held_difference_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_held_difference(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 23
+  }
+  if compared_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_compared(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 26
+  }
+  if far_8(b = b, c = c, k = k) != bits_of(8, (i) { is_far(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 27
+  }
+  if between_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_between(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 28
+  }
+  if beside_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_beside(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 29
+  }
+  if cut_8(b = b, c = c, k = k) != bits_of(8, (i) { is_cut(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 30
+  }
+  if bits_8(b = b, c = c, k = k) != bits_of(8, (i) { is_bits(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 31
+  }
+  if room_8(b = b, c = c, k = k) != bits_of(8, (i) { is_room(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 32
+  }
+  if below_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_below(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 33
+  }
+  if apart_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_apart(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 34
+  }
+  if raised_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_raised(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 35
+  }
+  if topped_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_topped(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 36
+  }
+  return 0
+}
+fn wrong_16(b: [T; 16], c: [T; 16], k: T) -> u32 where T in u8, u16 {
+  if flipped_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 1
+  }
+  if flipped_both_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_both(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 2
+  }
+  if flipped_masked_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_masked(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 3
+  }
+  if flipped_down_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_down(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 4
+  }
+  if flipped_least_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_least(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 5
+  }
+  if flipped_greatest_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_greatest(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 6
+  }
+  if flipped_xor_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_xor(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 7
+  }
+  if flipped_wide_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_wide(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 8
+  }
+  if flipped_wrapped_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_wrapped(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 9
+  }
+  if flipped_twice_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_twice(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 10
+  }
+  if flipped_chosen_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_flipped_chosen(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 11
+  }
+  if negated_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_negated(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 12
+  }
+  if sum_16(b = b, c = c, k = k) != bits_of(16, (i) { is_sum(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 13
+  }
+  if more_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_more(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 14
+  }
+  if less_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_less(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 15
+  }
+  if times_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_times(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 16
+  }
+  if up_16(b = b, c = c, k = k) != bits_of(16, (i) { is_up(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 17
+  }
+  if up_bare_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_up_bare(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 18
+  }
+  if down_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_down(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 19
+  }
+  if held_more_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_held_more(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 20
+  }
+  if held_less_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_held_less(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 21
+  }
+  if held_sum_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_held_sum(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 22
+  }
+  if held_difference_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_held_difference(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 23
+  }
+  if compared_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_compared(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 26
+  }
+  if far_16(b = b, c = c, k = k) != bits_of(16, (i) { is_far(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 27
+  }
+  if between_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_between(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 28
+  }
+  if beside_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_beside(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 29
+  }
+  if cut_16(b = b, c = c, k = k) != bits_of(16, (i) { is_cut(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) }) {
+    return 30
+  }
+  if bits_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_bits(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 31
+  }
+  if room_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_room(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 32
+  }
+  if below_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_below(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 33
+  }
+  if apart_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_apart(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 34
+  }
+  if raised_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_raised(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 35
+  }
+  if topped_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_topped(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 36
+  }
+  return 0
+}
+
+// ---- Numbers with a sign
+
+positional fn is_signed_flipped(b: T, c: T, k: T) -> bool where T in i8, i16 { return ~b > k }
+positional fn is_signed_negated(b: T, c: T, k: T) -> bool where T in i8, i16 {
+  return wrap(-b) > k or sat(-b) == k
+}
+positional fn is_signed_far(b: T, c: T, k: T) -> bool where T in i8, i16 {
+  return sat(abs(b)) > k or abs(i64(b) - i64(c)) > 90
+}
+positional fn is_signed_shifted(b: T, c: T, k: T) -> bool where T in i8, i16 {
+  return b >> 2 > k or wrap(b << 3) > c
+}
+positional fn is_signed_sum(b: T, c: T, k: T) -> bool where T in i8, i16 {
+  return wrap(b + c) > k or sat(b - c) < k or wrap(b + 100) == k or sat(b + 100) > c
+}
+positional fn is_signed_compared(b: T, c: T, k: T) -> bool where T in i8, i16 {
+  return (b > c and b >= k) or min(b, c) == k or max(b, k) < c or (b & c) ^ (b | k) == -1
+}
+positional fn is_signed_down(b: T, c: T, k: T) -> bool where T in i8, i16 { return b >> 2 > k }
+positional fn is_signed_held(b: T, c: T, k: T) -> bool where T in i8, i16 { return sat(b + 100) > c }
+positional fn is_signed_below(b: T, c: T, k: T) -> bool where T in i8, i16 { return -i32(b) > i32(c) }
+positional fn is_signed_room(b: T, c: T, k: T) -> bool where T in i8, i16 { return i32(b) * 4 > i32(c) * 3 }
+positional fn is_signed_apart(b: T, c: T, k: T) -> bool where T in i8, i16 {
+  return max(i32(b) - i32(c), -i32(b)) > i32(k)
+}
+
+fn signed_down_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_down(b[i], c[i], k))
+}
+fn signed_down_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_down(b[i], c[i], k))
+}
+fn signed_held_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_held(b[i], c[i], k))
+}
+fn signed_held_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_held(b[i], c[i], k))
+}
+fn signed_below_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_below(b[i], c[i], k))
+}
+fn signed_below_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_below(b[i], c[i], k))
+}
+fn signed_room_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_room(b[i], c[i], k))
+}
+fn signed_room_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_room(b[i], c[i], k))
+}
+fn signed_apart_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_apart(b[i], c[i], k))
+}
+fn signed_apart_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_apart(b[i], c[i], k))
+}
+
+fn signed_flipped_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_flipped(b[i], c[i], k))
+}
+fn signed_flipped_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_flipped(b[i], c[i], k))
+}
+fn signed_negated_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_negated(b[i], c[i], k))
+}
+fn signed_negated_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_negated(b[i], c[i], k))
+}
+fn signed_far_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_far(b[i], c[i], k))
+}
+fn signed_far_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_far(b[i], c[i], k))
+}
+fn signed_shifted_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_shifted(b[i], c[i], k))
+}
+fn signed_shifted_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_shifted(b[i], c[i], k))
+}
+fn signed_sum_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_sum(b[i], c[i], k))
+}
+fn signed_sum_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_sum(b[i], c[i], k))
+}
+fn signed_compared_8(b: [T; 8], c: [T; 8], k: T) -> u8 where T in i8, i16 {
+  return positions(for i in 0..8 where is_signed_compared(b[i], c[i], k))
+}
+fn signed_compared_16(b: [T; 16], c: [T; 16], k: T) -> u16 where T in i8, i16 {
+  return positions(for i in 0..16 where is_signed_compared(b[i], c[i], k))
+}
+
+fn signed_wrong_8(b: [T; 8], c: [T; 8], k: T) -> u32 where T in i8, i16 {
+  if signed_flipped_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_flipped(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 101
+  }
+  if signed_negated_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_negated(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 102
+  }
+  if signed_far_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_far(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 103
+  }
+  if signed_shifted_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_shifted(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 104
+  }
+  if signed_sum_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_sum(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 105
+  }
+  if signed_compared_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_compared(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 106
+  }
+  if signed_down_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_down(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 107
+  }
+  if signed_held_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_held(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 108
+  }
+  if signed_below_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_below(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 109
+  }
+  if signed_room_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_room(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 110
+  }
+  if signed_apart_8(b = b, c = c, k = k) != bits_of(
+        8,
+        (i) { is_signed_apart(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 111
+  }
+  return 0
+}
+fn signed_wrong_16(b: [T; 16], c: [T; 16], k: T) -> u32 where T in i8, i16 {
+  if signed_flipped_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_flipped(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 101
+  }
+  if signed_negated_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_negated(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 102
+  }
+  if signed_far_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_far(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 103
+  }
+  if signed_shifted_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_shifted(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 104
+  }
+  if signed_sum_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_sum(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 105
+  }
+  if signed_compared_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_compared(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 106
+  }
+  if signed_down_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_down(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 107
+  }
+  if signed_held_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_held(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 108
+  }
+  if signed_below_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_below(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 109
+  }
+  if signed_room_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_room(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 110
+  }
+  if signed_apart_16(b = b, c = c, k = k) != bits_of(
+        16,
+        (i) { is_signed_apart(b[min(i, length(b) - 1)], c[min(i, length(c) - 1)], k) },
+      ) {
+    return 111
+  }
+  return 0
+}
+
+// ---- Every value
+
+// The limits that the operations ask about: both ends and both sides of the middle.
+const limits: [u16; 8] = [0, 1, 36, 127, 128, 200, 32767, 65535]
+
+// The block of 16 numbers from [at] on, and another one that goes through them in another order.
+fn holds_8(at: u32 in 0..=240, limit: u32 in 0..8) -> u32 {
+  let b = stack([u8; 16])
+  let c = stack([u8; 16])
+  let s = stack([i8; 16])
+  let t = stack([i8; 16])
+  for i in 0..16 {
+    b[i] = wrap(at + i)
+    c[i] = wrap((at + i) * 37 + at / 16 * 11 + 3)
+    s[i] = wrap(i8(wrap(at + i)))
+    t[i] = wrap(i8(wrap((at + i) * 37 + at / 16 * 11 + 3)))
+  }
+  let k: u8 = wrap(limits[limit])
+  let m: i8 = wrap(i8(k))
+  var wrong = wrong_16(b = b, c = c, k = k)
+  if wrong == 0 { wrong = wrong_8(b = b[0..8], c = c[0..8], k = k) }
+  if wrong == 0 { wrong = wrong_8(b = b[8..16], c = c[8..16], k = k) }
+  if wrong == 0 { wrong = signed_wrong_16(b = s, c = t, k = m) }
+  if wrong == 0 { wrong = signed_wrong_8(b = s[0..8], c = t[0..8], k = m) }
+  if wrong == 0 { wrong = signed_wrong_8(b = s[8..16], c = t[8..16], k = m) }
+  return wrong
+}
+
+// The same of the 8 numbers of 16 bits from [at] times 8 on.
+fn holds_16(at: u32 in 0..8192, limit: u32 in 0..8) -> u32 {
+  let b = stack([u16; 8])
+  let c = stack([u16; 8])
+  let s = stack([i16; 8])
+  let t = stack([i16; 8])
+  for i in 0..8 {
+    let n = at * 8 + i
+    b[i] = wrap(n)
+    c[i] = wrap(n * 40503 + at)
+    s[i] = wrap(i16(wrap(n)))
+    t[i] = wrap(i16(wrap(n * 40503 + at)))
+  }
+  let k = limits[limit]
+  let wrong = wrong_8(b = b, c = c, k = k)
+  return if wrong != 0 then wrong else signed_wrong_8(b = s, c = t, k = wrap(i16(k)))
+}
+
+// Every value of a byte, against every limit.
+fn first_of_bytes() -> u32 {
+  for at: u32 in 0..16 {
+    for limit: u32 in 0..8 {
+      let wrong = holds_8(at = at * 16, limit = limit)
+      if wrong != 0 { return wrong }
+    }
+  }
+  return 0
+}
+
+example { first_of_bytes() == 0 }
+
+// Every value of 16 bits, against a limit that goes round from block to block, in [parts] that the interpreter comes to
+// the end of.
+const parts: u32 = 32
+
+fn first_of_halves(part: u32 in 0..parts) -> u32 {
+  for i: u32 in 0..8192 / parts {
+    let at = part * (8192 / parts) + i
+    let wrong = holds_16(at = at, limit = at % 8)
+    if wrong != 0 { return wrong }
+  }
+  return 0
+}
+
+example { first_of_halves(part = 0) == 0 }
+example { first_of_halves(part = 1) == 0 }
+example { first_of_halves(part = 2) == 0 }
+example { first_of_halves(part = 3) == 0 }
+example { first_of_halves(part = 4) == 0 }
+example { first_of_halves(part = 5) == 0 }
+example { first_of_halves(part = 6) == 0 }
+example { first_of_halves(part = 7) == 0 }
+example { first_of_halves(part = 8) == 0 }
+example { first_of_halves(part = 9) == 0 }
+example { first_of_halves(part = 10) == 0 }
+example { first_of_halves(part = 11) == 0 }
+example { first_of_halves(part = 12) == 0 }
+example { first_of_halves(part = 13) == 0 }
+example { first_of_halves(part = 14) == 0 }
+example { first_of_halves(part = 15) == 0 }
+example { first_of_halves(part = 16) == 0 }
+example { first_of_halves(part = 17) == 0 }
+example { first_of_halves(part = 18) == 0 }
+example { first_of_halves(part = 19) == 0 }
+example { first_of_halves(part = 20) == 0 }
+example { first_of_halves(part = 21) == 0 }
+example { first_of_halves(part = 22) == 0 }
+example { first_of_halves(part = 23) == 0 }
+example { first_of_halves(part = 24) == 0 }
+example { first_of_halves(part = 25) == 0 }
+example { first_of_halves(part = 26) == 0 }
+example { first_of_halves(part = 27) == 0 }
+example { first_of_halves(part = 28) == 0 }
+example { first_of_halves(part = 29) == 0 }
+example { first_of_halves(part = 30) == 0 }
+example { first_of_halves(part = 31) == 0 }
+
+// Rows that are drawn, of each type with each operation. Few enough that the interpreter comes to the end of all.
+fn holds_drawn(seed: u32 in 0..16) -> u32 {
+  let b = stack([u8; 16])
+  let c = stack([u8; 16])
+  let s = stack([i8; 16])
+  let t = stack([i8; 16])
+  let d = stack([u16; 8])
+  let e = stack([u16; 8])
+  for i in 0..16 {
+    let number = SplitMix64.at(seed = seed, index = i)
+    b[i] = wrap(number)
+    c[i] = wrap(number >> 8)
+    s[i] = wrap(i8(wrap(number >> 16)))
+    t[i] = wrap(i8(wrap(number >> 24)))
+    d[i % 8] = wrap(number >> 32)
+    e[i % 8] = wrap(number >> 48)
+  }
+  let k: u8 = wrap(SplitMix64.at(seed = seed, index = 16))
+  var wrong = wrong_16(b = b, c = c, k = k)
+  if wrong == 0 { wrong = wrong_8(b = b[0..8], c = c[0..8], k = k) }
+  if wrong == 0 { wrong = wrong_8(b = d, c = e, k = wrap(u16(k) * 257)) }
+  if wrong == 0 { wrong = signed_wrong_16(b = s, c = t, k = wrap(i8(k))) }
+  if wrong == 0 { wrong = signed_wrong_8(b = s[0..8], c = t[0..8], k = wrap(i8(k))) }
+  return wrong
+}
+
+property(seed: u32 in 0..16) { holds_drawn(seed = seed) == 0 }
