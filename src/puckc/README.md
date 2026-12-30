@@ -251,10 +251,12 @@ there, and it says where one had more. It counts one thread, so it takes no worl
 `puckc loops <path>...` says how many loops of the code of these files run in
 [lanes](../compiler/native/lanewise.puck), and why the others take one turn after the other, with the step that has no
 lanes. It counts the loops of the made code, so one that was put into two callers counts twice, and leaves out the
-tests. `--isa upper` judges them for Zen 4.
+tests. `--isa upper` judges them for Zen 4. `--places` also
+[lists each loop](../compiler/whole/loopcounting.puck): where it is, and whether it runs in lanes or why not.
 
     puckc loops src/std
     puckc loops worlds/nightshift
+    puckc loops --places src/std/text/timetexts.puck
 
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
