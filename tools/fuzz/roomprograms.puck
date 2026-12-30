@@ -1,8 +1,8 @@
 /// Programs that ask a source for a block in place of another one, and read an old view of it behind that. The block
-/// grows and shrinks in an arena, a reserve or a heap, by `room` itself, by [Growable] or by a function of the program,
-/// and other blocks are taken between, which get what it gave back. A view that is still good shows what the block held
-/// when it was made. One that is over is read at most once, as the last thing: that line says `E019`, and a compiler
-/// that takes the program is wrong.
+/// grows and shrinks in an arena, a reserve or a heap, by `alloc` and `resize` themselves, by [Growable] or by a
+/// function of the program, and other blocks are taken between, which get what it gave back. A view that is still good
+/// shows what the block held when it was made. One that is over is read at most once, as the last thing: that line says
+/// `E019`, and a compiler that takes the program is wrong.
 module RoomPrograms
 import Decisions
 import Lists
@@ -41,14 +41,14 @@ const world_text: [u8] = """
 import Growable
 import Memory
 fn longer(block: &[u32], more: u32 in 1..=64, from: &Memory.Source) -> &[u32]? {
-  let made = room([u32; length(block) + more], &from, block) else { return none }
+  let made = resize([u32; length(block) + more], &from, block) else { return none }
   return made
 }
 fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {
-  let made = room([u32; count], &from, block) else { return none }
+  let made = resize([u32; count], &from, block) else { return none }
   return made
 }
-fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_room(block = block, from = &from) }
+fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_block(block = block, from = &from) }
 """
 
 /// Draws a program from [d], and writes it to [to], in memory of [room].
@@ -119,7 +119,7 @@ positional fn end_all(p: &Program) { for k in 0..p.count { p.views[k].is_over = 
 positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   let count = 1 + d.below(most_items / 2)
   name_next(&p, &to)
-  p.room.push_all(&to, " = room([u32; ")
+  p.room.push_all(&to, " = alloc([u32; ")
   p.room.push_number(&to, count)
   p.room.push_all(&to, "], ")
   p.room.push_all(&to, kept_source)
@@ -141,7 +141,7 @@ positional fn put_other(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
   p.others += 1 else { return }
   p.room.push_all(&to, "  let o")
   p.room.push_number(&to, p.others)
-  p.room.push_all(&to, " = room([u32; ")
+  p.room.push_all(&to, " = alloc([u32; ")
   p.room.push_number(&to, count)
   p.room.push_all(&to, "], ")
   p.room.push_all(&to, kept_source)
@@ -174,7 +174,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     // From some element on, or all of it.
     let from = if d.is_so(50) and was.sure != 0 then d.below(was.sure) else 0
     let is_plain = d.is_so(50)
-    p.room.push_all(&to, if is_plain then "  Growable.free_room(block = v" else "  give_back(block = v")
+    p.room.push_all(&to, if is_plain then "  Growable.free_block(block = v" else "  give_back(block = v")
     p.room.push_number(&to, last)
     if from != 0 {
       p.room.push_all(&to, "[")
@@ -206,7 +206,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     made.is_given = true
     // That is no less than itself.
     is_proved = was.is_given
-    p.room.push_all(&to, " = room([u32; n], ")
+    p.room.push_all(&to, " = resize([u32; n], ")
     p.room.push_all(&to, kept_source)
     p.room.push_all(&to, ", v")
     p.room.push_number(&to, last)
@@ -221,7 +221,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     p.room.push_all(&to, kept_source)
     p.room.push_all(&to, ")")
   } else if how == 3 and is_known {
-    p.room.push_all(&to, " = room([u32; length(v")
+    p.room.push_all(&to, " = resize([u32; length(v")
     p.room.push_number(&to, last)
     p.room.push_all(&to, ") + ")
     p.room.push_number(&to, more)
@@ -232,7 +232,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     p.room.push_all(&to, ")")
   } else if how == 8 {
     made.sure = 0
-    p.room.push_all(&to, " = Growable.shrink_room(block = v")
+    p.room.push_all(&to, " = Growable.shrink_block(block = v")
     p.room.push_number(&to, last)
     p.room.push_all(&to, ", count = ")
     p.room.push_number(&to, count)
@@ -251,7 +251,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
   } else {
     // The number that nobody knows is no greater than the most.
     is_proved = grows and (is_known or (was.is_given and count == most_items))
-    p.room.push_all(&to, " = room([u32; ")
+    p.room.push_all(&to, " = resize([u32; ")
     p.room.push_number(&to, count)
     p.room.push_all(&to, "], ")
     p.room.push_all(&to, kept_source)

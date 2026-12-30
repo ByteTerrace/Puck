@@ -1,7 +1,0 @@
-module Wrong
-import Memory
-fn copied(items: [T], from: &Memory.Source) -> &[T]? where T in any {
-  // says T049 "`room` fills elements with zeros, which `T` may exclude" "where T in zeroed"
-  let all = room([T; length(items)], &from) else { return none }
-  return all
-}

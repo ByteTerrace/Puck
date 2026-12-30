@@ -21,10 +21,10 @@ export struct Best {
   tries: u32
 }
 
-/// Begins with the decisions in [d], which make a program of [size] bytes. What [b] keeps lies in [room], which lasts
+/// Begins with the decisions in [d], which make a program of [size] bytes. What [b] keeps lies in [supply], which lasts
 /// longer than the memory of a program.
-export positional fn begin(b: &Best, room: Supplies.Supply, d: &Decisions.Decisions, size: u64) {
-  b.room = room
+export positional fn begin(b: &Best, supply: Supplies.Supply, d: &Decisions.Decisions, size: u64) {
+  b.room = supply
   b.given = Lists.List(memory = [])
   b.groups = Lists.List(memory = [])
   b.next = Lists.List(memory = [])

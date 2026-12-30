@@ -35,16 +35,16 @@ example {
   let a = stack(Arenas.Arena)
   a.over(memory)
   let d = stack(D)
-  let first = room([u32; 2], &a.source) else []
+  let first = alloc([u32; 2], &a.source) else []
   another_one(&d, "ab", &first, &a.source) == 'a'
   let held = stack([u32; 2])
   held[0] = 7
   let l = stack(Lists.List(u32))
   l = Lists.List(memory = held)
-  let second = room([u32; 2], &a.source) else []
+  let second = alloc([u32; 2], &a.source) else []
   what_it_held(&l, &second, &a.source) == 7
   let other = stack(Lists.List(u32))
   other = Lists.List(memory = held)
-  let third = room([u32; 2], &a.source) else []
+  let third = alloc([u32; 2], &a.source) else []
   what_it_held_before_a_call(&other, &third, &a.source) == 7
 }

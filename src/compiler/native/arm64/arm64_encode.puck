@@ -1343,7 +1343,7 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
     out.fault = .lacks
     return
   }
-  let bytes = room([u8; w.m.n.bytes.count], &from) else {
+  let bytes = alloc([u8; w.m.n.bytes.count], &from) else {
     out.fault = .room
     return
   }

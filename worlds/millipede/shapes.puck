@@ -6,6 +6,7 @@
 module Shapes
 import Cars
 import Cameras
+import Vectors
 
 export positional fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
 export positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
@@ -13,8 +14,8 @@ export positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
 }
 export positional fn long3(a: float32x3) -> float32 { return sqrt(dot3(a, a)) }
 export positional fn unit3(a: float32x3) -> float32x3 { return a / max(long3(a), 0.00001) }
-export positional fn long2(a: float32x2) -> float32 { return sqrt(a.x * a.x + a.y * a.y) }
-export positional fn unit2(a: float32x2) -> float32x2 { return a / max(long2(a), 0.00001) }
+
+export positional fn unit2(a: float32x2) -> float32x2 { return a / max(Vectors.magnitude(v = a), 0.00001) }
 export positional fn mix1(a: float32, b: float32, t: float32) -> float32 { return a + (b - a) * t }
 
 /// What a vertex stage returns for a triangle that is not to be seen.

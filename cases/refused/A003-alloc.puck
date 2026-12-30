@@ -3,6 +3,6 @@ import Memory
 struct Span { low: u32 = 0 high: u32 = 1 } where low < high
 fn spans(from: &Memory.Source) -> bool {
   // says A003 "`Span` excludes zero"
-  let all = room([Span; 8], &from) else { return false }
+  let all = alloc([Span; 8], &from) else { return false }
   return length(all) == 8
 }

@@ -4,7 +4,7 @@ import Arenas
 
 struct Desk { arena: Arenas.Arena text: [u8] other: [u8] }
 
-fn fill(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }
+fn fill(d: &Desk) { d.text = alloc([u8; 4], &d.arena.source) else { return } }
 
 fn may(d: &Desk, n: u32) -> bool {
   if n == 3 {

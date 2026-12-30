@@ -544,7 +544,7 @@ fn tell(own: &State) {
         w.write(" ")
         w.write(Controls.name(key))
         let room = stack([u8; 4])
-        let letter = own.letters.key_word(place = key, room = &room)
+        let letter = own.letters.key_word(place = key, to = &room)
         if key < 128 and own.letters.of[key & 127] > ' ' {
           w.write("(")
           w.write(letter)

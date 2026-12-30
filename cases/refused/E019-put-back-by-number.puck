@@ -12,7 +12,7 @@ positional fn with(all: &Lists.List(Source), at: u32, text: [u8]) {
   let _ = all.set(index = at, item = was)
 }
 export positional fn put_back(all: &Lists.List(Source), b: &Arenas.Arena) -> u8 {
-  let new = room([u8; 4], &b.source) else { return 0 }
+  let new = alloc([u8; 4], &b.source) else { return 0 }
   with(&all, 0, new)
   b.reset(0)
   let one = all.get(0) else Source()

@@ -8,7 +8,7 @@ struct Desk { a: Arenas.Arena b: Arenas.Arena text: [u8] other: [u8] row: [[u8];
 
 positional fn fill(d: &Desk, with: u8) {
   d.text = ""
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   new[0] = with
   d.text = new
 }
@@ -52,7 +52,7 @@ export positional fn written_again(d: &Desk, text: [u8]) -> u8 {
 }
 
 // The outer one of two marks still holds what was taken before the inner one.
-positional fn fill_other(d: &Desk) { d.other = room([u8; 4], &d.a.source) else { return } }
+positional fn fill_other(d: &Desk) { d.other = alloc([u8; 4], &d.a.source) else { return } }
 export positional fn outer(d: &Desk) -> u8 {
   fill(&d, 5)
   let mark = d.a.mark()
@@ -73,7 +73,7 @@ example {
 // A function says by its result whether it took memory, and who calls it reads the member on both ways.
 positional fn fits(d: &Desk) -> bool {
   d.text = ""
-  let new = room([u8; 4], &d.a.source) else { return false }
+  let new = alloc([u8; 4], &d.a.source) else { return false }
   new[0] = 6
   d.text = new
   return true
@@ -101,7 +101,7 @@ export positional fn other_struct(d: &Desk, e: &Desk) -> u8 {
 
 // A row takes memory, one element is written, and the memory ends: on either way that element is what was put there.
 export positional fn beside_the_row(d: &Desk, i: u32 in 0..3, c: bool, text: [u8]) -> u8 {
-  d.row[i] = room([u8; 4], &d.a.source) else { return 0 }
+  d.row[i] = alloc([u8; 4], &d.a.source) else { return 0 }
   if c {
     d.row[1] = text
     d.a.reset(0)
@@ -135,7 +135,7 @@ positional fn with(s: &Session, at: u32, text: [u8]) {
   one.text = was
 }
 export positional fn put_back(s: &Session, b: &Arenas.Arena) -> u8 {
-  let new = room([u8; 4], &b.source) else { return 0 }
+  let new = alloc([u8; 4], &b.source) else { return 0 }
   with(&s, 0, new)
   b.reset(0)
   let one = s.all.get(0) else Source()

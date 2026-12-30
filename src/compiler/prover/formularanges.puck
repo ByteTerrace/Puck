@@ -93,10 +93,10 @@ export struct Desk {
 
 /// Gives [desk] room for formulas of up to [nodes] nodes. False if [from] has none.
 export fn open(desk: &Desk, nodes: u32, from: &Memory.Source) -> bool {
-  desk.nodes = room([Node; nodes], &from) else { return false }
-  desk.marks = room([Mark; nodes], &from) else { return false }
-  desk.cells = room([BigIntegers.Integer; cells_each * u64(nodes)], &from) else { return false }
-  desk.pool.words = room([u64; words_each * u64(nodes)], &from) else { return false }
+  desk.nodes = alloc([Node; nodes], &from) else { return false }
+  desk.marks = alloc([Mark; nodes], &from) else { return false }
+  desk.cells = alloc([BigIntegers.Integer; cells_each * u64(nodes)], &from) else { return false }
+  desk.pool.words = alloc([u64; words_each * u64(nodes)], &from) else { return false }
   return true
 }
 

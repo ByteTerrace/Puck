@@ -6,7 +6,7 @@ import Arenas
 struct Desk { taken: [u32] n: u32 }
 
 fn some(a: &Arenas.Arena, n: u32) -> [u32] {
-  let v = room([u32; 2], &a.source) else { return [] }
+  let v = alloc([u32; 2], &a.source) else { return [] }
   v[0] = n
   return v
 }
@@ -30,7 +30,7 @@ fn with_a_view(a: &Arenas.Arena, do: fn(x: [u32])) {
 fn in_the_block(a: &Arenas.Arena) -> u32 {
   var n: u32 = 0
   to_the_start(a = &a, do = () {
-    let own: [u32] = room([u32; 2], &a.source) else []
+    let own: [u32] = alloc([u32; 2], &a.source) else []
     n = own[0] else 0
   })
   return n

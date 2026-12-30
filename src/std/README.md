@@ -6,7 +6,7 @@ Folders group related sources. Name files after their modules.
 Keep calls of the host and the OS outside this tree: [`src/system`](../system/README.md) has files, arguments and output.
 Its `Startup.open_memory`, and `Os.open_memory` of [the host](../host/win/os.puck), supply system function addresses to
 [Pages](memory/pages.puck).
-Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
+Pass a [memory source](../../spec/lang.md#memory-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
 [Contracts](contracts/) say what two programs hand each other, such as the host and
@@ -110,6 +110,8 @@ Which of two neighbours to take:
   lies, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
   answers count.
   [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
+- [Binomial](maths/binomial.puck) for exact confidence intervals, trials without a miss and Fisher's exact test.
+- [Designs](maths/designs.puck) for minimum pair coverage and orthogonal runs with known interaction aliases.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
@@ -215,9 +217,9 @@ Which of two neighbours to take:
   There a number that may have no word needs an `else`.
 - [Atomic bit sets](collections/atomicbitsets.puck) for the same sets where several threads change and walk them without a
   lock. `add` and `remove` tell which thread made the change.
-- [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
-  the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
-  `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the
+- [Sorts](collections/sorts.puck) for a stable order, in scratch space for as many elements again. `sort(items, scratch)` goes by
+  the order that numbers, `bool` and enums have of their own, `sort(items, scratch, less)` by a rule, and
+  `sort_by_number(items, scratch, number)` by a `u64` that a block gives for each element. The first and the last are the
   faster ones, and so is `sort_by_key` for keys with an ID each in rows of their own. If the
   checker cannot prove that the elements fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.

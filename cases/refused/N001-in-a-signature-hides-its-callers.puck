@@ -9,7 +9,7 @@ raw module Late
 import Arenas
 import Wiping
 fn read_late(d: &Wiping.Desk) -> u8 {
-  let new = room([u8; 4], &d.arena.source) else { return 0 }
+  let new = alloc([u8; 4], &d.arena.source) else { return 0 }
   Wiping.clear(d = &d, by = 1)
   return new[0]
 }

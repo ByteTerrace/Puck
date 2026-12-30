@@ -301,7 +301,7 @@ export positional fn settle(t: &Table, marks: [bool]) {
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
   let all = t.references.used()
   if length(order) > length(spare) { t.room.mark_short() return }
-  Sorts.sort(items = &order, room = &spare, less = (a, b) { is_before(all, a, b) })
+  Sorts.sort(items = &order, scratch = &spare, less = (a, b) { is_before(all, a, b) })
   let kept = stack(Lists.List(Reference))
   for k in order {
     let one = all[k] else { break }
@@ -316,7 +316,7 @@ export positional fn settle(t: &Table, marks: [bool]) {
   let leaving = &order[0..kept.count] else { return }
   for k in 0..length(leaving) { leaving[k] = wrap(u32(k)) }
   if length(leaving) > length(spare) { t.room.mark_short() return }
-  Sorts.sort(items = &leaving, room = &spare, less = (a, b) { leaves_before(now, a, b) })
+  Sorts.sort(items = &leaving, scratch = &spare, less = (a, b) { leaves_before(now, a, b) })
   t.leaving = leaving
 }
 

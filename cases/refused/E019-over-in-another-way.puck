@@ -1,0 +1,73 @@
+// What a call shows in one iteration is still known in the next.
+module Loop
+struct Pair { x: [u8] y: [u8] }
+fn save(p: &Pair) { p.y = p.x }
+fn drop(p: &Pair) ends p.x { }
+fn read(p: &Pair, n: u32) -> u8 {
+  for _ in 0..n { drop(p = &p) }
+  return p.y[0] else 0  // says E019
+}
+
+// An arena over memory of another ends with it.
+module Backing
+import Arenas
+fn read(a: &Arenas.Arena) -> u8 {
+  let bytes = alloc([u8; 64], &a.source) else { return 0 }
+  let nested = stack(Arenas.Arena)
+  nested.over(bytes)
+  let v = alloc([u8; 1], &nested.source) else { return 0 }
+  a.reset(0)
+  return v[0]  // says E019
+}
+
+// A function that ends a part of a struct ends the views that the struct holds.
+module Wrapper
+import Arenas
+struct Box { pool: Arenas.Arena v: [u8] }
+fn drop(b: &Box) ends b { }
+fn close(b: &Box, buf: &[u8]) {
+  b.pool.over(buf)
+  drop(b = &b)
+}
+fn read(b: &Box, buf: &[u8], v: [u8]) -> u8 {
+  b.v = v
+  close(b = &b, buf = buf)
+  return v[0] else 0  // says E019
+}
+
+// A heap can give the old place away as soon as a block grows.
+module Expand
+import Heaps
+fn read(h: &Heaps.Heap) -> u8 {
+  let previous = alloc([u8; 1], &h.source) else { return 0 }
+  let _ = resize([u8; 2], &h.source, previous) else { return 0 }
+  return previous[0]  // says E019
+}
+
+// A block that ran twice still knows what it saw first.
+module Put
+import Arenas
+struct Box { v: [u8] }
+fn run(b: &Box, f: fn() -> [u8]) {
+  b.v = f()
+  let _ = f()
+}
+fn read(a: &Arenas.Arena, b: &Box) -> u8 {
+  b.v = alloc([u8; 1], &a.source) else { return 0 }
+  var seen: [u8] = []
+  run(b = &b, f = () {
+    seen = b.v
+    b.v
+  })
+  a.reset(0)
+  return seen[0] else 0  // says E019
+}
+
+// What a shorter block gave up is over, though the block stays.
+module OneLess
+import Arenas
+fn read(a: &Arenas.Arena) -> u8 {
+  let v = alloc([u8; 2], &a.source) else { return 0 }
+  let _ = resize([u8; 1], &a.source, v) else { return 0 }
+  return v[1]  // says E019
+}

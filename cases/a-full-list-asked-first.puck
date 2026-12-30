@@ -12,7 +12,7 @@ const most: u32 = 40
 struct Held { all: &[u64] = [] count: u64 = 0 }
 
 fn grown(of: &Held, from: &Memory.Source) -> bool {
-  let more = room([u64; max(length(of.all) * 2, 2)], &from, of.all) else { return false }
+  let more = resize([u64; max(length(of.all) * 2, 2)], &from, of.all) else { return false }
   of.all = more
   return true
 }
@@ -82,7 +82,7 @@ fn by_flag(to: &[u64; 8], source: &Memory.Source, flags: u64, n: u32) -> u64 {
   var sum: u64 = 0
   for i in 0..n {
     if (flags >> (i % 64)) % 2 == 1 {
-      let one = room([u64; 1], &source) else { return sum }
+      let one = alloc([u64; 1], &source) else { return sum }
       to[i % 8] = wrap(sum + length(one))
     } else {
       to[i % 8] = sum

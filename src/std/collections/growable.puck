@@ -22,7 +22,7 @@
 ///
 ///     let buffered = stack(Lists.List(Name))
 ///     let buffer = stack(Buffers.Buffer)
-///     buffer.over(room = stack([u8; 1024]), next = &heap.source)
+///     buffer.over(memory = stack([u8; 1024]), next = &heap.source)
 ///     if not Growable.push(to = &buffered, item = name, from = &buffer.source) { return none }
 ///     ... use the list ...
 ///     Growable.free(of = &buffered, from = &buffer.source)
@@ -31,7 +31,7 @@
 /// everything at reset or close.
 ///
 /// Refresh views after growth. An arena retains moved storage until reset or close, but it no longer tracks the
-/// collection. A heap can free it immediately. Discard old views after [free_room] or [shrink_room], regardless of
+/// collection. A heap can free it immediately. Discard old views after [free_block] or [shrink_block], regardless of
 /// source.
 ///
 /// Growth can fail for lack of memory or because a view cannot exceed 4,294,967,295 bytes ([Views.most]). Failure
@@ -47,6 +47,7 @@ import Memory
 import MulCrc
 import Rings
 import Sets
+import Shortages
 import SplitMix64
 import Views
 
@@ -64,10 +65,10 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
   // growth threshold, request only an extra eighth to limit unused space.
   let stays = from.stays_from != 0 and size(own.memory) >= from.stays_from
   let wanted = max(least, if stays then have + have / 8 else have * 2, first_capacity)
-  let more = room([T; wanted], &from, own.memory) else {
+  let more = resize([T; wanted], &from, own.memory) else {
     // Near the end of an arena the exact request may still fit.
     if least == wanted { return false }
-    let enough = room([T; least], &from, own.memory) else { return false }
+    let enough = resize([T; least], &from, own.memory) else { return false }
     of = Lists.List(memory = enough, count = own.count)
     return true
   }
@@ -80,9 +81,7 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 512]))
-  let source = stack(arena.source)
-  source.keeps = false
-  source.stays_from = 64
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 64))
   let list = stack(Lists.List(u32))
   reserve(of = &list, least = 16, from = &source)
   length(list.memory) == 16
@@ -101,7 +100,7 @@ example {
 workload(more: u32 in 1..=events) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let list = stack(Lists.List(memory = memory, count = events))
   reserve(of = &list, least = events + more, from = &arena.source)
 }
@@ -144,38 +143,38 @@ example {
 workload(held: u32 in 0..=events, more: u32 in 1..=events) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let list = stack(Lists.List(memory = memory, count = held))
   extend_zeroed(of = &list, count = held + more, from = &arena.source)
 }
 
-/// Returns [block], allocated by `room`, to its original source [from], ignoring empty views. Discard every view of the
-/// block and its predecessors. A heap can reuse the block immediately. An arena reclaims the tail immediately and other
-/// storage on reset.
-export fn free_room(block: &[T], from: &Memory.Source) where T in zeroed {
-  if length(block) != 0 { let _ = room([T; 0], &from, block) }
+/// Returns [block], allocated by `alloc`, to its original source [from], ignoring empty views. Discard every view of
+/// the block and its predecessors. A heap can reuse the block immediately. An arena reclaims the tail immediately and
+/// other storage on reset.
+export fn free_block(block: &[T], from: &Memory.Source) where T in zeroed {
+  if length(block) != 0 { let _ = resize([T; 0], &from, block) }
 }
 
 /// Returns at most the first [count] elements of [block], even if the source cannot reclaim the suffix. Pass the whole
-/// `room` allocation and its original source [from]. A count at least as large as the length returns the original
+/// `alloc` allocation and its original source [from]. A count at least as large as the length returns the original
 /// block. After shortening, use only the returned view. An arena can reclaim only its tail. A reserve can reclaim the
 /// tail of each large block.
 ///
 /// For a heap allocation larger than [Heaps.largest] that must shrink to a nonzero size at or below that threshold, use
-/// `room` directly and handle failure. If resizing fails here, the result is a shorter view of the original allocation.
-/// The heap needs the actual allocation size to free or resize it, and this function does not tell you which size to
-/// use.
-export fn shrink_room(block: &[T], count: u64, from: &Memory.Source) -> &[T] where T in zeroed {
+/// `resize` directly and handle failure. If resizing fails here, the result is a shorter view of the original
+/// allocation. The heap needs the actual allocation size to free or resize it, and this function does not tell you
+/// which size to use.
+export fn shrink_block(block: &[T], count: u64, from: &Memory.Source) -> &[T] where T in zeroed {
   if count >= length(block) { return block }
-  return room([T; count], &from, block) else block[0..count]
+  return resize([T; count], &from, block) else block[0..count]
 }
 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))
-  let all: &[u32] = room([u32; 32], &arena.source) else { return }
+  let all: &[u32] = alloc([u32; 32], &arena.source) else { return }
   all[4] = 9
-  let first = shrink_room(block = all, count = 5, from = &arena.source)
+  let first = shrink_block(block = all, count = 5, from = &arena.source)
   length(first) == 5
   first[4] == 9
   arena.in_use() == 20
@@ -184,14 +183,14 @@ example {
 /// Returns list storage to its original source [from] and resets length and capacity to zero. Free arena lists in
 /// reverse allocation order when possible so each release can reclaim the tail.
 export fn free(of: &Lists.List(T), from: &Memory.Source) ends of where T in zeroed {
-  free_room(block = of.memory, from = &from)
+  free_block(block = of.memory, from = &from)
   of = Lists.List(memory = [])
 }
 
 workload(held: u32 in 0..=events) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let list = stack(Lists.List(memory = memory, count = held))
   free(of = &list, from = &arena.source)
 }
@@ -220,7 +219,7 @@ example {
 workload(held: u32 in 0..=events, item: u32) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let list = stack(Lists.List(memory = memory, count = held))
   push(to = &list, item = item, from = &arena.source)
 }
@@ -265,8 +264,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 96]))
-  let source = stack(arena.source)
-  source.keeps = false
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
   let word = stack(Lists.List(u8))
   push_all(to = &word, items = "abcdefgh", from = &source)
   push_all(to = &word, items = word.used(), from = &source)
@@ -278,7 +276,7 @@ example {
 workload(held: u32 in 0..=events, n: u32 in 1..=batch) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let list = stack(Lists.List(memory = memory, count = held))
   push_all(to = &list, items = stack([u32; batch])[0..n], from = &arena.source)
 }
@@ -286,10 +284,10 @@ workload(held: u32 in 0..=events, n: u32 in 1..=batch) {
 // Copy for [push_all] before growing because [items] may refer to a block that resizing frees. Explicitly freeing the
 // old block would end every view for the checker regardless of source.
 fn push_copied(to: &Lists.List(T), items: [T], least: u64, from: &Memory.Source) -> bool where T in zeroed {
-  let copied = room([T; length(items)], &from) else { return false }
+  let copied = alloc([T; length(items)], &from) else { return false }
   Views.copy_items(to = &copied, from = items)
   let fits = reserve(of = &to, least = least, from = &from) and to.push_all(copied)
-  free_room(block = copied, from = &from)
+  free_block(block = copied, from = &from)
   return fits
 }
 
@@ -341,7 +339,7 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
 workload(held: u32 in 0..=events, at: u32, item: u32) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let list = stack(Lists.List(memory = memory, count = held))
   insert(to = &list, index = min(at, held), item = item, from = &arena.source)
 }
@@ -365,9 +363,9 @@ export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> 
   if least <= have { return true }
   let stays = from.stays_from != 0 and size(own.memory) >= from.stays_from
   let wanted = max(least, if stays then have + have / 8 else have * 2, first_capacity)
-  let more = room([T; wanted], &from, own.memory) else {
+  let more = resize([T; wanted], &from, own.memory) else {
     if least == wanted { return false }
-    let enough = room([T; least], &from, own.memory) else { return false }
+    let enough = resize([T; least], &from, own.memory) else { return false }
     of = closed_up(ring = own, memory = enough)
     return true
   }
@@ -380,9 +378,7 @@ export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 512]))
-  let source = stack(arena.source)
-  source.keeps = false
-  source.stays_from = 64
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 64))
   let ring = stack(Rings.Ring(u32))
   reserve_ring(of = &ring, least = 16, from = &source)
   length(ring.memory) == 16
@@ -404,7 +400,7 @@ example {
 workload(head: u32 in 0..events, more: u32 in 1..=events) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; event_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let ring = stack(Rings.Ring(memory = memory, head = head, count = events))
   reserve_ring(of = &ring, least = events + more, from = &arena.source)
 }
@@ -439,14 +435,14 @@ fn move_up(to: &[T], from: [T]) where T in any where length(from) <= length(to) 
 /// Discards all elements and returns the whole allocation to its original source [from]. Discard all copies and views.
 /// The ring has zero capacity and can be used again. Releasing an empty allocation does nothing.
 export fn free_ring(of: &Rings.Ring(T), from: &Memory.Source) ends of where T in zeroed {
-  free_room(block = of.memory, from = &from)
+  free_block(block = of.memory, from = &from)
   of = Rings.Ring(memory = [])
 }
 
 workload(held: u32 in 0..=events) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; event_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let ring = stack(Rings.Ring(memory = memory, count = held))
   free_ring(of = &ring, from = &arena.source)
 }
@@ -462,7 +458,7 @@ export fn push_ring(to: &Rings.Ring(T), item: T, from: &Memory.Source) -> bool w
 workload(head: u32 in 0..events, held: u32 in 0..=events, item: u32) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; event_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let ring = stack(Rings.Ring(memory = memory, head = head, count = held))
   push_ring(to = &ring, item = item, from = &arena.source)
 }
@@ -479,7 +475,7 @@ property(head: u32 in 0..=7, count: u32 in 0..=7, least: u32 in 8..=20, is_forei
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 128]))
   let foreign: &[u32] = stack([u32; 7])
-  let own = room([u32; 7], &arena.source) else { return false }
+  let own = alloc([u32; 7], &arena.source) else { return false }
   let memory = if is_foreign then foreign else own
   for i in 0..7 { memory[i] = 10 + i else { return false } }
   let ring = stack(Rings.Ring(memory = memory, head = head, count = count))
@@ -527,7 +523,7 @@ example {
 property(head: u32 in 0..=65, count: u32 in 0..=65) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 66]))
-  let memory = room([u8; 65], &arena.source) else { return false }
+  let memory = alloc([u8; 65], &arena.source) else { return false }
   for i in 0..65 { memory[i] = i + 1 }
   let ring = stack(Rings.Ring(memory = memory, head = head, count = count))
   not reserve_ring(of = &ring, least = 67, from = &arena.source)
@@ -596,7 +592,7 @@ property(seed: u64, steps: u32 in 0..=200, bytes: u32 in 0..=4096) {
       }
     } else {
       // Interleave allocations to force relocation on some growth steps.
-      let _ = room([u8; 16], &arena.source)
+      let _ = alloc([u8; 16], &arena.source)
     }
     ring.count == came - left
     for k in 0..ring.count { (ring.get(k) else steps) == log[left + k] }
@@ -648,10 +644,13 @@ property(
 ) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))
-  let source = stack(arena.source)
-  source.keeps = is_kept
-  source.stays_from = if is_eighth then 1 else 0
-  let memory = room([u8; 8], &source) else { return false }
+  let source = stack(Shortages.source_of(
+    arena = &arena,
+    keeps = is_kept,
+    secret = 0,
+    stays_from = if is_eighth then 1 else 0,
+  ))
+  let memory = alloc([u8; 8], &source) else { return false }
   for i in 0..8 { memory[i] = 10 + i }
   let ring = stack(Rings.Ring(memory = memory, head = head, count = count))
   let part = if is_second then ring.used().second else ring.used().first
@@ -671,11 +670,10 @@ example {
   for way in 0..2u32 {
     let arena = stack(Arenas.Arena)
     arena.over(stack([u8; 32]))
-    let source = stack(arena.source)
     let ring = stack(Rings.Ring(u8))
     // The first block is taken as from a keeping source, without a copy, so that both ways start from 8 bytes in use.
-    push_all_ring(to = &ring, items = "abcdefgh", from = &source)
-    source.keeps = way == 0
+    push_all_ring(to = &ring, items = "abcdefgh", from = &arena.source)
+    let source = stack(Shortages.source_of(arena = &arena, keeps = way == 0, secret = 0, stays_from = 0))
     ring.drop_first(2)
     ring.push_all("i")
     not push_all_ring(to = &ring, items = "012345", from = &source)
@@ -688,17 +686,17 @@ example {
 workload(head: u32 in 0..events, held: u32 in 0..=events, n: u32 in 1..=batch) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
-  let memory = room([u32; events], &arena.source) else { return }
+  let memory = alloc([u32; events], &arena.source) else { return }
   let ring = stack(Rings.Ring(memory = memory, head = head, count = held))
   push_all_ring(to = &ring, items = stack([u32; batch])[0..n], from = &arena.source)
 }
 
 // Copy for [push_all_ring] before growing, as [push_copied] does for a list.
 fn push_ring_copied(to: &Rings.Ring(T), items: [T], least: u64, from: &Memory.Source) -> bool where T in zeroed {
-  let copied = room([T; length(items)], &from) else { return false }
+  let copied = alloc([T; length(items)], &from) else { return false }
   Views.copy_items(to = &copied, from = items)
   let fits = reserve_ring(of = &to, least = least, from = &from) and to.push_all(copied)
-  free_room(block = copied, from = &from)
+  free_block(block = copied, from = &from)
   return fits
 }
 
@@ -721,24 +719,24 @@ export fn reserve_index(of: &Indexes.Index, least: u64 in 0..=Indexes.most, from
   // A table without slots has nothing to copy, and old slots stay as they are where the source keeps them. Long ones
   // that grow where they lie leave no block behind.
   if length(before) == 0 or (from.keeps and (from.stays_from == 0 or size(before) < from.stays_from)) {
-    let block = room([u64; slots], &from) else { return false }
+    let block = alloc([u64; slots], &from) else { return false }
     if of.move_into_zeroed(block) { return true }
-    free_room(block = block, from = &from)
+    free_block(block = block, from = &from)
     return false
   }
   // Resizing can free the old slots before rehashing. Copy them first. Explicitly freeing the original would end
   // every view for the checker even with a source that retains storage.
-  let copied = room([u64; length(before)], &from) else { return false }
+  let copied = alloc([u64; length(before)], &from) else { return false }
   Views.copy_items(to = &copied, from = before)
   // A table needs a power of two of slots, which a length that a caller cut need not be. The new count is never below
   // the old one, or the checker would take the old view for ended also where the request fails.
-  let more = room([u64; max(slots, length(before), Bits.ceil_power_of_two(x = length(before)))], &from, before) else {
-    free_room(block = copied, from = &from)
+  let more = resize([u64; max(slots, length(before), Bits.ceil_power_of_two(x = length(before)))], &from, before) else {
+    free_block(block = copied, from = &from)
     return false
   }
   of.slots = copied
   if not of.move_into(more) { return false }
-  free_room(block = copied, from = &from)
+  free_block(block = copied, from = &from)
   return true
 }
 
@@ -747,8 +745,7 @@ export fn reserve_index(of: &Indexes.Index, least: u64 in 0..=Indexes.most, from
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
-  let source = stack(arena.source)
-  source.keeps = false
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
   let index = stack(Indexes.Index)
   reserve_index(of = &index, least = 1, from = &source)
   length(index.slots) == 16 and arena.in_use() == 128
@@ -760,10 +757,9 @@ example {
 
   let odd = stack(Arenas.Arena)
   odd.over(stack([u8; 1024]))
-  let other = stack(odd.source)
-  other.keeps = false
+  let other = stack(Shortages.source_of(arena = &odd, keeps = false, secret = 0, stays_from = 0))
   let cut = stack(Indexes.Index)
-  cut.slots = room([u64; 17], &other) else { return false }
+  cut.slots = alloc([u64; 17], &other) else { return false }
   reserve_index(of = &cut, least = 1, from = &other)
   length(cut.slots) == 32 and cut.capacity() == 24
 }
@@ -775,8 +771,7 @@ example {
     let arena = stack(Arenas.Arena)
     // Room for the first slots alone, or for them and the copy.
     arena.over(stack([u8; 400])[0..if way == 0 then 200 else 400])
-    let source = stack(arena.source)
-    source.keeps = false
+    let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
     let index = stack(Indexes.Index)
     reserve_index(of = &index, least = 1, from = &source)
     for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
@@ -793,8 +788,7 @@ example {
     let is_kept = way == 0
     let arena = stack(Arenas.Arena)
     arena.over(stack([u8; 1024]))
-    let source = stack(arena.source)
-    source.keeps = is_kept
+    let source = stack(Shortages.source_of(arena = &arena, keeps = is_kept, secret = 0, stays_from = 0))
     let index = stack(Indexes.Index)
     reserve_index(of = &index, least = 1, from = &source)
     for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
@@ -813,7 +807,7 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 2048]))
   let index = stack(Indexes.Index)
-  index.slots = room([u64; 100], &arena.source) else { return false }
+  index.slots = alloc([u64; 100], &arena.source) else { return false }
   index.count = 5
   not reserve_index(of = &index, least = 1, from = &arena.source)
   length(index.slots) == 100 and index.count == 5 and arena.in_use() == 800
@@ -837,7 +831,7 @@ workload grown(held: u32 in 1..=12) {
 
 /// Releases the index slots to [from], preserving the seed and resetting capacity and count to zero.
 export fn free_index(of: &Indexes.Index, from: &Memory.Source) ends of {
-  free_room(block = of.slots, from = &from)
+  free_block(block = of.slots, from = &from)
   of.slots = []
   of.count = 0
 }
@@ -926,7 +920,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let index = stack(Indexes.Index)
   var calls = 0
   find_or_insert(
@@ -937,7 +931,7 @@ example {
     },
     number = 0,
     same = (_) { true },
-    from = &arena.source,
+    from = &source,
   ) == 0
   calls == 1 and index.seed == 7
   index.find(hash = (seed) { hash(1u32, seed) }, same = (_) { true }) == 0
@@ -948,7 +942,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let index = stack(Indexes.Index)
   var calls: u32 = 0
   for key in 0..40u32 {
@@ -960,7 +954,7 @@ example {
       },
       number = key,
       same = (n) { n == key },
-      from = &arena.source,
+      from = &source,
     )
     added == key and calls == key + 1
   }
@@ -973,7 +967,7 @@ example {
     },
     number = 40,
     same = (n) { n == 0 },
-    from = &arena.source,
+    from = &source,
   )
   held == 0 and calls == 41
   for key in 0..40u32 { index.find(hash = (seed) { hash(key, seed) }, same = (n) { n == key }) == key }
@@ -1166,7 +1160,7 @@ fn put_grown(
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let map = stack(Maps.Map(u32, u32))
   var calls: u32 = 0
   for key in 0..40u32 {
@@ -1178,7 +1172,7 @@ example {
         wrap(calls += 1)
         hash(key, seed)
       },
-      from = &arena.source,
+      from = &source,
     )
     at == key and calls == key + 1
   }
@@ -1191,7 +1185,7 @@ example {
       wrap(calls += 1)
       hash(0u32, seed)
     },
-    from = &arena.source,
+    from = &source,
   )
   held == 0 and calls == 41
   for key in 0..40u32 { map.get(key) == key }
@@ -1202,9 +1196,7 @@ example {
 property(seed: u64, keys: u32 in 0..=200) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
-  let source = stack(arena.source)
-  source.keeps = false
-  source.secret = seed
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = seed, stays_from = 0))
   let map = stack(Maps.Map(u32, u32))
   let set = stack(Sets.Set(u32))
   for key in 0..keys {
@@ -1356,7 +1348,7 @@ fn add_grown(to: &Sets.Set(K), key: K, own: u64, from: &Memory.Source) -> bool? 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let set = stack(Sets.Set(u32))
   var calls: u32 = 0
   for key in 0..40u32 {
@@ -1367,7 +1359,7 @@ example {
         wrap(calls += 1)
         hash(key, seed)
       },
-      from = &arena.source,
+      from = &source,
     )
     added == true and calls == key + 1
   }
@@ -1379,7 +1371,7 @@ example {
       wrap(calls += 1)
       hash(0u32, seed)
     },
-    from = &arena.source,
+    from = &source,
   )
   held == false and calls == 41
   for key in 0..40u32 { set.contains(key) }
@@ -1451,7 +1443,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   whole.entries = Lists.List(memory = stack([Maps.Entry(u32, u32); 1024]))
   whole.index.slots = stack([u64; 1024])
   let index = stack(Indexes.Index)
-  arena.source.secret = seed
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = seed, stays_from = 0))
   let seen = stack([bool; 300])
   for i in 0..steps {
     let draw = SplitMix64.at(seed = seed, index = i)
@@ -1459,10 +1451,10 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
     let kind = draw % 16
     var fits = true
     if kind < 6 {
-      fits = put(into = &grown, key = key, value = i, from = &arena.source)
+      fits = put(into = &grown, key = key, value = i, from = &source)
       if fits { whole.put(key = key, value = i) }
     } else if kind < 10 {
-      fits = update(into = &grown, key = key, first = i, next = (was) { wrap(was * 3 + 1) }, from = &arena.source)
+      fits = update(into = &grown, key = key, first = i, next = (was) { wrap(was * 3 + 1) }, from = &source)
       if fits { whole.update(key = key, first = i, next = (was) { wrap(was * 3 + 1) }) }
     } else if kind < 13 {
       if i % 2 == 0 {
@@ -1472,7 +1464,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
       }
     } else if kind == 13 {
       let least = u32(draw >> 40) % 400
-      fits = reserve_index(of = &index, least = least, from = &arena.source)
+      fits = reserve_index(of = &index, least = least, from = &source)
       fits == (index.capacity() >= least)
     } else {
       fits = find_or_insert(
@@ -1480,7 +1472,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
         hash = (from) { hash(key, from) },
         number = key,
         same = (n) { n == key },
-        from = &arena.source,
+        from = &source,
       ) == key
       seen[key] = fits or seen[key]
     }

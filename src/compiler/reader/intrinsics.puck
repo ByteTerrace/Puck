@@ -1108,12 +1108,21 @@ positional fn begins_grant(c: &Writing.Writer, state: &Invoked) {
   let node = state.node
   let count = c.s.count(state.args)
   let type = argument(&c, &state, 0)
-  if (count != 2 and count != 3) or c.s.kind(type) != .ArrayType {
+  let own = Builtins.row(state.at)
+  if count != own.takes {
+    c.s.book.number = count
+    let need: [u8] = if own.takes == 2 then "2" else "3"
+    c.s.tell(.T018, node, "`{a}` needs {b} arguments but this call has {number}", c.s.word(node, 0), need)
+    // The first argument is a type, which reads as a value without one.
+    is_all(&state, c.broken())
+    return
+  }
+  if c.s.kind(type) != .ArrayType {
     c.s.tell(
       .T016,
       if type == nowhere then node else type,
-      "`room` needs an element type and a count\nhelp: Give both in brackets.\nplaceholder: [{}; 1]",
-      "",
+      "`{a}` needs an element type and a count\nhelp: Give both in brackets.\nplaceholder: [{}; 1]",
+      c.s.word(node, 0),
       "",
     )
     state.unread = true
@@ -1145,8 +1154,9 @@ positional fn ends_grant(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let from = argument(&c, &state, 1)
   let source = state.found[1] else Writing.Found()
   if not c.s.is_known(of) or many == nowhere or source.is == .broken { return c.broken() }
-  if not Rooms.is_source(&c, source, from) { return c.broken() }
-  if not Rooms.begins_as_zeros(&c, of, c.s.first(type)) { return c.broken() }
+  let name = c.s.word(node, 0)
+  if not Rooms.is_source(&c, source, from, name) { return c.broken() }
+  if not Rooms.begins_as_zeros(&c, of, c.s.first(type), name) { return c.broken() }
   let operands = stack(Lists.List(u32))
   d.room.push(&operands, source.value)
   d.room.push(&operands, many)
@@ -1164,15 +1174,15 @@ positional fn ends_grant(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     c.s.tell(
       .T032,
       node,
-      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { {c} }",
-      "",
+      "`{a}` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { {c} }",
+      c.s.word(node, 0),
       "",
     )
     return c.broken()
   }
   let _ = d.check(.counts, stack([many]), view, c.s.part(type, 1), c.fails)
   let maybe = Typing.optional(&c.s, view)
-  let at = d.work(Core.Step(op = .room, type = maybe, node = node), operands.used())
+  let at = d.work(Core.Step(op = .alloc, type = maybe, node = node), operands.used())
   // Where nobody takes it nobody asks whether it is there.
   if c.fails != nowhere { let _ = d.check(.given, stack([d.atom(at, 0)]), maybe, node, c.fails) }
   let address = d.atom(at, 1)

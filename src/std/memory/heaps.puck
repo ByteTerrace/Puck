@@ -1,14 +1,15 @@
-/// A heap allocates blocks that callers can free in any order. Its [Memory.Source] works with `room` and the growing
-/// lists and maps in [Growable]. For blocks with a common lifetime, use [Arenas] to free them together at lower cost.
+/// A heap allocates blocks that callers can free in any order. Its [Memory.Source] works with `alloc`, `resize` and the
+/// growing lists and maps in [Growable]. For blocks with a common lifetime, use [Arenas] to free them together at lower
+/// cost.
 ///
 ///     let heap = stack(Heaps.Heap)
 ///     Heaps.open(of = &heap, by = &system)
-///     let names = room([u64; count], &heap.source) else {
+///     let names = alloc([u64; count], &heap.source) else {
 ///       Heaps.close(of = &heap)
 ///       return false
 ///     }
 ///     ...
-///     Growable.free_room(block = names, from = &heap.source)
+///     Growable.free_block(block = names, from = &heap.source)
 ///     Heaps.close(of = &heap)
 ///
 /// Each core allocates from its own heap but can [free] or [resize] a block from any heap. The design follows Leijen,
@@ -150,7 +151,7 @@ struct Large {
 
 /// A heap manages one core's allocations. Keep it at a fixed address because [source] points back to it.
 export struct Heap {
-  /// Pass this [Memory.Source] to `room` to allocate or resize a view.
+  /// Pass this [Memory.Source] to `alloc` or `resize` to allocate or resize a view.
   source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
   /// Backing [Pages.System], or `null` when closed.
   by: ptr
@@ -169,7 +170,7 @@ export struct Heap {
   /// Cache-line padding separating owner-hot and atomic fields.
   before: [u64; cache_line / size(u64)]
   /// This counts all bytes committed to the heap, including metadata and unused space.
-  held: u64
+  committed: u64
   /// Lock-free stack of woken sleeping pages (linked via [Page.told]).
   woken: u64
   /// Cross-thread freed large blocks awaiting release via [Large.told]; only headers remain committed.
@@ -197,7 +198,7 @@ fn empty(of: &Heap) {
   of.full = null
   of.large = null
   of.idle = 0
-  of.held = 0
+  of.committed = 0
   of.woken = 0
   of.returned = 0
 }
@@ -294,9 +295,9 @@ fn push(onto: ptr, link: ptr) -> u64 {
   return seen
 }
 
-// Remote frees can also change [Heap.held], so both updates must be atomic.
-fn more(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).held), bytes) }
-fn less(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).held), wrap(0 - bytes)) }
+// Remote frees can also change [Heap.committed], so both updates must be atomic.
+fn more(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).committed), bytes) }
+fn less(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).committed), wrap(0 - bytes)) }
 
 // Appends [page] to the tail of its class ring so it accumulates frees before becoming the active head.
 fn join(of: &Heap, page: &Page) {
@@ -547,10 +548,27 @@ fn clear(at: ptr, count: u64) {
 
 // Zero the new block from byte offset [from] onward. The caller overwrites the prefix.
 fn give(of: &Heap, bytes: u64, from: u64) -> ptr {
+  return given(
+    of = &of,
+    bytes = bytes,
+    from = from,
+    fill = (h, class) { h.refill(class) },
+    large = (h, n) { h.give_large(n) },
+  )
+}
+
+fn given(
+  of: &Heap,
+  bytes: u64,
+  from: u64,
+  fill: fn(of: &Heap, class: u32 in 0..classes) -> bool,
+  large: fn(of: &Heap, bytes: u64) -> ptr,
+) -> ptr {
   let last = wrap(bytes - 1)
-  if last >= largest { return of.give_large(bytes) }
+  if last >= largest { return large(of = &of, bytes = bytes) }
+  if of.by == null { return null }
   let class = class_of(last = last)
-  if Page(of.first[class]).free == null and not of.refill(class) { return null }
+  if Page(of.first[class]).free == null and not fill(of = &of, class = class) { return null }
   let page = &Page(of.first[class])
   let block = page.free
   page.free = load(ptr, block)
@@ -585,33 +603,40 @@ fn give_large(of: &Heap, bytes: u64) -> ptr {
   return item + Pages.page
 }
 
-/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. A zero-byte request returns an aligned sentinel
+fn taken(of: &Heap, bytes: u64, slow: fn(of: &Heap, bytes: u64) -> ptr) -> ptr {
+  // Up to [short] bytes the class index is `last` / [aligned], so most requests finish here.
+  let last = wrap(bytes - 1)
+  if last < short {
+    let at = of.first[last / aligned]
+    if at != null {
+      let page = &Page(at)
+      let block = page.free
+      if block != null {
+        page.free = load(ptr, block)
+        wrap(page.used += 1)
+        for i in 0..last / aligned + 1 { store(u32x4, block + i * aligned, (0, 0, 0, 0)) }
+        return block
+      }
+    }
+  }
+  return slow(of = &of, bytes = bytes)
+}
+
+/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `alloc`. A zero-byte request returns an aligned sentinel
 /// even on a closed heap. Otherwise returns `null` if [of] is closed, [bytes] exceeds [Pages.most] - [Pages.step] or
 /// allocation fails.
 export fn take(of: &Heap, bytes: u64) -> ptr {
-  // Up to [short] bytes the class index is `last` / [aligned], so most requests finish here.
-  let last = bytes - 1
-  if last < short {
-    let page = &Page(of.first[last / aligned])
-    let block = page.free
-    if block != null {
-      page.free = load(ptr, block)
-      wrap(page.used += 1)
-      for i in 0..last / aligned + 1 { store(u32x4, block + i * aligned, (0, 0, 0, 0)) }
-      return block
-    }
-  }
-  return of.give(bytes = bytes, from = 0)
+  return taken(of = &of, bytes = bytes, slow = (h, n) { h.give(bytes = n, from = 0) })
 }
 
 /// Resizes the block at [at] from [had] to [bytes] bytes and returns its address. The block can come from any heap. An
 /// old size of zero requests a new block. A new size of zero frees the block and returns an aligned sentinel. Failure
 /// returns `null` and leaves the block intact. Shrinking within the same side of [largest] cannot fail.
 ///
-/// `room` uses this operation to resize views. The first min([had], [bytes]) bytes keep their values and any new bytes
-/// are zero. The block moves to [of] if it outgrows its capacity or crosses the [largest] threshold. Blocks larger than
-/// 16 bytes also move when the new size uses at most half the capacity, unless no smaller block is available. Otherwise
-/// the block stays put.
+/// `resize` uses this operation to resize views. The first min([had], [bytes]) bytes keep their values and any new
+/// bytes are zero. The block moves to [of] if it outgrows its capacity or crosses the [largest] threshold. Blocks
+/// larger than 16 bytes also move when the new size uses at most half the capacity, unless no smaller block is
+/// available. Otherwise the block stays put.
 export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   if bytes == 0 {
     if had != 0 { of.free(at = at, had = had) }
@@ -695,6 +720,7 @@ fn free_large(of: &Heap, at: ptr) {
 /// Releases empty segments and decommits free pages, including cached pages. Call before a core goes idle. With no
 /// outstanding blocks or concurrent frees, [of] retains no memory.
 export fn trim(of: &Heap) {
+  if of.by == null { return }
   of.hear()
   for class in 0..classes {
     var at = of.first[class]
@@ -754,4 +780,46 @@ export fn close(of: &Heap) ends of {
 }
 
 /// Returns committed bytes in [of], including live blocks, free space and metadata.
-export fn held(of: &Heap) -> u64 { return of.held }
+export fn held(of: &Heap) -> u64 { return of.committed }
+
+fn fake_slow(of: &Heap, bytes: u64) -> ptr {
+  return given(
+    of = &of,
+    bytes = bytes,
+    from = 0,
+    fill = (_, _) { false },
+    large = (_, k) { if k == 0 then ptr(aligned) else null },
+  )
+}
+
+// Zero bytes return the sentinel without taking a block from a populated class-0 page. A never-opened heap answers
+// just as a closed one does, and `held` is callable as a method.
+example {
+  let fresh = stack(Heap)
+  taken(of = &fresh, bytes = 0, slow = fake_slow) == ptr(aligned)
+  taken(of = &fresh, bytes = 1, slow = fake_slow) == null
+  taken(of = &fresh, bytes = short, slow = fake_slow) == null
+  taken(of = &fresh, bytes = short + 1, slow = fake_slow) == null
+  taken(of = &fresh, bytes = largest, slow = fake_slow) == null
+  taken(of = &fresh, bytes = largest + 1, slow = fake_slow) == null
+  fresh.held() == 0
+
+  let by = stack(Pages.System)
+  let heap = stack(Heap)
+  heap.open(by = &by)
+  let blocks = stack([u8; 64])
+  let p0 = address(blocks)
+  let p1 = p0 + aligned
+  store(ptr, p0, p1)
+  store(ptr, p1, null)
+  let page = stack(Page)
+  page.free = p0
+  heap.first[0] = address(page)
+  taken(of = &heap, bytes = 0, slow = fake_slow) == ptr(aligned) and page.used == 0 and page.free == p0
+  taken(of = &heap, bytes = 1, slow = fake_slow) == p0 and page.used == 1 and page.free == p1
+  heap.empty()
+  taken(of = &heap, bytes = 0, slow = fake_slow) == ptr(aligned)
+  taken(of = &heap, bytes = 1, slow = fake_slow) == null
+  taken(of = &heap, bytes = 256, slow = fake_slow) == null
+  heap.held() == 0
+}

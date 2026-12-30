@@ -48,6 +48,7 @@ export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8]) -> 
   // The number of an id and the parts of a population's are not written.
   if is.marks & (.id | .names) != .none { return Target() }
   if is.form == .record {
+    if not c.s.m.is_raw and Naming.is_source_type(&c, base.type) { return Target() }
     let run = c.s.run(name)
     let parts = c.s.parts(base.type)
     let nth = first_position(for one in parts where one.name == run) else { return Target() }

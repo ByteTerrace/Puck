@@ -307,9 +307,9 @@ fn store_body(c: &Connection, most: u64, w: &ContentStore.Writer) -> Outcome {
   return .got
 }
 
-/// Fetches the [channel] head from the server into [room], setting [head.rest] to the received slice. Sends
-/// If-None-Match with lowercase hex [known] when [known] is non-empty, and returns [Outcome.not_modified] on HTTP 304.
-export fn download_channel_head(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Outcome {
+/// Fetches the [channel] head from the server into [to], setting [head.rest] to the received slice. Sends If-None-Match
+/// with lowercase hex [known] when [known] is non-empty, and returns [Outcome.not_modified] on HTTP 304.
+export fn download_channel_head(channel: [u8], known: [u8], to: &[u8], head: &Texts.Cursor) -> Outcome {
   let line = stack(Texts.Writer(to = stack([u8; request_room])))
   line.write("GET /c/")
   line.write(channel)
@@ -317,9 +317,9 @@ export fn download_channel_head(channel: [u8], known: [u8], room: &[u8], head: &
   let c = stack(Connection)
   let outcome = c.request(w = &line, known = known)
   if outcome != .got { return outcome }
-  let body = c.read_body(&room)
+  let body = c.read_body(&to)
   Os.close_socket(s = c.socket)
-  if body == .got { head.rest = room[0..min(c.length, length(room))] }
+  if body == .got { head.rest = to[0..min(c.length, length(to))] }
   return body
 }
 

@@ -51,6 +51,8 @@ import Simplex
 import Skies
 import Cellular
 import Weights
+import Cels
+import Vectors
 
 const across = Rivers.across
 const last = across - 1
@@ -1409,7 +1411,7 @@ positional fn placed(at: float32x2, by: float32x2, is_land: bool, eye: float32x2
 // The eye between two ticks, but not on the long way across the map.
 positional fn eye_seen(next: fixed64x2, between: float32x2) -> float32x2 {
   let to: float32x2 = (float32(next.x), float32(next.y))
-  return if far(to - between) > 1 then to else between
+  return if Vectors.magnitude(v = to - between) > 1 then to else between
 }
 // Where the light comes from. The sun goes round in so many phases that all shadows are the hands of a clock, and turn back
 // with the time.
@@ -1419,9 +1421,7 @@ positional fn sunward(steps: u32) -> float32x2 {
 }
 // How far around the boat the floor below shows, in cells.
 positional fn opening(under: float32) -> float32 { return under * under * 84 }
-positional fn hue(low: float32x3, high: float32x3, t: float32) -> float32x3 {
-  return low + (high - low) * clamp(t, 0, 1)
-}
+
 // The colour that a direction has, all round the wheel.
 positional fn wheel(turns: float32) -> float32x3 {
   let x = fract(turns) * 6
@@ -1429,7 +1429,6 @@ positional fn wheel(turns: float32) -> float32x3 {
 }
 // An amount up to 65536 as 0 to 1, so that a sixteenth of it still gives a half.
 positional fn strength(much: float32) -> float32 { return pow(clamp(much / 65536, 0, 1), 0.25) }
-positional fn far(v: float32x2) -> float32 { return sqrt(v.x * v.x + v.y * v.y) }
 
 // A cell as the shaders have it. Only a pass can read the state, so the functions below get a block that does.
 struct Place { ground: i32 water: i32 was_ground: i32 was_water: i32 made: i32 }
@@ -1474,20 +1473,20 @@ positional fn land_colour(
   let layers = (high + strewn) * 17
   let layer = layers - fract(layers)
   let odd = fract(layer * 0.5) * 2
-  let low = hue((0.93, 0.85, 0.66), (0.83, 0.66, 0.36), high * 9)
-  let mid = hue(low, (0.74, 0.43, 0.29), (high - 0.16) * 5)
-  let top = hue(mid, (0.95, 0.88, 0.76), (high - 0.5) * 6)
+  let low = Cels.mix((0.93, 0.85, 0.66), (0.83, 0.66, 0.36), high * 9)
+  let mid = Cels.mix(low, (0.74, 0.43, 0.29), (high - 0.16) * 5)
+  let top = Cels.mix(mid, (0.95, 0.88, 0.76), (high - 0.5) * 6)
   let layered = top * (1 - 0.07 * odd)
   let steep = clamp(abs(light - 1) * 1.6, 0, 1)
-  let lined = hue(layered, (0.3, 0.17, 0.2), if fract(layers) < 0.09 then steep * 0.8 else 0)
-  let raw_soil = hue(lined, (0.55, 0.27, 0.2), abs(it.moved) * 6)
+  let lined = Cels.mix(layered, (0.3, 0.17, 0.2), if fract(layers) < 0.09 then steep * 0.8 else 0)
+  let raw_soil = Cels.mix(lined, (0.55, 0.27, 0.2), abs(it.moved) * 6)
   let shade = clamp((1.02 - light) * 2.6, 0, 1)
-  let dry = hue(raw_soil * (1.02, 1, 0.97), raw_soil * (0.6, 0.5, 0.74), shade)
+  let dry = Cels.mix(raw_soil * (1.02, 1, 0.97), raw_soil * (0.6, 0.5, 0.74), shade)
   let depth = it.surface - high
-  let lake = hue((0.36, 0.63, 0.6), (0.05, 0.27, 0.33), pow(clamp(depth * 5, 0, 1), 0.6))
-  let shore = hue((0.97, 0.94, 0.84), lake, depth * 40 - 0.5)
-  let brook = hue(dry, (0.16, 0.46, 0.5), (strength(it.water) - 0.16) * 5)
-  return hue(brook, shore, depth * 90)
+  let lake = Cels.mix((0.36, 0.63, 0.6), (0.05, 0.27, 0.33), pow(clamp(depth * 5, 0, 1), 0.6))
+  let shore = Cels.mix((0.97, 0.94, 0.84), lake, depth * 40 - 0.5)
+  let brook = Cels.mix(dry, (0.16, 0.46, 0.5), (strength(it.water) - 0.16) * 5)
+  return Cels.mix(brook, shore, depth * 90)
 }
 
 // The floor below: the same land out of blocks of wood, in the light of one lamp. A [ring] of light goes through it each
@@ -1512,7 +1511,7 @@ positional fn toys(
       else if paint == 2 then (0.3, 0.62, 0.36)
       else (0.95, 0.9, 0.8)
   let edge = max(abs(u), abs(v))
-  let stud = far((u, v))
+  let stud = Vectors.magnitude(v = (u, v))
   let lit: float32 = if u < v then 0.07 else -0.07
   let block: float32x3 = if edge > 0.465 then wood * 0.8
       else if edge > 0.37 then wood * (1 + lit * 2)
@@ -1520,13 +1519,13 @@ positional fn toys(
       else if stud < 0.27 then wood * (0.86 + lit)
       else wood
   let is_shaded = (beside.ground >> 13) > step
-  let wet = if it.water > 100 and it.water <= 1500 then hue(block, (0.2, 0.55, 0.85), 0.6) else block
+  let wet = if it.water > 100 and it.water <= 1500 then Cels.mix(block, (0.2, 0.55, 0.85), 0.6) else block
   let lamp: float32 = clamp(1.15 - from_lamp / 62, 0.16, 1) * (if is_shaded then 0.72 else 1)
   let glow = clamp(1 - abs(from_lamp - ring) / 3.5, 0, 1)
   // Where it was not the same, the dark at the rim of the lamp is red.
   let red: float32x3 = (0.75, 0.05, 0.04)
-  let lit_floor = if is_torn then hue(wet * lamp, red, (1 - min(1, lamp)) * 0.85) else wet * lamp
-  return hue(lit_floor, if is_torn then red else (1, 0.96, 0.8), glow * 0.75)
+  let lit_floor = if is_torn then Cels.mix(wet * lamp, red, (1 - min(1, lamp)) * 0.85) else wet * lamp
+  return Cels.mix(lit_floor, if is_torn then red else (1, 0.96, 0.8), glow * 0.75)
 }
 
 // The map as a view shows it. The card's step is another one where [is_off], and [is_row] is the row that the tick made
@@ -1542,7 +1541,7 @@ fn seen(
   let (x, y) = (Lattices.whole(at.x) & last, Lattices.whole(at.y) & last)
   let it = of(x = x, y = y)
   let grey = float32x3(clamp(float32(it.ground) / 90000 + 0.35, 0.05, 0.8))
-  if look == .water { return hue(grey * 0.4, (0.2, 0.75, 1), strength(float32(it.water))) }
+  if look == .water { return Cels.mix(grey * 0.4, (0.2, 0.75, 1), strength(float32(it.water))) }
   if look == .flow or look == .slope {
     let west = of(x = (x + last) & last, y = y)
     let east = of(x = (x + 1) & last, y = y)
@@ -1550,21 +1549,21 @@ fn seen(
     let north = of(x = x, y = (y + 1) & last)
     if look == .slope {
       let up: float32x2 = (float32(wrap(east.ground - west.ground)), float32(wrap(north.ground - south.ground)))
-      return hue((0.05, 0.06, 0.1), (1, 0.8, 0.3), far(up) / 16000)
+      return Cels.mix((0.05, 0.06, 0.1), (1, 0.8, 0.3), Vectors.magnitude(v = up) / 16000)
     }
     let way: float32x2 = (
       float32(wrap(went(it, east) - went(it, west))),
       float32(wrap(went(it, north) - went(it, south)))
     )
-    return hue(grey * 0.25, wheel(angle_turns(way)), strength(far(way)) * 2.5)
+    return Cels.mix(grey * 0.25, wheel(angle_turns(way)), strength(Vectors.magnitude(v = way)) * 2.5)
   }
   if look == .soil {
     let moved = float32(wrap(it.ground - it.made))
-    return hue(grey * 0.5, if moved < 0 then (1, 0.2, 0.1) else (0.2, 0.4, 1), strength(abs(moved)) * 1.5)
+    return Cels.mix(grey * 0.5, if moved < 0 then (1, 0.2, 0.1) else (0.2, 0.4, 1), strength(abs(moved)) * 1.5)
   }
   if look == .changed {
     let more = float32(wrap(it.water - it.was_water))
-    return hue(grey * 0.3, if more < 0 then (1, 0.25, 0.1) else (0.2, 0.5, 1), strength(abs(more)) * 3)
+    return Cels.mix(grey * 0.3, if more < 0 then (1, 0.25, 0.1) else (0.2, 0.5, 1), strength(abs(more)) * 3)
   }
   if look == .card {
     if is_off { return (1, 0.05, 0.05) }
@@ -1574,7 +1573,7 @@ fn seen(
   if look == .grid {
     let edge = max(Lattices.part(at.x), Lattices.part(at.y))
     let light: float32 = if edge > 0.88 then 0.55 else 1
-    return hue(grey, (0.15, 0.45, 0.8), strength(float32(it.water)) * 1.4) * light
+    return Cels.mix(grey, (0.15, 0.45, 0.8), strength(float32(it.water)) * 1.4) * light
   }
   return sample(on, (u32(look) - 8) & 7, at / 16)
 }
@@ -1594,21 +1593,21 @@ positional fn sample(on: Lattices.Lattice, nth: u32, at: float32x2) -> float32x3
   if nth == 2 { return grey * (Simplex.value(on = on, cell = (0, 0), at = at) * 0.5 + 0.5) }
   if nth == 3 {
     let cell = Cellular.nearest(on = on, cell = (0, 0), at = at)
-    return hue((0.2, 0.15, 0.1), (0.9, 0.8, 0.6), 1 - cell.x) * (0.6 + cell.z * 0.5)
+    return Cels.mix((0.2, 0.15, 0.1), (0.9, 0.8, 0.6), 1 - cell.x) * (0.6 + cell.z * 0.5)
   }
   if nth == 4 {
     let far = Cellular.border(on = on, cell = (0, 0), at = at)
-    return hue((0.95, 0.35, 0.08), (0.12, 0.1, 0.1), far * 12)
+    return Cels.mix((0.95, 0.35, 0.08), (0.12, 0.1, 0.1), far * 12)
   }
   if nth == 5 {
     let crest = Probes.value(on, 5, at)
-    return hue((0.1, 0.1, 0.16), (0.9, 0.95, 1), crest * crest)
+    return Cels.mix((0.1, 0.1, 0.16), (0.9, 0.95, 1), crest * crest)
   }
   if nth == 6 {
     let cloud = Probes.value(on, 6, at)
-    return hue((0.2, 0.4, 0.75), (1, 1, 1), cloud * 2.2 - 0.1)
+    return Cels.mix((0.2, 0.4, 0.75), (1, 1, 1), cloud * 2.2 - 0.1)
   }
-  return hue((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Probes.value(on, 7, at))
+  return Cels.mix((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Probes.value(on, 7, at))
 }
 
 // The corner [i] of two triangles, (0, 1, 2) and (2, 1, 3), that make a square.
@@ -1629,7 +1628,7 @@ pass map: graphics(screen, clear = (0.05, 0.05, 0.06, 1)) {
     return ((corner, 0, 1), on, nearest(eye, ship) + eye + (across, across))
   }
   fragment(at: float32x2, boat: float32x2) -> color0 {
-    let off = far(at - boat)
+    let off = Vectors.magnitude(v = at - boat)
     let ragged = off + Perlin.value(on = Lattices.Lattice(seed = 3), cell = (0, 0), at = at / 4) * 2.5
     let open = opening(float32(shown(under)))
     if ragged < open {
@@ -1775,7 +1774,7 @@ pass woods: graphics(screen) {
     if u32(nth) >= latest(tree_count) or latest(view) != .land { return ((2, 2, 0, 1), (0, 0, 0)) }
     let at: float32x2 = (float32(tree.at.x), float32(tree.at.y))
     let ship: float32x2 = (float32(latest(boat.at.x)), float32(latest(boat.at.y)))
-    let is_toy = far(nearest(ship, at)) < opening(float32(shown(under)))
+    let is_toy = Vectors.magnitude(v = nearest(ship, at)) < opening(float32(shown(under)))
     let size = float32(tree.size) * 1.5
     let eye: float32x2 = eye_seen(latest(eye), shown(eye))
     if is_shadow {
@@ -1848,10 +1847,10 @@ pass afloat: graphics(screen) {
     let place = latest(boat.at)
     let next: float32x2 = (float32(place.x), float32(place.y))
     let smooth = shown(boat.at)
-    let at = if far(next - smooth) > 1 then next else smooth
+    let at = if Vectors.magnitude(v = next - smooth) > 1 then next else smooth
     let to = latest(boat.heading)
     let long: float32x2 = (float32(to.x) + 0.0001, float32(to.y))
-    let ahead = long / far(long)
+    let ahead = long / Vectors.magnitude(v = long)
     let aside: float32x2 = (-ahead.y, ahead.x)
     let is_dry = latest(water[cell_of(place.y)][cell_of(place.x)]) < draught
     if part < 0 {
@@ -1869,7 +1868,7 @@ pass afloat: graphics(screen) {
     if part < 2 {
       if is_dry { return (nowhere, (0, 0, 0)) }
       let way = latest(boat.way)
-      let fast = far((float32(way.x), float32(way.y)))
+      let fast = Vectors.magnitude(v = (float32(way.x), float32(way.y)))
       let side: float32 = if part == 0 then 1 else -1
       let behind = 2.1 + fast * 38
       let wide: float32 = 0.65 + fast * 9
@@ -1917,20 +1916,22 @@ pass sky_seen: graphics(screen, blend = over) {
   }
   fragment(at: float32x2, much: float32, middle: float32x2, boat: float32x2) -> color0 {
     let wide = 5 + 5 * much
-    if far(at - boat) < opening(float32(shown(under))) {
+    if Vectors.magnitude(v = at - boat) < opening(float32(shown(under))) {
       // In the box a cloud is of bricks too, on the same studs as the land.
       let on = middle + at + (across, across)
       let (u, v) = (fract(on.x) - 0.5, fract(on.y) - 0.5)
-      let off = far(at - (u, v)) / wide
+      let off = Vectors.magnitude(v = at - (u, v)) / wide
       let bumps = Perlin.value(on = Lattices.Lattice(seed = 5), cell = (0, 0), at = (at - (u, v)) / 4 + much * 40)
       if off > 0.62 + bumps * 0.4 { return (0, 0, 0, 0) }
-      let light: float32 = if max(abs(u), abs(v)) > 0.45 then 0.72 else if far((u, v)) < 0.24 then 1 else 0.93
+      let light: float32 = if max(abs(u), abs(v)) > 0.45 then 0.72
+          else if Vectors.magnitude(v = (u, v)) < 0.24 then 1
+          else 0.93
       let thick = 0.35 + 0.55 * much
       return (light * thick, 0.98 * light * thick, 0.94 * light * thick, thick)
     }
     let round = at / wide
     let puff = Perlin.value(on = Lattices.Lattice(seed = 5), cell = (0, 0), at = round * 3 + much * 40)
-    let alpha = clamp((1 - far(round)) * (1.5 + puff * 2), 0, 1) * (much * 0.75 + 0.05)
+    let alpha = clamp((1 - Vectors.magnitude(v = round)) * (1.5 + puff * 2), 0, 1) * (much * 0.75 + 0.05)
     return (0.99 * alpha, 0.95 * alpha, 0.88 * alpha, alpha)
   }
   draw 6, instances = most_clouds

@@ -1,0 +1,36 @@
+// What a loop takes after it freed the last one is new each time.
+module Later
+import Growable
+import Lists
+import Memory
+struct Box { l: Lists.List(u8) s: Memory.Source }
+fn refill(b: &Box, n: u32) {
+  for _ in 0..n {
+    Growable.free(of = &b.l, from = &b.s)
+    for _ in 0..n { let _ = Growable.push(to = &b.l, item = 0, from = &b.s) }
+  }
+}
+
+// A block that a call may move is read again from where it is kept.
+module Move
+import Heaps
+struct Box { v: &[u8] }
+fn append(b: &Box, h: &Heaps.Heap, want: fn() -> bool) {
+  if not want() { return }
+  b.v = resize([u8; 4], &h.source, b.v) else { return }
+}
+fn read(h: &Heaps.Heap, flag: bool) -> u8 {
+  let b = stack(Box)
+  b.v = alloc([u8; 1], &h.source) else { return 0 }
+  append(b = &b, h = &h, want = () { flag })
+  return b.v[0] else 0
+}
+
+// A source that keeps what it moves leaves the old view good.
+raw module Retained
+import Memory
+struct Pool { s: Memory.Source = Memory.Source(take = null, resize = null, of = null, keeps = true) }
+fn read(p: &Pool, v: &[u8]) -> u8 {
+  let _ = resize([u8; length(v)], &p.s, v) else { return 0 }
+  return v[0] else 0
+}

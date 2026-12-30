@@ -33,4 +33,4 @@ fn g(d: &Desk, n: u32) -> u8 {
   if cleared(d = &d, n = n) { return 0 }
   return d.text[0] else 0  // says E019
 }
-fn fill(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }
+fn fill(d: &Desk) { d.text = alloc([u8; 4], &d.arena.source) else { return } }

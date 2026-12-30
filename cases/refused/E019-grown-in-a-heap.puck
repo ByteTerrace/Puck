@@ -41,7 +41,7 @@ fn b5(d: &D) -> u32 {
   return one.value
 }
 fn b6(d: &D) -> u32 {
-  let block = room([u32; 8], &d.heap.source) else { return 0 }
-  Growable.free_room(block = block, from = &d.heap.source)
+  let block = alloc([u32; 8], &d.heap.source) else { return 0 }
+  Growable.free_block(block = block, from = &d.heap.source)
   return block[0]  // says E019
 }

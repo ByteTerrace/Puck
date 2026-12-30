@@ -15,7 +15,7 @@ positional fn with(s: &Session, at: u32, text: [u8]) {
   let _ = s.all.set(index = at, item = was)
 }
 export positional fn put_back(s: &Session, b: &Arenas.Arena) -> u8 {
-  let new = room([u8; 4], &b.source) else { return 0 }
+  let new = alloc([u8; 4], &b.source) else { return 0 }
   with(&s, 0, new)
   b.reset(0)
   let one = s.all.get(0) else Source()

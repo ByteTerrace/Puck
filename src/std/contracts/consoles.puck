@@ -300,7 +300,7 @@ export struct Desk {
   operations: [Operation; operations_most]
   rooms: [Room; operations_most]
   lines: [Line; lines_most]
-  room: [u8; told_most]        /// Where the node puts a value together. Its thread that ticks has no such stack.
+  scratch: [u8; told_most]     /// Where the node puts a value together. Its thread that ticks has no such stack.
 }
 
 /// Whether [stage] is that of an operation that is not over yet.

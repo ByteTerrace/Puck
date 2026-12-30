@@ -6,6 +6,7 @@
 module Sha256
 import Cpu
 import Primes
+import Sha256Words
 import Views
 
 /// Bytes of a digest.
@@ -71,7 +72,7 @@ fn compress_software(words: &[secret_as(B, u32); state_words], data: [B]) -> [B]
     // chain of the rounds. The last block of rounds finds its words made.
     for i in 0..rounds - block_words {
       let t = i + block_words
-      w[t] = wrap(w[t - 16] + stretched_early(w[t - 15]) + w[t - 7] + stretched_late(w[t - 2]))
+      w[t] = wrap(w[t - 16] + Sha256Words.stretched_early(w[t - 15]) + w[t - 7] + Sha256Words.stretched_late(w[t - 2]))
       s = s.round(root = k[i], word = w[i])
     }
     for i in rounds - block_words..rounds { s = s.round(root = k[i], word = w[i]) }
@@ -88,13 +89,6 @@ fn compress_software(words: &[secret_as(B, u32); state_words], data: [B]) -> [B]
   return rest
 }
 
-// The four functions of FIPS 180-4, 4.1.2, that mix the bits of a word, which it writes as Σ0, Σ1, σ0 and σ1. The
-// distances are the standard's choice and follow from nothing.
-positional fn mixed_a(x: W) -> W where W in u32, secret u32 { return rotr(x, 2) ^ rotr(x, 13) ^ rotr(x, 22) }
-positional fn mixed_e(x: W) -> W where W in u32, secret u32 { return rotr(x, 6) ^ rotr(x, 11) ^ rotr(x, 25) }
-positional fn stretched_early(x: W) -> W where W in u32, secret u32 { return rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3) }
-positional fn stretched_late(x: W) -> W where W in u32, secret u32 { return rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10) }
-
 // The eight working words of a block (FIPS 180-4, 6.2.2), which are secrets where the bytes of the message are.
 struct Working {
   a: secret_as(B, u32)
@@ -110,8 +104,8 @@ struct Working {
 // One round under constant [root] and schedule word [word] (FIPS 180-4, 6.2.2, step 3). Maj takes four operations as
 // ((a ^ b) & c) ^ (a & b).
 fn round(s: Working(B), root: u32, word: secret_as(B, u32)) -> Working(B) where B in u8, secret u8 {
-  let t1 = wrap(s.h + mixed_e(s.e) + ((s.e & s.f) ^ (~s.e & s.g)) + root + word)
-  let t2 = wrap(mixed_a(s.a) + (((s.a ^ s.b) & s.c) ^ (s.a & s.b)))
+  let t1 = wrap(s.h + Sha256Words.mixed_e(s.e) + ((s.e & s.f) ^ (~s.e & s.g)) + root + word)
+  let t2 = wrap(Sha256Words.mixed_a(s.a) + (((s.a ^ s.b) & s.c) ^ (s.a & s.b)))
   return Working(a = wrap(t1 + t2), b = s.a, c = s.b, d = s.c, e = wrap(s.d + t1), f = s.e, g = s.f, h = s.g)
 }
 

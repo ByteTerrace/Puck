@@ -7,7 +7,7 @@ struct Pair { x: [u8] y: [u8] }
 struct Desk { a: Arenas.Arena b: Arenas.Arena p: Pair all: &[Pair] }
 
 fn took(of: &Arenas.Arena, n: u8) -> [u8] {
-  let own = room([u8; 4], &of.source) else { return "" }
+  let own = alloc([u8; 4], &of.source) else { return "" }
   own[0] = n
   return own
 }
@@ -118,7 +118,7 @@ export fn a_view_beside_it(d: &Desk) -> u8 {
   return v[0] else 0  // says E019 "memory released by `d.b.reset(0)`"
 }
 export fn a_row_beside_it(d: &Desk) -> u8 {
-  let all = room([Pair; 2], &d.a.source) else { return 0 }
+  let all = alloc([Pair; 2], &d.a.source) else { return 0 }
   all[0] = Pair(x = "", y = "")
   d.all = all
   let one = &all[0] else { return 0 }

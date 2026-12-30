@@ -5,7 +5,7 @@ import Growable
 import Heaps
 
 fn shorter(kept: &Heaps.Heap) -> u32 {
-  let block = room([u32; 9], &kept.source) else { return 1000 }
-  let few = Growable.shrink_room(block = block, count = 2, from = &kept.source)
+  let block = alloc([u32; 9], &kept.source) else { return 1000 }
+  let few = Growable.shrink_block(block = block, count = 2, from = &kept.source)
   return few[0] else 7
 }

@@ -217,7 +217,7 @@ positional fn settle(t: &Tree, r: &Json.Reader, at: u32, names: &Lists.List(u64)
   var gone: u32 = 0
   Json.each_twice(
     all = words,
-    room = room,
+    scratch = room,
     is_before = (a, b) { Json.is_plain_before(name_of(&t, a), name_of(&t, b)) },
     twice = (a, b) {
       first = min(first, b)

@@ -278,8 +278,8 @@ example {
 }
 
 /// Runs the functions that the questions of a validated [input] ask for, one after another in their order
-/// (`spec/input.md` §5). [room] holds one question at a time.
-export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
+/// (`spec/input.md` §5). [scratch] holds one question at a time.
+export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], scratch: &[u8]) {
   if length(p.answers) == 0 { return }
   let r = stack(Readers.Reader)
   open_lists(r = &r, input = input)
@@ -296,7 +296,7 @@ export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
       number = number,
       brings = brings,
       question = question,
-      room = room,
+      scratch = scratch,
       state = arena,
     )
   }

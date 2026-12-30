@@ -17,6 +17,7 @@ import Indexes
 import Lists
 import Memory
 import MulCrc
+import Shortages
 import Tables
 import Views
 
@@ -221,13 +222,13 @@ export positional fn intern_copy(into: &Interner, text: [u8], from: &Memory.Sour
     forget(from = &into, text = text, number = found)
     return none
   }
-  let own = room([u8; length(text)], &from) else {
+  let own = alloc([u8; length(text)], &from) else {
     forget(from = &into, text = text, number = found)
     return none
   }
   Views.copy_items(to = &own, from = text)
   if not Growable.push(to = &into.texts, item = own, from = &from) {
-    Growable.free_room(block = own, from = &from)
+    Growable.free_block(block = own, from = &from)
     forget(from = &into, text = text, number = found)
     return none
   }
@@ -279,7 +280,7 @@ example {
   length(names.texts.memory) == 8
   // Leave room for the copy but not for a longer list.
   let filler: u64 = sat(976 - arena.in_use())
-  let _ = room([u8; filler], &arena.source)
+  let _ = alloc([u8; filler], &arena.source)
   arena.in_use() == 976
   names.intern_copy("depth", &arena.source) == none
   arena.in_use() == 976
@@ -399,16 +400,16 @@ export fn free(of: &Interner, from: &Memory.Source) ends of {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  arena.source.secret = 7
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
   let names = stack(Interner)
-  let width = names.intern("width", &arena.source) else { return false }
-  names.intern("height", &arena.source) == name_of(at = 1)
-  names.free(from = &arena.source)
+  let width = names.intern("width", &source) else { return false }
+  names.intern("height", &source) == name_of(at = 1)
+  names.free(from = &source)
   names.is_empty() and names.count() == 0 and names.index.count == 0
   length(names.texts.memory) == 0 and length(names.index.slots) == 0
   arena.in_use() == 0 and names.index.seed == 7
   names.find("width") == none
-  names.intern("depth", &arena.source) == width and names.text(width) == "depth" and names.index.seed == 7
+  names.intern("depth", &source) == width and names.text(width) == "depth" and names.index.seed == 7
 }
 
 // Compare against a row of texts searched from the front. Copies come from a buffer that is written over afterwards.

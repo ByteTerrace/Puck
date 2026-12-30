@@ -2,7 +2,7 @@
 module MayBeLeftInALoop
 import Arenas
 fn some(a: &Arenas.Arena, n: u32) -> [u32] {
-  let v = room([u32; 2], &a.source) else { return [] }
+  let v = alloc([u32; 2], &a.source) else { return [] }
   v[0] = n
   return v
 }

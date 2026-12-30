@@ -28,6 +28,7 @@ import Arenas
 import Growable
 import Lists
 import Memory
+import Shortages
 import Spans
 import SplitMix64
 import Views
@@ -109,7 +110,7 @@ workload(seed: u64, count: u32 in 1..=sampled, at: u32 in 0..sampled) {
 /// `0..count` are ignored. Counts above [most_vertices] fail. [from] supplies 8 bytes per vertex and 4 per edge that is
 /// not ignored. Both stay with the graph, and a failed call releases any allocation it made.
 export fn build(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> bool {
-  let ways = room([Spans.Span; count], &from) else { return false }
+  let ways = alloc([Spans.Span; count], &from) else { return false }
   // No count and no sum of them passes `length(edges)`, which is below 2^29 since a view has at most [Views.most]
   // bytes. A count in memory keeps no range, so the checker asks for these `else`s, which are never taken.
   for edge in edges {
@@ -123,8 +124,8 @@ export fn build(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> 
     ways[k] = Spans.Span(at = next)
     next = next + held else { break }
   }
-  let ends = room([u32; next], &from) else {
-    Growable.free_room(block = ways, from = &from)
+  let ends = alloc([u32; next], &from) else {
+    Growable.free_block(block = ways, from = &from)
     return false
   }
   for edge in edges {
@@ -170,7 +171,7 @@ export fn reverse(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
   for k in 0..count { all = all + length(of.outgoing(k)) }
   // With no more than these, no count below and no sum of counts can pass the end of its type.
   if all > Views.most / size(u32) { return false }
-  let ways = room([Spans.Span; count], &from) else { return false }
+  let ways = alloc([Spans.Span; count], &from) else { return false }
   for k in 0..count {
     for end in of.outgoing(k) {
       let way = &ways[end] else { continue }
@@ -183,8 +184,8 @@ export fn reverse(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
     ways[k] = Spans.Span(at = next)
     next = next + held else { break }
   }
-  let ends = room([u32; next], &from) else {
-    Growable.free_room(block = ways, from = &from)
+  let ends = alloc([u32; next], &from) else {
+    Growable.free_block(block = ways, from = &from)
     return false
   }
   for k in 0..count {
@@ -244,7 +245,7 @@ workload(seed: u64, count: u32 in 1..=sampled) {
 /// the scratch view size limit, so the call returns `false` without changes.
 export fn mark_reachable(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
   if not any(for one in marks { one }) { return true }
-  let places = room([u32; length(marks)], &from) else { return false }
+  let places = alloc([u32; length(marks)], &from) else { return false }
   let open = stack(Lists.List(memory = places))
   // Mark before pushing so each vertex needs at most one worklist slot.
   for k in 0..length(marks) { if marks[k] { let _ = open.push(k) } }
@@ -257,7 +258,7 @@ export fn mark_reachable(of: &Graph, marks: &[bool], from: &Memory.Source) -> bo
       let _ = open.push(end)
     }
   }
-  Growable.free_room(block = places, from = &from)
+  Growable.free_block(block = places, from = &from)
   return true
 }
 
@@ -309,12 +310,12 @@ export fn shortest_path(of: &Graph, start: u32, goal: u32, from: &Memory.Source)
   // The queue of the search, then the result. An arena starts the next block on a multiple of 16 bytes, so the queue
   // is rounded up to one: that costs nothing more, and lets both blocks go back where no path is found.
   let spare = 3 - u64(n) % 4
-  let block = room([u32 in 0..most_vertices; u64(n) + 1 + spare], &from) else { return none }
+  let block = alloc([u32 in 0..most_vertices; u64(n) + 1 + spare], &from) else { return none }
   let places = block[0..u64(n) + 1]
   // Predecessor indices plus one, so zero means unseen. Leave [start] unseen initially to detect cycles. It alone can
   // enter the queue twice. Release this block after the search on every return path.
-  let before = room([u32 in 0..=most_vertices; n], &from) else {
-    Growable.free_room(block = block, from = &from)
+  let before = alloc([u32 in 0..=most_vertices; n], &from) else {
+    Growable.free_block(block = block, from = &from)
     return none
   }
   places[0] = start
@@ -331,8 +332,8 @@ export fn shortest_path(of: &Graph, start: u32, goal: u32, from: &Memory.Source)
     }
   }
   if before[goal] == 0 {
-    Growable.free_room(block = before, from = &from)
-    Growable.free_room(block = block, from = &from)
+    Growable.free_block(block = before, from = &from)
+    Growable.free_block(block = block, from = &from)
     return []
   }
   // Reuse the queue for the result. Following predecessors backward fills a suffix in forward path order.
@@ -345,7 +346,7 @@ export fn shortest_path(of: &Graph, start: u32, goal: u32, from: &Memory.Source)
     places[first] = at else { break }
     if at == start { break }
   }
-  Growable.free_room(block = before, from = &from)
+  Growable.free_block(block = before, from = &from)
   return places[first..]
 }
 
@@ -391,11 +392,11 @@ export fn postorder(of: &Graph, from: &Memory.Source) -> [u32]? {
   if n == 0 { return [] }
   // Finished vertices grow from the front and the active path from the back. The two sets are disjoint, so one slot
   // per vertex suffices.
-  let places = room([u32; n], &from) else { return none }
+  let places = alloc([u32; n], &from) else { return none }
   // Store the number of examined edges plus one, reserving zero for unvisited vertices. Release this block
   // after the search on every return path.
-  let looked = room([u32; n], &from) else {
-    Growable.free_room(block = places, from = &from)
+  let looked = alloc([u32; n], &from) else {
+    Growable.free_block(block = places, from = &from)
     return none
   }
   var is_whole = true
@@ -452,9 +453,9 @@ export fn postorder(of: &Graph, from: &Memory.Source) -> [u32]? {
     }
     if not is_whole { break }
   }
-  Growable.free_room(block = looked, from = &from)
+  Growable.free_block(block = looked, from = &from)
   if is_whole { return places }
-  Growable.free_room(block = places, from = &from)
+  Growable.free_block(block = places, from = &from)
   return none
 }
 
@@ -582,9 +583,9 @@ export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
   let n: u32 = length(of.ways) else { return none }
   if length(numbers) < n { return none }
   if n == 0 { return 0 }
-  let nodes = room([Node; n], &from) else { return none }
+  let nodes = alloc([Node; n], &from) else { return none }
   let found: u32? = label(of = &of, numbers = numbers, nodes = nodes)
-  Growable.free_room(block = nodes, from = &from)
+  Growable.free_block(block = nodes, from = &from)
   return found
 }
 
@@ -731,9 +732,9 @@ export fn topological_order(of: &Graph, to: &[u32], from: &Memory.Source) -> boo
   let n: u32 = length(of.ways) else { return none }
   if length(to) < n { return none }
   if n == 0 { return true }
-  let into = room([u32; n], &from) else { return none }
+  let into = alloc([u32; n], &from) else { return none }
   let found: bool? = line_up(of = &of, queue = to[0..n], into = into)
-  Growable.free_room(block = into, from = &from)
+  Growable.free_block(block = into, from = &from)
   return found
 }
 
@@ -797,7 +798,7 @@ export fn distances(of: &Graph, starts: [u32], to: &[u32 in 0..most_vertices?], 
     return true
   }
   // Breadth-first search from all starts at once. A vertex enters the queue when it gets its distance.
-  let queue = room([u32; n], &from) else { return false }
+  let queue = alloc([u32; n], &from) else { return false }
   for k in 0..n { far[k] = none }
   var count: u64 = 0
   for start in starts {
@@ -821,7 +822,7 @@ export fn distances(of: &Graph, starts: [u32], to: &[u32 in 0..most_vertices?], 
       count += 1
     }
   }
-  Growable.free_room(block = queue, from = &from)
+  Growable.free_block(block = queue, from = &from)
   return true
 }
 
@@ -929,10 +930,8 @@ example {
   let tight = stack(Arenas.Arena)
   tight.over(stack([u8; 48]))
   for keeps in stack([true, false]) {
-    let source = stack(arena.source)
-    source.keeps = keeps
-    let short = stack(tight.source)
-    short.keeps = keeps
+    let source = stack(Shortages.source_of(arena = &arena, keeps = keeps, secret = 0, stays_from = 0))
+    let short = stack(Shortages.source_of(arena = &tight, keeps = keeps, secret = 0, stays_from = 0))
     arena.reset(0)
     graph.mark_reachable(marks = stack([true, false, false, false, false]), from = &source) and arena.in_use() == 0
     let numbers = stack([u32; 5])

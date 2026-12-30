@@ -249,7 +249,7 @@ export positional fn veneer(which: Which, symbol: u32, from: &Memory.Source, out
     out.fault = .frame
     return
   }
-  let bytes = room([u8; 3 * instruction_bytes], &from) else {
+  let bytes = alloc([u8; 3 * instruction_bytes], &from) else {
     out.fault = .room
     return
   }

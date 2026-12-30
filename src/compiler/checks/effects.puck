@@ -107,7 +107,7 @@ positional fn of_step(step: Core.Step, in_table: bool) -> Pir.Effect {
         place_at, read, write {
       .sim
     }
-    room, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
+    alloc, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
     address { if step.number != 0 then .node else .sim }
     shade, sample, discard { .gpu }
     else { .pure }
@@ -136,7 +136,7 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
     reveal { return .reveals }
     deposit, gather { return .picks_bits }
     direction { return .unit_vector }
-    stack, stack_many, room { return .frame }
+    stack, stack_many, alloc { return .frame }
     table {
       // A table of a shader lies in its code.
       let array = types.row(types.row(step.type).is.of).is

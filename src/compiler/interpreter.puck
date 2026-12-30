@@ -28,6 +28,7 @@ import Floats
 import Foresight
 import Graphs
 import Growable
+import Integers
 import Kinds
 import Lists
 import Memory
@@ -346,10 +347,10 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   r.now = none_open
   r.end = 0
   r.top = 0
-  if length(r.seen) != 0 { r.foresight.all = room([u32; Foresight.entries], &from) else { return false } }
-  r.sizes = room([Size; m.functions.count], &from) else { return false }
-  r.addresses = room([u64; m.symbols.count], &from) else { return false }
-  r.cells = room([u8; u64(m.cells.count) * cell_bytes], &from) else { return false }
+  if length(r.seen) != 0 { r.foresight.all = alloc([u32; Foresight.entries], &from) else { return false } }
+  r.sizes = alloc([Size; m.functions.count], &from) else { return false }
+  r.addresses = alloc([u64; m.symbols.count], &from) else { return false }
+  r.cells = alloc([u8; u64(m.cells.count) * cell_bytes], &from) else { return false }
   // A name that several things have is that of the function, and then that of the table.
   for k in 0..m.cells.count {
     let name = m.cells.get(k) else { return false }
@@ -373,13 +374,13 @@ export positional fn clear_cells(r: &Run) { Views.fill(to = r.cells, value = 0) 
 
 // Places the values and the buffers of [f] in its frame, and works out the rows of its steps.
 positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Source) -> bool {
-  size.body = room([Pir.Body; 1], &from) else { return false }
+  size.body = alloc([Pir.Body; 1], &from) else { return false }
   let b = &size.body[0] else { return false }
   if not Pir.show(of = &r.module, function = f, to = &b) { return false }
   let steps = b.steps
   let values = b.values
-  size.places = room([u32; length(values)], &from) else { return false }
-  let rows = room([Row; length(steps)], &from) else { return false }
+  size.places = alloc([u32; length(values)], &from) else { return false }
+  let rows = alloc([Row; length(steps)], &from) else { return false }
   let places = size.places
   size.widest = 1
   for k in 0..length(values) {
@@ -487,7 +488,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     }
   }
   // How a step goes is asked last, when it is known where all of them lead.
-  let quick = room([Quick; length(steps)], &from) else { return false }
+  let quick = alloc([Quick; length(steps)], &from) else { return false }
   for k in 0..length(steps) {
     let step = steps[k]
     let reads = Pir.reads(of = &b, step = step)
@@ -742,7 +743,7 @@ positional fn quick(
     match how {
       other, constant { break }
       constant_wide {
-        lanes[row.to] = row.least | (u128(row.span) << 64) else { break }
+        lanes[row.to] = Integers.u128_of(high = row.span, low = row.least) else { break }
         wrap(here += 1)
         wrap(ran += 1)
         continue
@@ -810,7 +811,10 @@ positional fn quick(
       }
       take_wide {
         let all = lanes[row.c] else { break }
-        if all < row.least | (u128(row.first) << 64) or all > row.span | (u128(row.second) << 64) { break }
+        if all < Integers.u128_of(high = row.first, low = row.least)
+            or all > Integers.u128_of(high = row.second, low = row.span) {
+          break
+        }
         lanes[row.to] = all else { break }
         wrap(here += 1)
         wrap(ran += 1)
@@ -1560,7 +1564,7 @@ positional fn wide_drawn(kind: Kinds.Kind, draw: u64) -> u128 {
 // Numbers the cycles of calls, or those that are left without the calls of functions that count theirs.
 positional fn number_cycles(r: &Run, proved: bool, from: &Memory.Source) -> bool {
   let m = &r.module
-  let numbers = room([u32; m.functions.count], &from) else { return false }
+  let numbers = alloc([u32; m.functions.count], &from) else { return false }
   let calls = stack(Lists.List(Graphs.Edge))
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { return false }

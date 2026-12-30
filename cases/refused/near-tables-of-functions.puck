@@ -227,7 +227,7 @@ fn leave(of: &Arenas.Arena) { let _ = of.mark() }
 fn clear(of: &Arenas.Arena) { of.reset(0) }
 const rules: [fn(of: &Arenas.Arena); 2] = [leave, clear]
 fn f(arena: &Arenas.Arena, at: u32 in 0..2) -> u8 {
-  let first = room([u8; 16], &arena.source) else { return 0 }
+  let first = alloc([u8; 16], &arena.source) else { return 0 }
   rules[at](of = &arena)
   return first[0]  // says E019
 }

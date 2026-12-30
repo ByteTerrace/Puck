@@ -26,7 +26,7 @@ positional fn begin(t: &Tried, room: &[u8]) {
 // What is said of [text], which is read by the type with and without a supply, and has to end the same for both.
 positional fn said_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
   let own = stack(Held)
-  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let r = stack(Json.Reader(text = text, allows = allows, buffer = stack([u8; 100])))
   let is_right = r.read(&own)
   let t = stack(Tried)
   begin(&t, stack([u8; 4096]))
@@ -105,7 +105,7 @@ positional fn line_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
   own.n = 9
   own.spots[0] = nine
   own.spots[1] = nine
-  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let r = stack(Json.Reader(text = text, allows = allows, buffer = stack([u8; 100])))
   if not r.read(&own) { return r.message(&to) }
   let w = stack(Json.Writer(to = &to))
   let _ = w.write(own)
@@ -168,7 +168,7 @@ struct Both { way: Way = .still kind: Kind = .gone n: u32 = 0 }
 // What is read from [text], or what is wrong, which has to be the same with a supply.
 positional fn both_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
   let own = stack(Both)
-  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let r = stack(Json.Reader(text = text, allows = allows, buffer = stack([u8; 100])))
   let is_right = r.read(&own)
   let t = stack(Tried)
   begin(&t, stack([u8; 4096]))
@@ -294,7 +294,7 @@ positional fn entries_say(all: [Json.Entry(Point)], to: &[u8]) -> [u8] {
 positional fn entries_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
   let own = stack(Entries)
   own.all = Lists.List(memory = stack([Json.Entry(Point); 8]))
-  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let r = stack(Json.Reader(text = text, allows = allows, buffer = stack([u8; 100])))
   let is_right = r.read(&own)
   let t = stack(Tried)
   begin(&t, stack([u8; 4096]))

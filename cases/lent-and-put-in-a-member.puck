@@ -16,7 +16,7 @@ fn view_of_the_caller() -> u32 {
 }
 
 fn takes(a: &Arenas.Arena, do: fn(v: [u32])) {
-  if let made = room([u32; 2], &a.source) {
+  if let made = alloc([u32; 2], &a.source) {
     made[0] = 6
     do(v = made)
   }

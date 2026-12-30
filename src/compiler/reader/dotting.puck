@@ -93,11 +93,10 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     let nth = first_position(for one in parts where one.name == run) else { return no_member(&c, node, found) }
     let type = parts[nth].type
     if found.is == .value { return Settling.member_of_copy(&c, found.value, d.part(found.value, nth, type), type) }
-    let at = d.pure(
-      Core.Step(op = .member, type = d.place_type(type, found.writes), number = nth),
-      stack([found.value]),
-    )
-    return Settling.place(&c, at, type, found.writes)
+    // Only a raw module may change what a `Memory.Source` promises.
+    let writes = found.writes and (c.s.m.is_raw or not Naming.is_source_type(&c, found.type))
+    let at = d.pure(Core.Step(op = .member, type = d.place_type(type, writes), number = nth), stack([found.value]))
+    return Settling.place(&c, at, type, writes)
   }
   if is.form == .plain and is.lanes > 1 {
     let nth: u32 = if name == "x" then 0

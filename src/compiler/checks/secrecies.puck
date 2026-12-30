@@ -424,9 +424,9 @@ positional fn made_by(
   let all = SecretShapes.full(&types, type)
   match step.op {
     reveal { return Held() }
-    stack, stack_many, text, table, cell, state, input, room, place_at {
+    stack, stack_many, text, table, cell, state, input, alloc, place_at {
       let is = types.row(step.type).is
-      let shows = if step.op == .room then SecretShapes.behind(&types, step.type, given)
+      let shows = if step.op == .alloc then SecretShapes.behind(&types, step.type, given)
           else SecretShapes.hiding(&types, is.of, given)
       return Held(shows = shows)
     }

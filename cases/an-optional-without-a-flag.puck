@@ -25,7 +25,7 @@ example {
 }
 
 fn filled(from: &Memory.Source, count: u32) -> u64 {
-  let all = room([Zeroth; count], &from) else { return 0 }
+  let all = alloc([Zeroth; count], &from) else { return 0 }
   return length(all)
 }
 
@@ -37,7 +37,7 @@ example {
 
 // Zeros are its `none`, and nothing is written.
 fn left_zero(from: &Memory.Source, count: u32) -> u64 {
-  let all = room([First; count], &from) else { return 0 }
+  let all = alloc([First; count], &from) else { return 0 }
   return length(all)
 }
 
@@ -47,12 +47,12 @@ example {
   left_zero(from = &arena.source, count = 4) == 4
 }
 
-// What `room` gives is `none`, also in the elements that it adds to a view, whose others stay as they were.
+// What `alloc` and `resize` give is `none`, also in the elements that `resize` adds to a view, whose others stay as they were.
 fn fresh_room(from: &Memory.Source) -> u32 {
-  let had = room([u32 in 0..9?; 2], &from) else { return 99 }
+  let had = alloc([u32 in 0..9?; 2], &from) else { return 99 }
   if had[0] != none or had[1] != none { return 98 }
   had[0] = 3
-  let more = room([u32 in 0..9?; 4], &from, had) else { return 97 }
+  let more = resize([u32 in 0..9?; 4], &from, had) else { return 97 }
   if more[0] != 3 or more[1] != none or more[2] != none or more[3] != none { return 96 }
   return 1
 }

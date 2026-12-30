@@ -114,7 +114,7 @@ positional fn measure(h: &Harness, row: &Row) {
     // In ten-thousandths of a nanosecond for each operation.
     samples[r] = wrap(total * 10000) / max(wrap(done * row.operations), 1)
   }
-  Sorts.sort(items = samples[0..count], room = stack([u64; repeats])) else { return }
+  Sorts.sort(items = samples[0..count], scratch = stack([u64; repeats])) else { return }
   let digest = digested(at = row.digest, context = context, last = last)
   Console.write(name)
   Console.write(" ")
@@ -220,9 +220,9 @@ positional fn bytes_rows(
   if not wanted(&h, name) { return }
   for s in 0..3 {
     let before = scratch.mark()
-    let c = room([Bytes; 1], &scratch.source) else { return }
-    let data = room([u8; sizes[s]], &scratch.source) else { return }
-    let pattern = room([u8; 8], &scratch.source) else { return }
+    let c = alloc([Bytes; 1], &scratch.source) else { return }
+    let data = alloc([u8; sizes[s]], &scratch.source) else { return }
+    let pattern = alloc([u8; 8], &scratch.source) else { return }
     if is_text {
       let p = pattern[0..8] else { return }
       fill_text(data, &p, stream)
@@ -376,19 +376,19 @@ positional fn big_row(
   kind: u32,
 ) {
   let before = scratch.mark()
-  let cs = room([Big; 1], &scratch.source) else { return }
+  let cs = alloc([Big; 1], &scratch.source) else { return }
   let c = &cs[0]
   c.count = count
   c.words = words
   c.half = words / 2
   c.width = words * 20
-  c.a = room([u64; count * words], &scratch.source) else { return }
-  c.b = room([u64; count * words], &scratch.source) else { return }
-  c.out = room([u64; count * words * 2], &scratch.source) else { return }
-  c.quotients = room([u64; count * (words / 2 + 1)], &scratch.source) else { return }
-  c.remainders = room([u64; count * words], &scratch.source) else { return }
-  c.texts = room([u8; count * words * 20], &scratch.source) else { return }
-  c.lengths = room([u64; count], &scratch.source) else { return }
+  c.a = alloc([u64; count * words], &scratch.source) else { return }
+  c.b = alloc([u64; count * words], &scratch.source) else { return }
+  c.out = alloc([u64; count * words * 2], &scratch.source) else { return }
+  c.quotients = alloc([u64; count * (words / 2 + 1)], &scratch.source) else { return }
+  c.remainders = alloc([u64; count * words], &scratch.source) else { return }
+  c.texts = alloc([u8; count * words * 20], &scratch.source) else { return }
+  c.lengths = alloc([u64; count], &scratch.source) else { return }
   fill_numbers(c.a, words, 100 + words)
   fill_numbers(c.b, words, 200 + words)
   if kind == 1 {
@@ -472,17 +472,17 @@ fn restore_keys64(given: ptr) -> u64 {
 // The second buffer that the sort wants is taken and given back in each call, as `std::stable_sort` does with its own.
 fn run_sort32(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Keys(u32)], given, 1)[0]
-  let spare = room([u32; length(c.keys)], &c.source) else { return 0 }
-  Sorts.sort(items = c.keys, room = spare) else { return 0 }
-  Growable.free_room(block = spare, from = &c.source)
+  let spare = alloc([u32; length(c.keys)], &c.source) else { return 0 }
+  Sorts.sort(items = c.keys, scratch = spare) else { return 0 }
+  Growable.free_block(block = spare, from = &c.source)
   return 1
 }
 
 fn run_sort64(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Keys(u64)], given, 1)[0]
-  let spare = room([u64; length(c.keys)], &c.source) else { return 0 }
-  Sorts.sort(items = c.keys, room = spare) else { return 0 }
-  Growable.free_room(block = spare, from = &c.source)
+  let spare = alloc([u64; length(c.keys)], &c.source) else { return 0 }
+  Sorts.sort(items = c.keys, scratch = spare) else { return 0 }
+  Growable.free_block(block = spare, from = &c.source)
   return 1
 }
 
@@ -507,9 +507,9 @@ positional fn sort_rows32(h: &Harness, scratch: &Arenas.Arena, source: Memory.So
   for s in 0..3 {
     let before = scratch.mark()
     let n = sizes[s] / size(u32)
-    let c = room([Keys(u32); 1], &scratch.source) else { return }
-    c[0].input = room([u32; n], &scratch.source) else { return }
-    c[0].keys = room([u32; n], &scratch.source) else { return }
+    let c = alloc([Keys(u32); 1], &scratch.source) else { return }
+    c[0].input = alloc([u32; n], &scratch.source) else { return }
+    c[0].keys = alloc([u32; n], &scratch.source) else { return }
     c[0].source = source
     let d = stack(Draw(state = 300 + kind))
     let step = (1 << 32) / n
@@ -539,9 +539,9 @@ positional fn sort_rows64(h: &Harness, scratch: &Arenas.Arena, source: Memory.So
   for s in 0..3 {
     let before = scratch.mark()
     let n = sizes[s] / size(u64)
-    let c = room([Keys(u64); 1], &scratch.source) else { return }
-    c[0].input = room([u64; n], &scratch.source) else { return }
-    c[0].keys = room([u64; n], &scratch.source) else { return }
+    let c = alloc([Keys(u64); 1], &scratch.source) else { return }
+    c[0].input = alloc([u64; n], &scratch.source) else { return }
+    c[0].keys = alloc([u64; n], &scratch.source) else { return }
     c[0].source = source
     let d = stack(Draw(state = 400 + kind))
     let step = greatest(u64) / n
@@ -624,9 +624,9 @@ positional fn list_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sour
   for s in 0..3 {
     let before = scratch.mark()
     let n = sizes[s] / size(u64)
-    let cs = room([Appended; 1], &scratch.source) else { return }
+    let cs = alloc([Appended; 1], &scratch.source) else { return }
     let c = &cs[0]
-    c.values = room([u64; n], &scratch.source) else { return }
+    c.values = alloc([u64; n], &scratch.source) else { return }
     c.source = source
     let d = stack(Draw(state = 500))
     for i in 0..n { c.values[i] = d.next() else { return } }
@@ -760,13 +760,13 @@ positional fn map_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sourc
   for s in 0..3 {
     let before = scratch.mark()
     let n = map_entries[s]
-    let cs = room([Table; 1], &scratch.source) else { return }
+    let cs = alloc([Table; 1], &scratch.source) else { return }
     let c = &cs[0]
-    c.keys = room([u64; n], &scratch.source) else { return }
-    c.values = room([u64; n], &scratch.source) else { return }
-    c.lookups = room([u64; n], &scratch.source) else { return }
-    c.absent = room([u64; n], &scratch.source) else { return }
-    let shuffled = room([u64; n], &scratch.source) else { return }
+    c.keys = alloc([u64; n], &scratch.source) else { return }
+    c.values = alloc([u64; n], &scratch.source) else { return }
+    c.lookups = alloc([u64; n], &scratch.source) else { return }
+    c.absent = alloc([u64; n], &scratch.source) else { return }
+    let shuffled = alloc([u64; n], &scratch.source) else { return }
     c.source = source
     let keys = stack(Draw(state = 600))
     let values = stack(Draw(state = 601))
@@ -867,7 +867,7 @@ fn command(start: ptr) -> u32 {
   let scratch = stack(Arenas.Arena)
   if not scratch.open(by = &p.system, first = 1 << 28) { return p.end(1) }
   // What a list, a map and a sort allocate comes from a heap, which gives each block back when it is asked to.
-  let heaps = room([Heaps.Heap; 1], &scratch.source) else { return p.end(1) }
+  let heaps = alloc([Heaps.Heap; 1], &scratch.source) else { return p.end(1) }
   Heaps.open(of = &heaps[0], by = &p.system)
   bytes_rows(&h, &scratch, "sha256", 1, address(run_sha256), address(digest_sha256), false)
   bytes_rows(&h, &scratch, "sha256_software", 1, address(run_sha256_software), address(digest_sha256), false)

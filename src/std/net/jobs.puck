@@ -195,7 +195,7 @@ export positional fn tell(b: &Base) {
 positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
   let bytes = Secrets.reveal(s)
   if length(bytes) == 0 { return Secrets.Secret() }
-  let own = room([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
+  let own = alloc([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
   for i in 0..length(bytes) { own[i] = bytes[i] }
   return Secrets.lying(own)
 }
@@ -234,7 +234,7 @@ export positional fn open(b: &Base) -> &[Job] {
     if not start(&own[0], &b) { return [] }
     return own
   }
-  let made = room([Job; 1], &b.arena.source) else {
+  let made = alloc([Job; 1], &b.arena.source) else {
     unlock(&b)
     return []
   }
@@ -252,7 +252,7 @@ positional fn start(j: &Job, b: &Base) -> bool {
     return false
   }
   j.room.open(&j.arena.source)
-  let room = room([u8; Http.buffer_bytes], &j.lasting.source) else { return false }
+  let room = alloc([u8; Http.buffer_bytes], &j.lasting.source) else { return false }
   j.connection.initialize(&room)
   clear(&j)
   return true

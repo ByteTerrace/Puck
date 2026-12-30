@@ -8,7 +8,7 @@
 [tables of functions](#functions-in-constants), [open types](#a-type-left-open), [queries](#queries), [operators & loops](#operators-and-loops), [built-ins](#built-ins), [random](#random-draws)) ·
 [5. Node & host](#5-node-and-host-code) · [6. Arrays & populations](#6-arrays-and-references) · [7. Nodes](#7-nodes) ·
 [8. Worlds](#8-worlds) ([scripts](#scripts), [ports](#ports)) · [9. Interfaces](#9-interfaces) ·
-[10. Exports & enums](#10-exports-enums-and-flag-sets) · [11. Views](#11-views) ([room](#room-from-a-source), [failure](#failure), [proofs](#proofs-and-lifetimes)) ·
+[10. Exports & enums](#10-exports-enums-and-flag-sets) · [11. Views](#11-views) ([alloc](#memory-from-a-source), [failure](#failure), [proofs](#proofs-and-lifetimes)) ·
 [Form](#form) · [Documentation](#documentation) · [Diagnostics](#diagnostics)
 
 ## 1. Source and drawing
@@ -572,7 +572,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | `number` | `integer` and `fractional` |
 | explicit list | e.g. `where T in u32, u64` |
 | `any` | [every value type](#a-type-left-open) |
-| `zeroed` | `any` types that [start as zeros](#failure) ([`room`](#room-from-a-source)) |
+| `zeroed` | `any` types that [start as zeros](#failure) ([`alloc`](#memory-from-a-source)) |
 | `data` | types that have a [form in JSON](#values-as-json), in Json and JsonRooms alone |
 | `id` | the [ids](#ids) that modules declare |
 
@@ -741,7 +741,7 @@ export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T 
 let low = Views.partition_point(items = keys, before = (it) { it < key })
 ```
 
-- Allowed ops on `T`: move, store, return, pass, `==`/`!=`, [`hash`](#built-ins) and [`rank`](#built-ins). Pass behaviour for other ordering/fields and `room: &[T]` for storage.
+- Allowed ops on `T`: move, store, return, pass, `==`/`!=`, [`hash`](#built-ins) and [`rank`](#built-ins). Pass behaviour for other ordering/fields and `scratch: &[T]` for storage.
 - `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`).
 - Views and structs holding them work when the function only moves values,
   as in `Lists.List([u8])`. Comparing or hashing such a `T`, even through a
@@ -750,7 +750,7 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 - Infer `T` from container elements, then values, then the expected result.
   Bare numbers supply no type. A result-only `T` needs a typed destination
   such as `let x: &[Part] = w.zeros(n)` (`T041`).
-- `where T in zeroed` restricts to types that [start as zeros](#failure), enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
+- `where T in zeroed` restricts to types that [start as zeros](#failure), enabling [`alloc`](#memory-from-a-source) (`any` cannot call `alloc` or `resize` or pass `T` to `zeroed`, `T011`/`T049`).
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically). An
   [open id type](#ids) is no such type.
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
@@ -1355,7 +1355,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 
 - Members use explicit defaults or zero where valid, and `none` for a `T?`. A constructor
   may omit defaulted members. State can omit initialized fields. `stack(T)` initializes defaults, whereas
-  [room](#room-from-a-source) supplies zero bytes and writes start values only into elements that do not
+  [`alloc`](#memory-from-a-source) supplies zero bytes and writes start values only into elements that do not
   [start as zeros](#failure).
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
@@ -1406,7 +1406,7 @@ An id is one type for all tables that it names rows of: `Values.Value` goes into
 spaces exist side by side, each has its own id type, and a function of the owner leads from one to the other.
 
 A bare `Value` has no start value, since no row is 0: a struct holds `Value?` or gives the member a value, and
-[`room`](#room-from-a-source) makes none. `Value?` is one number of the same size, with `none` as 0.
+[`alloc`](#memory-from-a-source) makes none. `Value?` is one number of the same size, with `none` as 0.
 
 `where I in id` leaves an id type open, so that a table can be written once. `I?` is one number with `none` as 0
 whichever id fills `I`, so generic structs, parameters and views hold it as any other value, unlike the `T?` of
@@ -1690,7 +1690,7 @@ with its backing integer. It supports `| & ^ ~` within the type.
   ([`R008`](../cases/refused/R008-a-buffer-past-the-frame.puck),
   [a struct, a value and an array](../cases/refused/R008-a-room-past-the-frame.puck)): a thread that Windows begins has
   1 MiB of stack in all unless it is asked for more, so a larger one fits on no such thread. Take larger room from a
-  [source](#room-from-a-source), such as an arena over pages of the system. Of a type that is left open the size is not
+  [source](#memory-from-a-source), such as an arena over pages of the system. Of a type that is left open the size is not
   known here. A test runs on a thread with 256 MiB, so a room of a test
   [may take as much](../cases/a-buffer-in-a-test-block.puck), whether the source says its size or the code
   [works it out](../cases/a-buffer-by-a-count-in-a-test-block.puck).
@@ -1712,17 +1712,17 @@ with its backing integer. It supports `| & ^ ~` within the type.
 
 Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors and flag sets. Read an enum as its number, as in `Exit(load(u32, v))`.
 
-### Room from a source
+### Memory from a source
 
-`room([T; n], &source)` is a zeroed writable view `&[T]` from a `Memory.Source` ([std](../src/std/README.md)), such as an arena's `source`. As it can fail, it stands before an `else` or in `if let`:
+`alloc([T; n], &source)` is a zeroed writable view `&[T]` from a `Memory.Source` ([std](../src/std/README.md)), such as an arena's `source`. As it can fail, it stands before an `else` or in `if let`:
 
 ```puck
 module Doubles
 import Memory
 
-/// Returns `items`, each twice as large, in room from `from`, or `none` if that has no room.
+/// Returns `items`, each twice as large, in memory from `from`, or `none` if that has no space.
 export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
-  let all = room([u64; length(items)], &from) else { return none }
+  let all = alloc([u64; length(items)], &from) else { return none }
   for i in 0..length(items) { all[i] = u64(items[i]) * 2 }
   return all
 }
@@ -1731,22 +1731,22 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 An allocation fails if the source lacks space or the byte count exceeds
 2³² − 1. See [failure](#failure) for handling `none` (`T032`). Zero bytes must
 represent a valid `T` (`A003`), so a view starts empty even inside a struct.
-A source gives zeros, so where an element holds a `T?` whose `none` is not 0, `room` then writes the
-[start value](#failure) of each element that it adds.
-`room` takes no initial values: for a struct without such a zero ask for
-[`T?`](../cases/room-for-what-may-be-missing.puck), whose elements begin as `none`.
+A source gives zeros, so where an element holds a `T?` whose `none` is not 0, `alloc` and `resize` then write the
+[start value](#failure) of each element that they add.
+`alloc` takes no initial values: for a struct without such a zero ask for
+[`T?`](../cases/alloc-for-what-may-be-missing.puck), whose elements begin as `none`.
 
 Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lifetimes)
 for how calls retain them.
 
-`room([T; n], &source, old)` resizes a view from the same source. `old` has to be the whole view
+`resize([T; n], &source, old)` resizes a view from the same source. `old` has to be the whole view
 that this gave, and neither a part of it nor other memory, such as a `stack` array. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
 Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
 ends every view of it.
 
-Only node code, and [what makes a constant](#what-makes-a-constant), can use `room` (`E002`). An arena can use local
-storage with `Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only raw modules
+Only node code, and [what makes a constant](#what-makes-a-constant), can use `alloc` and `resize` (`E002`). An arena can use local
+storage with `Arenas.over(of = &arena, memory = stack([u8; 1024]))`. Only raw modules
 construct a [Memory.Source](../src/std/memory/memory.puck).
 
 ### Failure
@@ -1754,8 +1754,8 @@ construct a [Memory.Source](../src/std/memory/memory.puck).
 Handle unproved accesses, range checks, conversions such as `u8(n)`, divisors that can be zero,
 `view_from_pointer` and `T?` calls with `if let` or `else`. On a binding or assignment the `else` block must
 `return`, `break` or `continue`. A standalone call without a result can continue
-after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
-`room` without `else`. Reads inside `e` still need proof.
+after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?`,
+`alloc` or `resize` without `else`. Reads inside `e` still need proof.
 
 An `else` answers for a divisor that is one number, also one that is written as a formula: `a / (b * c) else d` gives
 `d` where `b * c` is exactly zero, so where `b` or `c` is, and nowhere else. A fixed-point divisor
@@ -1824,7 +1824,7 @@ may stand in each other (`R013`).
 
 **Fresh memory holds the start value of its type.** A `T?` whose `none` is not 0 does not start as zeros, and neither
 does what holds one: a struct, an array, or an enum in its variant numbered 0. The compiler writes `none` into the
-state of a world as it starts, into `room` from a source and `stack`, and into what a
+state of a world as it starts, into `alloc` from a source and `stack`, and into what a
 [constructor](#2-migration) leaves out. Where it has no place to write it, the type is refused:
 
 - where zeros are taken as they are by [`where T in zeroed`](#a-type-left-open), such as `Supplies.zeros`, `Growable`
@@ -1967,7 +1967,7 @@ function that puts it there. Copy what is still needed first, or take the view
 again:
 
 ```puck
-let first = room([u8; 16], &arena.source) else { return 0 }
+let first = alloc([u8; 16], &arena.source) else { return 0 }
 let kept = first[0]
 arena.reset(0)
 return kept        // `first[0]` here is E019
@@ -1998,7 +1998,7 @@ it [`frees`](../src/std/memory/memory.puck), as a
 [heap](../src/std/memory/heaps.puck) and a
 [buffer](../src/std/memory/buffers.puck) do. Whoever gives a source a `resize` says there that it frees, or that it
 `keeps` what lay there ([`E019`](../cases/refused/E019-a-silent-source.puck)). With an arena or a reserve they
-stay while the block grows. `room` with an old view ends it for any source,
+stay while the block grows. `resize` ends the old view for any source,
 unless the new count is proved to be no smaller than the old one: what a shorter
 block gives back can be another one's at once
 ([`E019`](../cases/refused/E019-shrunk-blocks.puck)). That ends each view of the

@@ -6,7 +6,7 @@ import Arenas
 struct Desk { taken: [u32] }
 
 fn some(a: &Arenas.Arena, n: u32) -> [u32] {
-  let v = room([u32; 2], &a.source) else { return [] }
+  let v = alloc([u32; 2], &a.source) else { return [] }
   v[0] = n
   return v
 }
@@ -42,7 +42,7 @@ fn taken_anew(a: &Arenas.Arena, d: &Desk) -> u32 {
 fn renews(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
   do()
   a.reset(0)
-  if p { d.taken = room([u32; 2], &a.source) else [] }
+  if p { d.taken = alloc([u32; 2], &a.source) else [] }
 }
 fn cleared_in_each_turn(a: &Arenas.Arena, d: &Desk, n: u32, p: bool) -> u32 {
   d.taken = []

@@ -343,10 +343,10 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   for turn in 0..2 {
     let notes = n.body.used()
     // An instruction has 15 bytes at most, and the gap in front of a loop 63.
-    let code = room([u8; 64 * u64(length(notes))], &from) else { return }
-    let placed = room([Assembler.Placed; length(notes)], &from) else { return }
-    let labels = room([u32; n.labels], &from) else { return }
-    let tables = room([Assembler.Table; 0], &from) else { return }
+    let code = alloc([u8; 64 * u64(length(notes))], &from) else { return }
+    let placed = alloc([Assembler.Placed; length(notes)], &from) else { return }
+    let labels = alloc([u32; n.labels], &from) else { return }
+    let tables = alloc([Assembler.Table; 0], &from) else { return }
     let own = Assembler.assemble(
       notes = notes,
       vexed = n.vexed,

@@ -22,8 +22,8 @@ positional fn unit3(a: float32x3) -> float32x3 { return a / max(long3(a), 0.0000
 positional fn cross(a: float32x3, b: float32x3) -> float32x3 {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
-positional fn long2(a: float32x2) -> float32 { return sqrt(a.x * a.x + a.y * a.y) }
-positional fn unit2(a: float32x2) -> float32x2 { return a / max(long2(a), 0.00001) }
+
+positional fn unit2(a: float32x2) -> float32x2 { return a / max(Vectors.magnitude(v = a), 0.00001) }
 positional fn mix3(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * t }
 
 positional fn lot(p: float32x2) -> float32 {
@@ -57,7 +57,7 @@ pass eye: compute(8) {
     let it: float32x3 = (shown(wolf.den.x), shown(wolf.den.y), shown(wolf.high))
     let raw_aim: float32x2 = (shown(wolf.aim.x), shown(wolf.aim.y))
     let aim = unit2(raw_aim)
-    let far = long2((it.x - us.x, it.y - us.y))
+    let far = Vectors.magnitude(v = (it.x - us.x, it.y - us.y))
     let size = shown(wolf.size)
     let time = float32(latest(wolf.ticks) % 100000) / 60
     let shake = float32(latest(wolf.shake)) * float32(latest(wolf.shake)) * 0.22
@@ -140,7 +140,7 @@ pass light: compute(cells * cells) {
       if age > 0.8 { continue }
       let at = latest(wolf.marks[k].at)
       let away = (float32(at.x) - p.x, float32(at.y) - p.y)
-      let ring = long2(away) - age * 17
+      let ring = Vectors.magnitude(v = away) - age * 17
       let much = exp(-ring * ring * 0.6) * (1 - age / 0.8)
       sum_of = sum_of + (if kind == .slam then (0.9, 0.35, 0.9) else (1, 0.9, 0.6)) * much * 2.4
     }
@@ -168,7 +168,7 @@ pass frame: compute(bones * 2) {
     let stride = shown(wolf.stride)
     let time = eye[7].x
     let breath = sin_turns(time * 0.45) * 0.05
-    let fast = clamp(long2((shown(wolf.run.x), shown(wolf.run.y))) / 5, 0, 1)
+    let fast = clamp(Vectors.magnitude(v = (shown(wolf.run.x), shown(wolf.run.y))) / 5, 0, 1)
     let fly = clamp(it.z * 0.8, 0, 1)
     let chest: float32x3 = (1.25, 0, 3.25 - low * 1.05 + rear * 0.55 + breath)
     let hip: float32x3 = (-1.75, 0, 2.95 - low * 0.35 - rear * 0.35)
@@ -272,7 +272,9 @@ pass heaven: graphics(screen, clear = (0, 0, 0, 1)) {
     c = c + mix3((0.02, 0.32, 0.24), (0.2, 0.05, 0.4), smoothstep(0.25, 0.6, high)) * curtain * 0.42
     let q = (turn * 420, way.z * 90)
     let star = lot(q - fract(q))
-    if star > 0.975 and long2(fract(q) - (0.5, 0.5)) < 0.16 { c = c + (0.8, 0.85, 1) * ((star - 0.975) * 34) }
+    if star > 0.975 and Vectors.magnitude(v = fract(q) - (0.5, 0.5)) < 0.16 {
+      c = c + (0.8, 0.85, 1) * ((star - 0.975) * 34)
+    }
     // The moon, as large as the wolf needs it.
     let face: float32x3 = (dot3(way, unit3((moon.y, -moon.x, 0))), way.z - moon.z, 0)
     let spots = cloud((face.x * 16 + 4, face.y * 16)) * 0.6 + cloud((face.x * 37, face.y * 37 + 9)) * 0.4
@@ -318,7 +320,7 @@ pass ground: graphics(screen, depth) {
     let lit = a * (1 - f.y) + b * f.y
     let inside: float32 = if q.x > 0 and q.y > 0 and q.x < 62 and q.y < 62 then 1 else 0
     let night = eye[6].w
-    let far = long2((at.x - eye[0].x, at.y - eye[0].y))
+    let far = Vectors.magnitude(v = (at.x - eye[0].x, at.y - eye[0].y))
     let rough = 0.7 + 0.6 * cloud(at * 1.7)
     var c = mix3((0.3, 0.2, 0.1), (0.008, 0.02, 0.026), night) * rough
     c = c + (lit.x, lit.y, lit.z) * (0.55 * rough * inside * (0.04 + 0.96 * night))
@@ -355,7 +357,7 @@ positional fn seen_flat(
 positional fn segment(p: float32x2, a: float32x2, b: float32x2, r: float32x2) -> float32 {
   let e = b - a
   let t = clamp(((p.x - a.x) * e.x + (p.y - a.y) * e.y) / max(e.x * e.x + e.y * e.y, 0.0001), 0, 1)
-  return long2(p - a - e * t) - (r.x + (r.y - r.x) * t)
+  return Vectors.magnitude(v = p - a - e * t) - (r.x + (r.y - r.x) * t)
 }
 
 // A wolf that sits and howls, as a flat shadow: [p] across and along.
@@ -398,7 +400,7 @@ pass grass: graphics(screen, depth) {
       if age > 1.2 { continue }
       let m = latest(wolf.marks[k].at)
       let away = at - (float32(m.x), float32(m.y))
-      let ring = long2(away) - age * 17
+      let ring = Vectors.magnitude(v = away) - age * 17
       let much = exp(-ring * ring * 0.5) * (1 - age / 1.2)
       bend = bend + unit2(away) * much * 1.5
       push += much
@@ -409,12 +411,12 @@ pass grass: graphics(screen, depth) {
     bend = bend + unit2(off) * near * 0.8
     let tall = (0.2 + 0.26 * more) * (1 - near * 0.6)
     let is_tip = i == 2
-    let wide = 0.016 + 0.004 * long2((at.x - eye[0].x, at.y - eye[0].y)) * 0.6
+    let wide = 0.016 + 0.004 * Vectors.magnitude(v = (at.x - eye[0].x, at.y - eye[0].y)) * 0.6
     let s: float32 = if i == 0 then -1 else if i == 1 then 1 else 0
     let there: float32x3 = (
       at.x + eye[2].x * s * wide + (if is_tip then bend.x * tall * 1.4 else 0),
       at.y + eye[2].y * s * wide + (if is_tip then bend.y * tall * 1.4 else 0),
-      if is_tip then tall * (1 - min(long2(bend) * 0.35, 0.6)) else 0
+      if is_tip then tall * (1 - min(Vectors.magnitude(v = bend) * 0.35, 0.6)) else 0
     )
     let p = seen(there, eye[0], eye[1], eye[2], eye[3], eye[7].w)
     let q = light_cell(at, eye[4], eye[1])
@@ -432,9 +434,9 @@ pass grass: graphics(screen, depth) {
     if eye[5].w < 1 and latest(wolf.mood) != .gone {
       let to = unit2(it - (eye[0].x, eye[0].y))
       let d = at - it
-      if is_beast((d.x * to.y - d.y * to.x, -(d.x * to.x + d.y * to.y))) { c = c * 0.05 }
+      if is_beast((Vectors.cross(a = d, b = to), -(d.x * to.x + d.y * to.y))) { c = c * 0.05 }
     }
-    let far = long2(at - (eye[0].x, eye[0].y))
+    let far = Vectors.magnitude(v = at - (eye[0].x, eye[0].y))
     c = mix3(c, mix3((0.75, 0.42, 0.27), (0.01, 0.016, 0.045), night), 1 - exp(-far * 0.022))
     (p, c)
   }
@@ -647,8 +649,8 @@ pass flock: graphics(screen, depth) {
   fragment(p: float32x2, hot: float32x2) -> color0 {
     let turn = angle_turns(p)
     let puff = 0.62 + abs(sin_turns(turn * 4.5)) * 0.1
-    let wool = long2((p.x * 0.88, (p.y - 0.12) * 1.15))
-    let face = long2(((p.x - 0.62) * 1.1, (p.y - 0.1) * 0.85)) < 0.24
+    let wool = Vectors.magnitude(v = (p.x * 0.88, (p.y - 0.12) * 1.15))
+    let face = Vectors.magnitude(v = ((p.x - 0.62) * 1.1, (p.y - 0.1) * 0.85)) < 0.24
     let leg = p.y < -0.25 and p.y > -0.95 and (abs(abs(p.x) - 0.33) < 0.08)
     let night = eye[6].w
     if face { return (0.02, 0.018, 0.03, 1) }
@@ -678,13 +680,13 @@ pass shepherd: graphics(screen, depth) {
   fragment(p: float32x2) -> color0 {
     let night = eye[6].w
     let charge = eye[4].w
-    let run = clamp(long2((shown(wolf.way.x), shown(wolf.way.y))) / 7, 0, 1)
+    let run = clamp(Vectors.magnitude(v = (shown(wolf.way.x), shown(wolf.way.y))) / 7, 0, 1)
     let sway = sin_turns(eye[7].x * 1.6) * 0.05 * run
     let glow = mix3((0.5, 0.9, 0.55), (1, 0.85, 0.45), charge)
     // The crook, high up while the flock is called.
     let hand: float32x2 = (0.4, -0.05 + charge * 0.12)
     let staff = segment(p, hand + (0.02, -0.85), hand + (-0.02, 0.62), (0.022, 0.022))
-    let bow = abs(long2(p - hand - (0.08, 0.66)) - 0.1) - 0.026
+    let bow = abs(Vectors.magnitude(v = p - hand - (0.08, 0.66)) - 0.1) - 0.026
     if staff < 0 or (bow < 0 and p.y > hand.y + 0.56) {
       return ((0.95, 0.62, 0.2) * (0.6 + 0.4 * night) + glow * charge, 1)
     }

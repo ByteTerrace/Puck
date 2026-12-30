@@ -552,7 +552,7 @@ const rules: [[u8]; Code] = [
   E018 = "Start a script from `begin`, `tick`, another script or a function in the same module.",
   E019 = """
   given: A view is not used after the memory that it shows was given back, by the function itself or by one that it calls, or after a loop made its `stack` buffer again.
-  shrunk: Behind `room` with an old view only the new view is used, from any source, unless the new count is proved to be no smaller.
+  shrunk: Behind `resize` only the new view is used, from any source, unless the new count is proved to be no smaller.
   """,
   E020 = "Reads, writes and views into a `cell` must fit within its 64 bytes.",
   A016 = "A `fault` that runs while the compiler works out a constant refuses that constant, with its words.",

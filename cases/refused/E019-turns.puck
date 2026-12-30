@@ -5,7 +5,7 @@ struct Row { a: [u8] b: [u8] c: [u8] d: [u8] e: [u8] f: [u8] g: [u8] h: [u8] i: 
 
 fn later(arena: &Arenas.Arena) -> u8 {
   let row = stack(Row)
-  row.i = room([u8; 1], &arena.source) else { return 0 }
+  row.i = alloc([u8; 1], &arena.source) else { return 0 }
   for _ in 0..8 {
     row.a = row.b
     row.b = row.c
@@ -23,7 +23,7 @@ fn later(arena: &Arenas.Arena) -> u8 {
 fn twice(arena: &Arenas.Arena) -> u8 {
   var a: [u8] = ""
   var b: [u8] = ""
-  let i = room([u8; 1], &arena.source) else { return 0 }
+  let i = alloc([u8; 1], &arena.source) else { return 0 }
   for _ in 0..2 {
     a = b
     b = i

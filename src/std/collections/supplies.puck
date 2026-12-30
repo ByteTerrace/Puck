@@ -40,6 +40,7 @@ import AsciiWords
 import Growable
 import Lists
 import Memory
+import Shortages
 import Sorts
 import Spans
 import Texts
@@ -111,8 +112,7 @@ export positional fn push_all(of: &Supply, to: &Lists.List(T), items: [T]) where
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 64]))
-  let source = stack(arena.source)
-  source.keeps = false
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
   let desk = stack(Supply)
   desk.open(&source)
   let word = stack(Lists.List(u8))
@@ -277,7 +277,7 @@ export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
     if not of.is_open { fault("memory was asked of a supply outside `run` or `open`") }
     return []
   }
-  if gives(&of) { if let all = room([T; count], &of.from) { return all } }
+  if gives(&of) { if let all = alloc([T; count], &of.from) { return all } }
   of.mark_short()
   return []
 }
@@ -319,12 +319,12 @@ export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool = none) wh
   let scratch: &[T] = of.zeros(length(items))
   if length(scratch) != length(items) { return }
   if let rule = less {
-    Sorts.sort(items = items, room = scratch, less = rule)
+    Sorts.sort(items = items, scratch = scratch, less = rule)
   } else {
-    Sorts.sort(items = items, room = scratch)
+    Sorts.sort(items = items, scratch = scratch)
   }
   // Taken above and shown to nobody else, so no view of it is left.
-  Growable.free_room(block = scratch, from = &of.from)
+  Growable.free_block(block = scratch, from = &of.from)
 }
 
 // A shortage leaves the elements where they were.
@@ -370,8 +370,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 64]))
-  let source = stack(arena.source)
-  source.keeps = false
+  let source = stack(Shortages.source_of(arena = &arena, keeps = false, secret = 0, stays_from = 0))
   let r = stack(Supply)
   r.open(&source)
   let values = stack([u32; 8])

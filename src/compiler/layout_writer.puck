@@ -308,11 +308,16 @@ positional fn one_type(s: &Work) -> Known {
       s.refuse(.kind)
     }
     let is_stored = one.kind == 2 or one.kind == 4 or one.kind == 6
-    one.counts = is_stored and low_bits(low) == 1
+    one.counts = is_stored and Layouts.low_bits(low) == 1
     let is_integer = (one.kind >= 2 and one.kind <= 9) or one.kind == 22 or one.kind == 23
     let bytes: u32 in 1..=16 = one.all.bytes else { return one }
     let signed = Measures.is_signed(kind = one.kind)
-    let count = Measures.range_spares(bytes = bytes, signed = signed, low = low_bits(low), high = low_bits(high))
+    let count = Measures.range_spares(
+      bytes = bytes,
+      signed = signed,
+      low = Layouts.low_bits(low),
+      high = Layouts.low_bits(high),
+    )
     one.spares = if is_integer then count else 0
     return one
   }
@@ -443,16 +448,6 @@ positional fn in_width(number: u64, bytes: u32, signed: bool) -> bool {
   return wrap(number + low) >> (8 * bytes) == 0
 }
 
-// The number whose bits are the up to 16 [bytes], the lowest first.
-positional fn low_bits(bytes: [u8]) -> u128 {
-  var bits: u128 = 0
-  for k in 0..min(length(bytes), 16) {
-    let one = bytes[k] else { break }
-    bits = bits | (u128(one) << (8 * k))
-  }
-  return bits
-}
-
 // Writes the rest of an enum, and notes in [one] what it takes.
 positional fn enum_type(s: &Work, one: &Known) {
   let under = s.known_at(s.carry_type())
@@ -466,13 +461,11 @@ positional fn enum_type(s: &Work, one: &Known) {
   let held = stack(Measures.Extent)
   var holds = false
   var bare = false
-  // What `T?` has for `T`, whether a variant has the number 0, and the number of one that lies nearest to
-  // [Measures.extreme].
+  // What `T?` has for `T`, and the variant numbers claimed in this width.
   var payload = Known()
-  var has_zero = false
   let width: u32 in 1..=8 = clamp(under.all.bytes, 1, 8)
-  let top = greatest(u64) >> (64 - 8 * width)
-  var nearest: u128 = if signed then u128(top >> 1) else 0
+  let used = stack(Measures.Taken)
+  used = Measures.taken(bytes = width, signed = signed)
   // The variants first, and then the retired ones. Both lists are in order, so the second is read beside the first to
   // see that they have no number in common: `ahead` is the last that was read there.
   let live = stack(Readers.Reader)
@@ -492,11 +485,7 @@ positional fn enum_type(s: &Work, one: &Known) {
       if form == .optional and key != (if k == 0 then "none" else "some") { s.refuse(.form) }
       let bits = load(u64, s.carry(8)) else 0
       // A retired number is taken too.
-      if under.all.bytes >= 1 and under.all.bytes <= 8 {
-        let all = greatest(u64) >> (64 - 8 * under.all.bytes)
-        has_zero = has_zero or bits & all == 0
-        nearest = Measures.nearer(bytes = width, signed = signed, a = nearest, b = u128(bits & all))
-      }
+      if under.all.bytes >= 1 and under.all.bytes <= 8 { used.claim(number = u128(bits)) }
       let order = bits ^ flip
       while left > 0 and ahead < order bound greatest(u32) {
         Layouts.next_variant(r = &live, form = form, to = &next)
@@ -532,7 +521,7 @@ positional fn enum_type(s: &Work, one: &Known) {
     one.all = under.all
     let bytes: u32 in 1..=16 = under.all.bytes else { return }
     if form == .flags or form == .optional { return }
-    one.spares = Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = nearest)
+    one.spares = Measures.spares(bytes = bytes, signed = signed, has_zero = used.has_zero, nearest = used.nearest)
     return
   }
   if under.kind != 2 { s.refuse(.size) }
@@ -634,18 +623,18 @@ positional fn finish(s: &Work, types: u32, rule: u32, image: [u8]) {
 
 /// Writes the descriptor of the type that the last of the [count] records of [draft] says, under [rule]. Its default is
 /// the value [image], or all zeros where that is empty. Returns the bytes that the descriptor takes, of which [out]
-/// holds as many as it has room for, or `none` with a fault in [room] where the draft says no layout. [out] has at
+/// holds as many as it has room for, or `none` with a fault in [scratch] where the draft says no layout. [out] has at
 /// least 32 bytes more than the draft.
-export fn write(rule: u32, count: u32, draft: [u8], image: [u8], room: &Room, out: &[u8]) -> u64? {
+export fn write(rule: u32, count: u32, draft: [u8], image: [u8], scratch: &Room, out: &[u8]) -> u64? {
   let s = stack(Work)
-  s.begin(room, out)
+  s.begin(scratch, out)
   s.r.open(draft)
   let types = s.write_types(count, rule)
   let bytes = s.known_at(sat(types - 1)).all.bytes
   if length(s.r.rest) != 0 or (length(image) != 0 and length(image) != bytes) { s.refuse(.size) }
   s.finish(types, rule, image)
-  room = s.room
-  return if room.fault == .none then s.used else none
+  scratch = s.room
+  return if scratch.fault == .none then s.used else none
 }
 
 /// What [state] gives: the descriptor, or why there is none.
@@ -653,13 +642,13 @@ export struct Written { text: [u8] = "" fault: Fault = .none }
 
 // Gives [desk] room for [count] types in [bytes] bytes, from [from].
 positional fn furnish(desk: &Room, count: u32, bytes: u64, from: &Memory.Source) -> bool {
-  let known = room([Known; count], &from) else { return false }
-  let index = room([u32; count], &from) else { return false }
-  let levels = room([Level; count], &from) else { return false }
+  let known = alloc([Known; count], &from) else { return false }
+  let index = alloc([u32; count], &from) else { return false }
+  let levels = alloc([Level; count], &from) else { return false }
   // An index is full at three quarters, and a key takes 3 bytes or more.
-  let slots = room([u64; Bits.ceil_power_of_two(x = u64(count) * 4 / 3 + 1)], &from) else { return false }
-  let keys = room([u64; Bits.ceil_power_of_two(x = bytes * 4 / 9 + 1)], &from) else { return false }
-  let uses = room([u32; bytes / 4], &from) else { return false }
+  let slots = alloc([u64; Bits.ceil_power_of_two(x = u64(count) * 4 / 3 + 1)], &from) else { return false }
+  let keys = alloc([u64; Bits.ceil_power_of_two(x = bytes * 4 / 9 + 1)], &from) else { return false }
+  let uses = alloc([u32; bytes / 4], &from) else { return false }
   desk = Room(
     known = known,
     index = index,
@@ -682,8 +671,8 @@ export positional fn state(to: &Written, count: u32, draft: [u8], image: [u8], f
     to = Written(fault = .room)
     let desk = stack(Room)
     if not furnish(&desk, count, bytes, &from) { return }
-    let out = room([u8; most], &from) else { return }
-    let size = write(rule = 1, count = count, draft = draft, image = image, room = &desk, out = &out) else {
+    let out = alloc([u8; most], &from) else { return }
+    let size = write(rule = 1, count = count, draft = draft, image = image, scratch = &desk, out = &out) else {
       to.fault = desk.fault
       return
     }
@@ -698,9 +687,9 @@ export positional fn state(to: &Written, count: u32, draft: [u8], image: [u8], f
 /// Checks the descriptor [text] and puts its default value in [image], whose length is the size that the descriptor
 /// says and which is all zero. [out] is as long as the descriptor. Returns `.none` if it is what [write] makes of the
 /// layout that it says.
-export fn check(text: [u8], image: &[u8], room: &Room, out: &[u8]) -> Fault {
+export fn check(text: [u8], image: &[u8], scratch: &Room, out: &[u8]) -> Fault {
   let s = stack(Work)
-  s.begin(room, out)
+  s.begin(scratch, out)
   s.r.open(text)
   if length(text) < head { s.refuse(.cut) }
   if s.take(length(magic)) != magic { s.refuse(.magic) }
@@ -732,8 +721,8 @@ export fn check(text: [u8], image: &[u8], room: &Room, out: &[u8]) -> Fault {
   if length(s.r.rest) != 0 { s.refuse(.form) }
   s.finish(types, rule, image)
   if s.written(0, s.used) != text { s.refuse(.form) }
-  room = s.room
-  return room.fault
+  scratch = s.room
+  return scratch.fault
 }
 
 /// Checks the descriptor [text] as [check] does, in memory from [from].
@@ -746,9 +735,9 @@ export positional fn reread(text: [u8], from: &Memory.Source) -> Fault {
   if bytes > Measures.most { return .size }
   let desk = stack(Room)
   if not furnish(&desk, count, length(text), &from) { return .room }
-  let image = room([u8; bytes], &from) else { return .room }
-  let out = room([u8; length(text)], &from) else { return .room }
-  return check(text = text, image = &image, room = &desk, out = &out)
+  let image = alloc([u8; bytes], &from) else { return .room }
+  let out = alloc([u8; length(text)], &from) else { return .room }
+  return check(text = text, image = &image, scratch = &desk, out = &out)
 }
 
 // Whether each type stands where the walk from the last one down leaves it first, so that none is without use.
@@ -864,7 +853,7 @@ example {
   room.keys = stack([u64; 8])
   room.uses = stack([u32; 8])
   let out = stack([u8; 160])
-  let bytes = write(rule = 1, count = 5, draft = drafted, image = begins, room = &room, out = out) else { return }
+  let bytes = write(rule = 1, count = 5, draft = drafted, image = begins, scratch = &room, out = out) else { return }
   bytes == length(described)
   out[0..length(described)] == described
 
@@ -872,7 +861,7 @@ example {
   room.slots = stack([u64; 8])
   room.keys = stack([u64; 8])
   let image = stack([u8; 16])
-  check(text = described, image = image, room = &room, out = out) == .none
+  check(text = described, image = image, scratch = &room, out = out) == .none
   image == begins
 }
 
@@ -924,7 +913,7 @@ example {
   room.keys = stack([u64; 64])
   room.uses = stack([u32; 64])
   let out = stack([u8; 700])
-  let bytes = write(rule = 1, count = 14, draft = folded_draft, image = "", room = &room, out = out) else {
+  let bytes = write(rule = 1, count = 14, draft = folded_draft, image = "", scratch = &room, out = out) else {
     return false
   }
   let text = out[0..bytes] else { return false }
@@ -968,7 +957,9 @@ property(byte: u8) {
   room.keys = stack([u64; 8])
   room.uses = stack([u32; 8])
   let out = stack([u8; 128])
-  let bytes = write(rule = 1, count = 3, draft = id_member, image = "", room = &room, out = out) else { return false }
+  let bytes = write(rule = 1, count = 3, draft = id_member, image = "", scratch = &room, out = out) else {
+    return false
+  }
   let text = out[0..bytes] else { return false }
   let l = stack(Layouts.Layout)
   l.open(types = stack([Layouts.Type; 8]), text = text) == .none

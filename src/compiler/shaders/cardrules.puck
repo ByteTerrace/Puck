@@ -128,7 +128,7 @@ positional fn held(math: u32, a: Known, b: Known) -> Known {
 /// each id takes room from [from].
 export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Texts.Writer) -> bool {
   let ids = words[CardSpirv.bound_word] else 0
-  let facts = room([Fact; ids], &from) else {
+  let facts = alloc([Fact; ids], &from) else {
     say(&told, "FRM01 Out of memory checking the shader.")
     return false
   }

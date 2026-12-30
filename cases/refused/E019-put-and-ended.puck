@@ -5,8 +5,8 @@ import Arenas
 
 struct Desk { a: Arenas.Arena text: [u8] row: [[u8]; 3] }
 
-positional fn put(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
-positional fn put_at(d: &Desk, at: u32 in 0..3) { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+positional fn put(d: &Desk) { d.text = alloc([u8; 4], &d.a.source) else { return } }
+positional fn put_at(d: &Desk, at: u32 in 0..3) { d.row[at] = alloc([u8; 4], &d.a.source) else { return } }
 positional fn churn(d: &Desk) {
   put(&d)
   d.a.reset(0)

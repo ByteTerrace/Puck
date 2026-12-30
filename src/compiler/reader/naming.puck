@@ -5,6 +5,7 @@ import Core
 import Draft
 import Lists
 import Modules
+import Relied
 import Spellings
 import Subjects
 import Types
@@ -663,6 +664,16 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
 
 /// Tells that what [found] is, which [node] names, cannot be written.
 export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.Found) {
+  if not c.s.m.is_raw and is_source_member(&c, found) {
+    c.s.tell(
+      .E012,
+      node,
+      "Changing a `Memory.Source` requires a `raw` module\nhelp: Copy the source as a whole or move the change into a `raw` module.",
+      "",
+      "",
+    )
+    return
+  }
   let root = root_of(&c.s, node)
   let name = c.s.tree.text_of(root)
   let line = line_of(&c.s, node)
@@ -702,6 +713,30 @@ export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.
     )
   }
   instead(&c.s, line, "\nplaceholder: ")
+}
+
+// Whether [found] is a member of a `Memory.Source`, which only a raw module may change.
+positional fn is_source_member(c: &Writing.Writer, found: Writing.Found) -> bool {
+  var type: u32 = 0
+  if found.is == .place {
+    let step = c.draft.maker(found.value)
+    if step.op != .member { return false }
+    let base = c.draft.reads(step)[0] else nowhere
+    type = c.s.row(c.draft.type_of(base)).is.of
+  } else if found.is == .value {
+    let own = c.draft.value(found.value)
+    if own.is != .atom { return false }
+    type = c.draft.type_of(own.of)
+  } else {
+    return false
+  }
+  return is_source_type(&c, type)
+}
+
+/// Whether [type] is `Memory.Source`.
+export positional fn is_source_type(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  return is.form == .record and c.s.text(is.name) == Relied.source and c.s.text(is.home) == Relied.memory
 }
 
 // The type of the local that [node] names, or 0.

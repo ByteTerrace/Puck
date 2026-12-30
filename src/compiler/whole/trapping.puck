@@ -236,7 +236,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     let is_stepped = to.steps != 0 and Faults.step(place = seat, count = to.steps)
     // What runs alone is written down, where somebody gave room for it: [Hosting.Ended.records] holds as many
     // instructions as [Hosting.Ended.steps] says.
-    let tape = stack(Faults.Recorded(to = to.records, room = to.steps, count = 0))
+    let tape = stack(Faults.Recorded(to = to.records, capacity = to.steps, count = 0))
     if is_stepped and to.records != null { Faults.record(place = seat, into = address(tape)) }
     let made: u32? = Faults.run_trial(
       place = seat,

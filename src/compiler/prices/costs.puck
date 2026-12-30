@@ -395,7 +395,7 @@ positional fn take(c: &Cost) -> u32 {
   }
   let block = c.given / block_states
   if length(c.states[block]) == 0 {
-    c.states[block] = room([Pipelines.State; block_states], &c.room.from) else {
+    c.states[block] = alloc([Pipelines.State; block_states], &c.room.from) else {
       c.is_wrong = true
       return 0
     }

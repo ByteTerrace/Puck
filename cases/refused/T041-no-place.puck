@@ -2,7 +2,7 @@ module Unplaced
 import Lists
 import Memory
 struct Work { from: Memory.Source parts: &[u32] }
-fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed { return room([T; count], &w.from) else [] }
+fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed { return alloc([T; count], &w.from) else [] }
 fn nothing() -> T? where T in any { return none }
 export fn run(w: &Work) -> u64 {
   // says T041 placeholder "Only the result determines `T`"

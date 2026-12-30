@@ -9,7 +9,7 @@ struct Part { was: u32 key: u32 }
 struct Work { from: Memory.Source parts: &[Part] list: Lists.List(u16) full: bool }
 
 fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
-  let all = room([T; count], &w.from) else {
+  let all = alloc([T; count], &w.from) else {
     w.full = true
     return []
   }
@@ -31,7 +31,7 @@ fn three(w: &Work) -> &[u64] { return w.zeros(3) }
 
 example {
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  Arenas.over(of = &arena, memory = stack([u8; 4096]))
   let w = stack(Work)
   w.from = arena.source
   w.parts = w.zeros(2)

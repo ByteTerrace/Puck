@@ -22,7 +22,7 @@ fn with(to: &Named, title: [u8], do: fn(n: u32)) {
 
 // What a block is handed is a value of the type that the function leaves open, from where that has one.
 export fn of_elements(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
-  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let gone: [u8] = alloc([u8; 4], &scratch.source) else { return 0 }
   let all = stack(Lists.List([u8]))
   let two = stack(Lists.List(Named))
   stays.push(&two, Named(name = text, title = gone))
@@ -33,9 +33,9 @@ export fn of_elements(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
 }
 
 export fn of_members(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
-  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let gone: [u8] = alloc([u8; 4], &scratch.source) else { return 0 }
   let all = stack(Lists.List([u8]))
-  let two = room([Held(Named); 2], &stays.from) else { return 0 }
+  let two = alloc([Held(Named); 2], &stays.from) else { return 0 }
   for k in 0..2 { two[k] = Held(key = 1, value = Named(name = text, title = gone), last = text) }
   each_held(all = two, do = (x) { stays.push(&all, x.title) })
   scratch.reset(0)
@@ -44,7 +44,7 @@ export fn of_members(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena
 }
 
 export fn on_the_way(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
-  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let gone: [u8] = alloc([u8; 4], &scratch.source) else { return 0 }
   let all = stack(Lists.List([u8]))
   let two = stack(Lists.List(Named))
   stays.push(&two, Named(name = text, title = gone))
@@ -56,7 +56,7 @@ export fn on_the_way(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena
 
 // And what a block gives is found where the function puts it.
 export fn into_a_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
-  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let gone: [u8] = alloc([u8; 4], &scratch.source) else { return 0 }
   let two = stack(Lists.List(Named))
   mapped(to = &two, r = &stays, do = (k) { Named(name = text, title = gone) })
   scratch.reset(0)
@@ -65,7 +65,7 @@ export fn into_a_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
 }
 
 export fn as_result(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
-  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let gone: [u8] = alloc([u8; 4], &scratch.source) else { return 0 }
   let one: Named = result(do = (k) { Named(name = text, title = gone) })
   scratch.reset(0)
   return one.title[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
@@ -73,7 +73,7 @@ export fn as_result(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena)
 
 // While a block runs, what the function has put in place stands there.
 export fn meanwhile(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
-  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let gone: [u8] = alloc([u8; 4], &scratch.source) else { return 0 }
   let all = stack(Lists.List([u8]))
   let own = stack(Named)
   own.name = text

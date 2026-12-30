@@ -144,7 +144,7 @@ positional fn give_room(r: &Json.Reader, at: u64, more: &Supplies.Supply) {
   r.fault = .none
   let bytes = Json.past_value(r.text, at) - at else { return }
   // Many short texts share one piece.
-  r.room = more.zeros(max(bytes, least_room))
+  r.buffer = more.zeros(max(bytes, least_room))
   r.used = 0
 }
 

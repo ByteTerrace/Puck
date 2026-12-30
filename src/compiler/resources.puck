@@ -311,9 +311,9 @@ positional fn next_text(blocks: &Texts.Cursor, from: &Memory.Source) -> [u8]? {
   let holds = load(u16, rest[2..]) else { return none }
   let value = rest[block - 2 * holds..block - 2] else { return none }
   blocks.rest = rest[Executables.up(x = block, to = 4)..] else ""
-  let units = room([u16; length(value) / 2], &from) else { return none }
+  let units = alloc([u16; length(value) / 2], &from) else { return none }
   for i in 0..length(units) { units[i] = load(u16, value[2 * i..]) else { return none } }
-  let text = room([u8; 3 * length(units)], &from) else { return none }
+  let text = alloc([u8; 3 * length(units)], &from) else { return none }
   return Utf16.to_utf8(units = units, to = text)
 }
 
@@ -333,7 +333,7 @@ example {
 export fn read(section: [u8], who: &Identity, from: &Memory.Source) -> bool {
   let high = load(u32, section[file_version..]) else { return false }
   let low = load(u32, section[file_version + 4..]) else { return false }
-  let version = room([u8; longest_version], &from) else { return false }
+  let version = alloc([u8; longest_version], &from) else { return false }
   who.version = version_text(numbers = (u64(high) << 32) | low, to = version)
   let blocks = stack(Texts.Cursor)
   blocks.rest = section[first_text..] else { return false }

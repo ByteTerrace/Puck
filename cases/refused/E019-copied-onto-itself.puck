@@ -5,12 +5,12 @@ import Arenas
 struct Desk { a: Arenas.Arena one: [u8] two: [u8] row: [[u8]; 3] }
 
 positional fn put(d: &Desk) {
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   new[0] = 7
   d.one = new
 }
 positional fn over(d: &Desk) {
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   new[0] = 99
 }
 

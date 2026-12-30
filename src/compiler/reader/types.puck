@@ -507,7 +507,7 @@ positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
   if number != next { return number }
   var own: [u8] = ""
   if length(bytes) > 0 {
-    if let copy = room([u8; length(bytes)], &from) {
+    if let copy = alloc([u8; length(bytes)], &from) {
       Views.copy(to = copy, from = bytes)
       own = copy
     } else {
@@ -526,7 +526,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
   let from = &t.work.source
   let parts = t.parts(it.parts)
   if any(for p in parts where t.row(p.type).same != p.type) {
-    let own = room([Part; length(parts)], &from) else {
+    let own = alloc([Part; length(parts)], &from) else {
       t.full = true
       return it
     }
@@ -538,7 +538,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
   }
   let given = t.types(it.given)
   if any(for g in given where t.row(g).same != g) {
-    let own = room([u32; length(given)], &from) else {
+    let own = alloc([u32; length(given)], &from) else {
       t.full = true
       return it
     }
@@ -859,17 +859,14 @@ positional fn taken_by(t: &Table, of: Row, bytes: u32 in 1..=16) -> Numbers {
     found.nearest = u128(max(length(listed), 1) - 1) & all
     return found
   }
-  // It begins at the other end of the type from the extreme.
-  var near: u128 = if signed then wrap(end - 1) & all else 0
+  let used = stack(Measures.Taken)
+  used = Measures.taken(bytes = bytes, signed = signed)
   for run in stack([it.parts, it.retired]) {
-    for one in t.parts(run) {
-      let bits = t.bits_of(one.number) & all
-      found.has_zero = found.has_zero or bits == 0
-      found.has_extreme = found.has_extreme or bits == end
-      near = Measures.nearer(bytes = bytes, signed = signed, a = near, b = bits)
-    }
+    for one in t.parts(run) { used.claim(number = t.bits_of(one.number)) }
   }
-  found.nearest = near
+  found.has_zero = used.has_zero
+  found.has_extreme = used.nearest == end
+  found.nearest = used.nearest
   return found
 }
 
@@ -1313,7 +1310,7 @@ example {
   t.enter(spelled) != byte
   t.row(t.enter(spelled)).same == byte
   // A struct of a byte that is never zero and of a word takes eight bytes and begins as its members say.
-  let parts = room([Part; 2], &t.work.source) else { return }
+  let parts = alloc([Part; 2], &t.work.source) else { return }
   parts[0] = Part(type = byte, start = t.enter_run(lane_of_one))
   parts[1] = Part(type = word)
   let list = t.enter_run(view_from_pointer([u8], address(parts), size(parts)))
