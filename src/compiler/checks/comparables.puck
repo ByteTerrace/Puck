@@ -194,6 +194,7 @@ positional fn name_of(types: &Types.Table, type: u32) -> [u8] {
   if row.is.form == .plain { return row.is.kind.name() }
   if row.is.form == .view { return "a view" }
   if row.is.form == .array { return "an array" }
+  if row.is.form == .maybe { return "an optional value" }
   return types.run(row.is.name)
 }
 

@@ -1388,8 +1388,10 @@ positional fn arguments(p: &Parser, claims: bool) {
     let before = p.kind_at(wrap(p.at - 1))
     if (before == .Assign or before == .OpenParen or before == .Comma) and p.starts_handed() {
       p.handed()
-    } else {
+    } else if named {
       p.given()
+    } else {
+      p.type_argument()
     }
     p.close(one, .Argument)
     if p.ends_arguments() or (p.kind != .Comma and not p.starts_expr()) { break }
@@ -1522,19 +1524,29 @@ positional fn named_type(p: &Parser) {
   }
 }
 
-// Parses an argument of a type: a number of lanes, or a type. A range that stands behind it is told and taken.
+// A type argument can look like a value, also in `stack(Lists.List(T?))`. A range before `?` belongs to the
+// payload and determines the pattern of `none`.
 positional fn type_argument(p: &Parser) {
-  p.expression()
-  if p.word != "in" { return }
-  p.tell(
-    .S002,
-    p.start,
-    p.end,
-    "An argument of a type cannot have a range\nhelp: A range stands behind the type of a field, member, element, parameter, result or local. Give a struct a member such as `n: u8 in 0..4` and pass the struct.",
-    "",
-    "",
-  )
-  p.declared_range()
+  let from = p.mark()
+  p.given()
+  if p.word == "in" {
+    let start = p.start
+    let end = p.end
+    p.declared_range()
+    if p.kind != .Question {
+      p.tell(
+        .S002,
+        start,
+        end,
+        "An argument of a type cannot have a range\nhelp: Give a struct a member such as `n: u8 in 0..4` and pass the struct.",
+        "",
+        "",
+      )
+      return
+    }
+    p.close(from, .RangedType)
+  }
+  while p.accept(.Question) bound Views.most { p.close(from, .MaybeType) }
 }
 
 positional fn declared_range(p: &Parser) {

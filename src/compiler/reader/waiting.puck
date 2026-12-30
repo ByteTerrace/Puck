@@ -12,7 +12,6 @@
 module Waiting
 import Bounds
 import Core
-import Desks
 import Writing
 import Constants
 import Edges
@@ -509,14 +508,9 @@ positional fn holding(c: &Writing.Writer, name: u32, number: u32, parts: [Types.
 }
 
 /// Whether a script can keep a value of [type] across a `wait`: what the state holds as a member of the struct that the
-/// script keeps there. A `T?` is kept where `T` is, though no enum takes one as its payload by itself.
+/// script keeps there. A `T?` is kept where `T` is.
 export positional fn can_keep(c: &Writing.Writer, type: u32) -> bool {
-  var row = c.s.row(type)
-  for _ in 0..Desks.most_nested {
-    if row.is.form != .maybe { break }
-    row = c.s.row(row.is.of)
-  }
-  return row.traits & .kept == .kept
+  return c.s.row(type).traits & .kept == .kept
 }
 
 /// The type of the counter of the `for` [node] with the range that its ends say, or [type] where the state keeps none.

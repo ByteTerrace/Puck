@@ -359,7 +359,7 @@ positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     return s.desk.unknown
   }
   if row.traits & (.hides | .leads) != .none and row.is.form != .view { return no_secret(&s, node, no_place) }
-  if at != .result and at != .local and row.traits & (.holds_view | .floating) != .none {
+  if at != .result and at != .local and at != .said and row.traits & (.holds_view | .floating) != .none {
     s.tell(
       .T032,
       node,
@@ -789,14 +789,14 @@ positional fn argument(
   return fitting(&s, node, open, nested_said(&s, node, .said) else s.desk.unknown)
 }
 
-// The type [type], which [node] says, where [open] is left open, if it can be that.
-positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> u32 {
+/// Returns [type] if it can replace [open]. Otherwise reports why at [node] and returns the unknown type.
+export positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> u32 {
   if not s.is_known(type) { return s.desk.unknown }
   if s.row(type).traits & .stands == .none {
     s.tell(
       .T011,
       node,
-      "`{a}` cannot replace `{b}`\nhelp: Use a copyable type without arrays or references.",
+      "`{a}` cannot replace `{b}`\nhelp: Use a copyable value without arrays, struct references, raw addresses or functions.",
       told(&s, type),
       s.text(s.row(open).is.name),
     )
@@ -827,7 +827,9 @@ positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> 
     s.tell(
       .T011,
       node,
-      "`{b}` does not begin as zeros, which `{a}` takes it to\nnote: A `T?` in it has a `none` that is not 0.\nhelp: Count its range from 1, or keep it in memory that `alloc` or `stack` gives.\nplaceholder: false",
+      if s.row(type).traits & .open != .none
+          then "`{b}` may need a nonzero pattern for `none`\nhelp: Use a type known to begin as zeros.\nplaceholder: false"
+          else "`{b}` does not begin as zeros, which `{a}` takes it to\nnote: A `T?` in it has a `none` that is not 0.\nhelp: Count its range from 1, or keep it in memory that `alloc` or `stack` gives.\nplaceholder: false",
       s.text(s.row(open).is.name),
       told(&s, type),
     )

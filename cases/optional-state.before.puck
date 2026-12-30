@@ -1,0 +1,5 @@
+module Lamps
+state { previous: bool? = none }
+tick { previous = true }
+
+world Lights { rate 60 Lamps() budget { cpu 64 KiB, gpu 1 MiB } }

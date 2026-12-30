@@ -1,0 +1,8 @@
+module Slots
+import Supplies
+fn new_rows(room: &Supplies.Supply) -> &[u32 in 0..=9?] {
+  if room.short { return [] }
+  if let rows = alloc([u32 in 0..=9?; 8], &room.from) { return rows }
+  room.mark_short()
+  return []
+}

@@ -193,7 +193,7 @@ A type is data if every part of it is one of these. Else the call that asks for 
 | `Maps.Map(K, V)` with a whole number or an `enum` as K | an object |
 | `[Json.Entry(T)]`, or a list of them | an object whose names nobody knows before, in their order |
 | `Json.Value` | any value. It is checked, and stays as it stands in the text |
-| `Json.Perhaps(T)` | the value or `null`, for a T that holds views, of which there is no `T?` |
+| `Json.Perhaps(T)` | the value or `null`, for a member whose value holds views |
 | a population of a state | a list of its members, without their IDs |
 
 **Names.** `as "text"` as the last part of a member or a variant gives it another name: `by_id: u32 = 0 as "by-id"`.

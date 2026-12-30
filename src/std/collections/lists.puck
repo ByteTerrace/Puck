@@ -67,6 +67,8 @@ example {
 
 /// Returns the element at [index], or `none` for a negative or out-of-range index. For example, `list.get(list.count -
 /// 1)` returns the last element or `none` for an empty list.
+///
+/// For optional elements, `if let item = list.get(i)` enters the block even when the stored `item` is `none`.
 export fn get(of: &List(T), index: i64) -> T? where T in any { return of.used()[index] else none }
 
 example {

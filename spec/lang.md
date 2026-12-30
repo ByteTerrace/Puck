@@ -742,21 +742,26 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 ```
 
 - Allowed ops on `T`: move, store, return, pass, `==`/`!=`, [`hash`](#built-ins) and [`rank`](#built-ins). Pass behaviour for other ordering/fields and `scratch: &[T]` for storage.
-- `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`).
+- `T` covers numbers, vectors, `bool`, enums, IDs, views and structs of these (no structs with arrays, `T011`).
+  In functions, structs and enums, `any` and `zeroed` accept an optional of a value type under the same rules as
+  other values. Apply the conditions to the whole type. For example, `Loop?` for `id Loop: u32` starts as zeros,
+  although `Loop` itself does not. Every layer of an optional must [start as zeros](#failure) for `zeroed`.
+- An open `T?` can be passed, returned and read, including in a member. The body works with presence and value
+  separately. The concrete type determines [how they fit in memory](layout.md#2-sizes-and-alignment).
+  When `T` is `X?`, returning a `T` as `T?` gives a present row even for a missing value.
+  So [a list of optionals](../cases/optional-elements.puck) distinguishes a missing index from a stored `none`.
 - Views and structs holding them work when the function only moves values,
   as in `Lists.List([u8])`. Comparing or hashing such a `T`, even through a
   callee, would compare addresses (`T011`). `rank` in a function binds its callers in the same way. Stored views must outlive the
   [storage](#proofs-and-lifetimes).
 - Infer `T` from container elements, then values, then the expected result.
-  Bare numbers supply no type. A result-only `T` needs a typed destination
+  Bare numbers and `none` supply no type. In `list.push(none)` the list supplies it. A result-only `T` needs a typed destination
   such as `let x: &[Part] = w.zeros(n)` (`T041`).
 - `where T in zeroed` restricts to types that [start as zeros](#failure), enabling [`alloc`](#memory-from-a-source) (`any` cannot call `alloc` or `resize` or pass `T` to `zeroed`, `T011`/`T049`).
-- Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically). An
-  [open id type](#ids) is no such type.
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
-  A property uses `T = u32`. Equal memory shapes
-  share one version, including in shaders.
+  A property uses `T = u32`. Each version depends on the types supplied, including their ranges and optional
+  layers. Two values of the same size can have different patterns for `none`.
 - Generic structs and enums work as ordinary state, save and export types, as in
   `orders: Queues.Queue(Order, 8)` from [Queues](../src/std/collections/queues.puck).
 - Each caller makes the code for its types, so only a `raw` module can call such a function of a `raw` module (`T040`).
@@ -1662,7 +1667,7 @@ Use `At.shelf` without a type context and `.shelf` with one (`T037`). An enum ca
 Initialize state explicitly, as in
 `rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
 Variants have no order. A payload holds whole or fixed-point numbers, their vectors, booleans, enums
-or structs of these. A [`match`](#match) names all variants, or has an `else` for the rest, and
+or structs or optionals of these. A [`match`](#match) names all variants, or has an `else` for the rest, and
 can bind a payload with `deck(d)`.
 
 During [migration](layout.md#7-zeroing-and-what-migrations-derive),
@@ -1833,8 +1838,8 @@ state of a world as it starts, into `alloc` from a source and `stack`, and into 
 - a seat or a port whose record holds one (`T009`);
 - an array that JSON reads into room of a supply.
 
-A type whose `none` is 0 starts as zeros and is refused in none of these. A contract that crosses a boundary writes its
-optional ranges from 1.
+A zero pattern for `none` needs no write. Check the inner layers too, even when the outer layer has a tag.
+A contract that crosses a boundary writes its optional ranges from 1.
 
 So views and references of `T?` with two ranges show different memory: neither goes where the other is due (`T001`).
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function

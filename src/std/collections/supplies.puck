@@ -271,6 +271,8 @@ example {
 /// Allocates [count] zeroed elements, returning an empty view on failure. Use `if length(all) != count { return }` to
 /// prove the length to the checker. The supply has already recorded any shortage. A count of zero takes no memory and
 /// records none, but faults outside [run] or [open] like any other.
+///
+/// Each optional in the element must start with `none` in zero bytes. For other patterns use `alloc` directly.
 export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   // An empty block would still pad an arena to its next boundary, and would fail where that lies past the end.
   if count == 0 {

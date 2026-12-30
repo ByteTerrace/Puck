@@ -139,8 +139,9 @@ fn low(n: u64) -> u32? {
 
 - `let a = stack(S)` makes a thing in place, and `a` stands for it. What holds
   arrays is not returned, and is passed by its address: `&a` for a function to fill.
-- `T?` holds numbers, truth values, enums and structs of these. A function can
-  give `[T]?`, but no `T?` of a struct with a view in it.
+- An [open type](lang.md#a-type-left-open) can itself be optional. A list of `u32?` gives `u32??` from
+  `get`. The first `if let` finds the row and the second finds the number. A view inside an optional
+  still depends on the lifetime of its memory.
 - A view stays valid as long as its memory does. A function cannot return a
   view of its own `stack`, and none is used after `arena.reset(mark)`. A
   function that gives memory back says `ends of` or `ends of since to`.

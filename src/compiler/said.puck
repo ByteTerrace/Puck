@@ -652,6 +652,7 @@ const rules: [[u8]; Code] = [
   table: Read a table element by index.
   result: Return one element or fill a caller's buffer.
   copy: Read array elements in place.
+  zeroed: An optional can fill an open type. For `zeroed`, every layer must represent `none` with zero bytes.
   equality: A struct declared with `without ==` rules out equality and hashing of any value containing it.
   """,
   T012 = "Foreign calls use scalar types and `foreign puck` requires a fixed argument count.",
@@ -729,7 +730,7 @@ const rules: [[u8]; Code] = [
   never: Comparisons in a `where` that cannot hold together leave a function that nothing can call.
   """,
   T048 = "A population `[T; ..=N]` holds up to `N` members, and only populations in state can have scripts.",
-  T049 = "With `where T in any`, code can copy and compare values for equality but cannot assume members or order.",
+  T049 = "With `where T in any`, code can copy `T` and open `T?`. Using equality or `rank` requires a type that supports it. Members of `T` are unknown.",
   T050 = "`wrap`, `sat`, `~` and `<<` use the operand type before any conversion to a wider result.",
   W001 = "Declare the tick rate of each world or node with `rate`.",
   W002 = "The tick rate must be a positive integer that divides 50400 evenly.",

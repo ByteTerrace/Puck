@@ -91,6 +91,8 @@ export fn contains(of: &Map(K, V), key: K) -> bool where K in any, V in any {
 }
 
 /// Returns the value of [key], or `none` if the map does not hold it.
+///
+/// With optional values, `if let value = map.get(key)` tests for the key. The value inside can still be `none`.
 export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
   let at = of.place_of(key) else { return none }
   let entry = of.entries.get(at) else { return none }

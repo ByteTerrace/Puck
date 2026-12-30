@@ -1,0 +1,44 @@
+module Lamps
+export enum Slot { empty full(T) } where T in any
+export struct Lamp { light: Slot(T) } where T in any
+
+state {
+  lamp: Lamp(bool?) = Lamp(light = .empty)
+  levels: [Slot(u32?); 2] = .empty
+}
+
+// Even an unset light in the old save belongs to an existing lamp.
+migrate { lamp = Lamp(light = .full(old.previous)) }
+
+export fn visible(lamp: Lamp(T)) -> T? where T in any {
+  return match lamp.light {
+    empty { none }
+    full(x) { x }
+  }
+}
+
+tick {
+  lamp.light = .full(none)
+  levels[1] = .full(0)
+}
+
+example {
+  let own = stack(State)
+  visible(lamp = own.lamp) == none
+  tick(own = &own)
+  visible(lamp = own.lamp) != none
+  (visible(lamp = own.lamp) else true) == none
+  own.levels[0] == .empty and own.levels[1] == .full(0)
+}
+
+pass brightness: compute(1) {
+  kernel(i: element_index) -> float32 {
+    if let light = visible(lamp = latest(lamp)) {
+      if let on = light { return if on then 1 else 0 }
+      return 0.5
+    }
+    return 0.25
+  }
+}
+
+world Lights { rate 60 Lamps() budget { cpu 64 KiB, gpu 1 MiB } }

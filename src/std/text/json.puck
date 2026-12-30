@@ -2464,8 +2464,9 @@ workload(value: u32) { key_of(Texts.decimal(value, stack([u8; Texts.longest_numb
 /// A value with a name. A list of these is an object whose names nobody knows before.
 export struct Entry { name: [u8] value: T } where T in any
 
-/// A value that may be missing, of a type of which there is no `T?` as it holds views: nothing or one in [of]. In JSON
-/// it is that value or `null`, and a member of this type may be left out.
+/// An optional member for values that hold views. [of] contains zero or one value.
+///
+/// In JSON it is that value or `null`, and a member of this type may be left out.
 export struct Perhaps { of: [T] = [] } where T in any
 
 /// Returns the text of the member [name] of the object at [at], which says what the others are. It can stand anywhere

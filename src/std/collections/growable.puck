@@ -12,6 +12,8 @@
 /// and rings retry with just enough space. New indexes start with at least 16 slots and double for the next insertion
 /// when three quarters full. To allocate ahead for a number of keys, use [reserve_map] or [reserve_set].
 ///
+/// Elements, keys and values must accept zero bytes. Every optional layer must represent `none` with zeros.
+///
 /// Start empty or supply whole blocks allocated by the same source, as required by [Memory]. The current
 /// [Arenas.resize] implementation can also copy a stack array into an arena on growth, leaving the original storage
 /// with its owner. This behavior is specific to arenas. A heap may free the old block and look for its header up to 4

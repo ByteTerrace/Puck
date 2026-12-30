@@ -97,7 +97,6 @@ export flags Marks: u32 {
 export flags Traits: u32 {
   none = 0
   open = 1             /// It leaves a type open.
-  packs = 2            /// It holds an optional value of an open type, whose bytes lie by a size that is not known.
   peopled = 4          /// It holds a population.
   holds_name = 8       /// It holds the name of a member of a population.
   begins_apart = 16    /// Some value that it begins with is not zero.
@@ -122,7 +121,7 @@ export flags Traits: u32 {
   hides = 8388608      /// Some number of it is a secret.
   leads = 16777216     /// It is or holds a view or a reference of what hides a secret.
   writes_through = 33554432  /// It is or holds a view through which something can be written.
-  /// Somewhere in it lies a `T?` whose `none` is not 0, so zeroed memory does not hold what it begins with.
+  /// A `none` in it is not 0, or may not be 0 until the open types are known.
   fills = 67108864
   holds_id = 134217728       /// It is an id type that a module declares, or holds one.
 }
@@ -574,7 +573,6 @@ positional fn placed(t: &Table, it: Type, same: u32) -> u32 {
 
 // What a type has if one of its parts has it, and what it has if all of them do.
 const of_any: Traits = .open
-    | .packs
     | .peopled
     | .holds_name
     | .begins_apart
@@ -738,12 +736,15 @@ positional fn know(t: &Table, row: &Row) {
         }
       }
       // Whoever says nothing of one means `none`.
-      // What may be none of an open type keeps its truth value behind the value, at a place that is not known before the
-      // type is. An id type that is left open has none to keep: its `T?` is one number whichever id fills it.
+      // The core keeps presence and payload apart. Filling expands the payload before lowering chooses a pattern.
+      // An open payload could become bool, even under `zeroed`. An open id promises 0 only for its first `?`.
+      let uncertain = of.has(.open)
+          and row.none == none
+          and (of.is.form == .open or of.is.form == .maybe or of.is.by != 0)
       startable
           | .begins
-          | (of.traits & (.open | .packs | .holds_name | .holds_id | .broken | .hides | .leads))
-          | when(of.has(.open) and row.none == none, .packs)
+          | (of.traits & of_any & ~.begins_apart)
+          | when(uncertain, .fills)
           | when((row.none else 0) != 0, .begins_apart | .fills)
     }
     record { t.know_record(&row) }
@@ -764,7 +765,7 @@ positional fn know(t: &Table, row: &Row) {
   let is_made = it.form == .record or it.form == .array or it.form == .population
   if not is_made {
     if any(for l in leaves where l.kind == .ptr) {
-      row.traits = row.traits | .addressed | when(it.form != .view, .holds_address)
+      row.traits = row.traits | .addressed | when(it.form != .view and it.form != .maybe, .holds_address)
     } else if length(leaves) > 0 and not row.has(.in_place) {
       row.traits = row.traits | .constant
     }
@@ -772,7 +773,7 @@ positional fn know(t: &Table, row: &Row) {
   }
   // Where it can be a part of another.
   let is_place = it.form == .reference or it.form == .owner or row.says(.sized)
-  let is_passing = it.form == .maybe or it.form == .table or it.form == .behaviour or row.has(.entries)
+  let is_passing = it.form == .table or it.form == .behaviour or row.has(.entries)
   // No constant holds a secret, and neither does what a state, an enum or a population keeps.
   if row.traits & (.hides | .leads) != .none { row.traits = row.traits & ~(.constant | .run) }
   let bars: Traits = .in_place | .holds_view | .addressed | .floating | .hides | .leads
@@ -784,6 +785,7 @@ positional fn know(t: &Table, row: &Row) {
   let is_value = (it.form == .open and not row.says(.number))
       or it.form == .plain
       or it.form == .record
+      or (it.form == .maybe and of.has(.stands))
       or (it.form == .choice and not row.says(.optional))
       or (it.form == .view and it.marks & (.sized | .one) == .none)
   let stands = is_value and row.traits & (.in_place | .holds_address | .broken | .entries) == .none
@@ -1046,7 +1048,6 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
       | when(has_zero, startable)
       | when(row.says(.set), .total)
       | when(optional, .begins | (some & .in_place))
-      | when(optional and some & .open == .open, .packs)
       | when(holds, .holds)
       | when(fills, .begins_apart | .fills)
 }
@@ -1345,14 +1346,13 @@ example {
   not t.row(named).has(.has_zero)
   t.row(missing).has(.has_zero)
   not t.row(missing).has(.fills)
-  // An id type that is left open has the same `none`, so a struct can keep its `T?` and be handed over by value. Of
-  // another open type the truth value lies behind a value of unknown size.
+  // Only the id promises its pattern before the call. Either optional can fill another parameter.
   let some_id = t.enter(Type(form = .maybe, of = t.enter(Type(form = .open, marks = .id))))
   t.row(some_id).none == 0
-  not t.row(some_id).has(.packs)
+  t.row(some_id).has(.stands | .kept)
   let some_value = t.enter(Type(form = .maybe, of = t.enter(Type(form = .open))))
   t.row(some_value).none == none
-  t.row(some_value).has(.packs)
+  t.row(some_value).has(.stands | .kept)
 }
 
 // Count before making the list of atoms. Repeated payloads can make it much larger than the bytes in memory.
