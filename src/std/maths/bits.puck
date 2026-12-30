@@ -130,23 +130,29 @@ workload grid(count: u32 in 0..=word) {
   let mask: u64 = low_mask(count = count)
 }
 
-/// Interprets the low [count] bits of [x] as a two's complement integer and sign-extends it to 64 bits. Higher bits are
-/// ignored. For example, `0xFF` represents −1 in eight bits and 255 in nine.
-export positional fn signed(x: u64, count: u32 in 1..=64) -> i64 {
-  let by = 64 - count
-  let high: i64 = wrap(x << by)
+/// Interprets the low [count] bits of [x] as a two's complement integer and sign-extends it to the signed type of the
+/// same width as [x]. Higher bits are ignored. For example, `0xFF` represents −1 in eight bits and 255 in nine. A bare
+/// number needs its type, as in `signed(x = 0xFFu32, count = 8)`.
+export positional fn signed(x: T, count: u32 in 1..=bits(T)) -> signed(T) where T in unsigned {
+  let by = bits(T) - count
+  let high: signed(T) = wrap(x << by)
   return high >> by
 }
-example { signed(0x1FF, 9) == -1 }
-example { signed(0xFF, 9) == 255 }
-example { signed(1 << 63, 64) == least(i64) }
-example { signed(0xFFFFFFFFFFFFFF00, 8) == 0 }
-property(x: i64, count: u32 in 1..=64) {
-  let kept: u64 = wrap(x)
-  let back = signed(kept, count)
-  let again: u64 = wrap(back)
-  // Sign extension preserves the low [count] bits and gives the same result when repeated.
-  (again & low_mask(count = count)) == (kept & low_mask(count = count))
+example { signed(0x1FFu64, 9) == -1 }
+example { signed(0xFFu64, 9) == 255 }
+example { signed(1u64 << 63, 64) == least(i64) }
+example { signed(0xFFFFFFFFFFFFFF00u64, 8) == 0 }
+// One bit is 0 or −1.
+example { signed(1u8, 1) == -1 and signed(2u8, 1) == 0 and signed(0x80u8, 8) == -128 }
+example { signed(1u128 << 64, 128) == 1i128 << 64 and signed(1u128 << 127, 128) == least(i128) }
+example { signed(1u256 << 255, 256) == least(i256) and signed(greatest(u256), 1) == -1 }
+property(x: T, count: u32 in 1..=bits(T)) {
+  let back = signed(x, count)
+  let again: T = wrap(back)
+  // The low [count] bits stay, what is above them repeats the highest of these, and a second time changes nothing.
+  (again & low_mask(count = count)) == (x & low_mask(count = count))
+  let above: T = ~low_mask(count = count)
+  (again & above) == (if (x >> (count - 1)) & 1 == 1 then above else 0)
   signed(again, count) == back
 }
 
