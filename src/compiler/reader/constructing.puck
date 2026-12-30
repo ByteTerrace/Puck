@@ -601,7 +601,7 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
       return Call(what = .address, type = own.type)
     }
   }
-  if not c.s.m.is_raw and Rooms.is_source_type(&c, own.type) {
+  if not c.s.m.is_raw and Naming.is_source_type(&c, own.type) {
     Rooms.needs_raw(&c.s, node, "`Memory.Source(...)`")
     return Call(made = c.broken())
   }

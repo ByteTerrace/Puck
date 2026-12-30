@@ -11,7 +11,6 @@ import Operators
 import People
 import Designating
 import Ids
-import Rooms
 import Scripting
 import Settling
 import Stirring
@@ -95,7 +94,7 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     let type = parts[nth].type
     if found.is == .value { return Settling.member_of_copy(&c, found.value, d.part(found.value, nth, type), type) }
     // Only a raw module may change what a `Memory.Source` promises.
-    let writes = found.writes and (c.s.m.is_raw or not Rooms.is_source_type(&c, found.type))
+    let writes = found.writes and (c.s.m.is_raw or not Naming.is_source_type(&c, found.type))
     let at = d.pure(Core.Step(op = .member, type = d.place_type(type, writes), number = nth), stack([found.value]))
     return Settling.place(&c, at, type, writes)
   }

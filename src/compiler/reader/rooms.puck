@@ -11,7 +11,6 @@ import Modules
 import Naming
 import Opens
 import Operators
-import Relied
 import StandIns
 import Subjects
 import Types
@@ -80,15 +79,9 @@ positional fn erases(c: &Writing.Writer, type: u32) -> bool depth Writing.most_n
       and all(for one in c.s.parts(type) { erases(&c, one.type) else false })
 }
 
-/// Whether [type] is `Memory.Source`.
-export positional fn is_source_type(c: &Writing.Writer, type: u32) -> bool {
-  let is = c.s.row(type).is
-  return is.form == .record and c.s.text(is.name) == Relied.source and c.s.text(is.home) == Relied.memory
-}
-
 /// Whether [found], which stands at [node], is a source of memory that can be asked. If not, it is told.
 export positional fn is_source(c: &Writing.Writer, found: Writing.Found, node: u32) -> bool {
-  if found.is == .place and found.writes and is_source_type(&c, found.type) { return true }
+  if found.is == .place and found.writes and Naming.is_source_type(&c, found.type) { return true }
   c.s.tell(
     .T001,
     node,

@@ -730,6 +730,11 @@ positional fn is_source_member(c: &Writing.Writer, found: Writing.Found) -> bool
   } else {
     return false
   }
+  return is_source_type(&c, type)
+}
+
+/// Whether [type] is `Memory.Source`.
+export positional fn is_source_type(c: &Writing.Writer, type: u32) -> bool {
   let is = c.s.row(type).is
   return is.form == .record and c.s.text(is.name) == Relied.source and c.s.text(is.home) == Relied.memory
 }
