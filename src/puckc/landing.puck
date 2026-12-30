@@ -326,6 +326,7 @@ positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup) -> u32 {
         ran = row != "",
         verdict = Landings.verdict_of(Texts.nth_part(first, ' ', 0)),
         seconds = Texts.parse_u64(text = Texts.nth_part(first, ' ', 1)) else 0,
+        cold = Landings.rows[one].cold,
       ),
     )
   }
@@ -345,7 +346,7 @@ positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.G
   // It stands if the group does not come to write another: a process that dies in it leaves this.
   if not m.write(at, "BAD 0\nended without a verdict\n", false) { return Checkouts.cannot(&m, "write", at) == 0 }
   let t = stack(LandingRuns.Tally)
-  perform(&m, &of, &t, one)
+  if Landings.rows[one].cold { run_cold(&m, &of, &t, one) } else { perform(&m, &of, &t, one) }
   let found = Landings.judge(&m.room, &t.found, t.is_done, t.done)
   let seconds = m.room.decimal(sat(Os.now_ns() - began) / 1000000000)
   let verdict = Landings.word_of(found.verdict)
@@ -354,6 +355,23 @@ positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.G
   let gap: [u8] = if found.words == "" then "" else " "
   Shell.say(m.room.joined([name, ": ", verdict, gap, found.words, " [", seconds, " s]\n"]))
   return found.verdict != .bad
+}
+
+// Runs the group [one] from an empty cache that no other group has, and takes that away behind it.
+positional fn run_cold(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, one: Landings.Group) {
+  of.cache = of.in_folder(&m, m.room.joined([".status/cache-", Landings.rows[one].name]))
+  // The group takes this for its own cache, and so do the runs that a [Apart.Pool] starts for it.
+  m.shared = of.cache
+  if Shell.is_folder(of.cache) and not m.remove_all(of.cache) {
+    t.tells_bad(&m, ["cannot empty its cache, ", of.cache])
+    return
+  }
+  perform(&m, &of, &t, one)
+  // One that worked with another cache left none here, and what that had is not known.
+  if t.is_done and not Shell.is_folder(of.cache) { t.tells_bad(&m, ["did not run from an empty cache"]) }
+  if Shell.is_folder(of.cache) and not m.remove_all(of.cache) {
+    t.tells(&m, ["its cache stays in ", of.cache])
+  }
 }
 
 // ---- The groups
@@ -430,7 +448,7 @@ positional fn seeded(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Ta
 }
 
 positional fn cased(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
-  let all = LandingRuns.words(&m, ["check", "--cores", own_cores(&m), "--each", "cases"])
+  let all = LandingRuns.words(&m, ["check", "--cores", own_cores(&m), "--cache-at", of.cache, "--each", "cases"])
   let code = of.run_seed(&m, &t, all, "cases-new.txt") else { return }
   let now = of.text_in(&m, "cases-new.txt")
   let total = Landings.programs_of(now) else {
@@ -477,7 +495,19 @@ positional fn own_cores(m: &Shell.Shell) -> [u8] { return m.room.decimal(Command
 positional fn library(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let all = LandingRuns.words(
     &m,
-    ["check", "--cores", own_cores(&m), "src/std", "--passes", "--platform", "web", "--isa", "both"],
+    [
+      "check",
+      "--cores",
+      own_cores(&m),
+      "--cache-at",
+      of.cache,
+      "src/std",
+      "--passes",
+      "--platform",
+      "web",
+      "--isa",
+      "both"
+    ],
   )
   lone_check(&m, &of, &t, all, "std-web", "std-web-isas-apart.txt", "all of it for ISA 2 too, and as WebAssembly")
 }
@@ -575,7 +605,8 @@ positional fn hold_apart(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRun
 // when it comes back to it. `own` also lists the functions that the memory check did not judge whole, by name.
 positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, one: Landings.Group) {
   let all = stack(Lists.List(u8))
-  for word in stack(["check", "--cores", own_cores(&m), "--program", Systems.program_word(.puckc)]) {
+  let program = Systems.program_word(.puckc)
+  for word in stack(["check", "--cores", own_cores(&m), "--cache-at", of.cache, "--program", program]) {
     LandingRuns.put_word(&m, &all, word)
   }
   var praise: [u8] = ""
@@ -689,7 +720,7 @@ positional fn coverage(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.
 }
 
 positional fn explained(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
-  let all = LandingRuns.words(&m, ["explain", "--cores", own_cores(&m), "--check"])
+  let all = LandingRuns.words(&m, ["explain", "--cores", own_cores(&m), "--cache-at", of.cache, "--check"])
   let code = of.run_seed(&m, &t, all, "explain.txt") else { return }
   held_failures(&m, &of, &t, code, of.text_in(&m, "explain.txt"))
 }

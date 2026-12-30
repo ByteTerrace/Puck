@@ -575,6 +575,11 @@ the earlier of the table first. What they say comes in the order of the table. `
 side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t140-only`, which is
 nobody's baseline.
 
+`cases`, `std-web`, `passes`, `explain`, `own`, `own-web`, `programs` and `scribble`, which check the compiler and the
+library, each run from an empty cache of their own, and the table says `cold` behind them. A check that finds verdicts
+in its cache reads fewer files, and in that smaller program other functions go into each other, so it tries other
+machine code than a check of the whole.
+
 Beside `ok` and `BAD` a group has two words of its own. `known`: nothing is wrong that was not before, and something
 fails or stays unjudged. Its line says how much of each kind and names it: every failure, and of the blocks and functions
 that are not judged the first ten, with the file that has all. Where a `check` only counts what it did not judge, the
