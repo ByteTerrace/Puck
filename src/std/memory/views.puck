@@ -63,9 +63,9 @@ property(bytes: [u8; 8], n: u32 in 0..=8, count: u32 in 0..=8, held: u32) {
 workload usual(at: u32 in 0..=64, count: u32 in 1..=8) { let _ = read_number(stack([u8; 72]), at, count, 0u64) }
 
 /// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
-/// [count] is more than `T` has, zeros follow. It stops at the end of [to] and does not tell: whoever must know that all
-/// was written holds [at] + [count] against the length of [to]. It takes one store for a whole `T` that fits, and else
-/// a turn for each byte.
+/// [count] is more than `T` has, zeros follow. It stops at the end of [to] and does not tell: whoever must know that
+/// all was written holds [at] + [count] against the length of [to]. It takes one store for a whole `T` that fits, and
+/// else a turn for each byte.
 export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
   let into = &to[min(at, length(to))..]
   if count == size(T) and length(into) >= size(T) {
@@ -125,8 +125,9 @@ workload part(at: u32 in 0..=64, count: u32 in 1..=7, number: u64) {
 ///     let from = Views.partition_point(items = keys, before = (it) { it < key })
 ///     let count = Views.partition_point(items = keys[from..], before = (it) { it == key })
 ///
-/// It asks the rule about one element in each halving, 32 at most. Of elements that stand otherwise it returns a place
-/// all the same, the same on every machine: the rule picks the element before it, and not the one at it.
+/// It asks the rule about one element in each halving, 32 at most, and waits for nothing but the rule. Of elements that
+/// stand otherwise it returns a place all the same, the same on every machine: the rule picked the element before it
+/// when it was asked, and not the one at it. An empty view gives 0.
 export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any where result <= length(items) {
   var low: u64 = 0
   var high = length(items)
@@ -170,7 +171,7 @@ workload(n: u32 in 0..=1024, one: u32 in 0..1024) {
   let _ = partition_point(items = keys[0..n], before = (it) { it < one })
 }
 
-/// Turns the order of the elements around.
+/// Turns the order of the elements around, in place. It takes half as many swaps as there are elements.
 export fn reverse(items: &[T]) where T in any {
   // Two indices that close in on each other: the compiler takes many pairs of such a loop at once.
   var i: u64 = 0
@@ -212,7 +213,7 @@ workload text(n: u32 in 0..=256) { reverse(items = stack([u8; 256])[0..n]) }
 ///
 /// It copies one element after the other from the first on. So [from] may lie in the same memory further up, which
 /// closes a gap. If [to] starts further up within [from], the elements before it come again and again; to open a gap,
-/// use [copy_within]. For bytes, [copy] is faster.
+/// use [copy_within]. For bytes, [copy] is faster. It takes one store for each element.
 export fn copy_items(to: &[T], from: [T]) where T in any where length(from) <= length(to) {
   for i in 0..length(from) { to[i] = from[i] }
 }
@@ -322,8 +323,8 @@ workload(n: u32 in 0..=64, by: i32 in -4..=4) {
   copy_within(items = items, to = 4 + by, from = 4, count = n)
 }
 
-/// Gives every element of [to] the value [value]. An array needs no function: `all = 7`. For bytes that become zero,
-/// [clear] is faster.
+/// Gives every element of [to] the value [value], with one store for each. An array needs no function: `all = 7`. For
+/// bytes that become zero, [clear] is faster.
 export fn fill(to: &[T], value: T) where T in any { for i in 0..length(to) { to[i] = value } }
 
 property(of: [T; most_tried], value: T, from: u32 in 0..=most_tried, end: u32 in 0..=most_tried) {
@@ -358,9 +359,12 @@ const longest_recorded: u32 = recorded[length(recorded) - 1]
 ///
 ///     Views.copy(to = &name, from = text) else { return false }
 ///
-/// [from] may lie in the same memory further up, which closes a gap. If [to] starts further up within [from], it does
-/// not become a copy, for the source changes on the way; [copy_within] opens a gap. Outside [to] nothing changes even
-/// then. For elements of other types there is [copy_items].
+/// [from] may lie in the same memory further up, which closes a gap. If [to] starts further up within [from], what [to]
+/// holds afterwards is not said: a short text comes out as a copy and a long one does not, for its source changes on
+/// the way. [copy_within] opens a gap. Outside [to] nothing changes even then. For elements of other types there is
+/// [copy_items].
+///
+/// It takes a few loads and stores up to 64 bytes, and from there on 64 bytes a turn. Nothing waits.
 ///
 /// Bytes that are secrets go into a view of secrets, and public ones may go there too. Which instructions run then and
 /// which memory they touch follows from the lengths alone.
@@ -472,7 +476,8 @@ fn long_copy(to: &[B], from: [B]) where B in u8, secret u8 where length(from) > 
   store(u64x4, to[n - vector..n], last)
 }
 
-/// Makes every byte of [of] zero.
+/// Makes every byte of [of] zero, 64 at a turn. A pass may leave the stores out where nobody reads the bytes again: to
+/// wipe a key say `erase(&v)`, which the language keeps.
 export fn clear(of: &[u8]) {
   let n = length(of)
   // Overlapping vector stores cover the tail after the 64-byte chunks without a byte loop.
@@ -513,7 +518,8 @@ fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
   return true
 }
 
-// The compiler passes the same byte count for both operands of a view comparison.
+// For two views of one length. The shipped compiler calls this by name where it makes `==` of views, and one made of
+// these sources calls [equals]: so it stays apart from [equals] until the seed is made anew.
 fn equal(a: [u8], b: [u8]) -> bool where length(a) == length(b) {
   let n = length(a)
   // Loads from opposite ends may overlap, avoiding a tail loop.
@@ -533,7 +539,8 @@ fn equal(a: [u8], b: [u8]) -> bool where length(a) == length(b) {
 }
 
 /// Returns `true` if [a] and [b] have the same length and the same bytes. Write `a == b`: the compiler makes a call of
-/// this function from it, or less where a length is short and known.
+/// this function from it, or less where a length is short and known. It looks at 64 bytes a turn and leaves at the
+/// first turn that differs.
 export fn equals(a: [u8], b: [u8]) -> bool {
   return length(a) == length(b) and equal(a = a, b = b)
 }
@@ -586,10 +593,11 @@ fn differ(a: [u8; chunk], b: [u8; chunk]) -> bool {
   return d != 0
 }
 
-/// Returns whether [a] and [b] have the same length and the same bytes, as a secret. It looks at every byte whatever
-/// the bytes are, so its time says how long the views are and nothing of what they hold. Write `a == b`: for two views
-/// of secrets the compiler makes a call of this function from it. Where all may know the answer, as that a tag which
-/// somebody sent is the right one, say `reveal(a == b)`.
+/// Returns whether [a] and [b] have the same length and the same bytes, as a secret. Views of two lengths differ, and
+/// it looks at no byte then. Of one length it looks at every byte, eight at a turn, whatever the bytes are. So its time
+/// says how long the views are and nothing of what they hold. Write `a == b`: for two views of secrets the compiler
+/// makes a call of this function from it. Where all may know the answer, as that a tag which somebody sent is the right
+/// one, say `reveal(a == b)`.
 export fn equal_secret(a: [secret u8], b: [secret u8]) -> secret bool {
   let n = length(a)
   if n != length(b) { return false }
@@ -634,7 +642,8 @@ workload(n: u32 in 32..=64) {
 }
 
 /// Returns what [equal_secret] does as an answer that all may know: `reveal(a == b)`. It is for a tag that somebody
-/// sent, who is told whether it was the right one, and takes public bytes too.
+/// sent, who is told whether it was the right one, and takes public bytes too. It is here for [Secrets.same], whose
+/// module has a `reveal` of its own and so cannot say that; everybody else writes `reveal(a == b)`.
 export fn equal_revealed(a: [secret u8], b: [secret u8]) -> bool { return reveal(equal_secret(a = a, b = b)) }
 
 property(a: [u8], b: [u8]) { equal_revealed(a = a, b = b) == (a == b) and equal_revealed(a = a, b = a) }
@@ -645,7 +654,8 @@ workload(n: u32 in 32..=64) {
 }
 
 /// Returns `true` if [a] comes before [b] by the first byte in which they differ, or because it ends there. That is the
-/// order of numbers with the first digit first, and in UTF-8 that of the code points. It is no order of words.
+/// order of numbers of one length with the first digit first, and in UTF-8 that of the code points. It is no order of
+/// words. It looks at 64 bytes a turn up to the first that differ.
 export fn is_less(a: [u8], b: [u8]) -> bool {
   let n = min(length(a), length(b))
   if n >= size(u64) {
@@ -720,7 +730,8 @@ workload(n: u32 in 1..=31, m: u32 in 1..=31, same: u32 in 0..=31) {
 // Byte reversal puts the first byte in the most significant position for unsigned comparison.
 fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
 
-/// Returns `true` if no byte of [of] is other than zero, so also if there is none.
+/// Returns `true` if no byte of [of] is other than zero, so also if there is none. It looks at 64 bytes a turn and
+/// leaves at the first turn that has one.
 export fn is_zero(of: [u8]) -> bool {
   let n = length(of)
   if n > vector {

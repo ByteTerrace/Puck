@@ -1,5 +1,5 @@
-/// A [Source] lets `alloc` and `resize` allocate and resize views in an arena or a heap. Generic code such as
-/// [Growable] works with either allocator.
+/// A [Source] lets `alloc` and `resize` allocate and resize views in an arena, a heap, a reserve, a buffer or any other
+/// allocator that fills one in. Generic code such as [Growable] works with each of them.
 ///
 ///     fn squares(count: u32, from: &Memory.Source) -> &[u64]? {
 ///       let all = alloc([u64; count], &from) else { return none }
@@ -11,8 +11,9 @@
 /// byte zero. It returns `none` if the source cannot supply the memory or the view would exceed [Views.most] bytes.
 ///
 /// To resize a view, pass the whole view as the third argument and use the same source and element type. A view of
-/// other memory, such as a `stack` array, must never be passed: a heap reads what lies up to 4 MiB below it as the
-/// header of the block, and ends the program where that is none.
+/// other memory, such as a `stack` array, a part of a block or a block of another source, must never be passed: a heap
+/// reads what lies up to 4 MiB below it as the header of the block, and ends the program where that is none. Nothing
+/// but this sentence holds a caller to that today: the checker accepts all three.
 ///
 ///     let longer = resize([u64; 2 * count], &from, all) else { return none }
 ///     ...
@@ -37,6 +38,9 @@
 ///
 /// Only a `raw` module can fill in a source, but any module can copy one and `alloc` and `resize` accept the copy. A
 /// zeroed source has no functions to call, so passing it to `alloc` or `resize` is a fault rather than `none`.
+///
+/// What `alloc` and `resize` cost is the allocator's to say. Either can ask the system for memory, and that can take
+/// long; neither waits for another thread.
 ///
 /// Only one thread at a time may use a source. Its allocator must stay at a fixed address. Freeing an allocation,
 /// resetting past it or closing the allocator invalidates its views. The function that does so says `ends` in its
@@ -63,8 +67,9 @@ export struct Source without == {
   resize: ptr
   /// Both functions take this pointer to the allocator as their first argument.
   of: ptr
-  /// [Pages.System.secret] of the system that the memory comes from, or zero for a buffer. Tables that grow from this
-  /// source hash their keys from it.
+  /// [Pages.System.secret] of the system that the memory comes from, or zero where there is none, as for an arena over
+  /// a view. Tables that grow from this source hash their keys from it. It is a plain number that any module reads, and
+  /// no `secret` of the language.
   secret: u64 = 0
   /// Whether a block that moves as it grows stays as it was in its old place, as in an arena. A view of that can still
   /// be read then. That is all it says: what is behind a block that shrinks, and a block that is freed, any source can
