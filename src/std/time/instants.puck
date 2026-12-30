@@ -13,7 +13,7 @@ import TimesOfDay
 
 const seconds_of_day = TimesOfDay.seconds_of_day
 const nanoseconds_of_second = TimesOfDay.nanoseconds_of_second
-const last_day = 3652059
+const last_day = Dates.last_number
 // Behind the last second there is.
 const end_second: u64 = (last_day + 1) * seconds_of_day
 
@@ -138,7 +138,7 @@ positional fn nanoseconds_of(at: Instant) -> u128 in 0..1 << 80 {
 }
 
 /// Returns how much time goes by from [earlier] to [at]. It is `none` if [at] comes first, or if that is longer than a
-/// [Durations.Duration] can be, 584 years. For the days between two dates take [Dates.days_between].
+/// [Durations.Duration] can be, 584 years. For the days between two dates take [Dates.days_since].
 export positional fn since(at: Instant, earlier: Instant) -> Durations.Duration? {
   // Below 0 it wraps to a number that is too long as well.
   let all: u128 = wrap(nanoseconds_of(at) - nanoseconds_of(earlier))
