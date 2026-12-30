@@ -32,6 +32,7 @@ import Regions
 import Spans
 import StructCopies
 import Unused
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -1296,14 +1297,8 @@ positional fn rise(c: &Edited.Code, w: &Work, one: u32, to: &Lists.List(Level)) 
 // Whether no way goes through both the step of [ways] ([rise]) and one in the region [number], since they stand on two
 // sides of a branch. Each level holds the one before, so the first that holds [number] is found by halves.
 positional fn is_apart(ways: [Level], number: u32) -> bool {
-  var low: u32 = 0
-  var high = wrap(u32(length(ways)))
-  while low < high bound 64 {
-    let middle = wrap(low + wrap(high - low) / 2)
-    let one = ways[middle] else { break }
-    if number >= one.low and number <= one.high { high = middle } else { low = wrap(middle + 1) }
-  }
-  return (ways[low] else Level()).apart
+  let first = Views.partition_point(items = ways, before = (one) { not (number >= one.low and number <= one.high) })
+  return (ways[first] else Level()).apart
 }
 
 // Notes all that the code has further on than the step [first], in its region or in one around, for [comes_behind].
@@ -1932,14 +1927,7 @@ positional fn pack(c: &Edited.Code, w: &Work, count: u32) -> u32 {
     var number = heads[at]
     while number != 0 bound nowhere {
       let one = &w.blocks.used()[number - 1] else { break }
-      var left: u32 = 0
-      for k in 0..open.count {
-        let other = open.used()[k] else { break }
-        if block(&w, other).last < at { continue }
-        open.used()[left] = other else { break }
-        wrap(left += 1)
-      }
-      open.truncate(left)
+      let _ = open.remove_where((other) { block(&w, other).last < at })
       var place: u32 = 0
       var again = true
       while again bound nowhere {
