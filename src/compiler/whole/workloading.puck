@@ -8,6 +8,7 @@ import Interpreter
 import Framing
 import Lists
 import Memory
+import Pcg32
 import Pir
 import PirText
 import Sha256
@@ -43,6 +44,21 @@ positional fn seed(d: &Dice, name: [u8]) {
   let _ = roll(&d)
   d.state = wrap(d.state + load(u64, digest))
   let _ = roll(&d)
+}
+
+// The stream of the library gives the numbers of these two for a hundred names.
+example {
+  let name = stack([u8; 4])
+  let digest = stack([u8; 32])
+  let own = stack(Dice)
+  for k: u32 in 0..100 {
+    Views.write_number(&name, 0, 4, k)
+    seed(&own, name)
+    Sha256.hash(data = name, out = digest)
+    let theirs = stack(Pcg32.stream(seed = load(u64, digest), id = 1))
+    own.state == theirs.state
+    for _ in 0..40 { roll(&own) == theirs.next() }
+  }
 }
 
 // Draws each number evenly within its range. Returns `false` where the facts of the block do not allow these.
