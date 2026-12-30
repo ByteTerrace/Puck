@@ -141,9 +141,8 @@ positional fn is_right(number: u32 in 1..last_number) -> bool {
   return b.year == a.year + 1 and b.month == 1 and b.day == 1
 }
 
-// Day 1 is January 1 of the year 1, by the example of [date]. With these every day behind it is right too, since a
-// block of so few numbers tries them all.
-const most_tried = 370000
+// Keep each range small enough for check to try every pair of neighbours in both directions.
+const most_tried = 305000
 property(number: u32 in 1..most_tried) { is_right(number) }
 property(number: u32 in most_tried..2 * most_tried) { is_right(number) }
 property(number: u32 in 2 * most_tried..3 * most_tried) { is_right(number) }
@@ -153,7 +152,9 @@ property(number: u32 in 5 * most_tried..6 * most_tried) { is_right(number) }
 property(number: u32 in 6 * most_tried..7 * most_tried) { is_right(number) }
 property(number: u32 in 7 * most_tried..8 * most_tried) { is_right(number) }
 property(number: u32 in 8 * most_tried..9 * most_tried) { is_right(number) }
-property(number: u32 in 9 * most_tried..last_number) { is_right(number) }
+property(number: u32 in 9 * most_tried..10 * most_tried) { is_right(number) }
+property(number: u32 in 10 * most_tried..11 * most_tried) { is_right(number) }
+property(number: u32 in 11 * most_tried..last_number) { is_right(number) }
 
 /// Returns the day of the week.
 export positional fn weekday(date: Date) -> Weekday { return Weekday((date.number + 6) % 7 + 1) }
