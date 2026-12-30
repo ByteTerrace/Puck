@@ -249,8 +249,8 @@ behind the last element, half of a surrogate pair or a name twice makes `write` 
 reader, also where the reader that the value came from allowed it. The check is a pass over the value.
 
 Two entries with one name in a list of entries are a fault (`repeated`), since a reader refuses that text. To find them
-`write` sorts the names of each such list in the frame, which takes n log n comparisons up to `Json.most_sorted` names.
-Of more, it holds each against each.
+`write` sorts the names of each such list, as `write_canonical` does to put them in order ([what that
+takes](#names-that-are-sorted)).
 
 The same value gives the same bytes on every machine and target.
 
@@ -276,8 +276,24 @@ A text comes from a stranger, so each of these has a number:
 Reading calls nothing in itself, whatever the text is, and nothing reads past its end. `JsonTrees.write` calls itself for
 what lies in a value, at most 1,025 deep, and its stack is counted for all of that. [Whether a name is there
 twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map looks its keys up by their hash, and
-[Maps](../src/std/collections/maps.puck) says what that promises. `write_canonical` sorts the names of a list of
-entries or a map in its frame. Above `Json.most_sorted` names it finds each place by a walk over all of them.
+[Maps](../src/std/collections/maps.puck) says what that promises.
+
+### Names that are sorted
+
+`write_canonical` puts the names of a list of entries, or of a map whose keys are numbers, in order, and `write` sorts
+those of a list of entries to find two alike. For n names, with `Json.most_sorted` = 2,048:
+
+| Names | Memory beside the frame | Comparisons |
+|---|---|---|
+| up to 2,048 | none | n log2 n at most: merged |
+| up to 4,096 | none | about n log2 n: sorted in place |
+| more, with a supply (`JsonRooms.text_of` and `canonical_of`) | 4 bytes a name of each such list | about n log2 n |
+| more, without one | none | about n^2/2048 + n log2 4096, in batches of 4,096; n^2 log2 4096 / 4096 at most |
+
+A writer has `Writer.order` for the room of a supply, which `JsonRooms` fills when it writes the value once more. A
+supply that has too little for it is no failure: the names are then sorted in batches.
+
+`JsonTrees.write` sorts the names of each object with memory of its supply, in n log2 n comparisons.
 
 A simulation can read and write JSON. Nothing of this has a clock, chance or a floating point, and a `float32` can be no part
 of a value there.

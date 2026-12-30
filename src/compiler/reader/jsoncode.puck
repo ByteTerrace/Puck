@@ -1269,7 +1269,7 @@ positional fn write_each(w: &Work, c: &Writing.Writer, place: [u8], type: u32) {
     put(&w, &c, ["let ", all, " = ", if is.form == .record then used(&c, place) else place, "\n"])
     // A reader refuses a name that an object has twice. The canonical form finds that while it puts them in order.
     if w.does != .write_canonical {
-      put(&w, &c, ["if not Json.are_all_apart(length(", all, "), (a, b) {\n"])
+      put(&w, &c, ["if not Json.are_apart_for(&w, length(", all, "), (a, b) {\n"])
       put(&w, &c, ["if a >= length(", all, ") or b >= length(", all, ") { false } else { "])
       put(&w, &c, ["Json.is_plain_before(", all, "[a].name, ", all, "[b].name) }\n"])
       put(&w, &c, ["}) {\nw.fault = .repeated\nreturn at\n}\n"])
@@ -1338,10 +1338,16 @@ positional fn each_of(w: &Work, c: &Writing.Writer, all: [u8], is_before: [u8]) 
   let order = fresh(&w, &c, "order")
   let last = fresh(&w, &c, "last")
   let least = fresh(&w, &c, "least")
-  // A place and its room for each that is sorted.
+  let places = fresh(&w, &c, "places")
+  // Two places in the frame for each name, up to [Json.most_sorted] of them, and for more the room of the writer.
   put(&w, &c, ["let ", order, " = stack([u32; 2 * min(length(", all, "), Json.most_sorted)])\n"])
+  put(&w, &c, ["let ", places, " = Json.order_room(&w, ", order, ", length(", all, "))\n"])
   put(&w, &c, ["var ", last, ": u64 = 0\nfor ", i, " in 0..length(", all, ") {\n"])
-  put(&w, &c, ["let ", least, " = Json.next_in_order(&", order, ", length(", all, "), ", i, ", ", last, ", (a, b) {\n"])
+  put(
+    &w,
+    &c,
+    ["let ", least, " = Json.next_in_order(&", places, ", length(", all, "), ", i, ", ", last, ", (a, b) {\n"],
+  )
   put(&w, &c, ["if a >= length(", all, ") or b >= length(", all, ") { false } else { ", is_before, " }\n"])
   put(&w, &c, ["}) else {\nw.fault = .repeated\nreturn at\n}\n", last, " = ", least, "\n"])
   return least

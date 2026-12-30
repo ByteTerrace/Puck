@@ -242,9 +242,10 @@ workload(n: u32 in 0..=60) {
   as_text(text[0..n], &more)
 }
 
-/// Returns a writer over new room for a text whose size nobody knows. The code of [text_of] calls it.
+/// Returns a writer over new room for a text whose size nobody knows, which [makes_room] can give more. The code of
+/// [text_of] calls both.
 export positional fn writer(indent: u32 in 0..=16, is_canonical: bool, more: &Supplies.Supply) -> Json.Writer {
-  return Json.Writer(to = more.zeros(usual_text), indent = indent, is_canonical = is_canonical)
+  return Json.Writer(to = more.zeros(usual_text), indent = indent, is_canonical = is_canonical, is_roomed = true)
 }
 
 workload(is_canonical: bool) {
@@ -255,22 +256,51 @@ workload(is_canonical: bool) {
   writer(0, is_canonical, &more)
 }
 
-/// Gives [w] room that just fits what was written, if that did not fit, and room for the names of a [Json.Value] that
-/// had more than it could compare. Returns whether it has to be written once more.
+/// Gives [w] room that just fits what was written, if that did not fit, room for the names of a [Json.Value] that had
+/// more than it could compare, and room to sort the names of objects that have more than the frame sorts, 4 bytes a
+/// name. Returns whether it has to be written once more.
+///
+/// Where [more] has no memory for that order, that is no shortage: the second time the names are sorted in batches
+/// ([Json.next_in_order]).
 export positional fn makes_room(w: &Json.Writer, more: &Supplies.Supply) -> bool {
   if more.short { return false }
   let unroomed = w.unroomed
+  // Such names were left as they stood.
+  let is_unordered = w.fault == .many and w.is_roomed and w.taken > length(w.order)
+  if is_unordered {
+    // Past the supply, which would note that there is too little.
+    if let room = alloc([u32; w.taken], &more.from) { w.order = room } else { w.is_roomed = false }
+  }
   if w.fault == .many and unroomed != 0 {
     // A name has four bytes or more, each takes two words, and so does each of the objects that are open at once.
     w.names = more.zeros(unroomed / 2 + 2 * u64(Json.deepest + 1))
     // Nothing of those values was written.
     w.to = more.zeros(sat(max(w.used, length(w.to)) + unroomed))
   } else {
-    if w.fault != .none or w.used <= length(w.to) { return false }
-    w.to = more.zeros(w.used)
+    if not is_unordered and (w.fault != .none or w.used <= length(w.to)) { return false }
+    // The order of the names changes nothing in how long the text is.
+    if w.used > length(w.to) { w.to = more.zeros(w.used) }
   }
   w.clear()
   return not more.short
+}
+
+// An order for which there is memory, and one for which there is none.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let w = stack(writer(0, true, &more))
+  w.taken = 100
+  w.fault = .many
+  makes_room(&w, &more) and length(w.order) == 100 and w.is_roomed and w.fault == .none and w.taken == 0
+  w.taken = 100000
+  w.fault = .many
+  makes_room(&w, &more) and length(w.order) == 100 and not w.is_roomed and not more.short
+  w.taken = 100000
+  w.fault = .many
+  not makes_room(&w, &more)
 }
 
 const usual_text: u64 = 512

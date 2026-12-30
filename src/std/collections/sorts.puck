@@ -238,6 +238,118 @@ workload hundred(seed: u64) {
   sort_places(items = all, less = (a, b) { a.rank < b.rank })
 }
 
+// ---- The least of many
+
+/// Puts into [to] the least of the numbers from 0 to [count] for which [is_wanted] holds, as many as [to] has places,
+/// the least first, and returns how many those are. With a place for each of them that sorts them all, with no other
+/// memory. So a list of which only the next few are needed at a time goes through a room of any size.
+///
+/// [is_before] says whether `a` comes before `b`, as [sort] has it. Numbers that compare neither way come in any order,
+/// and which of them stay is not said. [is_wanted] is asked once for each number.
+///
+/// For m places and n numbers it calls [is_before] about n log2 m times at most, about n times where few of the later
+/// ones are among the least, and about m log2 m times where all have a place.
+export fn least_numbers(
+  to: &[u32],
+  count: u64,
+  is_wanted: fn(n: u64) -> bool,
+  is_before: fn(a: u64, b: u64) -> bool,
+) -> u64 where result <= length(to) {
+  var kept: u64 = 0
+  var n: u64 = 0
+  while n < count and kept < length(to) bound Views.most {
+    if is_wanted(n = n) {
+      to[kept] = wrap(u32(n))
+      kept += 1
+    }
+    n += 1
+  }
+  if kept == 0 { return 0 }
+  // A heap, which has the greatest in front.
+  let heap = &to[0..kept]
+  let parents = kept / 2
+  for i in 0..parents { sift(heap, parents - 1 - i, is_before) }
+  while n < count bound Views.most {
+    if is_wanted(n = n) and is_before(a = n, b = heap[0] else 0) {
+      heap[0] = wrap(u32(n))
+      sift(heap, 0, is_before)
+    }
+    n += 1
+  }
+  // The greatest goes to the end, one after another.
+  for i in 1..kept {
+    let last = kept - i
+    let greatest = heap[0] else 0
+    let other = heap[last] else 0
+    heap[0] = other
+    heap[last] = greatest
+    sift(&heap[0..last], 0, is_before)
+  }
+  return kept
+}
+
+// The least of any numbers, many of them alike, against a count of those that are less, with every room up to 9.
+property(all: [u8; 20], n: u32 in 0..=20, room: u32 in 0..=9, odd_only: bool) {
+  let to = stack([u32; 9])
+  let kept = least_numbers(
+    to = to[0..room],
+    count = n,
+    is_wanted = (k) { not odd_only or (all[k] else 0) % 2 == 1 },
+    is_before = (a, b) { (all[a] else 0) < (all[b] else 0) },
+  )
+  let wanted = count(for k in 0..n where not odd_only or all[k] % 2 == 1)
+  if kept != min(u64(room), wanted) { return false }
+  for i in 0..kept {
+    let one = to[i] else { return false }
+    if one >= n or (odd_only and (all[one] else 0) % 2 == 0) { return false }
+    // Not more come before it than stand before it, and none of them twice.
+    let less = count(for k in 0..n where (not odd_only or all[k] % 2 == 1) and all[k] < (all[one] else 0))
+    if less > i or any(for j in 0..i { to[j] == one }) { return false }
+    let before = to[sat(i - 1)] else 0
+    if i > 0 and (all[one] else 0) < (all[before] else 0) { return false }
+  }
+  return true
+}
+
+workload(n: u32 in 1..=1000, seed: u64) {
+  let keys = stack([u64; 1000])
+  draw(seed = seed, to = keys)
+  least_numbers(
+    to = stack([u32; 64]),
+    count = n,
+    is_wanted = (k) { true },
+    is_before = (a, b) { (keys[a] else 0) < (keys[b] else 0) },
+  )
+}
+
+// Lets what stands at [at] of [heap] down to where no one below it comes behind it. It goes to the end of the path of
+// the greater ones first and then back up, which takes one comparison a level and not two, since what is moved down
+// mostly belongs near the end.
+positional fn sift(heap: &[u32], at: u64, is_before: fn(a: u64, b: u64) -> bool) {
+  let item = heap[at] else { return }
+  var hole = at
+  while hole < length(heap) / 2 bound 64 {
+    var child = 2 * hole + 1
+    var greater = heap[child] else 0
+    if let second = heap[child + 1] {
+      if is_before(a = greater, b = second) {
+        child += 1
+        greater = second
+      }
+    }
+    heap[hole] = greater
+    hole = child
+  }
+  while hole > at bound 64 {
+    let up = (hole - 1) / 2
+    let parent = heap[up] else { break }
+    if not is_before(a = parent, b = item) { break }
+    heap[hole] = parent
+    hole = up
+  }
+  heap[hole] = item
+}
+
 // A record too large to pass in registers, in which every lane tells which record it is.
 fn record(id: u32, rank: u64) -> Large {
   let n = u64(id)
