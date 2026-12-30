@@ -156,6 +156,68 @@ positional fn declarations(m: &Shell.Shell, index: &Index, file: Shell.Path) -> 
   return not m.room.short
 }
 
+positional fn record_one(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  index: &Index,
+  path: [u8],
+  game: bool,
+  row: TwinFunctions.Named,
+) -> bool {
+  let name = row.name
+  let standard = row.standard
+  let one = row.behavior
+  let identity = if game and not standard then h.room.joined([path, "/", name]) else name
+  let next: u32 in 0..=Indexes.most = index.names.count else { return false }
+  let at = Growable.find_or_insert_text(
+    into = &index.named,
+    text = identity,
+    number = next,
+    same = (i) { (index.names.get(i) else "") == identity },
+    from = &m.room.from,
+  ) else { return false }
+  if at != next { return true }
+  let kept = m.room.copy(identity)
+  m.room.push(&index.names, kept)
+  sat(index.functions += 1)
+  for update in one.updates {
+    let label = m.room.joined([kept, "@", m.room.decimal(update.step), ".", m.room.decimal(update.slot)])
+    let item = m.room.put(&index.items, Item(name = label, library = standard, size = update.size))
+    note(&m, &index, item, .turn, update.digest, [])
+    sat(index.turns += 1)
+  }
+  if one.effects { sat(index.effects += 1) return true }
+  if length(one.steps) == 0 { sat(index.trivial += 1) return true }
+  let item = m.room.put(&index.items, Item(name = kept, library = standard, size = one.size, code = one.code))
+  for key in one.steps { note(&m, &index, item, .steps, key.digest, key.order) }
+  for key in one.draws { note(&m, &index, item, .draws, key.digest, key.order) }
+  if one.limited { sat(index.limited += 1) }
+  if one.stopped > 0 {
+    Shell.say(m.room.joined(["incomplete draws ", kept, "\n"]))
+    sat(index.stopped += one.stopped)
+  }
+  if not one.supported {
+    sat(index.unsupported += 1)
+  } else if length(one.draws) == 0 {
+    sat(index.constant += 1)
+  } else {
+    sat(index.tried += 1)
+  }
+  return not m.room.short
+}
+
+positional fn record_lowered(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  index: &Index,
+  path: [u8],
+  game: bool,
+  lowered: [TwinFunctions.Named],
+) -> bool {
+  for row in lowered { if not record_one(&m, &h, &index, path, game, row) { return false } }
+  return not m.room.short
+}
+
 positional fn collect(m: &Shell.Shell, h: &Making.Making, index: &Index, roots: [Shell.Path]) -> bool {
   let home = roots[0] else { return false }
   let path = m.shown(home.text)
@@ -165,47 +227,7 @@ positional fn collect(m: &Shell.Shell, h: &Making.Making, index: &Index, roots: 
   for s in sources.used() { Examining.add(&m, &h, m.shown(s.path), s.text, s.is_asked) }
   let lowered = stack(Lists.List(TwinFunctions.Named))
   if not TwinFunctions.scan(&m, &h, &lowered) { return false }
-  for row in lowered.used() {
-    let name = row.name
-    let standard = row.standard
-    let one = row.behavior
-    let identity = if game and not standard then h.room.joined([path, "/", name]) else name
-    let next: u32 in 0..=Indexes.most = index.names.count else { return false }
-    let at = Growable.find_or_insert_text(
-      into = &index.named,
-      text = identity,
-      number = next,
-      same = (i) { (index.names.get(i) else "") == identity },
-      from = &m.room.from,
-    ) else { return false }
-    if at != next { continue }
-    let kept = m.room.copy(identity)
-    m.room.push(&index.names, kept)
-    sat(index.functions += 1)
-    for update in one.updates {
-      let label = m.room.joined([kept, "@", m.room.decimal(update.step), ".", m.room.decimal(update.slot)])
-      let item = m.room.put(&index.items, Item(name = label, library = standard, size = update.size))
-      note(&m, &index, item, .turn, update.digest, [])
-      sat(index.turns += 1)
-    }
-    if one.effects { sat(index.effects += 1) continue }
-    if length(one.steps) == 0 { sat(index.trivial += 1) continue }
-    let item = m.room.put(&index.items, Item(name = kept, library = standard, size = one.size, code = one.code))
-    for key in one.steps { note(&m, &index, item, .steps, key.digest, key.order) }
-    for key in one.draws { note(&m, &index, item, .draws, key.digest, key.order) }
-    if one.limited { sat(index.limited += 1) }
-    if one.stopped > 0 {
-      Shell.say(m.room.joined(["incomplete draws ", kept, "\n"]))
-      sat(index.stopped += one.stopped)
-    }
-    if not one.supported {
-      sat(index.unsupported += 1)
-    } else if length(one.draws) == 0 {
-      sat(index.constant += 1)
-    } else {
-      sat(index.tried += 1)
-    }
-  }
+  if not record_lowered(&m, &h, &index, path, game, lowered.used()) { return false }
   if h.program.wrong > 0 {
     Shell.say(h.program.messages.used())
     Shell.say("Incomplete program. Comparing sound modules only.\n")
@@ -317,6 +339,9 @@ struct Totals {
   behavior: u32 = 0
   words: u32 = 0
   combined: u32 = 0
+  behavior_wrong: u32 = 0
+  words_wrong: u32 = 0
+  combined_wrong: u32 = 0
 }
 
 positional fn locate(all: [Similar.Function], side: [u8]) -> u32? {
@@ -341,18 +366,42 @@ positional fn tally(m: &Shell.Shell, all: [Similar.Function], row: [u8], totals:
   }
   for method in stack([Similar.Method.behavior, Similar.Method.words, Similar.Method.both]) {
     let hits = Similar.nearest(&m.room, all, left, method)
-    if let rank = first_position(for hit in hits where hit.at == right) {
-      Shell.say(m.room.joined([" ", m.room.decimal(rank + 1)]))
+    let matched: u64? = first_position(for hit in hits where hit.at == right)
+    let total = u32(length(hits)) else 0
+    let wrong = sat(total - (if matched != none then 1 else 0))
+    match method {
+      behavior { sat(totals.behavior_wrong += wrong) }
+      words { sat(totals.words_wrong += wrong) }
+      both { sat(totals.combined_wrong += wrong) }
+    }
+    if let rank = matched {
+      Shell.say(m.room.joined([" ", m.room.decimal(rank + 1), "/", m.room.decimal(length(hits))]))
       match method {
         behavior { sat(totals.behavior += 1) }
         words { sat(totals.words += 1) }
         both { sat(totals.combined += 1) }
       }
     } else {
-      Shell.say(" -")
+      Shell.say(m.room.joined([" -/", m.room.decimal(length(hits))]))
     }
   }
   Shell.say("\n")
+}
+
+positional fn add_sources(m: &Shell.Shell, paths: [Shell.Path], h: &Making.Making) -> bool {
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths, &sources) { return false }
+  for s in sources.used() { Examining.add(&m, &h, m.shown(s.path), s.text, s.is_asked) }
+  return true
+}
+
+positional fn lower_slice(m: &Shell.Shell, paths: [Shell.Path], all: &[Similar.Function]) -> bool {
+  let h = stack(Making.Making)
+  if not h.open(&m.system) { return false }
+  let ok = add_sources(&m, paths, &h) and Similar.lower(&m, &h, all) and h.program.wrong == 0
+  if not ok { Shell.say(h.program.messages.used()) }
+  h.close()
+  return ok and not any(for f in all { f.behavior.stopped > 0 })
 }
 
 // Only complete programs from the original replay can supply lowered evidence across dialects.
@@ -370,15 +419,7 @@ positional fn replay(m: &Shell.Shell, tree: [u8], programs: [u8], all: &[Similar
     while words.rest != "" bound greatest(u32) {
       m.room.push(&paths, Shell.Path(text = words.read_part(' ')))
     }
-    let sources = stack(Lists.List(Assembling.Source))
-    if not Assembling.gather(&m, paths.used(), &sources) { return false }
-    let h = stack(Making.Making)
-    if not h.open(&m.system) { return false }
-    for s in sources.used() { Examining.add(&m, &h, m.shown(s.path), s.text, s.is_asked) }
-    let ok = Similar.lower(&m, &h, all) and h.program.wrong == 0
-    if not ok { Shell.say(h.program.messages.used()) }
-    h.close()
-    return ok and not any(for f in all { f.behavior.stopped > 0 })
+    return lower_slice(&m, paths.used(), all)
   }
   return true
 }
@@ -397,7 +438,8 @@ positional fn snapshot(m: &Shell.Shell, tree: [u8], history: [u8], programs: [u8
     let parsed = stack(Grammar.Parsed)
     if not Grammar.read(source = source, to = &parsed, from = &arena.source) { return false }
     if parsed.book.mistakes.count != 0 { gaps += 1 }
-    Similar.describe(&m.room, &parsed.tree, m.shown(file.text), &functions)
+    let shown = m.shown(file.text)
+    Similar.describe(&m.room, &parsed.tree, shown, TwinFunctions.in_library(shown), &functions)
     arena.reset(to = mark)
   }
   arena.close()
@@ -457,13 +499,61 @@ positional fn history(m: &Shell.Shell) -> bool {
     m.room.decimal(totals.lowered),
     ", behavior ",
     m.room.decimal(totals.behavior),
-    ", words and types ",
+    " (wrong ",
+    m.room.decimal(totals.behavior_wrong),
+    "), words and types ",
     m.room.decimal(totals.words),
-    ", combined ",
+    " (wrong ",
+    m.room.decimal(totals.words_wrong),
+    "), combined ",
     m.room.decimal(totals.combined),
-    "\n"
+    " (wrong ",
+    m.room.decimal(totals.combined_wrong),
+    ")\n"
   ]))
   return complete and totals.pairs == 38 and totals.compared > 0 and totals.lowered > 0
+}
+
+positional fn scan_program(m: &Shell.Shell, index: &Index, first: [u8], args: [Shell.Path], arg: Shell.Path) {
+  let paths = stack(Lists.List(Shell.Path))
+  if first == "sample" {
+    m.room.push(&paths, Shell.Path(text = "tests/twins/sample.puck"))
+  } else if first == "files" {
+    m.room.push_all(&paths, args[1..] else [])
+  } else if Texts.starts_with(text = m.shown(arg.text), front = "worlds/") {
+    m.room.push(&paths, arg)
+  } else {
+    let system = Systems.program_named(arg.text) else { index.failed = true return }
+    Systems.program(&m, m.here, system, &paths)
+  }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) { index.failed = true return }
+  Shell.say(m.room.joined(["scanning ", arg.text, "\n"]))
+  if not collect(&m, &h, &index, paths.used()) {
+    Shell.say(h.program.messages.used())
+    Shell.say(m.room.joined(["failed ", arg.text, "\n"]))
+    index.failed = true
+  }
+  Making.close(&h)
+}
+
+positional fn run_programs(m: &Shell.Shell, index: &Index, first: [u8], args: [Shell.Path]) -> bool {
+  let programs = stack(Lists.List(Shell.Path))
+  for arg in args {
+    if arg.text == "games" and first != "files" {
+      let folders = stack(Lists.List(Shell.Path))
+      if not m.list(m.whole("worlds"), true, &folders) or folders.count == 0 { return false }
+      m.sort_paths(folders.used())
+      m.room.push_all(&programs, folders.used())
+    } else {
+      m.room.push(&programs, arg)
+    }
+  }
+  for arg in programs.used() {
+    scan_program(&m, &index, first, args, arg)
+    if first == "files" or first == "sample" { break }
+  }
+  return true
 }
 
 fn trial(start: ptr) -> u32 {
@@ -483,40 +573,7 @@ fn trial(start: ptr) -> u32 {
     m.sort_paths(files.used())
     for file in files.used() { if not declarations(&m, &index, file) { return 1 } }
   } else {
-    let programs = stack(Lists.List(Shell.Path))
-    for arg in args {
-      if arg.text == "games" and first != "files" {
-        let folders = stack(Lists.List(Shell.Path))
-        if not m.list(m.whole("worlds"), true, &folders) or folders.count == 0 { return 1 }
-        m.sort_paths(folders.used())
-        m.room.push_all(&programs, folders.used())
-      } else {
-        m.room.push(&programs, arg)
-      }
-    }
-    for arg in programs.used() {
-      let paths = stack(Lists.List(Shell.Path))
-      if first == "sample" {
-        m.room.push(&paths, Shell.Path(text = "tests/twins/sample.puck"))
-      } else if first == "files" {
-        m.room.push_all(&paths, args[1..])
-      } else if Texts.starts_with(text = m.shown(arg.text), front = "worlds/") {
-        m.room.push(&paths, arg)
-      } else {
-        let system = Systems.program_named(arg.text) else { return 2 }
-        Systems.program(&m, m.here, system, &paths)
-      }
-      let h = stack(Making.Making)
-      if not Making.open(&h, &m.system) { return 1 }
-      Shell.say(m.room.joined(["scanning ", arg.text, "\n"]))
-      if not collect(&m, &h, &index, paths.used()) {
-        Shell.say(h.program.messages.used())
-        Shell.say(m.room.joined(["failed ", arg.text, "\n"]))
-        index.failed = true
-      }
-      Making.close(&h)
-      if first == "files" or first == "sample" { break }
-    }
+    if not run_programs(&m, &index, first, args) { return 1 }
   }
   return if ranked(&m, &index, first == "sample") then 0 else 1
 }

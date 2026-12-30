@@ -1,0 +1,51 @@
+// `puckc ask Module.function --alike` suggests behavioral and strong word-and-type matches without single-word noise.
+// puckc ask AskAlike.mix_first --alike prints "AskAlike.mix_second"
+// puckc ask AskAlike.mix_first --alike prints "Reordered arguments."
+// puckc ask AskAlike.mix_first --alike prints "Proved equal."
+// puckc ask AskAlike.mix_first --alike lacks "No summary."
+// puckc ask AskAlike.shifted --alike prints "AskAlike.almost"
+// puckc ask AskAlike.shifted --alike prints "Differs on a counterexample."
+// puckc ask AskAlike.count_lines --alike prints "AskAlike.line_total"
+// puckc ask AskAlike.count_lines --alike prints "Returns the count of lines in "
+// puckc ask AskAlike.count_lines --alike prints "Same signature and similar words."
+// puckc ask AskAlike.count_lines --alike lacks "AskAlike.only_lines"
+// puckc ask AskAlike.count_lines --alike lacks "AskAlike.count_lines_flag"
+// puckc ask AskAlike.unique_generic --alike prints "No similar functions found for AskAlike.unique_generic."
+// puckc ask AskAlike.unique_generic --alike prints "Compared by words and types only; this function has no lowered body."
+// puckc ask AskAlike.missing --alike fails "puckc: cannot compare"
+module AskAlike
+
+fn mix_first(x: u32, y: u32) -> u32 {
+  let a = wrap(x * 17)
+  let b = y ^ 77
+  return wrap(a + b)
+}
+
+fn mix_second(i: u32, j: u32) -> u32 {
+  let a = 77 ^ i
+  let b = wrap(17 * j)
+  return wrap(a + b)
+}
+
+fn shifted(x: u32) -> u32 { return wrap((x << 1) + 19) }
+
+fn almost(x: u32) -> u32 { return wrap(x + x + 19 + u32(x == 1234567)) }
+
+/// Counts lines in [text].
+fn count_lines(text: [u8]) -> u32 { return u32(length(text) & 1) }
+
+/// Returns the count of lines in [data].
+fn line_total(data: [u8]) -> u32 { return u32(length(data) & 2) }
+
+fn only_lines(data: [u8]) -> u32 { return u32(length(data) & 4) }
+
+fn count_lines_flag(flag: bool) -> bool { return flag }
+
+fn unique_generic(x: T) -> T where T in any { return x }
+
+example {
+  mix_first(x = 5, y = 9) == mix_second(i = 9, j = 5)
+  shifted(x = 7) == almost(x = 7) and shifted(x = 1234567) != almost(x = 1234567)
+  count_lines(text = "a") == 1 and line_total(data = "ab") == 2 and only_lines(data = "abcd") == 4
+  count_lines_flag(flag = true) and unique_generic(x = 3u32) == 3
+}

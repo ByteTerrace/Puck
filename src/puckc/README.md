@@ -192,22 +192,22 @@ it takes a file at most every six hours, in the time at which the file was writt
 specific declaration it narrows the check to potential uses and their
 dependencies. A lookup cannot certify the whole program.
 
-`puckc ask Module.function --alike [<path>...]` suggests up to five other functions to review, with
-`src/std` first. It takes the same paths, `--and` and `--root` as a name lookup. Without paths it searches
-the engine programs and worlds. Use narrower paths if more than one declaration has that name.
-The first lookup records the functions in the name cache. A change to a program can affect its callees
-and callers, so the next lookup recomputes that program's comparisons.
+`puckc ask Module.function --alike [<path>...]` suggests up to five other functions to review, ranking
+behavioral matches before word-and-type matches and `src/std` first within each tier. It takes the same
+paths, `--and` and `--root` as a name lookup. Without paths it searches the checkout's programs (including
+`tools`) and worlds. Use narrower paths if more than one declaration has that name. The first lookup
+records the functions in the name cache. A change to a program can affect its callees and callers, so the
+next lookup recomputes that program's comparisons.
 
-Each suggestion includes the signature, the first sentence of the comment when present and the evidence.
-The search compares words in names and summaries, written parameter and result types, normalized body
-tokens, loop updates and instruction fingerprints. A loop match covers only the update. Generic functions
-can match by source even when they have no lowered instructions.
-
-The interpreter samples supported integer and boolean arguments or a single byte view. It tries argument
-orders through four lowered arguments and keeps only varying results. Equal samples can miss rare differences.
-For small straight-line functions the compiler also tries to prove equality or find a counterexample.
-A proof covers the paired lowered inputs. Check source contracts and intent before sharing a function.
-The command reports missing comparisons even when it finds no match.
+Each suggestion includes the signature, the first sentence of the doc comment when present, and the
+evidence. Behavioral evidence compares normalized body tokens, loop updates, instruction fingerprints, and
+sampled results on supported scalar inputs or a single byte view across up to four lowered arguments. For
+small straight-line functions the compiler also tries to prove equality or find a counterexample for the
+paired lowered inputs. Word-and-type evidence requires either the same written signature (ignoring `in`
+range constraints) with the same name or at least two shared words, or the same name with the same non-void
+return type, a shared parameter type, and either two shared summary words or a multi-word name. At most one
+closing line tells whether this function was compared by behavior or only by words. Check source contracts
+and intent before sharing a function.
 
 `puckc ask <Module.function> --code` shows the instructions of a function, and `--steps` the steps that they are
 chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use

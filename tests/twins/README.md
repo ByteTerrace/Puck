@@ -57,10 +57,11 @@ The output marks pairs where both functions lowered. A parse gap or a failed low
 fail even though it prints the available results. Older sources can use language features the current
 compiler no longer accepts.
 
-The partial replay found the right side in the first five for 4 of 38 shared rows by behavior,
-11 by words and types, and 12 by both. Only 27 rows named two functions. Only rows 13–15 supplied
-lowered instructions for both sides. Rows 8, 16 and 17 matched by normalized body alone in the
-behavior search. The combined search kept all four behavior matches.
+The partial replay found the right side in the first five for 4 of 38 shared rows by behavior (2 wrong
+shown), 7 by words and types (10 wrong shown), and 8 by both (10 wrong shown), with every hit at rank 1.
+Only 27 rows named two functions. Only rows 13–15 supplied lowered instructions for both sides. Rows 8, 16
+and 17 matched by normalized body alone in the behavior search. The combined search kept all four behavior
+matches.
 
 Four trees had parse gaps, and three others used the old `room` operation in their program slices.
 These counts describe the evidence available from this replay. They cannot measure what a compiler

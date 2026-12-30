@@ -8,12 +8,14 @@ import Making
 import NameBook
 import Pens
 import Pir
+import ResultCaches
 import Shell
 import Similar
 import Spans
 import Symbols
 import TwinFunctions
 import Verdicts
+import Views
 
 positional fn optional(p: &Pens.Pen, it: u64?) -> u64? {
   if not p.flag(it != none) { return none }
@@ -74,12 +76,7 @@ positional fn behavior(p: &Pens.Pen, b: TwinFunctions.Behavior) -> TwinFunctions
     steps = keys(&p, b.steps),
     draws = keys(&p, b.draws),
     updates = p.list(items = b.updates, each = (u) {
-      TwinFunctions.Update(
-        digest = p.long(u.digest),
-        size = p.word(u.size),
-        step = p.word(u.step),
-        slot = p.word(u.slot),
-      )
+      TwinFunctions.Update(digest = p.long(u.digest), size = 0, step = 0, slot = 0)
     }),
     code = formula(&p, b.code),
   )
@@ -106,15 +103,23 @@ positional fn functions(p: &Pens.Pen, items: [Similar.Function]) -> [Similar.Fun
   })
 }
 
-positional fn key(m: &Shell.Shell, b: &NameBook.Book, files: [u32], asked: [bool]) -> [u8] {
+positional fn key(
+  m: &Shell.Shell,
+  front: [u8],
+  table: &Symbols.Table,
+  numbers: &Lists.List(u32),
+  facts: &Verdicts.Book,
+  files: [u32],
+  asked: [bool],
+) -> [u8] {
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
-  let _ = p.string("alike")
-  let _ = p.digest(b.front)
+  let _ = p.string("alike2")
+  let _ = p.digest(front)
   for at in files {
-    let source = b.now.table.sources.get(at) else { return "" }
-    let number = b.numbers.get(at) else { return "" }
-    let part = Verdicts.part(&m, &b.facts, number, false)
+    let source = table.sources.get(at) else { return "" }
+    let number = numbers.get(at) else { return "" }
+    let part = Verdicts.part(&m, &facts, number, false)
     if part == "" { return "" }
     let _ = p.long_text(source.path)
     let _ = p.flag(asked[at] else false)
@@ -127,58 +132,81 @@ positional fn key(m: &Shell.Shell, b: &NameBook.Book, files: [u32], asked: [bool
 
 positional fn describe(
   m: &Shell.Shell,
-  b: &NameBook.Book,
+  table: &Symbols.Table,
   files: [u32],
   asked: [bool],
   all: &Lists.List(Similar.Function),
 ) -> bool {
   for at in files {
     if not (asked[at] else false) { continue }
-    let source = b.now.table.sources.get(at) else { return false }
+    let source = table.sources.get(at) else { return false }
     if source.file == 0 { return false }
-    let begin = all.count
-    Similar.describe(&m.room, &b.now.table.tree(at)[0].tree, source.path, &all)
-    if source.standard {
-      for k in begin..all.count { if let f = &all.used()[k] { f.library = true } }
-    }
+    Similar.describe(&m.room, &table.tree(at)[0].tree, m.room.copy(source.path), source.standard, &all)
   }
-  return not m.room.short and not b.now.table.room.short
+  return not m.room.short and not table.room.short
 }
 
-positional fn collect(
+positional fn collect_bytes(
   m: &Shell.Shell,
-  b: &NameBook.Book,
+  now: &NameBook.Edition,
   number: u32,
   files: [u32],
   marks: [bool],
   asked: [bool],
-  all: &Lists.List(Similar.Function),
-) -> bool {
+) -> [u8] {
   let h = stack(Making.Making)
-  if not h.open(&m.system) { return false }
+  if not h.open(&m.system) { return "" }
   let units = stack(Lists.List(u32))
-  NameBook.add_all(&m, &b.now, number, marks, asked, &h.program, &units)
-  let from = all.count
-  let ready = describe(&m, &b, files, asked, &all)
-  let items = all.used()[from..] else []
-  let ok = ready and Similar.lower(&m, &h, items) and h.program.wrong == 0
+  NameBook.add_all(&m, &now, number, marks, asked, &h.program, &units)
+  let rows = stack(Lists.List(Similar.Function))
+  let ready = describe(&m, &now.table, files, asked, &rows)
+  let ok = ready and Similar.lower(&m, &h, rows.used()) and h.program.wrong == 0
   if not ok { Shell.warn(h.program.messages.used()) }
   // The name book owns these trees and still needs them for the five signatures.
   NameBook.detach(&h.program)
   h.close()
-  return ok and not m.lacks() and not m.room.short and not b.now.table.room.short
+  if not ok or m.lacks() or m.room.short or now.table.room.short { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = functions(&p, rows.used())
+  return if p.is_whole() then p.text.used() else ""
 }
 
-positional fn program(
+positional fn decode(m: &Shell.Shell, bytes: [u8], all: &Lists.List(Similar.Function), reused: bool) -> bool {
+  let p = stack(Pens.Pen)
+  p.read(bytes, &m.room.from)
+  let found = functions(&p, [])
+  if not p.is_whole() or p.bytes.rest != "" { return false }
+  if reused and m.reports_cache {
+    Shell.warn(m.room.joined(["cache: reused comparisons for ", m.room.decimal(length(found)), " functions\n"]))
+  }
+  m.room.push_all(&all, found)
+  return true
+}
+
+positional fn save_bytes(
   m: &Shell.Shell,
-  b: &NameBook.Book,
-  number: u32,
-  seen: &[bool],
-  all: &Lists.List(Similar.Function),
+  store: &ResultCaches.Cache,
+  stamp: [u8],
+  has_had: bool,
+  had: [u32],
+  bytes: [u8],
 ) -> bool {
-  let files = (b.now.table.programs.get(number) else Symbols.Program()).files
-  let asked: &[bool] = m.room.zeros(length(seen))
-  let marks: &[bool] = m.room.zeros(length(seen))
+  if has_had {
+    if Verdicts.bytes_of(&m.room, had) != bytes {
+      m.cache_differs(store.injects_fault and store.has_injected)
+      store.drop(stamp)
+    }
+  }
+  let stored = Verdicts.words_of(&m.room, bytes)
+  if m.room.short { return false }
+  store.put(stamp, stored)
+  return not m.lacks()
+}
+
+positional fn select_files(files: [u32], seen: &[bool], marks: &[bool], asked: &[bool]) -> bool {
+  Views.fill(to = marks, value = false)
+  Views.fill(to = asked, value = false)
   for at in files {
     if at >= length(seen) { return false }
     marks[at] = true else { return false }
@@ -186,48 +214,48 @@ positional fn program(
     seen[at] = true
     asked[at] = true else { return false }
   }
-  if not any(for yes in asked { yes }) { return true }
-  let stamp = key(&m, &b, files, asked)
-  if stamp == "" { return false }
-  let p = stack(Pens.Pen)
+  return true
+}
+
+positional fn program_bytes(
+  m: &Shell.Shell,
+  b: &NameBook.Book,
+  number: u32,
+  files: [u32],
+  marks: [bool],
+  asked: [bool],
+  reused: &[bool; 1],
+) -> [u8] {
+  reused[0] = false
+  let stamp = key(&m, b.front, &b.now.table, &b.numbers, &b.facts, files, asked)
+  if stamp == "" { return "" }
   b.store.injects_fault = m.plants()
   let had: [u32]? = b.store.find(stamp)
   if let cached = had {
     if not m.verifies_cache {
-      p.read(Verdicts.bytes_of(&m.room, cached), &m.room.from)
-      let found = functions(&p, [])
-      if not p.is_whole() or p.bytes.rest != "" { return false }
-      if m.reports_cache {
-        Shell.warn(m.room.joined(["cache: reused comparisons for ", m.room.decimal(length(found)), " functions\n"]))
-      }
-      m.room.push_all(&all, found)
-      return true
+      reused[0] = true
+      return Verdicts.bytes_of(&m.room, cached)
     }
   }
-  let from = all.count
-  if not collect(&m, &b, number, files, marks, asked, &all) { return false }
-  let items = all.used()[from..] else { return false }
-  p.write(&m.room.from)
-  let _ = functions(&p, items)
-  if not p.is_whole() { return false }
-  let bytes = p.text.used()
-  if let cached = had {
-    if Verdicts.bytes_of(&m.room, cached) != bytes {
-      m.cache_differs(b.store.injects_fault and b.store.has_injected)
-      b.store.drop(stamp)
-    }
-  }
-  let stored = Verdicts.words_of(&m.room, bytes)
-  if m.room.short { return false }
-  b.store.put(stamp, stored)
-  return not m.lacks()
+  let bytes = collect_bytes(&m, &b.now, number, files, marks, asked)
+  if bytes == "" { return "" }
+  if not save_bytes(&m, &b.store, stamp, had != none, had else [], bytes) { return "" }
+  return bytes
 }
 
 /// Appends one row per function in the loaded programs. Returns false if a program or cache record is incomplete.
 export positional fn gather(m: &Shell.Shell, b: &NameBook.Book, all: &Lists.List(Similar.Function)) -> bool {
-  let seen: &[bool] = m.room.zeros(b.now.table.sources.count)
+  let n = b.now.table.sources.count
+  let seen: &[bool] = m.room.zeros(n)
+  let marks: &[bool] = m.room.zeros(n)
+  let asked: &[bool] = m.room.zeros(n)
+  let reused = stack([false])
   for k in 0..b.now.table.programs.count {
-    if not program(&m, &b, k, seen, &all) { return false }
+    let files = (b.now.table.programs.get(k) else Symbols.Program()).files
+    if not select_files(files, seen, marks, asked) { return false }
+    if not any(for yes in asked { yes }) { continue }
+    let bytes = program_bytes(&m, &b, k, files, marks, asked, &reused)
+    if bytes == "" or not decode(&m, bytes, &all, reused[0]) { return false }
   }
   return not m.lacks() and not b.now.table.room.short
 }
