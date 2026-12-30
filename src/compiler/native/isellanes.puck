@@ -686,12 +686,12 @@ positional fn widens_by_lane(s: &Leaves.Work, value: u32, a: u32, narrow: u32 in
   let from = s.type_of(a)
   let words = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &words)
-  // Of a vector each of these is a lane. One number holds the lanes side by side.
+  // Each word of what is read holds as many of the numbers as fit into it.
   let holds: u32 in 4..=8 = if from.kind == .u64 then 8 else 4
   let out = stack(Lists.List(Lir.Arg))
   for k in 0..u32(min(s.type_of(value).lanes, 32)) {
-    let at = if from.lanes > 1 then 0 else k * narrow
-    let word = words.get(if from.lanes > 1 then k else at / holds) else (Lir.number(0))
+    let at = k * narrow
+    let word = words.get(at / holds) else (Lir.number(0))
     let moved = s.shifted(1, 8, word, Lir.number(u64(8 * (at % holds))))
     s.room.push(&out, s.extend(moved, narrow, signed, 8))
   }
