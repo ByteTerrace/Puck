@@ -231,14 +231,33 @@ positional fn send_request(
   return HttpRequests.send(&j, &request, &response)
 }
 
-// When the token of the answer [d] ends. The endpoints say it as seconds since 1970, as text or as how long it holds, and
-// one that says nothing gives a token that is over now.
-positional fn end_of(j: &Jobs.Job, d: &JsonTrees.Tree) -> Instants.Instant {
+// An absolute expiry takes precedence, even at the Unix epoch. Use the same clock reading for a relative
+// lifetime and for the test of whether the token still holds.
+positional fn end_of(d: &JsonTrees.Tree, now: Instants.Instant) -> Instants.Instant? {
   if let seconds = d.amount_of("expires_on") {
-    if seconds > 0 and seconds <= Instants.last_unix { return Instants.from_unix(i64(seconds)) }
+    if seconds > Instants.last_unix { return none }
+    return Instants.from_unix(i64(seconds))
   }
   if let at = TimeTexts.read_rfc3339(text = d.text_of("expires_on")) { return at }
-  return j.in_seconds(d.amount_of("expires_in") else 0)
+  let life = d.amount_of("expires_in") else { return none }
+  return now.plus_seconds(life)
+}
+
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 16384]))
+  j.room.open(&j.arena.source)
+  let d = stack(JsonTrees.Tree)
+  let now = Instants.from_unix(100)
+  d.read_from("{\"expires_on\":0,\"expires_in\":300}", &j.room)
+  end_of(&d, now) == Instants.from_unix(0)
+  d.read_from("{\"expires_in\":\"300\"}", &j.room)
+  end_of(&d, now) == Instants.from_unix(400) and end_of(&d, Instants.last) == none
+  d.read_from("{\"expires_on\":\"1970-01-01T00:00:01Z\"}", &j.room)
+  end_of(&d, now) == Instants.from_unix(1)
+  d.read_from("{}", &j.room) and end_of(&d, now) == none
+  d.read_from("{\"expires_on\":253402300800}", &j.room) and end_of(&d, now) == none
+  not j.room.short
 }
 
 // Reads the token of [response]. The answers of all hosts have the same members, and their failures have not. [word] is
@@ -266,7 +285,7 @@ positional fn take(
   let token = if is_read then d.text_of("access_token") else ""
   if token == "" { return j.fail(.failed, [what, ": the answer has no token in it"]) }
   let now = j.now()
-  let expires = end_of(&j, &d)
+  let expires = end_of(&d, now) else { return j.fail(.failed, [what, ": the answer has no readable expiry"]) }
   if not now.is_before(expires) { return j.fail(.failed, [what, ": the token that it gave is over"]) }
   to.value = Secrets.lying(token)
   to.expires = expires
