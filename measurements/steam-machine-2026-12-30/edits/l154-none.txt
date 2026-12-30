@@ -1,0 +1,3 @@
+cache: /home/deck/Source/Puck/.worktrees/own-154/out/kr, 0 files to check, 750 known as right, 0 to read for that (0 for what they learn), 0 new texts
+trace: /home/deck/Source/Puck/.worktrees/own-154/out/edv/edit-l154-none-1.json has 751 pieces of 0.304 s
+  file: 0, 750 kept, 0.000 s, longest 0.000 s src/puckc/linkchecks.puck

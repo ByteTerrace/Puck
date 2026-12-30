@@ -1,0 +1,30 @@
+cache: /home/deck/Source/Puck/.worktrees/own-154/out/kr, 1 files to check, 749 known as right, 663 to read for that (154 for what they learn), 1 new texts
+cache: to check `src/std/text/texts.puck`
+cache: 0 runs of blocks known to hold, 192 made anew, 0 that cannot be kept
+trace: /home/deck/Source/Puck/.worktrees/own-154/out/edv/edit-five-comment-1.json has 21122 pieces of 8.113 s
+  read: 7.296 s, 2.9 threads at work, 0.094 s of the command's thread in no piece
+  check: 0.079 s, 1.1 threads at work, 0.077 s of the command's thread in no piece
+  open the steps: 0.000 s, 1.0 threads at work
+  what is asked: 0.001 s, 1.0 threads at work, 0.001 s of the command's thread in no piece
+  steps: 0.023 s, 4.3 threads at work, 0.004 s of the command's thread in no piece
+  steps of the lines: 0.000 s, 1.0 threads at work
+  verify: 0.070 s, 1.0 threads at work
+  run the blocks: 0.189 s, 5.1 threads at work, 0.029 s of the command's thread in no piece
+  lines: 0.000 s, 1.0 threads at work
+  passes: 0.019 s, 4.4 threads at work, 0.004 s of the command's thread in no piece
+  structs and jumps: 0.005 s, 1.0 threads at work
+  link: 0.027 s, 3.2 threads at work, 0.012 s of the command's thread in no piece
+  run the blocks as machine code: 0.134 s, 1.4 threads at work, 0.118 s of the command's thread in no piece
+  file: 663, 749 kept, 0.388 s, longest 0.007 s src/compiler/checks/lifetimes.puck
+  module: 663, 21.588 s, longest 2.542 s Bodies
+  body: 16670, 1.596 s, longest 0.003 s Arm64Reader.step
+  summary: 679, 15.994 s, longest 2.525 s Bodies
+  proof: 275, 0.060 s, longest 0.007 s Texts.line_starts
+  check: 266, 0.013 s, longest 0.000 s Texts.find
+  steps: 255, 0.093 s, longest 0.006 s find
+  passes: 461, 0.079 s, longest 0.002 s padded'test248
+  code: 234, 0.074 s, longest 0.006 s 'asks.55
+  block: 96, 0.884 s, longest 0.055 s src/std/text/texts.puck:831
+  native: 96, 0.063 s, longest 0.011 s src/std/text/texts.puck:1142
+  wait: 559, 21.803 s, longest 2.542 s for a piece
+  face: 1, 0.000 s, longest 0.000 s Texts

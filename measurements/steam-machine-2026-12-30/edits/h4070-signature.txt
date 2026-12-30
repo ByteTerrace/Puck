@@ -1,0 +1,47 @@
+cache: /home/deck/Source/Puck/.worktrees/head-4070/out/kr, 632 files to check, 144 known as right, 729 to read for that (2 for what they learn), 1 new texts
+cache: to check `src/puckc/cachefiles.puck`
+cache: to check `src/puckc/checkouts.puck`
+cache: to check `src/puckc/codebook.puck`
+cache: to check `src/puckc/commandline.puck`
+cache: to check `src/puckc/commands.puck`
+cache: to check `src/puckc/completions.puck`
+cache: to check `src/puckc/consolelines.puck`
+cache: to check `src/puckc/datagramserving.puck`
+cache: to check `src/puckc/errands.puck`
+cache: to check `src/puckc/expectations.puck`
+cache: to check `src/puckc/fieldtimes.puck`
+cache: to check `src/puckc/filenames.puck`
+cache: to check `src/puckc/fitting.puck`
+cache: to check `src/puckc/followed.puck`
+cache: to check `src/puckc/formats.puck`
+cache: and others
+cache: 126 lines with `=>` known to hold, 0 decided anew
+cache: 1702 runs of blocks known to hold, 1610 made anew, 58 that cannot be kept
+trace: /home/deck/Source/Puck/.worktrees/head-4070/out/edv/x.json has 140091 pieces of 32.568 s
+  read: 17.894 s, 3.1 threads at work, 1.601 s of the command's thread in no piece
+  check: 4.658 s, 3.3 threads at work, 0.688 s of the command's thread in no piece
+  open the steps: 0.001 s, 1.0 threads at work
+  what is asked: 0.207 s, 1.0 threads at work, 0.003 s of the command's thread in no piece
+  steps: 1.097 s, 5.3 threads at work, 0.102 s of the command's thread in no piece
+  steps of the lines: 0.027 s, 1.4 threads at work, 0.025 s of the command's thread in no piece
+  verify: 0.723 s, 1.0 threads at work
+  run the blocks: 3.130 s, 5.2 threads at work, 0.532 s of the command's thread in no piece
+  lines: 0.017 s, 1.1 threads at work, 0.017 s of the command's thread in no piece
+  passes: 0.905 s, 4.1 threads at work, 0.327 s of the command's thread in no piece
+  structs and jumps: 0.565 s, 1.0 threads at work
+  link: 0.830 s, 4.2 threads at work, 0.257 s of the command's thread in no piece
+  run the blocks as machine code: 2.251 s, 4.9 threads at work, 0.270 s of the command's thread in no piece
+  file: 729, 144 kept, 0.435 s, longest 0.011 s src/compiler/checks/lifetimes.puck
+  module: 1456, 55.441 s, longest 3.495 s PatternClasses
+  body: 35646, 3.467 s, longest 0.006 s Arm64Reader.step
+  summary: 1474, 31.852 s, longest 2.511 s Bodies
+  proof: 37454, 6.910 s, longest 0.040 s Lastcheck.check
+  check: 18206, 13.571 s, longest 0.486 s PirText.module
+  steps: 15047, 5.796 s, longest 0.043 s Lastcheck.check'61ad013b3b17ad0d
+  line: 0, 126 kept, 0.000 s, longest 0.000 s Integers.gcd'test362
+  passes: 17947, 3.413 s, longest 0.027 s Folds.make'loop
+  code: 7846, 3.297 s, longest 0.041 s Folds.make'loop
+  block: 807, 878 kept, 15.363 s, longest 0.135 s src/compiler/targets/targets.puck:483
+  native: 861, 824 kept, 9.710 s, longest 1.208 s src/compiler/bit_proofs.puck:2464
+  wait: 4818, 54.511 s, longest 2.532 s for a piece
+  face: 632, 0.203 s, longest 0.002 s TwinFunctions

@@ -1,0 +1,49 @@
+cache: /home/deck/Source/Puck/.worktrees/own-154/out/kr, 653 files to check, 97 known as right, 725 to read for that (1 for what they learn), 1 new texts
+cache: to check `src/puckc/cachefiles.puck`
+cache: to check `src/puckc/checkouts.puck`
+cache: to check `src/puckc/codebook.puck`
+cache: to check `src/puckc/commandline.puck`
+cache: to check `src/puckc/commands.puck`
+cache: to check `src/puckc/consolelines.puck`
+cache: to check `src/puckc/datagramserving.puck`
+cache: to check `src/puckc/expectations.puck`
+cache: to check `src/puckc/fieldtimes.puck`
+cache: to check `src/puckc/fitting.puck`
+cache: to check `src/puckc/followed.puck`
+cache: to check `src/puckc/formats.puck`
+cache: to check `src/puckc/holdings.puck`
+cache: to check `src/puckc/httpconnections.puck`
+cache: to check `src/puckc/inputlines.puck`
+cache: to check `src/puckc/judging.puck`
+cache: and others
+cache: 170 lines with `=>` known to hold, 0 decided anew
+cache: 1 prices of lines known, 0 weighed anew
+cache: 1974 runs of blocks known to hold, 1684 made anew, 80 that cannot be kept
+trace: /home/deck/Source/Puck/.worktrees/own-154/out/edv/edit-l154-signature-1.json has 145259 pieces of 34.160 s
+  read: 18.629 s, 3.0 threads at work, 1.726 s of the command's thread in no piece
+  check: 4.626 s, 3.2 threads at work, 0.680 s of the command's thread in no piece
+  open the steps: 0.001 s, 1.0 threads at work
+  what is asked: 0.204 s, 1.0 threads at work, 0.003 s of the command's thread in no piece
+  steps: 1.333 s, 5.4 threads at work, 0.108 s of the command's thread in no piece
+  steps of the lines: 0.030 s, 1.4 threads at work, 0.028 s of the command's thread in no piece
+  verify: 0.872 s, 1.0 threads at work
+  run the blocks: 3.180 s, 5.2 threads at work, 0.485 s of the command's thread in no piece
+  lines: 0.030 s, 1.1 threads at work, 0.030 s of the command's thread in no piece
+  passes: 1.013 s, 3.9 threads at work, 0.403 s of the command's thread in no piece
+  structs and jumps: 0.576 s, 1.0 threads at work
+  link: 0.910 s, 4.1 threads at work, 0.305 s of the command's thread in no piece
+  run the blocks as machine code: 2.474 s, 4.9 threads at work, 0.542 s of the command's thread in no piece
+  file: 725, 97 kept, 0.416 s, longest 0.010 s src/compiler/checks/lifetimes.puck
+  module: 1440, 55.159 s, longest 2.696 s PatternClasses
+  body: 35100, 3.425 s, longest 0.004 s Arm64Reader.step
+  summary: 1458, 30.983 s, longest 2.526 s Bodies
+  proof: 38712, 7.468 s, longest 0.045 s Lastcheck.check
+  check: 18760, 13.256 s, longest 0.500 s PirText.module
+  steps: 16218, 7.136 s, longest 0.042 s Lastcheck.check'61ad013b3b17ad0d
+  line: 0, 170 kept, 0.000 s, longest 0.000 s Integers.floor_divide'test227
+  passes: 19540, 3.607 s, longest 0.018 s Folds.make'loop
+  code: 8634, 3.477 s, longest 0.054 s Folds.make'loop
+  block: 789, 1080 kept, 15.642 s, longest 0.133 s src/compiler/passes/shortagetrials.puck:217
+  native: 975, 894 kept, 10.826 s, longest 1.774 s src/compiler/bit_proofs.puck:2464
+  wait: 4926, 59.026 s, longest 2.547 s for a piece
+  face: 653, 0.200 s, longest 0.002 s Sourcing
