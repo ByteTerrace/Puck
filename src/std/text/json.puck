@@ -2865,7 +2865,7 @@ export positional fn next_in_order(
   let places = &order[0..count]
   if nth == 0 {
     for i in 0..count { places[i] = wrap(u32(i)) }
-    Sorts.sort(items = places, scratch = &order[half..half + count], less = (a, b) { is_before(a = a, b = b) })
+    sort_places(places, &order[half..half + count], is_before)
     // Those that are alike stand beside each other now.
     for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
   }
@@ -2878,6 +2878,16 @@ workload(n: u32 in 1..=20, seed: u64) {
   let keys = stack([u64; 20])
   for i in 0..n { keys[i] = hash(i, seed) }
   next_in_order(stack([u32; 40]), n, 0, 0, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+}
+
+// Sorts [places] by [is_before] with [room]. It stands by itself so that the memory check judges [next_in_order] whole,
+// which it does not where the call of the sort stands there.
+positional fn sort_places(
+  places: &[u32],
+  room: &[u32],
+  is_before: fn(a: u64, b: u64) -> bool,
+) where length(places) <= length(room) {
+  Sorts.sort(items = places, scratch = room, less = (a, b) { is_before(a = a, b = b) })
 }
 
 // The last two stand in the other order by their bytes in UTF-8.
