@@ -193,8 +193,8 @@ export positional fn hear_first(d: &GamepadReports.Device, ring: &Devices.Ring, 
   // Its right touchpad is the right stick that it has not.
   d.now.right = if has_right then stick(b[20..24]) else 0
   d.now.buttons = all
-  d.now.left_trigger = GamepadReports.pulled(b[11], rests_to, pull_ends)
-  d.now.right_trigger = GamepadReports.pulled(b[12], rests_to, pull_ends)
+  d.now.left_trigger = GamepadReports.pulled(value = b[11], low = rests_to, high = pull_ends)
+  d.now.right_trigger = GamepadReports.pulled(value = b[12], low = rests_to, high = pull_ends)
   d.teller.tell(&ring, d.now, at_time)
   if steps == 0 { return true }
   let rate: fixed64x3 in -16..=16 = (turn(load(i16, b[34..36])), turn(load(i16, b[38..40])), turn(load(i16, b[36..38])))
@@ -252,8 +252,8 @@ export positional fn hear_second(d: &GamepadReports.Device, ring: &Devices.Ring,
   var all: Gamepads.Buttons = .none
   for it in triton_bits { if (raw >> it.nth) & 1 != 0 { all = all | it.button } }
   d.now.buttons = all
-  d.now.left_trigger = GamepadReports.pulled(load(u16, b[6..8]), later_rests_to, Controls.full)
-  d.now.right_trigger = GamepadReports.pulled(load(u16, b[8..10]), later_rests_to, Controls.full)
+  d.now.left_trigger = GamepadReports.pulled(value = load(u16, b[6..8]), low = later_rests_to, high = Controls.full)
+  d.now.right_trigger = GamepadReports.pulled(value = load(u16, b[8..10]), low = later_rests_to, high = Controls.full)
   d.now.left = stick(b[10..14])
   d.now.right = stick(b[14..18])
   let shift: u64 in 0..=2 = if is_short then 2 else 0
@@ -308,8 +308,12 @@ export positional fn hear_deck(
     var all = buttons_of(u32(raw & greatest(u32)))
     for it in deck_bits { if (raw >> it.nth) & 1 != 0 { all = all | it.button } }
     d.now.buttons = all
-    d.now.left_trigger = GamepadReports.pulled(load(u16, b[44..46]), later_rests_to, Controls.full)
-    d.now.right_trigger = GamepadReports.pulled(load(u16, b[46..48]), later_rests_to, Controls.full)
+    d.now.left_trigger = GamepadReports.pulled(value = load(u16, b[44..46]), low = later_rests_to, high = Controls.full)
+    d.now.right_trigger = GamepadReports.pulled(
+      value = load(u16, b[46..48]),
+      low = later_rests_to,
+      high = Controls.full,
+    )
     d.now.left = stick(b[48..52])
     d.now.right = stick(b[52..56])
     d.now.touch_left = if raw & left_touched != 0 then finger(b[16..20], force(b[56..58])) else GamepadReports.Touch()
