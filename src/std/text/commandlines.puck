@@ -309,7 +309,8 @@ positional fn check_value(option: Option, word: [u8], why: &Problem) -> bool {
     }
     hex {
       if not is_hex(word, option.low, option.high) {
-        why = Problem(fault = .not_hex, word = option.name, low = option.low, high = option.high)
+        // The word has a digit at least, so a least of 0 asks no more than 1 does.
+        why = Problem(fault = .not_hex, word = option.name, low = max(option.low, 1), high = option.high)
         return false
       }
     }
@@ -323,6 +324,49 @@ positional fn check_value(option: Option, word: [u8], why: &Problem) -> bool {
     toggle, text { return true }
   }
   return true
+}
+
+// Says how many hexadecimal digits were expected, from [low] to [high].
+positional fn write_digits(to: &Texts.Writer, low: u64, high: u64) {
+  to.write("expected ")
+  if high != greatest(u64) {
+    to.write_number(low)
+    to.write(" to ")
+    to.write_number(high)
+    to.write(" ")
+  } else if low > 1 {
+    to.write_number(low)
+    to.write(" or more ")
+  }
+  to.write("hexadecimal digits for")
+}
+
+// Hexadecimal digits without a bound have one digit at least, and their refusal says the bounds that there are.
+fn says_digits() -> bool {
+  let command = stack(Command(options = [
+      Option(name = "-a", value = "<h>", kind = .hex, high = 4),
+      Option(name = "-b", value = "<h>", kind = .hex),
+      Option(name = "-c", value = "<h>", kind = .hex, low = 3)
+    ]))
+  let to = stack(Parsed)
+  let why = stack(Problem)
+  if parse(command, [], ["-a", "f", "-b", "0123456789abcdef", "-c", "abc"], &to, &why) != .read { return false }
+  let first = stack(Texts.Writer(to = stack([u8; 100])))
+  if parse(command, [], ["-a", "g"], &to, &why) != .refused { return false }
+  say(why, &first)
+  let second = stack(Texts.Writer(to = stack([u8; 100])))
+  if parse(command, [], ["-b", "g"], &to, &why) != .refused { return false }
+  say(why, &second)
+  let third = stack(Texts.Writer(to = stack([u8; 100])))
+  if parse(command, [], ["-c", "ab"], &to, &why) != .refused { return false }
+  say(why, &third)
+  return (first.written() else "") == "expected 1 to 4 hexadecimal digits for `-a`"
+      and (second.written() else "") == "expected hexadecimal digits for `-b`"
+      and (third.written() else "") == "expected 3 or more hexadecimal digits for `-c`"
+}
+
+example {
+  says_digits()
 }
 
 // Whether one of the values that the option at the place [s] has so far begins with the name [key].
@@ -867,11 +911,7 @@ export positional fn say(why: Problem, to: &Texts.Writer) {
       quoted(&to, ". Try ", why.other)
     }
     not_hex {
-      to.write("expected ")
-      to.write_number(why.low)
-      to.write(" to ")
-      to.write_number(why.high)
-      to.write(" hexadecimal digits for")
+      write_digits(&to, why.low, why.high)
       quoted(&to, " ", why.word)
     }
     not_a_pair {
