@@ -18,6 +18,9 @@ fn of_a_view() -> i64 { return greatest([u8]) }  // says T006 "`[u8]` is no numb
 fn of_an_array() -> i64 { return greatest([u8; 2]) }  // says T006 "is no number type"
 fn of_an_optional() -> i64 { return least(u8?) }  // says T006 "is no number type"
 fn of_an_address() -> u64 { return greatest(ptr) }  // says T006 "`ptr` is no number type"
+fn of_a_half_float() -> float16 { return greatest(float16) }  // says T006 "`float16` only stores numbers"
+fn of_a_signed_part() -> snorm16 { return least(snorm16) }  // says T006 "`snorm16` only stores numbers"
+fn of_half_float_lanes() -> float16x2 { return greatest(float16x2) }  // says T006 "`float16x2` only stores numbers"
 
 // Made for a vector here, and refused where the bound is written.
 fn most(like: TxN) -> TxN where T in integer, N in 1..=4 { return greatest(TxN) }  // says T006 "is no number type"
