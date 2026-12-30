@@ -30,9 +30,9 @@
 /// - A word that begins with `-` and has more than that is an option, and is that of one name as it stands. `-ab` is
 ///   not `-a -b`. A `-` alone is an operand, and so is each word that does not begin with `-`.
 /// - The value of an option is the word behind it, behind a space: `--out=a` is refused.
-/// - A value is not empty, does not begin with `--` and does not ask for help. It may begin with one `-`. An option whose
-///   value may be left out ([Option.optional]) takes the word behind it only where that does not begin with `-` and
-///   lacks the ending of [Option.operand_ending].
+/// - A value is not empty, does not begin with `--` and does not ask for help. It may begin with one `-`. An option
+///   whose value may be left out ([Option.optional]) takes the word behind it only where that does not begin with `-`
+///   and lacks the ending of [Option.operand_ending].
 /// - A number is decimal digits alone, without a sign or zeros in front, and at most what a `u64` holds. Hexadecimal
 ///   digits are of either case and without `0x`. The name of a pair is what stands in front of the first `=`.
 /// - An option stands once, unless it is [Option.multiple].
@@ -794,6 +794,8 @@ positional fn sound_rules(command: Command, shared: [Option], why: &Problem) -> 
       excluded[b] = excluded[b] | (1u64 << a)
     }
   }
+  // Without an exclusion every option can be given.
+  if not any(for rule in command.rules { rule.relation == .excludes }) { return true }
   // From here each has what it needs, straight or through another one, and itself.
   for s in 0..most_options { needs[s] = needs[s] | (1u64 << s) }
   for k in 0..most_options {
