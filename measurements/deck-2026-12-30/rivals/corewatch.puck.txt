@@ -1,0 +1,73 @@
+/// Says every second how fast a core runs and how busy its other thread and the machine are, until it is ended:
+///
+///     corewatch <file of a clock in kHz> <name of the thread> <name of its other thread>
+///
+/// Each line has the seconds since the start, the clock, and of the last second the busy ticks of 10 ms of the thread,
+/// of its other thread and of all threads together, by /proc/stat.
+raw module CoreWatch
+import Console
+import Environment
+import FileSystem
+import Lists
+import Program
+import Supplies
+import SystemErrors
+import Texts
+import Time
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+
+// The ticks of the line of [text] that begins with [name] in which somebody worked: all but idle and waiting for a disk.
+positional fn busy(text: [u8], name: [u8]) -> u64 {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound 4096 {
+    let line = lines.read_part('\n')
+    let words = stack(Texts.Cursor(rest = line))
+    if words.read_part(' ') != name { continue }
+    var total: u64 = 0
+    var nth: u32 = 0
+    while words.rest != "" bound 32 {
+      let word = words.read_part(' ')
+      if word == "" { continue }
+      wrap(nth += 1)
+      // user nice system idle iowait irq softirq steal, and guests, which are in the first two.
+      if nth <= 8 and nth != 4 and nth != 5 { wrap(total += (Texts.parse_u64(text = word) else 0)) }
+    }
+    return total
+  }
+  return 0
+}
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) or words.count != 3 { return p.end(2) }
+  let clock = (words.used()[0] else Environment.Argument()).text
+  let names = stack([
+    (words.used()[1] else Environment.Argument()).text, (words.used()[2] else Environment.Argument()).text, "cpu"
+  ])
+  let last = stack([u64; 3])
+  let begun = Time.timer()
+  while true unbounded {
+    let speed = FileSystem.read_whole(clock, &p.room, &why) else ""
+    let stat = FileSystem.read_whole("/proc/stat", &p.room, &why) else ""
+    if speed == "" or stat == "" {
+      Console.write_error("a file of the system cannot be read\n")
+      return p.end(1)
+    }
+    Console.write_number(Time.timer().since(begun).whole_seconds())
+    Console.write(" ")
+    Console.write(speed[0..length(speed) - 1] else "")
+    for k in 0..3 {
+      let now = busy(stat, names[k])
+      Console.write(" ")
+      Console.write_number(sat(now - last[k]))
+      last[k] = now
+    }
+    Console.write("\n")
+    Time.pause(1000)
+  }
+  return p.end(0)
+}
