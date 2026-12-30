@@ -1,13 +1,13 @@
 module Elements
 import Arenas
 import Growable
+import IdLists
 import Lists
 import Maps
 import Supplies
-import Tables
 
 id Loop: u32
-id Place: u32 with Tables
+id Place: u32 with IdLists
 enum Way: u8 { left = 0 right = 1 }
 struct Point { x: u32 y: u32 }
 struct Cell { item: T? after: u32 } where T in any
@@ -86,7 +86,7 @@ example {
   map.get(Loop.named(number = 2)) == none
   map.get(item) != none and (map.get(item) else 1) == none
   (map.get(none) else none) == 42
-  let table = stack(Tables.Table(Place, Loop?))
+  let table = stack(IdLists.IdList(Place, Loop?))
   let a = Place.named(number = 1) else { return false }
   let b = Place.named(number = 2) else { return false }
   table.get(a) == none
