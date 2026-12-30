@@ -7,8 +7,9 @@ import Instants
 import Texts
 import TimesOfDay
 
-/// The room that a function here asks for.
-export const longest: u32 = 32
+/// Buffer size in bytes for every writer here. The longest output has nine fractional digits and a final Z. A writer
+/// returns a view into the caller's buffer, valid until the next write.
+export const longest: u32 = 30
 
 const month_names: [u8] = "JanFebMarAprMayJunJulAugSepOctNovDec"
 const day_names: [u8] = "MonTueWedThuFriSatSun"
@@ -26,7 +27,7 @@ positional fn put_year(to: &[u8; 4], year: u32 in 1..=9999) {
   put_two(&to[2..4], year % 100)
 }
 
-positional fn put_day(to: &[u8; longest_day], date: Dates.Date) {
+positional fn put_date(to: &[u8; longest_day], date: Dates.Date) {
   let p = date.parts()
   put_year(&to[0..4], p.year)
   to[4] = '-'
@@ -44,17 +45,17 @@ positional fn put_time(to: &[u8; longest_time], time: TimesOfDay.TimeOfDay) {
   put_two(&to[6..8], time.second_of_minute())
 }
 
-/// Returns [date] as `2015-08-30`.
-export fn day(date: Dates.Date, to: &[u8; longest]) -> [u8] {
-  put_day(&to[0..longest_day], date)
+/// Writes a ten-byte calendar date such as `0001-01-01` or `9999-12-31`.
+export fn date(date: Dates.Date, to: &[u8; longest]) -> [u8] {
+  put_date(&to[0..longest_day], date)
   return to[0..longest_day]
 }
 
-/// Returns [at] as RFC 3339 has it, `2015-08-30T12:36:00Z`. A part of a second stands behind the seconds with as many
-/// digits as it needs, `2015-08-30T12:36:00.5Z`. Leave it away with [Instants.to_the_second].
+/// Writes [at] in UTC as `2015-08-30T12:36:00Z`. A nonzero fraction takes one to nine digits with no trailing zeros.
+/// Use [Instants.to_the_second] to discard the fraction before writing.
 export fn rfc3339(at: Instants.Instant, to: &[u8; longest]) -> [u8] {
   let time = at.utc_time()
-  put_day(&to[0..longest_day], at.utc_date())
+  put_date(&to[0..longest_day], at.utc_date())
   to[10] = 'T'
   put_time(&to[11..19], time)
   var part: u32 = time.nanosecond
@@ -72,6 +73,13 @@ export fn rfc3339(at: Instants.Instant, to: &[u8; longest]) -> [u8] {
   }
   to[end] = 'Z'
   return to[0..end + 1]
+}
+
+example {
+  let to = stack([u8; longest])
+  rfc3339(at = Instants.first, to = &to) == "0001-01-01T00:00:00Z"
+  rfc3339(at = Instants.from_unix_nanoseconds(1), to = &to) == "1970-01-01T00:00:00.000000001Z"
+  rfc3339(at = Instants.from_unix_nanoseconds(10203000), to = &to) == "1970-01-01T00:00:00.010203Z"
 }
 
 // RFC 9110 §5.6.7 takes the meaning of a year from RFC 5322 §3.3.
@@ -112,13 +120,10 @@ example {
 
 // The number that the [count] digits at [at] of [text] are, or `none` if anything else stands there.
 positional fn digits(text: [u8], at: u64, count: u32 in 1..=4) -> u32 in 0..=9999? {
-  var number: u32 = 0
-  for i in 0..count {
-    let c = text[at + i] else { return none }
-    if not Texts.is_digit(c = c) { return none }
-    number = wrap(number * 10 + (c - '0'))
-  }
-  return min(number, 9999)
+  let field = text[at..at + count] else { return none }
+  let wide = Texts.parse_digits(text = field) else { return none }
+  let number: u32 in 0..=9999 = wide else { return none }
+  return number
 }
 
 positional fn read_parts(year: u32 in 0..=9999, month: u32, day: u32) -> Dates.Date? {
@@ -135,22 +140,25 @@ positional fn read_front(text: [u8]) -> Dates.Date? {
   return read_parts(year, month, day)
 }
 
-/// Reads a day as [day] writes it.
-export fn read_day(text: [u8]) -> Dates.Date? {
+/// Reads exactly the ten bytes written by [date]. Returns `none` for malformed text, year zero or an impossible day.
+export fn read_date(text: [u8]) -> Dates.Date? {
   return if length(text) == longest_day then read_front(text) else none
 }
 
 example {
-  read_rfc3339(text = "2019-11-09T13:34:41") == none
-  read_rfc3339(text = "2019-11-09T13:34:41.1") == none
-  read_rfc3339(text = "2019-11-09T13:34:41-0100") == none
-  read_rfc3339(text = "2019-11-09 13:34:41Z") == none
-  read_rfc3339(text = "2019-11-09T13:34:41+24:00") == none
-  read_rfc3339(text = "2019-11-09T13:34:41-00:60") == none
-  read_rfc3339(text = "0001-01-01t00:00:00z") == Instants.first
-  read_rfc3339(text = "0001-01-01T23:59:00+23:59") == Instants.first
-  read_rfc3339(text = "9999-12-31T00:00:59.999999999-23:59") == Instants.last
-  read_rfc3339(text = "1969-12-31T23:59:59-00:00") == Instants.from_unix(-1)
+  read_date(text = "2000-02-29") == Dates.date(year = 2000, month = 2, day = 29)
+  for bad in stack([
+    "0000-01-01",
+    "2024-00-01",
+    "2024-13-01",
+    "2024-01-00",
+    "2024-04-31",
+    "1900-02-29",
+    "2024-2-29",
+    "2024/02/29",
+    "202x-02-29",
+    "2024-02-29 ",
+  ]) { read_date(text = bad) == none }
 }
 
 // Keep the extra second apart until we know the day and time in UTC.
@@ -240,6 +248,24 @@ example {
   read_http(text = "Sun, 06 Nov 1994 08:49:37 GMT", now = Instants.from_unix(0)) == Instants.from_unix(784111777)
   read_http(text = "Sun Nov  6 08:49:37 1994", now = Instants.from_unix(0)) == Instants.from_unix(784111777)
   read_http(text = "Sunday, 06-Nov-94 08:49:37 GMT", now = Instants.from_unix(0)) == Instants.from_unix(784111777)
+}
+
+example {
+  read_rfc3339(text = "2019-11-09T13:34:41") == none
+  read_rfc3339(text = "2019-11-09T13:34:41.1") == none
+  read_rfc3339(text = "2019-11-09T13:34:41-0100") == none
+  read_rfc3339(text = "2019-11-09 13:34:41Z") == none
+  read_rfc3339(text = "2019-11-09T13:34:41+24:00") == none
+  read_rfc3339(text = "2019-11-09T13:34:41-00:60") == none
+  read_rfc3339(text = "0001-01-01t00:00:00z") == Instants.first
+  read_rfc3339(text = "0001-01-01T23:59:00+23:59") == Instants.first
+  read_rfc3339(text = "9999-12-31T00:00:59.999999999-23:59") == Instants.last
+  read_rfc3339(text = "1969-12-31T23:59:59-00:00") == Instants.from_unix(-1)
+  read_rfc3339(text = "1972-06-30T23:59:60Z") == Instants.from_unix(78796799)
+  read_rfc3339(text = "2015-06-30T23:59:60Z") == Instants.from_unix(1435708799)
+  read_rfc3339(text = "2015-06-30T23:59:60+00:01") == none
+  read_rfc3339(text = "2016-12-31T23:59:61Z") == none
+  read_rfc3339(text = "2019-11-09T13:34:41.123456789xZ") == none
 }
 
 const full_names: [[u8]] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -343,7 +369,7 @@ export fn read_http(text: [u8], now: Instants.Instant) -> Instants.Instant? {
 property(at: Instants.Instant) {
   read_rfc3339(text = rfc3339(at = at, to = &stack([u8; longest]))) == at
   read_rfc3339(text = rfc3339(at = at.to_the_second(), to = &stack([u8; longest]))) == at.to_the_second()
-  read_day(text = day(date = at.utc_date(), to = &stack([u8; longest]))) == at.utc_date()
+  read_date(text = date(date = at.utc_date(), to = &stack([u8; longest]))) == at.utc_date()
   if let text = http(at = at, to = &stack([u8; longest])) {
     at.utc_date().parts().year >= 1900 and read_http(text = text, now = at) == at.to_the_second()
   } else {
@@ -355,8 +381,8 @@ example {
   let at = Instants.from_unix(1440938160)
   rfc3339(at = at, to = &stack([u8; longest])) == "2015-08-30T12:36:00Z"
   http(at = at, to = &stack([u8; longest])) == "Sun, 30 Aug 2015 12:36:00 GMT"
-  day(date = at.utc_date(), to = &stack([u8; longest])) == "2015-08-30"
-  day(date = Dates.first, to = &stack([u8; longest])) == "0001-01-01"
+  date(date = at.utc_date(), to = &stack([u8; longest])) == "2015-08-30"
+  date(date = Dates.first, to = &stack([u8; longest])) == "0001-01-01"
   let half = Instants.from_unix_nanoseconds(1440938160500000000)
   rfc3339(at = half, to = &stack([u8; longest])) == "2015-08-30T12:36:00.5Z"
   http(at = half, to = &stack([u8; longest])) == "Sun, 30 Aug 2015 12:36:00 GMT"
@@ -378,6 +404,7 @@ example {
   read_rfc3339(text = "9999-12-31T23:59:59-00:01") == none and read_rfc3339(text = "2019-02-29T00:00:00Z") == none
   read_rfc3339(text = "2019-11-09T13:34") == none and read_rfc3339(text = "2019-11-09T13:34:41.Z") == none
   read_rfc3339(text = "2019-11-09T13:34:41+1:00") == none and read_rfc3339(text = "2019-11-09T13:34:41+01:000") == none
-  read_day(text = "1953-03-07") == Dates.date(year = 1953, month = 3, day = 7) and read_day(text = "2026-02-30") == none
-  read_day(text = "2015-08-30T") == none
+  read_date(text = "1953-03-07") == Dates.date(year = 1953, month = 3, day = 7)
+      and read_date(text = "2026-02-30") == none
+  read_date(text = "2015-08-30T") == none
 }
