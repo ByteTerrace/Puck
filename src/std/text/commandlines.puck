@@ -202,7 +202,7 @@ positional fn refuses(why: &Problem, fault: Fault, word: [u8], other: [u8]) -> O
   return .refused
 }
 
-positional fn is_option_word(word: [u8]) -> bool { return length(word) > 1 and (word[0] else 0) == '-' }
+positional fn is_option_word(word: [u8]) -> bool { return length(word) > 1 and word[0] == '-' }
 
 /// Returns whether [word] asks for help.
 export positional fn asks_help(word: [u8]) -> bool { return any(for flag in help_flags { word == flag }) }
@@ -228,7 +228,7 @@ positional fn slot_of(command: Command, shared: [Option], name: [u8]) -> u32 in 
       let one = command.options[s] else { break }
       if one.name == name { return s }
     } else {
-      let one = shared[sat(u64(s) - own)] else { break }
+      let one = shared[u64(s) - own] else { break }
       if one.name == name { return s }
     }
   }
@@ -321,7 +321,7 @@ positional fn check_value(option: Option, word: [u8], why: &Problem) -> bool {
 positional fn has_name(to: &Parsed, words: [[u8]], s: u32 in 0..most_options, key: [u8]) -> bool {
   var at: u64 = to.begins[s]
   for _ in 0..to.times[s] {
-    let word = words[sat(at + 1)] else ""
+    let word = words[at + 1] else ""
     if Texts.nth_part(word, '=', 0) == key { return true }
     at = to.follows[at] else { break }
   }
@@ -353,7 +353,7 @@ export positional fn parse(command: Command, shared: [Option], words: [[u8]], to
     }
   }
   if length(words) > most_words { return refuses(&why, .too_many_words, command.name, "") }
-  if sat(length(command.options) + length(shared)) > most_options {
+  if length(command.options) + length(shared) > most_options {
     return refuses(&why, .too_many_options, command.name, "")
   }
   var operands: u32 = 0
@@ -410,7 +410,7 @@ export positional fn parse(command: Command, shared: [Option], words: [[u8]], to
       if let most = command.most { if operands >= most { return refuses(&why, .extra_operand, word, "") } }
       to.roles[k] = .operand
       if operands < most_words { to.operand_words[operands] = here }
-      sat(operands += 1)
+      operands += 1
     }
   }
   to.words = words[0..min(end, length(words))]
@@ -453,7 +453,7 @@ export positional fn parse_line(line: CommandLine, words: [[u8]], to: &Parsed, w
     return refuses(&why, .unknown_command, name, nearest_command(line, name) else "")
   }
   let command = line.commands[k] else { return refuses(&why, .unknown_command, name, "") }
-  return parse(command, line.shared, words[1..] else [], &to, &why)
+  return parse(command, line.shared, words[1..], &to, &why)
 }
 
 /// Gives the word of [parsed] at [at] in [to] and moves [at] behind it, or returns `false` at the end. Begin with 0.
@@ -463,7 +463,7 @@ export positional fn item(parsed: &Parsed, at: &[u64; 1], to: &Item) -> bool {
     let k = at[0]
     let word = parsed.words[k] else { return false }
     let role = parsed.roles[k] else { return false }
-    at[0] = sat(k + 1)
+    at[0] = k + 1
     match role {
       operand {
         to = Item(is_operand = true, value = word)
@@ -471,8 +471,8 @@ export positional fn item(parsed: &Parsed, at: &[u64; 1], to: &Item) -> bool {
       }
       option {
         var its: [u8] = ""
-        let behind = parsed.roles[sat(k + 1)] else .unread
-        if behind == .value { its = parsed.words[sat(k + 1)] else "" }
+        let behind = parsed.roles[k + 1] else .unread
+        if behind == .value { its = parsed.words[k + 1] else "" }
         to = Item(name = word, value = its)
         return true
       }
@@ -499,7 +499,7 @@ export positional fn nth_value(parsed: &Parsed, option: Option, nth: u32) -> [u8
   var at: u64 = parsed.begins[s]
   for _ in 0..nth { at = parsed.follows[at] else { return none } }
   if option.kind == .toggle { return "" }
-  let behind = sat(at + 1)
+  let behind = at + 1
   let word = parsed.words[behind] else { return "" }
   if (parsed.roles[behind] else .unread) != .value { return "" }
   return word
@@ -527,7 +527,7 @@ export positional fn choice(parsed: &Parsed, option: Option) -> u32? {
   var n: u32 = 0
   while left.rest != "" bound greatest(u32) {
     if left.read_part('|') == word { return n }
-    sat(n += 1)
+    n += 1
   }
   return none
 }
@@ -544,7 +544,7 @@ export positional fn nth_pair(parsed: &Parsed, option: Option, nth: u32, to: &Pa
   if option.kind != .pair and option.kind != .assignment { return false }
   let word = nth_value(&parsed, option, nth) else { return false }
   let cut = first_position(for c in word where c == '=') else { return false }
-  to = Pair(name = word[0..cut] else "", value = word[cut + 1..] else "")
+  to = Pair(name = word[0..cut], value = word[cut + 1..])
   return true
 }
 
@@ -569,7 +569,7 @@ positional fn unsound(why: &Problem, reason: [u8], word: [u8]) -> bool {
 /// its tests.
 export positional fn sound(command: Command, shared: [Option], why: &Problem) -> bool {
   why = Problem()
-  let held = sat(length(command.options) + length(shared))
+  let held = length(command.options) + length(shared)
   if held > most_options { return fails(&why, .too_many_options, command.name, "") }
   for s in 0..most_options {
     if s >= held { break }
