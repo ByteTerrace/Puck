@@ -3110,6 +3110,7 @@ positional fn say_took(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sha
   // Of two that grew from each other one is said beside the other, as whoever ends one ends both.
   for m in 0..size(&l, base.kin) {
     let other = member(&l, base.kin, m)
+    if other == k { continue }
     if base_of(&l, other).kind == .room {
       if has(&l, done, other) { say(&l, .grows, what, site_of(&l, other, 0)) }
     } else if let of = entry_of(&l, other) {
@@ -3768,7 +3769,10 @@ positional fn can_grow(l: &Lifetimes, base: u32) -> bool {
 // `b = grow(a)` and `c = grow(b)` alive where `c` is cut.
 //
 // So two blocks that only meet in a third one are of one class too, though neither can lie where the other does, as
-// where `one = if first then v else w` grows: giving back `v` then ends `w`.
+// where `one = if first then v else w` grows and the ways are not walked apart: giving back `v` then ends `w`.
+//
+// Each has the whole class, itself in it, as one set: a set of its own for each would cost the square of the class at
+// each growth, and the walk gives up where its sets grow large.
 positional fn grown_together(l: &Lifetimes, k: u32, others: u32) {
   if others == empty { return }
   var whole = SetPools.with(&l.sets, others, k)
@@ -3777,11 +3781,7 @@ positional fn grown_together(l: &Lifetimes, k: u32, others: u32) {
     had = whole
     whole = both(&l, whole, kin(&l, whole))
   }
-  for m in 0..size(&l, whole) {
-    let one = member(&l, whole, m)
-    let rest = SetPools.without(&l.sets, whole, SetPools.one(one))
-    if let row = &l.g.all.used()[one] { row.kin = rest }
-  }
+  for m in 0..size(&l, whole) { if let row = &l.g.all.used()[member(&l, whole, m)] { row.kin = whole } }
 }
 
 // ---- Calls
