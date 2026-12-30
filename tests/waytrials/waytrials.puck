@@ -1,0 +1,101 @@
+/// Trial of what a check keeps of a way in which it runs the tests ([Making.begin_way] to [Making.end_way]): after many
+/// ways, what lasts holds as much as after the first of each sort. No example can try this, since [Making] takes memory
+/// from the system.
+///
+/// From the root of the checkout, for Windows, and for Linux with `src/host/linux` and `--platform linux`:
+///
+///     puckc link --root tests/waytrials/waytrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/waytrials.exe
+///     out/waytrials.exe
+///
+/// It ends with 0 if all held, and else says what did not.
+///
+/// To see that it notices, each of these makes it fail: take `h.way.reset()` out of [Making.end_way], or have
+/// [Making.program] copy the steps into the memory of the versions.
+raw module WayTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+import Arenas
+import Binaries
+import Crews
+import Making
+import Reserves
+import Shell
+import Texts
+
+// A program whose passes and whose WebAssembly each have something to make.
+const sample: [u8] = "module Sample\nexport positional fn half(n: u32) -> u32 { return n / 2 }\nexample { half(4) == 2 }\n"
+
+// How often all three sorts of way run again behind the first time.
+const rounds: u32 = 3
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start) { return 1 }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) {
+    Shell.say("the system gives no memory\n")
+    return 1
+  }
+  let why = tried(&h)
+  if why != "" {
+    Shell.say(h.program.messages.used())
+    Shell.say(why)
+    Shell.say("\n")
+  }
+  Making.close(&h)
+  return if why == "" then 0 else 1
+}
+
+// Runs the ways and returns what did not hold, or nothing.
+positional fn tried(h: &Making.Making) -> [u8] {
+  let order = Making.Order(examples = true, runs_here = true, lines = true)
+  Making.add(&h, "Sample.puck", sample, true)
+  if not Making.steps(&h, order) { return "no steps of the sample" }
+  Making.share_steps(&h)
+  if not round(&h, order) { return "a way of the first round failed" }
+  let before = held(&h)
+  for _ in 0..rounds { if not round(&h, order) { return "a way of a later round failed" } }
+  if h.program.wrong != 0 { return "a way told of something wrong" }
+  let after = held(&h)
+  if after != before {
+    Shell.say("bytes in use behind the first round and behind the last: ")
+    say_number(before)
+    Shell.say(", ")
+    say_number(after)
+    Shell.say("\n")
+    return "the ways leave something behind in what lasts"
+  }
+  return ""
+}
+
+positional fn say_number(number: u64) {
+  let to = stack([u8; 32])
+  let w = stack(Texts.Writer(to = to))
+  w.write_number(number)
+  Shell.say(Texts.shortened(w = &w))
+}
+
+// One way of each sort: as written, with what the passes make, and as WebAssembly.
+positional fn round(h: &Making.Making, order: Making.Order) -> bool {
+  return way(&h, order, false, false) and way(&h, order, true, false) and way(&h, order, false, true)
+}
+
+positional fn way(h: &Making.Making, order: Making.Order, polishes: bool, web: bool) -> bool {
+  if not Making.begin_way(&h, polishes) {
+    if not Making.polish(&h, stack([Making.runner]), Crews.Crew()) { return false }
+    Making.keep_polished(&h)
+  }
+  let places = stack([u32; 1])
+  var is_right = not web or Making.through_web(&h, stack([Making.runner]), [], places)
+  // Its name is made each time somebody asks, also where nothing lies there.
+  if web { let _ = Making.web_cell(&h, 1) }
+  let image = stack(Binaries.Image)
+  is_right = is_right and Making.program(&h, order, &image) and Making.entry_at(&h, Making.runner) != none
+  Making.end_way(&h)
+  return is_right
+}
+
+// What is in use of all that could keep something of a way.
+positional fn held(h: &Making.Making) -> u64 {
+  return sat(sat(h.kept.in_use() + h.versions.o.kept.in_use()) + h.way.in_use())
+}
