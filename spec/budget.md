@@ -38,19 +38,26 @@ has to say of it only tells how well it runs there:
 | Figure | Follows from | Decides |
 |---|---|---|
 | cpu need, gpu need (`BUD01`, `BUD02`) | the layouts and what is declared | yes, when the plan is made |
-| stack (`BUD07`) | the steps that the source means, before functions go into each other or a processor has a part in them, and the loops that the passes put on several cores | yes, when the plan is made |
+| stack (`BUD07`) | the steps that the source means, before functions go into each other or a processor has a part in them | yes, when the plan is made |
 | stack bytes of a [code table](plan.md#the-code-table) | the machine code of one processor, the deepest of its forms | no: it is held against the room that each thread has |
 | tick and frame targets, `bake`, frame ops | what is declared, and the number of passes | no |
 | size of the code | the machine code | no: a node whose `code` pool is full (`BUD04`) can take the world once it has room |
 | time of a tick or a frame, limits of a card | the machine | no |
 
 `BUD07` counts each function with all its values and buffers as if nothing shared a place, with 160 bytes for the call,
-and allows 512 KiB for a call with all that it calls. A loop that runs on several cores adds 4,096 bytes, which the host
-takes under its steps: which loops these are is the same for every processor. A thread has 768 KiB for the code of a
-world. A frame of the code shares places, so it is smaller. Nothing proves that for all code, so
-[`puckc states`](../src/puckc/README.md) holds each world of the checkout to it for every form of its code. Code that
-takes more than the 768 KiB all the same is a fault of the compiler, which says so (`BUD07`), and then the world has no
-plan there.
+and allows 512 KiB for a call with all that it calls. A thread has 768 KiB for the code of a world. A frame of the code
+shares places, so it is smaller. Nothing proves that for all code.
+
+A loop that runs on several cores has the host under its steps, with 4,096 bytes of stack. The count has no part of
+that: which loops run so the passes decide, and whether a world is admitted hangs on its source alone. What a thread
+has beside the count holds it. Through the calls of a world, at most 16 loops that may run on several cores stand
+inside each other, whether the passes split them or not, and `BUD07` refuses a world with more. One function adds one
+to those of what it calls from inside its loops, and a loop whose turns call a function that calls itself counts for
+nothing, since it stays as it is.
+
+[`puckc states`](../src/puckc/README.md) holds each world of the checkout, for every form of its code, to its count and
+the 64 KiB of 16 such loops. Code that takes more than the 768 KiB is a fault of the compiler, which says so (`BUD07`),
+and then the world has no plan there.
 
 ### Reading an estimate
 

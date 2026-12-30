@@ -1556,6 +1556,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   }
   // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
+  if sheet.tick != Blueprints.none and not nests_well(&w, &m, roots.used(), sheet.name) { return false }
   let before = w.program.wrong
   let _ = Upholding.uphold(&w.room, &w.program, &v, &m, [], order.crew, &system(&w)[0])
   Sourcing.settle(&w.program)
@@ -1573,7 +1574,6 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     return refuse(&w, sheet.name, no_memory)
   }
   w.untaken = w.room.joined([w.untaken, did.untaken])
-  if sheet.tick != Blueprints.none and not count_splits(&w, &m, &sheet) { return refuse(&w, sheet.name, no_memory) }
   if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
     let line = w.room.joined(["puckc bug optimizing. Report with a minimal program. ", Texts.shortened(w = &told)])
     return refuse(&w, sheet.name, line)
@@ -2051,35 +2051,27 @@ positional fn counted(w: &Maker, m: &Pir.Module, roots: [u32], sheet: &Composing
   return not w.room.short
 }
 
-// Adds to what [counted] found what the loops of [m] that run on several cores have under their steps. The passes
-// decide which loops these are, so [m] is what has gone through them. It is the same for each processor.
-positional fn count_splits(w: &Maker, m: &Pir.Module, sheet: &Composing.Sheet) -> bool {
-  if not any(for one in m.steps.used() { one.op == .split }) { return true }
+// Whether the loops of [m] that may run on several cores stand in each other no deeper than a thread has stack for,
+// through the calls under the functions at [roots]. It asks the steps that the source means, so it says the same
+// whichever loops the passes split. Tells why where not.
+positional fn nests_well(w: &Maker, m: &Pir.Module, roots: [u32], module: [u8]) -> bool {
   let d = stack(Depths.Work)
-  if not WorldStacks.measure_splits(&m, &d, &w.kept.source) { return false }
-  let all = stack(Lists.List(Modimage.Counted))
-  for one in sheet.counted {
-    var more = one
-    let symbol = Pir.find(of = &m, name = one.name) else 0
-    for n in 0..m.functions.count {
-      if (m.functions.get(n) else Pir.Function()).name != symbol { continue }
-      sat(more.stack += (d.stacks[n] else 0))
-      let there = (d.outside[n] else Spans.Span()).view(d.all_outside.used()) else []
-      let under = calls_of(&w, &m, there)
-      let calls = stack(Lists.List(Modimage.Call))
-      for call in one.calls {
-        var deeper = call
-        for other in under {
-          if other.module == call.module and other.name == call.name { sat(deeper.stack += other.stack) }
-        }
-        w.room.push(&calls, deeper)
-      }
-      more.calls = calls.used()
-    }
-    w.room.push(&all, more)
+  if not WorldStacks.measure_splits(&m, &d, &w.kept.source) { return refuse(&w, module, no_memory) }
+  var most: u64 = 0
+  for n in 0..m.functions.count {
+    let symbol = (m.functions.get(n) else Pir.Function()).name
+    if any(for root in roots { root == symbol }) { most = max(most, d.stacks[n] else 0) }
   }
-  sheet.counted = all.used()
-  return not w.room.short
+  let levels = most / Linked.split_stack
+  if levels <= Processors.split_levels_most { return true }
+  let line = w.room.joined([
+    "loops that may run on several cores stand ",
+    w.room.decimal(levels),
+    " deep in each other through calls, and a world may have ",
+    w.room.decimal(Processors.split_levels_most),
+    " (BUD07)"
+  ])
+  return refuse(&w, module, line)
 }
 
 // The calls of other images that [there] says, each with what lies above that call.
