@@ -1,0 +1,53 @@
+/// A function hands a buffer of its own, or room that it takes, to a run ahead of the last one, and to the last one
+/// what the caller has. A block that keeps what it is handed has that of the last run behind the call. The other side
+/// is `cases/refused/E011-lent-ahead-of-the-last-run.puck`.
+module LentAheadOfTheLastRun
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let made = alloc([u32; 2], &a.source) else { return [] }
+  made[0] = n
+  return made
+}
+
+fn lends_first(d: &Desk, do: fn(v: [u32])) {
+  let own = stack([7u32, 8])
+  do(v = own)
+  do(v = d.other)
+}
+fn kept_in_a_member(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.other = some(a = &a, n = 5)
+  lends_first(d = &d, do = (w) { d.taken = w })
+  return d.taken[0] else 1
+}
+fn kept_by_name(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.other = some(a = &a, n = 5)
+  lends_first(d = &d, do = (w) { was = w })
+  return was[0] else 1
+}
+
+fn takes_first(b: &Arenas.Arena, d: &Desk, do: fn(v: [u32])) {
+  do(v = some(a = &b, n = 7))
+  do(v = d.other)
+  b.reset(0)
+}
+fn kept_of_two(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  d.other = some(a = &a, n = 5)
+  takes_first(b = &b, d = &d, do = (w) { d.taken = w })
+  return d.taken[0] else 1
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  let b = stack(Arenas.Arena)
+  b.over(stack([u8; 256]))
+  let d = stack(Desk)
+  kept_in_a_member(a = &a) == 5
+  kept_by_name(a = &a, d = &d) == 5
+  kept_of_two(a = &a, b = &b, d = &d) == 5
+}

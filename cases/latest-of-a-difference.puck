@@ -1,0 +1,5 @@
+// `latest` takes the difference of two `fixed64` fields, as `shown` does. A card gives 1.25 for this one.
+// `latest(x) - latest(y)` of two numbers in `float32` would give 2.
+module Dots
+state { x: fixed64 = 16777217.25 y: fixed64 = 16777216 }
+pass shade: compute(1) { kernel(i: element_index) -> float32 { float32(latest(x - y)) } }

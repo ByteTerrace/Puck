@@ -1,14 +1,13 @@
-/// What an expression with the operators of the language can become without a change of its value: `x * 8` is `x << 3`,
-/// and `x - x` is 0. The compiler makes all code simpler by these lines. What a function gives stands behind it as an
-/// `identity`.
+/// Value-preserving rewrites for scalar Puck operators throughout a program. For example, `x * 8` can become `x << 3`
+/// and `x - x` can become zero. Rewrites specific to one function belong in its `identity` blocks.
 module OperatorRules
 
-// They are tried from the first on. The language reference says what a line can have ("Rules of the operators" in
-// `spec/lang.md`). `rule_trials.puck` of the compiler tries each by itself on code of every type, and tells one that is
-// wrong or that never holds.
+// See “Rules of the operators” in `spec/lang.md` for the syntax. The compiler's `whole/ruling.puck` requires
+// a proof for every allowed choice of types. A rule that matches no type or lacks a proof fails with `X012`.
 
-/// The rules of the compiler. Of the names `x`, `y` and `n` stand for any value, `s` for a truth value, and `a` to `d`
-/// for constants.
+/// Compiler rewrite rules in match order, first to last. `x`, `y` and `n` match values, `s` matches a Boolean, and `a`
+/// through `d` match constants. A `when` condition restricts where the replacement applies. For example, `once`
+/// requires that no other expression uses an intermediate result of the match.
 export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x + 0 => x when exact(x)
   x - 0 => x when exact(x)
@@ -19,35 +18,36 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x ^ 0 => x
   x << 0 => x
   x >> 0 => x
-  // A rotation goes by what is left of the count behind whole turns, and one to the right is one to the left.
+  // Reduce rotation counts modulo the word width and express right rotations as complementary left rotations.
   rotl(x, a) => x when a % bits(x) == 0
   rotr(x, a) => x when a % bits(x) == 0
   rotr(x, a) => rotl(x, bits(x) - a % bits(x)) when a % bits(x) != 0
   rotl(x, a) => rotl(x, a % bits(x)) when a % bits(x) >= 0 and a % bits(x) < a
   rotl(rotl(x, a), b) => rotl(x, (a + b) % bits(x))
-  // The bits that one shift drops are those that the other one keeps. Only words turn by one instruction.
+  // Complementary unsigned shifts occupy disjoint bits, so OR and XOR agree. Only 32- and 64-bit words
+  // have a single rotate instruction here.
   (x << a) | (x >> b) => rotl(x, a) when a + b == bits(x) and (bits(x) == 32 or bits(x) == 64) and unsigned(x)
   (x << a) ^ (x >> b) => rotl(x, a) when a + b == bits(x) and (bits(x) == 32 or bits(x) == 64) and unsigned(x)
-  // What stands on both sides.
+  // Repeated operands.
   x - x => 0
   x ^ x => 0
   x & x => x
   x | x => x
   min(x, x) => x when exact(x)
   max(x, x) => x when exact(x)
-  // One of the two that a sum was made of.
+  // Cancel a shared term.
   (x + y) - x => y
   (x - y) + y => x
   x - (x - y) => y
   ~~x => x
   if s then x else x => x when any(x)
-  // What is chosen is the same on both ways.
+  // When the equality holds, either operand gives the same value.
   if x == y then x else y => y when exact(x)
   if x == y then y else x => x when exact(x)
   if x == a then a else x => x when exact(x)
   0 - x => -x when fits and not unsigned(x)
-  // From a number whose lowest bits are all set, one that is no greater takes just bits away. A difference without a sign
-  // that fits says that it is none.
+  // Subtracting x from a low mask a flips the masked bits without borrowing when 0 <= x <= a.
+  // For unsigned subtraction, `fits` already proves that range.
   a - x => x ^ a when power(a + 1) and fits and unsigned(x)
   a - x => x ^ a when power(a + 1) and low(x) >= 0 and high(x) <= a
   x + a + b => x + (a + b) when once
@@ -78,7 +78,8 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x % a => x % -a when a < 0
   x % a => x & (a - 1) when power(a) and unsigned(x)
   x % a => x & (a - 1) when power(a) and low(x) >= 0 and bits(x) <= 64
-  // From what is less than twice the divisor that goes away once or not at all, for which no product is needed.
+  // For a nonnegative dividend below twice a positive divisor, at most one subtraction is needed.
+  // Exclude that case from this rule to avoid introducing a multiplication.
   x % a => x - x / a * a when a != 0 and bits(x) <= 64 and (low(x) < 0 or high(x) >= 2 * a)
   x % a == 0 => (x & (a - 1)) == 0 when once and power(a)
   x % a != 0 => (x & (a - 1)) != 0 when once and power(a)
@@ -86,9 +87,9 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x % a != 0 => x - x / a * a != 0 when once and a != 0 and bits(x) <= 64
   x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b
   x - ((x / a) << b) != 0 => (x & (a - 1)) != 0 when once and a == 1 << b
-  // What is a multiple of `a` gives one of the first numbers when it is multiplied with the inverse of the odd part of
-  // `a` and turned right by its other bits, and nothing else does (Warren, Hacker's Delight, 10-17). With a sign the
-  // multiples lie on both sides of zero, and what is added has them begin there.
+  // Multiply by the modular inverse of the odd part of a, then rotate right by the number of trailing zeros
+  // of a. Exactly the multiples map to the initial interval (Warren, Hacker's Delight, 10-17). For signed
+  // inputs the multiples straddle zero, so an offset moves the start of the interval to zero.
   x - x / a * a == 0 => rotr(wrap(word(x) * inverse(a / (a & -a))), log(a & -a)) <= top(word(x)) / a when once
       and a > 1
       and unsigned(x)
@@ -107,7 +108,7 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
               / 2
               / a
               * 2 when once and a > 1 and not power(a) and not unsigned(x) and bits(x) <= 64
-  // Between which numbers a value lies is known for up to 64 bits.
+  // The compiler supplies inferred bounds to the rule matcher for nonconstant operands up to 64 bits wide.
   min(x, y) => x when high(x) <= low(y) and bits(x) <= 64
   max(x, y) => x when low(x) >= high(y) and bits(x) <= 64
   max(x, y) - min(x, y) => if x > y then wrap(x - y) else wrap(y - x) when once
@@ -122,7 +123,8 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x != y => true when high(x) < low(y)
   x == 0 => false when nonzero(x)
   x != 0 => true when nonzero(x)
-  // What is added to a value in a comparison goes to the other side. With a constant `x < b` is `x <= b - 1` here.
+  // Compare the operands directly when their difference is compared with zero. Move constant offsets to
+  // the other side of a comparison. Here `x < b` with constant b is already `x <= b - 1`.
   x - y == 0 => x == y when once
   x - y != 0 => x != y when once
   x + a == b => x == b - a when once
@@ -163,7 +165,7 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
       and exact(x)
   a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and top(x) > 1 and bits(x) <= 64 and exact(x)
   x <= a or b <= x => wrap(u64(x) - (a + 1)) > b - a - 2 when a + 1 < b and bits(x) <= 64 and exact(x)
-  // How far a value is from zero, and whether that is far, which one comparison of a word tells.
+  // Recognize `abs(x)`, and translate a symmetric interval to start at zero so one unsigned comparison tests it.
   if x <= a then 0 - x else x => abs(x) when a == -1 and fits and not unsigned(x)
   if x <= a then 0 - x else x => abs(x) when a == -1 and low(x) >= -top(x) and not unsigned(x)
   abs(x) <= a => wrap(word(x) + a) <= 2 * a when once and a >= 0 and bits(x) <= 64

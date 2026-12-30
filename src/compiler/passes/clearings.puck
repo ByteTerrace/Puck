@@ -1,15 +1,23 @@
-/// Has a buffer of the frame be cleared only where somebody could tell: what is written before anything reads it needs
-/// no zeros in front of that.
+/// Has a buffer of the frame be written and cleared only where somebody could tell.
+///
+/// **A store that nothing can read** goes. That is one into a buffer whose address went into loads and stores alone,
+/// where no load of it stands behind the store, or in a loop around both. A buffer that is only stored to goes so with
+/// its frame, and a loop or a branch that did nothing else goes too.
+///
+/// **What is written before anything reads it** needs no zeros in front of that.
 ///
 /// A buffer is looked at along the steps of one region, the one where it is met first. As long as these only store to
 /// it at places that are known, they are what others find there. Then comes a step that may read it. If all bytes were
 /// written by then nothing clears the buffer, and if a few are left they get their zeros by themselves. That stands
-/// also where the region is run again: each time the same stores come first.
+/// also where the region is run again: each time the same stores come first. A loop that does no more than to store
+/// each element of a buffer, and is the first to have to do with it, writes it whole too, however large it is.
 ///
-/// Whoever has an `erase` keeps its zeros too, and functions with secrets do not come here (`Polishing`).
+/// Whoever has an `erase` keeps its stores and its zeros, and functions with secrets do not come here (`Polishing`).
 ///
-/// The cost is a visit for each node and each use of one, and a bit for each byte of a buffer of up to [most_bytes].
+/// The cost is a visit for each node and each use of one, a visit for each buffer at the end of each loop, and a bit
+/// for each byte of a buffer of up to [most_bytes].
 module Clearings
+import BitWords
 import Folds
 import Kinds
 import Lists
@@ -18,15 +26,13 @@ import Pools
 import Scouting
 
 const nowhere: u32 = Pir.nowhere
-/// Of a larger buffer it is not noted which bytes are written. A block of the frame for a struct is smaller, and an
-/// array that is written whole by steps without a loop too. It is cleared as before.
+// Of a larger buffer it is not noted which bytes are written. A block of the frame for a struct is smaller, and an
+// array that is written whole by steps without a loop too. It is cleared as before.
 const most_bytes: u32 = 4096
-const per_word: u32 = 64
-/// How many bytes one instruction clears. Zeros that are left stand alone where that takes no more instructions.
+// How many bytes one instruction clears. Zeros that are left stand alone where that takes no more instructions.
 const bytes_at_once: u32 = 32
-// The most regions from one outwards, and the most that [follow] goes into one another.
+// The most regions from one outwards.
 const most_outwards: u32 = 65536
-const most_followed: u32 = 250
 
 struct Room {
   item: u32
@@ -38,6 +44,23 @@ struct Room {
   is_kept: bool = false             // Whether it is cleared as before.
 }
 
+// What is found of the buffers of the frame for the stores that go. Each buffer has a number from 1 on.
+struct Uses {
+  of: &[u32]                   // By node the buffer whose address it is, by `offset` and `index` from its start, or 0,
+  within: &[u32]               // and a buffer that it is made of in another way, or 0: whoever reads it gets that one.
+  made: &[u32]                 // By buffer the item that makes it,
+  until: &[u32]                // the last place at which something may read it, or [escaped],
+  is_met: &[bool]              // whether a step has had to do with it,
+  is_covered: &[bool]          // and whether the first one that had is a loop that writes all of it.
+  stores: Lists.List(Stored)
+  place: u32                   // How many places are numbered. They go up in the order in which the steps stand.
+}
+
+struct Stored { item: u32 buffer: u32 place: u32 }
+
+// The place behind all others, of a buffer whose address went elsewhere than into loads and stores.
+const escaped: u32 = greatest(u32)
+
 struct Work {
   rooms: Lists.List(Room)
   of: &[u32]                   // By node the buffer that its value was made of, and 1.
@@ -45,6 +68,7 @@ struct Work {
 
 /// Does that in [p], whose walk is over.
 export positional fn run(p: &Pools.Pool) {
+  drops(&p)
   let w = stack(Work)
   for i in 0..p.items.count {
     let one = p.items.get(i) else { break }
@@ -52,7 +76,7 @@ export positional fn run(p: &Pools.Pool) {
     let bytes = one.step.number
     if bytes < 0 or bytes > most_bytes { continue }
     let size = u32(bytes)
-    p.room.push(&w.rooms, Room(item = i, bytes = size, written = p.room.zeros((size + per_word - 1) / per_word)))
+    p.room.push(&w.rooms, Room(item = i, bytes = size, written = p.room.zeros(BitWords.words_for(count = size))))
   }
   if w.rooms.count == 0 { return }
   w.of = p.room.zeros(p.nodes.count)
@@ -75,6 +99,228 @@ export positional fn run(p: &Pools.Pool) {
   follow(&p, &w, 0) else { return }
   for k in 0..w.rooms.count { if let room = &w.rooms.used()[k] { settle(&p, &room) } }
 }
+
+// ---- Stores that nothing can read
+
+positional fn drops(p: &Pools.Pool) {
+  var buffers: u32 = 0
+  for i in 0..p.items.count {
+    let one = p.items.get(i) else { break }
+    if one.step.op == .stack and not one.is_gone and one.step.shape == 0 { buffers = sat(buffers + 1) }
+  }
+  if buffers == 0 { return }
+  let u = stack(Uses)
+  u.of = p.room.zeros(p.nodes.count)
+  u.within = p.room.zeros(p.nodes.count)
+  u.made = p.room.zeros(sat(buffers + 1))
+  u.until = p.room.zeros(sat(buffers + 1))
+  u.is_met = p.room.zeros(sat(buffers + 1))
+  u.is_covered = p.room.zeros(sat(buffers + 1))
+  if p.room.short { return }
+  var next: u32 = 0
+  for i in 0..p.items.count {
+    let one = p.items.get(i) else { break }
+    if one.step.op != .stack or one.is_gone or one.step.shape != 0 { continue }
+    next = sat(next + 1)
+    Pools.note(&u.made, next, i)
+    Pools.note(&u.of, p.listed(one.gives)[0] else nowhere, next)
+  }
+  // Who is made of others stands behind them. What is made of an address in another way than by these two, as one of
+  // two addresses, may lead anywhere.
+  for n in 0..p.nodes.count {
+    let op = p.node(n).op
+    let kids = p.listed(p.node(n).kids)
+    for k in 0..length(kids) {
+      let kid = p.stand(kids[k])
+      let own = u.of[kid] else 0
+      let from = if own != 0 then own else (u.within[kid] else 0)
+      if from == 0 { continue }
+      if own != 0 and k == 0 and (op == .offset or op == .index) {
+        Pools.note(&u.of, n, own)
+        continue
+      }
+      let had = u.within[n] else 0
+      if had != 0 and had != from { escapes(&u, had) }
+      Pools.note(&u.within, n, from)
+    }
+  }
+  visits(&p, &u, 0) else { return }
+  // A place that is missing is not to be taken for a buffer that is never read.
+  if p.room.short { return }
+  var is_less = false
+  for one in u.stores.used() {
+    if (u.until[one.buffer] else escaped) > one.place { continue }
+    if let item = &p.items.used()[one.item] { item.is_gone = true }
+    is_less = true
+  }
+  // What a loop writes whole needs no zeros. A buffer that is cleared of nothing is one whose address nobody keeps.
+  for k in 1..length(u.until) {
+    if not (u.is_covered[k] else false) or (u.until[k] else escaped) == escaped { continue }
+    let nothing = p.number(Pir.single(kind = .u64), 0)
+    let maker = u.made[k] else { continue }
+    if let item = &p.items.used()[maker] { item.reads = p.room.put_all(&p.kids, [nothing]) }
+  }
+  if is_less { let _ = idles(&p, 0) }
+}
+
+// The buffer whose address the operand [n] is, or 0. One that it is made of otherwise is read and written by whoever
+// gets it.
+positional fn buffer_of(p: &Pools.Pool, u: &Uses, n: u32) -> u32 {
+  let at = p.stand(n)
+  escapes(&u, u.within[at] else 0)
+  return u.of[at] else 0
+}
+
+positional fn escapes(u: &Uses, buffer: u32) { if buffer != 0 { Pools.note(&u.until, buffer, escaped) } }
+
+positional fn escapes_all(u: &Uses) { for k in 1..length(u.until) { Pools.note(&u.until, k, escaped) } }
+
+// Something may read the buffer [buffer] at the place that is the last one now.
+positional fn loaded(u: &Uses, buffer: u32) {
+  if buffer != 0 and (u.until[buffer] else escaped) < u.place { Pools.note(&u.until, buffer, u.place) }
+}
+
+positional fn has_to_do(u: &Uses, buffer: u32) { if buffer != 0 { Pools.note(&u.is_met, buffer, true) } }
+
+positional fn visits(p: &Pools.Pool, u: &Uses, r: u32) depth Pir.most_region_calls bound greatest(u32) {
+  var at = p.region(r).first
+  while at != nowhere bound greatest(u32) {
+    let one = p.items.get(at) else { return }
+    if not one.is_gone {
+      wrap(u.place += 1)
+      let begins = u.place
+      let whole = covers(&p, &u, one)
+      if whole != 0 and not (u.is_met[whole] else true) {
+        let made = p.items.get(u.made[whole] else nowhere) else Pools.Item()
+        if made.region == r { Pools.note(&u.is_covered, whole, true) }
+      }
+      let given = p.listed(one.reads)
+      if one.step.op == .store and one.step.extra.count == 0 {
+        let value = buffer_of(&p, &u, given[0] else nowhere)
+        has_to_do(&u, value)
+        escapes(&u, value)
+        let to = buffer_of(&p, &u, given[1] else nowhere)
+        if to != 0 {
+          has_to_do(&u, to)
+          p.room.push(&u.stores, Stored(item = at, buffer = to, place = u.place))
+        }
+      } else {
+        for n in given {
+          let buffer = buffer_of(&p, &u, n)
+          has_to_do(&u, buffer)
+          if one.step.op == .load { loaded(&u, buffer) } else { escapes(&u, buffer) }
+        }
+      }
+      if one.side != nowhere { visits(&p, &u, one.side) else { escapes_all(&u) } }
+      if one.other != nowhere { visits(&p, &u, one.other) else { escapes_all(&u) } }
+      // A turn comes behind the ones before it: what a loop reads anywhere it may read at its end.
+      if one.step.op == .loop {
+        wrap(u.place += 1)
+        for k in 1..length(u.until) { if (u.until[k] else 0) > begins { loaded(&u, wrap(u32(k))) } }
+      }
+    }
+    at = one.next
+  }
+  for n in p.listed(p.region(r).ends) { escapes(&u, buffer_of(&p, &u, n)) }
+  let until = p.region(r).until
+  if until != nowhere { escapes(&u, buffer_of(&p, &u, until)) }
+}
+
+// The buffer that the item [one] writes whole, if it is a loop that does no more than that: each turn stores one
+// element of it, from the first to the last, by a number that is 0 in the first turn and 1 more in each behind it
+// ([turns_over]). Else 0.
+positional fn covers(p: &Pools.Pool, u: &Uses, one: Pools.Item) -> u32 {
+  if one.step.op != .loop or one.side == nowhere { return 0 }
+  let turn = p.region(one.side)
+  var found = nowhere
+  var at = turn.first
+  while at != nowhere bound greatest(u32) {
+    let step = p.items.get(at) else { return 0 }
+    if not step.is_gone {
+      if found != nowhere { return 0 }
+      found = at
+    }
+    at = step.next
+  }
+  let store = p.items.get(found) else { return 0 }
+  if store.step.op != .store or store.step.extra.count != 0 or store.step.number != 0 { return 0 }
+  let given = p.listed(store.reads)
+  let address = p.stand(given[1] else nowhere)
+  let element = p.node(address)
+  if element.op != .index { return 0 }
+  let turns = turns_over(&p, one, turn, p.bare(p.stand(p.kid(address, 1)))) else { return 0 }
+  let base = p.stand(p.kid(address, 0))
+  let buffer = u.of[base] else 0
+  if buffer == 0 { return 0 }
+  let made = p.items.get(u.made[buffer] else nowhere) else { return 0 }
+  if made.reads.count != 0 or base != p.stand(p.listed(made.gives)[0] else nowhere) { return 0 }
+  let bytes = Scouting.bytes_of(p.type(p.stand(given[0] else nowhere)))
+  let is_all = i128(element.number) * turns == i128(made.step.number)
+  return if element.number == i64(bytes) and is_all then buffer else 0
+}
+
+// How many turns the loop [one] with the turn [turn] takes, if [number] is 0 in its first turn and 1 more in each
+// behind it, and the loop takes all of them: its index, where it asks nothing and turns as often as its bound says, or
+// what it carries from 0 and goes on with while the next one is below a number. Else `none`.
+positional fn turns_over(p: &Pools.Pool, one: Pools.Item, turn: Pools.Region, number: u32) -> i128? {
+  let params = p.listed(turn.params)
+  let skip: u32 = if one.step.traits & .indexed != .none then 1 else 0
+  if turn.until == nowhere {
+    let is_index = skip == 1 and number == p.stand(params[0] else nowhere)
+    return if is_index then i128(one.step.number) else none
+  }
+  // A node asks `less`, or `equal` under a `not`, which is what `unequal` is here (`Folds`).
+  let ask = p.stand(turn.until)
+  let is_unequal = p.node(ask).op == .complement
+  let test = if is_unequal then p.stand(p.kid(ask, 0)) else ask
+  if p.node(test).op != (if is_unequal then Pir.Op.equal else .less) { return none }
+  let starts = p.listed(one.reads)
+  let ends = p.listed(turn.ends)
+  for k in 0..length(starts) {
+    if p.stand(params[u64(skip) + k] else nowhere) != number { continue }
+    if (p.value(p.bare(p.stand(starts[k]))) else -1) != 0 { return none }
+    let next = p.bare(p.stand(ends[k] else nowhere))
+    if p.node(next).op != .add or p.bare(p.stand(p.kid(next, 0))) != number { return none }
+    if (p.value(p.bare(p.stand(p.kid(next, 1)))) else 0) != 1 { return none }
+    let x = p.bare(p.stand(p.kid(test, 0)))
+    let y = p.bare(p.stand(p.kid(test, 1)))
+    // The two sides of `equal` stand in either order.
+    if x != next and (not is_unequal or y != next) { return none }
+    let end = p.value(if x == next then y else x) else { return none }
+    return if end >= 1 and end <= i128(one.step.number) then end else none
+  }
+  return none
+}
+
+// Has each branch and each loop in the region [r] that does no more than to give values be one that nobody misses, and
+// returns whether that is so of [r].
+positional fn idles(p: &Pools.Pool, r: u32) -> bool depth Pir.most_region_calls bound greatest(u32) {
+  var is_idle = true
+  var at = p.region(r).first
+  while at != nowhere bound greatest(u32) {
+    let one = p.items.get(at) else { return false }
+    if not one.is_gone {
+      var is_missed = not one.gives_only
+      if one.side != nowhere {
+        var is_quiet = idles(&p, one.side) else false
+        if one.other != nowhere {
+          let second = idles(&p, one.other) else false
+          is_quiet = is_quiet and second
+        }
+        // A loop without a bound may run for ever, which a caller sees.
+        if is_quiet and (one.step.op == .branch or (one.step.op == .loop and one.step.number != 0)) {
+          if let item = &p.items.used()[at] { item.gives_only = true }
+          is_missed = false
+        }
+      }
+      if is_missed { is_idle = false }
+    }
+    at = one.next
+  }
+  return is_idle
+}
+
+// ---- Zeros
 
 // The buffer [one] and 1 is cleared as before.
 positional fn keep(w: &Work, one: u32) { if let room = &w.rooms.used()[sat(one - 1)] { room.is_kept = true } }
@@ -105,7 +351,7 @@ positional fn reads(p: &Pools.Pool, w: &Work, n: u32, r: u32) {
   if which != 0 { if let room = &w.rooms.used()[which - 1] { room.is_done = true } }
 }
 
-positional fn follow(p: &Pools.Pool, w: &Work, r: u32) depth most_followed bound greatest(u32) {
+positional fn follow(p: &Pools.Pool, w: &Work, r: u32) depth Pir.most_region_calls bound greatest(u32) {
   var at = p.region(r).first
   while at != nowhere bound greatest(u32) {
     let one = p.items.get(at) else { return }
@@ -147,22 +393,17 @@ positional fn writes(p: &Pools.Pool, w: &Work, value: u32, address: u32, by: i64
     return
   }
   if room.first == nowhere { room.first = item }
-  for k in u32(from)..u32(from) + bytes {
-    let had = room.written[k / per_word] else { return }
-    room.written[k / per_word] = had | (1u64 << (k % per_word)) else { return }
-  }
-}
-
-positional fn is_written(room: &Room, at: u32) -> bool {
-  return ((room.written[at / per_word] else 0) >> (at % per_word)) & 1 != 0
+  BitWords.add_range(to = room.written, at = u32(from), count = bytes) else { return }
 }
 
 // How many bytes from [at] on get their zeros by one step, or 0 where the byte there is written.
 positional fn gap(room: &Room, at: u32 in 0..=most_bytes) -> u32 in 0..=8 {
-  if is_written(&room, at) { return 0 }
+  if BitWords.contains(of = room.written, number = at) { return 0 }
   var size: u32 in 0..=8 = 8
   while size > 1 bound 8 {
-    let fits = at % size == 0 and at + size <= room.bytes and not any(for k in 0..size { is_written(&room, at + k) })
+    let fits = at % size == 0
+        and at + size <= room.bytes
+        and not BitWords.intersects_range(of = room.written, at = at, count = size)
     if fits { return size }
     size = size / 2
   }
@@ -179,7 +420,7 @@ positional fn settle(p: &Pools.Pool, room: &Room) {
     var at: u32 in 0..=most_bytes = 0
     while at < room.bytes bound most_bytes {
       let size = gap(&room, at)
-      if size != 0 { sat(left += 1) }
+      if size != 0 { left += 1 }
       at = min(at + max(size, 1), most_bytes)
     }
     if left != 0 {

@@ -1,0 +1,11 @@
+// Behind `all(abs(p) <= 10)` each lane of a fixed-point vector is within -10..=10.
+module Narrow
+fn use_small(p: fixed64x3 in -10..=10) -> bool { return true }
+fn g(p: fixed64x3) -> bool {
+  if all(abs(p) <= 10) { return use_small(p = p) }
+  return false
+}
+example {
+  g(p = (10, -10, 0))
+  not g(p = (11, 0, 0))
+}

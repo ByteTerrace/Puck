@@ -12,7 +12,7 @@ fn deep(x: T, n: u32) -> u32 depth 8 bound 100 where T in any {
 }
 
 // The block changes a variable and takes the open type.
-fn sums(x: T, n: u32) -> T bound 8 where T in integer {
+fn sums(x: T, n: u32) -> T depth 8 bound 8 where T in integer {
   var sum = x
   over(n = n, h = (k) { sum = wrap(sum + x) })
   if n == 0 { return sum }

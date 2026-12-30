@@ -1,0 +1,4 @@
+module Meter
+fn share(of: fixed64 in -100..=100, most: fixed64 in 1..=100000000000000) -> fixed64 {
+  return of / (most + 0.1)  // says T053
+}

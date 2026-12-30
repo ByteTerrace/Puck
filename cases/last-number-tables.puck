@@ -1,0 +1,13 @@
+module TableEnds
+
+const first: [i8; 3] = [for i: i8 in -128..=-126 { i }]
+const last: [u256; 3] = [for i: u256 in greatest(u256) - 2..=greatest(u256) { i }]
+const in_block: [u256; 3] = { [for i: u256 in greatest(u256) - 2..=greatest(u256) { i }] }
+const empty_then_one: [u8; 1] = [for i in 5..=4 { 1 } 7]
+
+example {
+  first[0] == -128 and first[1] == -127 and first[2] == -126
+  last[0] == greatest(u256) - 2 and last[1] == greatest(u256) - 1 and last[2] == greatest(u256)
+  in_block[0] == last[0] and in_block[1] == last[1] and in_block[2] == last[2]
+  empty_then_one[0] == 7
+}

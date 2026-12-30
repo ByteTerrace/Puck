@@ -6,8 +6,9 @@ import Depths
 import Emitted
 import Lists
 import Pir
-import Selection
+import CodeNames
 import Spans
+import Supplies
 import Targets
 import Unwinding
 
@@ -30,7 +31,7 @@ export struct Goal {
   platform: Pir.Convention = .win64
   executable: bool = false      /// Whether it is a program, which calls the functions of the system by itself.
   returns: bool = false         /// Whether a program returns to who started it, as an application of UEFI does.
-  wider: bool = false           /// Whether loops and copies of structs are widened ([Wider]), which is off until tried.
+  wider: bool = false           /// Whether loops and copies of structs are widened ([Wider]), as where the passes ran.
 }
 
 // ---- The code of one function, by names
@@ -40,7 +41,7 @@ export struct Named {
   at: u32
   next: u32
   past: i32
-  sort: Selection.Sort = .function
+  sort: CodeNames.Sort = .function
   called: bool = false
   kind: u8 = 0                  /// [Emitted.Reference.kind].
   name: [u8] = ""
@@ -69,7 +70,7 @@ export struct Fresh {
 
 /// Bytes of the code at [at] that say how far a place lies from [next]: [past] bytes behind the start of what [symbol]
 /// names. How they say it is the processor's ([Targets.aim] by [kind]).
-export struct Fixup { at: u32 next: u32 past: i32 symbol: u32 sort: Selection.Sort called: bool kind: u8 }
+export struct Fixup { at: u32 next: u32 past: i32 symbol: u32 sort: CodeNames.Sort called: bool kind: u8 }
 
 /// The bytes of a constant that code reads.
 export struct Constant { symbol: u32 bytes: [u8] }
@@ -91,6 +92,39 @@ export struct Piece {
   points: bool
 }
 
+/// Puts behind [to] all of the made code of the function [one] but its names and the lines of the source that it is of:
+/// what it begins on, its frame, where what seldom runs begins, its bytes and how many of them are code, how each place
+/// of them leads to what it names, and the bytes of its constants. The pair `of[2 * k]`, `of[2 * k + 1]` is what the
+/// caller has the place `k` stand for, so two functions that name the same put the same. A caller that says the names
+/// by itself hands nothing.
+///
+/// It is the one text of made code: the linker tells by it which versions came out the same, and the digests of the
+/// parts of the compiler and the keys of the runs of blocks are taken of it.
+export positional fn put_made(room: &Supplies.Supply, to: &Lists.List(u8), one: Piece, of: [u32]) {
+  let fixups = length(one.fixups)
+  let shape: [u64] = [one.line, one.frame, one.body, code_bytes(one), fixups, length(one.constants), length(one.bytes)]
+  for word in shape {
+    room.push_number(&to, word)
+    room.push(&to, ' ')
+  }
+  room.push_all(&to, one.bytes)
+  for k in 0..length(one.fixups) {
+    let x = one.fixups[k] else { break }
+    let first = of[2 * k] else 0
+    let second = of[2 * k + 1] else 0
+    let how = u32(u8(x.sort)) | (u32(x.kind) << 8) | (if x.called then 1u32 << 16 else 0)
+    for word in stack([x.at, x.next, wrap(u32(x.past)), how, first, second]) {
+      room.push_number(&to, word)
+      room.push(&to, ' ')
+    }
+  }
+  for x in one.constants {
+    room.push_number(&to, length(x.bytes))
+    room.push(&to, ' ')
+    room.push_all(&to, x.bytes)
+  }
+}
+
 /// How many bytes of [of] are code: what stands behind them are the tables of its jumps.
 export positional fn code_bytes(of: Piece) -> u32 {
   let all = u32(min(length(of.bytes), nowhere))
@@ -107,6 +141,8 @@ export struct Placed {
   stack: u64                    /// The most that it takes, with all that it calls here.
   outside: Spans.Span           /// In [Program.outside].
   cycle: u32                    /// The number of the cycle of calls that it lies on, or 0.
+  /// The symbol of a function of the cycle of calls from which the most of [stack] comes, or [Depths.nowhere].
+  recurses: u32 = Depths.nowhere
 }
 
 /// What was linked for one target.

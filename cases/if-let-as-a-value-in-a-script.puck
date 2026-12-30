@@ -1,0 +1,17 @@
+/// A script asks with `if let` as a value on either side of a `wait`.
+module Going
+state { here: u32 = 0 at: u32? }
+script go(by: u32) {
+  let a: u32 = if let x = at then sat(x + by) else 3
+  wait 1
+  here = sat(here + a + (if let x = at then x else 4))
+}
+begin { go(by = 1) }
+tick { if let y = at { here = sat(here + y) } }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for t in 0..4 { tick(own = &own) }
+  own.here == 7
+}
+world going { rate 60 Going() budget { cpu 64 KiB, gpu 1 MiB } }

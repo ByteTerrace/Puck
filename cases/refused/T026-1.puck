@@ -6,6 +6,7 @@ state {
   cars: [Car?; 2]
   any: u32 = 0
 }
+// says T026
 script ride(car: &Car, to: u32 in 0..4) {
 }
 tick {

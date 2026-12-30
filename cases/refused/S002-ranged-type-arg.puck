@@ -1,0 +1,3 @@
+module RangedArg
+struct OptBox { item: T? } where T in any
+fn no_plain_range(x: OptBox(u32 in 1..=9)) { let _ = x }  // says S002 "An argument of a type cannot have a range"

@@ -1,0 +1,14 @@
+// After `a >= 0 and b <= 0` returns, `a > 0` says that `b > 0`.
+module Signs
+fn f(a: i64, b: i64) -> u64 {
+  if a >= 0 and b <= 0 { return 1 }
+  if a > 0 { return u64(b) }
+  return 0
+}
+example {
+  f(a = 1, b = 7) == 7
+  f(a = 0, b = 0) == 1
+  f(a = 5, b = -1) == 1
+  f(a = -1, b = -9) == 0
+}
+property(a: i64, b: i64) { let _ = f(a = a, b = b) }

@@ -37,8 +37,8 @@ positional fn three_with(w: &Seats.Work, name: [u8], size: u8, a: u8, b: u8, c: 
 positional fn binary(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let uses = c.used(i)
-  let x = w.vector_held(uses[0] else Lir.Arg(), Seats.xmm14)
-  let y = w.vector_held(uses[1] else Lir.Arg(), Seats.xmm15)
+  let x = w.vector_held(uses[0] else Lir.Arg.absent, Seats.xmm14)
+  let y = w.vector_held(uses[1] else Lir.Arg.absent, Seats.xmm15)
   let op = Pir.Op(i.member) else { return }
   let name = match op {
     add { "addss" }
@@ -58,8 +58,8 @@ positional fn binary(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn compare(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let uses = c.used(i)
-  let x = w.vector_held(uses[0] else Lir.Arg(), Seats.xmm14)
-  let y = w.vector_held(uses[1] else Lir.Arg(), Seats.xmm15)
+  let x = w.vector_held(uses[0] else Lir.Arg.absent, Seats.xmm14)
+  let y = w.vector_held(uses[1] else Lir.Arg.absent, Seats.xmm15)
   let op = Pir.Op(i.member) else { return }
   let turned = op == .less or op == .at_most
   w.pair(the_ucomiss, 4, if turned then y else x, if turned then x else y)
@@ -79,7 +79,7 @@ positional fn compare(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // The signed word u0 as a float, divided by [Lir.Ins.number]. Each divisor is a float exactly, so this rounds once.
 positional fn to_float(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
-  let from = w.held(c.used(i)[0] else Lir.Arg())
+  let from = w.held(c.used(i)[0] else Lir.Arg.absent)
   let to = w.vector_target(d)
   let convert = the_cvtsi2ss
   // The conversion keeps the upper lanes, so it would wait for who wrote the register last.
@@ -103,6 +103,14 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let a = uses[0] else { return }
   let b = uses[1] else { return }
   let op = Pir.Op(i.member) else { return }
+  if op == .bit_matrix {
+    let x = w.vector_held(a, Seats.xmm14)
+    let y = w.vector_held(b, Seats.xmm15)
+    let to = w.vector_target(d)
+    three_with(&w, "gf2p8affineqb", i.size, to, x, y, 0)
+    w.put(d, to)
+    return
+  }
   if op == .multiply_carryless {
     // The product of the low words.
     let x = w.vector_held(a, Seats.xmm14)
@@ -126,6 +134,7 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
           else by_width(width, "psubusb", "psubusw", "", "")
     }
     multiply { by_width(width, "", "pmullw", "pmulld", "pmullq") }
+    multiply_wide { Seats.named("pmuldq") }
     least {
       if i.signed then by_width(width, "pminsb", "pminsw", "pminsd", "pminsq")
           else by_width(width, "pminub", "pminuw", "pminud", "pminuq")
@@ -147,12 +156,13 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     lanes_equal { by_width(width, "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq") }
     lanes_above { by_width(width, "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq") }
     lanes_lookup { the_pshufb }
+    lanes_permute { Seats.named("permb") }
     lanes_upper { Seats.named(if i.signed then "pmulhw" else "pmulhuw") }
     lanes_pairs { Seats.named(if width == 1 then "pmaddubsw" else "pmaddwd") }
     else { the_permd }
   }
-  // VPERMD takes the index in front of what it takes the lanes from.
-  let turned = op == .lanes_squeeze
+  // VPERMD and VPERMB take the index in front of what they take the lanes from.
+  let turned = op == .lanes_squeeze or op == .lanes_permute
   // The bit logic of 64 bytes has its names by the lane.
   var named = row
   if i.size == 64 and op == .bits_and { named = the_pandq }
@@ -286,8 +296,8 @@ positional fn tabled(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn packed(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let uses = c.used(i)
-  let from = w.vector_held(uses[0] else Lir.Arg(), Seats.xmm15)
-  let bits = w.held(uses[1] else Lir.Arg())
+  let from = w.vector_held(uses[0] else Lir.Arg.absent, Seats.xmm15)
+  let bits = w.held(uses[1] else Lir.Arg.absent)
   let mask: u8 = Assembler.first_mask + 1
   w.pair(the_kmovq, 8, mask, bits)
   let to = w.vector_target(d)
@@ -309,7 +319,7 @@ positional fn broadcast(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let a = c.used(i)[0] else { return }
   let width: i32 = if i.number >= 8 then 8 else if i.number >= 4 then 4 else if i.number >= 2 then 2 else 1
   // Zero in each lane takes no number from anywhere.
-  if a.what == .number and a.number == 0 {
+  if a.is_immediate() and a.immediate() == 0 {
     let cleared = w.vector_target(d)
     w.three(the_xorps, 16, cleared, cleared, cleared)
     w.put(d, cleared)
@@ -329,8 +339,8 @@ positional fn broadcast(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 
 // Puts the word [a], cut to [width] bytes, in the general register [to].
 positional fn low_bytes(w: &Seats.Work, to: u8, a: Lir.Arg, width: u32) {
-  if a.what == .number {
-    w.n.load(to, a.number & (greatest(u64) >> ((64 - 8 * min(max(width, 1), 8)) & 63)))
+  if a.is_immediate() {
+    w.n.load(to, a.immediate() & (greatest(u64) >> ((64 - 8 * min(max(width, 1), 8)) & 63)))
     return
   }
   w.get(to, a)
@@ -391,7 +401,7 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   var from = w.vector_held(a, Seats.xmm15)
   var at = u32(i.number & 63) * width
   if at >= 16 {
-    let is_broad = (w.regs[a.value] else Lir.Reg()).bytes > 32
+    let is_broad = w.regs.must_get(a.require_id()).bytes > 32
     let name = if is_broad then "extracti32x4" else "extracti128"
     w.pair_with(Seats.named(name), if is_broad then 64 else 32, Seats.xmm14, from, i64(at / 16))
     from = Seats.xmm14
@@ -454,8 +464,8 @@ positional fn scramble(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   } else if op == .aes_inverse_mix {
     w.pair(row, 16, Seats.xmm15, Seats.xmm15)
   } else {
-    let b = w.vector_held(uses[1] else Lir.Arg(), Seats.xmm14)
-    if op == .sha_rounds { w.get(Assembler.first_vector, uses[2] else Lir.Arg()) }
+    let b = w.vector_held(uses[1] else Lir.Arg.absent, Seats.xmm14)
+    if op == .sha_rounds { w.get(Assembler.first_vector, uses[2] else Lir.Arg.absent) }
     if op.within(.sha1_choose, .sha1_parity_late) {
       w.pair_with(row, 16, Seats.xmm15, b, i64(rank(op)) - i64(rank(Pir.Op.sha1_choose)))
     } else if op.within(.aes_round, .aes_inverse_last_round) {
@@ -514,8 +524,8 @@ positional fn predicate(op: Pir.Op) -> i64 {
 positional fn mask_compare(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let uses = c.used(i)
-  let x = w.vector_held(uses[0] else Lir.Arg(), Seats.xmm14)
-  let y = w.vector_held(uses[1] else Lir.Arg(), Seats.xmm15)
+  let x = w.vector_held(uses[0] else Lir.Arg.absent, Seats.xmm14)
+  let y = w.vector_held(uses[1] else Lir.Arg.absent, Seats.xmm15)
   let op = Pir.Op(i.member) else { return }
   let name = if i.signed then by_width(i.disp, "pcmpb", "pcmpw", "pcmpd", "pcmpq")
       else by_width(i.disp, "pcmpub", "pcmpuw", "pcmpud", "pcmpuq")
@@ -543,9 +553,9 @@ positional fn takes_mask(w: &Seats.Work, a: Lir.Arg) {
 positional fn mask_choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let uses = c.used(i)
-  takes_mask(&w, uses[2] else Lir.Arg())
-  let x = w.vector_held(uses[0] else Lir.Arg(), Seats.xmm14)
-  let y = w.vector_held(uses[1] else Lir.Arg(), Seats.xmm15)
+  takes_mask(&w, uses[2] else Lir.Arg.absent)
+  let x = w.vector_held(uses[0] else Lir.Arg.absent, Seats.xmm14)
+  let y = w.vector_held(uses[1] else Lir.Arg.absent, Seats.xmm15)
   let to = w.vector_target(d)
   let row = by_width(i.disp, "pblendmb", "pblendmw", "pblendmd", "pblendmq")
   w.n.add(Assembler.Note(row = row.row, member = row.member, size = 64, a = to, b = x, c = y, count = 3, veil = 1))
@@ -559,7 +569,7 @@ positional fn mask_move(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let reads = i.op == .mask_load
   let row = by_width(wrap(i32(i.number)), "movdqu8", "movdqu16", "movdqu32", "movdqu64")
   // The mask first: the place may take both scratch registers.
-  takes_mask(&w, uses[if reads then 2 else 3] else Lir.Arg())
+  takes_mask(&w, uses[if reads then 2 else 3] else Lir.Arg.absent)
   let m = w.place(base, index, i.scale, i.disp)
   if reads {
     let d = c.defined(i)[0] else { return }
@@ -567,7 +577,7 @@ positional fn mask_move(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.move_masked(row, 64, to, m, Instructions.zeroing | 1, true)
     w.put(d, to)
   } else {
-    let from = w.vector_held(uses[2] else Lir.Arg(), Seats.xmm15)
+    let from = w.vector_held(uses[2] else Lir.Arg.absent, Seats.xmm15)
     w.move_masked(row, 64, from, m, 1, false)
   }
 }
@@ -579,7 +589,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     float_set { compare(&w, &c, i) }
     float_root {
       let d = c.defined(i)[0] else { return true }
-      let from = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm14)
+      let from = w.vector_held(c.used(i)[0] else Lir.Arg.absent, Seats.xmm14)
       let to = w.vector_target(d)
       w.three(the_sqrtss, 4, to, from, from)
       w.put(d, to)
@@ -588,7 +598,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       // Either side can be a general register, so the bits change in one.
       let d = c.defined(i)[0] else { return true }
       let bits = w.scratch()
-      w.get(bits, c.used(i)[0] else Lir.Arg())
+      w.get(bits, c.used(i)[0] else Lir.Arg.absent)
       // Of a slot of the frame the number has only the lower half.
       if i.member == 0 { w.pair(the_mov, 4, bits, bits) }
       if i.member == 1 { w.with(EmitWords.alu_row(4), 4, bits, size_bits) }
@@ -605,7 +615,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     lanes_build { build(&w, &c, i) }
     top_bits {
       let d = c.defined(i)[0] else { return true }
-      let from = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm15)
+      let from = w.vector_held(c.used(i)[0] else Lir.Arg.absent, Seats.xmm15)
       let to = w.target(d)
       let row = Seats.named(if i.disp == 8 then "movmskpd" else if i.disp == 4 then "movmskps" else "pmovmskb")
       w.pair(row, i.size, to, from)
@@ -613,14 +623,14 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     }
     to_vector {
       let d = c.defined(i)[0] else { return true }
-      let from = w.held(c.used(i)[0] else Lir.Arg())
+      let from = w.held(c.used(i)[0] else Lir.Arg.absent)
       let to = w.vector_target(d)
       w.pair(the_movq, 8, to, from)
       w.put(d, to)
     }
     from_vector {
       let d = c.defined(i)[0] else { return true }
-      let from = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm15)
+      let from = w.vector_held(c.used(i)[0] else Lir.Arg.absent, Seats.xmm15)
       let to = w.target(d)
       w.pair(the_movq, 8, to, from)
       w.put(d, to)
@@ -633,15 +643,15 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     vector_pack { packed(&w, &c, i) }
     vector_order {
       let d = c.defined(i)[0] else { return true }
-      let from = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm15)
+      let from = w.vector_held(c.used(i)[0] else Lir.Arg.absent, Seats.xmm15)
       let to = w.vector_target(d)
       w.pair_with(if i.disp == 4 then the_pshufd else the_permq, i.size, to, from, i.number)
       w.put(d, to)
     }
     vector_beside {
       let d = c.defined(i)[0] else { return true }
-      let low = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm14)
-      let high = w.vector_held(c.used(i)[1] else Lir.Arg(), Seats.xmm15)
+      let low = w.vector_held(c.used(i)[0] else Lir.Arg.absent, Seats.xmm14)
+      let high = w.vector_held(c.used(i)[1] else Lir.Arg.absent, Seats.xmm15)
       let to = w.vector_target(d)
       three_with(&w, "palignr", 16, to, high, low, i.number)
       w.put(d, to)

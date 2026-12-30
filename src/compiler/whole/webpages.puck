@@ -2,6 +2,7 @@
 /// browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
 raw module WebPages
 import CommandLine
+import CommandLines
 import Checkouts
 import Lists
 import PageServing
@@ -23,57 +24,35 @@ const own_files: [[u8]] = ["/index.html", "/page.js", "/system.js", "/card.js"]
 const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit", "/data", "/code/", "/rules/"]
 
 /// Does the command with these arguments and returns its exit code.
-export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn page(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let home = Checkouts.home(&m)
   if home == "" {
     return Checkouts.refuse(first = "page needs the checkout, whose sources the page has", second = "", third = "")
   }
   var out = m.room.joined([home, "/out/page"])
-  var port: u32 = CommandLine.opt_port.usual
-  var serves = false
-  var datagrams = false
-  var makes = true
-  var at: u64 = 0
+  if let folder = CommandLines.value(&typed, CommandLine.opt_out) { out = m.whole(folder) }
+  let is_existing = CommandLines.given(&typed, CommandLine.opt_serve_existing)
+  let makes = not is_existing
+  let serves = is_existing
+      or CommandLines.given(&typed, CommandLine.opt_serve)
+      or CommandLines.given(&typed, CommandLine.opt_port)
+  let datagrams = CommandLines.given(&typed, CommandLine.opt_network)
+  let port = CommandLines.number(&typed, CommandLine.opt_port) else 0
   let more = stack(Lists.List(Shell.Path))
-  while at < length(words) bound 4096 {
-    let word = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if word == CommandLine.opt_serve.word {
-      serves = true
-    } else if word == CommandLine.opt_network.word {
-      datagrams = true
-    } else if word == CommandLine.opt_serve_existing.word {
-      makes = false
-      serves = true
-    } else if word == CommandLine.opt_out.word and next != "" {
-      out = m.whole(next)
-      at = sat(at + 1)
-    } else if word == CommandLine.opt_port.word and next != "" {
-      port = Texts.parse_u64(text = next) else 0
-      if port < CommandLine.opt_port.low or port > CommandLine.opt_port.high {
-        let _ = Checkouts.refuse(first = "`--port` takes a number from 1 to 65535", second = "", third = "")
-        return CommandLine.invalid
-      }
-      serves = true
-      at = sat(at + 1)
-    } else if (word[0] else '-') != '-' {
-      let folder = m.whole(word)
-      if not Shell.is_folder(folder) {
-        return Checkouts.refuse(first = "there is no folder `", second = word, third = "`")
-      }
-      m.room.push(&more, Shell.Path(text = folder))
-    } else {
-      let _ = Checkouts.refuse(first = "page does not take `", second = word, third = "`; see `puckc help page`")
-      return CommandLine.invalid
+  for k in 0..typed.operands {
+    let word = CommandLines.operand(&typed, k) else ""
+    let folder = m.whole(word)
+    if not Shell.is_folder(folder) {
+      return Checkouts.refuse(first = "there is no folder `", second = word, third = "`")
     }
+    m.room.push(&more, Shell.Path(text = folder))
   }
   if makes {
     let code = make(&m, home, out, more.used())
     if code != 0 { return code }
   }
   return if serves
-      then PageServing.serve(&m, out, clamp(port, CommandLine.opt_port.low, CommandLine.opt_port.high), datagrams)
+      then PageServing.serve(&m, out, u32(clamp(port, CommandLine.opt_port.low, CommandLine.opt_port.high)), datagrams)
       else 0
 }
 
@@ -109,7 +88,6 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   p.root = work
   p.objects = objects
   let plan = Performing.node(&m, &s, home, false, .web, &p)
-  Standing.close(&m, &s)
   if plan == "" { return 1 }
   add(&m.room, &all, m.room.joined([Performing.shipped, "/node"]), m.room.hex(plan))
   let table = m.read(m.room.joined([work, "/code/web/", m.room.hex(plan)])) else ""

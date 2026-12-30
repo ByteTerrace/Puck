@@ -47,7 +47,7 @@ The checker refuses, each with a message and a program in `puckc explain`:
 |---|---|
 | SEC01 | A statement `if`, `while`, `for` or `match` that asks a secret, and a `break` or `return` that hangs on one. |
 | SEC02 | An index, the end of a slice or an address that comes from a secret. |
-| SEC03 | `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt`, `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` and a product of vectors, of a secret. |
+| SEC03 | `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt`, `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `bit_matrix`, `pack`, `positions`, `crc32`, `hash`, `rank` and a product of vectors, of a secret. |
 | SEC04 | A secret that goes into a parameter, a result or memory whose type is public. |
 | SEC05 | `secret` before another type, and in the declaration of a foreign function. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets in a struct. |
 | SEC06 | A side of a choice by a secret that cannot run where the other is meant. |
@@ -73,7 +73,7 @@ For every function that takes, gives or holds a secret, in every image that
 5. A buffer of the frame that held a secret holds zeros when the function returns.
 
 The check that carries this reads the bytes of the function as they go into
-the image, after every pass and after the emitter (`Leaks`). It follows
+the image, after every pass and after the code is made (`Leaks`). It follows
 registers, flags, vector and mask registers, the words of the frame and what
 each memory operand leads to, and refuses the image with `SEC20`, the function,
 the instruction and its place. It runs again for code that was kept from an
@@ -223,22 +223,40 @@ store touches memory by its mask, so the mask is no secret.
   is built as images that hand each other secrets.
 - **Hand-written bytes** in `Leaks`: code that
   differs from good code in one instruction.
-- **Two runs.** `check` runs each `property` that takes secrets twice more as
-  machine code, for ISA 1 and ISA 2, one instruction at a time: with the same
-  public numbers and lengths, and with other secrets the second time (drawn
-  anew, all equal, all least, all greatest, for the first four inputs that
-  hold). It writes down each instruction and the general registers in front of
-  it (`TwoRuns`), and fails the block if the
-  two runs differ in the instructions that ran, in the address of a memory
-  operand, or in what an instruction reads whose time depends on its operands.
-  It follows the first 20,000 instructions of a run, and stops where a secret
-  is revealed. It does not see operands in memory or in vector registers.
-  `TwoRunTrials` runs the five faulty
-  functions above, made with the checks switched off, and sees each differ in
-  its way, and the good ones run the same.
-  [`cases/secrets-library.puck`](../cases/secrets-library.puck) takes
+- **Two runs.** `check` runs each `property` or `identity` that takes secrets
+  twice more as machine code for x86-64, one instruction at a time: with the
+  same public numbers and lengths, and with other secrets the second time (drawn
+  anew, all equal, all least, all greatest, for the first four inputs that can
+  have other secrets). The code is that of the check: of ISA 1, and also of
+  ISA 2 with `--isa upper`, as the passes leave it, and with `--passes` also as
+  it is written. It writes down each instruction and the general registers in front of it, and
+  fails the block (`X004`) if the two runs differ in the instructions that ran,
+  in the address of a memory operand, or in what an instruction reads whose time
+  depends on its operands ([`Twinning`](../src/compiler/tests/twinning.puck),
+  whose examples are recordings made by hand). It follows the first 20,000
+  instructions of a run. It compares nothing behind a `reveal` of what differs
+  between the two runs, or of a number from 65536 on, which can be an address.
+  So a property calls what it tries in front of its first such `reveal`. What
+  `check` itself writes of a test reveals no secret number and no public one.
+  It does not see operands in memory or in vector registers.
+  ARM64 code, WebAssembly and the interpreter are not run twice, and neither is
+  a block on a system or a processor that cannot run one instruction at a time.
+  `check` says for how many of the blocks that take secrets the two runs did not
+  happen, and counts them as run twice only where instructions of the code were
+  compared. [`cases/secrets-run-twice.puck`](../cases/secrets-run-twice.puck) and
+  [`cases/secrets-library.puck`](../cases/secrets-library.puck), which takes
   `Secrets.same`, `Sha256`, `Sha384`, `Sha1`, `Hmac`, `Aes` with `seal` and
-  `open`, and `Base64` through it.
+  `open`, and `Base64` through it, fail where the two runs do not happen.
+  `cases/refused/X004-secret-*.puck` fail where a difference of the two runs goes
+  unreported: an operand of a division, a way taken and an address. The checks of
+  source refuse a secret in each of these places, so `time_stamp()` stands in for
+  one there.
+- **Clocks.** `time_stamp()` and `core_cycles()` give other numbers in each of
+  the two runs, though they are no secrets. A block that takes secrets and lets
+  such a number reach a jump, an address or an instruction whose time depends on
+  its operands fails with `X004`, and no `reveal` of a secret was at fault. An
+  author who needs a clock reads it in a `workload`, or in a `property` that
+  takes no secret, which is not run twice.
 - **The library.** The published vectors of each of these stand as examples
   beside their code, for public and for secret bytes, and the check of the
   bytes accepts every function of them that holds a secret, for ISA 1 and ISA 2.

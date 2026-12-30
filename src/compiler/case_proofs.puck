@@ -212,7 +212,7 @@ positional fn add(c: &Solver.Clauses, w: &Work, bits: [u32], hints: [u32]) -> u3
       is_met = is_met or (w.set[bit] else false)
       if (w.set[bit ^ 1] else false) or (left != 0 and open == bit) { continue }
       open = bit
-      sat(left += 1)
+      left += 1
     }
     // One that holds already says nothing here.
     if is_met { continue }

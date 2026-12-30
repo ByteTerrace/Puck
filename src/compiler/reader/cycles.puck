@@ -6,22 +6,28 @@
 /// Once the code of all functions of a module is there it says which of them call each other, and so which lie on one
 /// cycle. No other module can call back into this one, so a cycle never leaves its module.
 ///
-/// - A depth that is a sum of parameters is less for each call than for its caller. The proof of the caller finds that
-///   out where the call stands ([Core.Check.falls]). What it does not find is noted in [Writing.Writer.loose], and
-///   counts only here, where both lie on one cycle.
+/// - A formula, a sum of parameters behind `depth` or `bound`, is less for each call than for its caller. The proof of
+///   the caller finds that out where the call stands ([Core.Check.falls]). What it does not find is noted in
+///   [Writing.Writer.loose], and counts only here, where both lie on one cycle.
 /// - A depth that is a number, and a `bound`, are counted while the code runs ([Core.Check.calls]). [Versions] makes
 ///   the code for that by what is noted here in [Modules.Cycle].
+/// - A tail call ([Tailcalls]) on a cycle takes no stack, since the functions that tail calls tie together are made
+///   into one loop. So a circle of calls without a depth has tail calls alone.
 module Cycles
 import Writing
 import Core
 import Desks
 import Edges
+import Grammar
 import Graphs
 import Lists
 import Modules
 import Naming
 import Opens
+import Proven
+import Shortfalls
 import Spans
+import Tailcalls
 import Views
 
 const nowhere: u32 = Core.nowhere
@@ -46,6 +52,7 @@ struct Found {
   deep: [u32]          // and of each of those numbers the most calls of them that can be open at once ([deepest]).
   open: [u64]          // Of each cycle [opened].
   is_free: &[bool]     // Room for [in_all], of each function: all `false` between two cycles.
+  local: &[u32]        // Room for [unheld], of each vertex of [opened]: all 0 between two cycles.
 }
 
 /// Finds the cycles of calls of the module, whose functions are written, and holds each to what its functions state.
@@ -53,13 +60,17 @@ struct Found {
 export positional fn all(c: &Writing.Writer) {
   let calls = stack(Lists.List(Call))
   let count = numbered(&c, &calls)
-  if count != 0 {
-    let found = stack(Found)
-    if group(&c, calls.used(), count, &found) {
-      for cycle in 1..=count { hold(&c, cycle, &found) }
-    }
-  }
+  holds(&c, calls.used(), count)
   selves(&c, calls.used())
+}
+
+// Holds each of the [count] cycles of [calls] to what its functions state, and notes what is counted of it.
+positional fn holds(c: &Writing.Writer, calls: [Call], count: u32) {
+  if count == 0 { return }
+  let found = stack(Found)
+  if group(&c, calls, count, &found) {
+    for cycle in 1..=count { hold(&c, cycle, &found) }
+  }
 }
 
 /// Notes in each function the number of the cycle of calls that it is on, or 0, which the proof of a `calls` asks. So
@@ -69,10 +80,83 @@ export positional fn number(c: &Writing.Writer) {
   let _ = numbered(&c, &calls)
 }
 
+/// What a function said of the cycles before [counts_for] counted them.
+export struct Had { cycle: u32 = 0 most_open: u32 = 0 too_deep: u32 = 0 too_many: u32 = 0 }
+
+/// Numbers and counts the cycles among the functions that [codes] reach, which is what the steps of these are made by,
+/// for a run while the module is read. Their bodies are read, as those of all that they call, and their headers, which
+/// is all that a count asks. Nothing is told here, since [all] tells it of the whole module, and what each function
+/// said goes to [had], for [forgets]. A module whose cycles [all] has counted is left as it is.
+export positional fn counts_for(c: &Writing.Writer, codes: [Core.Code], had: &Lists.List(Had)) {
+  if c.s.m.cycles.count != 0 { return }
+  let count = c.s.m.functions.count
+  let is_reached: &[bool] = c.work.zeros(count)
+  if c.work.short { return }
+  let way = stack(Lists.List(u32))
+  let found_calls = stack(Lists.List(Call))
+  for code in codes {
+    let body = stack(Core.Body)
+    if code.regions.count > 0 and Core.show(&c.s.m.core, code, &body) { note_in(&c, &body, nowhere, &found_calls) }
+  }
+  var next: u32 = 0
+  while true bound greatest(u32) {
+    for one in found_calls.used() {
+      let is_had = is_reached[one.to] else true
+      if is_had { continue }
+      is_reached[one.to] = true else { continue }
+      c.work.push(&way, one.to)
+    }
+    let of = way.get(next) else { break }
+    wrap(next += 1)
+    found_calls.clear()
+    note(&c, of, &found_calls)
+  }
+  // In the order of the callers, which [judge] rests on.
+  let calls = stack(Lists.List(Call))
+  for k in 0..count {
+    let is_one = is_reached[k] else false
+    if is_one { note(&c, k, &calls) }
+  }
+  for k in 0..count {
+    let f = at(&c, k)
+    c.work.push(&had, Had(cycle = f.cycle, most_open = f.most_open, too_deep = f.too_deep, too_many = f.too_many))
+  }
+  let cycles = numbers(&c, calls.used())
+  let told = c.s.book.mark()
+  let before = c.s.book.mistakes.count
+  holds(&c, calls.used(), cycles)
+  let is_refused = c.s.book.mistakes.count != before
+  c.s.book.cut(told)
+  // What [all] refuses is not counted, and its run is left as one of code without cycles, which adds no second mistake.
+  if is_refused {
+    forgets(&c, had.used())
+    had.clear()
+  }
+}
+
+/// Has the functions say what they said before [counts_for], whose [had] this is: [all] counts the cycles anew.
+export positional fn forgets(c: &Writing.Writer, had: [Had]) {
+  if length(had) == 0 { return }
+  for k in 0..u32(min(length(had), greatest(u32))) {
+    let one = had[k] else { break }
+    let own = &c.s.m.functions.used()[k] else { break }
+    own.cycle = one.cycle
+    own.most_open = one.most_open
+    own.too_deep = one.too_deep
+    own.too_many = one.too_many
+  }
+  c.s.m.cycles.truncate(0)
+}
+
 // Puts all calls of the module into [calls], numbers the cycles of them, and returns how many there are.
 positional fn numbered(c: &Writing.Writer, calls: &Lists.List(Call)) -> u32 {
   for k in 0..c.s.m.functions.count { note(&c, k, &calls) }
-  let numbers = parts(&c, calls.used(), false)
+  return numbers(&c, calls.used())
+}
+
+// Gives each function the number of the cycle of [calls] that it lies on, or 0, and returns how many cycles there are.
+positional fn numbers(c: &Writing.Writer, calls: [Call]) -> u32 {
+  let numbers = parts(&c, calls, .nothing)
   var count: u32 = 0
   for k in 0..c.s.m.functions.count {
     let own = &c.s.m.functions.used()[k] else { break }
@@ -103,13 +187,13 @@ positional fn group(c: &Writing.Writer, calls: [Call], count: u32, found: &Found
     c.work.push(&inward, Graphs.Edge(from = one.from, to = one.to))
   }
   // A graph drops an edge to a number that is no vertex: each of these is one.
-  let most = max(functions, sat(u32(length(calls))))
-  let is_grouped = found.members.join(edges = of_members.used(), count = sat(functions + 1), from = &c.work.from)
-      and found.within.join(edges = of_calls.used(), count = sat(most + 1), from = &c.work.from)
-      and found.inward.join(edges = inward.used(), count = functions, from = &c.work.from)
-  found.inner = parts(&c, kept.used(), true)
-  let deep: &[u32] = c.work.zeros(sat(functions + 1))
-  let chooses: &[bool] = c.work.zeros(sat(functions + 1))
+  let most = max(functions, u32(length(calls)))
+  let is_grouped = found.members.build(edges = of_members.used(), count = (functions + 1), from = &c.work.from)
+      and found.within.build(edges = of_calls.used(), count = (most + 1), from = &c.work.from)
+      and found.inward.build(edges = inward.used(), count = functions, from = &c.work.from)
+  found.inner = parts(&c, kept.used(), .counted)
+  let deep: &[u32] = c.work.zeros((functions + 1))
+  let chooses: &[bool] = c.work.zeros((functions + 1))
   if not is_grouped or c.work.short {
     c.work.mark_short()
     return false
@@ -128,6 +212,7 @@ positional fn group(c: &Writing.Writer, calls: [Call], count: u32, found: &Found
   }
   found.deep = deep
   found.is_free = c.work.zeros(functions)
+  found.local = c.work.zeros(vertices_of(functions))
   found.open = opened(&c, count, kept.used(), &found)
   return not c.work.short
 }
@@ -141,7 +226,7 @@ positional fn selves(c: &Writing.Writer, calls: [Call]) {
   if c.sets.count == 0 { return }
   let count = c.s.m.functions.count
   // Where the calls of each function begin.
-  let from: &[u32] = c.work.zeros(sat(count + 1))
+  let from: &[u32] = c.work.zeros((count + 1))
   let is_seen: &[bool] = c.work.zeros(count)
   if c.work.short { return }
   for one in calls {
@@ -149,7 +234,7 @@ positional fn selves(c: &Writing.Writer, calls: [Call]) {
   }
   for k in 0..count {
     let had = from[k] else 0
-    from[sat(k + 1)] = sat(from[sat(k + 1)] + had) else { continue }
+    from[(k + 1)] = sat(from[(k + 1)] + had) else { continue }
   }
   let way = stack(Lists.List(Reached))
   for k in 0..c.s.m.scripts.count {
@@ -169,7 +254,7 @@ positional fn selves(c: &Writing.Writer, calls: [Call]) {
         if own.comes and (by.function != own.function or not names_own(&c, one.node, own)) { continue }
         self_change(&c, one.node, own, by)
       }
-      for n in (from[by.function] else 0)..(from[sat(by.function + 1)] else 0) {
+      for n in (from[by.function] else 0)..(from[(by.function + 1)] else 0) {
         let call = calls[n] else { break }
         let step = if by.step == nowhere then call.step else by.step
         c.work.push(&way, Reached(function = call.to, step = step))
@@ -227,7 +312,11 @@ positional fn code_of(c: &Writing.Writer, of: u32, to: &Core.Body) -> bool {
 // Puts which functions of the module the function [of] calls behind [calls].
 positional fn note(c: &Writing.Writer, of: u32, calls: &Lists.List(Call)) {
   let body = stack(Core.Body)
-  if not code_of(&c, of, &body) { return }
+  if code_of(&c, of, &body) { note_in(&c, &body, of, &calls) }
+}
+
+// The same of the code [body], which is that of [of], or of no function for [nowhere].
+positional fn note_in(c: &Writing.Writer, body: &Core.Body, of: u32, calls: &Lists.List(Call)) {
   let steps = body.steps
   let is_passed = takes_another_form(&c, &body, of)
   for k in 0..length(steps) {
@@ -276,11 +365,11 @@ positional fn left_out(c: &Writing.Writer, body: &Core.Body, at_step: u32, own: 
     // The blocks of a call stand in the order of the parameters that take one.
     var nth: u32 = 0
     for k in 0..f.params.count {
-      let param = c.s.m.params.get(sat(i64(f.params.at) + k)) else Modules.Param()
+      let param = c.s.m.params.get((i64(f.params.at) + k)) else Modules.Param()
       if c.s.row(param.type).is.form != .behaviour { continue }
       if k == asks.number {
         let one = body.handed[sat(own.extra + nth)] else Core.Handed()
-        if one.is == .block or one.is == .function { return sat(asks.number + 1) }
+        if one.is == .block or one.is == .function { return (asks.number + 1) }
         break
       }
       wrap(nth += 1)
@@ -297,23 +386,45 @@ positional fn is_here(c: &Writing.Writer, of: u32) -> bool {
 // What the call [own] hands over for the parameters of its function that are functions.
 positional fn handed_by(c: &Writing.Writer, body: Core.Body, own: Core.Step) -> [Core.Handed] {
   let f = at(&c, own.number)
-  let count = count(for param in (f.params.view(c.s.m.params.used()) else []) where c.s.row(param.type).is.form == .behaviour)
+  let count = count(for param in (f.params.view(c.s.m.params.used())
+      else []) where c.s.row(param.type).is.form == .behaviour)
   return Spans.Span(at = own.extra, count = count).view(body.handed) else []
 }
 
-// Gives each function that lies on a cycle of [calls] the number of it, from 1 on, and each other one 0. If it is
-// about those [uncounted], only the functions count that state no number: those with one number call each other
-// without a call between that is counted. The calls then stay each on one cycle.
-positional fn parts(c: &Writing.Writer, calls: [Call], uncounted: bool) -> [u32] {
+// Which functions [parts] leaves out, with all calls of and to them.
+enum Without {
+  nothing
+  counted     /// Those whose calls are counted against a depth that is a number.
+  stopped     /// Those that end a circle of calls by counting it, or say that it need not end.
+  deep        /// Those that state a depth.
+}
+
+// Whether [f] ends a circle of calls through it without a formula: it counts, or the circle need not end.
+positional fn stops(f: Modules.Function) -> bool {
+  return f.falls.count == 0 and (f.depth != 0 or f.most_calls != 0 or f.is_endless)
+}
+
+positional fn is_left_out(f: Modules.Function, without: Without) -> bool {
+  return match without {
+    nothing { false }
+    counted { Modules.counts(f) }
+    stopped { stops(f) }
+    deep { f.depth != 0 }
+  }
+}
+
+// Gives each function that lies on a cycle of [calls] the number of it, from 1 on, and each other one 0. Those with one
+// number call each other without a function between that is left out. The calls then stay each on one cycle.
+positional fn parts(c: &Writing.Writer, calls: [Call], without: Without) -> [u32] {
   let numbers: &[u32] = c.work.zeros(c.s.m.functions.count)
   let edges = stack(Lists.List(Graphs.Edge))
   for one in calls {
-    if uncounted and (Modules.counts(at(&c, one.from)) or Modules.counts(at(&c, one.to))) { continue }
+    if is_left_out(at(&c, one.from), without) or is_left_out(at(&c, one.to), without) { continue }
     c.work.push(&edges, Graphs.Edge(from = one.from, to = one.to))
   }
   let from = &c.work.from
   let graph = stack(Graphs.Graph)
-  let is_known = graph.join(edges = edges.used(), count = c.s.m.functions.count, from = &from)
+  let is_known = graph.build(edges = edges.used(), count = c.s.m.functions.count, from = &from)
       and graph.cycles(numbers = &numbers, from = &from) != none
   if not is_known { c.work.mark_short() }
   return numbers
@@ -321,15 +432,26 @@ positional fn parts(c: &Writing.Writer, calls: [Call], uncounted: bool) -> [u32]
 
 // ---- What a cycle states
 
+// What the calls of one cycle and the headers of its functions say together.
+struct Together {
+  tails: bool = false       // Some call of it is a tail call.
+  kept: bool = false        // Some call of it keeps its caller.
+  measure: u32 = 0          // The greatest number that a formula of a `bound` on it can be, or 0.
+  is_endless: bool = false  // Somebody says `unbounded`.
+}
+
 // Holds the functions of the cycle [cycle], which reach each other, to the numbers and depths that they state, and notes
 // what is counted of it.
 positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
   let own = stack(Modules.Cycle)
-  let members = found.members.leads(cycle)
+  let said = stack(Together)
+  let members = found.members.outgoing(cycle)
   for k in members {
     let f = at(&c, k)
     if Modules.counts(f) and own.depth == 0 { own.depth = f.depth }
     if own.total == 0 { own.total = f.most_calls }
+    if f.falls_in_bound { said.measure = max(said.measure, f.measure) }
+    if f.is_endless { said.is_endless = true }
   }
   let told = c.s.book.mistakes.count
   var counted: u32 = 0
@@ -346,10 +468,18 @@ positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
     if Modules.counts(f) { wrap(counted += 1) }
     if f.most_calls != 0 { wrap(bounded += 1) }
   }
-  for nth in found.within.leads(cycle) {
+  // Which of the calls are tail calls, in the order of the calls of the cycle.
+  let why = stack(Lists.List(Tailcalls.Keeps))
+  if not judge(&c, cycle, &found, &why) { return }
+  for one in why.used() { if one == .nothing { said.tails = true } else { said.kept = true } }
+  for nth in found.within.outgoing(cycle) {
     if c.s.book.mistakes.count != told { return }
-    held(&c, found.calls[nth] else Call(), found.inner)
+    held(&c, found.calls[nth] else Call())
   }
+  if c.s.book.mistakes.count != told or not headers(&c, cycle, &found, said) { return }
+  ends(&c, cycle, &found)
+  if c.s.book.mistakes.count != told { return }
+  keeps_none(&c, cycle, &found, why.used())
   if c.s.book.mistakes.count != told { return }
   if any(for k in members { deepest(&found, k) > most_open }) {
     c.s.tell(
@@ -361,8 +491,12 @@ positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
     )
     return
   }
+  own.unheld = unheld(&c, cycle, &found, why.used())
   own.most = in_all(&c, cycle, &found, Shares(counted = counted, bounded = bounded, members = all, own = own))
-  if bounded == 0 and own.most > greatest(u32) {
+  // Tail calls open nothing, so the depth says nothing of how long a chain of them is.
+  if said.tails and bounded == 0 and said.measure != 0 { own.most = max(own.most, u64(said.measure)) }
+  if said.is_endless { own.most = endless }
+  if bounded == 0 and not said.is_endless and own.most > greatest(u32) {
     endless_calls(&c, at(&c, first))
     return
   }
@@ -377,12 +511,107 @@ positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
   }
 }
 
-// Holds the call [one], which stays on its cycle, to what a call there may be. The functions that call each other
-// without one that is counted have the same of [numbers].
-positional fn held(c: &Writing.Writer, one: Call, numbers: [u32]) {
+// Puts into [to] what keeps the caller of each call of the cycle [cycle], in the order of its calls. Returns `false`
+// for want of memory.
+positional fn judge(c: &Writing.Writer, cycle: u32, found: &Found, to: &Lists.List(Tailcalls.Keeps)) -> bool {
   let body = stack(Core.Body)
-  let from = at(&c, one.from)
-  let to = at(&c, one.to)
+  var of = nowhere
+  var frame: &[bool] = []
+  for nth in found.within.outgoing(cycle) {
+    let one = found.calls[nth] else Call()
+    var why: Tailcalls.Keeps = .used
+    let types = &c.s.desk.types[0] else { return false }
+    if code_of(&c, one.from, &body) and not one.hands {
+      // The calls stand in the order of the callers, so each caller is looked through once.
+      if of != one.from {
+        of = one.from
+        frame = c.work.zeros(length(body.values))
+        if c.work.short { return false }
+        Tailcalls.framed(&types, &body, frame)
+      }
+      why = Tailcalls.keeps(&types, &body, one.step, at(&c, one.to).gives, at(&c, one.from).gives, frame)
+    }
+    c.work.push(&to, why)
+  }
+  return not c.work.short
+}
+
+// Holds the headers of the functions of the cycle [cycle] to what its calls are. Returns `false` where that was told.
+positional fn headers(c: &Writing.Writer, cycle: u32, found: &Found, said: Together) -> bool {
+  let told = c.s.book.mistakes.count
+  let members = found.members.outgoing(cycle)
+  let branches = any(for k in members { at(&c, k).falls_in_bound }) and most_made(&c, cycle, &found) > 1
+  for k in members {
+    let f = at(&c, k)
+    if c.s.book.mistakes.count != told { return false }
+    if not said.kept and c.s.child(f.node, .Depth) != nowhere and f.chooses == nowhere {
+      says_nothing(&c, f)
+    } else if said.kept and f.is_endless {
+      clause_says(
+        &c,
+        f,
+        .Bound,
+        "`unbounded` is only for a cycle whose calls are all tail calls\nhelp: State a `depth` and a `bound`.\nplaceholder: bound 4096",
+      )
+    } else if branches and f.falls_in_bound {
+      clause_says(
+        &c,
+        f,
+        .Bound,
+        "A `bound` formula cannot count a function that calls its cycle twice on one way\nhelp: Give `depth` the formula, or `bound` a number.\nplaceholder: bound 4096",
+      )
+    } else if said.tails and said.kept and Modules.counts(f) and f.falls.count == 0 and f.most_calls == 0 {
+      let start = insert_at(&c, f.node)
+      c.s.tell(
+        .E017,
+        f.node,
+        "The depth of `{a}` does not end its tail calls\nnote: A tail call opens no call.\nhelp: Add `bound`.",
+        name_of(&c, f),
+        "",
+      )
+      c.s.book.more(start, start, "\nplaceholder: bound 4096 ")
+    }
+  }
+  return c.s.book.mistakes.count == told
+}
+
+// The most calls of its cycle [cycle] that one way through one of its functions makes.
+positional fn most_made(c: &Writing.Writer, cycle: u32, found: &Found) -> u64 {
+  let members = found.members.outgoing(cycle)
+  for k in members { found.is_free[k] = true else { continue } }
+  var most: u64 = 0
+  for k in members { most = max(most, made(&c, k, found.is_free)) }
+  for k in members { found.is_free[k] = false else { continue } }
+  return most
+}
+
+// Tells at the clause [kind] of the header of [f] what [say] says.
+positional fn clause_says(c: &Writing.Writer, f: Modules.Function, kind: Grammar.SyntaxKind, say: [u8]) {
+  let clause = c.s.child(f.node, kind)
+  c.s.tell(.E017, if clause == nowhere then f.node else clause, say, "", "")
+}
+
+// Tells that the `depth` of [f] says nothing, with the `bound` that stands in its place.
+positional fn says_nothing(c: &Writing.Writer, f: Modules.Function) {
+  let clause = c.s.child(f.node, .Depth)
+  c.s.tell(
+    .E017,
+    clause,
+    "No call of this cycle stays open, so `depth` says nothing\nnote: A tail call takes the place of its caller.\nhelp: Write `bound` in its place.",
+    "",
+    "",
+  )
+  if c.s.child(f.node, .Bound) != nowhere {
+    Naming.instead(&c.s, clause, "\nplaceholder: ")
+  } else {
+    c.s.book.a = c.s.tree.text_of(c.s.first(clause))
+    Naming.instead(&c.s, clause, "\nplaceholder: bound {a}")
+  }
+}
+
+// Holds the call [one], which stays on its cycle, to what a call there may be.
+positional fn held(c: &Writing.Writer, one: Call) {
+  let body = stack(Core.Body)
   if not code_of(&c, one.from, &body) { return }
   let own = body.step(one.step)
   // A block that is made on the cycle would need another version on each turn.
@@ -394,18 +623,93 @@ positional fn held(c: &Writing.Writer, one: Call, numbers: [u32]) {
   // So would a call that gives its type inside another one.
   if any(for it in c.s.types_in(own.other) { Opens.is_open(&c.s.desk, it) and c.s.row(it).is.form != .open }) {
     grows(&c, own.node)
+  }
+}
+
+// Holds each circle of calls of the cycle [cycle] to an end: it passes a function that counts, or all of its functions
+// state formulas that each call makes smaller.
+positional fn ends(c: &Writing.Writer, cycle: u32, found: &Found) {
+  let kept = stack(Lists.List(Call))
+  for nth in found.within.outgoing(cycle) { c.work.push(&kept, found.calls[nth] else Call()) }
+  let numbers = parts(&c, kept.used(), .stopped)
+  let told = c.s.book.mistakes.count
+  for one in kept.used() {
+    if c.s.book.mistakes.count != told { return }
+    let part = numbers[one.from] else 0
+    if part == 0 or (numbers[one.to] else 0) != part { continue }
+    let from = at(&c, one.from)
+    // Who chooses among the functions of a constant has the greatest formula of them, and what is chosen no greater one.
+    let to = at(&c, one.to)
+    if from.falls.count == 0 or to.falls.count == 0 {
+      lacks(&c, from, false, only_tails(&c, cycle, &found))
+      return
+    }
+    if from.chooses != nowhere { continue }
+    var is_loose = false
+    var cuts: Proven.Cuts = .none
+    for it in c.loose.used() {
+      if it.function != one.from or it.step != one.step { continue }
+      is_loose = true
+      cuts = cuts | it.cuts
+    }
+    if one.hands or is_loose {
+      let before = c.s.book.mistakes.count
+      lacks(&c, from, true, false)
+      Shortfalls.says_cut_off(&c.s, before, cuts)
+    }
+  }
+}
+
+// Whether all calls of the cycle [cycle] are tail calls.
+positional fn only_tails(c: &Writing.Writer, cycle: u32, found: &Found) -> bool {
+  let why = stack(Lists.List(Tailcalls.Keeps))
+  return judge(&c, cycle, &found, &why) and all(for one in why.used() { one == .nothing })
+}
+
+// Refuses a call of the cycle [cycle] that keeps its caller, which [why] says of each, on a circle of calls of which no
+// function states a depth.
+positional fn keeps_none(c: &Writing.Writer, cycle: u32, found: &Found, why: [Tailcalls.Keeps]) {
+  let kept = stack(Lists.List(Call))
+  for nth in found.within.outgoing(cycle) { c.work.push(&kept, found.calls[nth] else Call()) }
+  let numbers = parts(&c, kept.used(), .deep)
+  for k in 0..length(why) {
+    let one = kept.get(sat(u32(k))) else { break }
+    let reason = why[k] else { break }
+    let part = numbers[one.from] else 0
+    if reason == .nothing or part == 0 or (numbers[one.to] else 0) != part { continue }
+    keeps_caller(&c, one, reason)
     return
   }
-  let part = numbers[one.from] else 0
-  if part == 0 or (numbers[one.to] else 0) != part { return }
-  if from.depth == 0 or to.depth == 0 {
-    lacks(&c, from, false)
-    return
+}
+
+// What is said of a call that keeps its caller for the [reason], or since it hands the function on.
+positional fn why_said(reason: Tailcalls.Keeps, hands: bool) -> [u8] {
+  if hands {
+    return "`{a}` hands `{b}` to a call, which keeps its caller\nnote: Without a `depth` every call is a tail call.\nhelp: Add `depth`."
   }
-  // Who chooses among the functions of a constant has the greatest depth of them, and what is chosen no greater one.
-  if from.chooses != nowhere { return }
-  let is_loose = any(for it in c.loose.used() { it.function == one.from and it.step == one.step })
-  if one.hands or is_loose { lacks(&c, from, true) }
+  if reason == .converted {
+    return "`{a}` keeps its caller, since `{b}` gives another type\nnote: Without a `depth` every call is a tail call.\nhelp: Give both one result type, or add `depth`."
+  }
+  if reason == .handled {
+    return "`{a}` keeps its caller, since an `else` takes what `{b}` gives back\nnote: Without a `depth` every call is a tail call.\nhelp: Give the failure on as it is, or add `depth`."
+  }
+  if reason == .frame {
+    return "`{a}` keeps its caller, since `{b}` is given memory of this frame\nnote: Without a `depth` every call is a tail call.\nhelp: Pass memory that the caller gave, or add `depth`."
+  }
+  return "`{a}` keeps its caller, since it does more behind the call of `{b}`\nnote: Without a `depth` every call is a tail call.\nhelp: Give back what the call gives, or add `depth`."
+}
+
+// Tells that the call [one] keeps its caller, for the [reason].
+positional fn keeps_caller(c: &Writing.Writer, one: Call, reason: Tailcalls.Keeps) {
+  let body = stack(Core.Body)
+  if not code_of(&c, one.from, &body) { return }
+  let from = at(&c, one.from)
+  let say = why_said(reason, one.hands)
+  c.s.tell(.E021, body.step(one.step).node, say, name_of(&c, from), name_of(&c, at(&c, one.to)))
+  // A `depth` stands in front of a `bound`.
+  let bound_ = c.s.child(from.node, .Bound)
+  let start = if bound_ == nowhere then insert_at(&c, from.node) else c.s.tree.span(bound_).start
+  c.s.book.more(start, start, "\nplaceholder: depth 64 ")
 }
 
 // Whether the step [at] of [body] stands in a block that a call hands over.
@@ -430,7 +734,7 @@ struct Shares { counted: u32 = 0 bounded: u32 = 0 members: u32 = 0 own: Modules.
 // To how many calls of the cycle [cycle] one from outside leads at most.
 positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) -> u64 {
   // Those that say how many they are count apart.
-  let members = found.members.leads(cycle)
+  let members = found.members.outgoing(cycle)
   for k in members { found.is_free[k] = at(&c, k).most_calls == 0 else { continue } }
   var each: u64 = 0
   for k in members { each = max(each, made(&c, k, found.is_free)) }
@@ -440,8 +744,7 @@ positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) 
       else if of.counted == of.members then of.own.depth
       else sat(open * (u64(of.own.depth) + 1))
   // What only chooses a function makes one call for each that it gets, so every other level has no more than the last.
-  let chooses = of.counted == 0
-      and any(for k in members { at(&c, k).chooses != nowhere })
+  let chooses = of.counted == 0 and any(for k in members { at(&c, k).chooses != nowhere })
   // One call makes at most `each` more, each of those as many again, and so on for each level.
   var all: u64 = if each == 1 then levels else 0
   var many: u64 = 1
@@ -462,7 +765,7 @@ positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) 
 // circle, so each vertex is worked out once, behind what it leads to.
 positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Found) -> [u64] {
   let functions = c.s.m.functions.count
-  let vertices = sat(functions * 2)
+  let vertices = vertices_of(functions)
   let edges = stack(Lists.List(Graphs.Edge))
   for one in calls {
     if Modules.counts(at(&c, one.to)) { continue }
@@ -473,20 +776,20 @@ positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Foun
   let ways: &[u64] = c.work.zeros(vertices)
   let most: &[u64] = c.work.zeros(u64(count) + 1)
   let graph = stack(Graphs.Graph)
-  let sorted = graph.join(edges = edges.used(), count = vertices, from = &c.work.from)
+  let sorted = graph.build(edges = edges.used(), count = vertices, from = &c.work.from)
   if c.work.short or not sorted {
     c.work.mark_short()
     return most
   }
-  let order = graph.order(&c.work.from) else {
+  let order = graph.postorder(&c.work.from) else {
     c.work.mark_short()
     return most
   }
   for v in order {
     var further: u64 = 0
-    for to in graph.leads(v) { further = max(further, ways[to] else 0) }
+    for to in graph.outgoing(v) { further = max(further, ways[to] else 0) }
     // A vertex behind the functions is the part with its number, any other the function, which counts 1.
-    let weight: u32 = if v < functions then 1u32 else (found.deep[sat(v - functions + 1)] else 0)
+    let weight: u32 = if v < functions then 1u32 else max(found.deep[sat(v - functions + 1)] else 0, 1)
     ways[v] = sat(further + weight) else { continue }
   }
   for k in 0..functions {
@@ -495,6 +798,64 @@ positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Foun
     most[cycle] = max(most[cycle], ways[vertex(&found, k, functions)] else 0) else { continue }
   }
   return most
+}
+
+// How many vertices [vertex] has: the functions, and behind them the parts.
+positional fn vertices_of(functions: u32) -> u32 { return sat(functions * 2) }
+
+// How many frames can be open in a row of which none holds a level of the depth ([Modules.takes_level]): the functions
+// of the cycle [cycle] that do not count, by the calls among them that stay open, which [why] says of each call of the
+// cycle. 0 where all count or none does. Those that call each other without a counted call are one vertex, in which only
+// a formula leaves a call open; what is left has no circle. A walk in their order visits each call once.
+positional fn unheld(c: &Writing.Writer, cycle: u32, found: &Found, why: [Tailcalls.Keeps]) -> u32 {
+  let members = found.members.outgoing(cycle)
+  if all(for k in members { not Modules.counts(at(&c, k)) }) { return 0 }
+  let functions = c.s.m.functions.count
+  // The vertices of these, numbered from 1 on, each with the frames that it can have in a row by itself.
+  let own = stack(Lists.List(u32))
+  for k in members {
+    if Modules.counts(at(&c, k)) { continue }
+    let v = vertex(&found, k, functions)
+    if (found.local[v] else 1) != 0 { continue }
+    let deep = deepest(&found, k)
+    c.work.push(&own, if deep == 0 then 0 else deep - 1)
+    found.local[v] = own.count else { continue }
+  }
+  if own.count == 0 { return 0 }
+  let edges = stack(Lists.List(Graphs.Edge))
+  let open = stack(Lists.List(Graphs.Edge))
+  let within = found.within.outgoing(cycle)
+  for n in 0..u32(min(length(within), greatest(u32))) {
+    let nth = within[n] else { break }
+    let one = found.calls[nth] else Call()
+    if Modules.counts(at(&c, one.from)) or Modules.counts(at(&c, one.to)) { continue }
+    let from = found.local[vertex(&found, one.from, functions)] else 0
+    let to = found.local[vertex(&found, one.to, functions)] else 0
+    if from == to or from == 0 or to == 0 { continue }
+    let edge = Graphs.Edge(from = from - 1, to = to - 1)
+    c.work.push(&edges, edge)
+    if (why[n] else .used) != .nothing { c.work.push(&open, edge) }
+  }
+  let graph = stack(Graphs.Graph)
+  let opens = stack(Graphs.Graph)
+  let is_joined = graph.build(edges = edges.used(), count = own.count, from = &c.work.from)
+      and opens.build(edges = open.used(), count = own.count, from = &c.work.from)
+  let more: &[u32] = c.work.zeros(own.count)
+  var most: u32 = 0
+  if let order = if is_joined then graph.postorder(&c.work.from) else none {
+    for v in order {
+      var further: u32 = 0
+      for to in graph.outgoing(v) { further = max(further, more[to] else 0) }
+      for to in opens.outgoing(v) { further = max(further, sat((more[to] else 0) + 1)) }
+      let here: u32 = sat(further + (own.get(v) else 0))
+      more[v] = here else { continue }
+      most = max(most, here)
+    }
+  } else {
+    c.work.mark_short()
+  }
+  for k in members { found.local[vertex(&found, k, functions)] = 0 else { continue } }
+  return sat(most + 1)
 }
 
 // The vertex of [opened] that stands for the function [of], of so many [functions].
@@ -626,22 +987,23 @@ positional fn through(
   return Come(goes_on = true, calls = now)
 }
 
-// How often the region of the loop [own] runs at most: once more than it has turns, for the one that finds none left.
+// How often the region of the loop [own] runs at most. An exclusive loop tests once past its last turn.
+// An inclusive one takes that turn instead. Both test once even where the range is empty.
 positional fn turns_of(w: &Ways, own: Core.Step) -> u64 {
   if own.flags & .limited != .none { return u64(own.number) + 1 }
   if own.flags & .counts == .none { return endless }
   let reads = w.body.reads(own)
   let from = constant_at(&w, reads[0] else nowhere) else { return endless }
   let until = constant_at(&w, reads[sat(length(reads) - 1)] else nowhere) else { return endless }
-  return sat(u64(clamp(sat(until - from), 0, greatest(u32))) + 1)
+  return (u64(clamp(until.minus(from).near(), 0, greatest(u32))) + 1)
 }
 
 // The number that the value [at] is, if it is a constant.
-positional fn constant_at(w: &Ways, at: u32) -> i256? {
+positional fn constant_at(w: &Ways, at: u32) -> Edges.End? {
   if at == nowhere { return none }
   let one = w.body.value(at)
   if one.is != .constant { return none }
-  return (w.body.numbers[one.of] else Edges.End()).near()
+  return w.body.numbers[one.of] else none
 }
 
 // How much of what is counted runs by what the call [own] at [at] hands over.
@@ -688,7 +1050,7 @@ positional fn since(w: &Ways, from: u32) -> &[Gone] { return w.gone.used()[from.
 // Takes the ways from [from] on that end at the construct [at], and says what goes on behind it.
 positional fn comes(w: &Ways, at: u32, from: u32) -> Come {
   var made = Come()
-  var kept = from
+  var kept: u32 = from
   for k in from..max(from, w.gone.count) {
     let one = w.gone.get(k) else { break }
     if one.to != at {
@@ -720,7 +1082,7 @@ positional fn past(c: &Writing.Writer, of: u32, inward: &Graphs.Graph, cycle: Mo
   let to = stack(Lists.List(u8))
   c.work.push_all(&to, c.s.text(c.s.m.name))
   c.work.push_all(&to, ": ")
-  let way = inward.way(start = of, goal = of, from = &c.work.from) else []
+  let way = inward.shortest_cycle(start = of, from = &c.work.from) else []
   for k in 0..length(way) {
     if k != 0 { c.work.push_all(&to, " -> ") }
     c.work.push_all(&to, name_of(&c, at(&c, way[k])))
@@ -756,20 +1118,20 @@ positional fn insert_at(c: &Writing.Writer, node: u32) -> u32 {
 /// not in the code.
 export positional fn direct(c: &Writing.Writer, of: u32) {
   let f = at(&c, of)
-  if of == c.function and f.depth == 0 { lacks(&c, f, false) }
+  if of == c.function and f.depth == 0 and f.most_calls == 0 and f.falls.count == 0 and not f.is_endless {
+    lacks(&c, f, false, false)
+  }
 }
 
-// Nothing says how deep calls through [f] go, or that they go less deep each time if it [decreases].
-positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool) {
-  c.s.tell(
-    .E004,
-    f.node,
-    if decreases
-        then "A recursive call in `{a}` may leave the depth unchanged\nhelp: Pass a smaller argument."
-        else "Calls through `{a}` can repeat without a limit\nhelp: Add `depth` to each call cycle.",
-    name_of(&c, f),
-    "",
-  )
+// Nothing says how the calls through [f] end, or that they end if each is to make its formula smaller
+// ([decreases]). Where they are all tail calls ([as_bound]) a `bound` says it, and otherwise a `depth`.
+positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool, as_bound: bool) {
+  let say: [u8] = if decreases and f.falls_in_bound
+      then "A recursive call in `{a}` may leave the bound unchanged\nhelp: Pass a smaller argument."
+      else if decreases then "A recursive call in `{a}` may leave the depth unchanged\nhelp: Pass a smaller argument."
+      else if as_bound then "Calls through `{a}` can repeat without a limit\nhelp: Add `bound` to each call cycle."
+      else "Calls through `{a}` can repeat without a limit\nhelp: Add `depth` to each call cycle."
+  c.s.tell(.E004, f.node, say, name_of(&c, f), "")
   // Of a function for several types an edit gives a call back what it was given.
   if f.whole != nowhere {
     for part in f.node..max(f.node, c.s.tree.node(f.node).next) {
@@ -783,12 +1145,12 @@ positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool) {
       }
     }
   }
-  let depth = c.s.child(f.node, .Depth)
-  if depth == nowhere {
+  let clause = c.s.child(f.node, if f.falls_in_bound then .Bound else .Depth)
+  if clause == nowhere {
     let at = insert_at(&c, f.node)
-    c.s.book.more(at, at, "\nplaceholder: depth 64 ")
+    c.s.book.more(at, at, if as_bound then "\nplaceholder: bound 4096 " else "\nplaceholder: depth 64 ")
   } else {
-    let value = c.s.tree.span(c.s.first(depth))
+    let value = c.s.tree.span(c.s.first(clause))
     c.s.book.more(value.start, value.end, "\nplaceholder: 64")
   }
 }

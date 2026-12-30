@@ -33,7 +33,6 @@ import Subjects
 import Types
 import Typing
 import Views
-import Waiting
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -88,6 +87,10 @@ export positional fn stand_in(c: &Writing.Writer, at: u32, opens: u32, node: u32
   }
   if does == .nothing {
     no_data(&c, node, type, "`Json.constant` is the whole value of a constant that says its type")
+    return nowhere
+  }
+  if c.s.row(type).traits & .holds_id != .none {
+    c.s.id_in_json(node)
     return nowhere
   }
   let asks = stack(Work)
@@ -241,6 +244,41 @@ positional fn why_not(w: &Work, c: &Writing.Writer, type: u32) -> [u8] {
   return nested_why(&w, &c, type) else "its structs stand in each other too deep"
 }
 
+// Why a variant that holds [type] cannot stand beside its name, which the member [tag] says, or nothing if it can. The
+// name is one member of the object that holds the variant, beside those of the struct.
+positional fn why_not_beside(w: &Work, c: &Writing.Writer, type: u32, tag: [u8]) -> [u8] {
+  if shape_of(&w, &c, type) != .object or c.s.row(type).is.marks & .positional != .none {
+    return "a variant that stands beside its name has to hold a struct with named members"
+  }
+  for member in c.s.parts(type) {
+    if not Stirring.is_added(&c, member) and called(&c, member) == tag {
+      return c.s.kept.joined(["a member of what a variant holds is called `", tag, "`, as the variant's name is"])
+    }
+  }
+  return ""
+}
+
+const one_null: [u8] = "JSON has only one `null`, so nested optionals cannot be told apart"
+
+// Whether a value of [type] can be `null` in JSON.
+positional fn is_nullable(w: &Work, c: &Writing.Writer, type: u32) -> bool {
+  let shape = shape_of(&w, &c, type)
+  return shape == .optional or shape == .perhaps
+}
+
+// Why `JsonRooms.read_in` cannot allocate zeroed elements that hold [types], or nothing if it can or need not.
+positional fn why_not_zeroed(w: &Work, c: &Writing.Writer, types: [u32]) -> [u8] {
+  if not reads(w.does) or not takes_room(w.does) { return "" }
+  for type in types {
+    let traits = c.s.row(type).traits
+    if traits & .has_zero == .none { return "its elements begin as zeros, which are no value of their type" }
+    if traits & .fills != .none {
+      return "its elements begin as zeros, and a `T?` in them has a `none` that is not 0"
+    }
+  }
+  return ""
+}
+
 positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth Desks.most_nested bound Views.most {
   let it = led(&c, type)
   let row = c.s.row(it)
@@ -258,43 +296,42 @@ positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth 
   match shape_of(&w, &c, it) {
     nothing { return c.s.kept.joined(["nothing in JSON stands for `", Typing.told(&c.s, it), "`"]) }
     whole, wide, fixed, unit, float, truth, vector, word, flags, text, any, own { return "" }
-    optional { return nested_why(&w, &c, inner(&c, it)) }
+    optional {
+      let inside = inner(&c, it)
+      if is_nullable(&w, &c, inside) { return one_null }
+      return nested_why(&w, &c, inside)
+    }
     list, crowd { return nested_why(&w, &c, of) }
     grown, perhaps {
       let each = if row.is.form == .view then of else given(&c, it, 0)
+      if row.is.form != .view and is_nullable(&w, &c, each) { return one_null }
       if needs and not takes_room(w.does) {
         return "a view of many elements needs memory: read it with `JsonRooms.read_in` and a supply"
       }
-      if needs and c.s.row(each).traits & .has_zero == .none {
-        return "its elements begin as zeros, which are no value of their type"
-      }
-      return nested_why(&w, &c, each)
+      let zero_why = why_not_zeroed(&w, &c, stack([each]))
+      return if zero_why != "" then zero_why else nested_why(&w, &c, each)
     }
-    entries { return nested_why(&w, &c, given(&c, it, 0)) }
+    entries {
+      let each = given(&c, it, 0)
+      let zero_why = why_not_zeroed(&w, &c, stack([each]))
+      return if zero_why != "" then zero_why else nested_why(&w, &c, each)
+    }
     map {
-      let key = shape_of(&w, &c, given(&c, it, 0))
+      let key_type = given(&c, it, 0)
+      let value_type = given(&c, it, 1)
+      let key = shape_of(&w, &c, key_type)
       if key != .word and key != .whole {
         return "the keys of a map are names in JSON, so they have to be whole numbers or an enum"
       }
-      return nested_why(&w, &c, given(&c, it, 1))
+      let zero_why = why_not_zeroed(&w, &c, stack([key_type, value_type]))
+      return if zero_why != "" then zero_why else nested_why(&w, &c, value_type)
     }
     variant {
       for one in c.s.parts(it) {
         if one.type == 0 { continue }
         if row.is.called != 0 {
-          // The name of the variant is one member of the object that holds it, beside those of the struct.
-          let held = c.s.row(one.type).is
-          if shape_of(&w, &c, one.type) != .object or held.marks & .positional != .none {
-            return "a variant that stands beside its name has to hold a struct with named members"
-          }
-          let tag = c.s.text(row.is.called)
-          for member in c.s.parts(one.type) {
-            if not is_hidden(&c, member) and called(&c, member) == tag {
-              return c.s.kept.joined([
-                "a member of what a variant holds is called `", tag, "`, as the variant's name is"
-              ])
-            }
-          }
+          let beside = why_not_beside(&w, &c, one.type, c.s.text(row.is.called))
+          if beside != "" { return beside }
         }
         let why = nested_why(&w, &c, one.type)
         if why != "" { return why }
@@ -305,7 +342,7 @@ positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth 
       let all = c.s.parts(it)
       for k in 0..length(all) {
         let one = all[k]
-        if is_hidden(&c, one) { continue }
+        if Stirring.is_added(&c, one) { continue }
         for before in 0..k {
           if called(&c, all[before]) == called(&c, one) {
             return c.s.kept.joined(["two members are called `", called(&c, one), "`"])
@@ -323,12 +360,6 @@ export positional fn inner(c: &Writing.Writer, type: u32) -> u32 {
   let is = c.s.row(type).is
   if is.form == .maybe { return is.of }
   return first(for one in c.s.parts(type) where one.type != 0 { one.type }) else 0
-}
-
-// Whether nobody wrote the member [one]: what a state keeps of its scripts.
-positional fn is_hidden(c: &Writing.Writer, one: Types.Part) -> bool {
-  let name = c.s.text(one.name)
-  return name == Modules.clock_name or name == Stirring.name or Waiting.is_script(&c, one.type)
 }
 
 // The name of a member or a variant in JSON.
@@ -392,7 +423,7 @@ export positional fn quoted(c: &Writing.Writer, text: [u8]) -> [u8] {
 
 // [name] as a text of JSON, in its quotes.
 positional fn named(c: &Writing.Writer, name: [u8]) -> [u8] {
-  let room: &[u8] = c.s.kept.zeros(sat(6 * length(name) + 2))
+  let room: &[u8] = c.s.kept.zeros((6 * length(name) + 2))
   let own = stack(Json.Writer(to = room))
   own.used = own.put_text(0, name)
   return own.written() else "\"\""
@@ -513,7 +544,7 @@ positional fn nested_value(w: &Work, c: &Writing.Writer, type: u32) -> [u8] dept
   for one in c.s.parts(type) {
     if may_lack(&c, one) { continue }
     if count != 0 { c.s.kept.push_all(&to, ", ") }
-    count = sat(count + 1)
+    count = (count + 1)
     if is.marks & .positional == .none {
       c.s.kept.push_all(&to, c.s.text(one.name))
       c.s.kept.push_all(&to, " = ")
@@ -936,7 +967,7 @@ positional fn read_struct(w: &Work, c: &Writing.Writer, job: Job) {
   let all = c.s.parts(job.type)
   let places: &[[u8]] = c.s.kept.zeros(length(all))
   for k in 0..min(length(places), length(all)) {
-    if is_hidden(&c, all[k]) { continue }
+    if Stirring.is_added(&c, all[k]) { continue }
     places[k] = c.s.kept.joined(["to.", c.s.text(all[k].name)])
     if not is_tied { continue }
     let v = fresh(&w, &c, "v")
@@ -973,7 +1004,7 @@ positional fn read_by_order(w: &Work, c: &Writing.Writer, all: [Types.Part], pla
     let can_lack = not any(for i in k..length(all) { not may_lack(&c, all[i]) })
     if can_lack {
       put(&w, &c, ["if not r.is_end(at) {\n"])
-      open = sat(open + 1)
+      open = (open + 1)
     } else {
       put(&w, &c, ["if r.is_end(at) { return r.outside(from, ", quoted(&c, name), ", \"more elements\") }\n"])
     }
@@ -998,7 +1029,7 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
   put(&w, &c, [if job.tag != 0 then "var has_tag = false\n" else "", "while not r.is_end(at) bound 4294967295 {\n"])
   let names = stack(Lists.List(u8))
   for k in 0..count {
-    if is_hidden(&c, all[k]) { continue }
+    if Stirring.is_added(&c, all[k]) { continue }
     let name = called(&c, all[k])
     if names.count != 0 { c.s.kept.push(&names, ' ') }
     c.s.kept.push_all(&names, name)
@@ -1025,7 +1056,7 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
   put(&w, &c, ["if r.is_end(at) { break }\nlet name = ", name_read(w.does), "\nif name.end == 0 { return 0 }\n"])
   put(&w, &c, ["before = at\n"])
   put(&w, &c, ["at = name.end\nmatch name.word {\n"])
-  for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
+  for k in 0..count { if not Stirring.is_added(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
   if job.tag != 0 { name_arm(&w, &c, c.s.text(job.tag), count + 1) }
   put(&w, &c, ["else { }\n}\nif nth >= ", many, " {\n"])
   if job.tag != 0 {
@@ -1045,7 +1076,9 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
       if k != word * 64 { c.s.kept.push(&missing, '\n') }
       c.s.kept.push_all(&missing, called(&c, all[k]))
       let is_state = c.s.m.state != 0 and job.type == c.s.m.state
-      if not is_hidden(&c, all[k]) and not may_lack(&c, all[k]) and not is_state { needs = needs | (1u64 << (k % 64)) }
+      if not Stirring.is_added(&c, all[k]) and not may_lack(&c, all[k]) and not is_state {
+        needs = needs | (1u64 << (k % 64))
+      }
     }
     if needs == 0 { continue }
     let seen = c.s.kept.joined(["seen", number(&c, word)])
@@ -1088,19 +1121,9 @@ positional fn in_order(w: &Work, c: &Writing.Writer, all: [Types.Part]) -> [u32]
   let order: &[u32] = c.s.kept.zeros(length(all))
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
   if w.does != .write_canonical { return order }
-  for k in 1..max(length(order), 1) {
-    var at = k
-    while at > 0 bound Views.most {
-      let one = order[at] else { break }
-      let before = order[at - 1] else { break }
-      if not Json.is_name_before(called(&c, all[one] else Types.Part()), called(&c, all[before] else Types.Part())) {
-        break
-      }
-      order[at] = before else { break }
-      order[at - 1] = one else { break }
-      at -= 1
-    }
-  }
+  c.s.kept.sort(items = order, less = (a, b) {
+    Json.is_name_before(called(&c, all[a] else Types.Part()), called(&c, all[b] else Types.Part()))
+  })
   return order
 }
 
@@ -1338,7 +1361,7 @@ positional fn write_struct(w: &Work, c: &Writing.Writer, job: Job) {
   var has_tag = job.tag != 0 and w.does == .write_canonical
   for k in in_order(&w, &c, if is_list then [] else all) {
     let one = all[k] else { continue }
-    if is_hidden(&c, one) { continue }
+    if Stirring.is_added(&c, one) { continue }
     if has_tag and Json.is_name_before(c.s.text(job.tag), called(&c, one)) {
       put_member(&w, &c, c.s.text(job.tag), is_first, counts)
       put(&w, &c, ["at = ", said(&c, named(&c, c.s.text(job.says))), "\n"])
@@ -1392,18 +1415,11 @@ positional fn put_member(w: &Work, c: &Writing.Writer, name: [u8], is_first: boo
 
 // ---- All of it
 
-/// What goes along to the next reading of a module: the source of the functions, which function stands for which, and
-/// the types that have a name in it.
-export struct Made {
-  text: [u8] = ""
-  functions: [Subjects.Derived] = []
-  types: [u32] = []
-}
-
-/// Has the names `json__type_1` and so on stand for the [types] of the reading before, in the order of [Made.types].
+/// Has the names `json__type_1` and so on stand for the [types] of the reading before, in the order in which that
+/// reading made them.
 export positional fn name_types(c: &Writing.Writer, types: [u32]) {
   for k in 0..length(types) {
-    let name = c.s.run(c.s.kept.joined(["json__type_", number(&c, sat(wrap(u32(k)) + 1))]))
+    let name = c.s.run(c.s.kept.joined(["json__type_", number(&c, (wrap(u32(k)) + 1))]))
     let row = Modules.Declared(name = name, state = .known, type = types[k])
     c.s.mean(Modules.Meaning(name = name, means = .type, at = c.s.kept.put(&c.s.m.declared, row)))
   }

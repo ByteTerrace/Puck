@@ -1,0 +1,598 @@
+/// Asks in front of a loop what all of its turns would answer alike: loop unswitching (Allen and Cocke, A Catalogue of
+/// Optimizing Transformations, 1971).
+///
+/// A small loop without a loop in it that asks such a question in a turn is there twice then, once for each answer, and
+/// asks nothing ([split]). That is what lets `Lanewise` take it, which takes no branch, and no choice on Zen 2:
+///
+///     for x in all { wrap(sum += if doubles then x * 2 else x) }
+///
+/// The question in front of a loop within a loop that leaves a turn of the outer one nothing to do is asked once in
+/// front of both ([lift]):
+///
+///     for y in 0..h { for x in 0..w { .. } }     // `if h > 0 { loop { if w > 0 { loop { .. } } } }`
+///
+/// No way through the code has a step more by that, and a turn of the outer loop has one less.
+///
+/// Neither moves a step that could end the program or that rests on a proof: a question is made of steps that only give
+/// numbers, without a division and without a `prove`. A loop whose turns are counted for its `bound` asks for that in
+/// each turn, so it has something to do whatever else it asks, and [lift] leaves it.
+///
+/// Costs a walk over each loop, and a copy of each small one that is split.
+module Guards
+import Arenas
+import Edited
+import Interpreter
+import Keeps
+import Lanewise
+import Lists
+import Pir
+import PirText
+import Supplies
+import Texts
+import Unused
+import Verifier
+
+const nowhere: u32 = Pir.nowhere
+
+// The most steps that a question is made of.
+const most_steps: u32 = 8
+// The most that a turn may cost whose loop is there twice, and one whose loops are there twice again, by [Edited.cost].
+const most_split: u32 = 64
+const most_split_again: u32 = 24
+
+// Moves the steps in the loop [at] that work out [value] in front of it. Returns `false` where they hang on what a turn
+// does, and leaves all as it is then.
+positional fn goes_before(c: &Edited.Code, value: u32, at: u32) -> bool {
+  let body = c.step(at).region
+  let steps = stack([u32; 8])
+  let terms = stack(Lists.List(u32))
+  var count: u32 in 0..=most_steps = 0
+  c.room.push(&terms, value)
+  while terms.count > 0 bound nowhere {
+    let one = terms.pop() else { break }
+    let maker = c.maker(one)
+    if maker == nowhere {
+      let region = (c.values.get(one) else Pir.Value()).region
+      let owner = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
+      if owner != nowhere and (owner == at or c.within(owner, body)) { return false }
+      continue
+    }
+    if not c.within(maker, body) { continue }
+    let step = c.step(maker)
+    let may_end = step.op == .divide or step.op == .remainder or step.op == .prove or step.op == .lookup
+    if not Edited.is_expression(step.op) or may_end or c.place(maker).region != body { return false }
+    steps[count] = maker else { return false }
+    count = min(count + 1, most_steps)
+    for v in c.reads(maker) { c.room.push(&terms, c.stand(v)) }
+  }
+  // Each was found behind what reads it, the last time behind the last that does.
+  for back in 1..=count {
+    let one = steps[count - back] else { break }
+    if c.within(one, body) { c.move(one, at) }
+  }
+  return true
+}
+
+/// Makes two loops of each small one of [c] without another in it that asks something in each turn whose answer no turn
+/// changes. Nothing is asked in either then, and what stands in front of them asks once. Returns whether there was one.
+export positional fn split(c: &Edited.Code) -> bool {
+  let first = split_once(&c, most_split)
+  return (first and split_once(&c, most_split_again)) or first
+}
+
+positional fn split_once(c: &Edited.Code, most: u32) -> bool {
+  var changed = false
+  for at in c.order(0) {
+    if c.step(at).op != .loop or c.step(at).number == 1 { continue }
+    let asks = fixed_question(&c, at, most) else { continue }
+    let answers = c.step(asks).answers
+    let question = c.stand(c.read_at(asks, 0))
+    let yes = Keeps.copied(&c, at)
+    let around = Keeps.choose(&c, at, yes, question)
+    if let row = &c.steps.used()[around] { row.answers = answers }
+    answer(&c, yes, question, true)
+    answer(&c, c.step(around).other, question, false)
+    for one in c.order(0) { c.settle(one) }
+    changed = true
+  }
+  return changed
+}
+
+// Takes the way of each branch and choice in [region] that asks [question], which is [holds] there.
+positional fn answer(c: &Edited.Code, region: u32, question: u32, holds: bool) {
+  // Those within stand first.
+  for one in c.order(region) {
+    let step = c.step(one)
+    if step.op != .branch and step.op != .select { continue }
+    if c.stand(c.read_at(one, 0)) != question { continue }
+    if step.op == .select {
+      c.replace(c.result(one), c.stand(c.read_at(one, if holds then 1 else 2)))
+      c.remove(one)
+      continue
+    }
+    let taken = if holds then step.region else step.other
+    if taken != 0 { c.dissolve(taken, one) } else { c.remove(one) }
+  }
+  for one in c.order(region) { c.settle(one) }
+}
+
+// The first branch or choice in the loop [at] whose question is the same in all turns, and stands in front of the loop
+// then. `none` for a loop with another one or a call in it, or a long one.
+positional fn fixed_question(c: &Edited.Code, at: u32, most: u32) -> u32? {
+  let body = c.step(at).region
+  var cost: u32 = 0
+  for one in c.order(body) {
+    let op = c.step(one).op
+    let is_known = op == .load or op == .store or op == .branch or op == .fault or op == .yield or op == .next
+    if not is_known and not Edited.is_expression(op) { return none }
+    cost = sat(cost + c.cost(one))
+  }
+  if cost > most { return none }
+  for one in c.order(body) {
+    let op = c.step(one).op
+    if op != .branch and op != .select { continue }
+    let question = c.stand(c.read_at(one, 0))
+    if c.type(question).lanes != 1 or c.step(c.maker(question)).op == .constant or gives_same(&c, one, body) {
+      continue
+    }
+    if not goes_before(&c, question, at) { continue }
+    return one
+  }
+  return none
+}
+
+// Whether the branch or choice [at] gives the same in all turns if its question does, and does nothing else: then there
+// is nothing to gain from two loops.
+positional fn gives_same(c: &Edited.Code, at: u32, body: u32) -> bool {
+  let step = c.step(at)
+  if step.op == .select { return is_fixed(&c, c.read_at(at, 1), body) and is_fixed(&c, c.read_at(at, 2), body) }
+  for region in stack([step.region, step.other]) {
+    if region == 0 { continue }
+    if any(for one in c.own(region) { c.step(one).op != .constant }) { return false }
+    if not all(for v in c.reads(c.ends(region).last) { is_fixed(&c, v, body) }) { return false }
+  }
+  return true
+}
+
+// Whether [value] is the same in all turns of the loop with the body [body]: a constant, or made in front of it.
+positional fn is_fixed(c: &Edited.Code, value: u32, body: u32) -> bool {
+  let own = c.stand(value)
+  let maker = c.maker(own)
+  if maker == nowhere { return (c.values.get(own) else Pir.Value(region = body)).region != body }
+  return c.step(maker).op == .constant or not c.within(maker, body)
+}
+
+/// Puts each question of a loop of [c] in front of it that all turns of the loop answer alike, and without which they
+/// do nothing. Returns whether there was one.
+export positional fn lift(c: &Edited.Code) -> bool {
+  let all = c.order(0)
+  if count(for at in all where c.step(at).op == .loop) < 2 { return false }
+  let reads: &[u32] = c.room.zeros(c.values.count)
+  for at in all {
+    c.settle(at)
+    for v in c.reads(at) { if v < length(reads) { sat(reads[v] += 1) } }
+  }
+  var changed = false
+  // A loop stands behind those within it, so what stood in those has come out of them by then.
+  for at in all {
+    if c.step(at).op != .loop { continue }
+    for _ in 0..most_steps {
+      if not lifted(&c, at, reads) { break }
+      changed = true
+    }
+  }
+  if changed { for at in c.order(0) { c.settle(at) } }
+  return changed
+}
+
+// Puts the question of the loop [at] in front of it. Returns whether it has one.
+positional fn lifted(c: &Edited.Code, at: u32, reads: [u32]) -> bool {
+  let loop_ = c.step(at)
+  // One without a limit may run for ever, which is something to do.
+  if loop_.number == 0 { return false }
+  var asks = nowhere
+  for one in c.own(loop_.region) {
+    let step = c.step(one)
+    if step.op == .branch and asks == nowhere {
+      asks = one
+    } else if step.region != 0 or Unused.acts(&c, one) {
+      return false
+    }
+  }
+  if asks == nowhere { return false }
+  let ask = c.step(asks)
+  if ask.other != 0 and c.ends(ask.other).first != c.ends(ask.other).last { return false }
+  let slots = stack(Lists.List(Edited.Slot))
+  c.slots(at, &slots)
+  // Without the other way each number stays what it was at the start, or nobody asks what it came to.
+  for own in slots.used() {
+    let nth = Edited.place_in(c.gives(asks), c.stand(own.next))
+    let next = if nth == nowhere then c.stand(own.next) else c.stand(c.end_read(ask.other, nth))
+    if next != own.param and (reads[own.give] else 1) != 0 { return false }
+  }
+  let condition = c.stand(c.read_at(asks, 0))
+  if not goes_before(&c, condition, at) { return false }
+  c.dissolve(ask.region, asks)
+  for one in c.order(loop_.region) { c.settle(one) }
+  let gives = stack(Lists.List(u32))
+  let made = stack(Lists.List(u32))
+  wrap(c.copies += 1)
+  for own in slots.used() {
+    c.room.push(&gives, own.give)
+    c.room.push(&made, c.fresh(c.type(own.give), own.give, "^in", c.copies))
+  }
+  let yes = c.region(nowhere)
+  let no = if slots.count == 0 then 0 else c.region(nowhere)
+  let row = Pir.Step(op = .branch, answers = .learnt, region = yes, other = no, mark = ask.mark)
+  let around = c.add(row, [condition], gives.used(), at)
+  for region in stack([yes, no]) { if region != 0 { if let own = &c.regions.used()[region] { own.owner = around } } }
+  c.remove(at)
+  c.put_last(at, yes)
+  c.set_gives(at, made.used())
+  let _ = c.append(Pir.Step(op = .yield), made.used(), c.no_values(), yes)
+  if no != 0 {
+    let starts = stack(Lists.List(u32))
+    for own in slots.used() { c.room.push(&starts, own.start) }
+    let _ = c.append(Pir.Step(op = .yield), starts.used(), c.no_values(), no)
+  }
+  return true
+}
+
+// ---- Trials
+
+// What a run did: how it stopped, and what it gave if it came to its end.
+struct Ended { how: Interpreter.Stop = .unknown gave: u128 = 0 }
+
+const trial_bytes: u32 = 2048
+const trial_base: u64 = 4096
+const trial_row: u32 = 512
+
+// Runs the first function of [m] with the numbers [given].
+positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Ended {
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = memory
+  r.base = trial_base
+  r.left = 1 << 20
+  if not Interpreter.open(r = &r, from = &from.source) { return Ended() }
+  let own = r.arguments(4, &from.source) else { return Ended() }
+  for k in 0..4 { own[k] = given[k] else { return Ended() } }
+  if r.enter(0, &from.source) != .none { return Ended() }
+  let how = r.go(&from.source)
+  if how != .done { return Ended(how = how) }
+  return Ended(how = how, gave = r.handed()[0] else 0)
+}
+
+// Has [c], whose memory the caller gives, hold the first function of [source] as [split] leaves it, or [lift].
+positional fn made_of(c: &Edited.Code, m: &Pir.Module, source: [u8], lifts: bool, from: &Arenas.Arena) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  if lifts { let _ = lift(&c) } else { let _ = split(&c) }
+  return not c.is_short()
+}
+
+// What is left of [source]: its loops, the branches and choices in loops, and whether a loop stands in a branch of the
+// function's own region.
+positional fn left_of(source: [u8], lifts: bool) -> u32x3 {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let m = stack(Pir.Module)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  if not made_of(&c, &m, source, lifts, &from) { return (99, 99, 99) }
+  var loops: u32 = 0
+  var asks: u32 = 0
+  for at in c.order(0) {
+    if c.step(at).op != .loop { continue }
+    loops = sat(loops + 1)
+    for one in c.order(c.step(at).region) {
+      if c.step(one).op == .branch or c.step(one).op == .select { asks = sat(asks + 1) }
+    }
+  }
+  var around: u32 = 0
+  for at in c.own(0) {
+    if c.step(at).op == .branch and any(for one in c.order(c.step(at).region) { c.step(one).op == .loop }) {
+      around = sat(around + 1)
+    }
+  }
+  return (loops, asks, around)
+}
+
+// Holds [source] against what the pass makes of it, and where it [widens] against what `Lanewise` then makes of that,
+// for a processor with masks if [masks]. Each of the two loops has to have its blocks then, in a loop that loads a
+// vector. Whether a loop for the rest stands behind them is up to `Lanewise`.
+positional fn tries(source: [u8], lifts: bool, widens: bool, masks: bool, first: u64, until: u64) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  if not made_of(&c, &m, source, lifts, &from) { return false }
+  if widens {
+    let _ = Lanewise.run(&c, masks, [], false)
+    var blocks: u32 = 0
+    for at in c.order(0) {
+      if c.step(at).op != .loop { continue }
+      let loads_vector = any(for one in c.order(c.step(at).region) {
+        c.step(one).op == .load and c.type(c.result(one)).lanes > 1
+      })
+      if loads_vector { blocks = sat(blocks + 1) }
+    }
+    if blocks != 2 { return false }
+    // The choosing of instructions takes one number for all lanes, and the rules of PIR want one for each.
+    for at in c.order(0) {
+      if c.step(at).op != .vector or c.step(at).operands.count != 1 { continue }
+      let lanes = stack(Lists.List(u32))
+      for _ in 0..u32(c.type(c.result(at)).lanes) { c.room.push(&lanes, c.read_at(at, 0)) }
+      c.set_reads(at, lanes.used())
+    }
+  }
+  let written = stack(Edited.Written)
+  if not c.write(0, &written) or c.is_short() { return false }
+  let memory = stack([u8; trial_bytes])
+  let other = stack([u8; trial_bytes])
+  for k: u32 in 0..trial_bytes {
+    memory[k] = wrap(u8(wrap(k * 2654435761) >> 21))
+    other[k] = memory[k]
+  }
+  let given = stack([trial_base + trial_row, trial_base + 64, first, until])
+  let right = ran(&m, &memory, given, &from)
+  if right.how != .done { return false }
+  let now = stack(Pir.begin(of = &m))
+  written.put_into(&m, &c, &room)
+  Pir.finish(of = &m, function = &now)
+  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  if room.short { return false }
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
+  let made = ran(&m, &other, given, &from)
+  return made.how == right.how and made.gave == right.gave and all(for k in 0..trial_bytes { memory[k] == other[k] })
+}
+
+// A turn asks by the third argument, which no turn changes, and adds one way or the other.
+const either: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %k = wrap u32, %first
+  %n = wrap u32, %until
+  %i.3, %s.3 = loop bound 4096 ends carry(%i: u32 = %zero, %s: u32 = %k) -> (u32, u32) {
+    %t = lt %k, %two
+    %s.2 = if %t -> (u32) {
+      %d = add.wrap %s, %i
+      yield %d
+    } else {
+      %e = xor %s, %i
+      store %e, %b + 0
+      yield %e
+    }
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2, %s.2 while %more
+  }
+  return %s.3
+}
+"""
+
+// The same where the question hangs on the turn.
+const by_the_turn: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %k = wrap u32, %first
+  %n = wrap u32, %until
+  %i.3, %s.3 = loop bound 4096 ends carry(%i: u32 = %zero, %s: u32 = %k) -> (u32, u32) {
+    %t = lt %i, %k
+    %s.2 = if %t -> (u32) {
+      %d = add.wrap %s, %i
+      yield %d
+    } else {
+      %e = xor %s, %i
+      store %e, %b + 0
+      yield %e
+    }
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2, %s.2 while %more
+  }
+  return %s.3
+}
+"""
+
+// A loop in a loop, which the turns of the outer one only come to where the third argument allows it.
+const grid: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %w = wrap u32, %first
+  %h = wrap u32, %until
+  %y.3, %s.3 = loop bound 4096 ends carry(%y: u32 = %zero, %s: u32 = %zero) -> (u32, u32) {
+    %t = lt %zero, %w
+    %s.6 = if %t -> (u32) {
+      %x.3, %s.5 = loop bound 4096 ends carry(%x: u32 = %zero, %s.4: u32 = %s) -> (u32, u32) {
+        %p = add.wrap %x, %y
+        %q = add.wrap %s.4, %p
+        %x.2 = add %x, %one
+        %in = lt %x.2, %w
+        next %x.2, %q while %in
+      }
+      yield %s.5
+    } else {
+      yield %s
+    }
+    %y.2 = add %y, %one
+    %more = lt %y.2, %h
+    next %y.2, %s.6 while %more
+  }
+  return %s.3
+}
+"""
+
+// The same where the turns of the outer loop count as well: they have something to do without the inner one.
+const counted_rows: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %w = wrap u32, %first
+  %h = wrap u32, %until
+  %y.3, %s.3 = loop bound 4096 ends carry(%y: u32 = %zero, %s: u32 = %zero) -> (u32, u32) {
+    %t = lt %zero, %w
+    %s.6 = if %t -> (u32) {
+      %x.3, %s.5 = loop bound 4096 ends carry(%x: u32 = %zero, %s.4: u32 = %s) -> (u32, u32) {
+        %q = add.wrap %s.4, %x
+        %x.2 = add %x, %one
+        %in = lt %x.2, %w
+        next %x.2, %q while %in
+      }
+      yield %s.5
+    } else {
+      yield %s
+    }
+    %s.7 = add.wrap %s.6, %one
+    %y.2 = add %y, %one
+    %more = lt %y.2, %h
+    next %y.2, %s.7 while %more
+  }
+  return %s.3
+}
+"""
+
+// The same where the question hangs on memory, which a turn writes.
+const by_memory: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %k = wrap u32, %first
+  %n = wrap u32, %until
+  %i.3, %s.3 = loop bound 4096 ends carry(%i: u32 = %zero, %s: u32 = %k) -> (u32, u32) {
+    %f = load u32, %b + 0
+    %t = lt %f, %k
+    %s.2 = if %t -> (u32) {
+      %d = add.wrap %s, %i
+      yield %d
+    } else {
+      %e = xor %s, %i
+      store %e, %b + 0
+      yield %e
+    }
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2, %s.2 while %more
+  }
+  return %s.3
+}
+"""
+
+// The sum of `%until` numbers, each of them doubled where `%first` is 0: none for a length of 0.
+const doubled: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %none = const u64 0
+  %one = const u64 1
+  %zero = const u32 0
+  %by = const u32 1
+  %t = eq %first, %none
+  %some = lt %none, %until
+  %r = if %some -> (u32) {
+    %i.3, %s.3 = loop bound 4096 ends carry(%i: u64 = %none, %s: u32 = %zero) -> (u64, u32) {
+      %p = index %a, %i, 4
+      %v = load u32, %p + 0
+      %d = shl.wrap %v, %by
+      %e = select %t, %d, %v
+      %s.2 = add.wrap %s, %e
+      %i.2 = add %i, %one
+      %more = lt %i.2, %until
+      next %i.2, %s.2 while %more
+    }
+    yield %s.3
+  } else {
+    yield %zero
+  }
+  return %r
+}
+"""
+
+// A branch and a choice by one question in each turn, with a load in each way of the branch, and a row written.
+const picked: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u64) effect sim {
+  %none = const u64 0
+  %one = const u64 1
+  %near = const u8 1
+  %far = const u8 2
+  %to = offset %b + 1024
+  %t = eq %first, %none
+  %some = lt %none, %until
+  if %some {
+    %i.3 = loop bound 4096 ends carry(%i: u64 = %none) -> (u64) {
+      %p = index %a, %i, 1
+      %v = load u8, %p + 0
+      %q = index %b, %i, 1
+      %x = if %t -> (u8) {
+        %w = load u8, %q + 0
+        %g = max %v, %w
+        yield %g
+      } else {
+        %y = load u8, %q + 0
+        %l = min %v, %y
+        yield %l
+      }
+      %k = select %t, %near, %far
+      %z = add.wrap %x, %k
+      %o = index %to, %i, 1
+      store %z, %o + 0
+      %i.2 = add %i, %one
+      %more = lt %i.2, %until
+      next %i.2 while %more
+    }
+    yield
+  }
+  return %until
+}
+"""
+
+example {
+  left_of(either, false) == (2, 0, 1)
+  left_of(by_the_turn, false) == (1, 1, 0)
+  left_of(by_memory, false) == (1, 1, 0)
+  left_of(doubled, false) == (2, 0, 1)
+  left_of(picked, false) == (2, 0, 1)
+  left_of(grid, true) == (2, 0, 1)
+  left_of(counted_rows, true) == (2, 1, 0)
+}
+
+property(first: u64 in 0..6, until: u64 in 0..40) {
+  for source in stack([either, by_the_turn, by_memory]) { tries(source, false, false, false, first, until) }
+  for source in stack([grid, counted_rows]) { tries(source, true, false, false, first, until) }
+}
+
+// The loop as it was does the turns that the blocks of each copy leave, and reads its own values, not the other copy's:
+// for lengths around one block of 8 and of 32 lanes, and both answers.
+property(first: u64 in 0..=1, masks: bool, nth: u32 in 0..10, is_picked: bool) {
+  let lengths = stack([0u64, 1, 7, 8, 9, 31, 32, 33, 64, 65])
+  let until = lengths[nth]
+  let source = if is_picked then picked else doubled
+  tries(source, false, false, false, first, until)
+  tries(source, false, true, masks, first, until)
+}

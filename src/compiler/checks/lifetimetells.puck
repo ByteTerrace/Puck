@@ -21,7 +21,7 @@ positional fn called(types: &Types.Table, m: &Modules.Module, at: u32) -> [u8] {
 
 positional fn parameter(types: &Types.Table, m: &Modules.Module, at: u32, nth: u32) -> [u8] {
   let f = m.functions.get(at) else { return "" }
-  let one = m.params.get(sat(i64(f.params.at) + nth)) else { return "" }
+  let one = m.params.get((i64(f.params.at) + nth)) else { return "" }
   return types.run(one.name)
 }
 
@@ -39,19 +39,16 @@ positional fn escaped(
   if one.why == .kept {
     let name = called(&types, &m, one.callee)
     let param = parameter(&types, &m, one.callee, one.param)
-    let say = if one.has_into and one.is_shown
-        then "`{a}` may store a local buffer view from `{b}` through `{c}`"
+    // Memory that the callee took itself has no name for whoever calls it.
+    let say = if param == "" and one.has_into then "`{a}` may store memory over a local buffer through `{c}`"
+        else if param == "" then "`{a}` may store memory over a local buffer in memory it allocates"
+        else if one.has_into and one.is_shown then "`{a}` may store a local buffer view from `{b}` through `{c}`"
         else if one.has_into then "`{a}` may store `{b}`, a view of a local buffer, through `{c}`"
-        else if one.is_shown
-        then "`{a}` may store a local buffer view from `{b}` in memory it allocates"
+        else if one.is_shown then "`{a}` may store a local buffer view from `{b}` in memory it allocates"
         else "`{a}` may store `{b}`, a view of a local buffer, in memory it allocates"
     book.c = if one.has_into then parameter(&types, &m, one.callee, one.into) else ""
     book.tell(.E011, at.start, at.end, say, name, param)
-    book.more(
-      0,
-      0,
-      "\nnote: The buffer expires on return.\nhelp: Use a buffer that outlives the stored view.",
-    )
+    book.more(0, 0, "\nnote: The buffer expires on return.\nhelp: Use a buffer that outlives the stored view.")
     book.more(at.start, at.end, "\nplaceholder: ")
     return
   }
@@ -60,8 +57,7 @@ positional fn escaped(
     .E011,
     at.start,
     at.end,
-    if is_given then "The result may contain a view of a local buffer"
-        else "This view may outlive its local buffer",
+    if is_given then "The result may contain a view of a local buffer" else "This view may outlive its local buffer",
     "",
     "",
   )
@@ -151,11 +147,7 @@ export positional fn tell(
       if is_inside then called(&types, &m, one.callee) else name,
       if is_inside then parameter(&types, &m, one.callee, one.param) else "",
     )
-    book.more(
-      0,
-      0,
-      "\nhelp: Copy the elements you need before releasing the memory.",
-    )
+    book.more(0, 0, "\nhelp: Copy the elements you need before releasing the memory.")
     book.more(end.start, end.end, "\nplace: The memory becomes unavailable here")
   }
 }

@@ -1,0 +1,14 @@
+module Answers
+
+module Values
+
+export enum Result { there(T) gone } where T in zeroed
+
+module Uses
+fn get(answer: Values.Result(u32), fallback: u32) -> u32 {
+  return match answer {
+    there(n) { n }
+    gone { 0 }
+  }
+}
+example { get(answer = .there(7), fallback = 5) == 7 }

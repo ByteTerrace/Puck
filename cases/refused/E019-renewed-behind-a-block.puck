@@ -1,0 +1,124 @@
+// What a block finds in a member is what lies there while it runs, whatever the function writes there behind it, and what
+// it leaves there is what the function finds, whatever that wrote there before.
+module RenewedBehindABlock
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn put(d: &Desk, a: &Arenas.Arena) { d.taken = some(a = &a) }
+
+// The function gives back what lay there, and sets it anew behind the block or empties it.
+fn renewed(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  a.reset(0)
+  do()
+  d.taken = alloc([u32; 2], &a.source) else []
+}
+fn emptied(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  a.reset(0)
+  do()
+  d.taken = []
+}
+fn hands_on(d: &Desk, a: &Arenas.Arena, do: fn()) { renewed(d = &d, a = &a, do = do) }
+fn found_over(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  put(d = &d, a = &a)
+  renewed(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
+  return got
+}
+fn found_before_it_is_empty(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  put(d = &d, a = &a)
+  emptied(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
+  return got
+}
+fn by_way_of_another(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  put(d = &d, a = &a)
+  hands_on(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
+  return got
+}
+
+// The function puts its own there ahead of the block, ends that, and sets it anew behind it.
+fn its_own(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  put(d = &d, a = &a)
+  a.reset(0)
+  do()
+  put(d = &d, a = &a)
+}
+fn found_its_own(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  its_own(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
+  return got
+}
+
+// The block ends what lies there itself.
+fn puts_behind(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  do()
+  put(d = &d, a = &a)
+}
+fn ended_in_the_block(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  put(d = &d, a = &a)
+  puts_behind(d = &d, a = &a, do = () {
+    a.reset(0)
+    got = d.taken[0] else 0  // says E019
+  })
+  return got
+}
+
+// The function puts something there ahead of the block, and that leaves something of its own there which is over.
+fn with_desk(d: &Desk, a: &Arenas.Arena, do: fn()) -> u32 {
+  d.taken = alloc([u32; 2], &a.source) else []
+  do()
+  return d.taken[0] else 0
+}
+fn given_back_by_its_taker(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  return with_desk(d = &d, a = &b, do = () {  // says E019
+    put(d = &d, a = &a)
+    a.reset(0)
+  })
+}
+
+// What the function gives it looked up before it set the member anew.
+fn takes_out(d: &Desk, a: &Arenas.Arena, do: fn()) -> [u32] {
+  do()
+  let v = d.taken
+  put(d = &d, a = &a)
+  return v
+}
+fn given_what_was_left(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  let v = takes_out(d = &d, a = &b, do = () {
+    put(d = &d, a = &a)
+    a.reset(0)
+  })
+  return v[0] else 0  // says E019
+}
+
+// Set anew between two runs: the first one finds what is over.
+fn between_two(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  put(d = &d, a = &a)
+  a.reset(0)
+  do()
+  put(d = &d, a = &a)
+  do()
+}
+fn found_by_the_first(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  between_two(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
+  return got
+}
+
+// It lay there before the call and was over by then. The function sets the member only behind the first run.
+fn first_and_then(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  do()
+  put(d = &d, a = &a)
+  do()
+}
+fn over_before_the_call(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  put(d = &d, a = &a)
+  a.reset(0)
+  first_and_then(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
+  return got
+}

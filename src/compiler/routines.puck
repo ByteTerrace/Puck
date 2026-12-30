@@ -7,7 +7,7 @@
 module Routines
 import Arenas
 import Assembly
-import Emitter
+import Handmade
 import Memory
 
 // The product of rsi:rdi and rcx:rdx, or the most that 128 bits hold. It is too large if both high words count, if what
@@ -399,23 +399,23 @@ const names: [[u8]] = [
 export fn is_one(name: [u8]) -> bool { return length(name) > 5 and name[0..5] == "wide " }
 
 /// Makes the code of the routine [name]. [called] is the symbol of the one that it calls ([called_by]).
-export fn make(name: [u8], called: u32, made: &Emitter.Made, from: &Memory.Source) {
+export fn make(name: [u8], called: u32, made: &Handmade.Code, from: &Memory.Source) {
   let k = stack(Assembly.Labels)
-  let e = stack(Emitter.Walk)
+  let e = stack(Handmade.Walk)
   let lanes_given: u32 = if name == "wide direction2" then 2
       else if name == "wide direction3" then 3
       else if name == "wide direction4" then 4
       else 0
   let calls = length(called_by(name = name)) != 0
   let framed = calls or lanes_given != 0
-  made.code.fault = .room
-  let fits = e.w.notes.supply.run(from = &from, work = () {
-    e.begin(framed, if calls then rbx else if framed then rbx | upper else 0, if calls then 8 else 0)
+  made.fault = .room
+  let fits = e.notes.supply.run(from = &from, work = () {
+    Handmade.begin(&e, framed, if calls then rbx else if framed then rbx | upper else 0, if calls then 8 else 0)
     if name == "wide divide" {
       for t in divide {
-        if (t[0..4] else "") == "div " { e.w.notes.mark(.width, long_quotient) }
+        if (t[0..4] else "") == "div " { e.notes.mark(.width, long_quotient) }
         // Who divides by a number of one word seldom has a quotient of two.
-        if t == "more:" { e.w.notes.mark(.seldom, 0) }
+        if t == "more:" { e.notes.mark(.seldom, 0) }
         put(&k, &e, t, 0)
       }
     }
@@ -426,18 +426,18 @@ export fn make(name: [u8], called: u32, made: &Emitter.Made, from: &Memory.Sourc
     if calls {
       let floats = name == "wide float32_i128"
       if floats { for t in float_size { put(&k, &e, t, 0) } } else { for t in signed_sizes { put(&k, &e, t, 0) } }
-      e.w.notes.call(called)
+      e.notes.call(called)
       if floats { for t in float_sign { put(&k, &e, t, 0) } } else { for t in signed_end { put(&k, &e, t, 0) } }
-      e.leave()
+      Handmade.leave(&e)
     }
     if lanes_given != 0 { direct(&k, &e, lanes_given) }
-    e.end(&made, &from)
+    Handmade.end(&e, &made, &from)
   })
-  if not fits { made.code.fault = .room }
+  if not fits { made.fault = .room }
 }
 
 // Writes the direction of so many lanes.
-positional fn direct(k: &Assembly.Labels, e: &Emitter.Walk, count: u32) {
+positional fn direct(k: &Assembly.Labels, e: &Handmade.Walk, count: u32) {
   put(&k, &e, "xor r12d, r12d", 0)
   put(&k, &e, "xor r13d, r13d", 0)
   for l in 0..count { for t in add_square { put(&k, &e, t, lanes[l] else 0) } }
@@ -448,13 +448,13 @@ positional fn direct(k: &Assembly.Labels, e: &Emitter.Walk, count: u32) {
     let own = stack(Assembly.Labels)
     for t in one_lane { put(&own, &e, t, lane) }
     put(&own, &e, "jae apart", 0)
-    e.w.notes.mark(.seldom, 0)
+    e.notes.mark(.seldom, 0)
     for t in near_middle { put(&own, &e, t, lane) }
     put(&own, &e, "apart:", 0)
     for t in give_sign { put(&own, &e, t, lane) }
   }
   put(&k, &e, "done:", 0)
-  e.leave()
+  Handmade.leave(&e)
   if count == 4 {
     // Only the squares of four times the least number add up to 2^128. Each lane of the direction is -1/2 then.
     put(&k, &e, "over:", 0)
@@ -464,19 +464,17 @@ positional fn direct(k: &Assembly.Labels, e: &Emitter.Walk, count: u32) {
 }
 
 // Writes one line, or has the code say that it is wrong.
-positional fn put(k: &Assembly.Labels, e: &Emitter.Walk, text: [u8], lane: u8) {
-  if not k.write(&e.w.notes, text, lane) { e.w.short = 1 }
+positional fn put(k: &Assembly.Labels, e: &Handmade.Walk, text: [u8], lane: u8) {
+  if not k.write(&e.notes, text, lane) { e.short = true }
 }
 
 fn is_whole(name: [u8]) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 262144]))
-  let made = stack(Emitter.Made)
+  let made = stack(Handmade.Code)
   make(name = name, called = 0, made = &made, from = &arena.source)
-  return made.code.fault == .none and made.code.step == 0
+  return made.fault == .none and made.step == 0
 }
 
-example {
-  // Every line is an instruction, and every jump leads somewhere.
-  all(for name in names { is_whole(name = name) })
-}
+// Every line is an instruction, and every jump leads somewhere.
+property(nth: u32 in 0..length(names)) { is_whole(name = names[nth]) }

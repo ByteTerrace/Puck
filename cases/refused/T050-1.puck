@@ -4,20 +4,69 @@ enum Kind { wide long }
 struct Path { rate: u32 in 1.. per: u32 }
 fn cycle(path: Path) -> u64 {
   let rate = path.rate
-  let takes = wrap(path.per * 1000000000 + rate / 2) / rate  // says T050 suggestion "`wrap` works in `u32`" "becomes `u64`" "above `u32` are lost" "if `u32` is meant"
+  let takes = wrap(path.per * 1000000000 + rate / 2) / rate  // says T050 suggestion "`wrap` runs in `u32` before conversion to `u64`" "above `u32` are lost"
   return takes
 }
-fn longer(a: u32, b: u32, most: u64) -> bool { return wrap(a * b) > most }  // says T050 suggestion "`wrap(u64(a) * b)`" "`u64(wrap(a * b))`"
+fn longer(a: u32, b: u32, most: u64) -> bool { return wrap(a * b) > most }  // says T050 suggestion "`wrap` runs in `u32` before conversion to `u64`" "`u64(wrap(a * b))`"
 fn larger(a: u32, b: u32, least: u64) -> u64 { return max(least, wrap(a + b)) }  // says T050 suggestion
 fn chosen(a: u32, b: u32) -> u64 { return if a > 9 then wrap(a * b) else 9 }  // says T050 suggestion
 fn sum(a: u32, b: u32, c: u64) -> u64 { return wrap(wrap(a * b) / 2 + c) }  // says T050 suggestion
-fn stopped(a: u32, b: u32) -> u64 { return sat(a * b) }  // says T050 suggestion "`sat` works in `u32`" "stops at the ends of `u32`, not at those of `u64`"
-fn left(a: u32, b: u32) -> i64 { return sat(a - b) }  // says T050 suggestion "`sat(i64(a) - b)`"
-fn without(flags: u64, one: u32) -> u64 { return flags & ~one }  // says T050 suggestion "`~` works in `u32`" "above `u32` stay 0" "`~u64(one)`"
+fn stopped(a: u32, b: u32) -> u64 { return sat(a * b) }  // says T050 suggestion "`sat` runs in `u32` before conversion to `u64`"
+fn left(a: u32, b: u32) -> i64 { return sat(a - b) }  // says T050 suggestion "`sat` runs in `u32` before conversion to `i64`"
+fn without(flags: u64, one: u32) -> u64 { return flags & ~one }  // says T050 suggestion "`~` runs in `u32` before conversion to `u64`" "above `u32` stay 0" "`~u64(one)`"
 fn found(a: u32, b: u32, v: [u32]) -> u64 { let x = v[a] else wrap(a * b) return x }  // says T050 suggestion
 fn told(k: Kind, a: u32, b: u32) -> u64 { let x = match k { wide { wrap(a * b) } long { 3 } } return x }  // says T050 suggestion
 fn signs(a: i32, b: i32) -> i64 { return wrap(a * b) & b }  // says T050 suggestion
-fn high(a: u32, by: u32 in 0..32) -> u64 { return a << by }  // says T050 suggestion "`<<` works in `u32`" "`u64(a) << by`"
-fn signed(a: i32, b: i32) -> i64 { let p = wrap(a * b) let half = p / 2 return half }  // says T050 suggestion "`wrap(i64(a) * b)`"
+fn high(a: u32, by: u32 in 0..32) -> u64 { return a << by }  // says T050 suggestion "`<<` runs in `u32` before conversion to `u64`" "`u64(a) << by`"
+fn signed(a: i32, b: i32) -> i64 { let p = wrap(a * b) let half = p / 2 return half }  // says T050 suggestion "`wrap` runs in `i32` before conversion to `i64`"
 fn turned(a: i32) -> i64 { return sat(-a) }  // says T050 suggestion
 fn far(a: i32) -> i64 { return sat(abs(a)) }  // says T050 suggestion
+
+/// A name with a written type says the width for whoever reads the value by it, and for nobody else: not for a name
+/// without one that has the same value, nor for the same operation written once more. One operation that is written
+/// twice is worked out once, and is told where it is written first.
+module UntypedNames
+
+fn widened_after(p: u32, q: u32) -> u64 {
+  let k = p << 3  // says T050 suggestion "`<<` runs in `u32` before conversion to `u64`"
+  let v: u32 = k
+  return u64(q) * k + v
+}
+
+fn handed_on(p: u32, q: u32) -> u64 {
+  let k = p << 3  // says T050 suggestion
+  let j = k
+  let v: u32 = j
+  return u64(q) * j + v
+}
+
+fn widened_behind(p: u32, q: u32) -> u64 {
+  let k = p << 3  // says T050 suggestion
+  let v: u32 = k
+  let j = k
+  return u64(q) * j + v
+}
+
+fn set_later(p: u32, q: u32) -> u64 {
+  var v: u32 = 0
+  let k = p << 3  // says T050 suggestion
+  v = k
+  return u64(q) * k + v
+}
+
+fn once_more(p: u32, q: u32) -> u64 {
+  let v: u32 = p << 3  // says T050 suggestion
+  let k = p << 3
+  return u64(q) * k + v
+}
+
+fn written_out(p: u32, q: u32) -> u64 {
+  let v: u32 = p << 3  // says T050 suggestion
+  return u64(q) * (p << 3) + v
+}
+
+fn set_without_a_type(p: u32, q: u32) -> u64 {
+  var k = p
+  k = p << 3  // says T050 suggestion
+  return u64(q) * k
+}

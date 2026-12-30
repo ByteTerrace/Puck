@@ -1,0 +1,17 @@
+// `both` calls itself as a tail call, so it is a loop behind a small function that the others call. That one declares
+// nothing, and its calls are none of the two that the `bound` allows.
+module DepthBehindALoop
+fn one(n: u32 in 0..=9) -> u64 depth 2 bound 2 {
+  if n == 0 { return 1 }
+  let x = both(n = n - 1) else 1000
+  return wrap(x + 1)
+}
+
+fn both(n: u32 in 0..=9) -> u64 depth 2 bound 2 {
+  if n == 0 { return 1 }
+  let x = one(n = n - 1) else 1000
+  if x > 5000 { return x }
+  return both(n = n - 1) else 7
+}
+
+example { one(n = 9) == 8 }

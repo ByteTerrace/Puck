@@ -1,0 +1,83 @@
+/// A function returns ahead of its runs in one way, and in the other one it writes over the member that its block
+/// reads, between the runs. What the last run gives or leaves is then nothing that was given back. The other side is
+/// `cases/refused/E019-stored-behind-an-early-return.puck` and `cases/refused/E019-put-back-by-the-last-run.puck`.
+module StoredBehindAnEarlyReturn
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+
+fn stores(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+// The first run empties the member, so no run gives what lay there.
+fn emptied_by_the_block(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a, n = 3)
+  let r = stores(a = &a, d = &d, p = p, do = () {
+    d.taken = []
+    d.taken
+  })
+  return r[0] else 1
+}
+fn given_from_another(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a, n = 3)
+  let r = stores(a = &a, d = &d, p = p, do = () { some(a = &b, n = 4) })
+  return r[0] else 1
+}
+
+fn empties_ahead(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = []
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn emptied_ahead(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a, n = 3)
+  let r = empties_ahead(a = &a, d = &d, p = p, do = () { d.taken })
+  return r[0] else 1
+}
+
+// The last run puts back what it finds there, and that is no more what the first one found.
+fn empties_between(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  if p { return }
+  do()
+  d.taken = []
+  do()
+  a.reset(0)
+}
+fn put_back_when_it_is_empty(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a, n = 3)
+  empties_between(a = &a, d = &d, p = p, do = () {
+    let had = d.taken
+    d.taken = had
+  })
+  return d.taken[0] else 1
+}
+
+example {
+  let memory = stack([u8; 256])
+  let more = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(memory)
+  b.over(more)
+  let d = stack(Desk)
+  emptied_by_the_block(a = &a, d = &d, p = false) == 1
+  emptied_by_the_block(a = &a, d = &d, p = true) == 1
+  given_from_another(a = &a, b = &b, d = &d, p = false) == 4
+  given_from_another(a = &a, b = &b, d = &d, p = true) == 1
+  emptied_ahead(a = &a, d = &d, p = false) == 1
+  emptied_ahead(a = &a, d = &d, p = true) == 1
+  put_back_when_it_is_empty(a = &a, d = &d, p = false) == 1
+  put_back_when_it_is_empty(a = &a, d = &d, p = true) == 3
+}

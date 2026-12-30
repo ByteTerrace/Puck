@@ -1,0 +1,44 @@
+/// A function that says `false` where it has no room, and else writes and says `true`, taken into a caller that asks:
+/// each way of its own branch knows the answer, so the caller jumps from there and no register holds it. A step that
+/// reads no memory and cannot fault can stand between the call and the question.
+// puckc check prints "All checks passed"
+// puckc check --passes prints "All checks passed"
+// puckc ask Echoes.asked --code lacks "setb"
+// The room is compared once: what asks the answer does not compare it again.
+// puckc ask Echoes.asked --code prints 1 time "cmp "
+// puckc ask Echoes.asked_later --code lacks "setb"
+module Echoes
+
+struct Bag { items: [u32; 8] held: u32 }
+
+fn put(to: &Bag, x: u32) -> bool {
+  let at = to.held
+  if at >= 8 { return false }
+  to.held = at + 1
+  to.items[at] = x
+  return true
+}
+
+export fn asked(to: &Bag, x: u32) -> u32 {
+  if not put(to = &to, x = x) { return 0 }
+  return 1
+}
+
+export fn asked_later(to: &Bag, x: u32) -> u32 {
+  let had = to.held
+  let made = put(to = &to, x = x)
+  let least = max(had, 1)
+  if not made { return 0 }
+  return least
+}
+
+property(x: u32, held: u32 in 0..=9) {
+  let one = stack(Bag)
+  one.held = held
+  let other = stack(Bag)
+  other.held = held
+  asked(to = &one, x = x) == (if held < 8 then 1 else 0)
+      and asked_later(to = &other, x = x) == (if held < 8 then max(held, 1) else 0)
+      and one.held == (if held < 8 then held + 1 else held)
+      and other.held == one.held
+}

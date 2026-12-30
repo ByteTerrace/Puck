@@ -6,7 +6,6 @@ import Identities
 import Json
 import Lists
 import Shell
-import Supplies
 import Texts
 import Valued
 import Xxh128
@@ -17,10 +16,6 @@ export const fingerprint_bytes: u64 = Xxh128.digest_bytes
 // How many lines of one array or population the terminal shows.
 const most_lines: u32 = 16
 
-/// The text of what is said, for a file, and on the terminal, where it is said too if asked, no more than some lines of
-/// each array.
-export struct Told { room: Supplies.Supply text: Lists.List(u8) }
-
 /// A layout of a plan: its name, which is its digest, and its bytes.
 export struct Layout { name: [u8] text: [u8] }
 
@@ -28,7 +23,9 @@ export struct Layout { name: [u8] text: [u8] }
 export positional fn arena_of(bytes: [u8]) -> [u8] { return bytes[Identities.snapshot_head_bytes..] else "" }
 
 /// Says what the arena [arena] of a world with the plan [plan] holds, a line for each value: all in [to], and on the
-/// terminal the beginning of each array if [shows]. Returns whether something was left out there.
+/// terminal the beginning of each array if [shows].
+///
+/// A block that cannot be written is told with the name of its module.
 export positional fn say(
   m: &Shell.Shell,
   plan: &Blueprints.Plan,
@@ -36,29 +33,44 @@ export positional fn say(
   arena: [u8],
   to: &Lists.List(u8),
   shows: bool,
-) -> bool {
+) -> Put {
   let blocks = plan.blocks
-  var hides = false
+  var put = Put()
   for one in blocks {
     if one.key == "" { continue }
-    let at = first_position(for it in layouts where it.name == one.layout) else { continue }
+    let at = first_position(for it in layouts where it.name == one.layout) else {
+      unsaid(&m, one.key, "its plan has no layout for it")
+      put.whole = false
+      continue
+    }
     let text = (layouts[at]).text
-    let block = arena[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
-    if say_block(&m, one.key, text, block, &to, shows) { hides = true }
+    let block = arena[one.offset..(u64(one.offset) + one.bytes)] else {
+      unsaid(&m, one.key, "the save ends before it does")
+      put.whole = false
+      continue
+    }
+    let held = stack(Valued.Held)
+    if not Valued.open(&m.room, text, block, &held) {
+      unsaid(&m, one.key, "its layout cannot be read")
+      put.whole = false
+      continue
+    }
+    if say_block(&m, one.key, held, &to, shows) { put.hides = true }
   }
-  return hides
+  return put
 }
 
-positional fn say_block(
-  m: &Shell.Shell,
-  name: [u8],
-  text: [u8],
-  block: [u8],
-  to: &Lists.List(u8),
-  shows: bool,
-) -> bool {
-  let held = stack(Valued.Held)
-  if not Valued.open(&m.room, text, block, &held) { return false }
+/// What [say] did.
+export struct Put {
+  hides: bool = false  /// whether something was left out on the terminal
+  whole: bool = true   /// whether every block was written
+}
+
+positional fn unsaid(m: &Shell.Shell, name: [u8], why: [u8]) {
+  Shell.warn(m.room.joined(["puckc: the state of `", name, "` could not be written: ", why, "\n"]))
+}
+
+positional fn say_block(m: &Shell.Shell, name: [u8], held: Valued.Held, to: &Lists.List(u8), shows: bool) -> bool {
   let value = stack(Lists.List(u8))
   Valued.write(&m.room, held, Valued.root(held), 0, &value)
   let before = to.count
@@ -84,9 +96,9 @@ positional fn show(m: &Shell.Shell, text: [u8]) -> bool {
       lines = 0
       left_out = 0
     }
-    sat(lines += 1)
+    lines += 1
     if about.is_many and lines > most_lines {
-      sat(left_out += 1)
+      left_out += 1
       hides = true
       continue
     }

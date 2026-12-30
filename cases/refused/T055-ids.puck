@@ -1,0 +1,28 @@
+// Only the declaring module and those it names behind `with` make an id from a number.
+module Owner
+export id Value: u32
+
+module Makes
+import Owner
+fn f() -> Owner.Value? { return Owner.Value.named(number = 1) }  // says T055 "Only `Owner` and the modules it names"
+
+module Builds
+import Owner
+fn f() -> Owner.Value { return Owner.Value(number = 1) }  // says T055 "Only `Owner` and the modules it names"
+
+module Open
+import Owner
+fn made(number: u32) -> I? where I in id { return I.named(number = number) }
+fn f() -> Owner.Value? { return made(number = 1) }  // says T055 "`Value` does not name `Open`"
+
+module Through
+import Owner
+fn made(number: u32) -> I? where I in id { return I.named(number = number) }
+fn again(number: u32) -> I? where I in id { return made(number = number) }
+fn f() -> Owner.Value? { return again(number = 1) }  // says T055 "`Value` does not name `Through`"
+
+// Reading the number and making an id in one function is making one.
+module Both
+import Owner
+fn again(one: I) -> I? where I in id { return I.named(number = one.number) }
+fn f(a: Owner.Value) -> Owner.Value? { return again(one = a) }  // says T055 "`Value` does not name `Both`"

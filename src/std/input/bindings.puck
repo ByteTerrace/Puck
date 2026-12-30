@@ -764,13 +764,13 @@ fn read_line(binds: &[Bind], line: [u8], names: [[u8]]) -> bool {
 }
 
 fn number_of(names: [[u8]], name: [u8]) -> u8 in 0..most? {
-  for i in 0..min(length(names), most) { if Views.equal(a = names[i], b = name) { return i } }
+  for i in 0..min(length(names), most) { if Views.equals(a = names[i], b = name) { return i } }
   return none
 }
 
 fn count_free(binds: [Bind], command: u32) -> u64 {
   var count: u64 = 0
-  for it in binds { if it.control == 0 or it.command == command { count = sat(count + 1) } }
+  for it in binds { if it.control == 0 or it.command == command { count = (count + 1) } }
   return count
 }
 
@@ -779,7 +779,7 @@ fn read_bind(text: [u8], command: u8 in 0..most) -> Bind? {
   let words = stack(Texts.Cursor(rest = text))
   var word = next_word(words = &words)
   for k in 1u8..5 {
-    if not Views.equal(a = word, b = hows[k]) { continue }
+    if not Views.equals(a = word, b = hows[k]) { continue }
     bind.how = How(k)
     word = next_word(words = &words)
     if let after = Texts.parse_u64(text = word) {
@@ -828,7 +828,7 @@ fn read_bind(text: [u8], command: u8 in 0..most) -> Bind? {
 }
 
 fn toward_of(word: [u8]) -> Toward? {
-  for k in 1u8..5 { if Views.equal(a = word, b = towards[k]) { return Toward(k) } }
+  for k in 1u8..5 { if Views.equals(a = word, b = towards[k]) { return Toward(k) } }
   return none
 }
 

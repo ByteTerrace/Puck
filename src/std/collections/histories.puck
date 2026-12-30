@@ -1,22 +1,24 @@
 /// The last entries of a log that a world keeps in its state, to be asked what led up to a moment.
 ///
 ///     state { recent: Histories.History(Summary, 256) }
-///     tick { recent.add(tick = age, entry = Summary(energy = energy, contacts = met)) }
+///     tick { recent.add(step = age, entry = Summary(energy = energy, contacts = met)) }
 ///
-///     let before = recent.at_tick(when) else { ... that went out, or never was ... }
+///     let before = recent.at_step(when) else { ... that went out, or never was ... }
 ///
-/// Each entry has the number of a tick, and [add] puts it behind the others. When all places are taken the oldest entry
-/// goes. Entries never move, so an [add] changes one place of the state and costs the same however many there are.
+/// Each entry has the number of a step: a `u32` counter of the caller's choosing that never goes back from one [add] to
+/// the next, such as the tick of a world. [add] puts the entry behind the others. When all places are taken the oldest
+/// entry goes. Entries never move, so an [add] changes one place of the state and costs the same however many there
+/// are.
 ///
 /// Keep `T` small and `N` as short as the question needs. The node hashes and copies the state after each tick, so a
 /// long history of large entries costs also in a tick that adds nothing.
 ///
-/// A module that watches others keeps the history itself, and judges a tick by its own copy of the one before. A watch
+/// A module that watches others keeps the history itself, and judges a step by its own copy of the one before. A watch
 /// that asks the watched what was finds nothing wrong with it.
 ///
 /// It lies in state as a whole, without a view, so it is saved, replayed and hashed as other state is. Outside of
-/// worlds, where the storage can be a view, [Rings] has `push_latest`. What waits to be done is a queue, as in
-/// [Queues].
+/// worlds, where the storage can be a view, [Rings] has [Rings.push_or_overwrite]. What waits to be done is a queue, as
+/// in [Queues].
 ///
 /// A shader finds the entry that is `back` places before the newest at `entries[(next + N - 1 - back) % N]`, while
 /// `back` is below [History.count].
@@ -25,7 +27,7 @@
 /// Only an entry that had to go for one of them does not return.
 module Histories
 
-/// The largest number of entries. With one a tick these are more than a minute at 60 ticks a second.
+/// The largest number of entries. A world that adds one a tick keeps more than a minute at 60 ticks a second.
 export const most: u32 = 4096
 
 struct Order { unit: u32 = 7 weight: u32 in 3..=9 = 5 }
@@ -38,142 +40,219 @@ export struct History {
   next: u32 in 0..N = 0
   /// How many entries went, as others needed their places. It stays at 2^32 - 1 once it is there.
   gone: u32 = 0
-  /// The tick of the entry in each place.
-  ticks: [u32; N]
+  /// The step of the entry in each place.
+  steps: [u32; N]
   /// The entries. Places that are not used equal [empty].
   entries: [T; N]
   /// The initial value of a place. Leave it unchanged. Generic code cannot construct the default of an arbitrary `T`.
   empty: T
 } where T in any, N in 1..=most
 
-/// Puts [entry] of the tick [tick] behind the others, in the place of the oldest if all are taken.
-export fn add(to: &History(T, N), tick: u32, entry: T) where T in any, N in 1..=most {
+/// Puts [entry] with the number [step] behind the others, in the place of the oldest if all are taken.
+export fn add(to: &History(T, N), step: u32, entry: T) where T in any, N in 1..=most {
   let at = to.next
-  to.ticks[at] = tick
+  to.steps[at] = step
   to.entries[at] = entry
   to.next = (at + 1) % N
   if to.count < N { to.count += 1 } else { sat(to.gone += 1) }
 }
 
-// A world writes one entry a tick into a full history.
-workload(tick: u32) {
+// A world writes one entry a step into a full history.
+workload(step: u32) {
   let h = stack(History(u32, 256))
   h.count = 256
-  h.add(tick = tick, entry = tick)
+  h.add(step = step, entry = step)
 }
 
 // The place of the entry that is [back] places before the newest.
-fn place(of: &History(T, N), back: u32) -> u32 in 0..N? where T in any, N in 1..=most {
+fn place(of: History(T, N), back: u32) -> u32 in 0..N? where T in any, N in 1..=most {
   if back >= of.count { return none }
   let at = (u64(of.next) + N - 1 - back) % N else { return none }
   return at
 }
 
 /// Returns the entry that is [back] places before the newest, which has 0, or `none` if there are fewer.
-export fn last(of: &History(T, N), back: u32) -> T? where T in any, N in 1..=most {
+export fn last(of: History(T, N), back: u32) -> T? where T in any, N in 1..=most {
   let at = of.place(back) else { return none }
   return of.entries[at]
 }
 
-/// Returns the tick of the entry that is [back] places before the newest, or `none` if there are fewer.
-export fn tick_of(of: &History(T, N), back: u32) -> u32? where T in any, N in 1..=most {
+/// Returns the step of the entry that is [back] places before the newest, or `none` if there are fewer.
+export fn step_of(of: History(T, N), back: u32) -> u32? where T in any, N in 1..=most {
   let at = of.place(back) else { return none }
-  return of.ticks[at]
+  return of.steps[at]
 }
 
-/// Returns how many places before the newest the last entry of the tick [tick] is. If that tick has none, it is that of
-/// the nearest tick before it, which [tick_of] tells apart. Returns `none` if there never was one, and if it went.
+/// Returns how many places before the newest the last entry of [step] or else of the nearest step before it is, and
+/// `none` if there never was such an entry or it went. [step_of] tells the two apart.
 ///
-/// With an entry for each tick this is one look, and else a binary search. It counts on ticks that never go back. If
-/// they do, it finds some entry that is not past [tick], and it may miss one. Call [drop_from] first where time runs
+/// With an entry for each step this is one look, and else a binary search. It counts on steps that never go back. If
+/// they do, it finds some entry that is not past [step], and it may miss one. Call [drop_from] first where time runs
 /// backwards.
-export fn back_of(of: &History(T, N), tick: u32) -> u32? where T in any, N in 1..=most {
-  let newest = of.tick_of(0) else { return none }
-  if newest <= tick { return 0 }
-  let guess = newest - tick
-  // Several entries can have the same tick, and the last of them counts.
-  if let there = of.tick_of(guess) {
-    if there == tick {
-      let behind = of.tick_of(guess - 1) else { return none }
-      if behind > tick { return guess }
-    }
+export fn back_of(of: History(T, N), step: u32) -> u32? where T in any, N in 1..=most where result < N {
+  let newest = of.step_of(0) else { return none }
+  if newest <= step { return 0 }
+  let guess = newest - step
+  // Several entries can have the same step, and the last of them counts.
+  if guess < of.count and of.step_of(guess) == step {
+    let behind = of.step_of(guess - 1) else { return none }
+    if behind > step { return guess }
   }
-  // All before `from` are past the tick, and none from `to` on is.
-  var from: u32 in 0..=most = 0
+  // All before `from` are past [step], and none from `to` on is. The newest is past it, as seen above. Each turn at
+  // least halves the at most `N - 1` places between the two, so as many turns as `N - 1` has bits close them.
+  let between: u32 = N - 1
+  let halvings = bits(u32) - lzcnt(between)
+  var from: u32 in 0..=most = 1
   var to: u32 in 0..=most = of.count
-  while from < to bound 13 {
+  for _ in 0..halvings {
+    if from >= to { break }
     let middle = (from + to) / 2
-    let there = of.tick_of(middle) else { return none }
-    if there <= tick { to = middle } else { from = middle + 1 }
+    let there = of.step_of(middle) else { return none }
+    if there <= step { to = middle } else { from = middle + 1 }
   }
   if from >= of.count { return none }
   return from
 }
 
-/// Returns the last entry of the tick [tick], or if that has none, of the nearest tick before it: how things stood
-/// then. It is the entry at [back_of]. Returns `none` if there never was one, and if it went. What happened in just
-/// that tick is [of_tick].
-export fn at_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
-  let back = of.back_of(tick) else { return none }
+// A world asks about one of the last seconds, in a full history with one entry a step.
+workload(ago: u32 in 0..256) {
+  let h = stack(History(u32, 256))
+  for i in 0..256 { h.add(step = i, entry = i) }
+  h.back_of(255 - ago)
+}
+
+/// Returns the last entry of [step] or else of the nearest step before it, and `none` if there never was such an entry
+/// or it went.
+///
+/// This is how things stood then. It is the entry at [back_of]. What happened in just that step is [exact_step].
+export fn at_step(of: History(T, N), step: u32) -> T? where T in any, N in 1..=most {
+  let back = of.back_of(step) else { return none }
   return of.last(back)
 }
 
-/// Returns the last entry of just the tick [tick], and `none` if that has none or it went.
-export fn of_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
-  let back = of.back_of(tick) else { return none }
-  return if of.tick_of(back) == tick then of.last(back) else none
+// An entry every second step: what is asked for has to be searched.
+workload(step: u32 in 0..=510) {
+  let h = stack(History(u32, 256))
+  for i in 0..256 { h.add(step = 2 * i, entry = i) }
+  h.at_step(step)
+}
+
+/// Returns the last entry of just [step], and `none` if that step has none or it went.
+export fn exact_step(of: History(T, N), step: u32) -> T? where T in any, N in 1..=most {
+  let back = of.back_of(step) else { return none }
+  let at = of.place(back) else { return none }
+  if of.steps[at] != step { return none }
+  return of.entries[at]
 }
 
 // How things stood is another question than what happened.
 example {
   let h = stack(History(u32, 4))
-  h.add(tick = 3, entry = 30)
-  h.add(tick = 6, entry = 60)
-  h.at_tick(5) == 30 and h.of_tick(5) == none
-  h.at_tick(6) == 60 and h.of_tick(6) == 60 and h.of_tick(2) == none
+  h.add(step = 3, entry = 30)
+  h.add(step = 6, entry = 60)
+  h.at_step(5) == 30 and h.exact_step(5) == none
+  h.at_step(6) == 60 and h.exact_step(6) == 60 and h.exact_step(2) == none
 }
 
-// Any gaps between ticks, and several entries in one: the same as looking from the newest entry back.
-property(n: u32 in 0..=150, steps: [u8 in 0..=3; 150], tick: u32 in 0..=460) {
+// Any gaps between steps, and several entries in one: the same as looking from the newest entry back.
+property(n: u32 in 0..=150, gaps: [u8 in 0..=3; 150], step: u32 in 0..=460) {
   let h = stack(History(u32, 100))
   var at: u32 = 0
   for i in 0..n {
-    sat(at += steps[i])
-    h.add(tick = at, entry = i)
+    sat(at += gaps[i])
+    h.add(step = at, entry = i)
   }
-  let looked = first(for back in 0..h.count where (h.tick_of(back) else greatest(u32)) <= tick { back }) else h.count
-  let found = h.back_of(tick) else h.count
+  let looked = first(for back in 0..h.count where (h.step_of(back) else greatest(u32)) <= step { back }) else h.count
+  let found = h.back_of(step) else h.count
   found == looked
+}
+
+// Steps up to the largest, with gaps wider than the history is long.
+example {
+  let top: u32 = greatest(u32)
+  let h = stack(History(u32, 4))
+  h.add(step = 5, entry = 1)
+  h.add(step = top - 1000, entry = 2)
+  h.add(step = top - 1, entry = 3)
+  h.add(step = top, entry = 4)
+  h.back_of(top) == 0 and h.back_of(top - 1) == 1 and h.back_of(top - 2) == 2 and h.back_of(top - 1000) == 2
+  h.back_of(top - 1001) == 3 and h.back_of(5) == 3 and h.back_of(4) == none and h.back_of(0) == none
+  h.at_step(top) == 4 and h.at_step(top - 2) == 2 and h.at_step(4) == none
+  h.exact_step(top - 1) == 3 and h.exact_step(top - 2) == none and h.exact_step(5) == 1
+}
+
+// A search that takes all its turns, to each end of a full history.
+example {
+  let a = stack(History(u32, 5))
+  for i in 0..4 { a.add(step = 0, entry = i) }
+  a.add(step = 10, entry = 4)
+  a.back_of(5) == 1
+  let b = stack(History(u32, 5))
+  b.add(step = 0, entry = 0)
+  for i in 1..5 { b.add(step = 10, entry = i) }
+  b.back_of(0) == 4 and b.back_of(9) == 4
+}
+
+fn asks(of: History(u32, 4)) -> bool {
+  return of.last(0) == 60
+      and of.step_of(1) == 3
+      and of.back_of(5) == 1
+      and of.at_step(5) == 30
+      and of.exact_step(6) == 60
+}
+
+// What only reads takes a history that cannot be written.
+example {
+  let h = stack(History(u32, 4))
+  h.add(step = 3, entry = 30)
+  h.add(step = 6, entry = 60)
+  asks(of = h)
 }
 
 /// Takes the newest entry back and returns `false` if there is none. Unless another one had to go for it, the history
 /// has the same bytes as before the [add].
-export fn drop_latest(of: &History(T, N)) -> bool where T in any, N in 1..=most {
+export fn drop_latest(of: &History(T, N)) -> bool extra where T in any, N in 1..=most {
   let count = u32(of.count)
   if count == 0 { return false }
   let at = of.place(0) else { return false }
-  of.ticks[at] = 0
+  of.steps[at] = 0
   of.entries[at] = of.empty
   of.next = at
   of.count = count - 1
   return true
 }
 
-/// Takes back the newest entries as long as they are of the tick [tick] or a later one, and returns how many.
-export fn drop_from(of: &History(T, N), tick: u32) -> u32 where T in any, N in 1..=most {
+/// Takes back the newest entries as long as they are of [step] or a later step, and returns how many.
+export fn drop_from(of: &History(T, N), step: u32) -> u32 in 0..=N extra where T in any, N in 1..=most {
+  // The count and the next place are written once, behind the loop.
+  let held = u32(of.count)
+  var next: u32 in 0..N = of.next
   var dropped: u32 = 0
-  for _ in 0..N {
-    let newest = of.tick_of(0) else { return dropped }
-    if newest < tick { return dropped }
-    if of.drop_latest() { sat(dropped += 1) }
+  for i in 0..held {
+    let at = if next == 0 then N - 1 else next - 1
+    if of.steps[at] < step { break }
+    of.steps[at] = 0
+    of.entries[at] = of.empty
+    next = at
+    // By the turn's number, so that it is seen to stay within what is held.
+    dropped = i + 1
   }
+  of.next = next
+  of.count = held - dropped
   return dropped
+}
+
+// A world takes its last few steps back, to go another way from there.
+workload(steps: u32 in 1..=8) {
+  let h = stack(History(u32, 256))
+  for i in 0..256 { h.add(step = i, entry = i) }
+  h.drop_from(256 - steps)
 }
 
 /// Forgets all entries and that any went. The cost is proportional to `N`.
 export fn clear(of: &History(T, N)) where T in any, N in 1..=most {
   for i in 0..N {
-    of.ticks[i] = 0
+    of.steps[i] = 0
     of.entries[i] = of.empty
   }
   of.count = 0
@@ -183,12 +262,12 @@ export fn clear(of: &History(T, N)) where T in any, N in 1..=most {
 
 example {
   let h = stack(History(u32, 4))
-  h.last(0) == none and h.at_tick(9) == none and not h.drop_latest()
-  for i in 0..6 { h.add(tick = i * 2, entry = i) }
+  h.last(0) == none and h.at_step(9) == none and not h.drop_latest()
+  for i in 0..6 { h.add(step = i * 2, entry = i) }
   h.count == 4 and h.gone == 2 and h.next == 2
-  h.last(0) == 5 and h.last(3) == 2 and h.last(4) == none and h.tick_of(0) == 10
+  h.last(0) == 5 and h.last(3) == 2 and h.last(4) == none and h.step_of(0) == 10
   // Between two entries the earlier one holds. What was before the oldest is not known any more.
-  h.at_tick(7) == 3 and h.at_tick(99) == 5 and h.at_tick(3) == none
+  h.at_step(7) == 3 and h.at_step(99) == 5 and h.at_step(3) == none
   h.drop_from(7) == 2 and h.last(0) == 3 and h.count == 2 and h.gone == 2
   h.drop_from(0) == 2 and h.count == 0
 }
@@ -198,55 +277,98 @@ property(before: u32 in 0..=50, more: u32 in 0..=50) {
   let a = stack(History(Order, 100))
   let b = stack(History(Order, 100))
   for i in 0..before {
-    a.add(tick = i, entry = Order(unit = i))
-    b.add(tick = i, entry = Order(unit = i))
+    a.add(step = i, entry = Order(unit = i))
+    b.add(step = i, entry = Order(unit = i))
   }
-  for i in 0..more { b.add(tick = before + i, entry = Order(weight = 9)) }
+  for i in 0..more { b.add(step = before + i, entry = Order(weight = 9)) }
   b.drop_from(before) == more
   a.count == b.count and a.next == b.next and a.gone == b.gone
-  a.ticks == b.ticks and a.entries == b.entries
+  a.steps == b.steps and a.entries == b.entries
 }
 
 // Time went back to [again] and another way from there. Nothing tells that from a history that only went that way.
 property(before: u32 in 0..=30, lost: u32 in 0..=30, again: u32 in 0..=90, after: u32 in 0..=9) {
   let a = stack(History(Order, 100))
   let b = stack(History(Order, 100))
-  // An entry every third tick.
-  for i in 0..before + lost { a.add(tick = 3 * i, entry = Order(unit = i)) }
+  // An entry every third step.
+  for i in 0..before + lost { a.add(step = 3 * i, entry = Order(unit = i)) }
   a.drop_from(again) == max(before + lost, (again + 2) / 3) - (again + 2) / 3
-  for i in 0..before + lost { if 3 * i < again { b.add(tick = 3 * i, entry = Order(unit = i)) } }
+  for i in 0..before + lost { if 3 * i < again { b.add(step = 3 * i, entry = Order(unit = i)) } }
   for i in 0..after {
-    a.add(tick = again + i, entry = Order(weight = 4))
-    b.add(tick = again + i, entry = Order(weight = 4))
+    a.add(step = again + i, entry = Order(weight = 4))
+    b.add(step = again + i, entry = Order(weight = 4))
   }
   a.count == b.count and a.next == b.next and a.gone == 0
-  a.ticks == b.ticks and a.entries == b.entries
+  a.steps == b.steps and a.entries == b.entries
 }
 
-property(n: u32 in 0..=300, back: u32 in 0..=300, tick: u32 in 0..=700) {
+property(n: u32 in 0..=300, back: u32 in 0..=300, step: u32 in 0..=700) {
   let h = stack(History(u32, N))
-  for i in 0..n { h.add(tick = 2 * i, entry = i) }
+  for i in 0..n { h.add(step = 2 * i, entry = i) }
   h.count == min(n, N) and h.gone == n - min(n, N)
   if let one = h.last(back) { back < h.count and one == n - 1 - back } else { back >= h.count }
-  // An entry for every second tick: the one of this tick, or of that before.
-  let there = h.at_tick(tick) else { return n == 0 or tick / 2 < h.gone }
-  there == min(tick / 2, n - 1 else 0) and there >= h.gone
+  // An entry for every second step: the one of this step, or of that before.
+  let there = h.at_step(step) else { return n == 0 or step / 2 < h.gone }
+  there == min(step / 2, n - 1 else 0) and there >= h.gone
 }
 
 // With one place the newest entry is all there is, and each one takes the place of the last.
 example {
   let h = stack(History(u32, 1))
-  h.add(tick = 3, entry = 30)
+  h.add(step = 3, entry = 30)
   h.next == 0 and h.count == 1 and h.last(0) == 30 and h.last(1) == none
-  h.add(tick = 5, entry = 50)
-  h.last(0) == 50 and h.tick_of(0) == 5 and h.gone == 1 and h.at_tick(4) == none and h.back_of(9) == 0
+  h.add(step = 5, entry = 50)
+  h.last(0) == 50 and h.step_of(0) == 5 and h.gone == 1 and h.at_step(4) == none and h.back_of(9) == 0
   h.drop_latest() and h.count == 0 and h.last(0) == none
 }
 
 // [History.next] has just come round: the newest entry lies in the last place, and what a shader works out finds it.
 example {
   let h = stack(History(u32, 4))
-  for i in 0..4 { h.add(tick = i, entry = 10 * i) }
+  for i in 0..4 { h.add(step = i, entry = 10 * i) }
   h.next == 0 and h.gone == 0 and h.last(0) == 30 and h.last(3) == 0 and h.back_of(1) == 2
   all(for back in 0..4 { h.last(back) == h.entries[(h.next + 4 - 1 - back) % 4] })
+}
+
+// [clear] leaves what a new history has, also after the ring has gone round and where the default is not zero.
+example {
+  let h = stack(History(Order, 4))
+  for i in 0..7 { h.add(step = i + 1, entry = Order(unit = i, weight = 9)) }
+  h.count == 4 and h.next == 3 and h.gone == 3
+  h.clear()
+  h.count == 0 and h.next == 0 and h.gone == 0 and h.last(0) == none and h.empty == Order()
+  all(for i in 0..4 { h.steps[i] == 0 and h.entries[i] == Order() })
+}
+
+// After the ring has gone round, taking back goes from the first place on to the last one. The places hold the default
+// again, and what went stays counted.
+example {
+  let h = stack(History(Order, 4))
+  for i in 0..6 { h.add(step = i, entry = Order(unit = i)) }
+  h.next == 2 and h.count == 4 and h.gone == 2
+  h.drop_latest() and h.next == 1 and h.count == 3
+  h.drop_latest() and h.next == 0 and h.count == 2
+  h.drop_latest() and h.next == 3 and h.count == 1 and h.gone == 2
+  h.steps[2] == 2 and h.entries[2] == Order(unit = 2)
+  all(for i in 0..4 { i == 2 or (h.steps[i] == 0 and h.entries[i] == Order()) })
+  let g = stack(History(Order, 4))
+  for i in 0..6 { g.add(step = i, entry = Order(unit = i)) }
+  g.drop_from(3) == 3 and g.next == 3 and g.count == 1 and g.gone == 2
+  g.steps[2] == 2 and g.entries[2] == Order(unit = 2)
+  all(for i in 0..4 { i == 2 or (g.steps[i] == 0 and g.entries[i] == Order()) })
+  g.drop_from(3) == 0 and g.next == 3 and g.count == 1
+  g.drop_from(0) == 1 and g.next == 2 and g.count == 0 and g.gone == 2
+  g.drop_from(0) == 0 and not g.drop_latest() and g.next == 2
+}
+
+// [History.gone] stays at the largest number.
+example {
+  let h = stack(History(u32, 2))
+  h.add(step = 1, entry = 10)
+  h.add(step = 2, entry = 20)
+  h.gone = greatest(u32) - 1
+  h.add(step = 3, entry = 30)
+  h.gone == greatest(u32)
+  h.add(step = 4, entry = 40)
+  h.gone == greatest(u32) and h.count == 2 and h.last(0) == 40 and h.last(1) == 30
 }

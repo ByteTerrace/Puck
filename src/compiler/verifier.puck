@@ -50,7 +50,7 @@ const sorts: [Sort] = [
   (.lanes_pack, "masklanes", .nothing, false),
   (.lanes_pairs, "matchlanes", .nothing, false),
   (.lanes_marks, "gatherlanes", .nothing, false),
-  (.lanes_lookup, "lookuplanes", .nothing, false),
+  (.lanes_permute, "lookuplanes", .nothing, false),
   (.bytes_pack, "pack", .nothing, false),
   (.lanes_xor, "gatherlanes", .nothing, false),
   (.lanes_upper, "matchlanes", .nothing, false),
@@ -60,6 +60,7 @@ const sorts: [Sort] = [
   (.lanes_bits_turned, "matchlanes", .nothing, false),
   (.lanes_narrowed, "sizelanes", .nothing, false),
   (.lanes_spread, "matchlanes", .nothing, false),
+  (.bit_matrix, "bitmatrix", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
@@ -158,7 +159,12 @@ const refusals: [Refusal] = [
   ),
   (.deposit, .gather, "ab", "expects one `u32` or `u64` type for bits, mask and result, found `({a}, {b}) -> {r}`"),
   (.deposit, .gather, "n", "cannot deposit or extract bits in `gpu` code"),
-  (.lanes_equal, .lanes_equal, "ab", "expects two vectors of 32 bytes and gives one, found `({a}, {b}) -> {r}`"),
+  (
+    .lanes_equal,
+    .lanes_equal,
+    "ab",
+    "expects two vectors of 32 bytes or two `u32x4` and gives one, found `({a}, {b}) -> {r}`"
+  ),
   (
     .lanes_blend,
     .lanes_blend,
@@ -182,7 +188,7 @@ const refusals: [Refusal] = [
   (.lanes_marks, .lanes_marks, "a", "expects a vector of 32 bytes and gives `{g}`, found `({a}) -> {r}`"),
   (
     .lanes_lookup,
-    .lanes_lookup,
+    .lanes_permute,
     "abn",
     "expects two vectors of 32 or 64 `u8` and gives one, found `({a}, {b}) -> {r}`"
   ),
@@ -193,7 +199,12 @@ const refusals: [Refusal] = [
     "expects a vector of 32 bytes and a `u32` and gives such a vector, found `({a}, {b}) -> {r}`"
   ),
   (.bytes_pack, .bytes_pack, "ab", "expects a `u64` and a `u32` and gives a `u64`, found `({a}, {b}) -> {r}`"),
-  (.lanes_and, .lanes_xor, "a", "expects a vector of 32 or 64 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (
+    .lanes_and,
+    .lanes_xor,
+    "a",
+    "expects a vector of 32 or 64 bytes, for `lanes.or` also a `u32x4`, and gives `{g}`, found `({a}) -> {r}`"
+  ),
   (
     .lanes_upper,
     .lanes_upper,
@@ -231,6 +242,12 @@ const refusals: [Refusal] = [
     .lanes_spread,
     "an",
     "expects a vector of `u64` with 32 or 64 bytes and gives one, found `({a}) -> {r}`"
+  ),
+  (
+    .bit_matrix,
+    .bit_matrix,
+    "abn",
+    "expects two `u64`, `u64x4` or `u64x8` (outside `gpu`) and gives one, found `({a}, {b}) -> {r}`"
   ),
   (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
   (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
@@ -373,7 +390,6 @@ const unknown: Known = Known(low = least(i256), high = greatest(i256), nonzero =
 
 struct Check {
   module: Pir.Module
-  calls: [[u32]]
   places: &[Place]
   edges: Lists.List(Edge)
   supply: Supplies.Supply
@@ -573,6 +589,14 @@ positional fn is_full(t: Pir.Type) -> bool {
   return kind.sort() == .unsigned and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32
 }
 
+// Whether [t] fills 32 bytes with whole numbers of either kind. Neither the order of lanes nor what their bits give
+// together hangs on what a lane means, so a step that puts them in another order, and `lanes.and`, `lanes.or` and
+// `lanes.xor`, take those with a sign too.
+positional fn is_row(t: Pir.Type) -> bool {
+  let kind = t.kind
+  return kind.is_integer() and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32
+}
+
 // Whether [t] is of the class that [letter] says, in the step.
 positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
   let class = Steps.Class(letter) else { return false }
@@ -605,8 +629,13 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     paired {
       (kind == .u8 or kind == .i16 or kind == .i32 or kind == .u32) and (t.lanes * kind.bytes() == 32 or t.is_broad())
     }
-    full { is_full(t) }
-    filled { is_full(t) or t.is_broad() }
+    full { is_full(t) or (c.step.op == .lanes_equal and t == Pir.vector(kind = .u32, lanes = 4)) }
+    filled {
+      is_full(t)
+          or t.is_broad()
+          or ((c.step.op == .lanes_reversed or c.step.op.within(.lanes_and, .lanes_xor)) and is_row(t))
+          or (c.step.op == .lanes_or and t == Pir.vector(kind = .u32, lanes = 4))
+    }
     broad { t.is_broad() }
     words { t == Pir.vector(kind = .u64, lanes = 8) }
     mask { t.is_mask() }
@@ -684,7 +713,11 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
     return step.extra.count == type.lanes and (type.kind != .ptr or c.number(0) == 0)
   }
   if op == .deposit or op == .gather { return c.effect != .gpu }
-  if op == .lanes_lookup { return c.operand(0).kind == .u8 }
+  if op == .lanes_lookup or op == .lanes_permute { return c.operand(0).kind == .u8 }
+  if op == .bit_matrix {
+    let t = c.operand(0)
+    return c.effect != .gpu and t.kind == .u64 and (t.lanes == 1 or t.lanes == 4 or t.lanes == 8)
+  }
   if op == .lanes_roots { return c.operand(0).kind == .u32 or c.operand(0).kind == .u64 }
   if op == .lanes_zeros { return c.operand(0).kind == .u32 or c.operand(0).kind == .u64 }
   if op == .lanes_widened or op == .lanes_widened_signed { return Pir.narrow_bytes(c.result(), c.operand(0)) != 0 }
@@ -807,7 +840,7 @@ positional fn known(c: &Check, number: u32) -> Known {
 positional fn check_numbers(c: &Check) {
   let op = c.step.op
   let asks = op == .prove or op == .root or op == .divide or op == .remainder or op == .lookup
-  let looks = op == .lanes_lookup or (op == .lanes_pairs and c.operand(0).kind == .u8)
+  let looks = op == .lanes_lookup or op == .lanes_permute or (op == .lanes_pairs and c.operand(0).kind == .u8)
   if not asks and not looks and op != .shift_left and op != .shift_right { return }
   let a = c.known(c.read(0))
   let b = c.known(c.read(1))
@@ -861,6 +894,10 @@ positional fn check_numbers(c: &Check) {
       b.low >= 0 and b.high <= 15,
       "PIR13 {F} `lanes.lookup` `{R}` index `{B}` is not proved within `0..=15`. Where a lane is past that, the processors differ.",
     )
+  }
+  if op == .lanes_permute {
+    c.x = i256(first.lanes) - 1
+    c.must(b.low >= 0 and b.high <= c.x, "PIR13 {F} `lanes.permute` `{R}` index `{B}` is not proved within `0..={x}`.")
   }
   if op == .lanes_pairs and first.kind == .u8 {
     // The processor takes the one as numbers without a sign and the other, and the sum, as numbers with one.
@@ -1671,7 +1708,7 @@ positional fn check_switch(c: &Check) {
   var at = step.region
   while at != step.other and at != 0 and count <= Pir.most_ways bound Pir.most_ways {
     at = c.region_of(at).beside
-    sat(count += 1)
+    count += 1
   }
   c.x = count
   c.y = Pir.most_ways
@@ -1857,6 +1894,7 @@ positional fn check_head(c: &Check) {
     not c.asks(f) or (f.stage == .none and f.inbound == .puck),
     "PIR14 {F} it rests on what it says of its parameters, and nobody shows that, since it is not called from Puck.",
   )
+  c.must(not f.discrete or f.stage == .none, "PIR09 {F} a shader stage entry cannot be `discrete`.")
   for k in 0..count { c.check_type(c.type_of(k), "a parameter or result") }
   let gives = f.gives.view(c.module.outcomes.used()) else []
   for outcome in gives { c.check_type(outcome.type, "a parameter or result") }
@@ -2095,7 +2133,6 @@ positional fn note_edge(c: &Check, from: u32, symbol: u32, is_called: bool) {
 positional fn note_edges(c: &Check) {
   for k in 0..c.module.functions.count {
     let f = c.module.functions.get(k) else Pir.Function()
-    if f.sound == .gone { for symbol in (c.calls[k] else []) { c.note_edge(k, symbol, true) } }
     let steps = f.steps.view(c.module.steps.used()) else []
     let fillers = f.fillers.view(c.module.fillers.used()) else []
     for i in 0..length(steps) {
@@ -2116,7 +2153,7 @@ fn join(c: &Check, to: &Graphs.Graph, counts: fn(edge: Edge) -> bool) {
   for edge in c.edges.used() {
     if counts(edge = edge) { c.supply.push(&calls, Graphs.Edge(from = edge.from, to = edge.to)) }
   }
-  if not to.join(edges = calls.used(), count = c.module.functions.count, from = &c.supply.from) {
+  if not to.build(edges = calls.used(), count = c.module.functions.count, from = &c.supply.from) {
     c.supply.mark_short()
   }
 }
@@ -2138,7 +2175,7 @@ fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
   let graph = stack(Graphs.Graph)
   join(c = &c, to = &graph, counts = (edge) { within(at = edge.from) and within(at = edge.to) })
   if c.supply.short { return }
-  let way = graph.way(start = from, goal = from, from = &c.supply.from) else {
+  let way = graph.shortest_cycle(start = from, from = &c.supply.from) else {
     c.supply.mark_short()
     return
   }
@@ -2251,22 +2288,15 @@ positional fn check_shaders(c: &Check) {
 
 /// Whether [of] is right. If it is not, [told] gets the first mistake. What the search works in comes from [from].
 export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> bool {
-  return verify_with(of = &of, told = &told, from = &from, calls = [])
-}
-
-/// The same for a module that has only the heads of some functions ([Pir.Sound.gone]). [calls] has by the rows of the
-/// functions which others such a one calls.
-export fn verify_with(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source, calls: [[u32]]) -> bool {
   let c = stack(Check)
   c.module = of
-  c.calls = calls
   c.told = told
   let fits = c.supply.run(from = &from, work = () { c.check_module() })
   told = c.told
   if fits and told.used == 0 {
     for k in 0..of.functions.count {
       let f = &of.functions.used()[k] else { break }
-      if f.sound != .gone { f.sound = .here }
+      f.sound = .here
     }
   }
   if fits { return told.used == 0 }
@@ -2285,7 +2315,7 @@ positional fn check_module(c: &Check) {
   for k in 0..c.module.functions.count {
     let f = c.function_at(k)
     if c.told.used > 0 { break }
-    if f.sound == .new { c.check_function(f, f.effect) } else if f.sound != .gone { c.check_names(f) }
+    if f.sound == .new { c.check_function(f, f.effect) } else { c.check_names(f) }
   }
   if c.told.used == 0 {
     c.note_edges()
@@ -2646,11 +2676,18 @@ positional fn five_ways(odd: [u8], place: u32, deep: u32 in 1..=16, w: &Texts.Wr
 example {
   let w = stack(Texts.Writer(to = stack([u8; 512])))
   five_ways("%i0", 0, 1, &w)
-  // One region that says nothing, the last one with the numbers outside of the list among them.
-  for place in 0u32..5 { not five_ways("%y", place, 1, &w) }
-  not five_ways("%y", 2, 3, &w)
-  five_ways("%i0", 0, 4, &w)
-  // More ways than [most_looks] prove nothing, though each of them says it.
+}
+
+// One region that says nothing, the last one with the numbers outside of the list among them.
+property(place: u32 in 0..5) { not five_ways("%y", place, 1, &stack(Texts.Writer(to = stack([u8; 512])))) }
+
+example { not five_ways("%y", 2, 3, &stack(Texts.Writer(to = stack([u8; 512])))) }
+
+example { five_ways("%i0", 0, 4, &stack(Texts.Writer(to = stack([u8; 512])))) }
+
+// More ways than [most_looks] prove nothing, though each of them says it.
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
   not five_ways("%i0", 0, 7, &w)
   w.written() == "PIR14 Function @f: call to @h does not prove that `%i7` lies in 200..=202. Give the call what `prove` says that of."
 }

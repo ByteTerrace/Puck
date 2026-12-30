@@ -1,6 +1,6 @@
 ---
 name: lead-a-team
-description: Run one large piece of work with many agents at once, one lead steering writers, builders and attackers. Use when the owner asks for a team of agents or "cowboy programming". Not for a small job, and never by an agent that was started as a member of such a team.
+description: Run one large piece of work with many agents at once, one lead steering writers, builders and reviewers. Use when the owner asks for a team of agents or "cowboy programming". Not for a small job, and never by an agent that was started as a member of such a team.
 argument-hint: <subject and what it is judged by>
 ---
 
@@ -33,7 +33,7 @@ model may see the work, and the judge if it is unclear. Then do these in order.
 3. **The sketch**, two pages, from [assets/sketch.md](assets/sketch.md): the parts, what lies between them, at most
    six rules, each against a fault that has happened or that this kind of work is known for. Where old code or a
    standard has to be read first, send cheap agents to report its parts and borders; you decide the cut. Have an
-   [attacker](references/attacker.md) or a second mind attack the sketch before anybody writes.
+   [reviewer](references/reviewer.md) or a second mind review the sketch before anybody writes.
 4. **The team page** from [assets/team.md](assets/team.md): one owner for each part, no file with two owners.
    Fill [assets/state.md](assets/state.md) and [assets/decisions.md](assets/decisions.md) too.
 5. **The watcher**, in the background: it checks the tree after each save and writes who broke what.
@@ -43,12 +43,12 @@ model may see the work, and the judge if it is unclear. Then do these in order.
    The folders must exist. With new code, first make them and the smallest thing that builds.
 
 6. **The first agents.** Writers and one builder, four to six in all. Add more only while you can answer each of
-   them within one round. An attacker joins after the first count.
+   them within one round. A reviewer joins after the first count.
 
 ## Starting an agent
 
 The brief is all it knows. Give it, in this order: the role file as an **absolute path**
-([writer](references/writer.md), [builder](references/builder.md), [attacker](references/attacker.md)), the team
+([writer](references/writer.md), [builder](references/builder.md), [reviewer](references/reviewer.md)), the team
 page, the worktree (they are not started in it), its name and its files, its jobs as an ordered list with the reason, and what done means.
 
     You are `parser`, a writer. Read <abs>/.claude/skills/lead-a-team/references/writer.md, then <abs>/out/team/team.md.
@@ -82,7 +82,7 @@ and ending the work: [references/rounds.md](references/rounds.md). Read it befor
 | Two fixes at the symptom | Ask whether the place is wrong before the second one |
 | The lead says more than was shown | Say what was run and what was not |
 | Agents cannot be reached later | Write each id on the team page when you start it |
-| Faults that the writers do not see | An independent attacker, and check milestones against an outside judge |
+| Faults that the writers do not see | An independent reviewer, and check milestones against an outside judge |
 
 ## End it
 

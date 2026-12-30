@@ -2,6 +2,7 @@
 /// of its own ([Predecessor]), so one with the same parts, or an enum whose variants are all still there, is taken for
 /// the new one.
 module Successors
+import Kinds
 import Lists
 import Modules
 import Subjects
@@ -59,6 +60,12 @@ positional fn nested(s: &Subjects.Subject, from: u32, to: u32, deep: u32) -> boo
   if are_names(&s, from, to) { return true }
   let a = s.row(from).is
   let b = s.row(to).is
+  // An id of the state before is one of now where its type has the same name and module and the same number, and counts
+  // no less.
+  if a.marks & .id != .none {
+    if b.marks & .id == .none or a.name != b.name or a.home != b.home or a.count > b.count { return false }
+    return number_of(&s, from) == number_of(&s, to)
+  }
   if a.form != b.form { return false }
   if a.form == .array { return a.count == b.count and (nested(&s, a.of, b.of, deep + 1) else false) }
   if a.form == .maybe { return nested(&s, a.of, b.of, deep + 1) else false }
@@ -84,6 +91,11 @@ positional fn nested(s: &Subjects.Subject, from: u32, to: u32, deep: u32) -> boo
     if one.type != 0 and not (nested(&s, one.type, next.type, deep + 1) else false) { return false }
   }
   return s.row(from).bytes == s.row(to).bytes and s.row(from).room == s.row(to).room
+}
+
+// The kind of the number that the id type [of] is stored in.
+positional fn number_of(s: &Subjects.Subject, of: u32) -> Kinds.Kind {
+  return s.row((s.parts(of)[0] else Types.Part()).type).is.kind
 }
 
 // Whether the member [to] uses all the bits that [from] did. One that does not say it uses all of its array.

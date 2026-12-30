@@ -152,8 +152,13 @@ For a field of type `T` and alignment `a`, [`_world`](layout.md#6-the-world-aren
 ```
 0                 D    sender       (the world that the port is bound to, zero for none)
 32                u64  sender_tick  (0 before the first sample)
-round(40, a)      T?   record       (`none` before the first sample; the value begins a bytes after the tag)
+round(40, a)      T?   record       (`none` before the first sample)
 ```
+
+The record has the [folded form or a tag](layout.md#2-sizes-and-alignment), as the layout of the world says. A sample
+carries the bytes of a `T`, and the node writes them as that form has them: as the one number, or behind the tag, a
+bytes further on. Where the record is one number, its `none` is a pattern that is not always zeros, and the node writes
+it where it clears a record. A sample that is that pattern, or no value of `T`, is refused.
 
 ### Asking for a function
 
@@ -171,11 +176,15 @@ ask, in the asking world                     row, in the deciding world
   ..   Q?    question
 ```
 
-The row of a [script](lang.md#ports), which answers when it returns, has a `bool runs` at 44, before the answer.
+The row of a [script](lang.md#ports), which answers when it returns, has a `bool runs` at 44, before the answer. The node
+writes `none` as the answer when the script starts.
 
 `Q` is a struct of the function's parameters after `&State` without the `asker`, and
 `R` its result. Without parameters or a result that member is absent, and its bytes in
-the input are empty.
+the input are empty. `R?` of a `bool`, of an enum or of a number with a range can be
+[one number](layout.md#2-sizes-and-alignment), whose `none` is zero or a fixed pattern. With a tag, zeros are `none`.
+The node writes `none` where it clears an answer. A question or an answer in the input is there, so where it has bytes,
+they are not `none`.
 
 The question number is the tick that asked it. It grows even across removal and
 redeclaration of a port.
@@ -369,9 +378,22 @@ devices and moves bytes. On Linux [one rule](../src/std/input/steaminputs.puck) 
 taken, so that each is there once, and what may be written to one that Steam has.
 
 A [replay](#10-replays) can play all devices. Nothing that somebody does at the machine is heard then.
-On Linux `PUCK_DEVICES` names a folder that stands for `/` where devices are looked for, with files in the place of
-`/sys/class` and pipes in that of `/dev`.
-On both systems `none` has a window take no gamepad of the machine, which is what `puckc run --no-gamepads` asks for.
+
+What starts a program tells it which gamepads its window takes, and nothing in the environment does.
+`--devices none|<name>` of `puckc run` and of the [launcher](release.md#4-the-install-record-and-the-launcher) goes to
+the host under the same name
+([host](../src/host/hostprogram.puck)), the host puts it into the [boot record](abi.md#1-the-puck-abi) as
+[`GamepadSources.Source`](../src/std/input/gamepadsources.puck), and the node hands that to the window.
+
+| `--devices` | The gamepads of the window |
+|---|---|
+| not given | those of the machine |
+| `none` | none |
+| a name of 1 to 127 bytes | what stands for devices, and none of the machine: on Windows the one pipe of that whole name, which is opened as a HID device and whose name has the vendor and product as `vid_054c&pid_0ce6`; on Linux a folder that stands for `/` where devices are looked for, with files in the place of `/sys/class` and pipes in that of `/dev` |
+
+A folder that is called `none` is given as `./none`. A run without a window takes no `--devices`. A page takes none
+either: it has no words and no environment, and its program hears the gamepads that the browser's `getGamepads` gives.
+What stands for them there takes the place of that function, as [the trial of the page's input](../tests/pagevisits/inputs.mjs) does.
 
 ### What a tick gets
 
@@ -531,7 +553,10 @@ input. If no world claims the player, repeat initial assignment with
    even on refusal. Neither world receives typing from those ticks. Layout letters wait until delivery resumes.
 3. On `true` or a present `T?`, the deciding world sets the incremented mark
    immediately and reads the device from its next tick. The asker loses it
-   on delivery. On `false` or `none`, the player stays with the asker.
+   on delivery. On `false` or `none`, the player stays with the asker. The node reads this from what the function gives
+   in its [folded form or behind its tag](layout.md#2-sizes-and-alignment): `true` is 1, a `T?` that is one number is
+   there where it is not its pattern, and one with a tag where the tag is not 0. Bytes that are no value of the answer
+   take nobody.
 
 The place stays occupied until another transfer. When all places are
 taken, the node answers `false` or `none` without calling the world.
@@ -644,7 +669,8 @@ seed 7
 600  end
 ```
 
-- `world` names each world that runs by itself, and `seed` the first digits of their nonces. `rules <world> <digest>` can
+- `world` names each world that runs by itself, and `seed` the first digits of their nonces. A world that others start
+  when asked need not be named. A world that is not named never begins by itself. `rules <world> <digest>` can
   say by which rules the world played when the replay was made.
 - Each line then begins with its tick. The first tick that sees it is that one. Ticks are those of the world in which
   [players begin](#where-a-player-is). `+8000` is 8 ms into the tick, for a world that asks when somebody pressed.
@@ -655,7 +681,12 @@ seed 7
   `puckc help replay` lists all.
 - `holds <world> <state>` says what a world holds once the tick is over: the [state hash](layout.md#9-the-state-hash) with
   zeros for the code, as `spec/states.txt` has it. So the same rules hold the same state, whatever machine code they are.
-  Without a state it asks for one.
+  Without a state it asks for one. `<world>` is one that the text names above, so it is the one of that name that runs by
+  itself. A world that a question started, also one of the same name, has no name of its own here.
+- Every `holds` is held to the world, or the run says why not and does not end with 0. A run that ends by itself before
+  the tick, as where the players quit the world, does not hold: it names the first such line, and ends with the code of a
+  replay that does not hold. Where the run was to end before the tick, by `--ticks` or because somebody ended it, the
+  `holds` is not reached, as asked. That is said and is no failure.
 - `end` is the last tick.
 
 A text replay owns both ends of its event ring. Drain it before each device line within the same tick.
@@ -686,7 +717,7 @@ without a state, each has the machine say its own.
 Other rules do not make a replay worthless, since what players do means something with them too. They bring the play
 elsewhere, and the first `holds` that is not so tells it, with those before it that were. A world never refuses a text for
 its rules, and refuses bytes only if they fit its seats and ports no more. Then the launch ends with another code than 0
-and tells the player why, as for a wrong line of a text.
+and tells the player why, as for a wrong line of a text. So does the launch of a text of which a `holds` was not so.
 
 - **Who watches a replay** gets it as it was. If the store leads from the rules that the replay names to a plan, and the
   [release goes back to that](release.md#which-plans-a-machine-takes), the host plays with it and not with the one of
@@ -698,7 +729,8 @@ and tells the player why, as for a wrong line of a text.
 ### A test of a world
 
 `puckc states` plays each `*.replay` beside a world of the checkout, as machine code and as both forms of WebAssembly, and
-fails if one comes to another state than its `holds` say. What the players do and what comes of it stand apart in the
+fails if one comes to another state than its `holds` say, or ends before one of them. `--keep` writes no state for a
+`holds` that was not reached. What the players do and what comes of it stand apart in the
 file: after a change of the rules that was meant, `--keep` writes only the states anew, and the play stays. If the play
 means nothing any more, as where a door has moved, change its lines. A few `holds` along the way say about when a world
 began to differ. From there `puckc why <path> <field> --tick <number> --replay <file> --compare-path <path>` finds the
@@ -720,4 +752,54 @@ Nothing. Whoever watches a replay did not make it, and may have it from a strang
 file, and hands it to the node without a copy in the store. All that the replay plays is apart: its worlds, and each
 world that one of these starts, whatever the seed and the maker that it names. None is saved, none finds a world that the
 player saved, and no world of the player runs beside them. The [host](release.md#installed-worlds-and-replays) alone
-writes to the store, and it holds to this for the whole launch. Only the log tells of it.
+writes to the store, and it holds to this for the whole launch. Only the log and the records tell of it.
+
+## 11. What a run says as data
+
+The store has two files of a run. `log.txt` is for people, whose words can change. `records.txt` beside it holds the
+records. What a program learns of a run it takes from records alone. The node and the host write them there and show them
+to nobody. [`RunRecords`](../src/std/contracts/runrecords.puck) writes and reads them: one line each, fields in a fixed
+order with one blank between them, and ` .` at the end. A record that is cut, damaged or of another version is an error
+that is told, never a line that is passed over.
+
+No record is left out for the size of the file. Where one cannot be written, the host says so and ends with another code
+than 0. A host puts a file of records that has grown large aside as `records-before.txt` when it starts, and
+`puckc run` removes `records.txt` before it starts one, so that what it reads is of its own run. The log has a
+[limit](release.md#what-the-player-is-told-and-the-log).
+
+| Record | Fields behind `puck.record.v1` | Says |
+|---|---|---|
+| `held` | name, WorldId or `-`, tick, microseconds, line of the replay, expected state or `-`, verdict, state or `-`, SHA-256 of the replay's text | what became of one `holds` |
+| `saved` | name, WorldId, tick, checkpoint | the save with which a world ended |
+| `unticked` | name, WorldId | a world has no save since it never ticked |
+| `replay` | name, WorldId, ticks, digest | the replay in bytes that was recorded |
+| `unrecorded` | name, why | a world is not recorded |
+| `accepted` | name, WorldId, plan, tick | a world took a plan |
+| `refused` | name, WorldId, plan, plan the refusal is of where that is another or `-`, `prepare` or the tick of the switch, why | a world did not come to take a plan |
+| `stopped` | name, WorldId, last whole tick, why | a world stopped by a fault |
+| `left` | name, WorldId, last tick, state hash, state | a world left the run before its end, as one that has answered its question |
+
+The why of `refused` and `stopped` goes to the end of the record. A refusal that has a code says that alone, as `NOD05`,
+and one without says it in words. A [report](#6-prepare-switch-and-report) of the same refusal is made from the same
+values.
+
+The verdicts are `same`, `differs`, `unsaid` (the text names no state), `stateless`, `absent` (no world of the name runs
+by itself), `unreached` and `unasked` (the run ended before the tick: by itself, or as asked). A run of a text has one
+`held` record for each `holds` when it ends. `puckc states --keep` writes a state behind a `holds` only if the record
+names the SHA-256 of the file as it is, and the world, the tick, the time within it and the expected state of that line.
+Else it says why and writes nothing into the file.
+
+`puckc` hands records on to whoever asked for a run, without what begins them: `held` as it is, `recorded` with a name
+and a file, and at the end for each name `ended` (worlds, tick, state, held) or, where none of the name has a save and
+none needs one, `waits`.
+
+### What the worlds of a name hold
+
+`puckc states` and a run without a window hold every world of a name that has a save or that left during the run, by
+its WorldId: those that run by themselves, and those that questions started, awake, asleep or gone. A world that has
+left holds what it held at its last tick, which its `left` record says. Where a world has several states, that of the
+latest tick counts. A name of which the run has neither an entry nor a record is a failure. Of one world `spec/states.txt` has `<name> tick <n> holds <state>`.
+Where several worlds have one name, one line says them all, `<name> tick <n> holds <digest> over <k> worlds`: `<n>` is
+the tick of the one that came furthest and `<digest>` is the XXH3-128 of their states in the order of their WorldIds. So
+a change in any of them, and one more or less, changes the line.
+

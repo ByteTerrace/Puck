@@ -1,0 +1,650 @@
+/// Which of its blocks a function can run twice with the same values. A draw of such a block can then take one index
+/// twice, which whoever hands over the block is told (R019, [Collisions]).
+///
+///     fn twice(do: fn(i: u32)) { do(i = 1)  do(i = 1) }              // the same value by two calls
+///     fn often(do: fn(i: u32)) { for k in 0..3 { do(i = 1) } }       // the same value in each turn
+///     fn outer(do: fn(i: u32)) { twice(do = do) }                    // what a callee does with it
+///     fn both(do: fn(i: u32)) { once(do = do)  once(do = do) }       // what two callees do with it, taken together
+///
+/// Of the calls of a block that a function makes itself only values that are sure to be the same count: constants, and
+/// one value that the calls share. A call that hands the block on runs it as its callee does, with the values that the
+/// callee gives: its constants, and the parameters that it passes on. A value that the callee works out is not known
+/// here, and where two runs or two turns hang on such a value, the block counts as run twice with it. Two ways of one
+/// choice never both run, nobody goes on behind a way that leaves, and two calls do not both run where the conditions
+/// of the `if`s around them cannot both be so: one value and its `not`, or one comparison of numbers and its opposite.
+/// Any other condition counts for nothing. What a cycle of calls does with its blocks is followed [most_chain] calls
+/// deep, and behind that it is not known.
+///
+/// It costs a walk over the steps of each function that takes a block, one for each of its calls of one, and one over
+/// each function that it hands a block to, for each way there.
+module Reruns
+import Callorder
+import Core
+import Edges
+import Modules
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+// The blocks of a function that have a bit of their own.
+const most_blocks: u32 = 64
+
+// The runs of one block that are told apart, and the values of one run. Both are choices: a block with more of either
+// counts as one of whose values nothing is known.
+const most_runs: u32 = 32
+const most_values: u32 = 4
+
+// How many calls that hand a block on are followed one into the other, and how many are looked into in all. A choice,
+// which ends the walk through a cycle of calls.
+const most_chain: u32 = 8
+const most_looked: u32 = 4096
+
+// What has to be so for the step of a way of an `if` to run: that the truth value [value] is [holds].
+struct Guard { value: u32 = nowhere holds: bool = false }
+
+// What is known of a value that a block is run with: a number, a value of the function that is walked, or a parameter
+// of the function that runs the block.
+enum Given { unknown number value param }
+
+struct Arg { is: Given = .unknown value: u32 = nowhere number: Edges.End = Edges.End() }
+
+// One run of a block, or one place that runs it. [at] is the step that does it and [site] the step that stands for it
+// outside of all blocks that are written out, whose outermost region is [root], or 0. [by] is [at] where that hands
+// the block on, to the block [nth] of its callee, and else nowhere. With [is_open] nothing is known of the values.
+struct Run {
+  at: u32 = nowhere
+  site: u32 = nowhere
+  root: u32 = 0
+  by: u32 = nowhere
+  nth: u32 = 0
+  is_open: bool = false
+  args: [Arg; most_values]
+  count: u32 in 0..=most_values = 0
+}
+
+struct Runs { items: [Run; most_runs] count: u32 in 0..=most_runs = 0 is_more: bool = false }
+
+/// Notes [Modules.Function.again] for the functions of [m], in the order [order], which has callees first.
+export positional fn work(types: &Types.Table, m: &Modules.Module, order: &Callorder.Order) {
+  for g in 0..order.count {
+    for at in order.group(g) {
+      if not Callorder.has_code(&m, at) { continue }
+      walk(&types, &m, at)
+    }
+  }
+}
+
+// How many of the parameters of [f] in front of [end] take a block.
+positional fn blocks_before(types: &Types.Table, m: &Modules.Module, f: Modules.Function, end: u32) -> u32 {
+  var count: u32 = 0
+  let params = f.params.view(m.params.used()) else []
+  for k in 0..length(params) {
+    if k >= end { break }
+    if types.row(params[k].type).is.form == .behaviour { count = (count + 1) }
+  }
+  return count
+}
+
+positional fn bit(nth: u32) -> u64 { return if nth < most_blocks then 1u64 << nth else 0 }
+
+positional fn walk(types: &Types.Table, m: &Modules.Module, at: u32) {
+  let f = m.functions.get(at) else { return }
+  if blocks_before(&types, &m, f, greatest(u32)) == 0 { return }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return }
+  var guessed: u64 = 0        // The blocks that are run twice only since some values are not known,
+  var sure: u64 = 0           // and those that are whatever these are.
+  for k in 0..length(body.steps) {
+    let step = body.steps[k] else { break }
+    let here = sat(u32(k))
+    if step.op == .call {
+      // A block that is handed on is run as the callee runs it.
+      let to = m.functions.get(step.number) else { continue }
+      for nth in 0..min(blocks_before(&types, &m, to, greatest(u32)), most_blocks) {
+        let one = body.handed[sat(step.extra + nth)] else { break }
+        if one.is != .param or to.again & bit(nth) == 0 { continue }
+        let own = bit(blocks_before(&types, &m, f, one.number))
+        if to.unsure & bit(nth) == 0 { sure = sure | own } else { guessed = guessed | own }
+      }
+    }
+    if step.op != .call_block { continue }
+    var again = comes_again(&body, here) or handed_again(&types, &m, &body, here)
+    for later in k + 1..length(body.steps) {
+      if again { break }
+      let other = body.steps[later] else { break }
+      if other.op != .call_block or other.number != step.number { continue }
+      let there = sat(u32(later))
+      again = is_same(&body, step, other) and both_run(&body, here, there) and not ruled_out(&types, &body, here, there)
+    }
+    if again { sure = sure | bit(blocks_before(&types, &m, f, step.number)) }
+  }
+  for slot in 0..min(blocks_before(&types, &m, f, greatest(u32)), most_blocks) {
+    let own = bit(slot)
+    if sure & own != 0 { continue }
+    match handed_on(&types, &m, &body, f, slot) {
+      yes { sure = sure | own }
+      unknown { guessed = guessed | own }
+      no { }
+    }
+  }
+  let made = sure | guessed
+  if let row = &m.functions.used()[at] {
+    row.again = made
+    row.unsure = made ^ sure
+  }
+}
+
+// ---- Blocks that are handed on
+
+// Whether a block is run twice with the same values: it is, it can be for all that is known, or it is not.
+enum Twice { no unknown yes }
+
+// What the calls that hand the block [slot] of [f] on do with it, beside each other and beside the calls of it that
+// [f] makes itself. The calls of [f] itself are held against each other by [walk].
+positional fn handed_on(
+  types: &Types.Table,
+  m: &Modules.Module,
+  body: &Core.Body,
+  f: Modules.Function,
+  slot: u32,
+) -> Twice {
+  let runs = stack(Runs())
+  collects(&types, &m, &body, f, slot, &runs)
+  if not any(for k in 0..runs.count { runs.items[k].by != nowhere or runs.items[k].root != 0 }) { return .no }
+  var found: Twice = .no
+  if runs.is_more { found = .unknown }
+  for k in 0..runs.count {
+    let one = &runs.items[k]
+    if (one.by != nowhere or one.root != 0) and repeats_alone(&types, &m, &body, one) {
+      if not is_open(one) { return .yes }
+      found = .unknown
+    }
+    for later in k + 1..runs.count {
+      let other = &runs.items[later]
+      // Two calls of [f] itself in one place, and the runs that one callee makes of one block, are held elsewhere.
+      if one.by == nowhere and other.by == nowhere and one.root == other.root { continue }
+      if one.by != nowhere and one.by == other.by and one.nth == other.nth { continue }
+      if not may_be_same(&body, one, other) { continue }
+      let first = min(one.site, other.site)
+      let last = max(one.site, other.site)
+      if not both_run(&body, first, last) or ruled_out(&types, &body, first, last) { continue }
+      if not is_open(one) and not is_open(other) { return .yes }
+      found = .unknown
+    }
+  }
+  return found
+}
+
+// The outermost region of a block that is written out in which the step [at] stands, or 0.
+positional fn root_of(body: &Core.Body, at: u32) -> u32 {
+  var found: u32 = 0
+  var region = region_of(&body, at)
+  while region != 0 bound greatest(u32) {
+    if owner_of(&body, region).op == .call { found = region }
+    region = parent_of(&body, region)
+  }
+  return found
+}
+
+// What the value [v] is as one that a run at the root [root] is given. What a block that is written out makes is not
+// known outside of it.
+positional fn given_as(body: &Core.Body, v: u32, root: u32) -> Arg {
+  let own = body.value(v)
+  if own.is == .constant {
+    let number = body.numbers[own.of] else { return Arg() }
+    return Arg(is = .number, number = number)
+  }
+  if root != 0 and is_in(&body, own.region, root) { return Arg() }
+  return Arg(is = .value, value = v)
+}
+
+// The same for a function that another one hands a block to, which can know no more of a value of its own than that it
+// is a number or one of its parameters.
+positional fn passed_as(body: &Core.Body, v: u32) -> Arg {
+  let own = body.value(v)
+  if own.is == .constant {
+    let number = body.numbers[own.of] else { return Arg() }
+    return Arg(is = .number, number = number)
+  }
+  if own.is == .param and own.region == 0 { return Arg(is = .param, value = own.of) }
+  return Arg()
+}
+
+positional fn adds(to: &Runs, one: Run) {
+  if to.count == most_runs {
+    to.is_more = true
+    return
+  }
+  to.items[to.count] = one
+  to.count += 1
+}
+
+// Adds a run of which nothing is known.
+positional fn adds_open(to: &Runs) {
+  let open = stack(Run(is_open = true))
+  adds(&to, open)
+}
+
+// The value that the call [step] of [to] gives for the parameter [param], which is no block.
+positional fn operand_for(
+  types: &Types.Table,
+  m: &Modules.Module,
+  body: &Core.Body,
+  step: Core.Step,
+  to: Modules.Function,
+  param: u32,
+) -> u32 {
+  return body.read(step, sat(param - blocks_before(&types, &m, to, param)))
+}
+
+// Puts behind [to] the runs that the function [at] makes of its block [slot], with what it knows of their values.
+positional fn runs_in(
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  slot: u32,
+  to: &Runs,
+) depth most_chain bound most_looked {
+  let f = m.functions.get(at) else {
+    adds_open(&to)
+    return
+  }
+  let body = stack(Core.Body)
+  if not Callorder.has_code(&m, at) or not Core.show(&m.core, f.code, &body) {
+    adds_open(&to)
+    return
+  }
+  for k in 0..length(body.steps) {
+    let step = body.steps[k] else { break }
+    if step.op == .call_block and blocks_before(&types, &m, f, step.number) == slot {
+      let run = stack(Run())
+      if step.operands.count > most_values {
+        run.is_open = true
+      } else {
+        for n in 0..min(step.operands.count, most_values) {
+          run.args[n] = passed_as(&body, body.read(step, n))
+        }
+        run.count = min(step.operands.count, most_values)
+      }
+      adds(&to, run)
+    }
+    if step.op != .call { continue }
+    let next = m.functions.get(step.number) else { continue }
+    for nth in 0..min(blocks_before(&types, &m, next, greatest(u32)), most_blocks) {
+      let one = body.handed[sat(step.extra + nth)] else { break }
+      if one.is != .param or blocks_before(&types, &m, f, one.number) != slot { continue }
+      let from = to.count
+      runs_in(&types, &m, step.number, nth, &to) else { adds_open(&to) }
+      for j in from..to.count {
+        let run = &to.items[j]
+        for n in 0..run.count {
+          if run.args[n].is != .param { continue }
+          run.args[n] = passed_as(&body, operand_for(&types, &m, &body, step, next, run.args[n].value))
+        }
+      }
+    }
+  }
+}
+
+// Puts into [to] the runs and the places that run the block [slot] of [f], whose code is [body].
+positional fn collects(
+  types: &Types.Table,
+  m: &Modules.Module,
+  body: &Core.Body,
+  f: Modules.Function,
+  slot: u32,
+  to: &Runs,
+) {
+  for k in 0..length(body.steps) {
+    let step = body.steps[k] else { break }
+    let here = sat(u32(k))
+    let root = root_of(&body, here)
+    let site = if root == 0 then here else (body.regions[root] else Core.Region()).owner
+    if step.op == .call_block and blocks_before(&types, &m, f, step.number) == slot {
+      let run = stack(Run(at = here, site = site, root = root))
+      if step.operands.count > most_values {
+        run.is_open = true
+      } else {
+        for n in 0..min(step.operands.count, most_values) {
+          run.args[n] = given_as(&body, body.read(step, n), root)
+        }
+        run.count = min(step.operands.count, most_values)
+      }
+      adds(&to, run)
+    }
+    if step.op != .call { continue }
+    let next = m.functions.get(step.number) else { continue }
+    for nth in 0..min(blocks_before(&types, &m, next, greatest(u32)), most_blocks) {
+      let one = body.handed[sat(step.extra + nth)] else { break }
+      if one.is != .param or blocks_before(&types, &m, f, one.number) != slot { continue }
+      let from = to.count
+      runs_in(&types, &m, step.number, nth, &to) else { adds_open(&to) }
+      for j in from..to.count {
+        let run = &to.items[j]
+        run.at = here
+        run.site = site
+        run.root = root
+        run.by = here
+        run.nth = nth
+        for n in 0..run.count {
+          if run.args[n].is != .param { continue }
+          run.args[n] = given_as(&body, operand_for(&types, &m, &body, step, next, run.args[n].value), root)
+        }
+      }
+    }
+  }
+}
+
+// Whether something of the values of [one] is not known.
+positional fn is_open(one: Run) -> bool {
+  return one.is_open or any(for n in 0..one.count { one.args[n].is == .unknown })
+}
+
+// Whether the runs [a] and [b] of one block can be given the same: not where two numbers differ, nor where two known
+// values are not sure to be one.
+positional fn may_be_same(body: &Core.Body, a: Run, b: Run) -> bool {
+  if a.is_open or b.is_open { return true }
+  for n in 0..min(a.count, b.count) {
+    let x = a.args[n]
+    let y = b.args[n]
+    if x.is == .unknown or y.is == .unknown { continue }
+    if x.is != y.is { return false }
+    if x.is == .number and x.number != y.number { return false }
+    if x.is == .value and not same_value(&body, x.value, y.value) { return false }
+  }
+  return true
+}
+
+// Whether each value of [one] can be the same in two runs of the region [region].
+positional fn stays(body: &Core.Body, one: Run, region: u32) -> bool {
+  return one.is_open or all(for n in 0..one.count {
+        one.args[n].is != .value or not varies(&body, one.args[n].value, region)
+      })
+}
+
+// Whether the run [one] alone comes again with the same: in two turns of a loop around it, or in two runs of a block
+// around it that a callee runs twice.
+positional fn repeats_alone(types: &Types.Table, m: &Modules.Module, body: &Core.Body, one: Run) -> bool {
+  var region = region_of(&body, one.at)
+  while region != 0 bound greatest(u32) {
+    let loop = (body.regions[region] else Core.Region()).owner
+    let own = owner_of(&body, region)
+    if own.op == .loop
+        and turns_twice(&body, own)
+        and stays(&body, one, region)
+        and not leaves(&body, region_of(&body, one.at), region, loop) {
+      return true
+    }
+    if own.op == .call and runs_again(&types, &m, &body, own, region) and stays(&body, one, region) { return true }
+    region = parent_of(&body, region)
+  }
+  return false
+}
+
+// ---- Regions
+
+// The region in which the step [at] stands.
+positional fn region_of(body: &Core.Body, at: u32) -> u32 {
+  var found: u32 = 0
+  for k in 1..length(body.regions) {
+    let one = body.regions[k] else { break }
+    if at >= one.first and at < one.end and (found == 0 or one.first >= first_of(&body, found)) {
+      found = sat(u32(k))
+    }
+  }
+  return found
+}
+
+positional fn first_of(body: &Core.Body, region: u32) -> u32 {
+  return (body.regions[region] else Core.Region()).first
+}
+
+positional fn parent_of(body: &Core.Body, region: u32) -> u32 {
+  return (body.regions[region] else Core.Region()).parent
+}
+
+// The step that the region [region] belongs to, or a step that does nothing.
+positional fn owner_of(body: &Core.Body, region: u32) -> Core.Step {
+  return body.steps[(body.regions[region] else Core.Region()).owner] else Core.Step()
+}
+
+// Whether the region [inner] is [outer] or lies in it.
+positional fn is_in(body: &Core.Body, inner: u32, outer: u32) -> bool {
+  var at = inner
+  while at != 0 bound greatest(u32) {
+    if at == outer { return true }
+    at = parent_of(&body, at)
+  }
+  return outer == 0
+}
+
+// Whether a region of the construct [construct] has the region [region] in it.
+positional fn is_within(body: &Core.Body, region: u32, construct: u32) -> bool {
+  var at = region
+  while at != 0 bound greatest(u32) {
+    if (body.regions[at] else Core.Region()).owner == construct { return true }
+    at = parent_of(&body, at)
+  }
+  return false
+}
+
+// Where a way through the region [region] ends: the construct that it leaves behind it or begins again, [nowhere] for
+// the function, or none if it does not end by either.
+positional fn ends_at(body: &Core.Body, region: u32) -> u32? {
+  let last = sat((body.regions[region] else Core.Region()).end - 1)
+  let step = body.steps[last] else { return none }
+  if (step.op != .leave and step.op != .again) or region_of(&body, last) != region { return none }
+  return step.to
+}
+
+// ---- Two calls
+
+// Whether the value [v] is made in the region [region] or in one in it. A constant is made nowhere.
+positional fn varies(body: &Core.Body, v: u32, region: u32) -> bool {
+  let own = body.value(v)
+  return own.is != .constant and is_in(&body, own.region, region)
+}
+
+// Whether the calls [a] and [b] hand over the same.
+positional fn is_same(body: &Core.Body, a: Core.Step, b: Core.Step) -> bool {
+  if a.operands.count != b.operands.count { return false }
+  for k in 0..a.operands.count {
+    let x = body.read(a, k)
+    let y = body.read(b, k)
+    if not same_value(&body, x, y) { return false }
+  }
+  return true
+}
+
+// Whether the values [x] and [y] are sure to be the same: one value, or two constants with one number.
+positional fn same_value(body: &Core.Body, x: u32, y: u32) -> bool {
+  if x == y { return true }
+  let one = body.value(x)
+  let other = body.value(y)
+  if one.is != .constant or other.is != .constant or one.type != other.type or one.unit != other.unit { return false }
+  let p = body.numbers[one.of] else { return false }
+  let q = body.numbers[other.of] else { return false }
+  return p == q
+}
+
+// What the region [region] asks to be so, if it is a way of an `if`, an `and`, an `or` or a choice of two values. A
+// `not` turns round what is asked of its operand.
+positional fn guard_of(body: &Core.Body, region: u32) -> Guard? {
+  let own = owner_of(&body, region)
+  if own.op != .branch { return none }
+  var value = body.read(own, 0)
+  var holds = region == own.region
+  while body.maker(value).op == .complement bound greatest(u32) {
+    value = body.read(body.maker(value), 0)
+    holds = not holds
+  }
+  return Guard(value = value, holds = holds)
+}
+
+// Whether [a] and [b] cannot both be so. Of two comparisons only those of single numbers count: a value of them is the
+// same wherever it is read, but what a view shows can change between the two.
+positional fn never_together(types: &Types.Table, body: &Core.Body, a: Guard, b: Guard) -> bool {
+  if a.value == b.value { return a.holds != b.holds }
+  let one = body.maker(a.value)
+  let other = body.maker(b.value)
+  if not one.op.is_comparison() { return false }
+  let left = body.read(one, 0)
+  let is = types.row(body.value(left).type).is
+  if is.form != .plain or is.lanes != 1 { return false }
+  if not same_value(&body, left, body.read(other, 0)) or not same_value(&body, body.read(one, 1), body.read(other, 1)) {
+    return false
+  }
+  if other.op == one.op { return a.holds != b.holds }
+  // Both of a comparison and its opposite can fail to hold, as for a float that is no number.
+  return other.op == Core.opposite(one.op) and a.holds and b.holds
+}
+
+// Whether a condition around the step [a] and one around the step [b] cannot both be so.
+positional fn ruled_out(types: &Types.Table, body: &Core.Body, a: u32, b: u32) -> bool {
+  var at = region_of(&body, a)
+  while at != 0 bound greatest(u32) {
+    if let one = guard_of(&body, at) {
+      var beside = region_of(&body, b)
+      while beside != 0 bound greatest(u32) {
+        if let two = guard_of(&body, beside) {
+          if never_together(&types, &body, one, two) { return true }
+        }
+        beside = parent_of(&body, beside)
+      }
+    }
+    at = parent_of(&body, at)
+  }
+  return false
+}
+
+// Whether a way runs the step [a] and then the step [b], which stands behind it.
+positional fn both_run(body: &Core.Body, a: u32, b: u32) -> bool {
+  let from = region_of(&body, a)
+  let until = region_of(&body, b)
+  // The region that has both, and the one below it on the way to [b].
+  var below: u32 = 0
+  var shared = until
+  while shared != 0 and not is_in(&body, from, shared) bound greatest(u32) {
+    // Who runs a block that is handed over is not known here.
+    if owner_of(&body, shared).op == .call { return false }
+    below = shared
+    shared = parent_of(&body, shared)
+  }
+  var at = from
+  while at != shared and at != 0 bound greatest(u32) {
+    if owner_of(&body, at).op == .call { return false }
+    // Two ways of one choice.
+    if below != 0
+        and parent_of(&body, at) == shared
+        and (body.regions[at] else Core.Region()).owner == (body.regions[below] else Core.Region()).owner {
+      return false
+    }
+    if let to = ends_at(&body, at) { if to == nowhere or is_within(&body, until, to) { return false } }
+    at = parent_of(&body, at)
+  }
+  return true
+}
+
+// ---- One call
+
+// Whether the counted or endless loop [own] can turn twice.
+positional fn turns_twice(body: &Core.Body, own: Core.Step) -> bool {
+  if own.flags & .counts == .none { return true }
+  let from = body.value(body.read(own, 0))
+  let until = body.value(body.read(own, sat(own.operands.count - 1)))
+  if from.is != .constant or until.is != .constant { return true }
+  let first = body.numbers[from.of] else { return true }
+  let end = body.numbers[until.of] else { return true }
+  return end.minus(first).more(own.sort).near() > 1
+}
+
+// Whether a loop around the call of a block [at] can hand it the same in two turns.
+positional fn comes_again(body: &Core.Body, at: u32) -> bool {
+  let call = body.steps[at] else { return false }
+  var region = region_of(&body, at)
+  while region != 0 bound greatest(u32) {
+    let loop = (body.regions[region] else Core.Region()).owner
+    let own = owner_of(&body, region)
+    if own.op == .loop
+        and turns_twice(&body, own)
+        and all(for k in 0..call.operands.count { not varies(&body, body.read(call, k), region) })
+        and not leaves(&body, region_of(&body, at), region, loop) {
+      return true
+    }
+    region = parent_of(&body, region)
+  }
+  return false
+}
+
+// Whether no way from the region [from] comes to another turn of the loop [loop], whose region is [turn].
+positional fn leaves(body: &Core.Body, from: u32, turn: u32, loop: u32) -> bool {
+  var at = from
+  while at != 0 bound greatest(u32) {
+    if let to = ends_at(&body, at) {
+      let step = body.steps[sat((body.regions[at] else Core.Region()).end - 1)] else { return false }
+      if to == nowhere or (to == loop and step.op == .leave) or is_within(&body, parent_of(&body, turn), to) {
+        return true
+      }
+    }
+    if at == turn { return false }
+    at = parent_of(&body, at)
+  }
+  return false
+}
+
+// Whether the call of a block [at] stands in a block that a callee runs twice, and hands over what both runs have.
+positional fn handed_again(types: &Types.Table, m: &Modules.Module, body: &Core.Body, at: u32) -> bool {
+  let call = body.steps[at] else { return false }
+  var region = region_of(&body, at)
+  while region != 0 bound greatest(u32) {
+    let own = owner_of(&body, region)
+    if own.op == .call and runs_again(&types, &m, &body, own, region) {
+      // Also what the block is handed, which is the same in both runs.
+      let params = (body.regions[region] else Core.Region()).params
+      if all(for k in 0..call.operands.count {
+        let v = body.read(call, k)
+        not varies(&body, v, region) or (v >= params.at and v < params.at + params.count)
+      }) {
+        return true
+      }
+    }
+    region = parent_of(&body, region)
+  }
+  return false
+}
+
+/// Whether the call [own] runs the block whose region is [region] twice with the same values.
+export positional fn runs_again(
+  types: &Types.Table,
+  m: &Modules.Module,
+  body: &Core.Body,
+  own: Core.Step,
+  region: u32,
+) -> bool {
+  let to = m.functions.get(own.number) else { return false }
+  let nth = block_at(&types, &m, &body, own, region) else { return false }
+  return to.again & bit(nth) != 0
+}
+
+/// Whether [runs_again] says so only since the values that the block is run with are not known.
+export positional fn cannot_tell(
+  types: &Types.Table,
+  m: &Modules.Module,
+  body: &Core.Body,
+  own: Core.Step,
+  region: u32,
+) -> bool {
+  let to = m.functions.get(own.number) else { return false }
+  let nth = block_at(&types, &m, &body, own, region) else { return false }
+  return to.unsure & bit(nth) != 0
+}
+
+// Which of the blocks of the callee of [own] the region [region] is.
+positional fn block_at(types: &Types.Table, m: &Modules.Module, body: &Core.Body, own: Core.Step, region: u32) -> u32? {
+  let to = m.functions.get(own.number) else { return none }
+  for nth in 0..min(blocks_before(&types, &m, to, greatest(u32)), most_blocks) {
+    let one = body.handed[sat(own.extra + nth)] else { break }
+    if one.is == .block and one.number == region { return nth }
+  }
+  return none
+}

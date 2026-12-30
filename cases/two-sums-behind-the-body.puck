@@ -1,0 +1,54 @@
+/// Two sums of three words in each turn of a loop that takes from a list until nothing is left, and then goes on. The
+/// compiler does the turns that find something in a loop of their own, and those behind them in one that stands behind
+/// the body. There too both flags have to be clear when the sums begin, and the register for the words that are 0 has
+/// to be 0.
+// puckc check --passes
+module TwoSumsBehindTheBody
+
+import Lists
+import Supplies
+import Arenas
+
+positional struct Three { low: u64 middle: u64 high: u64 }
+
+// Adds what [of] gives, or 7 where it is empty, to both lower words in each turn, and [a] and [b] too.
+fn gathered(of: &Lists.List(u64), turns: u32, a: u64, b: u64) -> Three {
+  var x = a
+  var y = b
+  var z: u64 = 0
+  for _ in 0..turns {
+    let one = of.pop() else 7
+    let s0 = add_carry(a = x, b = one, carry = false)
+    let t0 = add_carry(a = s0.sum, b = a, carry = false)
+    let s1 = add_carry(a = y, b = one, carry = s0.carry)
+    let t1 = add_carry(a = s1.sum, b = b, carry = t0.carry)
+    let s2 = add_carry(a = z, b = 0, carry = s1.carry)
+    let t2 = add_carry(a = s2.sum, b = 0, carry = t1.carry)
+    x = t0.sum
+    y = t1.sum
+    z = t2.sum
+  }
+  return Three(x, y, z)
+}
+
+property(a: u64, b: u64, had: u32 in 0..=6, turns: u32 in 0..=12, seed: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let list = stack(Lists.List(u64))
+  for k in 0..had { room.push(&list, wrap(seed * (2 * u64(k) + 1))) }
+  let made = gathered(of = &list, turns = turns, a = a, b = b)
+  let step = (u256(b) << 64) | a
+  var all = step
+  for k in 0..turns {
+    let one: u64 = if k < had then wrap(seed * (2 * u64(had - 1 - k) + 1)) else 7
+    all = wrap(all + step + (u256(one) << 64) + one)
+  }
+  let low: u64 = wrap(all)
+  let middle: u64 = wrap(all >> 64)
+  let high: u64 = wrap(all >> 128)
+  made.low == low
+  made.middle == middle
+  made.high == high
+}

@@ -1,0 +1,166 @@
+/// `if let y = x then a else b` gives `a`, where the name stands for what `x` holds, and `b` where it holds nothing. It
+/// stands wherever `if c then a else b` can.
+module Values
+enum Kind { none_yet left right(u32) }
+struct Sheep { at: i32 = 0 mate: u32? = none }
+struct Point { x: i32 y: i32 }
+struct Told { by: i32 is: bool }
+
+fn half(n: u32) -> u32? { return if n % 2 == 0 then n / 2 else none }
+fn plus(a: i32, b: i32) -> i32 { return sat(a + b) }
+
+// In a `let` with and without a type, an assignment, a result.
+fn bounds(at: Sheep?, here: i32) -> i32 {
+  let goal = if let t = at then t.at else here
+  let typed: i32 = if let t = at then sat(t.at + 1) else here
+  var last: i32 = 0
+  last = if let t = at then sat(t.at + 2) else sat(here + 2)
+  return sat(sat(goal * 10000) + sat(typed * 100) + last)
+}
+fn given(at: Sheep?) -> i32 { return if let t = at then t.at else -1 }
+
+example {
+  bounds(at = Sheep(at = 5), here = 9) == 50607
+  bounds(at = none, here = 9) == 90911
+  given(at = Sheep(at = 5)) == 5
+  given(at = none) == -1
+}
+
+// As an argument, a member, an element, an index, a condition and an operand.
+fn argument(at: Sheep?) -> i32 { return plus(a = if let t = at then t.at else 1, b = 100) }
+fn member(at: Sheep?) -> Told {
+  return Told(by = if let t = at then t.at else 7, is = if let _ = at then true else false)
+}
+fn element(v: [i32], n: u32) -> i32 { return v[if let h = half(n = n) then h else 0] else -9 }
+fn asked(at: Sheep?) -> u32 {
+  if (if let t = at then t.at > 3 else false) { return 1 }
+  return 2
+}
+fn operand(at: Sheep?, by: i32 in 0..=9) -> i32 {
+  return sat(by + (if let t = at then clamp(t.at, -9, 9) else 3) * 10)
+}
+fn negative(at: Sheep?) -> bool { return not (if let t = at then t.at > 3 else true) }
+
+example {
+  argument(at = Sheep(at = 5)) == 105
+  argument(at = none) == 101
+  member(at = Sheep(at = 5)) == Told(by = 5, is = true)
+  member(at = none) == Told(by = 7, is = false)
+  element(v = [10, 20, 30], n = 4) == 30
+  element(v = [10, 20, 30], n = 3) == 10
+  element(v = [10, 20, 30], n = 8) == -9
+  asked(at = Sheep(at = 5)) == 1
+  asked(at = Sheep(at = 2)) == 2
+  asked(at = none) == 2
+  operand(at = Sheep(at = 5), by = 1) == 51
+  operand(at = none, by = 1) == 31
+  negative(at = Sheep(at = 2)) and not negative(at = none)
+}
+
+// `else` chains, and one within another. A name ends with its way.
+fn chain(a: u32?, b: u32?, c: u32) -> u32 {
+  return if let x = a then x % 10 else if let x = b then x % 10 + 10 else if c > 5 then 20 else 30
+}
+fn within(at: Sheep?) -> u32 {
+  return if let t = at then (if let m = t.mate then m else 1) else 2
+}
+fn outer(at: Sheep?, t: i32) -> i32 { return if let u = at then sat(u.at + t) else t }
+
+example {
+  chain(a = 3, b = 4, c = 9) == 3
+  chain(a = none, b = 4, c = 9) == 14
+  chain(a = none, b = none, c = 9) == 20
+  chain(a = none, b = none, c = 1) == 30
+  within(at = Sheep(mate = 8)) == 8
+  within(at = Sheep()) == 1
+  within(at = none) == 2
+  outer(at = Sheep(at = 5), t = 1) == 6
+  outer(at = none, t = 1) == 1
+}
+
+// What waits for a type has that of the place, or of the other way.
+fn kind(n: u32) -> Kind { return if let h = half(n = n) then .right(h) else .left }
+fn waits(n: u32) -> u32? { return if let h = half(n = n) then half(n = h) else none }
+fn first_says(n: u32, k: Kind) -> bool {
+  let one = if let h = half(n = n) then (if h > 3 then k else Kind.left) else .none_yet
+  return one == .none_yet
+}
+fn point(n: u32) -> Point { return if let h = half(n = n) then Point(x = 1, y = i32(h % 100)) else Point(x = 0, y = 0) }
+fn wide(n: u32) -> u64 { return if let h = half(n = n) then h else 1 << 40 }
+fn text(n: u32) -> u32 { return u32(length(if let _ = half(n = n) then "even" else "odd") % 100) }
+fn part(v: fixed64?) -> fixed64 { return if let x = v then x * 0.5 else 0.25 }
+
+example {
+  kind(n = 4) == .right(2)
+  kind(n = 3) == .left
+  waits(n = 8) == 2
+  waits(n = 6) == none
+  waits(n = 3) == none
+  first_says(n = 3, k = .left) and not first_says(n = 4, k = .left)
+  point(n = 4) == Point(x = 1, y = 2)
+  wide(n = 4) == 2 and wide(n = 3) == 1u64 << 40
+  text(n = 4) == 4 and text(n = 3) == 3
+  part(v = 3) == 1.5 and part(v = none) == 0.25
+}
+
+// What can fail in front of `then` gives the second way: an element, a slice and a conversion.
+fn there(v: [i32], n: u32) -> i32 { return if let x = v[n] then x else -1 }
+fn slice(v: [i32], n: u32) -> u64 { return if let x = v[n..] then length(x) else 99 }
+fn narrow(n: u32) -> u8 { return if let x = u8(n) then x else 255 }
+
+example {
+  there(v = [4, 5], n = 1) == 5 and there(v = [4, 5], n = 2) == -1
+  slice(v = [4, 5], n = 2) == 0 and slice(v = [4, 5], n = 3) == 99
+  narrow(n = 7) == 7 and narrow(n = 256) == 255
+}
+
+// An `else` around it is for what each way ends in, and `wrap` cuts what comes of both.
+fn around(v: [i32], n: u32?) -> i32 { return (if let k = n then v[k] else v[7]) else 77 }
+fn cut(n: u32?) -> u32 { return wrap(if let k = n then k * 3 else 5) }
+
+example {
+  around(v = [4, 5], n = 1) == 5 and around(v = [4, 5], n = 9) == 77 and around(v = [4, 5], n = none) == 77
+  cut(n = 2) == 6 and cut(n = greatest(u32)) == greatest(u32) - 2 and cut(n = none) == 5
+}
+
+// A block that a call can leave out.
+fn ruled(a: u32, rule: fn(n: u32) -> u32 = none) -> u32 { return if let r = rule then r(n = a) else 6 }
+
+example { ruled(a = 4) == 6 and ruled(a = 4, rule = (n) { n % 3 }) == 1 }
+
+// In a loop, where what it carries changes in turn.
+fn counted(v: [u32]) -> u32 {
+  var last: u32? = none
+  var all: u32 = 0
+  for x in v {
+    wrap(all += if let l = last then l else 100)
+    last = if let h = half(n = x) then h else none
+  }
+  return all
+}
+
+example { counted(v = [4, 3, 8, 1]) == 100 + 2 + 100 + 4 }
+
+// In a constant.
+fn constant(at: u32?) -> u32 { return if let x = at then x else 3 }
+const known: u32 = constant(at = 4)
+const missing: u32 = constant(at = none)
+example { known == 4 and missing == 3 }
+
+// References, of which either way gives one, and a name in the way that hides nothing behind it.
+fn refers(v: &[Sheep], n: u32) {
+  let one = if let s = &v[n] then &s else &v[0] else { return }
+  one.at = 4
+}
+fn either(v: &[Sheep], n: u32) -> i32 { return if let s = &v[n] then s.at else if let s = v[0] then s.at else -3 }
+fn typed(n: u32?) -> u64 { return if let x: u64 = n then x else 1 }
+
+example {
+  let v = stack([Sheep; 2])
+  refers(v = v, n = 1)
+  v[0].at == 0 and v[1].at == 4
+  refers(v = v, n = 2)
+  v[0].at == 4
+  either(v = v, n = 1) == 4 and either(v = v, n = 5) == 4 and either(v = v[0..0], n = 0) == -3
+  typed(n = 3) == 3 and typed(n = none) == 1
+}

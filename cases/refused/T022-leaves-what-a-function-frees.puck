@@ -1,0 +1,18 @@
+// A result that is left unused takes nothing from the code of a function, so its callers still know what it gives back.
+raw module Wiping
+import Arenas
+export struct Desk { arena: Arenas.Arena }
+fn six() -> u32 { return 6 }
+export fn clear(d: &Desk) {
+  d.arena.reset(0)
+  six()  // says T022
+}
+
+raw module Late
+import Arenas
+import Wiping
+fn read_late(d: &Wiping.Desk) -> u8 {
+  let new = alloc([u8; 4], &d.arena.source) else { return 0 }
+  Wiping.clear(d = &d)
+  return new[0]  // says E019
+}

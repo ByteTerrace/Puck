@@ -541,10 +541,10 @@ property(
     let one = lines[at] else { return false }
     w.write(one.text)
     if one.says == .five or one.says == .six {
-      lengths = sat(lengths + 1)
+      lengths = (lengths + 1)
       said = if one.says == .five then 5 else 6
     }
-    if one.says == .chunked { codings = sat(codings + 1) }
+    if one.says == .chunked { codings = (codings + 1) }
     if one.says == .wrong { is_wrong = true }
     if one.says == .nonsense { is_nonsense = true }
   }
@@ -579,7 +579,7 @@ property(text: [u8; 24], at: u32 in 0..24, was_head: bool) {
   let are_ends = all(for i in 0..length(all) {
     is_line_text(all[i..i + 1])
         or (all[i] == '\r' and (all[i + 1] else 0) == '\n')
-        or (all[i] == '\n' and i > 0 and all[sat(i - 1)] == '\r')
+        or (all[i] == '\n' and i > 0 and all[(i - 1)] == '\r')
   })
   fault != .none or are_ends
   not is_clean or fault == .none

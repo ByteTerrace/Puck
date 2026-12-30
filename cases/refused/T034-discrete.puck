@@ -1,0 +1,4 @@
+/// No call hands four words over in one vector, so a function that takes or gives them cannot stay one of its own.
+module DiscreteLanes
+
+discrete fn folded(a: u64x4) -> u64x4 { return a ^ a }  // says T034 "cannot take or give"

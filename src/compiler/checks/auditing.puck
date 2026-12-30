@@ -5,16 +5,18 @@
 /// function stands alone, and any number of them can be checked at once.
 ///
 ///     let lies = stack(Summaries.Shapes)
-///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena) { return }
+///     if not Auditing.summaries(s.desk.types, &m, others, &tree, &s.kept, &lies, &book, &arena, effort) { return }
 ///     for k in 0..m.functions.count {
-///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret) { return }
+///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret, effort) { return }
 ///     }
 module Auditing
 import Arenas
 import Callorder
 import Comparables
 import Core
+import Desks
 import Effects
+import Effort
 import Grammar
 import Growable
 import Indexes
@@ -23,6 +25,7 @@ import Lifetimes
 import Lists
 import Memory
 import Modules
+import Reruns
 import Revealed
 import Said
 import Secrecies
@@ -67,7 +70,7 @@ positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Mod
   let all: [Modules.Kept] = to.used()
   let found: u32? = Growable.find_or_insert(
     into = &index,
-    hash = (seed) { hash(one.more, hash(one.words, seed)) },
+    hash = (seed) { hash(one.below, hash(one.more, hash(one.words, seed))) },
     number = next,
     same = (n) { is_same(all[n] else Modules.Kept(), one) },
     from = &room.from,
@@ -83,6 +86,8 @@ positional fn is_same(a: Modules.Kept, b: Modules.Kept) -> bool {
       and a.words.w == b.words.w
       and a.more.x == b.more.x
       and a.more.y == b.more.y
+      and a.below.x == b.below.x
+      and a.below.y == b.below.y
 }
 
 // Has a function whose code nobody reads say what its declaration does.
@@ -112,7 +117,7 @@ positional fn publish(
 ) -> bool {
   let f = m.functions.get(at) else { return false }
   let all = stack(Lists.List(Modules.Kept))
-  room.push(&all, Summaries.read_row(l.gaps))
+  room.push(&all, Summaries.read_row(l.gaps, l.runs_again, l.leaving.has_run))
   for one in reveals { room.push(&all, Summaries.row_of(Revealed.sentence(one))) }
   Summaries.put_said(&types, &m, f, l.said.used(), &all, &room)
   return says(&m, at, all.used(), &keep, &room)
@@ -135,14 +140,26 @@ positional fn keeps(
   facts: &Summaries.Shapes,
   keep: &Supplies.Supply,
   from: &Memory.Source,
+  effort: Effort.Effort,
 ) -> bool? {
   if not Callorder.has_code(&m, at) { return false }
   let f = m.functions.get(at) else { return false }
-  let body = stack(Core.Body)
-  if not Core.show(&m.core, f.code, &body) { return false }
   let room = stack(Supplies.Supply)
   room.open(&from)
+  // Nobody calls a `migrate`, so nothing has to be said of one that has no code.
+  if f.awaits_before { return false }
+  // What the code that is there does says nothing of what the whole of it does.
+  if f.is_wrong {
+    let lost = stack(Lists.List(Modules.Kept))
+    room.push(&lost, Summaries.read_row(.unread, true, false))
+    let is_new = says(&m, at, lost.used(), &keep, &room)
+    if room.short { return none }
+    return is_new
+  }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return false }
   let l = stack(Lifetimes.Lifetimes)
+  l.effort = effort
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return none }
   let reveals = stack(Lists.List(Revealed.Told))
   if not Revealed.of_params(&types, &m, others, &body, &reveals, &from) { return none }
@@ -155,7 +172,7 @@ positional fn keeps(
 /// and all else from [work], which has behind each walk what it had before. `false` says that there was not enough
 /// memory.
 export positional fn summaries(
-  types: &Types.Table,
+  tables: &[Types.Table],
   m: &Modules.Module,
   others: &[Modules.Shown],
   tree: &Grammar.Tree,
@@ -163,7 +180,9 @@ export positional fn summaries(
   facts: &Summaries.Shapes,
   book: &Said.Book,
   work: &Arenas.Arena,
+  effort: Effort.Effort,
 ) -> bool {
+  let types = &tables[0] else { return false }
   let from = &work.source
   let order = stack(Callorder.Order)
   if not order.sort(&m, &from) { return false }
@@ -171,7 +190,10 @@ export positional fn summaries(
   room.open(&from)
   let effects = stack(Effects.Effects)
   if not effects.work(&types, &m, &order, &tree, &from) { return false }
+  Reruns.work(&types, &m, &order)
+  var has_instances = false
   for k in 0..m.functions.count {
+    if (m.functions.get(k) else Modules.Function()).instances != 0 { has_instances = true }
     open_rows(&types, &m, k, &keep, &room)
     // The reader noted each `rank` as if it ran in any case. The walks below say under what it does.
     if Callorder.has_code(&m, k) { if let row = &m.functions.used()[k] { row.ranks = 0 } }
@@ -198,19 +220,35 @@ export positional fn summaries(
         if not is_due { continue }
         let f = m.functions.get(at) else { continue }
         let body = stack(Core.Body)
-        if not Core.show(&m.core, f.code, &body) { continue }
+        if not Core.show(&m.core, f.code, &body) { return false }
         walks = sat(walks + 1)
         walked[at] = walks else { return false }
         let asked = Comparables.asked(&types, &m, at, &body)
-        var is_more = asked.compares != f.compares or asked.ranks != f.ranks
+        var instances = f.instances
+        if f.opens != 0 and (has_instances or asked.payloads != 0) {
+          let desk = stack(Desks.Desk)
+          desk.types = tables
+          desk.room.open(&from)
+          instances = Comparables.instances(&desk, &m, f, &body, group)
+          if desk.room.short { return false }
+          if instances != 0 { has_instances = true }
+        }
+        var is_more = asked.compares != f.compares
+            or asked.ranks != f.ranks
+            or asked.converts != f.converts
+            or asked.payloads != f.payloads
+            or instances != f.instances
         if is_more {
           if let row = &m.functions.used()[at] {
             row.compares = asked.compares
             row.ranks = asked.ranks
+            row.converts = asked.converts
+            row.payloads = asked.payloads
+            row.instances = instances
           }
         }
         let rows = facts.rows.count
-        let says_more = keeps(&types, &m, others, at, &facts, &keep, &from) else { return false }
+        let says_more = keeps(&types, &m, others, at, &facts, &keep, &from, effort) else { return false }
         work.reset(mark)
         if says_more { is_more = true }
         // What is new of views is for all to look at, which is another matter than who calls whom.
@@ -226,8 +264,35 @@ export positional fn summaries(
       if not is_round(&order, group) { break }
     }
   }
+  if has_instances and not check_instances(tables, &m, 0, &tree, &book, &work) { return false }
   effects.check(&types, &m, others, &tree, &book)
   return not keep.short
+}
+
+/// Checks enum sizes at calls in the functions of [m] from [first] on, once the summaries are known. Returns false if a
+/// body cannot be read or there is no room for the check.
+export positional fn check_instances(
+  tables: &[Types.Table],
+  m: &Modules.Module,
+  first: u32,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+  work: &Arenas.Arena,
+) -> bool {
+  let mark = work.mark()
+  let desk = stack(Desks.Desk)
+  desk.types = tables
+  desk.room.open(&work.source)
+  for k in first..max(first, m.functions.count) {
+    if not Callorder.has_code(&m, k) { continue }
+    let f = m.functions.get(k) else { return false }
+    let body = stack(Core.Body)
+    if not Core.show(&m.core, f.code, &body) { return false }
+    Comparables.check_instances(&desk, &m, &body, &tree, &book)
+    if desk.room.short { return false }
+    work.reset(mark)
+  }
+  return true
 }
 
 /// Puts the functions of [m] that were not judged whole into [to], by their numbers, in memory of [room].
@@ -254,6 +319,7 @@ export positional fn function(
   book: &Said.Book,
   from: &Memory.Source,
   is_secret: &[bool; 1],
+  effort: Effort.Effort,
 ) -> bool {
   if not Callorder.has_code(&m, at) { return true }
   let f = m.functions.get(at) else { return true }
@@ -264,10 +330,14 @@ export positional fn function(
   is_secret[0] = s.holds
   if not SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book, &from) { return false }
   Comparables.check(&types, &m, &body, &tree, &book)
-  // A module that stopped has no summaries, so nothing is known of what its functions keep. It is refused anyway.
-  if m.stops != 0 { return true }
+  // A module that stopped has no summaries, so nothing is known of what its functions keep. It is refused anyway. And
+  // of a function that lacks a part of its code nothing is said but that.
+  if m.stops != 0 or f.is_wrong or f.awaits_before { return true }
   let l = stack(Lifetimes.Lifetimes)
+  l.effort = effort
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return false }
-  LifetimeTells.tell(&l, &types, &m, at, &tree, &book)
+  // What this walk found where it did not know what a call does may not be so. The function is named as one that was
+  // not judged ([halves]).
+  if l.gaps & .unread == .none { LifetimeTells.tell(&l, &types, &m, at, &tree, &book) }
   return true
 }

@@ -17,6 +17,7 @@ import Naming
 import Opens
 import Operators
 import Spans
+import StandIns
 import Types
 import Typing
 
@@ -46,18 +47,9 @@ export positional fn written_order(c: &Writing.Writer, taken: [Writing.Taken]) -
   let all = stack(Lists.List(u64))
   for k in 0..length(taken) { if taken[k].node != nowhere { c.work.push(&all, k) } }
   let made = all.used()
-  // Nearly all are in order, and there are few.
-  for k in 1..length(made) {
-    var at = k
-    while at > 0 bound nowhere {
-      let one = made[at] else { break }
-      let other = made[at - 1] else { break }
-      if (taken[other] else Writing.Taken()).node <= (taken[one] else Writing.Taken()).node { break }
-      made[at] = other else { break }
-      made[at - 1] = one else { break }
-      at -= 1
-    }
-  }
+  c.work.sort(items = made, less = (a, b) {
+    (taken[a] else Writing.Taken()).node < (taken[b] else Writing.Taken()).node
+  })
   return made
 }
 
@@ -81,14 +73,19 @@ export positional fn matched(
   let due = stack(Lists.List(u32))
   for k in leads..max(leads, f.params.count) { if k != gone { c.work.push(&due, k) } }
   let names: &[u32] = c.work.zeros(due.count)
-  for k in 0..length(names) { names[k] = c.s.param_of(f, due.used()[k] else 0).name }
+  let types: &[u32] = c.work.zeros(due.count)
+  for k in 0..length(names) {
+    let own = c.s.param_of(f, due.used()[k] else 0)
+    names[k] = own.name
+    types[k] = own.type else { break }
+  }
   // Behind those of a foreign function that ends in `...` any number of arguments can follow.
   let is_open = f.marks & .variadic != .none
   if has != due.count and not (is_open and has > due.count) {
     if f.role == .foreign and f.marks & .positional != .none {
       given_count(&c, args, due.count)
     } else {
-      too_many_or_few(&c, args, names)
+      too_many_or_few(&c, args, names, types)
     }
     return false
   }
@@ -322,7 +319,7 @@ export positional fn members_given(
     return false
   }
   for k in 0..length(parts) {
-    if (taken[k] else Writing.Taken()).node != nowhere or begins(&c, parts[k]) { continue }
+    if (taken[k] else Writing.Taken()).node != nowhere or StandIns.begins(&c.s, parts[k]) { continue }
     let row = c.s.row(parts[k].type)
     if is_there and row.traits & .can_start != .none and (type == c.s.m.state or row.traits & .in_place != .none) {
       continue
@@ -331,11 +328,6 @@ export positional fn members_given(
     return false
   }
   return true
-}
-
-/// Whether the member [part] has a value where nobody gives it one.
-export positional fn begins(c: &Writing.Writer, part: Types.Part) -> bool {
-  return part.start != 0 or part.by != 0 or c.s.row(part.type).traits & .begins != .none
 }
 
 // ---- Whether the order counts
@@ -450,7 +442,10 @@ positional fn order(c: &Writing.Writer, args: u32, places: [u32], is_struct: boo
   c.s.tell(.T033, args, "These values are out of order\nhelp: Use the declaration order.", "", "")
   // The values as they have to stand, one for each place that is written.
   var nth: u32 = 0
-  for place in 0..c.s.count(args) {
+  // One that is left out has a place too, so there can be more places than values.
+  var past: u32 = 0
+  for one in places { if one != nowhere { past = max(past, sat(one + 1)) } }
+  for place in 0..past {
     let from = first_position(for one in places where one == place) else { continue }
     let here = c.s.part(args, nth)
     let due = c.s.part(args, from)
@@ -461,14 +456,16 @@ positional fn order(c: &Writing.Writer, args: u32, places: [u32], is_struct: boo
   }
 }
 
-positional fn too_many_or_few(c: &Writing.Writer, args: u32, names: [u32]) {
+positional fn too_many_or_few(c: &Writing.Writer, args: u32, names: [u32], types: [u32]) {
   let has = c.s.count(args)
   let end = sat(c.s.tree.span(args).end - 1)
   if length(names) > has {
-    let lacks = first(for one in names where not is_said(&c, args, one)) else 0
+    let at = first_position(for one in names where not is_said(&c, args, one)) else length(names)
+    let lacks = names[at] else 0
     if lacks != 0 {
       c.s.tell(.T018, args, "This call needs an argument for `{a}`", c.s.text(lacks), "")
-      c.s.book.more(end, end, if has == 0 then "\nplaceholder: {a} = 0" else "\nplaceholder: , {a} = 0")
+      c.s.book.c = StandIns.value(&c.s, types[at] else 0)
+      c.s.book.more(end, end, if has == 0 then "\nplaceholder: {a} = {c}" else "\nplaceholder: , {a} = {c}")
       return
     }
   }
@@ -511,7 +508,7 @@ export positional fn has_count(c: &Writing.Writer, node: u32, args: u32, need: u
     c.s.kept.decimal(need),
   )
   if count > need {
-    c.s.book.more(c.s.tree.span(c.s.part(args, sat(need - 1))).end, end, "\nplaceholder: ")
+    c.s.book.more(c.s.tree.span(c.s.part(args, (need - 1))).end, end, "\nplaceholder: ")
   } else {
     c.s.book.more(end, end, if count == 0 then "\nplaceholder: 0" else "\nplaceholder: , 0")
   }
@@ -559,19 +556,24 @@ export positional fn one_argument(c: &Writing.Writer, node: u32, args: u32, type
 // ---- What is told of members
 
 positional fn missing_member(c: &Writing.Writer, args: u32, type: u32, name: u32) {
+  // The member can have a default that could not be worked out, and why was said where the mistake is.
+  if c.s.row(type).is.marks & .unsaid != .none { return }
   let end = sat(c.s.tree.span(args).end - 1)
   c.s.tell(.T021, args, "`{a}` needs an initial value for `{b}`", Typing.told(&c.s, type), c.s.text(name))
   if c.s.row(type).is.marks & .positional != .none {
-    c.s.book.more(end, end, "\nhelp: List the remaining members in order, starting with `{b}`.\nplaceholder: , 0")
+    let own = first(for one in c.s.parts(type) where one.name == name) else Types.Part()
+    c.s.book.c = StandIns.value(&c.s, own.type)
+    c.s.book.more(end, end, "\nhelp: List the remaining members in order, starting with `{b}`.\nplaceholder: , {c}")
     return
   }
   let to = stack(Lists.List(u8))
   var comma = c.s.count(args) != 0
   for one in c.s.parts(type) {
-    if begins(&c, one) or is_said(&c, args, one.name) { continue }
+    if StandIns.begins(&c.s, one) or is_said(&c, args, one.name) { continue }
     if comma { c.s.kept.push_all(&to, ", ") }
     c.s.kept.push_all(&to, c.s.text(one.name))
-    c.s.kept.push_all(&to, " = 0")
+    c.s.kept.push_all(&to, " = ")
+    c.s.kept.push_all(&to, StandIns.value(&c.s, one.type))
     comma = true
   }
   c.s.book.c = to.used()
@@ -1007,24 +1009,64 @@ positional fn unsettled(c: &Writing.Writer, node: u32, at: u32, first: u32, left
 
 // ---- Types that are left open
 
-/// Has [t] know what the list that waits at [found] says of the parameter type [type]: how many elements it has.
+/// Has [t] know what the list or variant that waits at [found] says of the parameter type [type].
 export positional fn reads_list(c: &Writing.Writer, t: &Opens.Taking, type: u32, found: Writing.Found) {
-  if found.is != .waiting or c.s.kind(found.node) != .List { return }
+  if found.is != .waiting or found.node == nowhere { return }
+  let node = Typing.ungrouped(&c.s, found.node)
   let is = c.s.row(type).is
+  if c.s.kind(node) != .List {
+    reads_variant(&c, &t, type, node) else { return }
+    return
+  }
   if is.form != .view and is.form != .array { return }
   let by = c.s.types_in(is.by)
   if length(by) == 1 and c.s.row(by[0]).is.form == .open {
-    t.note(c.s.row(by[0]).is.count, Amounts.number(&c.s.desk, c.s.count(found.node)), 3)
+    t.note(c.s.row(by[0]).is.count, Amounts.number(&c.s.desk, c.s.count(node)), 3)
   }
-  var part = c.s.first(found.node)
+  var part = c.s.first(node)
   while part != nowhere bound nowhere {
     let of = hint(&c, part)
     if of != 0 {
       t.reads(&c.s.desk, is.of, of, 2)
       return
     }
-    part = c.s.after(found.node, part)
+    reads_variant(&c, &t, is.of, part) else { return }
+    part = c.s.after(node, part)
   }
+}
+
+// A dotted variant gives no type on its own. The parameter names the enum, so its payload can still fill an open
+// type, even when the other arm or the next element says nothing about it.
+positional fn reads_variant(
+  c: &Writing.Writer,
+  t: &Opens.Taking,
+  type: u32,
+  node: u32,
+) depth Desks.most_down bound greatest(u32) {
+  let is = c.s.row(type).is
+  let inner = if is.form == .maybe then is.of else type
+  if c.s.row(inner).is.form != .choice { return }
+  let one = Typing.ungrouped(&c.s, node)
+  if c.s.kind(one) == .Conditional {
+    let names = names_for_hint(&c, one)
+    reads_variant(&c, &t, type, c.s.part(one, 1)) else { }
+    c.draft.forget_names(names)
+    reads_variant(&c, &t, type, c.s.part(one, 2)) else { return }
+    return
+  }
+  if c.s.kind(one) != .Invoke { return }
+  let callee = c.s.first(one)
+  let args = c.s.part(one, 1)
+  if c.s.count(args) != 1 or is_named_argument(&c, c.s.first(args)) { return }
+  let ok = c.s.kind(callee) == .Dotted
+      or (c.s.kind(callee) == .Select and Opens.is_one(&c.s.desk, enum_of(&c, c.s.first(callee)).own.type, inner))
+  if not ok { return }
+  let run = c.s.run(Naming.last_name(&c.s, callee))
+  let part = first(for it in c.s.parts(inner) where it.name == run) else { return }
+  if part.type == 0 { return }
+  let payload = c.s.first(c.s.first(args))
+  let of = hint(&c, payload)
+  if of != 0 { t.reads(&c.s.desk, part.type, of, 2) } else { reads_variant(&c, &t, part.type, payload) else { return } }
 }
 
 /// Whether the arguments say what every type is that the function [at] leaves open, and whether each can be that. What
@@ -1045,6 +1087,22 @@ export positional fn decided(c: &Writing.Writer, node: u32, at: u32, t: &Opens.T
       t.given[k] = given else { return false }
     }
     if given == 0 {
+      // A `none` for an unrelated parameter says nothing about this missing type.
+      for i in 0..length(taken) {
+        let one = taken[i].node
+        if one == nowhere or c.s.kind(one) != .Name or not is_nothing_word(&c, one) { continue }
+        let param = c.s.param_of(f, i).type
+        let is = c.s.row(param).is
+        if param != opens[k] and (is.form != .maybe or is.of != opens[k]) { continue }
+        c.s.tell(
+          .T041,
+          one,
+          "`none` leaves `{a}` open\nhelp: Give the argument a type, as in `let item: u32? = none`, and pass `item`.",
+          c.s.text(c.s.row(opens[k]).is.name),
+          "",
+        )
+        return false
+      }
       no_place(&c, node, opens[k], f.gives, taken)
       return false
     }
@@ -1095,28 +1153,7 @@ export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: 
   }
   // Which types are data is what writes their JSON says ([JsonCode.stand_in]).
   if is.marks & .data != .none { return true }
-  let traits = c.s.row(given).traits
-  if traits & .stands == .none {
-    c.s.tell(
-      .T011,
-      node,
-      "`{a}` cannot replace `{b}`\nhelp: Use a copyable type without arrays or references.",
-      Typing.told(&c.s, given),
-      name,
-    )
-    return false
-  }
-  if is.marks & .zeroed != .none and traits & .has_zero == .none {
-    c.s.tell(
-      .T011,
-      node,
-      "`{a}` allows all zero bytes but `{b}` does not\nhelp: Use a type that does.\nplaceholder: false",
-      name,
-      Typing.told(&c.s, given),
-    )
-    return false
-  }
-  return true
+  return c.s.is_known(Typing.fitting(&c.s, node, open, given))
 }
 
 positional fn no_place(c: &Writing.Writer, node: u32, open: u32, gives: u32, taken: [Writing.Taken]) {
@@ -1188,7 +1225,7 @@ positional fn is_declared_so(c: &Writing.Writer, type: u32) -> bool {
   return at != nowhere and any(for one in m.declared.used() { one.type == type and one.opens != 0 })
 }
 
-/// Whether the members of the struct [type] say what it leaves open, which is told if not.
+/// Whether the members or the payload of [type] say what it leaves open, which is told if not.
 export positional fn members_say(c: &Writing.Writer, node: u32, type: u32, t: &Opens.Taking) -> bool {
   let opens = opens_of(&c, type)
   if t.is_whole() { return all(for k in 0..length(opens) { fits_open(&c, opens[k], t.given[k] else 0, node) }) }
@@ -1221,14 +1258,26 @@ export positional fn claims(
       step.other = of
     }
   }
-  if f.falls.count != 0 and f.marks & .imported == .none {
-    // The depth of the call, which is less than that of its caller if both are on one cycle.
-    let operands = stack(Lists.List(u32))
-    for term in (f.falls.view(c.s.m.terms.used()) else []) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
-    let at = d.check(.falls, operands.used(), given, node, nowhere)
-    if let step = &d.steps.used()[at] { step.other = of }
-  }
+  falls(&c, f, of, taken, given, node)
   counted(&c, f, of, node)
+}
+
+/// Asks that the depth of the call [node] of [f], the function [of], is less than that of its caller if both are on one
+/// cycle. [Cycles] counts on it that this stands in front of each call of a function whose depth is a formula.
+export positional fn falls(
+  c: &Writing.Writer,
+  f: Modules.Function,
+  of: u32,
+  taken: [Writing.Taken],
+  given: u32,
+  node: u32,
+) {
+  if f.falls.count == 0 or f.marks & .imported != .none { return }
+  let d = &c.draft
+  let operands = stack(Lists.List(u32))
+  for term in (f.falls.view(c.s.m.terms.used()) else []) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
+  let at = d.check(.falls, operands.used(), given, node, nowhere)
+  if let step = &d.steps.used()[at] { step.other = of }
 }
 
 /// Asks whether [f], the function [of], can be called once more, if its calls are counted.
@@ -1347,14 +1396,17 @@ export positional fn version_by(c: &Writing.Writer, at: u32, type: u32, node: u3
     let left = chosen(&c, at, all, heards, is.of)
     if left.wrong != nowhere or not is_one(left.all) { return Core.Handed() }
     of = all[tzcnt(left.all)] else at
-  } else if f.opens != 0 {
+  }
+  // A version can leave numbers and types open too.
+  let own = c.s.m.functions.get(of) else { return Core.Handed() }
+  if own.opens != 0 {
     let t = stack(Opens.Taking)
-    t.begin(&c.s.desk, length(c.s.types_in(f.opens)))
-    for k in 0..length(parts) { t.reads(&c.s.desk, c.s.param_of(f, k).type, parts[k].type, 3) }
-    if is.of != 0 { t.reads(&c.s.desk, f.gives, is.of, 3) }
+    t.begin(&c.s.desk, length(c.s.types_in(own.opens)))
+    for k in 0..length(parts) { t.reads(&c.s.desk, c.s.param_of(own, k).type, parts[k].type, 3) }
+    if is.of != 0 { t.reads(&c.s.desk, own.gives, is.of, 3) }
     if not t.is_whole() or t.clash != nowhere { return Core.Handed() }
     given = c.s.list_of(t.given)
-  } else if f.twin != nowhere {
+  } else if f.first == nowhere and f.twin != nowhere {
     let takes = all(for k in 0..length(parts) { goes_as(&c, parts[k].type, c.s.param_of(f, k).type) })
     if not takes { of = f.twin }
   }
@@ -1439,6 +1491,41 @@ export positional fn hint(c: &Writing.Writer, node: u32) -> u32 {
   return if c.s.is_known(type) then type else 0
 }
 
+/// Gives the names of the `if let` that the choice [node] begins with the types that a look at it says, so that its
+/// first way can be asked for one. Returns how many names there were, for [Draft.forget_names].
+export positional fn names_for_hint(c: &Writing.Writer, node: u32) -> u32 {
+  return nested_names(&c, node) else c.draft.locals.count
+}
+
+positional fn nested_names(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_down bound greatest(u32) {
+  let d = &c.draft
+  let names = d.locals.count
+  let head = c.s.first(node)
+  if c.s.kind(node) != .Conditional or c.s.kind(head) != .Let { return names }
+  let part = c.s.part(head, sat(c.s.count(head) - 1))
+  let group = c.s.child(head, .Bindings)
+  if group == nowhere {
+    let local = if c.s.kind(part) == .Name then d.find(c.s.name(part, 0)) else nowhere
+    var own = d.locals.get(local) else Draft.Local()
+    if local == nowhere or own.stands != .block {
+      var type = inner(&c, nested_hint(&c, part) else 0)
+      let is = c.s.row(type).is
+      if is.form == .maybe { type = is.of }
+      own = Draft.Local(type = if Typing.is_type(c.s.kind(c.s.first(head))) then 0 else type, stands = .value)
+    }
+    own.name = c.s.name(head, 1)
+    own.node = head
+    let _ = d.declare(own)
+    return names
+  }
+  let all = c.s.tree.node(group)
+  for token in all.first..max(all.first, all.end) {
+    if c.s.tree.tokens.token(token).kind != .Name { continue }
+    let _ = d.declare(Draft.Local(name = c.s.run(c.s.tree.tokens.text(token)), node = head, stands = .value))
+  }
+  return names
+}
+
 // The node of the value that the [arm] of a `match` gives, or [nowhere].
 positional fn value_of_arm(c: &Writing.Writer, arm: u32) -> u32 {
   let body = c.s.part(arm, sat(c.s.count(arm) - 1))
@@ -1447,7 +1534,7 @@ positional fn value_of_arm(c: &Writing.Writer, arm: u32) -> u32 {
   return if c.s.kind(last) == .Value then c.s.first(last) else if c.s.kind(last) == .Match then last else nowhere
 }
 
-positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let one = c.s.first(node)
   match c.s.kind(node) {
     Number {
@@ -1478,19 +1565,23 @@ positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most
       return nested_hint(&c, one) else 0
     }
     Binary {
-      let sign = c.s.own(node)
-      let is_question = sign == "==" or sign == "!=" or sign == "<" or sign == ">" or sign == "<=" or sign == ">="
-      if is_question or sign == "and" or sign == "or" { return c.s.plain(.bool) }
-      let a = nested_hint(&c, one) else 0
-      if a != 0 and (sign == "<<" or sign == ">>" or Operators.lanes_of(&c, a) > 1) { return Operators.bare(&c, a) }
-      let b = nested_hint(&c, c.s.part(node, 1)) else 0
-      if a == 0 or b == 0 { return Operators.bare(&c, if a == 0 then b else a) }
-      if Operators.lanes_of(&c, b) > 1 { return Operators.bare(&c, b) }
-      var type = if a == b then a else Operators.wider(&c, a, b)
-      if type == 0 { type = Operators.together(&c, a, b) }
-      return Operators.bare(&c, type)
+      // A chain of operators is as long as the source writes it, so it is gone along from its innermost.
+      var at = node
+      while c.s.kind(c.s.first(at)) == .Binary bound nowhere { at = c.s.first(at) }
+      var type = nested_hint(&c, c.s.first(at)) else 0
+      while true bound nowhere {
+        type = hint_beside(&c, at, type)
+        if at == node { break }
+        at = c.s.tree.parent(at)
+      }
+      return type
     }
-    Conditional { return either(&c, c.s.part(node, 1), c.s.part(node, 2)) else 0 }
+    Conditional {
+      let names = nested_names(&c, node) else c.draft.locals.count
+      let type = nested_hint(&c, c.s.part(node, 1)) else 0
+      c.draft.forget_names(names)
+      return if type != 0 then type else (nested_hint(&c, c.s.part(node, 2)) else 0)
+    }
     Instead {
       let type = nested_hint(&c, one) else 0
       let is = c.s.row(type).is
@@ -1524,10 +1615,24 @@ positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most
   }
 }
 
+// What the operator [node] gives by its look, where its left side gives [a] by its own.
+positional fn hint_beside(c: &Writing.Writer, node: u32, a: u32) -> u32 {
+  let sign = c.s.own(node)
+  let is_question = sign == "==" or sign == "!=" or sign == "<" or sign == ">" or sign == "<=" or sign == ">="
+  if is_question or sign == "and" or sign == "or" { return c.s.plain(.bool) }
+  if a != 0 and (sign == "<<" or sign == ">>" or Operators.lanes_of(&c, a) > 1) { return Operators.bare(&c, a) }
+  let b = nested_hint(&c, c.s.part(node, 1)) else 0
+  if a == 0 or b == 0 { return Operators.bare(&c, if a == 0 then b else a) }
+  if Operators.lanes_of(&c, b) > 1 { return Operators.bare(&c, b) }
+  var type = if a == b then a else Operators.wider(&c, a, b)
+  if type == 0 { type = Operators.together(&c, a, b) }
+  return Operators.bare(&c, type)
+}
+
 /// How many lanes the formula [node] has, whose type may not be known yet. A vector in a group gives all of its own.
 export positional fn lanes_in(c: &Writing.Writer, node: u32) -> u32 { return nested_lanes(&c, node) else 1 }
 
-positional fn nested_lanes(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn nested_lanes(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let one = Typing.ungrouped(&c.s, node)
   let kind = c.s.kind(one)
   if kind != .Group {
@@ -1535,10 +1640,11 @@ positional fn nested_lanes(c: &Writing.Writer, node: u32) -> u32 depth Desks.mos
     if type != 0 { return max(Operators.lanes_of(&c, type), 1) }
     if kind == .Unary { return nested_lanes(&c, c.s.first(one)) else 1 }
     let is_call = kind == .Invoke and (nested_bare(&c, one) else .no) != .no
-    if not is_call and kind != .Binary and kind != .Conditional and kind != .Match { return 1 }
+    if kind == .Binary { return chain_lanes(&c, one) }
+    if not is_call and kind != .Conditional and kind != .Match { return 1 }
     var most: u32 = 1
     let around = if is_call then c.s.part(one, 1) else one
-    var part = if is_call or kind == .Binary then c.s.first(around) else c.s.after(one, c.s.first(one))
+    var part = if is_call then c.s.first(around) else c.s.after(one, c.s.first(one))
     while part != nowhere bound nowhere {
       let from = if is_call then c.s.first(part) else if kind == .Match then value_of_arm(&c, part) else part
       if from != nowhere { most = max(most, nested_lanes(&c, from) else 1) }
@@ -1555,9 +1661,16 @@ positional fn nested_lanes(c: &Writing.Writer, node: u32) -> u32 depth Desks.mos
   return max(count, 1)
 }
 
-positional fn either(c: &Writing.Writer, a: u32, b: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
-  let type = nested_hint(&c, a) else 0
-  return if type != 0 then type else (nested_hint(&c, b) else 0)
+// [nested_lanes] of the operator [node], whose type its look does not say: along its left operands in a loop.
+positional fn chain_lanes(c: &Writing.Writer, node: u32) -> u32 {
+  var at = node
+  var most: u32 = 1
+  while true bound nowhere {
+    most = max(most, nested_lanes(&c, c.s.part(at, 1)) else 1)
+    at = c.s.first(at)
+    if c.s.kind(at) != .Binary or (nested_hint(&c, at) else 0) != 0 { break }
+  }
+  return max(most, nested_lanes(&c, at) else 1)
 }
 
 // The struct behind the reference [type], or that itself.
@@ -1584,27 +1697,106 @@ positional fn type_of_constant(own: Modules.Constant) -> u32 {
   return if own.holds == .table then own.shown else own.type
 }
 
-positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
-  let name = Naming.last_name(&c.s, node)
-  let is_name = c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere
-  if is_name {
+struct EnumNamed { own: Modules.Declared = Modules.Declared() home: u32 = 0 }
+
+// The enum that [base] names, as `Found` or `Results.Found`, or an empty row.
+positional fn enum_of(c: &Writing.Writer, base: u32) -> EnumNamed {
+  if c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
     let what = c.s.meaning(c.s.name(base, 0))
     if what.means == .type {
-      let type = (c.s.m.declared.get(what.at) else Modules.Declared()).type
-      return if c.s.row(type).is.form == .choice then type else 0
+      let own = c.s.m.declared.get(what.at) else Modules.Declared()
+      if c.s.row(own.type).is.form == .choice { return EnumNamed(own = own, home = c.s.here) }
+    }
+  }
+  if c.s.kind(base) == .Select and c.s.kind(c.s.first(base)) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
+    let there = Typing.meant(&c.s, base, 3)
+    if there.means == .type {
+      let m = &c.s.home_of(there.home)[0] else { return EnumNamed() }
+      let own = m.declared.get(there.at) else Modules.Declared()
+      if c.s.row(own.type).is.form == .choice { return EnumNamed(own = own, home = there.home) }
+    }
+  }
+  return EnumNamed()
+}
+
+// Whether every type in [given] fits the open parameter in [opens] and the payload rules of [type], quietly.
+positional fn fits_variant(c: &Writing.Writer, type: u32, opens: [u32], given: [u32]) -> bool {
+  let row = c.s.row(type)
+  for k in 0..min(length(opens), length(given)) {
+    let open = opens[k]
+    let one = given[k]
+    if one == 0 { return false }
+    let is = c.s.row(open).is
+    if Amounts.is_one(&c.s.desk, open) {
+      if not Amounts.ends(&c.s.desk, one).within(Amounts.ends(&c.s.desk, open)) { return false }
+      continue
+    }
+    let traits = c.s.row(one).traits
+    if row.payloads & (1u64 << u32(min(k, 63))) != 0 and traits & .kept == .none { return false }
+    if is.marks & .data != .none { continue }
+    if traits & .stands == .none { return false }
+    if is.marks & .id != .none and c.s.row(one).is.marks & .id == .none { return false }
+    if is.marks & .zeroed != .none and (traits & .has_zero == .none or traits & .fills != .none) { return false }
+  }
+  return true
+}
+
+// The type of `Enum.variant(payload)` or `Mod.Enum.variant(payload)`, or 0 if none or a parameter stays open.
+positional fn of_variant(
+  c: &Writing.Writer,
+  node: u32,
+  callee: u32,
+  args: u32,
+) -> u32 depth Desks.most_down bound greatest(u32) {
+  if c.s.kind(callee) != .Select { return 0 }
+  let named = enum_of(&c, c.s.first(callee))
+  let own = named.own
+  if own.type == 0 { return 0 }
+  if own.lanes != 0 {
+    let m = &c.s.home_of(named.home)[0] else { return 0 }
+    return with_lanes(&c, m.declared.used(), own, args)
+  }
+  if own.opens == 0 and not Opens.is_open(&c.s.desk, own.type) { return own.type }
+  if c.s.count(args) != 1 or is_named_argument(&c, c.s.first(args)) { return 0 }
+  let run = c.s.run(Naming.last_name(&c.s, callee))
+  let part = first(for one in c.s.parts(own.type) where one.name == run) else { return 0 }
+  if part.type == 0 { return 0 }
+  let said = nested_hint(&c, c.s.first(c.s.first(args))) else 0
+  if said == 0 { return 0 }
+  let opens = c.s.types_in(own.opens)
+  let t = stack(Opens.Taking)
+  t.begin(&c.s.desk, length(opens))
+  t.reads(&c.s.desk, part.type, said, 2)
+  if not t.is_whole() or not fits_variant(&c, own.type, opens, t.given) { return 0 }
+  let made = Opens.closed(&c.s.desk, own.type, t.given, node)
+  let now = c.s.row(made)
+  if now.deep > Types.most_deep or now.has_large_enum { return 0 }
+  return made
+}
+
+positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth Desks.most_down bound greatest(u32) {
+  let name = Naming.last_name(&c.s, node)
+  let base_kind = c.s.kind(base)
+  if base_kind == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
+    let what = c.s.meaning(c.s.name(base, 0))
+    if what.means == .type {
+      let own = c.s.m.declared.get(what.at) else Modules.Declared()
+      if c.s.row(own.type).is.form == .choice {
+        return if own.lanes == 0 and own.opens == 0 and not Opens.is_open(&c.s.desk, own.type) then own.type else 0
+      }
+      return 0
     }
     if what.means == .nothing or what.means == .module {
       let there = Typing.meant(&c.s, node, 3)
       let m = &c.s.home_of(there.home)[0] else { return 0 }
       return if there.means == .constant then type_of_constant(m.constants.get(there.at) else Modules.Constant()) else 0
     }
-  }
-  if c.s.kind(base) == .Select {
-    // `Mood.Met.there` is a variant of an enum of another module.
-    let there = Typing.meant(&c.s, base, 3)
-    let m = &c.s.home_of(there.home)[0] else { return 0 }
-    let named = if there.means == .type then (m.declared.get(there.at) else Modules.Declared()).type else 0
-    if c.s.row(named).is.form == .choice { return named }
+  } else if base_kind == .Select {
+    let named = enum_of(&c, base).own
+    if named.type != 0 {
+      return if named.lanes == 0 and named.opens == 0 and not Opens.is_open(&c.s.desk, named.type) then named.type
+          else 0
+    }
   }
   let type = inner(&c, nested_hint(&c, base) else 0)
   let is = c.s.row(type).is
@@ -1614,10 +1806,12 @@ positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth D
   return first(for one in c.s.parts(type) where one.name == run { one.type }) else 0
 }
 
-positional fn of_call(c: &Writing.Writer, node: u32, callee: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn of_call(c: &Writing.Writer, node: u32, callee: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let args = c.s.part(node, 1)
   let made = makes(&c, node)
   if made != 0 { return made }
+  let choice = of_variant(&c, node, callee, args) else 0
+  if choice != 0 { return choice }
   var at = nowhere
   var leads: u32 = 0
   // The type of the receiver is inferred once: a second time for each link of a chain would double with each.
@@ -1668,7 +1862,7 @@ positional fn of_call(c: &Writing.Writer, node: u32, callee: u32) -> u32 depth D
 }
 
 // The same for an argument, of which a list says what it holds.
-positional fn hint_of_argument(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn hint_of_argument(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let one = Typing.ungrouped(&c.s, node)
   if c.s.kind(one) != .List { return nested_hint(&c, node) else 0 }
   var part = c.s.first(one)
@@ -1711,7 +1905,7 @@ positional fn hinted(
   args: u32,
   leads: u32,
   led: u32,
-) -> &[u32] depth Desks.most_nested bound greatest(u32) {
+) -> &[u32] depth Desks.most_down bound greatest(u32) {
   let types: &[u32] = c.work.zeros(f.params.count)
   if leads == 1 and length(types) > 0 { types[0] = led }
   var part = c.s.first(args)
@@ -1757,6 +1951,9 @@ positional fn hangs_by_look(c: &Writing.Writer, node: u32) -> bool {
   if c.s.kind(node) != .Invoke { return false }
   if is_open_of_numbers(&c, node) { return true }
   let callee = c.s.first(node)
+  if c.s.kind(callee) == .Select and open_variant(&c, callee) {
+    return (of_variant(&c, node, callee, c.s.part(node, 1)) else 0) == 0
+  }
   var at = nowhere
   if c.s.kind(callee) == .Name {
     if c.draft.find(c.s.name(callee, 0)) != nowhere { return false }
@@ -1801,7 +1998,7 @@ positional fn of_built_in(
   node: u32,
   own: Builtins.BuiltIn,
   args: u32,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+) -> u32 depth Desks.most_down bound greatest(u32) {
   let _ = node
   let one = c.s.first(c.s.first(args))
   match own.does {
@@ -1829,7 +2026,71 @@ positional fn of_built_in(
   }
 }
 
-/// The type of the struct that the call [node] makes by naming its members, or 0 if it does something else.
+// Whether the members of the struct [type] have as many lanes as what the arguments [args] give them by their look.
+positional fn takes_lanes(c: &Writing.Writer, type: u32, args: u32) -> bool {
+  let parts = c.s.parts(type)
+  var one = c.s.first(args)
+  var nth: u64 = 0
+  while one != nowhere bound nowhere {
+    let part = part_at(&c, parts, one, nth)
+    let looks = hint(&c, c.s.first(one))
+    // Numbers in brackets have no type, and say how many lanes they are all the same.
+    let inner = Typing.ungrouped(&c.s, c.s.first(one))
+    let has = if looks == 0 and c.s.kind(inner) == .Group then lanes_in(&c, inner) else Operators.lanes_of(&c, looks)
+    let due = Operators.lanes_of(&c, part.type)
+    // A vector goes into no member of one number, as that of the family with one lane has.
+    if has > 1 and due >= 1 and has != due { return false }
+    // A struct of a family with another number of lanes is another type.
+    let is_struct = looks != 0 and c.s.row(looks).is.form == .record and c.s.row(part.type).is.form == .record
+    if is_struct and c.s.row(looks).same != c.s.row(part.type).same { return false }
+    wrap(nth += 1)
+    one = c.s.after(args, one)
+  }
+  return true
+}
+
+// The one of [parts] that the argument [one] is for, which is the [nth].
+positional fn part_at(c: &Writing.Writer, parts: [Types.Part], one: u32, nth: u64) -> Types.Part {
+  // A variant's argument takes its name from the callee.
+  if (parts[0] else Types.Part()).number != 0 {
+    let call = c.s.tree.parent(c.s.tree.parent(one))
+    let name = Naming.last_name(&c.s, c.s.first(call))
+    let run = c.s.run(name)
+    return first(for it in parts where it.name == run) else Types.Part()
+  }
+  let said = name_of(&c, one)
+  let run = if said == "" then 0 else c.s.run(said)
+  let at = if run == 0 then nth else (first_position(for it in parts where it.name == run) else 0)
+  return parts[at] else Types.Part()
+}
+
+/// The struct of the family of [own], which is one of [declared], that has as many lanes as the arguments [args] give
+/// its members, or 0 if none of these is for a member that says how many.
+export positional fn with_lanes(
+  c: &Writing.Writer,
+  declared: [Modules.Declared],
+  own: Modules.Declared,
+  args: u32,
+) -> u32 {
+  let one = first(for it in declared where it.node == own.node and takes_lanes(&c, it.type, args) { it.type })
+      else own.type
+  for it in declared {
+    if it.node != own.node or it.type == one { continue }
+    var argument = c.s.first(args)
+    var nth: u64 = 0
+    while argument != nowhere bound nowhere {
+      let here = part_at(&c, c.s.parts(one), argument, nth)
+      if here.type != part_at(&c, c.s.parts(it.type), argument, nth).type { return one }
+      wrap(nth += 1)
+      argument = c.s.after(args, argument)
+    }
+    return 0
+  }
+  return one
+}
+
+/// The type of the struct that the call [node] makes by naming its members, or 0 if it does something else or nothing
+/// says how many lanes the struct has.
 export positional fn makes(c: &Writing.Writer, node: u32) -> u32 {
   if c.s.kind(node) != .Invoke { return 0 }
   let callee = c.s.first(node)
@@ -1845,7 +2106,9 @@ export positional fn makes(c: &Writing.Writer, node: u32) -> u32 {
   if is.form == .choice { return own.type }
   // `Seat(p)` is what lies at an address.
   let is_there = c.s.count(args) == 1 and not is_named_argument(&c, c.s.first(args)) and is.marks & .positional == .none
-  return if is.form == .record and not is_there then own.type else 0
+  if is.form != .record or is_there { return 0 }
+  if own.lanes == 0 { return own.type }
+  return with_lanes(&c, m.declared.used(), own, args)
 }
 
 /// Whether [node] is a population, by its look.
@@ -1888,7 +2151,18 @@ positional fn both(a: Bare, b: Bare) -> Bare {
   return if a == .no or b == .no then .no else if a == .hangs or b == .hangs then .hangs else .number
 }
 
-positional fn nested_bare(c: &Writing.Writer, node: u32) -> Bare depth Desks.most_nested bound greatest(u32) {
+// [nested_bare] of the operator [node], whose left side says [a].
+positional fn bare_beside(c: &Writing.Writer, node: u32, a: Bare) -> Bare {
+  let sign = c.s.own(node)
+  let is_question = sign == "==" or sign == "!=" or sign == "<" or sign == ">" or sign == "<=" or sign == ">="
+  if is_question or sign == "and" or sign == "or" { return .no }
+  let b = nested_bare(&c, c.s.part(node, 1)) else .no
+  if sign != "<<" and sign != ">>" { return both(a, b) }
+  // The count says nothing of the type.
+  return if a == .no then .no else if a == .hangs or b != .number then .hangs else .number
+}
+
+positional fn nested_bare(c: &Writing.Writer, node: u32) -> Bare depth Desks.most_down bound greatest(u32) {
   let one = c.s.first(node)
   match c.s.kind(node) {
     Number {
@@ -1912,17 +2186,20 @@ positional fn nested_bare(c: &Writing.Writer, node: u32) -> Bare depth Desks.mos
     }
     Unary { return if c.s.own(node) == "-" then (nested_bare(&c, one) else .no) else .no }
     Binary {
-      let sign = c.s.own(node)
-      let is_question = sign == "==" or sign == "!=" or sign == "<" or sign == ">" or sign == "<=" or sign == ">="
-      if is_question or sign == "and" or sign == "or" { return .no }
-      let a = nested_bare(&c, one) else .no
-      let b = nested_bare(&c, c.s.part(node, 1)) else .no
-      if sign != "<<" and sign != ">>" { return both(a, b) }
-      // The count says nothing of the type.
-      return if a == .no then .no else if a == .hangs or b != .number then .hangs else .number
+      var at = node
+      while c.s.kind(c.s.first(at)) == .Binary bound nowhere { at = c.s.first(at) }
+      var made = nested_bare(&c, c.s.first(at)) else .no
+      while true bound nowhere {
+        made = bare_beside(&c, at, made)
+        if at == node { break }
+        at = c.s.tree.parent(at)
+      }
+      return made
     }
     Conditional {
+      let names = nested_names(&c, node) else c.draft.locals.count
       let a = nested_bare(&c, c.s.part(node, 1)) else .no
+      c.draft.forget_names(names)
       let b = nested_bare(&c, c.s.part(node, 2)) else .no
       // Beside one that a variable count shifts, the end of a type says it for both.
       let is_shifted = a == .hangs or b == .hangs
@@ -1999,13 +2276,9 @@ export positional fn waits(c: &Writing.Writer, node: u32) -> bool {
   if bare_of(&c, one) == .hangs { return true }
   match c.s.kind(one) {
     Name { return is_nothing_word(&c, one) }
-    Unary { return c.s.own(one) == "~" and (waits_below(&c, c.s.first(one)) else false) }
     Dotted, List { return true }
     Group { return c.s.count(one) > 1 and hint(&c, one) == 0 }
-    Invoke {
-      return c.s.kind(c.s.first(one)) == .Dotted or hangs_by_look(&c, one) or takes_width_beside(&c, one)
-    }
-    Binary, Conditional { return waits_below(&c, one) else false }
+    Unary, Select, Invoke, Binary, Conditional { return waits_below(&c, one) else false }
     else { return false }
   }
 }
@@ -2060,15 +2333,24 @@ export positional fn is_nothing_word(c: &Writing.Writer, node: u32) -> bool {
 }
 
 // Whether each value in [node] that says a type waits for one: `.read | .run`, or `if c then .left else .right`.
-positional fn waits_below(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+positional fn waits_below(c: &Writing.Writer, node: u32) -> bool depth Desks.most_down bound greatest(u32) {
   let one = Typing.ungrouped(&c.s, node)
   match c.s.kind(one) {
     Dotted { return true }
+    Select { return open_variant(&c, one) }
+    Invoke {
+      return c.s.kind(c.s.first(one)) == .Dotted or hangs_by_look(&c, one) or takes_width_beside(&c, one)
+    }
     Unary { return c.s.own(one) == "~" and (waits_below(&c, c.s.first(one)) else false) }
     Binary {
-      let sign = c.s.own(one)
-      if sign != "|" and sign != "&" and sign != "^" { return false }
-      return (waits_below(&c, c.s.first(one)) else false) and (waits_below(&c, c.s.part(one, 1)) else false)
+      var at = one
+      while c.s.kind(at) == .Binary bound nowhere {
+        let sign = c.s.own(at)
+        if sign != "|" and sign != "&" and sign != "^" { return false }
+        if not (waits_below(&c, c.s.part(at, 1)) else false) { return false }
+        at = Typing.ungrouped(&c.s, c.s.first(at))
+      }
+      return waits_below(&c, at) else false
     }
     Conditional {
       return (waits_below(&c, c.s.part(one, 1)) else false) and (waits_below(&c, c.s.part(one, 2)) else false)
@@ -2133,4 +2415,10 @@ positional fn nested_open(c: &Writing.Writer, type: u32, nth: u64) -> bool depth
   for one in c.s.types_in(row.is.given) { if (nested_open(&c, one, nth) else true) { return true } }
   for one in c.s.types_in(row.is.by) { if one != 0 and (nested_open(&c, one, nth) else true) { return true } }
   return false
+}
+
+// Whether the enum before the dot needs arguments, including the lane count of a vector payload.
+positional fn open_variant(c: &Writing.Writer, select: u32) -> bool {
+  let own = enum_of(&c, c.s.first(select)).own
+  return own.opens != 0 or own.lanes != 0
 }

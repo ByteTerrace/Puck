@@ -3,8 +3,8 @@
 `fuzz` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
 It starts `puckc` through the [host](../../src/host/README.md). With `--platform web` that runs each program as WebAssembly too, and
-with `--passes` what the [passes](../../src/puckc/README.md) make of it, with the copies in the place of calls that a
-linked program has. Without it nothing tries those, so take it before a merge.
+with `--passes` the interpreter runs what the [passes](../../src/puckc/README.md) make of it, and the processor what is
+written. Take it before a merge.
 
     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--platform web] [--passes]] [--out <dir>] [--shrink [--tries <n>]]
 
@@ -88,8 +88,15 @@ To check it, give `check` the same paths, and `src/system/*.puck` with
 
 ## Try the kinds themselves
 
-A kind that finds nothing may only be blind. Plant a mistake in a copy of the
-compiler, build that copy, and see that the kind finds it. If it does not, either
+For a fixed batch checked with `--puckc`, the find rate counts programs with unexpected outcomes.
+Several programs can expose the same fault. The [95% interval](../../src/std/maths/binomial.puck)
+estimates finds per million draws of this kind if draws are independent and the compiler stays the same.
+Choose the batch size before looking at the results. Replaying the seed adds no evidence.
+The report omits the interval for `--only`, empty batches, incomplete individual checks and failures
+that occur only in the batch.
+
+A kind that finds nothing may only be blind. Mutate a copy of the compiler,
+build it and check whether the generator exposes the fault. If it does not, either
 the kind cannot reach the place and needs a wider draw, or no program can see the
 mistake. The first find of `blocks` came from such a wider draw: three structs that
 go around in a circle made machine code write over its return address. Thousands of
@@ -98,7 +105,7 @@ programs from older generators in Python had not found it.
 These mistakes in [the blocks of structs](../../src/compiler/blocks.puck) show what the kinds
 for structs reach:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | A part of a block is taken for another one, or the block is kept or shared too long | Yes |
 | `is_there` does not ask whether the other side of a branch still reads the block | Seldom, by `blocks`: 2 of 1,500 programs |
@@ -119,7 +126,7 @@ joins them though a jump in them still asks for flags, or though they call diffe
 functions or read different tables. The second one it finds only since its arms call and
 read tables.
 
-Three more there and beside it were planted, and no kind has seen them: `Flags.by_carry` without
+No generator has caught three other mutations in or near that code so far. They are `Flags.by_carry` without
 its question about the greatest number, a `select` that counts as keeping the carry, and a
 head of a loop that no longer ends code which nothing reaches. The whole compiler comes out
 in the same bytes with each, so the shape does not occur there. Whether another program can go
@@ -132,7 +139,7 @@ the cut too 41 times. `checked` finds the last one 38 times and the first one on
 
 `edges` finds these in [what holds where](../../src/compiler/facts.puck), here in 9,000 programs:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | `!=` makes the number less whose least one is no greater, not whose greatest one is | 819 |
 | Both sides of an `or` count as true | 97 |
@@ -146,7 +153,7 @@ the cut too 41 times. `checked` finds the last one 38 times and the first one on
 `rows` finds these in several turns at once and in
 what says that turns are free of each other, here in 3,000 programs:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | The last whole block of a loop that may leave, or that moves numbers, ends one past the end | 1,076 |
 | That block is left out where one turn is left | 234 |
@@ -164,7 +171,7 @@ the buffer is missing.
 
 Loops of 64 bytes do their last turns under a mask. Of mistakes in those `rows` finds, in 3,000 programs:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | The mask has a lane too many | 2,452 |
 | The last turns go without a mask | 2,359 |
@@ -176,7 +183,7 @@ Loops of 64 bytes do their last turns under a mask. Of mistakes in those `rows` 
 The long views are there for the loops that do several blocks a turn, which begin at 128 to 2,048 elements. Of mistakes
 in those, and in the lanes that shift by counts of their own, `rows` finds in 3,000 programs:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | Several blocks go on one block past the end | 215 |
 | Of four blocks a turn the fourth does what the third did | 143 |
@@ -205,7 +212,7 @@ that is raw throughout is blind to the passes that remember what memory holds.
 
 `shared` finds these in what memory holds, here in 6,000 programs:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | A store by another name that may lead to the same place forgets nothing | 443 |
 | What one side of a branch left is taken for both | 25 |
@@ -219,7 +226,7 @@ that is raw throughout is blind to the passes that remember what memory holds.
 
 In 6,000 programs `shared` finds these in what a loop holds in a register:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | The store behind the loop is left out | 256 |
 | Two addresses never lead to the same place | 216 |
@@ -236,7 +243,7 @@ In 6,000 programs `shared` finds these in what a loop holds in a register:
 Loops of lanes over two rows of different widths have to ask whether these are apart.
 Of 553 that `shared` drew in 900 programs, 359 had lanes, and it finds these there:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | Each row ends as if its numbers were one byte wide | 8 in 900 |
 | The last number of a row does not count | Seldom: 1 in 3,900 |
@@ -250,7 +257,7 @@ had this fault, and none without.
 12,000 programs, and never while a turn had only one statement. In 6,000 programs it finds these in
 loops over neighbours:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | The loop has one turn too few | 759 |
 | Nobody asks whether the rows lie over each other | 140 |
@@ -265,7 +272,7 @@ Where each field has a number of its own, lanes take one for each lane, and a lo
 turn. In 3,000 programs of one seed `fields` finds the first two and the last one, and `rows` the others, here at two
 seeds:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | The numbers of two neighbours change places | 67 |
 | A field without a mask beside others that have one keeps only its lowest bit | 6 |
@@ -281,7 +288,7 @@ asked for by one `if` around its statement, since a loop goes in lanes only wher
 
 In 6,000 programs it finds these in counts that close in:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | What the question adds to the count that goes down is left out | 586 |
 | What it adds to the one that goes up is left out | 520 |
@@ -295,7 +302,7 @@ finds that in 15 and 16, at two seeds. Without questions in each other it found 
 `orders` was made after a load behind a store read the old number, in two passes at once, and `fields` had one statement a
 turn then. In 3,000 programs it finds:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | A turn made again for one neighbour loads before it stores, whatever stood in front of the load | 45 |
 | A row held back for its first two blocks, and a load behind a store through a mask overlooked | 5 |
@@ -322,7 +329,7 @@ not let the place say its type through it, it finds 6 with a wrong value and 3 t
 
 `steps` finds seven of ten mistakes in the rounding, in 6,000 programs:
 
-| Planted | Found |
+| Mutation | Found |
 |---|---|
 | A sum of 128 bits forgets whether it is odd | 82 |
 | A half between two steps goes the wrong way: in a pair of words | 48 |

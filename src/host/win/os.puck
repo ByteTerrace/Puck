@@ -7,6 +7,7 @@ import Cpu
 import Faults
 import Gates
 import Pages
+import StopWords
 import Texts
 import Utf16
 import Uuids
@@ -220,8 +221,11 @@ foreign win64 "kernel32.dll" {
   fn GetFileAttributesExW(path: ptr, level: i32, information: ptr) -> i32
   fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
   fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+  fn GetFullPathNameW(path: ptr, size: u32, whole: ptr, name: ptr) -> u32
   fn SetCurrentDirectoryW(path: ptr) -> i32
   fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
+  fn GetEnvironmentStringsW() -> ptr
+  fn FreeEnvironmentStringsW(block: ptr) -> i32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
   fn RemoveDirectoryW(path: ptr) -> i32
   fn GetLastError() -> u32
@@ -278,6 +282,7 @@ foreign win64 "kernel32.dll" {
   fn TerminateProcess(process: ptr, code: u32) -> i32
   fn SetConsoleCtrlHandler(handler: ptr, add: i32) -> i32
   fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
+  fn ExitProcess(code: u32)
   fn GetCurrentThread() -> ptr
   fn GetCurrentProcessorNumber() -> u32
   fn SetThreadDescription(thread: ptr, name: ptr) -> i32
@@ -327,8 +332,13 @@ export const suffix = ".exe"
 /// The bytes of a deep stack, for a thread that goes over programs of any size.
 export const deep_stack: u64 = 256 << 20
 
-/// The longest path that it takes, without the NUL behind it.
-export const longest_path: u64 = 259
+/// The longest path that it takes, without the NUL behind it: what [path_room] holds with its NUL, less the six units
+/// that the front of the extended form of a path on a share adds ([framed]).
+export const longest_path: u64 = path_room - 1 - 6
+
+// Windows takes a path of more units than this only in its extended form: `CreateDirectoryW` stops before `MAX_PATH`
+// by the twelve of a short name, sooner than the other calls.
+const most_plain: u32 = 247
 
 /// What [last_error] says of a path that is too long.
 export const too_long: u32 = 206
@@ -341,8 +351,10 @@ positional fn wide(text: ptr, to: &[u16]) -> ptr {
   return address(to)
 }
 
-/// Converts a UTF-8 path to UTF-16 replacing `/` with `\\` (required by extended paths). Returns unit count including
-/// NUL, or 0 and says that it is no path ([last_error]).
+/// Converts a UTF-8 path to the UTF-16 that a call for a file takes, with `\\` for `/`. A path that is longer than
+/// Windows takes as it stands, counted whole from the folder that the process works in, is written whole and in the
+/// extended form, `\\?\`, so that no call has a limit below [longest_path]. Returns the count of units with the NUL, or
+/// 0 and says why it is no path ([last_error]).
 export positional fn path_units(text: ptr, to: &[u16; path_room]) -> u32 in 0..=path_room {
   if wide(text, &to) == null {
     SetLastError(
@@ -353,9 +365,59 @@ export positional fn path_units(text: ptr, to: &[u16; path_room]) -> u32 in 0..=
   }
   for i in 0..path_room {
     if to[i] == '/' { to[i] = '\\' }
-    if to[i] == '\0' { return i + 1 }
+    if to[i] == '\0' { return lengthened(&to, i + 1) }
   }
   return 0
+}
+
+// Leaves the path of [to], with [count] units, as it is where Windows takes it so, and else writes it whole in the
+// extended form. Returns the count of units of what [to] holds then, or 0 with [last_error] set.
+positional fn lengthened(to: &[u16; path_room], count: u32 in 0..=path_room) -> u32 in 0..=path_room {
+  let whole = stack([u16; path_room])
+  // It also takes `.` and `..` out, which the extended form would take for names.
+  let units = GetFullPathNameW(path = address(to), size = path_room, whole = address(whole), name = null)
+  if units == 0 { return 0 }
+  if units <= most_plain { return count }
+  let framed = if units < path_room then framed(whole[0..units], &to) else 0
+  if framed == 0 { SetLastError(code = too_long) }
+  return framed
+}
+
+// Writes the whole path [whole] to [to] in the extended form, with a NUL behind it: `\\?\` in front, or `\\?\UNC\` in
+// the place of the two `\` of a share. One that has such a front stays as it is. Returns the count of units with the
+// NUL, or 0 where [to] has no room.
+positional fn framed(whole: [u16], to: &[u16; path_room]) -> u32 in 0..=path_room {
+  let is_share = (whole[0] else 0) == '\\' and (whole[1] else 0) == '\\'
+  let has_front = is_share and ((whole[2] else 0) == '?' or (whole[2] else 0) == '.')
+  let front: [u8] = if has_front then "" else if is_share then "\\\\?\\UNC\\" else "\\\\?\\"
+  let skip: u64 = if is_share and not has_front then 2 else 0
+  var at: u32 = 0
+  for byte in front {
+    to[at] = byte else { return 0 }
+    at = sat(at + 1)
+  }
+  for i in skip..length(whole) bound greatest(u32) {
+    to[at] = whole[i] else { return 0 }
+    at = sat(at + 1)
+  }
+  to[at] = '\0' else { return 0 }
+  return if at < path_room then at + 1 else 0
+}
+
+// Whether [framed] makes [made] of the path [whole], both of bytes below 128.
+fn is_framed(whole: [u8], made: [u8]) -> bool {
+  let units = stack([u16; 64])
+  for i in 0..64 { units[i] = whole[i] else 0 }
+  let to = stack([u16; path_room])
+  let count = framed(units[0..min(length(whole), 64)], &to)
+  return count == length(made) + 1 and all(for i in 0..length(made) { (to[i] else 0) == made[i] })
+}
+
+example {
+  is_framed(whole = "C:\\a\\b", made = "\\\\?\\C:\\a\\b")
+  is_framed(whole = "\\\\s\\t\\a", made = "\\\\?\\UNC\\s\\t\\a")
+  is_framed(whole = "\\\\?\\C:\\a", made = "\\\\?\\C:\\a")
+  is_framed(whole = "\\\\.\\NUL", made = "\\\\.\\NUL")
 }
 
 // Converts UTF-16 with a NUL among its first [path_room] units to UTF-8 with a NUL, and returns it without the NUL.
@@ -878,6 +940,43 @@ export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   let units = GetEnvironmentVariableW(name = address(wanted), value = address(value), size = variable_units)
   if units == 0 or units >= variable_units { return none }
   return Utf16.to_utf8(units = value[0..units], to = &to)
+}
+
+/// Writes to [to] the name of the variable number [nth], from 0 on, among those of the process whose names begin with
+/// [front], and returns it, or `none` behind the last. Windows takes a name in any case, so this does too. No value is
+/// read. [start] says where Linux has the variables, and nothing here.
+export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? {
+  let block = GetEnvironmentStringsW()
+  if block == null { return none }
+  // Each is `name=value` with a NUL behind it, and a NUL more ends the block.
+  var at = block
+  var left = nth
+  var found: u64 = 0
+  let units = stack([u16; name_units])
+  while load(u16, at) != 0 unbounded {
+    var n: u32 = 0
+    var is_name = true
+    while load(u16, at) != 0 unbounded {
+      let c = load(u16, at)
+      if c == '=' { is_name = false }
+      if is_name and n < name_units {
+        units[n] = c
+        n += 1
+      }
+      at += 2
+    }
+    at += 2
+    let name = Utf16.to_utf8(units = units[0..min(n, name_units)], to = &to) else { continue }
+    if not Texts.is_same_word(a = name[0..length(front)] else "", b = front) { continue }
+    if left == 0 {
+      found = length(name)
+      break
+    }
+    left = sat(left - 1)
+  }
+  let _ = FreeEnvironmentStringsW(block = block)
+  if found == 0 { return none }
+  return to[0..min(found, length(to))]
 }
 
 /// Has [to] take memory from this system.
@@ -1663,6 +1762,13 @@ export fn thread_cycles() -> u64 {
 /// for a thread, as on Windows.
 export fn thread_moves() -> u64 { return 0 }
 
+/// Counts nothing, and returns 0: Windows gives the counters of the processor only to a trace of the whole system,
+/// which takes an administrator.
+export fn count_started() -> u64 { return 0 }
+
+/// There is no count to end.
+export fn instructions_of(counter: u64) -> u64? { return none }
+
 /// Has the processor count an event for this thread, or gives null: Windows lets no program read such a counter by
 /// itself.
 export fn open_counter(kind: u32, event: u64) -> ptr { return null }
@@ -1751,7 +1857,7 @@ fn free_below(registers: ptr) -> u64 {
   var last = end
   for k in 0..length(part_bytes) {
     if (kept >> (k + 2)) & 1 == 0 { continue }
-    end = sat(end + part_bytes[k])
+    end = (end + part_bytes[k])
     if (used >> (k + 2)) & 1 != 0 { last = end }
   }
   return sat(load(u64, registers + stack_pointer_at) - u64(state + last))
@@ -1759,7 +1865,10 @@ fn free_below(registers: ptr) -> u64 {
 
 foreign win64 {
   // Hears the exceptions of the processor (winnt.h). In a protected call ([Faults]) the thread continues behind that
-  // call. Otherwise Windows ends the process.
+  // call, and nobody else hears of it. Otherwise the exception goes on: this handler is added after the one that
+  // `puckc link` calls in front of `entry` ([StopWords.hearer]) and stands before it in the list of Windows, so it is
+  // asked first whether a stop is a world's, and one that is not reaches that other one, which tells it. What neither
+  // knows ends the process.
   fn exception_raised(given: ptr) -> i32 {
     // EXCEPTION_POINTERS holds the EXCEPTION_RECORD and the CONTEXT.
     let record = load(ptr, given)
@@ -1793,7 +1902,6 @@ foreign win64 {
     if fault.raised(stack = registers + stack_pointer_at, next = registers + instruction_pointer_at) {
       return exception_continue_execution
     }
-    if fault.cause == .program { report_fault(fault = &fault) }
     return exception_continue_search
   }
   // Wait up to 10 s for quit_ended() because Windows terminates the process when close/logoff handlers return.
@@ -1888,10 +1996,12 @@ fn report_fault(fault: &Faults.Call) {
   let _ = write_all(handle = GetStdHandle(which = std_error_handle), bytes = line)
 }
 
-/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process.
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process: with
+/// [StopWords.exit_code] where the program stopped itself, and else with the exception of the processor.
 export fn end_by_fault(call: ptr) {
   let ended = &Faults.Call(call)
   report_fault(fault = &ended)
+  if ended.cause == .program { ExitProcess(code = StopWords.exit_code) }
   let exception = if ended.cause == .memory then Exception.access_violation
       else if ended.cause == .division then .integer_divide_by_zero
       else .illegal_instruction

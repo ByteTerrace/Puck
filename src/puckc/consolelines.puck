@@ -51,15 +51,21 @@ export const most_bytes: u32 = 32768
 /// What messages call the place that a script comes from.
 export const place: [u8] = "console"
 
-struct Reading { m: ptr s: ptr tree: ptr }
-
 /// Reads [text] into [s], which is empty. Returns `false` if something is wrong with it, which [said] then tells.
 export positional fn read(r: &Supplies.Supply, text: [u8], s: &Script) -> bool {
   s.text = r.copy(text)
   s.book.source = s.text
   s.book.supply.open(&r.from)
   if length(text) > most_bytes {
-    s.book.tell(.R013, 0, 0, "a script has at most {a} bytes\nhelp: Send it in parts.", r.decimal(most_bytes), "")
+    s.book.number = most_bytes
+    s.book.tell(
+      .R013,
+      0,
+      0,
+      "this script has {a} bytes, and a script can have {number}, which is what one line to a running world holds\nhelp: Send it in parts.",
+      r.decimal(length(text)),
+      "",
+    )
     return false
   }
   let whole = r.joined([front, text, "\n}\n"])
@@ -143,16 +149,24 @@ positional fn statements(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree) {
     return
   }
   let end = tree.node(block).next
-  var at = sat(block + 1)
+  var at = (block + 1)
   while at < end bound greatest(u32) {
     if s.lines.count >= most_lines {
       let there = place_of(&tree, at)
-      s.book.tell(.R013, there.start, there.end, "a script has at most 64 statements\nhelp: Send it in parts.", "", "")
+      s.book.number = most_lines
+      s.book.tell(
+        .R013,
+        there.start,
+        there.end,
+        "this is one statement more than the {number} that a script can have\nhelp: Send this statement and those behind it as a script of their own.",
+        "",
+        "",
+      )
       return
     }
     let line = stack(Line(does = .read))
     if statement(&r, &s, &tree, at, &line) { r.push(&s.lines, line) }
-    at = max(tree.node(at).next, sat(at + 1))
+    at = max(tree.node(at).next, (at + 1))
   }
 }
 
@@ -317,7 +331,7 @@ positional fn at_tick(
   }
   let tick = whole(tree.text_of(first)) else 0
   if tick == 0 { return wrong(&s, &tree, first, .T001, "`at` takes the number of a tick, from 1 on", "", "") }
-  let is_known = wants(&r, &s, &tree, sat(second + 1), &to, false) else { return false }
+  let is_known = wants(&r, &s, &tree, (second + 1), &to, false) else { return false }
   if not is_known { return false }
   if to.does != .read and to.does != .ask and to.does != .capture {
     return wrong(
@@ -341,7 +355,7 @@ positional fn word_given(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, a
   var has_count = false
   while at < end bound 64 {
     let name = argument_name(&tree, at)
-    let value = sat(at + 1)
+    let value = (at + 1)
     let text = tree.text_of(value)
     let number: u64? = whole(text)
     let takes_count = to.does == .wait or to.does == .step or to.does == .log
@@ -363,7 +377,7 @@ positional fn word_given(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, a
     } else {
       return wrong(&s, &tree, at, .T018, "`{a}` does not take this\nhelp: {b}", to.name, form_of(to.does))
     }
-    at = max(tree.node(at).next, sat(at + 1))
+    at = max(tree.node(at).next, (at + 1))
   }
   if (to.does == .wait or to.does == .step) and not has_count {
     return wrong(&s, &tree, arguments, .T018, needs_count, to.name, "")
@@ -482,6 +496,18 @@ positional fn starts(text: [u8], with: [u8]) -> bool {
 }
 
 example { starts("Boats.hold\ntide.cast(size = 20", "console:2:") }
+// A script past one of its limits is told with what it has and what the limit is.
+example {
+  let many = stack([u8; 32769])
+  for k in 0..length(many) { many[k] = ' ' }
+  starts(many, "console:1:1: error R013: this script has 32769 bytes, and a script can have 32768, which is what one")
+}
+example {
+  let lines = stack([u8; 650])
+  // 65 lines of `a.aaaaaaa`, each of which reads a field.
+  for k in 0..length(lines) { lines[k] = if k % 10 == 9 then '\n' else if k % 10 == 1 then '.' else 'a' }
+  starts(lines, "console:65:1: error R013: this is one statement more than the 64 that a script can have")
+}
 example { starts("Boats.", "console:1:7: error S001") }
 example { starts("let a = 1", "console:1:1: error S001: a line reads a field") }
 example { starts("1 + 2", "console:1:1: error S001") }

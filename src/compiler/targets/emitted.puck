@@ -27,6 +27,11 @@ export enum Fault: u8 {
   owes = 5             /// It would return without what the registers or the stack pointer of its caller held.
   torn = 6             /// A jump would lead to code that takes a register for a value which that does not have there.
   lacks = 4            /// An instruction was to be written that the target does not have ([Code.missing]).
+  flags = 7            /// An instruction would change the flags while one has the carry of a sum ([Carries]).
+  stands = 8           /// On some way the frame does not stand as the instruction at [Code.at] needs it.
+  tables = 9           /// The tables of the systems would tell of another frame than stands at [Code.at].
+  unsaved = 10         /// The instruction at [Code.at] writes a register of the caller that was not saved.
+  large = 11           /// The frame is as large as the writer for ARM64 takes none, or larger.
 }
 
 /// The code of one function.
@@ -41,5 +46,7 @@ export struct Code {
   line: u32            /// What the first byte is to lie on a multiple of.
   body: u32            /// Where the body ends and what seldom runs begins.
   fault: Fault
-  missing: u128        /// The letters of that instruction's name, the first one in the low byte.
+  /// The letters of the name of that instruction, or of the one at [at], the first one in the low byte.
+  missing: u128
+  at: u32              /// The byte at which an instruction is that does not agree with the frame.
 }

@@ -1,0 +1,11 @@
+// A store lies as deep as its folder does: here its paths are longer than the 259 characters that Windows takes as
+// they stand.
+// puckc run --headless --fresh --ticks 2 --out out/own/a_folder_so_deep_that_its_store_passes_what_windows_takes_as_it_stands_1/a_folder_so_deep_that_its_store_passes_what_windows_takes_as_it_stands_2/a_folder_so_deep_that_its_store_passes_what_windows_takes_as_it_stands_3
+module Deep
+state { turns: u32 = 0 }
+tick { turns = sat(turns + 1) }
+world deep {
+  rate 60
+  Deep()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

@@ -11,6 +11,8 @@ import Assembler
 import Chips
 import Features
 import Instructions
+import IdLists
+import IdMaps
 import Lir
 import Lists
 import Notes
@@ -47,17 +49,17 @@ export const farthest_disp = 1 << 30
 /// The notes of a function while they are made.
 export struct Work {
   n: Notes.Notes
-  homes: [Allot.Home]
-  regs: [Lir.Reg]
+  homes: IdMaps.IdMap(Lir.RegId, Allot.Home)
+  regs: IdLists.IdList(Lir.RegId, Lir.Reg)
   frame: Frame
   hides: bool
   features: Features.Features
-  direct: [bool]             /// By value whether it is a carry that the flag holds until the next instruction takes it.
   differs: bool              /// Whether a target with other features gets other code.
   stays: Stays.Stays         /// What the registers hold beside.
   generals: u64              /// The general registers that values can have, by bit,
   vectors: u64               /// and the vector ones.
-  costs: &[u32]              /// By value what a loop at hand reads of it. All 0 between two loops.
+  /// By value what a loop at hand reads of it. All 0 between two loops.
+  costs: IdMaps.IdMap(Lir.RegId, u32)
   own: u64                   /// The registers that the instruction at hand writes by itself.
   through: u8                // The register that the last of many moves went through, or [Stays.nowhere].
   owes: bool                 /// Whether a return leaves something of the caller changed.
@@ -84,7 +86,6 @@ export positional fn named(name: [u8]) -> Instructions.Named {
 
 // The rows of the instructions that are asked for by name, each found once.
 const the_and: Instructions.Named = named("and")
-const the_lea: Instructions.Named = named("lea")
 const the_or: Instructions.Named = named("or")
 const the_xor: Instructions.Named = named("xor")
 
@@ -92,37 +93,36 @@ const the_xor: Instructions.Named = named("xor")
 export positional fn is_small(value: u64, size: u8) -> bool { return size <= 4 or Notes.is_small(value) }
 
 /// The place that the value [number] has for good: a register, or its slot.
-export positional fn home(w: &Work, number: u32) -> Notes.Spot {
-  let home = w.homes[number] else { return Notes.Spot() }
+export positional fn home(w: &Work, number: Lir.RegId) -> Notes.Spot {
+  let home = w.homes.must_get(number)
   if home.in_register { return Notes.register(home.register) }
-  let bytes = max(u32((w.regs[number] else Lir.Reg()).bytes), 8)
+  let bytes = max(u32(w.regs.must_get(number).bytes), 8)
   let down = i64(w.frame.slots) + home.slot + bytes
   return Notes.slot(rbp, sat(i32(-down)), u8(min(bytes, 64) / 8))
 }
 
 /// Where the operand [a] can be read: a value of the frame in a register, where one still holds it.
 export positional fn spot(w: &Work, a: Lir.Arg) -> Notes.Spot {
-  if a.what == .value {
-    if w.stays.is_framed(a) {
-      let r = w.stays.find(a)
-      if r != Stays.nowhere { return Notes.register(r) }
+  match a {
+    value(id) {
+      if w.stays.is_framed(a) {
+        let r = w.stays.find(a)
+        if r != Stays.nowhere { return Notes.register(r) }
+      }
+      return w.home(id)
     }
-    return w.home(a.value)
+    buffer(place) {
+      let down = w.frame.buffers[place.at] else 0
+      let buffer: u8 = if w.hides then u8(min(place.at, 253) + 1) else 0
+      return Notes.Spot(disp = sat(i32(i64(place.past) - down)), at = .address, register = rbp, buffer = buffer)
+    }
+    symbol(place) {
+      return Notes.Spot(disp = place.past, symbol = place.at, at = .address, register = Instructions.no_register)
+    }
+    contents(id) { return Notes.Spot(symbol = id, at = .outside, register = Instructions.no_register) }
+    number(bits) { return Notes.Spot(number = bits, at = .number) }
+    absent, flag { return Notes.Spot(at = .number) }
   }
-  if a.what == .buffer {
-    let down = w.frame.buffers[a.value] else 0
-    let buffer: u8 = if w.hides then u8(min(a.value, 253) + 1) else 0
-    return Notes.Spot(disp = sat(i32(i64(a.past) - down)), at = .address, register = rbp, buffer = buffer)
-  }
-  if a.what == .symbol or a.what == .contents {
-    return Notes.Spot(
-      disp = a.past,
-      symbol = a.value,
-      at = if a.what == .symbol then .address else .outside,
-      register = Instructions.no_register,
-    )
-  }
-  return Notes.Spot(number = a.number, at = .number)
 }
 
 // ---- Registers for a moment
@@ -212,12 +212,12 @@ export positional fn get(w: &Work, to: u8, a: Lir.Arg) {
 
 /// Writes the register [from] to where [a] lives, and in the register that a loop keeps for it.
 export positional fn put(w: &Work, a: Lir.Arg, from: u8) {
-  if a.what != .value { return }
-  let _ = w.move(w.home(a.value), Notes.register(from))
-  if not w.stays.is_framed(a) { return }
-  let kept = w.stays.kept_for(a.value)
+  let id = a.register() else { return }
+  let _ = w.move(w.home(id), Notes.register(from))
+  if w.homes.must_get(id).in_register { return }
+  let kept = w.stays.kept_for(id)
   if kept != Stays.nowhere { let _ = w.move(Notes.register(kept), Notes.register(from)) }
-  w.stays.made(a.value, from)
+  w.stays.made(id, from)
 }
 
 /// The general register that [a] is in, or [Instructions.no_register].
@@ -233,13 +233,13 @@ positional fn is_long_number(of: u64) -> bool { return of > greatest(u32) and no
 export positional fn held(w: &Work, a: Lir.Arg) -> u8 {
   let own = w.register_of(a)
   if own != Instructions.no_register { return own }
-  if a.what == .number and is_long_number(a.number) {
+  if a.is_immediate() and is_long_number(a.immediate()) {
     let there = w.stays.find(a)
     if there != Stays.nowhere { return there }
   }
   let r = w.scratch()
   w.get(r, a)
-  if a.what != .number or is_long_number(a.number) { w.stays.hold(r, a) }
+  if not a.is_immediate() or is_long_number(a.immediate()) { w.stays.hold(r, a) }
   return r
 }
 
@@ -254,10 +254,10 @@ export positional fn held_in(w: &Work, a: Lir.Arg, scratch: u8) -> u8 {
 /// The register that [d] is worked out in whatever else there is: its own or the one that a loop keeps for it, or
 /// [Instructions.no_register].
 export positional fn fixed(w: &Work, d: Lir.Arg) -> u8 {
-  if d.what != .value { return Instructions.no_register }
-  let at = w.home(d.value)
+  let id = d.register() else { return Instructions.no_register }
+  let at = w.home(id)
   if at.at == .register { return at.register }
-  return w.stays.kept_for(d.value)
+  return w.stays.kept_for(id)
 }
 
 /// The general register in which the result [d] is worked out. Nothing that the instruction still reads is there, but
@@ -270,11 +270,12 @@ export positional fn target(w: &Work, d: Lir.Arg) -> u8 {
 /// Whether an instruction can change the general register of [a] into something else, since nobody asks for [a] there
 /// any more.
 export positional fn ends(w: &Work, a: Lir.Arg) -> bool {
+  let id = a.register() else { return false }
   let r = w.register_of(a)
-  if a.what != .value or r == Instructions.no_register or not w.stays.is_free_behind(r) { return false }
+  if r == Instructions.no_register or not w.stays.is_free_behind(r) { return false }
   if (w.stays.kept >> (r & 63)) & 1 != 0 { return false }
   if not w.stays.is_framed(a) { return true }
-  if let _ = w.stays.next_use(w.stays.whole(a.value)) { return false }
+  if let _ = w.stays.next_use(w.stays.whole(id)) { return false }
   return true
 }
 
@@ -299,7 +300,7 @@ export positional fn vector_held(w: &Work, a: Lir.Arg, other: u8) -> u8 {
   if own != Instructions.no_register { return own }
   let r = w.vector_scratch(other)
   w.get(r, a)
-  if a.what == .value { w.stays.hold(r, a) }
+  if a.register() != none { w.stays.hold(r, a) }
   return r
 }
 
@@ -444,23 +445,28 @@ export positional fn read(w: &Work, row: Instructions.Named, size: u8, a: u8, b:
 /// The place that [base] + [index] * [scale] + [disp] names.
 export positional fn place(w: &Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> Mem {
   var made = Mem(scale = scale, disp = disp)
-  let indexed = index.what != .none
-  if base.what == .buffer {
-    let at = w.spot(base)
-    made.base = rbp
-    made.disp = sat(i32(i64(disp) + at.disp))
-    made.buffer = at.buffer
-  } else if base.what == .symbol and not indexed {
-    made.base = Instructions.no_register
-    made.symbol = base.value
-    made.disp = sat(i32(i64(disp) + base.past))
-    return made
-  } else {
-    made.base = w.held(base)
+  let indexed = index != .absent
+  match base {
+    buffer {
+      let at = w.spot(base)
+      made.base = rbp
+      made.disp = sat(i32(i64(disp) + at.disp))
+      made.buffer = at.buffer
+    }
+    symbol(place) {
+      if not indexed {
+        made.base = Instructions.no_register
+        made.symbol = place.at
+        made.disp = sat(i32(i64(disp) + place.past))
+        return made
+      }
+      made.base = w.held(base)
+    }
+    else { made.base = w.held(base) }
   }
   if indexed {
-    if index.what == .number {
-      let at: i64 = wrap(index.number)
+    if index.is_immediate() {
+      let at: i64 = wrap(index.immediate())
       let all = sat(sat(at * i64(scale)) + i64(made.disp))
       if all >= -farthest_disp and all <= farthest_disp {
         made.disp = wrap(i32(all))
@@ -475,7 +481,7 @@ export positional fn place(w: &Work, base: Lir.Arg, index: Lir.Arg, scale: u8, d
 // ---- Many moves
 
 /// One move of many that happen at once: [gives] is the value of [Lir] that it makes, if it makes one.
-export struct Move { to: Notes.Spot = Notes.Spot() from: Notes.Spot = Notes.Spot() gives: Lir.Arg = Lir.Arg() }
+export struct Move { to: Notes.Spot = Notes.Spot() from: Notes.Spot = Notes.Spot() gives: Lir.Arg = Lir.Arg.absent }
 
 // Set in the number of a place in the frame, above the register and the 32 bits of how far from it.
 const slot_mark: u64 = 1 << 40
@@ -490,17 +496,18 @@ positional fn key(s: Notes.Spot) -> u64 {
 
 /// The move that gives the value [d] what [a] is, or one that does nothing where both are one.
 export positional fn giving(w: &Work, d: Lir.Arg, a: Lir.Arg) -> Move {
-  if d.what != .value { return Move() }
-  let to = w.home(d.value)
-  if a.what == .value and Notes.same(to, w.home(a.value)) { return Move() }
+  let id = d.register() else { return Move() }
+  let to = w.home(id)
+  if let source = a.register() { if Notes.same(to, w.home(source)) { return Move() } }
   return w.taking(d, w.spot(a))
 }
 
 /// The move that gives it what is at [from].
 export positional fn taking(w: &Work, d: Lir.Arg, from: Notes.Spot) -> Move {
-  let kept = if w.stays.is_framed(d) then w.stays.kept_for(d.value) else Stays.nowhere
+  let id = d.require_id()
+  let kept = if w.homes.must_get(id).in_register then Stays.nowhere else w.stays.kept_for(id)
   if kept != Stays.nowhere { return Move(to = Notes.register(kept), from = from, gives = d) }
-  return Move(to = w.home(d.value), from = from, gives = d)
+  return Move(to = w.home(id), from = from, gives = d)
 }
 
 // Makes the moves of a ring, from `first` on in [acts].
@@ -572,20 +579,24 @@ export positional fn move_all(w: &Work, moves: &[Move]) {
     }
     let m = moves[act.move] else { break }
     w.note(moves, act.move, w.move(m.to, m.from))
-    k = sat(k + 1)
+    k = (k + 1)
   }
   // A register that a loop keeps for a value is written beside its slot, which has it at every place.
   for m in moves {
-    if m.to.at != .register or m.gives.what != .value or not w.stays.is_framed(m.gives) { continue }
-    let _ = w.move(w.home(m.gives.value), m.to)
+    if m.to.at != .register { continue }
+    let id = m.gives.register() else { continue }
+    if w.homes.must_get(id).in_register { continue }
+    let _ = w.move(w.home(id), m.to)
   }
   // Now each value of the frame that was made is where it came from, if nothing was written there.
   for m in moves {
     if m.to.at == .register { lost(moves, m.to.register) }
-    if m.gives.what == .value and w.stays.is_framed(m.gives) { w.stays.made(m.gives.value, Stays.nowhere) }
+    if let id = m.gives.register() { if not w.homes.must_get(id).in_register { w.stays.made(id, Stays.nowhere) } }
   }
   for m in moves {
-    if m.gives.what != .value or not w.stays.is_framed(m.gives) or m.from.at != .register { continue }
-    w.stays.made(m.gives.value, m.from.register)
+    if m.from.at != .register { continue }
+    let id = m.gives.register() else { continue }
+    if w.homes.must_get(id).in_register { continue }
+    w.stays.made(id, m.from.register)
   }
 }

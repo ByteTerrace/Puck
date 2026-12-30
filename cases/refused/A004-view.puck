@@ -1,10 +1,9 @@
-// edits mend it
 module Wrong
 struct Part {
   key: [u8]
-  // says A004 placeholder "nothing to show"
+  // says A004 placeholder "A view must start empty, but"
   bare: [u8] = "none"
-  // says A004 placeholder "nothing to show"
+  // says A004 placeholder "A view must start empty, but `[1, 2]` needs storage"
   was: [u32] = [1, 2]
   of: &[u32] = []
 }

@@ -187,7 +187,7 @@ positional fn read_single(t: &Tree, r: &Json.Reader, at: u64, more: &Supplies.Su
   if end == 0 { return 0 }
   let kind: Json.Kind = if c == 'n' then .empty else if c == 't' or c == 'f' then .truth else .number
   let count: u32 = wrap(u32(sat(end - at)))
-  more.push(&t.nodes, Node(kind = kind, at = wrap(u32(at)), length = count, end = sat(t.nodes.count + 1)))
+  more.push(&t.nodes, Node(kind = kind, at = wrap(u32(at)), length = count, end = (t.nodes.count + 1)))
   return end
 }
 
@@ -217,7 +217,7 @@ positional fn settle(t: &Tree, r: &Json.Reader, at: u32, names: &Lists.List(u64)
   var gone: u32 = 0
   Json.each_twice(
     all = words,
-    room = room,
+    scratch = room,
     is_before = (a, b) { Json.is_plain_before(name_of(&t, a), name_of(&t, b)) },
     twice = (a, b) {
       first = min(first, b)
@@ -352,7 +352,7 @@ positional fn next_kept(t: &Tree, name: u32, end: u32) -> u32 {
   var at = name
   while at < end bound Views.most {
     if node(&t, at).kind != .nothing { return at + 1 }
-    at = max(node(&t, sat(at + 1)).end, sat(at + 1))
+    at = max(node(&t, (at + 1)).end, (at + 1))
   }
   return nowhere
 }

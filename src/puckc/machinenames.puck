@@ -51,7 +51,7 @@ export positional fn put(m: &Shell.Shell, text: [u8], name: [u8], address: [u8])
     let new = if host == name then m.room.joined([address, port]) else word
     all = m.room.joined([all, if is_first then "" else " ", new])
     is_first = false
-    rest = rest[sat(end + 1)..] else ""
+    rest = rest[(end + 1)..] else ""
   }
   return all
 }

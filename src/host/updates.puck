@@ -104,7 +104,7 @@ fn get_head(channel: [u8], known: [u8], head: &Texts.Cursor) -> ChannelDownloads
   let pages = Os.reserve(bytes = ChannelDownloads.text_most)
   if pages == null { return .store_failed }
   let room = view_from_pointer(&[u8], pages, ChannelDownloads.text_most)
-  return ChannelDownloads.download_channel_head(channel = channel, known = known, room = &room, head = &head)
+  return ChannelDownloads.download_channel_head(channel = channel, known = known, to = &room, head = &head)
 }
 
 fn refuse(text: [u8], after: [u8]) { Terminal.say_name(before = text, name = "", after = after) }
@@ -363,7 +363,7 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
   // The slice covers channel, server, and the five digests, which lie behind each other.
   if current.sequence == r.sequence
       and current.attempts == 0
-      and Bytes.equal(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes) {
+      and Bytes.equals(a = address(current.channel), b = address(r.channel), count = Installs.kept_bytes) {
     return true
   }
   Terminal.refuse(

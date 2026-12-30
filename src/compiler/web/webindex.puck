@@ -42,7 +42,7 @@ i64x2.replace_lane FD 1E vl v;
 i8x16.eq FD 23 vv v; i8x16.gt_s FD 27 vv v; i16x8.eq FD 2D vv v; i16x8.gt_s FD 31 vv v; i32x4.eq FD 37 vv v;
 i32x4.gt_s FD 3B vv v;
 v128.not FD 4D v v; v128.and FD 4E vv v; v128.or FD 50 vv v; v128.xor FD 51 vv v;
-v128.bitselect FD 52 vvv v;
+v128.bitselect FD 52 vvv v; v128.any_true FD 53 v i;
 i8x16.popcnt FD 62 v v; i8x16.bitmask FD 64 v i; i8x16.shl FD 6B vi v; i8x16.shr_s FD 6C vi v;
 i8x16.shr_u FD 6D vi v; i8x16.add FD 6E vv v; i8x16.add_sat_s FD 6F vv v; i8x16.add_sat_u FD 70 vv v;
 i8x16.sub FD 71 vv v; i8x16.sub_sat_s FD 72 vv v; i8x16.sub_sat_u FD 73 vv v; i8x16.min_s FD 76 vv v;

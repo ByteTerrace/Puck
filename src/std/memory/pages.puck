@@ -47,7 +47,7 @@ export const step: u64 = 65536
 export const most: u64 = 1 << 40
 
 /// The numbers that [note] counts under, from 1 on. The number 0 stands for what nobody noted.
-export const kinds: u32 = 16
+export const kinds: u32 = 20
 
 // The values of [System.kind] for a system whose functions are all there.
 const on_windows: u32 = 1
@@ -84,6 +84,10 @@ export struct Count { bytes: u64 = 0 ranges: u64 = 0 }
 /// All that is reserved, and what of it [note] was told of, by the number that it was given.
 export struct Reserved { all: Count noted: [Count; kinds] }
 
+/// By the numbers of [note] the bytes that arenas have committed now, and the most that each had at once. The highest
+/// values of two numbers need not be of the same moment.
+export struct Committed { now: [u64; kinds] highest: [u64; kinds] }
+
 /// A system holds the platform identifier and the addresses of its paging functions, and counts what is reserved
 /// through it. A copy would count for itself, so a process passes one system on by its address.
 export struct System {
@@ -116,6 +120,11 @@ export struct System {
   refused: u64 = 0
   /// What was reserved then.
   at_refusal: Reserved
+  /// What [Arenas] have committed ([count_committed]).
+  committed: Committed
+  /// Whether [count_committed] counts. Nobody counts what nobody will read: every core that commits memory would write
+  /// the same few words. Set it before the first arena opens.
+  counts: bool = false
   /// How many requests [Arenas] had no memory for. Who asks in many places, and goes on without it here and there,
   /// finds out at the end whether something can be missing.
   lacks: u64 = 0
@@ -161,7 +170,13 @@ example {
 /// must be a positive multiple of [step], and with what is reserved already no more than [most]. The base has the same
 /// alignment.
 export fn reserve(by: &System, bytes: u64) -> ptr {
-  if bytes == 0 or bytes > most or bytes % step != 0 or not by.claim(bytes) { return null }
+  if (by.kind != on_windows and by.kind != on_linux)
+      or bytes == 0
+      or bytes > most
+      or bytes % step != 0
+      or not by.claim(bytes) {
+    return null
+  }
   let at = by.found(bytes)
   if at == null { by.unclaim(bytes) }
   return at
@@ -181,6 +196,29 @@ export fn note(by: &System, kind: u32 in 0..kinds, bytes: u64) {
 /// Takes back what [note] counted, before the range is released.
 export fn unnote(by: &System, kind: u32 in 0..kinds, bytes: u64) {
   add(to = &by.reserved.noted[kind], bytes = wrap(0 - bytes), ranges = greatest(u64))
+}
+
+/// Counts [bytes] more as committed under the number [kind].
+export fn count_committed(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  if not by.counts { return }
+  let now = wrap(atomic_add(u64, address(by.committed.now[kind]), bytes) + bytes)
+  // One atomic add while the highest stands. What is read without one can only be too low, and [raise] looks again.
+  if now > by.committed.highest[kind] { raise(at = address(by.committed.highest[kind]), to = now) }
+}
+
+/// Takes back [bytes] of what [count_committed] counted under the number [kind].
+export fn count_given_back(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  if not by.counts { return }
+  let _ = atomic_add(u64, address(by.committed.now[kind]), wrap(0 - bytes))
+}
+
+example {
+  let s = stack(System)
+  s.counts = true
+  s.count_committed(kind = 2, bytes = 131072)
+  s.count_given_back(kind = 2, bytes = 65536)
+  s.count_committed(kind = 2, bytes = 4096)
+  s.committed.now[2] == 69632 and s.committed.highest[2] == 131072
 }
 
 // Cores share a system, so they count with atomics. A difference is added modulo 2^64.
@@ -227,12 +265,12 @@ property(seed: u64, steps: u32 in 0..=64) {
       sizes[k] = 0
     } else {
       let bytes = ((draw >> 8) % (most / step) + 1) * step
-      let fits = bytes <= sat(most - sum)
+      let fits = bytes <= (most - sum)
       s.claim(bytes) == fits
       if fits {
         sizes[k] = bytes
-        sum = sat(sum + bytes)
-        ranges = sat(ranges + 1)
+        sum = (sum + bytes)
+        ranges = (ranges + 1)
         peak = max(peak, sum)
       } else if refused == 0 {
         refused = bytes
@@ -350,7 +388,7 @@ export fn decommit(by: &System, at: ptr, bytes: u64) {
     advise = (how) { madvise(at = by.third, address = at, length = bytes, advice = how) },
     protect = (mode) { mprotect(at = by.second, address = at, length = bytes, protection = mode) },
   )
-  if not safe { cannot_guard_pages() }
+  if not safe { fault("the system did not forbid access to the pages that are given back") }
 }
 
 // A guard needs the system to forbid access. Otherwise, clearing the bytes is enough.
@@ -421,19 +459,41 @@ example {
   }
 }
 
-fn cannot_guard_pages() { while true bound 1 { } }
-
 /// Releases the whole reservation at [at], including committed pages. Use the size [bytes] passed to [reserve]. A
 /// `null` base does nothing. System errors go unreported.
 export fn release(by: &System, at: ptr, bytes: u64) {
-  if at == null { return }
+  released(
+    by = &by,
+    at = at,
+    bytes = bytes,
+    free = () { let _ = virtual_free(at = by.second, address = at, size = 0, kind = mem_release) },
+    unmap = () { let _ = munmap(at = by.fourth, address = at, length = bytes) },
+  )
+}
+
+fn released(by: &System, at: ptr, bytes: u64, free: fn(), unmap: fn()) {
+  if at == null or (by.kind != on_windows and by.kind != on_linux) { return }
   by.unclaim(bytes)
-  if by.kind == on_windows {
-    // Windows requires the original base and a size of zero.
-    let _ = virtual_free(at = by.second, address = at, size = 0, kind = mem_release)
-  } else if by.kind == on_linux {
-    let _ = munmap(at = by.fourth, address = at, length = bytes)
-  }
+  if by.kind == on_windows { free() } else { unmap() }
+}
+
+// A system without paging functions does nothing on [release] and never wraps its counts.
+example {
+  let s = stack(System)
+  let dummy = stack([u8; 16])
+  let calls = stack([u32; 2])
+  released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 })
+  s.reserved.all == Count() and s.left() == most and calls[0] == 0 and calls[1] == 0
+  s.kind = on_windows
+  s.claim(step)
+  released(by = &s, at = null, bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 })
+  s.reserved.all == Count(bytes = step, ranges = 1) and calls[0] == 0
+  released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 1 }, unmap = () { calls[1] = 1 })
+  s.reserved.all == Count() and calls[0] == 1 and calls[1] == 0
+  s.kind = on_linux
+  s.claim(step)
+  released(by = &s, at = address(dummy), bytes = step, free = () { calls[0] = 2 }, unmap = () { calls[1] = 1 })
+  s.reserved.all == Count() and calls[0] == 1 and calls[1] == 1
 }
 
 // Each address is needed. A new system forgets what the old one kept.

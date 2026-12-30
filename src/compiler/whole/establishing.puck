@@ -11,19 +11,32 @@ import BuildCaches
 import Core
 import Proven
 import Modules
+import Os
+import Overruns
 import Pages
 import Proof
 import Prover
+import Reckoning
 import Recalling
 import Secrecies
 import Said
 import Shortfalls
+import Supplies
+import Types
 import Writing
 
 const nowhere: u32 = Core.nowhere
 
 // The most modules of a program that a walk can look into.
 const most_others: u32 = 1 << 16
+
+// The most bytes that one room of a frame in [f] may take, by the thread that runs it. A test runs on the thread that
+// `check` starts with `Os.deep_stack` (`puckc/shell.puck`). Any other function may run on a thread that `Os.thread` starts
+// with 1 MiB, which is what the compiler's own threads ask for, so it gets `Types.most_stack_bytes`.
+positional fn most_room(f: Modules.Function) -> u32 {
+  if f.role == .test { return u32(Os.deep_stack) }
+  return Types.most_stack_bytes
+}
 
 export struct Provers {
   proof: Proof.Knowledge
@@ -46,16 +59,28 @@ export positional fn rest(p: &Provers) { if p.is_open { Prover.rest(&p.proof) } 
 
 export positional fn close(p: &Provers) {
   if not p.is_open { return }
+  p.shows = []
   Prover.close(&p.proof)
   p.is_open = false
+}
+
+/// Tells as a fault of the compiler that the proof of the function with the name [name], or of the code of a constant
+/// for 0, went back and did not find all as it had left it ([Prover.took_difference]).
+export positional fn differed(c: &Writing.Writer, name: u32) {
+  c.differed = name
+  let why = if name == 0 then "the proof of a constant did not find all as it was behind a step back"
+      else c.work.joined(["the proof of `", c.s.text(name), "` did not find all as it was behind a step back"])
+  c.s.stop(c.s.node, why)
 }
 
 /// Proves what the code of constants, defaults and numbers in types asks, as far as it was not yet.
 export positional fn constants(p: &Provers, c: &Writing.Writer) {
   if not p.is_open { return }
   while p.asked < c.s.m.asked.count bound nowhere {
-    let code = c.s.m.asked.get(p.asked) else { return }
-    walk(&p, &c, code, Modules.Function(), nowhere, false)
+    let own = c.s.m.asked.get(p.asked) else { return }
+    let told = c.s.book.mistakes.count
+    walk(&p, &c, own.code, Modules.Function(), nowhere, false, own.refused)
+    Reckoning.untold(&c, own.refused, told)
     wrap(p.asked += 1)
   }
 }
@@ -69,15 +94,17 @@ export positional fn bodies(
   of: [u8],
   turn: Recalling.Turn,
 ) {
+  let keys = stack(Recalling.Keys)
   for k in 0..c.s.m.functions.count {
-    if recalls(&c, cache, of, k, turn) { continue }
+    let name = key_of(&c, &keys, cache, of, k)
+    if recalls(&c, cache, name, k, turn) { continue }
     let told = c.s.book.mistakes.count
     let from = c.loose.count
     function(&p, &c, k, false)
     if not p.is_open or c.s.book.mistakes.count != told or not is_proved(&c, k) { continue }
     if let store = &cache[0] {
       Recalling.take(turn)
-      Recalling.keep_proof(&c, &store, of, k, from)
+      Recalling.keep_proof(&c, &store, name, k, from)
       Recalling.give_up(turn)
     }
   }
@@ -89,18 +116,31 @@ export positional fn is_proved(c: &Writing.Writer, at: u32) -> bool {
   return f.role != .test and f.marks & .imported == .none and f.state == .known
 }
 
-/// Does for the function [at] what its proof would, if the store has that.
-export positional fn recalls(
+/// The key under which the proof of the function [at] is kept, or nothing where none is: without a store, for a module
+/// without the stamp [of] and for a function whose body is not proved. It is made before the proof is.
+export positional fn key_of(
   c: &Writing.Writer,
+  keys: &Recalling.Keys,
   cache: &[BuildCaches.Cache],
   of: [u8],
   at: u32,
+) -> [u8] {
+  if length(cache) == 0 or length(of) == 0 or not is_proved(&c, at) { return "" }
+  return Recalling.key(&c, &keys, "proof", of, at)
+}
+
+/// Does for the function [at], whose [key_of] is [name], what its proof would, if the store has that.
+export positional fn recalls(
+  c: &Writing.Writer,
+  cache: &[BuildCaches.Cache],
+  name: [u8],
+  at: u32,
   turn: Recalling.Turn,
 ) -> bool {
-  if length(of) == 0 or not is_proved(&c, at) { return false }
+  if length(name) == 0 { return false }
   if let store = &cache[0] {
     Recalling.take(turn)
-    let had = Recalling.proof(&c, &store, of, at)
+    let had = Recalling.proof(&c, &store, name, at)
     Recalling.give_up(turn)
     return had
   }
@@ -113,17 +153,24 @@ export positional fn tests(p: &Provers, c: &Writing.Writer) {
 }
 
 // The others of the module of [c], each with its constants and their numbers and with nothing else, so that no walk can
-// read what no stamp has. Returns nothing without memory, and then a constant of another module has no numbers.
-positional fn bare(c: &Writing.Writer) -> &[Modules.Shown] {
+// read what no stamp has. Each module has a set of its own of all the others, which is too much to stay with it, so
+// they lie with what lasts as long as the prover. Returns nothing without memory, and then a constant of another module
+// has no numbers.
+positional fn bare(p: &Provers, c: &Writing.Writer) -> &[Modules.Shown] {
+  let room = stack(Supplies.Supply)
+  room.open(&p.proof.lasting.source)
   let count = u32(min(length(c.s.others), most_others))
-  let made: &[Modules.Shown] = c.s.kept.zeros(count)
-  if length(made) < count { return [] }
+  let made: &[Modules.Shown] = room.zeros(count)
+  if length(made) < count {
+    c.s.kept.mark_short()
+    return []
+  }
   let each: u64 = size(Modules.Module) / 8 + 1
   for k in 0..count {
     let from = c.s.others[k] else { break }
     var one = Modules.Shown(name = from.name, own = from.own)
     if let shown = &from.module[0] {
-      let words: &[u64] = c.s.kept.zeros(each)
+      let words: &[u64] = room.zeros(each)
       if length(words) != 0 {
         let view = view_from_pointer(&[Modules.Module], address(words), 1)
         let to = &view[0]
@@ -152,17 +199,28 @@ positional fn veils(c: &Writing.Writer, body: &Core.Body, at: u32) {
 }
 
 // Walks the code [code] of the function [f], which has the number [at], tells what is not proved, and notes in each
-// loop how often it turns. What the walk found lies in the memory of [p] until the next one, so all that reads it is
+// loop how often it turns. What checks of a constant did not hold when they ran lie in the nodes [refused]. What the walk found lies in the memory of [p] until the next one, so all that reads it is
 // here.
-positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.Function, at: u32, is_quiet: bool) {
+positional fn walk(
+  p: &Provers,
+  c: &Writing.Writer,
+  code: Core.Code,
+  f: Modules.Function,
+  at: u32,
+  is_quiet: bool,
+  refused: [Modules.Doubt],
+) {
   let body = stack(Core.Body)
   if code.steps.count == 0 or not c.s.m.core.show(code, &body) { return }
   let facts = stack(Proven.Facts)
-  if length(p.shows) == 0 { p.shows = bare(&c) }
+  if length(p.shows) == 0 { p.shows = bare(&p, &c) }
   veils(&c, &body, at)
+  p.proof.is_checked = c.checks_trials
   Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, 0, &facts)
-  Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, &c.loose)
+  if Prover.took_difference(&p.proof) { differed(&c, f.name) }
+  Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, refused, &c.loose)
   if at == nowhere { return }
+  Overruns.rooms(&c.s, &body, f, most_room(f))
   let steps = c.s.m.core.steps.used()
   let types = &c.s.desk.types[0] else { return }
   for k in 0..code.steps.count {
@@ -170,7 +228,12 @@ positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.
       if step.op == .loop { step.other = sat(u32(Proven.turns(&facts, k) else 0)) }
       // Cards may do such a division differently, which [Shading] tells of where a shader runs it.
       if (step.op == .divide or step.op == .remainder) and Prover.differs_on_cards(&types, &body, &facts, k) {
-        step.sort = 1
+        // Behind the lowest bit, which says that they may, stand the limits that the search for the signs stopped at.
+        var sort: u8 = 1
+        if facts.cuts & .joined != .none { sort = sort | 2 }
+        if facts.cuts & .spent != .none { sort = sort | 4 }
+        if facts.cuts & .choices != .none { sort = sort | 8 }
+        step.sort = sort
       }
     }
   }
@@ -183,7 +246,7 @@ export positional fn function(p: &Provers, c: &Writing.Writer, at: u32, is_test:
   if (f.role == .test) != is_test or f.marks & .imported != .none or f.state != .known { return }
   let told = c.s.book.mistakes.count
   // What is needless for one of the types that are left open can be there for another, and a mistake says nothing.
-  walk(&p, &c, f.code, f, at, f.opens != 0 or f.whole != nowhere or f.is_wrong)
+  walk(&p, &c, f.code, f, at, f.opens != 0 or f.whole != nowhere or f.is_wrong, [])
   let new = c.s.book.mistakes.used()[told..] else []
   if any(for one in new { not Said.remarks(one) }) {
     if let own = &c.s.m.functions.used()[at] { own.is_wrong = true }

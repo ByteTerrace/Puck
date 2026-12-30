@@ -1,0 +1,144 @@
+/// Quotients of formulas that may have more than 128 bits, where nothing is known of the numbers in them. The program
+/// asks as it runs whether the dividend and the divisor are one word each, and works out in 256 bits only what is
+/// longer. So the ends lie at 2^63 and -2^63 for the steps of either, and one step on both sides of them. What must
+/// come out is told by products and differences of 256 bits, without a division.
+module QuotientsOfLongFormulas
+
+const most: i64 = greatest(i64)
+const far: i256 = 1 << 180
+
+// Whether [q] is the whole number that is nearest to n / d, of two the even one, or the end of all numbers from [low]
+// to [high] past which that lies.
+positional fn is_near(n: i256 in -far..=far, d: i256 in -(1 << 180)..=1 << 180, q: i64, low: i64, high: i64) -> bool {
+  if d == 0 { return false }
+  let size = abs(d)
+  let twice = 2 * ((if d < 0 then -n else n) - size * q)
+  if twice > size or (twice == size and q & 1 != 0) { return q == high }
+  if twice < -size or (twice == -size and q & 1 != 0) { return q == low }
+  return true
+}
+positional fn near(n: i256 in -far..=far, d: i256 in -far..=far, q: fixed64) -> bool {
+  return is_near(n, d, raw(q), -most, most)
+}
+
+positional fn wide(a: fixed64) -> i256 in -most..=most { return raw(a) }
+
+// The dividend has up to 129 bits, or 131 where its numbers are differences, and the divisor is a stored number.
+positional fn by_stored(a: fixed64, b: fixed64, c: fixed64, d: fixed64, g: fixed64) -> bool {
+  if g == 0 { return true }
+  let sum_ = wide(a) * wide(b) + wide(c) * wide(d)
+  let apart = (wide(a) - wide(c)) * (wide(b) - wide(d))
+  let part: fixed64 in -1..=1 = clamp((a * b + c * d) / g)
+  return near(sum_ + wide(a) * wide(d), wide(g), (a * b + c * d + a * d) / g)
+      and near(apart, wide(g), (a - c) * (b - d) / g)
+      and near(apart * 3, wide(g), (a - c) * (b - d) * 3 / g)
+      and near(apart * 2, wide(g) * 7, (a - c) * (b - d) / 3.5 / g)
+      and is_near(sum_, wide(g), raw(part), -65536, 65536)
+}
+
+// A name rounds, and a divisor that is a formula does not: it divides as exactly as it is.
+positional fn by_formula(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool {
+  let below: fixed64 = max((a - b) * (a - b) + (c - d) * (c - d), 0.01)
+  let steps = (wide(a) - wide(b)) * (wide(a) - wide(b)) + (wide(c) - wide(d)) * (wide(c) - wide(d))
+  // A hundredth is 1 / 100 of 2^32 steps of a product.
+  if not near(max(steps * 25, 1 << 30), 25 * 65536, below) { return false }
+  let n = (wide(a) - wide(c)) * (wide(b) - wide(d)) + wide(a) * wide(b)
+  let exactly = max(steps * 25, 1 << 30)
+  return near(n, wide(below), ((a - c) * (b - d) + a * b) / below)
+      and near(
+        n * (25 * 65536),
+        exactly,
+        ((a - c) * (b - d) + a * b) / max((a - b) * (a - b) + (c - d) * (c - d), 0.01),
+      )
+}
+
+// Only the rounding of a formula, by a number that is no power of two, and by one that is.
+positional fn rounds(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool {
+  let apart = (wide(a) - wide(c)) * (wide(b) - wide(d))
+  let short: fixed64 in -100..=100 = clamp((a - c) * (b - d) / 3)
+  return near(apart, 3 * 65536, (a - c) * (b - d) / 3)
+      and near(apart * 10, 7 * 65536, (a - c) * (b - d) / 0.7)
+      and near(apart, 4 * 65536, (a - c) * (b - d) / 4)
+      and near(apart, -5 * 65536, (a - c) * (b - d) / -5)
+      and is_near(apart, 3 * 65536, raw(short), -100 * 65536, 100 * 65536)
+}
+
+positional fn of_lanes(v: fixed64x2, w: fixed64x2, g: fixed64) -> bool {
+  if g == 0 { return true }
+  let by: fixed64x2 = (v - w) * (v + w) / g
+  let x = (wide(v.x) - wide(w.x)) * (wide(v.x) + wide(w.x))
+  let y = (wide(v.y) - wide(w.y)) * (wide(v.y) + wide(w.y))
+  return near(x, wide(g), by.x) and near(y, wide(g), by.y)
+}
+
+// A product of two `unit64` has 124 bits behind its point, so nobody asks for those.
+positional fn of_units(u: unit64, w: unit64, d: unit64) -> bool {
+  if d == 0 { return true }
+  let n = (i256(raw(u)) - raw(w)) * (i256(raw(u)) + raw(w)) + i256(raw(u)) * raw(w)
+  return is_near(n, raw(d), raw(sat(((u - w) * (u + w) + u * w) / d)), least(i64), most)
+}
+
+positional fn holds(a: fixed64, b: fixed64, c: fixed64, d: fixed64, g: fixed64) -> bool {
+  return by_stored(a, b, c, d, g)
+      and by_formula(a, b, c, d)
+      and rounds(a, b, c, d)
+      and of_lanes((a, b), (c, d), g)
+      and of_units(unit_from_raw(raw(a)), unit_from_raw(raw(b)), unit_from_raw(raw(c)))
+}
+
+property(a: fixed64, b: fixed64, c: fixed64, d: fixed64, g: fixed64) { holds(a, b, c, d, g) }
+
+// Numbers of as many bits as is drawn.
+property(a: i64, b: i64, c: i64, d: i64, g: i64, x: u32 in 0..=62, y: u32 in 0..=62) {
+  holds(from_raw(a >> x), from_raw(b >> x), from_raw(c >> x), from_raw(d >> x), from_raw(g >> y))
+}
+
+// A product of 2^k steps, and [more] of them, so that the dividend is just a word, or just none.
+positional fn at_end(k: u32 in 0..=124, more: i64 in -2..=2, g: fixed64) -> bool {
+  let first = k / 2
+  let x: fixed64 = from_raw(1i64 << (first & 63))
+  let y: fixed64 = from_raw(1i64 << ((k - first) & 63))
+  let one = from_raw(1)
+  return by_stored(x, y, from_raw(more), one, g)
+      and by_stored(-x, y, from_raw(more), one, g)
+      and by_formula(x, 0, from_raw(more), 0)
+      and by_formula(x, y, from_raw(more), one)
+      and rounds(x, y, 0, 0)
+      and rounds(-x, y, from_raw(more), one)
+}
+
+const divisors: [i64] = [
+  1, -1, 2, 3, -3, 65535, 65536, 65537, 4294967296, 4611686018427387904, 9223372036854775806, 9223372036854775807,
+  -9223372036854775807
+]
+
+example {
+  all(for k: u32 in 0..=124 {
+    all(for more: i64 in -2..=2 { all(for g in divisors { at_end(k, more, from_raw(g)) }) })
+  })
+}
+
+// Halves go to the even number on both ways: 3 * 2^k over 2^(k + 1) is 1 step and a half.
+example {
+  all(for k: u32 in 1..=60 {
+    let g: fixed64 = from_raw(1i64 << k)
+    let half: fixed64 = from_raw(1i64 << (k - 1))
+    let one = from_raw(1)
+    by_stored(half, from_raw(3), 0, one, g)
+        and by_stored(half, from_raw(-3), one, 0, g)
+        and by_stored(half, from_raw(5), one, one, g)
+        and by_stored(half, from_raw(1), 0, 0, -g)
+  })
+}
+
+// How far a place is from a line, as a world asks it.
+fn along(p: fixed64x2, a: fixed64x2, b: fixed64x2) -> fixed64 in 0..=1 {
+  let d = b - a
+  return clamp(sum((p - a) * d) / max(sum(d * d), 0.01))
+}
+example {
+  along(p = (3, 4), a = (0, 0), b = (4, 0)) == 0.75
+  along(p = (-3, 4), a = (0, 0), b = (4, 0)) == 0 and along(p = (9, 4), a = (0, 0), b = (4, 0)) == 1
+  along(p = (5000000, 7), a = (0, 0), b = (10000000, 0)) == 0.5
+  along(p = (-2500000, 1), a = (-10000000, 0), b = (0, 0)) == 0.75
+}

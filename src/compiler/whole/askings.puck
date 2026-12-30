@@ -58,7 +58,7 @@ positional fn seat(m: &Shell.Shell, asks: [Ask], to: &Lists.List(Spot)) -> u32 {
       port = (to.get(before) else Spot(port = 0, place = 0)).port
       nth += 1 else { break }
     }
-    if port == ports { sat(ports += 1) }
+    if port == ports { ports += 1 }
     m.room.push(&to, Spot(port = port, place = nth))
   }
   return ports
@@ -114,8 +114,7 @@ positional fn function_of(m: &Shell.Shell, w: &Worldmaking.Maker, family: [u8], 
 }
 
 /// Finds for each of [asks] what goes to the node. Returns `false` if one cannot be asked, and then the book of
-/// [script] says why in most cases. [path] is what [Descriptions.note_sources]
-/// wrote.
+/// [script] says why in most cases. [path] is what [Descriptions.note_sources] wrote.
 export positional fn answer(m: &Shell.Shell, path: [u8], script: &ConsoleLines.Script, asks: &[Ask]) -> bool {
   let paths = stack(Lists.List(Shell.Path))
   if not Descriptions.sources(&m, path, &paths) {
@@ -160,12 +159,16 @@ export positional fn answer(m: &Shell.Shell, path: [u8], script: &ConsoleLines.S
   if not Worldmaking.open(&w, &m.system) or not Assembling.gather(&m, paths.used(), &files) { return false }
   Assembling.add_all(&m, &w, files.used())
   // A question that is wrong is found with the world that asks it.
-  let is_made = Worldmaking.compose(&w, world_name, Worldmaking.Order(
-    target = .x64,
-    windows = Systems.own == .windows,
-    crew = Commands.deep_crew(&m),
-    keeps_steps = true,
-  ))
+  let is_made = Worldmaking.compose(
+    &w,
+    world_name,
+    Worldmaking.Order(
+      target = .x64,
+      windows = Systems.own == .windows,
+      crew = Commands.deep_crew(&m),
+      keeps_steps = true,
+    ),
+  )
   let is_good = not tell(&m, &w, &script, asks, spots) and is_made and play(&m, &w, asks, spots)
   Worldmaking.close(&w)
   return is_good
@@ -176,7 +179,13 @@ export positional fn answer(m: &Shell.Shell, path: [u8], script: &ConsoleLines.S
 positional fn is_full(code: Said.Code) -> bool { return code == .T035 }
 
 // Puts what is wrong with the questions into the book of [script], each at its place there. Returns whether something is.
-positional fn tell(m: &Shell.Shell, w: &Worldmaking.Maker, script: &ConsoleLines.Script, asks: [Ask], spots: [Spot]) -> bool {
+positional fn tell(
+  m: &Shell.Shell,
+  w: &Worldmaking.Maker,
+  script: &ConsoleLines.Script,
+  asks: [Ask],
+  spots: [Spot],
+) -> bool {
   var is_wrong = false
   for one in w.program.told.used() {
     if Sourcing.is_remark(one.said) or is_full(one.said.code) { continue }

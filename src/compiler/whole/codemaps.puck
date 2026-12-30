@@ -1,9 +1,11 @@
 /// Says of places in machine code that was just made which function, which line of the source and which instruction is
 /// there, for somebody who has only the places, such as `puckc profile` ([Profiling]).
 ///
-/// The code has to be made of steps that say where they come from ([Edited.place_of]). So nobody makes it for a run, and
-/// what was met there is made once more behind it. It comes out the same.
+/// The code has to be made of steps that say where they come from ([Edited.place_of]). So nobody makes it for a run,
+/// and what was met there is made once more behind it. It comes out the same.
 raw module CodeMaps
+import Arm64Instructions
+import Arm64Listing
 import Columns
 import Edited
 import Emitted
@@ -15,25 +17,33 @@ import Lists
 import Pir
 import Sourcing
 import Supplies
+import Targets
 import Texts
+import Views
 
 /// A function of a linked program: where it lies and what is known of the places in it.
 export struct Mapped { name: [u8] = "" offset: u32 = 0 bytes: u32 = 0 told: [Emitted.Told] = [] }
 
 /// The code of an image with the digest [digest], or of a program if that is nothing.
-export struct Map { digest: [u8] = "" functions: [Mapped] = [] code: [u8] = "" fixups: [Linked.Fixup] = [] names: [[u8]] = [] }
+export struct Map {
+  digest: [u8] = "" functions: [Mapped] = [] code: [u8] = "" fixups: [Linked.Fixup] = [] names: [[u8]] = []
+  arm64: bool = false   /// Whether the code is that of ARM64, and not of x86-64.
+}
 
 /// The map of what was [linked] of the steps [m], in memory of [room].
 export positional fn of(room: &Supplies.Supply, digest: [u8], m: &Pir.Module, linked: &Linked.Program) -> Map {
   let all = stack(Lists.List(Mapped))
   for one in linked.functions.used() {
     if not one.stands { continue }
-    room.push(&all, Mapped(
-      name = room.copy(Pir.text(of = &m, symbol = one.piece.name)),
-      offset = one.offset,
-      bytes = sat(u32(length(one.piece.bytes))),
-      told = room.copy(one.piece.told),
-    ))
+    room.push(
+      &all,
+      Mapped(
+        name = room.copy(Pir.text(of = &m, symbol = one.piece.name)),
+        offset = one.offset,
+        bytes = u32(length(one.piece.bytes)),
+        told = room.copy(one.piece.told),
+      ),
+    )
   }
   let names: &[[u8]] = room.zeros(linked.fixups.count)
   for k in 0..length(names) {
@@ -45,6 +55,7 @@ export positional fn of(room: &Supplies.Supply, digest: [u8], m: &Pir.Module, li
     code = room.copy(linked.text.used()),
     fixups = room.copy(linked.fixups.used()),
     names = names,
+    arm64 = Targets.row(linked.which).chip == .arm64,
   )
 }
 
@@ -129,7 +140,7 @@ export positional fn answer(a: &Asked, map: Map, p: &Sourcing.Program, name: [u8
     let function = room.joined([if is_dotted then "" else name, if is_dotted then "" else ".", placed.name])
     var met: u64 = 0
     for k in from..end bound greatest(u32) {
-      met = sat(met + (one.counts[k] else 0))
+      met = (met + (one.counts[k] else 0))
       let spot = &one.spots[k] else { break }
       spot.function = function
       let mark = statement_at(placed.told, sat((one.offsets[k] else 0) - placed.offset)) else { continue }
@@ -158,8 +169,18 @@ positional fn statement_at(told: [Emitted.Told], at: u32) -> u32? {
 // [part] of all that was met, in a column of [width], or blanks for nothing.
 positional fn write_share(p: &Excerpts.Page, total: u64, part: u64, width: u32) {
   let steps = if part == 0 then 0u64 else wrap(u64(u128(part) * 1000 / max(total, 1)))
-  let text = if part == 0 then "" else p.room.joined([Texts.decimal_steps(steps, 1, stack([u8; Texts.longest_number])), " %"])
+  let text = if part == 0 then ""
+      else p.room.joined([Texts.decimal_steps(steps, 1, stack([u8; Texts.longest_number])), " %"])
   Columns.put_right(&p.room, &p.text, text, width)
+}
+
+// The column in front of an instruction: how often it ran if [counted], else its share of [total].
+positional fn write_met(p: &Excerpts.Page, total: u64, own: u64, counted: bool) {
+  if counted {
+    Columns.put_right(&p.room, &p.text, p.room.decimal(own), 8)
+  } else {
+    write_share(&p, total, own, 8)
+  }
 }
 
 // Shows the machine code of a function with the share of what was met at each instruction.
@@ -181,13 +202,27 @@ positional fn list(
   p.write(" bytes, with ")
   write_share(&p, a.total, met, 0)
   p.write(" of the samples\n\n   Share    Offset  Instruction\n")
-  instructions(&a.page, map, &s, placed, offsets, counts, a.total)
+  instructions(&a.page, map, &s, placed, offsets, counts, a.total, false)
 }
 
 /// Puts the instructions of [placed] behind the text of [p], under the lines that they were made of.
 export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) {
   p.write("\n            Offset  Instruction\n")
-  instructions(&p, map, &s, placed, [], [], 0)
+  instructions(&p, map, &s, placed, [], [], 0, false)
+}
+
+/// Does so with how often each instruction ran in front of it: [counts] has that for the places [offsets] of the code,
+/// which are in order, and each other place did not run.
+export positional fn show_ran(
+  p: &Excerpts.Page,
+  map: Map,
+  s: &Sourcing.Program,
+  placed: Mapped,
+  offsets: [u32],
+  counts: [u32],
+) {
+  p.write("\n     Ran    Offset  Instruction\n")
+  instructions(&p, map, &s, placed, offsets, counts, 0, true)
 }
 
 positional fn instructions(
@@ -198,43 +233,87 @@ positional fn instructions(
   offsets: [u32],
   counts: [u32],
   total: u64,
+  counted: bool,
 ) {
   let end = u64(placed.offset) + placed.bytes
   var at = placed.offset
   var next: u64 = 0
   // The line that the instructions so far are of. Steps in turn are often parts of one statement.
-  var path: [u8] = ""
-  var line: u32 = 0
+  let last = stack(Written(path = "", line = 0, text = ""))
   while at < end bound greatest(u32) {
-    let step = Instructions.read(map.code, at) else { return }
-    let mark = first(for one in placed.told where one.mark == .begin and u64(one.at) + placed.offset == at {
-      wrap(u32(one.number))
-    }) else 0
-    if let there = written(&s, mark) {
-      if there.path != path or there.line != line {
-        path = there.path
-        line = there.line
-        p.write("\n")
-        p.write(path)
-        p.write(":")
-        p.write_number(line)
-        p.write("  ")
-        p.write(there.text)
-        p.write("\n")
+    if map.arm64 {
+      // Each instruction is a word of 4 bytes.
+      let after: u32 = sat(at + Arm64Instructions.instruction_bytes)
+      head(&p, &s, placed, at, &last)
+      var own: u64 = 0
+      while (offsets[next] else greatest(u32)) < after bound greatest(u32) {
+        own = (own + (counts[next] else 0))
+        next = (next + 1)
       }
+      write_met(&p, total, own, counted)
+      Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
+      p.write("  ")
+      let word = Views.read_number(map.code, at, 4, 0u32)
+      Arm64Listing.write_word(
+        r = &p.room,
+        to = &p.text,
+        word = word,
+        at = i64(sat(at - placed.offset)),
+        name = name_of_word(map, placed, at, word),
+      )
+      p.write("\n")
+      at = after
+      continue
     }
+    let step = Instructions.read(map.code, at) else { return }
+    head(&p, &s, placed, at, &last)
     var own: u64 = 0
     while (offsets[next] else greatest(u32)) < step.next bound greatest(u32) {
-      own = sat(own + (counts[next] else 0))
-      next = sat(next + 1)
+      own = (own + (counts[next] else 0))
+      next = (next + 1)
     }
-    write_share(&p, total, own, 8)
+    write_met(&p, total, own, counted)
     Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))
     p.write("\n")
     at = step.next
   }
+}
+
+// Writes the line of the source that the instructions from [at] on are of, if that is another one than [last].
+positional fn head(p: &Excerpts.Page, s: &Sourcing.Program, placed: Mapped, at: u32, last: &Written) {
+  let mark = first(for one in placed.told where one.mark == .begin and u64(one.at) + placed.offset == at {
+    wrap(u32(one.number))
+  }) else 0
+  let there = written(&s, mark) else { return }
+  if there.path == last.path and there.line == last.line { return }
+  last.path = there.path
+  last.line = there.line
+  p.write("\n")
+  p.write(there.path)
+  p.write(":")
+  p.write_number(there.line)
+  p.write("  ")
+  p.write(there.text)
+  p.write("\n")
+}
+
+// What the word of ARM64 at [at] refers to by name: what lies outside of the code, or the function that it calls or
+// goes on to. An empty name leaves the place as a number.
+positional fn name_of_word(map: Map, placed: Mapped, at: u32, word: u32) -> [u8] {
+  for k in 0..length(map.fixups) {
+    if map.fixups[k].at == at { return map.names[k] else "" }
+  }
+  let row = Arm64Instructions.read(word, true) else { return "" }
+  let called = Arm64Instructions.name_of(row)
+  if called != "b" and called != "bl" { return "" }
+  let to: i64 = wrap(
+    i64(at) + i64(Arm64Instructions.instruction_bytes) * Arm64Instructions.signed_field(row, word, 'i'),
+  )
+  // A jump within the function is told by its offset.
+  if called == "b" and to > i64(placed.offset) and to < i64(placed.offset) + i64(placed.bytes) { return "" }
+  return first(for one in map.functions where i64(one.offset) == to { one.name }) else ""
 }
 
 // The function that an instruction names: what it calls, or what lies outside of the code.

@@ -27,6 +27,7 @@ import Secrets
 import Supplies
 import Texts
 import Uuids
+import Views
 
 /// Why something did not work, as far as a caller can do something about it.
 export enum Why {
@@ -194,7 +195,7 @@ export positional fn tell(b: &Base) {
 positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
   let bytes = Secrets.reveal(s)
   if length(bytes) == 0 { return Secrets.Secret() }
-  let own = room([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
+  let own = alloc([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
   for i in 0..length(bytes) { own[i] = bytes[i] }
   return Secrets.lying(own)
 }
@@ -233,7 +234,7 @@ export positional fn open(b: &Base) -> &[Job] {
     if not start(&own[0], &b) { return [] }
     return own
   }
-  let made = room([Job; 1], &b.arena.source) else {
+  let made = alloc([Job; 1], &b.arena.source) else {
     unlock(&b)
     return []
   }
@@ -251,7 +252,7 @@ positional fn start(j: &Job, b: &Base) -> bool {
     return false
   }
   j.room.open(&j.arena.source)
-  let room = room([u8; Http.buffer_bytes], &j.lasting.source) else { return false }
+  let room = alloc([u8; Http.buffer_bytes], &j.lasting.source) else { return false }
   j.connection.initialize(&room)
   clear(&j)
   return true
@@ -352,18 +353,18 @@ export positional fn file(j: &Job, path: [u8], most: u64) -> [u8]? {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
   if file == 0 { return none }
   let size = Surroundings.size_of(file) else greatest(u64)
-  let own = if size <= most then bytes_of(&j, file, size) else ""
+  let own = if size <= most then bytes_of(j = &j, file = file, size = size) else ""
   Surroundings.close_file(file)
   if length(own) != size { return none }
   return own
 }
 
 /// Returns the first [size] bytes of the open [file], or fewer if it has not as many or there is no room for them.
-export positional fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
+export fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
   let to: &[u8] = j.room.zeros(size)
   var count: u64 = 0
   while count < length(to) bound greatest(u32) {
-    let got = Surroundings.read_file(file, count, &to[count..]) else 0
+    let got = Surroundings.read_file(file = file, place = count, to = &to[count..]) else 0
     if got == 0 { break }
     count = min(sat(count + got), length(to))
   }
@@ -488,8 +489,8 @@ export positional fn random(j: &Job, to: &[u8]) -> bool {
 export positional fn new_uuid(j: &Job) -> [u8] {
   let bytes = stack([u8; Uuids.size_of_bytes])
   if not random(&j, bytes) { return "" }
-  let made = Uuids.version_4(bytes) else {
-    // A source that gives zeros is broken.
+  // Chance does not give 128 zeros, and a source that is broken does.
+  if Views.is_zero(of = bytes) {
     let _ = fail(&j, .unsupported, ["the system gives zeros for random numbers"])
     return ""
   }
@@ -498,7 +499,7 @@ export positional fn new_uuid(j: &Job) -> [u8] {
     let _ = short(&j)
     return ""
   }
-  return Uuids.write(made, to)
+  return Uuids.write(Uuids.version_4(bytes), to)
 }
 
 /// Notes why the connection of [j] did not work with [host]. Once the time of [limit] is over that is the reason,

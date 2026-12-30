@@ -1,0 +1,9 @@
+// What was asked ahead of a `wait` is not known behind it.
+module Doors
+state { stock: u32 in 0..=9 = 9 }
+script knock() {
+  if stock == 0 { return }
+  wait 1
+  stock -= 1  // says R001 placeholder
+}
+tick { if stock == 9 { knock() } }

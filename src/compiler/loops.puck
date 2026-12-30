@@ -5,12 +5,15 @@
 /// buffer. Where no turn is left to count, an index is a constant that later passes see, and carries can stay in the
 /// flags.
 module Loops
+import Arenas
 import Edited
 import Kinds
 import Lists
 import Pir
+import PirText
 import Spans
 import Spreads
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -79,8 +82,7 @@ positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
 ///     %r = if %any { yield true } else { ..; yield %t }
 ///
 /// So a truth value that a turn sets and none takes back is looked for, in a loop that then does nothing but count and
-/// hands nothing else on. Turns that leave may stand beside each other in lanes. Returns whether there was
-/// one.
+/// hands nothing else on. Turns that leave may stand beside each other in lanes. Returns whether there was one.
 export positional fn leave(c: &Edited.Code) -> bool {
   let order = c.order(0)
   if not any(for at in order { c.step(at).op == .loop and any(for p in c.carried(at) { c.type(p).kind == .bool }) }) {
@@ -184,7 +186,7 @@ positional fn end_at(c: &Edited.Code, at: u32, slot: Edited.Slot, nth: u32, trut
   let gives = stack(Lists.List(u32))
   for v in own { c.room.push(&gives, c.fresh(c.type(v), v, "^e", c.copies)) }
   c.room.push(&gives, c.fresh(type, slot.param, "^goes", c.copies))
-  // Where the turns were counted all of them ran, unless [Inliner.end_early] was asked before. How soon one now leaves was
+  // Where the turns were counted all of them ran, unless [PutBack.end_early] was asked before. How soon one now leaves was
   // not counted, so the estimate has none that does.
   let mean: fixed64 = if step.mean == 0 then 0 else if truth then 1 else 2
   let ask = c.add(Pir.Step(op = .branch, mark = step.mark, mean = mean), [found], gives.used(), last)
@@ -403,16 +405,16 @@ positional fn is_whole(kind: Kinds.Kind) -> bool { return kind.is_integer() or k
 // Puts a turn of the loop [step] at the end of the region [to], with [given] for what it carries, and gives what the
 // next one gets.
 positional fn turn(c: &Edited.Code, step: Pir.Step, to: u32, index: u32, given: Spans.Span, tag: [u8]) -> Spans.Span {
-  c.begin()
+  let renaming = c.rename()
   wrap(c.copies += 1)
   let params = c.params(step.region)
   let first = indexes(step)
-  if first == 1 { c.set_now(params[0] else nowhere, index) }
-  for k in 0..given.count { c.set_now(params[k + first] else nowhere, c.listed(given)[k] else nowhere) }
+  if first == 1 { c.set_now(renaming, params[0] else nowhere, index) }
+  for k in 0..given.count { c.set_now(renaming, params[k + first] else nowhere, c.listed(given)[k] else nowhere) }
   let ends = c.ends(step.region)
-  if ends.first != ends.last { c.copy(ends.first, ends.last, to, tag, c.copies) }
+  if ends.first != ends.last { c.copy(renaming, ends.first, ends.last, to, tag, c.copies) }
   let next = Spans.Span(at = c.operands.count, count = given.count)
-  for v in c.reads(ends.last) { c.room.push(&c.operands, c.now(v)) }
+  for v in c.reads(ends.last) { c.room.push(&c.operands, c.now(renaming, v)) }
   return next
 }
 
@@ -489,4 +491,43 @@ positional fn plus(c: &Edited.Code, index: u32, more: u32, to: u32) -> u32 {
   let sum = c.fresh(c.type(index), index, "^t", c.copies)
   let _ = c.append(Pir.Step(op = .add), [index, by], [sum], to)
   return sum
+}
+
+// ---- Trials
+
+// A loop whose steps read what it carries and what each other give, so that a step read by a copy's values shows.
+const read_again: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32) effect sim {
+  %one = const u32 1
+  %all = loop %i bound 4 carry(%s: u32 = %x) -> (u32) {
+    %d = add.wrap %s, %one
+    %t = xor %d, %s
+    next %t
+  }
+  return %all
+}
+"""
+
+// What comes behind a turn that was copied reads the loop as it was, not what the copy made of its values.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = read_again, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 16]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  let at = first(for one in c.order(0) where c.step(one).op == .loop { one }) else nowhere
+  let step = c.step(at)
+  let flat = c.region(at)
+  let index = c.params(step.region)[0] else nowhere
+  let _ = turn(&c, step, flat, index, step.operands, "^")
+  c.reads_its_own(step.region)
 }

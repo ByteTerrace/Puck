@@ -5,6 +5,7 @@
 raw module Linux implements Os
 import Controls
 import Devices
+import GamepadSources
 import LinuxGamepads
 import Refusals
 import Stages
@@ -408,7 +409,15 @@ export fn headless() -> bool { return false }
 /// window. Under gamescope it shows the window even when [shown] is `false`.
 // With RADV under Xwayland, rendering was as fast with an unmapped window as with a mapped one. Gamescope waits
 // for the display on every frame and takes no frames from an unmapped window.
-export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
+export fn open(
+  host: Host,
+  window: &[u8; 65536],
+  width: u32,
+  height: u32,
+  title: [u8],
+  shown: bool,
+  gamepads: ptr,
+) -> u32 {
   if LinuxGamepads.room() > length(window) - gamepads_at { return u32(Refusals.Why.no_window) }
   let connect = xcb(host, "xcb_connect")
   if connect == null { return u32(Refusals.Why.no_display) }
@@ -443,8 +452,8 @@ export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title:
   open_text(host = host, w = &w)
   open_touch(host = host, w = &w)
   xcb_flush(at = w.fn_flush, c = c)
-  let gamepads = &LinuxGamepads.State(address(window) + gamepads_at)
-  gamepads.entries = LinuxGamepads.Entries(
+  let pads = &LinuxGamepads.State(address(window) + gamepads_at)
+  pads.entries = LinuxGamepads.Entries(
     open = w.fn_open,
     read = w.fn_read,
     write = libc(host, "write"),
@@ -462,7 +471,7 @@ export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title:
     mmap = libc(host, "mmap"),
     munmap = libc(host, "munmap"),
   )
-  LinuxGamepads.open(s = &gamepads, now = host.now_ns())
+  LinuxGamepads.open(s = &pads, now = host.now_ns(), source = &GamepadSources.Source(gamepads))
   return 0
 }
 

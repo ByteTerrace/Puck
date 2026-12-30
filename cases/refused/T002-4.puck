@@ -1,5 +1,4 @@
-// edits mend it
 module Main
 raw module Kinds
-// says T002 placeholder
+// says T002
 export enum Place: u8 { left = 0 right = 256 }

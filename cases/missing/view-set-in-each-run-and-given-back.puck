@@ -1,0 +1,20 @@
+// Missing: a function says that it reads behind an end of its own, but not that a run of its block came between the two.
+module ViewSetInEachRunAndGivenBack
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n {
+    do()
+    sum = wrap(sum + (d.taken[0] else 1))
+    a.reset(0)
+  }
+  return sum
+}
+fn set_in_each(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  return turns(a = &a, d = &d, n = n, do = () { d.taken = some(a = &a) })  // says E019
+}

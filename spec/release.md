@@ -256,7 +256,9 @@ messages while fallback is possible. The launcher reports its own failures.
 The host reports its own and the node’s.
 
 Every process appends whole lines to `log.txt` in the store. On startup replace
-`log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome.
+`log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome, and say once that the log is full.
+`records.txt` beside it holds [what a program reads of a run](input.md#11-what-a-run-says-as-data), has no such limit
+and is put aside in the same way.
 Once the [console](console.md) is open they also go to standard error in the place of standard output.
 Replace the store path with `<game>`. The log includes world and save hashes and the graphics card.
 
@@ -295,6 +297,9 @@ across worlds. The first tick to modify an uncopied page must copy it first.
    entries, remove the old pair only after writing the new pair.
 5. Reclaim eligible saves as described below.
 
+A path in a store can be longer than the 259 characters that Windows takes as they stand: the host and `puckc` then
+open it in its extended form, `\\?\`, so a store lies as deep as its folder does.
+
 Before reading the index at launch and after the final save, finish
 `round` under `lock`. Before replay, sync `round` and its rename.
 Replay each entry unless the index has a higher number. Sync the index,
@@ -330,9 +335,10 @@ Boot offers `newer` and `older`.
 A child of the same parent that another copy wrote was not refused at this boot and keeps its place (`REL34`).
 Recheck and log a displaced aside, leaving its objects in the store.
 
-A launch with a [replay](input.md#10-replays) runs the worlds of that and no other, takes no world lock and has no entry in
-the index. A text begins the worlds that it names with its seed, and is the only replay of a launch. One in bytes has the
-identity of its world and what that was given. `--replay` takes a file, or the digest of a replay in `saves/`.
+A launch with a [replay](input.md#10-replays) takes no world lock and has no entry in the index. A text is the only
+replay of a launch. It has each world of the release, with its seed: those that it names begin by themselves, and the
+others when a world asks for one. One in bytes runs its world and no other of the release, with the identity of that
+world and what it was given. `--replay` takes a file, or the digest of a replay in `saves/`.
 
 - **Who watches it** finds his store as it was, but for the log. Check, and write nothing: the node reads the replay from
   the memory of the host, which refuses each save (`host.save`), keeps nothing (`host.store` gives the digest
@@ -355,6 +361,11 @@ Live play continues on the old plan if preparation misses the tick (`NOD15`).
 `launcher setup <dir> <server> <channel> <digest>` installs the launcher and store. With no arguments the launcher
 uses its directory and the recorded server. It hashes `hosts/<hash>/puck[.exe]`, repairs from the store or channel,
 falls back from `active` to `previous` and refuses if neither works.
+
+`launcher [<store> [<server>]]` and `launcher <file>.replay` take `--devices none|<name>` behind their other words, and
+pass it to each host that they start, a host on trial too. It says which gamepads the window takes
+([input](input.md#7-devices-and-players)). An empty name, one over 127 bytes and a word behind it are refused before
+anything starts, and so is `--devices` with `install` or `setup`, which open no window.
 
 - After downloading, recheck `active`, `manifest`, `trial` and `tried`. Respect any intervening update. A changed
   selection (`--selected`) or newly staged host returns 2 to restart selection (at most 16 rounds).

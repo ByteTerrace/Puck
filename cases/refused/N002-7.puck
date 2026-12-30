@@ -1,4 +1,3 @@
-// edits mend it
 module Main
 import Kinds
 enum Phase { idle busy from working }
@@ -7,7 +6,7 @@ state { row: Row = Row(phase = .idle, shape = Kinds.Shape(side = 1), uses = .rea
 export fn run(m: &State, p: &Kinds.Shape) -> u32 {
   match m.row.phase {
     idle { m.row.phase = .busy }
-    // says N002 placeholder
+    // says N002
     idle { }
     busy { m.row.phase = .idle }
   }

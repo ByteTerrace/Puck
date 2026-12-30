@@ -27,7 +27,7 @@ const word_bytes: u64 = 65536
 const most_said: u64 = 40000
 const most_diagnostics: u32 = 200
 
-/// What [Command.code] is if the system did not start `puckc`.
+// What [Command.code] is if the system did not start `puckc`.
 const not_started: u32 = greatest(u32)
 
 /// A command, which is done on another thread.
@@ -44,6 +44,7 @@ export struct Command {
   stays: bool = false            // Whether nobody ends it halfway, since it can be writing sources.
   program: [u8] = ""
   log_path: [u8] = ""
+  edits_path: [u8] = ""          // The file with the edits that it makes, or nothing.
   process: u32 = 0
   is_cut: bool = false           // Whether [end] ended it.
   began: u64 = 0
@@ -75,23 +76,25 @@ example {
 // Whether the command [words] can write sources. All others can be ended at any time.
 positional fn is_writer(words: [[u8]]) -> bool {
   let writers: [[u8]] = [
-    CommandLine.verb_rename, CommandLine.verb_change, CommandLine.verb_move, CommandLine.verb_format,
-    CommandLine.verb_seed, CommandLine.verb_worktree
+    CommandLine.verb_rename, CommandLine.verb_change, CommandLine.verb_move, CommandLine.verb_edit,
+    CommandLine.verb_format, CommandLine.verb_seed, CommandLine.verb_land, CommandLine.verb_worktree
   ]
   let first = words[0] else ""
   return any(for one in writers { one == first }) or any(for one in words {
-        one == CommandLine.opt_keep.word or one == CommandLine.opt_fix.word or one == CommandLine.opt_update_cases.word
+        one == CommandLine.opt_keep.name or one == CommandLine.opt_fix.name or one == CommandLine.opt_update_cases.name
       })
 }
 
 /// Begins the command [words] of [tool] in the folder [folder], in the place [at], which is free. Its log goes into the
-/// folder [logs], and its end is told to [box]. Returns nothing, or why it did not begin.
+/// folder [logs], and so does a file with [edits], if there are any, which the command is told to read. Its end is told
+/// to [box]. Returns nothing, or why it did not begin.
 export positional fn begin(
   t: &Table,
   at: u32 in 0..most_commands,
   m: &Shell.Shell,
   tool: Mcp.Tool,
   words: [[u8]],
+  edits: [u8],
   folder: [u8],
   logs: [u8],
   box: &Letters.Box,
@@ -112,13 +115,21 @@ export positional fn begin(
   c.program = kept(&room, m.room.joined([m.own_path(), "\0"]))
   c.log_path = kept(&room, m.room.joined([logs, "/command", m.room.decimal(c.nth), ".txt"]))
   c.stays = is_writer(words)
-  c.words = kept(&room, arguments(&m, words, folder))
+  var given = arguments(&m, words, folder)
+  if edits != "" {
+    let path = m.whole(m.room.joined([logs, "/edits", m.room.decimal(c.nth), ".txt"]))
+    c.edits_path = kept(&room, path)
+    given = m.room.joined([given, CommandLine.opt_edits.name, "\0", path, "\0"])
+  }
+  c.words = kept(&room, given)
   c.is_there = room.missed == 0
+      and (edits == "" or m.write(c.edits_path, edits, false))
       and open_log(&m, &c)
       and Os.thread(start = address(live), given = address(c), stack = 1 << 20)
   if c.is_there { return "" }
   let is_long = room.missed != 0
   if c.log != 0 { Os.close(file = c.log) }
+  if c.edits_path != "" { Shell.remove(c.edits_path) }
   Os.release(at = memory)
   c = Command()
   return if is_long then "the words are longer than 32 KiB; name a folder, or a file with a list"
@@ -143,9 +154,12 @@ positional fn arguments(m: &Shell.Shell, words: [[u8]], folder: [u8]) -> [u8] {
   let first = words[0] else ""
   let all = stack(Lists.List(u8))
   m.room.push_all(&all, m.room.joined([first, "\0--in\0", folder, "\0"]))
-  if first != "worktree" { m.room.push_all(&all, m.room.joined(["--within\0", folder, "\0"])) }
-  m.room.push_all(&all, m.held())
-  m.room.push_all(&all, joined(&m, words[1..] else []))
+  let within = if first != "worktree" then m.room.joined(["--within\0", folder, "\0"]) else ""
+  m.room.push_all(&all, within)
+  // What the call says itself the server does not say again, since an option stands once.
+  let said = joined(&m, words[1..] else [])
+  m.room.push_all(&all, m.held_besides(m.room.joined([within, said])))
+  m.room.push_all(&all, said)
   return all.used()
 }
 
@@ -194,6 +208,7 @@ export positional fn end(c: &Command) -> [u8] {
 export positional fn forget(c: &Command) {
   Os.close(file = c.log)
   Shell.remove(c.log_path)
+  if c.edits_path != "" { Shell.remove(c.edits_path) }
   Os.release(at = address(c.program))
   c = Command()
 }
@@ -300,7 +315,7 @@ positional fn put_diagnostics(m: &Shell.Shell, came: &Came, text: [u8]) -> [u8] 
       m.room.push_all(&found, m.room.joined([if count == 0 then "" else ",", line]))
       count += 1
     } else {
-      sat(untold += 1)
+      untold += 1
     }
   }
   m.room.push(&found, ']')

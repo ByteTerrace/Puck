@@ -1,0 +1,7 @@
+// edits mend it
+module Looks
+// A member that is left out counts among the places, so the edit has the value of the last one too.
+struct Look { passes: bool = false written: bool = false upper: bool = false web: bool = false reads: bool = false }
+// says T033 fix "out of order"
+fn made() -> Look { return Look(passes = true, web = true, reads = true, upper = true) }
+example { made().upper and made().web and made().reads and not made().written }

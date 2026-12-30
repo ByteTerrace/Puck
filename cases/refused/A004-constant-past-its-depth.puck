@@ -1,0 +1,8 @@
+// A constant whose run finds no level and no `else` is no value.
+module ConstantPastItsDepth
+fn down(n: u32 in 0..=9) -> u32 depth 2 {
+  if n == 0 { return 0 }
+  return wrap(down(n = n - 1) + 1)
+}
+
+const five: u32 = down(n = 5)  // says A004 "more than 2 calls deep (`depth 2`)"

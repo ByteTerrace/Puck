@@ -1,5 +1,5 @@
 raw module Big
 export fn f() -> u64 {
-  let b = stack([u8; 4096])
-  return length(b)
+  let b = stack(4096)
+  return u64(b)
 }

@@ -58,7 +58,6 @@ export const sp: u32 = Arm64Instructions.zero_register
 export const at: u32 = 16
 export const by: u32 = 17
 const t: u32 = 15
-const most: u64 = 0x7FFFFFFFFFFFFFFF
 const u: u32 = 8
 
 // `ldur` and `stur` take a count of bytes of 9 bits with a sign: what they reach lies below this on both sides.
@@ -75,7 +74,6 @@ const add_i: u16 = row("add Pd,Pn,Ui,Lh")
 const sub_i: u16 = row("sub Pd,Pn,Ui,Lh")
 const subs_i: u16 = row("subs Rd,Pn,Ui,Lh")
 const add_r: u16 = row("add Rd,Rn,Rm,Yh")
-const adds_r: u16 = row("adds Rd,Rn,Rm,Yh")
 const sub_r: u16 = row("sub Rd,Rn,Rm,Yh")
 const subs_r: u16 = row("subs Rd,Rn,Rm,Yh")
 const add_e: u16 = row("add Pd,Pn,Em,Oo")
@@ -83,10 +81,8 @@ const sub_e: u16 = row("sub Pd,Pn,Em,Oo")
 const sbcs: u16 = row("sbcs Rd,Rn,Rm")
 const and_i: u16 = row("and Pd,Rn,Ki")
 const orr_i: u16 = row("orr Pd,Rn,Ki")
-const and_r: u16 = row("and Rd,Rn,Rm,Yh")
 const orr_r: u16 = row("orr Rd,Rn,Rm,Yh")
 const orn_r: u16 = row("orn Rd,Rn,Rm,Yh")
-const eor_r: u16 = row("eor Rd,Rn,Rm,Yh")
 const movn: u16 = row("movn Rd,Ui,Mh")
 const movz: u16 = row("movz Rd,Ui,Mh")
 const movk: u16 = row("movk Rd,Ui,Mh")
@@ -103,7 +99,6 @@ const umulh: u16 = row("umulh Xd,Xn,Xm")
 const csel: u16 = row("csel Rd,Rn,Rm,Cc")
 const csinc: u16 = row("csinc Rd,Rn,Rm,Cc")
 const b: u16 = row("b Ji")
-const bl: u16 = row("bl Ji")
 const b_if: u16 = row("b. Cc,Ji")
 const cbz: u16 = row("cbz Rd,Ji")
 const cbnz: u16 = row("cbnz Rd,Ji")
@@ -176,7 +171,7 @@ export positional fn i(w: &Work, row: u16, fields: [u8], values: [u32]) {
     return
   }
   let own = Arm64Instructions.rows[row] else { return }
-  if w.lacks == 0 and not Features.has(w.features, own.needs) { w.lacks = sat(u32(row) + 1) }
+  if w.lacks == 0 and not Features.has(w.features, own.needs) { w.lacks = (u32(row) + 1) }
   w.n.put(Arm64Instructions.made(row, fields, values))
 }
 

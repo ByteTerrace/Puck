@@ -8,7 +8,6 @@ import Arenas
 import Assembler
 import Machine
 import Notes
-import Registers
 import Views
 
 /// One of the moves.
@@ -20,7 +19,7 @@ export struct Spare {
   /// Those that hold what the caller has there and that the function does not save. None is borrowed, since whoever
   /// unwinds the frame at that moment would not find the caller's.
   kept: u64
-  parked: bool         /// Whether there is room in the frame ([Registers.park_slots]), for a register of each kind and
+  parked: bool         /// Whether there is room in the frame ([park_slots]), for a register of each kind and
   disp: i32            /// a value of each. This is its offset from rbp.
 }
 
@@ -50,6 +49,10 @@ const at_borrowed_vector: i32 = 16
 // Behind the borrowed vector register, a value of a ring: after one of 32 bytes, or of 64 where the function has those.
 const at_held_whole: i32 = at_borrowed_vector + 32
 const at_held_broad: i32 = at_borrowed_vector + 64
+
+// The slots that the room of the frame takes to keep a register of each kind and a value of each: more where a vector
+// has 64 bytes.
+positional fn park_slots(broad: bool) -> u32 { return if broad then 18 else 10 }
 
 // The words that a vector register has at most in the function of [n],
 positional fn words_of(n: &Notes.Notes) -> u8 { return if n.broad then 8 else if n.vexed then 4 else 2 }
@@ -158,7 +161,7 @@ export positional fn make_all(n: &Notes.Notes, moves: &[Move], spare: Spare, dea
     w.named = w.named | mentions(m)
     if not Notes.same(m.to, m.from) and w.count < length(moves) {
       moves[w.count] = m
-      sat(w.count += 1)
+      w.count += 1
     }
   }
   for _ in 0..=2 * length(moves) {
@@ -277,8 +280,8 @@ positional fn arrives(drawn: u32, free: u64, parked: bool, hides: bool) -> bool 
 }
 property(drawn: u32, free: u64, hides: bool) { arrives(drawn, free & 0x03C0, true, hides) }
 
-// Without room in the frame two free registers serve any moves, as `Registers.loosen` counts: one takes a value from
-// slot to slot, and one keeps the first value of a ring, ring after ring.
+// Without room in the frame two free registers serve any moves: one takes a value from slot to slot, and one keeps the
+// first value of a ring, ring after ring.
 property(drawn: u32, hides: bool) { arrives(drawn, 0x0300, false, hides) }
 
 // A ring of four registers with none free: each two change places, by `xchg`, or through the stack where the function
@@ -292,8 +295,8 @@ example { arrives(0xCD << 16, 1 << 8, true, false) }
 // ring's value waited in serves the second one. It stayed taken once, and the second value went to the return address.
 example { arrives(0x9800DC, 1 << 8, false, false) }
 
-// With no free register the same moves need the room in the frame, and where there is none they are not made: the
-// emitter then says that it is a fault of the compiler, where it once wrote over the frame of the caller.
+// With no free register the same moves need the room in the frame, and where there is none they are not made:
+// whoever asked then says that it is a fault of the compiler.
 example { arrives(0x9800DC, 0, true, false) and not arrives(0x9800DC, 0, false, false) }
 
 // A ring of four registers, then two slots that change places, with room in the frame and one free register, which is
@@ -301,13 +304,13 @@ example { arrives(0x9800DC, 0, true, false) and not arrives(0x9800DC, 0, false, 
 // that move must not take it as the register it goes through: it did once, and the second slot got its own value back.
 example { arrives(0xCD8BA9, 1 << 6, true, false) }
 
-// The room that [Registers] keeps ends where the value of a ring does.
+// The room of [park_slots] ends where the value of a ring does.
 example {
   let n = stack(Notes.Notes)
   for broad in stack([false, true]) {
     n.vexed = true
     n.broad = broad
-    if at_held_vector(&n) + 8 * i32(words_of(&n)) != 8 * i64(Registers.park_slots(broad)) { return false }
+    if at_held_vector(&n) + 8 * i32(words_of(&n)) != 8 * i64(park_slots(broad)) { return false }
   }
   true
 }
@@ -341,7 +344,7 @@ const all_words: u32 = above + 16
 positional fn wide_word(register: u8, past: u32 in 0..8) -> u32 {
   return if register < 16 then u32(register)
       else if Assembler.is_mask(register) then 16 + u32(register & 7)
-      else of_vectors + 8 * (u32(sat(register - 16)) & 31) + past
+      else of_vectors + 8 * (u32((register - 16)) & 31) + past
 }
 positional fn wide_word_at(disp: i32, past: u32 in 0..8) -> u32 {
   let at = sat(disp + 8 * i32(past))

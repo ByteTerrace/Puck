@@ -2,7 +2,7 @@
 // said of what takes it.
 module Broken
 export struct Part { size: u32 }
-export fn f() -> u32 { return missing }  // says N001 "Cannot find `missing`"
+export fn f() -> u32 { return missing }  // says N001 "Unknown name `missing`"
 
 module Uses
 export struct Host { call: u32 = 0 part: Broken.Part }

@@ -1,0 +1,111 @@
+/// The answer of a script that gives a `T?` is a `T??`: whether there is an answer yet, and in it whether that is none.
+/// Over a number with a pattern left to spare it is one number, whose outer `none` is the second pattern. A fresh state
+/// holds that pattern, and not zeros, which are a value of some of these.
+// puckc check --passes
+// puckc ask SparePatterns.unanswered --code prints "cmp {..}, 254"
+// puckc build
+module SparePatterns
+
+// `Way` has a variant 0, so its two patterns are all ones and one below.
+enum Way: u8 { north = 0 south = 1 }
+
+state { turns: u32 = 0 }
+
+script truth(n: u32 in 0..=2) -> bool? {
+  if n == 0 { return none }
+  return n == 2
+}
+
+script digit(n: u32 in 0..=9) -> u32 in 1..=9? {
+  if n == 0 { return none }
+  return n
+}
+
+script around(n: u32 in 0..=2) -> i8 in -5..=5? {
+  if n == 0 { return none }
+  return if n == 1 then -5 else 5
+}
+
+script way(n: u32 in 0..=2) -> Way? {
+  if n == 0 { return none }
+  return if n == 1 then Way.north else Way.south
+}
+
+tick { turns = wrap(turns + 1) }
+
+// The outer `none` alone: the flag of the answer is one compare with its pattern.
+fn unanswered(own: &State) -> bool { return own.truth.answer == none }
+
+fn fresh() -> u32 {
+  let own = stack(State)
+  var found: u32 = 0
+  if unanswered(own = &own) { found = found + 1 }
+  if own.digit.answer == none { found = found + 1 }
+  if own.around.answer == none { found = found + 1 }
+  if own.way.answer == none { found = found + 1 }
+  return found
+}
+
+example {
+  fresh() == 4
+}
+
+// 0 is no answer yet, 1 the answer `none`, and the rest the value behind that.
+fn told_truth(own: &State) -> u32 {
+  if let one = own.truth.answer {
+    if let value = one { return if value then 3 else 2 }
+    return 1
+  }
+  return 0
+}
+
+property(n: u32 in 0..=2) {
+  let own = stack(State)
+  told_truth(own = &own) == 0
+  own.truth(n = n)
+  tick(own = &own)
+  told_truth(own = &own) == n + 1
+}
+
+// The answer as it is: 100 where there is none yet, 0 where it is `none`.
+fn told_digit(own: &State) -> u32 {
+  if let one = own.digit.answer { return one else 0 }
+  return 100
+}
+
+property(n: u32 in 0..=9) {
+  let own = stack(State)
+  told_digit(own = &own) == 100
+  own.digit(n = n)
+  tick(own = &own)
+  told_digit(own = &own) == n
+}
+
+fn told_around(own: &State) -> i32 {
+  if let one = own.around.answer { return i32(one else 0) }
+  return 100
+}
+
+property(n: u32 in 0..=2) {
+  let own = stack(State)
+  told_around(own = &own) == 100
+  own.around(n = n)
+  tick(own = &own)
+  told_around(own = &own) == (if n == 0 then 0 else if n == 1 then -5 else 5)
+}
+
+fn told_way(own: &State) -> u32 {
+  if let one = own.way.answer {
+    if let value = one { return if value == .north then 2 else 3 }
+    return 1
+  }
+  return 0
+}
+
+property(n: u32 in 0..=2) {
+  let own = stack(State)
+  told_way(own = &own) == 0
+  own.way(n = n)
+  tick(own = &own)
+  told_way(own = &own) == n + 1
+}

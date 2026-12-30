@@ -1,0 +1,90 @@
+// Calls of a block with one value draw its word once where only one of them runs, as two ways of one choice or two
+// conditions that cannot both hold, and calls with other values draw other words.
+module Sea
+random sea
+random sand
+random shell
+random kelp
+random reef
+random tide
+random pine
+random fern
+random moss
+state { n: u32 = 0 far: bool = false }
+fn either(far: bool, do: fn(i: u32 in 0..8)) { if far { do(i = 1) } else { do(i = 1) } }
+fn early(far: bool, do: fn(i: u32 in 0..8)) {
+  if far {
+    do(i = 2)
+    return
+  }
+  do(i = 2)
+}
+fn first(far: bool, do: fn(i: u32 in 0..8)) {
+  for k in 0..3 {
+    if far {
+      do(i = 3)
+      break
+    }
+  }
+}
+fn negated(far: bool, do: fn(i: u32 in 0..8)) {
+  if far { do(i = 1) }
+  if not far { do(i = 1) }
+}
+fn compared(at: u32, do: fn(i: u32 in 0..8)) {
+  if at < 4 { do(i = 6) }
+  if at >= 4 { do(i = 6) }
+}
+fn nested(far: bool, deep: bool, do: fn(i: u32 in 0..8)) {
+  if far { if deep { do(i = 7) } }
+  if not far { do(i = 7) }
+}
+fn apart(do: fn(i: u32 in 0..8)) {
+  do(i = 4)
+  do(i = 5)
+}
+fn counted(do: fn(i: u32 in 0..8)) { for k in 0..3 { do(i = k) } }
+fn once(do: fn(i: u32 in 0..8)) { for k in 0..1 { do(i = 7) } }
+fn halves(do: fn(i: u32 in 0..2, j: u32 in 0..2)) {
+  do(i = 1, j = 0)
+  do(i = 1, j = 1)
+}
+fn outer(do: fn(i: u32 in 0..8)) { counted(do = (j) { do(i = j) }) }
+tick {
+  either(far = far, do = (i) { n = random_at(sea, i) })
+  early(far = far, do = (i) { n = random_at(sand, i) })
+  first(far = far, do = (i) { n = random_at(shell, i) })
+  apart(do = (i) { n = random_at(kelp, i) })
+  once(do = (i) { n = random_at(reef, i) })
+  halves(do = (i, j) { n = random_at(tide, 2 * i + j) })
+  negated(far = far, do = (i) { n = random_at(pine, i) })
+  compared(at = n, do = (i) { n = random_at(fern, i) })
+  nested(far = far, deep = n == 0, do = (i) { n = random_at(moss, i) })
+}
+module Counted
+random sea
+state { n: u32 = 0 }
+fn counted(do: fn(i: u32 in 0..3)) { for k in 0..3 { do(i = k) } }
+fn outer(do: fn(i: u32 in 0..3)) { counted(do = (j) { do(i = j) }) }
+tick { outer(do = (i) { n = random_at(sea, i) }) }
+
+// Two functions that the block is handed to give it other values, their own or those that they pass on.
+module HandedOnApart
+random sea
+random sand
+state { n: u32 = 0 }
+fn one(do: fn(i: u32)) { do(i = 1) }
+fn two(do: fn(i: u32)) { do(i = 2) }
+fn at(x: u32, do: fn(i: u32)) { do(i = x) }
+fn both(do: fn(i: u32)) {
+  one(do = do)
+  two(do = do)
+}
+fn passed(do: fn(i: u32)) {
+  at(x = 3, do = do)
+  at(x = 4, do = do)
+}
+tick {
+  both(do = (i) { n = random_at(sea, i) })
+  passed(do = (i) { n = random_at(sand, i) })
+}

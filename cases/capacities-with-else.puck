@@ -1,5 +1,5 @@
 // What a caller does with a number that may not lie below one left open: an `else` stands for that one question.
-module Tables
+module CheckedRows
 
 struct Row { of: [u8; N] } where N in 1..=700
 

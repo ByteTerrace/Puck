@@ -39,19 +39,6 @@ export positional fn within(types: &Types.Table, type: u32) -> u32 {
   return at
 }
 
-/// The type of what lies at [path] in a struct of the type [type], members by one more than their numbers, a byte each.
-/// 0 where there is none.
-export positional fn type_at(types: &Types.Table, type: u32, path: u32) -> u32 {
-  var at = type
-  for k in 0..3u32 {
-    let step = (path >> (k * 8)) & 0xFF
-    if step == 0 { break }
-    let part = types.parts(types.row(within(&types, at)).is.parts)[step - 1] else { return 0 }
-    at = part.type
-  }
-  return at
-}
-
 /// What the source at [path] in a struct of the type [type] says.
 export positional fn says(types: &Types.Table, type: u32, path: u32) -> Says {
   var at = type
@@ -101,8 +88,8 @@ export positional fn contains(types: &Types.Table, of: u32, one: u32) -> bool de
   return false
 }
 
-/// Whether a view of what lies in a value of the type [shown] can lie in a value of the type [into]: that has a view or a
-/// reference of something in it. With [is_inside] what the views in [shown] show counts in place of that itself, and
+/// Whether a view of what lies in a value of the type [shown] can lie in a value of the type [into]: that has a view or
+/// a reference of something in it. With [is_inside] what the views in [shown] show counts in place of that itself, and
 /// with [is_written] only what can be written through [into] counts, as for a parameter, and not that itself, as for
 /// what a function gives. A type that is left open can hold any.
 export positional fn can_hold(types: &Types.Table, into: u32, shown: u32, is_inside: bool, is_written: bool) -> bool {

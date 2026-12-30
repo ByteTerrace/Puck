@@ -1,0 +1,35 @@
+// A loop in the body of an `example` or a `property`, and one in a function that such a block takes in, goes in lanes
+// where the same loop in linked code would: a test runs the code that ships, so a fault in the lanes shows in it. The
+// loops of each block are inside what runs the blocks, which is code of a node, and the `property` has its report to
+// write its line into in each turn. In lanes are the loop of `doubled` and those of the last two blocks. The two that
+// stay are those of what runs the `property` once for each of its inputs.
+// puckc loops prints "3 of 5 loops run in lanes"
+// puckc loops prints "2 stay: code of a node"
+module ATestBlockLoopInLanes
+
+fn doubled(row: &[u32]) {
+  for i in 0..length(row) { row[i] = wrap(row[i] + row[i]) }
+}
+
+example {
+  let row = stack([u32; 35])
+  row[3] = 7
+  row[34] = 5
+  doubled(row = row)
+  row[3] == 14
+  row[34] == 10
+}
+
+example {
+  let a = stack([fixed64; 16])
+  a[3] = 5
+  for i in 0..16 { a[i] = a[i] + a[i] }
+  a[3] == 10
+}
+
+property(n: u32 in 0..=8) {
+  let a = stack([fixed64; 16])
+  a[n] = 3
+  for i in 0..16 { a[i] = a[i] + a[i] }
+  a[n] == 6
+}

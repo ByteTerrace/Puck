@@ -21,6 +21,8 @@
 /// The cost is a look into one table for each value and a way up through the loops around it.
 module Pools
 import Evaluator
+import Growable
+import Indexes
 import Kinds
 import Lists
 import Pir
@@ -70,6 +72,10 @@ export struct Node {
   range: Range = Range()       /// What is always so,
   seen: Range = Range()        /// and what is so behind the conditions that hold now.
   each: Range = Range()        /// Of a vector where each of its lanes always lies. [range] says nothing of one.
+  /// Whether [range] or [each] says more than its operands do, so that nobody finds it out again from the code.
+  is_told: bool = false
+  /// Whether a step that has another form for fewer numbers reads it ([asks]).
+  is_asked: bool = false
   truth: u8 = 0                /// Whether it is known to hold now (1) or not to (2).
   stands: u32 = nowhere        /// What stands for it now: a number that a condition says it is.
   alias: u32 = nowhere         /// What stands for it everywhere, as the start of what a loop never changes.
@@ -77,7 +83,8 @@ export struct Node {
   asks: u32 = nowhere
   yes: u32 = nowhere
   no: u32 = nowhere
-  next: u32 = nowhere          // The next one of its place in the table.
+  // The next older node that is the same. There are two where the older one is pinned and could not be read.
+  before: u32 = nowhere
 }
 
 /// Steps that run one after another: a function, a side of a branch or the turn of a loop.
@@ -91,6 +98,9 @@ export struct Region {
   /// Whether something in it can already have ended the program. What stands behind that is not certain to run in the
   /// first turn.
   is_barred: bool = false
+  /// How many nodes there were when something in it could last have ended the program. Who gets to a younger one gets
+  /// to all that stands behind it here.
+  sure: u32 = 0
   acts: bool = false           /// Whether something in it does more than give values.
   first: u32 = nowhere         /// Its items,
   last: u32 = nowhere
@@ -142,11 +152,29 @@ export struct Pool {
   items: Lists.List(Item)
   here: u32                         /// The region that the walk is in.
   mark: u32                         /// Where the step that is read comes from.
-  heads: &[u32]                     // The first node of each place in the table, less one.
-  held: u32                         // How many nodes are in it.
+  // By what a node is, the youngest of those that are the same, from which [Node.before] leads to the others.
+  index: Indexes.Index
   undone: Lists.List(Undone)
   moves: Lists.List(Moves)          /// The outermost first.
+  settled: Lists.List(Settled)      /// The claims that were settled ([settles_over]), each once.
 }
+
+/// A claim that a value of [kind] lies in [low]..=[high], which was settled since [given], what the value is, is not
+/// one of these. All three are bits of a lane.
+export struct Settled { kind: Kinds.Kind low: u128 high: u128 given: u128 }
+
+/// Keeps that the claim [one] was settled, unless it was kept already: a walk can come to a place more than once.
+export positional fn settles_over(p: &Pool, one: Settled) {
+  for had in p.settled.used() {
+    if had.kind == one.kind and had.low == one.low and had.high == one.high and had.given == one.given { return }
+  }
+  p.room.push(&p.settled, one)
+}
+
+// For how many nodes the table has room at first: at least what 256 slots hold, and no more than a quarter of the
+// longest table, since [begin] only knows the steps.
+const fewest_expected: u64 = 192
+const most_expected: u64 = 1 << 23
 
 /// Has [p] hold the region of a function and nothing else, in memory of [p.room], which is open.
 export positional fn begin(p: &Pool, m: &[Pir.Module], steps: u64) {
@@ -157,16 +185,17 @@ export positional fn begin(p: &Pool, m: &[Pir.Module], steps: u64) {
   p.regions = Lists.List(memory = [])
   p.items = Lists.List(memory = [])
   p.undone = Lists.List(memory = [])
+  p.settled = Lists.List(memory = [])
   p.moves = Lists.List(memory = [])
   p.around = Lists.List(memory = [])
   p.shown = Lists.List(memory = [])
   p.opened = Lists.List(memory = [])
-  p.held = 0
+  p.index = Indexes.Index(slots = [])
   p.here = 0
   p.mark = 0
-  var places: u64 = 256
-  while places < steps and places < 1 << 24 bound 32 { places = places * 2 }
-  p.heads = p.room.zeros(places)
+  // Room for about a node for each step from the start, so the table of most functions never grows.
+  let expected = clamp(steps, fewest_expected, most_expected)
+  if not Growable.reserve_index(of = &p.index, least = expected, from = &p.room.from) { p.room.mark_short() }
   p.room.push(&p.regions, Region())
 }
 
@@ -217,8 +246,8 @@ export positional fn bars(p: &Pool) {
   var r = p.here
   while r != nowhere bound 65536 {
     let one = &p.regions.used()[r] else { return }
-    if one.is_barred { return }
     one.is_barred = true
+    one.sure = p.nodes.count
     r = one.parent
   }
 }
@@ -241,41 +270,70 @@ export positional fn note(to: &[T], at: u64, item: T) where T in any { to[at] = 
 
 positional fn mixed(hash: u64, by: u64) -> u64 { return wrap((hash ^ by) * 0x9e3779b97f4a7c15) ^ (hash >> 29) }
 
-positional fn hash_of(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) -> u64 {
+positional fn hash_of(like: &Node, kids: [u32], numbers: [u128]) -> u64 {
   var h = mixed(u64(u8(like.op)) | (u64(u8(like.mode)) << 8) | (u64(u8(like.traits)) << 16), wrap(u64(like.number)))
   h = mixed(h, u64(u8(like.type.kind)) | (u64(like.type.lanes) << 8) | (u64(like.symbol) << 32))
   if like.shape != 0 or like.holds != 0 { h = mixed(h, u64(like.shape) | (u64(like.holds) << 32)) }
   for n in kids { h = mixed(h, n) }
   for n in numbers { h = mixed(mixed(h, wrap(u64(n))), u64(n >> 64)) }
-  return h ^ (h >> 32)
+  return h
+}
+
+// Whether the node [n] of [nodes] is like [like] of [kids] with [numbers], wherever it can be read. Its operands and
+// numbers lie in [all_kids] and [all_numbers].
+positional fn is_alike(
+  nodes: &[Node],
+  n: u32,
+  like: &Node,
+  kids: [u32],
+  numbers: [u128],
+  all_kids: [u32],
+  all_numbers: [u128],
+) -> bool {
+  let one = &nodes[n] else { return false }
+  return one.op == like.op
+      and one.mode == like.mode
+      and one.traits == like.traits
+      and one.type == like.type
+      and one.number == like.number
+      and one.symbol == like.symbol
+      and one.shape == like.shape
+      and one.holds == like.holds
+      and (one.kids.view(all_kids) else []) == kids
+      and (one.extra.view(all_numbers) else []) == numbers
 }
 
 /// The node like [like] of [kids], with [numbers] for a constant or a `prove`. If there is one already it is that. What
 /// is pinned is only found where it holds.
 export positional fn ask(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) -> u32 {
-  let h = hash_of(&p, &like, kids, numbers)
-  if u64(p.held) >= length(p.heads) { p.widen() }
-  let mask = length(p.heads)
-  if mask == 0 { return 0 }
-  var at = p.heads[h % mask]
-  while at != 0 bound greatest(u32) {
-    let n = at - 1
-    let one = &p.nodes.used()[n] else { break }
-    if one.op == like.op
-        and one.mode == like.mode
-        and one.traits == like.traits
-        and one.type == like.type
-        and one.number == like.number
-        and one.symbol == like.symbol
-        and one.shape == like.shape
-        and one.holds == like.holds
-        and p.listed(one.kids) == kids
-        and (one.extra.view(p.numbers.used()) else []) == numbers
-        and (not one.is_pinned or p.region(one.early).is_open) {
-      if not p.region(one.home).is_open { one.home = p.outward(one.early) }
-      return n
+  let next: u32 in 0..=Indexes.most = p.nodes.count else {
+    p.room.mark_short()
+    return 0
+  }
+  let h = hash_of(&like, kids, numbers)
+  let nodes = p.nodes.used()
+  let all_kids = p.kids.used()
+  let all_numbers = p.numbers.used()
+  let youngest = Growable.find_or_insert(
+    into = &p.index,
+    hash = (_) { h },
+    number = next,
+    same = (n) { is_alike(nodes, n, &like, kids, numbers, all_kids, all_numbers) },
+    from = &p.room.from,
+  ) else {
+    p.room.mark_short()
+    return 0
+  }
+  if youngest != next {
+    var at = youngest
+    while at != nowhere bound greatest(u32) {
+      let one = &nodes[at] else { break }
+      if not one.is_pinned or p.region(one.early).is_open {
+        if not p.region(one.home).is_open { one.home = p.outward(one.early) }
+        return at
+      }
+      at = one.before
     }
-    at = wrap(one.next + 1)
   }
   let row = stack(Node)
   row = like
@@ -286,10 +344,12 @@ export positional fn ask(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) ->
   row.home = p.outward(row.early)
   if like.is_pinned { row.early = row.home }
   row.seen = like.range
-  row.next = wrap((p.heads[h % mask] else 0) - 1)
+  row.before = if youngest != next then youngest else nowhere
   let made = p.room.put(&p.nodes, row)
-  note(&p.heads, h % mask, wrap(made + 1))
-  p.held = sat(p.held + 1)
+  // None of the same could be read here: the new one takes their place in the table, in front of them.
+  if youngest != next and made == next {
+    let _ = p.index.renumber(hash = (_) { h }, from = youngest, to = next)
+  }
   return made
 }
 
@@ -299,33 +359,21 @@ export positional fn find(p: &Pool, op: Pir.Op, type: Pir.Type, kids: [u32]) -> 
   like = Node()
   like.op = op
   like.type = type
-  let h = hash_of(&p, &like, kids, [])
-  let mask = length(p.heads)
-  if mask == 0 { return none }
-  var at = p.heads[h % mask]
-  while at != 0 bound greatest(u32) {
-    let one = p.node(at - 1)
-    if one.op == op and one.type == type and p.listed(one.kids) == kids and not one.is_pinned { return at - 1 }
-    at = wrap(one.next + 1)
+  let h = hash_of(&like, kids, [])
+  let nodes = p.nodes.used()
+  let all_kids = p.kids.used()
+  let all_numbers = p.numbers.used()
+  var at = Indexes.find(
+    of = &p.index,
+    hash = (_) { h },
+    same = (n) { is_alike(nodes, n, &like, kids, [], all_kids, all_numbers) },
+  ) else { return none }
+  while at != nowhere bound greatest(u32) {
+    let one = &nodes[at] else { break }
+    if not one.is_pinned { return at }
+    at = one.before
   }
   return none
-}
-
-// Makes the table four times as large.
-positional fn widen(p: &Pool) {
-  let wide = length(p.heads) * 4
-  if wide > 1 << 26 { return }
-  let heads: &[u32] = p.room.zeros(wide)
-  if length(heads) == 0 { return }
-  for n in 0..p.nodes.count {
-    let one = &p.nodes.used()[n] else { break }
-    if one.op == .nothing and one.kids.count == 0 { continue }
-    let h = hash_of(&p, &one, p.listed(one.kids), one.extra.view(p.numbers.used()) else [])
-    let at = h % length(heads)
-    one.next = wrap(heads[at] - 1)
-    heads[at] = n + 1
-  }
-  p.heads = heads
 }
 
 /// A value of [type] that an item or a region gives, in the region [r].
@@ -483,12 +531,55 @@ export positional fn within(a: Range, b: Range) -> bool {
   return a.is_known and b.is_known and a.low >= b.low and a.high <= b.high
 }
 
-/// Says that [n], which something gives, always lies in [range].
+/// Says that [n], which something gives, always lies in [range], or each of its lanes.
 export positional fn limit(p: &Pool, n: u32, range: Range) {
   let one = &p.nodes.used()[n] else { return }
-  one.range = meets(one.range, range)
+  if one.type.lanes > 1 {
+    let now = meets(p.each(n), range)
+    one.is_told = one.is_told or now != one.each
+    one.each = now
+    return
+  }
+  let now = meets(one.range, range)
+  one.is_told = one.is_told or now != one.range
+  one.range = now
   one.seen = meets(one.seen, range)
 }
+
+/// Says that [n] lies in [range], or each of its lanes, by a claim that stands here. If whoever gets to where [n] can
+/// stand gets here too, then that is always so, and nothing has to stand here for it. Returns whether it is.
+export positional fn settles(p: &Pool, n: u32, range: Range) -> bool {
+  var at = n
+  for turn in 0..4 {
+    let one = p.node(at)
+    if one.op == .constant or at < p.region(one.early).sure or p.outward(one.early) != one.early { return turn > 0 }
+    p.limit(at, range)
+    // The steps that a fixed-point number counts, or that number again. Only the least one of a word became another there.
+    let from = p.kid(at, 0)
+    if one.op != .raw or not counts(one.type) or not counts(p.type(from)) { return true }
+    if range.low <= full(lane(one.type)).low { return true }
+    at = from
+  }
+  return true
+}
+
+// Whether a value of [type] is a word that counts steps, with a sign.
+positional fn counts(type: Pir.Type) -> bool {
+  return type.kind.bytes() == 8 and (type.kind.sort() == .fixed or type.kind.sort() == .signed)
+}
+
+/// Notes that a step reads [n] which has another form for fewer numbers. Where [n] lies follows from its operands, so
+/// they are asked too.
+export positional fn asks(p: &Pool, n: u32) depth most_asked bound greatest(u32) {
+  let one = &p.nodes.used()[n] else { return }
+  if one.is_asked { return }
+  one.is_asked = true
+  if one.op == .constant or one.op == .nothing or one.type.kind.is_float() { return }
+  for kid in p.listed(one.kids) { asks(&p, kid) else { return } }
+}
+
+// How many steps [asks] goes back. What stands further back mostly has all numbers of its type again.
+const most_asked = 8
 
 // ---- What conditions say
 
@@ -545,10 +636,11 @@ export positional fn learns(p: &Pool, n: u32, holds: bool) depth 24 bound 65536 
       p.tells(b, Range(is_known = true, low = least(i128), high = x.high))
     }
   }
-  if one.op == .equal {
+  // That two are not the same says what that they are does not, and the other way round.
+  if one.op == .equal or one.op == .unequal {
     let x = p.seen(a)
     let y = p.seen(b)
-    if holds {
+    if holds == (one.op == .equal) {
       p.tells(a, y)
       p.tells(b, x)
       // Zero and minus zero are equal and not the same, so only other numbers stand for each other.

@@ -25,19 +25,11 @@ before that. The key leaves out comments, places in the source, the names of pri
 values, and for an image the order of declarations. Which parameters are the members of one struct
 stands in it, since a call hands these over together.
 
-An image that has to be made takes what it can of single functions from a pack of its last build.
-Three passes [cache what they find out](../src/compiler/cache/cached_steps.puck): putting others into a function,
-telling it what all calls hand over, and handing large values on by address. The key is of the steps
-before, of those of each function that may go in, and of what the pass asks about any other. What is
-cached is the digest of the steps, what these name and call, and what others ask of the function. Where
-somebody needs the steps themselves, the passes make them again from those before, and the digest has
-to be the same.
-The [key of the machine code](../src/compiler/cache/cached_code.puck) is of the steps after that, and of what
-code may ask of the functions, tables and system calls that these name. Making it sees no more than
-that of the rest of the module. The pack also has the times that decide which loops run on several
-cores, each under all the code that the turns of the loop reach. A trial of such a loop takes functions
-from the same pack. What decides which calls get a copy of the function that they call is
-[cached for all](#functions-inside-of-others).
+An image that has to be made takes what it can of single functions from a pack of its last build. The
+[key of the machine code](../src/compiler/cache/cached_code.puck) of a function is of its steps behind the passes, and of
+what code may ask of the functions, tables and system calls that these name. Making it sees no more than that of the rest
+of the module. The pack also has the times that decide which loops run on several cores, each under all the code that the
+turns of the loop reach. A trial of such a loop takes functions from the same pack.
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
 The digest of a body covers the module name, LF and the
@@ -48,11 +40,20 @@ Bodies travel into callers unless the module is raw, implements an interface, ha
 cell or calls code whose body cannot travel. Those of a raw module that exports a function which
 [leaves something open](lang.md#a-type-left-open) travel into raw modules.
 
-[PUCKIFC v23](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v25](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
 (16), asker parameters (32) and scripts (64). Implementations bind by interface hash.
+
+A start value is the bits of one number: a byte that says which of its four words of 64 bits are not 0, and these words,
+the lowest first. A member, a payload and a type say one for each number that a value takes in memory, so a number of
+256 bits says four. A constant and a number input say each number whole. Facts and their terms are counted in 32 bits.
+
+The exports are the functions that another image can call. One that runs only on a
+card, takes a block or leaves something open is not among them: whoever calls it
+makes it from its body. A module that implements an interface can export none
+that runs only on a card.
 
 Export order gives ordinals. Each entry carries the name, signature, parameter and
 result types, effect, flags for positional arguments and for a result that may be left, names, shader restriction, facts, retained views and,
@@ -104,19 +105,25 @@ If two compilers, or the code for two processors, do compute something else from
 and never a second world. The rules say that the worlds are the same, the state hash differs from the first tick that
 differs, and [`puckc why --compare-path`](../src/puckc/README.md#asking-why) finds it.
 
-SourceDigests makes the digest of the source: of the tokens as they are written and
-of what each name in them stands for, and of nothing else that the checker finds. It begins with the state, `begin` and
+[SourceDigests](../src/compiler/whole/sourcedigests.puck) makes the digest of the source: of the tokens as they are
+written and of what each name in them stands for, and of nothing else that the reading finds. It begins with the state, `begin` and
 `tick` of each instance and the functions that other worlds ask, and goes on to each declaration that these name, in
-whichever module, the library too:
+whichever module, the library too. With the `tick` of an instance count all [scripts](lang.md#scripts) of its module,
+those of its structs too, which the `tick` goes on with and no name says. A script that nothing in the sources starts is
+a part of the world all the same: the state holds how far it is, and a state from before can have it at a `wait`.
 
 - A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
-  each module of the world that implements it.
+  each module of the world that implements it. Where two modules have one name, as one of the program and one of the
+  library, it is the one that the program takes.
 - `value.name(...)` leads to the function or the script of that name in the module that declares the type of the value.
-  Only the checker knows that type, so it says which module. Where it does not, each
-  module counts that declares a type which was met. No function that is called is left out, which
-  [`puckc states`](../src/puckc/README.md) holds against what the checker found.
+  Only the reading knows that type, so it says which module. Where it does not, or where a body for several types leads
+  to several, each module counts that declares a type which was met. No function that is called is left out: whoever
+  composes a world holds that against the code of its roots, and makes no plan where one is missing.
 - `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
-  `write_json` of the types, which the language calls.
+  `write_json` of the types and to all functions of `Json` and `JsonRooms`, which the language calls.
+- A constant counts with all that its code names, also in a `raw` module that
+  [only the compiler runs](lang.md#what-makes-a-constant). An edit there makes another world, whether or not it changes
+  the value.
 - A constant from a [file](lang.md#data) counts with what the file has.
 
 **What a name counts for.** A world does the same whatever its source calls the things that only the source can see. So
@@ -148,7 +155,7 @@ names, and the functions by their keys. The members of a state, a struct or an e
 within one declaration.
 
 ```
-source = SHA-256(tag("puck.source.v3") ‖ u32 instances ‖ {module, text numbers, u32 n, word name*n}* ‖
+source = SHA-256(tag("puck.source.v6") ‖ u32 instances ‖ {module, text numbers, u32 n, word name*n}* ‖
                  u32 roots ‖ {u32 instance, word, u32}* ‖ {item, u32 module, u8 extent, words, end}* ‖ order ‖ end ‖
                  {u32 item, word}* ‖ end ‖ {u32 item, u32 variable, word}* ‖ end)
 ```
@@ -181,7 +188,7 @@ was put in the place of its call.
 
 ```
 off      size  field
-0        8     magic 50 55 43 4B 50 4C 4E 04 ("PUCKPLN", version 4; PLN02)
+0        8     magic 50 55 43 4B 50 4C 4E 07 ("PUCKPLN", version 7; PLN02)
 8        4     kind: 1 world plan, 2 node plan (PLN03)
 12       4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
 16       4     rules section size R
@@ -217,7 +224,7 @@ u32 n   schedule            each module instance block index once, in tick order
 u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
                              optional), D layout of the record of one place, u32 offset of the marks of its
                              players, u32 answer whose askers bring players here (or 0xFFFFFFFF),
-                             u32 offset in that optional answer of the byte that is 0 if the player stays (PLN16)}, sorted by key
+                             u32 offset in that optional answer of what the function gives (PLN16)}, sorted by key
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
@@ -303,7 +310,8 @@ Hash blocks in plan order. Inputs point into `_world` or an earlier scheduled
 block (`PLN07`, `PLN08`). Seats, [ports and question rows](input.md#5-ports)
 fit `_world`. Seat lengths fit `u16`. Exports fit the arena.
 
-Ports and exports use layout `T`. Questions and answers use optional layouts.
+Ports and exports use layout `T`. Questions and answers use optional layouts. An optional of a `bool`, an enum or a
+number with a range can be [one number without a tag](layout.md#2-sizes-and-alignment).
 A wrapper for a non-struct uses the field `value`, or `places` for arrays.
 `source` names `World.export`.
 
@@ -334,24 +342,10 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
 
 ### Functions inside of others
 
-Small functions stand in the place of the calls of them. [Limits](../src/compiler/inliner.puck) on their size and on
-how many calls there are decide that first. Of the calls that are left the price model
-puts more in, and it never takes one out that the limits put in. It has the calling function with the call and with a
-copy in its place, as code of ISA 1 on Zen 2, for both images and for every program. The copy goes in if the call makes
-the calling function dearer by more than 15 percent and by more than a cycle.
-
-- Nobody counts how the branches and loops of a program go, so the price is that of the dearer way, with 20 elements
-  where nothing says how many there are. All else that the function calls counts as a call of nothing.
-- The calls that are the least work to weigh come first, until that is a sixteenth of the size of the program and 4096
-  steps more. A call in a loop counts as half the work, and so does one that hands over four arguments or more. So most
-  calls of a world are weighed, and of a large program about one in twenty-five. A build says how many
-  with `--cache-report`.
-- A price is cached under the code of both functions, for all commands and beside what is known of the lines with `=>`.
-  The [seed](../bootstrap/seed/README.md) has those of the library, the node, the host, the compiler and the worlds
-  of the checkout.
-- The copies add no more than about a hundredth to the code of an image or a program, and 1024 bytes more. Where that
-  is not enough, those go in first that save the most cycles.
-- `check` tries its blocks as they are written, and with `--passes` with the copies too.
+Small functions stand in the place of the calls of them, as the passes walk through each function behind those that it
+calls. [Limits](../src/compiler/passes/polishing.puck) in steps decide which: on the size of what goes in everywhere and
+of what goes into loops, on what all copies of a larger one add, and on what is left of one whose arguments are known in
+part. A function that holds a secret stays as it is.
 
 ### Loops on several cores
 
@@ -367,7 +361,9 @@ stage writes in a stack buffer and copy after the loop so later iterations
 cannot commit. This case excludes carried counters.
 
 Splitting requires a bound of at
-most 2²⁰ and an estimate of at least 15 µs on Zen 2 at that bound. Each range
+most 2²⁰ and an estimate of at least 15 µs on Zen 2 at that bound. The
+[estimate](../src/compiler/passes/grains.puck) counts the steps that the passes leave of a turn, so it is
+the same on every machine, and so is what is split. Each range
 targets 5 µs and at least 1/64 of the iterations, so the number of ranges tells
 the team what the loop takes. A loop of fewer than 4 wakes no helper: those that
 still look out take ranges, and without any the caller runs the loop as if it was
@@ -424,6 +420,7 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign-/zero-extend `count` ints (`1,2,4,8,16` → wider `2,4,8,16,32`) |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity, str path` | refuse switch if any slot `≥ new_capacity` is live |
 | 5 `nullh` | `u32 new_block` | zero handles beyond their pool's new capacity |
+| 6 `some_or` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u8 flags (1 sign-extend, 2 held, 4 held signed), u8 0, bytes[32] old_none, bytes[32] new_none`, with 2 also `bytes[32] low, bytes[32] high, str path, str range` | for `count` numbers (`1,2,4,8,16,32` bytes, `to_size ≥ from_size`): where one is `old_none`, write `new_none`; else extend it, hold it in `low..=high` where asked, and write `to_size` bytes |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | call `migrate(old, new, env)`; return 1 refuses the switch, and the reason is logged |
 | 8 `begin` | `u32 new_block, u32 ordinal` | call `ordinal` at start of this tick (§5) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skip next `ops` ops unless `1,2,4,8`-byte value at `from` equals `number` |
@@ -434,7 +431,7 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 | 14 `mend` | `u32 to, str path, str says, u32 length, bytes start, u32 length, bytes facts` | reset fields named by broken `facts` to `start` |
 | 15 `fewer` | `u32 from, u32 to, u32 length, u32 bits, str path` | copy the first `bits` bits of `length` old bytes, and count those behind them that are 1 |
 
-Opcode 6 is unused. Only `puckc run` emits `hold`, `gone`, `mend` and `fewer` (`puck-channel release` refuses them).
+Only `puckc run` emits `hold`, `gone`, `mend`, `fewer` and a `some_or` that holds (`puck-channel release` refuses them).
 Unchanged recomposed worlds keep their existing plan.
 [Derived writes](layout.md#7-zeroing-and-what-migrations-derive) and handle
 clearing precede `call`. A pending `migrate` runs only on a layout change.

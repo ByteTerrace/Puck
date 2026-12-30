@@ -50,23 +50,32 @@ export positional fn begin(c: &Writing.Writer) {
   c.row_of_choice = nowhere
   c.in_place = nowhere
   c.s.unsure.clear()
+  c.s.refused.clear()
+  c.s.lacks = false
   c.s.told = c.s.book.mistakes.count
 }
 
-/// Ends what [begin] began: keeps what is to be proved, and tells of what nobody knows where nothing else is told.
-/// Returns whether all is known.
+/// Ends what [begin] began: keeps what is to be proved, and tells of what nobody knows where nothing else is told. Why
+/// a check did not hold is told by whoever proves it. Returns whether all is known.
 export positional fn end(c: &Writing.Writer) -> bool {
-  to_prove(&c)
-  let told = c.s.book.mistakes.count
-  for node in c.s.unsure.used() {
-    let at = c.s.tree.span(node)
-    let known = c.s.book.mistakes.used()[c.s.told..told] else []
-    if any(for one in known { one.start >= at.start and one.end <= at.end }) { continue }
-    unknown(&c, node)
-  }
-  let has_all = c.s.unsure.count == 0
+  let has_all = c.s.unsure.count == 0 and not c.s.lacks
+  if not to_prove(&c) { c.s.kept.push_all(&c.s.unsure, c.s.refused.used()) }
+  untold(&c, c.s.unsure.used(), c.s.told)
   c.s.unsure.clear()
+  c.s.refused.clear()
   return has_all
+}
+
+/// Tells of each of [doubts] that nobody knows it, but for those in which something was told since there were [from]
+/// mistakes.
+export positional fn untold(c: &Writing.Writer, doubts: [Modules.Doubt], from: u32) {
+  let told = c.s.book.mistakes.count
+  for one in doubts {
+    let at = c.s.tree.span(one.node)
+    let known = c.s.book.mistakes.used()[from..told] else []
+    if any(for had in known { had.start >= at.start and had.end <= at.end }) { continue }
+    unknown(&c, one)
+  }
 }
 
 // The code of the draft as it stands, in rows that stay.
@@ -74,6 +83,7 @@ positional fn copied(c: &Writing.Writer) -> Core.Code {
   let d = &c.draft
   Writing.asks_ways(&c)
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
+  d.resolve()
   let to = &c.s.m.core
   return Core.Code(
     steps = c.s.code.put_all(&to.steps, d.steps.used()),
@@ -87,10 +97,12 @@ positional fn copied(c: &Writing.Writer) -> Core.Code {
 }
 
 /// Keeps the code that was written for a constant, a default or a number in a type, if it asks something of its
-/// numbers: whoever stands above the reader proves it ([Modules.Module.asked]).
-export positional fn to_prove(c: &Writing.Writer) {
-  if not c.s.proves or not any(for one in c.draft.steps.used() { one.op == .check }) { return }
-  c.s.kept.push(&c.s.m.asked, copied(&c))
+/// numbers: whoever stands above the reader proves it ([Modules.Module.asked]). Returns whether it did.
+export positional fn to_prove(c: &Writing.Writer) -> bool {
+  if not c.s.proves or not any(for one in c.draft.steps.used() { one.op == .check }) { return false }
+  c.s.kept.push(&c.s.m.asked, Modules.Asked(code = copied(&c), refused = c.s.kept.copy(c.s.refused.used())))
+  c.s.refused.clear()
+  return true
 }
 
 /// Puts the numbers behind [to] that the value [at] comes to when the code from the step [from] on runs, which [node]
@@ -105,12 +117,20 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
       return true
     }
     // Nobody says it of what hangs on a mistake too.
-    if not had.follows { c.s.kept.push(&c.s.unsure, node) }
+    let doubt = Modules.Doubt(node = node, why = had.why, check = had.check, says = had.says)
+    if had.says != "" {
+      c.s.kept.push(&c.s.unsure, doubt)
+    } else if had.is_refused {
+      c.s.kept.push(&c.s.refused, doubt)
+      c.s.lacks = true
+    } else if not had.follows {
+      c.s.kept.push(&c.s.unsure, doubt)
+    }
     return false
   }
   // After a mistake nothing runs.
   if not c.is_constant or c.s.book.mistakes.count != c.s.told {
-    c.s.kept.push(&c.s.unsure, node)
+    c.s.kept.push(&c.s.unsure, Modules.Doubt(node = node))
     return false
   }
   let d = &c.draft
@@ -118,24 +138,50 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
   // For as long as it is copied the draft is a function that gives the value.
   let mark = d.begin_whole(from, at)
   let code = copied(&c)
+  // A constant has no function left for the checks of calls once its value is known.
+  let calls = any(for step in d.steps.used() { step.op == .call and step.other != 0 })
+  let hands = any(for one in d.handed.used() { one.is == .function and one.types != 0 })
+  if calls or hands { c.s.kept.push(&c.s.constant_calls, code) }
   d.end_whole(mark)
   c.s.kept.push(&c.s.wanted, Subjects.Wanted(code = code, type = type, node = node))
   for _ in 0..max(Constants.atoms_in(&c, type), 1) { c.s.work.push(&to, Edges.End()) }
   return true
 }
 
-/// Tells that [node] is nothing that is known while a module is checked.
-export positional fn unknown(c: &Writing.Writer, node: u32) {
+/// Tells that [doubt] is nothing that is known while a module is checked.
+export positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
+  let node = doubt.node
+  if doubt.says != "" {
+    c.s.tell(
+      .A016,
+      node,
+      "`fault` refuses this constant: {a}\nnote: {b}\nhelp: Mend what the words name.",
+      doubt.says,
+      doubt.why,
+    )
+    return
+  }
   c.s.tell(
     .A004,
     node,
-    "{a} is not constant\nhelp: Compute the value in a function.",
+    if doubt.why == "" then "{a} is not constant\nhelp: Compute the value in a function."
+        else "{a} is not constant\nnote: {b}\nhelp: Compute the value in a function.",
     c.s.quoted(node, "This expression"),
-    "",
+    doubt.why,
   )
-  var whole = node
-  while whole != 0 and c.s.kind(whole) != .Constant bound nowhere { whole = c.s.tree.parent(whole) }
-  Naming.instead(&c.s, if whole == 0 then node else c.s.part(whole, sat(c.s.count(whole) - 1)), "\nplaceholder: 0")
+  var mended = node
+  if let whole = constant_around(&c, node) { mended = c.s.part(whole, sat(c.s.count(whole) - 1)) }
+  Naming.instead(&c.s, mended, "\nplaceholder: 0")
+}
+
+/// The constant in which [node] stands, or `none` for what stands in none, as a default of a member does.
+export positional fn constant_around(c: &Writing.Writer, node: u32) -> u32? {
+  var at = node
+  while at != 0 bound nowhere {
+    if c.s.kind(at) == .Constant { return at }
+    at = c.s.tree.parent(at)
+  }
+  return none
 }
 
 /// Puts the numbers behind [to] that [node] gives as a value of the type [type], one for each lane of each of its
@@ -159,10 +205,11 @@ positional fn placed(c: &Writing.Writer, node: u32, type: u32) -> u32 {
 // Puts the numbers behind [to] that the value [at] is, which [node] gives by the steps from [from] on.
 positional fn numbers(c: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool {
   let first = to.count
-  // Where a `return` can end it, what stands at its end is not all of it.
+  // Where a `return` can end it, what stands at its end is not all of it. A `fault` or a call that can refuse it has to
+  // run also where the value is known without it.
   let steps = c.draft.steps.used()[from..] else []
-  let returns = any(for own in steps { own.op == .leave and own.to == nowhere })
-  if not returns and Constants.known(&c, at, &to) { return true }
+  let runs = any(for own in steps { (own.op == .leave and own.to == nowhere) or own.op == .fault or own.op == .call })
+  if not runs and Constants.known(&c, at, &to) { return true }
   to.truncate(first)
   return run_or_ask(&c, at, from, node, &to)
 }
@@ -279,15 +326,13 @@ positional fn elements(
   var made: u32 = 0
   var is_right = true
   var part = c.s.first(node)
-  if part == nowhere {
-    c.s.tell(.T016, node, "A table needs at least one element\nplaceholder: [0]", "", "")
-    return 0
-  }
   while part != nowhere bound nowhere {
     if c.s.kind(part) == .For {
-      let count = turned(&c, part, of, &to) else 0
-      is_right = is_right and count != 0
-      made = sat(made + count)
+      if let count = turned(&c, part, of, &to) {
+        made = sat(made + count)
+      } else {
+        is_right = false
+      }
     } else if c.s.kind(part) == .Argument {
       c.s.tell(
         .T033,
@@ -303,7 +348,9 @@ positional fn elements(
     }
     part = c.s.after(node, part)
   }
-  return if is_right then made else 0
+  if not is_right { return 0 }
+  if made == 0 { c.s.tell(.T016, node, "A table needs at least one element\nplaceholder: [0]", "", "") }
+  return made
 }
 
 // Puts the numbers of the one element [node] behind [to].
@@ -366,7 +413,7 @@ positional fn fresh(c: &Writing.Writer) {
     numbers[k] = d.constant(own.value) else { return }
   }
   // What this draft asks of its numbers is kept before it goes.
-  to_prove(&c)
+  let _ = to_prove(&c)
   let is_broken = d.is_broken
   d.begin(c.s.desk.types, c.s.work)
   d.is_broken = is_broken
@@ -381,50 +428,34 @@ positional fn fresh(c: &Writing.Writer) {
   }
 }
 
-// `for i in 0..6 { .. }` in a list: the elements that its turns give. Returns how many these are.
+// A loop in a list can supply no elements. Only a mistake gives `none`.
 positional fn turned(
   c: &Writing.Writer,
   node: u32,
   of: u32,
   to: &Lists.List(Edges.End),
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+) -> u32? depth Desks.most_nested bound greatest(u32) {
   let parts = Bodies.parts_of(&c, node)
+  let over = Bodies.listed_range(&c, parts) else { return none }
   let d = &c.draft
-  let type = c.s.plain(.u32)
-  if parts.until == nowhere {
-    c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
-    return 0
-  }
-  let a = d.constant(Bodies.index(&c, parts.from)) else {
-    unknown(&c, parts.from)
-    return 0
-  }
-  let b = d.constant(Bodies.index(&c, parts.until)) else {
-    unknown(&c, parts.until)
-    return 0
-  }
-  let low = clamp(a.near(), 0, greatest(u32))
-  let high = clamp(b.near(), 0, greatest(u32)) + (if parts.is_inclusive then 1 else 0)
   let body = parts.body
-  let token = parts.names
-  var made: u32 = 0
-  for i in low..max(low, high) bound Constants.most {
+  let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
+  for i in 0..over.count {
     let names = d.locals.count
+    let counter = d.number_in(over.type, over.first.more(i), 0)
     let _ = Designating.declare(
       &c,
-      Draft.Local(node = node, type = type, stands = .value, value = d.number(type, i), counts = true),
-      token,
+      Draft.Local(node = node, type = over.type, stands = .value, value = counter, counts = true),
+      parts.names,
     )
-    let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
     if last == body { fresh(&c) }
     let is_right = if last == body then value(&c, body, of, &to) else (element(&c, last, of, &to) else false)
     d.end_names(names)
     // The names of the turns before are of no use to anybody, and [fresh] would copy all of them for each element.
     d.forget_names(names)
-    if not is_right { return 0 }
-    wrap(made += 1)
+    if not is_right { return none }
   }
-  return made
+  return over.count
 }
 
 positional fn count_wrong(c: &Writing.Writer, node: u32, need: u32, has: u32) {
@@ -502,7 +533,7 @@ positional fn unsaid(c: &Writing.Writer, own: &Modules.Constant, node: u32) -> b
   }
   if found.is == .broken { return false }
   if found.is != .value {
-    unknown(&c, node)
+    unknown(&c, Modules.Doubt(node = node))
     return false
   }
   let made = Bodies.named_value(&c, found, node)
@@ -630,7 +661,21 @@ positional fn seat(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: 
   let to = Typing.said(&c.s, type, .constant)
   if not c.s.is_known(to) { return false }
   let args = c.s.part(node, 1)
-  let of = if c.s.count(args) == 1 then Typing.type_in(&c.s, c.s.first(c.s.first(args))) else 0
+  var of: u32 = 0
+  if c.s.count(args) == 1 {
+    let arg = c.s.first(c.s.first(args))
+    if c.s.kind(arg) == .Invoke {
+      let named = Typing.declared_by(&c.s, arg)
+      if named.type != 0 {
+        of = Typing.given_in(&c.s, arg, c.s.part(arg, 1), named)
+        if not c.s.is_known(of) { return false }
+      }
+    }
+    if of == 0 {
+      of = Typing.type_in(&c.s, arg)
+      if of != 0 and not c.s.is_known(Typing.alone(&c.s, arg, of)) { return false }
+    }
+  }
   let byte = c.s.plain(.u8)
   let is = c.s.row(to).is
   let digest = stack([u8; 32])
@@ -694,7 +739,9 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
     let is = c.s.row(whole).is
     if not can_hold(&c, is.of, c.s.first(type)) { return false }
     let all = stack(Lists.List(Edges.End))
-    if c.s.kind(inner) == .List {
+    if c.s.kind(inner) == .Block {
+      if not computed(&c, inner, whole, &all) { return false }
+    } else if c.s.kind(inner) == .List {
       if not (listed(&c, inner, whole, &all) else false) { return false }
     } else if not (element(&c, node, whole, &all) else false) {
       return false
@@ -720,6 +767,78 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
     return false
   }
   return by_variants(&c, &own, of, by, inner) else false
+}
+
+// Puts the numbers behind [to] that the block [node] gives for the array [type]: it ends with a view of as many
+// elements, as of an array that it filled. No array is a value, so the numbers are handed out as the members of a
+// struct, which lie in the same order.
+positional fn computed(c: &Writing.Writer, node: u32, type: u32, to: &Lists.List(Edges.End)) -> bool {
+  let is = c.s.row(type).is
+  var cells: u64 = is.count
+  var of = is.of
+  while c.s.row(of).is.form == .array bound Desks.most_nested {
+    cells = sat(cells * c.s.row(of).is.count)
+    of = c.s.row(of).is.of
+  }
+  // A struct is a number for each of its members.
+  cells = sat(cells * max(length(c.draft.atoms_of(of)), 1))
+  if cells > Types.most_atoms {
+    c.s.tell(
+      .T016,
+      node,
+      "A block gives at most {a} numbers\nhelp: Write the table as a comprehension, as in `[for i in 0..n { .. }]`.",
+      c.s.kept.decimal(Types.most_atoms),
+      "",
+    )
+    return false
+  }
+  fresh(&c)
+  let from = c.draft.steps.count
+  c.draft.rests()
+  let view = c.s.typed(Types.Type(form = .view, marks = .sized, of = is.of, count = is.count, by = is.by))
+  c.gives = view
+  c.is_expression = false
+  let made = Bodies.block_value(&c, node, view)
+  if made == nowhere { return false }
+  let parts = stack(Lists.List(Types.Part))
+  let atoms = stack(Lists.List(u32))
+  let step = Core.Step(op = .element, type = c.draft.place_type(is.of, false))
+  for k in 0..is.count {
+    let number = c.draft.number(c.s.plain(.u64), k)
+    cells_at(&c, c.draft.pure(step, stack([c.draft.atom(made, 0), number])), is.of, &parts, &atoms)
+  }
+  let types = &c.s.desk.types[0] else { return false }
+  let record = c.s.typed(Types.Type(
+    form = .record,
+    marks = .positional,
+    name = c.s.run(""),
+    home = c.s.run(""),
+    parts = types.enter_parts(parts.used()),
+  ))
+  return numbers(&c, c.draft.make_fresh(record, atoms.used()), from, node, &to)
+}
+
+// Loads what lies at [place], of the type [type], or each element of the array there. Its type goes behind [parts] and
+// its atoms behind [atoms].
+positional fn cells_at(
+  c: &Writing.Writer,
+  place: u32,
+  type: u32,
+  parts: &Lists.List(Types.Part),
+  atoms: &Lists.List(u32),
+) depth Desks.most_nested bound greatest(u32) {
+  let d = &c.draft
+  let row = c.s.row(type)
+  if row.is.form == .array {
+    let step = Core.Step(op = .element, type = d.place_type(row.is.of, false))
+    for k in 0..row.is.count {
+      cells_at(&c, d.pure(step, stack([place, d.number(c.s.plain(.u64), k)])), row.is.of, &parts, &atoms)
+    }
+    return
+  }
+  let value = d.work(Core.Step(op = .load, type = type), stack([place]))
+  c.s.work.push(&parts, Types.Part(type = type))
+  for m in 0..length(d.atoms_of(type)) { c.s.work.push(&atoms, d.atom(value, sat(u32(m)))) }
 }
 
 positional fn by_variants(

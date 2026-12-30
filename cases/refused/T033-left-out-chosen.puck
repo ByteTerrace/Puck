@@ -1,3 +1,3 @@
 module LeftOutChosen
-// says T033 placeholder "chosen from a list"
+// says T033 placeholder "A function with a list of types cannot take an optional block"
 fn use(a: T, f: fn(a: T) -> T = none) -> T where T in u32, u64 { return a }

@@ -1,202 +1,202 @@
 module SumReturned
-fn f(a: u32, b: u32) -> u32 { return a + b } // says R001
+fn f(a: u32, b: u32) -> u32 { return a + b }  // says R001
 
 module SumStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = a + b } // says R001
+tick { n = a + b }  // says R001
 
 module SumBound
-fn f(a: u32, b: u32) -> u32 { let x = a + b return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = a + b return x }  // says R001
 
 module DifferenceReturned
-fn f(a: u32, b: u32) -> u32 { return a - b } // says R001
+fn f(a: u32, b: u32) -> u32 { return a - b }  // says R001
 
 module DifferenceStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = a - b } // says R001
+tick { n = a - b }  // says R001
 
 module DifferenceBound
-fn f(a: u32, b: u32) -> u32 { let x = a - b return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = a - b return x }  // says R001
 
 module ProductReturned
-fn f(a: u32, b: u32) -> u32 { return a * b } // says R001
+fn f(a: u32, b: u32) -> u32 { return a * b }  // says R001
 
 module ProductStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = a * b } // says R001
+tick { n = a * b }  // says R001
 
 module ProductBound
-fn f(a: u32, b: u32) -> u32 { let x = a * b return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = a * b return x }  // says R001
 
 module NegatedReturned
-fn f(a: u32, b: u32) -> u32 { return -a } // says R001
+fn f(a: u32, b: u32) -> u32 { return -a }  // says R001
 
 module NegatedStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = -a } // says R001
+tick { n = -a }  // says R001
 
 module NegatedBound
-fn f(a: u32, b: u32) -> u32 { let x = -a return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = -a return x }  // says R001
 
 module QuotientReturned
-fn f(a: u32, b: u32) -> u32 { return (a - b) / 2 } // says R001
+fn f(a: u32, b: u32) -> u32 { return (a - b) / 2 }  // says R001
 
 module QuotientStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = (a - b) / 2 } // says R001
+tick { n = (a - b) / 2 }  // says R001
 
 module QuotientBound
-fn f(a: u32, b: u32) -> u32 { let x = (a - b) / 2 return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = (a - b) / 2 return x }  // says R001
 
 module ShiftedReturned
-fn f(a: u32, b: u32) -> u32 { return (a - b) >> 1 } // says R001
+fn f(a: u32, b: u32) -> u32 { return (a - b) >> 1 }  // says R001
 
 module ShiftedStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = (a - b) >> 1 } // says R001
+tick { n = (a - b) >> 1 }  // says R001
 
 module ShiftedBound
-fn f(a: u32, b: u32) -> u32 { let x = (a - b) >> 1 return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = (a - b) >> 1 return x }  // says R001
 
 module ShiftedUpReturned
-fn f(a: u32, b: u32) -> u32 { return (a - b) << 1 } // says R001
+fn f(a: u32, b: u32) -> u32 { return (a - b) << 1 }  // says R001
 
 module ShiftedUpStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = (a - b) << 1 } // says R001
+tick { n = (a - b) << 1 }  // says R001
 
 module ShiftedUpBound
-fn f(a: u32, b: u32) -> u32 { let x = (a - b) << 1 return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = (a - b) << 1 return x }  // says R001
 
 module RestReturned
-fn f(a: u32, b: u32) -> u32 { return (a - b) % 7 } // says R001
+fn f(a: u32, b: u32) -> u32 { return (a - b) % 7 }  // says R001
 
 module RestStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = (a - b) % 7 } // says R001
+tick { n = (a - b) % 7 }  // says R001
 
 module RestBound
-fn f(a: u32, b: u32) -> u32 { let x = (a - b) % 7 return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = (a - b) % 7 return x }  // says R001
 
 module LeastReturned
-fn f(a: u32, b: u32) -> u32 { return min(a - b, 3) } // says R001
+fn f(a: u32, b: u32) -> u32 { return min(a - b, 3) }  // says R001
 
 module LeastStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = min(a - b, 3) } // says R001
+tick { n = min(a - b, 3) }  // says R001
 
 module LeastBound
-fn f(a: u32, b: u32) -> u32 { let x = min(a - b, 3) return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = min(a - b, 3) return x }  // says R001
 
 module GreatestReturned
-fn f(a: u32, b: u32) -> u32 { return max(a + b, 3) } // says R001
+fn f(a: u32, b: u32) -> u32 { return max(a + b, 3) }  // says R001
 
 module GreatestStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = max(a + b, 3) } // says R001
+tick { n = max(a + b, 3) }  // says R001
 
 module GreatestBound
-fn f(a: u32, b: u32) -> u32 { let x = max(a + b, 3) return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = max(a + b, 3) return x }  // says R001
 
 module ClampedReturned
-fn f(a: u32, b: u32) -> u32 { return clamp(a - b, -5, 5) } // says R001
+fn f(a: u32, b: u32) -> u32 { return clamp(a - b, -5, 5) }  // says R001
 
 module ClampedStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = clamp(a - b, -5, 5) } // says R001
+tick { n = clamp(a - b, -5, 5) }  // says R001
 
 module ClampedBound
-fn f(a: u32, b: u32) -> u32 { let x = clamp(a - b, -5, 5) return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = clamp(a - b, -5, 5) return x }  // says T002 "`clamp(a - b, -5, 5)` is outside the range of `u32`"
 
 module SizeReturned
-fn f(a: u32, b: u32) -> u32 { return abs(a - b) + a } // says R001
+fn f(a: u32, b: u32) -> u32 { return abs(a - b) + a }  // says R001
 
 module SizeStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = abs(a - b) + a } // says R001
+tick { n = abs(a - b) + a }  // says R001
 
 module SizeBound
-fn f(a: u32, b: u32) -> u32 { let x = abs(a - b) + a return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = abs(a - b) + a return x }  // says R001
 
 module ChosenReturned
-fn f(a: u32, b: u32) -> u32 { return if a > 9 then a - b else 3 } // says R001
+fn f(a: u32, b: u32) -> u32 { return if a > 9 then a - b else 3 }  // says R001
 
 module ChosenStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = if a > 9 then a - b else 3 } // says R001
+tick { n = if a > 9 then a - b else 3 }  // says R001
 
 module ChosenBound
-fn f(a: u32, b: u32) -> u32 { let x = if a > 9 then a - b else 3 return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = if a > 9 then a - b else 3 return x }  // says R001
 
 module MatchedReturned
-fn f(a: u32, b: u32) -> u32 { return match a { 0 { a - b } else { 3 } } } // says R001
+fn f(a: u32, b: u32) -> u32 { return match a { 0 { a - b } else { 3 } } }  // says R001
 
 module MatchedStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = match a { 0 { a - b } else { 3 } } } // says R001
+tick { n = match a { 0 { a - b } else { 3 } } }  // says R001
 
 module MatchedBound
-fn f(a: u32, b: u32) -> u32 { let x = match a { 0 { a - b } else { 3 } } return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = match a { 0 { a - b } else { 3 } } return x }  // says R001
 
 module BitsReturned
-fn f(a: u32, b: u32) -> u32 { return (a - b) | 7 } // says R001
+fn f(a: u32, b: u32) -> u32 { return (a - b) | 7 }  // says R001
 
 module BitsStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = (a - b) | 7 } // says R001
+tick { n = (a - b) | 7 }  // says R001
 
 module BitsBound
-fn f(a: u32, b: u32) -> u32 { let x = (a - b) | 7 return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = (a - b) | 7 return x }  // says R001
 
 module DifferingReturned
-fn f(a: u32, b: u32) -> u32 { return (a - b) ^ 7 } // says R001
+fn f(a: u32, b: u32) -> u32 { return (a - b) ^ 7 }  // says R001
 
 module DifferingStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = (a - b) ^ 7 } // says R001
+tick { n = (a - b) ^ 7 }  // says R001
 
 module DifferingBound
-fn f(a: u32, b: u32) -> u32 { let x = (a - b) ^ 7 return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = (a - b) ^ 7 return x }  // says R001
 
 module TurnedReturned
-fn f(a: u32, b: u32) -> u32 { return ~(a - b) } // says R001
+fn f(a: u32, b: u32) -> u32 { return ~(a - b) }  // says R001
 
 module TurnedStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = ~(a - b) } // says R001
+tick { n = ~(a - b) }  // says R001
 
 module TurnedBound
-fn f(a: u32, b: u32) -> u32 { let x = ~(a - b) return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = ~(a - b) return x }  // says R001
 
 module DeepReturned
-fn f(a: u32, b: u32) -> u32 { return min(max((a - b) >> 1, -9) % 5, 3) } // says R001
+fn f(a: u32, b: u32) -> u32 { return min(max((a - b) >> 1, -9) % 5, 3) }  // says R001
 
 module DeepStored
 state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
-tick { n = min(max((a - b) >> 1, -9) % 5, 3) } // says R001
+tick { n = min(max((a - b) >> 1, -9) % 5, 3) }  // says R001
 
 module DeepBound
-fn f(a: u32, b: u32) -> u32 { let x = min(max((a - b) >> 1, -9) % 5, 3) return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = min(max((a - b) >> 1, -9) % 5, 3) return x }  // says T002 "`max((a - b) >> 1, -9)` is outside the range of `u32`"
 
 module LanesShifted
-fn f(a: u32x2, b: u32x2) -> u32x2 { return (a - b) >> 1 } // says R001
+fn f(a: u32x2, b: u32x2) -> u32x2 { return (a - b) >> 1 }  // says R001
 
 module LanesRest
-fn f(a: u32x2, b: u32x2) -> u32x2 { return (a - b) % 7 } // says R001
+fn f(a: u32x2, b: u32x2) -> u32x2 { return (a - b) % 7 }  // says R001
 
 module LanesLeast
-fn f(a: u32x2, b: u32x2) -> u32x2 { return min(a - b, 3) } // says R001
+fn f(a: u32x2, b: u32x2) -> u32x2 { return min(a - b, 3) }  // says R001
 
 module LanesGreatest
-fn f(a: u32x2, b: u32x2) -> u32x2 { return max(a + b, 3) } // says R001
+fn f(a: u32x2, b: u32x2) -> u32x2 { return max(a + b, 3) }  // says R001
 
 module LanesClamped
-fn f(a: u32x2, b: u32x2) -> u32x2 { return clamp(a - b, -5, 5) } // says R001
+fn f(a: u32x2, b: u32x2) -> u32x2 { return clamp(a - b, -5, 5) }  // says R001
 
 module HandedOn
 fn takes(n: u32) -> u32 { return n }
-fn f(a: u32, b: u32) -> u32 { return takes(n = min(a - b, 3)) } // says R001
+fn f(a: u32, b: u32) -> u32 { return takes(n = min(a - b, 3)) }  // says R001
 
 module InAStruct
 struct S { n: u32 }
-fn f(a: u32, b: u32) -> S { return S(n = (a - b) >> 1) } // says R001
+fn f(a: u32, b: u32) -> S { return S(n = (a - b) >> 1) }  // says R001

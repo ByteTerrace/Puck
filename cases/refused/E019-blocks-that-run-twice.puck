@@ -1,0 +1,52 @@
+// A function runs its block a second time, by itself or in a turn, or its caller calls it again: then the block reads
+// what its run before took and the function gave back.
+module BlocksThatRunTwice
+import Arenas
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn once(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn twice(a: &Arenas.Arena, do: fn()) {
+  once(a = &a, do = do)
+  once(a = &a, do = do)
+}
+fn if_so(a: &Arenas.Arena, n: u32, do: fn()) {
+  for _ in 0..n { once(a = &a, do = () { do() }) }
+}
+
+fn by_itself(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  twice(a = &a, do = () {
+    sum = was[0] else 0  // says E019
+    was = some(a = &a)
+  })
+  return sum
+}
+fn in_turns(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  if_so(a = &a, n = n, do = () {
+    sum = was[0] else 0  // says E019
+    was = some(a = &a)
+  })
+  return sum
+}
+fn called_again(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  for _ in 0..n {
+    once(a = &a, do = () {
+      sum = was[0] else 0  // says E019
+      was = some(a = &a)
+    })
+  }
+  return sum
+}
+fn behind_it(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  once(a = &a, do = () { was = some(a = &a) })
+  return was[0] else 0  // says E019
+}

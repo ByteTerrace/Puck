@@ -8,8 +8,7 @@
 /// `--platform linux`, and `--isa upper` has the jumps of ISA 2.
 ///
 /// No `example` can ask this: the interpreter stops where a claim does not hold, so nothing is asked of the machine
-/// code there. The trial of
-/// `CrossroadTrials` reads whether [Selection] wrote a comparison, and this one runs what was written.
+/// code there, so this one runs what was written.
 raw module JumpTrials takes Arenas, Bytes, Cpu, Faults, Gates, Heaps, Memory, Os, Pages, Native
 import Os
 

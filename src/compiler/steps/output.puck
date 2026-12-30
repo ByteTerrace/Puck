@@ -8,13 +8,15 @@ import Lists
 import Modules
 import Pages
 import Pir
+import Purposes
 import Reserves
 import Sha256
 import Supplies
 import Types
 
 export struct Output {
-  kept: Reserves.Reserve    /// Its lists grow in turns. A long one has a range of addresses to itself and leaves nothing behind.
+  /// Its lists grow in turns. A long one has a range of addresses to itself and leaves nothing behind.
+  kept: Reserves.Reserve
   room: Supplies.Supply     /// What lasts as long as the program.
   work: Arenas.Arena
   now: Supplies.Supply      /// What lasts as long as one function.
@@ -25,8 +27,9 @@ export struct Output {
 }
 
 const first_bytes: u64 = 1 << 24
-// The addresses that a long list gets at least. One that outgrows them moves to a longer range.
-const long_list_bytes: u64 = 1 << 26
+// The addresses that a long list gets at least. One that outgrows them moves to a longer range, and the pages of the
+// shorter one stay committed behind it, so this is twice what the steps of the compiler take, its longest list.
+const long_list_bytes: u64 = 1 << 28
 
 /// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
 export positional fn open(
@@ -38,6 +41,8 @@ export positional fn open(
 ) -> bool {
   if not o.kept.open(by = &by, long = long_list_bytes) { return false }
   if not o.work.open(by = &by, first = first_bytes) { return false }
+  o.kept.count_as(u32(Purposes.Purpose.steps))
+  o.work.count_as(u32(Purposes.Purpose.steps))
   o.room.open(&o.kept.source)
   o.now.open(&o.work.source)
   o.types = types

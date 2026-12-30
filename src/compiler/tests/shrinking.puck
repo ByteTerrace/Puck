@@ -48,8 +48,6 @@ positional fn follows(
   return Satisfying.allows(&i, &to) and weight(&to) < weight(&now)
 }
 
-positional fn is_negative(kind: Kinds.Kind, n: u256) -> bool { return kind.is_signed() and n >> 255 != 0 }
-
 positional fn size_of(kind: Kinds.Kind, n: u256) -> u256 {
   return if n >> 255 != 0 and not (kind == .u256) then wrap(0u256 - n) else n
 }

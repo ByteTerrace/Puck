@@ -53,13 +53,9 @@ Views, references and tick state use implicit pointers. See
 ### Below the stack pointer
 
 Code that reads below `rsp` gets the right value unless the system writes there just then, so its result shows nothing.
-Three things stand against it, and each sees what the others do not:
-
-| What | Covers | Does not see |
-|---|---|---|
-| [`InFrame`](../src/compiler/in_frame.puck) | has the frame stand for every operation whose address can lead into it, also one that was read from memory or came back from a call | a mistake in itself |
-| `goes_back` in the [emitter](../src/compiler/emitter.puck) | follows such addresses through the registers on all ways of the finished code, and refuses that | an address that was read back from memory |
-| `puckc check --scribble` | overwrites the memory below `rsp` behind each instruction of the machine code, so a wrong read of any kind gives a wrong result | ways that no trial takes, what comes behind the first 20,000 instructions of a call, and inputs of a block behind the first four |
+`puckc check --scribble` stands against it: it overwrites the memory below `rsp` behind each instruction of the machine
+code, so a wrong read of any kind gives a wrong result. It does not see ways that no trial takes, what comes behind the
+first 20,000 instructions of a call, and inputs of a block behind the first four.
 
 Windows puts the state of the thread below `rsp` when it stops for an instruction, and writes only those parts of the
 vector registers that are in use: the others keep what was there. Linux leaves out 128 bytes.
@@ -83,7 +79,7 @@ digest of that interface ([mapping](image.md#5-the-two-phase-map-hostmap)). No s
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the module instance’s arena block and `env` is its `TickEnv` |
 | `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#5-one-tick-in-order)) |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
-| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for the display, for a world that stopped in the window or for a replay that does not play, and 5 for any other startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
+| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for the display, for a world that stopped in the window or for a replay that does not play, 5 for any other startup, and 6 where a replay as a text that nobody follows does not hold, for which the host ends with 1 ([reporting](release.md#what-the-player-is-told-and-the-log)). |
 | `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the host (§6). |
 
 ```
@@ -115,8 +111,8 @@ and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5
 ```
 Boot, 8-aligned
 off       field
-0         u32 version = 7
-4         u32 size                152 + 280 n + 40 s + 96 g, s the scheduled switches across all worlds
+0         u32 version = 8
+4         u32 size                288 + 280 n + 40 s + 96 g, s the scheduled switches across all worlds
 8         u32 reason              1 fresh, 2 restart, 3 switch ('run' returned 1; arena reused in place)
 12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §3)
 16        u64 sequence            accepted manifest sequence (spec/release.md §3)
@@ -134,7 +130,11 @@ off       field
                                   (which worlds count: spec/input.md §5); 0 until it is quit
 112       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
 120       D   replay              hash of the text whose players play all worlds (spec/input.md §10), or zero for live devices
-152       n world entries, 280 bytes each, sorted by family then nonce, each once:
+152       u32 gamepads            which gamepads the window takes (spec/input.md §7): 0 those of the machine, 1 none,
+                                  2 what the name stands for
+156       u32 m                   bytes of the name, 1 to 127 if gamepads is 2, and else 0
+160       bytes[128] name         of what stands for devices, UTF-8
+288       n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
   32      D   replay              hash of the replay in bytes that this world plays alone (spec/input.md §2), or zero
   64      bytes[144] identity     what the WorldId is made of (spec/input.md §1)
@@ -176,7 +176,9 @@ OS libraries only through the HostTable and `os`-module thunks over `host.sym` a
 Canonical text (`ABI02`) uses comma-separated `i8 i16 i32 i64 u8 u16 u32 u64 bool float32 ptr`
 without spaces, as in `fn(ptr,u64)->u32` or `fn()->()`. Flatten vectors
 in lane order and structs in member order. Results follow in order,
-optional presence flag last. Foreign signatures start with the convention
+optional presence flag last. A `T?` that is
+[one number](layout.md#2-sizes-and-alignment) is that number alone, with no flag: one register, with the same bits as in
+memory, so its value or the pattern of `none`. Foreign signatures start with the convention
 and one space. Variadic lists end in `...` (`sysv fn(ptr,...)->i32`).
 
 For Puck alone, append ` = <arguments> ; <results> ; <preserved registers>`

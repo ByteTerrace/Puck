@@ -121,7 +121,9 @@ export positional fn starts_over(c: &Writing.Writer, own: Modules.Script) -> boo
   for at in 0..c.s.tree.node(0).next {
     if c.s.kind(at) != .Assign { continue }
     let value = Typing.ungrouped(&c.s, c.s.part(at, 1))
-    if c.s.kind(value) == .Invoke and c.s.kind(c.s.first(value)) == .Name and c.s.word(value, 0) == "State" { return true }
+    if c.s.kind(value) == .Invoke and c.s.kind(c.s.first(value)) == .Name and c.s.word(value, 0) == "State" {
+      return true
+    }
   }
   return false
 }
@@ -269,8 +271,7 @@ positional fn looked(c: &Writing.Writer, at: u32) {
   c.s.tell(
     .T026,
     own.named,
-    if is_name
-        then "Script `{a}` can run outside population `{b}`\nhelp: Omit the member name parameter."
+    if is_name then "Script `{a}` can run outside population `{b}`\nhelp: Omit the member name parameter."
         else "`{a}` has an extra parameter\nnote: Only a member name can precede the struct.\nhelp: Remove it.",
     c.s.text(own.name),
     c.s.text(is.name),
@@ -348,9 +349,9 @@ export positional fn goes(c: &Writing.Writer, script: Writing.Found, when: u32, 
   let atoms = stack(Lists.List(u32))
   let types = d.atoms_of(last.type)
   for k in 0..length(types) {
-    let one = if gives == nowhere then d.number(types[k], 0)
+    let one = if gives == nowhere then d.unheld(types[k])
         else if k == 0 then d.number(types[k], 1)
-        else d.atom(gives, sat(u32(k) - 1))
+        else d.atom(gives, (u32(k) - 1))
     d.room.push(&atoms, one)
   }
   let _ = d.put(Core.Step(op = .store, type = last.type), stack([last.value, d.make(last.type, atoms.used())]))
@@ -390,7 +391,7 @@ positional fn shown_left(c: &Writing.Writer, script: Writing.Found) -> u32 {
   let name = c.s.run(Modules.clock_name)
   let at = first_position(for one in c.s.parts(c.s.m.state) where one.name == name) else { return d.number(word, 0) }
   let state = Writing.Found(is = .place, type = c.s.m.state, value = c.state)
-  let clock_at = Stirring.member_of(&c, state, sat(u32(at))).value
+  let clock_at = Stirring.member_of(&c, state, u32(at)).value
   let now = d.work(Core.Step(op = .load, type = word), stack([clock_at]))
   // The lower word of the tick at which it goes on stands first.
   let due_at = Stirring.member_of(&c, script, Waiting.due).value
@@ -822,13 +823,7 @@ export positional fn in_function(c: &Writing.Writer, node: u32, around: u32) {
   })
       else ""
   if own == "" {
-    c.s.tell(
-      .N009,
-      node,
-      "Script `{a}` needs a state reference here\nhelp: Add a parameter `own: &State`.",
-      name,
-      "",
-    )
+    c.s.tell(.N009, node, "Script `{a}` needs a state reference here\nhelp: Add a parameter `own: &State`.", name, "")
     Naming.instead(&c.s, around, "\nplaceholder: ")
     return
   }
@@ -837,8 +832,7 @@ export positional fn in_function(c: &Writing.Writer, node: u32, around: u32) {
   c.s.tell(
     .N009,
     node,
-    if is_call
-        then "Script `{a}` needs a state reference\nhelp: Use `{b}.{a}(...)` with `{b}: &State`."
+    if is_call then "Script `{a}` needs a state reference\nhelp: Use `{b}.{a}(...)` with `{b}: &State`."
         else "Script `{a}` needs a state reference\nhelp: Use `{b}.{a}.stop()` with `{b}: &State`.",
     name,
     own,
@@ -918,8 +912,7 @@ export positional fn copied(c: &Writing.Writer, node: u32, base: u32, name: [u8]
   c.s.tell(
     .N011,
     if starts then callee else c.s.first(callee),
-    if starts
-        then "`{a}` cannot start on `{b}`\nnote: This is a copy of `{c}`.\nhelp: Use a reference to start `{a}`."
+    if starts then "`{a}` cannot start on `{b}`\nnote: This is a copy of `{c}`.\nhelp: Use a reference to start `{a}`."
         else "`{a}` cannot stop on `{b}`\nnote: This is a copy of `{c}`.\nhelp: Use a reference to stop `{a}`.",
     name,
     c.s.tree.text_of(base),
@@ -938,6 +931,20 @@ export positional fn no_place(c: &Writing.Writer, node: u32) {
   )
 }
 
+/// Tells that the loop [node] waits and goes over what is not there again behind a `wait`: what a call stands in, where
+/// [is_call], and else a view.
+export positional fn no_elements(c: &Writing.Writer, node: u32, is_call: bool) {
+  c.s.tell(
+    .E015,
+    node,
+    if is_call
+        then "A loop cannot wait over an expression with a call\nnote: Behind a `wait` the loop names what it goes over again, and the call would run again.\nhelp: Name an array of the state or a constant alone, or count the positions, as in `for i in 0..length(list)`.\nplaceholder: "
+        else "A loop over a view cannot wait\nnote: A view cannot be kept across a `wait`. Such a loop keeps its position and reads the elements again from a state or a constant.\nhelp: Go over an array of the state or a constant, or count the positions, as in `for i in 0..length(list)`.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
 /// Tells that the word [said] is not needed for a loop that waits in each turn.
 export positional fn needless(c: &Writing.Writer, said: u32) {
   c.s.tell(.R009, said, "This loop waits on every iteration and needs no bound\nfix: ", "", "")
@@ -945,20 +952,46 @@ export positional fn needless(c: &Writing.Writer, said: u32) {
 
 /// Tells that the loop [node] with the block [body] can turn without a `wait` and without a bound.
 export positional fn no_wait(c: &Writing.Writer, node: u32, body: u32) {
-  c.s.tell(
-    .R009,
-    node,
-    "This loop can repeat without waiting\nhelp: Add a bound or wait on every path.",
-    "",
-    "",
-  )
+  c.s.tell(.R009, node, "This loop can repeat without waiting\nhelp: Add a bound or wait on every path.", "", "")
   Naming.before(&c.s, body, "\nplaceholder: bound 100 ")
 }
 
-/// Tells that what [node] names cannot be kept at the `wait` [pause], since nothing says its type.
+// The loop over elements around into whose element [value] takes a reference or a slice, or [nowhere].
+positional fn element_reached(c: &Writing.Writer, value: u32) -> u32 {
+  let is_reference = c.s.kind(value) == .Unary and c.s.own(value) == "&"
+  if not is_reference and c.s.kind(value) != .Part { return nowhere }
+  var base = if is_reference then c.s.first(value) else value
+  while c.s.kind(base) == .Select
+      or c.s.kind(base) == .Element
+      or c.s.kind(base) == .Part
+      or c.s.kind(base) == .Group bound 4096 {
+    base = c.s.first(base)
+  }
+  if c.s.kind(base) != .Name { return nowhere }
+  // The counter of a loop over numbers refers into nothing.
+  return first(for walk in c.walks.used() where walk.element != nowhere
+      and c.s.name(walk.node, 1) == c.s.name(base, 0) {
+    walk.node
+  })
+      else nowhere
+}
+
+/// Tells that what [node] names cannot be kept at the `wait` [pause]: nothing says its type, or the type that it says
+/// is none that a script keeps ([Waiting.can_keep]).
 export positional fn unsaid(c: &Writing.Writer, node: u32, pause: u32) {
   let name = c.s.word(node, 1)
   let value = c.s.part(node, sat(c.s.count(node) - 1))
+  let walk = element_reached(&c, value)
+  if walk != nowhere {
+    c.s.tell(
+      .E015,
+      node,
+      "`{a}` refers into `{b}`, which is read again behind each `wait`\nnote: The element of a loop that waits is a copy, and no reference into it is kept.\nhelp: Take the element by its position, and the reference again behind the `wait`.\nplaceholder: ",
+      name,
+      c.s.word(walk, 1),
+    )
+    return
+  }
   if c.s.kind(value) == .Unary and c.s.own(value) == "&" {
     c.s.tell(
       .A013,
@@ -971,13 +1004,18 @@ export positional fn unsaid(c: &Writing.Writer, node: u32, pause: u32) {
     c.s.book.more(after, after, "\nplaceholder:  {}")
     return
   }
-  c.s.tell(
-    .A013,
-    node,
-    "`{a}` needs a type across `wait`\nhelp: Declare its type to save it between ticks.",
-    name,
-    "",
-  )
+  // The counter of a `for` says a type of numbers, which is kept.
+  if c.s.kind(node) != .For and Typing.is_type(c.s.kind(c.s.first(node))) {
+    c.s.tell(
+      .A013,
+      node,
+      "`{a}` cannot be kept across a `wait`\nnote: Its type holds what a script cannot keep: a view, a reference or a number that depends on the machine.\nhelp: Keep a position or a count, and take the value again behind the `wait`.\nplaceholder: ",
+      name,
+      "",
+    )
+    return
+  }
+  c.s.tell(.A013, node, "`{a}` needs a type across `wait`\nhelp: Declare its type to save it between ticks.", name, "")
   let end = c.s.tree.tokens.token(sat(c.s.tree.node(node).first + 1)).end
   c.s.book.more(end, end, if c.s.kind(node) == .For then "\nplaceholder: : u64" else "\nplaceholder: : u32")
 }

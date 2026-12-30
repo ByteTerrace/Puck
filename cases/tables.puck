@@ -1,7 +1,7 @@
 /// Every bitwise function of three inputs, on vectors of each width and on plain words. The code for Zen 4 runs most of
 /// them as one `vpternlog`, whose number is the table of the function, and the code for Zen 2 one operation after the
 /// other. A test runs both where the processor can.
-module Tables
+module TruthTables
 
 // Puts what the function with the number [number] gives into [to]. Bit `4a + 2b + c` of the number is what it gives for
 // the bits `a`, `b` and `c`. The compiler orders the inputs of a table as the code first names them, so that this is the

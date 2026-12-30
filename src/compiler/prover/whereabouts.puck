@@ -75,7 +75,7 @@ export positional fn looked_up(k: &Proof.Knowledge, v: u32, number: u32, at: Bou
   let types = &k.types[0] else { return }
   let value = k.body.value(v)
   var width: u64 = 0
-  for one in types.atoms(value.type) { width = sat(width + max(Proof.row(&k, one).is.lanes, 1)) }
+  for one in types.atoms(value.type) { width = (width + max(Proof.row(&k, one).is.lanes, 1)) }
   if width == 0 { return }
   if Proof.is_number(&k, value.type) {
     among(&k, v, all, number, width, 0, at)
@@ -85,7 +85,7 @@ export positional fn looked_up(k: &Proof.Knowledge, v: u32, number: u32, at: Bou
   while atom != nowhere bound greatest(u32) {
     let one = k.body.value(atom)
     var before: u64 = 0
-    for nth in 0..one.nth { before = sat(before + max(Proof.row(&k, types.atoms(value.type)[nth] else 0).is.lanes, 1)) }
+    for nth in 0..one.nth { before = (before + max(Proof.row(&k, types.atoms(value.type)[nth] else 0).is.lanes, 1)) }
     if Proof.is_number(&k, one.type) { among(&k, atom, all, number, width, before, at) }
     atom = one.next
   }
@@ -95,7 +95,9 @@ export positional fn looked_up(k: &Proof.Knowledge, v: u32, number: u32, at: Bou
 export const most_kept_columns: u64 = 16
 
 // Learns that the number [v] is one of the column [column] of [all], the numbers of the table [table], which has rows
-// of [width], in the rows [at].
+// of [width], in the rows [at]. Where a row misses the number, in a `T?` that is `none` or in a variant that an enum is
+// not, the table has a 0, which is no number of a type that leaves 0 out. So only what lies in the type of [v] counts,
+// and where nothing does, nothing is learned: a range with no number would say that nothing gets here.
 positional fn among(
   k: &Proof.Knowledge,
   v: u32,
@@ -115,18 +117,19 @@ positional fn among(
   let place = hash(column, hash(rows, hash(table))) % most_kept_columns
   let had = k.looked[place] else { return }
   if had.at == key {
-    k.r.narrow(v, had.range)
+    if not had.range.is_empty() { k.r.narrow(v, had.range) }
     return
   }
+  let limits = Proof.limits(&k, k.body.value(v).type)
   var range = Bounds.nothing
   for row in first..end {
     for lane in 0..lanes {
       let one = all[sat(sat(row * width) + column + lane)] else { return }
-      range = range.join(Bounds.only(one))
+      if Bounds.only(one).within(limits) { range = range.join(Bounds.only(one)) }
     }
   }
   if let to = &k.looked[place] { to = Proof.Looked(at = key, range = range) }
-  k.r.narrow(v, range)
+  if not range.is_empty() { k.r.narrow(v, range) }
 }
 
 // The spot that the value [v] is, a place. One that no walk came by yet, as a loop forgets what its turns write before
@@ -522,7 +525,7 @@ export positional fn effects(k: &Proof.Knowledge, own: Core.Step) {
   match own.op {
     store, copy, begin, fill, move_elements, erase, pack { let _ = puts(&k, own) }
     // The source calls a function with an address of its own, which writes to the struct around it.
-    room {
+    alloc {
       k.c.lend(spot_of(&k, a))
       k.c.all_written()
     }

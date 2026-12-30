@@ -1,0 +1,17 @@
+/// The state that `LAY08-optional-of-an-optional.puck` takes over.
+module Deepened
+
+enum Way: u8 { north = 1 south = 2 }
+
+state {
+  a: bool??
+  b: u32 in 1..=9??
+  c: Way??
+  z: bool?
+}
+
+world Bay {
+  rate 60
+  Deepened()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

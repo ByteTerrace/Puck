@@ -1,0 +1,12 @@
+/// The state that `LAY08-number-of-256-bits.puck` takes over.
+module Purse
+
+export struct Coin { worth: u256 = 1 debt: i128 = -1 }
+
+state { coin: Coin }
+
+world w {
+  rate 60
+  Purse()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

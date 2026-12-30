@@ -117,7 +117,7 @@ export positional fn name_version(c: &Writing.Writer, f: Modules.Function) {
       let is_range = Families.is_range(&c.s, part)
       let name = c.s.run(Families.word_of(&c.s, part))
       let group = Opening.group_of(&c.s, part)
-      let is_open = group == "any" or group == "zeroed" or group == "data"
+      let is_open = Opening.leaves_open(group)
       if is_range and f.lanes != 0 and Families.is_lanes(&c.s, f.node, part) {
         Opening.give(&c.s, name, .lanes, f.lanes)
       }
@@ -184,6 +184,53 @@ positional fn read(c: &Writing.Writer, f: &Modules.Function) {
   if f.state == .broken { return }
   if f.role == .script and f.marks & .exported != .none { exported(&c, f) }
   if f.role == .plain and f.asker != 0 { Enquiring.check(&c.s, f) }
+  if f.marks & .discrete != .none { kept_apart(&c, &f) }
+}
+
+// Tells what a `discrete` function cannot be, since no call of it could be a call of one function: one that is handed a
+// block has its code made for each block, and four words in one vector have no registers that a call hands them in.
+positional fn kept_apart(c: &Writing.Writer, f: &Modules.Function) {
+  // The word stands two tokens in front of the name, with `fn` in between.
+  let name = c.s.tree.name_token(f.node) else { return }
+  let token = sat(name - 2)
+  let types = &c.s.desk.types[0] else { return }
+  var is_wide = false
+  for k in 0..f.params.count {
+    let type = c.s.param_of(f, k).type
+    if type == 0 { continue }
+    if types.row(type).is.form == .behaviour {
+      c.s.tell_at(
+        .T045,
+        token,
+        "A `discrete` function cannot take a block\nnote: Its code is made for each block that it is handed.\nhelp: Remove `discrete`.",
+        "",
+        "",
+      )
+      f.state = .broken
+      return
+    }
+    for atom in types.atoms(type) {
+      let is = types.row(atom).is
+      is_wide = is_wide or (is.kind == .u64 and is.lanes == 4)
+    }
+  }
+  // What it gives is no block, and is held to the same registers.
+  if f.gives != 0 {
+    for atom in types.atoms(f.gives) {
+      let is = types.row(atom).is
+      is_wide = is_wide or (is.kind == .u64 and is.lanes == 4)
+    }
+  }
+  if is_wide {
+    c.s.tell_at(
+      .T034,
+      token,
+      "A `discrete` function cannot take or give a `u64x4`\nnote: No call hands four words over in one vector.\nhelp: Remove `discrete`.",
+      "",
+      "",
+    )
+    f.state = .broken
+  }
 }
 
 // The type that stands behind the parameters of [node], or [nowhere].
@@ -224,11 +271,11 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
       )
       f.state = .broken
     }
-    if Enquiring.is_asker(&c.s, said) and f.asker == 0 { f.asker = sat(sat(c.s.m.params.count - from) + 1) }
+    if Enquiring.is_asker(&c.s, said) and f.asker == 0 { f.asker = (sat(c.s.m.params.count - from) + 1) }
     // Only constants store functions, so what has one is handed to no function and to no script.
-    // A view has what its elements have.
+    // A view has what its elements have, and a reference what its struct has.
     let taken = c.s.row(type)
-    let takes = if taken.is.form == .view then c.s.row(taken.is.of) else taken
+    let takes = if taken.is.form == .view or taken.is.form == .reference then c.s.row(taken.is.of) else taken
     if c.s.is_known(type) and takes.is.form != .behaviour and takes.traits & .entries != .none {
       Dispatching.kept_outside(&c, said)
       f.state = .broken
@@ -254,17 +301,6 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     has_block = has_block or (is_other and is_block)
     let param = Modules.Param(name = name, type = type, node = one, can_miss = is_other and is_block)
     c.s.kept.push(&c.s.m.params, param)
-    // A value of an unknown size is handed to nobody.
-    if c.s.is_known(type) and c.s.row(type).traits & (.packs | .in_place) == .packs {
-      c.s.tell(
-        .T049,
-        one,
-        "This optional type depends on a parameter\nhelp: Use a concrete type for the payload.\nplaceholder: u32",
-        "",
-        "",
-      )
-      f.state = .broken
-    }
     if f.marks & .exported != .none and f.role != .script and c.s.is_known(type) {
       let is = c.s.row(type).is
       let hands_on = is.form == .behaviour or (is.form == .reference and is.marks & .one == .none)
@@ -288,7 +324,7 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
 positional fn kept(c: &Writing.Writer, f: &Modules.Function, type: u32, node: u32) {
   let row = c.s.row(type)
   let is_exported = f.marks & .exported != .none
-  if row.traits & .kept != .kept {
+  if row.traits & .kept == .none {
     c.s.tell(
       if is_exported then .T036 else .T011,
       c.s.first(node),
@@ -457,7 +493,13 @@ positional fn begun_result(c: &Writing.Writer, node: u32) -> u32 {
   var is = c.s.row(of).is
   let made = Typing.constant(&c.s, sides.low, is.kind) else Typing.Constant()
   if not made.is_there or not c.s.m.exacts.is_whole(made.number) or not is.kind.is_integer() {
-    c.s.tell(.R013, sides.low, "The lower bound must be a constant integer", "", "")
+    c.s.tell(
+      .T035,
+      sides.low,
+      "The lower bound must be a constant integer\nhelp: Write a number or the name of a constant.",
+      "",
+      "",
+    )
     return c.s.desk.unknown
   }
   let low = c.s.m.exacts.end(made.number)
@@ -578,7 +620,7 @@ positional fn let_go(c: &Writing.Writer, f: &Modules.Function, node: u32) {
   var at: u32 = 2
   var is_right = place != nowhere and (is.form == .reference or is.form == .view)
   while at < count and c.s.word(node, at) == "." bound nowhere {
-    let run = c.s.name(node, sat(at + 1))
+    let run = c.s.name(node, (at + 1))
     let parts = c.s.parts(type)
     let nth = first_position(for one in parts where one.name == run) else nowhere
     if nth == nowhere { is_right = false }
@@ -587,7 +629,7 @@ positional fn let_go(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     at = sat(at + 2)
   }
   let has_since = at < count and c.s.word(node, at) == "since"
-  let mark = if has_since then c.s.name(node, sat(at + 1)) else 0
+  let mark = if has_since then c.s.name(node, (at + 1)) else 0
   let since = first(for k in 0..f.params.count where c.s.param_of(f, k).name == mark) else nowhere
   let is_number = c.s.row(c.s.param_of(f, since).type).is.kind.is_integer()
   if not is_right or (has_since and (since == nowhere or not is_number)) {
@@ -702,6 +744,12 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
       "",
       "",
     )
+    // The `...` goes, and the comma in front of it.
+    let end = c.s.tree.node(list).end
+    let dots = c.s.tree.tokens.token(sat(end - 2))
+    let before = sat(end - 3)
+    let from = if c.s.tree.tokens.text(before) == "," then c.s.tree.tokens.token(before).start else dots.start
+    c.s.book.more(from, dots.end, "\nplaceholder: ")
     return
   }
   if is_written { own.role = .heard } else if has_library { outside(&c, &own, node, all) }
@@ -745,10 +793,10 @@ positional fn outside(c: &Writing.Writer, own: &Modules.Function, node: u32, all
   let last = c.s.part(node, sat(c.s.count(node) - 1))
   var at = c.s.tree.node(last).end
   if at < end and c.s.tree.tokens.text(at) == "as" {
-    own.symbol = c.s.run(c.s.tree.tokens.value(sat(at + 1)))
+    own.symbol = c.s.run(c.s.tree.tokens.value((at + 1)))
     at = sat(at + 2)
   }
-  if at < end and c.s.tree.tokens.text(at) == "version" { own.version = c.s.run(c.s.tree.tokens.value(sat(at + 1))) }
+  if at < end and c.s.tree.tokens.text(at) == "version" { own.version = c.s.run(c.s.tree.tokens.value((at + 1))) }
 }
 
 // Whether foreign code knows values of [type]: a number of up to 64 bits, or an address. One that [comes] from there can

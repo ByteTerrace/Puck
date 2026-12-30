@@ -2,5 +2,5 @@
 module Hashes
 import Gamepads
 const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
-// says N001 no edit "`layout` gives a value only to a constant of its own"
+// says N001 no edit "`layout` needs its own constant", N008
 fn first() -> u8 { return gamepad[0] ^ layout(Gamepads.Gamepad)[1] }

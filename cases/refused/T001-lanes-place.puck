@@ -2,13 +2,13 @@
 module Added
 fn pushed(v: fixed64x2, n: unit64x2) -> fixed64x2 {
   var w = v
-  // says T001 placeholder
+  // says T001
   w += n + n
   return w
 }
 
 module Nearest
 fn pushed(n: unit64x2) -> fixed64x2 in -4..=4 {
-  // says T001 placeholder
+  // says T001
   return clamp(n + n)
 }

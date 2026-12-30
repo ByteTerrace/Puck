@@ -1,0 +1,32 @@
+/// A `T?` of one number is `null` in JSON where it is `none`, and else its value: also where `none` is a pattern, as of
+/// a range with 0 in it, a `bool` and an enum with a variant 0.
+module JsonOptionalNumbers
+import Json
+
+export enum Way { north south }
+
+export struct Marks {
+  zero: u32 in 0..=9? = none
+  one: u32 in 1..=9? = none
+  signed: i8 in -128..=126? = none
+  is_so: bool? = none
+  way: Way? = none
+}
+
+// Whether [text] is read and written again as it is, without the members that are `none`.
+fn agrees(text: [u8], wanted: [u8]) -> bool {
+  let marks = stack(Marks())
+  let r = stack(Json.Reader(text = text))
+  if not r.read(&marks) { return false }
+  let w = stack(Json.Writer(to = stack([u8; 160])))
+  if not w.write(marks) { return false }
+  return w.written() == wanted
+}
+
+example {
+  let low = "{\"zero\":0,\"one\":1,\"signed\":-128,\"is_so\":false,\"way\":\"north\"}"
+  agrees(text = low, wanted = low)
+  let high = "{\"zero\":9,\"one\":9,\"signed\":126,\"is_so\":true,\"way\":\"south\"}"
+  agrees(text = high, wanted = high)
+  agrees(text = "{\"zero\":null,\"one\":null,\"signed\":null,\"is_so\":null,\"way\":null}", wanted = "{}")
+}

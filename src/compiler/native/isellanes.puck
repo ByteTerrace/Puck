@@ -16,7 +16,7 @@ import Leaves
 import Lir
 import Lists
 import Pir
-import Selection
+import CodeNames
 
 // How a vector of a type lies: [pieces] leaves of [per] lanes each, which are [width] bytes wide, in [bytes] in all.
 struct Shape { pieces: u32 = 1 per: u32 = 1 width: u32 = 1 bytes: u8 = 32 lanes: u32 = 1 }
@@ -46,8 +46,21 @@ positional fn made(s: &Leaves.Work, ins: Lir.Ins, bytes: u8, uses: [Lir.Arg]) ->
   return s.make_vector(ins, bytes, uses)
 }
 
+// So many lanes the widest vector has: 64 bytes of one each.
+const most_lanes: u32 = 64
+
 // The number [value] in every lane of [width] bytes of a vector of [bytes].
 positional fn all_lanes(s: &Leaves.Work, value: Lir.Arg, width: u32, bytes: u8) -> Lir.Arg {
+  // A number that is known lies beside the code with all its lanes and takes one load, where a register takes three
+  // instructions to get into every lane. Equal ones are one constant. 0 is the exception: a `broadcast` of it is one
+  // `xorps` of a register with itself, which reads nothing. With VEX that clears all 32 or 64 bytes (Intel SDM Vol. 1
+  // §15.5), and a function with a vector of either has VEX.
+  if value.is_immediate() and value.immediate() != 0 and width != 0 and bytes >= 16 {
+    let lanes = stack([u64; most_lanes])
+    let count = min(u32(bytes) / width, most_lanes)
+    for k in 0..count { lanes[k] = value.immediate() }
+    return pooled(&s, lanes[0..count], width, bytes)
+  }
   let ins = Lir.Ins(op = .broadcast, size = bytes, number = i64(min(width, 8)))
   return made(&s, ins, bytes, [value])
 }
@@ -65,16 +78,16 @@ positional fn pooled(s: &Leaves.Work, lanes: [u64], width: u32, bytes: u8) -> Li
     if k > 0 { s.room.push_all(&name, ", ") }
     s.room.push_number(&name, lane)
     for d in 0..min(width, 8) {
-      let place = sat(k * width + d)
+      let place = (k * width + d)
       if place < length(data) { data[place] = u8((lane >> ((8 * d) & 63)) & 0xFF) }
     }
   }
   s.room.push(&name, ')')
   let before = s.symbols.count
   let symbol = s.named(.table, name.used(), u32(bytes))
-  if symbol == before { s.room.push(&s.pooled, Selection.Pooled(symbol = symbol, bytes = data)) }
+  if symbol == before { s.room.push(&s.pooled, CodeNames.Pooled(symbol = symbol, bytes = data)) }
   let load = Lir.Ins(op = .load, bytes = bytes)
-  return s.make_vector(load, bytes, [Leaves.address_of(symbol, 0), Lir.Arg()])
+  return s.make_vector(load, bytes, [Leaves.address_of(symbol, 0), Lir.Arg.absent])
 }
 
 /// The leaf that is a vector of the type [type], whose lanes are [lanes].
@@ -123,13 +136,17 @@ positional fn build(s: &Leaves.Work, value: u32, lanes: [Lir.Arg]) {
   for p in 0..h.pieces {
     let from = min(u64(p) * h.per, length(lanes))
     let part = lanes[from..min(from + h.per, length(lanes))] else { break }
-    // Lanes that are all numbers, and not all one, lie beside the code.
-    let first = (part[0] else Lir.Arg()).number
-    if h.bytes >= 16 and all(for one in part { one.what == .number }) and any(for one in part { one.number != first }) {
+    // Lanes that are all numbers lie beside the code, and those that are all one go the way of one number.
+    if h.bytes >= 16 and all(for one in part { one.is_immediate() }) {
+      let first = (part[0] else Lir.number(0)).immediate()
+      if all(for one in part { one.immediate() == first }) {
+        s.room.push(&leaves, all_lanes(&s, Lir.number(first), h.width, h.bytes))
+        continue
+      }
       let numbers: &[u64] = s.room.zeros(length(part))
       for k in 0..length(numbers) {
         let one = part[k] else { break }
-        numbers[k] = one.number
+        numbers[k] = one.immediate()
       }
       s.room.push(&leaves, pooled(&s, numbers, h.width, h.bytes))
       continue
@@ -248,7 +265,7 @@ positional fn by_lane_pair(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
   }
   let wide: Kinds.Kind = if from.is_signed() then .i64 else .u64
   for k in 0..u32(max(s.type_of(a).lanes, 1)) {
-    let pair = IselWide.Pair(low = s.leaf(a, sat(2 * k)), high = s.leaf(a, sat(sat(2 * k) + 1)))
+    let pair = IselWide.Pair(low = s.leaf(a, (2 * k)), high = s.leaf(a, ((2 * k) + 1)))
     let found = if op == .wrap then IselWords.converted(&s, .wrap, .u64, to, pair.low, IselRanges.Range())
         else IselWords.converted(&s, op, wide, to, IselWide.stopped_word(&s, from, pair), IselRanges.Range())
     s.room.push(&out, found)
@@ -266,7 +283,7 @@ positional fn by_lane_one(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
   let converts = op == .convert or op == .wrap or op == .narrow or op == .raw or op == .round or op == .floor
   for one in x.used() {
     let found = if converts then IselWords.converted(&s, op, from, to, one, IselRanges.of(&s, a))
-        else IselWords.unary(&s, op, from, one)
+        else IselWords.unary(&s, op, from, one, IselRanges.of(&s, a))
     s.room.push(&out, found)
   }
   build(&s, value, out.used())
@@ -284,6 +301,53 @@ positional fn is_one(s: &Leaves.Work, op: Pir.Op, width: u32, mode: Pir.Mode) ->
     bits_and, bits_or, bits_xor { true }
     else { false }
   }
+}
+
+// Whether both operands of a product of lanes of 8 bytes are claimed to lie within 32 bits with a sign. Then the whole
+// product is that of their low halves, which x64 has as one instruction (`vpmuldq`), on every processor with AVX2.
+positional fn is_short_product(s: &Leaves.Work, width: u32, a: u32, b: u32) -> bool {
+  if width != 8 or s.chip != .x64 or not s.has(.v3) { return false }
+  return all(for v in stack([a, b]) {
+    let range = IselRanges.of(&s, v)
+    range.low >= -0x80000000 and range.high <= 0x7FFFFFFF
+  })
+}
+
+// Whether the least and the greatest of lanes of 8 bytes are chosen by a comparison: x64 has no instruction for them
+// without AVX-512, and has one that compares them and one that chooses by the answer.
+positional fn compares_words(s: &Leaves.Work, op: Pir.Op, width: u32) -> bool {
+  return (op == .least or op == .greatest) and width == 8 and s.chip == .x64 and not s.has(.avx512)
+}
+
+// The least or the greatest, by [op], of each lane of the vectors [a] and [b] of [bytes], with lanes of 8 bytes.
+positional fn of_words(s: &Leaves.Work, op: Pir.Op, signed: bool, a: Lir.Arg, b: Lir.Arg, bytes: u8) -> Lir.Arg {
+  var x = a
+  var y = b
+  // The comparison is one of numbers with a sign. With the top bit turned, those without one lie in the same order.
+  if not signed {
+    let top = all_lanes(&s, Lir.number(0x8000000000000000), 8, bytes)
+    let turns = said(.vector, .bits_xor, 8, false, bytes, 0)
+    x = made(&s, turns, bytes, [a, top])
+    y = made(&s, turns, bytes, [b, top])
+  }
+  let above = made(&s, said(.vector, .lanes_above, 8, true, bytes, 0), bytes, [x, y])
+  let choose = said(.vector_choose, .select, 1, false, bytes, 0)
+  return made(&s, choose, bytes, if op == .greatest then [b, a, above] else [a, b, above])
+}
+
+// The same leaf by leaf, for [value].
+positional fn extreme_words(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
+  let type = s.type_of(value)
+  let h = shape_of(&s, type)
+  let leaves = stack(Lists.List(Lir.Arg))
+  for p in 0..h.pieces {
+    var x = s.leaf(a, p)
+    var y = s.leaf(b, p)
+    if not Leaves.is_packed(s.type_of(a)) { x = all_lanes(&s, x, h.width, h.bytes) }
+    if not Leaves.is_packed(s.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
+    s.room.push(&leaves, of_words(&s, op, type.kind.is_signed(), x, y, h.bytes))
+  }
+  s.set(value, leaves.used())
 }
 
 // ---- Tables of three
@@ -381,7 +445,7 @@ export positional fn fold(s: &Leaves.Work) {
           continue
         }
       }
-      k = sat(k + 1)
+      k = (k + 1)
     }
     // A step by itself has an instruction of its own, but a `not`, which would need a vector of ones.
     if cut.taken_count == 1 and step.op != .complement { continue }
@@ -452,7 +516,7 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
   let h = shape_of(&s, type)
   let signed = type.kind.is_signed()
   let by = s.leaf(b, 0)
-  let is_fixed = not Leaves.is_packed(s.type_of(b)) and by.what == .number
+  let is_fixed = not Leaves.is_packed(s.type_of(b)) and by.is_immediate()
   // Down with its sign, a lane of 8 bytes is shifted with AVX-512 alone, and one of 1 byte never. That has rotations
   // of lanes of 4 and 8 bytes too, by one number in both directions and by a count for each lane to the left.
   let rotates = op == .rotate_left or op == .rotate_right
@@ -461,7 +525,7 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
   let is_signed_down = op == .shift_right and signed and (h.width == 1 or (h.width == 8 and not wide))
   let is_hard = (rotates and not is_turned) or is_signed_down
   if is_fixed and not is_hard {
-    let count = by.number
+    let count = by.immediate()
     if h.width == 1 {
       // By pairs of bytes, and then the bits that came from the neighbour are cleared.
       let kept: u64 = if op == .shift_left then (0xFF << (count & 7)) & 0xFF else 0xFF >> (count & 7)
@@ -683,6 +747,111 @@ positional fn narrows(s: &Leaves.Work, value: u32, a: u32) {
   build(&s, value, out.used())
 }
 
+// Full-vector byte lookup: `out[k] = a[b[k]]` for `b[k]` in `0..lanes`.
+positional fn permutes(s: &Leaves.Work, value: u32, a: u32, b: u32) {
+  let h = shape_of(&s, s.type_of(a))
+  if s.chip == .x64 and s.has(.vbmi) and not s.hides and h.pieces == 1 {
+    leafwise(&s, value, said(.vector, .lanes_permute, 1, false, h.bytes, 0), a, b)
+    return
+  }
+  let out = stack(Lists.List(Lir.Arg))
+  if s.chip == .arm64 {
+    let sub_ins = said(.vector, .subtract, 1, false, 16, i64(rank(Pir.Mode.wrap)))
+    let look_ins = said(.vector, .lanes_lookup, 1, false, 16, 0)
+    let or_ins = said(.vector, .bits_or, 1, false, 16, 0)
+    for p in 0..h.pieces {
+      let bp = s.leaf(b, p)
+      var acc = made(&s, look_ins, 16, [s.leaf(a, 0), bp])
+      for chunk in 1..h.pieces {
+        let off = all_lanes(&s, Lir.number(u64(chunk * 16)), 1, 16)
+        let shifted = made(&s, sub_ins, 16, [bp, off])
+        let part = made(&s, look_ins, 16, [s.leaf(a, chunk), shifted])
+        acc = made(&s, or_ins, 16, [acc, part])
+      }
+      s.room.push(&out, acc)
+    }
+    s.set(value, out.used())
+    return
+  }
+  // x64 without VBMI (32-byte ymm leaves): broadcast each 16-byte chunk, shuffle with `vpshufb`, and blend by bits 4/5.
+  let look_ins = said(.vector, .lanes_lookup, 1, false, 32, 0)
+  let add_ins = said(.vector, .add, 1, false, 32, i64(rank(Pir.Mode.wrap)))
+  let pick_ins = said(.vector_choose, .select, 1, false, 32, 0)
+  let t0 = made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0x44), 32, [s.leaf(a, 0)])
+  let t1 = made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0xEE), 32, [s.leaf(a, 0)])
+  if h.pieces == 1 {
+    let bp = s.leaf(b, 0)
+    let r0 = made(&s, look_ins, 32, [t0, bp])
+    let r1 = made(&s, look_ins, 32, [t1, bp])
+    let m2 = made(&s, add_ins, 32, [bp, bp])
+    let m4 = made(&s, add_ins, 32, [m2, m2])
+    let m8 = made(&s, add_ins, 32, [m4, m4])
+    s.set(value, [made(&s, pick_ins, 32, [r0, r1, m8])])
+    return
+  }
+  let t2 = made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0x44), 32, [s.leaf(a, 1)])
+  let t3 = made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0xEE), 32, [s.leaf(a, 1)])
+  for p in 0..h.pieces {
+    let bp = s.leaf(b, p)
+    let m2 = made(&s, add_ins, 32, [bp, bp])
+    let m4 = made(&s, add_ins, 32, [m2, m2])
+    let m8 = made(&s, add_ins, 32, [m4, m4])
+    let lo = made(&s, pick_ins, 32, [made(&s, look_ins, 32, [t0, bp]), made(&s, look_ins, 32, [t1, bp]), m8])
+    let hi = made(&s, pick_ins, 32, [made(&s, look_ins, 32, [t2, bp]), made(&s, look_ins, 32, [t3, bp]), m8])
+    s.room.push(&out, made(&s, pick_ins, 32, [lo, hi, m4]))
+  }
+  s.set(value, out.used())
+}
+
+// Software lowering of 8x8 GF(2) bit-matrix multiply on one `u64` (bit-identical to `VGF2P8AFFINEQB(x, m, 0)`).
+positional fn bit_matrix_word(s: &Leaves.Work, x: Lir.Arg, m: Lir.Arg) -> Lir.Arg {
+  let ones = Lir.number(0x0101010101010101)
+  var acc = Lir.number(0)
+  for i: u32 in 0..8 {
+    let shift = 56 - 8 * i
+    let shifted = if shift == 0 then m else s.shifted(1, 8, m, Lir.number(shift))
+    let row = s.alu(4, 8, shifted, Lir.number(0xFF))
+    let rep = s.make(Lir.Ins(op = .multiply, size = 8), [row, ones])
+    var p = s.alu(4, 8, x, rep)
+    p = s.alu(6, 8, p, s.shifted(1, 8, p, Lir.number(4)))
+    p = s.alu(6, 8, p, s.shifted(1, 8, p, Lir.number(2)))
+    p = s.alu(6, 8, p, s.shifted(1, 8, p, Lir.number(1)))
+    let bits = s.alu(4, 8, p, ones)
+    let placed = if i == 0 then bits else s.shifted(0, 8, bits, Lir.number(i))
+    acc = if i == 0 then placed else s.alu(1, 8, acc, placed)
+  }
+  return acc
+}
+
+/// Lowers scalar [Pir.Op.bit_matrix] on `u64`: `vgf2p8affineqb` on ISA 2 x64, software fallback elsewhere.
+export positional fn bit_matrix_scalar(s: &Leaves.Work, x: Lir.Arg, m: Lir.Arg) -> Lir.Arg {
+  if s.chip == .x64 and s.has(.gfni) and not s.hides {
+    let vx = made(&s, Lir.Ins(op = .to_vector, size = 16), 16, [x])
+    let vm = made(&s, Lir.Ins(op = .to_vector, size = 16), 16, [m])
+    let vr = made(&s, said(.vector, .bit_matrix, 8, false, 16, 0), 16, [vx, vm])
+    return s.make(Lir.Ins(op = .from_vector, size = 8), [vr])
+  }
+  return bit_matrix_word(&s, x, m)
+}
+
+// Lowers vector [Pir.Op.bit_matrix] on `u64x4`/`u64x8`: `vgf2p8affineqb` on ISA 2 x64, per-lane software elsewhere.
+positional fn bit_matrices(s: &Leaves.Work, value: u32, a: u32, b: u32) {
+  let h = shape_of(&s, s.type_of(a))
+  if s.chip == .x64 and s.has(.gfni) and not s.hides {
+    leafwise(&s, value, said(.vector, .bit_matrix, 8, false, h.bytes, 0), a, b)
+    return
+  }
+  let xs = stack(Lists.List(Lir.Arg))
+  let ms = stack(Lists.List(Lir.Arg))
+  lanes_of(&s, a, &xs)
+  lanes_of(&s, b, &ms)
+  let out = stack(Lists.List(Lir.Arg))
+  for k in 0..xs.count {
+    s.room.push(&out, bit_matrix_word(&s, xs.get(k) else Lir.number(0), ms.get(k) else Lir.number(0)))
+  }
+  build(&s, value, out.used())
+}
+
 // The step [step] on lanes, for those that nothing but vectors have. Returns `false` for none of these.
 positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b: u32, c: u32) -> bool {
   let op = step.op
@@ -700,6 +869,8 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
       s.set(value, out.used())
     }
     lanes_lookup { leafwise(&s, value, said(.vector, op, 1, false, h.bytes, 0), a, b) }
+    lanes_permute { permutes(&s, value, a, b) }
+    bit_matrix { bit_matrices(&s, value, a, b) }
     lanes_sum {
       if h.width == 1 {
         leafwise_one(&s, value, said(.vector_unary, op, 1, false, h.bytes, 0), a)
@@ -975,7 +1146,10 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     s.set(value, [s.make_vector(ins, 16, args.used())])
     return true
   }
-  if op.within(.lanes_equal, .lanes_roots) or op.within(.lanes_reversed, .lanes_spread) or op == .bytes_pack {
+  if op.within(.lanes_equal, .lanes_roots)
+      or op.within(.lanes_reversed, .lanes_spread)
+      or op == .bytes_pack
+      or (op == .bit_matrix and Leaves.is_packed(gives)) {
     return lanes_step(&s, step, value, a, b, c)
   }
   if Leaves.is_mask(gives) { return masks(&s, step, value, a, b) }
@@ -1053,9 +1227,14 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       or op == .bits_and
       or op == .bits_or
       or op == .bits_xor {
-    if is_one(&s, op, h.width, step.mode) {
+    if op == .multiply and step.mode != .saturate and not s.has(.avx512) and is_short_product(&s, h.width, a, b) {
+      // `multiply_wide` of lanes of 8 bytes says the product of their low halves with a sign.
+      leafwise(&s, value, said(.vector, .multiply_wide, 8, true, h.bytes, 0), a, b)
+    } else if is_one(&s, op, h.width, step.mode) {
       let ins = said(.vector, op, h.width, gives.kind.is_signed(), h.bytes, i64(rank(step.mode)))
       leafwise(&s, value, ins, a, b)
+    } else if is_out and compares_words(&s, op, h.width) {
+      extreme_words(&s, value, op, a, b)
     } else {
       by_lane(&s, value, op, step.mode, a, b)
     }
@@ -1068,6 +1247,9 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
         s.room.push(&out, made(&s, said(.vector, .least, h.width, signed, h.bytes, 0), h.bytes, [up, s.leaf(c, p)]))
       }
       s.set(value, out.used())
+    } else if is_out and compares_words(&s, .greatest, h.width) {
+      extreme_words(&s, value, .greatest, a, b)
+      extreme_words(&s, value, .least, value, c)
     } else {
       by_lane(&s, value, .greatest, .proved, a, b)
       by_lane(&s, value, .least, .proved, value, c)
@@ -1095,7 +1277,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     lanes_of(&s, a, &x)
     let out = stack(Lists.List(Lir.Arg))
     let from = s.type_of(a).kind
-    for one in x.used() { s.room.push(&out, IselFloats.converted(&s, op, from, .float32, one, Lir.Arg())) }
+    for one in x.used() { s.room.push(&out, IselFloats.converted(&s, op, from, .float32, one, Lir.Arg.absent)) }
     s.set(value, out.used())
   } else if Leaves.is_pair(gives.kind) != Leaves.is_pair(s.type_of(a).kind)
       and (op == .wrap or op == .convert or op == .raw or op == .narrow) {

@@ -1,0 +1,279 @@
+/// Fixed-point numbers that lie in declared ranges: parameters, members, lanes, what a call gives and what a loop
+/// carries. Where a range rules out the ends of the type a sum tests for none, a root takes as many bits as its number
+/// has, and a quotient by what turns out to be a constant takes products. Each of these is held against the exact
+/// number, by sums and products of 256 bits, at the ends of each range and of the type, and beside a number of which
+/// nothing is known, where the same sum has to stop at the end.
+module RangesOfFixedNumbers
+
+const most: i64 = greatest(i64)
+const far: i256 = 1 << 180
+
+// Whether [q] is the whole number that is nearest to n / d, of two the even one, or the end past which that lies.
+positional fn is_near(n: i256 in -far..=far, d: i256 in -far..=far, q: fixed64) -> bool {
+  if d == 0 { return false }
+  let size = abs(d)
+  let twice = 2 * ((if d < 0 then -n else n) - size * raw(q))
+  if twice > size or (twice == size and raw(q) & 1 != 0) { return raw(q) == most }
+  if twice < -size or (twice == -size and raw(q) & 1 != 0) { return raw(q) == -most }
+  return true
+}
+
+// Whether [q] is nearest to the root of [n], or the end.
+positional fn is_root(n: i256 in 0..=far, q: fixed64) -> bool {
+  if q < 0 { return false }
+  let above = (i256(raw(q)) * 2 + 1) * (i256(raw(q)) * 2 + 1)
+  let below = if q == 0 then -1 else (i256(raw(q)) * 2 - 1) * (i256(raw(q)) * 2 - 1)
+  if n * 4 > above { return raw(q) == most }
+  return n * 4 > below
+}
+
+// ---- Written once, and put into code that knows more of the numbers
+
+positional fn added(a: fixed64, b: fixed64) -> fixed64 { return a + b }
+positional fn less(a: fixed64, b: fixed64) -> fixed64 { return a - b }
+positional fn times(a: fixed64, b: fixed64) -> fixed64 { return a * b }
+positional fn over(a: fixed64, d: fixed64) -> fixed64 { return if d == 0 then 0 else a / d }
+positional fn length_of(v: fixed64x2) -> fixed64 { return sqrt(sum(v * v)) }
+positional fn long_of(v: fixed64x3) -> fixed64 { return sqrt(sum(v * v)) }
+
+positional fn holds_all(a: fixed64, b: fixed64, sum_: fixed64, rest: fixed64, product: fixed64) -> bool {
+  return is_near(i256(raw(a)) + raw(b), 1, sum_)
+      and is_near(i256(raw(a)) - raw(b), 1, rest)
+      and is_near(i256(raw(a)) * raw(b), 65536, product)
+}
+
+// ---- Parameters
+
+positional fn of_short(a: fixed64 in -128..=128, b: fixed64 in 0..=0.75) -> bool {
+  let d = 1 - b
+  return holds_all(a, b, added(a, b), less(a, b), times(a, b))
+      and is_near(i256(raw(a)) << 16, raw(d), over(a, d))
+      and is_near(i256(raw(b)) << 16, raw(d), over(b, d))
+}
+
+positional fn of_long(a: fixed64 in 0..=140737488355327, b: fixed64 in -4000000..=4000000) -> bool {
+  return holds_all(a, b, added(a, b), less(a, b), times(a, b)) and is_near(i256(raw(b)) << 16, 3 * 65536, over(b, 3))
+}
+
+// The first may lie at both ends of the type, the second at none.
+positional fn of_any(a: fixed64, b: fixed64 in -1..=1) -> bool {
+  return holds_all(a, b, added(a, b), less(a, b), times(a, b)) and holds_all(b, a, added(b, a), less(b, a), times(b, a))
+}
+
+positional fn of_lanes(v: fixed64x2 in -64..=64, w: fixed64x2 in -64..=64, z: fixed64) -> bool {
+  let by = v - w
+  let n = i256(raw(by.x)) * raw(by.x) + i256(raw(by.y)) * raw(by.y)
+  let sum_: fixed64x2 = v + w
+  return is_root(n, length_of(by))
+      and is_root(n + i256(raw(z)) * raw(z), long_of((by, z)))
+      and is_near(i256(raw(v.x)) - raw(w.x), 1, by.x)
+      and is_near(i256(raw(v.y)) + raw(w.y), 1, sum_.y)
+      and is_near(i256(raw(v.x)) + raw(z), 1, added(v.x, z))
+}
+
+// ---- By a number that is a constant where it is put in
+
+positional fn by_constants(a: fixed64 in -30000..=30000) -> bool {
+  let n = i256(raw(a)) << 16
+  return is_near(n, 45875, over(a, from_raw(45875)))
+      and is_near(n, -45875, over(a, from_raw(-45875)))
+      and is_near(n, 45876, over(a, from_raw(45876)))
+      and is_near(n, 1, over(a, from_raw(1)))
+      and is_near(n, 3, over(a, from_raw(3)))
+      and is_near(n, -6, over(a, from_raw(-6)))
+      and is_near(n, 65535, over(a, from_raw(65535)))
+      and is_near(n, 65537, over(a, from_raw(65537)))
+      and is_near(n, 7 * 65536, over(a, 7))
+      and is_near(n, -12 * 65536, over(a, -12))
+      and is_near(n, 60 * 65536, over(a, 60))
+      and is_near(n, 3 * 131072, over(a, 6))
+      and is_near(n, 65536 * 131072, over(a, 131072))
+      and is_near(n, 3 * (1i256 << 40), over(a, from_raw(3 << 40)))
+      and is_near(n, most, over(a, from_raw(most)))
+      and is_near(n, -most, over(a, from_raw(-most)))
+}
+
+// The dividend is any number, so that moved up it has more than a word.
+positional fn by_constants_of_any(a: fixed64) -> bool {
+  let n = i256(raw(a)) << 16
+  return is_near(n, 45875, over(a, from_raw(45875)))
+      and is_near(n, -3, over(a, from_raw(-3)))
+      and is_near(n, 60 * 65536, over(a, 60))
+      and is_near(n, 3 * 131072, over(a, 6))
+      and is_near(n, -most, over(a, from_raw(-most)))
+}
+
+// ---- Members, results and what goes round
+
+struct Body {
+  at: fixed64x2 in -256..=256 = (0, 0)
+  v: fixed64x2 in -40..=40 = (0, 0)
+  heat: fixed64 in 0..=1 = 0
+  free: fixed64 = 0
+}
+
+fn moved(b: Body) -> fixed64x2 in -300..=300 { return clamp(b.at + b.v / 60) }
+
+positional fn of_members(all: [Body; 3]) -> bool {
+  var sum_: fixed64 in -400..=400 = 0
+  var whole: i256 in -(1 << 80)..=1 << 80 = 0
+  var stops: fixed64 = 0
+  for b in all {
+    let to = moved(b = b)
+    let by = to - b.at
+    if not is_root(i256(raw(by.x)) * raw(by.x) + i256(raw(by.y)) * raw(by.y), length_of(by)) { return false }
+    if not is_near(i256(raw(b.at.x)) + raw(b.free), 1, added(b.at.x, b.free)) { return false }
+    if not is_near(i256(raw(b.free)) - raw(b.v.y), 1, less(b.free, b.v.y)) { return false }
+    if not is_near(i256(raw(b.v.x)) * raw(b.heat), 65536, times(b.v.x, b.heat)) { return false }
+    let before = raw(stops)
+    stops += b.free
+    if not is_near(i256(before) + raw(b.free), 1, stops) { return false }
+    if whole + raw(b.v.x) >= -400 * 65536 and whole + raw(b.v.x) <= 400 * 65536 {
+      whole += raw(b.v.x)
+      sum_ = clamp(sum_ + b.v.x)
+    }
+  }
+  return raw(sum_) == whole
+}
+
+// ---- What is only so behind a question
+
+// The sum is asked for on both sides of the question, and on one of them it may lie past the end.
+positional fn behind(a: fixed64, b: fixed64) -> bool {
+  let sum_ = added(a, b)
+  if a > 100 or a < -100 or b > 100 or b < -100 { return is_near(i256(raw(a)) + raw(b), 1, sum_) }
+  let near_: fixed64 in -100..=100 = a
+  let other: fixed64 in -100..=100 = b
+  return is_near(i256(raw(a)) + raw(b), 1, added(near_, other)) and added(near_, other) == sum_
+}
+
+// What a function asks of its parameters holds in it, and says nothing of the same numbers in front of the question or
+// on its other side.
+positional fn close(a: fixed64 in -100..=100, b: fixed64 in -100..=100) -> fixed64 { return (a - b) * a + b }
+
+positional fn asked(a: fixed64, b: fixed64) -> bool {
+  let before = less(a, b)
+  if a >= -100 and a <= 100 and b >= -100 and b <= 100 {
+    let near_ = close(a, b)
+    let n = (i256(raw(a)) - raw(b)) * raw(a) + (i256(raw(b)) << 16)
+    return is_near(n, 65536, near_) and is_near(i256(raw(a)) - raw(b), 1, before) and length_of((a, b)) < 142
+  }
+  return is_near(i256(raw(a)) - raw(b), 1, before)
+      and is_near(i256(raw(b)) - raw(a), 1, less(b, a))
+      and is_root(i256(raw(a)) * raw(a) + i256(raw(b)) * raw(b), length_of((a, b)))
+}
+
+// The bits of what one of these holds are something else in another one, and a zero where it is none of them.
+enum Shape { empty wide(fixed64 in 40..=50) thin(fixed64 in 0.25..=0.5) }
+
+fn size(of: Shape, more: fixed64) -> fixed64 {
+  return match of {
+    empty { more - 1 }
+    wide(by) { more - by }
+    thin(by) { more / by }
+  }
+}
+
+positional fn of_shapes(more: fixed64, wide_: fixed64 in 40..=50, thin: fixed64 in 0.25..=0.5) -> bool {
+  let had: Shape = if more > 0 then .thin(thin) else .empty
+  let last = size(of = had, more = more)
+  let is_right = if more > 0 then is_near(i256(raw(more)) << 16, raw(thin), last)
+      else is_near(i256(raw(more)) - 65536, 1, last)
+  return is_right
+      and is_near(i256(raw(more)) - 65536, 1, size(of = .empty, more = more))
+      and is_near(i256(raw(more)) - raw(wide_), 1, size(of = .wide(wide_), more = more))
+      and is_near(i256(raw(more)) << 16, raw(thin), size(of = .thin(thin), more = more))
+}
+
+// The same in a loop, whose first turns know less than the last.
+positional fn in_turns(a: fixed64, steps: [fixed64; 5]) -> bool {
+  var at = a
+  for by in steps {
+    let next = added(at, by)
+    if not is_near(i256(raw(at)) + raw(by), 1, next) { return false }
+    if next > -1000 and next < 1000 {
+      let short: fixed64 in -1000..=1000 = next
+      if not is_near(i256(raw(short)) - raw(by), 1, less(short, by)) { return false }
+    }
+    at = next
+  }
+  return true
+}
+
+property(a: fixed64 in -128..=128, b: fixed64 in 0..=0.75) { of_short(a, b) and by_constants(a) }
+property(a: fixed64 in 0..=140737488355327, b: fixed64 in -4000000..=4000000) { of_long(a, b) }
+property(a: fixed64, b: fixed64 in -1..=1) { of_any(a, b) and by_constants_of_any(a) }
+property(a: fixed64 in -30000..=30000) { by_constants(a) }
+property(v: fixed64x2 in -64..=64, w: fixed64x2 in -64..=64, z: fixed64) { of_lanes(v, w, z) }
+property(a: fixed64, b: fixed64) { behind(a, b) and behind(b, a) and asked(a, b) and by_constants_of_any(a) }
+property(more: fixed64, wide_: fixed64 in 40..=50, thin: fixed64 in 0.25..=0.5) { of_shapes(more, wide_, thin) }
+property(more: i64, x: u32 in 0..=62, shape: Shape) {
+  let by: fixed64 = from_raw(more >> x)
+  of_shapes(by, 40, 0.5) and of_shapes(by, 50, 0.25) and size(of = shape, more = by) == size(of = shape, more = by)
+}
+property(a: i64, b: i64, x: u32 in 0..=62, y: u32 in 0..=62) {
+  let p: fixed64 = from_raw(a >> x)
+  let q: fixed64 = from_raw(b >> y)
+  behind(p, q)
+      and asked(p, q)
+      and asked(q, p)
+      and in_turns(p, [q, p, q, -p, p])
+      and by_constants_of_any(p)
+      and of_any(p, clamp(q))
+}
+property(at: fixed64x2 in -256..=256, v: fixed64x2 in -40..=40, heat: fixed64 in 0..=1, free: fixed64) {
+  of_members([
+    Body(at = at, v = v, heat = heat, free = free),
+    Body(at = -at, v = v, heat = 1 - heat, free = free),
+    Body(at = at, v = -v, heat = heat, free = 1)
+  ])
+}
+
+// The ends of each range, and one step within them.
+example {
+  all(for a: fixed64 in [-128, from_raw(-8388607), from_raw(-1), 0, from_raw(1), from_raw(8388607), 128] {
+    all(for b: fixed64 in [0, from_raw(1), 0.5, from_raw(49151), 0.75] { of_short(a, b) }) and by_constants(a)
+  })
+}
+example {
+  all(for a: fixed64 in [-30000, from_raw(-30000 * 65536 + 1), from_raw(30000 * 65536 - 1), 30000] { by_constants(a) })
+}
+example {
+  all(for a: fixed64 in [-64, from_raw(-64 * 65536 + 1), 0, from_raw(64 * 65536 - 1), 64] {
+    all(for b: fixed64 in [-64, 0, 64] {
+      of_lanes((a, b), (-a, -b), from_raw(most)) and of_lanes((b, a), (a, b), 0) and of_lanes((a, a), (b, b), a)
+    })
+  })
+}
+example {
+  all(for a: fixed64 in [
+    from_raw(-most),
+    from_raw(-most + 1),
+    -1,
+    from_raw(-1),
+    0,
+    from_raw(1),
+    from_raw(most - 1),
+    from_raw(most)
+  ] {
+    of_any(a, -1)
+        and of_any(a, from_raw(-1))
+        and of_any(a, 0)
+        and of_any(a, from_raw(1))
+        and of_any(a, 1)
+        and asked(a, 1)
+        and asked(-1, a)
+        and asked(a, a)
+        and behind(a, a)
+        and behind(a, -a)
+        and behind(a, 100)
+        and behind(a, -100)
+        and by_constants_of_any(a)
+        and in_turns(a, [a, 1, -a, -a, a])
+  })
+}
+example {
+  let end = from_raw(most)
+  let one = Body(at = (256, -256), v = (40, -40), heat = 1, free = end)
+  of_members([one, one, one]) and of_members([Body(at = (-256, 256), v = (-40, 40), free = -end), one, Body()])
+}

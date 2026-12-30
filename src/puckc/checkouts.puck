@@ -1,6 +1,8 @@
 /// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on. It
 /// knows no compiler.
 raw module Checkouts
+import Arenas
+import CommandLine
 import Files
 import Grammar
 import Systems
@@ -8,6 +10,8 @@ import Texts
 import Lists
 import Paths
 import Shell
+import StopWords
+import Supplies
 
 /// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
 /// command runs in, or above the program.
@@ -62,6 +66,44 @@ export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return 1
 }
 
+/// What says that the environment has the variables [names], each in backticks, which nothing reads. It shows no value.
+export positional fn unread_variables_words(room: &Supplies.Supply, names: [u8]) -> [u8] {
+  return room.joined([
+    "puckc: nothing reads ", names,
+    ", which the environment has. Of the names that begin with `PUCK_` these are read: `PUCK_LIVE_*`, ",
+    "`PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH`. Unset what is not one of these. What a command is told it ",
+    "is told by its options, which `puckc help` lists\n"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  unread_variables_words(&room, "`PUCK_NO_SUCH`") == room.joined([
+        "puckc: nothing reads `PUCK_NO_SUCH`, which the environment has. Of the names that begin with `PUCK_` these ",
+        "are read: `PUCK_LIVE_*`, `PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH`. Unset what is ",
+        "not one of these. What a command is told it is told by its options, which `puckc help` lists\n",
+      ])
+}
+
+/// Whether something reads each variable of the environment whose name is Puck's ([CommandLine.reads_variable]).
+/// Returns `false` once it named those that nothing reads.
+export positional fn takes_environment(m: &Shell.Shell) -> bool {
+  var names: [u8] = ""
+  // No system gives a process as many variables as this.
+  for nth: u32 in 0..1048576 {
+    let name = m.variable_named(CommandLine.variable_front, nth)
+    if name == "" { break }
+    if CommandLine.reads_variable(name, Shell.system == "win") { continue }
+    names = m.room.joined([names, if names == "" then "`" else ", `", name, "`"])
+  }
+  if names == "" { return true }
+  Shell.warn(unread_variables_words(&m.room, names))
+  return false
+}
+
 /// Says that the command cannot `read` or `write` the file at [path], as [what] says, and why ([Shell.why]). Returns
 /// the exit code of that.
 export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
@@ -73,7 +115,8 @@ export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
 // Puts the modules of `src/system` that the files of [paths] import behind these, and what those import there: each for
 // [system], so that nobody has to name them. Whoever gives a module of that name, such as a disk made of memory, has
 // his own.
-/// Puts the modules of `src/system` that the files of [paths] import behind these.
+/// Puts the modules of `src/system` that the files of [paths] import behind these, and the one that a linked program
+/// hears its stops by.
 export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths: &Lists.List(Shell.Path)) {
   let root = home(&m)
   let files = stack(Lists.List(Shell.Path))
@@ -101,6 +144,11 @@ export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths
       m.room.push(&files, one)
       m.room.push(&paths, one)
     }
+  }
+  // No program imports this one: the linker calls it in front of `entry` in a program for x86-64. It goes along also
+  // where the program has a module of that name of its own, which the linker then refuses.
+  if let at = first_position(for it in names.used() where it.text == StopWords.hearer) {
+    if let one = there.get(at) { m.room.push(&paths, one) }
   }
 }
 
@@ -171,83 +219,39 @@ export positional fn put_program(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 
   return 0
 }
 
-/// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
-/// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, `--in` with the
-/// folder to work in, `--within` with the one that alone may be written, and `--cache-report`, `--cache-verify` and
-/// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but `check --each` says `--cache-read-only`. Returns
+/// Puts the operands of [asked] behind [to] as paths, from the one numbered [from] on, which counts from 0.
+export positional fn put_operands(
+  m: &Shell.Shell,
+  asked: &CommandLines.Parsed,
+  from: u32,
+  to: &Lists.List(Shell.Path),
+) {
+  for k in from..asked.operands {
+    m.room.push(&to, Shell.Path(text = m.room.copy(CommandLines.operand(&asked, k) else "")))
+  }
+}
+
+/// Has [m] work as the options that every command takes say: `--in` with the folder to work in, `--cores` with a
+/// number, `--cache-at` with a folder, `--within` with the one that alone may be written, `--cache-read-only`, which
+/// nobody but `check --each` says, and `--cache-report`, `--cache-verify`, `--cache-fault` and `--cache-unsettled`
+/// ([Shell.use_cache]). `--memory`, `--guard`, `--hashes` and `--processor` are taken before, by [Shell.open]. Returns
 /// `false` once it said what is wrong with one.
-export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
-  let number = m.variable("PUCK_CORES")
-  if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
-  let cache = m.variable("PUCK_CACHE")
-  if cache != "" and not any(for mode in CommandLine.cache_modes { mode == cache }) {
-    let _ = refuse(first = "PUCK_CACHE takes report, verify or fault, got `", second = cache, third = "`")
-    return false
-  }
-  let memory = m.variable("PUCK_MEMORY")
-  if memory != "" and memory != "0" and memory != "1" {
-    let _ = refuse(first = "PUCK_MEMORY takes 0 or 1, got `", second = memory, third = "`")
-    return false
-  }
-  let guard = m.variable("PUCK_GUARD")
-  if guard != "" and guard != "0" and guard != "1" {
-    let _ = refuse(first = "PUCK_GUARD takes 0 or 1, got `", second = guard, third = "`")
-    return false
-  }
-  let processor = m.variable("PUCK_PROCESSOR")
-  if processor != "" and processor != "least" {
-    let _ = refuse(first = "PUCK_PROCESSOR takes least, got `", second = processor, third = "`")
-    return false
-  }
-  let hashes = m.variable("PUCK_HASHES")
-  if hashes != "" and Texts.parse_u64(text = hashes) == none {
-    let _ = refuse(first = "PUCK_HASHES takes a whole number, got `", second = hashes, third = "`")
-    return false
-  }
-  var folder = m.variable("PUCK_CACHE_AT")
-  var within: [u8] = ""
-  var at: u64 = 1
-  while at < length(all) bound CommandLine.most_words {
-    let one = all[at]
-    // What stands behind this is for a program that the command starts.
-    if one.text == "--" {
-      m.room.push_all(&rest, all[at..])
-      break
-    }
-    at += 1
-    if one.text == CommandLine.opt_cache_read_only.word {
-      m.only_reads_cache = true
-      continue
-    }
-    if one.text == CommandLine.opt_cache_report.word
-        or one.text == CommandLine.opt_cache_verify.word
-        or one.text == CommandLine.opt_cache_fault.word {
-      m.use_cache(one.text[length("--cache-")..] else "")
-      continue
-    }
-    if not any(for option in CommandLine.common { option.word == one.text and option.value != "" }) {
-      m.room.push(&rest, one)
-      continue
-    }
-    let next = (all[at] else Shell.Path()).text
-    at += 1
-    if one.text == CommandLine.opt_in.word {
-      if m.work_in(next) { continue }
-      let _ = refuse(first = "`--in` needs a directory, and there is no `", second = next, third = "`")
+export positional fn take_settings(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool {
+  if CommandLines.given(&typed, CommandLine.opt_cache_read_only) { m.only_reads_cache = true }
+  if CommandLines.given(&typed, CommandLine.opt_cache_report) { m.use_cache("report") }
+  if CommandLines.given(&typed, CommandLine.opt_cache_verify) { m.use_cache("verify") }
+  if CommandLines.given(&typed, CommandLine.opt_cache_fault) { m.use_cache("fault") }
+  if CommandLines.given(&typed, CommandLine.opt_cache_unsettled) { m.use_cache("unsettled") }
+  if let cores = CommandLines.value(&typed, CommandLine.opt_cores) { let _ = m.hold(cores) }
+  // The other folders are named from the one that this changes to.
+  if let folder = CommandLines.value(&typed, CommandLine.opt_in) {
+    if not m.work_in(folder) {
+      let _ = refuse(first = "`--in` needs a directory, and there is no `", second = folder, third = "`")
       return false
     }
-    if one.text == CommandLine.opt_cores.word {
-      if not m.hold(next) { return is_no_number("--cores", next) }
-      continue
-    }
-    if next == "" {
-      let _ = refuse(first = "`", second = one.text, third = "` needs a directory")
-      return false
-    }
-    if one.text == CommandLine.opt_within.word { within = next } else { folder = next }
   }
-  if within != "" { m.within = m.whole(within) }
-  if folder != "" {
+  if let within = CommandLines.value(&typed, CommandLine.opt_within) { m.within = m.whole(within) }
+  if let folder = CommandLines.value(&typed, CommandLine.opt_cache_at) {
     m.shared = m.whole(folder)
     if length(m.shared) > Shell.longest {
       let _ = refuse(first = "the `--cache-at` path is too long", second = "", third = "")
@@ -255,17 +259,6 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
     }
   }
   return true
-}
-
-positional fn is_no_number(name: [u8], number: [u8]) -> bool {
-  let low = Texts.decimal(CommandLine.opt_cores.low, stack([u8; Texts.longest_number]))
-  let high = Texts.decimal(CommandLine.opt_cores.high, stack([u8; Texts.longest_number]))
-  for text in stack([
-    "puckc: `", name, "` takes a number of cores from ", low, " to ", high, ", not `", number, "`\n"
-  ]) {
-    Shell.warn(text)
-  }
-  return false
 }
 
 /// Whether [text] has the module [name].

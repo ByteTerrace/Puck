@@ -22,6 +22,7 @@ export positional fn begin(c: &Writing.Writer, at: u32, f: Modules.Function) {
   c.is_expression = false
   c.function = at
   c.untils.clear()
+  c.walks.clear()
   c.makings.clear()
   c.homes.clear()
   c.named.clear()
@@ -67,6 +68,7 @@ export positional fn keep(c: &Writing.Writer, at: u32) {
   let d = &c.draft
   Writing.asks_ways(&c)
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
+  d.resolve()
   let to = &c.s.m.core
   let code = Core.Code(
     steps = c.s.code.put_all(&to.steps, d.steps.used()),

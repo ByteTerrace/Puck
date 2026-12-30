@@ -8,6 +8,7 @@
 /// brings its greatest number to ten digits, and a cost is said for so many of its cause that it has some digits
 /// itself.
 module Fitting
+import CommandLines
 import Arenas
 import Checkouts
 import Columns
@@ -16,11 +17,11 @@ import Decimals
 import Excerpts
 import Fits
 import Lists
-import Names
+import IdMaps
+import Interners
 import Shell
 import Supplies
 import Texts
-import Usage
 import Views
 
 // The columns of a question: what is to be explained, and behind it the causes.
@@ -41,15 +42,21 @@ const cost_places: i32 = 4
 // The digits of the greatest whole in the list of what is left.
 const digits_left: i32 = 5
 
+// In the table of the places of the columns, one that the first line does not name. Its cell in each row is [each_row].
+const no_place: u32 = greatest(u32)
+
 struct Cell { text: [u8] = "" of: Decimals.Decimal = Decimals.Decimal() }
+
+// A row of the table, by its name.
+struct Named { name: Interners.Name? }
 
 struct Work {
   // The columns that are asked for, and the one that names a row, or "" where nobody says one.
   columns: Lists.List([u8])
   name: [u8]
-  names: Names.Names
-  // By row the number of its name, and the cells of all rows one behind the other: as many for each as there are columns.
-  rows: Lists.List(u32)
+  names: Interners.Interner
+  // The rows, and the cells of all rows one behind the other: as many for each as there are columns.
+  rows: Lists.List(Named)
   cells: Lists.List(Cell)
   // A number of a column is so many times ten to this power.
   shifts: [i32 in least_size - digits_kept..=most_size - digits_kept; most_columns]
@@ -59,35 +66,16 @@ struct Work {
 }
 
 /// Does `measure --fit` with the words behind `measure`. Returns the exit code.
-export positional fn fit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn fit(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let w = stack(Work)
   let files = stack(Lists.List([u8]))
+  for k in 0..typed.operands { m.room.push(&files, m.room.copy(CommandLines.operand(&typed, k) else "")) }
+  // The declaration asks `--of` and `--by` of every `--fit`.
+  let whole = CommandLines.value(&typed, CommandLine.opt_of) else ""
+  if let name = CommandLines.value(&typed, CommandLine.opt_name) { w.name = name }
   let causes = stack(Lists.List([u8]))
-  var whole: [u8] = ""
-  var at: u64 = 0
-  while at < length(words) bound 4096 {
-    let one = words[at].text
-    at += 1
-    if one == CommandLine.opt_fit.word { continue }
-    if one == CommandLine.opt_of.word or one == CommandLine.opt_by.word or one == CommandLine.opt_name.word {
-      let next = (words[at] else Shell.Path()).text
-      at += 1
-      if next == "" { return Usage.unknown(command = "measure", option = one) }
-      if one == CommandLine.opt_of.word {
-        whole = next
-      } else if one == CommandLine.opt_name.word {
-        w.name = next
-      } else {
-        let r = stack(Texts.Cursor(rest = next))
-        while r.rest != "" bound Views.most { m.room.push(&causes, r.read_part(',')) }
-      }
-    } else if (one[0..2] else "") == "--" {
-      return Usage.unknown(command = "measure", option = one)
-    } else {
-      m.room.push(&files, one)
-    }
-  }
-  if files.count == 0 or whole == "" or causes.count == 0 { return Usage.tell("measure") }
+  let r = stack(Texts.Cursor(rest = CommandLines.value(&typed, CommandLine.opt_by) else ""))
+  while r.rest != "" bound Views.most { m.room.push(&causes, r.read_part(',')) }
   let wrong = w.ask(&m.room, whole, causes.used())
   if wrong != "" { return Checkouts.refuse(first = wrong, second = "", third = "") }
   for path in files.used() {
@@ -135,7 +123,7 @@ positional fn place_of(head: [u8], name: [u8]) -> u32? {
   let r = stack(Texts.Cursor(rest = head))
   while r.rest != "" bound Views.most {
     if Texts.trimmed(r.read_part('\t')) == name { return nth }
-    sat(nth += 1)
+    nth += 1
   }
   return none
 }
@@ -150,12 +138,15 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
   let places = stack([u32; most_columns])
   for k in 0..w.columns.count {
     let name = w.columns.get(k) else { break }
-    let place = place_of(head, name) else Names.nowhere
-    if place == Names.nowhere and (k == 0 or name != each_row) { return no_column(&room, name, head) }
+    let place = place_of(head, name) else no_place
+    if place == no_place and (k == 0 or name != each_row) { return no_column(&room, name, head) }
     places[k] = place else { break }
   }
-  let name_at = place_of(head, w.name) else Names.nowhere
-  if w.name != "" and name_at == Names.nowhere { return no_column(&room, w.name, head) }
+  var name_at: u32 = 0
+  if w.name != "" {
+    let found = place_of(head, w.name) else { return no_column(&room, w.name, head) }
+    name_at = found
+  }
   var number: u32 = 1
   while r.rest != "" bound Views.most {
     let line = next_line(&r)
@@ -168,7 +159,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
     var is_missing = false
     for k in 0..w.columns.count {
       let place = places[k] else { break }
-      let cell = if place == Names.nowhere then each_row else Texts.trimmed(Texts.nth_part(line, '\t', place))
+      let cell = if place == no_place then each_row else Texts.trimmed(Texts.nth_part(line, '\t', place))
       if cell == "" or cell == "-" {
         is_missing = true
         continue
@@ -187,12 +178,11 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
     // Without a column for names each row is by itself, and its line says which it is.
     let name = if w.name == "" then room.joined(["row ", room.decimal(w.rows.count + 1)])
         else Texts.trimmed(Texts.nth_part(line, '\t', name_at))
-    let own = w.names.number(name, &room.from)
-    if own == Names.nowhere {
+    let own = w.names.intern(name, &room.from) else {
       room.mark_short()
       return ""
     }
-    room.push(&w.rows, own)
+    room.push(&w.rows, Named(name = own))
     room.push_all(&w.cells, row[0..w.columns.count] else [])
   }
   return ""
@@ -222,7 +212,7 @@ positional fn size_of(of: Decimals.Decimal) -> i32 {
 
 // The rows as [Fits] takes them. Those with the same name are one row with the mean of each column, since what moves
 // one of them moves the others too: as rows of their own they would make a cost look surer than it is.
-struct Rows { names: [u32] parts: [fixed64] wholes: [fixed64] each: u32 in 0..=Fits.most_parts }
+struct Rows { names: [[u8]] parts: [fixed64] wholes: [fixed64] each: u32 in 0..=Fits.most_parts }
 
 // The number of the [row] in the column [k].
 positional fn cell_of(w: &Work, row: u32, k: u32) -> Cell {
@@ -249,31 +239,46 @@ positional fn scale(w: &Work, room: &Supplies.Supply) -> [u8] {
 
 positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
   let each: u32 in 0..=Fits.most_parts = clamp(i64(w.columns.count) - 1)
-  let sums: &[i64] = room.zeros(u64(w.names.texts.count) * most_columns)
-  let runs: &[u32] = room.zeros(w.names.texts.count)
+  let sums: &[i64] = room.zeros(u64(w.names.count()) * most_columns)
+  let runs: &[u32] = room.zeros(w.names.count())
+  // Where each name stands in the two.
+  let named = w.names.ids()
+  let positions = stack(IdMaps.IdMap(Interners.Name, u32))
+  if let last = w.names.newest() {
+    let _ = room.grow((from) { positions.cover(last = last, from = &from) })
+  }
+  for at in 0..named.count {
+    let name = named.get(at) else { break }
+    let _ = positions.set(id = name, item = at)
+  }
   for row in 0..w.rows.count {
-    let name = w.rows.get(row) else { break }
+    let entry = w.rows.get(row) else { break }
+    let name = entry.name else { continue }
+    let position = positions.get(name) else { continue }
     for k in 0..=each {
       let one = cell_of(&w, row, k)
       var of = one.of
       of.power = sat(of.power - w.shifts[k])
       let own = Decimals.fixed64_of(one.text, of) else 0
-      let at = u64(name) * most_columns + k
+      let at = u64(position) * most_columns + k
       sums[at] = sat(sums[at] + raw(own)) else { break }
     }
-    runs[name] = sat(runs[name] + 1) else { break }
+    runs[position] = sat(runs[position] + 1) else { break }
   }
-  let names = stack(Lists.List(u32))
+  let names = stack(Lists.List([u8]))
   let parts = stack(Lists.List(fixed64))
   let wholes = stack(Lists.List(fixed64))
-  for name in 0..length(runs) {
-    let own = sums[name * most_columns..][0..most_columns] else { break }
-    let by = max(runs[name], 1)
+  for position in 0..length(runs) {
+    let own = sums[position * most_columns..][0..most_columns] else { break }
+    let by = max(runs[position], 1)
     if own[0] / by <= 0 {
       sat(w.below += 1)
       continue
     }
-    room.push(&names, wrap(u32(name)))
+    // `runs` has a place for each name, or none at all.
+    let name = named.get(wrap(u32(position))) else { break }
+    let text = w.names.text(name) else { break }
+    room.push(&names, text)
     room.push(&wholes, from_raw(own[0] / by))
     for k in 1..=each { room.push(&parts, from_raw(own[k] / by)) }
   }
@@ -313,7 +318,7 @@ positional fn text_of(p: &Excerpts.Page, x: i64, by: i32, places: i32) -> [u8] {
   return p.room.copy(Texts.decimal_steps(steps, behind, stack([u8; Texts.longest_number])))
 }
 
-struct Left { row: u32 = 0 whole: i64 = 0 fits: i64 = 0 off: i64 = 0 }
+struct Left { row: [u8] = "" whole: i64 = 0 fits: i64 = 0 off: i64 = 0 }
 
 // Says on [p] what each cause costs. Returns "", or why nobody can say it.
 positional fn answer(w: &Work, p: &Excerpts.Page) -> [u8] {
@@ -411,7 +416,7 @@ positional fn say_apart(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fi
       p.write("` with `")
       p.write(column(&w, b + 1))
       p.write("`")
-      sat(told += 1)
+      told += 1
     }
   }
   p.write(if told == 0 then " one follows from several others.\n" else ".\n")
@@ -426,7 +431,8 @@ positional fn say_left(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fit
       fits += i128(raw(rows.parts[k * rows.each + j] else 0)) * raw(found.costs[j]) else { break }
     }
     let own: i64 = sat(i64(fits >> 16))
-    all[k] = Left(row = rows.names[k] else 0, whole = whole, fits = own, off = off_by(own, whole))
+    // The lists of [rows] are pushed together, so a row lacks its name only once memory is out, which the supply says.
+    all[k] = Left(row = rows.names[k] else "", whole = whole, fits = own, off = off_by(own, whole))
   }
   p.room.sort(items = &all, less = (a, b) { a.off > b.off })
   p.write("The row in the middle is ")
@@ -439,7 +445,7 @@ positional fn say_left(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fit
   p.write("\n")
   let places = digits_left - (w.shifts[0] + digits_kept)
   for one in all[0..min(length(all), most_told)] {
-    Columns.put(&p.room, &p.text, w.names.text(one.row), 62)
+    Columns.put(&p.room, &p.text, one.row, 62)
     cell(&p, text_of(&p, one.whole, w.shifts[0], places), 16)
     cell(&p, text_of(&p, one.fits, w.shifts[0], places), 16)
     cell(&p, p.room.copy(Texts.decimal_steps(one.off, 1, stack([u8; Texts.longest_number]))), 9)

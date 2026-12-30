@@ -10,6 +10,7 @@ import Edges
 import Lists
 import Modules
 import Pages
+import Purposes
 import RuleDomains
 import RuleProofs
 import Rules
@@ -68,6 +69,8 @@ positional fn settled(
     Sourcing.complain(&p, "puckc", no_memory)
     return 0
   }
+  desk.count_as(u32(Purposes.Purpose.lines))
+  kept.count_as(u32(Purposes.Purpose.lines))
   // Lent to all threads, which read it only.
   let lemmas = stack(RuleProofs.Lemmas)
   RuleProofs.begin(&lemmas, &desk)
@@ -105,7 +108,7 @@ positional fn settled(
       break
     }
     if RuleDomains.verdict(&one.domain) == .whole {
-      sat(proved += 1)
+      proved += 1
       continue
     }
     let told = stack(Lists.List(u8))
@@ -126,7 +129,9 @@ fn work_on(given: ptr) -> u32 {
   one.is_short = true
   let desk = stack(Arenas.Arena)
   if not desk.open(by = &by, first = desk_bytes) { return 1 }
+  desk.count_as(u32(Purposes.Purpose.lines))
   if one.own.open(by = &by, first = 1 << 16) {
+    one.own.count_as(u32(Purposes.Purpose.lines))
     one.keeps.open(&one.own.source)
     one.is_short = not RuleDomains.ask(one.terms.used(), &lemmas, &desk, &one.keeps, &one.domain)
   }

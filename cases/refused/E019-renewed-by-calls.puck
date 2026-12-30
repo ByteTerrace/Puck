@@ -7,7 +7,7 @@ struct Pair { x: [u8] y: [u8] }
 struct Desk { a: Arenas.Arena b: Arenas.Arena p: Pair q: Pair t: [u8] w: &[u64] }
 
 fn took(of: &Arenas.Arena, n: u8) -> [u8] {
-  let own = room([u8; 4], &of.source) else { return "" }
+  let own = alloc([u8; 4], &of.source) else { return "" }
   own[0] = n
   return own
 }
@@ -82,14 +82,14 @@ export fn by_choice(d: &Desk, c: bool) -> u8 {
 }
 
 // A block that moved into room of another source on one way, and is where it was on the other one.
-fn grown(d: &Desk, c: bool) { if c { d.w = room([u64; 8], &d.b.source, d.w) else [] } }
+fn grown(d: &Desk, c: bool) { if c { d.w = resize([u64; 8], &d.b.source, d.w) else [] } }
 fn over(d: &Desk, c: bool) {
   grown(d = &d, c = c)
   d.a.reset(0)
 }
 
 export fn moved_or_not(d: &Desk, c: bool) -> u64 {
-  d.w = room([u64; 2], &d.a.source, d.w) else []
+  d.w = resize([u64; 2], &d.a.source, d.w) else []
   over(d = &d, c = c)
   return d.w[0] else 0  // says E019 "memory released by `over(d = &d, c = c)`"
 }

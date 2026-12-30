@@ -1,0 +1,40 @@
+// A function puts what one run of its block gave into a member and gives the memory back. The next run finds that there.
+module GivenAndPutForTheNext
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn put_and_freed(a: &Arenas.Arena, d: &Desk, do: fn() -> [u32]) {
+  let v = do()
+  d.taken = v
+  a.reset(0)
+  let _ = do()
+}
+fn read_in_the_next(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var sum: u32 = 0
+  put_and_freed(a = &a, d = &d, do = () {
+    sum = d.taken[0] else 0  // says E019
+    some(a = &a)
+  })
+  return sum
+}
+
+// In turns, and emptied at the end, so that only a run can find it.
+fn in_turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn() -> [u32]) {
+  for _ in 0..n {
+    let v = do()
+    a.reset(0)
+    d.taken = v
+  }
+  d.taken = []
+}
+fn read_in_the_next_turn(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var sum: u32 = 0
+  in_turns(a = &a, d = &d, n = 3, do = () {
+    sum = d.taken[0] else 0  // says E019
+    some(a = &a)
+  })
+  return sum
+}

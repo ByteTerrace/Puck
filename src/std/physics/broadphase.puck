@@ -8,7 +8,7 @@
 ///
 ///     let grid = stack(BroadPhase.Grid)
 ///     grid = BroadPhase.Grid(balls = balls, sweep = &own.sweep, cells = &own.cells, members = &own.members)
-///     if not grid.build(least = 1, again = built, room = room, room_ids = room_ids) { return }
+///     if not grid.build(least = 1, again = built, scratch = room, scratch_ids = room_ids) { return }
 ///     let found = grid.pairs(budget = 32, out = met) else { return }
 ///
 /// Nothing here asks for memory ahead of its use. A prefetch pays for tables of 1 MiB and more that are read in no
@@ -57,7 +57,7 @@ export struct BoundingSphere {
 }
 
 /// The spheres in sweep order and by cells, as [build] puts them. Its owner gives the room of the three writable views.
-export struct Grid {
+export struct Grid without == {
   /// The indexed spheres.
   balls: [BoundingSphere]
   /// Sweep keys: minimum x in the high bits and the slot in the low 24.
@@ -194,11 +194,11 @@ fn begin_of(table: [u32], cells: [u64], key: u64) -> u64? {
 ///
 /// Cells are at least [least] meters wide (clamped below by twice the largest radius and 2^-10 m). When [again] is
 /// `true`, initial order comes from [grid.sweep] so sorting can take the nearly sorted fast path when motion is small;
-/// otherwise slot order is used. [room] and [room_ids] provide sorting scratch space and must match [Grid.balls] in
-/// length when there are more than 24 spheres. Returns `false` if there are more than 2^24 spheres, a view is too
+/// otherwise slot order is used. [scratch] and [scratch_ids] provide sorting scratch space and must match [Grid.balls]
+/// in length when there are more than 24 spheres. Returns `false` if there are more than 2^24 spheres, a view is too
 /// short, or [again] is `true` and [grid.sweep] does not hold each slot once; the views may be partially modified on
 /// failure.
-export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u64], room_ids: &[u32]) -> bool {
+export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, scratch: &[u64], scratch_ids: &[u32]) -> bool {
   let balls = grid.balls
   let n = length(balls)
   if n > most_balls { return false }
@@ -207,8 +207,8 @@ export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u
   let members = &grid.members[0..n] else { return false }
   let local: &[u64] = stack([u64; small])
   let local_ids: &[u32] = stack([u32; small])
-  let spare = if n <= small then local else room
-  let spare_ids = if n <= small then local_ids else room_ids
+  let spare = if n <= small then local else scratch
+  let spare_ids = if n <= small then local_ids else scratch_ids
   if n > length(spare) or n > length(spare_ids) { return false }
   let largest = max(for b in balls { raw(b.radius) }) else 0
   let most = clamp(largest, 0, reach_raw)
@@ -219,7 +219,7 @@ export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u
     let b = balls[slot] else { return false }
     sweep[k] = (b.least_x() << slot_bits) | slot
   }
-  Sorts.sort(items = sweep, room = spare)
+  Sorts.sort(items = sweep, scratch = spare)
   // An order from before may name a slot twice. Its two keys are equal, so they are neighbors now.
   if again {
     for k in 1..n { if sweep[k] == sweep[k - 1] { return false } }
@@ -229,7 +229,7 @@ export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u
     cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width))
     members[k] = k
   }
-  Sorts.sort_by_key(keys = cells, ids = members, room = spare, room_ids = spare_ids)
+  Sorts.sort_pairs(keys = cells, ids = members, scratch = spare, scratch_ids = spare_ids)
   let table = grid.table
   let places = enter(table = table, cells = cells)
   grid = Grid(
@@ -254,8 +254,8 @@ workload(seed: u32) {
   let all = stack(Room)
   let grid = stack(Grid)
   all.lend(&grid, balls[0..32])
-  grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids)
-  grid.build(least = 0, again = true, room = all.room, room_ids = all.room_ids)
+  grid.build(least = 0, again = false, scratch = all.room, scratch_ids = all.room_ids)
+  grid.build(least = 0, again = true, scratch = all.room, scratch_ids = all.room_ids)
 }
 
 /// Writes the pairs of spheres whose bounding boxes overlap or touch to [out] in sweep order, up to [budget] pairs per
@@ -351,7 +351,7 @@ workload(seed: u32) {
   let grid = stack(Grid)
   all.lend(&grid, balls[0..32])
   let out = stack([Pair; tried_pairs])
-  if not grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids) { return }
+  if not grid.build(least = 0, again = false, scratch = all.room, scratch_ids = all.room_ids) { return }
   grid.pairs(budget = 32, out = out)
 }
 
@@ -454,8 +454,8 @@ property(
     members = &other.members,
     table = table,
   ))
-  if not searched.build(least = 0, again = false, room = plain.room, room_ids = plain.room_ids) { return false }
-  if not found.build(least = 0, again = false, room = other.room, room_ids = other.room_ids) { return false }
+  if not searched.build(least = 0, again = false, scratch = plain.room, scratch_ids = plain.room_ids) { return false }
+  if not found.build(least = 0, again = false, scratch = other.room, scratch_ids = other.room_ids) { return false }
   (found.places != 0) == (count != 0) and searched.places == 0
   let a = stack([Pair; tried_pairs])
   let b = stack([Pair; tried_pairs])
@@ -489,7 +489,7 @@ example {
   let grid = stack(Grid)
   all.lend(&grid, balls)
   let out = stack([Pair; 8])
-  grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids)
+  grid.build(least = 0, again = false, scratch = all.room, scratch_ids = all.room_ids)
   // Cell width equals twice the largest radius; spheres 0 and 3 tie on minimum x, so slot index breaks the tie.
   grid.width == 131072 and grid.most == 65536 and grid.count == 4
   (sweep[0] & slot_mask) == 0 and (sweep[1] & slot_mask) == 3 and (sweep[2] & slot_mask) == 1
@@ -515,7 +515,7 @@ example {
   met[0] == 1
   // Rebuilding with a duplicate slot in `sweep` fails.
   sweep[1] = sweep[0]
-  not grid.build(least = 0, again = true, room = all.room, room_ids = all.room_ids)
+  not grid.build(least = 0, again = true, scratch = all.room, scratch_ids = all.room_ids)
 }
 
 example {
@@ -527,7 +527,7 @@ example {
   let all = stack(Room)
   let grid = stack(Grid)
   all.lend(&grid, balls)
-  grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids)
+  grid.build(least = 0, again = false, scratch = all.room, scratch_ids = all.room_ids)
   let out = stack([Pair; 2])
   let found = grid.pairs(budget = 1, out = out) else { return false }
   found.count == 1 and out[0] == Pair(first = 0, second = 1)
@@ -577,7 +577,7 @@ fn agrees(
   let all = stack(Room)
   let grid = stack(Grid)
   all.lend(&grid, crowd)
-  if not grid.build(least = least, again = false, room = all.room, room_ids = all.room_ids) { return false }
+  if not grid.build(least = least, again = false, scratch = all.room, scratch_ids = all.room_ids) { return false }
   let most = max(for b in crowd { raw(b.radius) }) else 0
   if grid.count != count or grid.most != most or grid.width != max(finest, raw(least), 2 * most) { return false }
   // The spheres in sweep order, and that each slot is there once, ordered by minimum x then slot.
@@ -647,7 +647,7 @@ fn agrees(
   let second = stack(Grid)
   other.lend(&second, crowd)
   for k in 0..count { other.sweep[k] = all.sweep[count - 1 - k] }
-  return second.build(least = least, again = true, room = other.room, room_ids = other.room_ids)
+  return second.build(least = least, again = true, scratch = other.room, scratch_ids = other.room_ids)
       and second.width == grid.width
       and second.count == count
       and other.sweep[0..count] == all.sweep[0..count]

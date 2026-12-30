@@ -18,7 +18,7 @@ module Wides6
 // says N001
 fn f(a: u64x4) -> u64x4 { return leading_zeros(a) }
 module Wides7
-// says R001
+// says T034 "This operation cannot run on four `u64` lanes at once"
 fn f(a: u64x4) -> u64x4 { return -a }
 module Wides8
 // says T034

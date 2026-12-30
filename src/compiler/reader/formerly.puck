@@ -11,8 +11,8 @@ import Writing
 
 const nowhere: u32 = greatest(u32)
 
-/// Checks all structs, states, enums and sets of flags of the module, once its scripts are placed, since a script has
-/// a field in what it belongs to.
+/// Checks all structs, states, enums and sets of flags of the module, once its scripts are placed, since a script has a
+/// field in what it belongs to.
 export positional fn all(c: &Writing.Writer) {
   for one in c.s.m.declared.used() {
     match one.sort {
@@ -20,6 +20,7 @@ export positional fn all(c: &Writing.Writer) {
       state { declaration(&c, one.node, .Field, 0, true) }
       choice { declaration(&c, one.node, .EnumValue, 0, false) }
       flags { declaration(&c, one.node, .EnumValue, 0, false) }
+      id { }
     }
   }
 }
@@ -81,6 +82,12 @@ positional fn note(c: &Writing.Writer, all: &Lists.List(u32), name: [u8], node: 
         name,
         "",
       )
+      // Where it is the only one that the clause names, the clause goes with it.
+      let lineage = c.s.tree.parent(node)
+      if c.s.kind(lineage) == .Lineage and c.s.count(lineage) == 1 {
+        let from = c.s.tree.tokens.gap(c.s.tree.node(lineage).first)
+        c.s.book.more(from, c.s.tree.span(lineage).end, "\nplaceholder: ")
+      }
     }
   }
   c.s.work.push(&all, run)

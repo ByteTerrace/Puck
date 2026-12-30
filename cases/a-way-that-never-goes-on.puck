@@ -1,0 +1,52 @@
+// What stands behind a construct is written for one of its ways where that is little, and the values of that way can
+// have more proved of them than the proof knows of all ways together. A claim on the side that is then never taken is
+// not true of it. That is no fault of the program, whichever construct made the ways.
+// puckc check --passes
+
+module For
+fn f(a: u32 in 0..=9, b: u32, s: u8) -> u32 {
+  var v = s
+  for i in 0..2u32 {
+    if a > 20 {
+    } else {
+      if a == 6 { if b == 6 { v = v >> 2 } else { break } }
+    }
+    if v != 124 { return 1 }
+  }
+  return a
+}
+example { f(a = 1, b = 2, s = 2) == 1 }
+example { f(a = 1, b = 2, s = 124) == 1 }
+example { f(a = 6, b = 6, s = 124) == 1 }
+example { f(a = 6, b = 2, s = 124) == 6 }
+
+module While
+fn f(a: u32 in 0..=9, b: u32, s: u8) -> u32 {
+  var v = s
+  var n: u32 = 0
+  while n < 2 bound 2 else { return 99 } {
+    n += 1
+    if a > 20 {
+    } else {
+      if a == 6 { if b == 6 { v = v >> 2 } else { break } }
+    }
+    if v != 124 { return 1 }
+  }
+  return a
+}
+example { f(a = 1, b = 2, s = 124) == 1 }
+example { f(a = 6, b = 6, s = 124) == 1 }
+example { f(a = 6, b = 2, s = 124) == 6 }
+
+module If
+fn f(a: u32 in 0..=9, b: u32, s: u8) -> u32 {
+  var v = s
+  if v != 124 { return 1 }
+  if a == 6 { if b == 6 { v = v >> 2 } else { return 2 } }
+  if v != 124 { return 3 }
+  return a
+}
+example { f(a = 1, b = 2, s = 2) == 1 }
+example { f(a = 1, b = 2, s = 124) == 1 }
+example { f(a = 6, b = 6, s = 124) == 3 }
+example { f(a = 6, b = 2, s = 124) == 2 }

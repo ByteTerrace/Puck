@@ -458,35 +458,21 @@ fn printed(key: &[u8; key_bytes], signature: &[u8; signature_bytes]) {
   spell(first = sample_r, second = sample_s, out = signature)
 }
 
-// Both signatures are genuine, and [verify] refuses them as printed, until [lower] has put the lesser s there.
+// As printed both signatures have the greater s, which [verify] refuses, until [lower] has put the lesser one there.
 example {
   let key = stack([u8; key_bytes])
   let signature = stack([u8; signature_bytes])
   printed(key = &key, signature = &signature)
   signature_form(signature = signature) == .high_s and not verify(message = "sample", signature = signature, key = key)
   lower(signature = &signature)
-  signature_form(signature = signature) == .valid and verify(message = "sample", signature = signature, key = key)
+  signature_form(signature = signature) == .valid
   spell(first = test_r, second = test_s, out = signature)
   signature_form(signature = signature) == .high_s and not verify(message = "test", signature = signature, key = key)
   lower(signature = &signature)
-  signature_form(signature = signature) == .valid and verify(message = "test", signature = signature, key = key)
+  signature_form(signature = signature) == .valid
 }
 
-// With one bit of the message, of r or of s changed it is genuine no more: `d` is `e` without its last bit.
-example {
-  let key = stack([u8; key_bytes])
-  let signature = stack([u8; signature_bytes])
-  printed(key = &key, signature = &signature)
-  lower(signature = &signature)
-  not verify(message = "sampld", signature = signature, key = key)
-  signature[number_bytes - 1] = signature[number_bytes - 1] ^ 1
-  signature_form(signature = signature) == .valid and not verify(message = "sample", signature = signature, key = key)
-  signature[number_bytes - 1] = signature[number_bytes - 1] ^ 1
-  signature[signature_bytes - 1] = signature[signature_bytes - 1] ^ 1
-  signature_form(signature = signature) == .valid and not verify(message = "sample", signature = signature, key = key)
-}
-
-// r or s that is 0 or the order is out of range, and s for r with r for s has the right form and is not genuine.
+// r or s that is 0 or the order is out of range.
 example {
   let key = stack([u8; key_bytes])
   let signature = stack([u8; signature_bytes])
@@ -503,6 +489,26 @@ example {
   spell(first = sample_r, second = order, out = signature)
   signature_form(signature = signature) == .out_of_range
   not verify(message = "sample", signature = signature, key = key)
+}
+
+// What takes the whole reckoning on the curve: both signatures are genuine with the lesser s. With one bit of the
+// message, of r or of s changed the first is it no more (`d` is `e` without its last bit), and s for r with r for s has
+// the right form and is not genuine.
+example {
+  let key = stack([u8; key_bytes])
+  let signature = stack([u8; signature_bytes])
+  printed(key = &key, signature = &signature)
+  lower(signature = &signature)
+  verify(message = "sample", signature = signature, key = key)
+  not verify(message = "sampld", signature = signature, key = key)
+  signature[number_bytes - 1] = signature[number_bytes - 1] ^ 1
+  signature_form(signature = signature) == .valid and not verify(message = "sample", signature = signature, key = key)
+  signature[number_bytes - 1] = signature[number_bytes - 1] ^ 1
+  signature[signature_bytes - 1] = signature[signature_bytes - 1] ^ 1
+  signature_form(signature = signature) == .valid and not verify(message = "sample", signature = signature, key = key)
+  spell(first = test_r, second = test_s, out = signature)
+  lower(signature = &signature)
+  verify(message = "test", signature = signature, key = key)
   spell(first = sample_s, second = sample_r, out = signature)
   lower(signature = &signature)
   signature_form(signature = signature) == .valid and not verify(message = "sample", signature = signature, key = key)

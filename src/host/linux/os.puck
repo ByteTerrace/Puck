@@ -8,6 +8,7 @@ import Faults
 import Gates
 import Integers
 import Pages
+import StopWords
 import Texts
 
 // The numbers of Linux and of glibc, by the names that their headers give them.
@@ -146,6 +147,7 @@ const ru_nivcsw_at = 136
 const perf_event_attr_bytes = 64                 // PERF_ATTR_SIZE_VER0
 const perf_attr_size_at = 4
 const perf_attr_config_at = 8
+const perf_attr_read_format_at = 32
 const perf_attr_flags_at = 40
 const perf_page_index_at = 12
 const perf_page_capabilities_at = 40
@@ -155,6 +157,15 @@ const cap_user_rdpmc = 4
 const perf_pinned = 4
 const perf_exclude_kernel = 0x20
 const perf_exclude_hv = 0x40
+// It counts nothing until a program begins in the thread, and goes on in all that this one starts.
+const perf_disabled = 1
+const perf_inherit = 2
+const perf_enable_on_exec = 0x1000
+const perf_type_hardware = 0
+const perf_count_instructions = 1
+// A read gives behind the count for how long the event was to count, and for how long it did.
+const perf_format_times = 3
+const perf_read_bytes = 24
 
 // Flags and modes that more than one call takes.
 const new_flags = o_creat | o_excl | o_wronly | o_cloexec
@@ -635,6 +646,29 @@ export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   let text = Bytes.borrow_c_string(p = value)
   Views.copy(to = to, from = text) else { return none }
   return to[0..length(text)]
+}
+
+/// Writes to [to] the name of the variable number [nth], from 0 on, among those that the process began with at [start]
+/// whose names begin with [front], and returns it, or `none` behind the last. No value is returned. A name that [to]
+/// cannot hold is cut.
+export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? {
+  // The variables begin behind the arguments and the null that ends them, and end with one too.
+  var at = start + 16 + (load(u64, start) & greatest(u32)) * 8
+  var left = nth
+  while true unbounded {
+    let line = load(ptr, at)
+    if line == null { break }
+    at += 8
+    let n = Bytes.c_string_length(text = line, limit = length(to))
+    Bytes.copy(to = address(to), from = line, count = n)
+    let text: [u8] = to[0..n]
+    let end = first_position(for c in text where c == '=') else n
+    let own = min(end, length(text))
+    if not Texts.starts_with(text = text[0..own], front = front) { continue }
+    if left == 0 { return to[0..own] }
+    left = sat(left - 1)
+  }
+  return none
 }
 
 /// Has [to] take memory from this system.
@@ -1242,19 +1276,51 @@ export fn thread_moves() -> u64 {
   return wrap(faults + wrap(load(u64, usage + ru_nvcsw_at) + load(u64, usage + ru_nivcsw_at)))
 }
 
-/// Has the processor count an event for this thread, in its own code and not in that of the system. [kind] and [event]
-/// are those of `perf_event_open`: 0 with the number of an event that the kernel knows, or 4 with the code that the
-/// processor has for one. Returns the address of what [counter_number] reads, or null where the system does not let it.
-/// It counts until the process ends.
-export fn open_counter(kind: u32, event: u64) -> ptr {
+// Opens an event of this thread in no group, whatever processor it runs on, without what the kernel and a hypervisor do.
+// Returns its descriptor, which is negative where the system does not let it.
+fn event_of(kind: u32, event: u64, times: u64, flags: u64) -> i64 {
   let asked = stack(perf_event_attr_bytes)
   Bytes.fill(to = asked, value = 0, count = perf_event_attr_bytes)
   store(u32, asked, kind)
   store(u32, asked + perf_attr_size_at, perf_event_attr_bytes)
   store(u64, asked + perf_attr_config_at, event)
-  store(u64, asked + perf_attr_flags_at, perf_pinned | perf_exclude_kernel | perf_exclude_hv)
-  // This thread, on any processor, in no group.
-  let file = sys_syscall(nr_perf_event_open, asked, 0, -1, -1, perf_flag_fd_cloexec)
+  store(u64, asked + perf_attr_read_format_at, times)
+  store(u64, asked + perf_attr_flags_at, flags | perf_exclude_kernel | perf_exclude_hv)
+  return sys_syscall(nr_perf_event_open, asked, 0, -1, -1, perf_flag_fd_cloexec)
+}
+
+/// Has the processor count the instructions of the programs that this thread starts from now on, and of what those
+/// start, in their own code and not in that of the system. Returns what [instructions_of] takes, or 0 where the system
+/// does not let it.
+export fn count_started() -> u64 {
+  let file = event_of(
+    kind = perf_type_hardware,
+    event = perf_count_instructions,
+    times = perf_format_times,
+    flags = perf_disabled | perf_inherit | perf_enable_on_exec,
+  )
+  return handle(descriptor = wrap(i32(file)))
+}
+
+/// Ends the count [counter] of [count_started], once the programs have ended. Returns how many instructions they took,
+/// or `none` if nothing ran or the processor did not count all the time.
+export fn instructions_of(counter: u64) -> u64? {
+  let told = stack(perf_read_bytes)
+  let got = sys_read(fd = fd(of = counter), bytes = told, count = perf_read_bytes)
+  sys_close(fd = fd(of = counter))
+  if got != perf_read_bytes { return none }
+  // Where more events are asked for than the processor has counters they take turns, and the count lacks the others' time.
+  let wanted = load(u64, told + 8)
+  let had = load(u64, told + 16)
+  return if had == 0 or had != wanted then none else load(u64, told)
+}
+
+/// Has the processor count an event for this thread, in its own code and not in that of the system. [kind] and [event]
+/// are those of `perf_event_open`: 0 with the number of an event that the kernel knows, or 4 with the code that the
+/// processor has for one. Returns the address of what [counter_number] reads, or null where the system does not let it.
+/// It counts until the process ends.
+export fn open_counter(kind: u32, event: u64) -> ptr {
+  let file = event_of(kind = kind, event = event, times = 0, flags = perf_pinned)
   if file < 0 { return null }
   let page = sys_mmap(
     address = null,
@@ -1339,8 +1405,10 @@ foreign sysv {
   // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
   fn quit_signal(signal: i32) { raise_quit() }
   // Hears the signals that the processor's exceptions become. In a protected call ([Faults]) the thread continues behind
-  // that call. Otherwise the action that was there before hears the signal. The default one ends the process, because the
-  // instruction runs again.
+  // that call, and nobody else hears of it. Otherwise the action that was there before hears the signal: for `SIGILL` the
+  // one that `puckc link` puts in front of `entry` ([StopWords.hearer]), which tells a stop of the program. So this one
+  // is asked first whether a stop is a world's, and says nothing of one that is not. The default action ends the process,
+  // because the instruction runs again.
   fn fault_signal(signal: i32, information: ptr, context: ptr) {
     if signal == single_step {
       let now = load(u64, context + stack_pointer_at)
@@ -1370,7 +1438,6 @@ foreign sysv {
     if fault.raised(stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
       return
     }
-    if fault.cause == .program { report_fault(fault = &fault) }
     let before = load(ptr, earlier(signal = signal))
     // What is above SIG_IGN is a function: 0 is SIG_DFL.
     if u64(before) > sig_ign {
@@ -1436,10 +1503,12 @@ fn forget_faults(signal: i32) {
   let _ = sys_sigaction(signal = signal, action = stack(size(Action)), before = null)
 }
 
-/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process.
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process: with
+/// [StopWords.exit_code] where the program stopped itself, and else with the signal of the processor.
 export fn end_by_fault(call: ptr) {
   let ended = &Faults.Call(call)
   report_fault(fault = &ended)
+  if ended.cause == .program { sys_exit_now(code = i32(StopWords.exit_code)) }
   let signal = if ended.cause == .memory then segmentation_fault
       else if ended.cause == .division then arithmetic_exception
       else illegal_instruction
@@ -1491,7 +1560,8 @@ export fn hear_faults() -> bool {
   var taken = true
   for signal in faulting {
     taken = sys_sigaction(signal = signal, action = address(action), before = address(before)) == 0 and taken
-    store(ptr, earlier(signal = signal), before.handler)
+    // A second call finds the handler of the first one, which would then pass a signal on to itself without end.
+    if before.handler != address(fault_signal) { store(ptr, earlier(signal = signal), before.handler) }
   }
   action.handler = address(stop_signal)
   action.waiting[0] = 0

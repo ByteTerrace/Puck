@@ -1,0 +1,19 @@
+// Where one edit of a call cannot be made, `puckc edit` writes none of them, and says why of each.
+// puckc edit --edits cases/edited-with/stale.txt fails "`Shop.price` has another code"
+// puckc edit --edits cases/edited-with/stale.txt fails "fn price(n: u32) -> u32 { return n / 2 }"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:4: Nothing is called `Shop.prise`. Did you mean `Shop.price`?"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:5: `Shop.price` needs its code"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:7: No module is called `Shops`"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:10:16: error S001"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:9: The text cannot be read"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:11: `Shop.price` is there already. Use `=== replace`"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:14: The text does not declare `most`, but `least`."
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:16: Another edit changes `Shop.most` too."
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:17: Leave the `import` out"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:20: The text begins another module"
+// puckc edit --edits cases/edited-with/refused.txt fails "refused.txt:23: There is no text to add"
+// puckc edit --edits cases/edited-with/refused.txt fails "No files changed: 10 edits cannot be made"
+// puckc edit --edits cases/edited-with/none.txt fails "There is no edit."
+module Shop
+fn price(n: u32) -> u32 { return n / 2 }
+export const most: u32 = 9

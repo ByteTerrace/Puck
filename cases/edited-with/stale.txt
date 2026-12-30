@@ -1,0 +1,4 @@
+=== add to Shop
+const more: u32 = 1
+=== replace Shop.price 00000000
+fn price(n: u32) -> u32 { return n / 3 }

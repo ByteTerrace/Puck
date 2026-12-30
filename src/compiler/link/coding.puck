@@ -12,11 +12,14 @@ import Isel
 import Leaves
 import Linked
 import Lists
+import Notes
 import Pages
+import Pairing
 import Pir
 import PirText
+import Purposes
 import Routines
-import Selection
+import CodeNames
 import Supplies
 import Targets
 import Texts
@@ -34,12 +37,17 @@ export struct Bench {
   working: Arenas.Arena     /// What a function is made with,
   emitting: Arenas.Arena    /// and what comes of it.
   wider: Wider.Bench
+  pairing: Pairing.Bench
 }
 
 /// Opens [b]. Returns `false` if the system gives no memory.
 export positional fn open(b: &Bench, by: &Pages.System) -> bool {
-  return b.working.open(by = &by, first = first_worked) and b.emitting.open(by = &by, first = first_worked)
-      and Wider.open(&b.wider, &by)
+  if not b.working.open(by = &by, first = first_worked) or not b.emitting.open(by = &by, first = first_worked) {
+    return false
+  }
+  b.working.count_as(u32(Purposes.Purpose.coding))
+  b.emitting.count_as(u32(Purposes.Purpose.coding))
+  return Wider.open(&b.wider, &by) and Pairing.open(&b.pairing, &by)
 }
 
 /// Gives back what [open] took.
@@ -47,6 +55,7 @@ export positional fn close(b: &Bench) {
   b.working.close()
   b.emitting.close()
   Wider.close(&b.wider)
+  Pairing.close(&b.pairing)
 }
 
 positional fn renew(b: &Bench) {
@@ -67,36 +76,62 @@ positional fn begins(told: &Texts.Writer, first: [u8], name: [u8], last: [u8]) -
   return false
 }
 
+// Writes the name of an instruction by its [letters], the first of which is in the low byte.
+positional fn put_instruction(told: &Texts.Writer, letters: u128) {
+  let made = stack([u8; 16])
+  var count: u32 = 0
+  for k in 0..16u32 {
+    let letter: u8 = wrap(u8((letters >> (8 * k)) & 0xFF))
+    if letter == 0 { break }
+    made[count] = letter else { break }
+    count = (count + 1)
+  }
+  told.write(made[0..count])
+}
+
+// Says which instruction of the function [name] does not agree with the frame of it, as [out] has it.
+positional fn tell_frame(told: &Texts.Writer, name: [u8], which: Targets.Which, out: &Emitted.Code) -> bool {
+  told.write("room puckc bug: ")
+  told.write(if out.fault == .tables then "the unwind tables of `"
+      else if out.fault == .stands then "the frame of `"
+      else "`")
+  told.write(name)
+  told.write(if out.fault == .tables then "` name another frame than stands"
+      else if out.fault == .stands then "` does not stand on some way as needed"
+      else "` writes a register of its caller that it did not save")
+  told.write(" at byte ")
+  told.write_number(out.at)
+  told.write(" (`")
+  put_instruction(&told, out.missing)
+  return begins(&told, "`) on ", Targets.row(which).name, ". Report with the smallest failing program")
+}
+
 // Says why there is no code of the function [name] for [which].
 positional fn tell_fault(
   told: &Texts.Writer,
   name: [u8],
   which: Targets.Which,
-  chosen: Selection.Fault,
+  chosen: CodeNames.Fault,
   made: Emitted.Fault,
   missing: u128,
 ) -> bool {
   let target = Targets.row(which).name
   if made == .lacks {
-    // The first letter of the instruction's name is in the low byte.
-    let letters = stack([u8; 16])
-    var count: u32 = 0
-    for k in 0..16u32 {
-      let letter: u8 = wrap(u8((missing >> (8 * k)) & 0xFF))
-      if letter == 0 { break }
-      letters[count] = letter else { break }
-      count = sat(count + 1)
-    }
     told.write("room puckc bug compiling `")
     told.write(name)
     told.write("` with `")
-    told.write(letters[0..count])
+    put_instruction(&told, missing)
     return begins(&told, "` on ", target, ". Report with the smallest failing program")
   }
   if made == .owes {
     told.write("room puckc bug: `")
     told.write(name)
-    return begins(&told, "` returns with a register or the stack of its caller lent on ", target, ". Report with the smallest failing program")
+    return begins(
+      &told,
+      "` returns with a register or the stack of its caller lent on ",
+      target,
+      ". Report with the smallest failing program",
+    )
   }
   if made == .torn {
     told.write("room puckc bug: `")
@@ -108,11 +143,35 @@ positional fn tell_fault(
       ". Report with the smallest failing program",
     )
   }
+  if made == .flags {
+    told.write("room puckc bug: `")
+    told.write(name)
+    return begins(&told, "` loses the carry of a sum on ", target, ". Report with the smallest failing program")
+  }
+  if chosen == .deep {
+    told.write("R013 `")
+    told.write(name)
+    told.write("` has more than ")
+    told.write_number(Pir.most_regions)
+    told.write(" ways that stand one inside another, to which each line that may leave and each `else if`")
+    return begins(&told, " can add one. Move part into a function", "", "")
+  }
   if chosen == .shader {
     return begins(&told, "PIR08 A CPU cannot run the shader operation in `", name, "`")
   }
   if chosen == .kind {
     return begins(&told, "PIR04 `float16` has no machine code, in `", name, "`; use `float32` or convert on the GPU")
+  }
+  if made == .large {
+    told.write("R008 The stack frame of `")
+    told.write(name)
+    told.write("` is 16 MiB or more, which ")
+    return begins(
+      &told,
+      "",
+      target,
+      " does not take: one `sub` says up to where the pages of a frame are touched. Move large buffers off the stack",
+    )
   }
   if chosen == .frame or made == .frame {
     told.write("R008 The stack frame of `")
@@ -135,22 +194,25 @@ positional fn keep(
   room: &Supplies.Supply,
   out: &Emitted.Code,
   names: [[u8]],
-  sorts: [Selection.Sort],
+  sorts: [CodeNames.Sort],
   made: &Linked.Fresh,
 ) -> bool {
   let links = stack(Lists.List(Linked.Named))
   for one in out.references.used() {
     let name = names[one.symbol] else { return false }
     let sort = sorts[one.symbol] else .function
-    room.push(&links, Linked.Named(
-      at = one.at,
-      next = one.next,
-      past = one.past,
-      sort = sort,
-      called = one.called,
-      kind = one.kind,
-      name = room.copy(name),
-    ))
+    room.push(
+      &links,
+      Linked.Named(
+        at = one.at,
+        next = one.next,
+        past = one.past,
+        sort = sort,
+        called = one.called,
+        kind = one.kind,
+        name = room.copy(name),
+      ),
+    )
   }
   let told = stack(Lists.List(Emitted.Told))
   for one in out.told.used() {
@@ -181,7 +243,7 @@ positional fn keep(
 export positional fn function(
   b: &Bench,
   m: &Pir.Module,
-  names: [Selection.Entry],
+  names: [CodeNames.Entry],
   f: Pir.Function,
   name: [u8],
   goal: Linked.Goal,
@@ -204,9 +266,14 @@ export positional fn function(
     return tell_fault(&told, name, which, .room, .none, 0)
   }
   let differs = b.wider.differs
+  // Behind all that reads a loop: a doubled one has no index any more.
+  if not Pairing.run(&b.pairing, &w.s.body) { return tell_fault(&told, name, which, .room, .none, 0) }
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
-  Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
+  Targets.compile(&w, &m, f.inbound != .puck, &b.emitting.source, &out)
+  if out.fault == .stands or out.fault == .tables or out.fault == .unsaved {
+    return tell_frame(&told, name, which, &out)
+  }
   if w.s.fault != .none or out.fault != .none {
     return tell_fault(&told, name, which, w.s.fault, out.fault, out.missing)
   }
@@ -214,12 +281,14 @@ export positional fn function(
   room.open(&b.emitting.source)
   let symbols = w.s.symbols.used()
   let called = stack(Lists.List([u8]))
-  let sorts = stack(Lists.List(Selection.Sort))
+  let sorts = stack(Lists.List(CodeNames.Sort))
   for one in symbols {
     room.push(&called, one.name)
     room.push(&sorts, one.sort)
   }
-  if not keep(&room, &out, called.used(), sorts.used(), &made) { return tell_fault(&told, name, which, .room, .none, 0) }
+  if not keep(&room, &out, called.used(), sorts.used(), &made) {
+    return tell_fault(&told, name, which, .room, .none, 0)
+  }
   let constants = stack(Lists.List(Linked.Pooled))
   for one in w.s.pooled.used() {
     let own = symbols[one.symbol] else { return tell_fault(&told, name, which, .room, .none, 0) }
@@ -237,7 +306,7 @@ export positional fn function(
 export positional fn other(
   b: &Bench,
   m: &Pir.Module,
-  names: [Selection.Entry],
+  names: [CodeNames.Entry],
   name: [u8],
   goal: Linked.Goal,
   which: Targets.Which,
@@ -252,7 +321,7 @@ export positional fn other(
   let from = &b.emitting.source
   // By number: nothing, then the two that what is written by hand can name.
   let called = stack(["", "", ""])
-  let sorts = stack([Selection.Sort.function, .function, .function])
+  let sorts = stack([CodeNames.Sort.function, .function, .function])
   if Texts.starts_with(text = name, front = "out ") {
     let s = stack(Conventions.Signature)
     Crossing.read(&room, name[4..] else "", &s)
@@ -260,7 +329,7 @@ export positional fn other(
   } else if Texts.starts_with(text = name, front = "in ") {
     called[first_name] = name[3..] else ""
     let symbol = Pir.find(of = &m, name = name[3..] else "") else { return missing(&m, names, name, &told) }
-    let one = names[symbol] else Selection.Entry()
+    let one = names[symbol] else CodeNames.Entry()
     if one.what != .function { return missing(&m, names, called[first_name], &told) }
     let f = m.functions.get(one.row) else { return missing(&m, names, name, &told) }
     let s = stack(Conventions.Signature)
@@ -301,15 +370,22 @@ export positional fn other(
 }
 
 // Tells that nothing defines [name].
-positional fn missing(m: &Pir.Module, names: [Selection.Entry], name: [u8], told: &Texts.Writer) -> bool {
+positional fn missing(m: &Pir.Module, names: [CodeNames.Entry], name: [u8], told: &Texts.Writer) -> bool {
   let symbol = Pir.find(of = &m, name = name) else 0
-  let one = names[symbol] else Selection.Entry()
+  let one = names[symbol] else CodeNames.Entry()
   if one.what == .external {
     let e = m.externals.get(one.row) else Pir.External()
-    told.write("PIR09 Function `@")
+    // A program calls what one of its modules defines under that name, and nothing binds an interface in it.
+    let from = Pir.text(of = &m, symbol = e.library)
+    told.write("`")
+    told.write(from)
+    told.write(".")
     told.write(Pir.text(of = &m, symbol = e.symbol))
-    told.write("` is imported from unlinked module `")
-    return begins(&told, "", Pir.text(of = &m, symbol = e.library), "`. Include its source")
+    told.write("` has no code: no module of this program is called `")
+    told.write(from)
+    told.write("`. A program that `link` makes binds no module that `implements` an interface, only the instances ")
+    told.write("of a world or a node do.\nhelp: ")
+    return begins(&told, "Call a module that is declared without `implements ", from, "`.")
   }
   return begins(&told, "PIR09 No linked module defines `@", name, "`. Include the module that exports it")
 }
@@ -401,22 +477,104 @@ positional fn often(row: u32, prefix: u8, opcode: u8, which: Targets.Which) -> u
   if not PirText.read(source = of_passes, to = &m, told = &told, from = &room.from) { return none }
   let f = m.functions.get(row) else { return none }
   let made = stack(Linked.Fresh)
-  if not function(&b, &m, Selection.index(&room, &m), f, "f", Linked.Goal(), which, &made, &told) { return none }
+  if not function(&b, &m, CodeNames.index(&room, &m), f, "f", Linked.Goal(), which, &made, &told) { return none }
   let behind: u64 = if prefix == evex then 4 else 3
   let bytes: [u8] = made.bytes
   return count(for k in 0..length(bytes) where bytes[k] == prefix and (bytes[k + behind] else 0) == opcode)
 }
 
+// The first 16 bytes and three times 16 beside them.
+example { often(0, evex, puts_in, .x64_wide) == 3 }
+
+example { often(1, evex, adds_bytes, .x64_wide) == 1 }
+
+// Of 16 lanes all but the two that lie lowest in each half.
+example { often(2, vex, takes_out, .x64_wide) == 12 }
+
+// The four lanes of a spread, and two for the bytes of a word. A lane that is chosen has an instruction of its own.
+example { often(3, vex, places_bits, .x64_wide) == 7 }
+
+example { often(4, vex, places_bits, .x64_wide) == 6 }
+
+// Zen 2 runs these in microcode, so no code for all processors has one.
+example { often(3, vex, places_bits, .x64) == 0 }
+
+example { often(4, vex, places_bits, .x64) == 0 }
+
+// A branch, and a loop that divides in each turn. It has fewer turns than one that [Pairing] takes, whose room the
+// bench of an example does not open.
+const counted_places: [u8] = """
+module m
+
+fn @places(%a: u64, %d: u64, %p: ptr) -> () effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %z = eq %a, %zero
+  if %z {
+    store %a, %p + 0
+    yield
+  }
+  %i.2 = loop bound 12 carry(%i: u64 = %zero) -> (u64) {
+    %q = div %a, %d
+    store %q, %p + 8
+    %i.1 = add.wrap %i, %one
+    %more = lt %i.1, %a
+    next %i.1 while %more
+  }
+  store %i.2, %p + 16
+  return
+}
+
+"""
+
+// How many places of the code of that function for x86-64 have the mark [mark] with the number [number], or `none`
+// where there is no code. Where [counted], its steps say what runs did: the branch held in one of four, a processor did
+// not foresee it once in 655, and data decides it; the loop took 10 turns; and the quotient had 7 bits.
+positional fn places(counted: bool, mark: Notes.Mark, number: u64) -> u64? {
+  let b = stack(Bench)
+  b.working.over(stack([u8; 1 << 19]))
+  b.emitting.over(stack([u8; 1 << 18]))
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&own.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = counted_places, to = &m, told = &told, from = &room.from) { return none }
+  if counted {
+    for k in 0..m.steps.count {
+      let step = &m.steps.used()[k] else { break }
+      if step.op == .branch {
+        step.mean = 1.25
+        step.wrong = 101
+        step.answers = .guessed
+      }
+      if step.op == .loop {
+        step.mean = 11
+        step.wrong = 1
+      }
+      if step.op == .divide { step.mean = 8 }
+    }
+  }
+  let f = m.functions.get(0) else { return none }
+  let made = stack(Linked.Fresh)
+  if not function(&b, &m, CodeNames.index(&room, &m), f, "f", Linked.Goal(), .x64, &made, &told) { return none }
+  let marked: [Emitted.Told] = made.told
+  return count(for one in marked where one.mark == mark and one.number == number)
+}
+
+// What was counted in the steps reaches the places of the code that the price model reads ([Costs]). The jump goes
+// past the store, in three of four.
 example {
-  // The first 16 bytes and three times 16 beside them.
-  often(0, evex, puts_in, .x64_wide) == 3
-  often(1, evex, adds_bytes, .x64_wide) == 1
-  // Of 16 lanes all but the two that lie lowest in each half.
-  often(2, vex, takes_out, .x64_wide) == 12
-  // The four lanes of a spread, and two for the bytes of a word. A lane that is chosen has an instruction of its own.
-  often(3, vex, places_bits, .x64_wide) == 7
-  often(4, vex, places_bits, .x64_wide) == 6
-  // Zen 2 runs these in microcode, so no code for all processors has one.
-  often(3, vex, places_bits, .x64) == 0
-  often(4, vex, places_bits, .x64) == 0
+  places(true, .taken, (101 << 32) | (3 << 29)) == 1
+  places(true, .guessed, 0) == 1
+  places(true, .usual, (1 << 32) | (10 << 16)) == 1
+  places(true, .width, 7) == 1
+}
+
+// Where nobody counted, a division of 8 bytes still has the bits that a quotient usually has.
+example {
+  places(false, .width, 10) == 1
+  places(false, .usual, (1 << 32) | (10 << 16)) == 0
+  places(false, .guessed, 0) == 0
 }

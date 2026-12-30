@@ -11,13 +11,13 @@ import Instructions
 export enum What: u8 {
   instruction = 0
   jump = 1             /// An instruction that leads to [Note.label], in its shorter or its longer form.
-  bind = 2             /// The label [Note.label] is here. A [Note.number] other than 0 says that a loop begins.
-  /// A loop follows: at that one of the next four multiples of 16 where the processor has least to do.
-  align = 3
-  load = 4             /// [Note.a] is to hold [Note.number]. Nothing, if it does already.
+  /// The label [Note.label] is here. A [Note.number] other than 0 says that a loop begins. Where a jump comes back to
+  /// it and all of that fits into one line of 64 bytes, a gap in front keeps it in one.
+  bind = 2
+  load = 3             /// [Note.a] is to hold [Note.number]. Nothing, if it does already.
   /// The flags are to tell the sign of [Note.a], or only whether it is zero if [Note.member] is 1. Nothing, if they do
   /// already.
-  sign = 5
+  sign = 4
 }
 
 /// The places of operands: a general register is its number, a vector register that and [first_vector], a mask that and
@@ -74,20 +74,19 @@ export struct Placed {
 }
 
 /// A table behind the code of a function: for each of its ways how many bytes the label of that lies in front of the
-/// table, in two bytes, or in four if [is_long]. The numbers of [ways] choose among them. If [by_bytes] they stand
-/// behind the distances, a byte each, and else there is a distance for each of them.
+/// table, in two bytes, or in four if [is_long]. There is a distance for each of the [ways].
 ///
 /// Distances count from the table, so nobody who loads the code has to change them, and it can lie anywhere. They lead
 /// back, since all tables stand behind all code, and mostly fit two bytes. The table lies beside the code and not among
 /// the constants, so that it is a part of the function, wherever that is placed, kept or found equal to another one.
-export struct Table { ways: [u32] arms: u32 by_bytes: bool = false is_long: bool = false at: u32 = 0 }
+export struct Table { ways: [u32] arms: u32 is_long: bool = false at: u32 = 0 }
 
 /// The bytes of each distance.
 export positional fn each_of(t: Table) -> u32 in 2..=4 { return if t.is_long then 4 else 2 }
 
 /// How many distances [t] has.
 export positional fn distances(t: Table) -> u32 in 0..=most_distances {
-  return clamp(if t.by_bytes then t.arms else length(t.ways))
+  return clamp(length(t.ways))
 }
 
 // More than [Pir.most_ways].
@@ -96,7 +95,6 @@ const most_distances: u32 = 1 << 20
 /// How many bytes it takes.
 export positional fn bytes_of(t: Table) -> u32 {
   return t.distances() * t.each_of()
-      + (if t.by_bytes then min(u32(min(length(t.ways), most_distances)), most_distances) else 0)
 }
 
 // The row of a note that stands for no instruction: a way of the jump through a table in front of it.
@@ -115,9 +113,9 @@ export struct Finished {
 const mov: u16 = first_of("mov")
 const movabs: u16 = first_of("movabs")
 const ret: u16 = first_of("ret")
+const stop: u16 = first_of("ud1")
 const jmp: u16 = first_of("jmp")
 const test: u16 = first_of("test")
-const cmp: u16 = first_of("cmp")
 /// The number of `xor` in the family of add, which is the first of the rows.
 export const with_xor: u8 = 6
 
@@ -404,7 +402,7 @@ positional fn put_note(t: &Tape, left: &Left, n: Note, vexed: bool) -> u32? {
 export positional fn tells_behind(notes: [Note], asked: Note) -> bool {
   for back in 1..=min(most_behind, length(notes)) {
     let n = notes[length(notes) - back]
-    if n.what == .bind or n.what == .align { return false }
+    if n.what == .bind { return false }
     if n.what == .jump { continue }
     let left = stack(Left)
     left.sign = n.a
@@ -477,78 +475,75 @@ positional fn put_load(t: &Tape, left: &Left, to: u8, number: i64, unread: bool)
 // The opcodes of `nop` for 1 to 8 bytes, the first one in the low byte (Intel SDM Vol. 2, "NOP").
 const idle: [i64] = [0x90, 0x9066, 0x1F0F, 0x401F0F, 0x441F0F, 0x441F0F66, 0x801F0F, 0x841F0F]
 
-// The longest loop whose place is chosen, and what Zen 2 keeps of decoded code: entries of up to 8 operations (7-cpu.com)
-// from one line of 64 bytes, where an instruction counts for the line that it ends in. A Steam Deck went through one
-// entry in a cycle: a loop of 10 operations in 51 bytes took 2.1 to 2.3 cycles each time around where that makes two
-// entries and 3.1 where it makes three, at each of the 64 places in a line, and one of 6 operations took 2.0 in one entry
-// and 2.2 to 2.5 in two (2026-12-25).
-const longest_placed: u32 = 128
-// A loop of up to so many bytes stays in one line also where that saves no entry: the gap in front is paid once, and the
-// longer runs of `LongLoops.pop_some` took 7 to 11 % more without it. For longer loops the gap costs more than it gives.
-const short_loop: u32 = 40
+// A loop that fits into one line of 64 bytes lies in one: where it would cross, a gap in front of it moves it to the
+// next. The loop of 14 bytes that pops a list took 0.424 ns a turn at each of the 51 places where it lies in one line
+// and 0.60 at each of the 13 where it crosses, on a Steam Deck, and twice the time where it crosses on a Steam machine
+// (2026-12-28). No place is the best for every loop: one of 50 bytes was 2 to 6 % quicker across a line on the Deck.
+// Borders of 16 and of 32 bytes told nothing there.
 const line: u32 = 64
-const entry: u32 = 8
 
-// Where the loop ends that follows the alignment at [i]: the note of its last jump back, or 0 if there is none, if
-// another loop lies inside or if it has more than [longest_placed] bytes.
-positional fn loop_end(notes: [Note], placed: &[Placed], i: u32) -> u32 {
-  var last: u32 = 0
+// How many jumps a line holds, of 2 bytes each at least. The ways of a table take none, so a loop with more of them can go
+// without its gap.
+const most_jumps: u32 = line / 2
+
+// How many bytes the loop takes that begins at the label of the note [i]: from there to the end of the last jump back
+// to it. 0 if no jump comes back, if that is more than a line, or if nothing in between leads from the label to that
+// jump: then it comes back from a part that was put behind the function, and what lies at the label is walked once each
+// time and is no loop. A gap there was walked on every probe of a map that did not match.
+//
+// A stop in between says nothing by itself: the check of a limit jumps over its own in every turn.
+positional fn loop_bytes(notes: [Note], placed: &[Placed], i: u32) -> u32 {
+  let own = placed[i] else { return 0 }
+  let last = own.field
+  if last <= i { return 0 }
+  let end = min(u64(last) + 1, length(notes), length(placed))
   var all: u32 = 0
-  for k in u64(i) + 1..min(length(notes), length(placed)) {
-    let n = notes[k]
-    if n.what == .align { return 0 }
-    if last == 0 {
-      if n.what == .jump { return 0 }
-      if n.what == .bind and n.number != 0 {
-        last = placed[k].field
-        if last == 0 { return 0 }
-      }
-    }
+  for k in u64(i) + 1..end {
     sat(all += placed[k].size)
-    if all > longest_placed { return 0 }
-    if k == last { return last }
+    if all > line { return 0 }
   }
-  return 0
+  return if comes_to(notes[i..end] else []) then all else 0
 }
 
-positional fn entries(operations: u32) -> u32 { return operations / entry + (if operations % entry == 0 then 0 else 1) }
-
-// What the notes behind [first] up to [last] take where they begin at the byte [from]: eight times the entries, and of a
-// short loop the lines. A comparison and the jump behind it are one operation.
-positional fn weight(notes: [Note], placed: &[Placed], first: u32, last: u32, from: u32) -> u32 {
-  var at = from
-  var now = from / line
-  var count: u32 = 0
-  var all: u32 = 0
-  var lines: u32 = 0
-  for k in u64(first) + 1..min(u64(last) + 1, length(notes), length(placed)) {
-    let n = notes[k]
-    let size = placed[k].size
-    if size == 0 { continue }
-    sat(at += size)
-    let compares = n.what == .sign or (n.what == .instruction and (n.row == cmp or n.row == test))
-    let next = notes[k + 1] else Note()
-    if compares and k < last and next.what == .jump and next.row != jmp { continue }
-    let ends = sat(at - 1) / line
-    if ends != now {
-      if count > 0 {
-        sat(all += entries(count))
-        sat(lines += 1)
+// Whether the code of [notes], which begins with a label and has no more bytes than a line, leads from there to its
+// last note.
+positional fn comes_to(notes: [Note]) -> bool {
+  // The labels that a jump goes to which is come to.
+  let labels = stack([u32; most_jumps])
+  var count: u32 in 0..=most_jumps = 0
+  var is_there = false
+  var is_table_there = false
+  // Once more as long as that finds labels, since a jump can go back to one that nothing in front of it leads to.
+  for _ in 0..=most_jumps {
+    let had = count
+    is_there = true
+    for k in 0..length(notes) {
+      let n = notes[k]
+      if n.what == .bind and any(for one in labels[0..count] { one == n.label }) { is_there = true }
+      if k == length(notes) - 1 { continue }
+      if n.what == .instruction and (n.row == ret or n.row == stop or n.row == jmp) {
+        // The ways of a table stand behind the jump through it.
+        is_table_there = is_there and n.row == jmp
+        is_there = false
       }
-      now = ends
-      count = 0
+      if n.what != .jump or not (is_there or (n.row == way and is_table_there)) { continue }
+      if not any(for one in labels[0..count] { one == n.label }) and count < most_jumps {
+        labels[count] = n.label
+        count += 1
+      }
+      if n.row == jmp { is_there = false }
     }
-    sat(count += 1)
+    if is_there or count == had { break }
   }
-  if count > 0 {
-    sat(all += entries(count))
-    sat(lines += 1)
-  }
-  return sat(sat(all * 8) + (if sat(at - from) <= short_loop then lines else 0))
+  return is_there
 }
 
 // The one byte of `int3`.
 const trap_byte: u8 = 0xCC
+
+// What stands in a loop of one line behind 60 bytes: a stop that a jump goes round, two arms of which one jumps over
+// the other, an arm that only a jump back leads to, or a stop that nothing goes round. All but the last are loops.
+enum Inside: u8 { stop_gone_round = 0 two_arms = 1 arm_from_behind = 2 stop_in_the_way = 3 }
 
 /// Writes the code of [notes] to [to], and to [placed] where that of each lies. A [vexed] function has VEX wherever
 /// there is a form with it. In [labels], which has room for each, it keeps the notes that bind them. Behind the code
@@ -601,22 +596,16 @@ export fn assemble(
     made.line = 16
     for i in 0..count {
       placed[i].at = at
-      if notes[i].what == .align {
-        let gap = (16 - (at & 15)) & 15
-        placed[i].size = gap
-        // The first of the four places where the loop takes the least.
-        let last = loop_end(notes, placed, i)
-        let first = weight(notes, placed, i, last, sat(at + gap))
-        var least = first
-        for k: u32 in 1..4 {
-          if last == 0 { break }
-          let more = gap + 16 * k
-          let there = weight(notes, placed, i, last, sat(at + more))
-          if there != first { made.line = line }
-          if there >= least { continue }
-          least = there
-          placed[i].size = more
-        }
+      if notes[i].what == .bind {
+        // The gap in front of a loop that would cross a line. The label is behind it, and so is where the note is said
+        // to lie. Where the function lies then counts, so it begins on a line.
+        let bytes = loop_bytes(notes, placed, i)
+        let past = at % line
+        placed[i].size = if bytes != 0 and past + bytes > line then line - past else 0
+        if bytes != 0 { made.line = line }
+        sat(at += placed[i].size)
+        placed[i].at = at
+        continue
       }
       sat(at += placed[i].size)
     }
@@ -659,7 +648,8 @@ export fn assemble(
     var n = notes[i]
     let p = placed[i]
     t.used = p.at
-    if n.what == .align {
+    if n.what == .bind {
+      t.used = sat(p.at - p.size)
       for past: u32 in 0..p.size {
         if past & 7 != 0 { continue }
         let rest = min(p.size - past, 8)
@@ -701,16 +691,13 @@ export fn assemble(
         return made
       }
       for nth: u32 in 0..last {
-        let which = if own.by_bytes then nth else (ways[nth] else 0)
+        let which = ways[nth] else 0
         let own_nth: u32 = wrap(n.number)
         if which != own_nth { continue }
         t.used = sat(own.at + nth * each)
         t.put_number(past, u8(each))
       }
     }
-    if not own.by_bytes { continue }
-    t.used = sat(own.at + last * each)
-    for one in ways { t.put(u8(one & 0xFF)) }
   }
   made.wrong = 0
   return made
@@ -740,64 +727,51 @@ positional fn is_way_of(n: Note, table: u64) -> bool { return n.what == .jump an
 
 example { size(Note) == 32 }
 
-// Three ways of which the second one has all numbers but two, once with a distance for each number and once with a byte.
+// Three ways of which the second one has all numbers but two.
 example {
   let ways = stack([0u32, 1, 1, 2, 1])
-  for by_bytes in stack([false, true]) {
-    let notes: &[Note] = stack([
-      Note(number = 0, label = 0, what = .jump, row = way),
-      Note(number = 1, label = 1, what = .jump, row = way),
-      Note(number = 2, label = 2, what = .jump, row = way, member = 1),
-      Note(label = 0, what = .bind),
-      Note(row = ret),
-      Note(label = 1, what = .bind),
-      Note(row = ret),
-      Note(label = 2, what = .bind),
-      Note(row = ret)
-    ])
-    let to = stack([u8; 64])
-    let placed = stack([Placed; 9])
-    let tables = stack([Table(ways = ways, arms = 3, by_bytes = by_bytes)])
-    let labels = stack([u32; 3])
-    let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = labels, tables = tables)
-    // Three returns and a byte that nobody runs, and then the distances from byte 4 back to 0, 1 and 2.
-    if made.wrong != 0 or made.is_far or made.code != 3 or tables[0].at != 4 { return false }
-    let far: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 3, 0, 2, 0, 3, 0]
-    let near: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 2, 0, 0, 1, 1, 2, 1]
-    if to[0..min(made.length, 64)] != (if by_bytes then near else far) { return false }
-  }
-  true
+  let notes: &[Note] = stack([
+    Note(number = 0, label = 0, what = .jump, row = way),
+    Note(number = 1, label = 1, what = .jump, row = way),
+    Note(number = 2, label = 2, what = .jump, row = way, member = 1),
+    Note(label = 0, what = .bind),
+    Note(row = ret),
+    Note(label = 1, what = .bind),
+    Note(row = ret),
+    Note(label = 2, what = .bind),
+    Note(row = ret)
+  ])
+  let to = stack([u8; 64])
+  let placed = stack([Placed; 9])
+  let tables = stack([Table(ways = ways, arms = 3)])
+  let labels = stack([u32; 3])
+  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = labels, tables = tables)
+  // Three returns and a byte that nobody runs, and then the distances from byte 4 back to 0, 1 and 2.
+  made.wrong == 0 and not made.is_far and made.code == 3 and tables[0].at == 4
+  let bytes: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 3, 0, 2, 0, 3, 0]
+  to[0..min(made.length, 64)] == bytes
 }
 
 // As many numbers as a [Pir.Op.switch] has at most, of which only the last one has the second way.
 example {
   let ways = stack([u32; Pir.most_ways])
   ways[Pir.most_ways - 1] = 1
-  for by_bytes in stack([false, true]) {
-    let notes: &[Note] = stack([
-      Note(number = 0, label = 0, what = .jump, row = way),
-      Note(number = 1, label = 1, what = .jump, row = way, member = 1),
-      Note(label = 0, what = .bind),
-      Note(row = ret),
-      Note(label = 1, what = .bind),
-      Note(row = ret)
-    ])
-    let to = stack([u8; 2 * Pir.most_ways + 4])
-    let placed = stack([Placed; 6])
-    let tables = stack([Table(ways = ways, arms = 2, by_bytes = by_bytes)])
-    let made = assemble(
-      notes = notes,
-      vexed = false,
-      to = to,
-      placed = placed,
-      labels = stack([u32; 2]),
-      tables = tables,
-    )
-    made.wrong == 0 and not made.is_far and tables[0].at == 4
-    let last = if by_bytes then 4 + 4 + Pir.most_ways - 1 else 4 + 2 * (Pir.most_ways - 1)
-    made.length == last + (if by_bytes then 1 else 2)
-    if by_bytes { to[last] == 1 and to[last - 1] == 0 } else { to[last] == 3 and to[last - 2] == 4 }
-  }
+  let notes: &[Note] = stack([
+    Note(number = 0, label = 0, what = .jump, row = way),
+    Note(number = 1, label = 1, what = .jump, row = way, member = 1),
+    Note(label = 0, what = .bind),
+    Note(row = ret),
+    Note(label = 1, what = .bind),
+    Note(row = ret)
+  ])
+  let to = stack([u8; 2 * Pir.most_ways + 4])
+  let placed = stack([Placed; 6])
+  let tables = stack([Table(ways = ways, arms = 2)])
+  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 2]), tables = tables)
+  made.wrong == 0 and not made.is_far and tables[0].at == 4
+  let last = 4 + 2 * (Pir.most_ways - 1)
+  made.length == last + 2
+  to[last] == 3 and to[last - 2] == 4
 }
 
 // add rax, qword ptr [rbp + rcx], with the base and the index in each other's place; and a loop of add ecx, -1; jne; jmp.
@@ -817,28 +791,90 @@ example {
   to[8] == 0xFB and to[9] == 0xEB and to[10] == 0xF9
 }
 
-// A loop of ten additions and a jump, in 50 bytes. At the byte 16 the jump would lie in the next line, with an entry of its
-// own behind two others, so the loop begins at 32. With three additions less all of it is one entry at 16.
-property(is_shorter: bool) {
-  let last: u32 = if is_shorter then 10 else 13
-  let notes = stack([Note; 14])
-  notes[0] = Note(number = 1000, a = 1, count = 1, numbered = true)
-  notes[1] = Note(what = .align)
-  notes[2] = Note(number = 1, what = .bind)
-  for i: u32 in 3..last { notes[i] = Note(number = if i < 9 then 1000 else -1, a = 1, count = 1, numbered = true) }
-  notes[last] = Note(what = .jump, row = first_of("j$c"), member = 5)
-  let placed = stack([Placed; 14])
-  let to = stack([u8; 128])
+// A loop of three additions and a jump, 20 bytes, behind up to twelve additions of 6 bytes: it begins where they end
+// if it lies in one line of 64 bytes there, and else at the next line. The jump goes back to where it begins. With a
+// return in the place of the last addition the jump comes back from behind the end, and nothing is moved.
+property(before: u32 in 0..=12, leaves: bool) {
+  let notes = stack([Note; 17])
+  for i in 0..before { notes[i] = Note(number = 1000, a = 1, count = 1, numbered = true) }
+  notes[before] = Note(number = 1, what = .bind)
+  for i in before + 1..before + 4 { notes[i] = Note(number = 1000, a = 1, count = 1, numbered = true) }
+  if leaves { notes[before + 3] = Note(row = ret) }
+  notes[before + 4] = Note(what = .jump, row = first_of("j$c"), member = 5)
+  let placed = stack([Placed; 17])
+  let to = stack([u8; 160])
   let made = assemble(
-    notes = notes[0..last + 1],
+    notes = notes[0..before + 5],
     vexed = false,
     to = to,
     placed = placed,
     labels = stack([u32; 1]),
     tables = [],
   )
-  made.wrong == 0 and made.line == 64
-  placed[0].size == 6 and placed[2].at == (if is_shorter then 16 else 32)
+  let ends = 6 * before
+  // A return is one byte where an addition is six.
+  let bytes: u32 = if leaves then 15 else 20
+  let crosses = not leaves and ends % 64 + bytes > 64
+  let begins: u32 = if crosses then (ends / 64 + 1) * 64 else ends
+  made.wrong == 0 and made.line == (if leaves then 16u32 else 64) and made.length == begins + bytes
+  placed[before].at == begins and placed[before].size == begins - ends
+  // The displacement of the jump of two bytes, which goes back to the label.
+  to[begins + bytes - 1] == (if leaves then 0xF1u8 else 0xEC)
+}
+
+property(inside: Inside) {
+  let add = Note(number = 1000, a = 1, count = 1, numbered = true)
+  let halt = Note(row = stop, a = 1, b = memory, count = 2, base = 5)
+  let notes = stack([Note; 24])
+  for i in 0..10 { notes[i] = add }
+  notes[10] = Note(what = .bind)
+  notes[11] = add
+  var n: u32 in 0..=24 = 0
+  match inside {
+    stop_gone_round {
+      notes[12] = Note(label = 1, what = .jump, row = first_of("j$c"), member = 5)
+      notes[13] = halt
+      notes[14] = Note(label = 1, what = .bind)
+      n = 15
+    }
+    two_arms {
+      notes[12] = Note(label = 1, what = .jump, row = first_of("j$c"), member = 5)
+      notes[13] = add
+      notes[14] = Note(label = 2, what = .jump, row = jmp)
+      notes[15] = Note(label = 1, what = .bind)
+      notes[16] = add
+      notes[17] = Note(label = 2, what = .bind)
+      n = 18
+    }
+    arm_from_behind {
+      notes[12] = Note(label = 1, what = .jump, row = jmp)
+      notes[13] = Note(label = 2, what = .bind)
+      notes[14] = add
+      notes[15] = Note(label = 3, what = .jump, row = jmp)
+      notes[16] = Note(label = 1, what = .bind)
+      notes[17] = add
+      notes[18] = Note(label = 2, what = .jump, row = jmp)
+      notes[19] = Note(label = 3, what = .bind)
+      n = 20
+    }
+    stop_in_the_way {
+      notes[12] = halt
+      n = 13
+    }
+  }
+  notes[n] = add else { return }
+  notes[u64(n) + 1] = Note(what = .jump, row = first_of("j$c"), member = 5) else { return }
+  let placed = stack([Placed; 24])
+  let made = assemble(
+    notes = notes[0..u64(n) + 2] else [],
+    vexed = false,
+    to = stack([u8; 256]),
+    placed = placed,
+    labels = stack([u32; 4]),
+    tables = [],
+  )
+  made.wrong == 0
+  placed[10].at == (if inside == .stop_in_the_way then 60u32 else 64)
 }
 
 // xor ecx, ecx in front of the label that a loop goes back to: add ecx, -1; jne.
@@ -895,7 +931,7 @@ positional fn comes_back(i: u16, registers: u32, how: u32, disp: i32) -> bool {
     let own = if field == 'm' and beside then memory else place
     owns[k] = number_of(own)
     if n.count == 0 { n.a = own } else if n.count == 1 { n.b = own } else { n.c = own }
-    sat(n.count += 1)
+    n.count += 1
   }
   if r.forms & .evex != .none and not fixed {
     n.veil = u8((how >> 14) & 7)

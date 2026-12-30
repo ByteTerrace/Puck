@@ -1,5 +1,10 @@
-/// Runs code of the modules while one of them is read: the code that makes a constant, with all that it calls. Each gets the steps of a processor with all that it calls ([Versions]), and the interpreter takes them. What has
-/// code once keeps it for the next run.
+/// Runs code of the modules while one of them is read: the code that makes a constant, with all that it calls. Each
+/// gets the steps of a processor with all that it calls ([Versions]), and the interpreter takes them. What has code
+/// once keeps it for the next run.
+///
+/// A constant is the same on every machine that compiles it, so a run ends at a step that would answer otherwise
+/// ([Interpreter.Run.same_everywhere]). What asks which features the processor has gets none. A foreign function, and
+/// with that the system, is not there to be called.
 ///
 ///     let row = machine.code(&body, type) else { return none }
 ///     if not machine.readies() { return none }
@@ -12,11 +17,13 @@
 module Machines
 import Arenas
 import Core
+import Edited
 import Interpreter
 import Lists
 import Lowered
 import Modules
 import Pages
+import Purposes
 import Supplies
 import Types
 import Versions
@@ -27,6 +34,13 @@ const nowhere: u32 = greatest(u32)
 /// The steps that one value may take.
 export const patience: u64 = 1 << 22
 
+// The most bytes that are read of the words that a run ended with: more than any that the compiler writes there.
+const most_words: u64 = 4096
+
+/// Where a run ended: the function [function] of the module [home], or [nowhere] for the code that was handed in, and
+/// the node of the source that its step comes from, or 0.
+export struct Halt { stop: Interpreter.Stop = .none home: u32 = nowhere function: u32 = nowhere node: u32 = 0 }
+
 export struct Machine {
   made: Versions.Versions
   run: Interpreter.Run
@@ -35,6 +49,7 @@ export struct Machine {
   handed: Lists.List(u128)  // What the next run is handed, one number for each lane.
   is_open: bool             /// Whether it has memory.
   has_run: bool             /// Whether it was ever asked to run code.
+  halt: Halt                /// Where the last run ended without a result.
   functions: u32            // How many functions [run] knows, and how many tables.
   tables: u32
 }
@@ -43,7 +58,10 @@ export struct Machine {
 /// nothing runs. One that was closed does not begin again.
 export positional fn begin(m: &Machine, types: &[Types.Table], others: &[Modules.Shown], here: u32, by: &Pages.System) {
   if m.is_open or not m.made.begin(types, others, here, &by) { return }
+  // A run that ends without a result says where.
+  m.made.tells = true
   m.is_open = m.arena.open(by = &by, first = 1 << 20)
+  m.arena.count_as(u32(Purposes.Purpose.reading))
   m.functions = nowhere
 }
 
@@ -60,20 +78,19 @@ export positional fn follows(m: &Machine) -> bool { return m.made.misses }
 
 /// The row of a function for [body], which takes nothing and gives a value of [type], or `none` if that has no code.
 export positional fn code(m: &Machine, body: &Core.Body, type: u32) -> u32? {
-  let name = m.made.symbol("'made")
-  let before = m.made.o.m.functions.count
+  // Each has a name of its own, so that the one that a run ends in is found again, whichever it is ([halted]).
+  let spelled = stack(Lists.List(u8))
+  m.made.o.room.push_all(&spelled, "'made")
+  m.made.o.room.push_number(&spelled, m.made.all.count)
+  let name = m.made.symbol(spelled.used())
   m.made.code(m.made.o.root, name, &body, type)
   let row = m.made.row_of(name) else { return none }
-  if row < before { return none }
   m.made.makes_runs()
   return row
 }
 
 /// The name of the table with the bytes of the run [run].
 export positional fn text(m: &Machine, run: u32) -> u32 { return m.made.text_table(run) }
-
-/// The name of the table that the constant [row] of the module that is checked is.
-export positional fn table(m: &Machine, row: u32) -> u32 { return m.made.table(m.made.o.root, row, 0) }
 
 /// Has all functions and tables that were made by now be there for the next run, which takes nothing yet. Returns
 /// `false` if there is no memory.
@@ -86,23 +103,11 @@ export positional fn readies(m: &Machine) -> bool {
   let empty = stack(Interpreter.Run)
   m.run = empty
   m.run.module = own
+  m.run.same_everywhere = true
   if not Interpreter.open(r = &m.run, from = &m.arena.source) { return false }
   m.functions = own.functions.count
   m.tables = own.tables.count
   return true
-}
-
-/// The address of the table [name] for the next run.
-export positional fn address(m: &Machine, name: u32) -> u64 { return m.run.addresses[name] else 0 }
-
-/// Hands the next run a value of [type], which lies in memory as [bytes].
-export positional fn hands(m: &Machine, type: u32, bytes: [u8]) {
-  for one in pieces(&m, type) {
-    let size = max(one.type.kind.bytes(), 1)
-    for k in 0..max(one.type.lanes, 1) {
-      m.room.push(&m.handed, Views.read_number(bytes, sat(one.at + k * size), size, 0u128))
-    }
-  }
 }
 
 positional fn pieces(m: &Machine, type: u32) -> [Lowered.Piece] {
@@ -114,12 +119,53 @@ export positional fn runs(m: &Machine, row: u32) -> bool {
   let to = m.run.arguments(m.handed.count, &m.arena.source) else { return false }
   for k in 0..min(length(to), m.handed.count) { to[k] = m.handed.get(k) else 0 }
   m.has_run = true
+  m.halt = Halt()
   m.run.left = patience
   var stop = m.run.enter(row, &m.arena.source)
   if stop == .none { stop = m.run.go(&m.arena.source) }
   // A run that broke off leaves calls open.
-  if stop != .done { m.functions = nowhere }
+  if stop != .done {
+    m.halt = halted(&m, stop)
+    m.functions = nowhere
+  }
   return stop == .done
+}
+
+positional fn halted(m: &Machine, stop: Interpreter.Stop) -> Halt {
+  var halt = Halt(stop = stop)
+  let at = Interpreter.standing(&m.run)
+  for one in m.made.all.used() {
+    if (m.made.row_of(one.symbol) else nowhere) != at.function { continue }
+    halt.home = one.home
+    halt.function = one.function
+  }
+  let place = Edited.place_of(at.mark)
+  if place.x == halt.home { halt.node = place.y }
+  return halt
+}
+
+/// Puts behind [to], with room of [room], the words that the last run ended with: those of the `fault` or of the limit
+/// that stopped it, if it stopped so.
+export positional fn words(m: &Machine, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  for k: u64 in 0..most_words {
+    let place = m.run.bytes(wrap(m.run.asked + k), 1) else { return }
+    let one = place[0] else 0
+    if one == 0 { return }
+    room.push(&to, one)
+  }
+}
+
+/// Puts behind [to], with room of [room], the functions whose calls were open when the last run ended, the outermost
+/// first. The code that was handed in is none of them.
+export positional fn calls(m: &Machine, room: &Supplies.Supply, to: &Lists.List(Halt)) {
+  for nth in 0..Interpreter.open_calls(&m.run) {
+    let at = Interpreter.open_function(&m.run, nth) else { continue }
+    for one in m.made.all.used() {
+      // Code that was handed in is no function of the source.
+      if one.function == nowhere or (m.made.row_of(one.symbol) else nowhere) != at { continue }
+      room.push(&to, Halt(home = one.home, function = one.function))
+    }
+  }
 }
 
 /// Puts what the last run gave, a value of [type], into [to] as it lies in memory. Returns `false` if it gave another

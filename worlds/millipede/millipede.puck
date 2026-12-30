@@ -26,6 +26,7 @@ import Pilot
 import Trail
 import Tune
 import Waves
+import Vectors
 
 input pad: Gamepads.Gamepad
 
@@ -273,7 +274,7 @@ tick {
             or train.cars[c].kind == .flea
             or (i + 1 < train.count and train.cars[train.order[min(i + 1, Convoy.longest - 1)]].kind == .flea))
     // What the bend that it is in does: it leans out of it.
-    let turned: fixed64 = cross(was_way, train.cars[c].way) * rate
+    let turned: fixed64 = Vectors.cross(a = was_way, b = train.cars[c].way) * rate
     // Whether its own front looks where the train leads, and how fast it goes there.
     let along: fixed64 = if train.cars[c].is_turned then -1 else 1
     let own_speed: fixed64 = train.cars[c].speed * (if train.cars[c].is_turned then -1 else 1)
@@ -456,8 +457,6 @@ fn sound_out(own: &State) {
   }
 }
 
-positional fn cross(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.y - a.y * b.x }
-
 // ---- For the console
 
 /// How things are, in a few numbers.
@@ -530,5 +529,5 @@ world millipede {
   export show = Millipede.show
   export give = Millipede.give
   export rouse = Millipede.rouse
-  budget { cpu 8 MiB, gpu 32 MiB }
+  budget { cpu 16 MiB, gpu 32 MiB }
 }

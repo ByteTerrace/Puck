@@ -1,0 +1,120 @@
+// puckc ask LanesOfAKeptFixed.most_of --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfAKeptFixed.most_of --code --ran ran "vpcmpgtq ymm"
+// puckc ask LanesOfAKeptFixed.most_of --code --isa upper prints "vpmaxsq zmm"
+// puckc ask LanesOfAKeptFixed.fewest_of --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfAKeptFixed.fewest_of --code --ran ran "vpcmpgtq ymm"
+// puckc ask LanesOfAKeptFixed.short_most_of --steps prints "= max "
+// puckc ask LanesOfAKeptFixed.unit_most_of --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfAKeptFixed.unit_fewest_of --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfAKeptFixed.most_of_alone --code lacks "vpcmpgtq"
+// A loop that keeps a fixed-point number where it passes the one kept runs in lanes, as one over whole numbers does, and
+// gives what its turns give one at a time. Each loop that ends in `_alone` reads its row at a number that no lanes can
+// stand for, and so takes one turn after the other. A `fixed32` keeps the one in a single step too, but no loop gathers
+// numbers of that type in lanes.
+module LanesOfAKeptFixed
+
+positional fn most_of(a: [fixed64]) -> fixed64 {
+  var most: fixed64 = least(fixed64)
+  for i in 0..length(a) { if a[i] > most { most = a[i] } }
+  return most
+}
+
+positional fn most_of_alone(a: [fixed64]) -> fixed64 {
+  let n = max(length(a), 1)
+  var most: fixed64 = least(fixed64)
+  for i in 0..length(a) { if a[i % n] > most { most = a[i % n] } }
+  return most
+}
+
+positional fn fewest_of(a: [fixed64]) -> fixed64 {
+  var fewest: fixed64 = greatest(fixed64)
+  for i in 0..length(a) { if a[i] <= fewest { fewest = a[i] } }
+  return fewest
+}
+
+positional fn fewest_of_alone(a: [fixed64]) -> fixed64 {
+  let n = max(length(a), 1)
+  var fewest: fixed64 = greatest(fixed64)
+  for i in 0..length(a) { if a[i % n] <= fewest { fewest = a[i % n] } }
+  return fewest
+}
+
+positional fn short_most_of(a: [fixed32]) -> fixed32 {
+  var most: fixed32 = least(fixed32)
+  for i in 0..length(a) { if a[i] >= most { most = a[i] } }
+  return most
+}
+
+positional fn short_most_of_alone(a: [fixed32]) -> fixed32 {
+  let n = max(length(a), 1)
+  var most: fixed32 = least(fixed32)
+  for i in 0..length(a) { if a[i % n] >= most { most = a[i % n] } }
+  return most
+}
+
+positional fn unit_most_of(a: [unit64]) -> unit64 {
+  var most: unit64 = least(unit64)
+  for i in 0..length(a) { if most < a[i] { most = a[i] } }
+  return most
+}
+
+positional fn unit_most_of_alone(a: [unit64]) -> unit64 {
+  let n = max(length(a), 1)
+  var most: unit64 = least(unit64)
+  for i in 0..length(a) { if most < a[i % n] { most = a[i % n] } }
+  return most
+}
+
+positional fn unit_fewest_of(a: [unit64]) -> unit64 {
+  var fewest: unit64 = greatest(unit64)
+  for i in 0..length(a) { if a[i] < fewest { fewest = a[i] } }
+  return fewest
+}
+
+positional fn unit_fewest_of_alone(a: [unit64]) -> unit64 {
+  let n = max(length(a), 1)
+  var fewest: unit64 = greatest(unit64)
+  for i in 0..length(a) { if a[i % n] < fewest { fewest = a[i % n] } }
+  return fewest
+}
+
+// A stored number at an end of the type, around 0, or with any bits.
+positional fn drawn(seed: u64, k: u64) -> i64 {
+  let mixed: u64 = wrap((seed + k * 0x9E3779B97F4A7C15) * 0xD6E8FEB86659FD93)
+  let ends = stack([
+    0x7FFFFFFFFFFFFFFFi64, -0x7FFFFFFFFFFFFFFF, 0, 1, -1, 0x7FFFFFFFFFFFFFFE, -0x7FFFFFFFFFFFFFFE, 32768
+  ])
+  let pick = mixed >> 60
+  let any: i64 = wrap(mixed ^ (mixed << 29))
+  return if pick < 8 then ends[pick] else any
+}
+
+// Over every length from none to three blocks and what is left.
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([fixed64; 26])
+  for k in 0..26u64 { a[k] = from_raw(drawn(seed, k)) }
+  most_of(a[0..n]) == most_of_alone(a[0..n])
+  fewest_of(a[0..n]) == fewest_of_alone(a[0..n])
+}
+
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([fixed32; 26])
+  for k in 0..26u64 { a[k] = fixed32(from_raw(drawn(seed, k) >> 32)) }
+  short_most_of(a[0..n]) == short_most_of_alone(a[0..n])
+}
+
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([unit64; 26])
+  for k in 0..26u64 { a[k] = unit_from_raw(drawn(seed, k)) }
+  unit_most_of(a[0..n]) == unit_most_of_alone(a[0..n])
+  unit_fewest_of(a[0..n]) == unit_fewest_of_alone(a[0..n])
+}
+
+// The greatest and the least of numbers on both sides of zero.
+example {
+  let a = stack([fixed64; 9])
+  a[0] = -3
+  a[5] = 2
+  a[8] = -7
+  most_of(a) == 2 and fewest_of(a) == -7
+}

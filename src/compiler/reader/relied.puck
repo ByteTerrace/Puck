@@ -11,7 +11,7 @@ export const hashes: [u8] = "MulCrc"
 /// Compares, copies and fills what views show.
 export const views: [u8] = "Views"
 
-/// Has the struct `Source`, which `room` asks for memory.
+/// Has the struct `Source`, which `alloc` and `resize` ask for memory.
 export const memory: [u8] = "Memory"
 
 /// The struct of [memory] that is asked.

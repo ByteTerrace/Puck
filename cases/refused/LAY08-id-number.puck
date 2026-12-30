@@ -1,0 +1,13 @@
+// An id is no number in an edit either.
+module Carried
+id Step: u16
+
+state {
+  kept: u16 = 0
+}
+
+world Bay {
+  rate 60
+  Carried()  // says LAY08 by compose "changed from `Carried.Step?` to `u16`", "`kept` is declared here"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

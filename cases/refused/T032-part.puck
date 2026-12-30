@@ -11,6 +11,7 @@ fn found(of: i64 in 0..=9) -> i64 in 0..=9? { if of == 5 { return none } return 
 fn more(of: i64 in 0..=9) -> i64 {
   // says T032 placeholder
   let one = if of > 3 then found(of = of) else 4
+  // says T032
   return one
 }
 

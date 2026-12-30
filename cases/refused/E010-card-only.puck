@@ -1,0 +1,8 @@
+/// A function that only a card runs has no code on a processor, so no implementation exports one: an image could not
+/// hold it. A floating-point number in the signature is fine, a shader built-in in the body is not.
+module Wavy implements Shape
+export fn after(x: float32) -> u32 { return sat(floor(x)) }  // says E010 no edit "needs a shader"
+
+interface Shape {
+  fn after(x: float32) -> u32 pure
+}

@@ -1,0 +1,14 @@
+/// The state that `LAY07-variant.puck` takes over.
+module Turned
+
+enum Way: u8 { north = 1 east = 2 south = 3 }
+
+state {
+  h: Way = .north
+}
+
+world Bay {
+  rate 60
+  Turned()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

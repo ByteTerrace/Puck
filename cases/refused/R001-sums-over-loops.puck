@@ -27,12 +27,12 @@ fn f(v: [u32; 4]) -> u32 { return max(for b in v { b + 1 }) else 0 }  // says R0
 
 module Least
 fn f(v: [u32; 4]) -> u64 {
-  let least_ = min(for b in v { b - 1 })  // says R001
+  let least_ = min(for b in v { b - 1 })  // says R001, T032
   return least_ else 0
 }
 
 module Found
 fn f(v: [u32; 4]) -> bool {
-  let one = first(for b in v where b > 3 { b + 1 })  // says R001
+  let one = first(for b in v where b > 3 { b + 1 })  // says R001, T032
   return one == 7
 }

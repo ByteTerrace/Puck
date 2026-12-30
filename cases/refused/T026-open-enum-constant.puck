@@ -1,0 +1,11 @@
+module Folded
+
+enum Result { held(T) empty } where T in any
+fn width(x: T) -> u64 where T in any {
+  let _ = x
+  return size(Result(T))
+}
+fn read(x: [u8], measure: fn(x: [u8]) -> u64) -> u64 { return measure(x = x) }
+
+const direct: u64 = width(x = "text")  // says T026
+const handed: u64 = read(x = "text", measure = width)  // says T026

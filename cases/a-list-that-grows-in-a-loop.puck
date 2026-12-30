@@ -1,0 +1,80 @@
+/// Loops that put numbers into lists, and get room where there is none. The compiler takes the way that asks for room
+/// for the rare one and puts it behind the function, so all that a turn keeps in registers has to come back from there.
+/// Two lists that grow in turns move each time, and an arena that is nearly full says no to twice the room and yes to
+/// one more, or no to both.
+module AListThatGrowsInALoop
+
+import Arenas
+import Growable
+import Lists
+import Memory
+
+const most: u32 = 80
+
+struct Told { sum: u64 = 0 mixed: u64 = 1 turns: u32 = 0 }
+
+// One list. The turn has a sum and a product beside it, which live across what asks for room.
+fn filled(to: &Lists.List(u64), from: &Memory.Source, seed: u64, n: u32) -> Told {
+  var sum: u64 = 0
+  var mixed: u64 = 1
+  for i in 0..n {
+    let x = wrap(seed * (2 * u64(i) + 1))
+    if not Growable.push(to = &to, item = x, from = &from) { return Told(sum = sum, mixed = mixed, turns = i) }
+    sum = wrap(sum + x)
+    mixed = wrap(mixed * 31 + (x ^ sum))
+  }
+  return Told(sum = sum, mixed = mixed, turns = n)
+}
+
+// Two lists whose elements differ in size, and a turn in which either can say no.
+fn in_turns(a: &Lists.List(u32), b: &Lists.List(u32x4), from: &Memory.Source, seed: u64, n: u32) -> Told {
+  var told = Told()
+  for i in 0..n {
+    let x: u32 = wrap(u32(wrap(seed * (2 * u64(i) + 1)) >> 32))
+    if not Growable.push(to = &a, item = x, from = &from) { return told }
+    if not Growable.push(to = &b, item = (x, i, ~x, 7), from = &from) { return told }
+    told.sum = wrap(told.sum + x)
+    told.turns = i + 1
+  }
+  return told
+}
+
+property(seed: u64, n: u32 in 0..=most, bytes: u64 in 0..=1600) {
+  let buffer = stack([u8; 1600])
+  let arena = stack(Arenas.Arena)
+  arena.over(&buffer[0..bytes])
+  let list = stack(Lists.List(u64))
+  let told = filled(to = &list, from = &arena.source, seed = seed, n = n)
+  list.count == told.turns
+  told.turns == n or bytes < 1600
+  var sum: u64 = 0
+  var mixed: u64 = 1
+  for i in 0..told.turns {
+    let x = wrap(seed * (2 * u64(i) + 1))
+    (list.used()[i] else 0) == x
+    sum = wrap(sum + x)
+    mixed = wrap(mixed * 31 + (x ^ sum))
+  }
+  told.sum == sum and told.mixed == mixed
+}
+
+property(seed: u64, n: u32 in 0..=most, bytes: u64 in 0..=6000) {
+  let buffer = stack([u8; 6000])
+  let arena = stack(Arenas.Arena)
+  arena.over(&buffer[0..bytes])
+  let a = stack(Lists.List(u32))
+  let b = stack(Lists.List(u32x4))
+  let told = in_turns(a = &a, b = &b, from = &arena.source, seed = seed, n = n)
+  // The first list can have one more, where the second one said no.
+  b.count == told.turns and a.count - b.count <= 1
+  told.turns == n or bytes < 6000
+  var sum: u64 = 0
+  for i in 0..told.turns {
+    let x: u32 = wrap(u32(wrap(seed * (2 * u64(i) + 1)) >> 32))
+    (a.used()[i] else 0) == x
+    let four = b.used()[i] else (0, 0, 0, 0)
+    four.x == x and four.y == i and four.z == ~x and four.w == 7
+    sum = wrap(sum + x)
+  }
+  told.sum == sum
+}

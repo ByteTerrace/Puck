@@ -12,7 +12,7 @@ import Notes
 import Operations
 import Pir
 import Routines
-import Selection
+import CodeNames
 import Spans
 
 // The places of words with [kinds] as arguments, taken from [l].
@@ -48,7 +48,8 @@ export positional fn parameters(s: &Leaves.Work) {
     s.expect(value, &to)
   }
   let l = stack(Chips.locator(s.chip))
-  let call = s.room.put(&s.code.calls, Lir.Call(arguments = places_for(&s, &l, kinds.used())))
+  let arguments = places_for(&s, &l, kinds.used())
+  let call = s.code.add_call(&s.room, Lir.Call(arguments = arguments)) else { return }
   s.put(Lir.Ins(op = .params, call = call), to.used(), [])
   for k in 0..entry.params.count { s.gather(wrap(entry.params.at + k)) }
 }
@@ -58,7 +59,7 @@ export positional fn erase_buffers(s: &Leaves.Work) {
   for k in 0..s.erased.count {
     let number = s.erased.get(k) else { break }
     let bytes = s.code.buffers.get(number) else { break }
-    let from = Lir.Arg(what = .buffer, value = number)
+    let from = Lir.Arg.buffer(Lir.Address(at = number))
     s.put(Lir.Ins(op = .zero_bytes), [], [from, Lir.number(bytes)])
   }
 }
@@ -78,7 +79,7 @@ export positional fn leave(s: &Leaves.Work, step: Pir.Step) {
   let l = stack(Chips.locator(s.chip))
   for kind in takes.used() { let _ = l.take(.puck, kind) }
   let results = places_from(&s, &l, gives.used())
-  let call = s.room.put(&s.code.calls, Lir.Call(results = results))
+  let call = s.code.add_call(&s.room, Lir.Call(results = results)) else { return }
   s.put(Lir.Ins(op = .leave, call = call), [], uses.used())
 }
 
@@ -95,7 +96,7 @@ positional fn send(s: &Leaves.Work, step: Pir.Step, from: u32, to: Lir.Call, poi
     s.put_kinds(s.type_of(value), &takes)
     s.hand(value, &uses)
   }
-  if pointer.what != .none {
+  if pointer != .absent {
     s.room.push(&uses, pointer)
     s.pointers = true
   }
@@ -138,22 +139,22 @@ positional fn outbound(s: &Leaves.Work, step: Pir.Step, from: u32, convention: P
 
 /// Calls the function that [step] names.
 export positional fn call_step(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
-  let entry = s.names[step.symbol] else Selection.Entry()
+  let entry = s.names[step.symbol] else CodeNames.Entry()
   let name = Pir.text(of = &m, symbol = step.symbol)
   if entry.what != .external {
-    send(&s, step, 0, Lir.Call(target = s.named(.function, name, 1)), Lir.Arg())
+    send(&s, step, 0, Lir.Call(target = s.named(.function, name, 1)), Lir.Arg.absent)
     return
   }
   let e = m.externals.get(entry.row) else Pir.External()
   if e.convention == .puck {
     let target = s.named(if s.executable then .function else .import, name, 1)
-    send(&s, step, 0, Lir.Call(target = target, through = not s.executable), Lir.Arg())
+    send(&s, step, 0, Lir.Call(target = target, through = not s.executable), Lir.Arg.absent)
     return
   }
   // An import has the convention of a platform, whatever the image does.
   let own = if e.convention == .c then s.platform else e.convention
   let thunk = outbound(&s, step, 0, own, e.variadic)
-  send(&s, step, 0, Lir.Call(target = s.named(.import, name, 1), thunk = thunk, through = true), Lir.Arg())
+  send(&s, step, 0, Lir.Call(target = s.named(.import, name, 1), thunk = thunk, through = true), Lir.Arg.absent)
 }
 
 /// Calls the function at the first operand of [step].
@@ -222,7 +223,7 @@ export positional fn direction(s: &Leaves.Work, value: u32, of: u32) {
 
 /// Gives the address of what [step] names.
 export positional fn address(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
-  let entry = s.names[step.symbol] else Selection.Entry()
+  let entry = s.names[step.symbol] else CodeNames.Entry()
   let name = Pir.text(of = &m, symbol = step.symbol)
   let value = step.results.at
   if entry.what == .cell {
@@ -233,7 +234,7 @@ export positional fn address(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
     }
     // An image has the address of a cell in a slot of its own.
     let made = s.define(value)
-    s.moves(made, [Lir.Arg(what = .contents, value = symbol)])
+    s.moves(made, [Lir.Arg.contents(symbol)])
     return
   }
   if entry.what == .table {

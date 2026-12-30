@@ -1,0 +1,51 @@
+/// A yard makes ids of ships, shows those at its docks and answers with the newest one. A harbor in another world reads
+/// the docks and asks for the newest: both name the id type of the yard, and only the yard makes one of a number.
+module Yard
+export id Ship: u32 in 1..=8
+export state {
+  made: u32 in 0..=8 = 0
+  docks: [Ship?; 4]
+}
+export fn newest(yard: &State, who: asker in 0..1) -> Ship? { return Ship.named(number = yard.made) }
+tick {
+  if made < 8 { made += 1 }
+  docks[made % 4] = Ship.named(number = made)
+}
+
+example {
+  let own = stack(State)
+  own.docks[1] == none
+  tick(own = &own)
+  let got = newest(yard = &own, who = 0) else { return false }
+  rank(got) == 1 and own.docks[1] == got
+}
+
+module Harbor
+import Yard
+input best: Yard.newest
+input docks: [Yard.Ship?; 4]?
+state {
+  latest: Yard.Ship?
+  moored: Yard.Ship?
+}
+tick {
+  if let answer = best.answer { latest = answer }
+  let _ = best.ask()
+  if let all = docks { moored = all[1] }
+}
+
+world yard {
+  rate 60
+  Yard()
+  export newest = Yard.newest
+  export docks = Yard.docks
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+world harbor {
+  rate 60
+  port best from yard.newest
+  port docks from yard.docks
+  Harbor(best = best, docks = docks)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

@@ -105,7 +105,7 @@ export positional fn standings(m: &Shell.Shell, p: &Place, to: &Lists.List(Conso
   if one.status != .completed { return if one.why != "" then one.why else untold }
   let all = stack(Readers.Reader)
   all.open(one.value)
-  while length(all.rest) != 0 bound 4096 {
+  while length(all.rest) != 0 bound greatest(u32) {
     let next = Consoles.read_standing(&all)
     if all.cut { return untold }
     m.room.push(&to, next)
@@ -624,7 +624,7 @@ positional fn put_value(m: &Shell.Shell, p: &Place, note: Note, of: Consoles.Out
     }
     worlds {
       let all = stack(Lists.List(Consoles.Standing))
-      while length(r.rest) != 0 bound 4096 {
+      while length(r.rest) != 0 bound greatest(u32) {
         let one = Consoles.read_standing(&r)
         if not r.cut { m.room.push(&all, one) }
       }

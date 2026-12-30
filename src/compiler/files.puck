@@ -7,7 +7,7 @@
 ///     if u64(place) == 0 { return false }
 ///     let all = view_from_pointer(&[Files.File], place, 1)
 ///     let file = &all[0]
-///     let facts = room([Fact; length(file.tree.kinds)], &file.arena.source) else { return false }
+///     let facts = alloc([Fact; length(file.tree.kinds)], &file.arena.source) else { return false }
 ///     ...
 ///     Arenas.close(of = &file.arena)
 ///

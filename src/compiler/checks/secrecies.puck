@@ -195,9 +195,6 @@ export positional fn is_secret_atom(s: &Secrecies, b: &Core.Body, at: u32, nth: 
   return mask(&s, &b, at) & SecretShapes.bit(nth) != 0
 }
 
-/// Whether a secret chose the way to the step [at].
-export positional fn is_secret_way(s: &Secrecies, at: u32) -> bool { return s.ways[at] else false }
-
 /// Whether what the function returns is a secret.
 export positional fn is_secret_result(s: &Secrecies) -> bool { return s.result != 0 }
 
@@ -407,6 +404,11 @@ positional fn found(s: &Secrecies, b: &Core.Body, types: &Types.Table, step: Cor
         and SecretShapes.declared(&types, made.shows, given) != SecretShapes.full(&types, made.shows)
     if is_mixed and by.is != .constant { made.every = true }
   } else if step.op == .holding {
+    // Stepping into an optional place preserves what lies secret inside it and any mixed-row taint.
+    if row.is.form == .maybe {
+      made.shows = SecretShapes.hiding(&types, row.is.of, given)
+      return made
+    }
     return Held(mask = made.mask)
   }
   return made
@@ -427,9 +429,9 @@ positional fn made_by(
   let all = SecretShapes.full(&types, type)
   match step.op {
     reveal { return Held() }
-    stack, stack_many, text, table, cell, state, input, room, place_at {
+    stack, stack_many, text, table, cell, state, input, alloc, place_at {
       let is = types.row(step.type).is
-      let shows = if step.op == .room then SecretShapes.behind(&types, step.type, given)
+      let shows = if step.op == .alloc then SecretShapes.behind(&types, step.type, given)
           else SecretShapes.hiding(&types, is.of, given)
       return Held(shows = shows)
     }
@@ -473,7 +475,7 @@ positional fn made_by(
       let first: u32 = if step.op == .variant then (types.firsts(step.type)[step.number] else 0) else 0
       for k in 0..step.operands.count {
         let own = held(&s, &b, b.read(step, k))
-        if own.mask != 0 { made.mask = made.mask | SecretShapes.bit(sat(u64(first) + k)) }
+        if own.mask != 0 { made.mask = made.mask | SecretShapes.bit((u64(first) + k)) }
         made.shows = if made.shows != 0 then made.shows else own.shows
         made.every = made.every or own.every
       }

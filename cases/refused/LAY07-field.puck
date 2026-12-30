@@ -1,0 +1,12 @@
+// A field that went without being retired could be a rename, which would lose what a save holds.
+module Dropped
+
+state {
+  kept: u32 = 0
+}
+
+world Bay {
+  rate 60
+  Dropped()  // says LAY07 by compose "Removed field key `gone` is unaccounted for", "mark `gone` as retired"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

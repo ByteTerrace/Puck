@@ -63,7 +63,7 @@ export fn count_words(text: [u8], words: &Lists.List(Word), from: &Memory.Source
 
 /// Returns the items of [items] that [that] holds for, in room from [from], or `none` if it has no room.
 export fn chosen(items: [T], that: fn(it: T) -> bool, from: &Memory.Source) -> &[T]? where T in zeroed {
-  let all = room([T; length(items)], &from) else { return none }
+  let all = alloc([T; length(items)], &from) else { return none }
   var count: u64 = 0
   for i in 0..length(items) {
     if that(it = items[i]) {
@@ -72,7 +72,7 @@ export fn chosen(items: [T], that: fn(it: T) -> bool, from: &Memory.Source) -> &
     }
   }
   // What was asked for too much goes back.
-  let kept = room([T; count], &from, all) else { return none }
+  let kept = resize([T; count], &from, all) else { return none }
   return kept
 }
 
@@ -82,18 +82,18 @@ export fn repeated(text: [u8], from: &Memory.Source) -> &[Word]? {
   if not count_words(text = text, words = &words, from = &from) { return none }
   let found = chosen(items = Lists.used(of = &words), that = (it) { it.times > 1 }, from = &from) else { return none }
   // The room of the list goes back, and nobody needs to know whether the source took it.
-  let _ = room([Word; 0], &from, words.memory)
+  let _ = resize([Word; 0], &from, words.memory)
   return found
 }
 
 example {
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  Arenas.over(of = &arena, memory = stack([u8; 4096]))
   let words = repeated(text = "the cat and the dog and the bird", from = &arena.source) else { return }
   length(words) == 2
   words[0].times == 3
   words[1].start == 8
   // A source without room gives none.
-  Arenas.over(of = &arena, room = stack([u8; 64]))
+  Arenas.over(of = &arena, memory = stack([u8; 64]))
   repeated(text = "the cat and the dog", from = &arena.source) == none
 }

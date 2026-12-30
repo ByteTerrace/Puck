@@ -10,9 +10,12 @@
 raw module Derivation
 import Arenas
 import Bits
+import Drafts
 import Growable
 import Indexes
+import Interfaces
 import Kinds
+import LayoutWriter
 import Layouts
 import Lists
 import Literals
@@ -21,6 +24,7 @@ import Measures
 import Memory
 import Migrations
 import Readers
+import Said
 import Supplies
 import Texts
 import Views
@@ -34,12 +38,14 @@ export struct Derived {
   /// 16 bits.
   dropped: Lists.List(u8)
   open: Lists.List(u8)
-  /// The number of the LAY code that refuses the edit, or 0, and what is said of it.
-  refused: u32
+  /// The code that refuses the edit, if something does: the problem and the help that are told with it.
+  refused: Said.Code?
   said: [u8]
-  /// The member that is refused, and the key that is missing there, or nothing.
-  member: [u8]
-  key: [u8]
+  help: [u8]
+  /// Where that is: the number of the block among the new ones, and the name of the field of its module, or of the
+  /// export if the world holds it, or nothing.
+  block: u32
+  field: [u8]
 }
 
 // In place of a type, says that there is none, and in place of the export that begins a block the same.
@@ -89,6 +95,7 @@ struct Type {
   says_bits: bool = false  // Whether an array says how many of its bits are used,
   used: u64 = 0          // and how many: all if it does not.
   room: u32 = 0          // Where the payload or the first slot lies.
+  folded: bool = false   // Whether it is a `T?` that is one number (`spec/layout.md` §2).
   whole: Kinds.Kind = .none   // The kind of its numbers, also of those under an enum.
   lanes: u32 = 0         // How many numbers it is. A set of flags is one, and an enum none.
   bounds: [u8] = ""      // The least and the greatest number, if it says them.
@@ -101,7 +108,7 @@ struct Type {
   all: [Part] = []       // All variants, those that live first.
   retired: [[u8]] = []   // The keys that a struct retired.
   start: [u8] = ""       // What a member of a pool begins as.
-  name: [u8] = ""        // The key of the pool of a handle.
+  name: [u8] = ""        // The key of the pool of a handle, or the name of an id type.
   pools: u32 = 0         // The number of the pools in it ([pools_of]), or 0 if there is none.
   facts: [u8] = ""       // What a struct says of its members, as the descriptor does.
 }
@@ -125,7 +132,9 @@ struct Work {
   pools: Maps.Map(Pools, bool)   // The pools that types hold. The place of each, plus one, is its number.
   instance: [u8]         // The key of the block, unless it is the world's own.
   here: [u8]             // The way that the walk has gone in it.
-  way: [u8]              // The way to what is refused.
+  way: [u8]              // The way to what is refused,
+  member: [u8]           // that with its instance,
+  key: [u8]              // and the key that is missing there, or nothing.
   authored: bool         // The block has a `migrate`, which gives what cannot be derived.
   cuts: bool             // An author's own run holds what a narrower type cannot, and says so.
   world: bool            // The block is the world's own.
@@ -174,6 +183,12 @@ positional fn since(s: &Opening, first: u32) -> [Part] {
 const held_signed = 1 << 8
 const held_whole = 1 << 9
 
+// The flags of a `some_or` of [Migrations], above its two sizes: the number that it reads has a sign, and the number is
+// held between two, which have a sign.
+const some_extends = 1 << 16
+const some_holds = 1 << 17
+const some_ordered = 1 << 18
+
 // Where the number of types stands in a descriptor, as [LayoutWriter] writes it.
 const types_at = 20
 
@@ -184,7 +199,7 @@ positional fn types_in(text: [u8]) -> u64 in 0..=most_types {
 }
 
 positional fn open(w: &Work, l: &Layouts.Layout, text: [u8]) -> bool {
-  let types = room([Layouts.Type; types_in(text)], &w.supply.from) else { return false }
+  let types = alloc([Layouts.Type; types_in(text)], &w.supply.from) else { return false }
   return l.open(types = types, text = text) == .none
 }
 
@@ -196,7 +211,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let s = stack(Opening)
   let copy = w.supply.copy(text)
   let own = l.types
-  let places = room([u32; length(own)], &w.supply.from) else { return none }
+  let places = alloc([u32; length(own)], &w.supply.from) else { return none }
   s.places = places
   // The least of them is a variant with a key of one letter: 3 bytes, 8 of its number, and 2 for no earlier keys.
   s.parts = w.supply.zeros(length(text) / 13)
@@ -207,17 +222,21 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     s.record = record
     s.r.open(record)
     s.r.skip(4)
-    let has_of = one.kind == .named or one.kind == .vector or one.kind == .array or one.kind == .pool
+    let is_id = one.kind == .id
+    let has_of = is_id or one.kind == .named or one.kind == .vector or one.kind == .array or one.kind == .pool
     let of = if has_of then s.next_type() else nothing
     let under = w.type(of)
-    let whole = Kinds.Kind(u32(one.kind)) else under.whole
+    let counted = Kinds.Kind(u32(one.kind)) else under.whole
+    // An id is no number: no step for numbers takes it, and no range of it is held.
+    let whole: Kinds.Kind = if is_id then .none else counted
     let to = stack(Type(
       kind = one.kind,
       bytes = one.bytes,
       stride = one.stride(),
       count = one.count,
       of = of,
-      room = one.room,
+      room = if one.folded then 0 else one.room,
+      folded = one.folded,
       whole = whole,
       lanes = if one.kind == .vector then one.count else if whole != .none and not has_of then 1 else 0,
       bounds = if one.kind == .vector then under.bounds else if one.bounds != 0 then s.r.rest else "",
@@ -233,7 +252,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     if one.kind == .array and under.pools != 0 {
       to.pools = w.pools_of(Pools(by = .array, first = under.pools, second = one.count))
     }
-    if one.kind == .handle { to.name = s.r.string() }
+    if one.kind == .handle or is_id { to.name = s.r.string() }
     if one.kind == .pool {
       s.r.skip(4)
       to.start = w.begun(s.r.long_text(), under.bytes)
@@ -290,7 +309,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
 
 // A state with one u32 field x. The table keeps the descriptor that gave it the type.
 const one_field: [u8] = [
-  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 2, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,  // Size and alignment are four.
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 5, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,  // Size and alignment are four.
   2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,  // Two types, root 1, no default runs.
   6, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0,  // u32, then a record with one member.
   1, 0, 'x', 1, 0, 'x', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -308,6 +327,289 @@ example {
   fits and right and w.known == 2
   let field = w.type(1).parts[0] else { return false }
   field.key == "x" and field.of == 0 and w.type(field.of).bytes == 4
+}
+
+// A state of one field `n` for the examples of what is carried over: a number from [low] to [high], a `bool`, or with
+// [variants] an enum of names, and what holds it.
+struct Sample {
+  kind: Layouts.Kind
+  low: u32 = 0
+  high: u32 = 0
+  variants: [Interfaces.Variant] = []
+  held: Held = .plain
+}
+// As it is, or as a `T?` that keeps a tag or is one number.
+enum Held: u8 { plain = 0 tagged = 1 folded = 2 }
+
+// The descriptor of the layout of [sample], or nothing.
+positional fn layout_of(sample: Sample, from: &Memory.Source) -> [u8] {
+  let types = alloc([Interfaces.Type; 1], &from) else { return "" }
+  let ends = alloc([u8; 8], &from) else { return "" }
+  store(u32, ends, sample.low)
+  store(u32, ends[4..], sample.high)
+  let all = Measures.number(kind = u32(sample.kind)) else { return "" }
+  let width = min(all.bytes, 4)
+  types[0].kind = u32(sample.kind)
+  types[0].count = 1
+  types[0].bytes = all.bytes
+  types[0].align = all.align
+  if length(sample.variants) != 0 {
+    types[0].form = .named
+    types[0].variants = sample.variants
+  } else if sample.kind == .truth {
+    types[0].form = .number
+  } else {
+    types[0].form = .ranged
+    types[0].low = ends[0..width]
+    types[0].high = ends[4..4 + width]
+  }
+  let d = stack(Drafts.Draft)
+  d.begin(&from)
+  var of = Drafts.Part()
+  if sample.held == .plain {
+    of = d.type(types, 0)
+  } else {
+    let tag = d.number(.n8)
+    let inner = d.type(types, 0)
+    of = d.optional(tag, inner, "", false, sample.held == .folded)
+  }
+  let members = alloc([Drafts.Member; 1], &from) else { return "" }
+  members[0] = Drafts.Member(name = "n", of = of)
+  let whole = d.record(members)
+  // A state begins with a value of its type, so a number that is no optional begins at its low end.
+  let image = alloc([u8; 16], &from) else { return "" }
+  if sample.held == .plain { store(u32, image, sample.low) }
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), image[0..min(whole.bytes, 16)], &from)
+  return if d.is_whole() and made.fault == .none then made.text else ""
+}
+
+// What [carries] came to: the value was carried over, the edit was refused by one of the two codes, or something else
+// failed.
+enum Came: u8 { failed = 0 carried = 1 lay07 = 2 lay08 = 3 }
+
+// Carries the state [before], a value of [was], over into [after], which holds what a state of [now] would begin with,
+// and tells of what was held.
+positional fn carries(was: Sample, now: Sample, cuts: bool, before: [u8], after: &[u8], told: &Texts.Writer) -> Came {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let a = layout_of(was, &arena.source)
+  let b = layout_of(now, &arena.source)
+  if length(a) == 0 or length(b) == 0 { return .failed }
+  let derived = stack(Derived)
+  let done = derive(
+    before = stack([Block(key = "", at = 0, migrates = false, layout = a)]),
+    after = stack([Block(key = "", at = 0, migrates = false, layout = b)]),
+    cuts = cuts,
+    to = &derived,
+    from = &arena.source,
+  )
+  if not done { return .failed }
+  if let code = derived.refused { return if code == .LAY07 then .lay07 else .lay08 }
+  let steps = derived.program.used()
+  let program = stack([u8; 2048])
+  store(u32, program, derived.steps)
+  Views.copy(to = program[4..], from = steps) else { return .failed }
+  let whole = program[0..4 + length(steps)] else { return .failed }
+  let ran = Migrations.run(program = whole, before = before, after = after, told = &told, rest = (_, _, _) { false })
+  return if ran then .carried else .failed
+}
+
+// `T` into a `T?` that is one number: the value is stored as itself, at both ends, also 0 and `false`.
+example {
+  let told = stack(Texts.Writer)
+  let after = stack([7u8])
+  let from_one = Sample(kind = .n8, low = 1, high = 9)
+  let may_one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
+  carries(from_one, may_one, false, stack([1u8]), after, &told) == .carried and after[0] == 1
+  carries(from_one, may_one, false, stack([9u8]), after, &told) == .carried and after[0] == 9
+  let from_zero = Sample(kind = .n8, low = 0, high = 9)
+  let may_zero = Sample(kind = .n8, low = 0, high = 9, held = .folded)
+  carries(from_zero, may_zero, false, stack([0u8]), after, &told) == .carried and after[0] == 0
+  carries(from_zero, may_zero, false, stack([9u8]), after, &told) == .carried and after[0] == 9
+  let truth = Sample(kind = .truth)
+  let may_truth = Sample(kind = .truth, held = .folded)
+  carries(truth, may_truth, false, stack([0u8]), after, &told) == .carried and after[0] == 0
+  carries(truth, may_truth, false, stack([1u8]), after, &told) == .carried and after[0] == 1
+}
+
+// Between two `T?` of one number `none` stays `none`: it is copied where both write it the same, and else written as
+// the new one, when a range gains or loses 0 or the width changes. A wider range of the same width changes nothing.
+example {
+  let told = stack(Texts.Writer)
+  let one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
+  let zero = Sample(kind = .n8, low = 0, high = 9, held = .folded)
+  let after = stack([7u8])
+  carries(one, zero, false, stack([0u8]), after, &told) == .carried and after[0] == 0xff
+  carries(one, zero, false, stack([1u8]), after, &told) == .carried and after[0] == 1
+  carries(one, zero, false, stack([9u8]), after, &told) == .carried and after[0] == 9
+  let longer = Sample(kind = .n8, low = 0, high = 20, held = .folded)
+  carries(zero, longer, false, stack([0xffu8]), after, &told) == .carried and after[0] == 0xff
+  carries(zero, longer, false, stack([9u8]), after, &told) == .carried and after[0] == 9
+  let wide = Sample(kind = .n16, low = 0, high = 300, held = .folded)
+  let two = stack([7u8, 7])
+  carries(zero, wide, false, stack([0xffu8]), two, &told) == .carried and two == stack([0xffu8, 0xff])
+  carries(zero, wide, false, stack([9u8]), two, &told) == .carried and two == stack([9u8, 0])
+  carries(one, wide, false, stack([0u8]), two, &told) == .carried and two == stack([0xffu8, 0xff])
+  carries(one, Sample(kind = .n16, low = 1, high = 300, held = .folded), false, stack([0u8]), two, &told) == .carried
+      and two == stack([0u8, 0])
+  // Of a signed number the least one says `none`, in each width.
+  let small = Sample(kind = .s8, low = 0xfffffffb, high = 5, held = .folded)
+  let large = Sample(kind = .s16, low = 0xfffffffb, high = 5, held = .folded)
+  carries(small, large, false, stack([0x80u8]), two, &told) == .carried and two == stack([0u8, 0x80])
+  carries(small, large, false, stack([0xfbu8]), two, &told) == .carried and two == stack([0xfbu8, 0xff])
+}
+
+// Between a tag and one number, in both directions. A range that takes up its width keeps the tag.
+example {
+  let told = stack(Texts.Writer)
+  let tagged = Sample(kind = .n8, low = 0, high = 255, held = .tagged)
+  let folded = Sample(kind = .n16, low = 0, high = 255, held = .folded)
+  let two = stack([7u8, 7])
+  carries(tagged, folded, false, stack([0u8, 0]), two, &told) == .carried and two == stack([0xffu8, 0xff])
+  carries(tagged, folded, false, stack([1u8, 0]), two, &told) == .carried and two == stack([0u8, 0])
+  carries(tagged, folded, false, stack([1u8, 255]), two, &told) == .carried and two == stack([255u8, 0])
+  let small = Sample(kind = .n8, low = 0, high = 9, held = .folded)
+  let whole = Sample(kind = .n8, low = 0, high = 255, held = .tagged)
+  carries(small, whole, false, stack([0xffu8]), two, &told) == .carried and two == stack([0u8, 0])
+  carries(small, whole, false, stack([0u8]), two, &told) == .carried and two == stack([1u8, 0])
+  carries(small, whole, false, stack([9u8]), two, &told) == .carried and two == stack([1u8, 9])
+  let from_one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
+  carries(from_one, whole, false, stack([0u8]), two, &told) == .carried and two == stack([0u8, 0])
+  carries(from_one, whole, false, stack([3u8]), two, &told) == .carried and two == stack([1u8, 3])
+}
+
+// What the new range does not hold refuses the edit, and in an author's own run is held and told of, while `none` is
+// not held. So does a `T?` that loses its `?`.
+example {
+  let wide = Sample(kind = .n8, low = 0, high = 20, held = .folded)
+  let narrow = Sample(kind = .n8, low = 5, high = 10, held = .folded)
+  let after = stack([7u8])
+  let told = stack(Texts.Writer(to = stack([u8; 64])))
+  carries(wide, narrow, false, stack([1u8]), after, &told) == .lay08
+  carries(wide, Sample(kind = .n8, low = 0, high = 20), true, stack([1u8]), after, &told) == .lay08
+  carries(wide, narrow, true, stack([0xffu8]), after, &told) == .carried and after[0] == 0 and told.used == 0
+  carries(wide, narrow, true, stack([6u8]), after, &told) == .carried and after[0] == 6 and told.used == 0
+  carries(wide, narrow, true, stack([0u8]), after, &told) == .carried and after[0] == 5
+  let said: [u8] = told.to[0..told.used] else ""
+  said == "n: 0 held at 5"
+}
+
+// An enum is found by the keys of its variants: a new variant 0 moves `none` from 0 to all bits. One that goes without
+// an heir refuses the edit.
+example {
+  let told = stack(Texts.Writer)
+  let two = stack([
+    Interfaces.Variant(name = "north", number = 1),
+    Interfaces.Variant(name = "south", number = 2)
+  ])
+  let three = stack([
+    Interfaces.Variant(name = "still", number = 0),
+    Interfaces.Variant(name = "north", number = 1),
+    Interfaces.Variant(name = "south", number = 2)
+  ])
+  let few = Sample(kind = .n8, variants = two, held = .folded)
+  let more = Sample(kind = .n8, variants = three, held = .folded)
+  let after = stack([7u8])
+  carries(few, more, false, stack([0u8]), after, &told) == .carried and after[0] == 0xff
+  carries(few, more, false, stack([1u8]), after, &told) == .carried and after[0] == 1
+  carries(few, more, false, stack([2u8]), after, &told) == .carried and after[0] == 2
+  carries(Sample(kind = .n8, low = 1, variants = two), more, false, stack([2u8]), after, &told) == .carried
+      and after[0] == 2
+  carries(more, few, false, stack([0xffu8]), after, &told) == .lay07
+}
+
+// A state of one field `n` of the id type [name], counted to [most] in a number of [kind], with [marks] `?`, up to 2.
+positional fn layout_of_id(name: [u8], kind: Layouts.Kind, most: u32, marks: u32, from: &Memory.Source) -> [u8] {
+  let types = alloc([Interfaces.Type; 1], &from) else { return "" }
+  types[0].form = .id
+  types[0].home = "Bay"
+  types[0].name = name
+  types[0].kind = u32(kind)
+  types[0].count = most
+  let all = Measures.number(kind = u32(kind)) else { return "" }
+  types[0].bytes = all.bytes
+  types[0].align = all.align
+  let d = stack(Drafts.Draft)
+  d.begin(&from)
+  var of = Drafts.Part()
+  if marks > 0 {
+    let tag = d.number(.n8)
+    let inner = d.type(types, 0)
+    of = d.optional(tag, inner, "", false, true)
+    if marks > 1 { of = d.optional(tag, of, "", true, true) }
+  } else {
+    of = d.type(types, 0)
+  }
+  let members = alloc([Drafts.Member; 1], &from) else { return "" }
+  members[0] = Drafts.Member(name = "n", of = of)
+  let whole = d.record(members)
+  let image = alloc([u8; 16], &from) else { return "" }
+  if marks == 0 { store(u32, image, 1) }
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), image[0..min(whole.bytes, 16)], &from)
+  return if d.is_whole() and made.fault == .none then made.text else ""
+}
+
+// Carries the state [before] over from the layout [a] to the layout [b], as [carries] does.
+positional fn takes_over(a: [u8], b: [u8], cuts: bool, before: [u8], after: &[u8]) -> Came {
+  if length(a) == 0 or length(b) == 0 { return .failed }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let derived = stack(Derived)
+  let done = derive(
+    before = stack([Block(key = "", at = 0, migrates = false, layout = a)]),
+    after = stack([Block(key = "", at = 0, migrates = false, layout = b)]),
+    cuts = cuts,
+    to = &derived,
+    from = &arena.source,
+  )
+  if not done { return .failed }
+  if let code = derived.refused { return if code == .LAY07 then .lay07 else .lay08 }
+  let steps = derived.program.used()
+  let program = stack([u8; 2048])
+  store(u32, program, derived.steps)
+  Views.copy(to = program[4..], from = steps) else { return .failed }
+  let whole = program[0..4 + length(steps)] else { return .failed }
+  let told = stack(Texts.Writer)
+  let ran = Migrations.run(program = whole, before = before, after = after, told = &told, rest = (_, _, _) { false })
+  return if ran then .carried else .failed
+}
+
+// An id is carried into its own type, also with more numbers, a wider one or a `?` more. Into another id type, a plain
+// number, a lower greatest number or without its `?` it is not, in an author's own run neither.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let ship = layout_of_id("Ship", .n8, 64, 0, &arena.source)
+  let may = layout_of_id("Ship", .n8, 64, 1, &arena.source)
+  let wide = layout_of_id("Ship", .n16, 300, 1, &arena.source)
+  let two = stack([7u8, 7])
+  let one = stack([7u8])
+  takes_over(ship, may, false, stack([9u8]), one) == .carried and one[0] == 9
+  takes_over(may, may, false, stack([0u8]), one) == .carried and one[0] == 0
+  takes_over(ship, layout_of_id("Ship", .n8, 100, 0, &arena.source), false, stack([64u8]), one) == .carried
+      and one[0] == 64
+  takes_over(may, wide, false, stack([0u8]), two) == .carried and two == stack([0u8, 0])
+  takes_over(may, wide, false, stack([9u8]), two) == .carried and two == stack([9u8, 0])
+  takes_over(ship, layout_of_id("Dock", .n8, 64, 0, &arena.source), false, stack([9u8]), one) == .lay08
+  takes_over(may, layout_of_id("Dock", .n8, 64, 1, &arena.source), true, stack([9u8]), one) == .lay08
+  takes_over(may, ship, true, stack([9u8]), one) == .lay08
+  takes_over(may, layout_of_id("Ship", .n8, 32, 1, &arena.source), true, stack([9u8]), one) == .lay08
+  let number = layout_of(Sample(kind = .n8, low = 1, high = 64), &arena.source)
+  takes_over(ship, number, true, stack([9u8]), one) == .lay08
+  takes_over(number, ship, true, stack([9u8]), one) == .lay08
+  let may_number = layout_of(Sample(kind = .n8, low = 1, high = 64, held = .folded), &arena.source)
+  takes_over(may, may_number, true, stack([9u8]), one) == .lay08
+  takes_over(may_number, may, true, stack([9u8]), one) == .lay08
+  // In an `Id??` the outer `none` is all bits set and `some(none)` is 0, and both stay where the type counts to more.
+  let twice = layout_of_id("Ship", .n8, 64, 2, &arena.source)
+  let more = layout_of_id("Ship", .n8, 100, 2, &arena.source)
+  takes_over(twice, more, false, stack([255u8]), one) == .carried and one[0] == 255
+  takes_over(twice, more, false, stack([0u8]), one) == .carried and one[0] == 0
+  takes_over(twice, more, false, stack([64u8]), one) == .carried and one[0] == 64
+  takes_over(twice, layout_of_id("Dock", .n8, 64, 2, &arena.source), true, stack([9u8]), one) == .lay08
+  takes_over(may, twice, true, stack([9u8]), one) == .lay08
 }
 
 // The number of [pools]: two types have the same one only if they hold the same pools in the same order.
@@ -385,7 +687,7 @@ positional fn said(w: &Work, say: [u8], with: [[u8]]) -> [u8] {
   for i in 0..length(say) {
     let c = say[i]
     if c == '@' or c == '&' or c == '#' {
-      w.put(&out, if c == '@' then w.way else if c == '&' then w.to.member else w.to.key)
+      w.put(&out, if c == '@' then w.way else if c == '&' then w.member else w.key)
       continue
     }
     w.put(&out, if c == '$' then (with[next] else "") else say[i..i + 1])
@@ -399,22 +701,32 @@ positional fn joined(w: &Work, a: [u8], b: [u8], between: [u8]) -> [u8] {
   return w.said("$$$", [a, if a == "" or b == "" then "" else between, b])
 }
 
-// Refuses the edit at [at] below where the walk stands.
-positional fn refuse(w: &Work, code: u32, at: [u8], key: [u8], say: [u8], with: [[u8]]) -> bool {
+// The name that [way] begins with.
+positional fn first_name(way: [u8]) -> [u8] {
+  let end = first_position(for it in way where it == '/') else length(way)
+  return way[0..end] else way
+}
+
+// Refuses the edit at [at] below where the walk stands. [say] is the problem and then, behind `\nhelp: `, the help.
+positional fn refuse(w: &Work, code: Said.Code, at: [u8], key: [u8], say: [u8], with: [[u8]]) -> bool {
   w.way = w.at(at)
   w.to.refused = code
-  w.to.member = w.whole(at)
-  w.to.key = w.said("$", [key])
-  w.to.said = w.said(say, with)
+  w.member = w.whole(at)
+  w.key = w.said("$", [key])
+  let all = w.said(say, with)
+  let end = first_position(for it in all where it == '\n') else length(all)
+  w.to.said = all[0..end] else all
+  let behind: u64 = wrap(u64(end) + length("\nhelp: "))
+  w.to.help = all[behind..] else ""
+  // What lies in no instance is a block of its own, which has no field.
+  if w.instance != "" { w.to.field = first_name(w.way) }
   return false
 }
 
 // Leaves the field in which the walk stands to the author's `migrate`, or refuses the edit if there is none.
-positional fn leave(w: &Work, code: u32, at: [u8], key: [u8], say: [u8], with: [[u8]]) -> bool {
+positional fn leave(w: &Work, code: Said.Code, at: [u8], key: [u8], say: [u8], with: [[u8]]) -> bool {
   if not w.authored { return w.refuse(code, at, key, say, with) }
-  let way = w.here
-  let end = first_position(for it in way where it == '/') else length(way)
-  w.note(&w.to.open, way[0..end] else way)
+  w.note(&w.to.open, first_name(w.here))
   return true
 }
 
@@ -424,9 +736,9 @@ positional fn keeps_names(w: &Work, what: [u8], was: Part, now: Part, others: [P
   for key in was.was {
     if now.knows(key) { continue }
     let say = if named(others, key) != none
-        then "Key `#` already identifies `@` in earlier saves. Give the new item a different key."
-        else "$ `@` lost prior key `#`. Keep the key in `from`."
-    return w.refuse(7, now.key, key, say, [what])
+        then "Key `#` already identifies `@` in earlier saves\nhelp: Give the new item a different key."
+        else "$ `@` lost prior key `#`\nhelp: Keep the key in `from`."
+    return w.refuse(.LAY07, now.key, key, say, [what])
   }
   return true
 }
@@ -467,6 +779,7 @@ positional fn type_text(w: &Work, t: u32) -> [u8] depth 40 bound Views.most {
     return if one.bounds == "" then name else w.said("$ in $", [name, w.range(one)])
   }
   if one.kind == .handle { return w.said("$.Id", [one.name]) }
+  if one.kind == .id { return one.name }
   if one.kind == .array or one.kind == .pool {
     let used = if one.says_bits then w.said(" bits $", [w.number(one.used, .u64)]) else ""
     return w.said(if one.kind == .pool then "[$; ..=$]" else "[$; $]$", [w.type_text(one.of), count, used])
@@ -609,11 +922,11 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
   let outer = w.world and w.here == ""
   for key in was.retired {
     if outer or now.accounts(key) { continue }
-    let say = "Retired field key `@` is missing. Keep `retired $` or reclaim the key."
-    return w.refuse(7, key, key, say, [key])
+    let say = "Retired field key `@` is missing\nhelp: Keep `retired $` or reclaim the key."
+    return w.refuse(.LAY07, key, key, say, [key])
   }
   let olds = was.parts
-  let used = room([bool; length(olds)], &w.supply.from) else {
+  let used = alloc([bool; length(olds)], &w.supply.from) else {
     w.supply.mark_short()
     return false
   }
@@ -628,7 +941,7 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
     let from = o.inside(had.of, had.at)
     if outer {
       if had.of != new.of and w.in_flight(from, new, to) { continue }
-      if w.to.refused != 0 { return false }
+      if w.to.refused != none { return false }
     } else if not w.keeps_names("Field", had, new, now.parts) {
       return false
     }
@@ -646,8 +959,8 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
       lost = not now.accounts(key)
     }
     if lost {
-      let say = "Removed field key `@` is unaccounted for. Keep the field or mark `$` as retired."
-      return w.refuse(7, key, key, say, [key])
+      let say = "Removed field key `@` is unaccounted for\nhelp: Keep the field or mark `$` as retired."
+      return w.refuse(.LAY07, key, key, say, [key])
     }
     let what = if Texts.starts_with(text = key, front = "answer_") then "export"
         else if Texts.starts_with(text = key, front = "seat_") then "seat"
@@ -675,8 +988,8 @@ positional fn begins_well(w: &Work, new: Part, to: Value) -> bool {
   if not w.joins or Layouts.mistake(types = type.own, text = type.text, block = start, w = &walk).why == .none {
     return true
   }
-  let say = "Field `$` is new, and the members that live have no value for it. Give it a start value in the struct."
-  return w.refuse(8, new.key, "", say, [w.whole(new.key)])
+  let say = "Field `$` is new, and the members that live have no value for it\nhelp: Give it a start value in the struct."
+  return w.refuse(.LAY08, new.key, "", say, [w.whole(new.key)])
 }
 
 // ---- What the world holds of its seats and ports
@@ -710,11 +1023,13 @@ positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
   let most = w.number(has.count, .u32)
   let before = w.number(had.count, .u32)
   if not w.cuts {
+    // The world holds these rows, under the name of the export.
+    w.to.field = new.name
     return w.refuse(
-      8,
+      .LAY08,
       "",
       "",
-      "Function `$` takes $ askers, and earlier saves hold $. Keep the range of its `asker` parameter at $ or more.",
+      "Function `$` takes $ askers, and earlier saves hold $\nhelp: Keep the range of its `asker` parameter at $ or more.",
       [new.name, most, before, before],
     )
   }
@@ -765,16 +1080,15 @@ positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views
     w.copy(o, 0, n, 0, now.bytes)
     return true
   }
-  if was.kind == .array and now.kind == .array and (was.says_bits or now.says_bits) {
+  if (was.kind == .id and now.form != .optional) or (now.kind == .id and was.form != .optional) {
+    if w.ids_over(o, was, n, now) { return true }
+  } else if was.kind == .array and now.kind == .array and (was.says_bits or now.says_bits) {
     // Each bit has a number, which goes by the size of an element.
     if was.of == now.of { return w.bits(o, was, n, now) }
   } else if was.kind == .array and now.kind == .array {
     if w.cuts or now.count >= was.count { return w.array(o, was, n, now) }
-  } else if now.form == .optional and was.form != .optional {
-    // The tag and what the payload begins as go first, and then what there was.
-    let some = named(now.parts, "some") else { return false }
-    w.begin_variant(n, now, some)
-    return w.value(o, n.inside(some.of, now.room))
+  } else if now.form == .optional and (was.form != .optional or was.folded or now.folded) {
+    return w.optional(o, was, n, now)
   } else if was.kind == .named and now.kind == .named and was.lanes + now.lanes == 0 {
     if was.form != .optional or now.form == .optional { return w.names(o, was, n, now) }
   } else if was.lanes != 0 and was.lanes == now.lanes {
@@ -794,14 +1108,218 @@ positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views
     // One [repeat] cannot stand in another, so the members of a pool in a member have to stay as they are.
     if not w.repeating or was.of == now.of { return w.pool(o, was, n, now) }
   }
-  if w.to.refused != 0 { return false }
+  return w.stuck(o, n)
+}
+
+// Leaves the field whose value [o] no step carries into [n] to the author, or refuses the edit.
+positional fn stuck(w: &Work, o: Value, n: Value) -> bool {
+  if w.to.refused != none { return false }
   return w.leave(
-    8,
+    .LAY08,
     "",
     "",
-    "Field `&` changed from `$` to `$`, which cannot be migrated automatically. Keep the type or add a `migrate` block.",
+    "Field `&` changed from `$` to `$`, which cannot be migrated automatically\nhelp: Keep the type or add a `migrate` block.",
     [w.type_text(o.of), w.type_text(n.of)],
   )
+}
+
+// ---- Ids
+
+// Carries an id over, which only an id type of the same name does, with no lower greatest number and no narrower one: a
+// number of another id type, or a plain one, would name another row. Returns `false` where it is not that, so nothing
+// is held into a range either.
+positional fn ids_over(w: &Work, o: Value, q: Type, n: Value, p: Type) -> bool {
+  if q.kind != .id or p.kind != .id or q.name != p.name { return false }
+  let was = w.type(q.of)
+  let now = w.type(p.of)
+  if not holds_all(was, now) { return false }
+  return w.numbers(o, was, n, now, 1)
+}
+
+// ---- Optional values
+
+// The bits that say `none` in the `T?` [of], which is one number.
+fn none_of(of: Type) -> u128 {
+  let part = of.own[wrap(length(of.own) - 1)] else { return 0 }
+  return Layouts.none_pattern(part) else 0
+}
+
+// Carries [o] into [n], a `T?`, where [o] is no optional or one of the two is one number. `none` stays `none`, and what
+// there was is what the new value holds.
+positional fn optional(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
+  let some = named(now.parts, "some") else { return false }
+  let held = w.type(some.of)
+  if was.form != .optional {
+    // One number holds a value as itself.
+    if now.folded { return w.payload_over(o, was, n.inside(some.of, 0), held) or w.stuck(o, n) }
+    // The tag and what the payload begins as go first, and then what there was.
+    w.begin_variant(n, now, some)
+    return w.value(o, n.inside(some.of, now.room))
+  }
+  let some_was = named(was.parts, "some") else { return false }
+  let held_was = w.type(some_was.of)
+  if not was.folded {
+    // From a tag into one number: `none` first, over which the payload is carried where the tag says that there is one.
+    w.put_number(n.at, u256(none_of(of = now)), now.bytes)
+    let head = w.unless(o, was, some_was)
+    let from = payload(o, was, some_was)
+    if not w.payload_over(from, held_was, n.inside(some.of, 0), held) and not w.stuck(o, n) { return false }
+    w.finish(head)
+    return true
+  }
+  let was_none = none_of(of = was)
+  if now.folded {
+    return w.folded_over(o, held_was, was_none, n.inside(some.of, 0), held, none_of(of = now)) or w.stuck(o, n)
+  }
+  // Into a tag and a payload. The number is carried, and then a `none` is made of zeros.
+  w.begin_variant(n, now, some)
+  if not w.folded_over(o, held_was, was_none, n.inside(some.of, now.room), held, 0) { return w.stuck(o, n) }
+  if was.bytes <= 8 {
+    let head = w.head(.unless, [o.at, was.bytes, wrap(u32(was_none)), wrap(u32(was_none >> 32)), 0])
+    w.zeros(n, now.bytes)
+    w.finish(head)
+    return true
+  }
+  // No step compares 16 bytes, so both halves are asked.
+  let low = w.head(.unless, [o.at, 8, wrap(u32(was_none)), wrap(u32(was_none >> 32)), 0])
+  let high = w.head(.unless, [wrap(o.at + 8), 8, wrap(u32(was_none >> 64)), wrap(u32(was_none >> 96)), 0])
+  w.zeros(n, now.bytes)
+  w.finish(high)
+  w.finish(low)
+  return true
+}
+
+// Carries the value at [o], of the type [q], to [n], where one of the type [p] lies, as `T` is carried. Returns `false`
+// where no step can, or if the edit is refused.
+positional fn payload_over(w: &Work, o: Value, q: Type, n: Value, p: Type) -> bool {
+  if q.kind == .id or p.kind == .id { return w.ids_over(o, q, n, p) }
+  if q.form == .names and p.form == .names { return w.names(o, q, n, p) }
+  return q.lanes == 1 and p.lanes == 1 and w.numbers(o, q, n, p, 1)
+}
+
+positional fn zeros(w: &Work, n: Value, bytes: u32) {
+  w.step(.put, [n.at])
+  w.bytes_out(w.supply.zeros(bytes))
+}
+
+// Writes the [number] of [bytes] bytes to [at].
+positional fn put_number(w: &Work, at: u32, number: u256, bytes: u32) {
+  let digits = stack([u8; 32])
+  store(u256, digits, number)
+  w.step(.put, [at])
+  w.bytes_out(digits[0..min(bytes, 32)])
+}
+
+// Carries [o] into [n] where what a `T?` of one number holds is such a `T?` itself. Its bytes stay as they are where
+// each `?` keeps its pattern and the number inside can hold what it held. Any other edit is the author's: a step writes
+// one pattern for another, and here each `?` has one.
+positional fn nested_over(w: &Work, o: Value, q: Type, was_none: u128, n: Value, p: Type, now_none: u128) -> bool {
+  if was_none != now_none { return false }
+  var a = q
+  var b = p
+  for _ in 0..deep {
+    if a.form != .optional or b.form != .optional { break }
+    if not a.folded or not b.folded or none_of(of = a) != none_of(of = b) { return false }
+    let one = named(a.parts, "some") else { return false }
+    let two = named(b.parts, "some") else { return false }
+    a = w.type(one.of)
+    b = w.type(two.of)
+  }
+  if a.kind == .id or b.kind == .id {
+    // The same id type, which counts no less.
+    if a.kind != b.kind or a.name != b.name or not holds_all(w.type(a.of), w.type(b.of)) { return false }
+  } else if a.form != b.form or a.whole != b.whole {
+    return false
+  } else if a.form == .names {
+    for v in a.all {
+      let to = heir(b.parts, v.key) else { return false }
+      if v.number != to.number or not w.keeps_names("Variant", v, to, b.parts) { return false }
+    }
+  } else if a.lanes != 1 or b.lanes != 1 or not holds_all(a, b) {
+    return false
+  }
+  w.copy(o, 0, n, 0, q.bytes)
+  return true
+}
+
+// Carries [o], a `T?` of one number whose `none` is [was_none] and whose values are of [q], to [n], where a value of
+// [p] lies and `none` is written as [now_none]. Returns `false` where no step can, or if the edit is refused.
+positional fn folded_over(w: &Work, o: Value, q: Type, was_none: u128, n: Value, p: Type, now_none: u128) -> bool {
+  if w.to.refused != none { return false }
+  if q.form == .optional or p.form == .optional { return w.nested_over(o, q, was_none, n, p, now_none) }
+  // `none` of an id is 0 in every width, so it goes over with the number.
+  if q.kind == .id or p.kind == .id { return was_none == now_none and w.ids_over(o, q, n, p) }
+  if q.form == .names and p.form == .names { return w.variants_over(o, q, was_none, n, p, now_none) }
+  if q.lanes != 1 or p.lanes != 1 { return false }
+  let from = q.whole
+  let to = p.whole
+  let wide = widens(from, to)
+  if from != to and not wide { return false }
+  let held = not holds_all(q, p)
+  if held and not w.cuts { return false }
+  let source = from.bytes()
+  let size = to.bytes()
+  // Where `none` is written the same in both, it is carried like a value. In two widths only 0 is the same.
+  if was_none == now_none and not held {
+    if source == size {
+      w.copy(o, 0, n, 0, size)
+    } else {
+      let act: Migrations.Act = if is_signed(from) then .sext else .zext
+      w.step(act, [o.at, n.at, 1, source | (size << 8)])
+    }
+    return true
+  }
+  let how = source
+      | (size << 8)
+      | (if is_signed(from) then some_extends else 0)
+      | (if held then some_holds else 0)
+      | (if is_signed(to) then some_ordered else 0)
+  w.step(.some_or, [o.at, n.at, 1, how])
+  let digits = stack([u8; 32])
+  store(u256, digits, u256(was_none))
+  w.put(&w.to.program, digits)
+  store(u256, digits, u256(now_none))
+  w.put(&w.to.program, digits)
+  if held {
+    let ends = ends_of(p)
+    store(u256, digits, ends.low)
+    w.put(&w.to.program, digits)
+    store(u256, digits, ends.high)
+    w.put(&w.to.program, digits)
+    w.text_out(w.whole(""))
+    w.text_out(w.range(p))
+  }
+  return true
+}
+
+// The same for an enum without payloads: each variant that a save can hold is found by its number and written as the
+// number of the one that continues it.
+positional fn variants_over(w: &Work, o: Value, q: Type, was_none: u128, n: Value, p: Type, now_none: u128) -> bool {
+  var alike = q.whole == p.whole and was_none == now_none
+  for v in q.all {
+    let to = heir(p.parts, v.key) else {
+      let say = "Variant `@` has no successor\nhelp: Keep it or add `from $` to its successor."
+      return w.refuse(.LAY07, v.key, v.key, say, [v.key])
+    }
+    if not w.keeps_names("Variant", v, to, p.parts) { return false }
+    if v.number != to.number { alike = false }
+  }
+  let size = p.whole.bytes()
+  if alike {
+    w.copy(o, 0, n, 0, size)
+    return true
+  }
+  let bytes = min(q.whole.bytes(), 8)
+  // `none` first, which also stays where the number is one that no variant has.
+  w.put_number(n.at, u256(now_none), size)
+  for v in q.all {
+    let to = heir(p.parts, v.key) else { return false }
+    let number: u64 = v.number & Bits.low_mask(count = bytes * 8)
+    let head = w.head(.unless, [o.at, bytes, wrap(number), number >> 32, 0])
+    w.put_number(n.at, u256(to.number), size)
+    w.finish(head)
+  }
+  return true
 }
 
 // Whether the pool [now] is the one that was called [was].
@@ -816,7 +1334,7 @@ positional fn is_pool_of(w: &Work, now: [u8], was: [u8]) -> bool {
 
 // Whether a change of an element takes steps that no single one for all elements can stand for.
 positional fn changes(was: Type, now: Type) -> bool {
-  if now.form == .optional { return true }
+  if now.form == .optional or (was.kind == .id and now.kind == .id) { return true }
   return was.kind == now.kind and (was.kind == .record or (was.kind == .named and was.lanes + now.lanes == 0))
 }
 
@@ -832,10 +1350,10 @@ positional fn bits(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
   let after = w.number(now.used, .u64)
   if not w.cuts {
     return w.leave(
-      8,
+      .LAY08,
       "",
       "",
-      "Field `&` uses $ bits now and used $ before, so a save can hold members from $ on that would be lost. Keep $ or more, or add a `migrate` block that takes over those below $.",
+      "Field `&` uses $ bits now and used $ before, so a save can hold members from $ on that would be lost\nhelp: Keep $ or more, or add a `migrate` block that takes over those below $.",
       [after, before, after, before, after],
     )
   }
@@ -859,7 +1377,7 @@ positional fn array(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool 
     w.repeating = false
     w.finish(head)
   } else if a.lanes != 1 or b.lanes != 1 or not w.numbers(o, a, n, b, count) {
-    if w.to.refused != 0 { return false }
+    if w.to.refused != none { return false }
     for i in 0..count {
       if not w.value(o.inside(was.of, i * stride), n.inside(now.of, i * u64(b.stride))) { return false }
     }
@@ -999,25 +1517,26 @@ positional fn flags(w: &Work, was: Type, now: Type) -> bool {
 
 // Whether one flag kept its number. One that did not is refused, unless a `migrate` maps it.
 positional fn flag(w: &Work, was: Type, v: Part, now: Type, gone: bool) -> bool {
-  if w.to.refused != 0 { return false }
+  if w.to.refused != none { return false }
   let had = w.number(v.number, was.whole)
   let lives = heir(now.parts, v.key) != none
   for other in now.parts {
     if gone or lives or other.number != v.number { continue }
-    let say = "Flag `$` disappeared and `$` reuses its value `$`. For a rename, write `$ = $ from #`. Otherwise reserve the old value."
-    return w.refuse(7, other.key, v.key, say, [w.at(v.key), other.key, had, other.key, had])
+    let say = "Flag `$` disappeared and `$` reuses its value `$`\nhelp: For a rename, write `$ = $ from #`. Otherwise reserve the old value."
+    return w.refuse(.LAY07, other.key, v.key, say, [w.at(v.key), other.key, had, other.key, had])
   }
   let next = heir(now.parts, v.key) else named(now.gone, v.key) else {
-    let say = if gone then "Retired flag `@` is missing. Saved state may still contain it. Keep `retired # = $`."
-        else "Flag `@` has no successor. Keep it or add `retired # = $`."
-    return w.refuse(7, v.key, v.key, say, [had])
+    let say = if gone
+        then "Retired flag `@` is missing, and saved state may still contain it\nhelp: Keep `retired # = $`."
+        else "Flag `@` has no successor\nhelp: Keep it or add `retired # = $`."
+    return w.refuse(.LAY07, v.key, v.key, say, [had])
   }
   if not w.keeps_names("Flag", v, next, now.parts) { return false }
   if v.number == next.number { return true }
   if lives and w.authored { return false }
-  let say = if lives then "Flag `&` changed to `$`. Keep `#` or map the flags in a `migrate` block."
-      else "Retired flag `&` has value `$` instead of `#`. Keep `#` reserved."
-  return w.refuse(8, next.key, had, say, [w.number(next.number, now.whole)])
+  let say = if lives then "Flag `&` changed to `$`\nhelp: Keep `#` or map the flags in a `migrate` block."
+      else "Retired flag `&` has value `$` instead of `#`\nhelp: Keep `#` reserved."
+  return w.refuse(.LAY08, next.key, had, say, [w.number(next.number, now.whole)])
 }
 
 // ---- Variants
@@ -1039,12 +1558,12 @@ positional fn heir_fits(w: &Work, v: Part, to: Part) -> bool {
   if v.of != nothing and to.of == nothing {
     // A key whose payload was dropped cannot be the same one, or saves would say two things.
     if to.key == v.key {
-      let say = "Variant `@` lost its payload under the same key. To drop it, rename the variant with `from $()`."
-      return w.refuse(8, to.key, w.said("$!", [v.key]), say, [v.key])
+      let say = "Variant `@` lost its payload under the same key\nhelp: To drop it, rename the variant with `from $()`."
+      return w.refuse(.LAY08, to.key, w.said("$!", [v.key]), say, [v.key])
     }
     if not bare {
-      let say = "Variant `@` replaces `$` without its `$` payload. Keep the payload or drop it explicitly with `from #`."
-      return w.refuse(8, to.key, w.said("$()", [v.key]), say, [v.key, w.type_text(v.of)])
+      let say = "Variant `@` replaces `$` without its `$` payload\nhelp: Keep the payload or drop it explicitly with `from #`."
+      return w.refuse(.LAY08, to.key, w.said("$()", [v.key]), say, [v.key, w.type_text(v.of)])
     }
   }
   for alias in v.was {
@@ -1052,23 +1571,23 @@ positional fn heir_fits(w: &Work, v: Part, to: Part) -> bool {
     if alias == to.key {
       // A key that is used again after a payload was dropped has to leave room for that payload of older saves.
       if to.of != nothing or not without { continue }
-      let say = "Reused key `$` has no room for the payload dropped on the path through `$`. Choose a key other than `$`."
-      return w.refuse(8, to.key, w.said("$!", [alias]), say, [alias, v.key, alias])
+      let say = "Reused key `$` has no room for the payload dropped on the path through `$`\nhelp: Choose a key other than `$`."
+      return w.refuse(.LAY08, to.key, w.said("$!", [alias]), say, [alias, v.key, alias])
     }
     if without == has(to.bare, alias) { continue }
     if without {
-      let say = "Prior key `$` loses its payload through `$`. Use `#` in `from` so direct upgrades agree."
-      return w.refuse(8, to.key, w.said("$()", [alias]), say, [alias, v.key])
+      let say = "Prior key `$` loses its payload through `$`\nhelp: Use `#` in `from` so direct upgrades agree."
+      return w.refuse(.LAY08, to.key, w.said("$()", [alias]), say, [alias, v.key])
     }
-    let say = "The path through `$` keeps the payload of `#`. Use `#` without parentheses in `from`."
-    return w.refuse(8, to.key, alias, say, [v.key])
+    let say = "The path through `$` keeps the payload of `#`\nhelp: Use `#` without parentheses in `from`."
+    return w.refuse(.LAY08, to.key, alias, say, [v.key])
   }
   if to.of == nothing or to.begins or (v.of != nothing and not bare) { return true }
   return w.leave(
-    8,
+    .LAY08,
     to.key,
     "=",
-    "Variant `@` needs a default `$` payload. Migration from `$` $. Set a default on `$` or write a `migrate` block.",
+    "Variant `@` needs a default `$` payload, and migration from `$` $\nhelp: Set a default on `$` or write a `migrate` block.",
     [w.type_text(to.of), v.key, if bare then "drops the old payload" else "supplies no payload", to.key],
   )
 }
@@ -1078,8 +1597,8 @@ positional fn names(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool 
   var numbered = was.form == .names and now.form == .names and was.whole == now.whole
   for v in was.all {
     let to = heir(now.parts, v.key) else {
-      let say = "Variant `@` has no successor. Keep it or add `from $` to its successor."
-      return w.refuse(7, v.key, v.key, say, [v.key])
+      let say = "Variant `@` has no successor\nhelp: Keep it or add `from $` to its successor."
+      return w.refuse(.LAY07, v.key, v.key, say, [v.key])
     }
     if not w.keeps_names("Variant", v, to, now.parts) or not w.heir_fits(v, to) { return false }
     if v.of != nothing and has(to.bare, v.key) { w.note(&w.to.dropped, w.whole(v.key)) }
@@ -1162,10 +1681,10 @@ positional fn script(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
   for v in places.parts {
     if w.cuts or w.goes_on(v, places_now) != none { continue }
     return w.leave(
-      7,
+      .LAY07,
       "",
       stops,
-      "A save can hold script `@` at `$`, which is gone or keeps other locals now. Stop the script in a `migrate` block, or keep that `wait` as it was.",
+      "A save can hold script `@` at `$`, which is gone or keeps other locals now\nhelp: Stop the script in a `migrate` block, or keep that `wait` as it was.",
       [v.key],
     )
   }
@@ -1272,13 +1791,13 @@ positional fn mended(w: &Work, was: Type, n: Value, now: Type) -> bool {
   if known { return true }
   let says = w.facts_text(now)
   if not w.cuts {
-    let say = "`&` says `$` now, and a save can hold numbers that break it. Add a `migrate` block that makes them."
-    return w.leave(8, "", "", say, [says])
+    let say = "`&` says `$` now, and a save can hold numbers that break it\nhelp: Add a `migrate` block that makes them."
+    return w.leave(.LAY08, "", "", say, [says])
   }
   let start = n.begins[0..now.bytes] else ""
   if not Layouts.kept(facts = now.facts, block = start) {
-    let say = "`&` says `$` now, and has no start value that does. Give the members of the struct defaults that satisfy it."
-    return w.refuse(8, "", "", say, [says])
+    let say = "`&` says `$` now, and has no start value that does\nhelp: Give the members of the struct defaults that satisfy it."
+    return w.refuse(.LAY08, "", "", say, [says])
   }
   w.step(.mend, [n.at])
   w.text_out(w.whole(""))
@@ -1331,7 +1850,7 @@ export fn derive(before: [Block], after: [Block], cuts: bool, to: &Derived, from
 }
 
 positional fn blocks(w: &Work, before: [Part], after: &[Part], cuts: bool) -> bool {
-  let matched = room([bool; length(before)], &w.supply.from) else { return false }
+  let matched = alloc([bool; length(before)], &w.supply.from) else { return false }
   // Where nothing was before, no type is asked for.
   if length(before) != 0 {
     for i in 0..length(after) { after[i].of = w.opened(after[i].start) else { return false } }
@@ -1340,6 +1859,7 @@ positional fn blocks(w: &Work, before: [Part], after: &[Part], cuts: bool) -> bo
   for i in 0..length(after) {
     let now = after[i]
     let block: u32 = wrap(i)
+    w.to.block = block
     let k = earlier(before, now) else {
       if now.number != nothing { w.step(.begin, [block, wrap(now.number)]) }
       continue

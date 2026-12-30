@@ -1,0 +1,527 @@
+/// What a state has to remember so that its steps can be undone.
+///
+///     state { log: UndoLogs.UndoLog(16, 512, 32) }      // 16 lanes of 512 words, and places for 2048 steps
+///     if not log.end_step() { ... }                     // behind each step, which pushed what it lost
+///     if log.begin_undo() { ... pop, backwards ... if not log.end_undo() { ... } }
+///
+/// A step is one change of the state that the caller ends with [end_step], such as a tick of a world. A step that loses
+/// something, such as water its height, brings two or more states to the same one. To undo it, it is enough to know
+/// which of them it was, so a step pushes only that, and nothing where only one state leads here. What it pushed last,
+/// the undo pops first.
+///
+/// The bits lie in lanes, such as one for each row of a map, so that several cores can push at the same time. Each lane
+/// is a ring: when it is full the oldest steps are dropped, whole ones, and [can_undo] says when none is left. The
+/// words of a lane are the storage of that ring. What the bits that hold nothing now have in them is not said: a pop
+/// only reads, and leaves them as they are.
+module UndoLogs
+
+// The bits of a word of a lane.
+const word_bits = 64
+/// So many steps are dropped at a time. For each such block of steps a log notes once where its lanes were, so smaller
+/// blocks would lose less at a time and need more notes.
+export const block = 64
+/// The most lanes of a log. The end of a step reads all of them, and each block notes a `u32` for each, 64 KiB with the
+/// most blocks. The check of [end_undo] tells lanes apart by their numbers in 9 bits, which has room for twice as many.
+export const most_lanes = 256
+/// The most words of a lane, 64 KiB or 524,288 bits. A log of the most lanes of these is 16 MiB, which lies in the
+/// state of a world, all of which the node hashes and copies after each tick. A step that pushes more takes more lanes.
+export const most_words = 8192
+/// The most blocks of steps of a log: 4096 places, a little more than a minute of steps at 60 a second. To go further
+/// back, end a step only every few ticks.
+export const most_blocks = 64
+
+/// How many places for steps a log of so many blocks has. Fewer steps than this are kept, and once it has filled, at
+/// least all but a [block] of them, unless its lanes have no room for as many.
+export fn capacity(blocks: u32 in 2..=most_blocks) -> u32 { return blocks * block }
+
+/// A ring of `N` words of bits. A push takes the place of what was pushed `N * 64` bits before.
+export struct Lane {
+  // Bits that were pushed and not popped, counted on over the end of the type.
+  used: u32 = 0
+  // What that was when the step began.
+  before: u32 = 0
+  // Where the next bit goes. `used % (N * 64)` would not do: it jumps where `used` comes round, unless `N` is a power
+  // of 2.
+  pos: u32 in 0..N * word_bits = 0
+  words: [u64; N]
+} where N in 1..=most_words
+
+/// The log of `L` lanes of `N` words each, with `B` blocks of places for steps. There are two blocks at least, so that
+/// where the oldest is dropped a full one stays. Use the operations here to change it, but for [push] and [pop] on its
+/// lanes.
+export struct UndoLog {
+  lanes: [Lane(N); L]
+  /// Steps that can be undone.
+  kept: u32 in 0..=B * block = 0
+  /// The bits of these steps in the lane that is fullest, and a few more.
+  bits: u32 = 0
+  /// The number of the oldest step that is kept, which is how many were dropped.
+  first: u32 = 0
+  // The place of that step among `B * block`. It is counted apart from `first`, whose remainder would jump where
+  // `first` comes round unless `B` is a power of 2.
+  first_at: u32 in 0..B * block = 0
+  // Each step has a count and a check on how it was shared among lanes.
+  costs: [u32; B * block]
+  // What each lane had at the beginning of each block of places. The first block can have begun later.
+  tails: [[u32; L]; B]
+} where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks
+
+/// Pushes the lowest [count] bits of [value].
+export positional fn push(lane: &Lane(N), value: u32, count: u32 in 1..=32) where N in 1..=most_words {
+  push_u64(&lane, value, count)
+}
+
+// A world pushes a few bits.
+workload(value: u32, count: u32 in 1..=32, pos: u32 in 0..512 * 64) {
+  let lane = stack(Lane(512))
+  lane.pos = pos
+  push(&lane, value, count)
+}
+
+/// Takes back the [count] bits that were pushed last.
+export positional fn pop(lane: &Lane(N), count: u32 in 1..=32) -> u32 where N in 1..=most_words {
+  return u32(pop_u64(&lane, count) & greatest(u32))
+}
+
+// Any numbers of any length come back in the other order, also over the end of the ring.
+property(values: [u32; 40], counts: [u32 in 1..=32; 40], used: u32, pos: u32 in 0..512 * 64) {
+  let lane = stack(Lane(512))
+  lane.used = used
+  lane.pos = pos
+  for i in 0..40 { push(&lane, values[i], counts[i]) }
+  for k in 0..40 {
+    let i = 39 - k
+    let mask: u64 = (1u64 << counts[i]) - 1
+    pop(&lane, counts[i]) == values[i] & mask
+  }
+  lane.used == used and lane.pos == pos
+}
+
+// A world takes a few bits back.
+workload(count: u32 in 1..=32, pos: u32 in 0..512 * 64) {
+  let lane = stack(Lane(512))
+  lane.pos = pos
+  pop(&lane, count)
+}
+
+/// Pushes the lowest [count] bits of [value].
+export positional fn push_u64(lane: &Lane(N), value: u64, count: u32 in 1..=64) where N in 1..=most_words {
+  let mask: u64 = greatest(u64) >> (word_bits - count)
+  let place = lane.pos & 63
+  let at = lane.pos >> 6
+  let bits: u64 = value & mask
+  lane.words[at] = (lane.words[at] & ~wrap(mask << place)) | wrap(bits << place)
+  if place + count > word_bits {
+    let after = if at + 1 == N then 0 else at + 1
+    let shift = (word_bits - place) & 63
+    lane.words[after] = (lane.words[after] & ~(mask >> shift)) | (bits >> shift)
+  }
+  lane.pos = (lane.pos + count) % (N * word_bits)
+  wrap(lane.used += count)
+}
+
+// A world pushes a word of 64 cells.
+workload(value: u64, count: u32 in 1..=64, pos: u32 in 0..512 * 64) {
+  let lane = stack(Lane(512))
+  lane.pos = pos
+  push_u64(&lane, value, count)
+}
+
+/// Takes back the [count] bits that were pushed last.
+export positional fn pop_u64(lane: &Lane(N), count: u32 in 1..=64) -> u64 where N in 1..=most_words {
+  let pos = (lane.pos + N * word_bits - count) % (N * word_bits)
+  lane.pos = pos
+  wrap(lane.used -= count)
+  let mask: u64 = greatest(u64) >> (word_bits - count)
+  let place = pos & 63
+  let at = pos >> 6
+  var bits = lane.words[at] >> place
+  if place + count > word_bits {
+    let after = if at + 1 == N then 0 else at + 1
+    bits = bits | wrap(lane.words[after] << ((word_bits - place) & 63))
+  }
+  return bits & mask
+}
+
+// A ring of three words, which is no power of 2, with as much as it holds: from anywhere in it, and with the count of
+// bits anywhere in its type.
+property(values: [u64; 12], counts: [u32 in 1..=64; 12], used: u32, pos: u32 in 0..3 * 64) {
+  let lane = stack(Lane(3))
+  lane.used = used
+  lane.pos = pos
+  var many: u32 in 0..=12 = 0
+  var held: u32 = 0
+  for i in 0..12 {
+    if sat(held + counts[i]) > 3 * 64 { break }
+    lane.push_u64(values[i], counts[i])
+    sat(held += counts[i])
+    many = i + 1
+  }
+  for k in 0..many {
+    let i = many - 1 - k
+    lane.pop_u64(counts[i]) == values[i] & (greatest(u64) >> (64 - counts[i]))
+  }
+  lane.used == used and lane.pos == pos
+}
+
+// The count of bits comes round while the place in the ring goes on from where it is.
+example {
+  let lane = stack(Lane(3))
+  lane.used = greatest(u32) - 5
+  lane.pos = 3 * 64 - 10
+  lane.push(0x2BCD, 14)
+  lane.push(0x1234, 14)
+  lane.used == 22 and lane.pos == 18
+  lane.pop(14) == 0x1234
+  lane.pop(14) == 0x2BCD
+  lane.used == greatest(u32) - 5 and lane.pos == 3 * 64 - 10
+}
+
+// A ring of one word takes a whole one, at its start and across its end.
+example {
+  let lane = stack(Lane(1))
+  let value: u64 = 0xF123456789ABCDEF
+  lane.push_u64(value, 64)
+  lane.pos == 0 and lane.used == 64
+  lane.pop_u64(64) == value
+  lane.push(5, 3)
+  lane.push_u64(value, 61)
+  lane.pos == 0
+  lane.pop_u64(61) == value & (greatest(u64) >> 3)
+  lane.pop(3) == 5
+  lane.push(5, 3)
+  lane.push_u64(value, 64)
+  lane.pop_u64(64) == value
+  lane.pos == 3 and lane.used == 3
+}
+
+// Across two words of a longer ring.
+example {
+  let lane = stack(Lane(2))
+  let value: u64 = 0xF123456789ABCDEF
+  lane.push(1, 7)
+  lane.push_u64(value, 64)
+  lane.pos == 71
+  lane.pop_u64(64) == value
+  lane.pop(7) == 1
+}
+
+workload(count: u32 in 1..=64, pos: u32 in 0..512 * 64) {
+  let lane = stack(Lane(512))
+  lane.pos = pos
+  pop_u64(&lane, count)
+}
+
+// The place that is [ahead] places behind that of the oldest step.
+positional fn place_of(of: UndoLog(L, N, B), ahead: u32 in 0..=most_blocks * block) -> u32 in 0..B
+    * block where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  return (of.first_at + ahead) % (B * block)
+}
+// Writes down where the block of a place begins.
+positional fn mark(
+  of: &UndoLog(L, N, B),
+  place: u32,
+) where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  let at = (place / block) % B
+  for i in 0..L { of.tails[at][i] = of.lanes[i].used }
+}
+// How many bits the fullest lane has.
+fn fullest(of: UndoLog(L, N, B)) -> u32 where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  let at = (of.first_at / block) % B
+  var most: u32 = 0
+  for i in 0..L { most = max(most, wrap(of.lanes[i].used - of.tails[at][i])) }
+  return most
+}
+
+const count_bits = 23
+
+// The low 23 bits count the bits pushed. Weight the high nine by lane so trading one bit between lanes
+// changes the result. Larger transfers can cancel. A step of 2^23 bits and more runs into the high nine, which makes the
+// check weaker, and the cost is the same in the undo.
+positional fn cost(bits: u32, lane: u32) -> u32 {
+  return wrap(bits + ((bits * lane) << count_bits))
+}
+
+// Drops so many of the oldest steps, all or some of those that are kept.
+fn forget(
+  of: &UndoLog(L, N, B),
+  many: u32 in 0..=most_blocks * block,
+) where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  let kept = of.kept
+  let gone = min(many, kept)
+  wrap(of.first += gone)
+  of.first_at = (of.first_at + gone) % (B * block)
+  of.kept = kept - gone
+}
+
+/// Ends a step, and says whether it is kept. The oldest steps are dropped, whole blocks of them, until all that is kept
+/// fits. Where the lanes have no room for the rest of the oldest block beside this step, all before this step are
+/// dropped.
+///
+/// It says `false` where the step by itself pushed more than the `N * 64` bits of a lane. Then it cannot be undone, and
+/// nor can any step before it: the log is left empty, as by [clear].
+export fn end_step(of: &UndoLog(L, N, B)) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  // What each lane had when this step began, and the most that one lane got from it.
+  let starts = stack([u32; L])
+  var longest: u32 = 0
+  var total: u32 = 0
+  for i in 0..L {
+    starts[i] = of.lanes[i].before
+    let pushed: u32 = wrap(of.lanes[i].used - starts[i])
+    longest = max(longest, pushed)
+    wrap(total += cost(pushed, u32(i)))
+    of.lanes[i].before = of.lanes[i].used
+  }
+  of.costs[of.place_of(of.kept)] = total
+  // There is a place for it: fewer than `B * block` are kept in front of each step, as where the next one would come
+  // into the block of the oldest, that block goes. So the `min` never cuts.
+  of.kept = min(B * block, of.kept + 1)
+  let next = of.place_of(of.kept)
+  if next % block == 0 {
+    if (next / block) % B == (of.first_at / block) % B { of.forget(block - of.first_at % block) }
+    of.mark(next)
+  }
+  of.bits = of.fullest()
+  while of.bits > N * word_bits bound most_blocks + 1 {
+    // What is left of the oldest block.
+    let rest = block - of.first_at % block
+    let kept = of.kept
+    if rest < kept {
+      of.forget(rest)
+    } else if kept > 1 and longest <= N * word_bits {
+      // This step is in that block too. Nothing says where the steps in front of it began, but its own start is known.
+      of.forget(kept - 1)
+      let at = (of.first_at / block) % B
+      for i in 0..L { of.tails[at][i] = starts[i] }
+    } else {
+      of.clear()
+      return false
+    }
+    of.bits = of.fullest()
+  }
+  return true
+}
+
+// A step of 40 bits does not fit beside another in 64, so the older one goes and the newer one stays. A step that does
+// not fit by itself takes all with it, and the log goes on from there.
+example {
+  let own = stack(UndoLog(2, 1, 2))
+  own.lanes[1].push_u64(7, 40)
+  own.end_step()
+  own.lanes[1].push_u64(9, 40)
+  own.end_step()
+  own.kept == 1 and own.first == 1 and own.bits == 40
+  own.begin_undo()
+  own.lanes[1].pop_u64(40) == 9
+  own.end_undo()
+  own.kept == 0 and own.first == 1
+  own.lanes[0].push_u64(1, 40)
+  own.lanes[0].push_u64(2, 40)
+  not own.end_step()
+  own.kept == 0 and own.bits == 0 and own.first == 2 and not own.can_undo()
+  own.lanes[0].push_u64(3, 40)
+  own.end_step()
+  own.begin_undo()
+  own.lanes[0].pop_u64(40) == 3
+  own.end_undo()
+}
+
+// Two blocks and one lane, a bit a step: the older block goes as the next step would come into it.
+example {
+  let own = stack(UndoLog(1, 64, 2))
+  for i in 0..300 {
+    push(&own.lanes[0], u32(i) & 1, 1)
+    own.end_step()
+  }
+  own.kept == 300 - 3 * block and own.first == 3 * block
+  for k in 0..300 - 3 * block {
+    own.begin_undo()
+    pop(&own.lanes[0], 1) == (299 - u32(k)) & 1
+    own.end_undo()
+  }
+  not own.begin_undo()
+}
+
+// Three words and three blocks, neither a power of 2, while the count of steps and the count of bits come round.
+example {
+  let own = stack(UndoLog(1, 3, 3))
+  own.first = greatest(u32) - 100
+  own.lanes[0].used = greatest(u32) - 100
+  own.clear()
+  for i in 0..500 {
+    push(&own.lanes[0], u32(i) & 1, 1)
+    own.end_step()
+  }
+  own.first == 500 - 101 - own.kept
+  own.kept == 500 - 5 * block
+  for k in 0..500 - 5 * block {
+    own.begin_undo()
+    pop(&own.lanes[0], 1) == (499 - u32(k)) & 1
+    own.end_undo()
+  }
+  not own.begin_undo() and own.first == 5 * block - 101
+}
+
+// A bit in each of 128 lanes, as a world's step has.
+workload(value: u32) {
+  let own = stack(UndoLog(128, 512, 32))
+  for i in 0..128 { push(&own.lanes[i], value, 1) }
+  own.end_step()
+}
+
+/// Drops all steps, so that none can be undone. The number of the next step goes on from where it was.
+export fn clear(of: &UndoLog(L, N, B)) where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  of.forget(of.kept)
+  of.bits = 0
+  of.mark(of.first_at)
+  for i in 0..L { of.lanes[i].before = of.lanes[i].used }
+}
+
+/// Whether there is a step that can be undone.
+export fn can_undo(of: &UndoLog(L, N, B)) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  return of.kept > 0
+}
+
+/// Begins the undo of the last step, or returns `false` and changes nothing where none is kept. Then pop what the step
+/// pushed, backwards, and call [end_undo].
+export fn begin_undo(
+  of: &UndoLog(L, N, B),
+) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  let kept = of.kept
+  if kept == 0 { return false }
+  of.kept = kept - 1
+  return true
+}
+
+example {
+  let own = stack(UndoLog(1, 1, 2))
+  own.lanes[0].push(3, 2)
+  not own.begin_undo()
+  own.kept == 0 and own.first == 0 and own.first_at == 0 and own.bits == 0
+  own.lanes[0].used == 2 and own.lanes[0].before == 0 and own.lanes[0].pos == 2 and own.lanes[0].words[0] == 3
+}
+
+/// Ends the undo of a step, and says whether it popped just as many bits as the step had pushed, by [cost].
+export fn end_undo(of: &UndoLog(L, N, B)) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  let place = of.place_of(of.kept)
+  var took: u32 = 0
+  for i in 0..L {
+    wrap(took += cost(wrap(of.lanes[i].before - of.lanes[i].used), u32(i)))
+    of.lanes[i].before = of.lanes[i].used
+  }
+  of.bits = of.fullest()
+  if took != of.costs[place] { return false }
+  // At a block boundary we have each position exactly, even when several mistakes cancel in the sum.
+  if place % block == 0 or of.kept == 0 {
+    let at = (place / block) % B
+    for i in 0..L { if of.lanes[i].used != of.tails[at][i] { return false } }
+  }
+  return true
+}
+
+// Both lanes still have bits below this step. The total is right even when one took a bit from the other.
+example {
+  let own = stack(UndoLog(4, 512, 2))
+  for _ in 0..2 {
+    push(&own.lanes[2], 0, 2)
+    push(&own.lanes[3], 0, 2)
+    own.end_step()
+  }
+  own.begin_undo()
+  pop(&own.lanes[2], 1) == 0
+  pop(&own.lanes[3], 3) == 0
+  not own.end_undo()
+}
+
+// One bit each way, on opposite sides of the middle lane. Both sums agree. The step is not the first of its block, so
+// only the end of the log says that something is wrong.
+example {
+  let own = stack(UndoLog(3, 512, 2))
+  for _ in 0..7 { own.end_step() }
+  own.clear()
+  for i in 0..3 { push(&own.lanes[i], 0, 2) }
+  own.end_step()
+  own.begin_undo()
+  pop(&own.lanes[0], 1) == 0
+  pop(&own.lanes[1], 4) == 0
+  pop(&own.lanes[2], 1) == 0
+  not own.end_undo()
+}
+
+// Delay the mark by one step and the first bit after the boundary belongs to neither block.
+example {
+  let own = stack(UndoLog(5, 512, 2))
+  for _ in 0..block { own.end_step() }
+  push(&own.lanes[4], 1, 1)
+  own.end_step()
+  own.begin_undo()
+  pop(&own.lanes[4], 1) == 1
+  own.end_undo()
+}
+
+// A walk to and fro, longer than the log, with steps of any size: what comes back is what the step pushed, also when the
+// count of steps goes over the end of its type.
+example {
+  walks(1, 12, 0)
+  walks(2, 3, greatest(u32) - 900)
+  walks(3, 0, 77)
+}
+
+// A world takes a step back that pushed a bit in each of 128 lanes.
+workload(value: u32) {
+  let own = stack(UndoLog(128, 512, 32))
+  for i in 0..128 { push(&own.lanes[i], value, 1) }
+  let _ = own.end_step()
+  let _ = own.begin_undo()
+  for i in 0..128 { let _ = pop(&own.lanes[127 - i], 1) }
+  own.end_undo()
+}
+positional fn walks(seed: u64, most: u32 in 0..=12, from: u32) -> bool {
+  let own = stack(UndoLog(128, 512, 32))
+  own.first = from
+  var is_right = true
+  var step = from
+  for turn in 0..45 {
+    let many = u32(hash(turn, seed) % 200)
+    if turn % 3 != 2 {
+      for _ in 0..many {
+        for k in 0..count_of(seed, step, most) {
+          push(&own.lanes[wrap(step + k) & 127], wrap(step * 7 + k), 32)
+        }
+        if not own.end_step() { is_right = false }
+        wrap(step += 1)
+        if own.bits > 512 * 64 { is_right = false }
+      }
+      continue
+    }
+    for _ in 0..many {
+      if not own.begin_undo() { break }
+      wrap(step -= 1)
+      let count = count_of(seed, step, most)
+      for n in 0..count {
+        let k = count - 1 - n
+        if pop(&own.lanes[wrap(step + k) & 127], 32) != wrap(step * 7 + k) { is_right = false }
+      }
+      if not own.end_undo() { is_right = false }
+    }
+  }
+  return is_right and wrap(own.first + own.kept) == step
+}
+positional fn count_of(seed: u64, step: u32, most: u32 in 0..=12) -> u32 in 0..=12 {
+  return u32(hash(step, wrap(seed + 100)) % (u64(most) + 1))
+}
+
+// Where all the steps push into one lane, that lane says how far back it goes. A calm log ends only with its places.
+example {
+  let own = stack(UndoLog(4, 512, 32))
+  for i in 0..3000 {
+    for _ in 0..5 { push(&own.lanes[3], wrap(u32(i) * 7), 32) }
+    own.end_step()
+  }
+  own.kept <= 512 * 64 / 160 and own.kept > 512 * 64 / 160 - block
+  own.first + own.kept == 3000
+  own.clear()
+  not own.can_undo()
+  for _ in 0..5000 { own.end_step() }
+  own.kept >= capacity(blocks = 32) - block and own.kept < capacity(blocks = 32) and own.bits == 0
+}

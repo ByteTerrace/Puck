@@ -14,20 +14,7 @@ const nowhere: u32 = Lowered.nowhere
 
 // Forgets what is known of the function before.
 export positional fn renews(w: &Weaving.Loom) {
-  let count = length(w.l.body.steps)
-  w.ways = w.l.c.room.zeros(count)
-  w.fails = w.l.c.room.zeros(count)
-  w.goes_out = w.l.c.room.zeros(count)
-  w.stands_in = w.l.c.room.zeros(count)
-  w.nests = w.l.c.room.zeros(count)
-  w.opened = w.l.c.room.zeros(count)
-  w.is_small = w.l.c.room.zeros(count)
-  w.used = w.l.c.room.zeros(length(w.l.body.values))
-  w.brought = w.l.c.room.zeros(count)
-  w.indexed = w.l.c.room.zeros(count)
-  w.last_read = w.l.c.room.zeros(length(w.l.body.values))
-  w.needed = w.l.c.room.zeros(length(w.l.body.values))
-  w.says = Lists.List(memory = [])
+  renews_body(&w)
   w.exits = Lists.List(memory = [])
   w.tails = Lists.List(memory = [])
   w.joins = Lists.List(memory = [])
@@ -43,11 +30,37 @@ export positional fn renews(w: &Weaving.Loom) {
   w.threads = Spans.Span()
 }
 
+// The same for what is known of its body alone, which is all that another arm of a merged group forgets.
+export positional fn renews_body(w: &Weaving.Loom) {
+  let count = length(w.l.body.steps)
+  w.ways = w.l.c.room.zeros(count)
+  w.fails = w.l.c.room.zeros(count)
+  w.goes_out = w.l.c.room.zeros(count)
+  w.stands_in = w.l.c.room.zeros(count)
+  w.nests = w.l.c.room.zeros(count)
+  w.opened = w.l.c.room.zeros(count)
+  w.is_small = w.l.c.room.zeros(count)
+  w.used = w.l.c.room.zeros(length(w.l.body.values))
+  w.brought = w.l.c.room.zeros(count)
+  w.indexed = w.l.c.room.zeros(count)
+  w.copying = 0
+  w.last_read = w.l.c.room.zeros(length(w.l.body.values))
+  w.needed = w.l.c.room.zeros(length(w.l.body.values))
+  w.says = Lists.List(memory = [])
+}
+
+// Whether the step at [at] has code that reads its operands. One that is never reached has none, and neither has one
+// whose number nobody reads (`is_idle`). Each walk that counts what is read asks this: a way hands on no value for a
+// step that reads it and is not written.
+positional fn is_written(w: &Weaving.Loom, at: u32) -> bool {
+  return Weaving.is_reached(&w, at) and not w.l.widths.is_idle(w.l.body.step(at))
+}
+
 // Puts behind [to] the values that the region [region] reads and that are made around it.
 export positional fn captures(w: &Weaving.Loom, region: u32, to: &Lists.List(u32)) {
   let own = Weaving.region(&w, region)
   for at in own.first..max(own.first, own.end) {
-    if not Weaving.is_reached(&w, at) { continue }
+    if not is_written(&w, at) { continue }
     let step = w.l.body.step(at)
     for v in w.l.body.reads(step) { captured(&w, own, v, &to) else { break } }
     if step.op == .check and step.to != nowhere {
@@ -148,8 +161,10 @@ export positional fn surveys(w: &Weaving.Loom) {
     if own.op == .turns_left or (own.op == .check and own.asks == .turns and not Weaving.is_proved(&w, at)) {
       if u64(own.number) < length(w.indexed) { w.indexed[own.number] = true }
     }
-    for v in w.l.body.reads(own) {
-      if let last = &w.last_read[v..][0..1] { last[0] = max(last[0], at) }
+    if is_written(&w, at) {
+      for v in w.l.body.reads(own) {
+        if let last = &w.last_read[v..][0..1] { last[0] = max(last[0], at) }
+      }
     }
     match own.op {
       leave {
@@ -193,7 +208,7 @@ export positional fn brings(w: &Weaving.Loom) {
     leaves.last[own.to] = at + 1 else { break }
   }
   for at in 0..u32(min(length(steps), greatest(u32))) {
-    if not Weaving.is_reached(&w, at) { continue }
+    if not is_written(&w, at) { continue }
     let own = steps[at] else { break }
     for v in w.l.body.reads(own) { reads_at(&w, &leaves, at, v, &found) else { break } }
   }
@@ -207,6 +222,10 @@ export positional fn brings(w: &Weaving.Loom) {
   }
 }
 
+// How many calls [reads_at] can make for one value: one for each number that it is made of, of which a block of a
+// constant gives up to 65,536, and as many again for the values in between.
+const most_calls = 1 << 17
+
 // That the value [v] is made in the construct [of] and read behind it.
 export struct Brought { of: u32 = 0 v: u32 = 0 }
 
@@ -216,13 +235,15 @@ export struct Brought { of: u32 = 0 v: u32 = 0 }
 //
 //     while c < n bound 9 else { return 0 } { c += 1 }    // the value of the loop is there where it ends, and not where
 //     return c                                            // its limit is reached, though that stands between the two
+//
+// A call for each number of a value that is made of others, and each of those that it is made in.
 positional fn reads_at(
   w: &Weaving.Loom,
   leaves: &Leaves,
   at: u32,
   v: u32,
   to: &Lists.List(Brought),
-) depth 70 bound 4096 {
+) depth 70 bound most_calls {
   let own = w.l.body.value(v)
   if own.is == .none or own.is == .constant or own.is == .param or own.is == .unset { return }
   let maker = w.l.body.maker(v)
@@ -286,7 +307,7 @@ positional fn ends_soon(w: &Weaving.Loom, at: u32) -> bool {
     let own = w.l.body.step(next)
     if own.op == .leave or own.op == .answer { return true }
     if own.op != .make and own.op != .variant and own.op != .note { return false }
-    next = sat(next + 1)
+    next = (next + 1)
   }
   return false
 }
@@ -314,7 +335,7 @@ export positional fn asks(w: &Weaving.Loom) {
   var next: u32 = 0
   while next < d.fresh.count bound greatest(u32) {
     let v = d.fresh.get(next) else { break }
-    next = sat(next + 1)
+    next = (next + 1)
     let value = w.l.body.value(v)
     let taking = if value.is == .atom then value.of else v
     var link = d.heads[taking] else 0
@@ -359,6 +380,7 @@ positional fn taken_by(w: &Weaving.Loom, d: &Demand, v: u32, at: u32) {
 }
 
 positional fn asks_of(w: &Weaving.Loom, d: &Demand, own: Core.Step) {
+  if w.l.widths.is_idle(own) { return }
   let reads = w.l.body.reads(own)
   match own.op {
     leave {
@@ -465,7 +487,7 @@ export positional fn test_of(w: &Weaving.Loom, own: Core.Step) -> u32 {
     let step = w.l.body.step(at)
     if step.op == .branch { break }
     if not Core.is_quiet(step.op) or not Weaving.is_reached(&w, at) { return nowhere }
-    at = sat(at + 1)
+    at = (at + 1)
   }
   let step = w.l.body.step(at)
   if step.op != .branch { return nowhere }

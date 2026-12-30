@@ -1,0 +1,78 @@
+// Beside `cases/read-and-then-given-back.puck`: here the function gives the memory back ahead of a read, or the block does.
+module ReadBehindItsOwnEnd
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn look(d: &Desk) -> u32 { return d.taken[0] else 1 }
+
+fn reads_on_both_sides(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  do()
+  let x = d.taken[0] else 1
+  a.reset(0)
+  return x ^ (d.taken[0] else 1)
+}
+fn on_both_sides(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return reads_on_both_sides(a = &a, d = &d, do = () { d.taken = some(a = &a) })  // says E019
+}
+
+fn gives_back_in_one_way(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) -> u32 {
+  do()
+  if p { a.reset(0) }
+  let x = d.taken[0] else 1
+  a.reset(0)
+  return x
+}
+fn in_one_way(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  return gives_back_in_one_way(a = &a, d = &d, p = p, do = () { d.taken = some(a = &a) })  // says E019
+}
+
+// In the next turn the block may set nothing.
+fn in_turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n {
+    do()
+    sum = wrap(sum + (d.taken[0] else 1))
+    a.reset(0)
+  }
+  return sum
+}
+fn set_in_one_turn(a: &Arenas.Arena, d: &Desk, n: u32, p: bool) -> u32 {
+  return in_turns(a = &a, d = &d, n = n, do = () { if p { d.taken = some(a = &a) } })  // says E019
+}
+
+fn reads(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  do()
+  let x = d.taken[0] else 1
+  a.reset(0)
+  return x
+}
+fn given_back_by_the_block(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return reads(a = &a, d = &d, do = () { d.taken = some(a = &a) a.reset(0) })  // says E019
+}
+
+// The function wrote the member itself, and one that it calls reads behind an end.
+fn reads_behind(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  do()
+  a.reset(0)
+  return look(d = &d)
+}
+fn hands_on(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  d.taken = some(a = &b)
+  let x = reads_behind(a = &a, d = &d, do = do)
+  a.reset(0)
+  return x
+}
+fn behind_two(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  return hands_on(a = &a, b = &b, d = &d, do = () { d.taken = some(a = &a) })  // says E019
+}
+fn wraps(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  d.taken = some(a = &b)
+  let x = reads_behind(a = &a, d = &d, do = () { do() })
+  a.reset(0)
+  return x
+}
+fn behind_a_block(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  return wraps(a = &a, b = &b, d = &d, do = () { d.taken = some(a = &a) })  // says E019
+}

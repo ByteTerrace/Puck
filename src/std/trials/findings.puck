@@ -33,8 +33,8 @@
 /// The count does not say which places they were: one that is counted twice hides one that is left out. So give each
 /// place to one element of one pass, as the rows above do.
 ///
-/// These are plain functions, so a tick and an example can use them too. Let an example plant a fault, and expect its
-/// place: a check that cannot fail finds nothing as well.
+/// A tick or an example can call these functions too. Inject a fault in an example and check that it reports the right
+/// place. A check that never fails would otherwise pass.
 module Findings
 
 /// The first wrong place where there is none.

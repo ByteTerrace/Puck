@@ -12,6 +12,7 @@
 ///
 /// The cost is a visit for each value and each use, and a way up through the regions between them.
 module Pourings
+import Evaluator
 import Folds
 import Lists
 import Pir
@@ -101,7 +102,7 @@ export positional fn pour(p: &Pools.Pool, body: &Pir.Body, to: &Rows) -> bool {
 // ---- Who is needed
 
 // Gives each item of the region [r], and the end of that, its place among all.
-positional fn orders(p: &Pools.Pool, q: &Pour, r: u32) depth 250 bound greatest(u32) {
+positional fn orders(p: &Pools.Pool, q: &Pour, r: u32) depth Pir.most_region_calls bound greatest(u32) {
   numbers(&p, &q, p.region(r).params)
   var at = p.region(r).first
   while at != nowhere bound greatest(u32) {
@@ -374,6 +375,27 @@ positional fn operand(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32) {
   p.room.push(&to.operands, number)
 }
 
+// Says behind the step that gives [n] between which numbers that always lies, for whoever reads it to pick the shorter of
+// two forms ([Pools.asks]). Who finds that out from the operands alone needs no word of it.
+positional fn told(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
+  let one = p.node(n)
+  if not one.is_told or not one.is_asked or not (q.is_live[n] else false) { return }
+  let kind = one.type.kind
+  let range = p.each(n)
+  if not range.is_known or kind == .bool or kind == .ptr or range == Pools.full(Pools.lane(one.type)) { return }
+  let here = to.steps.count
+  let row = stack(Pir.Step)
+  row = Pir.Step(op = .prove, mark = one.mark)
+  row.extra = p.room.put_all(&to.numbers, [Evaluator.bits(kind, range.low), Evaluator.bits(kind, range.high)])
+  row.operands.at = to.operands.count
+  operand(&p, &q, &to, n)
+  row.operands = Spans.between(at = row.operands.at, end = to.operands.count)
+  row.results.at = to.values.count
+  value(&p, &q, &to, n, here, r, "")
+  row.results = Spans.between(at = row.results.at, end = to.values.count)
+  p.room.push(&to.steps, row)
+}
+
 // Writes the node [n] as a step.
 positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
   let one = p.node(n)
@@ -399,11 +421,24 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
     // Further out than where that was shown nobody claims that it fits.
     if not is_within(&p, q.place[n] else 0, one.home) and not fits(&p, one) { row.mode = .wrap }
   }
-  if one.extra.count != 0 {
+  let instead: i128? = where_none_gets(&p, one)
+  if let number = instead {
+    let ends = one.extra.view(p.numbers.used()) else []
+    let has = p.each(p.stand(p.listed(one.kids)[0] else 0))
+    let given = Evaluator.bits(one.type.kind, has.low)
+    let claim = Pools.Settled(kind = one.type.kind, low = ends[0] else 0, high = ends[1] else 0, given = given)
+    p.settles_over(claim)
+    row.op = .constant
+    row.traits = .none
+    row.number = 0
+    row.extra = p.room.put_all(&to.numbers, [Evaluator.bits(one.type.kind, number)])
+  } else if one.extra.count != 0 {
     row.extra = p.room.put_all(&to.numbers, Spans.view(span = one.extra, items = p.numbers.used()) else [])
   }
   row.operands.at = to.operands.count
-  if is.is_pair {
+  if row.op == .constant and one.op == .prove {
+    // It reads nothing.
+  } else if is.is_pair {
     operand(&p, &q, &to, is.a)
     operand(&p, &q, &to, is.b)
   } else {
@@ -422,6 +457,22 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
   }
   row.results = Spans.between(at = row.results.at, end = to.values.count)
   p.room.push(&to.steps, row)
+  told(&p, &q, &to, n, r)
+}
+
+// A number that the claim [one] allows, where what it claims it of is known to be none of these. A claim is made while
+// a loop is walked, and only behind that it may come out that no turn changes the number and what it began as breaks
+// the claim. So nothing gets there, and what stands there has to be right all the same, as in [Folds.claim].
+positional fn where_none_gets(p: &Pools.Pool, one: Pools.Node) -> i128? {
+  if one.op != .prove or one.type.lanes != 1 { return none }
+  let has = p.each(p.stand(p.listed(one.kids)[0] else 0))
+  let ends = Spans.view(span = one.extra, items = p.numbers.used()) else []
+  if not has.is_known { return none }
+  let low: i128 = Evaluator.number(one.type.kind, ends[0] else 0) else { return none }
+  let high: i128 = Evaluator.number(one.type.kind, ends[1] else 0) else { return none }
+  let is_zero = one.traits & .nonzero != .none and has.low == 0 and has.high == 0
+  if has.high >= low and has.low <= high and not is_zero { return none }
+  return if is_zero and low <= 1 and high >= 1 then 1 else low
 }
 
 // Whether the sum [one] always fits its type.
@@ -455,7 +506,7 @@ positional fn writes(
   r: u32,
   owner: u32,
   parent: u32,
-) depth 250 bound greatest(u32) {
+) depth Pir.most_region_calls bound greatest(u32) {
   let region = p.region(r)
   let mine = to.regions.count
   p.room.push(&to.regions, Pir.Region(owner = owner, parent = parent))
@@ -474,13 +525,17 @@ positional fn writes(
   if is_whole {
     for n in 0..p.nodes.count { if (q.is_live[n] else false) and p.is_constant(n) { node(&p, &q, &to, n, mine) } }
   }
+  for n in p.listed(region.params) { told(&p, &q, &to, n, mine) }
   var at = region.first
   while at != nowhere bound greatest(u32) {
     let one = p.items.get(at) else { return }
     if one.is_live {
       in_front(&p, &q, &to, q.order[at] else 0, mine)
       // A buffer stands in front of who needs it first.
-      if one.step.op != .stack { item(&p, &q, &body, &to, one, mine) else { q.is_lost = true } }
+      if one.step.op != .stack {
+        item(&p, &q, &body, &to, one, mine)
+        for n in p.listed(one.gives) { told(&p, &q, &to, n, mine) }
+      }
     }
     at = one.next
   }
@@ -503,14 +558,7 @@ positional fn writes(
   if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
 }
 
-positional fn item(
-  p: &Pools.Pool,
-  q: &Pour,
-  body: &Pir.Body,
-  to: &Rows,
-  one: Pools.Item,
-  r: u32,
-) depth 250 bound greatest(u32) {
+positional fn item(p: &Pools.Pool, q: &Pour, body: &Pir.Body, to: &Rows, one: Pools.Item, r: u32) {
   let here = plain(&p, &q, &to, one, r)
   if one.side == nowhere { return }
   let first = to.regions.count

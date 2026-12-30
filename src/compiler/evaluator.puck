@@ -5,6 +5,7 @@ module Evaluator
 import Integers
 import Kinds
 import Pir
+import Sha256Words
 
 /// The most lanes that a value has.
 export const most_lanes: u32 = 64
@@ -289,6 +290,14 @@ positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &
     out[0] = made else { return false }
     return true
   }
+  if op == .lanes_permute {
+    for k in 0..length(out) {
+      let raw = by.lanes[k] else { return false }
+      if raw >= u128(length(of.lanes)) { return false }
+      out[k] = of.lanes[u64(raw)] else { return false }
+    }
+    return true
+  }
   if op == .lanes_squeeze {
     var place: u32 = 0
     for k in 0..length(out) { out[k] = 0 }
@@ -373,10 +382,6 @@ positional fn paired(of: &Known, by: &Known, kind: Kinds.Kind, out: &[u128]) -> 
   return true
 }
 
-positional fn turned(x: u32, a: u32 in 0..32, b: u32 in 0..32) -> u32 { return rotr(x, a) ^ rotr(x, b) }
-positional fn first_part(x: u32) -> u32 { return turned(x, 7, 18) ^ (x >> 3) }
-positional fn second_part(x: u32) -> u32 { return turned(x, 17, 19) ^ (x >> 10) }
-
 // The steps of SHA-256 (`spec/pir.md` §3.6).
 positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) -> bool {
   let w = stack([u32; 12])
@@ -388,16 +393,16 @@ positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) 
   }
   let made = stack([u32; 4])
   if op == .sha_first {
-    for k in 0..4 { made[k] = wrap(w[k] + first_part(w[k + 1])) }
+    for k in 0..4 { made[k] = wrap(w[k] + Sha256Words.stretched_early(w[k + 1])) }
   } else if op == .sha_second {
-    for k in 0..4 { made[k] = wrap(w[k] + second_part(if k < 2 then w[k + 6] else made[k - 2])) }
+    for k in 0..4 { made[k] = wrap(w[k] + Sha256Words.stretched_late(if k < 2 then w[k + 6] else made[k - 2])) }
   } else {
     // The places of a to h in turn: each round puts what it makes in that of `h` and of `d`.
     let s = stack([w[7], w[6], w[3], w[2], w[5], w[4], w[1], w[0]])
     for k in 0..2 {
       let (a, b, c, d) = (s[0], s[1], s[2], s[3])
       let (e, f, g, h) = (s[4], s[5], s[6], s[7])
-      let t = wrap(((e & f) ^ (~e & g)) + (turned(e, 6, 11) ^ rotr(e, 25)) + w[k + 8] + h)
+      let t = wrap(((e & f) ^ (~e & g)) + Sha256Words.mixed_e(e) + w[k + 8] + h)
       s[1] = a
       s[2] = b
       s[3] = c
@@ -405,7 +410,7 @@ positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) 
       s[6] = f
       s[7] = g
       s[4] = wrap(t + d)
-      s[0] = wrap(t + ((a & b) ^ (a & c) ^ (b & c)) + (turned(a, 2, 13) ^ rotr(a, 22)))
+      s[0] = wrap(t + ((a & b) ^ (a & c) ^ (b & c)) + Sha256Words.mixed_a(a))
     }
     made[0] = s[5]
     made[1] = s[4]
@@ -573,7 +578,9 @@ positional fn one(op: Pir.Op, mode: Pir.Mode, of: Sides, x: i256 in least..=most
   if op == .bits_and { return number(kind, a & b) }
   if op == .bits_or { return number(kind, a | b) }
   if op == .bits_xor { return number(kind, a ^ b) }
-  if op == .checksum or op == .multiply_carryless or op == .deposit or op == .gather { return i256(worded(op, a, b)) }
+  if op == .checksum or op == .multiply_carryless or op == .deposit or op == .gather or op == .bit_matrix {
+    return i256(worded(op, a, b))
+  }
   let wide = width(kind)
   if kind == .bool { return none }
   if op == .rotate_left or op == .rotate_right {
@@ -621,6 +628,20 @@ const castagnoli: u128 = 0x82F63B78
 // What an operation on the bits of words gives.
 export positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
   var made: u128 = 0
+  if op == .bit_matrix {
+    let xw: u64 = wrap(u64(x))
+    let mw: u64 = wrap(u64(y))
+    var acc: u64 = 0
+    for i: u32 in 0..8 {
+      let row: u64 = (mw >> (56 - 8 * i)) & 0xFF
+      var p: u64 = xw & wrap(row * 0x0101010101010101)
+      p = p ^ (p >> 4)
+      p = p ^ (p >> 2)
+      p = p ^ (p >> 1)
+      acc = acc | ((p & 0x0101010101010101) << i)
+    }
+    return u128(acc)
+  }
   if op == .checksum {
     made = x ^ y
     for _ in 0..64 { made = (made >> 1) ^ (if made & 1 == 1 then castagnoli else 0) }

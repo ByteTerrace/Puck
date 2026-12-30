@@ -31,16 +31,18 @@ import Modules
 import Output
 import Pages
 import Pir
+import Prover
 import Sorts
 import Spans
-import Tables
+import Supplies
+import ConstantTables
 import Views
 import Types
 import Weaving
 import Workers
 
 const nowhere: u32 = greatest(u32)
-const most_threads: u32 = 256
+const most_threads: u32 = Crews.most_hands
 
 export struct Versions {
   o: Output.Output          /// The program.
@@ -48,6 +50,8 @@ export struct Versions {
   /// `Weaving.most_deep`, which takes more than the stack of `Commands.crew`: lend `Commands.deep_crew`.
   crew: Crews.Crew
   tells: bool               /// Whether each step says where it comes from ([Edited.place_of]). Set it before [make].
+  checks_trials: bool       /// Whether each proof looks whether a step back left all as it was. Set it before [make].
+  differed: u32             /// One more than the number of a version whose proof did not, or 0.
   by: u64                   // Where memory comes from without them.
   workers: Lists.List(u64)  // The address of each.
   all: Lists.List(Workers.Version)
@@ -59,20 +63,20 @@ export struct Versions {
   handings: Lists.List(Weaving.Handing)
   lists: Lists.List(Pir.Type)
   has_table: Lists.List(bool)  // Of each symbol whether the program has a table or a cell of that name.
-  sound: &[Sound]           // Of each module whether code can be made of it,
-  is_whole_: &[bool]        // and the same as the workers read it.
-  noted: &[Workers.Noted]
+  is_whole_: &[bool]        // Of each module whether code can be made of it.
+  noted: &[Spans.Span]      // Of each module its functions in the two lists below.
   addressed: Lists.List(bool)
   seconds: Lists.List(bool)
   is_noted: bool            // Whether what is noted is of the modules that there are.
 }
 
-/// Whether a module and all that it names are without a mistake. What one takes from another that has some is missing,
-/// and nobody tells that again.
-export enum Sound: u8 { unasked = 0 asked = 1 whole = 2 broken = 3 }
-
 // What one round works at.
-struct Round { known: Workers.Known next: u32 end: u32 }
+struct Round {
+  known: Workers.Known
+  next: u32
+  end: u32
+  differed: u32             // As [Versions.differed], of the last version that a thread found so.
+}
 
 // Where a unit is: of the worker at [worker] the unit [unit].
 struct Found { worker: u64 = 0 unit: u32 = 0 }
@@ -90,7 +94,6 @@ export positional fn begin(
 ) -> bool {
   if not v.o.open(types, others, root, &by) { return false }
   v.by = u64(address(by))
-  v.sound = v.o.room.zeros(length(others))
   v.is_whole_ = v.o.room.zeros(length(others))
   v.noted = v.o.room.zeros(length(others))
   return true
@@ -102,17 +105,6 @@ export positional fn close(v: &Versions) {
   v.o.close()
 }
 
-/// Has the modules be [others], of which more can be read by now than when it began.
-export positional fn sees(v: &Versions, others: &[Modules.Shown]) {
-  v.o.others = others
-  v.is_noted = false
-  if length(v.sound) != length(others) {
-    v.sound = v.o.room.zeros(length(others))
-    v.is_whole_ = v.o.room.zeros(length(others))
-    v.noted = v.o.room.zeros(length(others))
-  }
-}
-
 /// The number of the name [name] in the module.
 export positional fn symbol(v: &Versions, name: [u8]) -> u32 { return v.o.symbol(name) }
 
@@ -120,7 +112,18 @@ export positional fn symbol(v: &Versions, name: [u8]) -> u32 { return v.o.symbol
 export positional fn row_of(v: &Versions, name: u32) -> u32? {
   let found = v.rows.get(name) else { return none }
   if found == 0 { return none }
-  return sat(found - 1)
+  return (found - 1)
+}
+
+/// What is told of the version [one] of the function [name], which has no code, with [at] where that is in the source.
+export positional fn no_code(room: &Supplies.Supply, one: Workers.Version, name: [u8], at: [u8]) -> [u8] {
+  let what: [u8] = if one.is_unmerged then "a tail call of its cycle was not made a turn of a loop"
+      else if one.op == .nothing then "no code was made of it"
+      else room.joined(["no code was made of the operation `", Core.op_names[one.op], "`"])
+  return room.joined([
+    "puckc bug compiling `", name, "`: ", what, ", at ", at,
+    ". This is a fault of `puckc` and says nothing against the program. Report it with the program"
+  ])
 }
 
 /// Makes the code of all that was asked for since, as [makes] does, for somebody who runs it. A function that has not
@@ -169,7 +172,7 @@ export positional fn asked(v: &Versions, home: u32, function: u32, types: u32) -
     Keyed.Says(
       home = there,
       function = at,
-      is_second = at < noted.count and (v.seconds.get(i64(noted.at) + i64(at)) else false),
+      is_second = noted.get(v.seconds.used(), at) else false,
       given = table.types(given),
       handed = [],
       taken = [],
@@ -203,10 +206,12 @@ positional fn notes(v: &Versions) {
   v.addressed.truncate(0)
   v.seconds.truncate(0)
   for home in 0..u32(min(length(v.o.others), greatest(u32))) {
-    let whole = is_sound(&v, home)
-    v.is_whole_[home] = whole else { continue }
     let shown = v.o.others[home] else { continue }
     let m = &shown.module[0] else { continue }
+    // A mistake costs the functions that it took a part of ([Modules.Function.is_wrong]) their code, and no others:
+    // a constant of a module that imports this one still runs what is whole here.
+    let whole = not m.lacks_text and m.stops == 0
+    v.is_whole_[home] = whole else { continue }
     let count = m.functions.count
     let at = v.addressed.count
     for _ in 0..count {
@@ -223,27 +228,12 @@ positional fn notes(v: &Versions) {
     if m.is_raw {
       for step in m.core.steps.used() {
         if step.op != .address or step.operands.count != 0 or step.number == 0 { continue }
-        let which = sat(step.number - 1)
+        let which = (step.number - 1)
         if u64(which) < length(addressed) { addressed[which] = true }
       }
     }
-    v.noted[home] = Workers.Noted(at = at, count = count) else { return }
+    v.noted[home] = Spans.Span(at = at, count = count) else { return }
   }
-}
-
-/// Whether the module [home] and all that it names are without a mistake.
-export positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound greatest(u32) {
-  let had = v.sound[home] else { return false }
-  if had != .unasked { return had != .broken }
-  let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return false }
-  v.sound[home] = .asked else { return false }
-  var is_whole = not m.is_broken and m.stops == 0
-  for one in m.sees.used() {
-    let there = first_position(for it in v.o.others where it.name == one.name) else { continue }
-    if not (is_sound(&v, u32(there)) else false) { is_whole = false }
-  }
-  v.sound[home] = if is_whole then .whole else .broken else { return false }
-  return is_whole
 }
 
 // ---- Rounds
@@ -292,6 +282,7 @@ positional fn hires(v: &Versions, count: u32) -> u32 {
     let by = &system(&v)[0]
     if not Workers.open(&made, v.o.types, v.o.others, v.o.root, &by) { break }
     made.w.l.c.tells = v.tells
+    made.proof.is_checked = v.checks_trials
     v.o.room.push(&v.workers, u64(at))
   }
   return min(count, v.workers.count)
@@ -319,6 +310,7 @@ fn work(given: ptr) -> u32 {
     let nth = atomic_add(u32, address(r.next), 1)
     if nth >= r.end { break }
     Workers.lowers(&own, &r.known, nth)
+    if Prover.took_difference(&own.proof) { let _ = atomic_exchange(u32, address(r.differed), sat(nth + 1)) }
   }
   return 0
 }
@@ -337,6 +329,7 @@ positional fn round(v: &Versions, from: u32, end: u32) {
   r.known = known(&v)
   r.next = from
   r.end = end
+  r.differed = 0
   let all = stack(Lists.List(u64))
   for n in 0..count {
     let own = v.workers.get(n) else { break }
@@ -346,6 +339,7 @@ positional fn round(v: &Versions, from: u32, end: u32) {
   Crews.try_run(v.crew, address(work), all.used())
   // What no thread had memory to start for.
   if r.next < end { let _ = work(given = ptr(v.workers.get(0) else 0)) }
+  if r.differed != 0 { v.differed = r.differed }
   merges(&v, from, end)
 }
 
@@ -377,8 +371,10 @@ positional fn merges(v: &Versions, from: u32, end: u32) {
     if let one = &v.all.used()[nth] {
       one.lacks = unit.lacks
       one.op = unit.op
+      one.is_unmerged = unit.is_unmerged
       one.node = unit.node
       one.unproved = unit.unproved
+      one.is_state = unit.is_state
     }
     v.misses = v.misses or unit.lacks != nowhere
     for k in 0..unit.externals.count {
@@ -529,7 +525,7 @@ export positional fn text_table(v: &Versions, run: u32) -> u32 {
   let at = first_worker(&v)
   if at == 0 { return 0 }
   let t = &worker(at)[0]
-  return hands_table(&v, at, Tables.text_table(&t.tables, &t.o, run))
+  return hands_table(&v, at, ConstantTables.text_table(&t.tables, &t.o, run))
 }
 
 /// The same for the table of the constant [row] of the module [home]: all of it for a [column] of 0, or else one of the
@@ -538,7 +534,7 @@ export positional fn table(v: &Versions, home: u32, row: u32, column: u32) -> u3
   let at = first_worker(&v)
   if at == 0 { return 0 }
   let t = &worker(at)[0]
-  return hands_table(&v, at, Tables.table(&t.tables, &t.o, home, row, column, Pir.Type()))
+  return hands_table(&v, at, ConstantTables.table(&t.tables, &t.o, home, row, column, Pir.Type()))
 }
 
 /// The pieces of a value of [type] in the order in which a function that is made hands them over
@@ -575,7 +571,7 @@ positional fn orders(v: &Versions) {
     ids[k] = wrap(u32(k))
     had[k] = all[k]
   }
-  Sorts.sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  Sorts.sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for k in 0..count {
     let from = ids[k]
     all[k] = had[from] else Pir.Function()

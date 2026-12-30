@@ -1,0 +1,33 @@
+/// The state that `ids-across-a-save.puck` takes over.
+module Marks
+export id Step: u16
+
+/// The step behind [step], or the first one.
+export fn after(step: Step?) -> Step? {
+  let one = step else { return Step.named(number = 1) }
+  return Step.named(number = u32(one.number) + 1)
+}
+
+module Ledger
+import Marks
+
+struct Entry { step: Marks.Step? count: u32 = 0 }
+
+state {
+  kept: Marks.Step?
+  moved: Marks.Step?
+  rows: [Marks.Step?; 3]
+  entries: [Entry; ..=4]
+}
+
+tick {
+  rows[0] = kept
+  kept = Marks.after(step = kept)
+  moved = kept
+}
+
+world Bay {
+  rate 60
+  Ledger()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

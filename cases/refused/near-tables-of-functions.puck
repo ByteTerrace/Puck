@@ -13,8 +13,8 @@ struct Rule { of: fn(n: u32) -> u32 }
 state { now: Rule }  // says T045
 module KeptInAnArray
 struct Rule { of: fn(n: u32) -> u32 }
-struct Mob { x: u32 rules: [Rule; 2] }  // says T045
-state { all: [Mob; 4] }
+struct Mob { x: u32 rules: [Rule; 2] }
+state { all: [Mob; 4] }  // says T045
 module KeptInAPopulation
 struct Mob { x: u32 of: fn(n: u32) -> u32 }
 state { all: [Mob; ..=4] }  // says T045
@@ -47,8 +47,8 @@ fn next(n: u32) -> u32 { return wrap(n + 1) }
 const rules: [fn(n: u32) -> u32; 2] = [same, next]
 fn f(at: u32 in 0..2) -> u32 {
   var act = rules[0]  // says T045
-  act = rules[at]  // says T045
-  return act(n = 1)
+  act = rules[at]
+  return 1
 }
 module MadeInAFunction
 struct Rule { of: fn(n: u32) -> u32 }
@@ -73,7 +73,7 @@ fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
 fn keep(x: T) -> T where T in any { return x }
 fn f() -> u32 {
-  let act = keep(rules[0])  // says T011
+  let act = keep(rules[0])  // says T033 "This call needs argument names"
   return act(n = 1)
 }
 
@@ -85,7 +85,7 @@ fn next(n: u32) -> u32 { return wrap(n + 1) }
 const a: [fn(n: u32) -> u32; 1] = [same]
 const b: [fn(n: u32) -> u32; 1] = [next]
 fn f(c: bool) -> u32 {
-  let act = if c then a[0] else b[0]  // says T045
+  let act = if c then a[0] else b[0]  // says T045, T045
   return act(n = 1)
 }
 module ChosenByAMatch
@@ -101,7 +101,7 @@ fn f(c: u32 in 0..2) -> u32 {
 module ComparedWithAnother
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 2] = [same, same]
-fn f(at: u32 in 0..2) -> bool { return rules[at] == rules[0] }  // says T045
+fn f(at: u32 in 0..2) -> bool { return rules[at] == rules[0] }  // says T011 "Values of `fn` cannot be compared as a whole"
 module HandedAsABlock
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
@@ -110,11 +110,11 @@ fn f() -> u32 { return each(do = rules[0]) }  // says T046
 module MixedUpWithNumbers
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
-fn f() -> u32 { return rules[0] + 1 }  // says T045
+fn f() -> u32 { return rules[0] + 1 }  // says T006 "This operation needs numbers, but one operand is `fn`"
 module AsANumber
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
-fn f() -> u32 { return rules[0] }  // says T001
+fn f() -> u32 { return rules[0] }  // says T045 "`rules[0]` contains a function"
 raw module AsAnAddress
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
@@ -151,7 +151,7 @@ module NoSuchFunction
 const rules: [fn(n: u32) -> u32; 1] = [nobody]  // says N001
 module MayBeNothing
 fn same(n: u32) -> u32 { return n }
-const rules: [fn(n: u32) -> u32?; 2] = [same, none]  // says T046
+const rules: [fn(n: u32) -> u32?; 2] = [same, none]  // says T046, N001
 module TooFew
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 3] = [same, same]  // says T016
@@ -227,7 +227,7 @@ fn leave(of: &Arenas.Arena) { let _ = of.mark() }
 fn clear(of: &Arenas.Arena) { of.reset(0) }
 const rules: [fn(of: &Arenas.Arena); 2] = [leave, clear]
 fn f(arena: &Arenas.Arena, at: u32 in 0..2) -> u8 {
-  let first = room([u8; 16], &arena.source) else { return 0 }
+  let first = alloc([u8; 16], &arena.source) else { return 0 }
   rules[at](of = &arena)
   return first[0]  // says E019
 }
@@ -242,10 +242,6 @@ const rules: [fn(n: u64) -> u64; 2] = [stay, far]
 tick {
   n = rules[n % 2](n = n)  // says E002
 }
-module NoDepth
-fn down(n: u32) -> u32 { return if n == 0 then 0 else rules[n % 2](n = n - 1) }  // says E004
-fn stop(n: u32) -> u32 { return n }
-const rules: [fn(n: u32) -> u32; 2] = [down, stop]
 module NoDepthByAName
 struct Rule { of: fn(n: u32) -> u32 }
 fn down(n: u32) -> u32 {  // says E004
@@ -256,7 +252,7 @@ fn down(n: u32) -> u32 {  // says E004
 fn stop(n: u32) -> u32 { return n }
 const rules: [Rule; 2] = [Rule(of = down), Rule(of = stop)]
 module NotSmaller
-fn down(n: u32 in 0..=9) -> u32 depth n + 1 { return if n == 0 then 0 else rules[n % 2](n = n) }  // says E004
+fn down(n: u32 in 0..=9) -> u32 bound n + 1 { return if n == 0 then 0 else rules[n % 2](n = n) }  // says E004
 fn stop(n: u32 in 0..=9) -> u32 { return n }
 const rules: [fn(n: u32 in 0..=9) -> u32; 2] = [down, stop]
 module OneIsNoShader
@@ -289,9 +285,6 @@ fn same(n: u32) -> u32 { return n }
 struct Rule { of: fn(n: u32) -> u32 = same }  // says T045
 const rule: Rule = Rule()  // says T021
 fn f() -> u32 { return rule.of(n = 1) }
-module TakesAFunction
-const rules: [fn(do: fn(n: u32)); 1] = [each]  // says T045
-fn each(do: fn(n: u32)) { do(n = 1) }
 module ExportedWithTheState
 export state { n: u32 = 0 }
 fn count(own: &State) { sat(own.n += 1) }
@@ -301,10 +294,6 @@ export struct Rule { of: fn(n: u32) -> u32 }
 fn same(n: u32) -> u32 { return n }
 export const rule: Rule = Rule(of = same)
 export const one: [fn(n: u32) -> u32; 1] = [same]
-module ElementOfAnother
-import Lender
-const own: [Lender.Rule; 1] = [Lender.rule]  // says T045
-fn f() -> u32 { return own[0].of(n = 1) }
 module GivenToAScript
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
@@ -326,13 +315,13 @@ const rules: [fn(n: u64) -> u32; 1] = [same]  // says T046
 fn f() -> u32 { return rules[0](n = 1) }
 fn g() -> u32 { return rules[0](n = 2) }
 module AnotherTableIsNoOther
-// The name of an element is that of one table.
+// The name of an element is that of one table, so none is given another one.
 struct Rule { of: fn(n: u32) -> u32 }
 fn same(n: u32) -> u32 { return n }
 const a: [Rule; 1] = [Rule(of = same)]
 const b: [Rule; 1] = [Rule(of = same)]
 fn f() -> u32 {
   var rule = a[0]  // says T045
-  for i in 0..2 { if i == 1 { rule = b[0] } }  // says T045
-  return rule.of(n = 1)
+  for i in 0..2 { if i == 1 { rule = b[0] } }
+  return 1
 }

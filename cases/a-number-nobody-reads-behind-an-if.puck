@@ -1,0 +1,52 @@
+// A step whose number nobody reads is not written, so nothing hands it what it reads. A value from one side of an `if`
+// whose other side leaves reaches no way for the sake of such a step: behind the `if`, in a block, in a loop, in an arm.
+// puckc check --passes
+
+module Behind
+fn f(b: u64) -> u32 {
+  var v: u32 = 1
+  if b != 3 { v = wrap(b) } else { return 4 }
+  let unused: u32 = wrap(v + 1)
+  return 5
+}
+example { f(b = 5) == 5 }
+example { f(b = 3) == 4 }
+
+module Block
+fn run(f: fn() -> u32) -> u32 { return f() }
+fn f(b: u64) -> u32 {
+  var v: u32 = 1
+  if b != 3 { v = wrap(b) } else { return 4 }
+  return run(f = () {
+    let unused: u32 = wrap(v + 1)
+    5
+  })
+}
+example { f(b = 5) == 5 }
+example { f(b = 3) == 4 }
+
+module Loop
+fn f(b: u64, c: u32) -> u32 {
+  var v: u32 = 1
+  if b != 3 { v = wrap(b) } else { return 4 }
+  var n: u32 = 0
+  while n < c bound 100 else { return 9 } {
+    let unused: u32 = wrap(v + 1)
+    n = wrap(n + 1)
+  }
+  return wrap(n + 5)
+}
+example { f(b = 5, c = 3) == 8 }
+example { f(b = 3, c = 3) == 4 }
+
+module Arm
+fn f(b: u64, c: u32) -> u32 {
+  var v: u32 = 1
+  if b != 3 { v = wrap(b) } else { return 4 }
+  if c == 1 {
+    let unused: u32 = wrap(v + 1)
+  }
+  return 5
+}
+example { f(b = 5, c = 1) == 5 }
+example { f(b = 5, c = 2) == 5 }

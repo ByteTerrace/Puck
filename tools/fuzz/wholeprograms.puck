@@ -107,7 +107,7 @@ export struct Program {
   is_branching: bool                // Whether the turn that is drawn is one branch after the other, with calls in them.
   is_open: bool                     // Whether it calls functions with an open type,
   is_apart: bool                    // and whether these are in another module.
-  is_far: bool                      // Whether the example calls `all` through a function that calls itself.
+  is_far: bool                      // Whether the example calls `all` through a `discrete` function.
   variables: Lists.List(Variable)
   places: Lists.List(Place)
   changes: Lists.List(Change)
@@ -1080,16 +1080,13 @@ positional fn write_checks(p: &Program, v: u32, row: u32, at: u32, type: WholeTy
   p.room.push_all(&p.sheet, " }\n")
 }
 
-// Writes a function that calls itself once and then `all`. The compiler does not take such a one into the example, where
-// it would work out a part of the answer from the literals and leave no code to try.
+// Writes a `discrete` function that calls `all`. The compiler does not take such a one into the example, where it
+// would work out a part of the answer from the literals and leave no code to try.
 positional fn write_far(p: &Program) {
-  p.room.push_all(&p.sheet, "fn far(")
+  p.room.push_all(&p.sheet, "discrete fn far(")
   write_side(&p, .parameters, Call(), 0, false)
   write_side(&p, .parameters, Call(), 0, true)
-  p.room.push_all(&p.sheet, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return far(")
-  write_side(&p, .names, Call(), 0, false)
-  write_side(&p, .names, Call(), 0, true)
-  p.room.push_all(&p.sheet, ", deep = deep - 1) }\n  return all(")
+  p.room.push_all(&p.sheet, ") -> u32 {\n  return all(")
   write_side(&p, .names, Call(), 0, false)
   write_side(&p, .names, Call(), 0, true)
   p.room.push_all(&p.sheet, ")\n}\n")
@@ -1183,7 +1180,7 @@ positional fn write(p: &Program) {
     p.room.push_all(&p.sheet, if p.is_far then "  far(" else "  all(")
     write_side(&p, .arguments, call, number, false)
     write_side(&p, .arguments, call, number, true)
-    p.room.push_all(&p.sheet, if p.is_far then ", deep = 1) == " else ") == ")
+    p.room.push_all(&p.sheet, ") == ")
     p.room.push_number(&p.sheet, call.sum)
     p.room.push_all(&p.sheet, "\n")
   }

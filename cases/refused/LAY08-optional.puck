@@ -1,0 +1,30 @@
+// Every change of an optional here is carried over without a `migrate`, between one number and a tag, between two
+// patterns of `none` and between two widths. The last field alone loses its `?`, which only a `migrate` can do.
+module Carried
+
+enum Way: u8 { still = 0 north = 1 south = 2 }
+struct Step { to: u8 in 0..=9? }
+enum Move { rest step(Step) }
+struct Slot { at: u16 in 0..=20? }
+
+state {
+  a: u8 in 1..=9?
+  b: u8 in 0..=9?
+  c: bool?
+  d: u32 in 0..=9?
+  e: u16 in 0..=300?
+  f: u16 in 0..=255?
+  g: u32?
+  h: Way?
+  i: [u16 in 0..=9?; 3]
+  j: [u32 in 0..=9?; 3]
+  k: Slot
+  l: Move = .rest
+  z: u32 in 0..=9
+}
+
+world Bay {
+  rate 60
+  Carried()  // says LAY08 by compose "changed from `u32 in 0..=9?` to `u32 in 0..=9`", "`z` is declared here"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

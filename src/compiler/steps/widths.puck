@@ -18,7 +18,7 @@
 ///
 /// The lanes of a vector are numbers like any others.
 module Widths
-import BigIntegers
+import BigWords
 import Bounds
 import Core
 import Divisors
@@ -57,7 +57,7 @@ export struct Long { low: u256 = 0 high: u256 = 0 is_below: bool = false is_far:
 /// Between which numbers the value [value] lies, where these are too far off to be the ends of a range.
 export struct Reach { value: u32 = nowhere low: Long = Long() high: Long = Long() }
 
-/// The counter of a loop whose next turn has a number that its type does not, and the [kind] that has both.
+/// A counter [value] held in a register of a wider [kind].
 export struct Counter { value: u32 = nowhere kind: Kinds.Kind = .u64 }
 
 export struct Widths {
@@ -112,8 +112,9 @@ positional fn is_said_already(w: &Widths, at: u64) -> bool {
   return read.is_whole or read.low == w.plain(step.type).kind
 }
 
-// `for i in n..=n` makes the number behind `n` before it asks whether that turn comes, also where `n` is the greatest
-// one of its type. Then the counter is wider than its type, so that the question sees the number itself.
+// An exclusive loop works out the next number before it tests the counter. Keep the whole sum for that test.
+// An inclusive loop tests the current number. For bytes and halves only, use a register so the step on the way
+// back needs no sign or zero extension. The name in the body still has its declared type.
 positional fn counts_past(w: &Widths, step: Core.Step) {
   if step.op != .again or step.to == nowhere or step.operands.count == 0 { return }
   let loop_ = w.body.step(step.to)
@@ -122,8 +123,15 @@ positional fn counts_past(w: &Widths, step: Core.Step) {
   let counter = region.params.at
   let is = w.plain(w.body.value(counter).type)
   if not is.kind.is_integer() { return }
-  let next = w.range(w.body.read(step, 0))
   let full = Bounds.full(is.kind)
+  if loop_.sort == Core.inclusive {
+    if is.kind.bytes() < 4 and not w.range(counter).high.is_below(full.high) {
+      let kind: Kinds.Kind = if is.kind.is_signed() then .i32 else .u32
+      w.room.push(&w.counters, Counter(value = counter, kind = kind))
+    }
+    return
+  }
+  let next = w.range(w.body.read(step, 0))
   if next.within(full) { return }
   if let kind = kind_for(next.join(full), is.kind) {
     w.room.push(&w.counters, Counter(value = counter, kind = kind))
@@ -289,6 +297,11 @@ export positional fn kind(w: &Widths, v: u32) -> Kinds.Kind? {
     for one in w.counters.used() { if one.value == v { return one.kind } }
   }
   if value.unit == 0 and not value.is_loose { return is.kind }
+  // A quotient and a root of `unit64` are rounded and held to the ends of it, however far the numbers would go.
+  if value.unit == 0 and is.kind.is_fixed() and value.is == .result {
+    let op = w.body.step(value.of).op
+    if op == .quotient or op == .root { return is.kind }
+  }
   let low = w.low(v)
   if low != .none { return low }
   // A number that is stored counts the steps of its type.
@@ -551,17 +564,17 @@ property(a: u256, b: u256, c: u256, by: u32 in 0..256) {
   let made = stack([u64; 8])
   write(x, &p)
   write(y, &q)
-  let has_product = BigIntegers.multiply(a = p, b = q, out = said)
+  let has_product = BigWords.multiply(a = p, b = q, out = said)
   let whole = product(x, y)
   write(whole, &made)
   whole.is_far == not has_product
   whole.is_far or made == said
-  let has_sum = BigIntegers.add(a = p, b = q, out = said)
+  let has_sum = BigWords.add(a = p, b = q, out = said)
   let both = sum(x, y)
   write(both, &made)
   both.is_far == not has_sum
   both.is_far or made == said
-  is_smaller(x, y) == (BigIntegers.compare(a = p, b = q) == -1)
+  is_smaller(x, y) == (BigWords.compare(a = p, b = q) == -1)
 }
 
 property(a: u256, b: u256, c: u256) {

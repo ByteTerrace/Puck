@@ -1,0 +1,7 @@
+module Drawn
+fn turns(at: [u32]) -> u64 {
+  var sum: u64 = 0
+  // says T001 placeholder "The loop needs an integer here, but `at` is a view"
+  for i in 0..at { sum = wrap(sum + 1) }
+  return sum
+}

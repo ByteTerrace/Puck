@@ -1,0 +1,366 @@
+/// Loops whose turns can run many at once (`Lanewise`), and loops that look like them and must go one turn after the
+/// other: the value of an element comes from the turn before, a turn ends the loop, or it goes elsewhere through a row.
+/// Each is held against the same turns done by a function that calls itself, of which no pass makes lanes.
+///
+/// Every loop has its turn for every kind of whole number and every length up to 200, which is more than three
+/// registers of 64 bytes for each. It begins at any of eight places, and the rows may be one another: the second row
+/// lies apart from the first, or begins up to 70 elements in front of it or behind it, so that a turn reads what
+/// another one wrote.
+raw module TurnsAtOnce
+
+const most: u32 = 200
+const reach: u32 = 70
+const room: u32 = most + 2 * reach + 8
+
+// ---- Loops that go many turns at once, where the rows allow it
+
+fn copied(to: &[T], a: [T], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) { to[i] = a[i] }
+}
+fn filled(to: &[T], x: T, from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..length(to) { to[i] = x }
+}
+fn worked(to: &[T], a: [T], x: T, from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) { to[i] = wrap((a[i] ^ x) + (to[i] & a[i])) }
+}
+fn held_to_ends(to: &[T], a: [T], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) { to[i] = sat(sat(to[i] + a[i]) - max(to[i], a[i])) }
+}
+fn multiplied(to: &[T], a: [T], x: T, from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) { to[i] = wrap(a[i] * x - (to[i] >> 3)) }
+}
+// Each turn reads three elements of the second row.
+fn neighbours(to: &[T], a: [T], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), sat(length(a) - 3)) { to[i] = wrap(a[i] + a[i + 2] - (a[i + 3] | 1)) }
+}
+fn chosen(to: &[T], a: [T], x: T, from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) { to[i] = if a[i] < to[i] then a[i] else if a[i] == x then 1 else to[i] }
+}
+fn put(to: &[T; 4], a: T, b: T, c: T, d: T) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  to[0] = a
+  to[1] = b
+  to[2] = c
+  to[3] = d
+}
+// It writes and gathers four numbers besides.
+fn gathered(to: &[T], a: [T], held: &[T; 4], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all = held[0]
+  var low = held[1]
+  var high = held[2]
+  var bits_of = held[3]
+  for i in from..min(length(to), length(a)) {
+    all = wrap(all + a[i])
+    low = min(low, a[i])
+    high = max(high, a[i])
+    bits_of = bits_of ^ a[i]
+    to[i] = ~a[i]
+  }
+  put(to = &held, a = all, b = low, c = high, d = bits_of)
+}
+fn only_gathered(a: [T], held: &[T; 4], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all = held[0]
+  var every = held[1]
+  var any_of = held[2]
+  for i in from..length(a) {
+    all = wrap(all + a[i])
+    every = every & a[i]
+    any_of = any_of | a[i]
+  }
+  put(to = &held, a = all, b = every, c = any_of, d = held[3])
+}
+
+// ---- Loops of which each turn waits for the one before
+
+fn up_by_two(to: &[T], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..sat(length(to) - 2) { to[i + 2] = to[i] }
+}
+fn from_the_last(to: &[T], a: [T], held: &[T; 4], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var last = held[0]
+  for i in from..min(length(to), length(a)) {
+    let it = a[i]
+    to[i] = last
+    last = it
+  }
+  held[0] = last
+}
+fn summed_on(to: &[T], a: [T], held: &[T; 4], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all = held[0]
+  for i in from..min(length(to), length(a)) {
+    all = wrap(all + a[i])
+    to[i] = all
+  }
+  held[0] = all
+}
+fn summed_to_the_end(
+  to: &[T],
+  a: [T],
+  held: &[T; 4],
+  from: u64 in 0..8,
+) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all = held[0]
+  for i in from..min(length(to), length(a)) {
+    all = sat(all + a[i])
+    to[i] = a[i]
+  }
+  held[0] = all
+}
+
+// ---- Loops that end early, or write in some turns alone
+
+fn until_met(to: &[T], a: [T], x: T, from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) {
+    if a[i] == x { break }
+    to[i] = a[i]
+  }
+}
+fn while_there(to: &[T], a: [T], x: T, from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..length(to) {
+    let it = a[i] else { return }
+    to[i] = it ^ x
+  }
+}
+fn some_written(to: &[T], a: [T], x: T, from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) { if a[i] > x { to[i] = x } }
+}
+// It ends by its bound where that comes first.
+fn bounded(to: &[T], a: [T], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var i = from
+  while i < min(length(to), length(a)) bound 37 else { return } {
+    to[i] = wrap(to[i] + a[i])
+    i += 1
+  }
+}
+
+// ---- Loops whose turns do not go to the element of their number
+
+fn every_other(to: &[T], a: [T], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) / 2 { to[i] = a[2 * i] }
+}
+fn from_behind(to: &[T], a: [T], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) { to[i] = a[length(a) - 1 - i] }
+}
+fn numbered(to: &[T], a: [T], from: u64 in 0..8) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in from..min(length(to), length(a)) { to[i] = wrap(a[i] + wrap(T(i))) }
+}
+
+// ---- Loops that count otherwise
+
+// As many turns as the code says.
+fn fixed(to: &[T], a: [T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  if length(to) < 96 or length(a) < 96 { return }
+  for i in 0..96 { to[i] = wrap(to[i] - a[i]) }
+}
+fn by_words(to: &[T], a: [T], from: u32) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let n: u32 = min(length(to), length(a), most)
+  for i in from..n { to[i] = wrap(to[i] - a[i]) }
+}
+
+// ---- The same, one turn after the other
+
+const ways: u32 = 22
+
+fn quickly(
+  how: u32 in 0..ways,
+  to: &[T],
+  a: [T],
+  held: &[T; 4],
+  x: T,
+  from: u64 in 0..8,
+) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  match how {
+    0 { copied(to = &to, a = a, from = from) }
+    1 { filled(to = &to, x = x, from = from) }
+    2 { worked(to = &to, a = a, x = x, from = from) }
+    3 { held_to_ends(to = &to, a = a, from = from) }
+    4 { multiplied(to = &to, a = a, x = x, from = from) }
+    5 { neighbours(to = &to, a = a, from = from) }
+    6 { chosen(to = &to, a = a, x = x, from = from) }
+    7 { gathered(to = &to, a = a, held = &held, from = from) }
+    8 { only_gathered(a = a, held = &held, from = from) }
+    9 { up_by_two(to = &to, from = from) }
+    10 { from_the_last(to = &to, a = a, held = &held, from = from) }
+    11 { summed_on(to = &to, a = a, held = &held, from = from) }
+    12 { summed_to_the_end(to = &to, a = a, held = &held, from = from) }
+    13 { until_met(to = &to, a = a, x = x, from = from) }
+    14 { while_there(to = &to, a = a, x = x, from = from) }
+    15 { some_written(to = &to, a = a, x = x, from = from) }
+    16 { bounded(to = &to, a = a, from = from) }
+    17 { every_other(to = &to, a = a, from = from) }
+    18 { from_behind(to = &to, a = a, from = from) }
+    19 { numbered(to = &to, a = a, from = from) }
+    20 { fixed(to = &to, a = a) }
+    21 { by_words(to = &to, a = a, from = wrap(u32(from))) }
+  }
+}
+
+// Turn [i] of loop [how]. Returns whether another one may follow.
+fn turn(
+  how: u32 in 0..ways,
+  to: &[T],
+  a: [T],
+  held: &[T; 4],
+  x: T,
+  from: u64 in 0..8,
+  i: u64,
+) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let n = length(to)
+  if i >= n { return false }
+  let it = a[i] else { return false }
+  let own = to[i]
+  match how {
+    0 { to[i] = it }
+    1 { to[i] = x }
+    2 { to[i] = wrap((it ^ x) + (own & it)) }
+    3 { to[i] = sat(sat(own + it) - max(own, it)) }
+    4 { to[i] = wrap(it * x - (own >> 3)) }
+    5 {
+      let next = a[i + 2] else { return false }
+      let third = a[i + 3] else { return false }
+      to[i] = wrap(it + next - (third | 1))
+    }
+    6 { to[i] = if it < own then it else if it == x then 1 else own }
+    7 {
+      put(to = &held, a = wrap(held[0] + it), b = min(held[1], it), c = max(held[2], it), d = held[3] ^ it)
+      to[i] = ~it
+    }
+    8 { put(to = &held, a = wrap(held[0] + it), b = held[1] & it, c = held[2] | it, d = held[3]) }
+    9 { to[i + 2] = own else { return false } }
+    10 {
+      to[i] = held[0]
+      held[0] = it
+    }
+    11 {
+      held[0] = wrap(held[0] + it)
+      to[i] = held[0]
+    }
+    12 {
+      held[0] = sat(held[0] + it)
+      to[i] = it
+    }
+    13 {
+      if it == x { return false }
+      to[i] = it
+    }
+    14 { to[i] = it ^ x }
+    15 { if it > x { to[i] = x } }
+    16 {
+      if i >= from + 37 { return false }
+      to[i] = wrap(own + it)
+    }
+    17 {
+      if i >= n / 2 { return false }
+      to[i] = a[2 * i] else { return false }
+    }
+    18 { to[i] = a[length(a) - 1 - i] }
+    19 { to[i] = wrap(it + wrap(T(i))) }
+    20 {
+      if n < 96 or i >= 96 { return false }
+      to[i] = wrap(own - it)
+    }
+    21 { to[i] = wrap(own - it) }
+  }
+  return true
+}
+
+// It counts the turns on the way back, so that no call of it is a tail call, which would make a loop of it that could
+// be made into lanes.
+fn slowly(how: u32 in 0..ways, to: &[T], a: [T], held: &[T; 4], x: T, from: u64 in 0..8, i: u64) -> u64 extra depth most
+    + 1 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  if turn(how = how, to = &to, a = a, held = &held, x = x, from = from, i = i) and i < most {
+    return wrap(slowly(how = how, to = &to, a = a, held = &held, x = x, from = from, i = i + 1) + 1)
+  }
+  return 0
+}
+
+// ---- Every loop at every length
+
+// One in four is an end of its kind or lies around 0.
+fn draw(to: &[T], seed: u64) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..length(to) {
+    let one: u64 = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15)
+    let two: u64 = wrap((one ^ (one >> 29)) * 0xBF58476D1CE4E5B9)
+    let ends = stack([least(T), greatest(T), 0, 1])
+    to[i] = if two >> 62 == 0 then ends[(two >> 50) & 3] else wrap(T(two >> 9))
+  }
+}
+
+// The first row lies in the middle of a buffer, and the second one [behind] elements further on in the same, or in one
+// of its own.
+fn tries(
+  how: u32 in 0..ways,
+  n: u32 in 0..=most,
+  from: u64 in 0..8,
+  behind: i64 in -70..=70,
+  is_apart: bool,
+  like: T,
+) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let quick = stack([T; room])
+  let slow = stack([T; room])
+  let other = stack([T; room])
+  let seed: u64 = how * 1000 + n
+  draw(to = quick, seed = seed)
+  draw(to = slow, seed = seed)
+  draw(to = other, seed = seed + 500000)
+  let x = other[n]
+  let one = stack([other[0], other[1], other[2], other[3]])
+  let two = stack([other[0], other[1], other[2], other[3]])
+  let at: u32 = wrap(u32(i64(reach) + behind))
+  // The second row has none of its own to write, so it may be given beside the first.
+  let a = view_from_pointer([T], if is_apart then address(other) else address(quick) + at * size(T), n)
+  let b = view_from_pointer([T], if is_apart then address(other) else address(slow) + at * size(T), n)
+  let to = view_from_pointer(&[T], address(quick) + reach * size(T), n)
+  let own = view_from_pointer(&[T], address(slow) + reach * size(T), n)
+  quickly(how = how, to = to, a = a, held = &one, x = x, from = from)
+  slowly(how = how, to = own, a = b, held = &two, x = x, from = from, i = if how == 20 then 0 else from)
+  return quick == slow and one == two
+}
+
+property(how: u32 in 0..ways, n: u32 in 0..=most, from: u64 in 0..8, behind: i64 in -70..=70, is_apart: bool) {
+  tries(how = how, n = n, from = from, behind = behind, is_apart = is_apart, like = 0u8)
+}
+property(how: u32 in 0..ways, n: u32 in 0..=most, from: u64 in 0..8, behind: i64 in -70..=70, is_apart: bool) {
+  tries(how = how, n = n, from = from, behind = behind, is_apart = is_apart, like = 0i8)
+}
+property(how: u32 in 0..ways, n: u32 in 0..=most, from: u64 in 0..8, behind: i64 in -70..=70, is_apart: bool) {
+  tries(how = how, n = n, from = from, behind = behind, is_apart = is_apart, like = 0u16)
+}
+property(how: u32 in 0..ways, n: u32 in 0..=most, from: u64 in 0..8, behind: i64 in -70..=70, is_apart: bool) {
+  tries(how = how, n = n, from = from, behind = behind, is_apart = is_apart, like = 0i16)
+}
+property(how: u32 in 0..ways, n: u32 in 0..=most, from: u64 in 0..8, behind: i64 in -70..=70, is_apart: bool) {
+  tries(how = how, n = n, from = from, behind = behind, is_apart = is_apart, like = 0u32)
+}
+property(how: u32 in 0..ways, n: u32 in 0..=most, from: u64 in 0..8, behind: i64 in -70..=70, is_apart: bool) {
+  tries(how = how, n = n, from = from, behind = behind, is_apart = is_apart, like = 0i32)
+}
+property(how: u32 in 0..ways, n: u32 in 0..=most, from: u64 in 0..8, behind: i64 in -70..=70, is_apart: bool) {
+  tries(how = how, n = n, from = from, behind = behind, is_apart = is_apart, like = 0u64)
+}
+property(how: u32 in 0..ways, n: u32 in 0..=most, from: u64 in 0..8, behind: i64 in -70..=70, is_apart: bool) {
+  tries(how = how, n = n, from = from, behind = behind, is_apart = is_apart, like = 0i64)
+}
+
+// Rows of which one ends where the other begins, a few elements more or less. Turns that read some elements ahead reach
+// further than there are turns.
+fn touches(
+  how: u32 in 0..ways,
+  n: u32 in 0..=66,
+  from: u64 in 0..8,
+  past: i64 in -4..=4,
+  is_front: bool,
+  like: T,
+) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let behind = if is_front then past - n else past + n
+  return tries(how = how, n = n, from = from, behind = behind, is_apart = false, like = like)
+}
+
+property(how: u32 in 0..ways, n: u32 in 0..=66, from: u64 in 0..8, past: i64 in -4..=4, is_front: bool) {
+  touches(how = how, n = n, from = from, past = past, is_front = is_front, like = 0u8)
+  touches(how = how, n = n, from = from, past = past, is_front = is_front, like = 0i8)
+  touches(how = how, n = n, from = from, past = past, is_front = is_front, like = 0u16)
+  touches(how = how, n = n, from = from, past = past, is_front = is_front, like = 0i16)
+  touches(how = how, n = n, from = from, past = past, is_front = is_front, like = 0u32)
+  touches(how = how, n = n, from = from, past = past, is_front = is_front, like = 0i32)
+  touches(how = how, n = n, from = from, past = past, is_front = is_front, like = 0u64)
+  touches(how = how, n = n, from = from, past = past, is_front = is_front, like = 0i64)
+}

@@ -1,0 +1,413 @@
+/// What a run says of its worlds as data: a record is one line with fields in a fixed order and a mark at its end. The
+/// node and the host write what they know into the file of records of their store (`spec/input.md` §11), and `puckc`
+/// hands records on to the run that asked for one. What the log says beside them is for people, and nobody takes it
+/// apart.
+module RunRecords
+import Texts
+
+/// The file of a store that has the records of its runs, beside its log. No line of it is left out for its length, and
+/// a record that cannot be written there fails the run.
+export const file: [u8] = "/records.txt"
+
+/// What begins every record, of any version,
+const family: [u8] = "puck.record."
+/// and what begins one that this code reads.
+export const front: [u8] = "puck.record.v1 "
+// What ends every record, so that a line that was cut is none.
+const mark: [u8] = " ."
+
+/// The most bytes that a record has beside its [Record.world], [Record.file] and [Record.why]. The longest is a
+/// [Kind.held]: its word, a WorldId and a digest of 64 digits, two states of 32, three numbers of at most 20, the
+/// longest verdict, the blanks and the mark come to less than this.
+export const fixed_most: u64 = 320
+
+/// What a record says.
+export enum Kind: u8 {
+  held = 0         /// What became of one `holds` of a replay.
+  saved = 1        /// The checkpoint with which a world ended.
+  unticked = 2     /// A world that never ticked, so it has no save.
+  replay = 3       /// The replay in bytes of a world, in the store of the run.
+  unrecorded = 4   /// Why a world that was to be recorded is not.
+  recorded = 5     /// The file of a replay in bytes, as `puckc` hands it on.
+  ended = 6        /// What all worlds of a name hold at the end of a run.
+  waits = 7        /// A name of which no world has a save, and needs none.
+  accepted = 8     /// A plan that a world took.
+  refused = 9      /// A plan that a world did not come to take, and why.
+  stopped = 10     /// A world that stopped by a fault, and why.
+  left = 11        /// A world that left the run before its end, and what it held then.
+}
+
+/// What became of one `holds` of a replay.
+export enum Verdict: u8 {
+  same = 0
+  differs = 1
+  unsaid = 2       /// The replay does not say the state yet.
+  stateless = 3    /// The world has no state.
+  absent = 4       /// No world of this name runs by itself.
+  unreached = 5    /// The run ended by itself before the tick, so it does not hold.
+  unasked = 6      /// The run was ended before the tick, by its count of ticks or by somebody, which is no failure.
+}
+
+/// When a plan of [Kind.refused] was refused.
+export enum Stage: u8 {
+  prepare = 0      /// While it was prepared.
+  switching = 1    /// At the switch to it, at the tick of the record.
+}
+
+/// One record. Each [Kind] has only the fields that [put] writes for it, and the others are as they begin. A digest, a
+/// WorldId and what is expected are digits in base 16, and empty where there is none.
+export struct Record {
+  kind: Kind = .held
+  world: [u8] = ""           /// The name of the world, or of its family.
+  id: [u8] = ""              /// Its WorldId.
+  stage: Stage = .prepare    /// When [Kind.refused] happened.
+  /// For [Kind.replay], how many ticks it has. For [Kind.stopped] and [Kind.left], the last whole one. For
+  /// [Kind.refused] at [Stage.switching], the tick of the switch.
+  tick: u64 = 0
+  after: u32 = 0             /// The microseconds within the tick that the line of the `holds` names.
+  line: u32 = 0              /// The line of the replay that says the `holds`, from 1 on.
+  worlds: u64 = 0            /// How many worlds of the name [Kind.ended] is of.
+  /// The state hash of the checkpoint of [Kind.ended], or one digest over all of them, and that of the world of
+  /// [Kind.left].
+  state: [u8] = ""
+  digest: [u8] = ""          /// What was held, or the digest of the checkpoint, the replay or the plan.
+  /// For [Kind.refused], the plan that the refusal is of where that is not [digest]: what a replay, a save or a
+  /// migration needs can be another one.
+  of_plan: [u8] = ""
+  expected: [u8] = ""        /// What the replay says that the world holds.
+  verdict: Verdict = .unsaid
+  of_text: [u8] = ""         /// The SHA-256 of the text of the replay whose line a [Kind.held] is of.
+  file: [u8] = ""            /// The file of [Kind.recorded].
+  /// Why [Kind.unrecorded], [Kind.stopped] or [Kind.refused]. A refusal that has a code says that alone, as `PLN10`,
+  /// and one without says it in words.
+  why: [u8] = ""
+}
+
+positional struct KindWord { word: [u8] kind: Kind }
+const kinds: [KindWord] = [
+  ("held", .held), ("saved", .saved), ("unticked", .unticked), ("replay", .replay), ("unrecorded", .unrecorded),
+  ("recorded", .recorded), ("ended", .ended), ("waits", .waits), ("accepted", .accepted), ("refused", .refused),
+  ("stopped", .stopped), ("left", .left)
+]
+
+positional struct VerdictWord { word: [u8] verdict: Verdict }
+const verdicts: [VerdictWord] = [
+  ("same", .same), ("differs", .differs), ("unsaid", .unsaid), ("stateless", .stateless), ("absent", .absent),
+  ("unreached", .unreached), ("unasked", .unasked)
+]
+
+// What stands in the place of the tick of a refusal in [Stage.prepare].
+const at_prepare: [u8] = "prepare"
+
+positional fn or_dash(text: [u8]) -> [u8] { return if text == "" then "-" else text }
+
+positional fn put_word(w: &Texts.Writer, word: [u8]) {
+  w.write(" ")
+  w.write(word)
+}
+
+positional fn put_number(w: &Texts.Writer, number: u64) {
+  w.write(" ")
+  w.write_number(number)
+}
+
+/// Writes the text of [r], without what begins one in a log and without an end of line.
+export positional fn put(w: &Texts.Writer, r: Record) {
+  w.write(first(for it in kinds where it.kind == r.kind { it.word }) else "")
+  put_word(&w, r.world)
+  match r.kind {
+    held {
+      put_word(&w, or_dash(r.id))
+      put_number(&w, r.tick)
+      put_number(&w, u64(r.after))
+      put_number(&w, u64(r.line))
+      put_word(&w, or_dash(r.expected))
+      put_word(&w, first(for it in verdicts where it.verdict == r.verdict { it.word }) else "")
+      put_word(&w, or_dash(r.digest))
+      put_word(&w, r.of_text)
+    }
+    left {
+      put_word(&w, r.id)
+      put_number(&w, r.tick)
+      put_word(&w, r.state)
+      put_word(&w, r.digest)
+    }
+    saved, replay {
+      put_word(&w, r.id)
+      put_number(&w, r.tick)
+      put_word(&w, r.digest)
+    }
+    unticked { put_word(&w, r.id) }
+    recorded { put_word(&w, r.file) }
+    unrecorded { put_word(&w, r.why) }
+    accepted {
+      put_word(&w, r.id)
+      put_word(&w, r.digest)
+      put_number(&w, r.tick)
+    }
+    refused {
+      put_word(&w, r.id)
+      put_word(&w, r.digest)
+      put_word(&w, or_dash(r.of_plan))
+      match r.stage {
+        prepare { put_word(&w, at_prepare) }
+        switching { put_number(&w, r.tick) }
+      }
+      put_word(&w, r.why)
+    }
+    stopped {
+      put_word(&w, r.id)
+      put_number(&w, r.tick)
+      put_word(&w, r.why)
+    }
+    ended {
+      put_number(&w, r.worlds)
+      put_number(&w, r.tick)
+      put_word(&w, r.state)
+      put_word(&w, r.digest)
+    }
+    waits { }
+  }
+  w.write(mark)
+}
+
+/// Writes [r] as a log has it, without an end of line.
+export positional fn put_logged(w: &Texts.Writer, r: Record) {
+  w.write(front)
+  put(&w, r)
+}
+
+// The word that comes next as [digits] digits in base 16, or nothing for `-` where [may_lack].
+positional fn digits_next(c: &Texts.Cursor, digits: u64, may_lack: bool) -> [u8]? {
+  let word = c.read_part(' ')
+  if may_lack and word == "-" { return "" }
+  if length(word) != digits or not all(for x in word { Texts.is_lower_hex(c = x) }) { return none }
+  return word
+}
+
+positional fn number_next(c: &Texts.Cursor) -> u64? { return Texts.parse_u64(text = c.read_part(' ')) }
+
+/// Reads the text of a record, or returns `none` for one that is cut, damaged or of no kind.
+export positional fn read(text: [u8]) -> Record? {
+  if not Texts.ends_with(text = text, end = mark) { return none }
+  let c = stack(Texts.Cursor(rest = text[0..length(text) - min(length(text), length(mark))]))
+  let word = c.read_part(' ')
+  var r = Record()
+  r.kind = first(for it in kinds where it.word == word { it.kind }) else { return none }
+  r.world = c.read_part(' ')
+  if r.world == "" { return none }
+  match r.kind {
+    held {
+      r.id = digits_next(&c, 64, true) else { return none }
+      r.tick = number_next(&c) else { return none }
+      let after = number_next(&c) else { return none }
+      let narrow_after: u32 = after else { return none }
+      r.after = narrow_after
+      let line = number_next(&c) else { return none }
+      let narrow_line: u32 = line else { return none }
+      r.line = narrow_line
+      r.expected = digits_next(&c, 32, true) else { return none }
+      let said = c.read_part(' ')
+      r.verdict = first(for it in verdicts where it.word == said { it.verdict }) else { return none }
+      r.digest = digits_next(&c, 32, true) else { return none }
+      r.of_text = digits_next(&c, 64, false) else { return none }
+      if not fits(r) { return none }
+    }
+    left {
+      r.id = digits_next(&c, 64, false) else { return none }
+      r.tick = number_next(&c) else { return none }
+      r.state = digits_next(&c, 32, false) else { return none }
+      r.digest = digits_next(&c, 32, false) else { return none }
+    }
+    saved, replay {
+      r.id = digits_next(&c, 64, false) else { return none }
+      r.tick = number_next(&c) else { return none }
+      r.digest = digits_next(&c, 64, false) else { return none }
+    }
+    unticked { r.id = digits_next(&c, 64, false) else { return none } }
+    recorded {
+      r.file = c.rest
+      if r.file == "" { return none }
+      return r
+    }
+    unrecorded {
+      r.why = c.rest
+      if r.why == "" { return none }
+      return r
+    }
+    accepted {
+      r.id = digits_next(&c, 64, false) else { return none }
+      r.digest = digits_next(&c, 64, false) else { return none }
+      r.tick = number_next(&c) else { return none }
+    }
+    refused {
+      r.id = digits_next(&c, 64, false) else { return none }
+      r.digest = digits_next(&c, 64, false) else { return none }
+      r.of_plan = digits_next(&c, 64, true) else { return none }
+      let when = c.read_part(' ')
+      if when != at_prepare {
+        r.stage = .switching
+        r.tick = Texts.parse_u64(text = when) else { return none }
+      }
+      r.why = c.rest
+      if r.why == "" { return none }
+      return r
+    }
+    stopped {
+      r.id = digits_next(&c, 64, false) else { return none }
+      r.tick = number_next(&c) else { return none }
+      r.why = c.rest
+      if r.why == "" { return none }
+      return r
+    }
+    ended {
+      r.worlds = number_next(&c) else { return none }
+      r.tick = number_next(&c) else { return none }
+      r.state = digits_next(&c, 32, false) else { return none }
+      r.digest = digits_next(&c, 32, false) else { return none }
+    }
+    waits { }
+  }
+  if c.rest != "" { return none }
+  return r
+}
+
+// Whether the fields of a [Kind.held] agree with its verdict.
+positional fn fits(r: Record) -> bool {
+  return match r.verdict {
+    same { r.id != "" and r.digest != "" and r.expected == r.digest }
+    differs { r.id != "" and r.digest != "" and r.expected != "" and r.expected != r.digest }
+    unsaid { r.id != "" and r.digest != "" and r.expected == "" }
+    stateless { r.id != "" and r.digest == "" }
+    absent, unreached, unasked { r.digest == "" }
+  }
+}
+
+/// Whether the line [line] of a log is a record, of this version or another, read or not.
+export positional fn is_logged(line: [u8]) -> bool { return Texts.starts_with(text = line, front = family) }
+
+/// The text of the record in the line [line] of a log, without what begins it.
+export positional fn body(line: [u8]) -> [u8] { return line[min(length(front), length(line))..] }
+
+/// Reads the line [line] of a log as a record, or returns `none` for a line that is none that can be read. Whoever gets
+/// `none` for a line that [is_logged] has to say so.
+export positional fn read_logged(line: [u8]) -> Record? {
+  if not Texts.starts_with(text = line, front = front) { return none }
+  return read(body(line))
+}
+
+// Whether [line] of a log reads as a record.
+positional fn is_read(line: [u8]) -> bool {
+  let _ = read_logged(line) else { return false }
+  return true
+}
+
+example {
+  let id: [u8] = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  let state: [u8] = "0123456789abcdef0123456789abcdef"
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put_logged(
+    &w,
+    Record(
+      kind = .held,
+      world = "gloves",
+      id = id,
+      tick = 4,
+      after = 15000,
+      line = 91,
+      digest = state,
+      expected = state,
+      verdict = .same,
+      of_text = id,
+    ),
+  )
+  let line = w.shortened()
+  let r = read_logged(line) else { return false }
+  r.kind == .held and r.world == "gloves" and r.id == id and r.tick == 4 and r.after == 15000 and r.of_text == id
+  r.line == 91 and r.verdict == .same and r.digest == state and r.expected == state
+  // Cut anywhere, it is told.
+  all(for n in 0..length(line) { not is_read(line[0..n]) })
+  // So is a verdict that its fields do not bear out, and another version.
+  not is_read("puck.record.v1 held gloves - 4 0 91 - same - 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff .")
+  is_logged("puck.record.v2 waits gloves .") and not is_read("puck.record.v2 waits gloves .")
+  // The words for people are no record, however they are put.
+  not is_logged("world gloves 00112233: after tick 4 of the replay it holds 0123, as that says")
+  not is_logged("world gloves 00112233: it came to 0123 in tick 4")
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put(&w, Record(kind = .recorded, world = "left", file = "C:/a b/saves/0f"))
+  let r = read(w.shortened()) else { return false }
+  r.kind == .recorded and r.world == "left" and r.file == "C:/a b/saves/0f"
+}
+
+example {
+  let id: [u8] = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put(&w, Record(kind = .stopped, world = "a", id = id, tick = 5, why = "tick 6 of plan 1f2e3d4c failed: x ."))
+  let r = read(w.shortened()) else { return false }
+  r.kind == .stopped and r.tick == 5 and r.why == "tick 6 of plan 1f2e3d4c failed: x ."
+  w.clear()
+  put(&w, Record(kind = .refused, world = "a", id = id, digest = id, why = "PLN10"))
+  let refusal = read(w.shortened()) else { return false }
+  refusal.kind == .refused and refusal.digest == id and refusal.why == "PLN10"
+  refusal.stage == .prepare and refusal.of_plan == ""
+  w.clear()
+  let other: [u8] = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
+  let words: [u8] = "the world is dormant and ticks no more ."
+  put(
+    &w,
+    Record(
+      kind = .refused,
+      world = "a",
+      id = id,
+      stage = .switching,
+      tick = 7,
+      digest = id,
+      of_plan = other,
+      why = words,
+    ),
+  )
+  let late = read(w.shortened()) else { return false }
+  late.stage == .switching and late.tick == 7 and late.digest == id and late.of_plan == other and late.why == words
+  w.clear()
+  put(&w, Record(kind = .accepted, world = "a", id = id, tick = 9, digest = id))
+  let taken = read(w.shortened()) else { return false }
+  taken.kind == .accepted and taken.digest == id and taken.tick == 9
+}
+
+// The longest `held` that there can be has room beside its name, and one that left says both digests.
+example {
+  let id: [u8] = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  let state: [u8] = "0123456789abcdef0123456789abcdef"
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put_logged(
+    &w,
+    Record(
+      kind = .held,
+      world = "a",
+      id = id,
+      tick = greatest(u64),
+      after = greatest(u32),
+      line = greatest(u32),
+      digest = state,
+      expected = state,
+      verdict = .same,
+      of_text = id,
+    ),
+  )
+  length(w.shortened()) <= fixed_most + 1
+  w.clear()
+  put_logged(&w, Record(kind = .left, world = "a", id = id, tick = 7, state = state, digest = state))
+  let gone = read_logged(w.shortened()) else { return false }
+  gone.kind == .left and gone.id == id and gone.tick == 7 and gone.state == state and gone.digest == state
+}
+
+property(worlds: u64, tick: u64) {
+  let state: [u8] = "0123456789abcdef0123456789abcdef"
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put(&w, Record(kind = .ended, world = "cellar", tick = tick, worlds = worlds, state = state, digest = state))
+  let r = read(w.shortened()) else { return false }
+  r.kind == .ended and r.world == "cellar" and r.tick == tick and r.worlds == worlds and r.digest == state
+}

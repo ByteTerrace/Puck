@@ -9,9 +9,11 @@ import Framing
 import Lists
 import Memory
 import Pir
+import PirText
 import Sha256
 import Spans
 import Supplies
+import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -66,7 +68,7 @@ positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dice, to: &Domai
 positional fn drawn(d: &Dice, one: Domains.Item) -> u256 {
   var n: u256 = 0
   for _ in 0..5 { n = (n << 32) | roll(&d) }
-  let far = if one.span == greatest(u256) then n else n % max(sat(one.span + 1), 1)
+  let far = if one.span == greatest(u256) then n else n % max((one.span + 1), 1)
   return wrap(one.low + far)
 }
 
@@ -142,13 +144,27 @@ positional fn put_behind(r: &Supplies.Supply, m: &Pir.Module, before: [u8], to: 
   }
 }
 
-// Runs the block [f] in [run] from the numbers [now] on until it calls a function that [run] watches, with [before]
-// bytes before its first buffer.
+// The last call of the function [to] among the steps of [f], counted from the first one of [f].
+positional fn last_call(m: &Pir.Module, f: u32, to: u32) -> u32 {
+  let block = m.functions.get(f) else Pir.Function()
+  let symbol = (m.functions.get(to) else Pir.Function()).name
+  var at: u32 = nowhere
+  for k in 0..block.steps.count {
+    let step = m.steps.used()[u64(block.steps.at) + k] else { break }
+    if step.op == .call and step.symbol == symbol { at = wrap(u32(k)) }
+  }
+  return at
+}
+
+// Runs the block [f] in [run] from the numbers [now] on until it comes to its step [last], a call of a function that
+// [run] watches, with [before] bytes before its first buffer. Calls of that function on the way there, of the block or
+// of what it calls, run like all others.
 positional fn reach(
   i: &Domains.Inputs,
   now: &Domains.Input,
   run: &Interpreter.Run,
   f: u32,
+  last: u32,
   frame: &[u8],
   before: u32,
   from: &Memory.Source,
@@ -163,7 +179,7 @@ positional fn reach(
   for leaf in i.leaves.used() {
     let bytes = leaf.type.kind.bytes()
     for lane in 0..u32(leaf.type.lanes) {
-      let value = if leaf.points then u128(sat(base + leaf.at))
+      let value = if leaf.points then u128((base + leaf.at))
           else Views.read_number(run.memory, sat(leaf.at + lane * bytes), bytes, 0u128)
       args[at] = value else { break }
       wrap(at += 1)
@@ -172,8 +188,13 @@ positional fn reach(
   }
   args[at] = base else { return .full }
   run.left = most_steps
-  let stop = run.enter(f, &from)
-  return if stop == .none then run.go(&from) else stop
+  var stop = run.enter(f, &from)
+  if stop == .none { stop = run.go(&from) }
+  while stop == .asks_call and not (run.open_calls() == 1 and run.stands_at() == last) bound greatest(u32) {
+    stop = run.answer(stop, &from)
+    if stop == .none { stop = run.go(&from) }
+  }
+  return stop
 }
 
 // Whether [there] is [here] in a run where everything lies [further] on.
@@ -220,10 +241,10 @@ example {
   not addresses(&r, here, there, &found)
 }
 
-/// Runs the block [f] of [m], which takes what [i] says, until [most] inputs reach the call of [copy], and for no more than
-/// twice as many draws. They hang on [name] and on [seed], and are the same for the same two. With [places] each runs a
-/// second time with all buffers and tables lying further on, which says where the first one has addresses. Returns
-/// `false` if the system gives no memory.
+/// Runs the block [f] of [m], which takes what [i] says, until [most] inputs reach the call of [copy] that ends it, and
+/// for no more than twice as many draws. They hang on [name] and on [seed], and are the same for the same two. With
+/// [places] each runs a second time with all buffers and tables lying further on, which says where the first one has
+/// addresses. Returns `false` if the system gives no memory.
 export positional fn gather(
   i: &Domains.Inputs,
   m: &Pir.Module,
@@ -269,11 +290,12 @@ export positional fn gather(
   }
   let now = stack(Domains.Input)
   let limit = sat(2 * most)
+  let last = last_call(&m, f, copy)
   while to.stacks.count < most and to.drawn < limit bound nowhere {
-    sat(to.drawn += 1)
+    to.drawn += 1
     draw(&i, &r, &d, &now)
-    let stop = reach(&i, &now, &run, f, &frame, 0, &r.from)
-    let and_there = if places then reach(&i, &now, &far, f, &other, further, &r.from) else stop
+    let stop = reach(&i, &now, &run, f, last, &frame, 0, &r.from)
+    let and_there = if places then reach(&i, &now, &far, f, last, &other, further, &r.from) else stop
     if stop == .full or and_there == .full { return false }
     if stop == .asks_call {
       let given = run.handed()
@@ -313,45 +335,149 @@ export positional fn gather(
   return true
 }
 
+// A block can set up what it asks about with the function itself: its cases are those of the call at its end.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let text = """
+  module m
+
+  fn @asked(%x: u32) -> () effect pure {
+    return
+  }
+
+  fn @fill() -> () effect pure {
+    %one = const u32 1
+    call @asked(%one)
+    return
+  }
+
+  fn @block(%frame: ptr 8) -> () effect pure {
+    %two = const u32 2
+    %three = const u32 3
+    call @fill()
+    call @asked(%two)
+    call @asked(%three)
+    return
+  }
+  """
+  PirText.read(source = text, to = &m, told = &told, from = &arena.source)
+  let i = stack(Domains.Inputs)
+  let drawn = stack(Cases)
+  gather(&i, &m, &room, 2, 0, "block", 1, 0, false, &drawn)
+  drawn.stacks.count == 1 and drawn.given.get(0) == 3
+}
+
 /// Runs the function [f] of [m] for all cases of [from], and puts into [took] the steps of each. Returns how many did
 /// not come to their end, or `none` if the system gives no memory.
 export positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Cases, took: &[u64]) -> u32? {
+  let nothing: &[Interpreter.Seen] = r.zeros(0)
+  return replayed(&m, &r, f, &from, &took, nothing)
+}
+
+/// Runs the function [f] of [m] for all cases of [from], and adds to [seen], which has a [Interpreter.Seen] for each
+/// step of [m], what its steps did ([Interpreter.note]). Returns how many did not come to their end, or `none` if the
+/// system gives no memory. What is counted hangs on [m] and the cases alone, and never on a clock.
+export positional fn count(
+  m: &Pir.Module,
+  r: &Supplies.Supply,
+  f: u32,
+  from: &Cases,
+  seen: &[Interpreter.Seen],
+) -> u32? {
+  let nothing: &[u64] = r.zeros(0)
+  return replayed(&m, &r, f, &from, nothing, seen)
+}
+
+positional fn replayed(
+  m: &Pir.Module,
+  r: &Supplies.Supply,
+  f: u32,
+  from: &Cases,
+  took: &[u64],
+  seen: &[Interpreter.Seen],
+) -> u32? {
   let run = stack(Interpreter.Run)
   // A case has a constant where it lay when the case was drawn. In [m] another one can lie there, or none.
   put_behind(&r, &m, from.data, &run.module)
   run.base = base
-  run.weight = 1
+  run.seen = seen
   let there: &[u64] = r.zeros(from.functions.count)
   for k in 0..length(there) {
     let symbol = Pir.find(of = &m, name = from.functions.get(k) else "") else { continue }
-    let row = first(for n in 0..m.functions.count where (m.functions.get(n) else Pir.Function()).name == symbol { n })
-        else { continue }
+    let row = first(for n in 0..m.functions.count where (m.functions.get(n) else Pir.Function()).name == symbol {
+      n
+    }) else { continue }
     there[k] = Interpreter.functions_at + row
   }
   let frame: &[u8] = r.zeros(1 << 16)
   run.memory = &frame
   if not run.open(from = &r.from) { return none }
   var broken: u32 = 0
-  var next: u32 = 0
-  for k in 0..from.stacks.count {
-    let open = from.stacks.used()[k] else { break }
-    let room = run.stack_on(wrap(u32(length(open))), &r.from) else { return none }
-    for n in 0..length(open) { room[n] = open[n] else { break } }
-    let args = run.arguments(from.count, &r.from) else { return none }
-    for n in 0..from.count { args[n] = from.given.get(wrap(k * from.count + n)) else 0 else { break } }
-    while next < from.pointed.count bound nowhere {
-      let one = from.pointed.get(next) else { break }
-      if one.of != k { break }
-      sat(next += 1)
-      let address = there[one.nth] else { continue }
-      if one.is_given { args[one.at] = address else { continue } } else { Views.write_number(&room, one.at, 8, address) }
+  // Where a module keeps state in a cell, a call finds what earlier ones left there: then each case runs once before it
+  // is counted.
+  for pass: u32 in 0..2 {
+    if pass == 0 and (length(seen) == 0 or m.cells.count == 0) { continue }
+    run.weight = if pass == 0 then 0 else 1
+    var next: u32 = 0
+    for k in 0..from.stacks.count {
+      let open = from.stacks.used()[k] else { break }
+      let room = run.stack_on(wrap(u32(length(open))), &r.from) else { return none }
+      for n in 0..length(open) { room[n] = open[n] else { break } }
+      let args = run.arguments(from.count, &r.from) else { return none }
+      for n in 0..from.count { args[n] = from.given.get(wrap(k * from.count + n)) else 0 else { break } }
+      while next < from.pointed.count bound nowhere {
+        let one = from.pointed.get(next) else { break }
+        if one.of != k { break }
+        next += 1
+        let address = there[one.nth] else { continue }
+        if one.is_given {
+          args[one.at] = address else { continue }
+        } else {
+          Views.write_number(&room, one.at, 8, address)
+        }
+      }
+      run.left = most_steps
+      var stop = run.enter(f, &r.from)
+      if stop == .none { stop = run.go(&r.from) }
+      if pass == 1 and k < length(took) { took[k] = sat(most_steps - run.left) }
+      if pass == 1 and stop != .done { broken += 1 }
+      run.unwind(0)
     }
-    run.left = most_steps
-    var stop = run.enter(f, &r.from)
-    if stop == .none { stop = run.go(&r.from) }
-    if k < length(took) { took[k] = sat(most_steps - run.left) }
-    if stop != .done { sat(broken += 1) }
-    run.unwind(0)
   }
   return broken
+}
+
+// A comparison that holds for one case in a hundred says so in its step.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let text = """
+  module m
+
+  fn @is_last(%x: u32) -> (bool) effect pure {
+    %k = const u32 99
+    %is = eq %x, %k
+    return %is
+  }
+  """
+  PirText.read(source = text, to = &m, told = &told, from = &arena.source)
+  let drawn = stack(Cases)
+  drawn.count = 1
+  for k in 0..100 {
+    room.push(&drawn.given, u128(k))
+    room.push(&drawn.stacks, "")
+  }
+  let seen: &[Interpreter.Seen] = room.zeros(m.steps.count)
+  count(&m, &room, 0, &drawn, seen) == 0
+  Interpreter.note(&m, seen)
+  any(for one in m.steps.used() { one.op == .equal and raw(one.mean) == 65536 + 655 })
 }

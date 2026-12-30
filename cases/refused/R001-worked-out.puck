@@ -14,17 +14,6 @@ fn many(n: u32) -> u32 { return n * 100 % 251 }
 // says R001 placeholder
 const all: [u8; 4] = [for k in 0..4 { many(n = k) * 2 }]
 
-/// A block is code as in any function, which knows of a call only what that says.
-module Block
-
-fn many(n: u32) -> u32 { return n * 3 % 251 }
-
-const more: u8 = {
-  let x = many(n = 3)
-  // says R001 placeholder
-  x
-}
-
 /// The number has to be one that the function takes.
 module Given
 

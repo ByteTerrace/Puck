@@ -3,14 +3,14 @@
 module LackedSteps1
 state { v: fixed64x3 = (1, 2, 3) }
 pass ways: compute(7) {
-  // says E003 placeholder "unit_vector" "`sqrt`"
+  // says E003 placeholder "unit_vector" "A shader cannot use `unit_vector`"
   kernel(i: element_index) -> fixed64 { let way = unit_vector(latest(v)) return fixed64(way.x) }
 }
 
 module LackedSteps2
 state { n: i64 = 5 }
 pass cubes: compute(7) {
-  // says E003 placeholder "128 bits" "`clamp`"
+  // says E003 placeholder "128 bits" "A shader cannot use `sat` on a product of 128 bits"
   kernel(i: element_index) -> i64 { let a = i128(latest(n)) let b: i128 = sat(a * a * a) return wrap(i64(b >> 9)) }
 }
 

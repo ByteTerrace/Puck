@@ -1,0 +1,7 @@
+module Values
+export id Value: u32
+
+module Seats
+import Values
+
+export fn first() -> Values.Value? { return Values.Value.named(number = 1) }  // says T055

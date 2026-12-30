@@ -1,6 +1,5 @@
-// edits mend it
 module Desk
 struct Seat { name: [u8; 4] score: i64 }
-// says E012 placeholder, E012 placeholder
+// says E012, E012
 fn view(p: ptr) -> [u8] { return view_from_pointer([u8], p, 4) }
 fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }

@@ -70,7 +70,7 @@ export positional fn png(
       var sum: u64 = 0
       for at in 0..line {
         let one = filtered(row, above, at, f)
-        sat(sum += min(one, wrap(0 - u64(one)) & greatest(u8)))
+        sum += min(one, wrap(0 - u64(one)) & greatest(u8))
       }
       if sum < least {
         least = sum

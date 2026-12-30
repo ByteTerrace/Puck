@@ -68,6 +68,7 @@ export struct Local {
   grows: bool = false
   can_miss: bool = false    /// Whether it is a block that a call can leave out, and nobody asked.
   is_cut: bool = false      /// Whether nobody said its type, and it stands for a number that was cut to that.
+  is_untyped: bool = false  /// Whether the source gives it no type, so that what it is assigned has none said either.
   is_exact: bool = false    /// Whether it is the number [exact], which has no type, as what a constant loop counts.
   exact: Exacts.Number = Exacts.Number()
 }
@@ -224,12 +225,6 @@ export positional fn unit(d: &Draft, at: u32) -> Edges.End {
   return if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
 }
 
-/// Has the value [at] count steps of which the number [unit] of the function says how many are 1, or those of its type
-/// for 0.
-export positional fn set_unit(d: &Draft, at: u32, unit: u32) {
-  if let one = &d.values.used()[at] { one.unit = unit }
-}
-
 // Whether the number of the value [at] may lie outside of the type [type].
 positional fn leaves(d: &Draft, at: u32, type: u32) -> bool {
   let own = d.value(at)
@@ -237,14 +232,56 @@ positional fn leaves(d: &Draft, at: u32, type: u32) -> bool {
   return own.is_loose or (own.type != type and not t.limits(own.type).within(t.limits(type)))
 }
 
-// Has the value [made], of which a way gives [given], be as loose as that.
+// Has the value [made], of which a way gives [given], be as loose as that, and hold a cut if that does.
 positional fn loosened(d: &Draft, made: u32, given: u32) {
-  if given == nowhere or not d.leaves(given, d.type_of(made)) { return }
+  if given == nowhere { return }
+  if d.value(given).holds_cut { if let one = &d.values.used()[made] { one.holds_cut = true } }
+  if not d.leaves(given, d.type_of(made)) { return }
   if let one = &d.values.used()[made] { one.is_loose = true }
 }
 
-/// Notes that the source says the type of the value [at] where it gives that a name.
+/// Notes that the source says the type of the value [at] where it converts to that.
 export positional fn says_type(d: &Draft, at: u32) { if let one = &d.values.used()[at] { one.is_said = true } }
+
+/// What a name with a written type stands for where it is given [at]: a second row of that value, if bits can have been
+/// cut in it. It is the same step and costs none, so reading asks of it what it asks of [at], and [resolve] has every
+/// step read [at] itself. So [at] stays as it was for whoever reads it under a name without a type, or writes the same
+/// operation once more, and no proof sees a value more.
+export positional fn under_written_type(d: &Draft, at: u32) -> u32 {
+  let own = d.value(at)
+  if own.is != .result or not own.holds_cut or own.said_of != nowhere { return at }
+  if not d.row(own.type).is.kind.is_integer() { return at }
+  if own.said_as != nowhere { return own.said_as }
+  var row = own
+  row.said_of = at
+  row.holds_cut = false
+  row.first = nowhere
+  row.next = nowhere
+  row.name = 0
+  let made = d.room.put(&d.values, row)
+  if let one = &d.values.used()[at] { one.said_as = made }
+  return made
+}
+
+/// Has each operand that reads what a name with a written type stands for read the value itself, and marks that in
+/// [Core.Step.said] of its step, which is all that is left of the name. It can be asked again as the code grows.
+export positional fn resolve(d: &Draft) {
+  for k in 0..d.steps.count {
+    let step = d.step(k)
+    var said = step.said
+    for n in 0..min(step.operands.count, 64) {
+      let read = d.operands.get(i64(step.operands.at) + i64(n)) else { break }
+      if d.value(read).said_of != nowhere { said = said | (1u64 << n) }
+    }
+    if said != step.said { if let own = &d.steps.used()[k] { own.said = said } }
+  }
+  // Some stand behind those of their step, as what a check hands to an `else` ([Core.Step.extra]).
+  for k in 0..d.operands.count {
+    let read = d.operands.get(k) else { break }
+    let of = d.value(read).said_of
+    if of != nowhere { let _ = d.operands.set(index = k, item = of) }
+  }
+}
 
 /// Whether the number of the value [at] may lie outside of its type.
 export positional fn is_loose(d: &Draft, at: u32) -> bool { return d.value(at).is_loose }
@@ -252,6 +289,17 @@ export positional fn is_loose(d: &Draft, at: u32) -> bool { return d.value(at).i
 /// Some value of [type], of which nothing is known: what stands for one where something was wrong.
 export positional fn unknown_value(d: &Draft, type: u32) -> u32 {
   return d.room.put(&d.values, Core.Value(is = .unset, type = type, region = d.region))
+}
+
+/// What stands for a number of [type] that is not there, inside a `T?` that is `none` or in a variant that an enum is
+/// not. It has no value, so it must break nothing that is said of its type: it is 0 where the type has that, which
+/// keeps what a merge of ways knows, and else a value of which nothing is known. The same 0 says that nothing is there.
+export positional fn unheld(d: &Draft, type: u32) -> u32 {
+  let t = &d.types[0] else { return nowhere }
+  let is = t.row(type).is
+  let is_counted = (is.form == .plain and not is.kind.is_float()) or is.form == .choice or is.form == .measure
+  return if is_counted and not Bounds.only(Edges.End()).within(t.limits(type)) then d.unknown_value(type)
+      else d.number(type, 0)
 }
 
 /// Says that the source calls the value [at] by the name [name], if it has none.
@@ -281,8 +329,8 @@ export positional fn check(d: &Draft, asks: Core.Check, operands: [u32], type: u
   return at
 }
 
-// Whether what stands in the region [of] is seen from the one that is written.
-positional fn sees(d: &Draft, of: u32) -> bool {
+/// Whether what stands in the region [of] is seen from the one that is written.
+export positional fn sees(d: &Draft, of: u32) -> bool {
   var at = d.region
   while true bound nowhere {
     if at == of { return true }
@@ -321,6 +369,16 @@ positional fn give(d: &Draft, at: u32, type: u32, unit: u32) -> u32 {
     by_all { any(for one in d.reads(own) { d.leaves(one, type) }) }
     by_rest { any(for one in rest_of(d.reads(own)) { d.leaves(one, type) }) }
   }
+  // The steps that `Rulings` looks through for a cut, which begins at one of the first three. What the ways of a
+  // construct give is told where it closes ([loosened]).
+  let holds_cut = match own.op {
+    wrap, saturate, complement { true }
+    add, subtract, multiply, divide, remainder, negate, absolute, least, greatest, clamp, shift_left, shift_right,
+        bits_and, bits_or, bits_xor, scale, select {
+      any(for one in d.reads(own) { d.value(one).holds_cut })
+    }
+    else { false }
+  }
   let one = Core.Value(
     is = .result,
     type = type,
@@ -329,6 +387,7 @@ positional fn give(d: &Draft, at: u32, type: u32, unit: u32) -> u32 {
     region = d.region,
     unit = unit,
     is_loose = is_loose,
+    holds_cut = holds_cut,
   )
   let made = d.room.put(&d.values, one)
   if own.count == 0 { own.value = made }
@@ -550,8 +609,8 @@ positional fn atom_at(d: &Draft, of: u32, nth: u32) -> u32 {
     if nth == 0 { return d.number(type, step.number) }
     let first = d.firsts_of(own.type)[step.number] else 0
     if nth >= first { if let one = d.reads(step)[nth - first] { return one } }
-    // What another variant would hold. Nobody gets to read it.
-    return d.number(type, 0)
+    // What another variant would hold. It is not there.
+    return d.unheld(type)
   }
   var at = own.first
   while at != nowhere bound nowhere {
@@ -911,11 +970,49 @@ export positional fn give_back(d: &Draft, gives: [u32]) {
   d.is_dead = true
 }
 
+/// Notes that the source writes something around [value], also where that leaves the number as it is, as `+ 0` does: a
+/// call that gave it is then no tail call (`Tailcalls.keeps`). A way out of a construct hands the value of a call on,
+/// so the calls of all ways are meant.
+export positional fn computed(d: &Draft, value: u32) {
+  let all = stack(Lists.List(u32))
+  d.room.push(&all, value)
+  var k: u32 = 0
+  while k < all.count bound nowhere {
+    let at = all.get(k) else { break }
+    wrap(k += 1)
+    if at == nowhere or d.value(at).is != .result { continue }
+    let of = d.value(at).of
+    let maker = d.step(of)
+    if maker.op == .call {
+      if let own = &d.steps.used()[of] { own.sort = 1 }
+    } else if maker.op == .scale or maker.op == .round {
+      // What holds a number open on its way out of a construct ([held_open]).
+      d.room.push(&all, d.reads(maker)[0] else nowhere)
+    } else if maker.op == .branch or maker.op == .choose or maker.op == .attempt or maker.op == .loop {
+      let nth = d.value(at).nth
+      for j in 0..d.steps.count {
+        let way = d.step(j)
+        if way.op != .leave or way.to != of { continue }
+        let given = d.reads(way)[nth] else { continue }
+        if not any(for had in all.used() { had == given }) { d.room.push(&all, given) }
+      }
+    }
+  }
+}
+
 /// Ends the program, or whatever nothing comes behind.
 export positional fn stop(d: &Draft, step: Core.Step, operands: [u32]) {
   if d.is_dead { return }
   let _ = d.put(step, operands)
   d.is_dead = true
+}
+
+/// Ends the program by [step], and returns what stands for the value of its type where one is due: nothing gets to what
+/// reads it.
+export positional fn fails(d: &Draft, step: Core.Step) -> u32 {
+  let value = d.work(step, [])
+  d.is_dead = true
+  return value
 }
 
 /// Ends the construct [at], all regions of which are written, and returns the values that it gives, of [types]. Behind
@@ -930,7 +1027,7 @@ export positional fn close(d: &Draft, at: u32, types: [u32]) -> Spans.Span {
   // The ways count what they give in one unit, before anything reads it.
   for k in 0..length(types) { let _ = d.settle_unit(head, sat(u32(k)), types[k]) }
   // What it gives itself.
-  let gives = Spans.Span(at = d.operands.count, count = sat(u32(length(types))))
+  let gives = Spans.Span(at = d.operands.count, count = u32(length(types)))
   let first = d.lefts.get(head) else Left()
   let is_alone = head != nowhere and first.next == nowhere and not is_loop
   if is_alone {
@@ -1001,7 +1098,11 @@ export positional fn close(d: &Draft, at: u32, types: [u32]) -> Spans.Span {
     } else {
       let made = d.give(at, (d.locals.get(it.local) else Local()).type, d.value(value).unit)
       for w in 0..max(ways, 1) { d.loosened(made, all[u64(w) * count + k] else nowhere) }
-      if let own = &d.values.used()[made] { own.name = (d.locals.get(it.local) else Local()).name }
+      if let own = &d.values.used()[made] {
+        let local = d.locals.get(it.local) else Local()
+        own.name = local.name
+        own.is_held = d.is_held(local, it.local)
+      }
       d.set(it.local, made)
       d.room.push(&merged, k)
     }
@@ -1040,8 +1141,15 @@ positional fn ways_of(d: &Draft, head: u32) -> u32 {
 
 // ---- Loops
 
+// Whether the variable [own], with the number [at], is inside a `T?` or what one variant of an enum holds.
+positional fn is_held(d: &Draft, own: Local, at: u32) -> bool {
+  let whole = d.locals.get(own.of) else { return false }
+  let t = &d.types[0] else { return false }
+  return at > own.of and at - own.of <= whole.atoms and t.is_held(whole.type, sat(at - own.of - 1))
+}
+
 /// Begins a loop that carries the variables [changed], and enters its region. One that counts takes the number that it
-/// begins with and the one that it stays below from [counts], and has the type [type]. Returns its step.
+/// begins with and its end from [counts], and has the type [type]. Returns its step.
 export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type: u32, changed: [u32]) -> u32 {
   let begins = stack(Lists.List(u32))
   let is_counted = length(counts) == 2
@@ -1068,13 +1176,14 @@ export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type:
     if let row = &d.values.used()[value] {
       row.unit = d.value(own.value).unit
       row.is_loose = own.grows
+      row.is_held = d.is_held(own, local)
     }
     d.set(local, value)
   }
   if let own = &d.regions.used()[d.region] { own.params = Spans.between(at = params, end = d.values.count) }
   if let one = &d.open_ones.used()[sat(d.open_ones.count - 1)] {
     one.carried = carried
-    if is_counted { one.next = d.add(params, d.number(type, 1), type) }
+    if is_counted and step.sort != Core.inclusive { one.next = d.add(params, d.number(type, 1), type) }
   }
   return made
 }
@@ -1094,8 +1203,8 @@ export positional fn begins_with(d: &Draft, local: u32, type: u32, value: u32) {
   for one in d.open_ones.used() {
     if one.step == nowhere or d.step(one.step).op != .loop { continue }
     let nth = first_position(for it in (one.carried.view(d.carried.used()) else []) where it == local) else { continue }
-    let skips: u32 = if one.next == nowhere then 0 else 1
     let step = d.step(one.step)
+    let skips: u32 = if step.flags & .counts == .none then 0 else 1
     let params = (d.regions.get(step.region) else Core.Region()).params
     if let row = &d.values.used()[i64(params.at) + nth + skips] { row.type = type }
     if is_first { let _ = d.operands.set(index = i64(step.operands.at) + nth + skips, item = value) }
@@ -1114,7 +1223,13 @@ export positional fn again(d: &Draft, at: u32) {
   if d.is_dead { return }
   let one = d.opened(at)
   let given = stack(Lists.List(u32))
-  if one.next != nowhere { d.room.push(&given, one.next) }
+  let loop = d.step(at)
+  if loop.sort == Core.inclusive {
+    // The last turn has already left, so the next number fits.
+    d.room.push(&given, d.add(d.counter(at), d.number(loop.type, 1), loop.type))
+  } else if one.next != nowhere {
+    d.room.push(&given, one.next)
+  }
   let params = (d.regions.get(d.step(at).region) else Core.Region()).params
   for k in 0..one.carried.count {
     let local = d.carried.get(one.carried.at + k) else { break }
@@ -1124,7 +1239,7 @@ export positional fn again(d: &Draft, at: u32) {
     if value != nowhere and not param.is_loose and d.leaves(value, param.type) {
       let _ = d.check(.fits, stack([value]), param.type, d.node, nowhere)
     }
-    let own = sat(params.at + sat(u32(given.count)))
+    let own = sat(params.at + u32(given.count))
     d.room.push(&given, d.in_unit(value, d.unit(own), d.type_of(own)))
   }
   let step = d.put(Core.Step(op = .again, to = at), given.used())
@@ -1163,7 +1278,7 @@ export positional fn begin_block(d: &Draft, at: u32, types: [u32], changed: [u32
   for k in 0..length(types) { let _ = d.carry(at, types[k], sat(u32(k)), 0) }
   for k in 0..length(changed) {
     let own = d.locals.get(changed[k]) else { continue }
-    let value = d.carry(at, own.type, sat(u32(k) + u32(min(length(types), 1 << 20))), own.name)
+    let value = d.carry(at, own.type, (u32(k) + u32(min(length(types), 1 << 20))), own.name)
     d.set(changed[k], value)
   }
   if let own = &d.regions.used()[d.region] { own.params = Spans.between(at = first, end = d.values.count) }

@@ -76,7 +76,9 @@ fn f(b: [u32], i: u64 in 0..9, j: u64 in 0..9, k: u64 in 0..9, count: u64 in 0..
   return 0
 }
 module Several11
-positional fn left(room: u64, at: u64 in 0..9, count: u64 in 0..9) -> u64 where at + count <= room { return room - at - count }
+positional fn left(room: u64, at: u64 in 0..9, count: u64 in 0..9) -> u64 where at + count <= room {
+  return room - at - count
+}
 fn f(a: u64, b: u64, c: u64, at: u64 in 0..9, count: u64 in 0..9) -> u64 {
   // says R020
   if at + count <= a and at + count <= c { return left(min(a, b, c), at, count) }

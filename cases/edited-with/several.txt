@@ -1,0 +1,28 @@
+=== replace Shop.price 88852477
+export fn price(n: u32) -> u32 {
+return n / 3
+}
+
+=== remove Shop.unused 8a3d4788
+
+=== add after Shop.price
+/// What [n] of them cost with the way.
+export fn sent(n: u32) -> u32 { return wrap(price(n = n) + 1) }
+
+example { sent(n = 3) == 2 }
+=== add before Shop.price
+// What the first one costs.
+const first: u32 = 0
+
+=== replace Till.is_much c11572c0
+fn is_much(n: u32) -> bool { return not Purse.has(n = n) }
+=== replace Till.due c9451a56
+fn due(n: u32) -> u32 { return n }
+
+=== add to Till
+example { is_much(n = 5) and due(n = 1) == 1 }
+fn is_little(n: u32) -> bool { return n < 2 }
+=== add before Rack.state
+input shop: Shop
+=== replace Rack.tick 169560ca
+tick { seen = shop.sold }

@@ -1,6 +1,9 @@
 /// Chooses the instructions for numbers of 128 bits, which are two words with the low one first, and for the steps that
 /// work with a carry. The quotient, and the product that stops at the ends, are routines of the compiler.
 module IselWide
+import Integers
+import IselRanges
+import IselWords
 import Kinds
 import Leaves
 import Lir
@@ -9,13 +12,11 @@ import Pir
 
 const most: u64 = 0x7FFFFFFFFFFFFFFF
 const lowest: u64 = 0x8000000000000000
-// The upper word of 2^126.
-const past_root: u64 = 1 << 62
 
 /// The two words of a number of 128 bits.
 export struct Pair {
-  low: Lir.Arg = Lir.Arg()
-  high: Lir.Arg = Lir.Arg()
+  low: Lir.Arg = Lir.Arg.absent
+  high: Lir.Arg = Lir.Arg.absent
 }
 
 // [x] with [y] and a carry by [member] of the family of add, and whether that left 64 bits without a sign, or with one.
@@ -150,8 +151,46 @@ positional fn by_constant(s: &Leaves.Work, x: Pair, d: u128) -> Pair {
   return shifted_down(&s, sum(&s, 0, false, half, product_), log)
 }
 
-// [x] divided by the constant [d], or what is left of it, with the sign that [signed] numbers give.
-positional fn by_number(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, d: u128) -> Pair {
+// [x] without a sign, which is at most [highest], divided by the constant [d] of one word that is no power of two, or what
+// that leaves. As [by_constant] it takes no division and no jump, since [x] may be a secret, but fewer products.
+//
+// With `v = (2^128 - 1) / d - 2^64` for a [d] whose top bit is set and an upper word u1 below it, the upper word of
+// `(2^64 + v) * u1 + u0` and 1 more is the quotient of the two words, or one from it, and what is left says which
+// (Moeller and Granlund, Improved Division by Invariant Integers, 2011, algorithm 4).
+positional fn by_short_constant(s: &Leaves.Work, op: Pir.Op, x: Pair, d: u64 in 1.., highest: u128) -> Pair {
+  let one = Lir.number(1)
+  let zero = Lir.number(0)
+  let upper_most: u64 = wrap(highest >> 64)
+  // First the upper word, so that what it leaves is below the divisor.
+  var high = zero
+  var rest = x.high
+  if upper_most >= d {
+    high = IselWords.over_constant(&s, .u64, x.high, d, upper_most, 0)
+    rest = s.alu(5, 8, x.high, s.make(Lir.Ins(op = .multiply), [high, Lir.number(d)]))
+  }
+  let up = u32(lzcnt(d)) & 63
+  let full = d << up
+  let factor: u64 = wrap(greatest(u128) / max(full, 1))
+  let moved = if up == 0 then Pair(low = x.low, high = rest) else shifted_by(&s, 0, Pair(low = x.low, high = rest), up)
+  let made = sum(&s, 0, false, long_product(&s, moved.high, Lir.number(factor)), moved)
+  // One more than the upper word, and one less again where the rest says that this was too much.
+  let first = s.alu(0, 8, made.high, one)
+  let by = Lir.number(full)
+  let left = s.alu(5, 8, moved.low, s.make(Lir.Ins(op = .multiply), [first, by]))
+  let over = Lir.Ins(cond = .above)
+  let second = s.select(over, left, made.low, made.high, first)
+  let more = s.select(over, left, made.low, s.alu(0, 8, left, by), left)
+  if op == .divide {
+    let is_up = s.make(Lir.Ins(op = .set, cond = .above_or_equal), [more, by])
+    return Pair(low = s.alu(0, 8, second, is_up), high = high)
+  }
+  let ends = s.select(Lir.Ins(cond = .above_or_equal), more, by, s.alu(5, 8, more, by), more)
+  return Pair(low = if up == 0 then ends else s.shifted(1, 8, ends, Lir.number(up)), high = zero)
+}
+
+// [x] divided by the constant [d], or what is left of it, with the sign that [signed] numbers give. Without a sign it is
+// at most [plain].
+positional fn by_number(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, d: u128, plain: u128) -> Pair {
   let is_negative = signed and d >> 127 != 0
   let size_d: u128 = if is_negative then wrap(0 - d) else d
   var first = Lir.number(0)
@@ -159,6 +198,16 @@ positional fn by_number(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, d: u
   if signed {
     first = s.shifted(2, 8, x.high, Lir.number(63))
     a = size(&s, x, first)
+  }
+  let highest = if signed then 1u128 << 127 else plain
+  if size_d <= greatest(u64) and size_d & wrap(size_d - 1) != 0 {
+    let made = by_short_constant(&s, op, a, clamp(size_d, 1, greatest(u64)), highest)
+    if not signed { return made }
+    return size(
+      &s,
+      made,
+      if op != .divide then first else if is_negative then s.alu(6, 8, first, Lir.number(greatest(u64))) else first,
+    )
   }
   let q = by_constant(&s, a, size_d)
   if op == .divide {
@@ -171,21 +220,31 @@ positional fn by_number(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, d: u
   return if signed then size(&s, rest, first) else rest
 }
 
-positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pair) -> Pair {
-  if y.low.what == .number and y.high.what == .number {
-    let d = (u128(y.high.number) << 64) | u128(y.low.number)
-    if d != 0 { return by_number(&s, op, signed, x, d) }
+/// What is known of the two operands of a step on 128 bits: how far each is from 0, or `none` if it may be below that.
+export struct Sizes { first: IselRanges.Size? = none second: IselRanges.Size? = none }
+
+// The quotient of two numbers without a sign and what it leaves.
+struct Parts { quotient: Pair rest: Pair }
+
+// The same of two numbers of which the divisor [by] is one word, and no less than [least]. [a] is one of [size].
+positional fn by_word(s: &Leaves.Work, a: Pair, by: Lir.Arg, size: IselRanges.Size, least: u128) -> Parts {
+  let low = s.code.word(&s.room)
+  let rest = s.code.word(&s.room)
+  var high = Lir.number(0)
+  if size.most <= greatest(u64) {
+    s.put(Lir.Ins(op = .divide), [low, rest], [a.low, by])
+  } else {
+    let fits = size.most >> 64 < least
+    if not fits { high = s.code.word(&s.room) }
+    let ins = Lir.Ins(op = .divide_long, member = if fits then 1 else 0)
+    s.put(ins, [low, if fits then Lir.Arg.absent else high, rest], [a.low, a.high, by])
   }
-  var a = x
-  var b = y
-  var first = Lir.number(0)
-  var second = Lir.number(0)
-  if signed {
-    first = s.shifted(2, 8, x.high, Lir.number(63))
-    second = s.shifted(2, 8, y.high, Lir.number(63))
-    a = size(&s, x, first)
-    b = size(&s, y, second)
-  }
+  return Parts(quotient = Pair(low = low, high = high), rest = Pair(low = rest, high = Lir.number(0)))
+}
+
+// The same of any two, [a] of [from] and [b] of [to].
+positional fn parts_of(s: &Leaves.Work, a: Pair, b: Pair, from: IselRanges.Size, to: IselRanges.Size) -> Parts {
+  if to.most <= greatest(u64) { return by_word(&s, a, b.low, from, max(to.least, 1)) }
   let made = stack([
     s.code.word(&s.room),
     s.code.word(&s.room),
@@ -193,11 +252,45 @@ positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pa
     s.code.word(&s.room)
   ])
   s.routine("wide divide", [a.low, a.high, b.low, b.high], made)
-  let found = if op == .divide then Pair(low = made[0], high = made[1]) else Pair(low = made[2], high = made[3])
-  if not signed { return found }
+  return Parts(quotient = Pair(low = made[0], high = made[1]), rest = Pair(low = made[2], high = made[3]))
+}
+
+positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pair, sizes: Sizes) -> Pair {
+  let is_first = signed and sizes.first == none
+  if y.low.is_immediate() and y.high.is_immediate() {
+    let d = Integers.u128_of(high = y.high.immediate(), low = y.low.immediate())
+    if d != 0 {
+      let plain = (sizes.first else IselRanges.Size()).most
+      return by_number(&s, op, is_first or (signed and d >> 127 != 0), x, d, plain)
+    }
+  }
+  let is_second = signed and sizes.second == none
+  let first = if is_first then s.shifted(2, 8, x.high, Lir.number(63)) else Lir.number(0)
+  let second = if is_second then s.shifted(2, 8, y.high, Lir.number(63)) else Lir.number(0)
+  // The sizes are divided, once for both.
+  let kind: Kinds.Kind = if signed then .i128 else .u128
+  var found = Leaves.Division(
+    kind = kind,
+    a = Leaves.Words(low = x.low, high = x.high),
+    b = Leaves.Words(low = y.low, high = y.high),
+  )
+  if let had = s.divided(kind, found.a, found.b) {
+    found = had
+  } else {
+    let a = if is_first then size(&s, x, first) else x
+    let b = if is_second then size(&s, y, second) else y
+    let made = parts_of(&s, a, b, sizes.first else IselRanges.Size(), sizes.second else IselRanges.Size())
+    found.quotient = Leaves.Words(low = made.quotient.low, high = made.quotient.high)
+    found.rest = Leaves.Words(low = made.rest.low, high = made.rest.high)
+    s.room.push(&s.divisions, found)
+  }
+  let whole = Pair(low = found.quotient.low, high = found.quotient.high)
+  let rest = Pair(low = found.rest.low, high = found.rest.high)
   // A quotient is below 0 where one of the two is, and a rest where the first one is.
-  let sign = if op == .divide then s.alu(6, 8, first, second) else first
-  return size(&s, found, sign)
+  if op != .divide { return if is_first then size(&s, rest, first) else rest }
+  if not is_first and not is_second { return whole }
+  let sign = if not is_second then first else if is_first then s.alu(6, 8, first, second) else second
+  return size(&s, whole, sign)
 }
 
 // Whether [x] is less than [y].
@@ -221,14 +314,28 @@ export positional fn compare(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair,
     let cond: Notes.Condition = if op == .equal then .equal else .unequal
     return s.make(Lir.Ins(op = .set, cond = cond), [any, Lir.number(0)])
   }
+  if signed and y.low.is_immediate() and y.high.is_immediate() and y.low.immediate() | y.high.immediate() == 0 {
+    // The top bit says whether a number is below 0.
+    let top = s.shifted(1, 8, x.high, Lir.number(63))
+    if op == .less { return top }
+    if op == .at_least { return s.alu(6, 4, top, Lir.number(1)) }
+  }
   let turned = op == .greater or op == .at_most
   let made = is_less(&s, signed, if turned then y else x, if turned then x else y)
   if op == .less or op == .greater { return made }
   return s.alu(6, 4, made, Lir.number(1))
 }
 
-/// The result of the operator [op] on [x] and [y] of [kind] by [mode].
-export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: Kinds.Kind, x: Pair, y: Pair) -> Pair {
+/// The result of the operator [op] on [x] and [y] of [kind] by [mode]. A division asks for the [sizes] of the two.
+export positional fn binary(
+  s: &Leaves.Work,
+  op: Pir.Op,
+  mode: Pir.Mode,
+  kind: Kinds.Kind,
+  x: Pair,
+  y: Pair,
+  sizes: Sizes,
+) -> Pair {
   let signed = kind.is_signed()
   if op == .add or op == .subtract {
     let member: u8 = if op == .add then 0 else 5
@@ -236,7 +343,7 @@ export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: K
     return sum(&s, member, false, x, y)
   }
   if op == .multiply { return product(&s, mode, signed, x, y) }
-  if op == .divide or op == .remainder { return quotient(&s, op, signed, x, y) }
+  if op == .divide or op == .remainder { return quotient(&s, op, signed, x, y, sizes) }
   if op == .bits_and or op == .bits_or or op == .bits_xor {
     let member: u8 = if op == .bits_and then 4 else if op == .bits_or then 1 else 6
     return Pair(low = s.alu(member, 8, x.low, y.low), high = s.alu(member, 8, x.high, y.high))
@@ -251,7 +358,9 @@ export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: K
   }
   if op == .shift_left or op == .shift_right {
     let member: u8 = if op == .shift_left then 0 else if signed then 2 else 1
-    if y.low.what == .number and y.low.number < 128 { return shifted_by(&s, member, x, wrap(u32(y.low.number))) }
+    if y.low.is_immediate() and y.low.immediate() < 128 {
+      return shifted_by(&s, member, x, wrap(u32(y.low.immediate())))
+    }
     let low = s.code.word(&s.room)
     let high = s.code.word(&s.room)
     s.put(Lir.Ins(op = .shift_pair, member = member), [low, high], [x.low, x.high, y.low])
@@ -274,22 +383,12 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, x: Pai
   return x
 }
 
-/// The nearest square root of [x] as an `i64`, which stops at the most of that (`spec/pir.md` §3).
-export positional fn root(s: &Leaves.Work, x: Pair) -> Lir.Arg {
-  let ins = Lir.Ins(op = .root, member = 1)
-  // A number of 2^126 or more has a root past the most.
-  let held = s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(past_root), Lir.number(0), x.high)
-  let made = s.make(ins, [x.low, held])
-  let capped = s.select(Lir.Ins(cond = .above), made, Lir.number(most), Lir.number(most), made)
-  return s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(past_root), Lir.number(most), capped)
-}
-
 /// The number [a] of [from], which is a word or less, as two words.
 export positional fn widened(s: &Leaves.Work, from: Kinds.Kind, a: Lir.Arg) -> Pair {
   let low = s.whole(a, from)
   if not Leaves.has_sign(from) { return Pair(low = low, high = Lir.number(0)) }
   // A number stays one in both words, so that a division by it sees it.
-  let high = if low.what == .number then Lir.number(if low.number >> 63 != 0 then greatest(u64) else 0)
+  let high = if low.is_immediate() then Lir.number(if low.immediate() >> 63 != 0 then greatest(u64) else 0)
       else s.shifted(2, 8, low, Lir.number(63))
   return Pair(low = low, high = high)
 }

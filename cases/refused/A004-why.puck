@@ -1,0 +1,35 @@
+/// A constant whose run ends without a value says why, and in which function that was.
+module Slow
+
+export fn spin(n: u32 in 0..=9000000) -> u64 {
+  var x: u64 = 1
+  for _ in 0..n { x = wrap(x * 7 + 1) }
+  return x
+}
+
+// says A004 "Its run ended in `spin`", "it takes more than 4194304 steps, the most for one value"
+const far: u64 = spin(n = 9000000)
+
+/// Behind a block it is the same.
+module Filled
+
+fn spin(n: u32 in 0..=9000000) -> u64 {
+  var x: u64 = 1
+  for _ in 0..n { x = wrap(x * 7 + 1) }
+  return x
+}
+
+// says A004 "it takes more than 4194304 steps, the most for one value"
+const table: [u64; 4] = {
+  let made = stack([u64; 4])
+  for k in 0..4 { made[k] = spin(n = 3000000 * k) }
+  made
+}
+
+/// Of several checks the one is told that did not hold.
+module OneOfSeveral
+
+fn same(x: u32) -> u32 { return x }
+
+// says R001 placeholder "`same(x = 300)` may fall outside the range of `u8`"
+const some: [u8; 3] = [same(x = 1) + 1, same(x = 300), 4]

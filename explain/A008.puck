@@ -4,4 +4,3 @@ fn f() -> u32 {
   n = 1
   return n
 }
-// edits mend it

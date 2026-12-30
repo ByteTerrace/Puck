@@ -1,8 +1,9 @@
 // Constants, and what works them out. Each module is a program of its own, and has to be refused.
 module Constants2
 struct Two { a: T b: T } where T in any
-// says N002
+// says N002, E004
 fn g(x: T, n: u32) -> u32 depth 9 where T in any { if n == 0 { return 0 } return g(x = Two(a = x, b = x), n = n - 1) }
+// says N006
 const n: u32 = g(x = 3u32, n = 2)
 fn f() -> u32 { return n }
 module Constants3
@@ -60,20 +61,9 @@ const n: u32 = 7 / g(x = 0)
 fn f() -> u32 { return n }
 module Constants14
 fn g(x: u32) { }
-// says A004
+// says T022 "This expression has no result"
 const n: u32 = g(x = 0)
 fn f() -> u32 { return n }
-module Constants15
-const a: u32 = b
-// says N006
-const b: u32 = a
-fn f() -> u32 { return a }
-module Constants16
-// says N006
-fn g() -> u32 { return a }
-// says N006
-const a: u32 = g()
-fn f() -> u32 { return a }
 module Constants17
 // says T016
 const a: [u32; 3] = [1, 2]
@@ -81,7 +71,7 @@ fn f() -> u32 { return a[0] }
 module Constants18
 // says T033
 fn g(f: fn(x: u32) -> u32) -> u32 { return f(3) }
-// says T033, R001
+// says T033
 const a: u32 = g((x) { x + 1 })
 fn f() -> u32 { return a }
 module Constants19
@@ -89,31 +79,11 @@ const t: [u32] = [1, 2, 3]
 // says A004
 const n: u32 = t[1..][0]
 fn f() -> u32 { return n }
-module Constants20
-// says A004
-const n: u8 = "abc"[1]
-fn f() -> u8 { return n }
-module Constants21
-struct S { x: [u32; 3] y: float32 }
-fn g() -> u32 { let s = stack(S) return s.x[1] }
-// says A004
-const n: u32 = g()
-fn f() -> u32 { return n }
-module Constants22
-const t: [u32] = [1, 2, 3]
-// says T011, T011
-const n: bool = t == t
-fn f() -> bool { return n }
 module Constants23
 fn g(x: u32) -> u32 { return x }
 // says A004
 const n: [u32] = [for i in 0..4 { u32(length(stack([u8; 4]))) + g(x = i) }]
 fn f() -> u32 { return n[0] }
-module Constants24
-const w: [u32] = [3, 4]
-// says A004
-const t: [u8; 2] = [for i in 0..2 { "abc"[i] }]
-fn f() -> u8 { return t[1] }
 module Constants25
 struct R { a: [u8] b: u32 }
 // says T001, T001

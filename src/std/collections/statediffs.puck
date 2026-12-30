@@ -1,0 +1,349 @@
+/// Shows where a state that should be the same twice is not: at which step, in which word, and at which bit.
+///
+///     state { diff: StateDiffs.StateDiff(64, 256) }
+///     diff.record(step = clock, words = words)        // the first time
+///     diff.verify(step = clock, words = words)        // on the way back, or when it is all done again
+///     if let found = diff.mismatch { ... found.step, found.place, found.bit ... }
+///
+/// A step is a `u32` counter of the caller's choosing that numbers the moments of the state, such as a tick, a turn or
+/// a frame of a tape. Each step has a row, and each word of the row is a word of the state as it is, not a hash of it.
+/// What comes a second time is laid over the first with an exclusive or. The same cancels, so of a sound state nothing
+/// is left, and what is left is the difference itself. A digest says that something differs, and this says what.
+///
+/// What it cannot see: a fault that came both times, as it cancels like all that is the same. It says that two ways
+/// agree and never that they are right, which is for a rule of the caller to say. Nor does it see what no word holds,
+/// what happened more than `H` steps ago, and two things that changed places in one word, if the caller laid them there
+/// with a plain exclusive or. Turn each of them by a number of bits of its own.
+///
+/// It is for whatever comes to the same step twice: time that runs backwards, a prediction that is corrected, a run
+/// that is played again from its tape, and two machines that have to agree. There is room for the last `H` steps. Keep
+/// it in an instance of its own, apart from the state that it watches, or a check of a state changes what the state
+/// holds.
+module StateDiffs
+
+/// The first word that did not cancel.
+export struct Mismatch {
+  step: u32 = 0
+  /// The number of the word, as the caller laid them.
+  place: u32 = 0
+  /// The lowest bit that differs, counted from 0.
+  bit: u32 in 0..64 = 0
+  /// What was recorded, and what came the second time.
+  was: u64 = 0
+  now: u64 = 0
+}
+
+// A state diff lies in the state of a world, all of which the node hashes and copies after each tick. The most of both
+// limits together is 32 MiB of rows.
+
+/// The most words of a row of a [StateDiff], 8 KiB. A state with more words than that takes several diffs, each over a
+/// part of its own. The checker refuses a larger number.
+export const most_words = 1024
+/// The most rows of a [StateDiff], which is more than a minute of steps at 60 a second. To look further back, number
+/// only every few ticks as a step. The checker refuses a larger number.
+export const most_rows = 4096
+
+/// `H` rows of `W` words. Use the operations here to change it.
+///
+/// Where the counter of the steps comes round to 0, an `H` that is not a power of 2 lets some rows go before `H` steps
+/// have passed, and [verify] says `none` for them.
+export struct StateDiff {
+  /// What is left of each step, at the row `step % H`. All zeros are a row that cancelled, or that never was.
+  rows: [[u64; W]; H] = 0
+  /// The step of each row.
+  steps: [u32; H] = 0
+  /// Whether a row waits for its second time.
+  recorded: [bool; H] = false
+  /// How many rows came twice.
+  checks: u32 = 0
+  /// How many of them left something behind.
+  mismatches: u32 = 0
+  /// The first word that was left. It stays until [clear].
+  mismatch: Mismatch? = none
+} where W in 1..=most_words, H in 1..=most_rows
+
+/// Records [words] as the row of [step], in the place of the one that is `H` steps older. A row that still waits is
+/// recorded anew, and the last one counts, as where a step ahead is predicted again.
+export fn record(
+  to: &StateDiff(W, H),
+  step: u32,
+  words: [u64],
+) where W in 1..=most_words, H in 1..=most_rows where length(words) == W {
+  let at = step % H
+  for k in 0..W { to.rows[at][k] = words[k] }
+  to.steps[at] = step
+  to.recorded[at] = true
+}
+
+// A world records 64 words a step.
+workload(step: u32, seed: u64) {
+  let l = stack(StateDiff(64, 16))
+  let words = stack([u64; 64])
+  for k in 0..64 { words[k] = hash(seed, k) }
+  l.record(step = step, words = words)
+}
+
+/// Lays [words] over the row of [step]. Returns whether all of it cancelled, or `none` if that row is not there: it was
+/// never recorded, had to go for a newer one, or had its second time already.
+export fn verify(
+  to: &StateDiff(W, H),
+  step: u32,
+  words: [u64],
+) -> bool? where W in 1..=most_words, H in 1..=most_rows where length(words) == W {
+  let at = step % H
+  if not to.recorded[at] or to.steps[at] != step { return none }
+  to.recorded[at] = false
+  sat(to.checks += 1)
+  // Nearly every row cancels. The loop over all words asks nothing of any of them, so it runs in lanes, and which word
+  // was left is looked for only where one was.
+  var differs: u64 = 0
+  for k in 0..W {
+    let left = to.rows[at][k] ^ words[k]
+    to.rows[at][k] = left
+    differs = differs | left
+  }
+  if differs == 0 { return true }
+  sat(to.mismatches += 1)
+  if to.mismatch == none {
+    for k in 0..W {
+      let left = to.rows[at][k]
+      if left == 0 { continue }
+      let now = words[k]
+      to.mismatch = Mismatch(step = step, place = u32(k), bit = min(tzcnt(left), 63), was = left ^ now, now = now)
+      break
+    }
+  }
+  return false
+}
+
+// The counts stay at their most, also at the last step there is.
+example {
+  let l = stack(StateDiff(1, 1))
+  let words = stack([u64; 1])
+  l.checks = greatest(u32)
+  l.mismatches = greatest(u32)
+  l.record(step = greatest(u32), words = words)
+  words[0] = 1
+  l.verify(step = greatest(u32), words = words) == false
+  l.checks == greatest(u32) and l.mismatches == greatest(u32)
+  l.mismatch == Mismatch(step = greatest(u32), place = 0, bit = 0, was = 0, now = 1)
+}
+
+// A world checks 64 words a step, and all of them cancel.
+workload clean(step: u32, seed: u64) {
+  let l = stack(StateDiff(64, 16))
+  let words = stack([u64; 64])
+  for k in 0..64 { words[k] = hash(seed, k) }
+  l.record(step = step, words = words)
+  l.verify(step = step, words = words)
+}
+
+// The last word differs, so all of them are looked through.
+workload mismatched(step: u32, seed: u64) {
+  let l = stack(StateDiff(64, 16))
+  let words = stack([u64; 64])
+  for k in 0..64 { words[k] = hash(seed, k) }
+  l.record(step = step, words = words)
+  words[63] = words[63] ^ 1
+  l.verify(step = step, words = words)
+}
+
+// Leaves a row as if it had never been used.
+fn blank(of: &StateDiff(W, H), at: u32 in 0..H) where W in 1..=most_words, H in 1..=most_rows {
+  of.recorded[at] = false
+  of.steps[at] = 0
+  for k in 0..W { of.rows[at][k] = 0 }
+}
+
+/// Takes the row of [step] out without a check of it, if it waits for its second time.
+export fn drop_step(of: &StateDiff(W, H), step: u32) where W in 1..=most_words, H in 1..=most_rows {
+  let at = step % H
+  if not of.recorded[at] or of.steps[at] != step { return }
+  of.blank(at)
+}
+
+workload(step: u32) {
+  let l = stack(StateDiff(64, 16))
+  l.recorded[step % 16] = true
+  l.steps[step % 16] = step
+  l.drop_step(step = step)
+}
+
+/// Takes out without a check all rows of [step] and of later steps that wait for their second time, as where time goes
+/// back several steps at once. Returns how many. A row that had its second time stays with what it left.
+///
+/// Steps are compared as numbers: one that was counted behind the largest `u32` is before all others, and its row
+/// stays.
+export fn drop_from(
+  of: &StateDiff(W, H),
+  step: u32,
+) -> u32 in 0..=H extra where W in 1..=most_words, H in 1..=most_rows {
+  var many: u32 = 0
+  for i in 0..H {
+    if not of.recorded[i] or of.steps[i] < step { continue }
+    of.blank(i)
+    many += 1
+  }
+  return many
+}
+
+// What waits from the step on goes. What is older waits on, and what had its second time keeps what it left.
+example {
+  let l = stack(StateDiff(1, 4))
+  let words = stack([u64; 1])
+  words[0] = 5
+  for t in 3u32..7 { l.record(step = t, words = words) }
+  words[0] = 4
+  l.verify(step = 5, words = words) == false
+  l.drop_from(step = 5) == 1
+  l.rows[1][0] == 1 and l.steps[1] == 5
+  l.rows[2][0] == 0 and l.steps[2] == 0 and not l.recorded[2]
+  words[0] = 5
+  l.verify(step = 6, words = words) == none
+  l.verify(step = 3, words = words) == true
+  l.drop_from(step = 0) == 1
+  l.drop_from(step = 0) == 0
+  l.checks == 2 and l.mismatches == 1
+}
+
+// Where the counter has come round, the steps behind the turn are the small numbers.
+example {
+  let l = stack(StateDiff(1, 4))
+  let words = stack([u64; 1])
+  let top: u32 = greatest(u32)
+  l.record(step = top - 1, words = words)
+  l.record(step = top, words = words)
+  l.record(step = 0, words = words)
+  l.record(step = 1, words = words)
+  l.drop_from(step = top) == 1
+  l.verify(step = top, words = words) == none
+  l.verify(step = top - 1, words = words) == true
+  l.verify(step = 0, words = words) == true
+  l.verify(step = 1, words = words) == true
+}
+
+// A world goes eight steps back.
+workload(step: u32 in 0..=8) {
+  let l = stack(StateDiff(64, 16))
+  let words = stack([u64; 64])
+  for t in 0u32..16 { l.record(step = t, words = words) }
+  l.drop_from(step = 8 + step)
+}
+
+/// Empties all rows and the counts, and forgets the mismatch.
+export fn clear(of: &StateDiff(W, H)) where W in 1..=most_words, H in 1..=most_rows {
+  for i in 0..H { of.blank(i) }
+  of.checks = 0
+  of.mismatches = 0
+  of.mismatch = none
+}
+
+// Dropping an old step must not take a newer occupant. Even one row
+// can be used twice. Clearing it must leave no trace of its last step.
+example {
+  let l = stack(StateDiff(1, 1))
+  let words = stack([u64; 1])
+  words[0] = 1u64 << 63
+  l.record(step = 1, words = words)
+  l.record(step = 2, words = words)
+  l.drop_step(step = 1)
+  l.verify(step = 2, words = words) == true
+  l.record(step = 2, words = words)
+  words[0] = 0
+  l.verify(step = 2, words = words) == false
+  l.mismatch == Mismatch(step = 2, place = 0, bit = 63, was = 1u64 << 63, now = 0)
+  l.clear()
+  l.steps[0] == 0 and not l.recorded[0] and l.rows[0][0] == 0 and l.mismatch == none
+}
+
+property(seed: u64, back: u32 in 0..12, word: u32 in 0..6, bit: u32 in 0..64) {
+  // Eight steps there and back cancel. With one bit turned on the way back the mismatch is that bit, and nothing else
+  // stays.
+  let l = stack(StateDiff(6, 8))
+  let words = stack([u64; 6])
+  for t in 0u32..12 {
+    for k in 0..6 { words[k] = hash(seed, t * 6 + k) }
+    l.record(step = t, words = words)
+  }
+  for n in 0u32..12 {
+    let t = 11 - n
+    for k in 0..6 { words[k] = hash(seed, t * 6 + k) }
+    if n == back { words[word] = words[word] ^ (1u64 << bit) }
+    if let is_clean = l.verify(step = t, words = words) { n < 8 and is_clean == (n != back) } else { n >= 8 }
+  }
+  l.checks == 8
+  var left: u32 = 0
+  for row in 0..8 { for k in 0..6 { wrap(left += u32(popcount(l.rows[row][k]))) } }
+  if back >= 8 {
+    left == 0 and l.mismatch == none
+  } else {
+    let found = l.mismatch else { return false }
+    left == 1 and l.mismatches == 1
+    found.step == 11 - back and found.place == word and found.bit == bit and found.was ^ found.now == 1u64 << bit
+  }
+}
+
+example {
+  // What it cannot see. The same wrong bit on both ways cancels.
+  let l = stack(StateDiff(2, 4))
+  let words = stack([u64; 2])
+  words[0] = 7 ^ 1
+  l.record(step = 1, words = words)
+  l.verify(step = 1, words = words) == true
+  l.mismatch == none
+
+  // Two steps that changed places on one way are seen, as each row knows its step, and on both ways they are not.
+  words[0] = 5
+  l.record(step = 2, words = words)
+  words[0] = 9
+  l.record(step = 3, words = words)
+  l.verify(step = 2, words = words) == false
+  l.record(step = 2, words = words)
+  l.verify(step = 2, words = words) == true
+
+  // A prediction that is made again. Only the last one is held against what came, and one that was dropped is not.
+  words[0] = 1
+  l.clear()
+  l.record(step = 6, words = words)
+  l.record(step = 7, words = words)
+  words[0] = 2
+  l.record(step = 6, words = words)
+  l.drop_step(step = 7)
+  l.verify(step = 6, words = words) == true
+  l.verify(step = 7, words = words) == none
+  l.checks == 1 and l.mismatches == 0
+
+  // Two things in one word that changed places are the same word, unless each is turned in a way of its own.
+  let (a, b) = (0x12u64, 0x45u64)
+  a ^ b == b ^ a
+  a ^ (b << 1) != b ^ (a << 1)
+}
+
+example {
+  let l = stack(StateDiff(2, 4))
+  let words = stack([u64; 2])
+  words[0] = 7
+  l.verify(step = 0, words = words) == none
+  l.record(step = 1, words = words)
+  l.drop_step(step = 1)
+  l.verify(step = 1, words = words) == none
+  l.rows[1][0] == 0
+
+  // The first mismatch stays, whatever comes after it.
+  l.record(step = 2, words = words)
+  l.record(step = 3, words = words)
+  words[1] = 8
+  l.verify(step = 3, words = words) == false
+  words[0] = 0
+  l.verify(step = 2, words = words) == false
+  l.mismatches == 2
+  l.mismatch == Mismatch(step = 3, place = 1, bit = 3, was = 0, now = 8)
+  l.clear()
+  l.mismatch == none and l.rows[3][1] == 0
+}
+
+workload(step: u32) {
+  let l = stack(StateDiff(64, 16))
+  l.record(step = step, words = stack([u64; 64]))
+  l.clear()
+}

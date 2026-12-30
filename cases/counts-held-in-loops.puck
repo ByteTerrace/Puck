@@ -2,8 +2,40 @@
 /// the machine code has them in a register, and writes them once behind the loop: also where a turn leaves early, and
 /// where only one way of a turn writes. Where another address may be the same, it asks first, and the elements that a
 /// turn reads and writes can be the place itself.
+// puckc ask CountsHeldInLoops.total --code --ran ran "vpaddd ymm"
+// puckc ask CountsHeldInLoops.tell --code lacks "add qword ptr ["
+// puckc ask CountsHeldInLoops.tell_until --code lacks "add dword ptr ["
 module CountsHeldInLoops
 import Lists
+
+// Eight turns at once only where the sum is in a register: a store in each turn keeps the loop from lanes.
+struct Total { all: u32 = 0 last: u32 = 0 }
+fn total(to: &Total, all: [u32]) { for x in all { wrap(to.all += x) } }
+
+// The same where the place is an element of the row, which the question in front finds: the loop as it was runs.
+fn total_within(row: &[u32], at: u64) {
+  for k in 0..length(row) { row[at] = wrap(row[at] + row[k]) else { return } }
+}
+
+property(size: u32 in 0..=200, first: u32 in 0..1000, at: u64 in 0..210) {
+  let row = stack([u32; 200])
+  let same = stack([u32; 200])
+  for k in 0..200 {
+    row[k] = k
+    same[k] = k
+  }
+  let told = stack(Total(all = first, last = 3))
+  total(to = &told, all = row[0..size])
+  told.all == first + size * sat(size - 1) / 2 and told.last == 3
+
+  total_within(row = &row[0..size], at = at)
+  if at < size {
+    var sum: u32 = u32(min(at, 199))
+    for k in 0..size { sum = wrap(sum + (if u64(k) == at then sum else k)) }
+    same[at] = sum
+  }
+  for k in 0..200 { row[k] == same[k] }
+}
 
 struct Told { sum: u64 = 0 count: u32 = 0 last: u32 = 0 }
 

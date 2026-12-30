@@ -14,6 +14,7 @@ import Proven
 import Integers
 import Intervals
 import Kinds
+import Lists
 import Meetings
 import Modules
 import Premises
@@ -93,6 +94,12 @@ export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
       low_holds = not s.is_far and k.r.proves(&s)
     }
     var row = Proven.Shortfall(step = at, first = first, second = second, holds_low = low_holds)
+    if own.asks == .nonzero {
+      if let found = doubtful(&k, a) {
+        row.product = found.product
+        row.factor = found.factor
+      }
+    }
     if own.asks == .widens { row.cut = cut_at(&k, a, own.type) }
     // For the words alone: one side is a stored number, and the other can lie between two of its steps.
     if own.asks == .whole_steps { row.is_never = missed(&k, own, a, b) == .between }
@@ -105,11 +112,11 @@ export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
   }
   let known = k.r.mark()
   learns(&k, own, a, b)
-  // A check that was not proved never ends the way behind it: of one with an `else` nobody is told, and code that is
-  // taken for dead is left out. So what comes behind is looked at as if nobody had asked.
-  if is_so or not k.r.is_idle { return }
+  // Where a check with an `else` never holds nothing gets behind it: the `else` answers each time.
+  if is_so or own.to != nowhere or not k.r.is_idle { return }
+  // One without an `else` is told, and what comes behind is looked at as if nobody had asked, for its own mistakes.
   k.r.go_back(known)
-  if own.to != nowhere or not Proof.is_sure(&k) { return }
+  if not Proof.is_sure(&k) { return }
   if let one = &k.fails.used()[sat(k.fails.count - 1)] { one.is_never = one.step == at }
 }
 
@@ -154,6 +161,44 @@ positional fn stands_for_lanes(k: &Proof.Knowledge, atom: u32) -> bool {
   return atom < length(k.body.values) and Proof.row(&k, k.body.value(atom).type).is.lanes > 1
 }
 
+// A part of a number that may be 0: the factor [factor] of the step [product], or the number itself where no product is
+// around it.
+struct Doubt { product: u32 = nowhere factor: u32 in 0..=1 = 0 }
+
+// A part by which the number [v] may be 0, or `none` if it is not 0. A formula of fixed-point numbers is exact, so a
+// product in it is 0 only where a factor is, and a change of sign or of unit keeps that. No range says so of factors
+// that can lie on either side of 0, so each factor is asked by itself. What a type stores was rounded and is not taken
+// apart: a product of two numbers that are not 0 can round to 0.
+positional fn doubtful(k: &Proof.Knowledge, v: u32) -> Doubt? {
+  let open = stack(Lists.List(u32))
+  let under = stack(Lists.List(Doubt))
+  k.room.push(&open, v)
+  k.room.push(&under, Doubt())
+  var next: u32 = 0
+  // Each value stands in the list once, so it has no more of them than the function.
+  while next < open.count bound greatest(u32) {
+    let one = open.used()[next] else { break }
+    let around = under.used()[next] else { break }
+    wrap(next += 1)
+    if one != v { Results.reached(&k, one) }
+    let x = Proof.range_of(&k, one)
+    if x.excludes_zero() or Bounding.is_least(&k, one, 1) or Bounding.is_most(&k, one, -1) { continue }
+    let value = k.body.value(one)
+    if value.is != .result or not Proof.kind_of(&k, value.type).is_fixed() { return around }
+    let own = k.body.step(value.of)
+    if own.op != .multiply and own.op != .negate and own.op != .absolute and own.op != .scale { return around }
+    var factor: u32 in 0..=1 = 0
+    for part in k.body.reads(own) {
+      if not any(for had in open.used() { had == part }) {
+        k.room.push(&open, part)
+        k.room.push(&under, if own.op == .multiply then Doubt(product = value.of, factor = factor) else around)
+      }
+      factor = 1
+    }
+  }
+  return none
+}
+
 positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
   match own.asks {
     fits { return Bounding.fits_type(&k, a, own.type) }
@@ -164,8 +209,8 @@ positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bo
     same_count { return k.r.is_less(a, 0, b) and k.r.is_less(b, 0, a) }
     nibble { return Bounding.fits(&k, a, Bounds.between(0, 15)) }
     nonzero {
-      let x = Proof.range_of(&k, a)
-      return x.excludes_zero() or Bounding.is_least(&k, a, 1) or Bounding.is_most(&k, a, -1)
+      if let _ = doubtful(&k, a) { return false }
+      return true
     }
     divides {
       let x = Proof.range_of(&k, a)
@@ -188,7 +233,7 @@ positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bo
       let s = stack(Relations.Sum)
       return kept_sum(&k, own, a, &s) and k.r.proves(&s)
     }
-    widens { return cut_at(&k, a, own.type) == nowhere }
+    widens { return is_said_at(own, 0) or cut_at(&k, a, own.type) == nowhere }
     turns { return in_turns(&k, own) }
     calls {
       // From outside of its cycle there is always one more.
@@ -196,7 +241,8 @@ positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bo
       return f.cycle == 0 or (f.cycle != nowhere and f.cycle != k.f.cycle)
     }
     falls { return is_less_deep(&k, own) }
-    trips { return Bounding.is_most(&k, a, greatest(u32)) }
+    // The distance can be small where subtracting the limit from a sum would go below least(i256).
+    trips { return Bounding.fits(&k, a, Bounds.up_to(Edges.of(own.number))) }
     lasts { return Bounding.is_most(&k, a, greatest(u32)) and Bounding.is_least(&k, b, 1) }
     whole_steps { return missed(&k, own, a, b) == .nothing }
     // No numbers say these.
@@ -329,14 +375,43 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
 // The step that cut the number [v], or one that it is made of, to its type and would give another number in the wider
 // type [wide], or [nowhere] if none does. A part of another type was turned into this one by whoever wrote it.
 positional fn cut_at(k: &Proof.Knowledge, v: u32, wide: u32) -> u32 {
-  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type)) else k.body.value(v).of
+  let seen = stack(Lists.List(u32))
+  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type), &seen) else k.body.value(v).of
 }
 
-positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.Kind) -> u32 depth 64 bound 4096 {
+// [seen] has the values that loops carry which are asked already: every way from a number back to itself leads through
+// one, and one that is asked a second time adds nothing.
+positional fn cut_in(
+  k: &Proof.Knowledge,
+  v: u32,
+  wide: Kinds.Kind,
+  kind: Kinds.Kind,
+  seen: &Lists.List(u32),
+) -> u32 depth 64 bound 4096 {
   let own = k.body.value(v)
   let has = Proof.kind_of(&k, own.type)
   // One of another width became as wide by a conversion, or was asked where it did.
-  if own.is != .result or own.is_said or not has.is_integer() or has.bytes() != kind.bytes() { return nowhere }
+  if own.is_said or not has.is_integer() or has.bytes() != kind.bytes() { return nowhere }
+  if own.is == .carried {
+    // What a loop carries is what it began with, or what a turn handed on. A turn that was not walked yet hands on
+    // nothing: it stands behind the question.
+    let around = k.body.step(own.of)
+    if around.op != .loop or any(for one in seen.used() { one == v }) { return nowhere }
+    k.room.push(&seen, v)
+    if not is_said_at(around, own.nth) {
+      let found = cut_in(&k, k.body.read(around, own.nth), wide, kind, &seen) else own.of
+      if found != nowhere { return found }
+    }
+    for at in own.of..Proof.behind(&k, own.of, around) {
+      let turn = k.body.step(at)
+      if turn.op != .again or turn.to != own.of or not (k.reached[at] else false) { continue }
+      if is_said_at(turn, own.nth) { continue }
+      let found = cut_in(&k, k.body.read(turn, own.nth), wide, kind, &seen) else own.of
+      if found != nowhere { return found }
+    }
+    return nowhere
+  }
+  if own.is != .result { return nowhere }
   let step = k.body.step(own.of)
   let full = Bounds.full(has)
   let a = k.body.read(step, 0)
@@ -357,9 +432,13 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     bits_and {
       // What one side has no bits for the other can lose.
       let b = k.body.read(step, 1)
-      if from.low.near() >= 0 and (cut_in(&k, a, wide, kind) else own.of) == nowhere { return nowhere }
+      if from.low.near() >= 0 and (is_said_at(step, 0) or (cut_in(&k, a, wide, kind, &seen) else own.of) == nowhere) {
+        return nowhere
+      }
       let other = k.made[b] else Bounds.any
-      if other.low.near() >= 0 and (cut_in(&k, b, wide, kind) else own.of) == nowhere { return nowhere }
+      if other.low.near() >= 0 and (is_said_at(step, 1) or (cut_in(&k, b, wide, kind, &seen) else own.of) == nowhere) {
+        return nowhere
+      }
     }
     // A sum that can lie outside of its type is the exact number of its parts, and has no width of its own.
     add, subtract, multiply, negate {
@@ -370,28 +449,36 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     bits_or, bits_xor, select { }
     // One by 1 stands in each way of a choice (`Draft.held_open`), and is the number that it takes.
     scale { }
-    branch, choose, attempt {
+    branch, choose, attempt, loop {
       for at in own.of..Proof.behind(&k, own.of, step) {
         let way = k.body.step(at)
         if way.op != .leave or way.to != own.of or not (k.reached[at] else false) { continue }
-        let found = cut_in(&k, k.body.read(way, own.nth), wide, kind) else own.of
+        if is_said_at(way, own.nth) { continue }
+        let found = cut_in(&k, k.body.read(way, own.nth), wide, kind, &seen) else own.of
         if found != nowhere { return found }
       }
       return nowhere
     }
     else { return nowhere }
   }
-  for one in k.body.reads(step) {
-    let found = cut_in(&k, one, wide, kind) else own.of
+  for nth in 0..step.operands.count {
+    if is_said_at(step, nth) { continue }
+    let found = cut_in(&k, k.body.read(step, nth), wide, kind, &seen) else own.of
     if found != nowhere { return found }
   }
   return nowhere
 }
 
+// Whether [step] reads its operand [nth] under a name with a written type, so that somebody chose its width there
+// ([Core.Step.said]).
+positional fn is_said_at(step: Core.Step, nth: u32) -> bool {
+  return nth < 64 and (step.said >> nth) & 1 != 0
+}
+
 // How many elements a view of the type of the check [own] can have.
 positional fn count_limits(k: &Proof.Knowledge, own: Core.Step) -> Bounds.Range {
   let types = &k.types[0] else { return Bounds.any }
-  return types.count_limits(own.type, own.sort != 0)
+  return types.count_limits(own.type, own.sort)
 }
 
 // By how many bits the shift of the check [own] can go.
@@ -411,6 +498,20 @@ positional fn kept_sum(k: &Proof.Knowledge, own: Core.Step, v: u32, s: &Relation
   return Whereabouts.fact_sum(&k, one, holder, own.type, &s)
 }
 
+// Has the range of [a] end [gap] below that of [b], which it was asked to lie below. What is learned of the two
+// together says the same of numbers, but of a sum only its own range keeps it, and that is what the guesses of a loop
+// read (`Premises.relates` does so for a comparison):
+//
+//     let m = n + more
+//     row.put(m, 0) else { return }   // `m` is 63 at the most behind this, whatever `n` and `more` are
+//     n = m + 1
+positional fn keeps_below(k: &Proof.Knowledge, a: u32, b: u32, gap: i256 in 0..=1) {
+  if b == nowhere or Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return }
+  let high = Proof.range_of(&k, b).high
+  if high.is_far() { return }
+  k.r.narrow(a, Bounds.up_to(high.more(-gap)))
+}
+
 // Knows what the check [own] says, which holds from here on.
 positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
   match own.asks {
@@ -428,11 +529,13 @@ positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
       if length(Bounding.type_ends(&k, own.type)) == 0 { k.r.narrow(a, Proof.limits(&k, own.type)) }
     }
     within {
+      keeps_below(&k, a, b, 1)
       k.r.learn_less(a, 1, b)
       k.r.narrow(a, Bounds.from(Edges.End()))
       Bounding.is_from(&k, a, 0)
     }
     ends_within {
+      keeps_below(&k, a, b, 0)
       k.r.learn_less(a, 0, b)
       Bounding.is_from(&k, a, 0)
     }
@@ -448,14 +551,15 @@ positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
       // The parts of a sum know it too: a loop to `length(v)` counts to the sum that the view was made with.
       if let high = Relations.counted(limits.high) { Bounding.is_to(&k, a, high) }
     }
-    nonzero { k.r.narrow(a, k.r.range(a).without(Edges.End())) }
+    // What it is made of can show more ends than it has itself: `v - z`, where both ways of a choice left `v` as `z`.
+    nonzero { k.r.narrow(a, Proof.range_of(&k, a).without(Edges.End())) }
     shifts {
       Bounding.is_from(&k, a, 0)
       k.r.narrow(a, shift_ends(&k, own))
     }
     positive { Bounding.is_from(&k, a, 0) }
     given, holds { Premises.holds(&k, a, true) }
-    trips { Bounding.is_to(&k, a, greatest(u32)) }
+    trips { Bounding.is_to(&k, a, own.number) }
     claim {
       let f = k.heads.functions[own.other] else { return }
       let claim = k.heads.claims[i64(f.claims.at) + own.number] else { return }

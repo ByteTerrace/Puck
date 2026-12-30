@@ -1,0 +1,16 @@
+module Limits
+
+enum F { some(T) lost } where T in any
+enum Seven { one(F(F(F(F(F(F(T))))))) } where T in any
+enum D { left(T) right(T) } where T in any
+
+// Looking for B in the first payload must not walk both the arguments and their expansions at each level.
+enum Pair { first(Seven(Seven(Seven(Seven(Seven(Seven(Seven(Seven(A))))))))) second(B) } where A in any, B in any
+
+const deepest: u64 = size(Seven(Seven(Seven(Seven(Seven(Seven(Seven(Seven(Seven(u8))))))))))
+const widest: u64 = size(F(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(u8)))))))))))))))))
+example {
+  // The first three tags grow a byte to eight bytes. Each further tag adds eight.
+  deepest == 8 * (63 - 2) and widest == 8 * (16 - 2)
+  size(Pair(u8, u16)) == 8 * (57 - 2)
+}

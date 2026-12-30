@@ -16,10 +16,13 @@
 /// number of threads says and makes the same.
 raw module Sourcing
 import Arenas
+import Auditing
 import BuildCaches
+import CachedLines
 import Comments
 import Core
 import Crews
+import Effort
 import Excerpts
 import Files
 import Grammar
@@ -31,6 +34,7 @@ import Maps
 import Modules
 import NameTable
 import Pages
+import Purposes
 import Reading
 import Recalling
 import Relied
@@ -49,19 +53,28 @@ const nowhere: u32 = Core.nowhere
 
 // The words of what only the whole of a program can find.
 /// What is told of the second of a name.
+const declared_twice: [u8] = "`{a}` is declared in {b}\nhelp: Give the program one of the two. `--platform` of `link` and `--program` of `check` say which folder of a system is meant.\nname: {a}"
 export const doubled: [u8] = "Duplicate {b} name `{a}`\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
 const itself: [u8] = "Module `{a}` cannot import itself\nhelp: Remove the self-import; local declarations are already in scope."
 const names_itself: [u8] = "Module `{a}` names itself in front of what it declares\nhelp: Leave out `{a}.`; local declarations are already in scope."
 const import_cycle: [u8] = "Import of `{a}` by `{b}` closes a cycle\nhelp: Remove one dependency or move shared declarations into a third module."
 const named_cycle: [u8] = "Use of `{a}` in `{b}` closes a cycle\nhelp: Remove one dependency or move shared declarations into a third module."
 
-// How often a module is read for what has to be written behind it.
+// How often a module is read for what has to be written behind it. Each reading writes what the one before asked for,
+// which can ask for more, so what a program nests decides how many it takes; one that goes on asking would be read for
+// ever. Who reaches it is told ([asks_on]).
 const most_readings: u32 = 64
+// How many modules that name each other in a chain are followed. Each of them is one call of [plan] on the stack, so a
+// chain has a limit, far above the one that the modules of a program by hand make. Who reaches it is told
+// ([chained_on]).
+const most_chain: u32 = 200
 // And all of them, for what tests ask for.
 const most_again: u32 = 8
 
 // The addresses that the arenas of a program begin with.
 const first_bytes: u64 = 1 << 24
+// The bytes in front of a [Reading.Read] in the arena that it was read into, where the arena itself lies.
+const read_at: u64 = 4096
 
 /// A module among the files, and what was read of it.
 export struct Unit {
@@ -73,6 +86,7 @@ export struct Unit {
   parsed: u64 = 0         /// The tree with what was written behind the module ([JsonCode]), or 0 for that of the file.
   path: [u8] = ""
   is_asked: bool = false  /// Whether it was given to be compiled, and not only to be named.
+  is_given: bool = false  /// Whether its file was added as one to compile. [needs] asks more than these.
   is_known: bool = false  /// Whether an earlier command compiled it and found nothing wrong ([Verdicts]),
   is_along: bool = false  /// and whether it is read all the same, for what it learns of the types of others.
   is_interface: bool = false
@@ -91,6 +105,7 @@ export struct Unit {
   told: [Summaries.Lies] = []   /// What its reading learned of where views lie, which those that name it see.
   job: u32 = 0            /// One more than its number among the jobs, or 0 for one that nothing leads to.
   asides: [u32] = []      /// The units that its tests alone name.
+  has_lines: bool = false  /// Whether it has a line with `=>` and [Program.lines] asks for these.
 }
 
 // The descriptor of the state of the module [name] as a running world has it.
@@ -108,9 +123,21 @@ export struct Program {
   /// Whether somebody asks what the names of the asked modules stand for ([Unit.names]), and nothing else: then nothing
   /// is proved and no checks are run. Said before [read].
   skims: bool
+  /// Whether the lines with `=>` of all modules are read, also of those that are only named, for who makes a program
+  /// that uses them. Said before [read].
+  lines: bool
+  /// Whether somebody asks what the names of all modules stand for, as the digest of a world's source does, while all
+  /// is proved and checked as ever. Said before [read].
+  keeps_names: bool
+  effort: Effort.Effort = Effort.Effort()  /// How hard the checks look. Said before [read].
+  /// Whether each proof looks whether a step back left all as it found it, for trials of the compiler. Said before
+  /// [read].
+  checks_trials: bool
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
+  /// The lines with `=>` that commands before this one proved, one book or none. Said before they are decided.
+  lines_known: &[CachedLines.Book] = []
   /// What is wrong, each with the lines of source that it is about ([Excerpts.show]).
   messages: Lists.List(u8)
   page: Excerpts.Page      // Where a message is written before it goes behind the others.
@@ -120,10 +147,28 @@ export struct Program {
   faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
   again: bool              // Whether the tests of a module asked for something to be written.
+  unjudged: Unjudged       // The functions of which the memory check could say nothing, since of mistakes.
+  /// What is said of the program beside its messages, which have it too: what was not tried or judged since of
+  /// mistakes.
+  notes: Lists.List(u8)
   jobs: Lists.List(Job)    // The modules to read, in the order of [order].
   done: u32                // How many of [jobs] are read.
   readers: &[Reader] = []  // What each thread reads with. What its modules name lies there, so they stay open.
 }
+
+/// The functions that were not judged since what they call has mistakes: how many, the first of them by name, and the
+/// modules with mistakes that the modules of these functions see. Then those that are not judged since they read `old`
+/// where no state before is known: how many, and the first of them by name.
+export struct Unjudged {
+  count: u32 = 0
+  names: Lists.List(u8)
+  blamed: Lists.List(u32)
+  awaiting: u32 = 0
+  awaiting_names: Lists.List(u8)
+}
+
+// How many of those functions are named.
+const most_named: u32 = 5
 
 /// One module to read: those whose stamps it takes in, all of which are read before it, those that it sees, and how
 /// long
@@ -162,7 +207,7 @@ struct Wave {
 }
 
 // The most threads that read modules.
-const most_readers: u32 = 64
+const most_readers: u32 = Crews.most_asked
 
 /// One message: where it begins, what it says, how far its edits are trusted, and how it is shown.
 export struct Told {
@@ -194,6 +239,7 @@ export positional fn put_beside(p: &Program, path: [u8], name: [u8], text: [u8],
 /// Returns `false` if the system gives no memory.
 export positional fn open(p: &Program, by: &Pages.System) -> bool {
   if not p.kept.open(by = &by, first = first_bytes) { return false }
+  p.kept.count_as(u32(Purposes.Purpose.checked))
   p.room.open(&p.kept.source)
   if not p.page.open(&by) { return false }
   p.types = Types.open(by = &by)
@@ -248,6 +294,7 @@ export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) 
           name = t.enter_run(tree.tokens.text(token)),
           path = p.room.copy(path),
           is_asked = is_asked,
+          is_given = is_asked,
           is_interface = kind == .Interface,
         ),
       )
@@ -296,16 +343,16 @@ export positional fn failed(p: &Program, k: u32, node: u32, line: u32, code: Sai
   let tree = &tree_of(unit)[0] else { return }
   let source = tree.tokens.source
   var at: u64 = tree.start(node)
-  var left: u32 = sat(max(line, 1) - 1)
+  var left: u32 = (max(line, 1) - 1)
   while left > 0 and at < length(source) bound greatest(u32) {
-    if source[at] == '\n' { left = sat(left - 1) }
-    at = sat(at + 1)
+    if source[at] == '\n' { left = (left - 1) }
+    at = (at + 1)
   }
   while at < length(source) and (source[at] == ' ' or source[at] == '\t') bound greatest(u32) {
-    at = sat(at + 1)
+    at = (at + 1)
   }
   var end = at
-  while end < length(source) and source[end] != '\n' bound greatest(u32) { end = sat(end + 1) }
+  while end < length(source) and source[end] != '\n' bound greatest(u32) { end = (end + 1) }
   tell(&p, unit.path, source, code, Grammar.Span(clamp(at), clamp(end)), text, note, "", Grammar.Span(0, 0))
   settle(&p)
 }
@@ -327,7 +374,7 @@ positional fn contains(stamps: [u8], one: [u8]) -> bool {
   var at: u64 = 0
   while at + length(one) <= length(stamps) bound greatest(u32) {
     if stamps[at..at + length(one)] == one { return true }
-    at = sat(at + length(one))
+    at = (at + length(one))
   }
   return false
 }
@@ -347,14 +394,14 @@ struct Names {
   modules: Maps.Map(u32, u32)
   interfaces: Maps.Map(u32, u32)
   reads_tests: bool
-  closures: Lists.List(Closure)  /// Of each module that the compiler relies on, once all that it names.
+  reads_lines: bool
+  closures: Lists.List(Closure)  // Of each module that the compiler relies on, once all that it names.
 }
 
 struct Closure { from: u32 = 0 seen: [bool] = [] }
 
 positional fn entered(p: &Program, to: &Maps.Map(u32, u32), name: u32, value: u32) {
-  if to.get(name) != none { return }
-  if not Growable.put(into = &to, key = name, value = value, from = &p.room.from) { p.room.mark_short() }
+  if Growable.put_if_absent(into = &to, key = name, value = value, from = &p.room.from) == none { p.room.mark_short() }
 }
 
 // Notes in [to] the names that the module at the node [node] declares. Where one is seen it wins over a module of the
@@ -366,7 +413,7 @@ positional fn declarations(p: &Program, t: &Types.Table, tree: &Grammar.Tree, no
     if tree.kind(id) != .Import {
       if let token = tree.name_token(id) { entered(&p, &to, t.enter_run(tree.tokens.text(token)), id) }
     }
-    id = max(tree.node(id).next, sat(id + 1))
+    id = max(tree.node(id).next, (id + 1))
   }
 }
 
@@ -400,6 +447,32 @@ export positional fn needs(p: &Program, name: [u8]) {
   }
 }
 
+/// Whether two modules called [name] were added whose files do not have the same text. The same file from two places,
+/// as two checkouts give it, is one module.
+export positional fn has_two(p: &Program, name: [u8]) -> bool {
+  let t = &table(&p)[0] else { return false }
+  for k in 0..p.units.count {
+    let one = p.units.get(k) else { break }
+    if t.run(one.name) != name { continue }
+    let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+    for n in 0..k {
+      let other = p.units.get(n) else { break }
+      if t.run(other.name) != name { continue }
+      let before = &view_from_pointer(&[Files.File], ptr(other.file), 1)[0]
+      if before.tree.tokens.source != file.tree.tokens.source { return true }
+    }
+  }
+  return false
+}
+
+/// Has each module of the name [name] that was added be read, though nobody asks what is wrong with it.
+export positional fn reads(p: &Program, name: [u8]) {
+  let t = &table(&p)[0] else { return }
+  for k in 0..p.units.count {
+    if let unit = &p.units.used()[k] { if t.run(unit.name) == name { unit.is_along = true } }
+  }
+}
+
 /// Reads all modules that were added and are asked, each behind those that it names, with their tests if [tests], and
 /// then holds each to the checks. Bodies are read on the cores of [crew]. Returns `false` if the system gives no
 /// memory, which leaves a message.
@@ -414,11 +487,14 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   let rows: &[Names] = p.room.zeros(1)
   let names = &rows[0] else { return false }
   names.reads_tests = tests
+  names.reads_lines = p.lines
+  let given = stack(Maps.Map(u32, u32))  // The first given unit of each name.
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
     p.room.push(&p.shown, Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface))
     entered(&p, &names.modules, one.name, k)
     twice(&p, k)
+    elsewhere(&p, &given, k)
     if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
   }
   // What a reading told goes with it where another one follows, which tells it again.
@@ -433,7 +509,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
       if (one.is_asked or one.is_along) and not plan(&p, &names, k, 0) { return false }
     }
     if not run(&p, &names, crew, &by) { return false }
-    if tests {
+    if tests or p.lines {
       for k in 0..p.units.count {
         if not read_tests(&p, &names, k, crew, &by) { return false }
       }
@@ -446,7 +522,15 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     p.faulty.truncate(faulty)
   }
   if p.again {
-    complain(&p, "puckc", "puckc bug reading tests. Report with the smallest failing program")
+    let so_often = p.room.decimal(most_again)
+    complain(
+      &p,
+      "puckc",
+      p.room.joined([
+        "puckc bug reading tests: they still ask for code to be written after ", so_often,
+        " readings. Report with the smallest failing program"
+      ]),
+    )
     return false
   }
   // What is known of where views lie, which the checks of every module read.
@@ -455,6 +539,8 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   let lies: &[u8] = p.room.zeros(Sha256.digest_bytes)
   if let out = &lies[0..Sha256.digest_bytes] { Sha256.hash(data = told_lies, out = out) }
   // The checks go the way of the reading, which worked out the summaries.
+  let none = stack(Unjudged)
+  p.unjudged = none
   for n in 0..p.order.count {
     if not check(&p, p.order.get(n) else nowhere, lies, crew, &by) {
       complain(&p, "puckc", "the system gives no memory for the checks")
@@ -501,6 +587,95 @@ positional fn lie_said(t: &Types.Table, room: &Supplies.Supply, one: Summaries.L
 
 /// What a module learned of a struct of another one, whose name is [home] ([Summaries.Lies]).
 export struct Foreign { home: [u8] = "" said: [u8] = "" }
+
+/// Behind the number of the functions that the memory check did not follow to their end: what that means.
+export const untold: [u8] = " not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold"
+
+// Why a function is not judged whole, in the order in which [unjudged_words] says them.
+const reasons: [Summaries.Gaps; 5] = [.work, .turns, .deep, .places, .unread]
+
+/// How many functions of the unit [n] the memory check did not judge whole ([Auditing.halves]), with a line
+/// `Module.function flags` for each behind [names], in memory of [room], where the flags are [Summaries.Gaps].
+export positional fn halves_of(p: &Program, n: u32, room: &Supplies.Supply, names: &Lists.List(u8)) -> u32 {
+  let types = &table(&p)[0] else { return 0 }
+  let one = p.shown.get(n) else { return 0 }
+  let own = &one.module[0] else { return 0 }
+  let all = stack(Lists.List(u32))
+  Auditing.halves(&own, &all, &room)
+  for k in all.used() {
+    let f = own.functions.get(k) else { continue }
+    let why = Summaries.gaps(f.keeps.view(own.kept.used()) else [])
+    let number = room.decimal(u64(u8(why)))
+    room.push_all(&names, room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
+  }
+  return all.count
+}
+
+/// The sentence on the [count] functions that were not judged whole, whose lines [names] has as [halves_of] makes them:
+/// what can stand untold, and behind that how many have which reason. [work] and [walks] are the limits that the check
+/// went by ([Effort.Effort]). A function can have several reasons, so the numbers can add up to more than [count].
+/// There is no full stop at its end.
+export positional fn unjudged_words(room: &Supplies.Supply, count: u32, names: [u8], work: u32, walks: u32) -> [u8] {
+  let counts = stack([u32; 5])
+  var rest = names
+  while length(rest) > 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    var flags: [u8] = ""
+    for k in 0..length(line) { if line[k] == ' ' { flags = line[k + 1..] else "" } }
+    let gap = Summaries.Gaps(u8((Texts.parse_u64(text = flags) else 0) & 0xFF))
+    for k in 0..length(reasons) { if gap & reasons[k] != .none { counts[k] = sat(counts[k] + 1) } }
+    rest = rest[end + 1..] else ""
+  }
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, room.decimal(count))
+  room.push_all(&text, if count == 1 then " function was" else " functions were")
+  room.push_all(&text, untold)
+  var is_first = true
+  for k in 0..length(reasons) {
+    if counts[k] == 0 { continue }
+    room.push_all(&text, if is_first then " (" else "; ")
+    is_first = false
+    room.push_all(&text, room.decimal(counts[k]))
+    let why = reasons[k]
+    let what: [u8] = if why == .work
+        then room.joined([" took more work than the check does on one function, ", room.decimal(work)])
+        else if why == .turns
+        then room.joined([" had a loop that still found more after ", room.decimal(walks), " walks"])
+        else if why == .deep
+        then " reached memory that a caller cannot name, as it lies too deep or behind a late parameter"
+        else if why == .places then " had to do with more places than the check holds"
+        else " called into a module with mistakes"
+    room.push_all(&text, what)
+  }
+  if not is_first { room.push_all(&text, ")") }
+  return text.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  unjudged_words(&room, 2, "a.f 16\nb.g 18\n", 6000, 24) == room.joined([
+        "2 functions were", untold,
+        " (2 took more work than the check does on one function, 6000; 1 had a loop that still found more after 24 walks)"
+      ])
+  unjudged_words(&room, 1, "a.f 8\n", 6000, 24) == room.joined([
+        "1 function was", untold, " (1 called into a module with mistakes)"
+      ])
+}
+
+/// What a command that makes a program says of all its functions that were not judged whole, a line, or nothing where
+/// there are none.
+export positional fn unjudged_line(p: &Program, room: &Supplies.Supply) -> [u8] {
+  var count: u32 = 0
+  let names = stack(Lists.List(u8))
+  for n in 0..p.shown.count { count = sat(count + halves_of(&p, n, &room, &names)) }
+  if count == 0 { return "" }
+  let words = unjudged_words(&room, count, names.used(), p.effort.memory_work, p.effort.memory_walks)
+  return room.joined([words, ". `puckc check .. --unjudged` lists them.\n"])
+}
 
 /// Lists behind [to], in memory of [room], what the unit [k] learned of the types of others.
 export positional fn learned_of_others(p: &Program, k: u32, room: &Supplies.Supply, to: &Lists.List(Foreign)) {
@@ -580,6 +755,34 @@ positional fn twice(p: &Program, k: u32) {
   }
 }
 
+// Tells of the unit [k] that another given file declares its name too, since nothing says which of the two the program
+// has. The same text from two places, as two checkouts give it, is one module.
+positional fn elsewhere(p: &Program, given: &Maps.Map(u32, u32), k: u32) {
+  let one = p.units.get(k) else { return }
+  if not one.is_given { return }
+  entered(&p, &given, one.name, k)
+  let other = p.units.get(given.get(one.name) else k) else { return }
+  if other.file == one.file { return }
+  let t = &table(&p)[0] else { return }
+  let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+  let tree = &file.tree
+  let before = &view_from_pointer(&[Files.File], ptr(other.file), 1)[0]
+  if before.tree.tokens.source == tree.tokens.source { return }
+  let token = tree.name_token(one.node) else { return }
+  let at = tree.tokens.token(token)
+  tell(
+    &p,
+    one.path,
+    tree.tokens.source,
+    .N002,
+    Grammar.Span(at.start, at.end),
+    declared_twice,
+    t.run(one.name),
+    p.room.joined([other.path, " and in ", one.path]),
+    Grammar.Span(0, 0),
+  )
+}
+
 // Tells that the `import` or the use at [node] of the unit [k] leads to the unit [at], which is read for the sake of
 // this one, or is this one. An import can go as a whole, and code that names a module cannot.
 positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
@@ -604,8 +807,8 @@ positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
   )
 }
 
-/// Tells a mistake of the program as a whole at the bytes [at] of the file [path] with the text [source], as
-/// [Said.tell] takes it. [item], if it is not empty, is what an edit can take away.
+// Tells a mistake of the program as a whole at the bytes [at] of the file [path] with the text [source], as
+// [Said.tell] takes it. [item], if it is not empty, is what an edit can take away.
 positional fn tell(
   p: &Program,
   path: [u8],
@@ -661,8 +864,8 @@ positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
   return seen
 }
 
-/// How many modules the language calls by itself ([Relied]), and the name of each. One that is asked has them read in
-/// front of it, whether it names them or not.
+/// How many modules the language calls by itself ([Relied]), and the name of each. Each module has them read in front
+/// of it, whether it names them or not.
 export const relied_count: u32 = 4
 export positional fn relied(nth: u32 in 0..relied_count) -> [u8] {
   return match nth {
@@ -673,8 +876,42 @@ export positional fn relied(nth: u32 in 0..relied_count) -> [u8] {
   }
 }
 
+// What says that a module lies behind more than [most] modules of a chain.
+positional fn chained_on(room: &Supplies.Supply, most: u32) -> [u8] {
+  return room.joined([
+    "this module is reached through a chain of more than ",
+    room.decimal(most),
+    " modules that name each other, as many as the compiler follows. ",
+    "Import one from further along the chain nearer its start"
+  ])
+}
+
+// What says that a module still asks for code after [readings] readings of it.
+positional fn asks_on(room: &Supplies.Supply, readings: u32) -> [u8] {
+  return room.joined([
+    "this module still asks for code to be written behind it after ",
+    room.decimal(readings),
+    " readings, as many as it is read. Split the module"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  chained_on(&room, 200) == room.joined([
+        "this module is reached through a chain of more than 200 modules that name each other, ",
+        "as many as the compiler follows. Import one from further along the chain nearer its start",
+      ])
+  asks_on(&room, 64) == room.joined([
+        "this module still asks for code to be written behind it after 64 readings, ",
+        "as many as it is read. Split the module",
+      ])
+}
+
 // Puts the unit [k] among the jobs, behind all that it names, and tells of cycles. It walks the trees and reads nothing.
-positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 200 bound greatest(u32) {
+positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth most_chain + 1 bound greatest(u32) {
   let unit = &p.units.used()[k] else { return true }
   if unit.state != 0 { return true }
   // Of one that is known by its name alone nobody has a tree.
@@ -682,24 +919,27 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     unit.state = 3
     return true
   }
+  if deep >= most_chain {
+    complain(&p, unit.path, chained_on(&p.room, most_chain))
+    return false
+  }
   unit.state = 1
   let file = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0]
   let tree = &file.tree
   let end = tree.node(unit.node).next
   let t = &table(&p)[0] else { return false }
   let needs = stack(Lists.List(u32))
-  if unit.is_asked {
-    for nth in 0..relied_count {
-      let at = names.modules.get(t.enter_run(relied(nth))) else { continue }
-      if at == k { continue }
-      // One that is made of this module, as the primes are of what hashes, or of one that waits for it, is not taken
-      // in: it would be read before what it names.
-      let leads = closure(&p, &names, at)
-      let waits = any(for n in 0..p.units.count { (leads[n] else false) and (p.units.get(n) else Unit()).state == 1 })
-      if waits { continue }
-      if not plan(&p, &names, at, sat(deep + 1)) { return false }
-      need(&p, &needs, at)
-    }
+  // One that nobody asks has bodies to read too, and the language calls the same in them.
+  for nth in 0..relied_count {
+    let at = names.modules.get(t.enter_run(relied(nth))) else { continue }
+    if at == k { continue }
+    // One that is made of this module, as the primes are of what hashes, or of one that waits for it, is not taken
+    // in: it would be read before what it names.
+    let leads = closure(&p, &names, at)
+    let waits = any(for n in 0..p.units.count { (leads[n] else false) and (p.units.get(n) else Unit()).state == 1 })
+    if waits { continue }
+    if not plan(&p, &names, at, sat(deep + 1)) { return false }
+    need(&p, &needs, at)
   }
   let called = needs.count
   let declared = stack(Maps.Map(u32, u32))
@@ -731,6 +971,7 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     }
     id += 1
   }
+  unit.has_lines = names.reads_lines and has_arrow(&tree, unit.node, end)
   unit.state = 2
   let sees = seen_by(&p, needs.used())
   p.room.push(&p.order, k)
@@ -809,6 +1050,8 @@ fn read_jobs(given: ptr) -> u32 {
     if not reader.kept.open(by = &by, first = first_bytes) or not reader.work.open(by = &by, first = first_bytes) {
       return 0
     }
+    reader.kept.count_as(u32(Purposes.Purpose.checked))
+    reader.work.count_as(u32(Purposes.Purpose.reading))
     reader.room.open(&reader.kept.source)
     reader.scratch.open(&reader.work.source)
     reader.digits = reader.room.zeros(Spreading.exact_words)
@@ -892,13 +1135,14 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
   }
   // A module that asks for functions to be written is read again with them behind it, until it asks for none. What
   // the reading before told goes with it.
-  while true bound most_readings {
-    let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
+  for _ in 0..most_readings {
+    let place = Arenas.root(by = &by, first = 1 << 20, bytes = read_at + size(Reading.Read))
     if u64(place) == 0 {
       without_memory(&p, &wave, unit.path)
       return false
     }
-    let to = &view_from_pointer(&[Reading.Read], place + 4096, 1)[0]
+    view_from_pointer(&[Arenas.Arena], place, 1)[0].count_as(u32(Purposes.Purpose.checked))
+    let to = &view_from_pointer(&[Reading.Read], place + read_at, 1)[0]
     let own = &tree_of(unit)[0]
     let book = stack(Said.Book)
     book.source = own.tokens.source
@@ -908,6 +1152,8 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     let is_whole = Reading.all(
       &to,
       Reading.Given(
+        effort = p.effort,
+        checks_trials = p.checks_trials,
         tree = own,
         node = unit.node,
         book = book,
@@ -919,7 +1165,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
         crew = wave.inner,
         derived = unit.derived,
         derived_types = unit.types,
-        notes = p.skims and unit.is_asked,
+        notes = p.keeps_names or (p.skims and unit.is_asked),
         skims = p.skims,
         beside = beside.used(),
         lies = lies.used(),
@@ -938,23 +1184,23 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
       let is_written = written(&p, k, &to)
       Crews.let_go(wave.crew, &wave.gate)
       // Nobody else sees this module before it is done, so no other one shows what is closed here.
-      Reading.close(&to)
+      drop_read(u64(place + read_at))
       if let slot = &p.shown.used()[k] { slot.module = [] }
       if not is_written { return false }
       continue
     }
-    unit.read = u64(place + 4096)
+    unit.read = u64(place + read_at)
     unit.stamp = to.stamp
     unit.whole = to.whole
     unit.told = reader.room.copy(Reading.learned(&to))
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
     // What only its tests need goes behind those ([read_tests]).
-    if not names.reads_tests or not unit.is_asked { Reading.settle(&to, &by) }
+    if not reads_tests_of(&names, unit.is_asked, unit.has_lines) { Reading.settle(&to, &by) }
     return is_whole
   }
   Crews.hold(wave.crew, &wave.gate)
-  complain(&p, unit.path, "puckc bug reading module. Report with the smallest failing program")
+  complain(&p, unit.path, asks_on(&p.room, most_readings))
   Crews.let_go(wave.crew, &wave.gate)
   return false
 }
@@ -1010,7 +1256,7 @@ positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
 positional fn forget(p: &Program) {
   for k in 0..p.units.count {
     let unit = &p.units.used()[k] else { break }
-    if unit.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
+    drop_read(unit.read)
     unit.read = 0
     unit.state = 0
     unit.job = 0
@@ -1035,10 +1281,32 @@ positional fn shows(own: &Modules.Shown, to: &Reading.Read) {
   own.is_raw = to.writer.s.m.is_raw
 }
 
+// Whether the tests of a module are read behind all modules, all of them or only the lines with `=>`.
+positional fn reads_tests_of(names: &Names, is_asked: bool, has_lines: bool) -> bool {
+  return (names.reads_tests and is_asked) or has_lines
+}
+
+// Whether the module that stands in [tree] from [from] up to before [end] has an `identity` with a line `=>`.
+positional fn has_arrow(tree: &Grammar.Tree, from: u32, end: u32) -> bool {
+  var id = from
+  while id < end bound greatest(u32) {
+    if tree.kind(id) != .Example {
+      id = sat(id + 1)
+      continue
+    }
+    let own = tree.node(id)
+    if tree.tokens.text(own.first) == "identity" and any(for k in own.first..own.end { tree.tokens.text(k) == "=>" }) {
+      return true
+    }
+    id = max(own.next, sat(id + 1))
+  }
+  return false
+}
+
 // Tests can use modules that use this one, so those are read first.
 positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, by: &Pages.System) -> bool {
   let one = p.units.get(k) else { return true }
-  if not one.is_asked or one.read == 0 { return true }
+  if one.read == 0 or not reads_tests_of(&names, one.is_asked, one.has_lines) { return true }
   let tree = &tree_of(one)[0]
   let t = &table(&p)[0] else { return false }
   let own = stack(Maps.Map(u32, u32))
@@ -1054,7 +1322,9 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   if not run(&p, &names, crew, &by) { return false }
   let to = &view_from_pointer(&[Reading.Read], ptr(one.read), 1)[0]
   let reader = &p.readers[0] else { return false }
-  if not Reading.tests(&to, p.shown.used(), reader.digits, &by) { return false }
+  // Of a module that is only named, or where no tests are asked, the lines with `=>` are what a program needs.
+  let lines_only = not (names.reads_tests and one.is_asked)
+  if not Reading.tests(&to, p.shown.used(), lines_only, reader.digits, &by) { return false }
   // What only tests ask to be written is there for the next reading. The modules that import this one show it, so it
   // stays open until [forget] closes all of them together.
   if JsonCode.is_wanted(&to.writer) {
@@ -1092,14 +1362,17 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     let all = stack(Lists.List(u8))
     p.room.push_all(&all, unit.stamp)
     p.room.push_all(&all, lies)
+    // And on how hard it was looked at.
+    for at in 0..Effort.marked { p.room.push_number(&all, u64(Effort.mark(p.effort, at))) }
     of = Recalling.hashed(&c, all.used())
   }
   let todo = stack(Lists.List(u32))
   let keys = stack(Lists.List([u8]))
+  let made = stack(Recalling.Keys)
   for n in 0..count {
-    let key: [u8] = if length(of) == 0 then "" else Recalling.key(&c, "check", of, n)
+    let key: [u8] = if length(of) == 0 or length(p.cache) == 0 then "" else Recalling.key(&c, &made, "check", of, n)
     if let store = &p.cache[0] {
-      let had = if length(key) == 0 then "" else store.find(key)
+      let had = if length(key) == 0 or store.verifies then "" else store.find(key)
       if length(had) == 1 {
         if had == "\u{1}" { unit.secret[n] = true else { break } }
         continue
@@ -1109,6 +1382,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     p.room.push(&keys, key)
   }
   let asked = stack(Vetting.Asked(
+    effort = p.effort,
     types = p.types,
     m = address(m),
     others = p.shown.used(),
@@ -1150,6 +1424,8 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
   let m = &c.s.m
   var is_whole = true
   if unit.is_asked and not p.skims and not m.is_broken and m.stops == 0 {
+    // Ahead of the checks, since a mistake that these find in this module is not one that hid anything from them.
+    notes_unjudged(&p, k, &m)
     is_whole = vets(&p, k, lies, crew, &by)
   }
   let book = &c.s.book
@@ -1326,7 +1602,87 @@ positional fn judge(p: &Program) {
     }
     p.sound[k] = is_right else { continue }
   }
+  p.notes.truncate(0)
   tell_left_out(&p)
+  tell_unjudged(&p)
+  tell_awaiting(&p)
+  p.room.push_all(&p.messages, p.notes.used())
+}
+
+// Notes the functions of the unit [k], whose module is [m], of which the memory check can say nothing since what they
+// call has mistakes ([Summaries.is_lost]).
+positional fn notes_unjudged(p: &Program, k: u32, m: &Modules.Module) {
+  let t = &table(&p)[0] else { return }
+  let lost = stack(Lists.List(u32))
+  Auditing.halves(&m, &lost, &p.room)
+  var is_any = false
+  for f in m.functions.used() {
+    if not f.awaits_before or f.marks & .imported != .none { continue }
+    if p.unjudged.awaiting < most_named {
+      let front: [u8] = if p.unjudged.awaiting == 0 then "" else ", "
+      p.room.push_all(&p.unjudged.awaiting_names, p.room.joined([front, t.run(m.name), ".", t.run(f.name)]))
+    }
+    p.unjudged.awaiting = sat(p.unjudged.awaiting + 1)
+  }
+  for n in lost.used() {
+    let f = m.functions.get(n) else { continue }
+    if not Summaries.is_lost(f.keeps.view(m.kept.used()) else []) { continue }
+    is_any = true
+    if p.unjudged.count < most_named {
+      let front: [u8] = if p.unjudged.count == 0 then "" else ", "
+      p.room.push_all(&p.unjudged.names, p.room.joined([front, t.run(m.name), ".", t.run(f.name)]))
+    }
+    p.unjudged.count = sat(p.unjudged.count + 1)
+  }
+  if not is_any { return }
+  let marks: &[bool] = p.room.zeros(p.units.count)
+  looked_into(&p, k, marks)
+  for at in 0..p.units.count {
+    if not (marks[at] else false) or at == k or any(for had in p.unjudged.blamed.used() { had == at }) { continue }
+    let other = &(p.shown.get(at) else Modules.Shown(name = 0)).module[0] else { continue }
+    if other.is_broken { p.room.push(&p.unjudged.blamed, at) }
+  }
+}
+
+// Says in one line which functions were not judged for memory since what they call has mistakes, which are told. It
+// counts as no further mistake.
+positional fn tell_unjudged(p: &Program) {
+  let count = p.unjudged.count
+  if count == 0 { return }
+  let t = &table(&p)[0] else { return }
+  p.room.push_all(&p.notes, "puckc: ")
+  p.room.push_number(&p.notes, count)
+  p.room.push_all(&p.notes, if count == 1 then " function was" else " functions were")
+  p.room.push_all(&p.notes, untold)
+  p.room.push_all(&p.notes, ", since there are mistakes in ")
+  var is_first = true
+  for at in p.unjudged.blamed.used() {
+    let unit = p.units.get(at) else { continue }
+    p.room.push_all(&p.notes, if is_first then "`" else ", `")
+    p.room.push_all(&p.notes, t.run(unit.name))
+    p.room.push(&p.notes, '`')
+    is_first = false
+  }
+  if is_first { p.room.push_all(&p.notes, "what they call") }
+  p.room.push_all(&p.notes, ": ")
+  p.room.push_all(&p.notes, p.unjudged.names.used())
+  if count > most_named { p.room.push_all(&p.notes, " and more") }
+  p.room.push(&p.notes, '\n')
+}
+
+// Says in one line which `migrate` blocks were not judged, since nothing says what they read. It counts as no mistake.
+positional fn tell_awaiting(p: &Program) {
+  let count = p.unjudged.awaiting
+  if count == 0 { return }
+  p.room.push_all(&p.notes, "puckc: ")
+  p.room.push_number(&p.notes, count)
+  p.room.push_all(&p.notes, if count == 1 then " `migrate` reads" else " `migrate` blocks read")
+  p.room.push_all(&p.notes, " `old` where no state before is known, so what comes from it is taken as right and ")
+  p.room.push_all(&p.notes, if count == 1 then "it is" else "they are")
+  p.room.push_all(&p.notes, " not judged for memory: ")
+  p.room.push_all(&p.notes, p.unjudged.awaiting_names.used())
+  if count > most_named { p.room.push_all(&p.notes, " and more") }
+  p.room.push(&p.notes, '\n')
 }
 
 // Says which of the modules that were asked for have nothing tried although they have no mistake of their own: one that
@@ -1339,14 +1695,14 @@ positional fn tell_left_out(p: &Program) {
     if not unit.is_asked or is_sound(&p, k) or any(for one in p.faulty.used() { one == unit.path }) { continue }
     p.room.push_all(&names, if many == 0 then "" else ", ")
     p.room.push_all(&names, unit.path)
-    many = sat(many + 1)
+    many = (many + 1)
   }
   if many == 0 { return }
-  p.room.push_all(&p.messages, "puckc: nothing is tried of what names a module with a mistake, which leaves out ")
-  p.room.push_number(&p.messages, many)
-  p.room.push_all(&p.messages, if many == 1 then " module: " else " modules: ")
-  p.room.push_all(&p.messages, names.used())
-  p.room.push(&p.messages, '\n')
+  p.room.push_all(&p.notes, "puckc: nothing is tried of what names a module with a mistake, which leaves out ")
+  p.room.push_number(&p.notes, many)
+  p.room.push_all(&p.notes, if many == 1 then " module: " else " modules: ")
+  p.room.push_all(&p.notes, names.used())
+  p.room.push(&p.notes, '\n')
 }
 
 /// Whether nothing is wrong in the unit [k] nor in what it names, behind [read].
@@ -1361,10 +1717,75 @@ export positional fn complain(p: &Program, at: [u8], what: [u8]) {
   p.wrong = sat(p.wrong + 1)
 }
 
-/// Gives back the bodies of all modules, for who has made all steps that it asks for ([Reading.bare]).
-export positional fn bare(p: &Program) {
+/// Gives back what of the front of the program nobody asks once all its steps are made: the bodies of all modules
+/// ([Reading.bare]), what the threads that read them worked in, and without [keeps_sources] the files with their texts,
+/// tokens and trees, all of each module but what [Reading.heads_only] keeps, and what else the threads kept.
+///
+/// What stays is what the back asks on the way to a program: the table of types, those rows of each module
+/// ([Program.shown]), the name, path and secrets of each unit ([Program.units]) and the messages. Without its sources a
+/// unit has no tree: [place_of], [failed] and [tree_of] must not be asked of it, and no message of [Program.told] can
+/// be shown again.
+export positional fn bare(p: &Program, keeps_sources: bool) {
   for k in 0..p.units.count {
-    if let to = &read_of(&p, k)[0] { Reading.bare(&to) }
+    if let to = &read_of(&p, k)[0] {
+      Reading.bare(&to)
+      if not keeps_sources and Reading.heads_only(&to, &p.room) { moves_module(&p, k) }
+    }
+    if keeps_sources { continue }
+    // These showed what was kept of the module and by its thread.
+    if let unit = &p.units.used()[k] {
+      unit.stamp = ""
+      unit.whole = ""
+      unit.told = []
+    }
+  }
+  for n in 0..length(p.readers) {
+    let one = &p.readers[n] else { break }
+    if not one.is_open { continue }
+    one.work.close()
+    // What it learned of views is in [Program.lies] too, and the rest was for reading modules and their tests.
+    if not keeps_sources { one.kept.close() }
+  }
+  if not keeps_sources { drop_files(&p) }
+}
+
+// Moves the module of the unit [k], of which only some rows are left, into memory of the program, and gives back what it
+// was read into. Without memory for it all stays.
+positional fn moves_module(p: &Program, k: u32) {
+  let unit = p.units.get(k) else { return }
+  if unit.read == 0 { return }
+  let words: &[u64] = p.room.zeros(size(Modules.Module) / 8 + 1)
+  if length(words) == 0 { return }
+  let made = view_from_pointer(&[Modules.Module], address(words), 1)
+  let to = &view_from_pointer(&[Reading.Read], ptr(unit.read), 1)[0]
+  let there = &made[0]
+  there = to.writer.s.m
+  if let shown = &p.shown.used()[k] { shown.module = made }
+  drop_read(unit.read)
+  if let own = &p.units.used()[k] { own.read = 0 }
+}
+
+// Gives back all of the reading at [at], and the arena that it lies in. Nothing for 0.
+positional fn drop_read(at: u64) {
+  if at == 0 { return }
+  let to = &view_from_pointer(&[Reading.Read], ptr(at), 1)[0]
+  Reading.close(&to)
+  view_from_pointer(&[Arenas.Arena], ptr(wrap(at - read_at)), 1)[0].close()
+}
+
+// Closes the files of the units, which have none behind this.
+positional fn drop_files(p: &Program) {
+  // Modules of one file share it, and they stand one behind the other.
+  var last: u64 = 0
+  for k in 0..p.units.count {
+    let unit = &p.units.used()[k] else { break }
+    let at = unit.file
+    if at != last and at != 0 {
+      let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
+      file.arena.close()
+    }
+    last = at
+    unit.file = 0
   }
 }
 
@@ -1379,16 +1800,8 @@ export positional fn close(p: &Program) {
   }
   for k in 0..p.units.count {
     let one = p.units.get(k) else { continue }
-    if one.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
+    drop_read(one.read)
   }
-  // Modules of one file share it, and they stand one behind the other.
-  var last: u64 = 0
-  for one in p.units.used() {
-    if one.file != last and one.file != 0 {
-      let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
-      file.arena.close()
-    }
-    last = one.file
-  }
+  drop_files(&p)
   p.kept.close()
 }

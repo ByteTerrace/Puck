@@ -11,6 +11,7 @@ import Bounds
 import Core
 import Edges
 import Intervals
+import Lists
 import Meetings
 import Proof
 import Recurrences
@@ -19,8 +20,10 @@ import Results
 
 const nowhere: u32 = Core.nowhere
 
-// How deep conditions stand in each other, two calls for each `and` of a long row of them.
-const most_joined: u32 = 512
+// How deep conditions stand in each other, two calls for each `and` of a long row of them. It bounds the stack that
+// following a condition takes. Why it is 512 and no other number is not recorded. A search that stops here says so in
+// `Proof.Knowledge.is_cut_off`.
+export const most_joined: u32 = 512
 
 // So many sums are asked for each fact more whether a comparison cannot be as a way has it. Each side of each branch asks
 // that, and hardly any is refused by more than one fact.
@@ -32,6 +35,11 @@ const asked_for_order: u32 = 60
 export positional fn holds(k: &Proof.Knowledge, v: u32, is_so: bool) { known_as(&k, v, is_so) else { return } }
 
 // What is said deeper in the condition than is looked is not learned: less is known then, and nothing that is not so.
+// The walk notes that, so that a refusal of this function says that more may be true than was found.
+//
+// What is the same number as [v] can have been made of it: where `a` is known to be so, `v = a and a` is `a`, and the
+// way that made `v` asks for `a`. So what was made a value is not followed again while it is followed, as that would
+// learn nothing more and ask twice at each level.
 positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_joined bound greatest(u32) {
   if v == nowhere or k.r.is_idle { return }
   k.r.narrow(v, Bounds.exactly(if is_so then 1 else 0))
@@ -39,24 +47,22 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
   if k.r.is_idle { return }
   let own = k.body.value(k.r.root(v))
   let value = if k.r.root(v) < length(k.body.values) then own else k.body.value(v)
-  if value.is != .result { return }
+  if value.is != .result or any(for had in k.following.used() { had == value.of }) { return }
+  k.room.push(&k.following, value.of)
   let step = k.body.step(value.of)
   let a = k.body.read(step, 0)
   let b = k.body.read(step, 1)
   match step.op {
-    complement { known_as(&k, a, not is_so) else { } }
+    complement { known_as(&k, a, not is_so) else { k.is_cut_off = true } }
     bits_and, bits_or {
       // Both hold, or neither does. Of one that is not so the other says it once the first is known.
       if (step.op == .bits_and) == is_so {
-        known_as(&k, a, is_so) else { }
-        known_as(&k, b, is_so) else { }
-        return
-      }
-      let other = Bounds.exactly(if is_so then 0 else 1)
-      if k.r.range(a) == other {
-        known_as(&k, b, is_so) else { }
-      } else if k.r.range(b) == other {
-        known_as(&k, a, is_so) else { }
+        known_as(&k, a, is_so) else { k.is_cut_off = true }
+        known_as(&k, b, is_so) else { k.is_cut_off = true }
+      } else if k.r.range(a) == Bounds.exactly(if is_so then 0 else 1) {
+        known_as(&k, b, is_so) else { k.is_cut_off = true }
+      } else if k.r.range(b) == Bounds.exactly(if is_so then 0 else 1) {
+        known_as(&k, a, is_so) else { k.is_cut_off = true }
       }
     }
     equal, unequal, less, at_most, greater, at_least {
@@ -65,34 +71,34 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
         // Two truth values.
         let one = k.r.range(a)
         let other = k.r.range(b)
-        if other.is_one() { known_as(&k, a, (other.low.near() == 1) == (op == .equal)) else { } }
-        if one.is_one() { known_as(&k, b, (one.low.near() == 1) == (op == .equal)) else { } }
-        return
+        if other.is_one() { known_as(&k, a, (other.low.near() == 1) == (op == .equal)) else { k.is_cut_off = true } }
+        if one.is_one() { known_as(&k, b, (one.low.near() == 1) == (op == .equal)) else { k.is_cut_off = true } }
+      } else {
+        relates(&k, op, a, b)
+        Meetings.took(&k, a)
+        Meetings.took(&k, b)
       }
-      relates(&k, op, a, b)
-      Meetings.took(&k, a)
-      Meetings.took(&k, b)
     }
     every, some {
-      if (step.op == .every) != is_so { return }
       let lanes = k.body.value(a)
       let inner = if lanes.is == .result then k.body.step(lanes.of) else Core.Step()
-      if not inner.op.is_comparison() { return }
-      each_lane(&k, if is_so then inner.op else inner.op.opposite(), k.body.read(inner, 0), k.body.read(inner, 1))
+      if (step.op == .every) == is_so and inner.op.is_comparison() {
+        each_lane(&k, if is_so then inner.op else inner.op.opposite(), k.body.read(inner, 0), k.body.read(inner, 1))
+      }
     }
     select {
       // One of the two is known to be what this is not, so it is the other.
       let not_so = Bounds.exactly(if is_so then 0 else 1)
       let c = k.body.read(step, 2)
       if k.r.range(b) == not_so {
-        known_as(&k, a, false) else { }
-        known_as(&k, c, is_so) else { }
+        known_as(&k, a, false) else { k.is_cut_off = true }
+        known_as(&k, c, is_so) else { k.is_cut_off = true }
       } else if k.r.range(c) == not_so {
-        known_as(&k, a, true) else { }
-        known_as(&k, b, is_so) else { }
+        known_as(&k, a, true) else { k.is_cut_off = true }
+        known_as(&k, b, is_so) else { k.is_cut_off = true }
       }
     }
-    branch { from_ways(&k, value, step, is_so) else { } }
+    branch { from_ways(&k, value, step, is_so) else { k.is_cut_off = true } }
     turns_left {
       // The turn that finds none left is the one behind the last.
       let turn = Proof.turn_of(&k, step.number)
@@ -101,6 +107,7 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
     }
     else { }
   }
+  let _ = Lists.pop(from = &k.following)
 }
 
 // Learns that [a] is at most [b], or [gap] steps less, where these are so fine that both count whole ones.
@@ -166,7 +173,7 @@ positional fn relates(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
   Recurrences.first_turn(&k)
   quotients(&k, a, b)
   k.r.free_stops()
-  asks_again(&k)
+  asks_again(&k) else { k.is_cut_off = true }
 }
 
 // Knows how small a quotient is whose divisor the comparison of [a] and [b] speaks of: that can be greater now than it
@@ -191,8 +198,9 @@ positional fn quotients(k: &Proof.Knowledge, a: u32, b: u32) {
   }
 }
 
-// How many choices are asked again, the last ones.
-const most_open: u32 = 8
+/// How many choices are asked again, the last ones. A choice: why it is 8 is not recorded. Where more are known
+/// `Proof.Knowledge.is_passed` says so.
+export const most_open: u32 = 8
 
 // Asks again which way gave each choice that is known, since a comparison just said more:
 //
@@ -202,10 +210,16 @@ positional fn asks_again(k: &Proof.Knowledge) depth most_joined bound greatest(u
   if k.is_asking or k.r.is_idle { return }
   k.is_asking = true
   let count = k.open_choices.count
+  k.is_passed = k.is_passed or count > most_open
   for nth in 0..min(count, most_open) {
     let v = k.open_choices.get(i64(count) - 1 - nth) else { break }
     let range = k.r.range(v)
-    if range.is_one() { known_as(&k, v, range.low.near() == 1) else { break } }
+    if range.is_one() {
+      known_as(&k, v, range.low.near() == 1) else {
+        k.is_cut_off = true
+        break
+      }
+    }
   }
   k.is_asking = false
 }
@@ -341,7 +355,7 @@ positional fn from_ways(
   while region != 0 bound greatest(u32) {
     let one = k.body.regions[region] else { return }
     // Only the last step of a region leaves it here, as a choice of values has it.
-    let last = k.body.step(sat(max(one.end, 1) - 1))
+    let last = k.body.step((max(one.end, 1) - 1))
     if last.op != .leave or last.to != value.of { return }
     for at in one.first..max(one.first, max(one.end, 1) - 1) {
       let other = k.body.step(at)
@@ -365,8 +379,8 @@ positional fn from_ways(
     k.r.is_idle = true
     return
   }
-  known_as(&k, k.body.read(own, 0), way == 0) else { }
-  known_as(&k, given, is_so) else { }
+  known_as(&k, k.body.read(own, 0), way == 0) else { k.is_cut_off = true }
+  known_as(&k, given, is_so) else { k.is_cut_off = true }
 }
 
 // Notes that it is open which way gave the choice [value].

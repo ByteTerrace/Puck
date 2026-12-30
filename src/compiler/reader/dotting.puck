@@ -10,9 +10,11 @@ import Operating
 import Operators
 import People
 import Designating
+import Ids
 import Scripting
 import Settling
 import Stirring
+import Subjects
 import Types
 import Typing
 import Waiting
@@ -82,17 +84,19 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     )
     return c.broken()
   }
+  if is.marks & (.id | .names) != .none and (found.is == .place or found.is == .value) {
+    return of_id(&c, node, found, name)
+  }
   if is.form == .record and (found.is == .place or found.is == .value) {
     let run = c.s.run(name)
     let parts = c.s.parts(found.type)
     let nth = first_position(for one in parts where one.name == run) else { return no_member(&c, node, found) }
     let type = parts[nth].type
     if found.is == .value { return Settling.member_of_copy(&c, found.value, d.part(found.value, nth, type), type) }
-    let at = d.pure(
-      Core.Step(op = .member, type = d.place_type(type, found.writes), number = nth),
-      stack([found.value]),
-    )
-    return Settling.place(&c, at, type, found.writes)
+    // Only a raw module may change what a `Memory.Source` promises.
+    let writes = found.writes and (c.s.m.is_raw or not Naming.is_source_type(&c, found.type))
+    let at = d.pure(Core.Step(op = .member, type = d.place_type(type, writes), number = nth), stack([found.value]))
+    return Settling.place(&c, at, type, writes)
   }
   if is.form == .plain and is.lanes > 1 {
     let nth: u32 = if name == "x" then 0
@@ -126,6 +130,21 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     return c.broken()
   }
   return no_member(&c, node, found)
+}
+
+// `v.number` of an id, which every module reads and none writes. No id has another member.
+positional fn of_id(c: &Writing.Writer, node: u32, found: Writing.Found, name: [u8]) -> Writing.Found {
+  let is = c.s.row(found.type).is
+  if is.marks & .names != .none {
+    Ids.no_parts(&c, node, found.type)
+    return c.broken()
+  }
+  if name != "number" { return no_member(&c, node, found) }
+  let own = Settling.load(&c, found, c.s.first(node))
+  if own.is != .value { return c.broken() }
+  if is.form == .open { return Ids.open_number(&c, own.type, own.value) }
+  let type = (c.s.parts(own.type)[0] else Types.Part()).type
+  return Settling.member_of_copy(&c, own.value, c.draft.part(own.value, 0, type), type)
 }
 
 /// Whether the state of the type [type], of another module, is one that this does not show.
@@ -207,6 +226,20 @@ export positional fn end_nobody(c: &Writing.Writer, at: u32) {
   let _ = d.close(at, [])
 }
 
+// The place that an assignment writes, if [node] is that or what it lies in.
+positional fn written_to(s: &Subjects.Subject, node: u32) -> u32? {
+  var at = node
+  while true bound greatest(u32) {
+    let parent = s.tree.parent(at)
+    if s.first(parent) != at { return none }
+    let kind = s.kind(parent)
+    if kind == .Assign or (kind == .Binary and s.tree.adds(s.tree.parent(parent))) { return at }
+    if kind != .Select and kind != .Element and kind != .Part and kind != .Group { return none }
+    at = parent
+  }
+  return none
+}
+
 /// The state before, which `migrate` reads as `old`.
 export positional fn earlier(c: &Writing.Writer, node: u32) -> Writing.Found {
   let role = (c.s.m.functions.get(c.function) else Modules.Function()).role
@@ -214,8 +247,12 @@ export positional fn earlier(c: &Writing.Writer, node: u32) -> Writing.Found {
     Naming.unknown_name(&c, c.s.first(node), "old")
     return c.broken()
   }
-  // Without the state before nobody knows its fields, and nothing is told of them.
-  if c.older == 0 { return c.broken() }
+  // Without the state before nobody knows its fields, and nothing is told of them but that they are not written.
+  if c.older == 0 {
+    c.s.lacks_before = true
+    if let to = written_to(&c.s, node) { Naming.cannot_write(&c, to, Writing.Found(is = .place)) }
+    return c.broken()
+  }
   let d = &c.draft
   let there = d.pure(Core.Step(op = .state, type = d.place_type(c.older, false), number = 1), [])
   return member(&c, Settling.place(&c, there, c.older, false), node)
@@ -249,10 +286,10 @@ positional fn is_behind(c: &Writing.Writer, node: u32) -> bool {
 }
 
 // What a type has by the name behind the dot.
-positional fn of_type(c: &Writing.Writer, node: u32, what: Modules.Meaning) -> Behind {
+positional fn of_type(c: &Writing.Writer, node: u32, what: Modules.Meaning, want: u32) -> Behind {
   let type = if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
   let is = c.s.row(type).is
-  if is.form == .choice { return Behind(made = Constructing.begins_variant(&c, node, nowhere, type).made) }
+  if is.form == .choice { return Behind(made = Constructing.begins_variant(&c, node, nowhere, type, want).made) }
   if type == c.s.desk.unknown { return Behind(made = c.broken()) }
   c.s.tell(.N008, c.s.first(node), "`{a}` names a type where a value is needed\nplaceholder: 0", c.s.word(node, 0), "")
   return Behind(made = c.broken())
@@ -268,7 +305,10 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
     if what.means == .type or what.means == .kind {
       let is = c.s.row(want).is
       // Only where the type was there before this word is read: elsewhere it can be the word that gives it.
-      if what.means == .type and is_behind(&c, node) and is.form == .choice and is.marks & .optional == .none
+      if what.means == .type
+          and is_behind(&c, node)
+          and is.form == .choice
+          and is.marks & .optional == .none
           and (c.s.m.declared.get(what.at) else Modules.Declared()).type == want {
         c.s.tell(
           .T037,
@@ -278,7 +318,7 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
           "",
         )
       }
-      return of_type(&c, node, what)
+      return of_type(&c, node, what, want)
     }
     // A stage's `screen_size` is a value that nobody declares.
     let is_screen = c.shades and word == "screen_size"
@@ -297,7 +337,7 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
     if there.means == .type {
       let m = &c.s.home_of(there.home)[0] else { return Behind(made = c.broken()) }
       let type = (m.declared.get(there.at) else Modules.Declared()).type
-      return Behind(made = Constructing.begins_variant(&c, node, nowhere, type).made)
+      return Behind(made = Constructing.begins_variant(&c, node, nowhere, type, want).made)
     }
   }
   let last = c.s.tree.tokens.text(Settling.last_token(&c, node))
@@ -313,7 +353,9 @@ export positional fn behind(c: &Writing.Writer, node: u32, found: Writing.Found)
   if found.is == .broken { return found }
   if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
   return member(
-    &c, Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node
+    &c,
+    Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found),
+    node,
   )
 }
 

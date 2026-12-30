@@ -106,6 +106,7 @@ export const why_stops: [[u8]; Stop] = [
 ]
 
 export struct Work {
+  only_judges: bool             /// Whether it only says if the code is right, and no function is put into the module.
   shapes: Lists.List(Shape)
   functions: Lists.List(Function)  // Those of others come first.
   others: u32
@@ -120,7 +121,8 @@ export struct Work {
   first_twin: u32
   need: u32            // The bytes of its constants and cells, and those of its stack.
   stack: u32
-  memory: u32          // The symbol of the constants.
+  starts: [u32]        // Where in the constants each table and each cell begins, in order,
+  tables: [u32]        // and its symbol.
   stops: [u32; length(why_stops)]  // The symbols of what is said where the code stops, by [Stop].
   refusal: [u8]
   at: u32              // The function that is read, and the byte of its code.
@@ -163,6 +165,7 @@ const truth: Pir.Type = Pir.single(kind = .bool)
 const half: Pir.Type = Pir.single(kind = .u32)
 export const long: Pir.Type = Pir.single(kind = .u64)
 export const address: Pir.Type = Pir.single(kind = .ptr)
+export const byte: Pir.Type = Pir.single(kind = .u8)
 
 // ---- Steps
 
@@ -903,6 +906,32 @@ positional fn call_shape(w: &Work, c: &Edited.Code, shape: Shape, row: Pir.Step,
   if w.live { let _ = c.append(row, operands.used(), gives.used(), w.here) }
 }
 
+// How far behind the beginning of the constants the address lies that the code is about to take. Only what the
+// checksum looks up lies at the beginning itself, and is asked for without a number.
+positional fn taken_place(w: &Work, b: &Readers.Reader) -> u64 {
+  let ahead = stack(Readers.Reader)
+  ahead = b
+  let nth = stack(WebRules.Next)
+  let sum = stack(WebRules.Next)
+  WebRules.next(&ahead, &nth)
+  if nth.op != .i64_const { return 0 }
+  WebRules.next(&ahead, &sum)
+  if sum.op != .i64_add { return 0 }
+  b = ahead
+  return nth.number
+}
+
+// The symbol of the table or cell that begins at the byte [at] of the constants, or [nowhere].
+positional fn table_at(w: &Work, at: u64) -> u32 {
+  var from: u64 = 0
+  var end: u64 = length(w.starts)
+  while from < end bound 64 {
+    let middle = from + (end - from) / 2
+    if (w.starts[middle] else nowhere) < at { from = middle + 1 } else { end = middle }
+  }
+  return if from < length(w.starts) and w.starts[from] == at then (w.tables[from] else nowhere) else nowhere
+}
+
 // The address of a function by its place in the table, and that of the constants, come from globals of the page.
 positional fn global(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules.Next) {
   if n.op == .global_set {
@@ -914,7 +943,7 @@ positional fn global(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules
     w.push(&c, 'l', w.local(w.locals.count))
     return
   }
-  var symbol = w.memory
+  var symbol = nowhere
   if n.number == WebBytes.global_first {
     let nth = stack(WebRules.Next)
     let sum = stack(WebRules.Next)
@@ -927,6 +956,8 @@ positional fn global(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules
     w.named = at
   } else {
     w.must(n.number == WebBytes.global_base, "a read targets an unknown global")
+    symbol = w.table_at(w.taken_place(&b))
+    w.must(symbol != nowhere, "an address leads to no constant and no cell")
   }
   let at = w.put_row(&c, Pir.Step(op = .address, symbol = symbol), [], address)
   w.push(&c, 'l', w.put(&c, .convert, stack([at]), long))
@@ -1359,7 +1390,7 @@ positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
         stamps[one] = stamp else { continue }
         room.push(&w.list, one)
         let _ = own.set(index = last, item = one)
-        last = sat(last + 1)
+        last = (last + 1)
       }
       own.truncate(last)
       let _ = w.writes.set(index = nth, item = Spans.between(at = at, end = w.list.count))
@@ -1469,7 +1500,7 @@ export positional fn read_function(
     w.close_guards(&c, frame)
   }
   w.must(WebBytes.is_whole(&b), "extra code follows the end of a function")
-  if w.refusal != "" { return }
+  if w.refusal != "" or w.only_judges { return }
   if f.stacks {
     // A page has one stack for all, so whoever moves its end puts it back.
     w.live = true

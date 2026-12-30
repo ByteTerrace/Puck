@@ -27,7 +27,7 @@ fn sixteen(all: [u16]) -> u32 where length(all) >= 16 {
 }
 
 /// It calls itself, and hands on what its own `where` says.
-export fn down(all: [u16], n: u32 in 0..=5) -> u32 depth 6 where length(all) >= 16 {
+export fn down(all: [u16], n: u32 in 0..=5) -> u32 bound 6 where length(all) >= 16 {
   return if n == 0 then sixteen(all = all) else down(all = all, n = n - 1)
 }
 

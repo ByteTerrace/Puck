@@ -57,8 +57,19 @@ intermediate with a typed `let` so it rounds before the surrounding expression.
 
 - A divisor made of constants stays constant through `raw` and conversions.
   A `let` divisor is variable even when initialized with a literal.
-  A variable divisor rounds first and must remain nonzero. The numerator
-  stays exact until the quotient rounds.
+- A quotient by a variable is RNE of the exact dividend by the exact divisor, rounded once. Neither side rounds in
+  front of it: `a / (b * c)` divides by all of `b * c`, also where that is less than half a step. A name rounds, so
+  after `let by: fixed64 = b * c` it is the stored `by` that divides.
+- A divisor that is a `max`, a `min`, a `clamp` or an `if` of stored numbers and constants can count finer steps than
+  its type, as `max(a, 0.0001)` does, since no step is a ten-thousandth. It is still one of its parts, and the quotient
+  is that by the part which the divisor takes: a stored number is divided by in one word, and a constant is a factor,
+  exactly. The number is the same as that of the division by the whole divisor, and what is asked of the divisor is
+  asked of the whole. This goes four choices deep, a `clamp` being two, and takes fixed-point numbers of one lane. A
+  product in a part, a part of another type, and a way of an `if` that does more than read and calculate leave the
+  divisor whole.
+- A variable divisor must be nonzero. A formula is zero only where its exact value is, and a product only where a factor
+  is: factors that are proved nonzero prove it. An [`else`](lang.md#failure) answers where one divisor is zero, a
+  formula or not. The lanes of a divisor with several are proved.
 - Conversions, `floor`, `round` and `sqrt` take exact inputs. Their
   results, like those of `wrap` and `raw`, end the formula. For a root
   between steps q and q+1 compare the input in squared steps with
@@ -99,8 +110,15 @@ The codes below are those of the checker, for source. Where a step has no result
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
 
 On x86, `div` and `idiv` trap if the quotient exceeds the destination range.
-A `fixed64` quotient needs no test for that where the ranges put the dividend
-within ±(2^31 − 1 step) and the divisor above zero. State them where they are true.
+A `fixed64` quotient is a division of one word where the ranges put the size of the dividend
+below 2^32, and needs no test for the trap where they put it below 2^47 times the least size of
+the divisor. A `sqrt` of a number below 2^18 is a root in floating point and nothing else. Any other asks as it runs
+where nothing is known, and takes no division for one below 2^31.
+A divisor that is a formula counts finer steps than its type and can be long, as a product of two words with up to 127
+bits. A quotient whose dividend or divisor, in the steps of the division, may need more than 128 bits asks as it runs
+whether each of the two is one word, and is worked out in 256 bits only if one is not. Where one of the two counts
+steps of which 2^63 or more are 1, as a product of four `fixed64`, nothing asks and it is worked out in 256 bits.
+State ranges where they are true.
 Apply operations and conversions lane by lane. See [vector comparisons](lang.md#built-ins).
 
 ### Conversions
@@ -155,14 +173,14 @@ The table describes individual operations. See [wide lowering](pir.md#35-integer
 
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 `[MIN, MAX]` (`R001`). `wrap` reduces modulo 2^w and `sat` saturates to
-`[MIN, MAX]`. At the signed minimum, `sat(-x)` and `sat(abs(x))` give
-`MAX` and wrapping gives `MIN`. Source `<<` keeps the low bits. PIR writes
+`[MIN, MAX]`. At the signed minimum, `sat(-x)`, `sat(abs(x))` and `sat(x / -1)` give
+`MAX`, and `wrap(-x)` and `wrap(abs(x))` give `MIN`. Source `<<` keeps the low bits. PIR writes
 it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 
 | Operation | Result |
 |---|---|
 | `neg a`, `abs a` | exact `-a` and `abs(a)` on signed integers, proved in range (`R001` on `MIN`) |
-| `div a b`, `rem a b` | Quotient toward zero and `a - div(a, b) × b`. Reject zero divisors (`R002`) and signed `MIN / -1` (`R003`). See [GPU remainder](pir.md#6-lowering-to-spir-v). |
+| `div a b`, `rem a b` | Quotient toward zero and `a - div(a, b) × b`. Reject zero divisors (`R002`) and signed `MIN / -1` (`R003`) outside of `sat`. See [GPU remainder](pir.md#6-lowering-to-spir-v). |
 | `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)`. The compiler proves `lo ≤ hi` (`R006`). |
 | `and or xor not` | bitwise (or logical on `bool`) |
 | `shl.wrap a n`, `shr a n` | Keep the low `w` bits after a left shift. Right shifts extend the sign for signed integers and fill with zeros otherwise. Prove `0 ≤ n < w` (`R004`). |
@@ -177,6 +195,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `hash a … s` | Pack lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From `h = s` (zero by default), apply [`h = MulCrc.fold_word(word, h)`](../src/std/hashing/mul_crc.puck) per word, including one zero word for empty input. Tables read only the high 32 bits. |
 | `rank a` | A `u64` in the order of the type of `a`. Unsigned integers keep their value, `bool` gives 0 or 1, and an enum its number. A type with a sign, also `fixed64` and `unit64`, has the sign bit of its bits turned, and a `fixed32` is widened to `fixed64` before that. So the least signed integer and the least `unit64` give 0, the least `fixed64` gives 1 and the least `fixed32` 2^63 − 2^31 + 1. |
 | `bits.deposit a m`, `bits.extract a m` | For matching `u32` or `u64`, deposit sends bit `k` to the `k`th lowest set bit of `m`. Extract reverses the mapping. Other bits are zero. |
+| `bits.matrix x m` (`bit_matrix(x, m)`) | For `u64` (and `u64x4`/`u64x8` in PIR), multiplies each byte of `x` by the 8×8 GF(2) bit-matrix in `m`: bit `i` (`0..8`) of output byte `b` is the parity of `(m >> (8 * (7 - i))) & 0xFF` ANDed with byte `b` of `x` (matching `VGF2P8AFFINEQB` with immediate 0). |
 | `add.carry a b c`, `sub.borrow a b c`, `mul.carry a b` | Return the low bits of `a + b + c`, `a − b − c` or `a × b` for two `u32`, `i32`, `u64` or `i64` of one type, and whether the exact result falls outside that type. Carry and borrow are `bool` in both directions. |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
 | narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `R001`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |

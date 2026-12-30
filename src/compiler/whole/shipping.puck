@@ -5,15 +5,22 @@
 ///                [--product <text>] [--company <text>] [--description <text>] [--version <text>]
 ///                [--version-text <text>]
 ///
-/// What is made is not kept for the next time.
+/// The program and the code of its functions are kept in the shared cache folder, or in `cache` beside what is written
+/// ([Packs]): the same sources give the same program again without being read further. With `--cache-report` a line
+/// says of each part of the compiler that the program has which modules its digest is of, and lines for why each is
+/// one.
 raw module Shipping
+import CommandLines
 import Assembling
 import Checkouts
 import CommandLine
 import Commands
+import Crews
 import Examining
+import LineBooks
 import Lists
 import Making
+import Packs
 import Paths
 import Rooting
 import Shell
@@ -23,9 +30,6 @@ import Targets
 // The exit codes of the command: no program was made, and it was called otherwise than it takes.
 const wrong: u32 = 1
 const misused: u32 = 2
-
-// So many words a command line has at most.
-const most_words: u64 = 4096
 
 // What the words of the command ask.
 struct Asked {
@@ -38,12 +42,13 @@ struct Asked {
 }
 
 /// Does `puckc link` with the words behind its name. Returns the exit code.
-export positional fn link(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn link(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
-  let code = linked(&m, &h, words)
+  h.program.lines_known = LineBooks.of(&m)
+  let code = linked(&m, &h, &typed)
   Making.close(&h)
   return code
 }
@@ -53,52 +58,26 @@ positional fn misuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return misused
 }
 
-positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) -> u32 {
+positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Parsed) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
+  Checkouts.put_operands(&m, &typed, 0, &paths)
   let asked = stack(Asked(platform = "", out = ""))
-  var at: u64 = 0
-  while at < length(words) bound most_words {
-    let word = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if (word[0..2] else "") != "--" {
-      m.room.push(&paths, Shell.Path(text = word))
-      continue
-    }
-    if word == CommandLine.opt_reveals.word {
-      asked.reveals = true
-      continue
-    }
-    at = sat(at + 1)
-    if word == CommandLine.opt_platform.word {
-      asked.platform = next
-    } else if word == CommandLine.opt_root.word {
-      asked.root = next
-    } else if word == CommandLine.opt_out_file.word {
-      asked.out = next
-    } else if word == CommandLine.opt_isa.word {
-      asked.upper = next == "upper"
-    } else if word == CommandLine.opt_subsystem.word {
-      asked.window = next == "gui"
-    } else if word == CommandLine.opt_product.word {
-      h.who.product = next
-    } else if word == CommandLine.opt_company.word {
-      h.who.company = next
-    } else if word == CommandLine.opt_description.word {
-      h.who.description = next
-    } else if word == CommandLine.opt_version.word {
-      h.who.version = next
-    } else if word == CommandLine.opt_version_text.word {
-      h.who.text = next
-    } else {
-      return misuse("unknown `link` option `", word, "`")
-    }
-  }
+  asked.platform = CommandLines.value(&typed, CommandLine.opt_platform) else ""
+  asked.root = CommandLines.value(&typed, CommandLine.opt_root) else ""
+  asked.out = CommandLines.value(&typed, CommandLine.opt_out_file) else ""
+  asked.upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
+  asked.window = (CommandLines.value(&typed, CommandLine.opt_subsystem) else "") == "gui"
+  asked.reveals = CommandLines.given(&typed, CommandLine.opt_reveals)
+  h.who.product = CommandLines.value(&typed, CommandLine.opt_product) else h.who.product
+  h.who.company = CommandLines.value(&typed, CommandLine.opt_company) else h.who.company
+  h.who.description = CommandLines.value(&typed, CommandLine.opt_description) else h.who.description
+  h.who.version = CommandLines.value(&typed, CommandLine.opt_version) else h.who.version
+  h.who.text = CommandLines.value(&typed, CommandLine.opt_version_text) else h.who.text
   let system = Systems.named(asked.platform) else {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")
   }
   if asked.root != "" {
-    let files = Rooting.files(&m, asked.root, paths.used()) else { return wrong }
+    let files = Rooting.files(&m, asked.root, paths.used(), system) else { return wrong }
     paths.count = 0
     m.room.push_all(&paths, files)
   }
@@ -107,7 +86,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   }
   Checkouts.add_services(&m, system, &paths)
   let sources = stack(Lists.List(Assembling.Source))
-  if not Assembling.gather(&m, paths.used(), &sources) { return misused }
+  if not Assembling.gather_for(&m, system, paths.used(), &sources) { return misused }
   let files = stack(Lists.List(Shell.Path))
   for one in sources.used() {
     Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked)
@@ -117,16 +96,28 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   if out == "" { out = Checkouts.name_of_entry(&m, files.used(), Systems.suffix_of(system)) }
   if h.who.product != "" { h.who.file = Paths.name_of(out) }
   if h.who.text == "" { h.who.text = h.who.version }
-  let target: Targets.Which = if system == .web then .web else if asked.upper then .x64_wide else .x64
-  let order = stack(Making.Order(
-    target = target,
-    windows = system == .windows,
-    window = asked.window,
-    crew = Commands.deep_crew(&m),
-  ))
+  let order = order_of(system, asked, Commands.deep_crew(&m))
+  h.counts_rows = m.tells_memory
+  // The cache lies in the folder of what this writes, where no shared one is named.
+  let folder = if out == "" then "" else Paths.folder_of(m.whole(out))
+  let thing = stack(Lists.List([u8]))
+  let form: [u8] = if asked.upper then "upper" else ""
+  let subsystem: [u8] = if asked.window then "gui" else ""
+  for word in stack(["link", Systems.word_of(system), form, subsystem]) { m.room.push(&thing, word) }
+  for one in files.used() { m.room.push(&thing, m.shown(one.text)) }
+  Packs.open(&m, &h.cache, m.cache_in(folder), thing.used())
+  h.own.reports = m.reports_cache
   let is_made = Making.make(&h, order)
+  Packs.close(&m, &h.cache, "the program")
+  LineBooks.give(&m)
   Shell.say(h.program.messages.used())
-  if not is_made { return wrong }
+  Shell.warn(h.rows_counted.used())
+  Shell.warn(h.own.told.used())
+  if not is_made {
+    if h.lacks_entry { tell_worlds(&m, sources.used()) }
+    return m.cache_judged(wrong)
+  }
+  Shell.warn(h.warned)
   if asked.reveals {
     // Each call that makes a secret public, so that whoever answers for the program can read them all.
     let all = Making.reveals(&h)
@@ -135,5 +126,30 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
     Shell.say(all)
   }
   if out == "" { return misuse("specify an output file with `--out-file`", "", "") }
-  return Checkouts.put_program(&m, out, h.image)
+  return m.cache_judged(Checkouts.put_program(&m, out, h.image))
+}
+
+// Says which command makes something of [sources] where they declare a world or a node, which begins at no `entry`.
+positional fn tell_worlds(m: &Shell.Shell, sources: [Assembling.Source]) {
+  let names = stack(Lists.List(Assembling.Named))
+  if not Assembling.worlds_of(&m, sources, &names) or names.count == 0 { return }
+  Shell.warn(
+    "puckc: `link` makes a program from an `entry`, and was given a world or a node: `compose` makes its plan and `run` plays it\n",
+  )
+}
+
+// What [link] has made: a program as it ships, so its steps go through the passes.
+positional fn order_of(system: Systems.System, asked: Asked, crew: Crews.Crew) -> Making.Order {
+  let target: Targets.Which = if system == .web then .web else if asked.upper then .x64_wide else .x64
+  return Making.Order(
+    target = target,
+    windows = system == .windows,
+    polishes = true,
+    window = asked.window,
+    crew = crew,
+  )
+}
+
+example {
+  for system in stack([Systems.System.linux, .windows, .web]) { order_of(system, Asked(), Crews.Crew()).polishes }
 }

@@ -1,9 +1,4 @@
 // What room a difference leaves is known only of the two numbers that it is made of, and through a name.
-module Unnamed
-fn filled(has: u8 in 0..=2, more: u8 in 0..=4) -> u8 in 0..=2 {
-  // says R015 placeholder
-  return has + min(2 - has, more)
-}
 
 module Over
 fn filled(has: u8 in 0..=2, more: u8 in 0..=4) -> u8 in 0..=2 {

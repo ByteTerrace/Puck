@@ -1,5 +1,4 @@
-// edits mend it
 raw module Wrong
 const cave: [[u8; 2]; 1] = ["ab"]
-// says T001 placeholder
+// says T001
 state { map: [[u8; 3]; 1] = cave }

@@ -2,6 +2,7 @@
 /// read, and nothing else is known when the script goes on. `Bodies` reads the times, the conditions and the blocks,
 /// and does so between the halves here.
 module Pauses
+import Desks
 import Chances
 import Core
 import Draft
@@ -97,6 +98,9 @@ export positional fn time_over(c: &Writing.Writer, node: u32) -> u32 {
 //     for k in 0..c.untils.count { Pauses.leaves_until(&c, &rest, one, whether it is over) }
 //     Pauses.wakes(&c, &rest)
 //     Pauses.ends_wait(&c, &rest, the condition of a `wait until`)
+//
+// Each `for` that stands around is asked again, with [counts_again] or with [reads_again], before the `until`s that stand
+// in it.
 
 /// What stands between the halves of a `wait`.
 export struct Rest {
@@ -159,15 +163,21 @@ export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool
     }
     wrap(part += 1)
   }
-  // What names the struct is there each time.
+  drops(&c, kept.used())
+  Chances.rests(&c)
+  return true
+}
+
+// Has each variable that [kept] does not name stand for nothing: the script can have gone on since it got its value,
+// and the state did not keep it. What names the struct is there each time.
+positional fn drops(c: &Writing.Writer, kept: [u32]) {
+  let d = &c.draft
   for k in c.entry_names..max(c.entry_names, d.locals.count) {
     let local = d.locals.get(k) else { break }
-    let is_kept = any(for it in kept.used() { it == k or it == local.of })
+    let is_kept = any(for it in kept { it == k or it == local.of })
     if local.is_gone or local.stands != .value or local.atoms != 0 or is_kept or local.value == nowhere { continue }
     d.set(k, nowhere)
   }
-  Chances.rests(&c)
-  return true
 }
 
 /// Behind a `wait`: goes on behind the `until` [one] if that is over, as [asked] says, in the tick in which the script
@@ -350,7 +360,7 @@ positional fn passes(c: &Writing.Writer, node: u32) -> bool {
 // one.
 positional struct Ends { runs: bool again: bool }
 
-positional fn ends_at(c: &Writing.Writer, node: u32) -> Ends depth Writing.most_nested bound greatest(u32) {
+positional fn ends_at(c: &Writing.Writer, node: u32) -> Ends depth Desks.most_down bound greatest(u32) {
   let kind = c.s.kind(node)
   if kind == .Wait or kind == .Return or kind == .Break { return (false, false) }
   if kind == .Continue { return (false, true) }
@@ -400,6 +410,9 @@ export positional fn while_begins(c: &Writing.Writer, node: u32) -> Turnings.Whi
   if own.is_free { Scripting.needless(&c, second) }
   if not own.is_there and passes(&c, body) { Scripting.no_wait(&c, node, body) }
   if not passes(&c, body) or not own.is_there { own = Turnings.Limit(is_free = true, is_there = true) }
+  // A turn behind the first one can come behind a `wait`, and so can what stands behind the loop. So what no `wait` in
+  // it keeps is gone from here on: nothing reads it, and a way out of what stands around would hand it on.
+  drops(&c, Turnings.assigned(&c, node))
   let fails = c.fails
   let past = Turnings.begin_past(&c, own, node)
   c.fails = nowhere
@@ -414,8 +427,14 @@ export struct Waiter {
   type: u32 = 0             /// The type of what is counted.
   i: u32 = nowhere          /// The counter,
   end: u32 = nowhere        /// and where it ends, if that is kept.
-  until: u32 = nowhere
-  is_counted: bool = false  /// Whether it counts numbers.
+  said: u32 = nowhere       /// The end as the source says it, where that is a constant or nothing keeps it.
+  least: u32 = nowhere      /// What [Writing.Walk.least]
+  most: u32 = nowhere       /// and [Writing.Walk.most] say.
+  forgets: bool = false     /// Whether the checker can lose where the counter lies on the way to the end of a turn.
+  is_counted: bool = false  /// Whether it has a counter: a number, or a position in what has elements.
+  is_walk: bool = false     /// Whether it goes over elements,
+  over: Turnings.Range = Turnings.Range()  /// what it goes over as it was asked last,
+  count: u32 = nowhere      /// and how many elements that has.
   is_reached: bool = false  /// Whether the end that the source says is the last number.
   at: u32 = nowhere
   turn: u32 = nowhere
@@ -424,8 +443,10 @@ export struct Waiter {
 }
 
 /// Begins the `for` [node] over [over] in which the script waits, with the limit [own]. What it counts and where that
-/// ends are variables that the state keeps. The body is read behind this. A loop over a population cannot wait, which
-/// is told, and returns false.
+/// ends are variables that the state keeps. A loop over elements keeps its position alone: it can wait where what it
+/// goes over is there again behind a `wait` ([is_there_again]), and is asked for again with [asks_again] in each turn.
+/// What another goes over cannot be kept. That is told, and returns false. [opens_each] stands behind this, and the
+/// body behind that.
 export positional fn begins_each(
   c: &Writing.Writer,
   state: &Waiter,
@@ -438,34 +459,39 @@ export positional fn begins_each(
     Scripting.no_place(&c, node)
     return false
   }
+  if over.is_right and over.over != .numbers and not is_there_again(&c, parts.from) {
+    Scripting.no_elements(&c, node, holds_call(&c, parts.from))
+    return false
+  }
   let d = &c.draft
   let own_script = c.s.m.scripts.get(c.script) else Modules.Script()
   state.node = node
   state.names = d.locals.count
   let type = if over.is_right then over.type else c.s.plain(.u32)
   state.type = type
-  state.is_counted = over.is_right and over.over == .numbers
+  state.is_counted = over.is_right
+  state.is_walk = over.is_right and over.over != .numbers
+  state.over = over
   let first = if over.is_right then over.from else d.number(type, 0)
-  state.i = Designating.declare(
-    &c,
-    Draft.Local(
-      node = node,
-      type = if state.is_counted then type else c.s.desk.unknown,
-      stands = if state.is_counted then .value else .nothing,
-      value = first,
-      counts = true,
-    ),
-    parts.names,
+  let counter = Draft.Local(
+    name = Waiting.counter_of(&c, node),
+    node = node,
+    type = if state.is_counted then type else c.s.desk.unknown,
+    stands = if state.is_counted then .value else .nothing,
+    value = first,
+    counts = true,
   )
+  // The state keeps the counter also where the source does not name it, and a position has no name in the source.
+  state.i = if state.is_walk or c.s.word(node, 1) == "_" then d.declare(counter)
+      else Designating.declare(&c, counter, parts.names)
   if not over.is_right and not d.is_dead { c.s.missed(node) }
-  state.until = if over.is_right then over.until else d.unknown_value(type)
-  // The end that the source says is the last number where the loop reaches it.
   state.is_reached = parts.is_inclusive
-  let said_end = if state.is_reached then d.subtract(state.until, d.number(type, 1), type) else state.until
+  let said_end = if over.is_right then over.until else d.unknown_value(type)
   let is_kept = any(for one in (own_script.scope.view(c.scopes.used()) else []) {
     one.node == node and one.sort == .end
   })
-  state.end = if not is_kept then nowhere
+  state.said = said_end
+  let kept_end = if not is_kept then nowhere
       else d.declare(Draft.Local(
         name = Waiting.end_of(&c, node),
         node = node,
@@ -474,53 +500,212 @@ export positional fn begins_each(
         value = said_end,
         changes = true,
       ))
+  // An end that is a constant of the source is read there, so an edit of it holds behind a `wait` too.
+  let is_constant = d.constant(said_end) != none
+  state.end = if is_constant then nowhere else kept_end
+  if over.is_right and over.over == .numbers { bounds(&c, &state, over, is_constant) }
   let changed = stack(Lists.List(u32))
   d.room.push_all(&changed, Turnings.assigned(&c, node))
-  if over.over == .numbers { Turnings.noted(&c, &changed, state.i) }
-  if state.end != nowhere { Turnings.noted(&c, &changed, state.end) }
+  if state.is_counted { Turnings.noted(&c, &changed, state.i) }
+  if kept_end != nowhere { Turnings.noted(&c, &changed, kept_end) }
+  // As for a `while` ([while_begins]).
+  drops(&c, changed.used())
+  // It does behind a construct that more than one way leaves with a counter that was made inside it: the turn of a
+  // `continue`, and an `until`.
+  state.forgets = any(for at in parts.body..max(parts.body, c.s.tree.node(parts.body).next) {
+    c.s.kind(at) == .Continue or c.s.kind(at) == .Until
+  })
   let ends_each = not passes(&c, parts.body)
   let flags: Core.Traits = if own.is_there and not ends_each then .limited else .none
-  if not own.is_there and not ends_each {
-    let trips = d.subtract(state.until, first, type)
-    let _ = d.check(.trips, stack([trips]), 0, if parts.until == nowhere then parts.from else parts.until, nowhere)
-  }
+  if over.is_right and not own.is_there and not ends_each { Turnings.counted(&c, over, parts) }
   // A loop that waits in each turn counts its turns for one tick, and never gets past a limit.
   state.limit = if flags == .limited then own else Turnings.Limit()
   state.past = Turnings.begin_past(&c, state.limit, node)
   d.rests()
   let step = Core.Step(op = .loop, flags = flags, node = node, number = own.count)
   state.at = d.begin_loop(step, [], 0, changed.used())
-  let now = if state.is_counted then d.standing(state.i) else d.number(type, 0)
+  return true
+}
+
+/// Takes [over], which is what the loop over elements goes over as it is asked for now.
+export positional fn asks_again(c: &Writing.Writer, state: &Waiter, over: Turnings.Range) {
+  state.over = over
+  state.count = if over.is_right then over.until else c.draft.unknown_value(state.type)
+}
+
+/// Begins a turn: asks whether there is one, and gives the element of a loop over elements to its name.
+export positional fn opens_each(c: &Writing.Writer, state: &Waiter, parts: Turnings.Each) {
+  let d = &c.draft
+  let node = state.node
+  let now = if state.is_counted then d.standing(state.i) else d.number(state.type, 0)
   let last = end_now(&c, &state)
-  let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([now, last]))
+  let asks: Core.Op = if state.is_reached then .at_most else .less
+  let asked = d.pure(Core.Step(op = asks, type = c.s.plain(.bool)), stack([now, last]))
   Settling.leave_unless(&c, state.at, asked, node)
   Turnings.asks_left(&c, state.at, state.limit, state.past, node)
   state.turn = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = d.enter(state.turn)
   d.room.push(&c.around, Writing.Around(step = state.at, turn = state.turn))
-  return true
+  if not state.is_counted { return }
+  var element: u32 = nowhere
+  if state.is_walk and c.s.tree.tokens.text(parts.names) != "_" {
+    var local = Draft.Local(node = node, type = c.s.desk.unknown, of = state.at)
+    let found = copy_of(&c, state.over, parts, now)
+    if found.is == .value {
+      local.type = found.type
+      local.value = found.value
+      local.stands = .value
+    }
+    element = Designating.declare(&c, local, parts.names)
+  }
+  c.s.kept.push(
+    &c.walks,
+    Writing.Walk(
+      node = node,
+      at = state.at,
+      position = state.i,
+      element = element,
+      untils = c.untils.count,
+      is_over_numbers = not state.is_walk,
+      end = state.end,
+      said = state.said,
+      is_reached = state.is_reached,
+      least = state.least,
+      most = state.most,
+    ),
+  )
 }
 
-// Where the loop ends, as far as it is now.
+// Says what the counter of the loop over the numbers [over] is at least and at most, as far as more than its type says
+// that. The state keeps the counter as any number of its type, so this is asked of it where it comes back.
+//
+// Where the loop begins is worked out once: behind a `wait` a start that is a constant is still that, and of any other
+// one only what a declaration says is left ([Waiting.counted_range]). The end is compared as the source says it where
+// that is a constant, and needs no other limit then.
+positional fn bounds(c: &Writing.Writer, state: &Waiter, over: Turnings.Range, is_constant_end: bool) {
+  let d = &c.draft
+  let whole = c.s.limits(Operators.bare(&c, over.type))
+  let declared = c.s.limits(Waiting.counted_range(&c, state.node, over.type))
+  let least = d.constant(over.from) else declared.low
+  if whole.low.is_below(least) { state.least = d.number_in(over.type, least, 0) }
+  if not is_constant_end and declared.high.is_below(whole.high) {
+    state.most = d.number_in(over.type, declared.high, 0)
+  }
+}
+
+// A copy of the element at the position [i]. No reference into it is kept, so a row too is read.
+positional fn copy_of(c: &Writing.Writer, over: Turnings.Range, parts: Turnings.Each, i: u32) -> Writing.Found {
+  let own = Turnings.element_of(&c, over, parts, i)
+  let made = Settling.value(&c, own, parts.from)
+  if made.is == .place {
+    c.s.tell(.T048, parts.from, "This loop takes one name for each read-only element", "", "")
+    return c.broken()
+  }
+  return made
+}
+
+/// Behind a `wait` in the loop [walk] over numbers: it ends where the counter lies outside of its range, below the
+/// least or past the last, so no turn runs with a number that the loop does not count. A save or an edit can have left
+/// the state such a number.
+export positional fn counts_again(c: &Writing.Writer, walk: Writing.Walk) {
+  let d = &c.draft
+  if d.is_dead { return }
+  let now = d.standing(walk.position)
+  let last = if walk.end == nowhere then walk.said else d.standing(walk.end)
+  let ends: Core.Op = if walk.is_reached then .at_most else .less
+  leaves_walk(&c, walk, d.pure(Core.Step(op = ends, type = c.s.plain(.bool)), stack([now, last])))
+  if walk.least != nowhere {
+    leaves_walk(&c, walk, d.pure(Core.Step(op = .at_most, type = c.s.plain(.bool)), stack([walk.least, now])))
+  }
+  if walk.most != nowhere {
+    leaves_walk(&c, walk, d.pure(Core.Step(op = .at_most, type = c.s.plain(.bool)), stack([now, walk.most])))
+  }
+}
+
+// Leaves the loop [walk] behind a `wait` unless [holds]. A script that may end behind the loop is then marked as running
+// first, as [leaves_until] does.
+positional fn leaves_walk(c: &Writing.Writer, walk: Writing.Walk, holds: u32) {
+  let marks = if c.can_restart then standing(&c) else Writing.Found(is = .nothing)
+  Settling.leave_marked(&c, walk.at, holds, walk.node, marks)
+}
+
+/// Behind a `wait` in the loop [walk] over elements, which goes over [over] as that is asked for now: the end is asked
+/// again, and the element is read again at the position that the state kept.
+export positional fn reads_again(c: &Writing.Writer, walk: Writing.Walk, parts: Turnings.Each, over: Turnings.Range) {
+  let d = &c.draft
+  if d.is_dead or not over.is_right { return }
+  let now = d.standing(walk.position)
+  let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([now, over.until]))
+  leaves_walk(&c, walk, asked)
+  let own = d.locals.get(walk.element) else { return }
+  if own.stands != .value { return }
+  let made = copy_of(&c, over, parts, now)
+  if made.is != .value { return }
+  d.set(walk.element, made.value)
+  d.call_value(made.value, own.name)
+}
+
+// Whether a call stands anywhere in the node [from].
+positional fn holds_call(c: &Writing.Writer, from: u32) -> bool {
+  return any(for at in from..max(from, c.s.tree.node(from).next) { c.s.kind(at) == .Invoke })
+}
+
+// Whether what the node [from] names is there again behind a `wait`: a place of a state, or a constant, which the source
+// names with no call in it. A local holds a view, or lies on the frame of a tick that is over.
+positional fn is_there_again(c: &Writing.Writer, from: u32) -> bool {
+  if holds_call(&c, from) { return false }
+  var base = from
+  while c.s.kind(base) == .Select
+      or c.s.kind(base) == .Element
+      or c.s.kind(base) == .Part
+      or c.s.kind(base) == .Group bound 4096 {
+    base = c.s.first(base)
+  }
+  if c.s.kind(base) != .Name { return false }
+  let local = c.draft.find(c.s.name(base, 0))
+  // The names in front of those that the state keeps are there each time, such as the member whose script it is.
+  return local == nowhere or local < c.entry_names
+}
+
+// The end of the loop as far as it is now. Of numbers that is the end as the source says it: the last number that it
+// counts where it reaches its end, and else the first that it does not. Nothing adds 1 to it: past the last number of a
+// type lies no number, and behind a `wait` nothing says that what the state keeps is less. Of elements it is their
+// number as it was asked last.
 positional fn end_now(c: &Writing.Writer, state: &Waiter) -> u32 {
-  let d = &c.draft
-  if state.end == nowhere { return state.until }
-  let kept = d.standing(state.end)
-  return if state.is_reached then d.add(kept, d.number(state.type, 1), state.type) else kept
+  if state.is_walk { return state.count }
+  return if state.end == nowhere then state.said else c.draft.standing(state.end)
 }
 
-/// Ends the turns, behind the body. [Waiter.past] and [Waiter.limit] say what stands behind the loop.
-export positional fn ends_each(c: &Writing.Writer, state: &Waiter) {
+/// Ends the turn, behind the body. A loop over elements is asked for again behind this, with [asks_again].
+export positional fn ends_turn(c: &Writing.Writer, state: &Waiter) {
   let d = &c.draft
+  if state.is_counted { let _ = c.walks.pop() }
   let _ = c.around.pop()
   d.leave(state.turn, [])
   d.end()
   let _ = d.close(state.turn, [])
+}
+
+/// Ends the turns. [Waiter.past] and [Waiter.limit] say what stands behind the loop.
+export positional fn ends_each(c: &Writing.Writer, state: &Waiter) {
+  let d = &c.draft
   if not d.is_dead and state.is_counted {
     // Behind a `wait` the counter comes out of the kept state, which a save or an edit can have put past the end.
     let before = stack([d.standing(state.i), end_now(&c, &state)])
     let is_before = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), before)
     Settling.leave_unless(&c, state.at, is_before, state.node)
+    // Where the checker lost that the counter is not below its range, it would not know that of the next turn either.
+    if state.forgets and state.least != nowhere {
+      let ends = stack([state.least, d.standing(state.i)])
+      let is_enough = d.pure(Core.Step(op = .at_most, type = c.s.plain(.bool)), ends)
+      Settling.leave_unless(&c, state.at, is_enough, state.node)
+    }
+    // The end that the state keeps is any number of its type, so it does not say how far the counter goes.
+    if state.most != nowhere {
+      let ends = stack([d.standing(state.i), state.most])
+      let has_next = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), ends)
+      Settling.leave_unless(&c, state.at, has_next, state.node)
+    }
     d.set(state.i, d.add(d.standing(state.i), d.number(state.type, 1), state.type))
   }
   d.again(state.at)

@@ -1,6 +1,7 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
-/// [done]; what it does lies in a module of its own.
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Asking, KeptFiles, Formats
+/// [done], which is handed what its declaration read of the words ([CommandLine.with_command]); what it does lies in a
+/// module of its own.
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, ReaderHosting, Arm64Reader, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LineBooks, ResultFiles, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Editing, Asking, KeptFiles, Formats, LandingRuns, LandingWorlds, LandingTrials, Landing
 import Asking
 import Assembling
 import Attacking
@@ -9,11 +10,16 @@ import Changing
 import Checkouts
 import CodeShowing
 import CommandLine
+import CommandLines
+import Editing
 import Expounding
 import Formats
 import Fitting
 import Judging
-import Lists
+import Landing
+import LineBooks
+import LoopCounting
+import TrialBooks
 import McpServing
 import Measuring
 import Moving
@@ -21,7 +27,7 @@ import Os
 import Performing
 import Renaming
 import Reviewing
-import Planting
+import Mutating
 import Profiling
 import Replaying
 import Seeding
@@ -34,7 +40,23 @@ import Witnessing
 import Worktrees
 
 // The commands that keep something for the next one.
-const keeping: [[u8]] = ["check", "run", "states", "ask", "rename", "change", "move"]
+const keeping: [[u8]] = [
+  "check",
+  "run",
+  "page",
+  "hand",
+  "profile",
+  "why",
+  "states",
+  "compose",
+  "build",
+  "link",
+  "ask",
+  "rename",
+  "change",
+  "move",
+  "edit",
+]
 
 entry(start: ptr) -> u32 {
   let missing = Os.lacking()
@@ -53,56 +75,73 @@ fn command(start: ptr) -> u32 {
     Shell.say("puckc: out of memory at startup\n")
     return 1
   }
+  if not Checkouts.takes_environment(&m) { return CommandLine.invalid }
   let all = m.arguments() else { return 2 }
   let word = (all[0] else Shell.Path(text = CommandLine.verb_help)).text
-  if not Usage.accepts(&m, word, all[1..] else []) { return CommandLine.invalid }
-  let rest = stack(Lists.List(Shell.Path))
-  if not Checkouts.put_rest(&m, all, &rest) { return CommandLine.invalid }
-  let takes_nothing = not any(for one in keeping { one == word })
+  let code: u32? = CommandLine.with_command(word, (command, shared) {
+    let typed = stack(CommandLines.Parsed)
+    if Usage.reads(&m, word, command, shared, all[1..] else [], &typed) then ran(&m, word, &typed)
+        else CommandLine.invalid
+  })
+  return code else Usage.tell(word)
+}
+
+// Does the command [word] with what its words say, which its declaration takes. Returns the exit code.
+positional fn ran(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> u32 {
+  if not Checkouts.take_settings(&m, &typed) { return CommandLine.invalid }
+  let code = done(&m, word, &typed)
+  // A command that decided a line with `=>` has a book of these.
+  let takes_nothing = m.lines == null and m.trials == null and not any(for one in keeping { one == word })
   if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }
-  let code = done(&m, word, rest.used())
+  LineBooks.give(&m)
+  TrialBooks.give(&m)
+  m.tell_memory("puckc")
   if code != 0 and m.lacks() { Shell.say_limit() }
   return code
 }
 
-// Does the command [word] with the words behind it. Returns the exit code.
-positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
-  if word == "check" { return Reviewing.check(&m, rest) }
-  if word == "link" { return Shipping.link(&m, rest) }
-  if word == "build" { return Assembling.build(&m, rest) }
-  if word == "compose" { return Assembling.compose(&m, rest) }
-  if word == "run" { return Performing.run(&m, rest) }
-  if word == "states" { return Witnessing.states(&m, rest) }
-  if word == "explain" { return Expounding.explain(&m, rest) }
-  if word == "hand" { return Attacking.hand(&m, rest) }
-  if word == "replay" { return Replaying.replay(&m, rest) }
-  if word == "page" { return WebPages.page(&m, rest) }
-  if word == "why" { return Why.why(&m, rest) }
-  if word == "profile" { return Profiling.profile(&m, rest) }
+// Hands the command [word] to what does it. Returns the exit code.
+positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> u32 {
+  if word == "check" { return Reviewing.check(&m, &typed) }
+  if word == "link" { return Shipping.link(&m, &typed) }
+  if word == "build" { return Assembling.build(&m, &typed) }
+  if word == "compose" { return Assembling.compose(&m, &typed) }
+  if word == "run" { return Performing.run(&m, &typed) }
+  if word == "states" { return Witnessing.states(&m, &typed) }
+  if word == "explain" { return Expounding.explain(&m, &typed) }
+  if word == "hand" { return Attacking.hand(&m, &typed) }
+  if word == "replay" { return Replaying.replay(&m, &typed) }
+  if word == "page" { return WebPages.page(&m, &typed) }
+  if word == "why" { return Why.why(&m, &typed) }
+  if word == "profile" { return Profiling.profile(&m, &typed) }
   if word == "measure" {
-    if any(for one in rest { one.text == CommandLine.opt_judge.word }) { return Judging.judge(&m, rest) }
-    if any(for one in rest { one.text == CommandLine.opt_fit.word }) { return Fitting.fit(&m, rest) }
-    return Measuring.measure(&m, rest)
+    if CommandLines.given(&typed, CommandLine.opt_judge) { return Judging.judge(&m, &typed) }
+    if CommandLines.given(&typed, CommandLine.opt_fit) { return Fitting.fit(&m, &typed) }
+    return Measuring.measure(&m, &typed)
   }
+  if word == "loops" { return LoopCounting.loops(&m, &typed) }
   if word == "ask" {
-    if any(for one in rest { one.text == CommandLine.opt_code.word }) { return CodeShowing.show(&m, rest) }
-    return Asking.ask(&m, rest)
+    let shows = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_steps)
+    if shows { return CodeShowing.show(&m, &typed) }
+    return Asking.ask(&m, &typed)
   }
-  if word == "rename" { return Renaming.rename(&m, rest) }
-  if word == "change" { return Changing.change(&m, rest) }
-  if word == "move" { return Moving.move(&m, rest) }
-  if word == "format" { return Formats.format(&m, rest) }
-  if word == "plant" { return Planting.plant(&m, rest) }
-  if word == "mcp" { return McpServing.serve(&m, rest) }
-  if word == "cache" { return CacheFiles.cache(&m, rest) }
-  if word == "worktree" { return Worktrees.worktree(&m, rest) }
-  if word == "seed" { return Seeding.seed(&m, rest) }
+  if word == "rename" { return Renaming.rename(&m, &typed) }
+  if word == "change" { return Changing.change(&m, &typed) }
+  if word == "move" { return Moving.move(&m, &typed) }
+  if word == "edit" { return Editing.edit(&m, &typed) }
+  if word == "format" { return Formats.format(&m, &typed) }
+  if word == CommandLine.verb_mutate { return Mutating.mutate(&m, &typed) }
+  if word == "mcp" { return McpServing.serve(&m, &typed) }
+  if word == "cache" { return CacheFiles.cache(&m, &typed) }
+  if word == "worktree" { return Worktrees.worktree(&m, &typed) }
+  if word == "seed" { return Seeding.seed(&m, &typed) }
+  if word == "land" { return Landing.land(&m, &typed) }
   if word != CommandLine.verb_help {
     return Checkouts.refuse(first = "puckc bug: nothing does the command `", second = word, third = "`")
   }
-  let of = (rest[0] else Shell.Path()).text
+  let of = CommandLines.operand(&typed, 0) else ""
   if of != "" and of != "compiler" { return if Usage.say(of) then CommandLine.success else CommandLine.invalid }
   Usage.all(of != "")
   return CommandLine.success

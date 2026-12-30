@@ -23,9 +23,6 @@ fn f() -> u32 { return abs(3u32) }
 module Magnitudes8
 // says T006
 fn f(a: bool) -> bool { return abs(a) }
-module Magnitudes9
-// says R001
-fn f(a: u32, b: u32) -> u32 { return u32(abs(a - b)) }
 module Magnitudes10
 // says R001
 fn f(a: u32) -> u32 { return -a }

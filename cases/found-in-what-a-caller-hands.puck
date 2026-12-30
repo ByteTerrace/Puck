@@ -1,0 +1,34 @@
+/// Searches that are put into their caller, where the row is no parameter any more: what says how long it is, is the
+/// address that holds it. They run in blocks as the same search in a function of its own does, also where the loop
+/// counts to one below the length and reads the element behind its turn.
+// puckc check --passes
+module FoundInWhatACallerHands
+
+struct Bytes { data: [u8] }
+
+fn where_is(a: [u8], x: u8) -> u64? {
+  return first_position(for c in a where c == x)
+}
+
+fn next_is(a: [u8], x: u8) -> u64? {
+  return first(for i in 0..sat(length(a) - 1) where a[i + 1] == x)
+}
+
+fn one(c: &Bytes, x: u8) -> u64? {
+  return where_is(a = c.data, x = x)
+}
+
+fn two(c: &Bytes, x: u8) -> u64? {
+  return next_is(a = c.data, x = x)
+}
+
+// Every length up to some blocks and every place in it; the bytes behind the row hold the mark too, and are not found.
+property(size: u64 in 0..=200, at: u64 in 0..=199) {
+  let row = stack([u8; 232])
+  for k in 0..232u64 { row[k] = if k >= 200 then 9 else u8(k % 7) }
+  if at < size { row[at] = 9 }
+  let c = stack(Bytes(data = row[0..size]))
+  let found: u64? = if at < size then at else none
+  let behind: u64? = if at < size and at >= 1 then at - 1 else none
+  one(c = &c, x = 9) == found and two(c = &c, x = 9) == behind
+}

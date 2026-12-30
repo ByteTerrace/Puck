@@ -20,11 +20,10 @@ and versions. ELF requires one library and version per symbol.
 List functions in code order with offsets, sizes, names and their call frames of DWARF:
 where the frame changes, how far above `rsp` or `rbp` that of the caller begins, and
 where each saved register lies. A function without such a place leaves `rsp` alone.
-A [part of a function](../src/compiler/frames.puck) can have the frame, and code
-behind a jump another one than code in front of it. For Windows list the
+Code behind a jump can have another number of the frame's steps than code in front of it. For Windows list the
 [stretches](../src/compiler/unwinding.puck) with a frame too, with their unwind data.
 Unwinding stops at the entry.
-The compiler [reads both tables back](../src/compiler/unwound.puck) for every instruction
+For x86-64 the compiler [reads both tables back](../src/compiler/unwound.puck) for every instruction
 that some way through a function leads to and refuses one whose tables name another frame than stands there.
 
 ## 2. ELF64 (x86-64 Linux)
@@ -64,3 +63,22 @@ and `longPathAware` their own settings namespace. Windows ignores misplaced sett
 Stamp only a file that reproduces byte for byte from its sections, entry and
 identity. For a signed file exclude the certificate and allow changes to the
 checksum and directory 4. Restamping strips the signature.
+
+## 4. A program that stops itself
+
+A program for x86-64 that stops at a `fault`, past a `bound` or past a `depth` writes `fault: ` and the
+[words of the stop](../src/std/contracts/stopwords.puck) on one line to standard error and ends with code 70. The words
+say the module, the function and the number of the loop, or the cycle of calls. They name no line of a source.
+
+`puckc link` puts the handler in front of `entry`: [for Windows](../src/system/win/stops.puck) a vectored exception
+handler, [for Linux](../src/system/linux/stops.puck) one of `SIGILL`. Any other exception or illegal instruction goes on
+as without it. Every program for x86-64 that `puckc link` makes has it, whatever modules it is made of. So a program
+cannot have another module called `Stops` or `StopWords`: that one is refused.
+
+The host and `puckc` [hear faults themselves](../src/host/faults.puck) as well, and are asked first: the vectored handler
+of Windows is added in front, and the action of Linux is added later and calls the one that was there for what is not its
+own. A stop in a world's protected call is the host's: it ends that call, is told as a fault of the world, and the program
+goes on and writes no line of its own. A stop anywhere else passes on to the handler above. A stop in the host's own code
+inside a world's tick, which nothing can go on from, is told by the host, once, and ends with code 70 too.
+
+A program for Windows without an error handle writes nothing, and the code alone tells.

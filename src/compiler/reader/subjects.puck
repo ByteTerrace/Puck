@@ -35,10 +35,20 @@ export struct Worked {
 export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere }
 
 /// What came of one that ran: its numbers in [Subject.answered], or nothing, and whether a mistake that was told is the
-/// reason.
-export struct Answer { is_there: bool = false follows: bool = false numbers: Spans.Span = Spans.Span() }
+/// reason, or a check of its own that did not hold. [why] says how the run ended, and [check] is the node of that
+/// check, or 0.
+export struct Answer {
+  is_there: bool = false
+  follows: bool = false
+  is_refused: bool = false
+  why: [u8] = ""
+  says: [u8] = ""           // The words of a `fault` that ended the run, between quotes, and [why] says where it stands.
+  check: u32 = 0
+  numbers: Spans.Span = Spans.Span()
+}
 
-/// A function that the compiler writes for a type ([JsonCode]): what it does, the type, and its name once it is written.
+/// A function that the compiler writes for a type ([JsonCode]): what it does, the type, and its name once it is
+/// written.
 export struct Derived { does: u8 = 0 type: u32 = 0 made: [u8] = "" }
 
 /// A look-up of a name takes one step in a map, and of a type one row of the table of the process.
@@ -59,11 +69,15 @@ export struct Subject {
   worked: Lists.List(Worked)
   /// The reader runs no code. What the item that is read wants run stands here,
   wanted: Lists.List(Wanted)
+  /// Code run before it is known which types its callees compare, hash or store in an enum.
+  constant_calls: Lists.List(Core.Code)
   answers: Lists.List(Answer)    /// what was run for it, in the order in which it asked,
   answered: Lists.List(Edges.End)
   nth: u32                       /// and how often it asked in this reading.
   /// What a constant, a type or an input is made with and nobody knows, and how many mistakes there were before it.
-  unsure: Lists.List(u32)
+  unsure: Lists.List(Modules.Doubt)
+  refused: Lists.List(Modules.Doubt)  /// And of what a check did not hold when it ran.
+  lacks: bool                    /// Whether there was one of these.
   told: u32
   /// Whether what the code of a constant asks is proved. Who only calls the module needs no more than its heads.
   proves: bool
@@ -74,27 +88,62 @@ export struct Subject {
   filed: Lists.List([u8])        /// the constants that were written for those of this reading ([Filed]),
   named: Lists.List(u32)         /// and the types that have a name then, those of [derived_types] first.
   notes: &[Noted]                /// One for each node, for whoever asks what the names stand for, or none.
+  /// Whether the `migrate` that is read asks for a state before where none is known, so that no value comes of it and
+  /// there is no mistake to tell.
+  lacks_before: bool
 }
 
 /// What the tree alone does not say of a node in a body: the type of what it gives, or of what a dot in front of it
-/// stands for, and of a call the function by its module and its name, and whether it can change its first parameter. The
-/// numbers are the same in every module.
-export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false }
+/// stands for, and of a call the function by its module and its name, and whether it can change its first parameter.
+/// The numbers are the same in every module. `several` says that readings of one node led to different modules, as in a
+/// body for several types.
+export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false }
 
-/// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it
-/// again, and what knows no type leaves the one that was known.
+/// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it again, and what
+/// knows no type leaves the one that was known.
 export positional fn note(s: &Subject, node: u32, type: u32) {
-  if type != 0 and type != s.desk.unknown { if let one = &s.notes[node] { one.type = type } }
+  if type != 0 and type != s.desk.unknown {
+    if let one = &s.notes[node] {
+      if one.type != 0 and one.type != type {
+        let before = s.type_home(one.type)
+        let now = s.type_home(type)
+        if before != 0 and now != 0 and before != now { one.several = true }
+      }
+      one.type = type
+    }
+  }
 }
 
 /// Notes that the call [node] is one of [f].
 export positional fn note_call(s: &Subject, node: u32, f: Modules.Function) {
   let one = &s.notes[node] else { return }
   let first = s.row(s.param_of(f, 0).type).is
+  if one.name != 0 and (one.home != f.home or one.name != f.name) { one.several = true }
   one.home = f.home
   one.name = f.name
   one.changes = if first.form == .reference then first.marks & .one == .none else first.marks & .writes != .none
 }
+
+// What the type [type] is, or what it leads to.
+positional fn led_to(s: &Subject, type: u32) -> Types.Type {
+  var is = s.row(type).is
+  for _ in 0..4 {
+    let leads = is.form == .reference or is.form == .maybe or (is.form == .view and is.marks & .one != .none)
+    if not leads { break }
+    is = s.row(is.of).is
+  }
+  return is
+}
+
+/// The name of the module that declares what the type [type] is or leads to, or 0 where the language has it.
+export positional fn type_home(s: &Subject, type: u32) -> u32 {
+  let is = led_to(&s, type)
+  if is.form == .owner { return is.name }
+  return if is.form == .record or is.form == .choice then is.home else 0
+}
+
+/// Whether a value of the type [type] is one that another world is asked through.
+export positional fn is_asked(s: &Subject, type: u32) -> bool { return led_to(&s, type).marks & .asks != .none }
 
 /// A file that lies beside a source, by the name that a `file(..)` in that gives. One that is named and not there has
 /// no [text] and is not [is_there].
@@ -155,10 +204,15 @@ export positional fn word(s: &Subject, node: u32, at: u32) -> [u8] {
   return s.tree.tokens.text(wrap(s.tree.node(node).first + at))
 }
 
-/// The text of the operator or name that belongs to [node] itself.
+/// The text of the operator or name that belongs to [node] itself. Of `&&` and `||`, which the parser refuses, it is
+/// the `and` or `or` that the fix writes, so that the operands are read as that says.
 export positional fn own(s: &Subject, node: u32) -> [u8] {
   let token = s.tree.own_token(node) else { return "" }
-  return s.tree.tokens.text(token)
+  let text = s.tree.tokens.text(token)
+  if (text != "&" and text != "|") or s.tree.kind(node) != .Binary { return text }
+  let next = wrap(token + 1)
+  let is_doubled = s.tree.tokens.token(next).start == s.tree.tokens.gap(next) and s.tree.tokens.text(next) == text
+  return if not is_doubled then text else if text == "&" then "and" else "or"
 }
 
 // The most bytes of code that a message quotes, so that it stays one line of a terminal.
@@ -222,6 +276,23 @@ export positional fn list_of(s: &Subject, types: [u32]) -> u32 { return s.desk.l
 /// The run of the whole number [value], as [Types.Type.low] has it.
 export positional fn limit(s: &Subject, value: Edges.End) -> u32 { return s.desk.limit(value) }
 
+/// The id type [name] of the module [home]: a struct of one number of [kind] from 1 to [most], which no member reads
+/// ([Types.Marks.id]). The modules of the run [called] convert it beside [home].
+export positional fn id_of(s: &Subject, name: u32, home: u32, kind: Kinds.Kind, most: u32, called: u32) -> u32 {
+  let types = &s.desk.types[0] else { return 0 }
+  let number = types.enter_whole(kind, 1, most)
+  let parts = types.enter_parts([Types.Part(name = s.run("number"), type = number)])
+  return s.typed(Types.Type(
+    form = .record,
+    marks = .id,
+    count = most,
+    name = name,
+    home = home,
+    parts = parts,
+    called = called,
+  ))
+}
+
 /// Between which numbers one of the type [type] lies, or each lane of a vector ([Types.limits]).
 export positional fn limits(s: &Subject, type: u32) -> Bounds.Range { return s.desk.limits(type) }
 
@@ -233,11 +304,16 @@ export positional fn is_known(s: &Subject, type: u32) -> bool { return s.desk.is
 /// Has a name stand for what [meaning] says in the whole module. The first one that says so has it.
 export positional fn mean(s: &Subject, meaning: Modules.Meaning) {
   let at = s.kept.put(&s.m.meanings, meaning)
-  if s.m.named.get(meaning.name) == none { keep(&s, &s.m.named, meaning.name, at) }
+  keep_first(&s, &s.m.named, meaning.name, at)
 }
 
 positional fn keep(s: &Subject, to: &Maps.Map(u32, u32), key: u32, value: u32) {
   if not Growable.put(into = &to, key = key, value = value, from = &s.kept.from) { s.kept.mark_short() }
+}
+
+// As [keep], but a key that has a value keeps it.
+positional fn keep_first(s: &Subject, to: &Maps.Map(u32, u32), key: u32, value: u32) {
+  if Growable.put_if_absent(into = &to, key = key, value = value, from = &s.kept.from) == none { s.kept.mark_short() }
 }
 
 /// What the module has by the name [name], or nothing.
@@ -262,7 +338,7 @@ export positional fn meaning(s: &Subject, name: u32) -> Modules.Meaning {
 
 /// Has the names of the language stand for what it has by them.
 export positional fn speak(s: &Subject) {
-  for k in 1..length(Builtins.rows) { keep(&s, &s.language, s.run(Builtins.rows[k].text), sat(u32(k))) }
+  for k in 1..length(Builtins.rows) { keep(&s, &s.language, s.run(Builtins.rows[k].text), u32(k)) }
   for k in 0..256u32 {
     let kind = Kinds.nth(k) else { continue }
     keep(&s, &s.language, s.run(Kinds.name(of = kind)), k + 256)
@@ -273,8 +349,7 @@ export positional fn speak(s: &Subject) {
 export positional fn see(s: &Subject, others: &[Modules.Shown]) {
   s.others = others
   for k in 0..min(length(others), 1 << 30) {
-    let name = others[k].name
-    if s.modules.get(name) == none { keep(&s, &s.modules, name, sat(u32(k))) }
+    keep_first(&s, &s.modules, others[k].name, sat(u32(k)))
   }
 }
 
@@ -303,7 +378,14 @@ export positional fn holds(s: &Subject, type: u32, one: u32) -> bool depth Desks
   let is = s.row(type).is
   if is.of != 0 and (s.holds(is.of, one) else false) { return true }
   for number in s.types_in(is.by) { if number != 0 and (s.holds(number, one) else false) { return true } }
-  for given in s.types_in(is.given) { if (s.holds(given, one) else false) { return true } }
+  // In a named instance an open parameter can only come from its arguments. Following the expanded
+  // members too would search the same subtree twice at each level of F(F(T)) when looking for U.
+  if is.given != 0 and (is.form == .record or is.form == .choice) and s.row(one).is.form == .open {
+    return any(for given in s.types_in(is.given) { s.holds(given, one) else false })
+  }
+  if is.form != .record and is.form != .choice {
+    for given in s.types_in(is.given) { if (s.holds(given, one) else false) { return true } }
+  }
   if is.form != .record and is.form != .choice and is.form != .behaviour { return false }
   for part in s.listed(is.parts) { if part.type != 0 and (s.holds(part.type, one) else false) { return true } }
   return false
@@ -331,6 +413,7 @@ export positional fn missed(s: &Subject, node: u32) {
     let m = &s.home_of(k)[0] else { continue }
     if m.is_broken { return }
   }
+  if s.lacks_before { return }
   // An input that names nothing is told once all bodies are read ([Feeding]), so what reads it is silent here.
   if any(for one in s.m.inputs.used() { one.type == 0 or not is_known(&s, one.type) }) { return }
   stop(&s, node, s.kept.joined(["no value came of `", first_line(s.tree.text_of(node)), "`, and no mistake was told"]))
@@ -376,4 +459,15 @@ export positional fn opens_in(s: &Subject, opens: u32, type: u32) -> u64 {
     if is.marks & .number == .none and s.holds(type, one) { all = all | (1 << (is.count % 64)) }
   }
   return all
+}
+
+/// Tells at [node] that JSON cannot carry an id: who reads it would make one of a number.
+export positional fn id_in_json(s: &Subject, node: u32) {
+  s.tell(
+    .T056,
+    node,
+    "An id of a table is not written to or read from JSON\nhelp: Write a number there, and have the module of the id convert it.",
+    "",
+    "",
+  )
 }

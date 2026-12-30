@@ -1,0 +1,101 @@
+/// Results that fit their types, each for a reason that the prover has to find. Each module is a program of its own.
+module BehindAComparedSum
+
+fn f(a: u32, b: u32) -> u8 {
+  if a + b > 90 { return 0 }
+  return b
+}
+
+example { f(a = 3, b = 4) == 4 }
+
+module LanesInAStruct
+struct B { low: u32x2 high: u32x2 } where low.x <= 5
+fn f(b: B) -> u32 { return b.low.x * 9 }
+fn g(b: &B) -> u32 { return b.low.x * 9 }
+
+module Asked
+fn f(a: u32x2) -> u32 { if u64(a.x) + a.y <= 5 { return a.x * 9 } return 0 }
+
+module Whole
+fn f(a: u32x2) -> u32x2 where all(a <= 5) { return a * 9 }
+
+module Several
+fn f(a: u32x2) -> u32 where a.x <= 5 and a.y <= 7 { return a.x * a.y }
+
+module Both
+fn f(a: u32x2) -> u32 where all(a <= 5) { return a.y * a.x }
+
+module Each
+fn f(a: u32x2) -> u32 where all(a <= 5) { return a.x * 9 }
+
+module NamedLane
+fn f(a: u32x2) -> u32 where a.x + a.y <= 5 { let x = a.x return x * 9 }
+
+module Summed
+fn f(a: u32x2) -> u32 where a.x + a.y <= 5 { return a.x * 9 }
+
+module One
+fn f(a: u32x2) -> u32 where a.x <= 5 { return a.x * 9 }
+
+module Twice
+
+fn half(a: i256 in 0.., b: i256 in 0..) -> bool { return a * b + b * a == a }
+fn past(a: i256, b: i256) -> bool { return a * b + b * a == a }
+
+module Signed
+
+fn near(a: u256, b: u256) -> bool { return a * b + b > a }
+fn past(a: u256, b: u256) -> bool { return a * b - b > a }
+
+module IndexBehindAProduct
+// With 16 and four times `1 << 63` the product is `1 << 256`, whose lowest 256 bits are 0.
+fn h(a: u64, b: u64, c: u64, d: u64, e: u64) -> u32 {
+  let v = stack([u32; 4])
+  if b > 0 and c > 0 and d > 0 and e > 0 and a * b * c * d * e < 4 {
+    return v[a]
+  }
+  return 7
+}
+
+module Clamped
+fn f(x: u128, low: i64 in -3..=3, high: u16 in 4..=9) -> i64 { return clamp(x, low, high) }
+
+module Block
+
+fn many(n: u32) -> u32 { return n * 3 % 251 }
+
+const more: u8 = {
+  let x = many(n = 3)
+  x
+}
+
+module HighProduct
+fn upper(a: u64, b: u64) -> u64 {
+  return wrap((a * b) >> 64)
+}
+
+module Unnamed
+fn filled(has: u8 in 0..=2, more: u8 in 0..=4) -> u8 in 0..=2 {
+  return has + min(2 - has, more)
+}
+
+module Operand
+const bad: i256 = sat(greatest(i256) * greatest(i256) + 1)
+
+module BeforeDivision
+const bad: i256 = wrap((greatest(i256) * greatest(i256)) / 2)
+
+module Bits4
+fn f(a: u32x2, b: u32x2) -> u32 { return wrap((a * b).x) }
+
+module Magnitudes9
+fn f(a: u32, b: u32) -> u32 { return u32(abs(a - b)) }
+
+module Rounded4
+fn f(x: fixed64) -> i256 { return sat(floor(x * x * x * x)) }
+
+module Rounded2
+fn f(x: fixed64) -> i256 { return round(x * x * x) }
+
+module Rounded1
+fn f(x: fixed64) -> i256 { return floor(x * x * x * x) }

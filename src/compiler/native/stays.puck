@@ -17,7 +17,10 @@
 /// The registers that [Allot] gave to values are bits by point, as it left them. So all of this is one walk forward.
 module Stays
 import Allot
+import Arenas
+import BitWords
 import Lir
+import IdMaps
 import LiveRanges
 import Lists
 import Supplies
@@ -35,15 +38,15 @@ const points: u32 = LiveRanges.points
 const near: u32 = 16
 
 /// One register at a jump, and the next of the same label and 1.
-export struct Entry { register: u8 = 0 holds: Lir.Arg = Lir.Arg() next: u32 = 0 }
+export struct Entry { register: u8 = 0 holds: Lir.Arg = Lir.Arg.absent next: u32 = 0 }
 
 /// A loan that ended: the register, and as which of the loans its value waited in the frame.
 export struct Loan { register: u8 = 0 waited: u32 in 0..most_lent = 0 }
 
 /// The state at the instruction at hand.
 export struct Stays {
-  of: [Allot.Home]           // The places of all values, the value that each became one with,
-  whole_of: [u32]
+  of: IdMaps.IdMap(Lir.RegId, Allot.Home)           // The places of all values, the value that each became one with,
+  whole_of: IdMaps.IdMap(Lir.RegId, Lir.RegId?)
   taken: [u64]               // and by register [words] words with a bit for each point at which one has it.
   words: u64
   usable: u64                /// The registers that can be had: those that a call may change, and those saved anyway.
@@ -78,11 +81,11 @@ export struct Stays {
 }
 
 /// The value that [v] became one with.
-export positional fn whole(s: &Stays, v: u32) -> u32 { return s.whole_of[v] else v }
+export positional fn whole(s: &Stays, v: Lir.RegId) -> Lir.RegId { return s.whole_of.must_get(v) else v }
 
 /// Whether [a] is a value that lives in the frame.
 export positional fn is_framed(s: &Stays, a: Lir.Arg) -> bool {
-  return a.what == .value and not (s.of[a.value] else Allot.Home(in_register = true)).in_register
+  return match a { value(id) { not s.of.must_get(id).in_register } else { false } }
 }
 
 // Finds the labels that a later jump goes to.
@@ -119,30 +122,29 @@ export positional fn open(s: &Stays, c: &Lir.Code, homes: &Allot.Homes, usable: 
   if room.short or not s.find_back(&c, &room) { return false }
   if homes.slots == 0 { return true }
   // The uses of each value of the frame, in the order of the code: first how many, then where.
-  let starts: &[u32] = room.zeros(u64(c.regs.count) + 1)
+  // Row zero stays empty. One more boundary follows the last id.
+  let starts: &[u32] = room.zeros(u64(c.regs.count()) + 2)
   if room.short { return false }
   for turn in 0..2 {
-    for j in 0..c.ins.count {
-      let k: u32 = if turn == 0 then j else sat(sat(c.ins.count - 1) - j)
-      let i = c.ins.used()[k] else { break }
+    for k in 0..c.ins.count {
+      let i = c.ins.used()[k] else { return false }
       for one in c.used(i) {
-        if not s.is_framed(one) { continue }
-        let v = s.whole(one.value)
-        let had = starts[v] else { return false }
-        if turn == 0 {
-          starts[v] = sat(had + 1) else { return false }
-          continue
-        }
-        starts[v] = sat(had - 1) else { return false }
-        s.uses[sat(had - 1)] = k else { return false }
+        let id = match one { value(x) { x } else { continue } }
+        if homes.of.must_get(id).in_register { continue }
+        let v = homes.whole.must_get(id) else id
+        let end = &starts[u64(v.number) + 1] else { return false }
+        if turn == 1 { s.uses[end] = k else { return false } }
+        end = end + 1 else { return false }
       }
     }
     if turn == 1 { break }
-    // Each count becomes the end of its part, which the second turn brings down to the start.
+    // Row v + 1 counts the reads of v. Start it at the sum of the earlier counts, so that writing
+    // those reads in order leaves it at the start of the next value.
     var sum: u32 = 0
     for v in 0..length(starts) {
-      sum = sat(sum + starts[v])
+      let count = starts[v]
       starts[v] = sum
+      sum = sum + count else { return false }
     }
     s.uses = room.zeros(sum)
     if room.short { return false }
@@ -151,10 +153,29 @@ export positional fn open(s: &Stays, c: &Lir.Code, homes: &Allot.Homes, usable: 
   return true
 }
 
+// Rewriting.tabled and Interners.find on x64 had 3 and 6 read values assigned to the frame among 65 and 66 registers.
+workload(more: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Lir.sample_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Lir.Code)
+  let _ = Lir.sample(&c, &room, more, true) else { return }
+  let lives = stack(LiveRanges.Lives)
+  LiveRanges.find(&c, .x64, &room, &lives)
+  if room.short { return }
+  let homes = stack(Allot.Homes)
+  Allot.choose(&c, &lives, .x64, &room, &homes)
+  if room.short or homes.slots == 0 { return }
+  let row = Chips.row(.x64)
+  let usable = (Chips.set_of(row.generals) & (row.changed | homes.used)) | Chips.set_of(row.vectors)
+  open(stack(Stays), &c, &homes, usable, &room)
+}
+
 /// The next instruction behind the one at hand that reads the value [v], which [whole] named, or none.
-export positional fn next_use(s: &Stays, v: u32) -> u32? {
-  let start = s.starts[v] else { return none }
-  let end = s.starts[u64(v) + 1] else { return none }
+export positional fn next_use(s: &Stays, v: Lir.RegId) -> u32? {
+  let start = s.starts[v.number] else { return none }
+  let end = s.starts[u64(v.number) + 1] else { return none }
   let all = s.uses[start..end] else { return none }
   // The first behind it, by halves.
   var low: u64 = 0
@@ -171,20 +192,16 @@ positional fn free_up_to(s: &Stays, r: u8, from: u32) -> u32 {
   let own = r & 63
   if from >= s.free_from[own] and from < s.free_until[own] { return s.free_until[own] }
   let row = sat(u64(own) * s.words)
-  var word = u64(from) / 64
-  var bits = (s.taken[sat(row + word)] else greatest(u64)) >> (from & 63)
-  if bits != 0 { return sat(from + u32(tzcnt(bits))) }
-  var until: u32 = greatest(u32)
-  while word < s.words bound greatest(u32) {
-    word = sat(word + 1)
-    if word >= s.words { break }
-    bits = s.taken[sat(row + word)] else greatest(u64)
-    if bits == 0 { continue }
-    until = sat(u32(sat(sat(word * 64) + tzcnt(bits))))
-    break
+  let end = sat(row + s.words)
+  let taken = s.taken[row..end] else { return from }
+  // A point that the row has no bit for counts as taken.
+  if u64(from) >= length(taken) * BitWords.word_bits { return from }
+  let until: u32 = BitWords.first_from(of = taken, from = from) else greatest(u32)
+  // What the word of [from] says is as quick to ask again, so it does not take the place of what was noted.
+  if until / 64 != from / 64 {
+    s.free_from[own] = from
+    s.free_until[own] = until
   }
-  s.free_from[own] = from
-  s.free_until[own] = until
   return until
 }
 
@@ -196,14 +213,9 @@ export positional fn is_free_behind(s: &Stays, r: u8) -> bool {
   return s.is_free(r, sat(s.at + 1), sat(s.at + points))
 }
 
-/// Whether [a] and [b] are the same operand.
-export positional fn is_same(a: Lir.Arg, b: Lir.Arg) -> bool {
-  return a.what == b.what and a.value == b.value and a.past == b.past and a.number == b.number
-}
-
 // What contents are called: a value by the one that it became one with.
 positional fn named(s: &Stays, a: Lir.Arg) -> Lir.Arg {
-  return if a.what == .value then Lir.Arg(what = .value, value = s.whole(a.value)) else a
+  return match a { value(id) { .value(s.whole(id)) } else { a } }
 }
 
 /// The register that holds [a] now without being its own, or [nowhere].
@@ -214,7 +226,7 @@ export positional fn find(s: &Stays, a: Lir.Arg) -> u8 {
   while left != 0 bound registers {
     let r: u8 = wrap(u8(tzcnt(left) & 63))
     left = left & wrap(left - 1)
-    if is_same(s.holds[r & 63], wanted) { return r }
+    if s.holds[r & 63] == wanted { return r }
   }
   return nowhere
 }
@@ -223,13 +235,13 @@ export positional fn find(s: &Stays, a: Lir.Arg) -> u8 {
 export positional fn lose(s: &Stays, lost: u64) { s.full = s.full & ~lost }
 
 // Forgets each register that holds the value [v], but for one that a loop keeps for it.
-positional fn change(s: &Stays, v: u32) {
+positional fn change(s: &Stays, v: Lir.RegId) {
   var left = s.full & ~s.kept
   while left != 0 bound registers {
     let r: u8 = wrap(u8(tzcnt(left) & 63))
     left = left & wrap(left - 1)
     let one = s.holds[r & 63]
-    if one.what == .value and one.value == v { s.full = s.full & ~(1u64 << (r & 63)) }
+    if one.register() == v { s.full = s.full & ~(1u64 << (r & 63)) }
   }
 }
 
@@ -241,7 +253,7 @@ export positional fn hold(s: &Stays, r: u8, a: Lir.Arg) {
   s.full = s.full & ~bit
   if s.usable & bit == 0 { return }
   let what = s.named(a)
-  if what.what == .value and s.next_use(what.value) == none { return }
+  if let id = what.register() { if s.next_use(id) == none { return } }
   let from = sat(s.at + points)
   if not s.is_free(r, from, sat(from + 1)) { return }
   s.holds[r & 63] = what
@@ -250,13 +262,13 @@ export positional fn hold(s: &Stays, r: u8, a: Lir.Arg) {
 }
 
 /// The value [v] was made anew, in the register [r] or in none that is known.
-export positional fn made(s: &Stays, v: u32, r: u8) {
+export positional fn made(s: &Stays, v: Lir.RegId, r: u8) {
   s.change(s.whole(v))
-  if r < registers { s.hold(r, Lir.Arg(what = .value, value = v)) }
+  if r < registers { s.hold(r, Lir.Arg.value(v)) }
 }
 
 /// The register that the loop at hand keeps for the value [v], or [nowhere].
-export positional fn kept_for(s: &Stays, v: u32) -> u8 {
+export positional fn kept_for(s: &Stays, v: Lir.RegId) -> u8 {
   if s.kept == 0 { return nowhere }
   let own = s.whole(v)
   var left = s.kept
@@ -264,7 +276,7 @@ export positional fn kept_for(s: &Stays, v: u32) -> u8 {
     let r: u8 = wrap(u8(tzcnt(left) & 63))
     left = left & wrap(left - 1)
     let one = s.holds[r & 63]
-    if one.what == .value and one.value == own { return r }
+    if one.register() == own { return r }
   }
   return nowhere
 }
@@ -293,7 +305,10 @@ export positional fn pick(s: &Stays, of: u64) -> u8 {
     }
     if is_empty { continue }
     let what = s.holds[r & 63]
-    let asked: u32 = if what.what != .value then sat(s.number + near) else (s.next_use(what.value) else greatest(u32))
+    let asked: u32 = match what {
+      value(id) { s.next_use(id) else greatest(u32) }
+      else { sat(s.number + near) }
+    }
     if best == nowhere or asked > farthest {
       best = r
       farthest = asked
@@ -307,8 +322,18 @@ export positional fn pick(s: &Stays, of: u64) -> u8 {
   return best
 }
 
-/// The registers among [of] that [lend] can take.
-export positional fn can_lend(s: &Stays, of: u64) -> u64 { return if s.borrowed >= most_lent then 0 else of & ~s.busy }
+/// The registers among [of] that [lend] can take: among those that can be had, since a register that the function would
+/// have to save and does not holds what the caller left there.
+export positional fn can_lend(s: &Stays, of: u64) -> u64 {
+  return if s.borrowed >= most_lent then 0 else of & s.usable & ~s.busy
+}
+
+example {
+  let s = stack(Stays)
+  s.usable = 0x7
+  s.busy = 0x1
+  s.can_lend(0xf) == 0x6
+}
 
 /// Lends a register among [of] whose value has nothing to do with the instruction at hand, or gives none. The value has
 /// to wait in the frame until [give_back] names the register.
@@ -355,7 +380,7 @@ positional fn arrive(s: &Stays, room: &Supplies.Supply, to: u32) {
     let one = &s.entries.used()[at - 1] else { return }
     at = one.next
     let r = one.register & 63
-    if (s.full >> r) & 1 == 0 or not is_same(s.holds[r], one.holds) { one.holds = Lir.Arg() }
+    if (s.full >> r) & 1 == 0 or s.holds[r] != one.holds { one.holds = Lir.Arg.absent }
   }
 }
 
@@ -368,7 +393,7 @@ positional fn resume(s: &Stays, from: u32) {
     let one = s.entries.used()[at - 1] else { return }
     at = one.next
     let r = one.register & 63
-    if one.holds.what == .none or (s.kept >> r) & 1 != 0 { continue }
+    if one.holds == .absent or (s.kept >> r) & 1 != 0 { continue }
     s.holds[r] = one.holds
     s.full = s.full | (1u64 << r)
   }
@@ -386,7 +411,7 @@ export positional fn goes(s: &Stays, room: &Supplies.Supply, label: u32) {
     let one = s.entries.used()[at - 1] else { return }
     at = one.next
     let r = one.register & 63
-    if (s.full >> r) & 1 == 0 or not is_same(s.holds[r], one.holds) { s.torn = true }
+    if (s.full >> r) & 1 == 0 or s.holds[r] != one.holds { s.torn = true }
   }
 }
 
@@ -402,7 +427,7 @@ positional fn asks_kept(s: &Stays, to: u32) {
     while at != 0 bound greatest(u32) {
       let one = s.entries.used()[at - 1] else { return }
       at = one.next
-      is_there = is_there or (one.register == r and is_same(one.holds, s.holds[r & 63]))
+      is_there = is_there or (one.register == r and one.holds == s.holds[r & 63])
     }
     if not is_there { s.torn = true }
   }
@@ -468,15 +493,22 @@ export positional fn begin(s: &Stays, c: &Lir.Code, room: &Supplies.Supply, n: u
   }
   for turn in 0..2 {
     for one in (if turn == 0 then c.used(i) else c.defined(i)) {
-      if one.what == .value {
-        let home = s.of[one.value] else { continue }
-        if home.in_register {
-          s.busy = s.busy | (1u64 << (home.register & 63))
-          continue
+      var r = nowhere
+      match one {
+        value(id) {
+          let home = s.of.must_get(id)
+          if home.in_register {
+            s.busy = s.busy | (1u64 << (home.register & 63))
+            continue
+          }
+          if s.full == 0 { continue }
+          r = if turn == 0 then s.find(one) else s.kept_for(id)
+        }
+        else {
+          if turn != 0 or s.full == 0 { continue }
+          r = s.find(one)
         }
       }
-      if s.full == 0 { continue }
-      let r = if turn == 0 then s.find(one) else s.kept_for(one.value)
       if r != nowhere { s.busy = s.busy | (1u64 << (r & 63)) }
     }
   }
@@ -504,10 +536,10 @@ export positional fn settle(s: &Stays) {
 
 /// Has the loop from the instruction at hand to [end] keep the register [r] for the value [v], for which no loop around
 /// has one.
-export positional fn keep(s: &Stays, r: u8, v: u32, end: u32) {
+export positional fn keep(s: &Stays, r: u8, v: Lir.RegId, end: u32) {
   if s.kept_for(v) != nowhere { s.torn = true }
   let own = r & 63
-  s.holds[own] = Lir.Arg(what = .value, value = s.whole(v))
+  s.holds[own] = Lir.Arg.value(s.whole(v))
   s.full = s.full | (1u64 << own)
   s.kept = s.kept | (1u64 << own)
   s.ends[own] = end

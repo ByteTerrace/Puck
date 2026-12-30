@@ -1,6 +1,5 @@
-// edits mend it
 module Lift
 tick {
-  // says A008 placeholder
+  // says A008
   var step
 }

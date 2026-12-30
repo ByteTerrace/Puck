@@ -41,7 +41,7 @@ positional fn turn(d: &Desk, n: u32) -> u64 {
 
 // A failure gives all back and leaves, so nothing goes on behind it.
 fn filled(arena: &Arenas.Arena, count: u32) -> u32? {
-  let all = room([u32; 8], &arena.source) else {
+  let all = alloc([u32; 8], &arena.source) else {
     arena.close()
     return none
   }
@@ -92,7 +92,7 @@ example {
   let all = stack(Lists.List(Row))
   all = Lists.List(memory = stack([Row(number = 1, name = "ab", more = "")]), count = 1)
   for k in 1u32..4 {
-    let name = room([u8; k], &arena.source) else { return false }
+    let name = alloc([u8; k], &arena.source) else { return false }
     longer(&all, 0, name) == (k > 2)
     arena.reset(0)
   }
@@ -102,11 +102,11 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))
-  let kept = room([u32; 2], &arena.source) else { return false }
+  let kept = alloc([u32; 2], &arena.source) else { return false }
   let mark = arena.mark()
   var last: [u32] = []
   for k in 0u32..5 {
-    let own = room([u32; 4], &arena.source) else { return false }
+    let own = alloc([u32; 4], &arena.source) else { return false }
     own[0] = k
     last = own
     kept[0] = sat(kept[0] + last[0]) else { return false }
@@ -129,7 +129,7 @@ example {
 fn once(arena: &Arenas.Arena) -> u8 {
   var b: [u8] = ""
   var a: [u8] = ""
-  let i = room([u8; 1], &arena.source) else { return 0 }
+  let i = alloc([u8; 1], &arena.source) else { return 0 }
   for _ in 0..1 {
     a = b
     b = i

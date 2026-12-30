@@ -114,6 +114,211 @@ export fn tagged(held: Extent) -> Tagged? {
   return Tagged(all = all, room = held.align)
 }
 
+/// Returns the bits that a whole number of [bytes] bytes has.
+export fn mask(bytes: u32 in 1..=16) -> u128 { return greatest(u128) >> (128 - 8 * bytes) }
+
+// Where `T` is one number of [bytes] bytes with a bit pattern to spare, `T?` is one number of the same kind and width, a
+// value is stored as itself, and `none` is 0 where 0 is no value of `T`, else a pattern that the width fixes
+// (`spec/layout.md` §2). These say that pattern, as its bits, or `none` where `T?` keeps a tag. The numbers of a range
+// or an enum are given by their bits, and [signed] says whether the kind of `T` has a sign.
+
+/// Returns the pattern that stands for `none` where 0 is a value: the least number of a signed type of [bytes] bytes,
+/// and all bits set for one without a sign.
+export fn extreme(bytes: u32 in 1..=16, signed: bool) -> u128 {
+  return if signed then 1u128 << (8 * bytes - 1) else mask(bytes = bytes)
+}
+
+/// Returns the pattern of `none` for a whole number of [bytes] bytes from [low] to [high].
+export fn range_none(bytes: u32 in 1..=16, signed: bool, low: u128, high: u128) -> u128? {
+  let all = mask(bytes = bytes)
+  // A number is in the range where it lies no further above the low end than the high end does.
+  let span: u128 = wrap(high - low) & all
+  let below: u128 = wrap(0 - low) & all
+  if below > span { return 0 }
+  let end = extreme(bytes = bytes, signed = signed)
+  let above: u128 = wrap(end - low) & all
+  if above <= span { return none }
+  return end
+}
+
+/// Returns the pattern of `none` for an enum without payloads in [bytes] bytes, of which [has_zero] says whether a
+/// variant has or had the number 0 and [has_extreme] whether one has or had [extreme]. A retired number stays taken,
+/// since what was saved can hold it.
+export fn enum_none(bytes: u32 in 1..=16, signed: bool, has_zero: bool, has_extreme: bool) -> u128? {
+  if not has_zero { return 0 }
+  if has_extreme { return none }
+  return extreme(bytes = bytes, signed = signed)
+}
+
+/// Returns the pattern of `none` for a `bool`, whose values are 0 and 1.
+export fn truth_none() -> u128 { return mask(bytes = 1) }
+
+// Every width, with and without a sign: a range from 1 leaves 0, one from 0 takes the pattern at the far end, and one
+// that reaches that end keeps the tag.
+property(bytes: u32 in 1..=16) {
+  let all = mask(bytes = bytes)
+  let least = extreme(bytes = bytes, signed = true)
+  let below: u128 = wrap(all - 1)
+  let minus_five: u128 = wrap(all - 4)
+  let lowest_but_one: u128 = wrap(least + 1)
+  let highest: u128 = wrap(least - 1)
+  range_none(bytes = bytes, signed = false, low = 1, high = 9) == 0
+  range_none(bytes = bytes, signed = false, low = 0, high = 9) == all
+  range_none(bytes = bytes, signed = false, low = 0, high = below) == all
+  range_none(bytes = bytes, signed = false, low = 0, high = all) == none
+  range_none(bytes = bytes, signed = false, low = 1, high = all) == 0
+  range_none(bytes = bytes, signed = true, low = 1, high = 9) == 0
+  range_none(bytes = bytes, signed = true, low = minus_five, high = 5) == least
+  range_none(bytes = bytes, signed = true, low = lowest_but_one, high = highest) == least
+  range_none(bytes = bytes, signed = true, low = least, high = 5) == none
+  range_none(bytes = bytes, signed = true, low = least, high = all) == 0
+  enum_none(bytes = bytes, signed = false, has_zero = false, has_extreme = true) == 0
+  enum_none(bytes = bytes, signed = false, has_zero = true, has_extreme = false) == all
+  enum_none(bytes = bytes, signed = true, has_zero = true, has_extreme = false) == least
+  enum_none(bytes = bytes, signed = true, has_zero = true, has_extreme = true) == none
+}
+
+/// Returns how many bit patterns a type of [bytes] bytes has to spare for what is around it: 0 if it is spare, and then
+/// those from [extreme] up to the first number that is taken. [spare_at] says which each one is. [has_zero] says
+/// whether 0 is taken and [nearest] is the taken number closest to [extreme].
+export fn spares(bytes: u32 in 1..=16, signed: bool, has_zero: bool, nearest: u128) -> u32 {
+  let all = mask(bytes = bytes)
+  let end = extreme(bytes = bytes, signed = signed)
+  let run: u128 = wrap(if signed then nearest - end else end - nearest) & all
+  var total = run
+  // Of a signed type the way from the least number meets 0 where it is longer than the numbers below 0.
+  if not has_zero and not (signed and run > end) { total = sat(total + 1) }
+  return u32(min(total, greatest(u32)))
+}
+
+/// Bit patterns claimed by live and retired enum variants. Begin with [taken], call [claim] for each number and pass
+/// [has_zero] and [nearest] to [spares]. Until the first claim, [nearest] is the pattern farthest from [extreme].
+export struct Taken { all: u128 = 0 end: u128 = 0 has_zero: bool = false nearest: u128 = 0 }
+
+/// Begins tracking the numbers claimed by an enum of [bytes] bytes, with or without a sign ([signed]).
+export fn taken(bytes: u32 in 1..=16, signed: bool) -> Taken {
+  let all = mask(bytes = bytes)
+  let end = extreme(bytes = bytes, signed = signed)
+  return Taken(all = all, end = end, nearest = end ^ all)
+}
+
+/// Records [number] in the width of [of]. A retired variant still claims its number.
+export fn claim(of: &Taken, number: u128) {
+  let bits = number & of.all
+  of.has_zero = of.has_zero or bits == 0
+  // Distance from the extreme flips the sign bit for a signed number and all bits for an unsigned one.
+  if bits ^ of.end < of.nearest ^ of.end { of.nearest = bits }
+}
+
+// A sign-extended -126 leaves -128 and -127 spare. Zero is spare only until claimed.
+example {
+  let used = stack(Taken)
+  used = taken(bytes = 1, signed = true)
+  used.claim(number = 255)
+  used.claim(number = 0xFFFFFFFFFFFFFF82)
+  used.nearest == 130
+  spares(bytes = 1, signed = true, has_zero = used.has_zero, nearest = used.nearest) == 3
+  used.claim(number = 0)
+  spares(bytes = 1, signed = true, has_zero = used.has_zero, nearest = used.nearest) == 2
+}
+
+// For signed numbers the smaller wins. Across zero that is the one with the larger bit pattern.
+property(bytes: u32 in 1..=16, signed: bool, a: u128, b: u128) {
+  let all = mask(bytes = bytes)
+  let end = extreme(bytes = bytes, signed = signed)
+  let x = a & all
+  let y = b & all
+  let used = stack(Taken)
+  used = taken(bytes = bytes, signed = signed)
+  used.claim(number = a)
+  used.claim(number = b)
+  used.has_zero == (x == 0 or y == 0)
+  used.nearest == (if signed and x & end == y & end then min(x, y) else max(x, y))
+  (used.nearest == end) == (x == end or y == end)
+}
+
+/// Returns the [spares] of a whole number of [bytes] bytes from [low] to [high].
+export fn range_spares(bytes: u32 in 1..=16, signed: bool, low: u128, high: u128) -> u32 {
+  let all = mask(bytes = bytes)
+  let below: u128 = wrap(0 - low)
+  let span: u128 = wrap(high - low)
+  let has_zero = below & all <= span & all
+  return spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = if signed then low & all else high & all)
+}
+
+/// Returns the spare pattern with the number [nth], from 0, of a type of [bytes] bytes that has more than [nth]
+/// [spares]: 0 first where [has_zero] does not say that it is taken, and then from [extreme] on, past 0.
+export fn spare_at(bytes: u32 in 1..=16, signed: bool, has_zero: bool, nth: u32) -> u128 {
+  var k = nth
+  if not has_zero {
+    if nth == 0 { return 0 }
+    k = sat(nth - 1)
+  }
+  let all = mask(bytes = bytes)
+  let end = extreme(bytes = bytes, signed = signed)
+  if not signed {
+    let down: u128 = wrap(end - u128(k))
+    return down & all
+  }
+  // The way from the least number up reaches 0 behind as many steps as that number is large.
+  let past: u128 = if not has_zero and u128(k) >= end then 1 else 0
+  let up: u128 = wrap(end + u128(k) + past)
+  return up & all
+}
+
+// The first pattern to spare is that of `none`, and the next ones lie beside it: a `bool`, a range from 1, a signed
+// range around 0, and a signed one from 5 to 9, whose way from -128 passes 0.
+example {
+  spare_at(bytes = 1, signed = false, has_zero = true, nth = 0) == 255
+  spare_at(bytes = 1, signed = false, has_zero = true, nth = 1) == 254
+  spare_at(bytes = 4, signed = false, has_zero = false, nth = 0) == 0
+  spare_at(bytes = 4, signed = false, has_zero = false, nth = 1) == greatest(u32)
+  spare_at(bytes = 4, signed = false, has_zero = false, nth = 2) == greatest(u32) - 1
+  spare_at(bytes = 1, signed = true, has_zero = true, nth = 1) == 129
+  spare_at(bytes = 1, signed = true, has_zero = false, nth = 128) == 255
+  spare_at(bytes = 1, signed = true, has_zero = false, nth = 129) == 1
+  let used = stack(Taken)
+  used = taken(bytes = 1, signed = false)
+  used.claim(number = 9)
+  used.claim(number = 200)
+  used.nearest == 200
+  used = taken(bytes = 1, signed = true)
+  used.claim(number = 5)
+  used.claim(number = 251)
+  used.nearest == 251
+  range_spares(bytes = 1, signed = false, low = 1, high = 9) == 247
+  range_spares(bytes = 1, signed = false, low = 0, high = 255) == 0
+}
+
+// Every width: the first pattern is what a `T?` of one number takes for `none`, no two neighbours are the same, and the
+// last one lies beside the number that ends the way.
+property(bytes: u32 in 1..=16, nth: u32 in 0..=1000) {
+  let all = mask(bytes = bytes)
+  let least = extreme(bytes = bytes, signed = true)
+  let next: u32 = nth + 1
+  spare_at(bytes = bytes, signed = false, has_zero = true, nth = 0) == all
+  spare_at(bytes = bytes, signed = true, has_zero = true, nth = 0) == least
+  spare_at(bytes = bytes, signed = true, has_zero = false, nth = 0) == 0
+  let one = spare_at(bytes = bytes, signed = false, has_zero = false, nth = nth)
+  let two = spare_at(bytes = bytes, signed = false, has_zero = false, nth = next)
+  nth >= 200 or one != two
+  let three = spare_at(bytes = bytes, signed = true, has_zero = false, nth = nth)
+  let four = spare_at(bytes = bytes, signed = true, has_zero = false, nth = next)
+  nth >= 200 or three != four
+  let count = range_spares(bytes = bytes, signed = false, low = 1, high = 9)
+  let last: u32 = sat(count - 1)
+  bytes > 4 or spare_at(bytes = bytes, signed = false, has_zero = false, nth = last) == 10
+}
+
+// A byte: from 0 to 9, from 1 to all, and a signed one from 5 to 9, whose way from -128 passes 0.
+example {
+  spares(bytes = 1, signed = false, has_zero = true, nearest = 9) == 246
+  spares(bytes = 1, signed = false, has_zero = false, nearest = 255) == 1
+  spares(bytes = 1, signed = true, has_zero = true, nearest = 251) == 123
+  spares(bytes = 1, signed = true, has_zero = false, nearest = 5) == 133
+  spares(bytes = 1, signed = false, has_zero = true, nearest = 255) == 0
+}
+
 /// Returns the bytes of a pool before the generations of its slots: a bit for each slot, in words of 64.
 export fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=most_slots / bits(u8) + word_bytes {
   return (slots + (word_bits - 1)) / word_bits * word_bytes

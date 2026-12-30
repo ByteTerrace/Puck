@@ -1,0 +1,5 @@
+module Slots
+import Supplies
+fn new_rows(room: &Supplies.Supply) -> &[u32 in 0..=9?] {
+  return room.zeros(8)  // says T011
+}

@@ -34,7 +34,10 @@ export struct Known {
   name: [u8]
   bytes: [u8]          /// its interface, or nothing if it has mistakes of its own
   untold: [[u8]]       /// what it exports that has mistakes
+  implements: [u8]     /// the interface that it implements, if it does
   face: Interfaces.Interface   /// read from the bytes, once an instance names the module
+  /// The names of its inputs as the source has them. [face] has them in the order of their names.
+  written: [[u8]]
 }
 
 /// A type: its number among those of the module number [module].
@@ -99,7 +102,7 @@ export struct Work {
   idle: Lists.List(Declared)   // What no instance takes, so that nobody knows its type.
   key: Wanted          // The type of the parameter by which worlds like this are told apart, and the function that says it.
   keyed: [u8]
-  is_unreadable: bool  /// Whether an interface or the list of [known] is not what the compiler writes.
+  unreadable: [u8]     /// The name of a module of [known] whose interface is not what the compiler writes, or nothing.
 }
 
 /// A name, and what has it.
@@ -831,11 +834,11 @@ const said_to_node: [ForNode] = [
 
 // Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
 positional fn check_request(w: &Work, id: u32, named: [u8], of: Shared) {
-  let nth = first_position(for it in said_to_node where Views.equal(a = it.name, b = named)) else { return }
+  let nth = first_position(for it in said_to_node where Views.equals(a = it.name, b = named)) else { return }
   let one = said_to_node[nth]
   let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
   if of.is == .state {
-    if Views.equal(a = type, b = one.type) { return }
+    if Views.equals(a = type, b = one.type) { return }
     if one.many and Texts.starts_with(text = type, front = one.type) { return }
     // A seat with several places can have one for each.
     if one.name == "haptics" and Texts.starts_with(text = type, front = "[Haptics.Effects; ") { return }
@@ -1042,13 +1045,24 @@ positional fn instance(w: &Work, id: u32) {
   w.book.supply.push(&w.world.instances, Instance(key = key, at = id, was = was, module = module, given = given))
 }
 
+// Those of [names], inputs of the module [module], in the order in which its source has them, which is where whoever
+// reads a list of them looks for them.
+positional fn as_written(w: &Work, module: u32, names: [[u8]]) -> [[u8]] {
+  let known = w.known
+  let of = known[module] else { return names }
+  let all = stack(Lists.List([u8]))
+  for one in of.written { if any(for name in names { name == one }) { w.book.supply.push(&all, one) } }
+  return all.used()
+}
+
 // The arguments as they would be written, with [or_else] for what is not bound.
-positional fn bound_text(w: &Work, all: [[u8]], bound_to: [[u8]], or_else: [[u8]]) -> [u8] {
+positional fn bound_text(w: &Work, module: u32, all: [[u8]], bound_to: [[u8]], or_else: [[u8]]) -> [u8] {
   var text: [u8] = "("
-  for i in 0..min(length(all), length(bound_to)) {
+  for name in w.as_written(module, all) {
+    let i = first_position(for it in all where it == name) else { continue }
     var value = or_else[i] else ""
-    if bound_to[i] != "" { value = bound_to[i] }
-    if value != "" { text = w.text([text, if text == "(" then "" else ", ", all[i], " = ", value]) }
+    if (bound_to[i] else "") != "" { value = bound_to[i] else "" }
+    if value != "" { text = w.text([text, if text == "(" then "" else ", ", name, " = ", value]) }
   }
   return w.text([text, ")"])
 }
@@ -1089,7 +1103,7 @@ positional fn bind(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: &[[u8]
   }
   if bound_to[number] != "" {
     let say = "Input `{a}` is bound more than once\nhelp: Keep only one binding for `{a}`."
-    w.tell(.T021, whole, say, [named, w.bound_text(all, bound_to, [])])
+    w.tell(.T021, whole, say, [named, w.bound_text(module, all, bound_to, [])])
     w.more(w.tree.span(list), "\nplaceholder: {b}")
     return
   }
@@ -1293,7 +1307,8 @@ positional fn is_bound(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: [[
   let list = w.parts(&w.tree, id, .Arguments)[0] else id
   let what = if open.count == 1 then "input" else "inputs"
   let say = "Unbound {a} {b} on module `{c}`\nhelp: Give each a value, such as `{c}{d}`."
-  w.tell(.W005, at, say, [what, w.list_text(open.used()), of.name, w.bound_text(all, bound_to, values)])
+  let listed = w.list_text(w.as_written(module, open.used()))
+  w.tell(.W005, at, say, [what, listed, of.name, w.bound_text(module, all, bound_to, values)])
   if needs_seat and source == "" { w.more((at.start, at.start), "\nplaceholder: seat gamepad\n  ") }
   w.more(w.tree.span(list), "\nplaceholder: {d}")
   return false
@@ -1559,10 +1574,10 @@ positional fn within(w: &Work, id: u32) {
 // ---- The whole
 
 /// Reads and checks the declaration of the home number [own] into [Work.world], and tells its mistakes in [Work.book].
-/// Returns `false` if [Work.from] has too little memory, or if [Work.is_unreadable].
+/// Returns `false` if [Work.from] has too little memory, or if an interface could not be read ([Work.unreadable]).
 export positional fn check(w: &Work, own: u32) -> bool {
   let fits = w.book.supply.run(from = &w.from, work = () { w.check_all(own) })
-  return fits and not w.is_unreadable
+  return fits and w.unreadable == ""
 }
 
 positional fn check_all(w: &Work, own: u32) {
@@ -1614,30 +1629,9 @@ positional fn check_all(w: &Work, own: u32) {
   if budget != Blueprints.none { w.budget(budget) }
 }
 
-/// Reads [Work.known] from [text], which has them as a list: the name, the interface with its length in front, and the
-/// names in a list with mistakes. Returns `false` if [Work.from] has too little memory, or if [Work.is_unreadable].
-export positional fn take(w: &Work, text: [u8]) -> bool {
-  let fits = w.book.supply.run(from = &w.from, work = () { w.take_all(text) })
-  return fits and not w.is_unreadable
-}
-
-positional fn take_all(w: &Work, text: [u8]) {
-  let p = stack(Pens.Pen)
-  p.read(text, &w.book.supply.from)
-  let known: &[Known] = w.book.supply.zeros(p.word(0))
-  for i in 0..length(known) {
-    let one = &known[i]
-    one.name = p.string("")
-    one.bytes = p.long_text("")
-    one.untold = p.strings([])
-  }
-  w.known = known
-  if not p.is_whole() or length(p.bytes.rest) != 0 { w.unread(&p) }
-}
-
-// Notes that [p] did not give what was wanted: it had no memory, or its text is wrong.
-positional fn unread(w: &Work, p: &Pens.Pen) {
-  if p.short { w.book.supply.mark_short() } else { w.is_unreadable = true }
+// Notes that [p] did not give the interface of the module [name]: it had no memory, or its bytes are wrong.
+positional fn unread(w: &Work, p: &Pens.Pen, name: [u8]) {
+  if p.short { w.book.supply.mark_short() } else { w.unreadable = name }
 }
 
 /// Reads the interface of the module number [number], if nobody has, in a run of the supply of [Work.book].
@@ -1647,5 +1641,5 @@ export positional fn open(w: &Work, number: u32) {
   if one.bytes == "" or one.face.module != "" { return }
   let p = stack(Pens.Pen)
   p.read(one.bytes, &w.book.supply.from)
-  if not Interfaces.pass(&p, &one.face) { w.unread(&p) }
+  if not Interfaces.pass(&p, &one.face) { w.unread(&p, one.name) }
 }

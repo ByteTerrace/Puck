@@ -1,0 +1,106 @@
+// Beside `cases/not-in-the-last-run.puck`: the last run can still find or be handed what is over behind it, or a run ahead
+// of it left that elsewhere.
+module NotInTheLastRun
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn empties_between(a: &Arenas.Arena, d: &Desk, do: fn()) {
+  do()
+  d.taken = []
+  do()
+  a.reset(0)
+}
+fn kept_by_the_first_run(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  empties_between(a = &a, d = &d, do = () { if length(d.taken) != 0 { was = d.taken } })
+  return was[0] else 1  // says E019
+}
+fn put_back_by_the_last_run(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  empties_between(a = &a, d = &d, do = () {
+    if length(d.taken) != 0 { was = d.taken }
+    d.taken = was
+  })
+  return d.taken[0] else 1  // says E019
+}
+
+fn runs_twice_behind(a: &Arenas.Arena, d: &Desk, do: fn()) {
+  do()
+  d.taken = []
+  do()
+  do()
+  a.reset(0)
+}
+fn found_again_by_the_last_run(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var first: [u32] = []
+  d.other = []
+  d.taken = some(a = &a)
+  runs_twice_behind(a = &a, d = &d, do = () {
+    d.other = d.taken
+    if length(d.taken) != 0 { first = d.taken }
+    d.taken = first
+  })
+  return d.other[0] else 1  // says E019
+}
+
+fn empties_on_one_way(a: &Arenas.Arena, d: &Desk, q: bool, do: fn()) {
+  do()
+  if q { d.taken = [] }
+  do()
+  a.reset(0)
+}
+fn copied_on_the_other_way(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a)
+  empties_on_one_way(a = &a, d = &d, q = q, do = () { d.other = d.taken })
+  return d.other[0] else 1  // says E019
+}
+
+fn may_run_once(a: &Arenas.Arena, d: &Desk, q: bool, do: fn(v: [u32])) {
+  do(v = d.taken)
+  if q { do(v = []) }
+  a.reset(0)
+}
+fn handed_to_the_only_run(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  may_run_once(a = &a, d = &d, q = q, do = (w) { was = w })
+  return was[0] else 1  // says E019
+}
+
+fn in_turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn(v: [u32])) {
+  for k in 0..n { do(v = if k == 0 then [] else d.taken) }
+  a.reset(0)
+}
+fn handed_in_a_later_turn(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  in_turns(a = &a, d = &d, n = n, do = (w) { was = w })
+  return was[0] else 1  // says E019
+}
+
+fn hands_on(a: &Arenas.Arena, d: &Desk, do: fn()) {
+  do()
+  d.taken = []
+  empties_other_between(d = &d, do = do)
+  a.reset(0)
+}
+fn empties_other_between(d: &Desk, do: fn()) {
+  do()
+  d.other = []
+  do()
+}
+fn left_by_a_run_of_the_callee(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  d.other = []
+  hands_on(a = &a, d = &d, do = () {
+    if length(d.taken) != 0 { was = d.taken }
+    d.taken = was
+  })
+  return d.taken[0] else 1  // says E019
+}

@@ -233,7 +233,7 @@ fn pair_up(
   let room = min(most_pairs, n * (n + 1) / 2)
   let pairs = stack([BroadPhase.Pair; room])
   let all = stack(Pushed)
-  if not grid.build(least = 0.5, again = false, room = stack([u64; n]), room_ids = stack([u32; n])) {
+  if not grid.build(least = 0.5, again = false, scratch = stack([u64; n]), scratch_ids = stack([u32; n])) {
     own.note(what = .crowded, number = 0)
     return all
   }

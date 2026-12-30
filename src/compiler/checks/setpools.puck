@@ -120,7 +120,7 @@ positional fn settle(p: &Pool, at: u32) -> u32 {
     return sat(number + 1)
   }
   p.room.push(&p.rows, Row(at = at, count = count))
-  return sat(next + 1)
+  return (next + 1)
 }
 
 /// The members of either set.
@@ -141,8 +141,8 @@ export positional fn both(p: &Pool, a: u32, b: u32) -> u32 {
   while i < many or j < more bound greatest(u32) {
     let left = if i < many then member(&p, x, i) else greatest(u32)
     let right = if j < more then member(&p, y, j) else greatest(u32)
-    if left <= right { i = sat(i + 1) }
-    if right <= left { j = sat(j + 1) }
+    if left <= right { i = (i + 1) }
+    if right <= left { j = (j + 1) }
     p.room.push(&p.members, min(left, right))
   }
   let made = settle(&p, at)
@@ -163,10 +163,10 @@ export positional fn gathered(p: &Pool, items: [u32]) -> u32 {
     var last: u32 = 0
     for n in 1..length(mine) {
       if mine[n] == (mine[last] else 0) { continue }
-      last = sat(last + 1)
+      last = (last + 1)
       mine[last] = mine[n] else { break }
     }
-    p.members.truncate(sat(sat(at + last) + 1))
+    p.members.truncate(((at + last) + 1))
   }
   return settle(&p, at)
 }
@@ -199,7 +199,7 @@ export positional fn without(p: &Pool, a: u32, b: u32) -> u32 {
   var j: u32 = 0
   for i in 0..many {
     let k = member(&p, a, i)
-    while j < more and member(&p, b, j) < k bound greatest(u32) { j = sat(j + 1) }
+    while j < more and member(&p, b, j) < k bound greatest(u32) { j = (j + 1) }
     if j < more and member(&p, b, j) == k { continue }
     p.room.push(&p.members, k)
   }

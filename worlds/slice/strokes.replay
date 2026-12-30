@@ -10,7 +10,7 @@ seed 7
 10   touch 1 down 640 10
 20   touch 1 move 640 400
 30   touch 1 up 640 710
-120  holds slice dbf154e52537643c9491f83ebc2c1503
+120  holds slice 030b9c6f774ef7a5b7b3cd49297d4638
 # A line that begins and ends within one tick has only its end, and cuts nothing.
 240  touch 1 down 100 360
 240+4000 touch 1 move 700 360
@@ -24,7 +24,7 @@ seed 7
 280+1000 touch 1 down 640 700
 280+2000 touch 2 up 60 660
 285  touch 1 up 640 20
-300  holds slice ace7ce98d4416985691985f350cebd62
+300  holds slice 2faec6e1d33deef3e35527f54acddec6
 # The window becomes narrower under a finger, and then loses the keyboard.
 520  touch 3 down 20 200
 525  size 800 600
@@ -72,7 +72,7 @@ seed 7
 860  touch 11 down 1000 20
 860  touch 12 down 1090 20
 860  touch 13 down 1180 20
-861  holds slice 6288da224231f148542a702377844d39
+861  holds slice 5f3ca3dafab99827b1d0bf645b550f44
 865  finger 2 right 0.3 0.95
 865  finger 3 left 0.5 0.95
 865  finger 4 right 0.7 0.95
@@ -80,5 +80,5 @@ seed 7
 866  finger 3 left up
 866  finger 4 right up
 870  blur
-900  holds slice 9c363a3318485eb6c088c3db1b70871e
+900  holds slice 5c14af5fac5157cb86855cc6d137e13e
 900  end

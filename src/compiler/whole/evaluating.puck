@@ -8,11 +8,15 @@
 module Evaluating
 import Constants
 import Core
+import Cycles
 import Edges
+import Interpreter
 import Kinds
 import Lists
 import Machines
+import Reckoning
 import Spans
+import Texts
 import Subjects
 import Types
 import Views
@@ -27,6 +31,11 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
   // All code is made before the first run, since the interpreter takes in all functions there are each time there is
   // another one.
   let rows: &[u32] = c.s.work.zeros(c.s.wanted.count)
+  // The steps are made by what the cycles of calls count, which the module says of its own only once all of it is read.
+  let codes = stack(Lists.List(Core.Code))
+  for one in c.s.wanted.used() { c.work.push(&codes, one.code) }
+  let had = stack(Lists.List(Cycles.Had))
+  Cycles.counts_for(&c, codes.used(), &had)
   for k in 0..length(rows) {
     let one = c.s.wanted.used()[k] else { break }
     let body = stack(Core.Body)
@@ -35,23 +44,125 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
       rows[k] = sat(row + 1)
     }
   }
+  Cycles.forgets(&c, had.used())
   for k in 0..c.s.wanted.count {
     let one = c.s.wanted.used()[k] else { break }
     let first = c.s.answered.count
     let row = rows[k] else 0
     let is_there = row != 0 and m.readies() and m.runs(row - 1) and gives(&m, &c, one.type, &c.s.answered)
     if not is_there { c.s.answered.truncate(first) }
+    var said = Refusal()
+    if not is_there and row != 0 { said = refusal(&m, &c, one.node) }
     c.s.kept.push(
       &c.s.answers,
       Subjects.Answer(
         is_there = is_there,
         follows = m.is_open and m.follows(),
+        is_refused = row != 0 and m.halt.function == nowhere and (m.halt.stop == .refused or m.halt.stop == .fault),
+        why = if is_there or row == 0 then "" else if said.words != "" then said.where_ else why(&m, &c),
+        says = said.words,
+        check = if m.halt.home == c.s.here then m.halt.node else 0,
         numbers = Spans.between(at = first, end = c.s.answered.count),
       ),
     )
   }
   c.s.wanted.count = 0
   return true
+}
+
+// The name of the function that the run ended in, or nothing for the code of the constant.
+positional fn name_of(c: &Writing.Writer, halt: Machines.Halt) -> [u8] {
+  if halt.function == nowhere { return "" }
+  if halt.home == c.s.here {
+    let own = c.s.m.functions.get(halt.function) else { return "" }
+    return c.s.text(own.name)
+  }
+  let there = &c.s.others[halt.home] else { return "" }
+  let module = &there.module[0] else { return "" }
+  let own = module.functions.get(halt.function) else { return "" }
+  return c.s.work.joined([c.s.text(there.name), ".", c.s.text(own.name)])
+}
+
+// What a `fault` said that ended a run: its words between quotes, and where it stands.
+struct Refusal { words: [u8] = "" where_: [u8] = "" }
+
+// The most calls that are named of those by which a `fault` was reached.
+const most_named: u32 = 8
+
+const faults_word: [u8] = " faults: "
+
+// What the last run said, if a `fault` of the source ended it, and nothing for every other end. The run was for the
+// number that [node] gives.
+positional fn refusal(m: &Machines.Machine, c: &Writing.Writer, node: u32) -> Refusal {
+  if m.halt.stop != .fault { return Refusal() }
+  let text = stack(Lists.List(u8))
+  m.words(&c.s.work, &text)
+  let all = c.s.kept.joined([text.used()])
+  let at = Texts.find(text = all, part = faults_word) else { return Refusal() }
+  let calls = stack(Lists.List(Machines.Halt))
+  m.calls(&c.s.work, &calls)
+  var by: [u8] = ""
+  if calls.count > 0 {
+    by = ", reached by "
+    // The code of the constant makes the first call, and is no function.
+    if let whole = Reckoning.constant_around(&c, node) {
+      by = c.s.kept.joined([by, "the constant `", c.s.tree.declared(whole), "` -> "])
+    }
+  }
+  for k in 0..min(calls.count, most_named) {
+    let one = calls.get(k) else { break }
+    let before: [u8] = if k == 0 then "`" else " -> `"
+    by = c.s.kept.joined([by, before, name_of(&c, one), "`"])
+  }
+  if calls.count > most_named {
+    let digits = stack([u8; Texts.longest_number])
+    by = c.s.kept.joined([by, " and ", Texts.decimal(u64(calls.count - most_named), digits), " calls further in"])
+  }
+  let said = all[at + length(faults_word)..] else ""
+  let stands = all[0..at] else ""
+  return Refusal(
+    words = c.s.kept.joined(["\"", said, "\""]),
+    where_ = c.s.kept.joined(["`fault` stands in `", stands, "`", by]),
+  )
+}
+
+// What ended the last run, and where.
+positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
+  let halt = m.halt
+  let digits = stack([u8; Texts.longest_number])
+  let reason: [u8] = match halt.stop {
+    none, done { return "" }
+    tired {
+      c.s.work.joined([
+        "it takes more than ",
+        Texts.decimal(Machines.patience, digits),
+        " steps, the most for one value"
+      ])
+    }
+    refused { "a check does not hold there" }
+    astray { "it reaches memory that is not there" }
+    endless { "a loop passes its `bound`" }
+    deep { "calls go deeper than their `depth`" }
+    many { "there are more calls than their `bound`" }
+    full { "there is no more memory" }
+    clock { "it reads a clock of the processor, which differs between machines" }
+    unsettled { "it makes a `float32` that is no number, whose bits differ between machines" }
+    // A limit that is past says so in its words. Where nobody proved a check the code ends the program if it fails.
+    fault {
+      let text = stack(Lists.List(u8))
+      m.words(&c.s.work, &text)
+      var say: [u8] = if halt.function == nowhere then "a check does not hold there" else "it stops there"
+      if text.count != 0 { say = c.s.kept.joined([text.used()]) }
+      say
+    }
+    asks_pointer, asks_call, asks_split, unknown { "it needs what only a program that runs has" }
+  }
+  let name = name_of(&c, halt)
+  let place = if halt.home == c.s.here and halt.node != 0 then c.s.quoted(halt.node, "") else ""
+  return c.s.kept.joined([
+    "Its run ended", if name == "" then "" else " in `", name, if name == "" then "" else "`",
+    if place == "" then "" else " at ", place, ": ", reason
+  ])
 }
 
 // Puts the numbers behind [to] that the last run gave as a value of [type].
@@ -91,6 +202,17 @@ positional fn finds(
     return
   }
   if is.form == .maybe {
+    if let pattern = row.none {
+      // One number, which says both. Of what is not there the numbers are zeros.
+      let there = Views.read_number(bytes, at, clamp(row.bytes, 1, 16), 0u128) != pattern
+      c.s.work.push(&to, Edges.of(if there then 1 else 0))
+      if there {
+        finds(&c, is.of, at, bytes, &to)
+      } else {
+        for _ in 0..Constants.atoms_in(&c, is.of) { c.s.work.push(&to, Edges.End()) }
+      }
+      return
+    }
     c.s.work.push(&to, found(bytes, at, .bool))
     finds(&c, is.of, sat(at + row.room), bytes, &to)
     return

@@ -2,15 +2,15 @@
 /// blocks and locals, so each step becomes a few instructions in the order of the text. The browser's own compiler does
 /// the rest: it knows the processor.
 ///
-/// [WebDesk] has the places of the values, [WebNumbers] the arithmetic on them and [WebVectors] that on vectors of
-/// 32 bytes. Here are memory, calls, regions and the steps that go over several lanes. What a `stack` gives lies in
+/// [WebDesk] has the places of the values, [WebNumbers] the arithmetic on them and [WebVectors] that on vectors of 32
+/// bytes. Here are memory, calls, regions and the steps that go over several lanes. What a `stack` gives lies in
 /// memory, on a stack of its own that every module shares (`WebBytes.global_stack`).
 module WebCode
 import Integers
 import Kinds
 import Lists
 import Pir
-import Selection
+import CodeNames
 import WebBytes
 import WebDesk
 import WebFolds
@@ -110,7 +110,7 @@ positional fn get_constant(w: &WebDesk.Work, at: u32) {
 
 // The number of the function that [symbol] names.
 positional fn function_of(w: &WebDesk.Work, symbol: u32) -> u32 {
-  let what = w.plan.names[symbol] else Selection.Entry()
+  let what = w.plan.names[symbol] else CodeNames.Entry()
   if what.what == .function { return wrap(w.plan.first_function + what.row) }
   if what.what == .external { return w.plan.imports[what.row] else 0 }
   w.refuse("no module defines the called function")
@@ -118,7 +118,7 @@ positional fn function_of(w: &WebDesk.Work, symbol: u32) -> u32 {
 }
 
 positional fn get_address(w: &WebDesk.Work, symbol: u32) {
-  let what = w.plan.names[symbol] else Selection.Entry()
+  let what = w.plan.names[symbol] else CodeNames.Entry()
   if what.what == .table {
     get_constant(&w, w.plan.tables_at[what.row] else 0)
     return
@@ -134,7 +134,7 @@ positional fn get_address(w: &WebDesk.Work, symbol: u32) {
     return
   }
   w.op_to(.global_get, WebBytes.global_first)
-  w.long(sat(place - 1))
+  w.long((place - 1))
   w.op(.i64_add)
 }
 
@@ -199,7 +199,7 @@ positional fn call(w: &WebDesk.Work, step: Pir.Step) {
 
 // Whether [symbol] is a function of the page.
 positional fn is_foreign(w: &WebDesk.Work, symbol: u32) -> bool {
-  let what = w.plan.names[symbol] else Selection.Entry()
+  let what = w.plan.names[symbol] else CodeNames.Entry()
   return what.what == .external and (w.plan.foreign[what.row] else false)
 }
 
@@ -341,7 +341,7 @@ positional fn open_switch(w: &WebDesk.Work, step: Pir.Step, k: u32) {
   var arms: u32 = 0
   var region = step.region
   while region != 0 bound Pir.most_ways {
-    sat(arms += 1)
+    arms += 1
     region = Pir.next_region(step, region, w.body.regions[region] else Pir.Region())
   }
   for _ in 0..=min(arms, Pir.most_ways) { w.begin(.block) }
@@ -376,7 +376,7 @@ positional fn close_region(w: &WebDesk.Work, yielded: Pir.Step) {
   }
   if step.op == .switch and open.unyielded > 1 {
     // The way out leaves the blocks of all regions that are still to come.
-    open.unyielded = sat(open.unyielded - 1)
+    open.unyielded = (open.unyielded - 1)
     let _ = w.opens.set(index = place, item = open)
     w.op_to(.br, open.unyielded)
     w.op(.end)
@@ -480,10 +480,7 @@ positional fn each_lane(w: &WebDesk.Work, step: Pir.Step) {
       WebNumbers.pick(&w, type.kind, y, z, w.lane_of(a, 0).low)
     } else if op == .clamp {
       WebNumbers.choose(&w, .greatest, type.kind, x, y)
-      let held = WebDesk.Lane(
-        low = w.scratch(WebDesk.type_of(type.kind)),
-        high = w.scratch(WebDesk.type_of(type.kind)),
-      )
+      let held = WebDesk.Lane(low = w.scratch(WebDesk.type_of(type.kind)), high = w.scratch(WebDesk.type_of(type.kind)))
       w.set_lane(held, type.kind)
       WebNumbers.choose(&w, .least, type.kind, held, z)
     } else if op.within(.convert, .raw) {
@@ -594,7 +591,23 @@ positional fn across(w: &WebDesk.Work, step: Pir.Step) {
     WebVectors.widened(&w, step)
     return
   }
-  if step.op.within(.lanes_above, .lanes_squeeze) or step.op.within(.lanes_and, .lanes_spread) {
+  if step.op.within(.lanes_and, .lanes_xor) {
+    // A `u32x4` and an `i64x4` are a number for each lane here.
+    let from = w.value_type(a)
+    let is_word = WebDesk.type_of(from.kind) == .i32
+    let joins: WebRules.Op = if step.op == .lanes_and then (if is_word then .i32_and else .i64_and)
+        else if step.op == .lanes_or then (if is_word then .i32_or else .i64_or)
+        else if is_word then .i32_xor
+        else .i64_xor
+    w.get(w.slot_of(a, 0))
+    for k in 1..from.lanes {
+      w.get(w.slot_of(a, k))
+      w.op(joins)
+    }
+    w.set(w.slot_of(step.results.at, 0))
+    return
+  }
+  if step.op.within(.lanes_above, .lanes_squeeze) or step.op.within(.lanes_upper, .lanes_spread) {
     w.refuse("this lane operation requires a 32-byte vector")
     return
   }
@@ -737,6 +750,85 @@ positional fn load_again(w: &WebDesk.Work, v: u32, place: WebDesk.Slot, more: i6
   w.op(.end)
 }
 
+// Emits 8x8 GF(2) bit-matrix multiply on two `i64` locals [x] and [m] into [out] (bit-exact `VGF2P8AFFINEQB(x, m, 0)`).
+positional fn bit_matrix_word(w: &WebDesk.Work, x: WebDesk.Slot, m: WebDesk.Slot, out: WebDesk.Slot) {
+  let p = w.scratch(.i64)
+  let acc = w.scratch(.i64)
+  w.long(0)
+  w.set(acc)
+  for i: u32 in 0..8 {
+    w.get(x)
+    w.get(m)
+    let shift = 56 - 8 * i
+    if shift != 0 {
+      w.long(i64(shift))
+      w.op(.i64_shr_u)
+    }
+    w.long(0xFF)
+    w.op(.i64_and)
+    w.long(0x0101010101010101)
+    w.op(.i64_mul)
+    w.op(.i64_and)
+    w.set(p)
+    for step_shift in stack([4i64, 2i64, 1i64]) {
+      w.get(p)
+      w.get(p)
+      w.long(step_shift)
+      w.op(.i64_shr_u)
+      w.op(.i64_xor)
+      w.set(p)
+    }
+    w.get(acc)
+    w.get(p)
+    w.long(0x0101010101010101)
+    w.op(.i64_and)
+    if i != 0 {
+      w.long(i64(i))
+      w.op(.i64_shl)
+    }
+    w.op(.i64_or)
+    w.set(acc)
+  }
+  w.get(acc)
+  w.set(out)
+}
+
+positional fn bit_matrix_step(w: &WebDesk.Work, step: Pir.Step) {
+  let a = w.operand(step, 0)
+  let b = w.operand(step, 1)
+  let v = step.results.at
+  if not WebDesk.is_packed(w.value_type(a)) {
+    bit_matrix_word(&w, w.slot_of(a, 0), w.slot_of(b, 0), w.slot_of(v, 0))
+    return
+  }
+  let x = w.scratch(.i64)
+  let m = w.scratch(.i64)
+  let r = w.scratch(.i64)
+  for half in 0..2 {
+    for lane: u8 in 0..2 {
+      w.get(w.slot_of(a, half))
+      w.op(.i64x2_extract_lane)
+      w.byte(lane)
+      w.set(x)
+      w.get(w.slot_of(b, half))
+      w.op(.i64x2_extract_lane)
+      w.byte(lane)
+      w.set(m)
+      bit_matrix_word(&w, x, m, r)
+      if lane == 0 {
+        w.get(r)
+        w.op(.i64x2_splat)
+      } else {
+        w.get(w.slot_of(v, half))
+        w.get(r)
+        w.op(.i64x2_replace_lane)
+        w.byte(1)
+      }
+      w.set(w.slot_of(v, half))
+    }
+  }
+}
+
 positional fn is_apart(w: &WebDesk.Work, step: Pir.Step) {
   for k in 0..2 {
     w.get(w.lane_of(w.operand(step, 2 * k), 0).low)
@@ -772,9 +864,9 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     // [WebDesk.shares] has them.
     constant, prove { share(&w, step) }
     add, subtract, multiply, divide, remainder, least, greatest, bits_and, bits_or, bits_xor, shift_left, shift_right,
-    rotate_left, rotate_right, negate, absolute, complement, swap_bytes, count_ones, leading_zeros, trailing_zeros,
-    whole_root, equal, unequal, less, at_most, greater, at_least, select, clamp, convert, round, floor, narrow, wrap,
-    raw {
+        rotate_left, rotate_right, negate, absolute, complement, swap_bytes, count_ones, leading_zeros, trailing_zeros,
+        whole_root, equal, unequal, less, at_most, greater, at_least, select, clamp, convert, round, floor, narrow,
+        wrap, raw {
       each_lane(&w, step)
     }
     root {
@@ -786,8 +878,8 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
       }
     }
     lanes_equal, lanes_blend, lanes_sum, lanes_ones, lanes_bits, lanes_least, lanes_above, lanes_pairs, lanes_marks,
-    lanes_lookup, lanes_and, lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots, lanes_reversed,
-    lanes_bits_turned, lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread {
+        lanes_lookup, lanes_permute, lanes_and, lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots,
+        lanes_reversed, lanes_bits_turned, lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread {
       across(&w, step)
     }
     lanes_squeeze { squeeze(&w, step) }
@@ -796,7 +888,7 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
       w.refuse("WebAssembly does not support 64-byte vectors")
     }
     shade_root, shade_sine, shade_cosine, shade_angle, shade_power, shade_exponential, shade_fraction, shade_smoothstep,
-    shade_floor, shade_nearest, push, discard, shown, computed {
+        shade_floor, shade_nearest, push, discard, shown, computed {
       w.refuse("a shader operation appears outside a shader")
     }
     hash_values, rank, amount {
@@ -850,6 +942,7 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     multiply_carryless { by_help(&w, step, "clmul") }
     deposit { by_help(&w, step, "deposit") }
     gather { by_help(&w, step, "gather") }
+    bit_matrix { bit_matrix_step(&w, step) }
     bytes_pack { by_help(&w, step, "pack_bytes") }
     checksum { by_help(&w, step, "crc32") }
     disjoint { is_apart(&w, step) }

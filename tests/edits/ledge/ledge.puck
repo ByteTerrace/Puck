@@ -1,0 +1,21 @@
+/// A walker on a ledge as long as [mark], who goes to its end and stays there, and leaves a print at each step.
+/// `console-trials` saves a shorter ledge, on which the walker cannot stand where it was and some prints have no place:
+/// a run holds the one, drops the others and goes on.
+module Ledge
+
+const mark: u32 = 100
+
+export state { at: u32 in 0..=mark = 0 prints: [u32; mark] }
+
+tick {
+  if at < mark {
+    prints[at] = 1
+    at += 1
+  }
+}
+
+world ledge {
+  rate 60
+  Ledge()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

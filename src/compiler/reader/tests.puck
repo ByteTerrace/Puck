@@ -81,6 +81,9 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
       else if word == "property" then .property
       else if word == "identity" then .identity
       else .workload
+  // Who only makes a program needs the lines with `=>`. The function of the whole block is made too, since that
+  // holds the lines to what one has to be.
+  if c.lines_only and sort != .identity { return }
   if sort == .workload {
     timed(&c, &own, node)
   } else if own.workloads > 0 {
@@ -101,13 +104,24 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
     return
   }
   var at = f.first
+  var can_try = false
   while at != nowhere bound Calling.most_versions {
     let one = c.s.m.functions.get(at) else { break }
+    if one.state == .broken or one.marks & .floats == .none { can_try = true }
     if one.marks & .floats == .none and one.state != .broken {
       made(&c, &own, node, sort, at, nowhere)
       if sort == .identity { claims(&c, &own, node, at) }
     }
     at = one.next
+  }
+  if not can_try {
+    c.s.tell(
+      if sort == .identity then .X011 else .X003,
+      node,
+      "No version of `{a}` can be tried\nnote: Tests draw no `float32`.\nhelp: Write an `example`.\nplaceholder: ",
+      c.s.text(f.name),
+      "",
+    )
   }
 }
 
@@ -280,6 +294,8 @@ export positional fn is_drawn(
 ) -> bool depth Desks.most_nested bound greatest(u32) {
   let row = c.s.row(type)
   let is = row.is
+  // An id that nobody pushed names no row.
+  if row.traits & .holds_id != .none { return false }
   if is.form == .plain { return is_number(&c, type) or is.kind == .snorm16 }
   if is.form == .reference {
     let of = c.s.row(is.of).is

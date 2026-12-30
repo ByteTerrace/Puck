@@ -58,7 +58,15 @@ export fn surface_extension() -> ptr { return "" }
 
 export fn headless() -> bool { return false }
 
-export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
+export fn open(
+  host: Host,
+  window: &[u8; 65536],
+  width: u32,
+  height: u32,
+  title: [u8],
+  shown: bool,
+  gamepads: ptr,
+) -> u32 {
   let w = &Block(address(window))
   let all = page(host)
   if all == null { return u32(Refusals.Why.no_window) }

@@ -1,0 +1,52 @@
+// `fault(..)` ends the program with its words. It stands where a value of any type is due and gives none, so what
+// stands behind it is asked for nothing: no value of it, and no proof of what its condition rules out.
+module Faulting
+
+enum Gate: u8 { shut = 0 open = 1 stuck = 2 }
+struct Pair { low: u32 high: u32 }
+
+// Behind the `else`, as a block and as a value.
+fn element(of: [u32], i: u32) -> u32 {
+  let one = of[i] else { fault("there is no element there") }
+  return one
+}
+fn other_element(of: [u32], i: u32) -> u32 {
+  let one = of[i] else fault("there is no other element there")
+  return one
+}
+
+// As one way of an `if`.
+fn only_if(is_sure: bool, n: u32) -> u32 {
+  return if is_sure then n else fault("nobody is sure")
+}
+
+// As an arm, for a struct too.
+fn pair_of(of: Gate) -> Pair {
+  return match of {
+    shut { Pair(low = 0, high = 0) }
+    open { Pair(low = 1, high = 2) }
+    stuck { fault("the gate is stuck") }
+  }
+}
+
+// What holds behind a way that faults is known, so the sum fits.
+fn seven_more(n: u32) -> u32 {
+  if n > 100 { fault("too many") }
+  return n + 7
+}
+
+// The end of a function with a result asks for none behind a `fault`.
+fn positive_of(n: u32) -> u32 {
+  if n != 0 { return n }
+  fault("there are none")
+}
+
+example { element(of = [3, 5], i = 1) == 5 }
+example { other_element(of = [3, 5], i = 0) == 3 }
+example { only_if(is_sure = true, n = 4) == 4 }
+example { pair_of(of = .open).high == 2 }
+example { seven_more(n = 3) == 10 }
+example { positive_of(n = 2) == 2 }
+
+const table: [u32; 4] = [for i in 0..4 { if i < 4 then i * i else fault("no such square") }]
+example { table[3] == 9 }

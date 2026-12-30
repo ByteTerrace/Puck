@@ -1,0 +1,18 @@
+// The world holds an answer for each that asks, so the refusal is at its export and not at a module.
+module Till
+
+export state {
+  paid: u32 = 0
+}
+
+export fn pay(self: &State, who: asker in 0..4) -> u32 {
+  self.paid = sat(self.paid + 1)
+  return sat(self.paid + who)
+}
+
+world Bay {
+  rate 60
+  Till()
+  export pay = Till.pay  // says LAY08 by compose "Function `pay` takes 4 askers, and earlier saves hold 8"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

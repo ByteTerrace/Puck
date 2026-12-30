@@ -1,0 +1,9 @@
+/// A count that the code works out, of a buffer of a test, is held to the stack of the test too, and not to the 1 MiB
+/// of other code.
+module CountsInTests
+export fn asked() -> u32 in ..=2000000 { return 2000000 }
+example {
+  let n = asked()
+  let b = stack([u8; n])
+  length(b) == u64(asked())
+}

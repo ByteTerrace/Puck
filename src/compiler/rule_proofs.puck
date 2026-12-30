@@ -4,8 +4,8 @@
 /// its type does not hold. The question is then whether the left side can have a value that the right side does not
 /// have.
 ///
-/// A test of the passes tries the same rules on drawn values, with the real [Rewrites.find] and [Rewrites.replace]. That finds
-/// what is wrong in those two. This finds what is wrong in a rule.
+/// A test of the passes tries the same rules on drawn values, with the real [Rewrites.find] and [Rewrites.replace].
+/// That finds what is wrong in those two. This finds what is wrong in a rule.
 module RuleProofs
 import Arenas
 import Audits
@@ -42,7 +42,6 @@ const nowhere: u32 = Pir.nowhere
 export const most_types: u32 = 3
 // How many words are put in an order, and how many cases of a sign there are for one letter.
 const most_bases: u32 = 8
-const most_signs: u32 = 4
 
 /// What came of a rule with one choice of types.
 export enum Outcome: u8 {
@@ -778,9 +777,6 @@ positional fn inverse(r: &Rule, of: Given) -> Given {
   }
   return Given(word = is, sign = .above)
 }
-
-// How many numbers are tried as quotients of one divisor.
-const most_tried: u32 = 8
 
 // Says of each division by a number that has an inverse what ties its quotient to the product with that. A number is
 // no more than a quotient exactly where as many times the divisor are no more than what was divided. Where the divisor is
@@ -1665,7 +1661,7 @@ property(seed: u64) {
   case.types[0] = kind
   case.types[1] = kind
   let r = stack(Rule)
-  BitProofs.begin_at(&r.w, &room, BitProofs.Most(), &room([u8; 1], &arena.source) else [])
+  BitProofs.begin_at(&r.w, &room, BitProofs.Most(), &alloc([u8; 1], &arena.source) else [])
   r.compared = roomy
   let lemmas = stack(Lemmas)
   for k in 0..2 {
@@ -1710,7 +1706,7 @@ positional fn drawn(seed: u64, index: u32, count: u32) -> u128 {
   let all = greatest(u128) >> (128 - clamp(count, 1, 128))
   let way = draw & 7
   let one = u128(1) << ((draw >> 8) % clamp(count, 1, 128))
-  let any = (u128(SplitMix64.at(seed = seed, index = 2 * u64(index) + 3)) << 64) | draw
+  let any = Integers.u128_of(high = SplitMix64.at(seed = seed, index = 2 * u64(index) + 3), low = draw)
   let made = if way < 3 then u128((draw >> 8) & 15)
       else if way == 3 then wrap(one - 1)
       else if way == 4 then one

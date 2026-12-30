@@ -20,7 +20,7 @@ export fn first(m: &Supplies.Supply, s: &Arenas.Arena, text: [u8], n: u32) -> u8
   if n == 11 { m.push(&mine, text) }
   if n == 12 { m.push(&mine, text) }
   let theirs = stack(Lists.List([u8]))
-  m.push(&theirs, room([u8; 4], &s.source) else [])
+  m.push(&theirs, alloc([u8; 4], &s.source) else [])
   s.reset(0)
   let one = mine.get(0) else ""
   return one[0] else 0

@@ -1,0 +1,156 @@
+/// What a block gets by an address, such as a view, and whether an access stayed inside of it. A block may reach only
+/// what it is given. In the frame that [Trying] makes of an input, all lies with room around it, and the address of
+/// each view is in a slot behind the frame, so whoever runs the block says where that view lies. The interpreter is
+/// lent the bytes of the input alone. Machine code gets each view in pages of its own, where it ends before pages that
+/// nothing lies behind, and then where it begins behind pages that nothing lies in front of.
+///
+///     let plan = Reaching.plan(&room, &inputs, &registers)
+///     Reaching.next_frame(plan, frames, &at, memory)        // The words of the table of the block ([Trying]).
+///     Reaching.point(registers, plan, memory, base)
+///
+/// The cost is one more run of the block for each input, and two of the machine code.
+module Reaching
+import Domains
+import Lists
+import Spans
+import Supplies
+import Views
+
+// The address of a view takes so many bytes of the frame, in its slot.
+const slot_bytes: u32 = 8
+
+/// What one register of the block reads: the [bytes] at [at] of the frame, or, where it [points], the address of what
+/// lies there. Of that the block may reach [bytes], or for a view of any length, whose length lies at [length_at], so
+/// many elements of [stride] bytes.
+export struct Register {
+  at: u32 = 0
+  bytes: u32 = 0
+  points: bool = false
+  length_at: u32 = 0
+  stride: u32 = 0      /// 0 where the length is always the same.
+  parameter: u32 = 0   /// The parameter of the block that it is of.
+}
+
+/// What a block takes.
+export struct Plan {
+  registers: Spans.Span = Spans.Span()
+  bytes: u32 = 0       /// How many bytes an input takes. The slots lie behind them.
+  points: u32 = 0      /// How many of the registers are addresses. A block without one needs nothing of this.
+  frames_at: u64 = 0   /// Where the words of the inputs of the block lie in the list that holds those of all blocks,
+  frames_end: u64 = 0  /// and where they end.
+}
+
+/// An access outside of what the block got by the address that is the register [register]: it touched the byte with the
+/// number [by] behind the end of that, from 1, or in front of its beginning. [by] is 0 where there was none.
+export struct Beyond { register: u32 = 0 by: u64 = 0 is_before: bool = false }
+
+/// How many bytes the frame of a block with [plan] has, with the slots.
+export positional fn frame_bytes(plan: Plan) -> u32 { return sat(plan.bytes + sat(plan.points * slot_bytes)) }
+
+/// Where the slot of the address number [nth] lies, where an input takes [bytes].
+export positional fn slot_at(bytes: u32, nth: u32) -> u32 { return sat(bytes + sat(nth * slot_bytes)) }
+
+/// Lists behind [to] what the inputs [i] are handed to the block by, and says where these lie.
+export positional fn plan(room: &Supplies.Supply, i: &Domains.Inputs, to: &Lists.List(Register)) -> Plan {
+  let first = to.count
+  var points: u32 = 0
+  for leaf in i.leaves.used() {
+    let item = i.items.get(leaf.item) else Domains.Item()
+    let own: u32 = (leaf.type.kind.bytes() * max(u32(leaf.type.lanes), 1))
+    var one = Register(at = leaf.at, bytes = if leaf.points then leaf.bytes else own, points = leaf.points)
+    one.parameter = item.owner
+    if leaf.points {
+      points = (points + 1)
+      // A view of any length is an item of its own, wherever it lies in the parameter.
+      for view in i.items.used() {
+        if view.many and view.at == leaf.at {
+          one.length_at = view.length_at
+          one.stride = view.stride
+        }
+      }
+    }
+    room.push(&to, one)
+  }
+  return Plan(registers = Spans.between(at = first, end = to.count), bytes = i.bytes, points = points)
+}
+
+/// How many bytes the block may reach behind the address that [one] is, for the input in [frame].
+export positional fn lent(one: Register, frame: [u8]) -> u32 {
+  if one.stride == 0 { return one.bytes }
+  let count: u64 = Views.read_number(frame, one.length_at, 8, 0u64)
+  return wrap(u32(min(sat(count * one.stride), one.bytes)))
+}
+
+/// Makes [frame] the input of [plan] whose words begin [after] bytes into its own of [frames]: how many words of the
+/// input are not zero, and then where each of these lies behind [Domains.data_at] and what it is. Returns how many
+/// bytes lie in front of the next one, or `none` where there is none left.
+export positional fn next_frame(plan: Plan, frames: [u8], after: u64, frame: &[u8]) -> u64? {
+  var at: u64 = sat(plan.frames_at + after)
+  if at >= plan.frames_end { return none }
+  Views.fill(to = frame, value = 0)
+  let count: u64 = word(frames, at)
+  at = sat(at + 8)
+  for _ in 0..u32(min(count, u64(plan.bytes))) {
+    let to: u64 = sat(u64(Domains.data_at) + sat(word(frames, at) * 8))
+    Views.write_number(&frame, wrap(u32(min(to, u64(plan.bytes)))), 8, word(frames, sat(at + 8)))
+    at = sat(at + 16)
+  }
+  return sat(at - plan.frames_at)
+}
+
+positional fn word(of: [u8], at: u64) -> u64 {
+  let bytes = of[at..sat(at + 8)] else { return 0 }
+  return Views.read_number(bytes, 0, 8, 0u64)
+}
+
+/// Puts into the slots of [frame] the addresses of its own views, where the frame lies at [base].
+export positional fn point(registers: [Register], plan: Plan, frame: &[u8], base: u64) {
+  var nth: u32 = 0
+  for one in (plan.registers.view(registers) else []) {
+    if not one.points { continue }
+    Views.write_number(&frame, slot_at(plan.bytes, nth), 8, sat(base + one.at))
+    nth = (nth + 1)
+  }
+}
+
+/// Has [to] tell of the access at [address] by the register [register], if nothing else is nearer to it. That leads to
+/// [bytes] bytes from [begins] on. An access that begins inside and leaves it touches the first byte behind it.
+export positional fn note_beyond(to: &Beyond, address: u64, register: u32, begins: u64, bytes: u64) {
+  let end: u64 = sat(begins + bytes)
+  let is_before = address < begins
+  let by: u64 = if is_before then begins - address else sat(max(address, end) - end + 1)
+  if to.by == 0 or by < to.by { to = Beyond(register = register, by = by, is_before = is_before) }
+}
+
+example {
+  let to = stack(Beyond)
+  to = Beyond()
+  to.note_beyond(100, 3, 200, 8)
+  to == Beyond(register = 3, by = 100, is_before = true)
+  to.note_beyond(100, 4, 90, 10)
+  to == Beyond(register = 4, by = 1)
+  to.note_beyond(100, 5, 90, 8)
+  to.register == 4
+  let across = stack(Beyond)
+  across = Beyond()
+  across.note_beyond(100, 1, 90, 12)
+  across == Beyond(register = 1, by = 1)
+}
+
+// An input of two words that are not zero, and behind it one of zeros alone.
+example {
+  let frames = stack([u8; 64])
+  Views.write_number(&frames, 0, 8, 2u64)
+  Views.write_number(&frames, 16, 8, 7u64)
+  Views.write_number(&frames, 24, 8, 1u64)
+  Views.write_number(&frames, 32, 8, 9u64)
+  Views.write_number(&frames, 40, 8, 1u64)
+  let plan = Plan(bytes = Domains.data_at + 16, frames_end = 64)
+  let frame: &[u8] = stack([u8; 656])
+  let first = next_frame(plan, frames, 0, frame) else { return false }
+  first == 40
+  frame[Domains.data_at] == 7 and frame[Domains.data_at + 8] == 9
+  let second = next_frame(plan, frames, first, frame) else { return false }
+  second == 64 and frame[Domains.data_at] == 0 and frame[Domains.data_at + 8] == 0
+  next_frame(plan, frames, second, frame) == none
+}

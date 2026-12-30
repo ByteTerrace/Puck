@@ -12,7 +12,7 @@ fn open(v: T, h: fn(x: T) -> T) -> T where T in any { return h(x = v) }
 
 fn on(v: T, h: fn(x: T) -> T) -> T where T in u32, u64 { return listed(v = v, h = h) }
 
-fn again(n: T, left: u32 in 0..=5, f: fn(x: T)) depth left + 1 where T in u32, u64 {
+fn again(n: T, left: u32 in 0..=5, f: fn(x: T)) bound left + 1 where T in u32, u64 {
   f(x = n)
   if left > 0 { again(n = n, left = left - 1, f = f) }
 }

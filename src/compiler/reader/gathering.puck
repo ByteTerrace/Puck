@@ -15,6 +15,7 @@ import Indexing
 import Lists
 import Operators
 import Designating
+import Ids
 import Settling
 import Turnings
 import Typing
@@ -102,7 +103,11 @@ export positional fn no_query(c: &Writing.Writer, node: u32) {
   if c.shades {
     c.s.tell(.E003, node, "A shader cannot use {a}", c.s.kept.joined(["`", name, "`"]), "")
     let at = c.s.tree.span(node)
-    c.s.book.more(at.start, at.end, if name == "any" or name == "all" then "\nplaceholder: false" else "\nplaceholder: 0")
+    c.s.book.more(
+      at.start,
+      at.end,
+      if name == "any" or name == "all" then "\nplaceholder: false" else "\nplaceholder: 0",
+    )
     return
   }
   Typing.no_code(&c.s, node)
@@ -188,7 +193,7 @@ export positional fn counted(
     return d.pure(Core.Step(op = .least, type = Operators.bare(&c, type)), stack([at, at]))
   }
   let ends = d.subtract(until, from, d.type_of(until))
-  let bits = bits_of(d.constant(ends) else Edges.End())
+  let bits = bits_of((d.constant(ends) else Edges.End()).more(d.step(d.value(i).of).sort))
   if bits == 0 {
     c.s.tell(
       .T018,
@@ -202,6 +207,14 @@ export positional fn counted(
   let type = set_type(&c, bits)
   let one = d.pure(Core.Step(op = .shift_left, type = type), stack([d.number(type, 1), at]))
   return d.pure(Core.Step(op = .bits_or, type = type), stack([now, one]))
+}
+
+// What the message of a turn names: the value that ends its block [body], since an edit of the block as a whole, as
+// `sat({ x * 3 })`, is no code. Without a block it is the query [node].
+positional fn value_of(c: &Writing.Writer, node: u32, body: u32) -> u32 {
+  if body == nowhere { return node }
+  let last = c.s.part(body, sat(c.s.count(body) - 1))
+  return if c.s.count(body) != 0 and c.s.kind(last) == .Value then c.s.first(last) else body
 }
 
 /// The answer after a turn that gives [found], of the type that the place takes if [due] is one. [now] is the answer
@@ -218,7 +231,7 @@ export positional fn gathered(
   result: u32,
 ) -> Writing.Found {
   let d = &c.draft
-  let at = if body == nowhere then node else body
+  let at = value_of(&c, node, body)
   if found.is == .nothing {
     c.s.tell(.T022, at, "This expression has no result\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
     return c.broken()
@@ -243,6 +256,10 @@ export positional fn gathered(
     own = Operators.value(&c, value, type)
   }
   let kind = Operators.kind_of(&c, own.type)
+  if own.is == .value and Ids.of(&c, own.type) != 0 {
+    Ids.no_arithmetic(&c, at, own.type)
+    return c.broken()
+  }
   if own.is != .value or not (kind.is_integer() or kind.is_fixed()) or Operators.lanes_of(&c, own.type) != 1 {
     c.s.tell(
       .T006,
@@ -254,6 +271,10 @@ export positional fn gathered(
     return c.broken()
   }
   let type = Operators.bare(&c, own.type)
+  if way != .sum and kind == .unit64 and own.is_formula {
+    // What the loop goes on with has no written type, so it would stop at the ends of the type without a word.
+    let _ = d.check(.fits, stack([own.value]), type, at, nowhere)
+  }
   let one = if kind.is_fixed() then Operators.rounded(&c, own.value, type, at) else own.value
   // All partial sums are exact, so only the last one has to fit ([comes_to]).
   if way == .sum {
@@ -284,13 +305,7 @@ positional fn first(c: &Writing.Writer, found: Writing.Found, due: u32, node: u3
     return c.broken()
   }
   if row.is.form == .reference or row.traits & .in_place != .none {
-    c.s.tell(
-      .T011,
-      node,
-      "`first` cannot copy this value\nhelp: Return its name or index instead.",
-      "",
-      "",
-    )
+    c.s.tell(.T011, node, "`first` cannot copy this value\nhelp: Return its name or index instead.", "", "")
     return c.broken()
   }
   let own = Operators.loaded(&c, found)
@@ -469,7 +484,17 @@ export positional fn turn(c: &Writing.Writer, q: &Query, found: Writing.Found, d
     q.is_right = false
     return
   }
-  let made = gathered(&c, q.node, way, found, d.standing(q.result), d.standing(q.there), due_type, q.parts.body, q.result)
+  let made = gathered(
+    &c,
+    q.node,
+    way,
+    found,
+    d.standing(q.result),
+    d.standing(q.there),
+    due_type,
+    q.parts.body,
+    q.result,
+  )
   if made.is != .value {
     q.is_right = false
     return
@@ -484,8 +509,7 @@ export positional fn turn(c: &Writing.Writer, q: &Query, found: Writing.Found, d
   if way != .any and way != .all { return }
   // `any` and `all` end with the first turn that says the answer.
   let now = d.standing(q.result)
-  let goes_on = if way == .all then now
-      else d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([now]))
+  let goes_on = if way == .all then now else d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([now]))
   Settling.leave_unless(&c, q.turns.at, goes_on, d.node)
 }
 

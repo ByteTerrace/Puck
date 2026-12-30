@@ -12,7 +12,7 @@ module Queries3
 const n: u32 = if any(for i in 0..8 { i > 3 }) then 1 else 2
 fn f() -> u32 { return n }
 module Queries4
-// says E002
+// says E002, T032
 const n: u32 = max(for i in 0..8 { i })
 fn f() -> u32 { return n }
 module Queries5
@@ -31,7 +31,6 @@ fn f() -> bool { return n }
 module Queries8
 // says E002
 struct S { a: u32 = count(for i in 0..8 where i > 3) }
-// says T021
 fn f() -> S { return S() }
 module Queries9
 // says E002

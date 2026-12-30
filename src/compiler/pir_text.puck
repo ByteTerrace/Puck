@@ -637,8 +637,10 @@ positional fn loop_head(s: &Scribe, step: &Pir.Step, own: u32) {
   }
   let _ = s.marks(&step, " quiet", .quiet)
   let counters: u32 = if is_indexed then 1 else 0
-  let rest = params.drop_first(counters)
   if s.has(" carry(", params.count > counters) {
+    // While reading, the parameter count stays zero until [enter]. The values table already includes the counter.
+    let rest = if s.is_writing then params.drop_first(counters)
+        else Spans.Span(at = next(s.module.values.count, s.function.values))
     let _ = s.list(span = rest, do = (at) { s.carried(at, region) })
   }
 }
@@ -703,7 +705,7 @@ positional fn ways(s: &Scribe, step: &Pir.Step) {
     while s.is_writing
         and count + u64(times) < all.count
         and row(&s.module.numbers, own, wrap(all.at + count + times), 0) == first bound greatest(u32) {
-      sat(times += 1)
+      times += 1
     }
     let which = s.number(wrap(u32(first)))
     if s.has(" x ", times > 1) { times = s.whole(times, 1, Pir.most_ways) }
@@ -1013,7 +1015,7 @@ positional fn param(s: &Scribe, at: u32) {
 // Goes over function [at] of the module from its name on.
 positional fn function(s: &Scribe, at: u32) {
   // What is left of other functions goes when it fills half of the room.
-  if s.names.count * 2 > Indexes.capacity(slots = s.names.slots) { s.names.clear() }
+  if s.names.count * 2 > s.names.capacity() { s.names.clear() }
   s.order = s.module.functions.count
   s.region = Pir.nowhere
   s.depth = 0
@@ -1055,6 +1057,7 @@ positional fn function(s: &Scribe, at: u32) {
   }
   if s.has(" push ", f.push != 0) { f.push = s.word(f.push) }
   if s.has(" inbound ", f.inbound != .puck) { f.inbound = s.convention(f.inbound) }
+  f.discrete = s.has(" discrete", f.discrete)
   if s.has(" depth ", f.depth > 0) {
     f.depth = s.number(f.depth)
     f.counted = s.has(" counted", f.counted)
@@ -1362,7 +1365,7 @@ example {
   w.written() == "PIR03 Line 3: SSA value `%c` is not defined on any enclosing path. Define it before use in this or an enclosing region."
 }
 
-// Numbers that are left open, and what is made of them, go there and back too.
+// Round-trip generic functions and a loop whose counter and carried value have different types.
 example {
   let text = """
   module m
@@ -1379,6 +1382,14 @@ example {
   fn @add'70(%of: ptr, %number: u32) -> (u64) effect sim {
     %r = call @add(%of, %number) with type $70 carried() shared() -> (u64)
     return %r
+  }
+
+  fn @triple(%x: u64) -> (u64) effect pure {
+    %result = loop %i bound 2 carry(%sum: u64 = %x) -> (u64) {
+      %more = add.wrap %sum, %x
+      next %more
+    }
+    return %result
   }
 
   """

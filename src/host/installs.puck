@@ -622,8 +622,8 @@ fn take_name(given: ptr, name: ptr) {
   all.count = min(all.count + 1, most_names)
 }
 
-positional fn read_names(maker: [u8; 32], copy: u32, to: &Names) -> bool {
-  let folder = StorePaths.path_of(after = index(false, copy), name = maker, out = stack([u8; Os.path_room]))
+positional fn read_names(maker: [u8; 32], asleep: bool, copy: u32, to: &Names) -> bool {
+  let folder = StorePaths.path_of(after = index(asleep, copy), name = maker, out = stack([u8; Os.path_room]))
   return Os.each_file(path = folder, given = address(to), visit = address(take_name))
       or FileErrors.note(what = "list", path = folder)
 }
@@ -631,11 +631,16 @@ positional fn read_names(maker: [u8; 32], copy: u32, to: &Names) -> bool {
 /// Reads the entries of the worlds awake that the questions of [maker] started into [to], or for zeros those of the
 /// worlds that run by themselves, in the order of their WorldIds. Hand any answer but [Found.whole] to [refuse_index],
 /// with [to.name].
-export fn list(maker: [u8; 32], to: &List) -> Found {
+export fn list(maker: [u8; 32], to: &List) -> Found { return list_of(maker, false, &to) }
+
+/// Does [list] for the worlds that are asleep. One that woke meanwhile is given as it is now ([World.asleep]).
+export fn list_asleep(maker: [u8; 32], to: &List) -> Found { return list_of(maker, true, &to) }
+
+positional fn list_of(maker: [u8; 32], asleep: bool, to: &List) -> Found {
   to.name.maker = maker
   to.name.id = 0
   let names = stack(Names)
-  let read = read_names(maker, 0, &names) and read_names(maker, 1, &names) and not names.short
+  let read = read_names(maker, asleep, 0, &names) and read_names(maker, asleep, 1, &names) and not names.short
   let found = if read then names.read_all(&to) else Found.unreadable
   if names.at != null { Os.release(at = names.at) }
   if found != .whole { to.drop() }
@@ -654,7 +659,7 @@ positional fn read_all(names: &Names, to: &List) -> Found {
   for i in 0..count { order[i] = i }
   Sorts.sort(
     items = order,
-    room = view_from_pointer(&[u32], address(order) + count * 4, count),
+    scratch = view_from_pointer(&[u32], address(order) + count * 4, count),
     less = (a, b) { Views.is_less(a = ids[min(a, count - 1)], b = ids[min(b, count - 1)]) },
   )
   var n: u32 = 0

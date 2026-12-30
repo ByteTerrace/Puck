@@ -21,15 +21,14 @@
 module Contents
 import BitWords
 import Core
+import Growable
+import Indexes
 import Lists
 import Relations
 import Supplies
 import Types
-import Views
 
 const nowhere: u32 = Core.nowhere
-
-const head_count: u64 = 256
 
 /// What a spot is.
 export enum Sort {
@@ -78,8 +77,7 @@ export struct Contents {
   types: &[Types.Table]
   is_raw: bool              /// Whether other threads can write, so that only room of its own is known.
   spots: Lists.List(Spot)
-  next: Lists.List(u32)     // The spot before it with the same hash.
-  heads: &[u32]
+  index: Indexes.Index      // The spots by what they are.
   of_value: Lists.List(u32)  /// The spot that each value is, as a place, or [Core.nowhere] where none was found.
   log: Lists.List(Was)
   lent: Lists.List(bool)    /// Of each spot whether somebody else was given its address.
@@ -94,19 +92,19 @@ export struct Contents {
   states: u32               // How many states there were by now, on whichever way.
   /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
   is_checked: bool
-  differs: bool             /// Whether something was not as it was.
+  /// Whether something was not as it was. [begin] keeps it: one walk can follow another before somebody asks.
+  differs: bool
 }
 
 /// Begins with nothing known, for [count] values.
 export positional fn begin(c: &Contents, types: &[Types.Table], room: Supplies.Supply, count: u64, is_raw: bool) {
   let empty = stack(Contents)
   empty.is_checked = c.is_checked
+  empty.differs = c.differs
   c = empty
   c.types = types
   c.room = room
   c.is_raw = is_raw
-  c.heads = c.room.zeros(head_count)
-  Views.fill(to = c.heads, value = nowhere)
   for _ in 0..u32(min(count, greatest(u32))) { c.room.push(&c.of_value, nowhere) }
 }
 
@@ -129,7 +127,7 @@ export positional fn mark(c: &Contents) -> Mark {
 
 // What all rows say. [go_back] finds each as it was at the mark. These rows are none of them, and why that is right:
 //
-// - [Contents.spots], with the lists by which they are found, are names of places. That one has a name says nothing.
+// - [Contents.spots], with the index by which they are found, are names of places. That one has a name says nothing.
 // - [Contents.lent] only grows. Room that one way lent is lent behind it too, and of what is lent less is known.
 // - [Contents.states] only counts, so that no two states have one number.
 positional fn digest(c: &Contents) -> u64 {
@@ -186,19 +184,23 @@ positional fn changes(c: &Contents) {
 
 /// The number of the spot [it].
 export positional fn spot(c: &Contents, it: Spot) -> u32 {
-  let first = (rank(it.is) << 32) | it.of
-  let second = (u64(it.nth) << 32) | it.index
-  let row = hash(it.plus, hash(second, hash(first))) % head_count
-  var at = c.heads[row] else nowhere
-  while at != nowhere bound greatest(u32) {
-    if (c.spots.get(at) else Spot()) == it { return at }
-    at = c.next.get(at) else nowhere
+  let next: u32 in 0..=Indexes.most = c.spots.count else { return nowhere }
+  let spots = c.spots.used()
+  let own = hash(it)
+  let found = Growable.find_or_insert(
+    into = &c.index,
+    hash = (_) { own },
+    number = next,
+    same = (n) { (spots[n] else Spot()) == it },
+    from = &c.room.from,
+  ) else {
+    c.room.mark_short()
+    return nowhere
   }
+  if found != next { return found }
   let made = c.room.put(&c.spots, it)
-  c.room.push(&c.next, c.heads[row] else nowhere)
   c.room.push(&c.lent, false)
   c.room.push(&c.last, nowhere)
-  if let head = &c.heads[row..][0..1] { head[0] = made }
   return made
 }
 
@@ -225,7 +227,7 @@ export positional fn leaf(c: &Contents, at: u32, type: u32, nth: u32) -> u32 {
     for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
     let part = parts[which] else { break }
     left = sat(left - (firsts[which] else 0))
-    spot = c.member(spot, sat(u32(which)), part.type)
+    spot = c.member(spot, u32(which), part.type)
     of = part.type
   }
   let atoms = types.atoms(of)
@@ -349,8 +351,8 @@ export positional fn is_shared(c: &Contents, at: u32) -> bool { return c.is_raw 
 /// The atom that lies at the spot [at], or [Core.nowhere] where nobody knows one.
 export positional fn known(c: &Contents, at: u32) -> u32 { return if c.is_shared(at) then nowhere else c.seen(at) }
 
-/// The atom that this function read from the spot [at] or wrote to it last, unless it wrote something since that can lie
-/// there, or [Core.nowhere]. Where the spot [is_shared] another one can lie there by now.
+/// The atom that this function read from the spot [at] or wrote to it last, unless it wrote something since that can
+/// lie there, or [Core.nowhere]. Where the spot [is_shared] another one can lie there by now.
 export positional fn seen(c: &Contents, at: u32) -> u32 {
   var row = c.last.get(at) else nowhere
   while row != nowhere bound greatest(u32) {
@@ -380,10 +382,7 @@ positional fn is_live(c: &Contents, row: u32) -> bool { return BitWords.contains
 
 // Notes whether the row [row] holds.
 positional fn lives(c: &Contents, row: u32, on: bool) {
-  let word = row / BitWords.word_bits
-  let all = c.live.get(word) else 0
-  let bit = BitWords.bit(row)
-  let _ = c.live.set(index = word, item = if on then all | bit else all & ~bit)
+  BitWords.set(of = c.live.used(), number = row, on = on) else { return }
 }
 
 /// The first row of [Contents.held] from [from] on that holds.

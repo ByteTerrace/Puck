@@ -3,7 +3,6 @@ module UnsignedWordsIntoSignedPairs
 
 fn held(x: u64) -> i128 { return sat(i128(x)) }
 
-
 fn length_of(x: i128 in -1000000000000000000000000..=1000000000000000000000000) -> bool {
   let kept: secret i128 = x
   let size: secret i128 = abs(kept)

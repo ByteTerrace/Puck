@@ -1,0 +1,57 @@
+// A reserve opened locally stays open across `reset` and can be closed afterwards, while views taken from its source
+// before `reset` (directly or through a supply) end at `reset`, and views taken after `reset` end at `close`.
+module ResetReserve
+import Pages
+import Reserves
+import Supplies
+
+export fn stays_open(s: &Pages.System) -> u8 {
+  let r = stack(Reserves.Reserve)
+  if not r.open(by = &s, long = Pages.step) { return 0 }
+  r.reset()
+  let v = alloc([u8; 16], &r.source) else {
+    r.close()
+    return 0
+  }
+  v[0] = 7
+  let x = v[0]
+  r.close()
+  return x
+}
+
+export fn ends_before_reset(s: &Pages.System) -> u8 {
+  let r = stack(Reserves.Reserve)
+  if not r.open(by = &s, long = Pages.step) { return 0 }
+  let v = alloc([u8; 16], &r.source) else {
+    r.close()
+    return 0
+  }
+  r.reset()
+  let x = v[0]  // says E019
+  r.close()
+  return x
+}
+
+export fn ends_supply_before_reset(s: &Pages.System) -> u8 {
+  let r = stack(Reserves.Reserve)
+  if not r.open(by = &s, long = Pages.step) { return 0 }
+  let sup = stack(Supplies.Supply)
+  sup.open(&r.source)
+  let w: &[u8] = sup.zeros(16)
+  r.reset()
+  let x = w[0] else 0  // says E019
+  r.close()
+  return x
+}
+
+export fn ends_after_reset_on_close(s: &Pages.System) -> u8 {
+  let r = stack(Reserves.Reserve)
+  if not r.open(by = &s, long = Pages.step) { return 0 }
+  r.reset()
+  let v = alloc([u8; 16], &r.source) else {
+    r.close()
+    return 0
+  }
+  r.close()
+  return v[0]  // says E019
+}

@@ -1,7 +1,7 @@
 // A right side that is clearly worse is refused where the line stands. Within a quarter, or a cycle, nothing is said.
 module Dear
 fn small(a: u32) -> u32 { return a & 7 }
-identity(a: u32) { small(a = a) => a % 1000003 % 8 when a < 1000 }  // says X011 "costs more"
+identity(a: u32) { small(a = a) => wrap(u32(u64(a) * 1000003 / 1000003)) % 8 when a < 1000 }  // says X011 "costs more"
 identity(a: u32) { small(a = a) => (a << 29) >> 29 }
 
 fn over(a: u32, b: u32 in 1..) -> u32 { return a / b }
@@ -11,10 +11,12 @@ identity(a: u32, n: u32 in 0..32) { over(a = a, b = 1u32 << n) => a >> n }
 // whatever has one.
 fn worn(x: u8 in 0..8) -> u8 in 0..8 {
   var made = x
-  var n: u32 = 61
-  for turn in 0..4u32 { n = wrap((n ^ made) ^ (made & 255)) }
+  // Always 9, since of two numbers in a row one is even. No range and no pass can tell, so no loop up to it has a limit.
+  // Of the products of three numbers below 9 an even count are odd, so nothing is turned over in the end.
+  let seen = u32(x)
+  let n: u32 = wrap(9 + ((seen * (seen + 1)) << 31))
   for a in 0..n {
-    for b in 0..n { for c in 0..n { made = made ^ u8((a ^ b ^ c) & 1) ^ u8((c ^ a ^ b) & 1) } }
+    for b in 0..n { for c in 0..n { made = made ^ u8(wrap(a * b * c) & 1) } }
   }
   return made & 7
 }

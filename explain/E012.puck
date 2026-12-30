@@ -1,3 +1,2 @@
 module Peek
 fn read(p: ptr) -> u32 { return load(u32, p) }  // says E012
-// edits mend it

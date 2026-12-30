@@ -1,12 +1,12 @@
 /// Makes the machine code that a clock times (`puckc measure`): around each function that is asked for a loop that
 /// calls it once for each case of a buffer, between two reads of the counters of the processor.
 ///
-/// The functions are those of a program that the passes went over, by their names. Each stays a function of its own, and
-/// a loop calls it as any caller does: the stack lies as the convention says, and the arguments come from a record of
-/// the buffer. Nobody hashes what it gives. In a loop where no call waits, the results are in their registers and nothing
-/// reads them. In one where each call waits for the answer of the one before, the results become one number, and a part
-/// of that which is always zero moves the address of the next record. That number is 0 wherever the frame says so, and no
-/// pass knows it.
+/// The functions are those of a program that the passes went over, by their names. Each stays a function of its own,
+/// and a loop calls it as any caller does: the stack lies as the convention says, and the arguments come from a record
+/// of the buffer. Nobody hashes what it gives. In a loop where no call waits, the results are in their registers and
+/// nothing reads them. In one where each call waits for the answer of the one before, the results become one number,
+/// and a part of that which is always zero moves the address of the next record. That number is 0 wherever the frame
+/// says so, and no pass knows it.
 ///
 /// Two more functions take the same arguments: one does nothing, and one gives its first argument back. The loops
 /// around them say what the loop, the call and the way from an answer to the next arguments take.
@@ -333,13 +333,9 @@ example {
 
 positional fn up(x: u32, to: u32 in 1..=4096) -> u32 { return wrap(sat(x + (to - 1)) / to * to) }
 
-positional fn row_of(m: &Pir.Module, symbol: u32) -> u32? {
-  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
-  return none
-}
-
 /// The names of the functions that belong to no row: one that only reads the time, and the loop of calls that take and
-/// do nothing, which is the same code in every program, so what it takes says whether the core does other work meanwhile.
+/// do nothing, which is the same code in every program, so what it takes says whether the core does other work
+/// meanwhile.
 export const reads_time: [u8] = "'probe.now"
 export const witness: [u8] = "'probe.witness"
 
@@ -358,9 +354,9 @@ export positional fn put_common(b: &Bench, t: &Lists.List(u8), first: [u8], guar
   put(&r, &t, ["  %done = const u32 0\n  return %done\n}\n"])
 }
 
-/// Puts behind [t] the loops of the row [nth] around the functions [names] of [to]. All of them take the same, and [cases]
-/// has what they are called with, which were drawn in [drawn]. Returns `false`, and tells why, where there is nothing to
-/// time.
+/// Puts behind [t] the loops of the row [nth] around the functions [names] of [to]. All of them take the same, and
+/// [cases] has what they are called with, which were drawn in [drawn]. Returns `false`, and tells why, where there is
+/// nothing to time.
 export positional fn begin(
   b: &Bench,
   t: &Lists.List(u8),
@@ -408,7 +404,7 @@ export positional fn begin(
   var at: u32 = 0
   var wide = false
   for type in b.takes.used() {
-    let bytes = sat(type.kind.bytes() * u32(type.lanes))
+    let bytes = (type.kind.bytes() * u32(type.lanes))
     let step: u32 = if type.lanes > 1 then 32 else if bytes > 8 then 16 else 8
     at = up(at, step)
     room.push(&b.places, at)
@@ -481,7 +477,7 @@ export positional fn bytes_of(room: &Supplies.Supply, l: &Linked.Program, m: &Pi
     if was { continue }
     seen[at] = true else { continue }
     let one = &l.functions.used()[at] else { continue }
-    let bytes = sat(u32(length(one.piece.bytes)))
+    let bytes = u32(length(one.piece.bytes))
     if all == 0 { own = bytes }
     all = sat(all + bytes)
     for x in one.piece.fixups { if x.sort == .function { room.push(&open, Linked.entry(&l.placed_at, x.symbol)) } }
@@ -594,11 +590,11 @@ struct Moved { to: u64 own: bool }
 // buffer of the case and in no table.
 positional fn moved(b: &Bench, at: u64, deep: u64) -> Moved? {
   if at == 0 { return Moved(to = 0, own = false) }
-  if at >= Interpreter.buffers_at and sat(at - Interpreter.buffers_at) <= deep {
-    return Moved(to = sat(b.stack_at + sat(at - Interpreter.buffers_at)), own = true)
+  if at >= Interpreter.buffers_at and (at - Interpreter.buffers_at) <= deep {
+    return Moved(to = sat(b.stack_at + (at - Interpreter.buffers_at)), own = true)
   }
-  if at < Interpreter.tables_at or sat(at - Interpreter.tables_at) > length(b.data) { return none }
-  return Moved(to = sat(u64(address(b.data)) + sat(at - Interpreter.tables_at)), own = false)
+  if at < Interpreter.tables_at or (at - Interpreter.tables_at) > length(b.data) { return none }
+  return Moved(to = sat(u64(address(b.data)) + (at - Interpreter.tables_at)), own = false)
 }
 
 /// Makes the record of each case of [cases]: the numbers that the functions take, behind them the buffers that were
@@ -613,8 +609,8 @@ export positional fn lay_out(b: &Bench, cases: &Workloading.Cases, told: &Texts.
   b.fixed = room.zeros(count)
   var next: u32 = 0
   for k in 0..count {
-    let begins = sat(u64(k) * stride)
-    let record = &b.records[begins..sat(begins + stride)] else { return false }
+    let begins = (u64(k) * stride)
+    let record = &b.records[begins..(begins + stride)] else { return false }
     let open = cases.stacks.used()[k] else { break }
     let first = b.fixes.count
     var lane: u32 = 0
@@ -650,10 +646,10 @@ export positional fn lay_out(b: &Bench, cases: &Workloading.Cases, told: &Texts.
     while next < cases.pointed.count bound Pir.nowhere {
       let one = cases.pointed.get(next) else { break }
       if one.of != k { break }
-      sat(next += 1)
+      next += 1
       let name = cases.functions.get(one.nth) else ""
       let own = if one.is_given then b.place_of(one.at) else u32(sat(b.stack_at + one.at))
-      room.push(&b.led, Led(at = sat(begins + own), name = name))
+      room.push(&b.led, Led(at = (begins + own), name = name))
     }
     b.fixed[k] = Spans.between(at = first, end = b.fixes.count) else { break }
   }
@@ -690,10 +686,10 @@ export positional fn fill(b: &Bench, order: [u32], to: &[u8]) {
   let base = u64(address(to))
   for i in 0..length(order) {
     let k = order[i]
-    let begins = sat(u64(k) * stride)
-    let from = b.records[begins..sat(begins + stride)] else { break }
-    let at = sat(i * stride)
-    let record = &to[at..sat(at + stride)] else { break }
+    let begins = (u64(k) * stride)
+    let from = b.records[begins..(begins + stride)] else { break }
+    let at = (i * stride)
+    let record = &to[at..(at + stride)] else { break }
     if length(from) > length(record) { break }
     Views.copy(to = &record, from = from)
     for place in ((b.fixed[k] else Spans.Span()).view(b.fixes.used()) else []) {

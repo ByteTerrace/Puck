@@ -88,7 +88,7 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
     address { k.c.lend(Whereabouts.spot_of(&k, a)) }
     // The report of a test is nothing that the program knows of.
     write { if own.flags & .made == .none { Whereabouts.effects(&k, own) } }
-    write_release, exchange, keep_stores, call_at, call_host, play, machine, shade, room {
+    write_release, exchange, keep_stores, call_at, call_host, play, machine, shade, alloc {
       Whereabouts.effects(&k, own)
     }
     else { }
@@ -102,6 +102,7 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
   if own.op == .reveal { revealed(&k, v, a) }
   if own.op == .look_up { Whereabouts.looked_up(&k, v, own.number, x_range(&k, a)) }
   if own.op == .load { Whereabouts.loaded(&k, own, a) } else { knows(&k, own, v, a, b) }
+  if own.op == .add or own.op == .subtract { held_where_made(&k, v) }
   Whereabouts.places(&k, v)
 }
 
@@ -142,6 +143,17 @@ positional fn nearer(k: &Proof.Knowledge, v: u32) {
   let limits = Proof.limits(&k, own.type)
   if Proof.range_of(&k, v).within(limits) or not Bounding.fits(&k, v, limits) { return }
   k.r.narrow(v, limits)
+}
+
+// Notes that the sum or difference [v] lies in its type where it is made, if what is known there says so and the ends
+// of its parts do not: behind `start < used` the number `used - start` of two `u64` is not below 0. Code is made for
+// what is noted here ([Proven.range]), so a comparison with `used - start` takes one word, and without the note two.
+// It only asks and narrows nothing, so what the walk itself tells is the same with the note as without it. What a
+// question behind the step says would not hold here, and where nothing gets everything holds, so neither is noted.
+positional fn held_where_made(k: &Proof.Knowledge, v: u32) {
+  let own = k.body.value(v)
+  if not own.is_loose or own.unit != 0 or k.r.is_idle or not Proof.is_sure(&k) { return }
+  if Bounding.fits(&k, v, Proof.limits(&k, own.type)) { k.room.push(&k.fitting, v) }
 }
 
 // Between which numbers the step [own] of [a] and [b] gives one.

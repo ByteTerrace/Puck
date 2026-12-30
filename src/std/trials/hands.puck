@@ -295,23 +295,21 @@ property(seed: u64, wild: u32 in 0..3, pads: u32 in 1..=4) {
 }
 
 // In a while each does what it is there for: it pushes, presses, leaves and comes again. The wildest one fits too.
-example {
+property(wild: u32 in 0..3) {
   let text = stack([u8; room])
-  for wild in 0u32..3 {
-    let hand = stack(Hand)
-    let mood: Mood = if wild == 0 then .calm else if wild == 1 then .eager else .frantic
-    hand.take(&text, Plan(world = "a", seed = 1, mood = mood, ticks = ticks_most))
-    var pushes: u32 = 0
-    var presses: u32 = 0
-    var gone: u32 = 0
-    for _ in 0..ticks_most {
-      hand.next()
-      let pad = hand.gamepad(player = 0)
-      if pad.push != 0 { pushes += 1 }
-      if pad.pressed != .none { presses += 1 }
-      if not hand.devices.entries[0].is_here { gone += 1 }
-    }
-    pushes > 300 and presses > 10
-    gone > 0 and gone < 900
+  let hand = stack(Hand)
+  let mood: Mood = if wild == 0 then .calm else if wild == 1 then .eager else .frantic
+  hand.take(&text, Plan(world = "a", seed = 1, mood = mood, ticks = ticks_most))
+  var pushes: u32 = 0
+  var presses: u32 = 0
+  var gone: u32 = 0
+  for _ in 0..ticks_most {
+    hand.next()
+    let pad = hand.gamepad(player = 0)
+    if pad.push != 0 { pushes += 1 }
+    if pad.pressed != .none { presses += 1 }
+    if not hand.devices.entries[0].is_here { gone += 1 }
   }
+  pushes > 300 and presses > 10
+  gone > 0 and gone < 900
 }

@@ -1,0 +1,525 @@
+/// Gives each distinct byte string a [Name], an id, in order of first meeting. This is called interning. Compare names
+/// from one table, and keep more for each in an [IdMaps.IdMap] or an [IdSets.IdSet].
+///
+///     let names = stack(Interners.Interner)
+///     let key = names.intern("width", &arena.source) else { return none }
+///
+/// [intern] keeps a view of the bytes without copying them. Keep them readable and unchanged for the lifetime of the
+/// table, or use [intern_copy], which keeps a copy of its own. The first insertion determines which view [text]
+/// returns. Looking up the same bytes in another buffer leaves the original view in the table. Keep the list and index
+/// storage alive too. An arena lets you release both together when the table is no longer needed.
+///
+/// All tables give names of the one type, so a name from one table finds in another whatever it has at that place.
+module Interners
+import Arenas
+import Growable
+import IdMaps
+import IdRanges
+import IdSets
+import Indexes
+import Lists
+import Memory
+import MulCrc
+import Shortages
+import Views
+
+// The texts that the property draws from, with the empty one and one of more than a vector, and room for any of them.
+const spoken: [[u8]; 8] = ["", "a", "b", "ab", "ba", "tide", "a name that is longer than one vector of 32 bytes", "abc"]
+const spoken_bytes: u32 = 64
+
+/// The name of a text in an [Interner]. A missing name is `none` of `Name?`.
+export id Name: u32 with IdRanges, IdSets
+
+/// A table of interned texts in the order of their names. Compare tables with [equals].
+export struct Interner without == {
+  /// The texts in the order of their names, borrowed or copied. Leave their contents and order unchanged.
+  texts: Lists.List([u8])
+  /// Maps text hashes to candidate positions in [texts]. Maintain both fields through the table's functions.
+  index: Indexes.Index
+}
+
+/// Returns how many distinct texts the table holds.
+export fn count(of: &Interner) -> u32 { return of.texts.count }
+
+/// Returns whether the table holds no text.
+export fn is_empty(of: &Interner) -> bool { return of.texts.count == 0 }
+
+/// Returns whether both tables hold the same texts in the same order, whatever their capacities or seeds.
+export fn equals(a: &Interner, b: &Interner) -> bool {
+  let left = a.texts.used()
+  let right = b.texts.used()
+  return length(left) == length(right) and all(for i in 0..length(left) { left[i] == right[i] })
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let a = stack(Interner)
+  let b = stack(Interner)
+  a.index.seed = 1
+  b.index.seed = 77
+  b.reserve(least = 32, from = &arena.source)
+  a.equals(&b) and b.equals(&a)
+  // Different capacities, seeds, growth and borrowed versus copied bytes.
+  let buf = stack([u8; 5])
+  Views.copy_items(to = &buf, from = "width")
+  a.intern("width", &arena.source) != none and a.intern("height", &arena.source) != none
+  b.intern_copy(buf, &arena.source) != none and b.intern_copy("height", &arena.source) != none
+  buf[0] = 'x'
+  a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
+  // One more text or a different last text breaks equality.
+  b.intern("depth", &arena.source) != none and not a.equals(&b) and not b.equals(&a)
+  a.intern("other", &arena.source) != none and not a.equals(&b) and not b.equals(&a)
+  // Unused slots left behind by [clear] do not affect equality; insertion order does because names differ.
+  a.clear()
+  b.clear()
+  a.equals(&b)
+  a.intern("a", &arena.source) != none and a.intern("b", &arena.source) != none
+  b.intern("b", &arena.source) != none and b.intern("a", &arena.source) != none
+  not a.equals(&b)
+}
+
+/// Returns the texts in the order of their names, as a read-only view. Take it anew after any change to the table.
+export fn used(of: &Interner) -> [[u8]] { return of.texts.used() }
+
+/// Returns how many texts the table can hold in its present list and index slots, those that it holds included. The
+/// list or the [Indexes.capacity] of the index can set the limit. A copy that [intern_copy] keeps takes memory besides.
+export fn capacity(of: &Interner) -> u32 { return u32(min(length(of.texts.memory), u64(of.index.capacity()))) }
+
+example {
+  let names = stack(Interner)
+  names.capacity() == 0
+  // The list sets the limit, then the slots, of which four hold three keys.
+  names.texts = Lists.List(memory = stack([[u8]; 2]))
+  names.index.slots = stack([u64; 8])
+  names.capacity() == 2
+  names.texts = Lists.List(memory = stack([[u8]; 8]))
+  names.index.slots = stack([u64; 4])
+  names.capacity() == 3
+}
+
+// The name of the text at [at] in the list, which counts from 0 as the index does.
+fn name_of(at: u32) -> Name? {
+  let number: u32 = at + 1 else { return none }
+  return Name.named(number = number)
+}
+
+/// Returns the name of the text that was met last, or `none` in an empty table. It is how far an [IdMaps.IdMap] or an
+/// [IdSets.IdSet] has to cover.
+export fn newest(of: &Interner) -> Name? {
+  if of.texts.count == 0 { return none }
+  return name_of(at = of.texts.count - 1)
+}
+
+/// Returns the names of all texts, in the order of first meeting.
+export fn ids(of: &Interner) -> IdRanges.IdRange(Name) {
+  if of.texts.count == 0 { return IdRanges.IdRange() }
+  return IdRanges.IdRange(start = name_of(at = 0), count = of.texts.count)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Interner)
+  names.newest() == none and names.ids().count == 0
+  let first = names.intern("width", &arena.source) else { return false }
+  let other = names.intern("height", &arena.source) else { return false }
+  let all = names.ids()
+  all.count == 2 and all.get(0) == first and all.get(1) == other and all.get(2) == none
+  names.newest() == other
+}
+
+// Whether [texts] has [text] at [at].
+fn same_text(texts: [[u8]], at: u32, text: [u8]) -> bool {
+  let stored = texts[at] else { return false }
+  return stored == text
+}
+
+// The position of [text]. A text that the table does not hold gets the next one in the index, and the caller has to
+// keep it there or [forget] it. A position below [count] is one that was there.
+fn enter(into: &Interner, text: [u8], from: &Memory.Source) -> u32? {
+  let next: u32 in 0..=Indexes.most = into.texts.count else { return none }
+  let texts = into.texts.used()
+  return Growable.find_or_insert_text(
+    into = &into.index,
+    text = text,
+    number = next,
+    same = (k) { same_text(texts = texts, at = k, text = text) },
+    from = &from,
+  )
+}
+
+// Takes [number], under which the index has [text], out of it again. Else the next new text would get a position that
+// is still mapped to this one.
+fn forget(from: &Interner, text: [u8], number: u32) {
+  let _ = from.index.remove_text(text = text, same = (k) { k == number })
+}
+
+/// Returns the name of [text], giving it one if needed, or `none` if [from] cannot grow the table for a new one. Keep
+/// newly stored bytes readable and unchanged. Failure preserves all names even if the index grew. For bytes that do not
+/// last, use [intern_copy].
+export positional fn intern(into: &Interner, text: [u8], from: &Memory.Source) -> Name? {
+  let found = enter(into = &into, text = text, from = &from) else { return none }
+  if found == into.texts.count and not Growable.push(to = &into.texts, item = text, from = &from) {
+    forget(from = &into, text = text, number = found)
+    return none
+  }
+  return name_of(at = found)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Interner)
+  let first = names.intern("width", &arena.source) else { return false }
+  let other = names.intern("height", &arena.source) else { return false }
+  first == name_of(at = 0) and other == name_of(at = 1)
+  names.intern("width", &arena.source) == first
+  names.text(first) == "width" and names.text(other) == "height"
+  names.find("height") == other and names.find("depth") == none and names.count() == 2
+}
+
+example {
+  // Enough memory for the initial 16 index slots but no text views.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 136]))
+  let names = stack(Interner)
+  names.intern("first", &arena.source) == none
+  length(names.index.slots) == 16 and names.index.count == 0
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Interner)
+  let width = names.intern("width", &arena.source) else { return false }
+  let height = names.intern("height", &arena.source) else { return false }
+  // From a source that has nothing to give, new names fit only into what the table already has.
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let letters = "abcdefghijklmnopqrstuvwxyz"
+  var had: u32 = 2
+  for k in 1..=26 {
+    if names.intern(letters[0..k], &spent.source) != none { wrap(had += 1) }
+  }
+  had < 28 and names.count() == had and names.index.count == had
+  names.intern("depth", &spent.source) == none and names.find("depth") == none
+  names.intern("width", &spent.source) == width and names.find("height") == height
+  names.text(width) == "width" and names.text(height) == "height"
+}
+
+example {
+  // These hashes share their high 32 bits. Only a byte comparison can disambiguate them.
+  let first = MulCrc.hash(data = "hdmi", seed = 0)
+  first >> 32 == MulCrc.hash(data = "obta", seed = 0) >> 32
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Interner)
+  names.intern("hdmi", &arena.source) == name_of(at = 0)
+  names.intern("obta", &arena.source) == name_of(at = 1)
+  names.index.seed == 0
+}
+
+workload names(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in size(u16)..=name_bytes) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  intern(&table, query, &arena.source)
+}
+
+workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in block_bytes + 1..=longest) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  intern(&table, query, &arena.source)
+}
+
+/// Returns the name of [text] as [intern] does, but keeps a copy of a new text, so [text] may change or go away
+/// afterwards. The copy comes from [from] and only for a text that the table does not hold. An empty text takes none.
+/// Returns `none` if [from] has no room for the copy or for the table, which gives the copy back and preserves all
+/// names, though the index may have grown.
+export positional fn intern_copy(into: &Interner, text: [u8], from: &Memory.Source) -> Name? {
+  let found = enter(into = &into, text = text, from = &from) else { return none }
+  if found != into.texts.count { return name_of(at = found) }
+  if length(text) == 0 {
+    // Not [text] itself, which may be an empty part of a buffer that goes away.
+    if Growable.push(to = &into.texts, item = "", from = &from) { return name_of(at = found) }
+    forget(from = &into, text = text, number = found)
+    return none
+  }
+  let own = alloc([u8; length(text)], &from) else {
+    forget(from = &into, text = text, number = found)
+    return none
+  }
+  Views.copy_items(to = &own, from = text)
+  if not Growable.push(to = &into.texts, item = own, from = &from) {
+    Growable.free_block(block = own, from = &from)
+    forget(from = &into, text = text, number = found)
+    return none
+  }
+  return name_of(at = found)
+}
+
+// A copy is taken for a new text alone, and an empty one takes no memory at all.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Interner)
+  let buffer = stack([u8; 5])
+  Views.copy_items(to = &buffer, from = "width")
+  let width = names.intern_copy(buffer, &arena.source) else { return false }
+  buffer[0] = 'x'
+  names.text(width) == "width" and names.find("width") == width and names.find(buffer) == none
+  let taken = arena.in_use()
+  names.intern_copy("width", &arena.source) == width and arena.in_use() == taken
+  let next = name_of(at = 1) else { return false }
+  names.text(next) == none
+  names.intern_copy("", &arena.source) == next and arena.in_use() == taken
+  names.text(next) == "" and names.text(next) != none and names.find("") == next
+}
+
+// A source with no room for the copy leaves no entry of the index behind. Texts that take no copy still go in.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let names = stack(Interner)
+  let width = names.intern("width", &arena.source) else { return false }
+  let height = names.intern("height", &arena.source) else { return false }
+  names.intern_copy("depth", &spent.source) == none
+  names.count() == 2 and names.index.count == 2 and names.find("depth") == none
+  names.find("width") == width and names.find("height") == height
+  names.intern_copy("width", &spent.source) == width and names.intern_copy("", &spent.source) == name_of(at = 2)
+  let depth = names.intern_copy("depth", &arena.source) else { return false }
+  depth == name_of(at = 3) and names.text(depth) == "depth"
+}
+
+// A full list that cannot grow takes no new text. The copy goes back to the arena, and the index entry goes.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let names = stack(Interner)
+  let letters = "abcdefgh"
+  for k in 0..8u32 { names.intern(letters[k..k + 1], &arena.source) == name_of(at = k) }
+  length(names.texts.memory) == 8
+  // Leave room for the copy but not for a longer list.
+  let filler: u64 = sat(976 - arena.in_use())
+  let _ = alloc([u8; filler], &arena.source)
+  arena.in_use() == 976
+  names.intern_copy("depth", &arena.source) == none
+  arena.in_use() == 976
+  names.intern_copy("", &arena.source) == none
+  names.count() == 8 and names.index.count == 8 and names.find("depth") == none and names.find("") == none
+  for k in 0..8u32 { names.intern_copy(letters[k..k + 1], &arena.source) == name_of(at = k) }
+}
+
+workload names(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in size(u16)..=name_bytes) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  intern_copy(&table, query, &arena.source)
+}
+
+workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in block_bytes + 1..=longest) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  intern_copy(&table, query, &arena.source)
+}
+
+/// Returns the name of [text], or `none` without inserting it.
+export positional fn find(of: &Interner, text: [u8]) -> Name? {
+  let texts = of.texts.used()
+  let at = of.index.find_text(text = text, same = (k) { same_text(texts = texts, at = k, text = text) }) else {
+    return none
+  }
+  return name_of(at = at)
+}
+
+workload names(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in size(u16)..=name_bytes) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  find(&table, query)
+}
+
+workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in block_bytes + 1..=longest) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  find(&table, query)
+}
+
+/// Returns the stored byte view of [name], or `none` if the table has no text under it, as after [clear] or for a name
+/// of another table. An interned empty string is a text like any other.
+export positional fn text(of: &Interner, name: Name) -> [u8]? { return of.texts.get(i64(name.number) - 1) }
+
+/// Returns whether the table holds [text].
+export positional fn contains(of: &Interner, text: [u8]) -> bool { return of.find(text) != none }
+
+/// Ensures that the table can hold [least] texts, growing its list and its index from [from]. Returns `false` if either
+/// allocation fails, which preserves all texts and their names, though the index may have grown. Growth can invalidate
+/// the view that [used] gave.
+export fn reserve(of: &Interner, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
+  return Growable.reserve_index(of = &of.index, least = least, from = &from)
+      and Growable.reserve(of = &of.texts, least = least, from = &from)
+}
+
+// Reserved room is filled without the source, and a refused reservation leaves the names as they were.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let names = stack(Interner)
+  names.reserve(least = 20, from = &arena.source)
+  let taken = arena.in_use()
+  let letters = "abcdefghijklmnopqrst"
+  for k in 0..20u32 { names.intern(letters[k..k + 1], &arena.source) == name_of(at = k) }
+  arena.in_use() == taken
+  not names.reserve(least = 100, from = &spent.source)
+  names.count() == 20 and names.index.count == 20
+  for k in 0..20u32 { names.find(letters[k..k + 1]) == name_of(at = k) }
+}
+
+/// Removes all texts, retaining capacity and seed. The names that were given are given again, to other texts: keep none
+/// across this.
+export fn clear(of: &Interner) {
+  of.texts.clear()
+  of.index.clear()
+}
+
+/// Returns the list and the index slots to [from], removing all texts and capacity but preserving the seed. It does not
+/// give back the bytes of the texts, also not those that the table copied: an arena gives those back together.
+export fn free(of: &Interner, from: &Memory.Source) ends of {
+  Growable.free(of = &of.texts, from = &from)
+  Growable.free_index(of = &of.index, from = &from)
+}
+
+// Freeing gives the list and the slots back to the arena, and the table starts over with the seed that it had.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let source = stack(Shortages.source_of(arena = &arena, keeps = true, secret = 7, stays_from = 0))
+  let names = stack(Interner)
+  let width = names.intern("width", &source) else { return false }
+  names.intern("height", &source) == name_of(at = 1)
+  names.free(from = &source)
+  names.is_empty() and names.count() == 0 and names.index.count == 0
+  length(names.texts.memory) == 0 and length(names.index.slots) == 0
+  arena.in_use() == 0 and names.index.seed == 7
+  names.find("width") == none
+  names.intern("depth", &source) == width and names.text(width) == "depth" and names.index.seed == 7
+}
+
+// Compare against a row of texts searched from the front. Copies come from a buffer that is written over afterwards.
+property(steps: [u8x2; 64], seed: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let names = stack(Interner)
+  names.index.seed = seed
+  let model = stack(Lists.List(memory = stack([[u8]; 8])))
+  let buffer = stack([u8; spoken_bytes])
+  for step in steps {
+    let word = spoken[step.y % length(spoken)]
+    let at = first_position(for it in model.used() where it == word) else model.count
+    let kind = step.x % 8
+    if kind < 2 {
+      names.intern(word, &arena.source) == name_of(at = at)
+      if at == model.count { let _ = model.push(word) }
+    } else if kind < 5 {
+      let part = &buffer[0..length(word)] else { return false }
+      Views.copy_items(to = &part, from = word)
+      names.intern_copy(part, &arena.source) == name_of(at = at)
+      if at == model.count { let _ = model.push(word) }
+      for i in 0..length(part) { part[i] = '#' }
+    } else if kind == 5 {
+      names.reserve(least = step.y % 32, from = &arena.source)
+    } else if kind == 6 and step.y < 32 {
+      names.clear()
+      model.clear()
+    }
+    // Every text that is held has its name, every other one has none, and so for the names.
+    let texts = names.used()
+    let want = model.used()
+    length(texts) == length(want) and names.count() == model.count and names.index.count == model.count
+    names.is_empty() == (model.count == 0)
+    for i in 0..min(length(texts), length(want)) { texts[i] == want[i] }
+    for i in 0..=8u32 {
+      let name = name_of(at = i) else { return false }
+      names.text(name) == model.get(i)
+    }
+    for own in spoken {
+      let place = first_position(for it in model.used() where it == own) else model.count
+      names.find(own) == (if place < model.count then name_of(at = place) else none)
+      names.contains(own) == (place < model.count)
+    }
+  }
+}
+
+// ---- Workload inputs
+
+// Slot counts of a table in two lines and of one that fills many. Short names fit in two word loads, records span at
+// least two 32-byte blocks.
+const small: u32 = 16
+const large: u32 = 1024
+const name_bytes: u32 = 12
+const block_bytes: u32 = 32
+const longest: u32 = 3 * block_bytes
+
+// Gives [of], which has its storage, from half of what its slots hold up to all but one, so that a new text makes
+// nothing grow. The texts lie in [bytes], have one length and a common start, and differ in a number at the end.
+// [query] becomes one of them, or one that is not there.
+fn fill(of: &Interner, bytes: &[u8], query: &[u8], from: &Memory.Source, pick: u32x2, hit: bool) -> bool {
+  let limit = of.index.capacity()
+  let low = limit / 2
+  let n: u32 in 1..large = low + pick.x % (limit - low) else { return false }
+  let width = length(query)
+  let tail = width - size(u16) else { return false }
+  for i in 0..n {
+    let key = &bytes[i * width..(i + 1) * width] else { return false }
+    let end = &key[tail..] else { return false }
+    store(u16, end, i) else { return false }
+    if of.intern(key, &from) == none { return false }
+  }
+  let wanted: u32 in 0..large = if hit then pick.y % n else n
+  store(u16, query[tail..], wanted)
+  return true
+}

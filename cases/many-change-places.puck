@@ -50,8 +50,7 @@ fn all(a: Words, b: Words, c: Words, e: Words, d: bool, wanted: Words) -> u32 {
   if v0.m6 != wanted.m6 { bad = bad | 64 }
   return bad
 }
-fn far(a: Words, b: Words, c: Words, e: Words, d: bool, wanted: Words, deep: u32 in 0..2) -> u32 depth deep + 1 {
-  if deep > 0 { return far(a = a, b = b, c = c, e = e, d = d, wanted = wanted, deep = deep - 1) }
+discrete fn far(a: Words, b: Words, c: Words, e: Words, d: bool, wanted: Words) -> u32 {
   return all(a = a, b = b, c = c, e = e, d = d, wanted = wanted)
 }
 example {
@@ -62,6 +61,5 @@ example {
     e = Words(m0 = 2, m1 = 2, m2 = 0, m3 = 1, m4 = 2, m5 = 2, m6 = 1),
     d = false,
     wanted = Words(m0 = 3, m1 = 3, m2 = 1, m3 = 3, m4 = 3, m5 = 0, m6 = 3),
-    deep = 1,
   ) == 0
 }

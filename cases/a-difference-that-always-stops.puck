@@ -1,0 +1,29 @@
+/// A sum with `sat(a - b)` in it where the ranges say that the difference is always below zero, so `sat` always stops
+/// at 0. Put into a caller that knows the ranges, the sum is still what was added, and what divides it divides that.
+// puckc check --passes
+module ADifferenceThatAlwaysStops
+
+fn part(at: u32 in 0..=100, to: u32) -> u32 {
+  return (at + sat(at - to)) / 10
+}
+
+fn far(at: u32 in 0..=100, to: u32 in 200..=900) -> u32 {
+  return part(at = at, to = to)
+}
+
+// With the ranges on the function itself.
+fn near(at: u32 in 0..=100, to: u32 in 200..=900) -> u32 {
+  return (at + sat(at - to)) / 10
+}
+
+example {
+  far(at = 70, to = 300) == 7
+      and near(at = 70, to = 300) == 7
+      and far(at = 100, to = 900) == 10
+      and near(at = 0, to = 200) == 0
+}
+
+// Where the difference can be above zero it is kept: (90 + 60) / 10.
+example {
+  part(at = 90, to = 30) == 15 and part(at = 90, to = 91) == 9
+}

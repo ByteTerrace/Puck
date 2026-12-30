@@ -40,7 +40,7 @@ positional fn blank(box: &Box, sort: Sort, bytes: u64) -> u64 {
   if at == 0 { return 0 }
   let one = &letter_at(at)[0]
   one.sort = sort
-  let room = room([u8; bytes], &one.arena.source) else {
+  let room = alloc([u8; bytes], &one.arena.source) else {
     one.arena.close()
     return 0
   }

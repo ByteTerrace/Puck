@@ -1,0 +1,11 @@
+// Each name of a tuple keeps the range of what stands at its place.
+module Shares
+struct Share { p: i64 in 0..=10 q: i64 in 1..=10 }
+fn f(at: Share) -> i64 {
+  let (p, q) = (at.p, at.q)
+  return p / q
+}
+example {
+  f(at = Share(p = 9, q = 2)) == 4
+  f(at = Share(p = 0, q = 10)) == 0
+}

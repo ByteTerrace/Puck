@@ -1,0 +1,57 @@
+/// The names that the code of a function speaks of, what each symbol of a module is, and why there is no code.
+module CodeNames
+import Edited
+import Pir
+import Supplies
+
+/// What a name outside of a function stands for.
+export enum Sort: u8 {
+  function = 0
+  table = 1            /// Bytes that nothing writes.
+  import = 2           /// A slot that whoever starts the image or the program fills.
+  cell = 3             /// Bytes that all threads share.
+}
+
+/// A name that operations speak of by number, and the bytes that can be read there.
+export struct Symbol { name: [u8] sort: Sort bytes: u32 }
+
+/// The bytes of a vector constant, which the table [symbol] holds.
+export struct Pooled { symbol: u32 bytes: [u8] }
+
+/// What a symbol of a module is, and its row among those.
+export enum What: u8 { nothing = 0 function = 1 external = 2 table = 3 cell = 4 }
+export struct Entry { what: What = .nothing row: u32 = 0 }
+
+/// Why there are no operations.
+export enum Fault: u32 {
+  none = 0
+  room = 1             /// The source had no room.
+  shader = 2           /// A step that only shaders run.
+  kind = 3             /// A kind that no processor here works on.
+  frame = 4            /// A buffer that does not fit a frame.
+  endless = 5          /// The rules of the operators do not come to an end ([Edited.Code.endless]).
+  secret = 6           /// A step would tell of a secret (`Backend.Bench.broke`).
+  deep = 7             /// Regions stand too deep in each other ([Pir.most_regions]).
+}
+
+/// What each symbol of [m] is.
+export positional fn index(room: &Supplies.Supply, m: &Pir.Module) -> [Entry] {
+  let all: &[Entry] = room.zeros(m.symbols.count)
+  for i in 0..m.functions.count {
+    let row = m.functions.get(i) else { break }
+    if let entry = &all[row.name] { entry = Entry(what = .function, row = i) }
+  }
+  for i in 0..m.externals.count {
+    let row = m.externals.get(i) else { break }
+    if let entry = &all[row.name] { entry = Entry(what = .external, row = i) }
+  }
+  for i in 0..m.tables.count {
+    let row = m.tables.get(i) else { break }
+    if let entry = &all[row.name] { entry = Entry(what = .table, row = i) }
+  }
+  for i in 0..m.cells.count {
+    let name = m.cells.get(i) else { break }
+    if let entry = &all[name] { entry = Entry(what = .cell, row = i) }
+  }
+  return all
+}

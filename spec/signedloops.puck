@@ -1,7 +1,7 @@
-/// Loops over numbers with a sign, to time what Abreast makes of them: `puckc measure
-/// SignedLoops spec/signedloops.puck` with the code of two compilers. Each length is drawn anew, for a processor learns
-/// the jumps of one that comes again: `short` has those where lanes begin to pay, and `long` some around the 1,003 that
-/// other compilers were compared at.
+/// Loops over numbers with a sign, to time what Lanewise makes of them: `puckc measure SignedLoops
+/// spec/signedloops.puck` with the code of two compilers. Each length is drawn anew, for a processor learns the jumps
+/// of one that comes again: `short` has those where lanes begin to pay, and `long` some around the 1,003 that other
+/// compilers were compared at.
 module SignedLoops
 import SplitMix64
 

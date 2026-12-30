@@ -1,0 +1,16 @@
+// Comparing the storage of two collections would include unused rows and the extent of a set.
+module IdComparisons
+import IdLists
+import IdMaps
+import IdSets
+
+id Row: u32
+
+// says T011 "IdList"
+fn lists(a: &IdLists.IdList(Row, u32), b: &IdLists.IdList(Row, u32)) -> bool { return a == b }
+
+// says T011 "IdMap"
+fn maps(a: &IdMaps.IdMap(Row, u32), b: &IdMaps.IdMap(Row, u32)) -> bool { return a == b }
+
+// says T011 "IdSet"
+fn sets(a: &IdSets.IdSet(Row), b: &IdSets.IdSet(Row)) -> bool { return a == b }

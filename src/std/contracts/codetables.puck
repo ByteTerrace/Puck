@@ -69,7 +69,7 @@ export positional fn pass(p: &Pens.Pen, it: &Table) -> bool {
 
 // A list of [item] alone, in the room that [p] has.
 positional fn one(p: &Pens.Pen, item: T) -> [T] where T in zeroed {
-  let made = room([T; 1], &p.from) else { return [] }
+  let made = alloc([T; 1], &p.from) else { return [] }
   made[0] = item
   return made
 }

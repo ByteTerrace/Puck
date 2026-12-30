@@ -1,0 +1,189 @@
+// A tail call on a cycle takes the place of its caller. The blocks with a hundred million make far more calls than any
+// stack could hold, so each holds only where a tail call takes none. The interpreter gives such a block up and the
+// machine code runs it: that of this processor as the file is checked, that of a linked program with the first line
+// below, and WebAssembly with the second. The first block is small enough for the interpreter to run to its end. Each
+// other one is by itself, since a block has ten seconds.
+// puckc check --passes
+// puckc check --platform web --passes
+module TailCalls
+
+fn fib_from(n: u32 in 0..=90, a: u64, b: u64) -> u64 bound n + 1 {
+  if n == 0 { return a }
+  return fib_from(n = n - 1, a = b, b = wrap(a + b))
+}
+
+// A name in between changes nothing.
+fn summed(n: u32 in 0..=100000000, sum: u64) -> u64 bound n + 1 {
+  if n == 0 { return sum }
+  let next = summed(n = n - 1, sum = wrap(sum + 1))
+  return next
+}
+
+// The bound is a number, which the run counts, and a hundred million turns take all of it.
+fn counted(n: u32, sum: u64) -> u64 bound 100000001 {
+  if n == 0 { return sum }
+  return counted(n = n - 1, sum = wrap(sum + 1))
+}
+
+// Nothing ends it but its bound: the call that would be one too many takes the `else`.
+fn held(n: u32, sum: u64) -> u64 bound 1000 {
+  return held(n = wrap(n + 1), sum = wrap(sum + 1)) else sum
+}
+
+// Two functions with other parameters, through `or` and `and`.
+fn even(n: u32 in 0..=100000000) -> bool bound n + 1 {
+  return n == 0 or odd(n = n - 1, turns = 1)
+}
+
+fn odd(n: u32 in 0..=100000000, turns: u64) -> bool bound n + 1 {
+  return n != 0 and turns != 0 and even(n = n - 1)
+}
+
+// Through a side of an `if` that is a value.
+fn picked(n: u32 in 0..=100000000, sum: u64) -> u64 bound n + 1 {
+  return if n == 0 then sum else picked(n = n - 1, sum = wrap(sum + 3))
+}
+
+// A side of an `if` that hands on the call's number beside a formula counts it in the formula's unit and rounds it
+// back. It is still the number of the call, and the call a tail call.
+fn scaled(n: u32 in 0..=100000000, a: fixed64, w: unit64, u: unit64 in 0.125..=1) -> fixed64 bound n + 1 {
+  return if n == 0 then a * sat(w / u) else scaled(n = n - 1, a = a, w = w, u = u)
+}
+
+enum Way { up down }
+
+// Through the arms of a `match`.
+fn walked(n: u32 in 0..=100000000, way: Way, sum: u64) -> u64 bound n + 1 {
+  if n == 0 { return sum }
+  return match way {
+    up { walked(n = n - 1, way = .down, sum = wrap(sum + 2)) }
+    down { walked(n = n - 1, way = .up, sum = wrap(sum + 1)) }
+  }
+}
+
+fn short(n: u32 in 0..=100000000) -> u64 bound n + 1 {
+  if n == 0 { return 1 }
+  return long(n = n - 1, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8)
+}
+
+fn long(n: u32 in 0..=100000000, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 bound n + 1 {
+  if n == 0 { return wrap(a + b + c + d + e + f + g + h) }
+  return short(n = n - 1)
+}
+
+struct Eight { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 }
+
+// A struct of several words as a parameter and as the result. Each call moves every member on by one place.
+fn turned(of: Eight, n: u32 in 0..=100000000) -> Eight bound n + 1 {
+  if n == 0 { return of }
+  let next = Eight(a = of.h, b = of.a, c = of.b, d = of.c, e = of.d, f = of.e, g = of.f, h = of.g)
+  return turned(of = next, n = n - 1)
+}
+
+struct Tally { n: u64 = 0 }
+
+// A function without a result, which is handed a reference that its caller has.
+fn drain(t: &Tally, left: u32 in 0..=100000000) bound left + 1 {
+  if left == 0 { return }
+  wrap(t.n += 1)
+  drain(t = &t, left = left - 1)
+}
+
+fn drained(left: u32 in 0..=100000000) -> u64 {
+  let t = stack(Tally)
+  drain(t = &t, left = left)
+  return t.n
+}
+
+fn settled(x: T, n: u32 in 0..=100000000) -> T bound n + 1 where T in u32, u64 {
+  if n == 0 { return x }
+  return settled(x = x, n = n - 1)
+}
+
+fn blurred(key: secret u32, n: u32 in 0..=100000000) -> secret u32 bound n + 1 {
+  if n == 0 { return key }
+  return blurred(key = wrap(key + 1), n = n - 1)
+}
+
+const either: [fn(n: u32 in 0..=100000000) -> u32; 2] = [ping, pong]
+
+// Through a table of functions.
+fn ping(n: u32 in 0..=100000000) -> u32 bound n + 1 {
+  if n == 0 { return 1 }
+  return either[(n - 1) % 2](n = n - 1)
+}
+
+fn pong(n: u32 in 0..=100000000) -> u32 bound n + 1 {
+  if n == 0 { return 2 }
+  return either[(n - 1) % 2](n = n - 1)
+}
+
+// The call in the argument keeps its caller, and `depth` counts it alone.
+fn lean(n: u32, sum: u64) -> u64 depth 8 bound 100000100 {
+  if n == 0 { return sum }
+  if n % 10000000 == 0 { return lean(n = n - 1, sum = wrap(sum + lean(n = 0, sum = 1))) }
+  return lean(n = n - 1, sum = wrap(sum + 1))
+}
+
+struct Node { left: u32 = 0 right: u32 = 0 value: u64 = 0 }
+
+// The place 0 ends a way. The nodes 1 to 2000 hang one on the right of the other, each with its number as value and on
+// its left a leaf of the value 1, which is 2000 places behind it.
+const tree: [Node; 4001] = [for i: u32 in 0..4001 {
+    Node(
+      left = if i >= 1 and i <= 2000 then i + 2000 else 0,
+      right = if i >= 1 and i < 2000 then i + 1 else 0,
+      value = if i <= 2000 then u64(i) else 1,
+    )
+  }]
+
+// The left side keeps its caller and the right side takes its place, so `depth` counts only the lefts: three calls are
+// open at most on a way of 2000 nodes.
+fn total(at: u32, sum: u64) -> u64 depth 4 bound 10000 {
+  if at == 0 { return sum }
+  let n = tree[at] else { return sum }
+  let left = total(at = n.left, sum = 0)
+  return total(at = n.right, sum = wrap(sum + n.value + left))
+}
+
+example {
+  fib_from(n = 90, a = 0, b = 1) == 2880067194370816120
+  summed(n = 1000, sum = 0) == 1000
+  // 1000 calls are all that there are: the last one has the sum 999.
+  held(n = 0, sum = 0) == 999
+  even(n = 10) and not even(n = 7)
+  picked(n = 1000, sum = 0) == 3000
+  walked(n = 3, way = .up, sum = 0) == 5
+  short(n = 10) == 1 and short(n = 9) == 36
+  // Nine places on of eight is one place on.
+  turned(of = Eight(a = 1, h = 8), n = 9).a == 8 and turned(of = Eight(a = 1, h = 8), n = 9).b == 1
+  drained(left = 1000) == 1000
+  settled(x = 7u64, n = 1000) == 7 and settled(x = 9u32, n = 1000) == 9
+  reveal(blurred(key = 5, n = 1000)) == 1005
+  ping(n = 1000) == 1 and pong(n = 0) == 2
+  lean(n = 1000, sum = 0) == 1000
+  // 2000 numbers, and 1 for each leaf.
+  total(at = 1, sum = 0) == 2003000
+}
+
+example { summed(n = 100000000, sum = 0) == 100000000 }
+example { counted(n = 100000000, sum = 0) == 100000000 }
+example { even(n = 100000000) }
+example { not even(n = 99999999) }
+example { picked(n = 100000000, sum = 0) == 300000000 }
+example { scaled(n = 100000000, a = 100, w = 1, u = 0.25) == 200 }
+// Fifty million pairs of 2 and 1.
+example { walked(n = 100000000, way = .up, sum = 0) == 150000000 }
+example { short(n = 100000000) == 1 }
+example { short(n = 99999999) == 36 }
+// A hundred million is a multiple of eight.
+example {
+  let back = turned(of = Eight(a = 1, h = 8), n = 100000000)
+  back.a == 1 and back.h == 8
+}
+example { drained(left = 100000000) == 100000000 }
+example { settled(x = 7u64, n = 100000000) == 7 }
+example { reveal(blurred(key = 5, n = 100000000)) == 100000005 }
+example { ping(n = 100000000) == 1 }
+// Ten of the steps add what the open call gives, which is 1 as well.
+example { lean(n = 100000000, sum = 0) == 100000000 }

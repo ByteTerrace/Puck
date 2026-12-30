@@ -1,4 +1,4 @@
 module FlagsInConversion
 flags Mask: u32 { none = 0 low = 1 }
-// says T037
+// says R001 "`if b then (Mask.low ^ mask) else mask` may fall outside the range of `u8`", T019
 fn f(b: bool, mask: Mask) -> u8 { return sat(u8(if b then (Mask.low ^ mask) else mask)) }

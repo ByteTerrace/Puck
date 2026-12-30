@@ -2,12 +2,15 @@
 /// and the private helpers that nothing else uses. Imports, uses and links follow. Nothing is written if the programs
 /// do not pass their check afterwards or a function would do something else.
 raw module Moving
+import CommandLines
 import CommandLine
 import Alterations
 import Carrying
+import CommentCode
 import Grammar
 import Lists
 import NameBook
+import Passages
 import Refactors
 import Shell
 import Symbols
@@ -17,24 +20,31 @@ import Usage
 const nowhere: u32 = Grammar.nowhere
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn move(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  // Paths begin with the first word that cannot be a name.
-  var names: u64 = 0
-  while names < length(words) bound greatest(u32) {
-    let text = words[names].text
-    let is_path = (text[0..2] else "") == "--"
-        or any(for c in text { c == '/' or c == '\\' })
+export positional fn move(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  // Paths begin with the first operand that cannot be a name, or behind an option of the command's own.
+  let found = stack(Lists.List(Shell.Path))
+  let at = stack([0u64])
+  let one = stack(CommandLines.Item)
+  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+    if not one.is_operand {
+      if any(for other in typed.shared { other.name == one.name }) { continue }
+      break
+    }
+    let text = one.value
+    let is_path = any(for c in text { c == '/' or c == '\\' })
         or Texts.ends_with(text = text, end = ".puck")
         or Shell.is_folder(text)
     if is_path { break }
-    names += 1
+    m.room.push(&found, Shell.Path(text = m.room.copy(text)))
   }
-  if names < 2 { return Usage.tell("move") }
+  let names = found.used()
+  if length(names) < 2 { return Usage.tell("move") }
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "move", words[names..], &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, length(names), &scope)
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
-  let code = moved(&w, &m, words[0..names - 1], words[names - 1].text)
+  let into = (names[length(names) - 1] else Shell.Path()).text
+  let code = moved(&w, &m, names[0..length(names) - 1], into)
   w.close(&m)
   return code
 }
@@ -76,40 +86,6 @@ positional fn owner(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
   return if r.item == nowhere then "" else w.tree(r.from)[0].tree.titled(r.item)
 }
 
-// The bytes of [item] with the comment lines right above it and the blocks of tests right behind it.
-positional fn whole(tree: &Grammar.Tree, item: u32) -> Grammar.Span {
-  let text = tree.tokens.source
-  let span = tree.span(item)
-  let least = tree.tokens.gap(tree.node(item).first)
-  var start = span.start
-  while start > least bound greatest(u32) {
-    // The line before.
-    let end = sat(start - 1)
-    var line = end
-    while line > 0 bound greatest(u32) {
-      let c = text[line - 1] else '\n'
-      if c == '\n' { break }
-      line -= 1
-    }
-    if line < least { break }
-    var at = line
-    while at < end bound greatest(u32) {
-      let c = text[at] else 'x'
-      if c != ' ' { break }
-      at += 1
-    }
-    if (text[at..at + 2] else "") != "//" { break }
-    start = line
-  }
-  var end = span.end
-  var next = tree.node(item).next
-  while tree.kind(next) == .Example bound nowhere {
-    end = tree.span(next).end
-    next = tree.node(next).next
-  }
-  return Grammar.Span(start, end)
-}
-
 positional fn need(w: &Refactors.Work, to: &Lists.List(Need), page: u32, name: [u8]) {
   if any(for one in to.used() { one.page == page and one.name == name }) { return }
   w.names.now.table.room.push(&to, Need(page = page, name = name))
@@ -118,8 +94,8 @@ positional fn need(w: &Refactors.Work, to: &Lists.List(Need), page: u32, name: [
 // The word right before the dot before [r], if there is one.
 positional fn prefix(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
   let text = w.names.now.table.text_of(r.from)
-  if r.start == 0 or (text[sat(r.start - 1)] else ' ') != '.' { return "" }
-  let end = sat(r.start - 1)
+  if r.start == 0 or (text[(r.start - 1)] else ' ') != '.' { return "" }
+  let end = (r.start - 1)
   var at = end
   while at > 0 bound greatest(u32) {
     let c = text[at - 1] else ' '
@@ -251,10 +227,47 @@ positional fn gather(w: &Refactors.Work, v: &Move) {
   var item = Symbols.next_item(&tree, page(&w, v.from).node, nowhere)
   while item != nowhere bound nowhere {
     if tree.kind(item) != .Import and is_moved(&v, tree.titled(item)) {
-      t.room.push(&v.spans, whole(&tree, item))
+      let own = Passages.of(&tree, item)
+      t.room.push(&v.spans, Grammar.Span(own.start, own.end))
     }
     item = Symbols.next_item(&tree, page(&w, v.from).node, item)
   }
+}
+
+// What the code in comments has to be looked at for: each declaration of the module that something moves out of.
+positional fn comment_targets(w: &Refactors.Work, v: &Move, every: [Symbols.Name]) -> [CommentCode.Target] {
+  let room = &w.names.now.table.room
+  let tree = &w.tree(v.from)[0].tree
+  var takes_type = false
+  for one in v.names.used() {
+    let item = item_of(&w, v.from, one)
+    if item == nowhere { continue }
+    let kind = tree.kind(item)
+    if kind == .Struct or kind == .Enum or kind == .Id { takes_type = true }
+  }
+  let made = stack(Lists.List(CommentCode.Target))
+  for n in every {
+    if n.page != v.from or n.of == "" or n.member != "" or n.is_parameter { continue }
+    if any(for had in made.used() { had.was == n.of }) { continue }
+    let kind = tree.kind(n.item)
+    room.push(
+      &made,
+      CommentCode.Target(
+        sort = .moved,
+        page = v.from,
+        of = n.of,
+        was = n.of,
+        now = n.of,
+        is_function = kind == .Function or kind == .Script or kind == .ForeignFunction,
+        goes = is_moved(&v, n.of),
+        to = v.to,
+        moves = v.names.used(),
+        takes_type = takes_type,
+        spans = v.spans.used(),
+      ),
+    )
+  }
+  return made.used()
 }
 
 positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], into: [u8]) -> u32 {
@@ -321,7 +334,7 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
   let said = stack(Lists.List(Refactors.Said))
   for one in v.names.used() { t.room.push(&said, Refactors.Said(was = one, now = one)) }
   w.put_comments(page(&w, v.from).name, into, said.used())
-  w.look_at_comments(v.from, said.used())
+  CommentCode.go_along(&w, every.used(), comment_targets(&w, &v, every.used()))
   let source = page(&w, v.from).source
   let text = stack(Lists.List(u8))
   let from = page(&w, v.from).name
@@ -369,17 +382,7 @@ positional fn list_led(w: &Refactors.Work, v: &Move, to: &Lists.List(Led)) {
     w.names.now.table.room.push(&to, Led(of = r, x = x, item = item, bytes = sat(span.end - span.start)))
   }
   let order = to.used()
-  for i in 1..length(order) {
-    var j = i
-    while j > 0 bound greatest(u32) {
-      let one = order[j]
-      let before = order[j - 1]
-      if one.bytes >= before.bytes { break }
-      order[j] = before
-      order[j - 1] = one
-      j -= 1
-    }
-  }
+  w.names.now.table.room.sort(items = order, less = (a, b) { a.bytes < b.bytes })
 }
 
 // `x.f(...)` finds `f` beside the type of `x`. Where only one of the two moves, the call names the module of `f`.

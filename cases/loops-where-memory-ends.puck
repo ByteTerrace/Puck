@@ -111,7 +111,7 @@ property(v: [T; most], n: u32 in 0..=most, ends: bool, x: T) {
   Views.copy_items(to = was, from = own)
   let bytes = &view_from_pointer(&[u8], address(own), n * size(T))
   let others = view_from_pointer([u8], address(was), n * size(T))
-  Views.equal(a = bytes, b = others) and not Views.is_less(a = bytes, b = others)
+  Views.equals(a = bytes, b = others) and not Views.is_less(a = bytes, b = others)
   Views.is_zero(of = bytes) == all(for it in was { it == 0 })
   Views.reverse(items = own)
   all(for i in 0..n { own[i] == was[n - 1 - i] })

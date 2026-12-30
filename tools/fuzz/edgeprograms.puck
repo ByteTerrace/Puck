@@ -820,12 +820,9 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
         else "  return wrap(h * 31 + wrap(u32(raw(w))))\n}\n",
   )
   if p.is_far {
-    write_head(&p, "fn far")
-    p.room.push_all(&p.sheet, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
-    p.room.push_all(
-      &p.sheet,
-      "  if deep > 0 { return far(x = x, y = y, z = z, deep = deep - 1) }\n  return all(x = x, y = y, z = z)\n}\n",
-    )
+    write_head(&p, "discrete fn far")
+    p.room.push_all(&p.sheet, ") -> u32 {\n")
+    p.room.push_all(&p.sheet, "  return all(x = x, y = y, z = z)\n}\n")
   }
   p.room.push_all(&p.sheet, "\nexample {\n")
   for _ in 0..12 { draw_call(&p) }
@@ -851,7 +848,7 @@ positional fn draw_call(p: &Program) {
   p.counted = 0
   p.h = 0
   if run(&p, 0, p.steps.count, 0) != .out { p.h = wrap(p.h * 31 + wrap(u32(p.changed))) }
-  p.room.push_all(&p.sheet, if p.is_far then ", deep = 1) == " else ") == ")
+  p.room.push_all(&p.sheet, ") == ")
   p.room.push_number(&p.sheet, p.h)
   p.room.push_all(&p.sheet, "\n")
   p.drawn.close(group)

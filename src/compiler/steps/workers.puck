@@ -3,7 +3,9 @@
 /// here, but the table of types, which is made for that. So any number of them work at the same time, and what each
 /// makes of a version does not hang on which of them it is.
 ///
-/// A version costs what its function costs.
+/// A version costs what its function costs. One of a function on a cycle of calls with a tail call costs what the
+/// functions of the cycle cost, since it looks through them for those of its loop (`spec/pir.md` §3.11). The function
+/// with their loop has them all, and each other version of one of them finds them to say where its values go.
 raw module Workers
 import Claiming
 import Core
@@ -12,6 +14,7 @@ import Filling
 import Invoking
 import Keyed
 import Lists
+import Lowered
 import Lowering
 import Modules
 import Output
@@ -20,6 +23,7 @@ import Pir
 import Proof
 import Proven
 import Prover
+import Purposes
 import Relied
 import SecretShapes
 import Secrecies
@@ -28,8 +32,10 @@ import Showing
 import Staging
 import Spans
 import Surveying
-import Tables
+import ConstantTables
+import Tailcalls
 import Types
+import Views
 import Weaving
 
 const nowhere: u32 = greatest(u32)
@@ -45,12 +51,15 @@ export struct Version {
   threads: Spans.Span = Spans.Span()  // The types of what the blocks among these change.
   counts: Keyed.Counts = .begins
   is_bare: bool = false
+  is_carded: bool = false
   veiled: u64 = 0
   symbol: u32 = 0           /// What it is called, in the program, or for one that a worker was asked for in that.
   lacks: u32 = nowhere      /// The first step of its core that has no code, or [nowhere],
-  op: u32 = 0               /// and what that does,
+  op: Core.Op = .nothing    /// and what that does,
+  is_unmerged: bool = false  /// Whether that is a tail call of its cycle that was not made a turn of a loop.
   node: u32 = 0             /// and the node of the source that it comes from.
   unproved: u32 = nowhere   /// The node of a check in it that ends the program if it fails, since nobody proved it.
+  is_state: bool = false    /// Whether it only calls the loop into which it was merged, with its state.
 }
 
 /// What a worker made of one version: these functions and externals of its module.
@@ -59,13 +68,12 @@ export struct Unit {
   functions: Spans.Span = Spans.Span()
   externals: Spans.Span = Spans.Span()
   lacks: u32 = nowhere
-  op: u32 = 0
+  op: Core.Op = .nothing
+  is_unmerged: bool = false
   node: u32 = 0
   unproved: u32 = nowhere
+  is_state: bool = false
 }
-
-/// What was noted of the functions of one module, in [Known.addressed] and [Known.seconds].
-export struct Noted { at: u32 = 0 count: u32 = 0 }
 
 /// What all workers read while they work, and none of them changes.
 export struct Known {
@@ -75,7 +83,7 @@ export struct Known {
   lists: [Pir.Type]
   others: &[Modules.Shown]
   is_sound: [bool]         /// Of each module whether code can be made of it.
-  noted: [Noted]           /// Of each module.
+  noted: [Spans.Span]      /// Of each module its functions in [Known.addressed] and [Known.seconds].
   addressed: [bool]        /// Of each function whether its module takes its address,
   seconds: [bool]          /// and whether it is the second one of its name.
 }
@@ -84,7 +92,7 @@ export struct Worker {
   o: Output.Output
   w: Weaving.Loom
   proof: Proof.Knowledge
-  tables: Tables.Tables
+  tables: ConstantTables.Tables
   units: Lists.List(Unit)
   wants: Lists.List(Version)           // The versions that it was asked for.
   is_wanted: Lists.List(bool)          // Of each symbol whether it is on that list.
@@ -108,6 +116,7 @@ export positional fn open(
 ) -> bool {
   if not t.o.open(types, others, root, &by) { return false }
   if not t.w.l.c.arena.open(by = &by, first = first_bytes) or not Prover.open(&t.proof, &by) { return false }
+  t.w.l.c.arena.count_as(u32(Purposes.Purpose.steps))
   t.w.l.c.room.open(&t.w.l.c.arena.source)
   t.w.l.c.rows.open(&t.o.kept.source)
   t.w.desk.types = types
@@ -167,13 +176,24 @@ export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
   let m = &shown.module[0] else { return }
   let f = stack(Modules.Function)
   f = m.functions.get(one.function) else { return }
+  if one.is_carded { f.marks = f.marks | .shades }
   if f.library != 0 or m.is_interface {
     outside(&t, &k, one, f, &m)
   } else {
     let body = stack(Core.Body)
     let is_whole = (k.is_sound[one.home] else false) and not f.is_wrong
     if not is_whole or not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
-      lacking(&t, 0, 0, 0)
+      lacking(&t, 0, .nothing, 0)
+    } else if has_tail_call(&t, &m, f.cycle) {
+      let circle = gathers(&t, &k, one, &m, f.cycle)
+      if length(circle.members) == 0 {
+        t.o.room.mark_short()
+      } else if circle.has_jump {
+        lowers_merged(&t, &k, one, &m, f, circle)
+      } else {
+        // No tail call ties it to another one, so it is a function of its own, on a cycle with the loops of the others.
+        lowers_as(&t, &k, one, &m, &body, &f)
+      }
     } else {
       lowers_as(&t, &k, one, &m, &body, &f)
     }
@@ -213,7 +233,7 @@ positional fn ends(t: &Worker) {
   unit.externals = Spans.between(at = unit.externals.at, end = t.o.m.externals.count)
 }
 
-positional fn lacking(t: &Worker, step: u32, op: u32, node: u32) {
+positional fn lacking(t: &Worker, step: u32, op: Core.Op, node: u32) {
   let unit = &t.units.used()[t.current] else { return }
   if unit.lacks != nowhere { return }
   unit.lacks = step
@@ -225,8 +245,7 @@ positional fn lacking(t: &Worker, step: u32, op: u32, node: u32) {
 
 positional fn is_second(k: &Known, home: u32, function: u32) -> bool {
   let one = k.noted[home] else { return false }
-  if function >= one.count { return false }
-  return k.seconds[u64(one.at) + u64(function)] else false
+  return one.get(k.seconds, function) else false
 }
 
 // The name of the version of the function [function] of the module [home] with all that is said, which is put on the
@@ -241,6 +260,7 @@ positional fn wants(
   threads: [Pir.Type],
   counts: Keyed.Counts,
   is_bare: bool,
+  is_carded: bool,
   veiled: u64,
 ) -> u32 {
   // Nothing in place of nothing is no version.
@@ -263,6 +283,7 @@ positional fn wants(
   let other = k.others[there] else { return 0 }
   let o = &other.module[0] else { return 0 }
   let f = o.functions.get(at) else { return 0 }
+  let carded = is_carded and f.role != .pass and f.marks & .shades == .none
   let name = Keyed.name(
     &t.o,
     f,
@@ -276,6 +297,7 @@ positional fn wants(
       threads = threads,
       counts = how,
       is_bare = is_bare,
+      is_carded = carded,
       veiled = veiled,
     ),
   )
@@ -304,6 +326,7 @@ positional fn wants(
       threads = t.o.room.put_all(&t.types, threads),
       counts = how,
       is_bare = is_bare,
+      is_carded = carded,
       veiled = veiled,
       symbol = name,
     ),
@@ -354,36 +377,47 @@ positional fn resolved(t: &Worker, k: &Known, one: Version, own: u32, link: Weav
           let how = counts_on(&k, one, row.function, .asks)
           // Who is handed it calls it, and shows nothing of what its head says.
           let types = Filling.closed_run(&t.w.desk, row.given, one.given)
-          row.symbol = wants(&t, &k, one.home, row.function, types, [], [], how, true, 0)
+          row.symbol = wants(&t, &k, one.home, row.function, types, [], [], how, true, t.w.l.is_carded(), 0)
         }
         t.o.now.push(&handed, row)
       }
       let step = t.w.l.c.step(link.row)
       let results = t.w.l.c.listed(step.results)
-      var most: u32 = 0
-      for had in handed.used() { most = max(most, sat(had.from + had.count)) }
-      // The last of its results are what the blocks change.
+      // The last of its results are what the blocks change. The call says how many: a parameter whose function changes
+      // nothing has a place among them too, so the places do not tell.
       let count = u32(min(length(results), greatest(u32)))
-      if handed.count > 0 { for n in sat(count - most)..count { t.o.now.push(&threads, t.w.l.c.type(results[n])) } }
+      for n in sat(count - link.changed)..count { t.o.now.push(&threads, t.w.l.c.type(results[n])) }
       let how = counts_on(&k, one, link.number, .goes_on)
       let given = Filling.closed_run(&t.w.desk, link.other, one.given)
-      return wants(&t, &k, one.home, link.number, given, handed.used(), threads.used(), how, false, link.veiled)
+      return wants(
+        &t,
+        &k,
+        one.home,
+        link.number,
+        given,
+        handed.used(),
+        threads.used(),
+        how,
+        false,
+        t.w.l.is_carded(),
+        link.veiled,
+      )
     }
     relied {
       return if link.number == Weaving.folds_word then relied(&t, &k, Relied.hashes, "fold_word")
-          else if link.number == Weaving.equal_bytes then relied(&t, &k, Relied.views, "equal")
+          else if link.number == Weaving.equal_bytes then relied(&t, &k, Relied.views, "equals")
           else relied(&t, &k, Relied.views, "equal_secret")
     }
-    text { return Tables.text_table(&t.tables, &t.o, link.number) }
+    text { return ConstantTables.text_table(&t.tables, &t.o, link.number) }
     table {
       let results = t.w.l.c.listed(t.w.l.c.step(link.row).results)
       let type = t.w.l.c.type(results[0] else 0)
-      return Tables.table(&t.tables, &t.o, one.home, link.number, link.other, type)
+      return ConstantTables.table(&t.tables, &t.o, one.home, link.number, link.other, type)
     }
     cell {
       let shown = k.others[one.home] else { return 0 }
       let m = &shown.module[0] else { return 0 }
-      return Tables.cell(&t.o, one.home, m.cells.get(link.number) else 0)
+      return ConstantTables.cell(&t.o, one.home, m.cells.get(link.number) else 0)
     }
     hidden { return 0 }
   }
@@ -395,7 +429,7 @@ positional fn relied(t: &Worker, k: &Known, home: [u8], name: [u8]) -> u32 {
   let m = &shown.module[0] else { return 0 }
   let at = first_position(for one in m.functions.used() where t.o.text(one.name) == name
       and one.marks & .imported == .none) else { return 0 }
-  return wants(&t, &k, u32(there), u32(at), 0, [], [], .begins, false, 0)
+  return wants(&t, &k, u32(there), u32(at), 0, [], [], .begins, false, t.w.l.is_carded(), 0)
 }
 
 // ---- What the program does not hold the code of
@@ -473,14 +507,17 @@ positional fn lowers_as(
   let own = t.o.symbol(program_name(&k, one.symbol))
   let heads = m.heads(k.others)
   let cycle = m.cycles.get(f.cycle - 1) else Modules.Cycle()
+  t.w.looped.is_on = false
+  t.w.looped.read = body
+  t.w.looped.read_gives = f.gives
   t.w.counts = cycle
   t.w.inputs = m.inputs.used()
   t.w.scripts = m.scripts.used()
   t.w.module = t.o.text(t.o.name_of(one.home))
   t.w.stage = stage_of(&t, one, &m, &f)
   t.w.veiled = one.veiled
-  let noted = (if one.function == nowhere then Noted() else k.noted[one.home]) else Noted()
-  t.w.addressed = k.addressed[u64(noted.at)..][0..noted.count] else []
+  let noted = (if one.function == nowhere then Spans.Span() else k.noted[one.home]) else Spans.Span()
+  t.w.addressed = noted.view(k.addressed) else []
   t.w.is_bare = one.is_bare or Claiming.is_bare(f, t.w.addressed[one.function] else false)
   if one.given != 0 { Filling.fill(&t.o.now, &t.w.desk, one.given, &body, &f) }
   let is_whole_one = one.counts == .goes_on or not Modules.is_counted(cycle)
@@ -503,7 +540,7 @@ positional fn lowers_as(
     let step = body.step(short.step)
     if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
     if not Secrecies.hangs_on_veil(&body, short.step) { continue }
-    lacking(&t, short.step, u32(rank(step.op)), step.node)
+    lacking(&t, short.step, step.op, step.node)
   }
   // What it was handed has names of the program, which get those of the worker.
   let handings: &[Weaving.Handing] = t.o.now.zeros(u64(one.handed.count))
@@ -578,6 +615,7 @@ positional fn stands_for(
   threads: [Pir.Type],
 ) {
   Edited.renew(&t.w.l.c, &t.w.l.written)
+  forgets_loop(&t)
   t.w.l.begin(body, f, heads, t.o.types)
   t.w.handings = handings
   t.w.given = one.given
@@ -594,7 +632,19 @@ positional fn stands_for(
     t.o.now.push(&on, row)
   }
   // Who calls this one without showing anything has it show nothing to the other either.
-  let next = wants(&t, &k, one.home, one.function, one.given, on.used(), threads, .goes_on, one.is_bare, one.veiled)
+  let next = wants(
+    &t,
+    &k,
+    one.home,
+    one.function,
+    one.given,
+    on.used(),
+    threads,
+    .goes_on,
+    one.is_bare,
+    one.is_carded,
+    one.veiled,
+  )
   for link in t.w.links.used() {
     if link.is == .again {
       if let step = &t.w.l.c.steps.used()[link.row] { step.symbol = next }
@@ -602,7 +652,7 @@ positional fn stands_for(
     }
     resolves(&t, &k, one, own, link)
   }
-  puts(&t, one, own, 0, one.counts == .asks, f, t.w.counts)
+  puts(&t, one, own, 0, limits(f, t.w.counts, 0, one.counts == .asks), f)
 }
 
 // Writes the function whose core is [body], or its block of the region [region], as [name].
@@ -621,6 +671,7 @@ positional fn writes(
   own: u32,
 ) {
   Edited.renew(&t.w.l.c, &t.w.l.written)
+  forgets_loop(&t)
   t.w.l.begin(body, f, heads, t.o.types)
   t.w.handings = handings
   t.w.given = one.given
@@ -631,9 +682,17 @@ positional fn writes(
   t.w.stage.shots = Lists.List(memory = [])
   t.w.stage.frag_coord = nowhere
   Lowering.writes(&t.w, region)
+  reports(&t, one)
+  for link in t.w.links.used() { resolves(&t, &k, one, own, link) }
+  puts(&t, one, name, region, limits(f, t.w.counts, region, region == 0 and one.counts == .goes_on), f)
+}
+
+// Notes what there is to say of the body that was just written.
+positional fn reports(t: &Worker, one: Version) {
   if t.w.l.lacks != nowhere {
     let step = t.w.l.body.step(t.w.l.lacks)
-    lacking(&t, t.w.l.lacks, u32(rank(step.op)), step.node)
+    lacking(&t, t.w.l.lacks, step.op, step.node)
+    if let unit = &t.units.used()[t.current] { unit.is_unmerged = t.w.l.is_unmerged }
   }
   // The code of a constant runs before its proof, which tells of what it asks.
   if t.w.l.unproved != nowhere and one.function != nowhere {
@@ -641,38 +700,26 @@ positional fn writes(
       if unit.unproved == nowhere { unit.unproved = t.w.l.body.step(t.w.l.unproved).node }
     }
   }
-  for link in t.w.links.used() { resolves(&t, &k, one, own, link) }
-  puts(&t, one, name, region, region == 0 and one.counts == .goes_on, f, t.w.counts)
 }
 
-// Puts the function that was written behind the others: [f], which lies on the cycle [cycle] if it [is_on] one still.
-positional fn puts(
-  t: &Worker,
-  one: Version,
-  name: u32,
-  region: u32,
-  is_on: bool,
-  f: Modules.Function,
-  cycle: Modules.Cycle,
-) {
-  let c = &t.w.l.c
-  if not Edited.write(&c, 0, &t.w.l.written) {
-    t.o.room.mark_short()
-    return
-  }
+// What a function says of the calls of a cycle that it is on.
+struct Limits { depth: u32 = 0 counted: bool = false calls: u64 = 0 }
+
+// Those of the version of [f] on the cycle [cycle], which has no loop: it says them where it [is_on] the cycle still,
+// or nothing of the cycle is counted. A block says none.
+positional fn limits(f: Modules.Function, cycle: Modules.Cycle, region: u32, is_on: bool) -> Limits {
+  if f.cycle == 0 or region != 0 or not (is_on or not Modules.is_counted(cycle)) { return Limits() }
+  return Limits(depth = f.most_open, counted = Modules.counts(f), calls = cycle.most)
+}
+
+// Puts the function that was written behind the others: [f], or its block of the region [region].
+positional fn puts(t: &Worker, one: Version, name: u32, region: u32, says: Limits, f: Modules.Function) {
   let made = stack(Pir.Function)
-  made = Pir.begin(of = &t.o.m)
-  made.name = name
+  if not begins_function(&t, &made, name) { return }
   // One that a system or a driver calls, by its own rules.
   if region == 0 and f.library == 0 { made.inbound = f.convention }
-  var nth: u32 = 0
-  for _ in Edited.params(&c, 0) {
-    let says = t.w.says.get(nth) else Claiming.Said()
-    var param = says.param
-    if says.hidden != 0 { param.hides = t.o.shape(says.hidden) }
-    t.o.room.push(&t.o.m.params, param)
-    wrap(nth += 1)
-  }
+  // A block of one is no function that a header names.
+  if region == 0 { made.discrete = f.marks & .discrete != .none }
   let types = stack(Lists.List(Pir.Type))
   Invoking.gives_types(&t.w, region, &types)
   let own = types.count
@@ -695,21 +742,890 @@ positional fn puts(
       Pir.Outcome(type = type, secret = veiled or (not is_changed and is_secret), hides = if n == 0 then hidden else 0),
     )
   }
-  made.params = Spans.between(at = made.params.at, end = t.o.m.params.count)
-  made.gives = Spans.between(at = made.gives.at, end = t.o.m.outcomes.count)
-  if f.cycle != 0 and region == 0 and (is_on or not Modules.is_counted(cycle)) {
-    made.depth = f.most_open
-    made.counted = Modules.counts(f)
-    made.calls = cycle.most
-  }
   if f.role == .pass {
     if region == 0 {
+      // The bindings go by which parameters and results the function has, so those are said first.
+      made.params = Spans.between(at = made.params.at, end = t.o.m.params.count)
+      made.gives = Spans.between(at = made.gives.at, end = t.o.m.outcomes.count)
       Showing.binds(&t.w, &t.o, &made)
     } else if (t.w.stage.passes[f.of_pass] else Modules.Pass()).frame {
       made.push = t.w.stage.pushed.block
     }
   }
-  Edited.put_into(&t.w.l.written, &t.o.m, &c, &t.o.room)
+  ends_function(&t, &made, says)
+}
+
+// Begins the function [made] with the name [name], of the code that was written, and its parameters.
+positional fn begins_function(t: &Worker, made: &Pir.Function, name: u32) -> bool {
+  let c = &t.w.l.c
+  if not Edited.write(&c, 0, &t.w.l.written) {
+    t.o.room.mark_short()
+    return false
+  }
+  made = Pir.begin(of = &t.o.m)
+  made.name = name
+  var nth: u32 = 0
+  for _ in Edited.params(&c, 0) {
+    let says = t.w.says.get(nth) else Claiming.Said()
+    var param = says.param
+    if says.hidden != 0 { param.hides = t.o.shape(says.hidden) }
+    t.o.room.push(&t.o.m.params, param)
+    wrap(nth += 1)
+  }
+  return true
+}
+
+// Ends the function [made], behind whose parameters what it gives was put, and adds it to the program.
+positional fn ends_function(t: &Worker, made: &Pir.Function, says: Limits) {
+  made.params = Spans.between(at = made.params.at, end = t.o.m.params.count)
+  made.gives = Spans.between(at = made.gives.at, end = t.o.m.outcomes.count)
+  made.depth = says.depth
+  made.counted = says.counted
+  made.calls = says.calls
+  Edited.put_into(&t.w.l.written, &t.o.m, &t.w.l.c, &t.o.room)
   Pir.finish(of = &t.o.m, function = &made)
   t.o.room.push(&t.o.m.functions, made)
+}
+
+// ---- Cycles that are merged into a loop
+
+// A version of a function of such a cycle as one of the states of its loop.
+struct Member {
+  function: u32 = 0
+  given: u32 = 0
+  handings: [Weaving.Handing] = []
+  taken: [Pir.Type] = []    // The list that [Weaving.Handing.taken] of these lies in.
+  threads: [Pir.Type] = []
+  veiled: u64 = 0
+  is_bare: bool = false
+  name: u32 = 0             // What it is called as a version, which tells two apart,
+  text: [u8] = ""           // the bytes of that, by which they are put in order,
+  was: u32 = 0              // and where it stood when it was found.
+}
+
+// That the member [from] calls the member [to] at the step [step], or hands it to a call there.
+struct Edge { from: u32 = 0 step: u32 = 0 to: u32 = 0 is_call: bool = false is_jump: bool = false }
+
+// The members of the loop of the one that was asked about ([marks_loop]), in the order of their states.
+struct Circle {
+  members: [Member] = []
+  edges: [Edge] = []        // What they call and hand over of each other.
+  root: u32 = 0             // The one that was asked about,
+  first: u32 = 0            // and the one by which the merged function of them goes: any that leads to all of them.
+  has_open: bool = false    // Whether some call of a member stays open, also one of who is no member.
+  has_jump: bool = false    // Whether some call of a member is a tail call, so that they are a loop.
+}
+
+// A block that an arm hands over.
+struct Block { member: u32 = 0 region: u32 = 0 }
+
+// Whether the cycle [cycle] of [m] has a tail call, so that some of its functions are merged into loops (`spec/pir.md`
+// §3.11). Which of them, [gathers] says for one.
+positional fn has_tail_call(t: &Worker, m: &Modules.Module, cycle: u32) -> bool {
+  if cycle == 0 or cycle == greatest(u32) { return false }
+  let types = &t.o.types[0] else { return false }
+  let functions = m.functions.used()
+  for f in functions {
+    if f.cycle != cycle or f.marks & .imported != .none { continue }
+    let body = stack(Core.Body)
+    if not Core.show(&m.core, f.code, &body) { continue }
+    let frame: &[bool] = t.o.now.zeros(length(body.values))
+    if length(frame) != length(body.values) { continue }
+    Tailcalls.framed(&types, &body, frame)
+    for at in 0..u32(min(length(body.steps), greatest(u32))) {
+      if not stays_on(&t, &m, &body, at, cycle) { continue }
+      let due = (m.functions.get(body.step(at).number) else Modules.Function()).gives
+      if Tailcalls.keeps(&types, &body, at, due, f.gives, frame) == .nothing { return true }
+    }
+  }
+  return false
+}
+
+// Whether the function [function] of [m] is one of the cycle [cycle].
+positional fn is_of(m: &Modules.Module, function: u32, cycle: u32) -> bool {
+  let f = m.functions.get(function) else { return false }
+  return f.cycle == cycle and f.marks & .imported == .none
+}
+
+// Whether the step [at] of [body] is a call of the cycle [cycle].
+positional fn stays_on(t: &Worker, m: &Modules.Module, body: &Core.Body, at: u32, cycle: u32) -> bool {
+  let own = body.step(at)
+  if own.op != .call or not is_of(&m, own.number, cycle) { return false }
+  let f = m.functions.get(own.number) else { return false }
+  let types = &t.o.types[0] else { return false }
+  return not Invoking.makes_function(&types, m.params.used(), f, &body, own)
+}
+
+// The types [run] with those of [given] put into them, or 0 for none.
+positional fn closes(t: &Worker, run: u32, given: u32) -> u32 {
+  let made = Filling.closed_run(&t.w.desk, run, given)
+  return if length(t.o.text(made)) == 0 then 0 else made
+}
+
+// Puts [one] behind [members], if no member is the same version, and returns where that is.
+positional fn enters_member(
+  t: &Worker,
+  k: &Known,
+  home: u32,
+  m: &Modules.Module,
+  members: &Lists.List(Member),
+  one: Member,
+  how: Keyed.Counts,
+) -> u32 {
+  let f = m.functions.get(one.function) else { return 0 }
+  var row = one
+  row.name = Keyed.name(
+    &t.o,
+    f,
+    Keyed.Says(
+      home = home,
+      function = one.function,
+      is_second = is_second(&k, home, one.function),
+      given = t.w.desk.types_in(one.given),
+      handed = one.handings,
+      taken = one.taken,
+      threads = one.threads,
+      counts = how,
+      is_bare = one.is_bare,
+      veiled = one.veiled,
+    ),
+  )
+  if let found = first_position(for it in members.used() where it.name == row.name) { return u32(found) }
+  row.was = members.count
+  t.o.now.push(&members, row)
+  return row.was
+}
+
+// The member that the version [one] is.
+positional fn member_of(t: &Worker, k: &Known, one: Version) -> Member {
+  let handings: &[Weaving.Handing] = t.o.now.zeros(u64(one.handed.count))
+  let taken = stack(Lists.List(Pir.Type))
+  for n in 0..u32(min(length(handings), greatest(u32))) {
+    var row = k.handings[u64(one.handed.at) + u64(n)] else { break }
+    row.symbol = t.o.symbol(program_name(&k, row.symbol))
+    row.taken = t.o.now.put_all(&taken, row.taken.view(k.lists) else [])
+    handings[n] = row else { break }
+  }
+  let threads = stack(Lists.List(Pir.Type))
+  t.o.now.push_all(&threads, one.threads.view(k.lists) else [])
+  return Member(
+    function = one.function,
+    given = one.given,
+    handings = handings,
+    taken = taken.used(),
+    threads = threads.used(),
+    veiled = one.veiled,
+    is_bare = one.is_bare,
+  )
+}
+
+// Puts behind [members] and [edges] what the member [at] of the cycle [cycle] calls and hands over of that.
+positional fn scans(
+  t: &Worker,
+  k: &Known,
+  home: u32,
+  m: &Modules.Module,
+  cycle: u32,
+  how: Keyed.Counts,
+  at: u32,
+  members: &Lists.List(Member),
+  edges: &Lists.List(Edge),
+) {
+  let one = members.get(at) else { return }
+  let f = m.functions.get(one.function) else { return }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return }
+  let types = &t.o.types[0] else { return }
+  let frame: &[bool] = t.o.now.zeros(length(body.values))
+  if length(frame) != length(body.values) { return }
+  Tailcalls.framed(&types, &body, frame)
+  for step in 0..u32(min(length(body.steps), greatest(u32))) {
+    let own = body.step(step)
+    if own.op != .call { continue }
+    let callee = m.functions.get(own.number) else { continue }
+    // One of the cycle that is handed over is called by who is handed it, who says nothing of what its head asks.
+    var nth: u32 = 0
+    for p in 0..callee.params.count {
+      let param = m.params.get(i64(callee.params.at) + p) else { break }
+      if types.row(param.type).is.form != .behaviour { continue }
+      let handed = body.handed[u64(own.extra) + nth] else Core.Handed()
+      wrap(nth += 1)
+      if handed.is != .function or not is_of(&m, handed.number, cycle) { continue }
+      let row = Member(function = handed.number, given = closes(&t, handed.types, one.given), is_bare = true)
+      let to = enters_member(&t, &k, home, &m, &members, row, how)
+      t.o.now.push(&edges, Edge(from = at, step = step, to = to))
+    }
+    if not stays_on(&t, &m, &body, step, cycle) { continue }
+    // What it is handed is what the caller was handed, and goes on as it is.
+    let handings = stack(Lists.List(Weaving.Handing))
+    let taken = stack(Lists.List(Pir.Type))
+    nth = 0
+    for p in 0..callee.params.count {
+      let param = m.params.get(i64(callee.params.at) + p) else { break }
+      if types.row(param.type).is.form != .behaviour { continue }
+      let handed = body.handed[u64(own.extra) + nth] else Core.Handed()
+      wrap(nth += 1)
+      var row = Weaving.Handing(param = p)
+      if handed.is == .param {
+        let had = first(for it in one.handings where it.param == handed.number) else Weaving.Handing()
+        row.symbol = had.symbol
+        row.veiled = had.veiled
+        row.from = had.from
+        row.count = had.count
+        row.taken = t.o.now.put_all(&taken, had.taken.view(one.taken) else [])
+      } else {
+        row.taken = Spans.Span(at = taken.count)
+      }
+      t.o.now.push(&handings, row)
+    }
+    // A call on the cycle makes no block, and all members of a loop change alike: it takes all that its caller was
+    // handed.
+    let row = Member(
+      function = own.number,
+      given = closes(&t, own.other, one.given),
+      handings = handings.used(),
+      taken = taken.used(),
+      threads = one.threads,
+      veiled = one.veiled,
+    )
+    let to = enters_member(&t, &k, home, &m, &members, row, how)
+    let is_jump = Tailcalls.keeps(&types, &body, step, callee.gives, f.gives, frame) == .nothing
+    t.o.now.push(&edges, Edge(from = at, step = step, to = to, is_call = true, is_jump = is_jump))
+  }
+}
+
+// The members of the loop of the version [one] ([marks_loop]), of all that it leads to on the cycle [cycle], in the
+// order of their functions and names. So who asks about any of them that leads to all of these gets the same.
+positional fn gathers(t: &Worker, k: &Known, one: Version, m: &Modules.Module, cycle: u32) -> Circle {
+  let counted = Modules.is_counted(m.cycles.get(cycle - 1) else Modules.Cycle())
+  let how: Keyed.Counts = if counted then .goes_on else .begins
+  let members = stack(Lists.List(Member))
+  let edges = stack(Lists.List(Edge))
+  let root = member_of(&t, &k, one)
+  let _ = enters_member(&t, &k, one.home, &m, &members, root, how)
+  var at: u32 = 0
+  while at < members.count bound greatest(u32) {
+    scans(&t, &k, one.home, &m, cycle, how, at, &members, &edges)
+    wrap(at += 1)
+  }
+  return ordered(&t, &m, members.used(), edges.used())
+}
+
+// Marks in [to], which has a place for each member and marks some, every member that tail calls of [edges] tie to a
+// marked one, whichever of the two calls. So each tail call is between two of one group, and takes a turn of its loop;
+// a call that stays open goes into a group or out of it as into any function.
+positional fn ties(edges: [Edge], to: &[bool]) {
+  var is_new = true
+  while is_new bound greatest(u32) {
+    is_new = false
+    for e in edges {
+      if not e.is_jump { continue }
+      let caller = to[e.from] else { continue }
+      let called = to[e.to] else { continue }
+      if caller == called { continue }
+      to[e.from] = true else { continue }
+      to[e.to] = true else { continue }
+      is_new = true
+    }
+  }
+}
+
+// Marks in [to] the members of the loop of those that it has marked. Those that tail calls tie to them ([ties]), where
+// every function that a tail call of the cycle leaves or enters counts its calls, as [counts] says of each member. Else
+// all members are one loop.
+//
+// Only so is the stack of a cycle with several loops no more than that of one loop of all of them. A loop that counts
+// says of each call into it that it is one level of `depth`, and a level is one frame of one loop, with at most the
+// small function that calls the loop. A loop that does not count can only say how many calls are open in all, which
+// those that count on the same cycle would multiply by theirs once more (`Depths.Work`).
+positional fn marks_loop(edges: [Edge], counts: [bool], to: &[bool]) {
+  for e in edges {
+    if e.is_jump and not ((counts[e.from] else false) and (counts[e.to] else false)) {
+      Views.fill(to = to, value = true)
+      return
+    }
+  }
+  ties(edges, to)
+}
+
+// The loop of the member [root] of four, a bit for each of its members, where the bits of [counted] are those that
+// count their calls.
+positional fn loop_bits(edges: [Edge], counted: u32, root: u32) -> u32 {
+  let counts = stack([bool; 4])
+  for k in 0..length(counts) { counts[k] = (counted & (1u32 << u32(k))) != 0 }
+  let to = stack([bool; 4])
+  to[root] = true else { return 0 }
+  marks_loop(edges, counts, to)
+  var bits: u32 = 0
+  for k in 0..length(to) { if to[k] { bits = bits | (1u32 << u32(k)) } }
+  return bits
+}
+
+example {
+  // A function that calls itself as a tail call, and openly another one that calls it back.
+  let own = Edge(from = 0, to = 0, is_call = true, is_jump = true)
+  let away = Edge(from = 0, to = 1, is_call = true)
+  let back = Edge(from = 1, to = 0, is_call = true)
+  loop_bits(stack([own, away, back]), 15, 0) == 1 and loop_bits(stack([own, away, back]), 15, 1) == 2
+}
+
+example {
+  // Two that tail-call each other are one loop, from either of them.
+  let there = Edge(from = 0, to = 1, is_call = true, is_jump = true)
+  let back = Edge(from = 1, to = 0, is_call = true, is_jump = true)
+  loop_bits(stack([there, back]), 15, 0) == 3 and loop_bits(stack([there, back]), 15, 1) == 3
+}
+
+example {
+  // Three in a circle with one tail call: it ties the two of it, also from the one that is called, and the third is
+  // alone.
+  let self_ = Edge(from = 0, to = 0, is_call = true)
+  let first = Edge(from = 0, to = 1, is_call = true)
+  let tail = Edge(from = 1, to = 2, is_call = true, is_jump = true)
+  let last = Edge(from = 2, to = 0, is_call = true)
+  let all = stack([self_, first, tail, last])
+  loop_bits(all, 15, 0) == 1 and loop_bits(all, 15, 1) == 6 and loop_bits(all, 15, 2) == 6
+}
+
+example {
+  // A function on two cycles. The one of tail calls makes its loop, and the other one is open calls.
+  let there = Edge(from = 0, to = 1, is_call = true, is_jump = true)
+  let back = Edge(from = 1, to = 0, is_call = true, is_jump = true)
+  let away = Edge(from = 0, to = 2, is_call = true)
+  let home = Edge(from = 2, to = 0, is_call = true)
+  let both = stack([there, back, away, home])
+  loop_bits(both, 15, 0) == 3 and loop_bits(both, 15, 2) == 4
+  // Where both are tail calls, all of the two cycles are one loop.
+  let other = Edge(from = 0, to = 2, is_call = true, is_jump = true)
+  let again = Edge(from = 2, to = 0, is_call = true, is_jump = true)
+  loop_bits(stack([there, back, other, again]), 15, 1) == 7
+}
+
+example {
+  // As in a parser: 0 counts its calls and 1, which it tail-calls, does not, so all of the circle is one loop, also
+  // from one that no tail call leaves or enters.
+  let jump = Edge(from = 0, to = 1, is_call = true, is_jump = true)
+  let on = Edge(from = 1, to = 2, is_call = true)
+  let more = Edge(from = 2, to = 3, is_call = true)
+  let back = Edge(from = 3, to = 0, is_call = true)
+  let all = stack([jump, on, more, back])
+  loop_bits(all, 1, 0) == 15 and loop_bits(all, 1, 2) == 15
+  // The same where the one that does not count is the one that the tail call leaves.
+  loop_bits(all, 2, 0) == 15 and loop_bits(all, 2, 2) == 15
+  // Those that no tail call leaves or enters need not count for the loops to be apart.
+  loop_bits(all, 3, 0) == 3 and loop_bits(all, 3, 2) == 4 and loop_bits(all, 3, 3) == 8
+}
+
+// Puts those of [members], of [m], that are of the loop of the first, the one that was asked about, in the order of
+// their states.
+positional fn ordered(t: &Worker, m: &Modules.Module, members: [Member], edges: [Edge]) -> Circle {
+  let count = length(members)
+  let back: &[bool] = t.o.now.zeros(count)
+  let states: &[u32] = t.o.now.zeros(count)
+  let sorted: &[Member] = t.o.now.zeros(count)
+  let made: &[Edge] = t.o.now.zeros(length(edges))
+  if length(back) != count or length(states) != count or length(sorted) != count or length(made) != length(edges) {
+    return Circle()
+  }
+  // Which of them lead back to the one asked about, and so to all of them.
+  back[0] = true else { return Circle() }
+  var is_new = true
+  while is_new bound greatest(u32) {
+    is_new = false
+    for e in edges {
+      if (back[e.to] else false) and not (back[e.from] else true) {
+        back[e.from] = true else { continue }
+        is_new = true
+      }
+    }
+  }
+  for n in 0..count {
+    var row = members[n] else { break }
+    let name = Pir.text(of = &t.o.m, symbol = row.name)
+    let text = stack(Lists.List(u8))
+    t.o.now.push_all(&text, name)
+    row.text = text.used()
+    sorted[n] = row else { break }
+  }
+  t.o.now.sort(
+    items = sorted,
+    less = (a, b) { a.function < b.function or (a.function == b.function and Views.is_less(a = a.text, b = b.text)) },
+  )
+  for n in 0..u32(min(count, greatest(u32))) {
+    let row = sorted[n] else { break }
+    states[row.was] = n else { break }
+  }
+  for n in 0..length(edges) {
+    var e = edges[n] else { break }
+    e.from = states[e.from] else 0
+    e.to = states[e.to] else 0
+    made[n] = e else { break }
+  }
+  let is_in: &[bool] = t.o.now.zeros(count)
+  let counts: &[bool] = t.o.now.zeros(count)
+  let numbers: &[u32] = t.o.now.zeros(count)
+  let tied: &[Member] = t.o.now.zeros(count)
+  let kept: &[Edge] = t.o.now.zeros(length(edges))
+  if length(is_in) != count
+      or length(counts) != count
+      or length(numbers) != count
+      or length(tied) != count
+      or length(kept) != length(edges) {
+    return Circle()
+  }
+  for n in 0..u32(min(count, greatest(u32))) {
+    let row = sorted[n] else { break }
+    counts[n] = Modules.counts(m.functions.get(row.function) else Modules.Function()) else { break }
+  }
+  let root_was = states[0] else 0
+  is_in[root_was] = true else { return Circle() }
+  marks_loop(made, counts, is_in)
+  var held: u32 = 0
+  var first = nowhere
+  for n in 0..u32(min(count, greatest(u32))) {
+    if not (is_in[n] else false) { continue }
+    let row = sorted[n] else { break }
+    numbers[n] = held else { break }
+    tied[held] = row else { break }
+    if first == nowhere and (back[row.was] else false) { first = held }
+    wrap(held += 1)
+  }
+  var has_open = false
+  var has_jump = false
+  var joined: u32 = 0
+  for edge in made {
+    if not (is_in[edge.from] else false) { continue }
+    has_open = has_open or not edge.is_jump
+    has_jump = has_jump or edge.is_jump
+    if not (is_in[edge.to] else false) { continue }
+    var e = edge
+    e.from = numbers[edge.from] else 0
+    e.to = numbers[edge.to] else 0
+    kept[joined] = e else { break }
+    wrap(joined += 1)
+  }
+  return Circle(
+    members = tied[0..held] else [],
+    edges = kept[0..joined] else [],
+    root = numbers[root_was] else 0,
+    first = first,
+    has_open = has_open,
+    has_jump = has_jump,
+  )
+}
+
+// What the merged function of [circle], on the cycle [cycle], says of its calls: nothing where all calls of its members
+// are tail calls of each other, since it is on no cycle of calls then. Where all members count their calls, that is
+// kept by counting: each call that stays open enters one counted function. Else it is a depth that the calls stay
+// within, the counted ones each with all uncounted ones that can be open behind it.
+positional fn merged_limits(m: &Modules.Module, cycle: Modules.Cycle, circle: Circle) -> Limits {
+  if not circle.has_open { return Limits() }
+  var are_all = true
+  var are_some = false
+  var depth: u32 = 0
+  var proved: u32 = 0
+  for one in circle.members {
+    let f = m.functions.get(one.function) else { continue }
+    if Modules.counts(f) {
+      are_some = true
+      depth = max(depth, f.most_open)
+    } else {
+      are_all = false
+      proved = max(proved, f.most_open)
+    }
+  }
+  let chain = if are_some then cycle.unheld else proved
+  return Limits(depth = open_depth(are_all, are_some, depth, chain), counted = are_all, calls = cycle.most)
+}
+
+// How many calls of a merged function can be open: the counted depth where all of its functions count, the greatest
+// proved one where none does, and else each frame that holds a level with all that hold none, the [chain] in a row in
+// front of it or behind it ([Modules.Cycle.unheld]).
+positional fn open_depth(are_all: bool, are_some: bool, depth: u32, chain: u32) -> u32 {
+  if are_all { return depth }
+  if not are_some { return max(chain, 1) }
+  return sat(sat(depth + 1) * sat(chain + 1))
+}
+
+example {
+  open_depth(true, true, 64, 0) == 64
+  open_depth(false, false, 0, 7) == 7 and open_depth(false, false, 0, 0) == 1
+  // A function of depth 64 and a helper that can be open once behind each of its calls.
+  open_depth(false, true, 64, 1) == 130
+}
+
+// Has the loom of [t] stand at the member [one] of the cycle of the version [version]: with its body and the types put
+// into that, what it is handed, which of its values are secrets and, where it [is_proved], what the proof finds of it.
+// Nothing is written and nothing of the body before is forgotten.
+positional fn prepares(
+  t: &Worker,
+  k: &Known,
+  version: Version,
+  one: Member,
+  m: &Modules.Module,
+  is_proved: bool,
+  body: &Core.Body,
+  f: &Modules.Function,
+) -> bool {
+  f = m.functions.get(one.function) else { return false }
+  if version.is_carded { f.marks = f.marks | .shades }
+  let read = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &read) or length(read.regions) == 0 { return false }
+  t.w.looped.read = read
+  t.w.looped.read_gives = f.gives
+  body = read
+  if one.given != 0 { Filling.fill(&t.o.now, &t.w.desk, one.given, &body, &f) }
+  t.w.given = one.given
+  t.w.handings = one.handings
+  t.w.taken = one.taken
+  t.w.threads_ = one.threads
+  t.w.veiled = one.veiled
+  t.w.is_bare = one.is_bare or Claiming.is_bare(f, t.w.addressed[one.function] else false)
+  t.w.secrets = Secrecies.Secrecies()
+  let types = &t.o.types[0] else { return false }
+  let given = t.w.desk.types_in(one.given)
+  if not t.w.secrets.work(&types, &m, one.function, &body, given, &t.o.work.source)
+      or not t.w.secrets.veil(&body, &t.o.work.source) {
+    t.o.room.mark_short()
+    return false
+  }
+  // The walk empties the memory in which the facts of the function before lie.
+  let facts = stack(Proven.Facts)
+  if is_proved {
+    Prover.walk(&t.proof, body, f, m.heads(k.others), t.o.types, m.is_raw, one.given, &facts)
+  }
+  t.w.l.facts = facts
+  for short in facts.fails {
+    let step = body.step(short.step)
+    if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
+    if not Secrecies.hangs_on_veil(&body, short.step) { continue }
+    lacking(&t, short.step, step.op, step.node)
+  }
+  t.w.l.c.unit = version.home
+  return true
+}
+
+// Whether what the blocks change is the same for [one] as for [other]: it goes along beside the slots.
+positional fn changes_alike(one: Member, other: Member) -> bool {
+  if length(one.threads) != length(other.threads) or one.veiled != other.veiled { return false }
+  return not any(for n in 0..length(one.threads) { one.threads[n] != other.threads[n] })
+}
+
+// Forgets the loop of the code before, whose lists and marks lay in the room of the code, which was just renewed. What
+// was read of the body stays: it lies in the module.
+positional fn forgets_loop(t: &Worker) {
+  t.w.looped.is_on = false
+  t.w.looped.members = Lists.List(memory = [])
+  t.w.looped.places = Lists.List(memory = [])
+  t.w.looped.slots = Lists.List(memory = [])
+  t.w.looped.results = Lists.List(memory = [])
+  t.w.looped.now = Lists.List(memory = [])
+  t.w.looped.arms = Lists.List(memory = [])
+  t.w.looped.targets = []
+  t.w.looped.jumps = []
+  t.w.looped.takes_late = false
+  t.w.looped.holds = nowhere
+}
+
+// Makes the code of the version [one] of the function [f], which is one of the loop of [circle]: the function with that
+// loop, or one that stands for [f] and calls it. Either says first where the values of each member lie.
+positional fn lowers_merged(
+  t: &Worker,
+  k: &Known,
+  one: Version,
+  m: &Modules.Module,
+  f: Modules.Function,
+  circle: Circle,
+) {
+  let cycle = m.cycles.get(f.cycle - 1) else Modules.Cycle()
+  let start = circle.members[0] else {
+    t.o.room.mark_short()
+    return
+  }
+  let own = t.o.symbol(program_name(&k, one.symbol))
+  Edited.renew(&t.w.l.c, &t.w.l.written)
+  forgets_loop(&t)
+  t.w.counts = cycle
+  t.w.inputs = m.inputs.used()
+  t.w.scripts = m.scripts.used()
+  t.w.module = t.o.text(t.o.name_of(one.home))
+  let judged = stack(f)
+  t.w.stage = stage_of(&t, one, &m, &judged)
+  let noted = k.noted[one.home] else Spans.Span()
+  t.w.addressed = noted.view(k.addressed) else []
+  let body = stack(Core.Body)
+  let filled = stack(Modules.Function)
+  if not prepares(&t, &k, one, start, &m, false, &body, &filled) {
+    lacking(&t, 0, .nothing, 0)
+    return
+  }
+  t.w.l.begin(body, filled, m.heads(k.others), t.o.types)
+  for member in circle.members {
+    if not changes_alike(start, member) or not prepares(&t, &k, one, member, &m, false, &body, &filled) {
+      lacking(&t, 0, .nothing, 0)
+      return
+    }
+    t.w.l.turns_to(body, filled)
+    Invoking.lays_out(&t.w)
+  }
+  var had = nowhere
+  for edge in circle.edges {
+    if not edge.is_jump or not edge.is_call { continue }
+    if edge.from != had {
+      let member = circle.members[edge.from] else { continue }
+      if not prepares(&t, &k, one, member, &m, false, &body, &filled) { continue }
+      t.w.l.turns_to(body, filled)
+      had = edge.from
+    }
+    Invoking.carries(&t.w, edge.step, edge.from, edge.to)
+  }
+  if one.counts == .loops {
+    writes_loop(&t, &k, one, &m, f, circle, cycle, own)
+  } else {
+    wraps(&t, &k, one, &m, f, circle, cycle, own)
+  }
+}
+
+// Makes the version [one] of the function [f], which stands for it: it calls the merged function with its state.
+positional fn wraps(
+  t: &Worker,
+  k: &Known,
+  one: Version,
+  m: &Modules.Module,
+  f: Modules.Function,
+  circle: Circle,
+  cycle: Modules.Cycle,
+  own: u32,
+) {
+  let member = circle.members[circle.root] else { return }
+  let body = stack(Core.Body)
+  let filled = stack(Modules.Function)
+  if not prepares(&t, &k, one, member, &m, true, &body, &filled) {
+    lacking(&t, 0, .nothing, 0)
+    return
+  }
+  t.w.l.turns_to(body, filled)
+  t.w.looped.member = circle.root
+  Lowering.wraps(&t.w, one.counts == .asks, one.counts == .goes_on)
+  reports(&t, one)
+  if let unit = &t.units.used()[t.current] { unit.is_state = true }
+  let merged = wants_loop(&t, &k, one.home, circle, one.is_carded)
+  for link in t.w.links.used() {
+    if link.is == .again {
+      if let step = &t.w.l.c.steps.used()[link.row] { step.symbol = merged }
+      continue
+    }
+    resolves(&t, &k, one, own, link)
+  }
+  // A call from the cycle passes through this one. Where that is counted, the merged function alone counts it.
+  var says = merged_limits(&m, cycle, circle)
+  if says.counted or (one.counts == .begins and Modules.is_counted(cycle)) { says = Limits() }
+  puts(&t, one, own, 0, says, f)
+}
+
+// The name of the merged function of [circle], which is put on the list of those that are wanted.
+positional fn wants_loop(t: &Worker, k: &Known, home: u32, circle: Circle, is_carded: bool) -> u32 {
+  let first = circle.members[circle.first] else { return 0 }
+  let handed = stack(Lists.List(Weaving.Handing))
+  for had in first.handings {
+    var row = had
+    row.taken = t.w.l.c.room.put_all(&t.w.types, had.taken.view(first.taken) else [])
+    t.o.now.push(&handed, row)
+  }
+  return wants(
+    &t,
+    &k,
+    home,
+    first.function,
+    first.given,
+    handed.used(),
+    first.threads,
+    .loops,
+    first.is_bare,
+    is_carded,
+    first.veiled,
+  )
+}
+
+// Has the steps of the arm [nth] of [circle], whose body is [body], say which of them call a member, and which of those
+// calls are tail calls, with the counts in front of these.
+positional fn notes_calls(t: &Worker, circle: Circle, nth: u32, body: &Core.Body) {
+  let targets: &[u32] = t.w.l.c.room.zeros(length(body.steps))
+  let jumps: &[bool] = t.w.l.c.room.zeros(length(body.steps))
+  t.w.looped.targets = targets
+  t.w.looped.jumps = jumps
+  for edge in circle.edges {
+    if edge.from != nth or not edge.is_call { continue }
+    targets[edge.step] = sat(edge.to + 1) else { continue }
+    if not edge.is_jump { continue }
+    jumps[edge.step] = true else { continue }
+    if let at = count_before(body.steps, edge.step) { jumps[at] = true else { continue } }
+  }
+}
+
+// The step that counts the call at [call] of [steps], if one does: the nearest count of the same function in front of
+// it, with no other call of that between.
+positional fn count_before(steps: [Core.Step], call: u32) -> u32? {
+  let called = (steps[call] else Core.Step()).number
+  var at = call
+  while at > 0 bound greatest(u32) {
+    at = wrap(at - 1)
+    let before = steps[at] else { break }
+    if before.op == .call and before.number == called { break }
+    if before.op == .check and before.asks == .calls and before.number == called { return at }
+  }
+  return none
+}
+
+example {
+  let asked = Core.Step(op = .check, asks = .calls, number = 3)
+  let call = Core.Step(op = .call, number = 3)
+  let other = Core.Step(op = .check, asks = .calls, number = 4)
+  // `f(n, f(m))`: the count of the inner call is its own, and the outer call has the one behind that.
+  (count_before(stack([asked, other, call, asked, call]), 2) else 9) == 0
+  (count_before(stack([asked, other, call, asked, call]), 4) else 9) == 3
+  count_before(stack([asked, call, call]), 2) == none
+}
+
+// The name by which the blocks of the arm [nth] of the merged function [of] are told apart from those of the others.
+positional fn arm_name(t: &Worker, of: u32, nth: u32) -> u32 {
+  let to = stack(Lists.List(u8))
+  t.o.now.push_all(&to, Pir.text(of = &t.o.m, symbol = of))
+  t.o.now.push_all(&to, "'")
+  t.o.now.push_number(&to, nth)
+  return t.o.symbol(to.used())
+}
+
+positional fn queues_block(t: &Worker, blocks: &Lists.List(Block), one: Block) {
+  if any(for had in blocks.used() { had.member == one.member and had.region == one.region }) { return }
+  t.o.now.push(&blocks, one)
+}
+
+// Whether the calls of the member [nth] of [circle] are counted against the depth.
+positional fn counts_of(m: &Modules.Module, circle: Circle, nth: u32) -> bool {
+  let member = circle.members[nth] else { return false }
+  return Modules.counts(m.functions.get(member.function) else Modules.Function())
+}
+
+// Makes the merged function of [circle] as [own], with an arm for each member, and the blocks that these hand over.
+positional fn writes_loop(
+  t: &Worker,
+  k: &Known,
+  one: Version,
+  m: &Modules.Module,
+  f: Modules.Function,
+  circle: Circle,
+  cycle: Modules.Cycle,
+  own: u32,
+) {
+  t.w.looped.takes_late = cycle.depth != 0 and any(for edge in circle.edges {
+        edge.is_jump and Modules.takes_level(counts_of(&m, circle, edge.from), counts_of(&m, circle, edge.to), true)
+      })
+  Lowering.opens_loop(&t.w)
+  let blocks = stack(Lists.List(Block))
+  let body = stack(Core.Body)
+  let filled = stack(Modules.Function)
+  for n in 0..u32(min(length(circle.members), greatest(u32))) {
+    let member = circle.members[n] else { break }
+    if not prepares(&t, &k, one, member, &m, true, &body, &filled) {
+      lacking(&t, 0, .nothing, 0)
+      return
+    }
+    t.w.l.turns_to(body, filled)
+    t.w.looped.member = n
+    notes_calls(&t, circle, n, &body)
+    let links = t.w.links.count
+    let regions = t.w.blocks.count
+    Lowering.opens_arm(&t.w, n)
+    Lowering.writes_arm(&t.w)
+    Lowering.closes_arm(&t.w, n)
+    reports(&t, one)
+    t.w.l.lacks = nowhere
+    t.w.l.is_unmerged = false
+    t.w.l.unproved = nowhere
+    // What the arm names is named for its function and its types.
+    let as_ = Version(home = one.home, function = member.function, given = member.given, is_carded = one.is_carded)
+    let base = arm_name(&t, own, n)
+    for nth in links..t.w.links.count {
+      let link = t.w.links.get(nth) else { break }
+      if link.is == .again {
+        if let step = &t.w.l.c.steps.used()[link.row] { step.symbol = own }
+        continue
+      }
+      resolves(&t, &k, as_, base, link)
+    }
+    for nth in regions..t.w.blocks.count {
+      queues_block(&t, &blocks, Block(member = n, region = t.w.blocks.get(nth) else 0))
+    }
+  }
+  // A function that only chooses among the functions of a constant takes a turn of its own, which neither a formula nor
+  // a `bound` counts: one at most behind each call.
+  let chooses = any(for member in circle.members {
+    (m.functions.get(member.function) else Modules.Function()).chooses != nowhere
+  })
+  Lowering.closes_loop(&t.w, if chooses then sat(sat(cycle.most + cycle.most) + 1) else cycle.most)
+  reports(&t, one)
+  says_slots(&t)
+  puts_loop(&t, own, merged_limits(&m, cycle, circle))
+  var next: u32 = 0
+  while next < blocks.count bound greatest(u32) {
+    let later = blocks.get(next) else { break }
+    wrap(next += 1)
+    let member = circle.members[later.member] else { continue }
+    if not prepares(&t, &k, one, member, &m, true, &body, &filled) {
+      lacking(&t, 0, .nothing, 0)
+      return
+    }
+    let as_ = Version(home = one.home, function = member.function, given = member.given, is_carded = one.is_carded)
+    let base = arm_name(&t, own, later.member)
+    let name = block_name(&t, base, later.region)
+    writes(
+      &t,
+      &k,
+      as_,
+      body,
+      filled,
+      m.heads(k.others),
+      member.handings,
+      member.taken,
+      member.threads,
+      later.region,
+      name,
+      base,
+    )
+    for inner in t.w.blocks.used() { queues_block(&t, &blocks, Block(member = later.member, region = inner)) }
+  }
+}
+
+// Has what the head of the merged function says be what its slots say: which hold secrets, or lead to some.
+positional fn says_slots(t: &Worker) {
+  t.w.says = Lists.List(memory = [])
+  if t.w.looped.members.count > 1 { t.w.l.c.room.push(&t.w.says, Claiming.Said()) }
+  for slot in t.w.looped.slots.used() {
+    var said = Claiming.Said()
+    said.param.secret = slot.secret
+    said.param.reads = slot.reads
+    said.hidden = slot.hidden
+    t.w.l.c.room.push(&t.w.says, said)
+  }
+  for n in 0..u32(min(length(t.w.threads_), greatest(u32))) {
+    var said = Claiming.Said()
+    said.param.secret = Weaving.has_bit(t.w.veiled, n)
+    t.w.l.c.room.push(&t.w.says, said)
+  }
+}
+
+// Puts the merged function that was written behind the others, as [name].
+positional fn puts_loop(t: &Worker, name: u32, says: Limits) {
+  let made = stack(Pir.Function)
+  if not begins_function(&t, &made, name) { return }
+  for slot in t.w.looped.results.used() {
+    let hides = if slot.hidden == 0 then 0 else t.o.shape(slot.hidden)
+    t.o.room.push(&t.o.m.outcomes, Pir.Outcome(type = slot.type, secret = slot.secret, hides = hides))
+  }
+  for n in 0..u32(min(length(t.w.threads_), greatest(u32))) {
+    let type = t.w.threads_[n] else { break }
+    t.o.room.push(&t.o.m.outcomes, Pir.Outcome(type = type, secret = Weaving.has_bit(t.w.veiled, n)))
+  }
+  ends_function(&t, &made, says)
 }

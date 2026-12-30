@@ -1,0 +1,28 @@
+// A table holds 0 where a row misses a number, which is no number of a type that leaves 0 out. What stands behind a
+// read of a column that misses it in every row, or in some, is reached.
+module Read
+struct S { a: u32 in 1..=9? b: u32 }
+enum E { nothing something(u32 in 1..=9) }
+struct T { e: E b: u32 }
+const none_has: [S; 2] = [S(b = 3), S(b = 4)]
+const one_has: [S; 2] = [S(b = 3), S(a = 7, b = 4)]
+const no_variant_has: [T; 2] = [T(e = .nothing, b = 5), T(e = .nothing, b = 6)]
+fn of_none(n: u32) -> u32 {
+  if let x = none_has[n % 2].a { return x }
+  return none_has[n % 2].b
+}
+example { of_none(n = 1) == 4 }
+fn of_one(n: u32) -> u32 {
+  if let x = one_has[n % 2].a { return x }
+  return one_has[n % 2].b
+}
+example { of_one(n = 1) == 7 }
+example { of_one(n = 0) == 3 }
+fn of_variant(n: u32) -> u32 {
+  match no_variant_has[n % 2].e {
+    something(x) { return x }
+    nothing { }
+  }
+  return no_variant_has[n % 2].b
+}
+example { of_variant(n = 1) == 6 }

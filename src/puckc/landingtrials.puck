@@ -1,0 +1,523 @@
+/// The groups of a landing that try single programs: cases through the passes and under the seed of the landing before,
+/// the trials of the systems, the programs that are held and kept, every state of every world, and a page under node.
+raw module LandingTrials
+import LandingRuns
+import Landings
+import Lists
+import Paths
+import Shell
+import Texts
+
+// ---- The cases that are new or changed
+
+// The seed of the landing before, where the folder of this one has it.
+positional fn old_seed(m: &Shell.Shell, of: &LandingRuns.Setup) -> [u8] {
+  return of.in_folder(&m, m.room.joined(["old-puckc", Shell.suffix]))
+}
+
+// Says that something that the groups behind the seed need is not there. Returns `false`.
+positional fn lacks(what: [u8], more: [u8]) -> bool {
+  Shell.warn("puckc: ")
+  Shell.warn(what)
+  Shell.warn(more)
+  Shell.warn("\n")
+  return false
+}
+
+/// Takes the seed of the landing before and the names of the cases that are new or changed since its commit into the
+/// folder of the landing. Returns `false` once it said what it cannot get.
+export positional fn prepare(m: &Shell.Shell, of: &LandingRuns.Setup) -> bool {
+  let commit = Texts.trimmed(m.read(of.in_baseline(&m, "commit")) else "")
+  let name = m.room.joined(["puckc", Shell.suffix])
+  var seed: [u8] = m.read(of.in_baseline(&m, name)) else ""
+  if seed == "" {
+    let at = of.in_folder(&m, ".status/blob")
+    let code = of.git(&m, ["cat-file", "blob", m.room.joined([commit, ":bootstrap/seed/", name])], at) else {
+      return false
+    }
+    if code != 0 { return lacks("NO OLD SEED: Git has none in ", commit) }
+    seed = m.read(at) else ""
+  }
+  if seed == "" or not m.write(old_seed(&m, &of), seed, true) { return lacks("NO OLD SEED: ", old_seed(&m, &of)) }
+  let diff = of.git_says(
+    &m,
+    ["diff", "--name-only", "--diff-filter=d", commit, "HEAD", "--", "cases"],
+    of.in_folder(&m, "changed-files.txt"),
+  ) else { return lacks("NO DIFF: Git does not say which cases changed since ", commit) }
+  let cases = stack(Lists.List(Shell.Path))
+  let others = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = diff))
+  while lines.rest != "" bound greatest(u32) {
+    let path = Texts.trimmed(lines.read_part('\n'))
+    if path == "" { continue }
+    let one = stack(Lists.List(u8))
+    if not Landings.put_case(&m.room, path, &one) {
+      m.room.push(&others, ' ')
+      m.room.push_all(&others, path)
+      continue
+    }
+    let it = one.used()
+    if not Shell.is_file(m.room.joined([of.home, "/", it])) { continue }
+    if any(for other in cases.used() { other.text == it }) { continue }
+    m.room.push(&cases, Shell.Path(text = it))
+  }
+  m.sort_paths(&cases.used())
+  let all = stack(Lists.List(u8))
+  for one in cases.used() {
+    m.room.push_all(&all, one.text)
+    m.room.push(&all, '\n')
+  }
+  let at = of.in_folder(&m, "changed-cases.txt")
+  if not m.write(at, all.used(), false) { return lacks("cannot write ", at) }
+  if others.count != 0 {
+    Shell.say(m.room.joined(["changed under cases and not run by themselves:", others.used(), "\n"]))
+  }
+  return true
+}
+
+// The programs that the run through the passes takes: the cases that always go, and the new and changed sources. Pages
+// are left out, since they are checked with all cases. [listed] names the new and changed ones, one in a line.
+positional fn through(m: &Shell.Shell, listed: [u8], to: &Lists.List(Shell.Path)) {
+  for name in Landings.passed_cases {
+    m.room.push(&to, Shell.Path(text = m.room.joined(["cases/", name, ".puck"])))
+  }
+  let changed = stack(Texts.Cursor(rest = listed))
+  while changed.rest != "" bound greatest(u32) {
+    let path = changed.read_part('\n')
+    if not Texts.ends_with(text = path, end = ".puck") { continue }
+    if any(for other in to.used() { other.text == path }) { continue }
+    m.room.push(&to, Shell.Path(text = path))
+  }
+  m.sort_paths(&to.used())
+}
+
+/// `passes`: those cases, each a program of its own, as the passes leave them.
+export positional fn through_passes(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let programs = stack(Lists.List(Shell.Path))
+  let listed = m.read(of.in_folder(&m, "changed-cases.txt")) else {
+    t.tells_bad(&m, ["cannot read changed-cases.txt: ", m.why()])
+    return
+  }
+  through(&m, listed, &programs)
+  let all = stack(Lists.List(u8))
+  for word in stack(["check", "--cores", "2", "--each", "--passes"]) { LandingRuns.put_word(&m, &all, word) }
+  for one in programs.used() { LandingRuns.put_word(&m, &all, one.text) }
+  LandingRuns.put_word(&m, &all, "--cache-at")
+  LandingRuns.put_word(&m, &all, of.cache)
+  let code = of.run_seed(&m, &t, all.used(), "passes.txt") else { return }
+  let said = of.text_in(&m, "passes.txt")
+  let count = m.room.decimal(programs.count)
+  if code != 0 or (Landings.programs_of(said) else 0) != programs.count or not Landings.says_all_passed(said) {
+    let heads = stack(Lists.List(u8))
+    Landings.put_heads(&m.room, said, "cases/", &heads)
+    t.tells_bad(&m, ["exit ", m.room.decimal(code), " (passes.txt): ", heads.used(), Landings.last_line(said)])
+    return
+  }
+  Landings.put_unrun(&m.room, said, &t.found.open)
+  t.tells(&m, [count, " programs"])
+  t.compared(&m, programs.count)
+}
+
+/// `old-cases`: the new and changed cases by the seed of the landing before. One that passes there catches nothing by
+/// itself, which is told and is not wrong.
+export positional fn under_old_seed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let list = m.read(of.in_folder(&m, "changed-cases.txt")) else {
+    t.tells_bad(&m, ["cannot read changed-cases.txt: ", m.why()])
+    return
+  }
+  if list == "" {
+    t.nothing_to_compare(&m, ["no new or changed case since t", of.before])
+    return
+  }
+  let all = stack(Lists.List(u8))
+  for word in stack(["check", "--cores", "2", "--each"]) { LandingRuns.put_word(&m, &all, word) }
+  let lines = stack(Texts.Cursor(rest = list))
+  var count: u64 = 0
+  while lines.rest != "" bound greatest(u32) {
+    let path = lines.read_part('\n')
+    if path == "" { continue }
+    LandingRuns.put_word(&m, &all, path)
+    wrap(count += 1)
+  }
+  let log = of.in_folder(&m, "cases-old.txt")
+  let code = LandingRuns.run_into(&m, old_seed(&m, &of), all.used(), log) else {
+    t.tells_bad(&m, ["the seed of t", of.before, " does not run"])
+    return
+  }
+  let said = of.text_in(&m, "cases-old.txt")
+  let total = Landings.programs_of(said) else 0
+  if code > 1 or total != count {
+    let of_all = m.room.joined([m.room.decimal(total), " programs of ", m.room.decimal(count)])
+    t.tells_bad(&m, ["exit ", m.room.decimal(code), ", ", of_all])
+    return
+  }
+  let heads = stack(Lists.List(u8))
+  Landings.put_heads(&m.room, said, "cases/", &heads)
+  let passing = stack(Lists.List(u8))
+  Landings.put_surplus(&m.room, list, heads.used(), &passing)
+  let names: [u8] = if passing.count == 0 then "none" else passing.used()
+  let what: [u8] = " new or changed; pass under the old seed, so catch nothing by themselves: "
+  t.tells(&m, [m.room.decimal(count), what, names])
+  t.compared(&m, count)
+}
+
+// ---- The systems
+
+// What a trial program is linked with to run under a host on this system.
+positional fn host_sources(m: &Shell.Shell) -> [[u8]] {
+  return m.room.copy(stack(["src/host/gates.puck", "src/host/faults.puck", m.room.joined(["src/host/", Shell.system])]))
+}
+
+// Links the program of [sources] and [beside] for this system into the file [name] of the landing, runs it with the
+// words [given] and behind them a folder of its own, which it empties, and returns how many trials held.
+positional fn trial(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  name: [u8],
+  sources: [[u8]],
+  beside: [[u8]],
+  given: [[u8]],
+  folder: [u8],
+) -> u64 {
+  let program = of.in_folder(&m, m.room.joined([name, Shell.suffix]))
+  let platform: [u8] = if Shell.system == "win" then "windows" else Shell.system
+  let all = stack(Lists.List(u8))
+  for word in stack(["link", "--cores", "1"]) { LandingRuns.put_word(&m, &all, word) }
+  for source in sources { LandingRuns.put_word(&m, &all, source) }
+  for source in beside { LandingRuns.put_word(&m, &all, source) }
+  for word in stack(["--platform", platform, "--cache-at", of.cache, "--out-file", program]) {
+    LandingRuns.put_word(&m, &all, word)
+  }
+  let link_log = m.room.joined([name, "-link.txt"])
+  let code = of.run_seed(&m, &t, all.used(), link_log) else { return 0 }
+  if code != 0 or not Shell.is_file(program) {
+    t.tells_bad(&m, ["link of ", name, ": exit ", m.room.decimal(code), " (", link_log, ")"])
+    return 0
+  }
+  let under = of.in_folder(&m, folder)
+  Shell.make_folders(m.room.joined([under, "/one"]))
+  let log = m.room.joined([name, ".out"])
+  let words = stack(Lists.List(u8))
+  for word in given { LandingRuns.put_word(&m, &words, word) }
+  LandingRuns.put_word(&m, &words, m.shown(under))
+  let ran = LandingRuns.run_into(&m, program, words.used(), of.in_folder(&m, log)) else {
+    t.tells_bad(&m, [name, " does not run"])
+    return 0
+  }
+  let last = Landings.last_line(of.text_in(&m, log))
+  let held = Landings.held_of(last)
+  if ran != 0 or held == 0 {
+    t.tells_bad(&m, [name, ": exit ", m.room.decimal(ran), ": ", last])
+    return 0
+  }
+  t.tells(&m, [name, ": ", last])
+  return held
+}
+
+/// `systemtrials`: the promises of `src/system` on this system, and a stop under a host, where the world's is the
+/// host's and one outside every world is the program's, each told once.
+export positional fn system_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let promised = trial(&m, &of, &t, "systemtrials", [
+      "tests/systemtrials/promises.puck",
+      "tests/systemtrials/childpromises.puck",
+      "tests/systemtrials/systemtrials.puck",
+    ], host_sources(&m), [], "f")
+  if not Shell.is_file(m.room.joined([of.home, "/tests/systemtrials/hoststops.puck"])) {
+    t.tells_bad(&m, ["tests/systemtrials/hoststops.puck is not there"])
+    return
+  }
+  let stopped = trial(
+    &m,
+    &of,
+    &t,
+    "hoststops",
+    ["tests/systemtrials/promises.puck", "tests/systemtrials/hoststops.puck"],
+    host_sources(&m),
+    [],
+    "hs",
+  )
+  t.compared(&m, sat(promised + stopped))
+}
+
+/// `trials`: the programs that try the compiler as a command: what `check` says and keeps, and the depth of cycles of
+/// calls. Each is linked by the seed and handed the seed to run.
+export positional fn compiler_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let checked = trial(
+    &m,
+    &of,
+    &t,
+    "checktrials",
+    ["tests/checktrials", "tools/fuzz/verdicts.puck"],
+    [],
+    [of.program],
+    "ct",
+  )
+  let deep = trial(&m, &of, &t, "depthtrials", ["tests/depthtrials"], [], [of.program], "dt")
+  t.compared(&m, sat(checked + deep))
+}
+
+// ---- Programs that are held and kept
+
+// The sources right in the folder [folder], in the order of their names.
+positional fn sources_in(m: &Shell.Shell, t: &LandingRuns.Tally, folder: [u8], to: &Lists.List(Shell.Path)) {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list(folder, false, &files) { t.tells_bad(&m, ["cannot list ", m.shown(folder)]) }
+  for one in files.used() { if Texts.ends_with(text = one.text, end = ".puck") { m.room.push(&to, one) } }
+  m.sort_paths(&to.used())
+}
+
+// What a check of the program at [path] says. It goes through the file [into] of the landing, which is the group's own:
+// the groups run side by side, and two that wrote one file read each other's words or none.
+positional fn said_of(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, path: [u8], into: [u8]) -> [u8] {
+  let all = LandingRuns.words(&m, ["check", "--cores", "1", m.shown(path)])
+  let code = of.run_seed(&m, &t, all, into) else { return "" }
+  let said = of.text_in(&m, into)
+  if Landings.broke_off(code, said) {
+    t.tells_bad(&m, ["the check of ", m.shown(path), " ended with ", m.room.decimal(code)])
+  }
+  return said
+}
+
+// The name of a source without its end.
+positional fn stem_of(path: [u8]) -> [u8] {
+  let name = Paths.name_of(path)
+  return name[0..sat(length(name) - 5)]
+}
+
+// What the folders of programs came to in all, with a line for each program that is answered otherwise than its mark
+// says, or that stops the compiler.
+struct Held {
+  folders: u64 = 0
+  programs: u64 = 0
+  wrong: Lists.List(u8)  // Wrong ones that are taken.
+  right: Lists.List(u8)  // Right ones that are refused.
+  stops: Lists.List(u8)
+}
+
+// Whether [answers], those of a check, have a fault of the compiler among them.
+positional fn is_stop(answers: [u8]) -> bool {
+  return Texts.find(text = answers, part = "puckc bug") != none or Texts.find(text = answers, part = "PIR") != none
+}
+
+// Checks each program of the folder [folder] and holds what is said of them against the landing before.
+positional fn hold_folder(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, folder: [u8], to: &Held) {
+  let name = Paths.name_of(folder)
+  let files = stack(Lists.List(Shell.Path))
+  sources_in(&m, &t, folder, &files)
+  if files.count == 0 { t.tells_bad(&m, [name, ": no program"]) }
+  let lines = stack(Lists.List(u8))
+  for one in files.used() {
+    let text = m.read(one.text) else ""
+    let head = Texts.trimmed(Texts.nth_part(text, '\n', 0))
+    let mark = head[min(3, length(head))..]
+    let is_wrong = Texts.starts_with(text = mark, front = "wrong")
+    let is_right = Texts.starts_with(text = mark, front = "right")
+    if not is_wrong and not is_right {
+      t.tells_bad(&m, [name, "/", stem_of(one.text), ": its first line says neither wrong nor right"])
+    }
+    let answers = stack(Lists.List(u8))
+    Landings.put_answers(&m.room, said_of(&m, &of, &t, one.text, ".status/held.txt"), &answers)
+    let said = answers.used()
+    if said == "" { t.tells_bad(&m, [name, "/", stem_of(one.text), ": no answer"]) }
+    m.room.push_all(&lines, m.room.joined([mark, " ", stem_of(one.text), "  puckc", Shell.suffix, "=", said, "\n"]))
+    wrap(to.programs += 1)
+    let which = m.room.joined([name, "/", stem_of(one.text), "\n"])
+    if is_wrong and Texts.find(text = said, part = "All checks") != none { m.room.push_all(&to.wrong, which) }
+    if is_right and Texts.find(text = said, part = "error") != none { m.room.push_all(&to.right, which) }
+    if is_stop(said) { m.room.push_all(&to.stops, which) }
+  }
+  let file = m.room.joined(["hold-", name, ".txt"])
+  t.keeps_file(&m, &of, file, lines.used())
+  t.same_as_before(&m, &of, name, file)
+  wrap(to.folders += 1)
+}
+
+/// `hold`: each folder of small programs under `out/held`.
+export positional fn held_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let folders = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([of.home, "/out/held"]), true, &folders) or folders.count == 0 {
+    t.tells_bad(&m, ["no folder under out/held"])
+  }
+  m.sort_paths(&folders.used())
+  let all = stack(Held)
+  let names = stack(Lists.List(u8))
+  for one in folders.used() {
+    hold_folder(&m, &of, &t, one.text, &all)
+    m.room.push_all(&names, m.room.joined([Paths.name_of(one.text), "\n"]))
+  }
+  t.keeps_file(&m, &of, "held.txt", names.used())
+  let before = stack(Lists.List(Shell.Path))
+  if Shell.is_folder(of.baseline) and not m.list(of.baseline, false, &before) {
+    t.tells_bad(&m, ["cannot list t", of.before])
+  }
+  for one in before.used() {
+    let file = Paths.name_of(one.text)
+    if Texts.starts_with(text = file, front = "hold-")
+        and Texts.ends_with(text = file, end = ".txt")
+        and not Shell.is_file(of.in_folder(&m, file)) {
+      t.tells_bad(&m, [file, " was held before, not now"])
+    }
+  }
+  t.tells(&m, [m.room.decimal(all.programs), " programs in ", m.room.decimal(all.folders), " folders"])
+  Landings.put_all_named(&m.room, all.wrong.used(), " wrong programs taken", &t.found.open)
+  Landings.put_all_named(&m.room, all.right.used(), " right programs refused", &t.found.open)
+  Landings.put_all_named(&m.room, all.stops.used(), " programs stop the compiler", &t.found.open)
+  t.compared(&m, all.programs)
+}
+
+// The first word of each line of [lines], one in a line.
+positional fn names_of(m: &Shell.Shell, lines: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = lines))
+  while r.rest != "" bound greatest(u32) {
+    m.room.push_all(&all, Texts.nth_part(r.read_part('\n'), ' ', 0))
+    m.room.push(&all, '\n')
+  }
+  return all.used()
+}
+
+/// `kept`: each program under `out/reproductions`, which has to be answered as it was.
+export positional fn reproductions(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let files = stack(Lists.List(Shell.Path))
+  sources_in(&m, &t, m.room.joined([of.home, "/out/reproductions"]), &files)
+  if files.count == 0 { t.tells_bad(&m, ["no program in out/reproductions"]) }
+  let lines = stack(Lists.List(u8))
+  let stops = stack(Lists.List(u8))
+  for one in files.used() {
+    let name = Paths.name_of(one.text)
+    var answer = Landings.first_answer(&m.room, said_of(&m, &of, &t, one.text, ".status/reproduced.txt"))
+    if answer == "" {
+      t.tells_bad(&m, [name, ": no answer"])
+      answer = "NO ANSWER"
+    }
+    if is_stop(answer) { m.room.push_all(&stops, m.room.joined([name, "\n"])) }
+    m.room.push_all(&lines, m.room.joined([name, " ", answer, "\n"]))
+  }
+  let now = lines.used()
+  t.keeps_file(&m, &of, "reproductions.txt", now)
+  let at = of.in_baseline(&m, "reproductions.txt")
+  if not Shell.is_file(at) {
+    t.no_baseline(&m, &of, "reproductions", "reproductions.txt")
+  } else {
+    let before = m.read(at) else ""
+    if before == "" { t.tells_bad(&m, ["reproductions: the baseline is empty"]) }
+    let lost = stack(Lists.List(u8))
+    Landings.put_surplus(&m.room, before, now, &lost)
+    if lost.count != 0 { t.tells_bad(&m, ["no longer as in t", of.before, ": ", lost.used()]) }
+    let added = stack(Lists.List(u8))
+    Landings.put_surplus(&m.room, names_of(&m, now), names_of(&m, before), &added)
+    if added.count != 0 { t.tells(&m, ["new: ", added.used()]) }
+  }
+  Landings.put_all_named(&m.room, stops.used(), " programs stop the compiler", &t.found.open)
+  t.tells(&m, [m.room.decimal(files.count), " programs"])
+  t.compared(&m, files.count)
+}
+
+// ---- States and the page
+
+// How many lines of [text] are neither blank nor a comment behind `#`.
+positional fn entries_in(text: [u8]) -> u64 {
+  let r = stack(Texts.Cursor(rest = text))
+  var n: u64 = 0
+  while r.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(r.read_part('\n'))
+    if line != "" and not Texts.starts_with(text = line, front = "#") { wrap(n += 1) }
+  }
+  return n
+}
+
+/// `states`: `puckc states`, of which the lines in short are held against those that are known. With `--keep-states` it
+/// writes what it expects anew, and what the targets and the ticks played twice give is still held against each other.
+export positional fn every_state(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let all = stack(Lists.List(u8))
+  for word in stack(["states", "--cores", "8"]) { LandingRuns.put_word(&m, &all, word) }
+  if of.keeps != "" {
+    LandingRuns.put_word(&m, &all, "--keep")
+    t.tells(&m, ["kept anew, since: ", of.keeps])
+  }
+  let code = of.run_seed(&m, &t, all.used(), "states.txt") else { return }
+  if of.keeps != "" {
+    if let files = of.git_says(
+      &m,
+      ["status", "--porcelain", "--", "worlds", "spec/states.txt"],
+      of.in_folder(&m, ".status/written"),
+    ) {
+      t.tells(&m, ["written: ", m.room.decimal(entries_in(files)), " files of worlds and spec/states.txt"])
+    } else {
+      t.tells_bad(&m, ["Git does not say what `states` wrote"])
+    }
+  }
+  let short = stack(Lists.List(u8))
+  let said = of.text_in(&m, "states.txt")
+  Landings.put_in_short(&m.room, said, &short)
+  t.keeps_file(&m, &of, "states-short.txt", short.used())
+  let known = m.read(m.room.joined([of.home, "/out/known-states.txt"])) else ""
+  let new_ones = stack(Lists.List(u8))
+  Landings.put_surplus(&m.room, short.used(), known, &new_ones)
+  if new_ones.count != 0 { t.tells_bad(&m, ["not known: ", new_ones.used()]) }
+  Landings.put_all_named(&m.room, short.used(), " lines in short", &t.found.open)
+  if not Landings.states_ended(code, said) {
+    t.tells_bad(&m, ["ended with ", m.room.decimal(code), " before it came to its end (states.txt)"])
+  }
+  t.tells(
+    &m,
+    [m.room.decimal(entries_in(short.used())), " lines in short, ", m.room.decimal(entries_in(known)), " known"],
+  )
+  t.compared(&m, entries_in(m.read(m.room.joined([of.home, "/spec/states.txt"])) else ""))
+}
+
+// The flag that a node needs in front of a page, if it takes it: one that has the promise integration without it
+// refuses it.
+const node_flag: [u8] = "--experimental-wasm-jspi"
+
+/// `pages`: a page is made and each of its worlds played under node by the page's own `system.js`. No other group sees
+/// this, since `run --platform web` and `states` make machine code of the WebAssembly again.
+export positional fn page_played(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let node = m.find_program("node")
+  if node == "" {
+    t.tells_bad(&m, ["node is not on this machine: no page was played"])
+    return
+  }
+  if not Shell.is_file(m.room.joined([of.home, "/tests/pagevisits/plays.mjs"])) {
+    t.tells_bad(&m, ["tests/pagevisits/plays.mjs is not there"])
+    return
+  }
+  let page = of.in_folder(&m, "page")
+  let made = LandingRuns.words(&m, ["page", "--out", page, "--cache-at", of.cache])
+  let code = of.run_seed(&m, &t, made, "page.txt") else { return }
+  if code != 0 {
+    t.tells_bad(&m, ["puckc page ended with ", m.room.decimal(code), " (page.txt)"])
+    return
+  }
+  let probe = LandingRuns.words(&m, [node_flag, "-e", "0"])
+  let takes = LandingRuns.run_into(&m, node, probe, of.in_folder(&m, ".status/node")) else {
+    t.tells_bad(&m, ["node does not run"])
+    return
+  }
+  let all = stack(Lists.List(u8))
+  if takes == 0 { LandingRuns.put_word(&m, &all, node_flag) }
+  LandingRuns.put_word(&m, &all, "tests/pagevisits/plays.mjs")
+  LandingRuns.put_word(&m, &all, page)
+  let ended = LandingRuns.run_into(&m, node, all.used(), of.in_folder(&m, "plays.txt")) else {
+    t.tells_bad(&m, ["node does not run"])
+    return
+  }
+  let lines = stack(Texts.Cursor(rest = of.text_in(&m, "plays.txt")))
+  let failed = stack(Lists.List(u8))
+  var played: u64 = 0
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.starts_with(text = line, front = "ok ") { wrap(played += 1) }
+    if Texts.starts_with(text = line, front = "FAIL") {
+      m.room.push(&failed, ' ')
+      m.room.push_all(&failed, Texts.nth_part(line, ':', 0))
+    }
+  }
+  if ended != 0 { t.tells_bad(&m, ["a world of the page did not play (plays.txt):", failed.used()]) }
+  if played == 0 { t.tells_bad(&m, ["no world played"]) }
+  let folders = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([of.home, "/worlds"]), true, &folders) { t.tells_bad(&m, ["cannot list worlds/"]) }
+  t.tells(&m, [m.room.decimal(played), " of ", m.room.decimal(folders.count), " folders played"])
+  t.compared(&m, played)
+}

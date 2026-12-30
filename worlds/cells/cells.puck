@@ -254,7 +254,7 @@ fn arrange(s: &State, r: &Drill.Report) -> u32 {
     keys[i] = Morton.encode2(cell = (i32(p.x >> 28), i32(p.y >> 28))) & 255
     ids[i] = i
   }
-  Sorts.sort_by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = spare)
+  Sorts.sort_pairs(keys = keys, ids = ids, scratch = stack([u64; n]), scratch_ids = spare)
   for k in 0..257 { s.starts[k] = 0 }
   for i in 0..n {
     s.order[i] = u16(ids[i] & 16383)
@@ -533,7 +533,7 @@ fn step(s: &State, stick: fixed64x2 in -1..=1, whom: u32 in 0..=3) {
   var sample = s.evolve(r = &reports[0], target = target, active = stick != 0, whom = whom)
   sample.busiest = peak
   wrap(s.age += 1)
-  s.recent.add(tick = s.age, entry = sample)
+  s.recent.add(step = s.age, entry = sample)
   let is_even = min(sample.coral, min(sample.mint, sample.blue)) >= (s.living + 4) / 5
   s.even = if is_even then sat(s.even + 1) else 0
   s.best = max(s.best, s.even)

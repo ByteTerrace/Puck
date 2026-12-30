@@ -9,6 +9,20 @@
 module Quotients
 import Bits
 
+/// The most bits of a number whose square root in an `f64` says the whole number nearest to the root, and the one below
+/// it. The square of x + 1 / 2 is 1 / 4 from every whole number, so the root of one below 2^50 lies more than 2^-28
+/// from x + 1 / 2, and further from the next whole number above it. The `f64` of a root below 2^25 is at most 2^-29
+/// off.
+export const exact_root_bits = 50
+
+/// The most bits of a number for which the whole part of that root is the nearest whole number or one less. The number
+/// and its root lose less than one part in 2^52 each, together less than 1 / 4 of 1 in a root of 50 bits.
+export const near_root_bits = 100
+
+/// From this number on the whole number nearest to the root is 2^63 - 1 or more: the square of that is this number
+/// and 1. The upper word alone says whether a number is less.
+export const past_word_root: u128 = (1 << 126) - (1 << 64)
+
 const word_most: u64 = greatest(u64)
 const signed_most: u64 = 0x7FFFFFFFFFFFFFFF
 
@@ -58,7 +72,7 @@ positional fn by_factor(found: Factor, most: u64, below: u64, before: u32 in 0..
   if u128(factor) * most <= fits { return Plan(way = .product, before = before, factor = factor, shift = min(n, 63)) }
   if n >= 64 { return Plan(way = .upper, before = before, factor = factor, shift = n - 64) }
   // The same product further up, whose bits from 64 on are a word of their own.
-  return Plan(way = .upper, before = before, factor = wrap(factor << (sat(64 - n) & 63)))
+  return Plan(way = .upper, before = before, factor = wrap(factor << ((64 - n) & 63)))
 }
 
 /// How the dividends from `-below` to [high] are divided by [c].

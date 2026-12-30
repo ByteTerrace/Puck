@@ -1,0 +1,19 @@
+/// One number beside lanes, where the sum counts finer steps than the number does: it is made a number for each lane
+/// before it is brought to these steps. It was brought to them as one short number, and the compiler stopped.
+// puckc check --passes
+module OneNumberBesideLanes
+
+fn moved(at: fixed64, by: unit64x2) -> fixed64x2 { return at + at * by }
+fn behind(at: fixed64, by: unit64x2) -> fixed64x2 { return at * by + at }
+fn less(at: fixed64, by: unit64x2) -> fixed64x2 { return at - at * by }
+fn three(at: fixed64, by: unit64x3) -> fixed64x3 { return at + at * by }
+fn four(at: fixed64, by: unit64x4) -> fixed64x4 { return at + at * by }
+
+example { moved(at = 2, by = (0.5, 1)) == (3, 4) }
+example { behind(at = -2, by = (0.5, 1)) == (-3, -4) }
+example { less(at = -4, by = (0.5, -0.5)) == (-2, -6) }
+example { three(at = 4, by = (0.5, 0.25, -0.5)) == (6, 5, 2) }
+example { four(at = 8, by = (0.5, -1, 0.25, -0.25)) == (12, 0, 10, 6) }
+// Three steps and a half of them are 4.5 steps, which go to 4, and with a quarter 3.75, which go to 4 too.
+example { moved(at = 0.0000457763671875, by = (0.5, 0.25)) == (0.00006103515625, 0.00006103515625) }
+example { moved(at = -0.0000457763671875, by = (0.5, 0.25)) == (-0.00006103515625, -0.00006103515625) }

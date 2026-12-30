@@ -54,7 +54,7 @@ property(x: u256 in half..) { above(x = x) + half == x and stops(x = x) >= x }
 // The parts of a depth may go past what the depth is.
 module WideDepths
 const end: i256 = greatest(i256)
-fn down(a: u32 in 0..=3) -> u32 depth end + 3 - end + 1 bound 4 { return if a == 0 then 1 else down(a = a - 1) }
+fn down(a: u32 in 0..=3) -> u32 depth end + 3 - end + 1 bound 4 { return if a == 0 then 1 else max(down(a = a - 1), 1) }
 example { down(a = 3) == 1 }
 
 // A plain number that is shifted down keeps its width, whatever the count is.

@@ -1,0 +1,12 @@
+// What only a script calls that nothing starts is a part of the world with the script, behind an empty `tick` too.
+// puckc compose --out out/own
+module Helped
+state { sum: u32 = 0 }
+tick { }
+// says E018
+script count() {
+  sum = step()
+  wait 1
+}
+fn step() -> u32 { return 1 }
+world helped { rate 60 Helped() budget { cpu 64 KiB, gpu 0 } }

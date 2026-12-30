@@ -1,0 +1,22 @@
+module Wrappers
+
+enum F { some(T) lost } where T in any
+enum Seven { one(F(F(F(F(F(F(T))))))) } where T in any
+
+// Nine groups of seven and the byte fill all 64 levels.
+enum TooDeep { full(Seven(Seven(Seven(Seven(Seven(Seven(Seven(Seven(Seven(u8)))))))))) }  // says R013 "64 types deep"
+struct TooDeepToo { value: Seven(Seven(Seven(Seven(Seven(Seven(Seven(Seven(Seven(u8))))))))) }  // says R013
+
+// Each D doubles the atom count and adds a tag. The outer F takes it from 65535 to 65536.
+enum D { left(T) right(T) } where T in any
+struct TooMany { value: F(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(u8)))))))))))))))) extra: u8 }  // says R013
+
+// Filling the result adds two levels, one for F and one for the optional.
+fn nested(x: T) -> F(T)? where T in any {
+  let _ = x
+  return none
+}
+
+fn pass(x: Seven(Seven(Seven(Seven(Seven(Seven(Seven(Seven(F(F(F(F(F(F(u8))))))))))))))) {
+  let _ = nested(x = x)  // says R013
+}

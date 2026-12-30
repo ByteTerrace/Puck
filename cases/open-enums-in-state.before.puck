@@ -1,0 +1,17 @@
+module Stock
+export enum Slot { empty full(T) } where T in any
+
+module Store
+import Stock
+
+state {
+  item: Stock.Slot(u16) = .empty
+  rows: [Stock.Slot(u16); 2] = .empty
+}
+
+tick {
+  item = .full(27)
+  rows[1] = item
+}
+
+world Depot { rate 60 Store() budget { cpu 64 KiB, gpu 1 MiB } }

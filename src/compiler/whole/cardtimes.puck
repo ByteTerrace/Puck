@@ -19,7 +19,8 @@ export struct Known { schema: [u8] names: [Shell.Path] budget: [u8] }
 // The times of a pass in one report, in hundredths of a microsecond.
 struct Time { report: u32 of: [u8] middle: u64 mean: u64 longest: u64 }
 
-/// Adds the plan [bytes], which has the passes [names] in their order ([Descriptions.passes]), to those that [say] knows.
+/// Adds the plan [bytes], which has the passes [names] in their order ([Descriptions.passes]), to those that [say]
+/// knows.
 export positional fn know(m: &Shell.Shell, names: [Shell.Path], bytes: [u8], to: &Lists.List(Known)) {
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
@@ -81,10 +82,12 @@ export positional fn say(m: &Shell.Shell, log: [u8], known: [Known]) {
     var longest: u64 = 0
     for one in all.used() {
       if one.of != pass.text or not any(for k in reports { k == one.report }) { continue }
-      put_in_order(&m, &middles, one.middle)
-      put_in_order(&m, &means, one.mean)
+      m.room.push(&middles, one.middle)
+      m.room.push(&means, one.mean)
       longest = max(longest, one.longest)
     }
+    m.room.sort(items = middles.used())
+    m.room.sort(items = means.used())
     let line = stack(Lists.List(u8))
     Columns.put(&m.room, &line, pass.text, wide)
     let middle = middles.used()[middles.count / 2] else 0
@@ -126,7 +129,7 @@ positional fn read(
   let report = schemas.count
   m.room.push(&schemas, Shell.Path(text = schema))
   m.room.push(&frames, count)
-  while length(line.rest) > 0 bound 4096 {
+  while length(line.rest) > 0 bound greatest(u32) {
     let of = line.read_until(' ') else { return }
     let middle = hundredths(line.read_until('/') else "")
     let mean = hundredths(line.read_until('/') else "")
@@ -162,18 +165,6 @@ example {
   hundredths("0.05") == 5
   hundredths("7.") == 700
   hundredths("2.999") == 299
-}
-
-positional fn put_in_order(m: &Shell.Shell, to: &Lists.List(u64), number: u64) {
-  m.room.push(&to, number)
-  var at = u64(to.count)
-  while at >= 2 bound greatest(u32) {
-    let before = to.used()[at - 2] else { break }
-    if before <= number { break }
-    to.used()[at - 1] = before else { break }
-    to.used()[at - 2] = number else { break }
-    at -= 1
-  }
 }
 
 // So many hundredths, with as many digits behind the point as are worth it.

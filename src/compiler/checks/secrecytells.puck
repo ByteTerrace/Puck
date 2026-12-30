@@ -15,7 +15,7 @@ import Types
 
 const nowhere: u32 = Core.nowhere
 
-/// What is wrong with a step.
+// What is wrong with a step.
 enum Why: u8 {
   asks = 0
   address = 1
@@ -23,13 +23,13 @@ enum Why: u8 {
   handed = 3
   returned = 4
   stored = 5
-  shown = 6      /// A view of secrets goes into a place that shows what all may read,
-  written = 7    /// or a public buffer goes where secrets are written through it.
-  side = 8       /// A side of a choice by a secret cannot run where the other is meant.
+  shown = 6      // A view of secrets goes into a place that shows what all may read,
+  written = 7    // or a public buffer goes where secrets are written through it.
+  side = 8       // A side of a choice by a secret cannot run where the other is meant.
   open = 9
   through = 10
-  behind = 11    /// A secret is written into memory that was shown to all.
-  room = 12      /// A source of memory is asked for room for secrets.
+  behind = 11    // A secret is written into memory that was shown to all.
+  room = 12      // A source of memory is asked for room for secrets.
 }
 
 // The mistake that is told of the function: the first one so far.
@@ -40,7 +40,7 @@ struct Walk {
   body: Core.Body
   s: Secrecies.Secrecies
   given: [u32]
-  home: u32 = 0           /// The node of the function.
+  home: u32 = 0           // The node of the function.
   worst: Worst
 }
 
@@ -95,10 +95,14 @@ positional fn goes(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, v
   }
 }
 
-// 1 if a value of [type] is a view or a reference, and else 0.
+// 1 if a value of [type] is a view or a reference (possibly optional), and else 0.
 positional fn types_of_view(w: &Walk, types: &Types.Table, type: u32) -> u32 {
-  let form = types.row(type).is.form
-  return if form == .view or form == .reference then 1 else 0
+  var row = types.row(type)
+  for _ in 0..Types.most_deep {
+    if row.is.form != .maybe { break }
+    row = types.row(row.is.of)
+  }
+  return if row.is.form == .view or row.is.form == .reference then 1 else 0
 }
 
 // Holds what is put into the memory at the place that [step] reads first: its operand [nth].
@@ -154,7 +158,7 @@ positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) ->
 // Whether the step `at` of a side of a choice can run where the other side is meant.
 positional fn is_still(w: &Walk, step: Core.Step) -> bool {
   return match step.op {
-    load, read, read_acquire, look_up, is_same, call, call_block, call_at, call_host, draw, play, room, loop, fault {
+    load, read, read_acquire, look_up, is_same, call, call_block, call_at, call_host, draw, play, alloc, loop, fault {
       false
     }
     check { step.to == nowhere and not Core.may_end(step) }
@@ -338,7 +342,7 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
     }
     element, offset { if hidden(&w, step, 1) { find(&w, at, .address) } }
     place_at, read_acquire, stack_many, look_up, call_at { if any_hidden(&w, step) { find(&w, at, .address) } }
-    room {
+    alloc {
       if any_hidden(&w, step) { find(&w, at, .address) }
       // What a source hands out may still be held by another name, as public bytes. A raw module answers for that.
       if not m.is_raw and SecretShapes.behind(&types, step.type, w.given) != 0 { find(&w, at, .room) }
@@ -383,7 +387,7 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
     }
     else { }
   }
-  if (step.op == .call_at or step.op == .room) and w.s.holds { find(&w, at, .through) }
+  if (step.op == .call_at or step.op == .alloc) and w.s.holds { find(&w, at, .through) }
   let is_timed = step.op != .pack and step.op != .branch and step.count > 0
   if is_timed and varies(&w, &types, at, step) { find(&w, at, .timing) }
 }
@@ -478,12 +482,14 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
       )
     }
     room {
+      let called = tree.text_of(sat(node + 1))
+      let name: [u8] = if called == "resize" then "resize" else "alloc"
       book.tell(
         .SEC05,
         at.start,
         at.end,
-        "`room` cannot store secrets\nhelp: Use a stack buffer or a buffer from the caller.",
-        "",
+        "`{a}` cannot store secrets\nhelp: Use a stack buffer or a buffer from the caller.",
+        name,
         "",
       )
     }

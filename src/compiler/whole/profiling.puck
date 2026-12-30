@@ -1,6 +1,7 @@
 /// `puckc profile`: where the time of a run goes. A world plays as `puckc run` plays it, or a program is linked and
-/// started, and about once a millisecond somebody looks from outside where each thread is ([Sampler]). Behind the run
-/// the places become functions and lines by what this compiler knows of the code that it made ([CodeMaps]).
+/// started, this compiler too (`--self`), and about once a millisecond somebody looks from outside where each thread is
+/// ([Sampler]). Behind the run the places become functions and lines by what this compiler knows of the code that it
+/// made ([CodeMaps]).
 ///
 /// The host, the node and the images are those of any other run, to the byte: nothing in them asks whether somebody
 /// looks. So whoever does not ask for a profile pays nothing for this.
@@ -8,6 +9,7 @@
 /// The address of a thread is that of the instruction that runs next. One that waits for the one before it, as for a
 /// load, so has the time of that.
 raw module Profiling
+import CommandLines
 import Arenas
 import Assembling
 import Bytes
@@ -21,10 +23,12 @@ import Excerpts
 import JsonRooms
 import Lists
 import Making
-import Names
+import IdMaps
+import Interners
 import Os
 import Performing
 import Sampler
+import Seeding
 import Shell
 import Stores
 import Supplies
@@ -54,6 +58,10 @@ struct Options {
   paths: Lists.List(Shell.Path)
   given: Lists.List(u8)            // What the program gets, each with a NUL behind it.
   has_given: bool
+  has_end: bool                    // Whether the words say when the run ends,
+  has_pace: bool                   // whether they say that nobody draws it,
+  has_replay: bool                 // and whether a replay plays it.
+  is_self: bool                    // The program is this compiler.
 }
 
 // Memory of the process with code: which file it is of, and what stands there where that is not known from the file.
@@ -209,53 +217,48 @@ fn stop_look(given: ptr) {
 
 // ---- The command
 
-positional fn read_options(m: &Shell.Shell, words: [Shell.Path], o: &Options) -> bool {
-  var at: u64 = 0
-  var is_behind = false
-  while at < length(words) bound 4096 {
-    let word = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if o.has_given {
-      m.room.push_all(&o.given, m.room.joined([word, "\0"]))
-    } else if word == "--" {
-      o.has_given = true
-    } else if word == CommandLine.opt_json.word {
-      o.json = true
-    } else if word == CommandLine.opt_code.word {
-      o.code = true
-    } else if word == CommandLine.opt_function.word and next != "" {
-      o.function = next
-      o.code = true
-      at = sat(at + 1)
-    } else if word == CommandLine.opt_seconds.word {
-      o.seconds = Texts.parse_u64(text = next) else 0
-      o.has_seconds = true
-      at = sat(at + 1)
-      if o.seconds < CommandLine.opt_seconds.low or o.seconds > CommandLine.opt_seconds.high {
-        let _ = Checkouts.refuse(
-          first = "`--seconds` takes a number from 1 to 86400, not `",
-          second = next,
-          third = "`",
-        )
-        return false
-      }
-    } else {
-      m.room.push(&o.words, Shell.Path(text = word))
-      is_behind = is_behind or (word[0..2] else "") == "--"
-      // The paths come first. Of what stands behind an option only `run` knows whether it is one.
-      if not is_behind { m.room.push(&o.paths, Shell.Path(text = word)) }
+// Whether [name] is an option that `profile` takes for itself or that every command takes: `run` is not handed it.
+positional fn is_kept_from_run(typed: &CommandLines.Parsed, name: [u8]) -> bool {
+  return name == CommandLine.opt_json.name
+      or name == CommandLine.opt_code.name
+      or name == CommandLine.opt_function.name
+      or name == CommandLine.opt_seconds.name
+      or name == CommandLine.opt_self.name
+      or any(for one in typed.shared { one.name == name })
+}
+
+positional fn read_options(m: &Shell.Shell, typed: &CommandLines.Parsed, o: &Options) {
+  o.json = CommandLines.given(&typed, CommandLine.opt_json)
+  o.is_self = CommandLines.given(&typed, CommandLine.opt_self)
+  o.code = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_function)
+  if let function = CommandLines.value(&typed, CommandLine.opt_function) { o.function = function }
+  o.has_seconds = CommandLines.given(&typed, CommandLine.opt_seconds)
+  o.seconds = CommandLines.number(&typed, CommandLine.opt_seconds) else 0
+  o.has_end = CommandLines.given(&typed, CommandLine.opt_ticks) or CommandLines.given(&typed, CommandLine.opt_frames)
+  o.has_pace = CommandLines.given(&typed, CommandLine.opt_headless)
+  o.has_replay = CommandLines.given(&typed, CommandLine.opt_replay)
+  o.has_given = length(typed.forwarded) != 0
+  for word in typed.forwarded { m.room.push_all(&o.given, m.room.joined([word, "\0"])) }
+  let at = stack([0u64])
+  let one = stack(CommandLines.Item)
+  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+    if one.is_operand {
+      let path = Shell.Path(text = m.room.copy(one.value))
+      m.room.push(&o.words, path)
+      m.room.push(&o.paths, path)
+      continue
     }
+    if is_kept_from_run(&typed, one.name) { continue }
+    m.room.push(&o.words, Shell.Path(text = m.room.copy(one.name)))
+    // A toggle has no value, and no value of another option is empty.
+    if one.value != "" { m.room.push(&o.words, Shell.Path(text = m.room.copy(one.value))) }
   }
-  if o.paths.count > 0 { return true }
-  let _ = Checkouts.refuse(first = "name first the files or folders of a world or a program", second = "", third = "")
-  return false
 }
 
 /// `puckc profile`.
-export positional fn profile(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn profile(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let o = stack(Options)
-  if not read_options(&m, words, &o) { return CommandLine.invalid }
+  read_options(&m, &typed, &o)
   let l = stack(Look)
   l.shell = address(m)
   if not l.arena.open(by = &m.system, first = 1 << 26) {
@@ -293,18 +296,13 @@ positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   }
   let file = Stores.host_name[1..]
   l.own = m.room.joined([file, Shell.suffix])
-  let has_end = any(for one in o.words.used() {
-    one.text == CommandLine.opt_ticks.word or one.text == CommandLine.opt_frames.word
-  })
-  let has_pace = any(for one in o.words.used() { one.text == CommandLine.opt_headless.word })
-  let has_replay = any(for one in o.words.used() { one.text == CommandLine.opt_replay.word })
-  let seconds = if o.has_seconds then o.seconds else if has_end then 0 else usual_seconds
+  let seconds = if o.has_seconds then o.seconds else if o.has_end then 0 else usual_seconds
   let p = stack(Played(
     shell = address(m),
     options = address(o),
     look = address(l),
     // A replay of some hundred ticks is over in a few milliseconds, so it is played again and again.
-    again = if has_replay and not has_end and not has_pace then sat(seconds * 1000000000) else 0,
+    again = if o.has_replay and not o.has_end and not o.has_pace then sat(seconds * 1000000000) else 0,
     until = 0,
     rounds = 0,
     is_told = false,
@@ -357,7 +355,8 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
   let sources = stack(Lists.List(Assembling.Source))
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, r.home, Systems.own, &paths)
-  if Assembling.gather(&m, paths.used(), &sources) and make(&program, &m, sources.used(), true) == (m.read(r.host) else "") {
+  if Assembling.gather(&m, paths.used(), &sources)
+      and make(&program, &m, sources.used(), true) == (m.read(r.host) else "") {
     w.find_program(&program)
   } else {
     Shell.warn("puckc: the host comes out otherwise now, so its functions have no names here\n")
@@ -387,13 +386,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
 }
 
 // Makes the images of the worlds or of the node that [sources] declare again, for what is asked of them.
-positional fn answer_plans(
-  m: &Shell.Shell,
-  w: &Work,
-  sources: [Assembling.Source],
-  is_node: bool,
-  r: Performing.Run,
-) {
+positional fn answer_plans(m: &Shell.Shell, w: &Work, sources: [Assembling.Source], is_node: bool, r: Performing.Run) {
   let names = stack(Lists.List(Assembling.Named))
   if not Assembling.worlds_of(&m, sources, &names) { return }
   for one in names.used() {
@@ -405,17 +398,22 @@ positional fn answer_plans(
         else if r.through == .web then .web
         else if r.through == .wide then .wide
         else .nothing
-    let is_made = Worldmaking.compose(&maker, one.name, Worldmaking.Order(
-      through = through,
-      target = .x64_wide,
-      windows = Systems.own == .windows,
-      crew = Commands.deep_crew(&m),
-      polishes = true,
-      maps = true,
-    ))
+    let is_made = Worldmaking.compose(
+      &maker,
+      one.name,
+      Worldmaking.Order(
+        through = through,
+        target = .x64_wide,
+        windows = Systems.own == .windows,
+        crew = Commands.deep_crew(&m),
+        polishes = true,
+        maps = true,
+      ),
+    )
     if is_made {
       for map in maker.maps.used() {
-        let name = first(for x in maker.said.used() where x.image == map.digest or x.upper == map.digest { x.name }) else ""
+        let name = first(for x in maker.said.used() where x.image == map.digest or x.upper == map.digest { x.name })
+            else ""
         CodeMaps.answer(&w.asked, map, &maker.program, name)
       }
       if is_node { put_scheduler(&m, &maker, one.name, &w.exports) }
@@ -495,12 +493,21 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   }
   let program = stack(Program)
   let paths = stack(Lists.List(Shell.Path))
-  m.room.push_all(&paths, o.paths.used())
-  Checkouts.add_services(&m, Systems.own, &paths)
+  if o.is_self {
+    let home = Checkouts.home(&m)
+    if home == "" {
+      return Checkouts.refuse(first = "`--self` needs a checkout, whose sources it compiles", second = "", third = "")
+    }
+    if not Seeding.files(&m, home, Systems.own, &paths) { return CommandLine.failed }
+  } else {
+    m.room.push_all(&paths, o.paths.used())
+    Checkouts.add_services(&m, Systems.own, &paths)
+  }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   let file = make(&program, &m, sources.used(), true)
   if file == "" { return 1 }
+  if o.is_self { program.name = "puckc" }
   l.own = m.room.joined([program.name, Shell.suffix])
   let path = m.whole(m.room.joined(["out/profile/", l.own]))
   if not m.write(path, file, true) { return Checkouts.cannot(&m, "write", path) }
@@ -609,7 +616,7 @@ positional fn code_of(file: [u8]) -> [u8] {
   let imports: u64 = load(u32, file[72..76])
   let exports: u64 = load(u32, file[76..80])
   let at = (96 + imports * 80 + exports * 48 + 15) & ~15u64
-  return file[at..sat(at + load(u32, file[56..60]))] else ""
+  return file[at..(at + load(u32, file[56..60]))] else ""
 }
 
 // Notes where in the process the code of the images lies. The host copies it there as it is, each at the start of a
@@ -641,7 +648,7 @@ positional fn find_images(w: &Work, images: [Image]) {
         m.room.push(&w.pieces, Piece(at = sat(region.at + at), bytes = bytes, question = question, origin = 0))
         break
       }
-      at = sat(at + max(sat(bytes + 4095) & ~4095u64, 4096))
+      at = (at + max((bytes + 4095) & ~4095u64, 4096))
     }
   }
 }
@@ -664,7 +671,7 @@ positional fn find_program(w: &Work, p: &Program) {
     // Its code begins at the start of a range, or a little behind that.
     for step in 0..1024 {
       let at = u64(step) * 16
-      let there = region.text[at..sat(at + few)] else { break }
+      let there = region.text[at..(at + few)] else { break }
       if any(for k in 0..few { not (is_filled[k] else true) and there[k] != code[k] }) { continue }
       if question == nowhere {
         let own = stack(Lists.List([u8]))
@@ -745,23 +752,30 @@ positional fn called(w: &Work, i: u32) -> Called {
   return Called(name = m.room.joined(["thread ", number]), group = "other threads")
 }
 
-// How often something was met, by its number among the names of [Tally].
-struct Count { number: u32 = 0 count: u64 = 0 }
+// How often something was met. [order] is the `rank` of its name in [Tally.names].
+struct Count { order: u64 = 0 name: [u8] = "" count: u64 = 0 }
 
-struct Tally { names: Names.Names counts: Lists.List(u64) }
+struct Tally { names: Interners.Interner counts: IdMaps.IdMap(Interners.Name, u64) }
 
 positional fn add(t: &Tally, room: &Supplies.Supply, name: [u8], count: u64) {
-  let number = t.names.number(name, &room.from)
-  if number == nowhere { return }
-  while t.counts.count <= number and not room.short bound nowhere { room.push(&t.counts, 0) }
-  let _ = t.counts.set(index = number, item = sat((t.counts.get(number) else 0) + count))
+  let own = t.names.intern(name, &room.from) else {
+    room.mark_short()
+    return
+  }
+  if not room.grow((from) { t.counts.cover(last = own, from = &from) }) { return }
+  let _ = t.counts.set(id = own, item = sat((t.counts.get(own) else 0) + count))
 }
 
 // All that was met, the most first.
 positional fn ranked(t: &Tally, room: &Supplies.Supply) -> [Count] {
-  let all: &[Count] = room.zeros(t.counts.count)
-  for k in 0..length(all) { all[k] = Count(number = u32(k), count = t.counts.get(k) else 0) }
-  room.sort(items = &all, less = (a, b) { if a.count != b.count { a.count > b.count } else { a.number < b.number } })
+  let all: &[Count] = room.zeros(t.names.count())
+  let met = t.names.ids()
+  for k in 0..length(all) {
+    let own = met.get(u32(k)) else { break }
+    let name = t.names.text(own) else { break }
+    all[k] = Count(order = rank(own), name = name, count = t.counts.get(own) else 0)
+  }
+  room.sort(items = &all, less = (a, b) { if a.count != b.count { a.count > b.count } else { a.order < b.order } })
   return all
 }
 
@@ -782,8 +796,6 @@ positional fn outside(w: &Work, at: u64) -> [u8] {
   }
   return "code that was gone"
 }
-
-struct Row { group: [u8] function: [u8] path: [u8] line: u32 samples: u64 }
 
 positional fn share(p: &Excerpts.Page, part: u64, whole: u64, width: u32) {
   let made = stack(Excerpts.Page)
@@ -835,7 +847,7 @@ positional fn tell(w: &Work) {
   p.write(" s")
   if l.round != 0 {
     p.write(" of ")
-    p.write_number(sat(u64(l.round) + 1))
+    p.write_number((u64(l.round) + 1))
     p.write(" rounds")
   }
   p.write(", and found threads at work ")
@@ -859,7 +871,7 @@ positional fn tell(w: &Work) {
     let lived = max(one.looks, sat(work + one.in_system))
     // A driver has many that only ask now and then whether there is something to do.
     if sat(work * 1000) < lived {
-      sat(idle += 1)
+      idle += 1
       continue
     }
     Columns.put(&p.room, &p.text, names[i].name, 28)
@@ -876,15 +888,15 @@ positional fn tell(w: &Work) {
   let ranks = functions.ranked(&m.room)
   for group in groups.ranked(&m.room) {
     if group.count * 200 < total { continue }
-    let front = m.room.joined([groups.names.text(group.number), "\n"])
+    let front = m.room.joined([group.name, "\n"])
     p.write("\nFunctions of: ")
-    p.write(groups.names.text(group.number))
+    p.write(group.name)
     p.write(" (")
     p.write_number(group.count)
     p.write(" samples)\n")
     var told: u32 = 0
     for one in ranks {
-      let name = functions.names.text(one.number)
+      let name = one.name
       if not Texts.starts_with(text = name, front = front) { continue }
       if told >= most_functions or one.count * 500 < group.count { break }
       told += 1
@@ -899,7 +911,7 @@ positional fn tell(w: &Work) {
   for one in lines.ranked(&m.room) {
     if told >= most_lines or one.count * 500 < total { break }
     told += 1
-    let rest = stack(Texts.Cursor(rest = lines.names.text(one.number)))
+    let rest = stack(Texts.Cursor(rest = one.name))
     share(&p, one.count, total, 9)
     p.write("  ")
     p.write(rest.read_part('\n'))
@@ -919,13 +931,13 @@ struct ToldLine { line: [u8] function: [u8] samples: u64 }
 
 positional fn say_json(p: &Excerpts.Page, functions: &Tally, lines: &Tally, room: &Supplies.Supply) {
   for one in functions.ranked(&room) {
-    let rest = stack(Texts.Cursor(rest = functions.names.text(one.number)))
+    let rest = stack(Texts.Cursor(rest = one.name))
     let made = ToldFunction(threads = rest.read_part('\n'), function = rest.rest, samples = one.count)
     p.write(JsonRooms.text_of(value = made, indent = 0, more = &room) else "")
     p.write("\n")
   }
   for one in lines.ranked(&room) {
-    let rest = stack(Texts.Cursor(rest = lines.names.text(one.number)))
+    let rest = stack(Texts.Cursor(rest = one.name))
     let made = ToldLine(
       line = JsonRooms.as_text(rest.read_part('\n'), &room),
       function = rest.rest,

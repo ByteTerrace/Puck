@@ -1,0 +1,87 @@
+/// The four motors are tuned to an open chord. Diesel-electric drive and wheel whine answer load, sand and wind share a
+/// noise source muffled by closed doors, and blocked bumps sound distinct from a clean coupling clunk.
+module Sound
+import Angles
+import Lattices
+import Pcg32
+import Rooms
+import Train
+
+input game: Overland
+const samples = 400
+const hz = samples * Train.rate
+const table: [fixed64; 256] = [for i in 0..256 { fixed64(Angles.sin(turns = unit64(fixed64(i) / 256))) }]
+const notes: [fixed64; Train.cars] = [110, 165, 220, 277]
+
+export state {
+  sound: [i16x2; samples] = i16x2(0)
+  motor: fixed64 = 0
+  whine: fixed64 = 0
+  tone: [fixed64; Train.cars] = 0
+  level: [fixed64; Train.cars] = 0
+  chime: fixed64 = 0
+  strike: fixed64 = 0
+  pitch: fixed64 = 0
+  hit: fixed64 = 0
+  grit: fixed64 = 0
+  air: fixed64 = 0
+  noise: Pcg32.Stream
+}
+
+positional fn wave(turn: fixed64) -> fixed64 { return table[u32(floor(Lattices.part(turn) * 256))] }
+
+begin { noise = Pcg32.stream(seed = 51, id = 7) }
+
+tick {
+  let speed = abs(game.rig.speed)
+  let work = game.rig.work
+  let w = game.people[0]
+  let door = if let i = w.car then game.home.doors[i] else 1
+  let wind = 240 + door * (1650 + speed * 22)
+  let motor_hz = 34 + speed * 2.1 + work * 26
+  let whine_hz = 135 + speed * 11 + work * 42
+  let nearly = game.rig.near != none and (game.rig.speed < -0.05 or game.rig.near_dist < 16)
+  let lock = game.rig.caught or w.used == Rooms.Action.split
+  let bump = game.rig.blocked
+  let latch = w.used == Rooms.Action.unlock or w.used == Rooms.Action.stow or w.used == Rooms.Action.unpack
+  if w.step or w.jumped or w.used != Rooms.Action.idle or lock or bump {
+    pitch = if lock then 64
+        else if bump then 46
+        else if w.used == Rooms.Action.water then 780
+        else if w.used == Rooms.Action.rest or w.used == Rooms.Action.rise then 246
+        else if latch then 196
+        else if w.step and not w.metal then 68
+        else 310
+    hit = if lock then 11200 else if bump then 7400 else if latch then 5200 else if w.step then 2300 else 4500
+    grit = if lock then 7600
+        else if bump then 5800
+        else if latch then 2600
+        else if w.step and not w.metal then 4700
+        else 1200
+    strike = 0
+  }
+  let stream = stack(noise)
+  for j in 0..samples {
+    let bits = stream.next_fraction() * 2 - 1
+    air += (bits - air) * 0.036
+    motor = Lattices.part(motor + motor_hz / hz)
+    whine = Lattices.part(whine + whine_hz / hz)
+    chime = Lattices.part(chime + (if game.rig.speed < -0.05 then 587 else 440) / hz)
+    strike = Lattices.part(strike + pitch / hz)
+    let roll = bits * (speed * 36 + grit + game.home.rain * 10)
+    let diesel = (wave(motor) + wave(motor * 2) * 0.34 + wave(motor * 3) * 0.22) * (310 + 1350 * work + speed * 36)
+    let electric = wave(whine) * (speed * 18 + work * 280)
+    let attack = hit * (wave(strike) + wave(strike * 4.1) * 0.32)
+    let beacon: fixed64 = if nearly then wave(chime) * (if game.rig.speed < -0.05 then 540 else 220) else 0
+    var mix = roll + diesel + electric + attack + air * wind + beacon
+    for i in 0..Train.cars {
+      level[i] = clamp(level[i] + (if game.rig.units[i].live then 0.001 else -0.001), 0, 1)
+      tone[i] = Lattices.part(tone[i] + notes[i] / hz)
+      mix += (wave(tone[i]) + wave(tone[i] * 2) * 0.14) * level[i] * 460
+    }
+    hit *= 0.9986
+    grit *= 0.9958
+    sound[j] = (sat(i16(round(mix - air * 390))), sat(i16(round(mix + air * 390))))
+  }
+  noise = stream
+}

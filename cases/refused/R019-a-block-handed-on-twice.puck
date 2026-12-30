@@ -1,0 +1,44 @@
+// Each call hands the block on to a function that runs it with 1, so the block draws its word twice.
+module ByTwoHandings
+random sea
+state { n: u32 = 0 }
+fn once(do: fn(i: u32)) { do(i = 1) }
+fn twice(do: fn(i: u32)) {
+  once(do = do)
+  once(do = do)
+}
+// says R019 placeholder
+tick { twice(do = (i) { n = random_at(sea, i) }) }
+
+// Beside a call of its own with the same value.
+module BesideACall
+random sea
+state { n: u32 = 0 }
+fn once(do: fn(i: u32)) { do(i = 1) }
+fn both(do: fn(i: u32)) {
+  do(i = 1)
+  once(do = do)
+}
+// says R019 placeholder
+tick { both(do = (i) { n = random_at(sea, i) }) }
+
+// Each turn of the loop hands it on to the same.
+module HandedOnInEachTurn
+random sea
+state { n: u32 = 0 }
+fn once(do: fn(i: u32)) { do(i = 1) }
+fn often(do: fn(i: u32)) { for k in 0..3 { once(do = do) } }
+// says R019 placeholder
+tick { often(do = (i) { n = random_at(sea, i) }) }
+
+// What a callee works out is not known where it is handed on, so two handings count as the same.
+module NotKnown
+random sea
+state { n: u32 = 0 }
+fn after(at: u32 in 0..8, do: fn(i: u32)) { do(i = at + 1) }
+fn both(do: fn(i: u32)) {
+  after(at = 1, do = do)
+  after(at = 2, do = do)
+}
+// says R019 placeholder "is not known here"
+tick { both(do = (i) { n = random_at(sea, i) }) }

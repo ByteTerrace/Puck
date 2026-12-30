@@ -1,6 +1,6 @@
 /// Reads the tables that [Unwinding] writes as the systems do, and finds the caller from any instruction of a function.
-/// The [Emitter] asks for each instruction whether that is the frame that it follows on the ways through the code, so
-/// no function is made whose tables tell something else.
+/// [Handmade] and `Readback`, which holds what `Encode` writes, ask for each instruction whether that is the frame that
+/// they follow on the ways through the code, so no function of x86-64 is made whose tables tell something else.
 ///
 /// For Windows it does what `RtlVirtualUnwind` does with a table of version 1: behind the steps that make a frame it
 /// looks whether the instructions from there on are the end of a function, and else undoes what the table says. Of
@@ -88,7 +88,7 @@ export positional fn begin(
     steps = steps,
     changes = changes,
     offset = offset,
-    size = sat(u32(length(code))),
+    size = u32(length(code)),
     origin = origin,
     rows = &t.rows,
     data = &t.data,
@@ -179,7 +179,7 @@ positional fn ends(t: &Trial, row: Unwinding.Row, at: u32, to: &Found) -> bool {
     let own = byte(&t, if high then place + 1 else place)
     if own < pop_first or own > pop_last { break }
     made.saved[(own & 7) | (if high and byte(&t, place) & 1 != 0 then 8 else 0)] = bytes
-    sat(bytes += 8)
+    bytes += 8
     place = min(place + (if high then 2 else 1), far)
   }
   made.back = bytes

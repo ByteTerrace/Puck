@@ -1,10 +1,13 @@
 /// `puckc rename`: gives declarations, parameters and variables another name in code and in the links of comments.
 /// Nothing is written if anything but names would change, which the reader says of the new texts ([Refactors.is_same]).
 raw module Renaming
+import CommandLines
 import CommandLine
 import Alterations
+import Arenas
 import Carrying
 import Checkouts
+import CommentCode
 import Grammar
 import LinkChecks
 import Lists
@@ -12,9 +15,9 @@ import NameBook
 import Paths
 import Refactors
 import Shell
+import Supplies
 import Symbols
 import Texts
-import Usage
 
 const nowhere: u32 = Grammar.nowhere
 
@@ -25,12 +28,11 @@ struct Wish { name: Symbols.Name now: [u8] = "" was: [u8] = "" start: u32 = nowh
 struct Asked { name: [u8] = "" now: [u8] = "" }
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn rename(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let asked = (words[0] else Shell.Path()).text
-  let now = (words[1] else Shell.Path()).text
-  if asked == "" or now == "" { return Usage.tell("rename") }
+export positional fn rename(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let asked = CommandLines.operand(&typed, 0) else ""
+  let now = CommandLines.operand(&typed, 1) else ""
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "rename", words[2..] else [], &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, 2, &scope)
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = renamed(&w, &m, asked, now)
@@ -65,8 +67,8 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   var failed: u32 = 0
   for one in wanted.used() {
     let answer = prepare(&w, &m, every.used(), one, &todo)
-    if answer == .done { sat(done += 1) }
-    if answer == .failed or (answer == .present and wanted.count > 1) { sat(failed += 1) }
+    if answer == .done { done += 1 }
+    if answer == .failed or (answer == .present and wanted.count > 1) { failed += 1 }
   }
   if failed > 0 or done == 0 {
     if wanted.count > 1 {
@@ -94,6 +96,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   m.lap("finding the places")
   if not is_readable(&w, todo.used()) { return 1 }
   put_comments(&w, every.used(), todo.used()[0..asks] else [])
+  CommentCode.go_along(&w, every.used(), targets_of(&w, todo.used()))
   m.lap("reading the comments")
   let _ = w.finish(&m) else { return 1 }
   m.lap("laying out the new texts")
@@ -733,6 +736,14 @@ positional fn put_module(w: &Refactors.Work, every: [Symbols.Name], was: [u8], n
         if tree.own_name(node, 2) == "implements" { let _ = put_token(&w, k, node, 3, was, now) }
       } else if kind == .Import {
         let _ = put_token(&w, k, node, 1, was, now)
+      } else if kind == .Id {
+        // The modules behind `with`.
+        for i in node..max(node, tree.node(node).next) {
+          if tree.kind(i) == .Name and tree.text_of(i) == was {
+            let span = tree.span(i)
+            w.put(k, span.start, span.end, now)
+          }
+        }
       } else if kind == .Takes {
         let whole = tree.node(node)
         for i in whole.first..max(whole.first, whole.end) {
@@ -820,7 +831,6 @@ positional fn put_comments(w: &Refactors.Work, every: [Symbols.Name], all: [Wish
     if one.name.of != "" {
       w.names.now.table.room.push(&names, Refactors.Said(was = one.was, now = one.now))
       w.put_comments(module, module, names.used())
-      w.look_at_comments(one.name.page, names.used())
       continue
     }
     for n in every {
@@ -831,7 +841,41 @@ positional fn put_comments(w: &Refactors.Work, every: [Symbols.Name], all: [Wish
   }
 }
 
-// Says which lines of the documentation have an old name.
+// What the code in comments goes along with: each of [all].
+positional fn targets_of(w: &Refactors.Work, all: [Wish]) -> [CommentCode.Target] {
+  let made = stack(Lists.List(CommentCode.Target))
+  for one in all {
+    let n = one.name
+    let sort: CommentCode.Sort = if one.start != nowhere then .local
+        else if n.is_parameter then .parameter
+        else if n.of == "" then .module
+        else if n.member != "" then .member
+        else .declaration
+    var start = one.start
+    var is_function = false
+    if sort != .local {
+      let tree = &w.tree(n.page)[0].tree
+      if sort == .parameter { start = tree.span(n.item).start }
+      let kind = tree.kind(n.item)
+      is_function = sort == .declaration and (kind == .Function or kind == .Script or kind == .ForeignFunction)
+    }
+    w.names.now.table.room.push(
+      &made,
+      CommentCode.Target(
+        sort = sort,
+        page = n.page,
+        of = n.of,
+        was = one.was,
+        now = one.now,
+        start = start,
+        is_function = is_function,
+      ),
+    )
+  }
+  return made.used()
+}
+
+// Says which lines of the documents have an old name, in the documents that may mean one of [all].
 positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   let home = Checkouts.home(&m)
   if home == "" { return }
@@ -839,12 +883,19 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   if not LinkChecks.list_checkout(&m, home, ".md", &pages) { return }
   for page in pages.used() {
     let text = m.read(page.text) else { continue }
+    let mine = stack(Lists.List(Wish))
+    for one in all {
+      // What [is_named] never takes is not looked for in any document.
+      if one.start != nowhere or one.name.member != "" { continue }
+      if may_mean(&w, text, page.text, one, m.here) { w.names.now.table.room.push(&mine, one) }
+    }
+    if mine.count == 0 { continue }
     let lines = stack(Texts.Cursor(rest = text))
     var line: u32 = 0
     while lines.rest != "" bound greatest(u32) {
       let own = lines.read_part('\n')
-      sat(line += 1)
-      let is_one = any(for one in all { is_named(&w, own, one) })
+      line += 1
+      let is_one = any(for one in mine.used() { is_named(&w, own, one) })
       if is_one {
         Refactors.say(
           "  look at ",
@@ -858,10 +909,133 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
 
 positional fn is_named(w: &Refactors.Work, line: [u8], one: Wish) -> bool {
   if one.name.member != "" or one.start != nowhere { return false }
-  if one.name.of == "" { return Refactors.says(line, one.was, "`[") or has_word(line, file_of(&w, one.was)) }
+  if one.name.of == "" {
+    return Refactors.says(line, one.was, "`[") or calls_module(line, one.was) or has_word(line, file_of(&w, one.was))
+  }
   return has_word(line, text_of(&w, one.name)) or Refactors.says(line, one.was, "`")
 }
 
 positional fn has_word(line: [u8], word: [u8]) -> bool {
   return Texts.find_word(text = line, word = word, from = 0) != none
+}
+
+// Whether the document at [path], whose text is [text], may mean what [one] names. It must name the module that
+// declares it or its file, or lie in a folder on the way from that file to the root. Else no line of it is
+// looked at, whatever word it has: a document about another module can use the same bare name. The file of the
+// declaration is kept as it was typed, so it is made whole from [here], the folder the command runs in.
+positional fn may_mean(w: &Refactors.Work, text: [u8], path: [u8], one: Wish, here: [u8]) -> bool {
+  let room = &w.names.now.table.room
+  let decl = page(&w, one.name.page)
+  let typed = (w.names.now.table.sources.get(decl.source) else Symbols.Source()).path
+  let to: &[u8] = room.zeros(length(here) + length(typed) + 2)
+  // A file that cannot be made whole is not known to lie anywhere, so every document may mean it.
+  let source = Paths.whole(path = typed, here = here, to = &to) else { return true }
+  let folder = path[0..length(path) - length(Paths.name_of(path))] else ""
+  let own_folder = source[0..length(source) - length(Paths.name_of(source))] else ""
+  if Texts.starts_with(text = own_folder, front = folder) { return true }
+  let declared = stack(Lists.List([u8]))
+  declared_of(&w, one.name.page, &declared)
+  if names_module(text, decl.name, declared.used()) { return true }
+  if names_file(text, folder, source, &room) { return true }
+  // The file of a module that gets another name has it by now, and documents have the old one.
+  return one.name.of == "" and names_file(text, folder, room.joined([own_folder, file_of(&w, one.was)]), &room)
+}
+
+// Puts the names that the module of the page [at] declares behind [to]: a document names the module by these.
+positional fn declared_of(w: &Refactors.Work, at: u32, to: &Lists.List([u8])) {
+  let node = page(&w, at).node
+  let tree = &w.tree(at)[0].tree
+  var item = Symbols.next_item(&tree, node, nowhere)
+  while item != nowhere bound nowhere {
+    let name = tree.titled(item)
+    if name != "" { w.names.now.table.room.push(&to, name) }
+    item = Symbols.next_item(&tree, node, item)
+  }
+}
+
+// Whether [text] names the module [module], which declares [declared]: calls it a module ([calls_module]), or has its
+// name with a dot behind it and a name that the module declares. The bare name settles nothing, since many modules are
+// called by words that prose uses (`Lists`, `Views`), and a single letter is in other modules' code too often.
+positional fn names_module(text: [u8], module: [u8], declared: [[u8]]) -> bool {
+  if calls_module(text, module) { return true }
+  var from: u64 = 0
+  while from < length(text) bound greatest(u32) {
+    let at = Texts.find_word(text = text, word = module, from = from) else { return false }
+    let after = at + length(module)
+    if (text[after..after + 1] else "") == "." {
+      var end = after + 1
+      while end < length(text) and Texts.is_name_byte(c = text[end]) bound greatest(u32) { end += 1 }
+      let name = text[after + 1..end] else ""
+      if any(for one in declared { one == name }) { return true }
+    }
+    from = at + 1
+  }
+  return false
+}
+
+// Whether [text] calls [module] a module in words: `module` in front of its name or behind it, with or without
+// backticks around the name.
+positional fn calls_module(text: [u8], module: [u8]) -> bool {
+  var from: u64 = 0
+  while from < length(text) bound greatest(u32) {
+    let at = Texts.find_word(text = text, word = module, from = from) else { return false }
+    let front = text[0..at]
+    let behind = text[at + length(module)..length(text)] else ""
+    if Texts.ends_with(text = front, end = "module ")
+        or Texts.ends_with(text = front, end = "module `")
+        or Texts.starts_with(text = behind, front = " module")
+        or Texts.starts_with(text = behind, front = "` module") {
+      return true
+    }
+    from = at + 1
+  }
+  return false
+}
+
+// Whether [text], of a document in [folder], writes the file [source]: by its name alone, or by a path that goes to it
+// from [folder] or that it ends with. So it takes a link of any form, such as `[words](target)` or `<target>`. A path
+// that goes to another file of the same name is not it.
+positional fn names_file(text: [u8], folder: [u8], source: [u8], room: &Supplies.Supply) -> bool {
+  let name = Paths.name_of(source)
+  var from: u64 = 0
+  while from < length(text) bound greatest(u32) {
+    let at = Texts.find_word(text = text, word = name, from = from) else { return false }
+    var start = at
+    while start > 0 and is_path_byte(text[start - 1]) bound greatest(u32) { start -= 1 }
+    let written = text[start..at + length(name)] else ""
+    if written == name or Texts.ends_with(text = source, end = room.joined(["/", written])) { return true }
+    let to: &[u8] = room.zeros(length(folder) + length(written) + 2)
+    if (Paths.whole(path = written, here = folder, to = &to) else "") == source { return true }
+    from = at + 1
+  }
+  return false
+}
+
+positional fn is_path_byte(c: u8) -> bool { return Texts.is_name_byte(c = c) or c == '/' or c == '.' or c == '-' }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 12]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  names_file("See [it](../src/i.puck).", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("[it]: ../src/i.puck#one", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("See <../src/i.puck>.", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("[it](<../src/i.puck>)", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("`i.puck` holds it.", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("It is in src/i.puck.", "/r/spec/", "/r/src/i.puck", &room)
+  not names_file("See [it](../src/j.puck).", "/r/spec/", "/r/src/i.puck", &room)
+  not names_file("See <../lib/i.puck>.", "/r/spec/", "/r/src/i.puck", &room)
+  not names_file("`hi.puck` and `x-i.puck`", "/r/spec/", "/r/src/i.puck", &room)
+  not names_file("`one(x)` and `I.one`", "/r/spec/", "/r/src/i.puck", &room)
+}
+
+example {
+  names_module("Call `I.one()` here.", "I", ["one"])
+  names_module("The module I holds it.", "I", ["one"])
+  not names_module("`I?` and `I.named` and `one(x)`", "I", ["one"])
+  not names_module("See I.named.", "I", ["one"])
+  names_module("The I module holds it.", "I", ["one"])
+  names_module("The module `I` and the `I` module.", "I", [])
+  not names_module("I hold `I` and Lists.", "I", ["one"])
 }

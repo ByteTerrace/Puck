@@ -30,8 +30,8 @@ export struct Short {
 /// ([ends_of]), or nothing stands for it.
 export enum Side { held far cut unfit }
 
-/// The ends of a range, as far as they fit. Whoever keeps a range keeps these beside it, since a proof asks them for each
-/// atom of each sum.
+/// The ends of a range, as far as they fit. Whoever keeps a range keeps these beside it, since a proof asks them for
+/// each atom of each sum.
 export struct Ends {
   low: i128 in -furthest..=furthest = 0
   high: i128 in -furthest..=furthest = 0
@@ -68,8 +68,8 @@ export positional fn term(atom: u32, times: i256) -> Term {
   return Term(atom = atom, times = short)
 }
 
-/// How great a sum is at most: [at], or nothing that anybody knows where it [is_open]. If it [is_cut] an end that was cut
-/// is in it ([ends_of]), so the sum may be greater, and is no less.
+/// How great a sum is at most: [at], or nothing that anybody knows where it [is_open]. If it [is_cut] an end that was
+/// cut is in it ([ends_of]), so the sum may be greater, and is no less.
 export struct Top { at: i128 = 0 is_open: bool = false is_cut: bool = false }
 
 /// What became of an atom that was added: it is there, the sum has too many atoms, or a factor does not fit.

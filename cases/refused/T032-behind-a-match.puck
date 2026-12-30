@@ -1,10 +1,10 @@
 // An `else` behind a `match` of which no arm can fail is one too many, however the arms say their values.
 module BehindAMatch
 fn alone(op: u32, a: u32) -> u32 {
-  return match op { 0 { a / 2 } else { a } } else 0  // says T032 suggestion "cannot be missing"
+  return match op { 0 { a / 2 } else { a } } else 0  // says T032 suggestion "This value is always present"
 }
 fn worked(op: u32, a: u32) -> u32 {
-  // says T032 suggestion "cannot be missing"
+  // says T032 suggestion "This value is always present"
   return match op {
     0 {
       let half = a / 2
@@ -14,7 +14,7 @@ fn worked(op: u32, a: u32) -> u32 {
   } else 0
 }
 fn bound_to(op: u32, a: u32) -> u32 {
-  // says T032 "cannot be missing"
+  // says T032 "This value is always present"
   let one = match op { 0 { 4 } else { match a { 0 { 1 } else { a } } } } else { return 0 }
   return one
 }

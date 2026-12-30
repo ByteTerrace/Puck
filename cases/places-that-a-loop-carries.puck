@@ -1,0 +1,187 @@
+/// A loop that reads a place in memory first thing and stores to it hands the number on from turn to turn, so no turn
+/// loads it. The stores stay, and what else reads the place, by an index or behind the loop, finds what was stored.
+// puckc check --passes
+module PlacesThatALoopCarries
+import Lists
+struct Sum { sum: u64 others: [u64; 4] }
+struct Queue { count: u32 items: [u32; 8] }
+
+fn summed(to: &Sum, all: [u64]) {
+  for x in all { wrap(to.sum += x) }
+}
+
+// The place is one of those that the turns read by their number, so a turn reads what the one before stored.
+fn folded(to: &[u64; 4], n: u32) {
+  for i in 0..n { to[0] = wrap(to[0] * 3 + to[i & 3]) }
+}
+
+// A turn writes by its number too, which may be the place: then nothing is handed on.
+fn spread(to: &[u64; 4], n: u32) {
+  for i in 0..n {
+    to[0] = wrap(to[0] + 1)
+    to[i & 3] = wrap(to[i & 3] + to[0])
+  }
+}
+
+// The store stands in a branch, and the loop ends where nothing is left.
+fn drained(q: &Queue, n: u32) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n {
+    if q.count == 0 { break }
+    q.count -= 1
+    sum = wrap(sum + (q.items[q.count] else 0))
+  }
+  return sum
+}
+
+// Two loops in each other carry one place, and the outer one reads between the turns of the inner.
+fn nested(to: &Sum, n: u32) -> u64 {
+  var seen: u64 = 0
+  for i in 0..n {
+    wrap(to.sum += 1)
+    for k in 0..i { to.sum = wrap(to.sum * 2 + k) }
+    seen = seen ^ to.sum
+  }
+  return seen
+}
+
+// The same sums with a number that no memory holds.
+fn folded_plainly(a: u64, b: u64, n: u32) -> u64 {
+  let rest = stack([0u64, b, 1, 2])
+  var first = a
+  for i in 0..n { first = wrap(first * 3 + (if i & 3 == 0 then first else rest[i & 3])) }
+  return first
+}
+
+example {
+  let s = stack(Sum)
+  summed(to = &s, all = stack([1u64, 2, 3]))
+  summed(to = &s, all = [])
+  s.sum == 6
+}
+
+example {
+  let a = stack([5u64, 7, 1, 2])
+  folded(to = &a, n = 2)
+  a[0] == folded_plainly(a = 5, b = 7, n = 2) and a[1] == 7
+}
+
+property(n: u32 in 0..40, a: u64, b: u64) {
+  let own = stack([a, b, 1u64, 2])
+  folded(to = &own, n = n)
+  own[0] == folded_plainly(a = a, b = b, n = n)
+}
+
+example {
+  let a = stack([1u64, 0, 0, 0])
+  spread(to = &a, n = 4)
+  // Turn 0 makes 2 of the first and then 4, since it is the place itself; the others take what it is by then.
+  a[0] == 7 and a[1] == 5 and a[2] == 6 and a[3] == 7
+}
+
+example {
+  let q = stack(Queue)
+  q.count = 3
+  q.items[0] = 10
+  q.items[1] = 20
+  q.items[2] = 30
+  drained(q = &q, n = 2) == 50 and q.count == 1 and drained(q = &q, n = 9) == 10 and q.count == 0
+}
+
+example {
+  let s = stack(Sum)
+  // 1; 2, then 4; 5, then 10 and 21.
+  nested(to = &s, n = 3) == 1 ^ 4 ^ 21 and s.sum == 21
+}
+
+// A list that a loop takes from while one is left: its count is stored in the way that takes one alone, and both ways
+// hand it on.
+fn taken(list: &Lists.List(u32), n: u32) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n { sum = wrap(sum + (list.pop() else 0)) }
+  return sum
+}
+
+// A loop within stores to the place that the loop around hands on, in some of its turns.
+fn stepped(to: &Sum, n: u32) -> u64 {
+  var seen: u64 = 0
+  for i in 0..n {
+    wrap(to.sum += 1)
+    for k in 0..4 { if (i + k) & 1 == 0 { to.sum = wrap(to.sum * 3 + k) } }
+    seen = wrap(seen * 31 + to.sum)
+  }
+  return seen
+}
+
+// The same without memory.
+fn stepped_plainly(n: u32) -> u64 {
+  var sum: u64 = 0
+  var seen: u64 = 0
+  for i in 0..n {
+    sum = wrap(sum + 1)
+    for k in 0..4 { if (i + k) & 1 == 0 { sum = wrap(sum * 3 + k) } }
+    seen = wrap(seen * 31 + sum)
+  }
+  return seen
+}
+
+property(have: u32 in 0..=12, n: u32 in 0..=20) {
+  let list = stack(Lists.List(memory = stack([u32; 12]), count = 0))
+  var all: u32 = 0
+  for i in 0..have { let _ = list.push(i * 5 + 1) }
+  // The last ones go first.
+  for i in 0..min(n, have) { all = wrap(all + (have - 1 - i) * 5 + 1) }
+  taken(list = &list, n = n) == all and list.count == have - min(n, have)
+}
+
+property(n: u32 in 0..=30) {
+  let s = stack(Sum)
+  stepped(to = &s, n = n) == stepped_plainly(n = n)
+}
+
+// A function that stays a call writes the place that the loop hands on: behind the call the place is read again.
+discrete fn grown(to: &Sum, with: [u64]) {
+  var extra: u64 = 0
+  for k in 0..length(with) {
+    let one = with[k]
+    if one & 1 == 0 {
+      extra = wrap(extra + one * 3)
+    } else if one & 2 == 0 {
+      extra = wrap((extra ^ one) + 7)
+    } else {
+      extra = wrap(extra * 5 + (one >> 3))
+    }
+    for j in 0..(k & 3) { extra = wrap(extra + j * one) }
+  }
+  to.sum = wrap(to.sum + extra)
+}
+
+fn called(to: &Sum, with: [u64], n: u32) -> u64 {
+  var seen: u64 = 0
+  for _ in 0..n {
+    seen = wrap(seen * 3 + to.sum)
+    grown(to = &to, with = with)
+    wrap(to.sum += 1)
+  }
+  return seen
+}
+
+// What `grown` adds each time, worked out apart.
+fn added(with: [u64]) -> u64 {
+  let s = stack(Sum)
+  grown(to = &s, with = with)
+  return s.sum
+}
+
+property(a: u64, b: u64, c: u64, n: u32 in 0..=12) {
+  let with = stack([a, b, c, a ^ b, 5u64])
+  let each = added(with = with)
+  let s = stack(Sum)
+  var sum: u64 = 0
+  var seen: u64 = 0
+  for _ in 0..n {
+    seen = wrap(seen * 3 + sum)
+    sum = wrap(sum + each + 1)
+  }
+  called(to = &s, with = with, n = n) == seen and s.sum == sum
+}

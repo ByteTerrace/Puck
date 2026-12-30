@@ -37,7 +37,7 @@ positional fn step(w: &Walk) -> bool {
   let count = head >> 16
   w.number = head & 0xFFFF
   w.operands = w.words[u64(w.at) + 1..u64(w.at) + count] else { return false }
-  sat(w.at += count)
+  w.at += count
   return true
 }
 
@@ -128,7 +128,7 @@ positional fn held(math: u32, a: Known, b: Known) -> Known {
 /// each id takes room from [from].
 export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Texts.Writer) -> bool {
   let ids = words[CardSpirv.bound_word] else 0
-  let facts = room([Fact; ids], &from) else {
+  let facts = alloc([Fact; ids], &from) else {
     say(&told, "FRM01 Out of memory checking the shader.")
     return false
   }
@@ -161,7 +161,7 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
         continue
       }
       let id = w.operands[at] else { break }
-      at = sat(at + 1)
+      at = (at + 1)
       if letter == 'l' { continue }
       if id == 0 or id >= ids {
         return breaks(&told, &w, "known instructions", "An ID is zero or exceeds the header limit.")

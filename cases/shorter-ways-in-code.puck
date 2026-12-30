@@ -1,0 +1,63 @@
+/// Short ways to write a few things: a distance against a radius without its root, the carry of a comparison that is
+/// counted, a shift count that is not cut, the greater of a number and its opposite, and a word loaded or stored with
+/// its bytes turned. `puckc ask ShorterWays.<function> --code` shows the instructions.
+// puckc check --passes
+// puckc ask ShorterWays.within --code prints "mulx "
+// puckc ask ShorterWays.within --code lacks "sqrtsd"
+// puckc ask ShorterWays.beyond --code prints "mulx "
+// puckc ask ShorterWays.beyond --code lacks "sqrtsd"
+// puckc ask ShorterWays.counted --code prints "adc "
+// puckc ask ShorterWays.counted_beyond --code prints "sbb "
+// puckc ask ShorterWays.taken --code prints "sbb "
+// puckc ask ShorterWays.shifted --code prints "shrx "
+// puckc ask ShorterWays.shifted --code lacks "and "
+// puckc ask ShorterWays.size --code prints "cmovs "
+// puckc ask ShorterWays.turned --code prints "movbe "
+// puckc ask ShorterWays.keep_turned --code prints "movbe "
+module ShorterWays
+
+fn within(x: fixed64, y: fixed64, r: fixed64) -> bool { return sqrt(x * x + y * y) < r }
+fn beyond(x: fixed64, y: fixed64, r: fixed64) -> bool { return r <= sqrt(x * x + y * y) }
+fn counted(a: u64, b: u64, n: u64) -> u64 { return wrap(n + u64(a < b)) }
+fn counted_beyond(a: u64, b: u64, n: u64) -> u64 { return wrap(n + u64(a >= b)) }
+fn taken(a: u64, b: u64, n: u64) -> u64 { return wrap(n - u64(a > b)) }
+fn over(a: u64, b: u64) -> u64 { return if a > b then 1 else 2 }
+fn shifted(x: u64, n: u32) -> u64 { return x >> (n & 63) }
+fn size(x: i64) -> i64 {
+  let opposite: i64 = wrap(0 - x)
+  return max(x, opposite)
+}
+fn turned(a: &[u32], k: u32 in 0..4) -> u32 { return if k < length(a) then bswap(a[k]) else 0 }
+fn keep_turned(a: &[u64], k: u32 in 0..4, x: u64) { if k < length(a) { a[k] = bswap(x) } }
+
+example {
+  within(x = 3, y = 4, r = 6)
+      and not within(x = 3, y = 4, r = 5)
+      and not within(x = 0, y = 0, r = 0)
+      and within(x = 0, y = 0, r = 1)
+      and not within(x = 0, y = 0, r = -3)
+      and beyond(x = 3, y = 4, r = 5)
+      and not beyond(x = 3, y = 4, r = 6)
+      and beyond(x = 0, y = 0, r = -3)
+}
+
+example {
+  counted(a = 1, b = 2, n = 7) == 8
+      and counted(a = 2, b = 2, n = 7) == 7
+      and counted_beyond(a = 2, b = 2, n = 7) == 8
+      and counted_beyond(a = 1, b = 2, n = 7) == 7
+      and taken(a = 3, b = 2, n = 7) == 6
+      and taken(a = 2, b = 2, n = 7) == 7
+      and over(a = 3, b = 2) == 1
+      and over(a = 2, b = 2) == 2
+      and shifted(x = 256, n = 68) == 16
+      and size(x = -5) == 5
+      and size(x = 5) == 5
+}
+
+example {
+  let a: &[u32] = stack([0x01020304, 0, 0, 0])
+  let b: &[u64] = stack([0, 0, 0, 0])
+  keep_turned(a = b, k = 1, x = 0x0102030405060708)
+  turned(a = a, k = 0) == 0x04030201 and b[0] == 0 and b[1] == 0x0807060504030201
+}

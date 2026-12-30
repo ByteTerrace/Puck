@@ -1,0 +1,88 @@
+// Beside `cases/left-by-a-block-that-runs.puck`: here the block may not run, may leave the member as it is, or the function
+// puts something there behind it.
+module LeftBehindByABlockThatRuns
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+
+fn may_run(a: &Arenas.Arena, p: bool, do: fn()) {
+  if p { do() }
+  a.reset(0)
+}
+fn may_not_clear(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  may_run(a = &a, p = p, do = () { d.taken = [] })
+  return d.taken[0] else 1  // says E019
+}
+
+fn returns_ahead(a: &Arenas.Arena, p: bool, do: fn()) {
+  if p {
+    a.reset(0)
+    return
+  }
+  do()
+}
+fn may_come_back_ahead(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  returns_ahead(a = &a, p = p, do = () { d.taken = [] })
+  return d.taken[0] else 1  // says E019
+}
+
+fn in_turns(a: &Arenas.Arena, n: u32, do: fn()) {
+  for _ in 0..n { do() }
+  a.reset(0)
+}
+fn may_have_no_turn(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  d.taken = some(a = &a)
+  in_turns(a = &a, n = n, do = () { d.taken = [] })
+  return d.taken[0] else 1  // says E019
+}
+
+fn runs(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn clears_in_one_way(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  runs(a = &a, do = () { if p { d.taken = [] } })
+  return d.taken[0] else 1  // says E019
+}
+fn sets_it_from_what_is_given_back(a: &Arenas.Arena, d: &Desk) -> u32 {
+  runs(a = &a, do = () { d.taken = some(a = &a) })
+  return d.taken[0] else 1  // says E019
+}
+
+// Of two blocks only one runs, and the other one is not known here.
+fn one_of(p: bool, first: fn(), second: fn()) { if p { first() } else { second() } }
+fn hands_one_on(a: &Arenas.Arena, p: bool, do: fn()) {
+  one_of(p = p, first = do, second = () { })
+  a.reset(0)
+}
+fn the_other_one_ran(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  hands_one_on(a = &a, p = p, do = () { d.taken = [] })
+  return d.taken[0] else 1  // says E019
+}
+
+// What the function puts there behind the block is there, whatever that left.
+fn renews(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  if p { d.taken = some(a = &a) }
+}
+fn renewed_and_given_back(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  renews(a = &a, d = &d, p = p, do = () { d.taken = [] })
+  a.reset(0)
+  return d.taken[0] else 1  // says E019
+}
+fn sets_twice(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  d.taken = some(a = &a)
+  do()
+  if p { d.taken = some(a = &a) }
+}
+fn set_twice_and_given_back(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  sets_twice(a = &a, d = &d, p = p, do = () { d.taken = [] })
+  a.reset(0)
+  return d.taken[0] else 1  // says E019
+}

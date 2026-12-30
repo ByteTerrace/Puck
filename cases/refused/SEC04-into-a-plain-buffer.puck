@@ -1,0 +1,18 @@
+// A buffer of the frame whose type holds no secret gets none: not by a store, and not in the public member of a struct
+// that has a secret one.
+module IntoPlain
+
+struct Two { key: secret u8 = 0 open_part: u8 = 0 }
+
+fn stored(k: secret u8) -> u8 {
+  let own = stack([u8; 4])
+  own[0] = k  // says SEC04
+  return own[1]
+}
+
+fn beside(k: secret u8) -> u8 {
+  let own = stack(Two)
+  own.key = k
+  own.open_part = k  // says SEC04
+  return own.open_part
+}

@@ -1,0 +1,1133 @@
+/// The terms of a pattern, their derivatives, and the machine that these make.
+///
+/// Nothing here knows of text. A letter is a number below [Store.letters], and a set of letters is a mask. So the same
+/// terms and the same machine serve any sequence whose values can be cut into a few letters.
+///
+/// A term stands for a language, a set of words. There are these: the empty language, the empty word alone, one letter
+/// of a set, two languages one behind the other, the union and the intersection of several, the complement of one, and
+/// a language repeated, with or without a greatest count. Every term is made by one of the functions here, which bring
+/// it into one form: unions and intersections are flat, in order and without doubles, the empty language is taken out,
+/// and two complements cancel. Each term is stored once, so two terms in one form are one number.
+///
+/// The derivative of a language by a letter is what may still follow once that letter has been read (Brzozowski, 1964).
+/// The derivative of a term is worked out from those of its parts, also for complement and intersection (Owens, Reppy
+/// and Turon, 2009). A state of the machine is a term, and reading a letter goes to its derivative. A word is in the
+/// language if the state behind it holds the empty word. Since the form of the terms takes the order and the doubles
+/// out of unions, only finitely many of them can be reached.
+module PatternTerms
+import Arenas
+import Memory
+
+/// How many states a machine can have at most. A table takes four bytes for each state and letter.
+export const most_states: u32 = 65536
+
+/// What a term is.
+export enum Kind: u32 {
+  never = 0    /// No word at all.
+  eps = 1      /// The empty word.
+  letters = 2  /// One letter of the mask of the term.
+  chain = 3    /// A word of [Term.a], which is no chain itself, and then one of [Term.b].
+  either = 4   /// A word of one of the parts.
+  both = 5     /// A word of all of the parts.
+  negated = 6  /// A word that [Term.a] does not have.
+  loop = 7     /// From [Term.b] to [Term.c] words of [Term.a].
+  more = 8     /// [Term.b] words of [Term.a] or more.
+}
+
+/// A term. For [Kind.either] and [Kind.both] its parts are [b] numbers from [a] on in the store. One that is made with
+/// nothing said is the term [nothing], of no word, which is also what a number past the terms of a store reads as.
+export struct Term {
+  kind: Kind = .never
+  a: u32 = 0
+  b: u32 = 0
+  c: u32 = 0
+  nullable: bool = false  /// Whether it holds the empty word.
+  state: u32? = none      /// The number of its state, once it has one.
+}
+
+/// What a store has run out of.
+export enum Full: u8 { no = 0 terms = 1 states = 2 }
+
+/// The term of no word, which is also the state from which nothing is accepted: state 0 of a [Store].
+export const nothing: u32 = 0
+/// The term of the empty word.
+export const empty_word: u32 = 1
+
+// How many words the mask of a term has, for up to 256 letters.
+const words: u32 = 4
+
+/// Terms and states, in room that is taken once. Nothing here grows: what does not fit is said in [full].
+export struct Store without == {
+  letters: u32 = 0      /// How many letters there are, from 1 to 256.
+  terms: &[Term] = []
+  count: u32 = 0
+  masks: &[u64] = []          // For each term four words: the letters that its words can have.
+  parts: &[u32] = []
+  part_count: u32 = 0
+  buckets: &[u32] = []        // Each term and one more, by its hash.
+  given: &[u32] = []          // The parts that a union or intersection is asked to make.
+  gathered: &[u32] = []       // The same, flat.
+  spine: &[u32] = []          // The elements of a chain while another is put behind it.
+  mask: [u64; words] = 0      // A mask while it is put together.
+  walk: &[u32] = []           // The terms whose derivative is under way,
+  next_part: &[u32] = []      // and how far each has looked at its parts.
+  made: &[u32] = []           // The derivative of a term, if [stamp] says the round.
+  stamp: &[u32] = []
+  round: u32 = 0
+  mirrored: &[u32] = []       // The reverse of a term and one more.
+  any_letter: u32 = 0         /// The term of one letter, whichever it is.
+  all_words: u32 = 0          /// The term of every word.
+  term_of: &[u32] = []        /// The term of each state.
+  next: &[u32] = []           /// For each state and letter the state behind it and one more, or 0 while it is not made.
+  states: u32 = 0       /// How many states there are, at most `length(term_of)`.
+  full: Full = .no      /// Set as soon as something does not fit. What was asked for then is not to be believed.
+}
+
+/// Takes room for [terms] terms and [states] states over [letters] letters from [from], and makes the first terms.
+/// Returns `false` if the source has none.
+export positional fn open(
+  s: &Store,
+  letters: u32 in 1..=256,
+  terms: u32 in 16..,
+  states: u32 in 2..=most_states,
+  from: &Memory.Source,
+) -> bool {
+  var slots: u32 = 16
+  while slots < sat(terms * 2) bound 28 { slots = sat(slots * 2) }
+  // Unions and intersections have four parts for each term between them; one that does not fit sets [Store.full].
+  let parts = sat(terms * 4)
+  let all = alloc([Term; terms], &from) else { return false }
+  let masks = alloc([u64; u64(terms) * words], &from) else { return false }
+  let part_room = alloc([u32; parts], &from) else { return false }
+  let buckets = alloc([u32; slots], &from) else { return false }
+  let given = alloc([u32; parts], &from) else { return false }
+  let gathered = alloc([u32; parts], &from) else { return false }
+  let spine = alloc([u32; terms], &from) else { return false }
+  let walk = alloc([u32; terms], &from) else { return false }
+  let next_part = alloc([u32; terms], &from) else { return false }
+  let made = alloc([u32; terms], &from) else { return false }
+  let stamp = alloc([u32; terms], &from) else { return false }
+  let mirrored = alloc([u32; terms], &from) else { return false }
+  let term_of = alloc([u32; states], &from) else { return false }
+  let next = alloc([u32; u64(states) * letters], &from) else { return false }
+  s.letters = letters
+  s.terms = all
+  s.count = 0
+  s.masks = masks
+  s.parts = part_room
+  s.part_count = 0
+  s.buckets = buckets
+  s.given = given
+  s.gathered = gathered
+  s.spine = spine
+  s.walk = walk
+  s.next_part = next_part
+  s.made = made
+  s.stamp = stamp
+  s.round = 0
+  s.mirrored = mirrored
+  s.term_of = term_of
+  s.next = next
+  s.states = 0
+  s.full = .no
+  let _ = intern(&s, .never, 0, 0, 0, 0)
+  let _ = intern(&s, .eps, 0, 0, 0, 0)
+  s.mask = 0
+  for letter in 0..letters { set_bit(&s.mask, letter) }
+  s.any_letter = letters_of(&s)
+  s.all_words = more(&s, s.any_letter, 0)
+  let _ = state_of(&s, nothing)
+  return s.full == .no
+}
+
+/// How much a store holds at one moment, for [cut_back].
+export struct Extent { terms: u32 parts: u32 states: u32 }
+
+/// Returns how much [s] holds now.
+export positional fn extent(s: &Store) -> Extent {
+  return Extent(terms = s.count, parts = s.part_count, states = s.states)
+}
+
+/// Takes out of [s] every term and state that was made since [extent] gave [to], and the steps that lead to those
+/// states, so that the room is free again. The terms and states of before stay as they are. [Store.full] is `.no` then.
+export positional fn cut_back(s: &Store, to: Extent) {
+  // A later term took a slot that was free, and linear probing moves no entry, so emptying those slots gives back the
+  // table of slots as it was.
+  let buckets = s.buckets
+  for i in 0..length(buckets) { if buckets[i] > to.terms { buckets[i] = 0 } }
+  for state in to.states..s.states bound greatest(u32) {
+    let t = s.term_of[state] else { break }
+    if t >= to.terms { continue }
+    let one = term(&s, t)
+    s.terms[t] = Term(kind = one.kind, a = one.a, b = one.b, c = one.c, nullable = one.nullable) else { break }
+  }
+  // A step is the state behind it and one more, so it leads to a later state where it is above `to.states`.
+  let next = s.next
+  let kept = u64(to.states) * s.letters
+  for i in 0..u64(s.states) * s.letters bound greatest(u32) {
+    let step = next[i] else { break }
+    if i >= kept or step > to.states { next[i] = 0 else { break } }
+  }
+  let mirrored = s.mirrored
+  for t in 0..s.count bound greatest(u32) {
+    let reverse = mirrored[t] else { break }
+    if t >= to.terms or reverse > to.terms { mirrored[t] = 0 else { break } }
+  }
+  s.count = to.terms
+  s.part_count = to.parts
+  s.states = to.states
+  s.full = .no
+}
+
+/// Returns the term [t].
+export positional fn term(s: &Store, t: u32) -> Term { return s.terms[t] else Term() }
+
+/// Returns whether the term [t] holds the empty word.
+export positional fn is_nullable(s: &Store, t: u32) -> bool { return term(&s, t).nullable }
+
+// ---- Masks
+
+positional fn set_bit(mask: &[u64], letter: u32) {
+  let w = letter / 64
+  mask[w] = mask[w] | (1u64 << (letter % 64)) else { return }
+}
+
+// The word [w] of the mask of the term [t].
+positional fn word(s: &Store, t: u32, w: u32) -> u64 { return s.masks[u64(t) * words + w] else 0 }
+
+positional fn has_letter(s: &Store, t: u32, letter: u32) -> bool {
+  return (word(&s, t, letter / 64) >> (letter % 64)) & 1 != 0
+}
+
+// Returns whether all letters of the words of [a] are among those of [b].
+positional fn letters_within(s: &Store, a: u32, b: u32) -> bool {
+  return all(for w in 0..words { word(&s, a, w) & ~word(&s, b, w) == 0 })
+}
+
+// ---- Making terms
+
+// Reads and stores where the caller knows more of the index than it has to.
+positional fn number_at(from: [u32], at: u64) -> u32? { return from[at] else none }
+
+positional fn put_term(to: &[Term], at: u64, value: Term) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+positional fn put_number(to: &[u32], at: u64, value: u32) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// The term of [kind] with these members. For a union or intersection the parts stand at the end of [Store.parts] as far
+// as [count] goes, and for letters the mask stands in [Store.mask].
+positional fn intern(s: &Store, kind: Kind, a: u32, b: u32, c: u32, count: u32) -> u32 {
+  let is_list = kind == .either or kind == .both
+  let at = s.part_count
+  var h = hash(u64(u32(kind)), 0u64)
+  if is_list {
+    for i in 0..count { h = hash(u64(s.parts[sat(at + i)] else 0), h) }
+  } else if kind == .letters {
+    for w in 0..words { h = hash(s.mask[w], h) }
+  } else {
+    h = hash(u64(a) | (u64(b) << 32), h)
+    h = hash(u64(c), h)
+  }
+  let slots = length(s.buckets)
+  if slots == 0 { return nothing }
+  // Only the high half of a hash is mixed, so the slot comes from that.
+  var slot = (h >> (bits(u64) / 2)) % slots
+  // There are twice as many slots as terms, so a free one ends each probe.
+  while true bound greatest(u32) {
+    let entry = number_at(s.buckets, slot) else { return nothing }
+    if entry == 0 { break }
+    let t = entry - 1
+    let have = term(&s, t)
+    let is_same = have.kind == kind and (if is_list then have.b == count and all(for i in 0..count {
+                  (s.parts[sat(have.a + i)] else 0) == (s.parts[sat(at + i)] else 1)
+                }) else if kind == .letters then all(for w in 0..words { word(&s, t, w) == s.mask[w] }) else have.a == a and have.b == b and have.c == c)
+    if is_same { return t }
+    slot = (slot + 1) % slots
+  }
+  let number = s.count
+  if number >= length(s.terms) {
+    s.full = .terms
+    return nothing
+  }
+  var nullable = false
+  var first = a
+  var second = b
+  if kind == .eps or (kind == .more and b == 0) or (kind == .loop and b == 0) {
+    nullable = true
+  } else if kind == .chain {
+    nullable = is_nullable(&s, a) and is_nullable(&s, b)
+  } else if kind == .negated {
+    nullable = not is_nullable(&s, a)
+  } else if is_list {
+    first = at
+    second = count
+    nullable = if kind == .either then any(for i in 0..count { is_nullable(&s, s.parts[sat(at + i)] else 0) })
+        else all(for i in 0..count { is_nullable(&s, s.parts[sat(at + i)] else 0) })
+    s.part_count = sat(at + count)
+  }
+  // The letters that its words can have.
+  for w in 0..words {
+    var mine: u64 = 0
+    if kind == .letters {
+      mine = s.mask[w]
+    } else if kind == .chain {
+      mine = word(&s, a, w) | word(&s, b, w)
+    } else if kind == .loop or kind == .more {
+      mine = word(&s, a, w)
+    } else if kind == .negated {
+      mine = word(&s, s.all_words, w)
+    } else if kind == .either {
+      for i in 0..count { mine = mine | word(&s, s.parts[sat(at + i)] else 0, w) }
+    } else if kind == .both {
+      mine = greatest(u64)
+      for i in 0..count { mine = mine & word(&s, s.parts[sat(at + i)] else 0, w) }
+    }
+    s.masks[u64(number) * words + w] = mine else { return nothing }
+  }
+  if not put_term(s.terms, number, Term(kind = kind, a = first, b = second, c = c, nullable = nullable)) {
+    return nothing
+  }
+  if not put_number(s.buckets, slot, (number + 1)) { return nothing }
+  s.count = (number + 1)
+  return number
+}
+
+/// Returns the term of one letter of the mask that stands in [Store.mask], which [mask_of] fills.
+export positional fn letters_of(s: &Store) -> u32 {
+  if all(for w in 0..words { s.mask[w] == 0 }) { return nothing }
+  return intern(&s, .letters, 0, 0, 0, 0)
+}
+
+/// Sets [Store.mask] to the four words of [from] that begin at [at].
+export positional fn mask_of(s: &Store, from: [u64], at: u64) {
+  for w in 0..words { s.mask[w] = from[sat(at + w)] else 0 }
+}
+
+/// Returns the term of a word of [head] and then one of [tail].
+export positional fn chain(s: &Store, head: u32, tail: u32) -> u32 {
+  if head == nothing or tail == nothing { return nothing }
+  if head == empty_word { return tail }
+  if tail == empty_word { return head }
+  // The elements of the head go in front one by one, the last one first.
+  var count: u32 = 0
+  var at = head
+  while term(&s, at).kind == .chain bound greatest(u32) {
+    let one = term(&s, at)
+    s.spine[count] = one.a else {
+      s.full = .terms
+      return nothing
+    }
+    count += 1
+    at = one.b
+  }
+  var result = join(&s, at, tail)
+  while count > 0 bound greatest(u32) {
+    count -= 1
+    result = join(&s, s.spine[count] else nothing, result)
+  }
+  return result
+}
+
+// Puts [head], which is no chain, in front of [tail].
+positional fn join(s: &Store, head: u32, tail: u32) -> u32 {
+  if head == nothing or tail == nothing { return nothing }
+  if head == empty_word { return tail }
+  if tail == empty_word { return head }
+  var first = head
+  var rest = tail
+  // `x{a,b}x{c,d}` is `x{a+c,b+d}`, and `x` alone counts as `x{1}`. Two of those alone stay as they are.
+  while rest != empty_word bound greatest(u32) {
+    let link = term(&s, rest)
+    let front = if link.kind == .chain then link.a else rest
+    let x = times_of(&s, first)
+    let y = times_of(&s, front)
+    if x.body != y.body or (x.body == first and y.body == front) { break }
+    var high: u32? = none
+    if let mine = x.high { if let theirs = y.high { high = sat(mine + theirs) } }
+    first = repeated(&s, x.body, sat(x.low + y.low), high)
+    rest = if link.kind == .chain then link.b else empty_word
+  }
+  if first == nothing { return nothing }
+  if rest == empty_word { return first }
+  // `x*y` is `x*` where `y` holds the empty word and has no other letters than `x`, also with more behind `y`.
+  if is_letter_star(&s, first) {
+    while term(&s, rest).kind == .chain bound greatest(u32) {
+      let link = term(&s, rest)
+      if not is_within(&s, link.a, first) { break }
+      rest = link.b
+    }
+    if is_within(&s, rest, first) { return first }
+  }
+  // And `y x*` is `x*` for such a `y`.
+  let behind = term(&s, rest)
+  let lead = if behind.kind == .chain then behind.a else rest
+  if is_letter_star(&s, lead) and is_within(&s, first, lead) { return rest }
+  // Where each part begins with every word, more letters in front add nothing, and the same at the end.
+  if first == s.all_words and is_open_at(&s, rest, false) { return rest }
+  if rest == s.all_words and is_open_at(&s, first, true) { return first }
+  return intern(&s, .chain, first, rest, 0, 0)
+}
+
+// Whether [t] holds the empty word and has no other letters than [star].
+positional fn is_within(s: &Store, t: u32, star: u32) -> bool {
+  return is_nullable(&s, t) and letters_within(&s, t, star)
+}
+
+// Whether the term [t] begins with every word, or with [at_end] ends with it.
+positional fn has_all_at(s: &Store, t: u32, at_end: bool) -> bool {
+  var at = t
+  while term(&s, at).kind == .chain bound greatest(u32) {
+    let link = term(&s, at)
+    if not at_end { return link.a == s.all_words }
+    at = link.b
+  }
+  return at == s.all_words
+}
+
+// Whether [t] is a union or intersection of which [has_all_at] holds for each part.
+positional fn is_open_at(s: &Store, t: u32, at_end: bool) -> bool {
+  let one = term(&s, t)
+  if one.kind != .either and one.kind != .both { return false }
+  return all(for k in 0..one.b { has_all_at(&s, s.parts[sat(one.a + k)] else nothing, at_end) })
+}
+
+/// Returns the term of [low] words of [body] or more.
+export positional fn more(s: &Store, body: u32, low: u32) -> u32 {
+  if body == nothing { return if low == 0 then empty_word else nothing }
+  if body == empty_word { return empty_word }
+  let inner = term(&s, body)
+  // Of a body that holds the empty word, any count can be made up with it.
+  let least = if inner.nullable then 0u32 else low
+  if least == 0 {
+    if inner.kind == .more and inner.b == 0 { return body }
+    // The body of a `?` that [loop_of] made holds no empty word and is no repetition without a least count, so
+    // nothing is left to take out of it.
+    if inner.kind == .loop and inner.b == 0 and inner.c == 1 { return intern(&s, .more, inner.a, 0, 0, 0) }
+  }
+  return intern(&s, .more, body, least, 0, 0)
+}
+
+/// Returns the term of [low] to [high] words of [body].
+export positional fn loop_of(s: &Store, body: u32, low: u32, high: u32) -> u32 {
+  if high == 0 { return empty_word }
+  if body == nothing { return if low == 0 then empty_word else nothing }
+  if body == empty_word { return empty_word }
+  let inner = term(&s, body)
+  let least = if inner.nullable then 0u32 else low
+  // Once or not at all is once, where the body is one word at least or holds the empty word already.
+  if high == 1 and (low == 1 or inner.nullable) { return body }
+  if inner.kind == .more and inner.b == 0 { return body }
+  return intern(&s, .loop, body, least, high, 0)
+}
+
+/// Returns the term of the words that [body] does not have.
+export positional fn negated(s: &Store, body: u32) -> u32 {
+  if body == nothing { return s.all_words }
+  if body == s.all_words { return nothing }
+  if body == empty_word { return more(&s, s.any_letter, 1) }
+  let inner = term(&s, body)
+  if inner.kind == .negated { return inner.a }
+  return intern(&s, .negated, body, 0, 0, 0)
+}
+
+/// Returns the union of [a] and [b].
+export positional fn either_of(s: &Store, a: u32, b: u32) -> u32 {
+  if a == b or b == nothing { return a }
+  if a == nothing { return b }
+  s.given[0] = a else { return nothing }
+  s.given[1] = b else { return nothing }
+  return either(&s, 2)
+}
+
+/// Returns the intersection of [a] and [b].
+export positional fn both_of(s: &Store, a: u32, b: u32) -> u32 {
+  if a == b { return a }
+  s.given[0] = a else { return nothing }
+  s.given[1] = b else { return nothing }
+  return both(&s, 2)
+}
+
+/// Puts [t] at place [at] of the parts that [either] or [both] make a term of.
+export positional fn give(s: &Store, at: u32, t: u32) {
+  s.given[at] = t else {
+    s.full = .terms
+    return
+  }
+}
+
+// Adds [t] to the flat parts, of which there are [count], and returns how many there are then.
+positional fn gather(s: &Store, count: u32, t: u32) -> u32 {
+  s.gathered[count] = t else {
+    s.full = .terms
+    return count
+  }
+  return (count + 1)
+}
+
+// Puts the first [count] of the flat parts in order and drops the doubles. Returns how many are left.
+positional fn order(s: &Store, count: u32) -> u32 {
+  // Mostly they come in order already, as the parts of another term do.
+  for i in 1..count {
+    let one = s.gathered[i] else { break }
+    var at = i
+    while at > 0 bound greatest(u32) {
+      let before = s.gathered[at - 1] else { break }
+      if before <= one { break }
+      if not put_number(s.gathered, at, before) { break }
+      at -= 1
+    }
+    if not put_number(s.gathered, at, one) { break }
+  }
+  var kept: u32 = 0
+  for i in 0..count {
+    let one = s.gathered[i] else { break }
+    if kept > 0 and s.gathered[kept - 1] == one { continue }
+    if not put_number(s.gathered, kept, one) { break }
+    kept += 1
+  }
+  return kept
+}
+
+// Whether [t] is among the first [count] of the flat parts, which are in order.
+positional fn is_gathered(s: &Store, count: u32, t: u32) -> bool {
+  var low: u32 = 0
+  var high = count
+  while low < high bound 33 {
+    let middle = low + (high - low) / 2
+    let one = s.gathered[middle] else { return false }
+    if one == t { return true }
+    if one < t { low = (middle + 1) } else { high = middle }
+  }
+  return false
+}
+
+// Whether the flat parts hold some term and its complement.
+positional fn holds_opposites(s: &Store, count: u32) -> bool {
+  return any(for i in 0..count {
+    let one = term(&s, s.gathered[i] else 0)
+    one.kind == .negated and is_gathered(&s, count, one.a)
+  })
+}
+
+// Takes the part at [at] out of the flat parts and keeps the order. Returns how many are left.
+positional fn drop_part(s: &Store, count: u32, at: u32) -> u32 {
+  if count == 0 { return 0 }
+  for i in at..count - 1 {
+    let behind = s.gathered[sat(i + 1)] else nothing
+    s.gathered[i] = behind else { break }
+  }
+  return count - 1
+}
+
+// A union or intersection of the first [count] of the flat parts, which are two or more.
+positional fn list(s: &Store, kind: Kind, count: u32) -> u32 {
+  let at = s.part_count
+  for i in 0..count {
+    let part = s.gathered[i] else nothing
+    s.parts[sat(at + i)] = part else {
+      s.full = .terms
+      return nothing
+    }
+  }
+  return intern(&s, kind, 0, 0, 0, count)
+}
+
+// Whether [t] is `x*` for a set of letters `x`, which holds every word over those letters.
+positional fn is_letter_star(s: &Store, t: u32) -> bool {
+  let one = term(&s, t)
+  return one.kind == .more and one.b == 0 and term(&s, one.a).kind == .letters
+}
+
+// From [low] to [high] words of [body], or [low] or more where there is no greatest count.
+struct Times { body: u32 low: u32 high: u32? }
+
+// The term [t] as so many words of a body: a repetition by its counts, and all else as itself, once.
+positional fn times_of(s: &Store, t: u32) -> Times {
+  let one = term(&s, t)
+  if one.kind == .loop { return Times(body = one.a, low = one.b, high = one.c) }
+  if one.kind == .more { return Times(body = one.a, low = one.b, high = none) }
+  return Times(body = t, low = 1, high = 1)
+}
+
+positional fn repeated(s: &Store, body: u32, low: u32, high: u32?) -> u32 {
+  if let most = high { return loop_of(&s, body, low, most) }
+  return more(&s, body, low)
+}
+
+// A part of a union seen as so many words of a body, and then a tail.
+struct Counted { body: u32 low: u32 high: u32? tail: u32 }
+
+positional fn counted(s: &Store, t: u32) -> Counted? {
+  let one = term(&s, t)
+  let head = if one.kind == .chain then one.a else t
+  let tail = if one.kind == .chain then one.b else empty_word
+  let kind = term(&s, head).kind
+  if kind != .loop and kind != .more { return none }
+  let times = times_of(&s, head)
+  return Counted(body = times.body, low = times.low, high = times.high, tail = tail)
+}
+
+// The part [t] as counts of the body of [like] in front of its tail, if it is that: the tail alone counts none of them,
+// and [once], which is one body and the tail, counts one.
+positional fn counted_as(s: &Store, t: u32, like: Counted, once: u32) -> Counted? {
+  if t == like.tail { return Counted(body = like.body, low = 0, high = 0, tail = like.tail) }
+  if t == once { return Counted(body = like.body, low = 1, high = 1, tail = like.tail) }
+  let other = counted(&s, t) else { return none }
+  if other.body != like.body or other.tail != like.tail { return none }
+  return other
+}
+
+// Whether counts from [low] on begin no further than one behind [high].
+positional fn reaches(low: u32, high: u32?) -> bool {
+  if let most = high { return low <= sat(most + 1) }
+  return true
+}
+
+// Whether every word of the intersection [t] is one of [other] by their forms: [other] is one of its parts, or an
+// intersection of some of them.
+positional fn narrows(s: &Store, t: u32, other: u32) -> bool {
+  let one = term(&s, t)
+  if one.kind != .both { return false }
+  if has_part(&s, one, other) { return true }
+  let two = term(&s, other)
+  return two.kind == .both and two.b < one.b and all(for k in 0..two.b {
+        has_part(&s, one, s.parts[sat(two.a + k)] else nothing)
+      })
+}
+
+// Whether [t] is a part of the union or intersection [of].
+positional fn has_part(s: &Store, of: Term, t: u32) -> bool {
+  return any(for k in 0..of.b { (s.parts[sat(of.a + k)] else nothing) == t })
+}
+
+// `x{a,b}y | x{c,d}y` is `x{min,max}y` where the counts touch, and `y` and `xy` count none and one of `x`. Without this
+// each place where a counted part can have begun would be a part of its own, and the states as many as the sets of them.
+positional fn merge_counts(s: &Store, count: u32) -> u32 {
+  var kept = count
+  var i: u32 = 0
+  while i < kept bound greatest(u32) {
+    if let one = counted(&s, s.gathered[i] else nothing) {
+      let once = chain(&s, one.body, one.tail)
+      var low = one.low
+      var high: u32? = one.high
+      var is_merged = false
+      var k: u32 = 0
+      while k < kept bound greatest(u32) {
+        if k != i {
+          if let other = counted_as(&s, s.gathered[k] else nothing, one, once) {
+            if reaches(other.low, high) and reaches(low, other.high) {
+              low = min(low, other.low)
+              var most: u32? = none
+              if let mine = high { if let theirs = other.high { most = max(mine, theirs) } }
+              high = most
+              is_merged = true
+              kept = drop_part(&s, kept, k)
+              if k < i { i = (i - 1) }
+              // The wider counts can touch a part that was passed.
+              k = 0
+              continue
+            }
+          }
+        }
+        k = (k + 1)
+      }
+      if is_merged {
+        let joined = chain(&s, repeated(&s, one.body, low, high), one.tail)
+        if not put_number(s.gathered, i, joined) { break }
+      }
+    }
+    i = (i + 1)
+  }
+  return order(&s, kept)
+}
+
+// Drops each intersection among the first [count] of the flat parts that another part has all the words of. Returns how
+// many are left.
+positional fn absorb(s: &Store, count: u32) -> u32 {
+  var kept = count
+  var i: u32 = 0
+  while i < kept bound greatest(u32) {
+    let part = s.gathered[i] else nothing
+    if any(for k in 0..kept {
+      let other = s.gathered[k] else nothing
+      other != part and narrows(&s, part, other)
+    }) {
+      kept = drop_part(&s, kept, i)
+    } else {
+      i = (i + 1)
+    }
+  }
+  return kept
+}
+
+/// Returns the union of the first [count] parts that [give] has put down.
+export positional fn either(s: &Store, count: u32) -> u32 {
+  var found: u32 = 0
+  var has_letters = false
+  let letters = stack([u64; words])
+  for i in 0..count {
+    let t = s.given[i] else { break }
+    let one = term(&s, t)
+    if t == nothing { continue }
+    if t == s.all_words { return t }
+    if one.kind == .letters {
+      has_letters = true
+      for w in 0..words { letters[w] = letters[w] | word(&s, t, w) }
+    } else if one.kind == .either {
+      for k in 0..one.b {
+        let part = s.parts[sat(one.a + k)] else nothing
+        if term(&s, part).kind == .letters {
+          has_letters = true
+          for w in 0..words { letters[w] = letters[w] | word(&s, part, w) }
+        } else {
+          found = gather(&s, found, part)
+        }
+      }
+    } else {
+      found = gather(&s, found, t)
+    }
+  }
+  if has_letters {
+    mask_of(&s, letters, 0)
+    found = gather(&s, found, letters_of(&s))
+  }
+  found = order(&s, found)
+  if holds_opposites(&s, found) { return s.all_words }
+  found = merge_counts(&s, found)
+  // The empty word adds nothing beside a part that holds it.
+  if is_gathered(&s, found, empty_word) and any(for i in 0..found {
+        let t = s.gathered[i] else nothing
+        t != empty_word and is_nullable(&s, t)
+      }) {
+    for i in 0..found {
+      if (s.gathered[i] else nothing) == empty_word {
+        found = drop_part(&s, found, i)
+        break
+      }
+    }
+  }
+  // What has no other letters than those of `x*` beside it adds nothing to it.
+  var i: u32 = 0
+  while i < found bound greatest(u32) {
+    let star = s.gathered[i] else nothing
+    if is_letter_star(&s, star) {
+      var k: u32 = 0
+      while k < found bound greatest(u32) {
+        let other = s.gathered[k] else nothing
+        if other != star and letters_within(&s, other, star) {
+          found = drop_part(&s, found, k)
+          if k < i { i = (i - 1) }
+        } else {
+          k = (k + 1)
+        }
+      }
+    }
+    i = (i + 1)
+  }
+  found = absorb(&s, found)
+  if found == 0 { return nothing }
+  if found == 1 { return s.gathered[0] else nothing }
+  return list(&s, .either, found)
+}
+
+/// Returns the intersection of the first [count] parts that [give] has put down.
+export positional fn both(s: &Store, count: u32) -> u32 {
+  var found: u32 = 0
+  var has_letters = false
+  let letters = stack([u64; words])
+  for w in 0..words { letters[w] = greatest(u64) }
+  for i in 0..count {
+    let t = s.given[i] else { break }
+    let one = term(&s, t)
+    if t == nothing { return nothing }
+    if t == s.all_words { continue }
+    if one.kind == .letters {
+      has_letters = true
+      for w in 0..words { letters[w] = letters[w] & word(&s, t, w) }
+    } else if one.kind == .both {
+      for k in 0..one.b {
+        let part = s.parts[sat(one.a + k)] else nothing
+        if term(&s, part).kind == .letters {
+          has_letters = true
+          for w in 0..words { letters[w] = letters[w] & word(&s, part, w) }
+        } else {
+          found = gather(&s, found, part)
+        }
+      }
+    } else {
+      found = gather(&s, found, t)
+    }
+  }
+  if has_letters {
+    mask_of(&s, letters, 0)
+    let joined = letters_of(&s)
+    if joined == nothing { return nothing }
+    found = gather(&s, found, joined)
+  }
+  found = order(&s, found)
+  if holds_opposites(&s, found) { return nothing }
+  // With the empty word only that word can be left.
+  if is_gathered(&s, found, empty_word) {
+    return if all(for i in 0..found { is_nullable(&s, s.gathered[i] else nothing) }) then empty_word else nothing
+  }
+  // `x*` takes nothing from a part that has no other letters than `x`.
+  var i: u32 = 0
+  while i < found and found > 1 bound greatest(u32) {
+    let star = s.gathered[i] else nothing
+    if is_letter_star(&s, star) and any(for k in 0..found {
+          let other = s.gathered[k] else nothing
+          other != star and letters_within(&s, other, star)
+        }) {
+      found = drop_part(&s, found, i)
+    } else {
+      i = (i + 1)
+    }
+  }
+  if found == 0 { return s.all_words }
+  if found == 1 { return s.gathered[0] else nothing }
+  return list(&s, .both, found)
+}
+
+// ---- Derivatives
+
+// The child of `t` that has to be done next, from place `from` on, and the place behind it. A chain asks for its tail
+// only behind a head that holds the empty word.
+struct Child { term: u32 next: u32 }
+
+positional fn child_of(s: &Store, t: u32, from: u32) -> Child? {
+  let one = term(&s, t)
+  if one.kind == .either or one.kind == .both {
+    if from >= one.b { return none }
+    return Child(term = s.parts[sat(one.a + from)] else nothing, next = (from + 1))
+  }
+  if one.kind == .chain {
+    if from == 0 { return Child(term = one.a, next = 1) }
+    if from == 1 and is_nullable(&s, one.a) { return Child(term = one.b, next = 2) }
+    return none
+  }
+  if from == 0 and (one.kind == .negated or one.kind == .loop or one.kind == .more) {
+    return Child(term = one.a, next = 1)
+  }
+  return none
+}
+
+// The derivative of [t], whose children have theirs in this round.
+positional fn derived(s: &Store, t: u32, letter: u32) -> u32 {
+  let one = term(&s, t)
+  if not has_letter(&s, t, letter) { return nothing }
+  match one.kind {
+    never, eps { return nothing }
+    letters { return empty_word }
+    chain {
+      let left = chain(&s, s.made[one.a] else nothing, one.b)
+      if not is_nullable(&s, one.a) { return left }
+      return either_of(&s, left, s.made[one.b] else nothing)
+    }
+    either, both {
+      for i in 0..one.b {
+        let part = s.parts[sat(one.a + i)] else nothing
+        give(&s, i, s.made[part] else nothing)
+      }
+      return if one.kind == .either then either(&s, one.b) else both(&s, one.b)
+    }
+    negated { return negated(&s, s.made[one.a] else nothing) }
+    loop {
+      let rest = loop_of(&s, one.a, sat(one.b - 1), sat(one.c - 1))
+      return chain(&s, s.made[one.a] else nothing, rest)
+    }
+    more {
+      let rest = more(&s, one.a, sat(one.b - 1))
+      return chain(&s, s.made[one.a] else nothing, rest)
+    }
+  }
+}
+
+/// Returns the derivative of the term [t] by [letter].
+export positional fn derivative(s: &Store, t: u32, letter: u32) -> u32 {
+  // A stamp of an old round must not pass for one of this round.
+  if s.round == greatest(u32) {
+    // Through a view of its own, so that its length stays the same from turn to turn.
+    let stamps = s.stamp
+    for i in 0..length(stamps) { stamps[i] = 0 }
+    s.round = 0
+  }
+  s.round = (s.round + 1)
+  let round = s.round
+  var depth: u32 = 1
+  s.walk[0] = t else { return nothing }
+  s.next_part[0] = 0 else { return nothing }
+  // Each turn goes one child further or finishes a term, and a child has a lower number than its parent.
+  while depth > 0 and s.full == .no bound greatest(u32) {
+    let at = depth - 1
+    let u = s.walk[at] else { return nothing }
+    if (s.stamp[u] else 0) == round {
+      depth = at
+      continue
+    }
+    // Where no word of the term has the letter, the parts need not be looked at.
+    if has_letter(&s, u, letter) {
+      if let child = child_of(&s, u, s.next_part[at] else 0) {
+        s.next_part[at] = child.next else { return nothing }
+        if (s.stamp[child.term] else 0) != round {
+          s.walk[depth] = child.term else {
+            s.full = .terms
+            return nothing
+          }
+          s.next_part[depth] = 0 else { return nothing }
+          depth = (depth + 1)
+        }
+        continue
+      }
+    }
+    let result = derived(&s, u, letter)
+    s.made[u] = result else { return nothing }
+    s.stamp[u] = round else { return nothing }
+    depth = at
+  }
+  return s.made[t] else nothing
+}
+
+// ---- Reversal
+
+/// Returns the term of the words of [t] read from their end.
+export positional fn reversed(s: &Store, t: u32) -> u32 {
+  var depth: u32 = 1
+  s.walk[0] = t else { return nothing }
+  while depth > 0 and s.full == .no bound greatest(u32) {
+    let at = depth - 1
+    let u = s.walk[at] else { return nothing }
+    if (s.mirrored[u] else 0) != 0 {
+      depth = at
+      continue
+    }
+    let waiting = unmirrored_child(&s, u)
+    if waiting != nothing {
+      s.walk[depth] = waiting else {
+        s.full = .terms
+        return nothing
+      }
+      depth = (depth + 1)
+      continue
+    }
+    let result = mirror(&s, u)
+    if s.full != .no { return nothing }
+    s.mirrored[u] = sat(result + 1) else { return nothing }
+    depth = at
+  }
+  return mirror_of(&s, t)
+}
+
+// The reverse of [t], which has been worked out.
+positional fn mirror_of(s: &Store, t: u32) -> u32 { return sat((s.mirrored[t] else 0) - 1) }
+
+// A child of [t] whose reverse is still to be worked out, or `nothing`, which is its own reverse.
+positional fn unmirrored_child(s: &Store, t: u32) -> u32 {
+  if t <= empty_word { return nothing }
+  let one = term(&s, t)
+  if one.kind == .either or one.kind == .both {
+    for i in 0..one.b {
+      let part = s.parts[sat(one.a + i)] else nothing
+      if part != nothing and (s.mirrored[part] else 1) == 0 { return part }
+    }
+    return nothing
+  }
+  if one.kind == .chain {
+    // Its elements, and not the chains in it, so that a long one is gone through once.
+    var at = t
+    while term(&s, at).kind == .chain bound greatest(u32) {
+      let link = term(&s, at)
+      if (s.mirrored[link.a] else 1) == 0 { return link.a }
+      at = link.b
+    }
+    return if at != empty_word and (s.mirrored[at] else 1) == 0 then at else nothing
+  }
+  if one.kind == .letters { return nothing }
+  return if one.a != nothing and (s.mirrored[one.a] else 1) == 0 then one.a else nothing
+}
+
+// The reverse of [t], whose children have theirs.
+positional fn mirror(s: &Store, t: u32) -> u32 {
+  let one = term(&s, t)
+  match one.kind {
+    never, eps, letters { return t }
+    chain {
+      var result = empty_word
+      var at = t
+      while term(&s, at).kind == .chain bound greatest(u32) {
+        let link = term(&s, at)
+        result = chain(&s, mirror_of(&s, link.a), result)
+        at = link.b
+      }
+      return chain(&s, mirror_of(&s, at), result)
+    }
+    either, both {
+      for i in 0..one.b {
+        let part = s.parts[sat(one.a + i)] else nothing
+        give(&s, i, if part == empty_word then empty_word else mirror_of(&s, part))
+      }
+      return if one.kind == .either then either(&s, one.b) else both(&s, one.b)
+    }
+    negated { return negated(&s, inner_mirror(&s, one.a)) }
+    loop { return loop_of(&s, inner_mirror(&s, one.a), one.b, one.c) }
+    more { return more(&s, inner_mirror(&s, one.a), one.b) }
+  }
+}
+
+// The reverse of a child, of which the two first terms are their own.
+positional fn inner_mirror(s: &Store, t: u32) -> u32 { return if t <= empty_word then t else mirror_of(&s, t) }
+
+// ---- States
+
+/// Returns the state of the term [t], and makes one if it has none. Returns `none` if no more states fit.
+export positional fn state_of(s: &Store, t: u32) -> u32? {
+  let one = term(&s, t)
+  if one.state != none { return one.state }
+  let number = s.states
+  s.term_of[number] = t else {
+    s.full = .states
+    return none
+  }
+  s.terms[t] = Term(kind = one.kind, a = one.a, b = one.b, c = one.c, nullable = one.nullable, state = number) else {
+    return none
+  }
+  s.states = (number + 1)
+  return number
+}
+
+/// Returns whether the words that lead to the state [state] are accepted.
+export positional fn accepting(s: &Store, state: u32) -> bool { return is_nullable(&s, s.term_of[state] else nothing) }
+
+/// Returns the state behind [state] and [letter], and makes it if it is not there yet. Returns `none` if the store is
+/// full.
+export positional fn step(s: &Store, state: u32, letter: u32) -> u32? {
+  let at = u64(state) * s.letters + letter
+  let known = s.next[at] else { return none }
+  if known != 0 { return known - 1 }
+  let from = s.term_of[state] else { return none }
+  let t = derivative(&s, from, letter)
+  if s.full != .no { return none }
+  let found = state_of(&s, t) else { return none }
+  s.next[at] = sat(found + 1) else { return none }
+  return found
+}
+
+// The term of the one letter [letter], below 64, for a trial.
+positional fn only(s: &Store, letter: u32) -> u32 {
+  let mask = stack([u64; words])
+  mask[0] = 1u64 << (letter % 64)
+  mask_of(&s, mask, 0)
+  return letters_of(&s)
+}
+
+// A repetition that says no more than its body is that body.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let once_or_not = loop_of(&s, a, 0, 1)
+  once_or_not != a and is_nullable(&s, once_or_not)
+  loop_of(&s, once_or_not, 0, 1) == once_or_not
+  loop_of(&s, once_or_not, 1, 1) == once_or_not
+  loop_of(&s, a, 1, 1) == a
+  more(&s, once_or_not, 0) == more(&s, a, 0)
+  s.full == .no
+}
+
+// Unions and intersections are one form, whatever the order, and two complements cancel.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let b = only(&s, 1)
+  let ab = chain(&s, a, b)
+  let ba = chain(&s, b, a)
+  chain(&s, empty_word, a) == a and chain(&s, a, empty_word) == a
+  chain(&s, nothing, a) == nothing and chain(&s, a, nothing) == nothing
+  either_of(&s, ab, ba) == either_of(&s, ba, ab)
+  either_of(&s, ab, ab) == ab and either_of(&s, ab, nothing) == ab
+  term(&s, either_of(&s, a, b)).kind == .letters
+  both_of(&s, a, b) == nothing
+  negated(&s, negated(&s, ab)) == ab
+  either_of(&s, ab, negated(&s, ab)) == s.all_words
+  both_of(&s, ab, negated(&s, ab)) == nothing
+  chain(&s, more(&s, a, 0), more(&s, a, 0)) == more(&s, a, 0)
+  s.full == .no
+}
+
+// A derivative is what may follow a letter, a state is made once, and a term read from its end is the reversed one.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let b = only(&s, 1)
+  let c = only(&s, 2)
+  let ab = chain(&s, a, b)
+  derivative(&s, ab, 0) == b and derivative(&s, ab, 1) == nothing
+  derivative(&s, negated(&s, a), 0) == negated(&s, empty_word)
+  let state = state_of(&s, ab) else { return false }
+  state_of(&s, ab) == state
+  let next = step(&s, state, 0) else { return false }
+  state_of(&s, b) == next and not accepting(&s, next)
+  let last = step(&s, next, 1) else { return false }
+  accepting(&s, last) and step(&s, next, 0) == 0
+  reversed(&s, ab) == chain(&s, b, a)
+  reversed(&s, chain(&s, a, chain(&s, b, c))) == chain(&s, c, chain(&s, b, a))
+  s.full == .no
+}
+
+// Whether the term [t] holds the word of [letters], by one derivative for each.
+positional fn holds_word(s: &Store, t: u32, letters: [u8]) -> bool {
+  var at = t
+  for letter in letters { at = derivative(&s, at, letter) }
+  return is_nullable(&s, at)
+}
+
+// For terms that the bytes of [ops] put together, the reversed term holds the reversed words, and the complement holds
+// the others.
+property(ops: [u8; 8], drawn: [u8; 4], n: u32 in 0..=4) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let s = stack(Store)
+  open(&s, 3, 4096, 64, &arena.source)
+  var t = empty_word
+  var aside = only(&s, 0)
+  for op in ops {
+    let letter = only(&s, op / 7 % 3)
+    let way = op % 7
+    if way == 0 {
+      t = chain(&s, t, letter)
+    } else if way == 1 {
+      t = either_of(&s, t, aside)
+    } else if way == 2 {
+      t = both_of(&s, t, aside)
+    } else if way == 3 {
+      t = negated(&s, t)
+    } else if way == 4 {
+      t = more(&s, t, 0)
+    } else if way == 5 {
+      t = loop_of(&s, t, 0, 2)
+    } else {
+      aside = t
+      t = letter
+    }
+  }
+  let forward = stack([u8; 4])
+  let back = stack([u8; 4])
+  for i in 0..4 { forward[i] = drawn[i] % 3 }
+  for i in 0..n { back[i] = forward[sat(n - (i + 1))] }
+  let held = holds_word(&s, t, forward[0..n])
+  holds_word(&s, reversed(&s, t), back[0..n]) == held
+  holds_word(&s, negated(&s, t), forward[0..n]) != held
+  s.full == .no
+}

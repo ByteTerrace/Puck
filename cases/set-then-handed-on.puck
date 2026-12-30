@@ -1,0 +1,77 @@
+/// A function sets a member and hands its block on to another one, which runs it and reads the member. The block leaves
+/// something whole there. The other side is `cases/refused/E019-set-then-handed-on.puck`.
+module SetThenHandedOn
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+// Where there is no room the member stays as it was.
+fn put(d: &Desk, a: &Arenas.Arena, n: u32) {
+  let v = alloc([u32; 2], &a.source) else { return }
+  v[0] = n
+  d.taken = v
+}
+fn runs(d: &Desk, do: fn()) -> u32 {
+  do()
+  return d.taken[0] else 1
+}
+fn sets(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  put(d = &d, a = &a, n = 4)
+  return runs(d = &d, do = do)
+}
+fn reads_ahead(d: &Desk, do: fn()) -> u32 {
+  let n = d.taken[0] else 1
+  do()
+  return n
+}
+fn sets_for_that(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  put(d = &d, a = &a, n = 5)
+  return reads_ahead(d = &d, do = do)
+}
+
+// Another arena, only what the block took itself, and the member set anew or emptied.
+fn of_another(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  return sets(a = &a, d = &d, do = () { b.reset(0) })
+}
+fn to_its_own_mark(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return sets(a = &a, d = &d, do = () {
+    let m = a.mark()
+    let _ = alloc([u32; 2], &a.source)
+    a.reset(m)
+  })
+}
+fn set_anew(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return sets(a = &a, d = &d, do = () {
+    a.reset(0)
+    d.taken = some(a = &a, n = 6)
+  })
+}
+fn emptied(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return sets(a = &a, d = &d, do = () {
+    a.reset(0)
+    d.taken = []
+  })
+}
+fn ahead(a: &Arenas.Arena, d: &Desk) -> u32 { return sets_for_that(a = &a, d = &d, do = () { a.reset(0) }) }
+
+example {
+  let memory = stack([u8; 256])
+  let more = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(memory)
+  b.over(more)
+  let d = stack(Desk)
+  of_another(a = &a, b = &b, d = &d) == 4
+  to_its_own_mark(a = &a, d = &d) == 4
+  set_anew(a = &a, d = &d) == 6
+  d.taken = []
+  emptied(a = &a, d = &d) == 1
+  d.taken = []
+  ahead(a = &a, d = &d) == 5
+}

@@ -21,8 +21,10 @@ import Indexes
 import Kinds
 import Lists
 import Measures
+import Os
 import Pages
 import Pir
+import Purposes
 import Views
 
 /// What a type is. The members of a [Type] mean what is said here in backticks.
@@ -42,7 +44,7 @@ export enum Form: u8 {
   behaviour = 11       /// Takes `parts` and gives `of`.
   maybe = 12           /// One of `of`, or none.
   record = 13          /// A struct of `parts`. `given` are the types for those that its declaration leaves open.
-  choice = 14          /// An enum or a set of flags in numbers of a `kind`, with the variants `parts`.
+  choice = 14          /// An enum or flags with variants `parts`, arguments `given` and, for a family, `count` lanes.
   /// A function in a constant, which takes `parts` and gives `of`: a number, of an entry while the constant is made and
   /// then of the element that is called. What code reads has as its `name` the function that chooses.
   entry = 15
@@ -81,13 +83,20 @@ export flags Marks: u32 {
   number = 524288
   /// The state of a module. What its `where` says holds only between the functions of that ([Keeping]).
   state = 1048576
+  /// A struct with a default that has no number since of a mistake, which was said where that is. A default that its
+  /// member cannot have at all is not one of these: without it the member has none.
+  unsaid = 2097152
+  /// The id type that a module declares (`spec/lang.md`, Ids), or an open type that stands for one. The first is a
+  /// struct of one number, which counts from 1 to `count`, and `called` lists the modules that convert it beside
+  /// `home`. Nothing reads that number as a member unless it is one of these.
+  id = 4194304
+  without_equality = 8388608  /// A struct declared with `without ==`.
 }
 
 /// What follows for a type from what it is made of.
 export flags Traits: u32 {
   none = 0
   open = 1             /// It leaves a type open.
-  packs = 2            /// It holds an optional value of an open type, whose bytes lie by a size that is not known.
   peopled = 4          /// It holds a population.
   holds_name = 8       /// It holds the name of a member of a population.
   begins_apart = 16    /// Some value that it begins with is not zero.
@@ -112,6 +121,9 @@ export flags Traits: u32 {
   hides = 8388608      /// Some number of it is a secret.
   leads = 16777216     /// It is or holds a view or a reference of what hides a secret.
   writes_through = 33554432  /// It is or holds a view through which something can be written.
+  /// A `none` in it is not 0, or may not be 0 until the open types are known.
+  fills = 67108864
+  holds_id = 134217728       /// It is an id type that a module declares, or holds one.
 }
 
 /// Which type it is. Two are the same if all of these are.
@@ -134,7 +146,9 @@ export struct Type {
   retired: u32 = 0
   given: u32 = 0
   facts: u32 = 0
-  /// Of an enum the member in which JSON has the name of the variant, beside those of what that holds, or 0.
+  /// Of an enum the member in which JSON has the name of the variant, beside those of what that holds, or 0. Of an id
+  /// type the run of the names of the modules that convert it ([Marks.id]), or 0. Of a number that is made of others
+  /// ([Amounts]) it is how many operations stand one inside another in it.
   called: u32 = 0
   /// The numbers left open by which it goes, as types: the length of an array, with `count` the greatest that it can
   /// be, or the least and the greatest number of one with limits, of which `low` and `high` hold the furthest. One of
@@ -170,22 +184,45 @@ export struct Row {
   /// this is.
   same: u32 = 0
   traits: Traits = .none
+  /// The name of the first struct declared with `without ==` that a comparison would reach.
+  without_equality: u32? = none
+  /// The open types a comparison would reach, by their bits in a function's comparison requirements.
+  compared_opens: u64 = 0
   /// The numbers and vectors that a value of it is, as [Pir.Type].
   leaves: u32 = 0
   /// Its bytes in memory, [too_large] if no value has as many, and where the payload of an enum begins.
   bytes: u32 = 0
   align: u32 = 1
   room: u32 = 0
+  /// How many [atoms] a value needs, saturated. A variant reserves atoms even when another variant is chosen.
+  atom_count: u32 = 1
+  /// A value that includes the atoms of an enum instance, even inside a record or an optional.
+  has_enum_instance: bool = false
+  /// An instance can grow too large inside a member, even when the outer type is a view.
+  has_large_enum: bool = false
+  /// Of a `T?` that is one number the pattern that stands for `none`, as its bits ([Measures.range_none]); a value is
+  /// stored as itself. `none` for every other type.
+  none: u128? = none
+  /// How many patterns of its width a number, an enum without payloads or a declared id type leaves to what is around
+  /// it, which claims them in the order of [Measures.spare_at]; each `?` of a `T?` that is one number has claimed one
+  /// of them.
+  spare: u32 = 0
   /// Where the parts of a struct or a population lie in it ([Measures.place]), and where the numbers of any type do, a
   /// u32 for each. An array is one number, whatever it holds.
   offsets: u32 = 0
   spots: u32 = 0
   /// How many types stand in each other there, itself and a number among them.
   deep: u32 = 1
+  /// One bit for each open type it contains, and for each that an enum payload contains.
+  parameters: u64 = 0
+  payloads: u64 = 0
 }
 
 /// The most of these that a type of a program has: all who walk through one count on that.
 export const most_deep: u32 = Pir.most_nested
+
+/// The reason neither equality nor hashing is defined for a value containing the named struct.
+export const no_equality: [u8] = "`{a}` declares `without ==`\nhelp: Call its module's `equals` if it has one, otherwise compare members. Hash only the members used for equality."
 
 /// The bytes of a type of which there can be no value.
 export const too_large: u32 = greatest(u32)
@@ -235,6 +272,10 @@ export fn open(by: &Pages.System) -> ptr {
     t.close()
     return null
   }
+  t.arena.count_as(u32(Purposes.Purpose.types))
+  t.rows_room.count_as(u32(Purposes.Purpose.types))
+  t.runs_room.count_as(u32(Purposes.Purpose.types))
+  t.work.count_as(u32(Purposes.Purpose.types))
   return place
 }
 
@@ -307,9 +348,6 @@ positional fn fact_number(fact: [u8], nth: u32) -> Edges.End {
   return number_of(.i256, fact[at..sat(at + fact_bytes)] else "")
 }
 
-/// The constant of the fact that the run [fact] is.
-export positional fn fact_constant(fact: [u8]) -> Edges.End { return fact_number(fact, 0) }
-
 /// How many terms that fact has.
 export positional fn fact_terms(fact: [u8]) -> u32 {
   return wrap(u32((max(length(fact) / fact_bytes, 1) - 1) / term_parts))
@@ -332,14 +370,44 @@ export positional fn move_fact_term(fact: &[u8], nth: u32, atom: u32) {
   Views.write_number(&fact, at, 8, u64(atom))
 }
 
+/// The most bytes of one room of a frame in a function that is not a test: what `stack(..)` makes, a list or a local
+/// array. Such a function may run on a thread that `Os.thread` starts with 1 MiB of stack, as the threads of the
+/// compiler do (`whole/apart.puck`, `whole/performing.puck` and others), and the linker holds no chain of such a thread
+/// to its size. A test runs on the thread that `check` starts with `Os.deep_stack`, which `whole/establishing.puck`
+/// holds it to instead. Room of more than this comes from a source, such as an arena over pages of the system.
+export const most_stack_bytes: u32 = 1 << 20
+
+/// The most bytes of a buffer of a test, which runs on the thread that `check` starts with `Os.deep_stack`.
+export const test_stack_bytes: u32 = u32(Os.deep_stack)
+
+/// What stands in [Core.Step.sort] of the check of a count for which there is room in a frame: of a function, or of a
+/// test. 0 is a count of a view that takes no room.
+export const room_of_function: u8 = 1
+export const room_of_test: u8 = 2
+
+/// Tells of a buffer that `stack(..)` would make with more than [most_stack_bytes], which stands for `{number}`, where
+/// `{a}` is the number of its elements that fit.
+export const stack_too_long: [u8] = "This stack buffer may exceed {number} bytes\nnote: At most {a} elements fit. A buffer is held to 1 MiB, the stack of a thread that `Os.thread` starts with 1 MiB.\nhelp: Limit the length, or take the room from a source, such as an arena over pages."
+
+/// The same as [stack_too_long] in a test, which has `{number}` bytes of stack in all.
+export const test_stack_too_long: [u8] = "This stack buffer may take more than the {number} bytes of stack that a test has in all\nnote: At most {a} elements fit. `check` runs each test on a thread that has that much stack.\nhelp: Limit the length, or take the room from a source, such as an arena over pages."
+
+/// The same for one room of a function that is not a test, of `{a}` bytes, in the function `{b}`.
+export const room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one room, and one room of a frame takes at most {number}\nnote: Such a function may run on a thread that `Os.thread` starts with 1 MiB of stack.\nhelp: Take the room from a source, such as an arena over pages."
+
+/// The same for one room of a test of `{a}` bytes, in the test `{b}`. A test runs on the thread that `check` starts
+/// with `Os.deep_stack` bytes of stack, which is `{number}`.
+export const test_room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one room, and a test has {number} bytes of stack in all\nnote: `check` runs each test on a thread that has that much stack.\nhelp: Take the room from a source, such as an arena over pages."
+
 /// Between which numbers the count of elements lies that a view of the type [type] can show, or for which there is room
-/// in the frame of a function if [is_room]. That takes a mebibyte at most.
-export positional fn count_limits(t: &Table, type: u32, is_room: bool) -> Bounds.Range {
+/// in a frame if [room] is not 0: that takes [most_stack_bytes] at most, and [test_stack_bytes] in [room_of_test].
+export positional fn count_limits(t: &Table, type: u32, room: u8) -> Bounds.Range {
   let all = t.limits(t.atoms(type)[1] else 0)
   let bytes = t.row(t.row(type).is.of).bytes
-  if not is_room { return all }
+  if room == 0 { return all }
+  let most = if room == room_of_test then test_stack_bytes else most_stack_bytes
   // Of a type that is left open nobody knows here how large it is.
-  return all.meet(Bounds.between(0, if bytes == 0 then 0 else (1 << 20) / bytes))
+  return all.meet(Bounds.between(0, if bytes == 0 then 0 else most / bytes))
 }
 
 /// Between which numbers one of the type [type] lies, or each lane of a vector: those that it declares, or all of its
@@ -438,7 +506,7 @@ positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
   if number != next { return number }
   var own: [u8] = ""
   if length(bytes) > 0 {
-    if let copy = room([u8; length(bytes)], &from) {
+    if let copy = alloc([u8; length(bytes)], &from) {
       Views.copy(to = copy, from = bytes)
       own = copy
     } else {
@@ -457,7 +525,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
   let from = &t.work.source
   let parts = t.parts(it.parts)
   if any(for p in parts where t.row(p.type).same != p.type) {
-    let own = room([Part; length(parts)], &from) else {
+    let own = alloc([Part; length(parts)], &from) else {
       t.full = true
       return it
     }
@@ -469,7 +537,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
   }
   let given = t.types(it.given)
   if any(for g in given where t.row(g).same != g) {
-    let own = room([u32; length(given)], &from) else {
+    let own = alloc([u32; length(given)], &from) else {
       t.full = true
       return it
     }
@@ -505,7 +573,6 @@ positional fn placed(t: &Table, it: Type, same: u32) -> u32 {
 
 // What a type has if one of its parts has it, and what it has if all of them do.
 const of_any: Traits = .open
-    | .packs
     | .peopled
     | .holds_name
     | .begins_apart
@@ -519,6 +586,8 @@ const of_any: Traits = .open
     | .hides
     | .leads
     | .writes_through
+    | .fills
+    | .holds_id
 const of_all: Traits = .can_start | .has_zero | .begins | .total | .constant | .fits
 
 // What nothing keeps from being zero has a value to begin with.
@@ -572,6 +641,16 @@ positional fn know(t: &Table, row: &Row) {
   let it = row.is
   let of = t.row(it.of)
   let inherited = of.traits & (of_any | of_all)
+  if it.form == .array
+      or it.form == .view
+      or it.form == .reference
+      or it.form == .maybe
+      or it.form == .population
+      or it.form == .owner
+      or it.form == .table {
+    row.without_equality = of.without_equality
+    row.compared_opens = of.compared_opens
+  }
   t.found.clear()
   t.offsets.clear()
   t.spots.clear()
@@ -592,6 +671,7 @@ positional fn know(t: &Table, row: &Row) {
         .open
       } else {
         t.leaf(.open, 1, wrap(u16(it.count)))
+        row.compared_opens = 1u64 << min(it.count, 63)
         row.bytes = 1
         when(row.says(.zeroed), startable) | .open
       }
@@ -609,11 +689,11 @@ positional fn know(t: &Table, row: &Row) {
     population {
       t.know_pool(&row, of)
       let taken = (of.traits & (.addressed | .floating | .broken)) | when(of.has(.addressed), .holds_address)
-      startable | .peopled | .in_place | taken
+      startable | .peopled | .in_place | taken | (of.traits & .holds_id)
     }
     reference, owner {
       t.leaf(.ptr, 1, 0)
-      startable | (of.traits & .open) | when(of.traits & (.hides | .leads) != .none, .leads)
+      startable | (of.traits & (.open | .holds_id)) | when(of.traits & (.hides | .leads) != .none, .leads)
     }
     view { t.know_view(&row, of) }
     behaviour {
@@ -630,30 +710,47 @@ positional fn know(t: &Table, row: &Row) {
       (some & (.open | .broken)) | .entries
     }
     maybe {
-      // An optional view has a length that no view has where it is none. Others take a truth value.
-      t.take_leaves(of)
-      if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
-      // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
-      let held = stack(Measures.Extent)
-      var fits = false
-      if let one = extent(of) {
-        held.hold(one)
-        fits = true
-      }
-      if let all = tagged(held, fits) {
-        row.take(all.all)
-        row.room = all.room
+      if let pattern = t.none_of(of) {
+        // One number. That of a `bool` is a byte, since `none` is neither 0 nor 1.
+        if of.is.kind == .bool { t.leaf(.u8, 1, 0) } else { t.take_leaves(of) }
+        row.none = pattern
+        row.spare = if of.spare > 0 then of.spare - 1 else 0
+        row.bytes = of.bytes
+        row.align = of.align
       } else {
-        row.bytes = too_large
+        // An optional view has a length that no view has where it is none. Others take a truth value.
+        t.take_leaves(of)
+        if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
+        // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
+        let held = stack(Measures.Extent)
+        var fits = false
+        if let one = extent(of) {
+          held.hold(one)
+          fits = true
+        }
+        if let all = tagged(held, fits) {
+          row.take(all.all)
+          row.room = all.room
+        } else {
+          row.bytes = too_large
+        }
       }
       // Whoever says nothing of one means `none`.
-      // By a size that is not known lie the bytes of what may be none of an open type.
-      startable | .begins | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
-          | when(of.has(.open), .packs)
+      // The core keeps presence and payload apart. Filling expands the payload before lowering chooses a pattern.
+      // An open payload could become bool, even under `zeroed`. An open id promises 0 only for its first `?`.
+      let uncertain = of.has(.open)
+          and row.none == none
+          and (of.is.form == .open or of.is.form == .maybe or of.is.by != 0)
+      startable
+          | .begins
+          | (of.traits & of_any & ~.begins_apart)
+          | when(uncertain, .fills)
+          | when((row.none else 0) != 0, .begins_apart | .fills)
     }
     record { t.know_record(&row) }
     choice { t.know_choice(&row) }
   }
+  t.know_parts(&row, of)
   for one in t.types(it.by) { row.traits = row.traits | (t.row(one).traits & .open) }
   let leaves = t.found.used()
   row.leaves = t.placed_run(view_from_pointer([u8], address(leaves), size(leaves)))
@@ -665,17 +762,10 @@ positional fn know(t: &Table, row: &Row) {
   }
   row.offsets = t.enter_offsets(t.offsets.used())
   row.spots = t.enter_offsets(t.spots.used())
-  let inner = max(of.deep, max(for part in t.parts(it.parts) { t.row(part.type).deep }) else 1)
-  let is_around = it.form == .array
-      or it.form == .population
-      or it.form == .view
-      or it.form == .record
-      or it.form == .choice
-  row.deep = sat(inner + (if is_around then 1 else 0))
   let is_made = it.form == .record or it.form == .array or it.form == .population
   if not is_made {
     if any(for l in leaves where l.kind == .ptr) {
-      row.traits = row.traits | .addressed | when(it.form != .view, .holds_address)
+      row.traits = row.traits | .addressed | when(it.form != .view and it.form != .maybe, .holds_address)
     } else if length(leaves) > 0 and not row.has(.in_place) {
       row.traits = row.traits | .constant
     }
@@ -683,7 +773,7 @@ positional fn know(t: &Table, row: &Row) {
   }
   // Where it can be a part of another.
   let is_place = it.form == .reference or it.form == .owner or row.says(.sized)
-  let is_passing = it.form == .maybe or it.form == .table or it.form == .behaviour or row.has(.entries)
+  let is_passing = it.form == .table or it.form == .behaviour or row.has(.entries)
   // No constant holds a secret, and neither does what a state, an enum or a population keeps.
   if row.traits & (.hides | .leads) != .none { row.traits = row.traits & ~(.constant | .run) }
   let bars: Traits = .in_place | .holds_view | .addressed | .floating | .hides | .leads
@@ -695,6 +785,7 @@ positional fn know(t: &Table, row: &Row) {
   let is_value = (it.form == .open and not row.says(.number))
       or it.form == .plain
       or it.form == .record
+      or (it.form == .maybe and of.has(.stands))
       or (it.form == .choice and not row.says(.optional))
       or (it.form == .view and it.marks & (.sized | .one) == .none)
   let stands = is_value and row.traits & (.in_place | .holds_address | .broken | .entries) == .none
@@ -703,7 +794,119 @@ positional fn know(t: &Table, row: &Row) {
       | when(lodges, .lodges)
       | when(fits, .fits)
       | when(stands, .stands)
+  if it.form == .plain or it.form == .choice or is_declared_id(row) { row.spare = t.spares_of(row) }
 }
+
+// The pattern of `none` where `T?` of the type [of] is one number: a whole number with a range, a `bool`, an enum
+// without payloads, an id type, declared or left open, or a `T?` of one of these that has a pattern left. A secret keeps
+// the tag, since whether it is there is public and its number is not.
+positional fn none_of(t: &Table, of: Row) -> u128? {
+  let it = of.is
+  // No id is 0.
+  if is_declared_id(of) or (it.form == .open and it.marks & .id != .none) { return 0 }
+  if of.traits & (.hides | .leads) != .none { return none }
+  let bytes: u32 in 1..=16 = of.bytes else { return none }
+  let signed = it.kind.is_signed()
+  if it.form == .maybe {
+    if of.spare == 0 { return none }
+    // The patterns are those of the number inside all of them: each `?` takes the next one.
+    var inner = of
+    var around = of
+    var layers: u32 = 0
+    for _ in 0..most_deep {
+      if around.is.form != .maybe { break }
+      inner = around
+      around = t.row(around.is.of)
+      wrap(layers += 1)
+    }
+    // Its first `?` took 0 where 0 is no value of it.
+    return Measures.spare_at(
+      bytes = bytes,
+      signed = around.is.kind.is_signed(),
+      has_zero = (inner.none else 0) != 0,
+      nth = layers,
+    )
+  }
+  if it.form == .choice {
+    if it.marks & (.set | .optional) != .none or of.traits & .holds != .none { return none }
+    let taken = t.taken_by(of, bytes)
+    return Measures.enum_none(
+      bytes = bytes,
+      signed = signed,
+      has_zero = taken.has_zero,
+      has_extreme = taken.has_extreme,
+    )
+  }
+  if it.form != .plain or it.lanes > 1 { return none }
+  if it.kind == .bool { return Measures.truth_none() }
+  if not Kinds.is_integer(of = it.kind) or it.low == 0 { return none }
+  return Measures.range_none(bytes = bytes, signed = signed, low = t.bits_of(it.low), high = t.bits_of(it.high))
+}
+
+// Which of 0 and the [Measures.extreme] an enum has or had as the number of a variant, and the number of them that lies
+// nearest to the extreme.
+struct Numbers { has_zero: bool = false has_extreme: bool = false nearest: u128 = 0 }
+
+positional fn taken_by(t: &Table, of: Row, bytes: u32 in 1..=16) -> Numbers {
+  let it = of.is
+  let all = Measures.mask(bytes = bytes)
+  let signed = it.kind.is_signed()
+  let end = Measures.extreme(bytes = bytes, signed = signed)
+  let listed = t.parts(it.parts)
+  var found = Numbers()
+  if it.marks & .numbered == .none {
+    // Their numbers count from 0.
+    found.has_zero = length(listed) > 0
+    found.has_extreme = length(listed) > all
+    found.nearest = u128(max(length(listed), 1) - 1) & all
+    return found
+  }
+  let used = stack(Measures.Taken)
+  used = Measures.taken(bytes = bytes, signed = signed)
+  for run in stack([it.parts, it.retired]) {
+    for one in t.parts(run) { used.claim(number = t.bits_of(one.number)) }
+  }
+  found.has_zero = used.has_zero
+  found.has_extreme = used.nearest == end
+  found.nearest = used.nearest
+  return found
+}
+
+// The [Row.spare] of a number, an enum without payloads or a declared id type.
+positional fn spares_of(t: &Table, row: Row) -> u32 {
+  let it = row.is
+  if row.traits & (.hides | .leads | .holds) != .none or it.marks & (.set | .optional) != .none { return 0 }
+  let bytes: u32 in 1..=16 = row.bytes else { return 0 }
+  let signed = it.kind.is_signed()
+  // The numbers of an id go from 1 to its limit, without a sign.
+  if it.form == .record {
+    return Measures.spares(bytes = bytes, signed = false, has_zero = false, nearest = u128(it.count))
+  }
+  if it.form == .choice {
+    let taken = t.taken_by(row, bytes)
+    return Measures.spares(bytes = bytes, signed = signed, has_zero = taken.has_zero, nearest = taken.nearest)
+  }
+  if it.lanes > 1 { return 0 }
+  // 0 and 1 are the values of a `bool`.
+  if it.kind == .bool { return Measures.spares(bytes = 1, signed = false, has_zero = true, nearest = 1) }
+  if not Kinds.is_integer(of = it.kind) or it.low == 0 { return 0 }
+  return Measures.range_spares(bytes = bytes, signed = signed, low = t.bits_of(it.low), high = t.bits_of(it.high))
+}
+
+// The low 128 bits of the whole number in the run [number].
+positional fn bits_of(t: &Table, number: u32) -> u128 {
+  let bytes = t.run(number)
+  let above: u8 = if t.is_negative(number) then greatest(u8) else 0
+  var bits: u128 = 0
+  for k in 0..16u32 {
+    let one = bytes[k] else above
+    bits = bits | (u128(one) << (8 * k))
+  }
+  return bits
+}
+
+/// Whether [row] is an id type that a module declares, and not an open type that stands for one.
+export positional fn is_declared_id(row: Row) -> bool { return row.is.form == .record and row.is.marks & .id != .none }
 
 positional fn array(of: Row, count: u32) -> Measures.Extent? {
   let one = extent(of) else { return none }
@@ -719,7 +922,7 @@ positional fn know_pool(t: &Table, row: &Row, of: Row) {
   let made = one.pool(slots = slots, makes = of.has(.peopled)) else { return }
   row.take(made.all)
   let number = Measures.numbered(slots = slots)
-  for at in stack([0, Measures.ages(slots = slots), number, made.first, sat(number + 8)]) { t.put(&t.offsets, at) }
+  for at in stack([0, Measures.ages(slots = slots), number, made.first, (number + 8)]) { t.put(&t.offsets, at) }
 }
 
 positional fn know_plain(t: &Table, row: &Row) -> Traits {
@@ -760,22 +963,26 @@ positional fn know_view(t: &Table, row: &Row, of: Row) -> Traits {
   let leads = of.traits & (.hides | .leads) != .none
   return startable
       | .holds_view
-      | (of.traits & (.open | .broken))
+      | (of.traits & (.open | .broken | .holds_id))
       | when(is_run, .run | .constant)
       | when(leads, .leads)
       | when(marks & .writes != .none or of.has(.writes_through), .writes_through)
 }
 
 positional fn know_record(t: &Table, row: &Row) -> Traits {
+  if row.says(.without_equality) { row.without_equality = row.is.name }
   var some: Traits = .none
   var every = of_all
   let place = stack(Measures.Extent)
   var fits = true
   for p in t.parts(row.is.parts) {
     let part = t.row(p.type)
+    if row.without_equality == none { row.without_equality = part.without_equality }
+    row.compared_opens = row.compared_opens | part.compared_opens
     var own = part.traits
     if p.start != 0 {
-      let apart = when(not t.is_zero(p.start), .begins_apart)
+      // What is said is zeros where it is `none`, which is another pattern where the member holds one that fills.
+      let apart = when(not t.is_zero(p.start) or part.traits & .fills != .none, .begins_apart)
       own = (own & ~.begins_apart) | .can_start | .begins | apart
     }
     some = some | own
@@ -790,7 +997,7 @@ positional fn know_record(t: &Table, row: &Row) -> Traits {
     for spot in t.types(part.spots) { t.put(&t.spots, sat(at + spot)) }
   }
   row.take(if fits then place.closed() else none)
-  some = some | when(row.says(.asks), .in_place) | when(row.says(.names), .holds_name)
+  some = some | when(row.says(.asks), .in_place) | when(row.says(.names), .holds_name) | when(row.says(.id), .holds_id)
   every = every | when(row.says(.names), .begins)
   if row.says(.fails) { every = every & ~.can_start }
   if row.says(.fails_zero) { every = every & ~.has_zero }
@@ -802,14 +1009,20 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
   let it = row.is
   var some: Traits = .none
   var has_zero = row.says(.set)
+  // Zeros are the variant with the number 0 and zeros in what it holds.
+  var fills = false
   var holds = false
   var fits = true
   let held = stack(Measures.Extent)
   for p in t.parts(it.parts) {
     let part = t.row(p.type)
     has_zero = has_zero or (t.is_zero(p.number) and (p.type == 0 or part.has(.has_zero)))
+    fills = fills or (p.type != 0 and t.is_zero(p.number) and part.traits & .fills != .none)
     if p.type == 0 { continue }
+    if row.without_equality == none { row.without_equality = part.without_equality }
+    row.compared_opens = row.compared_opens | part.compared_opens
     holds = true
+    if p.by != 0 { some = some | (t.row(p.by).traits & .open) }
     some = some | part.traits | when(part.is.form == .array, .in_place)
     if let one = extent(part) { held.hold(one) } else { fits = false }
   }
@@ -831,12 +1044,12 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
     row.bytes = too_large
   }
   let optional = row.says(.optional)
-  return (some & (.open | .holds_name | .hides | .leads))
+  return (some & (.open | .holds_name | .holds_id | .hides | .leads))
       | when(has_zero, startable)
       | when(row.says(.set), .total)
       | when(optional, .begins | (some & .in_place))
-      | when(optional and some & .open == .open, .packs)
       | when(holds, .holds)
+      | when(fills, .begins_apart | .fills)
 }
 
 positional fn tagged(held: Measures.Extent, fits: bool) -> Measures.Tagged? {
@@ -941,6 +1154,104 @@ export positional fn firsts(t: &Table, type: u32) -> [u32] {
   return t.types(t.noted(&t.firsts_of, type))
 }
 
+/// Whether the atom [nth] of a value of [type] is inside a `T?` or something that one variant of an enum holds, so that
+/// it is there only where the `T?` is or the enum is that one. Whether it is there and which variant it is counts
+/// always.
+export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let is = t.row(of).is
+    if is.form == .choice or is.form == .maybe { return left != 0 }
+    if is.form != .record { return false }
+    let firsts = t.firsts(of)
+    let which = holding(firsts, left)
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return false
+}
+
+// Which part holds the atom [nth], where the atoms of each begin at [firsts]. One that has none begins where the next
+// one does.
+positional fn holding(firsts: [u32], nth: u32) -> u64 {
+  var which: u64 = 0
+  for k in 0..length(firsts) { if firsts[k] <= nth { which = k } }
+  return which
+}
+
+/// Whether the atom [nth] of a value of [type] is there, where [numbers] has the number of each atom in front of it:
+/// each `T?` around it is there, and each enum around it is the variant that holds it.
+export positional fn is_there(t: &Table, type: u32, nth: u32, numbers: [Edges.End]) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let is = t.row(of).is
+    if is.form == .maybe {
+      if left == 0 { return true }
+      if (numbers[nth - left] else Edges.End()) == Edges.End() { return false }
+      left -= 1
+      of = is.of
+      continue
+    }
+    if (is.form == .choice and left == 0) or (is.form != .record and is.form != .choice) { return true }
+    let firsts = t.firsts(of)
+    let which = holding(firsts, left)
+    if is.form == .choice and (numbers[nth - left] else Edges.End()) != Edges.of(which) { return false }
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return true
+}
+
+/// Whether the atom [nth] of a value of [type] says whether a `T?` is there that is one number ([Row.none]), by a path
+/// of members alone. Such an atom is no number of its own where the value is handed over or lies.
+export positional fn is_folded(t: &Table, type: u32, nth: u32) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let row = t.row(of)
+    let is = row.is
+    if is.form == .maybe {
+      if left == 0 { return row.none != none }
+      left -= 1
+      of = is.of
+      continue
+    }
+    if is.form != .record { return false }
+    let firsts = t.firsts(of)
+    let which = holding(firsts, left)
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return false
+}
+
+// The most pairs that one run of [with_pair] lists. A generic function converts few open types for few modules.
+const most_pairs: u32 = 64
+
+/// The run that lists the pairs of the run [run] and, behind them, [first] and [second], or [run] if it has them. A run
+/// that is full takes (`first`, 0) for its last pair, which stands for a module that no id names, so that a call is
+/// refused where it could not be asked.
+export positional fn with_pair(t: &Table, run: u32, first: u32, second: u32) -> u32 {
+  let had = t.types(run)
+  let all = stack([u32; 2 * most_pairs])
+  var count: u32 = 0
+  for k in 0..length(had) / 2 {
+    let a = had[2 * k] else { break }
+    let b = had[2 * k + 1] else { break }
+    if a == first and b == second { return run }
+    if count >= most_pairs { break }
+    all[2 * count] = a
+    all[2 * count + 1] = b
+    count += 1
+  }
+  let at = min(count, most_pairs - 1)
+  all[2 * at] = first
+  all[2 * at + 1] = if count < most_pairs then second else 0
+  return t.enter_types(all[0..2 * (at + 1)])
+}
+
 // What [list] has for [type]. Unlike the rows it moves as it grows, and it is filled in place, so it is read under the
 // lock. The run that it gives never changes.
 positional fn noted(t: &Table, list: &Lists.List(u32), type: u32) -> u32 {
@@ -969,16 +1280,10 @@ export positional fn atom_in(t: &Table, open: u32, type: u32, nth: u32) -> u32 {
       continue
     }
     if x.form != .record and x.form != .choice { break }
-    var which: u64 = 0
-    var first: u32 = 0
     let firsts = t.firsts(a)
-    for k in 0..length(firsts) {
-      if firsts[k] > left { break }
-      which = k
-      first = firsts[k]
-    }
+    let which = holding(firsts, left)
     found = sat(found + (t.firsts(b)[which] else 0))
-    left = sat(left - first)
+    left = sat(left - (firsts[which] else 0))
     a = (t.parts(x.parts)[which] else Part()).type
     b = (t.parts(y.parts)[which] else Part()).type
   }
@@ -1006,7 +1311,7 @@ example {
   t.enter(spelled) != byte
   t.row(t.enter(spelled)).same == byte
   // A struct of a byte that is never zero and of a word takes eight bytes and begins as its members say.
-  let parts = room([Part; 2], &t.work.source) else { return }
+  let parts = alloc([Part; 2], &t.work.source) else { return }
   parts[0] = Part(type = byte, start = t.enter_run(lane_of_one))
   parts[1] = Part(type = word)
   let list = t.enter_run(view_from_pointer([u8], address(parts), size(parts)))
@@ -1019,4 +1324,75 @@ example {
   t.types(made.spots) == stack([0u32, 4])
   made.has(.can_start | .begins_apart | .kept)
   not made.has(.has_zero) and not made.has(.begins)
+}
+
+// `T?` of an id is its one number with `none` 0, so zeros hold it, which they do not hold of the id. An id leaves 0 and
+// what lies above its greatest number to what is around it, and its `T?` takes one of those.
+example {
+  let t = stack(Table)
+  t.arena.over(stack([u8; 16384]))
+  t.rows_room.over(stack([u8; 8192]))
+  t.runs_room.over(stack([u8; 1024]))
+  t.work.over(stack([u8; 256]))
+  t.start()
+  let counted = t.enter_whole(.u8, 1, 8)
+  let parts = t.enter_parts(stack([Part(type = counted)]))
+  let named = t.enter(Type(form = .record, marks = .id, count = 8, parts = parts))
+  let missing = t.enter(Type(form = .maybe, of = named))
+  t.row(missing).none == 0
+  t.row(missing).bytes == 1
+  t.row(named).spare == 248
+  t.row(missing).spare == 247
+  not t.row(named).has(.has_zero)
+  t.row(missing).has(.has_zero)
+  not t.row(missing).has(.fills)
+  // Only the id promises its pattern before the call. Either optional can fill another parameter.
+  let some_id = t.enter(Type(form = .maybe, of = t.enter(Type(form = .open, marks = .id))))
+  t.row(some_id).none == 0
+  t.row(some_id).has(.stands | .kept)
+  let some_value = t.enter(Type(form = .maybe, of = t.enter(Type(form = .open))))
+  t.row(some_value).none == none
+  t.row(some_value).has(.stands | .kept)
+}
+
+// Count before making the list of atoms. Repeated payloads can make it much larger than the bytes in memory.
+positional fn know_parts(t: &Table, row: &Row, of: Row) {
+  let it = row.is
+  if it.form == .record { row.atom_count = 0 }
+  if it.form == .maybe { row.atom_count = sat(1 + of.atom_count) }
+  if it.form == .view and not row.says(.sized) { row.atom_count = 2 }
+  var inner = max(of.deep, 1)
+  row.has_large_enum = of.has_large_enum
+  row.has_enum_instance = (it.form == .choice and it.given != 0) or (it.form == .maybe and of.has_enum_instance)
+  if row.has(.open) {
+    row.parameters = if it.form == .open then row.compared_opens else of.parameters
+    row.payloads = of.payloads
+  }
+  for part in t.parts(it.parts) {
+    if part.type == 0 { continue }
+    let held = t.row(part.type)
+    inner = max(inner, held.deep)
+    row.has_large_enum = row.has_large_enum or held.has_large_enum
+    if it.form == .record or it.form == .choice {
+      sat(row.atom_count += held.atom_count)
+      row.has_enum_instance = row.has_enum_instance or held.has_enum_instance
+    }
+    if row.has(.open) {
+      row.parameters = row.parameters | held.parameters
+      row.payloads = row.payloads | held.payloads
+    }
+  }
+  let is_enum = it.form == .choice and not row.says(.optional)
+  if is_enum { row.payloads = row.parameters }
+  if row.has_enum_instance or is_enum {
+    if row.bytes == too_large or row.atom_count > most_atoms { row.has_large_enum = true }
+  }
+  // A walk also enters the inner type of an optional, even when its tag takes no extra bytes.
+  let is_around = it.form == .maybe
+      or it.form == .array
+      or it.form == .population
+      or it.form == .view
+      or it.form == .record
+      or it.form == .choice
+  row.deep = sat(inner + (if is_around then 1 else 0))
 }

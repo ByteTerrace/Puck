@@ -171,6 +171,12 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
       if next == 0 { is_right = false } else { type = next }
     }
   }
+  // Each way has left for good, as where each ends in a `fault`: what stands for the value is read by nobody.
+  if is_right and count == 0 {
+    let _ = d.close(at, [])
+    if want == 0 { return Writing.Found(is = .nothing) }
+    return Operators.value(&c, d.fails(Core.Step(op = .fault, type = want, node = node)), want)
+  }
   if is_right and count > 0 and type == 0 and is_exact { type = type_of_numbers(&c, ways, want, node) }
   if is_right and want == 0 and c.s.row(type).is.form == .view and not as_long(&c, ways, node) { is_right = false }
   if not is_right or type == 0 {
@@ -255,8 +261,9 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
   var at = node
   var above = c.s.tree.parent(at)
   // Parentheses, and an `else` behind it, leave a value where it is.
-  while at != 0 and ((c.s.kind(above) == .Group and c.s.count(above) == 1)
-      or (c.s.kind(above) == .Instead and c.s.first(above) == at)) bound nowhere {
+  while at != 0
+      and ((c.s.kind(above) == .Group and c.s.count(above) == 1)
+          or (c.s.kind(above) == .Instead and c.s.first(above) == at)) bound nowhere {
     at = above
     above = c.s.tree.parent(at)
   }
@@ -267,7 +274,7 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
   // An `else` of the line stands behind that.
   if is_value_line {
     let count = c.s.count(above)
-    let has_else = count > 1 and c.s.kind(c.s.part(above, sat(count - 1))) == .Block
+    let has_else = count > 1 and c.s.kind(c.s.part(above, (count - 1))) == .Block
     if at == c.s.part(above, sat(count - (if has_else then 2 else 1))) { return }
   }
   if around == .Assign and at == c.s.part(above, 1) { return }
@@ -286,8 +293,18 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
 }
 
 positional fn is_a_line(kind: Grammar.SyntaxKind) -> bool {
-  return kind == .Let or kind == .Var or kind == .Assign or kind == .Return or kind == .Call or kind == .Value
-      or kind == .If or kind == .While or kind == .For or kind == .Block or kind == .Constant or kind == .Identity
+  return kind == .Let
+      or kind == .Var
+      or kind == .Assign
+      or kind == .Return
+      or kind == .Call
+      or kind == .Value
+      or kind == .If
+      or kind == .While
+      or kind == .For
+      or kind == .Block
+      or kind == .Constant
+      or kind == .Identity
 }
 
 // Whether each arm of the `match` [node] is one value, or one such `match`.
@@ -317,7 +334,11 @@ positional fn only_names_before(c: &Writing.Writer, line: u32, node: u32) -> boo
     while part != at and part != nowhere bound nowhere {
       for one in part..max(part, c.s.tree.node(part).next) {
         let is = c.s.kind(one)
-        let holds = is == .Argument or is == .Group or is == .Between or is == .RangedType or is == .Bindings
+        let holds = is == .Argument
+            or is == .Group
+            or is == .Between
+            or is == .RangedType
+            or is == .Bindings
             or (kind == .Invoke and one == part and is == .Select)
         if not holds and is != .Name and is != .Number and is != .Text and is != .NamedType { return false }
       }
@@ -326,8 +347,16 @@ positional fn only_names_before(c: &Writing.Writer, line: u32, node: u32) -> boo
     // What stands behind an `else` may not run.
     if kind == .Instead and at != c.s.first(above) { return false }
     if above != line {
-      let is_way = kind == .Unary or kind == .Instead or kind == .Element or kind == .Part or kind == .Between
-          or kind == .Select or kind == .Invoke or kind == .Group or kind == .Arguments or kind == .Argument
+      let is_way = kind == .Unary
+          or kind == .Instead
+          or kind == .Element
+          or kind == .Part
+          or kind == .Between
+          or kind == .Select
+          or kind == .Invoke
+          or kind == .Group
+          or kind == .Arguments
+          or kind == .Argument
           or (kind == .Binary and c.s.own(above) != "and" and c.s.own(above) != "or")
       if not is_way { return false }
     }
@@ -489,7 +518,8 @@ positional fn own_of_numbers(c: &Writing.Writer, ways: [Way]) -> u32 {
     if one.left == nowhere or one.found.by == 0 { continue }
     let kind = Operators.kind_of(&c, one.found.by)
     let holds = holds_numbers(&c, ways, kind)
-    if best == 0 or (holds and not is_holding)
+    if best == 0
+        or (holds and not is_holding)
         or (holds == is_holding and kind.width() > Operators.kind_of(&c, best).width()) {
       best = one.found.by
       is_holding = holds
@@ -550,9 +580,7 @@ export positional fn way_value(c: &Writing.Writer, node: u32, found: Writing.Fou
 
 // Leaves the construct [at] with [found], which [node] gave there.
 export positional fn way_out(c: &Writing.Writer, at: u32, found: Writing.Found, want: u32, node: u32) -> Way {
-  var own = Settling.load(
-    &c, Settling.settled(&c, found, want, node), node
-  )
+  var own = Settling.load(&c, Settling.settled(&c, found, want, node), node)
   if c.draft.is_dead { return Way(found = own, node = node) }
   let is_maybe = c.s.row(want).is.form == .maybe
   if not is_maybe { own = Settling.asked(&c, own, node) }
@@ -586,6 +614,9 @@ export struct Chosen {
   fails: u32 = nowhere
   rows: u32 = nowhere
   is_placed: bool = false
+  binds: bool = false       /// Whether it is an `if let`,
+  names: u32 = 0            /// and how many names there were before that.
+  sense: Writing.Sense = Writing.Sense()
   first: Way = Way()        /// What the two ways gave.
   second: Way = Way()
 }
@@ -605,9 +636,48 @@ export positional fn begins_choice(c: &Writing.Writer, state: &Chosen, node: u32
   )
 }
 
+/// Begins the choice [node] as `if let y = x then a else b`, before [x] is read, whose value the first way names. What
+/// fails in it gives `b`, also in a `wrap`: that cuts what comes of both.
+export positional fn begins_tried(c: &Writing.Writer, state: &Chosen, node: u32, want: u32, x: u32) {
+  begins_named(&c, &state, node, want)
+  state.at = c.draft.begin_way(Core.Step(op = .attempt, flags = .choice, node = node, other = x), [])
+  let _ = c.draft.enter(state.at)
+  c.fails = state.at
+  state.sense = c.sense
+  c.sense = Writing.Sense()
+}
+
+/// Goes on to the first way behind the name.
+export positional fn binds_tried(c: &Writing.Writer, state: &Chosen) {
+  c.fails = state.fails
+  c.sense = state.sense
+}
+
+/// The same of a block that a call can leave out, which [own] is.
+export positional fn begins_given(c: &Writing.Writer, state: &Chosen, node: u32, want: u32, own: Draft.Local) {
+  begins_named(&c, &state, node, want)
+  let d = &c.draft
+  let given = d.work(Core.Step(op = .given_block, type = c.s.plain(.bool), number = own.number), [])
+  state.at = d.begin_way(Core.Step(op = .branch, flags = .choice, node = node), stack([given]))
+  let _ = d.enter(state.at)
+}
+
+positional fn begins_named(c: &Writing.Writer, state: &Chosen, node: u32, want: u32) {
+  state.node = node
+  state.binds = true
+  state.fails = c.fails
+  state.is_placed = c.in_place == node
+  let named = Calling.names_for_hint(&c, node)
+  state.due = hinted(&c, stack([c.s.part(node, 1), c.s.part(node, 2)]), want)
+  c.draft.forget_names(named)
+  state.rows = begin_rows(&c)
+  state.names = c.draft.locals.count
+}
+
 /// Begins the way [k], 0 or 1, before its part is read, and returns what that is wanted as.
 export positional fn wants_way(c: &Writing.Writer, state: &Chosen, k: u32 in 0..=1) -> u32 {
-  let _ = c.draft.enter(state.at)
+  // The first way of an `if let` is open since its name.
+  if not state.binds or k != 0 { let _ = c.draft.enter(state.at) }
   hands_place(&c, c.s.part(state.node, k + 1), state.is_placed)
   return state.due
 }
@@ -616,7 +686,16 @@ export positional fn wants_way(c: &Writing.Writer, state: &Chosen, k: u32 in 0..
 export positional fn way(c: &Writing.Writer, state: &Chosen, k: u32 in 0..=1, given: Writing.Found) {
   let part = c.s.part(state.node, k + 1)
   let one = way_out(&c, state.at, way_value(&c, part, given, state.due), state.due, part)
-  if k == 0 { state.first = one } else { state.second = one }
+  if k == 0 {
+    state.first = one
+    if state.binds { c.draft.end_names(state.names) }
+    // What the first way is says the type where the second waits for one.
+    if state.due == 0 and Calling.waits(&c, c.s.part(state.node, 2)) and one.found.is == .value {
+      state.due = one.found.type
+    }
+  } else {
+    state.second = one
+  }
   c.draft.end()
 }
 
@@ -625,7 +704,7 @@ export positional fn choice(c: &Writing.Writer, state: &Chosen) -> Writing.Found
   c.fails = state.fails
   let made = met(&c, state.at, stack([state.first, state.second]), state.due, state.node)
   end_rows(&c, state.rows, made)
-  return if state.test == nowhere then c.broken() else lent(&c, made)
+  return if state.test == nowhere and not state.binds then c.broken() else lent(&c, made)
 }
 
 // ---- `a else b`
@@ -697,12 +776,7 @@ export positional fn instead(c: &Writing.Writer, state: &Instead, given: Writing
 
 // [found], which an `else` stands behind: what may be `none` is opened, also where the place could take that, and a
 // number has to fit the place, or its own type where no place says one.
-export positional fn fitted(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  want: u32,
-  node: u32,
-) -> Writing.Found {
+export positional fn fitted(c: &Writing.Writer, found: Writing.Found, want: u32, node: u32) -> Writing.Found {
   let own = Settling.settled(&c, found, want, node)
   if own.is == .broken { return own }
   if own.is == .value and c.s.row(own.type).is.form == .maybe {

@@ -16,6 +16,7 @@ import Shores
 import Slants
 import Texts
 import Tides
+import Vectors
 
 const across = Shores.across
 const last = across - 1
@@ -491,7 +492,6 @@ const living_light: float32x3 = (0.16, 0.92, 0.66)
 // Strokes to a cell.
 const strokes: float32 = 2.6
 
-positional fn far(v: float32x2) -> float32 { return sqrt(v.x * v.x + v.y * v.y) }
 // The corner [i] of two triangles, (0, 1, 2) and (2, 1, 3), that make a square.
 positional fn corner(i: i32) -> float32x2 {
   let nth = if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3
@@ -507,7 +507,7 @@ positional fn dusk_at(at: float32x2, step: u32) -> float32 {
   let v = abs((at.x + at.y) * 0.7071 - 90)
   let scallop = abs(fract(v / 17) - 0.5) * 2
   let wing = 56 - abs(u - v * 0.45) - scallop * scallop * 5
-  let eye_off = far((u - 24, (v - 24) * 1.15))
+  let eye_off = Vectors.magnitude(v = (u - 24, (v - 24) * 1.15))
   // A ring of day around a dark middle.
   let eye = max(eye_off - 9.5, 4 - eye_off)
   return min(wing, eye)
@@ -535,7 +535,7 @@ pass lie: compute(across * across) {
     let west = float32(latest(scene.ground[y][max(x - 1, 0)])) * unit
     let north = float32(latest(scene.ground[min(y + 1, last)][x])) * unit
     let south = float32(latest(scene.ground[max(y - 1, 0)][x])) * unit
-    let flat = far((day.sun.x, day.sun.y))
+    let flat = Vectors.magnitude(v = (day.sun.x, day.sun.y))
     let way: float32x2 = (day.sun.x / flat, day.sun.y / flat)
     var over: float32 = -4
     for k in 1..12 {
@@ -586,7 +586,7 @@ positional fn land_paint(s: Spot, track: float32) -> float32x3 {
   let hour = hour_of(s.dusk)
   let sun = hour.sun
   let long = sqrt(sun.x * sun.x + sun.y * sun.y + sun.z * sun.z)
-  let steep = far(s.slope)
+  let steep = Vectors.magnitude(v = s.slope)
   let turn = (sun.z - s.slope.x * sun.x - s.slope.y * sun.y) / (long * sqrt(1 + steep * steep))
   let open = 1 - Cels.held(s.over + s.tear * 0.07, 0.03, s.pixel)
   let on = Slants.seen(s.at, s.height)
@@ -630,7 +630,7 @@ example {
 // Amber lights the ground around it, in flat rings.
 positional fn warmed(colour: float32x3, s: Spot) -> float32x3 {
   if s.dusk <= 0 { return colour }
-  let near = min(far(s.at - heart_one), far(s.at - heart_two)) / 15
+  let near = min(Vectors.magnitude(v = s.at - heart_one), Vectors.magnitude(v = s.at - heart_two)) / 15
   return colour + Cels.amber * (Cels.glow(near, s.tear) * 0.32)
 }
 
@@ -639,14 +639,15 @@ positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float3
   // The crust at the shore, and lines that run in to it, or out while the tide goes back.
   let crest = depth + s.tear * 0.045
   // How far the shore is, in cells: on flat salt the water is thin for a long way, and only its edge is foam.
-  let away = depth / max(far(s.slope), 0.05) + s.tear * 0.22
+  let away = depth / max(Vectors.magnitude(v = s.slope), 0.05) + s.tear * 0.22
   let foam: float32x3 = if s.dusk > 0 then living_light * (0.75, 0.8, 0.95) else Cels.lit(hour, (0.97, 0.92, 0.82), 1)
   // Amber burns on the shore as long as it goes back.
   if rewound > 0 and crest < 0.07 + rewound * 0.09 { return if away < 0.3 then foam else Cels.amber }
   if away < 0.3 { return foam }
   let run = fract(crest * 2.2 + clock)
   // A pool is as deep everywhere, and a line would fill all of it at once.
-  let line: float32 = if far(s.slope) > 0.1 and away < 2.6 and run < 0.07 and s.tear > -0.35 then 1 else 0
+  let line: float32 = if Vectors.magnitude(v = s.slope) > 0.1 and away < 2.6 and run < 0.07 and s.tear > -0.35 then 1
+      else 0
   let deep = Cels.held(depth + s.tear * 0.05, 0.75, 0.01)
   let middle = Cels.held(depth + s.tear * 0.05, 0.3, 0.01)
   let water = Cels.mix(Cels.mix((0.1, 0.36, 0.35), (0.04, 0.24, 0.255), middle), Paints.teal, deep)
@@ -696,8 +697,8 @@ pass land: graphics(screen, depth, clear = (0.019, 0.1, 0.12, 1)) {
       let in_cell: float32x2 = (fract(at.x + 0.5) - 0.5, fract(at.y + 0.5) - 0.5)
       let shift: float32x2 = (float32(word & 15) / 60 - 0.12, float32((word >> 4) & 15) / 60 - 0.12)
       let p = in_cell - shift
-      let a = far(p - (0.14, 0.12))
-      let b = far(p + (0.14, 0.12))
+      let a = Vectors.magnitude(v = p - (0.14, 0.12))
+      let b = Vectors.magnitude(v = p + (0.14, 0.12))
       track = if min(a, b) + spot.tear * 0.03 < 0.13 then 1 else 0
     }
     return (with_edge(warmed(land_paint(spot, track), spot), spot), 1)
@@ -764,10 +765,10 @@ positional fn beside(p: float32x2, a: float32x2, b: float32x2) -> float32 {
   let d = b - a
   let q = p - a
   let t = clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.00001), 0, 1)
-  return far(q - d * t)
+  return Vectors.magnitude(v = q - d * t)
 }
 positional fn oval(p: float32x2, at: float32x2, size: float32x2) -> float32 {
-  return (far((p - at) / size) - 1) * min(size.x, size.y)
+  return (Vectors.magnitude(v = (p - at) / size) - 1) * min(size.x, size.y)
 }
 
 // A strider: a banded shell on high thin legs. Its measure is a cell, its feet stand at (0, 0) and it goes to the right.
@@ -860,7 +861,7 @@ pass crowd: graphics(screen, depth) {
     }
     let now: float32x2 = (float32(one.at.x), float32(one.at.y))
     let soft = shown(scene.bodies[clamp(k, 0, crowd_most - 1)].at)
-    let at = if far(now - soft) > 0.7 then now else soft
+    let at = if Vectors.magnitude(v = now - soft) > 0.7 then now else soft
     let (x, y) = (clamp(Lattices.whole(at.x), 0, last - 1), clamp(Lattices.whole(at.y), 0, last - 1))
     let (fx, fy) = (at.x - float32(x), at.y - float32(y))
     let near = lie[y * across + x] * (1 - fx) + lie[y * across + x + 1] * fx
@@ -874,7 +875,7 @@ pass crowd: graphics(screen, depth) {
     let stride = (at.x - at.y) * 0.55 + (at.x + at.y) * 0.31
     if is_shade {
       let long: float32 = if one.marks & is_two != 0 then 1.0 else 1.75
-      let flat = far((day.sun.x, day.sun.y))
+      let flat = Vectors.magnitude(v = (day.sun.x, day.sun.y))
       let off: float32x2 = (-day.sun.x / flat, -day.sun.y / flat)
       let side: float32x2 = (-off.y, off.x)
       let q: float32x2 = (c.x * 1.3 - 0.15, c.y * 2 - 1)
@@ -913,7 +914,7 @@ pass crowd: graphics(screen, depth) {
     if stride == 0 {
       let on = Slants.seen(at, max(heights.x, heights.y))
       let tear = Cels.torn(on * strokes)
-      if far(((p.x - 0.45) / 0.7, p.y / 0.9)) + tear * 0.09 > 0.95 { discard }
+      if Vectors.magnitude(v = ((p.x - 0.45) / 0.7, p.y / 0.9)) + tear * 0.09 > 0.95 { discard }
       let dusk = dusk_at(at, latest(scene.steps)) + Cels.torn(on * 0.8) * 0.9
       let spot = Spot(
         at = at,
@@ -958,7 +959,10 @@ positional fn dragonfly(q: float32x2, beat: float32, body: float32x3, wing: floa
   let x = abs(q.x)
   let one = oval((x, q.y - x * 0.2), (1.05 * beat, 0.52), (0.95 * beat, 0.2))
   let two = oval((x, q.y + x * 0.22), (0.95 * beat, 0.2), (0.85 * beat, 0.19))
-  let long = min(beside(q, (0, -1.7), (0, 0.8)) - (0.1 + clamp(q.y, 0, 0.5) * 0.12), far(q - (0, 0.98)) - 0.24)
+  let long = min(
+    beside(q, (0, -1.7), (0, 0.8)) - (0.1 + clamp(q.y, 0, 0.5) * 0.12),
+    Vectors.magnitude(v = q - (0, 0.98)) - 0.24,
+  )
   return if long < 0 then Drawn(off = long, paint = body, light = 0)
       else Drawn(off = min(long, min(one, two)), paint = wing, light = 1)
 }
@@ -1033,7 +1037,7 @@ pass hearts: graphics(screen, depth) {
     if off > 0 { return (Paints.ink, 1) }
     // The faces: a bright one to the sun, a deep one, and the light from within.
     let is_left = x * 0.9 + y * 0.35 < 0.4 + tear * 0.12
-    let within = far((x + 0.1, (y - 3.1) * 0.9)) / 3.2
+    let within = Vectors.magnitude(v = (x + 0.1, (y - 3.1) * 0.9)) / 3.2
     let heat = Cels.glow(within, tear)
     let face: float32x3 = if is_left then (1, 0.5, 0.05) else (0.72, 0.2, 0.02)
     let stone = Cels.mix(face, (1, 0.74, 0.22), heat)

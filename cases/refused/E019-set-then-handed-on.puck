@@ -1,0 +1,85 @@
+// A function takes memory and hands its block on as it is to another one, which runs it and reads the memory behind that.
+// The block gives it back. That is over whether the block is handed on or run in a block of its own.
+module SetThenHandedOn
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+fn put(d: &Desk, a: &Arenas.Arena) { d.taken = some(a = &a) }
+fn free(a: &Arenas.Arena) { a.reset(0) }
+
+fn runs(d: &Desk, do: fn()) -> u32 {
+  do()
+  return d.taken[0] else 1
+}
+fn sets(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  d.taken = alloc([u32; 2], &a.source) else []
+  return runs(d = &d, do = do)
+}
+fn sets_and_wraps(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  d.taken = alloc([u32; 2], &a.source) else []
+  return runs(d = &d, do = () { do() })
+}
+fn handed_on(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return sets(a = &a, d = &d, do = () { a.reset(0) })  // says E019 "`sets` reads through"
+}
+fn wrapped(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return sets_and_wraps(a = &a, d = &d, do = () { a.reset(0) })  // says E019
+}
+
+// As a parameter, set by a function and given back by one, by one function more, in a loop, and held over two runs.
+fn reads(v: [u32], do: fn()) -> u32 {
+  do()
+  return v[0] else 1
+}
+fn lends(a: &Arenas.Arena, do: fn()) -> u32 {
+  let v = some(a = &a)
+  return reads(v = v, do = do)
+}
+fn between(d: &Desk, do: fn()) -> u32 { return runs(d = &d, do = do) }
+fn by_functions(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  put(d = &d, a = &a)
+  return between(d = &d, do = do)
+}
+fn often(d: &Desk, n: u32, do: fn()) -> u32 {
+  for _ in 0..n { do() }
+  let v = d.taken
+  return v[0] else 1
+}
+fn in_turns(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  put(d = &d, a = &a)
+  let sum = often(d = &d, n = 3, do = do)
+  d.taken = []
+  return sum
+}
+fn holds(d: &Desk, do: fn()) -> u32 {
+  do()
+  let v = d.taken
+  do()
+  return v[0] else 1
+}
+fn over_two(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  put(d = &d, a = &a)
+  return holds(d = &d, do = do)
+}
+fn of_a_parameter(a: &Arenas.Arena) -> u32 {
+  return lends(a = &a, do = () { a.reset(0) })  // says E019
+}
+fn through_functions(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return by_functions(a = &a, d = &d, do = () { free(a = &a) })  // says E019
+}
+fn of_a_loop(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return in_turns(a = &a, d = &d, do = () { a.reset(0) })  // says E019
+}
+fn of_two_runs(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return over_two(a = &a, d = &d, do = () { a.reset(0) })  // says E019
+}
+
+// What the block leaves there itself is over.
+fn of_the_block(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  return sets(a = &a, d = &d, do = () {  // says E019
+    put(d = &d, a = &b)
+    b.reset(0)
+  })
+}

@@ -1,0 +1,100 @@
+/// Loops that go on while something is left and take one of it in each turn: the loop's own question says that some is
+/// left, so the turn asks nothing more, and the count that it hands on is never 0. They give what turn after turn
+/// gives, from an empty list up, and leave the list as empty as it has to be.
+// puckc check --passes
+module TakenUntilNoneIsLeft
+import Lists
+
+struct Kept { list: Lists.List(u64) }
+
+fn all_of(c: &Kept) -> u64 {
+  var total: u64 = 0
+  while c.list.count > 0 bound 4096 {
+    let x = c.list.pop() else { break }
+    total = wrap(total + x)
+  }
+  return total
+}
+
+// It ends early too, where one that is taken says so: then some are left.
+fn up_to(c: &Kept, stop: u64) -> u64 {
+  var total: u64 = 0
+  while c.list.count > 0 bound 4096 {
+    let x = c.list.pop() else { break }
+    if x == stop { break }
+    total = wrap(total + x)
+  }
+  return total
+}
+
+// A count of its own that the loop hands on only where it is not 0.
+fn halves(n: u32) -> u32 {
+  var left = n
+  var turns: u32 = 0
+  if left == 0 { return 0 }
+  while true bound 64 {
+    turns += 1
+    left = left / 2
+    if left == 0 { break }
+  }
+  return turns
+}
+
+// The count may come to 0 by a way that the question does not ask about: then the turn has to ask.
+fn by_twos(n: u32) -> u32 {
+  var left = n
+  var turns: u32 = 0
+  while left != 0 bound 4096 {
+    turns += 1
+    left = if left == 1 then 0 else left - 2
+    if left == 7 { left = 0 }
+  }
+  return turns
+}
+
+example { halves(n = 0) == 0 and halves(n = 1) == 1 and halves(n = 8) == 4 }
+example { by_twos(n = 0) == 0 and by_twos(n = 5) == 3 and by_twos(n = 9) == 1 and by_twos(n = 20) == 10 }
+
+property(have: u32 in 0..=40, seed: u64) {
+  let c = stack(Kept(list = Lists.List(memory = stack([u64; 40]), count = 0)))
+  var all: u64 = 0
+  for i in 0..have {
+    let _ = c.list.push(wrap(seed * (i + 1)))
+    all = wrap(all + wrap(seed * (i + 1)))
+  }
+  all_of(c = &c) == all and c.list.count == 0
+}
+
+property(have: u32 in 0..=40, at: u32 in 0..=45) {
+  let c = stack(Kept(list = Lists.List(memory = stack([u64; 40]), count = 0)))
+  var all: u64 = 0
+  for i in 0..have {
+    let _ = c.list.push(if i == at then 1000 else u64(i))
+    if i > at { all += i }
+  }
+  let left: u32 = if at < have then at else 0
+  up_to(c = &c, stop = 1000) == (if at < have then all else have * (have - 1) / 2) and c.list.count == left
+}
+
+property(n: u32) {
+  var left = n
+  var turns: u32 = 0
+  for _ in 0..33 {
+    if left == 0 { break }
+    turns += 1
+    left = left / 2
+  }
+  halves(n = n) == turns
+}
+
+property(n: u32 in 0..=600) {
+  var left = n
+  var turns: u32 = 0
+  for _ in 0..700 {
+    if left == 0 { break }
+    turns += 1
+    left = if left == 1 then 0 else left - 2
+    if left == 7 { left = 0 }
+  }
+  by_twos(n = n) == turns
+}

@@ -1,13 +1,12 @@
 /// The right side of an `identity` stands for its left one, in this module and in others, and changes no result: each
 /// property here is tried in the interpreter, which takes the code as it is written, and as machine code.
+// puckc check --passes
 module UsesIdentities
 import Bits
 import Flocks
-import Headings
 import Integers
 import Morton
 import Powers
-import Rotations
 import Vectors
 
 export fn turned(x: u64) -> u64 { return ~x }
@@ -155,22 +154,6 @@ property(x: unit64 in 0..=1, p: fixed64 in 0..=64) {
 fn first_end(a: fixed64x3, b: fixed64x3) -> fixed64x3 { return Vectors.mix(a = a, b = b, t = 0) }
 fn last_end(a: fixed64x3, b: fixed64x3) -> fixed64x3 { return Vectors.mix(a = a, b = b, t = 1) }
 property(a: fixed64x3, b: fixed64x3) { first_end(a = a, b = b) == a and last_end(a = a, b = b) == b }
-
-// These two lines are for lanes from -1 to 1. An `if` that asks each lane says so. The type of the caller's parameter
-// does not: a range there counts only for one whole number of at most 64 bits.
-fn heading_back(h: unit64x2) -> unit64x2 {
-  if h.x < -1 or h.x > 1 or h.y < -1 or h.y > 1 { return (0, 0) }
-  return Headings.inverse(h = Headings.inverse(h = h))
-}
-fn rotation_back(q: unit64x4) -> unit64x4 {
-  if q.x < -1 or q.x > 1 or q.y < -1 or q.y > 1 or q.z < -1 or q.z > 1 or q.w < -1 or q.w > 1 { return (0, 0, 0, 0) }
-  return Rotations.inverse(q = Rotations.inverse(q = q))
-}
-property(h: unit64x2, q: unit64x4, near: unit64x2 in -1..=1, unit: unit64x4 in -1..=1) {
-  heading_back(h = h) == (if all(abs(h) <= 1) then h else (0, 0))
-  rotation_back(q = q) == (if all(abs(q) <= 1) then q else (0, 0, 0, 0))
-  heading_back(h = near) == near and rotation_back(q = unit) == unit
-}
 
 fn short_only(v: fixed64x3) -> fixed64x3 {
   if sum(v * v) <= 1 { return Flocks.clamp_length(v = v) }

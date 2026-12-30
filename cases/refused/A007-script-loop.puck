@@ -1,0 +1,7 @@
+module ScriptLoop
+state { n: u32 = 0 }
+// says A007 placeholder
+script first() -> u32 {
+  for k in 0..3 { if k == n { return 4 } }
+}
+tick { if n == 0 { first() } }

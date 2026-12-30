@@ -1,0 +1,63 @@
+/// What a `wrap` or a `<<` gives to a name, a variable or a member with a written type runs in that type, as the author
+/// says there. Read by that name it goes into a wider number with nothing more to say.
+module WrapIntoATypedName
+
+struct Pair { low: u32 high: u32 }
+
+fn assigned(p: u32, q: u32, k: u32 in 0..=7) -> u64 {
+  var v: u32 = 1
+  v = wrap(p - q)
+  return u64(p) * (v | (k << 3))
+}
+
+fn let_bound(p: u32, q: u32, k: u32 in 0..=7) -> u64 {
+  let v: u32 = wrap(p - q)
+  return u64(p) * (v | (k << 3))
+}
+
+fn in_a_way(p: u32, q: u32, k: u32 in 0..=7) -> u64 {
+  var v: u32 = 1
+  if p > q { v = wrap(p - q) }
+  return u64(p) * (v | (k << 3))
+}
+
+fn stepped(p: u32, q: u32, k: u32 in 0..=7) -> u64 {
+  var v: u32 = q
+  wrap(v -= p)
+  return u64(q) * (v | (k << 3))
+}
+
+fn in_a_member(p: u32, q: u32, k: u32 in 0..=7) -> u64 {
+  var pair = Pair(low = 1, high = 2)
+  pair.low = wrap(p - q)
+  return u64(p) * (pair.low | (k << 3)) + pair.high
+}
+
+fn built_with_a_member(p: u32, q: u32, k: u32 in 0..=7) -> u64 {
+  let pair = Pair(low = wrap(p - q), high = 2)
+  return u64(p) * (pair.low | (k << 3)) + pair.high
+}
+
+fn typed_first(p: u32, q: u32, n: u32 in 0..=7) -> u64 {
+  let v: u32 = p << 3
+  let k = v
+  return u64(q) * (k | (n << 3))
+}
+
+fn returned(p: u32, q: u32) -> u32 { return wrap(p - q) }
+
+fn handed(p: u32, q: u32) -> u64 { return u64(p) * returned(p = wrap(p - q), q = 0) }
+
+example {
+  assigned(p = 3, q = 1, k = 2) == 54
+  assigned(p = 1, q = 2, k = 0) == 0xFFFFFFFF
+  let_bound(p = 3, q = 1, k = 2) == 54
+  in_a_way(p = 3, q = 1, k = 2) == 54
+  in_a_way(p = 1, q = 3, k = 2) == 17
+  stepped(p = 3, q = 1, k = 0) == 0xFFFFFFFE
+  in_a_member(p = 3, q = 1, k = 2) == 56
+  built_with_a_member(p = 3, q = 1, k = 2) == 56
+  typed_first(p = 0x20000001, q = 3, n = 2) == 72
+  returned(p = 1, q = 2) == 0xFFFFFFFF
+  handed(p = 3, q = 1) == 6
+}

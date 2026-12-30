@@ -1,0 +1,256 @@
+/// What the groups of a landing work with: where the landing is, what a group tells and compares, and the programs that
+/// it runs, one by itself or several side by side. The module is raw because threads take and give addresses.
+raw module LandingRuns
+import Lists
+import Os
+import Shell
+import Texts
+import Landings
+
+/// What all parts of a landing know of it. The paths are from the root on.
+export struct Setup {
+  home: [u8] = ""      /// The checkout.
+  name: [u8] = ""      /// The landing,
+  before: [u8] = ""    /// and the one that it is held against.
+  folder: [u8] = ""    /// The folder of the landing, which keeps what it made,
+  baseline: [u8] = ""  /// and that of the one before.
+  program: [u8] = ""   /// The seed of the checkout, which the groups run.
+  cache: [u8] = ""     /// The build cache of the worlds and the passes.
+  seeds_by: [u8] = ""  /// The compiler that makes the first seed.
+  keeps: [u8] = ""     /// Why `states` writes what it expects anew, or nothing for not.
+  /// Why worlds take more instructions than before: a line `<world>=<why>` for each that is answered.
+  moved: [u8] = ""
+  chosen: u32 = 0      /// The groups, a bit for each ([Landings.bit_of]).
+  is_partial: bool = false  /// Whether not all groups were asked for. Such a landing is nobody's baseline.
+}
+
+/// What one group found.
+export struct Tally {
+  found: Landings.Findings  /// A line for each thing that it found, by kind.
+  done: [u8] = ""        /// What it compared ([Landings.judge]),
+  is_done: bool = false  /// once it came to its end.
+}
+
+// Puts [parts] behind [to] as one line.
+positional fn put_line(m: &Shell.Shell, to: &Lists.List(u8), parts: [[u8]]) {
+  m.room.push_all(&to, m.room.joined(parts))
+  m.room.push(&to, '\n')
+}
+
+/// Has the group tell that [parts] is wrong.
+export positional fn tells_bad(t: &Tally, m: &Shell.Shell, parts: [[u8]]) { put_line(&m, &t.found.bad, parts) }
+
+/// Has the group tell [parts] beside its verdict.
+export positional fn tells(t: &Tally, m: &Shell.Shell, parts: [[u8]]) { put_line(&m, &t.found.notes, parts) }
+
+/// Has the group tell that [parts] fails or stays unjudged and is not wrong by that: it is `known`.
+export positional fn tells_open(t: &Tally, m: &Shell.Shell, parts: [[u8]]) { put_line(&m, &t.found.open, parts) }
+
+/// Has the group tell that [parts] had nothing to be held against: it is `unheld`.
+export positional fn tells_unheld(t: &Tally, m: &Shell.Shell, parts: [[u8]]) { put_line(&m, &t.found.unheld, parts) }
+
+/// Ends the group, which compared [count] things. With none it is `BAD`.
+export positional fn compared(t: &Tally, m: &Shell.Shell, count: u64) {
+  t.done = m.room.decimal(count)
+  t.is_done = true
+}
+
+/// The file [name] in the folder of the landing,
+export positional fn in_folder(of: &Setup, m: &Shell.Shell, name: [u8]) -> [u8] {
+  return m.room.joined([of.folder, "/", name])
+}
+
+/// and in that of the landing before.
+export positional fn in_baseline(of: &Setup, m: &Shell.Shell, name: [u8]) -> [u8] {
+  return m.room.joined([of.baseline, "/", name])
+}
+
+/// What the file [name] of the landing holds, or nothing.
+export positional fn text_in(of: &Setup, m: &Shell.Shell, name: [u8]) -> [u8] {
+  return m.read(of.in_folder(&m, name)) else ""
+}
+
+/// Whether the landing before has to have the file [name] ([Landings.must_have]).
+export positional fn baseline_must_have(of: &Setup, m: &Shell.Shell, name: [u8]) -> bool {
+  let landed = m.room.joined([of.baseline, "/landed"])
+  // A folder with `by-land` says that all was kept there, without naming it.
+  let is_whole = Shell.is_file(m.room.joined([of.baseline, "/by-land"]))
+  return Landings.must_have(m.read(landed) else "", Shell.is_file(landed), is_whole, name)
+}
+
+/// Tells that the landing before kept no [what], under the name [name]: `BAD` where it has to have it, and else the
+/// group is `unheld`.
+export positional fn no_baseline(t: &Tally, m: &Shell.Shell, of: &Setup, what: [u8], name: [u8]) {
+  let said: [[u8]] = ["no baseline for ", what, " in t", of.before]
+  if of.baseline_must_have(&m, name) {
+    t.tells_bad(&m, said)
+  } else {
+    t.tells_unheld(&m, [m.room.joined(said), ": kept"])
+  }
+}
+
+/// Holds the file [name] of the landing against that of the landing before, which have to be the same, whole. [what]
+/// says what is in it.
+export positional fn same_as_before(t: &Tally, m: &Shell.Shell, of: &Setup, what: [u8], name: [u8]) {
+  let now = of.text_in(&m, name)
+  if now == "" {
+    t.tells_bad(&m, [what, ": nothing to compare"])
+    return
+  }
+  let before = m.read(of.in_baseline(&m, name)) else {
+    t.no_baseline(&m, &of, what, name)
+    return
+  }
+  if before == "" {
+    t.tells_bad(&m, [what, ": the baseline is empty"])
+  } else if before != now {
+    t.tells_bad(&m, [what, " differs from t", of.before])
+  }
+}
+
+/// Writes [text] to the file [name] of the landing, and tells it if it cannot.
+export positional fn keeps_file(t: &Tally, m: &Shell.Shell, of: &Setup, name: [u8], text: [u8]) {
+  let path = of.in_folder(&m, name)
+  if not m.write(path, text, false) { t.tells_bad(&m, ["cannot write ", name, ": ", m.why()]) }
+}
+
+/// Ends the group, which had nothing that could be compared, for the reason [why]. Only a group whose rule allows that
+/// says it.
+export positional fn nothing_to_compare(t: &Tally, m: &Shell.Shell, why: [[u8]]) {
+  t.done = m.room.joined(["none: ", m.room.joined(why)])
+  t.is_done = true
+}
+
+// ---- Programs
+
+/// The words [all] as a program takes them: each with a NUL behind it.
+export positional fn words(m: &Shell.Shell, all: [[u8]]) -> [u8] {
+  let text = stack(Lists.List(u8))
+  for one in all { put_word(&m, &text, one) }
+  return text.used()
+}
+
+/// Puts the word [one] behind the words [to].
+export positional fn put_word(m: &Shell.Shell, to: &Lists.List(u8), one: [u8]) {
+  m.room.push_all(&to, one)
+  m.room.push(&to, '\0')
+}
+
+/// The words that a `puckc` of a landing is given behind its own: how this one works and tells of itself, and where
+/// alone it writes.
+export positional fn handed(m: &Shell.Shell) -> [u8] {
+  let within = if m.within == "" then "" else words(&m, ["--within", m.within])
+  return m.room.joined([within, m.held_settings()])
+}
+
+/// Runs the program at [program] with [arguments], which writes what it says to the file [log], and waits for it.
+/// Returns its exit code, or `none` if it cannot be started or the file cannot be written.
+export positional fn run_into(m: &Shell.Shell, program: [u8], arguments: [u8], log: [u8]) -> u32? {
+  Shell.make_folders(log)
+  Shell.remove(log)
+  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  if file == 0 { return none }
+  let code: u32? = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments, to = file)
+  Os.close(file = file)
+  return code
+}
+
+/// Runs the seed with the words [all] into the file [log] of the landing. Returns its exit code, or `none` once the
+/// group was told that it did not start.
+export positional fn run_seed(of: &Setup, m: &Shell.Shell, t: &Tally, all: [u8], log: [u8]) -> u32? {
+  let code: u32? = run_into(&m, of.program, m.room.joined([all, handed(&m)]), of.in_folder(&m, log))
+  if code == none { t.tells_bad(&m, ["cannot run `", of.program, "` into ", log]) }
+  return code
+}
+
+/// A program that runs beside others: its arguments, the file for what it says with a NUL behind it, or nothing for the
+/// streams of this process, and once it ran its exit code. Where it asks for that ([Job.counts]) it has the
+/// instructions too that the program took, or `none` where the system counts none.
+export struct Job {
+  arguments: [u8] = ""
+  log: [u8] = ""
+  counts: bool = false
+  ran: bool = false
+  code: u32 = 0
+  instructions: u64? = none
+}
+
+/// The job with [arguments], which writes what it says to the file [log], made anew.
+export positional fn job(m: &Shell.Shell, arguments: [u8], log: [u8]) -> Job {
+  Shell.make_folders(log)
+  Shell.remove(log)
+  return Job(arguments = m.room.joined([arguments, handed(&m)]), log = m.room.joined([log, "\0"]))
+}
+
+// What the threads share: each takes the next job that no other has.
+struct Round { program: [u8] jobs: ptr count: u32 next: u32 ended: u32 }
+
+// The most jobs of a round, far more than a landing has worlds.
+const most_jobs: u32 = 1 << 12
+
+fn follow(given: ptr) -> u32 {
+  let r = &view_from_pointer(&[Round], given, 1)[0]
+  let jobs = view_from_pointer(&[Job], r.jobs, min(r.count, most_jobs))
+  while true bound greatest(u32) {
+    let nth = atomic_add(u32, address(r.next), 1)
+    if nth >= r.count { break }
+    let one = &jobs[nth] else { break }
+    let log = if one.log == "" then 0 else Os.open_append(path = address(one.log))
+    if one.log != "" and log == 0 { continue }
+    let counter = if one.counts then Os.count_started() else 0
+    if let code = Os.run_program_into(path = address(r.program), arguments = one.arguments, to = log) {
+      one.code = code
+      one.ran = true
+    }
+    if counter != 0 { one.instructions = Os.instructions_of(counter = counter) }
+    if log != 0 { Os.close(file = log) }
+  }
+  let _ = atomic_add(u32, address(r.ended), 1)
+  Os.wake(at = address(r.ended), count = 1)
+  return 0
+}
+
+/// Runs the program at [program] once for each of [jobs], [beside] at a time, and waits for all. A job that no thread
+/// ran stays one that did not run. A log is appended to, so a file of an earlier run has to be gone.
+export positional fn run_beside(m: &Shell.Shell, program: [u8], jobs: &[Job], beside: u32) {
+  let count: u32 = clamp(length(jobs))
+  let round = stack(Round(
+    program = m.room.joined([program, "\0"]),
+    jobs = address(jobs),
+    count = min(count, most_jobs),
+    next = 0,
+    ended = 0,
+  ))
+  var started: u32 = 0
+  for _ in 0..min(min(beside, count), Shell.most_cores) {
+    if Os.thread(start = address(follow), given = address(round), stack = 1 << 20) { wrap(started += 1) }
+  }
+  while atomic_add(u32, address(round.ended), 0) < started unbounded {
+    let now = atomic_add(u32, address(round.ended), 0)
+    if now < started { let _ = Os.wait_u32(at = address(round.ended), expected = now, timeout = greatest(u64)) }
+  }
+}
+
+// ---- Git
+
+/// Has Git do [all] in the checkout, with what it says in the file [log]. Returns its exit code, or `none` once this
+/// said why Git cannot be run.
+export positional fn git(of: &Setup, m: &Shell.Shell, all: [[u8]], log: [u8]) -> u32? {
+  let program = m.find_program("git")
+  if program == "" {
+    Shell.warn(m.room.joined(["puckc: no folder of `PATH` has `git", Os.suffix, "`\n"]))
+    return none
+  }
+  let front = words(&m, ["-c", "core.longpaths=true", "-C", of.home])
+  let code: u32? = run_into(&m, program, m.room.joined([front, words(&m, all)]), log)
+  if code == none { Shell.warn(m.room.joined(["puckc: cannot run `", program, "` into `", log, "`\n"])) }
+  return code
+}
+
+/// What a command of Git says of the checkout, or `none` if it does not end well. [log] is where it says it.
+export positional fn git_says(of: &Setup, m: &Shell.Shell, all: [[u8]], log: [u8]) -> [u8]? {
+  let code = of.git(&m, all, log) else { return none }
+  if code != 0 { return none }
+  let said = m.read(log) else { return none }
+  return Texts.trimmed(said)
+}

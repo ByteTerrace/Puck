@@ -3,22 +3,12 @@
 module Arrays
 const one: u8 = 1
 property(
-  // says R013
+  // says R013 "more than 64 types deep"
   p: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[u8; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1],
 ) { one == 1 }
 
-module Seen
-struct A {
-  a: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[u8; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]
-}
-fn count(p: [A]) -> u64 { return length(p) }
-property(p: [A]) { count(p = p) == length(p) }
-// says R013
-fn counts(p: [[A]]) -> u64 { return length(p) }
-
-// Such a struct went to an open function as nothing.
+// A struct counts too, itself and the number at the bottom among the 64.
 module Structs
-fn keep(x: T) -> u8 where T in any { return 1 }
 struct S1 { a: u8 }
 struct S2 { a: S1 }
 struct S3 { a: S2 }
@@ -82,7 +72,11 @@ struct S60 { a: S59 }
 struct S61 { a: S60 }
 struct S62 { a: S61 }
 struct S63 { a: S62 }
-struct S64 { a: S63 }
-fn through(p: S63) -> u8 { return keep(x = p) }
-// says R013
-fn past(p: S64) -> u8 { return keep(x = p) }
+struct S64 { a: S63 }  // says R013 "more than 64 types deep"
+
+// `[A]` is the last that fits.
+module Seen
+struct A {
+  a: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[u8; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]
+}
+export fn counts(p: [[A]]) -> u64 { return length(p) }  // says R013 "more than 64 types deep"

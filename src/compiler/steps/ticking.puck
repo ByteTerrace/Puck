@@ -24,13 +24,14 @@ export positional fn tick_number(l: &Lowered.Lowered, env: u32) -> u32 {
 
 /// Where the input [at] of [inputs] lies, one that is no number.
 export positional fn input(l: &Lowered.Lowered, env: u32, inputs: [Modules.Input], at: u32) -> Lowered.Place {
-  let there = Lowered.Place(base = env, at = i64(TickEnvs.input_at(nth = place_of(inputs, at))))
+  let own = inputs[at] else Modules.Input()
+  let there = Lowered.Place(base = env, at = i64(TickEnvs.input_at(nth = own.place)))
   return Lowered.Place(base = l.read(Pir.single(kind = .ptr), there, .none))
 }
 
-// How many of the inputs in front of the one at [at] have an address, since they are no numbers.
-positional fn place_of(inputs: [Modules.Input], at: u32) -> u32 {
-  return count(for k in 0..min(at, length(inputs)) where not inputs[k].is_number)
+// How many of the inputs have an address, since they are no numbers.
+positional fn addressed(inputs: [Modules.Input]) -> u32 {
+  return clamp(count(for one in inputs where not one.is_number))
 }
 
 // ---- Draws
@@ -99,7 +100,7 @@ positional fn has_bit(l: &Lowered.Lowered, x: u32, bit: u32) -> u32 {
 /// or [nowhere] for one that is all zeros. The instance is the one of the module [name] in the world `example`.
 export positional fn made(l: &Lowered.Lowered, inputs: [Modules.Input], given: [u32], nth: u32, name: [u8]) -> u32 {
   let word = Pir.single(kind = .u32)
-  let count = place_of(inputs, u32(min(length(inputs), greatest(u32))))
+  let count = addressed(inputs)
   let env = l.give(Pir.Step(op = .stack, number = i64(TickEnvs.input_at(nth = count))), [], Pir.single(kind = .ptr))
   l.write(nth, Lowered.Place(base = env, at = TickEnvs.tick_at()), .none)
   let drawn_ = stack([u8; 12])
@@ -129,7 +130,7 @@ export positional fn made(l: &Lowered.Lowered, inputs: [Modules.Input], given: [
       }
       if at == nowhere { at = zeros }
     }
-    l.write(at, Lowered.Place(base = env, at = i64(TickEnvs.input_at(nth = place_of(inputs, k)))), .none)
+    l.write(at, Lowered.Place(base = env, at = i64(TickEnvs.input_at(nth = inputs[k].place))), .none)
   }
   return env
 }
