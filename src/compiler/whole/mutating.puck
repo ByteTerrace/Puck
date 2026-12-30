@@ -4,6 +4,11 @@
 /// longer fits. The interpreter runs the tests on the rest. For a surviving mutant a generated `property` compares the
 /// original function with a renamed copy containing the mutation. Only a difference counts as a miss.
 ///
+/// A block that the interpreter gives up after its steps says nothing of a mutant, and no machine code runs here. Where
+/// no block fails and such a block could have told of the change, or the comparison is given up or cannot be written,
+/// the mutation is told as not judged: neither detected nor missed. So a parameter that no `property` can draw, such as
+/// a struct with a view in it, leaves a surviving mutant of its function not judged.
+///
 /// The workers check mutants independently. Each needs at least one check of the program.
 raw module Mutating
 import Arenas
@@ -16,6 +21,7 @@ import Crews
 import Examining
 import Excerpts
 import Grammar
+import Hosting
 import Lists
 import Making
 import Merged
@@ -28,6 +34,8 @@ import Shell
 import Sourcing
 import Supplies
 import Texts
+import Trying
+import Workers
 
 const nowhere: u32 = Pir.nowhere
 // Maximum missed locations to show per declaration without `--all`.
@@ -48,7 +56,8 @@ enum End: u8 {
   unreached = 2    // No block reaches it.
   noticed = 3
   unnoticed = 4    // [Case.shown] says what shows it.
-  undecided = 5    // Nothing shows it: no input that was tried, or none can be drawn ([Case.hidden]).
+  undecided = 5    // The comparison held for every input that was tried.
+  unjudged = 6     // No block failed, and a block or the comparison did not run. [Case.shown] says which.
 }
 
 struct Case {
@@ -72,7 +81,8 @@ struct Desk {
   unit: u32
   tree: ptr         // Its [Grammar.Tree].
   steps: ptr        // The original [Pir.Module],
-  wrong: u32        // and how many blocks the interpreter alone could not end.
+  wrong: u32        // how much is wrong with the original beside the blocks that the interpreter gave up,
+  given_up: u32     // and how many blocks of it that gave up.
   cases: ptr
   count: u32
   next: u32
@@ -82,7 +92,8 @@ struct Desk {
 
 struct Hand { desk: ptr kept: Arenas.Arena work: Arenas.Arena }
 
-/// Runs mutation testing on the paths in [typed]. Returns a failing exit code on error or a confirmed miss.
+/// Runs mutation testing on the paths in [typed]. Returns a failing exit code on error, on a confirmed miss, and where
+/// a mutation was not judged since the interpreter gave up a block that could have told of it.
 export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
@@ -96,9 +107,10 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   if not Making.open(&first, &m.system) { return no_memory() }
   for one in sources.used() { Examining.add(&m, &first, m.shown(one.path), one.text, one.is_asked) }
   let told = stack(Examining.Told)
-  let is_right = Examining.check(&first, Commands.deep_crew(&m), &told, &m.system)
+  let left = stack(Lists.List(Trying.Block))
+  let is_whole = tried(&first, Commands.deep_crew(&m), &told, &m.system, &left)
   // What the interpreter gave up is told as wrong here, and only machine code could say more of it.
-  if not is_right and (length(told.units) == 0 or told.failed != 0) {
+  if not is_whole or (first.program.wrong != 0 and (length(told.units) == 0 or told.failed != 0)) {
     Shell.say(first.program.messages.used())
     Making.close(&first)
     let what = (paths.get(0) else Shell.Path()).text
@@ -127,6 +139,7 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   }
   var matched = false
   var found: u32 = 0
+  var unjudged: u64 = 0
   var modules: u32 = 0
   let quiet = stack(Lists.List(Shell.Path))
   for k in 0..first.program.units.count {
@@ -143,12 +156,15 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
     let text = first(for one in shown.used() where one.path == unit.path { one.text }) else ""
     let from = Source(path = unit.path, text = text, module = types.run(unit.name))
     let of = stack(Told)
-    if not mutate_module(&m, &first, k, from, options.only, shown.used(), beside.used(), &of) { return no_memory() }
+    if not mutate_module(&m, &first, k, from, options.only, shown.used(), beside.used(), left.count, &of) {
+      return no_memory()
+    }
     if options.only != "" and of.functions == 0 and of.constants == 0 { continue }
     matched = true
     let p = stack(Excerpts.Page)
     if not p.open(&m.system) { return no_memory() }
     sat(found += say(&p, &Sourcing.tree_of(unit)[0], from, options.all, &of, begun))
+    sat(unjudged += count_of(of.cases.used(), .unjudged))
     Shell.say(p.text.used())
     p.arena.close()
     if Os.times_asked() != 0 { return CommandLine.failed }
@@ -175,7 +191,7 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
     }
     Shell.say("\n")
   }
-  return if found == 0 then CommandLine.success else CommandLine.failed
+  return if found == 0 and unjudged == 0 then CommandLine.success else CommandLine.failed
 }
 
 fn no_memory() -> u32 {
@@ -191,8 +207,8 @@ positional fn folder_of(path: [u8]) -> [u8] {
 
 example { folder_of("a/b/c.puck") == "a/b/" and folder_of("c.puck") == "" }
 
-// Collects the results for [unit] in [to]. A nonempty [only] restricts mutations to declarations of that name.
-// Returns `false` on allocation failure.
+// Collects the results for [unit] in [to]. A nonempty [only] restricts mutations to declarations of that name. The
+// interpreter gave up [given_up] blocks of the program. Returns `false` on allocation failure.
 positional fn mutate_module(
   m: &Shell.Shell,
   h: &Making.Making,
@@ -201,11 +217,12 @@ positional fn mutate_module(
   only: [u8],
   sources: [Assembling.Source],
   beside: [Beside],
+  given_up: u32,
   to: &Told,
 ) -> bool {
   let tree = &Sourcing.tree_of(h.program.units.get(unit) else Sourcing.Unit())[0]
   let home = (h.program.units.get(unit) else Sourcing.Unit()).node
-  let is_reached = reached(&m.room, &h, unit)
+  let is_reached = tested(&m.room, &h, unit)
   let all = stack(Lists.List(Mutations.Mutation))
   for item in home..max(home, tree.node(home).next) {
     let kind = tree.kind(item)
@@ -229,7 +246,8 @@ positional fn mutate_module(
     unit = unit,
     tree = address(tree),
     steps = address(h.steps),
-    wrong = h.program.wrong,
+    wrong = sat(h.program.wrong - given_up),
+    given_up = given_up,
     cases = address(to.cases.used()),
     count = to.cases.count,
     next = 0,
@@ -262,7 +280,20 @@ positional fn mutate_module(
 }
 
 // By node, whether a block of the module [unit] reaches that function.
-positional fn reached(room: &Supplies.Supply, h: &Making.Making, unit: u32) -> &[bool] {
+positional fn tested(room: &Supplies.Supply, h: &Making.Making, unit: u32) -> &[bool] {
+  let tests = stack(Lists.List(Workers.Version))
+  if let of = &(h.program.shown.get(unit) else Modules.Shown(name = 0)).module[0] {
+    for test in of.tests.used() {
+      for one in h.versions.all.used() {
+        if one.home == unit and one.function == test.function { room.push(&tests, one) }
+      }
+    }
+  }
+  return reached(&room, &h, unit, tests.used())
+}
+
+// By node of the module [unit], whether one of the functions [from] reaches that function.
+positional fn reached(room: &Supplies.Supply, h: &Making.Making, unit: u32, from: [Workers.Version]) -> &[bool] {
   let tree = &Sourcing.tree_of(h.program.units.get(unit) else Sourcing.Unit())[0]
   let is_open: &[bool] = room.zeros(length(tree.nodes))
   let m = &h.steps
@@ -270,11 +301,8 @@ positional fn reached(room: &Supplies.Supply, h: &Making.Making, unit: u32) -> &
   let seen: &[bool] = room.zeros(m.functions.count)
   let of = &(h.program.shown.get(unit) else Modules.Shown(name = 0)).module[0] else { return is_open }
   let open = stack(Lists.List(u32))
-  for test in of.tests.used() {
-    for one in h.versions.all.used() {
-      if one.home != unit or one.function != test.function { continue }
-      room.push(&open, Pir.find(of = &m, name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)) else 0)
-    }
+  for one in from {
+    room.push(&open, Pir.find(of = &m, name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)) else 0)
   }
   while open.count > 0 bound greatest(u32) {
     let symbol = open.pop() else { break }
@@ -323,6 +351,11 @@ fn mutate_some(given: ptr) -> u32 {
     if one.how == .unreached { continue }
     let mark = hand.work.mark()
     try_one(&room, &d, &by, &one)
+    // The blocks held, and whether the change gives anything else is not known.
+    if one.how == .undecided and one.hidden {
+      one.how = .unjudged
+      one.shown = "no comparison with the original could be run"
+    }
     if one.shown != "" { one.shown = kept.copy(one.shown) }
     if room.short or kept.short {
       atomic_exchange(u32, address(d.is_short), 1)
@@ -333,11 +366,79 @@ fn mutate_some(given: ptr) -> u32 {
   return 0
 }
 
-// What came of a program: whether the checker took it, whether each block held, and what it said.
-struct Came { is_taken: bool = false holds: bool = false is_same: bool = false said: [u8] = "" }
+// What came of a program: whether the checker took it, whether a block or a line did not hold, how many blocks the
+// interpreter gave up, and, if [Came.is_blind], which of these could have told of the mutation.
+struct Came {
+  is_taken: bool = false
+  fails: bool = false
+  given_up: u32 = 0
+  is_blind: bool = false
+  blind: [u8] = ""
+  is_same: bool = false
+  said: [u8] = ""
+}
 
-// Checks all sources with [text] in the place of the one that is edited.
-positional fn checked(room: &Supplies.Supply, d: &Desk, by: &Pages.System, text: [u8]) -> Came {
+// Puts behind [left] the blocks of [s] that the interpreter gave up.
+positional fn put_given_up(s: &Examining.Session, room: &Supplies.Supply, left: &Lists.List(Trying.Block)) {
+  for k in 0..length(s.written.left) {
+    if not (s.written.left[k] else false) { continue }
+    let one = s.all.get(k) else { break }
+    room.push(&left, one)
+  }
+}
+
+// Runs the blocks of [h] in the interpreter as [Examining.check] does, and puts behind [left] those that it gave up,
+// which that tells as wrong too. Returns `false` if some block was not run at all, for want of memory.
+positional fn tried(
+  h: &Making.Making,
+  crew: Crews.Crew,
+  told: &Examining.Told,
+  by: &Pages.System,
+  left: &Lists.List(Trying.Block),
+) -> bool {
+  let s = stack(Examining.Session)
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  if Examining.begin(&s, &h, crew, &told, host, &by, Examining.Tries(), stack([Examining.Way.plain])) {
+    let _ = Examining.go(&s, &h, crew, &told, host, &by, .plain)
+  }
+  put_given_up(&s, &h.program.room, &left)
+  let run = sat(sat(told.examples + told.properties) + told.identities)
+  let is_whole = run >= s.all.count and not h.program.room.short
+  Examining.end(&s, &h)
+  return is_whole
+}
+
+// In words, the first block of [left] that could tell of a change in [item], or `none`. A function can change what such
+// a block does only if the block reaches it. A constant, and a function that a constant is worked out by, can change
+// any block.
+positional fn blind_to(room: &Supplies.Supply, h: &Making.Making, unit: u32, item: u32, left: [Trying.Block]) -> [u8]? {
+  if length(left) == 0 { return none }
+  let tree = &Sourcing.tree_of(h.program.units.get(unit) else Sourcing.Unit())[0]
+  let is_anywhere = tree.kind(item) != .Function or (Mutations.of_constants(&room, &tree)[item] else true)
+  for one in left {
+    if not is_anywhere and not (reached(&room, &h, unit, stack([one.version]))[item] else true) { continue }
+    let kind: [u8] = match one.test.sort {
+      example { "example" }
+      property { "property" }
+      identity { "identity" }
+      else { "block" }
+    }
+    return room.joined([
+      "the interpreter gave up the `",
+      kind,
+      "` at ",
+      Sourcing.place_of(&h.program, one.version.home, one.test.node, 0),
+      " after ",
+      room.decimal(h.program.effort.test_steps),
+      " steps"
+    ])
+  }
+  return none
+}
+
+// Checks all sources with [text] in the place of the one that is edited. With an [item] of that file it says which
+// given-up block could have told of a change in it.
+positional fn checked(room: &Supplies.Supply, d: &Desk, by: &Pages.System, text: [u8], item: u32?) -> Came {
   let h = stack(Making.Making)
   if not Making.open(&h, &by) {
     room.short = true
@@ -346,11 +447,21 @@ positional fn checked(room: &Supplies.Supply, d: &Desk, by: &Pages.System, text:
   for one in d.sources { Making.add(&h, one.path, if one.path == d.path then text else one.text, one.is_asked) }
   for one in d.beside { Making.add_beside(&h, one.path, one.name, one.text, one.is_there) }
   let told = stack(Examining.Told)
-  let _ = Examining.check(&h, Crews.Crew(), &told, &by)
+  let left = stack(Lists.List(Trying.Block))
+  if not tried(&h, Crews.Crew(), &told, &by, &left) { room.short = true }
   let came = stack(Came)
   came.is_taken = length(told.units) != 0 and Sourcing.is_sound(&h.program, d.unit)
-  came.holds = came.is_taken and h.program.wrong <= d.wrong
+  came.fails = sat(h.program.wrong - left.count) > d.wrong
+  came.given_up = left.count
   came.is_same = came.is_taken and is_same(&h.steps, &view_from_pointer(&[Pir.Module], d.steps, 1)[0])
+  if came.is_taken {
+    if let own = item {
+      if let words = blind_to(&room, &h, d.unit, own, left.used()) {
+        came.is_blind = true
+        came.blind = words
+      }
+    }
+  }
   came.said = room.copy(h.program.messages.used())
   Making.close(&h)
   return came
@@ -362,6 +473,7 @@ positional fn is_same(a: &Pir.Module, b: &Pir.Module) -> bool {
       and a.values.used() == b.values.used()
       and a.operands.used() == b.operands.used()
       and a.regions.used() == b.regions.used()
+      and a.numbers.used() == b.numbers.used()
       and a.data.used() == b.data.used()
       and a.text.used() == b.text.used()
 }
@@ -370,7 +482,7 @@ positional fn try_one(room: &Supplies.Supply, d: &Desk, by: &Pages.System, one: 
   let mutation = one.mutation
   let front = d.text[0..mutation.start] else ""
   let back = d.text[mutation.end..] else ""
-  let came = checked(&room, &d, &by, room.joined([front, mutation.now, back]))
+  let came = checked(&room, &d, &by, room.joined([front, mutation.now, back]), mutation.item)
   if not came.is_taken {
     one.how = .refused
     return
@@ -379,8 +491,13 @@ positional fn try_one(room: &Supplies.Supply, d: &Desk, by: &Pages.System, one: 
     one.how = .same
     return
   }
-  if not came.holds {
+  if came.fails {
     one.how = .noticed
+    return
+  }
+  if came.is_blind {
+    one.how = .unjudged
+    one.shown = came.blind
     return
   }
   // A surviving mutant may be equivalent. Look for an input that distinguishes it.
@@ -533,10 +650,17 @@ positional fn asks(
     "}\n",
     (d.text[end..] else "")
   ])
-  let came = checked(&room, &d, &by, text)
+  let came = checked(&room, &d, &by, text, none)
   if not came.is_taken { return }
   one.hidden = false
-  if came.holds { return }
+  if not came.fails {
+    // The original blocks are given up here as they were without the property, so one more is the property.
+    if came.given_up > d.given_up {
+      one.how = .unjudged
+      one.shown = room.joined(["the interpreter gave up the comparison with `", name, "`"])
+    }
+    return
+  }
   one.how = .unnoticed
   let part = "Failing input: `"
   if let at = Texts.find(text = came.said, part = part) {
@@ -587,32 +711,33 @@ positional fn write_more(p: &Excerpts.Page, number: u64, one: [u8], many: [u8]) 
   write_count(&p, number, one, many)
 }
 
-// Report only the first missed mutation at each location.
-positional fn is_told(all: [Case], at: u32) -> bool {
+// Report only the first missed mutation at each location, and the first that was not judged.
+positional fn is_told(all: [Case], at: u32, how: End) -> bool {
   let one = all[at] else { return false }
-  if one.how != .unnoticed { return false }
+  if one.how != how { return false }
   return not any(for k in 0..at { is_beside(all, k, one) })
 }
 
 positional fn is_beside(all: [Case], k: u32, one: Case) -> bool {
   let other = all[k] else { return false }
-  return other.how == .unnoticed
+  return other.how == one.how
       and other.mutation.item == one.mutation.item
       and other.mutation.place == one.mutation.place
 }
 
-// Reports the results for [from] and returns the number of locations with a missed mutation.
-positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: bool, of: &Told, begun: u64) -> u32 {
+// Writes a line for each location with a mutation that ended as [how], `.unnoticed` or `.unjudged`, and returns how
+// many locations there are.
+positional fn say_places(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: bool, of: &Told, how: End) -> u32 {
   let cases = of.cases.used()
   var found: u32 = 0
   var item: u32 = 0
   var more: u32 = 0
   for k in 0..of.cases.count {
-    if not is_told(cases, k) { continue }
+    if not is_told(cases, k, how) { continue }
     let one = of.cases.get(k) else { break }
     let name = tree.declared(one.mutation.item)
     if one.mutation.item != item {
-      write_rest(&p, &tree, item, rest_of(all, more))
+      write_rest(&p, &tree, item, rest_of(all, more), how)
       item = one.mutation.item
       more = 0
     }
@@ -620,17 +745,25 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
     found += 1
     if rest_of(all, more) != 0 { continue }
     write_place(&p, from, one.mutation.start)
-    p.write("tests missed mutation: ")
+    p.write(if how == .unjudged then "not judged: " else "tests missed mutation: ")
     p.write(one.mutation.said)
     p.write(" in `")
     p.write(name)
     p.write("`")
     p.show_span(from.text, one.mutation.start, one.mutation.end)
-    p.write("\n  differs on: ")
+    p.write(if how == .unjudged then "\n  " else "\n  differs on: ")
     p.write(one.shown)
     p.write("\n")
   }
-  write_rest(&p, &tree, item, rest_of(all, more))
+  write_rest(&p, &tree, item, rest_of(all, more), how)
+  return found
+}
+
+// Reports the results for [from] and returns the number of locations with a missed mutation.
+positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: bool, of: &Told, begun: u64) -> u32 {
+  let cases = of.cases.used()
+  let found = say_places(&p, &tree, from, all, &of, .unnoticed)
+  let _ = say_places(&p, &tree, from, all, &of, .unjudged)
   if all {
     for one in cases {
       if one.how != .undecided { continue }
@@ -638,13 +771,7 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
       p.write(one.mutation.said)
       p.write(" in `")
       p.write(tree.declared(one.mutation.item))
-      p.write("` ")
-      if one.hidden {
-        p.write("survived, but no comparison could run")
-      } else {
-        p.write("shows no difference on any input tried")
-      }
-      p.write("\n")
+      p.write("` shows no difference on any input tried\n")
     }
   }
   write_unreached(&p, &tree, cases)
@@ -661,16 +788,15 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
   p.write(" detected, ")
   p.write_number(count_of(cases, .unnoticed))
   p.write(" missed")
+  write_more(&p, count_of(cases, .unjudged), " not judged", " not judged")
   write_more(&p, count_of(cases, .refused), " refused by the checker", " refused by the checker")
   write_more(&p, count_of(cases, .same), " left the code unchanged", " left the code unchanged")
-  let hidden = count(for one in cases where one.how == .undecided and one.hidden)
   write_more(
     &p,
-    sat(count_of(cases, .undecided) - hidden),
+    count_of(cases, .undecided),
     " shows no difference on any input tried",
     " show no difference on any input tried",
   )
-  write_more(&p, hidden, " could not be compared", " could not be compared")
   write_more(&p, count_of(cases, .unreached), " is not reached", " are not reached")
   p.write(" (")
   p.write_steps(sat(Shell.now() - begun) / 100000000, 1)
@@ -687,13 +813,14 @@ positional fn rest_of(all: bool, more: u32) -> u32 { return if all or more <= mo
 
 example { rest_of(false, 5) == 2 and rest_of(false, 3) == 0 and rest_of(true, 5) == 0 }
 
-positional fn write_rest(p: &Excerpts.Page, tree: &Grammar.Tree, item: u32, rest: u32) {
+positional fn write_rest(p: &Excerpts.Page, tree: &Grammar.Tree, item: u32, rest: u32, how: End) {
   if item == 0 or rest == 0 { return }
   p.write("  and ")
   p.write_number(rest)
   p.write(" more places in `")
   p.write(tree.declared(item))
-  p.write("` (use --all to see them)\n")
+  p.write(if how == .unjudged then "` that were not judged" else "`")
+  p.write(" (use --all to see them)\n")
 }
 
 // A function used to evaluate a constant may affect tests indirectly, so omit it from the list of unreached functions.

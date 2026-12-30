@@ -1,6 +1,6 @@
-// The two calls to idle consume much of the interpreter's step budget. The property skips end = 1.
-// At x = 0 and end = 1, replacing & with | sets the low bit. This is the fourth missed location.
-// puckc mutate --only capped --all fails "`capped` for `x = 0, end = 1`"
+// The two calls to idle consume much of the interpreter's step budget, so it gives the property up behind some inputs.
+// Those that it ran fail for every change in `capped`, so none of them is missed.
+// puckc mutate --only capped --all prints "7 detected, 0 missed"
 module MutateSlow
 
 // What takes long, and no input changes.

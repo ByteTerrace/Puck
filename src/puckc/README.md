@@ -116,6 +116,11 @@ and an input to add to your tests, and exits with status 1. By default it shows 
 declaration. `--all` shows the remaining locations and mutations for which it found no distinguishing input.
 The summary counts individual mutations, including multiple changes at the same location.
 
+A mutation is **not judged** when no test fails but something that could have told of it did not run: the
+interpreter gave up a test that reaches the change (any test, for a constant), it gave up the comparison with the
+original, or no comparison could be written, as for a parameter that no `property` can draw. It counts neither as
+detected nor as missed. `mutate` shows where and why, and exits with status 1.
+
 ## Memory that is given back
 
 `--memory` tells what the memory of a command holds after each phase.
