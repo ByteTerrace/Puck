@@ -10,7 +10,7 @@ positional fn read(d: &Desk) -> u8 {
   return d.text[0] else 0
 }
 export positional fn put_again(d: &Desk) -> u8 {
-  d.text = room([u8; 4], &d.a.source) else { return 0 }
+  d.text = alloc([u8; 4], &d.a.source) else { return 0 }
   let one = read(&d)  // says E019 "`read` reads through `d` after `read(&d)` released the memory"
   d.text = ""
   return one
@@ -24,7 +24,7 @@ positional fn read_with(d: &Desk, text: [u8]) -> u8 {
   return one
 }
 export positional fn given(d: &Desk) -> u8 {
-  let x = room([u8; 4], &d.a.source) else { return 0 }
+  let x = alloc([u8; 4], &d.a.source) else { return 0 }
   return read_with(&d, x)  // says E019 "`read_with` reads through `text` after `read_with(&d, x)` released the memory"
 }
 
@@ -36,7 +36,7 @@ positional fn read_second(d: &Desk, mark: u64) -> u8 {
 positional fn clear(d: &Desk) { d.row[1] = "" }
 export positional fn to_a_mark(d: &Desk) -> u8 {
   let mark = d.a.mark()
-  d.row[1] = room([u8; 4], &d.a.source) else { return 0 }
+  d.row[1] = alloc([u8; 4], &d.a.source) else { return 0 }
   let one = read_second(&d, mark)  // says E019 "`read_second` reads through `d` after `read_second(&d, mark)` released the memory"
   clear(&d)
   return one

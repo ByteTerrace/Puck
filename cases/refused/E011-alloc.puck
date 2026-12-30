@@ -4,7 +4,7 @@ import Memory
 struct Part { key: [u8] }
 struct Work { parts: &[Part] from: Memory.Source }
 fn stored(n: u8, from: &Memory.Source) -> bool {
-  let all = room([Part; 8], &from) else { return false }
+  let all = alloc([Part; 8], &from) else { return false }
   let name = stack([n, n])
   // says E011 placeholder "This view may outlive its local buffer"
   all[0].key = name
@@ -13,7 +13,7 @@ fn stored(n: u8, from: &Memory.Source) -> bool {
   return true
 }
 fn parts(key: [u8], from: &Memory.Source) -> &[Part]? {
-  let all = room([Part; 1], &from) else { return none }
+  let all = alloc([Part; 1], &from) else { return none }
   all[0].key = key
   return all
 }
@@ -23,7 +23,7 @@ fn made(n: u8, from: &Memory.Source) -> &[Part]? {
   return parts(key = name, from = &from)
 }
 fn fill(w: &Work, key: [u8]) {
-  let all = room([Part; 1], &w.from) else { return }
+  let all = alloc([Part; 1], &w.from) else { return }
   all[0].key = key
   w.parts = all
 }

@@ -362,7 +362,7 @@ positional fn put_constants(
     return
   }
   // Of two that begin at one place only the last has something in it.
-  Sorts.sort(items = &order, room = &spare, less = (a, b) { a.at < b.at or (a.at == b.at and a.count < b.count) })
+  Sorts.sort(items = &order, scratch = &spare, less = (a, b) { a.at < b.at or (a.at == b.at and a.count < b.count) })
   let ats = stack(Lists.List(u32))
   let symbols = stack(Lists.List(u32))
   for k in 0..length(order) {

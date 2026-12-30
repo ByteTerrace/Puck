@@ -7,7 +7,7 @@ import Lists
 struct Grid { a: Arenas.Arena lists: [[Lists.List([u8]); 3]; 2] }
 
 positional fn push_at(g: &Grid, j: u32 in 0..3) {
-  let new = room([u8; 4], &g.a.source) else { return }
+  let new = alloc([u8; 4], &g.a.source) else { return }
   let _ = g.lists[1][j].push(new)
 }
 
@@ -30,7 +30,7 @@ export positional fn read_before(g: &Grid, i: u32 in 0..2) -> u8 {
 // The function pushes itself.
 struct Own { a: Arenas.Arena lists: [[Lists.List([u8]); 3]; 2] }
 export positional fn by_itself(g: &Own, i: u32 in 0..2, j: u32 in 0..3) -> u8 {
-  let x = room([u8; 4], &g.a.source) else { return 0 }
+  let x = alloc([u8; 4], &g.a.source) else { return 0 }
   let _ = g.lists[1][j].push(x)
   g.a.reset(0)
   let one = g.lists[i][2].get(0) else ""
@@ -40,7 +40,7 @@ export positional fn by_itself(g: &Own, i: u32 in 0..2, j: u32 in 0..3) -> u8 {
 // Two lists whose places are both known stay two.
 struct Apart { a: Arenas.Arena lists: [[Lists.List([u8]); 3]; 2] }
 export positional fn other_list(g: &Apart, text: [u8]) -> u8 {
-  let x = room([u8; 4], &g.a.source) else { return 0 }
+  let x = alloc([u8; 4], &g.a.source) else { return 0 }
   let _ = g.lists[1][1].push(x)
   let _ = g.lists[1][2].push(text)
   g.a.reset(0)

@@ -242,11 +242,11 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
   }
   let known = stack(Indexes.Index)
   if not Growable.reserve_index(of = &known, least = n, from = &from) { return false }
-  let of = room([u32; n], &from) else { return false }
-  let imports = room([Import; n], &from) else { return false }
-  let homes = room([u32; n], &from) else { return false }
-  let places = room([u64; n], &from) else { return false }
-  let libraries = room([Spans.Span; n], &from) else { return false }
+  let of = alloc([u32; n], &from) else { return false }
+  let imports = alloc([Import; n], &from) else { return false }
+  let homes = alloc([u32; n], &from) else { return false }
+  let places = alloc([u64; n], &from) else { return false }
+  let libraries = alloc([Spans.Span; n], &from) else { return false }
   var count: u32 = 0
   var named: u32 = 0
   for i in 0..n {

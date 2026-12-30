@@ -31,7 +31,6 @@ import Stating
 import Subjects
 import Types
 import Typing
-import Waiting
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -302,17 +301,6 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     has_block = has_block or (is_other and is_block)
     let param = Modules.Param(name = name, type = type, node = one, can_miss = is_other and is_block)
     c.s.kept.push(&c.s.m.params, param)
-    // A value of an unknown size is handed to nobody.
-    if c.s.is_known(type) and c.s.row(type).traits & (.packs | .in_place) == .packs {
-      c.s.tell(
-        .T049,
-        one,
-        "This optional type depends on a parameter\nhelp: Use a concrete type for the payload.\nplaceholder: u32",
-        "",
-        "",
-      )
-      f.state = .broken
-    }
     if f.marks & .exported != .none and f.role != .script and c.s.is_known(type) {
       let is = c.s.row(type).is
       let hands_on = is.form == .behaviour or (is.form == .reference and is.marks & .one == .none)
@@ -336,9 +324,7 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
 positional fn kept(c: &Writing.Writer, f: &Modules.Function, type: u32, node: u32) {
   let row = c.s.row(type)
   let is_exported = f.marks & .exported != .none
-  // What one world hands another is held to more: it is what an enum can take as its payload.
-  let is_kept = if is_exported then row.traits & .kept == .kept else Waiting.can_keep(&c, type)
-  if not is_kept {
+  if row.traits & .kept == .none {
     c.s.tell(
       if is_exported then .T036 else .T011,
       c.s.first(node),

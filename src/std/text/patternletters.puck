@@ -38,7 +38,7 @@ export positional struct Range { low: u32 high: u32 }
 
 /// A set of characters that is being put together, in room of the caller. Its ranges stand in order, and no two of them
 /// touch or lie over each other, so the room holds what the set is, however it was said.
-export struct Draft {
+export struct Draft without == {
   ranges: &[Range] = []
   count: u32 = 0       /// How many of [ranges] are used.
   is_full: bool = false   /// Whether a range did not fit. Then the set lacks it.
@@ -271,6 +271,35 @@ positional fn put_range(to: &[Range], at: u64, value: Range) -> bool {
   return true
 }
 
+/// Returns whether both drafts hold the same characters. Check [Draft.is_full] separately for additions that failed. A
+/// count past the end of either buffer gives `false`.
+export fn equals(a: Draft, b: Draft) -> bool {
+  let left = a.ranges[0..a.count] else { return false }
+  let right = b.ranges[0..b.count] else { return false }
+  return left == right
+}
+
+example {
+  let a = stack(Draft(ranges = stack([Range; 2])))
+  let b = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &b, low = 20, high = 22)
+  clear(draft = &b)
+  a.equals(b)
+  add(to = &a, low = 1, high = 2)
+  add(to = &b, low = 9, high = 9)
+  add(to = &b, low = 2, high = 2)
+  add(to = &b, low = 1, high = 1)
+  not a.equals(b) and not b.equals(a)
+  add(to = &a, low = 9, high = 9)
+  a.equals(b) and b.equals(a)
+  add(to = &a, low = 15, high = 15)
+  a.is_full and a.equals(b)
+  add(to = &b, low = 10, high = 10)
+  not a.equals(b) and not b.equals(a)
+  let short = Draft(count = 1)
+  not short.equals(short)
+}
+
 /// Returns whether [draft] holds the character [c].
 export fn contains(draft: Draft, c: u32) -> bool {
   var low: u32 = 0
@@ -330,7 +359,7 @@ export fn size_of(draft: Draft) -> u32 {
 }
 
 /// The sets that a pattern names, each once.
-export struct Pool {
+export struct Pool without == {
   ranges: &[Range] = []        /// The ranges of all sets, one behind the other.
   used: u32 = 0
   sets: &[Spans.Span] = []     /// Where each set lies in [ranges].
@@ -344,9 +373,9 @@ const set_slots: u64 = Indexes.slots_for(count = u64(most_sets))
 
 /// Returns room for the sets of one pattern from [from], or `false` if that has none.
 export fn open(pool: &Pool, from: &Memory.Source) -> bool {
-  let ranges = room([Range; most_ranges], &from) else { return false }
-  let sets = room([Spans.Span; most_sets], &from) else { return false }
-  let slots = room([u64; set_slots], &from) else { return false }
+  let ranges = alloc([Range; most_ranges], &from) else { return false }
+  let sets = alloc([Spans.Span; most_sets], &from) else { return false }
+  let slots = alloc([u64; set_slots], &from) else { return false }
   pool.ranges = ranges
   pool.sets = sets
   pool.index = Indexes.Index(slots = slots)
@@ -368,12 +397,8 @@ positional fn ranges_hash(ranges: [Range], count: u32, seed: u64) -> u64 {
 // Whether the set numbered [number] in [pool] has the ranges of [draft].
 positional fn same_set(pool: &Pool, draft: Draft, number: u32) -> bool {
   let span = pool.sets[number] else { return false }
-  if span.count != draft.count { return false }
-  return all(for k in 0..draft.count {
-    let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
-    let want = draft.ranges[k] else Range(2, 0)
-    have.low == want.low and have.high == want.high
-  })
+  let ranges = span.writable_view(pool.ranges) else { return false }
+  return draft.equals(Draft(ranges = ranges, count = span.count))
 }
 
 /// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there already keeps its
@@ -428,7 +453,7 @@ example {
 const ascii = 128
 
 /// The letters of a pattern: the runs of characters that it cannot tell apart, and the letter of each.
-export struct Alphabet {
+export struct Alphabet without == {
   starts: &[u32] = []      /// The first character of each run, in order. The first is 0.
   of_run: &[u8] = []       /// The letter of each run.
   runs: u32 = 0
@@ -449,8 +474,8 @@ export enum Cut: u8 {
 /// from [from].
 export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   let most = sat(sat(pool.used * 2) + 2)
-  let found = room([u32; most], &from) else { return .no_memory }
-  let spare = room([u32; most], &from) else { return .no_memory }
+  let found = alloc([u32; most], &from) else { return .no_memory }
+  let spare = alloc([u32; most], &from) else { return .no_memory }
   // The stray letter stands behind the characters, in a run of its own.
   var given: u32 = 0
   if not put_word(found, 0, 0) or not put_word(found, 1, stray) { return .no_memory }
@@ -466,8 +491,8 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   }
   let items = &found[0..given] else { return .no_memory }
   if length(spare) < length(items) { return .no_memory }
-  Sorts.sort(items = items, room = spare)
-  let starts = room([u32; length(items)], &from) else { return .no_memory }
+  Sorts.sort(items = items, scratch = spare)
+  let starts = alloc([u32; length(items)], &from) else { return .no_memory }
   var runs: u32 = 0
   var last: u32 = 0
   for i in 0..length(items) {
@@ -482,7 +507,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   // Which sets each run is in.
   let words: u32 = sat(pool.count + 63) / 64
   let width = max(words, 1u32)
-  let signs = room([u64; u64(runs) * width], &from) else { return .no_memory }
+  let signs = alloc([u64; u64(runs) * width], &from) else { return .no_memory }
   for s in 0..pool.count {
     let span = pool.sets[s] else { return .no_memory }
     for k in 0..span.count {
@@ -497,11 +522,11 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       }
     }
   }
-  let of_run = room([u8; runs], &from) else { return .no_memory }
-  let first_of = room([u32; most_letters], &from) else { return .no_memory }
+  let of_run = alloc([u8; runs], &from) else { return .no_memory }
+  let first_of = alloc([u32; most_letters], &from) else { return .no_memory }
   // A run has the letter of the first run with the same signs. The letters are found by their signs in an index whose
   // number is the letter, so the work goes with the runs and not with runs times letters.
-  let letter_slots = room([u64; Indexes.slots_for(count = u64(most_letters))], &from) else { return .no_memory }
+  let letter_slots = alloc([u64; Indexes.slots_for(count = u64(most_letters))], &from) else { return .no_memory }
   let by_signs = stack(Indexes.Index(slots = letter_slots))
   var letters: u32 = 0
   for run in 0..runs {
@@ -525,7 +550,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       letters += 1
     }
   }
-  let masks = room([u64; u64(max(pool.count, 1u32)) * mask_words], &from) else { return .no_memory }
+  let masks = alloc([u64; u64(max(pool.count, 1u32)) * mask_words], &from) else { return .no_memory }
   for letter in 0..letters {
     let run = word_at(first_of, letter) else { return .no_memory }
     for s in 0..pool.count {
@@ -535,7 +560,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       masks[at] = masks[at] | (1u64 << (letter % 64)) else { return .no_memory }
     }
   }
-  let of_ascii = room([u8; ascii], &from) else { return .no_memory }
+  let of_ascii = alloc([u8; ascii], &from) else { return .no_memory }
   for c in 0..ascii {
     of_ascii[c] = of_run[run_of(starts, runs, c)] else 0
   }

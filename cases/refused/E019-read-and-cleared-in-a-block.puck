@@ -6,12 +6,12 @@ import Arenas
 struct Inner { taken: [u32] }
 struct Desk { taken: [u32] inner: Inner rows: [Inner; 2] }
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 fn wipe(d: &Desk) { d.taken = [] }
 
 fn in_turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
   for _ in 0..n {
-    d.taken = room([u32; 2], &a.source) else []
+    d.taken = alloc([u32; 2], &a.source) else []
     a.reset(0)
     do()
   }

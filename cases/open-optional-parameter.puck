@@ -1,0 +1,10 @@
+module Main
+fn f(a: T?, b: T) -> T? where T in any { return a else b }
+
+example {
+  let inner: u32? = none
+  let outer: u32?? = inner
+  f(a = none, b = 9u32) == 9
+  f(a = outer, b = inner) != none
+  (f(a = outer, b = inner) else 1) == none
+}

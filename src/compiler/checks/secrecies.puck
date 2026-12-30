@@ -404,6 +404,11 @@ positional fn found(s: &Secrecies, b: &Core.Body, types: &Types.Table, step: Cor
         and SecretShapes.declared(&types, made.shows, given) != SecretShapes.full(&types, made.shows)
     if is_mixed and by.is != .constant { made.every = true }
   } else if step.op == .holding {
+    // Stepping into an optional place preserves what lies secret inside it and any mixed-row taint.
+    if row.is.form == .maybe {
+      made.shows = SecretShapes.hiding(&types, row.is.of, given)
+      return made
+    }
     return Held(mask = made.mask)
   }
   return made
@@ -424,9 +429,9 @@ positional fn made_by(
   let all = SecretShapes.full(&types, type)
   match step.op {
     reveal { return Held() }
-    stack, stack_many, text, table, cell, state, input, room, place_at {
+    stack, stack_many, text, table, cell, state, input, alloc, place_at {
       let is = types.row(step.type).is
-      let shows = if step.op == .room then SecretShapes.behind(&types, step.type, given)
+      let shows = if step.op == .alloc then SecretShapes.behind(&types, step.type, given)
           else SecretShapes.hiding(&types, is.of, given)
       return Held(shows = shows)
     }

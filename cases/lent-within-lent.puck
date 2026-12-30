@@ -7,7 +7,7 @@ import Arenas
 struct Desk { taken: [u32] n: u32 }
 
 fn some(a: &Arenas.Arena, n: u32) -> [u32] {
-  let v = room([u32; 2], &a.source) else { return [] }
+  let v = alloc([u32; 2], &a.source) else { return [] }
   v[0] = n
   return v
 }
@@ -30,7 +30,7 @@ fn then_free(a: &Arenas.Arena, do: fn()) {
 }
 fn from_before(a: &Arenas.Arena) -> u32 {
   var sum: u32 = 0
-  let was = room([u32; 2], &a.source) else []
+  let was = alloc([u32; 2], &a.source) else []
   if length(was) > 1 { was[1] = 6 }
   then_free(a = &a, do = () { sum = was[1] else 1 })
   return sum

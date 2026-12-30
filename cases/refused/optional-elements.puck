@@ -1,0 +1,135 @@
+module Missing
+import Supplies
+
+struct Pad { item: T } where T in zeroed
+enum Slot { item(T) } where T in zeroed
+struct Opaque { number: u32 }
+
+fn bits(room: &Supplies.Supply) -> &[bool?] {
+  return room.zeros(2)  // says T011 "has a `none` that is not 0"
+}
+fn ranged_zero(room: &Supplies.Supply) -> &[u32 in 0..=9?] {
+  return room.zeros(2)  // says T011 "`u32 in 0..=9?` does not begin as zeros"
+}
+fn second(room: &Supplies.Supply) -> &[u32 in 1..=9??] {
+  return room.zeros(1)  // says T011 "has a `none` that is not 0"
+}
+// The inner layer takes the only spare byte. The outer layer has a tag.
+fn inside(room: &Supplies.Supply) -> &[u8 in 0..=254??] {
+  return room.zeros(1)  // says T011 "has a `none` that is not 0"
+}
+fn digest(x: T) -> u64 where T in any { return hash(x) }
+fn unknown() -> u64 { return digest(x = none) }  // says T041 "let item: u32? = none"
+fn count(a: u32?, b: T) -> u64 where T in any { return size(T) }
+fn trial() -> u64 { return count(a = none, b = 5) }  // says T041 suggestion "This call leaves type `T` open"
+fn no_pad(x: Pad(bool?)) { let _ = x }  // says T011 "has a `none` that is not 0"
+fn no_slot(x: Slot(bool?)) { let _ = x }  // says T011 "has a `none` that is not 0"
+fn no_reference(x: &Opaque?) { let _ = x }  // says T026
+fn forward(room: &Supplies.Supply) -> &[T?] where T in zeroed {
+  return room.zeros(2)  // says T011 "may need a nonzero pattern"
+}
+
+module Comparisons
+struct Opaque without == { number: u32 }
+fn cannot_order(x: T) -> u64 where T in any { return rank(x) }
+fn order(x: u32?) -> u64 { return cannot_order(x = x) }  // says T011 "needs a 64-bit rank"
+fn digest(x: T) -> u64 where T in any { return hash(x) }
+fn no_hash(x: Opaque?) -> u64 { return digest(x = x) }  // says T011
+fn no_view() -> u64 {
+  let text: [u8]? = "hello"
+  return digest(x = text)  // says T011 "reaches a view"
+}
+
+module Storage
+struct Saved { value: T } where T in any
+enum Entry { full(T) } where T in any
+state { text: Saved([u8]?) }  // says T008 "State cannot hold the view"
+fn invalid(x: Entry([u8]?)) { let _ = x }  // says T026 "A view cannot be an enum payload"
+
+module Lifetime
+import Arenas
+import Growable
+import Heaps
+import Lists
+fn pass(x: T) -> T where T in any { return x }
+fn expired(arena: &Arenas.Arena) -> u8 {
+  let bytes: [u8]? = alloc([u8; 2], &arena.source) else { return 0 }
+  let after = pass(x = bytes) else { return 0 }
+  arena.reset(0)
+  return after[0] else 0  // says E019
+}
+
+fn double_expired(arena: &Arenas.Arena) -> u8 {
+  let bytes: [u8]? = alloc([u8; 2], &arena.source) else { return 0 }
+  let twice: [u8]?? = bytes
+  arena.reset(0)
+  let inner: [u8]? = twice else { return 0 }
+  let text = inner else { return 0 }
+  return text[0]  // says E019
+}
+
+fn stored(arena: &Arenas.Arena, list: &Lists.List([u8]?)) -> u8 {
+  let bytes: [u8]? = alloc([u8; 2], &arena.source) else { return 0 }
+  if not list.push(bytes) { return 0 }
+  arena.reset(0)
+  if let row = list.last() {
+    let text = row else { return 0 }
+    return text[0] else 0  // says E019
+  }
+  return 0
+}
+
+fn grown(heap: &Heaps.Heap, list: &Lists.List([u8]?)) -> u8 {
+  let view = list.used()
+  let _ = Growable.push(to = &list, item = none, from = &heap.source)
+  if let one = view[0] { return one[0] else 0 }  // says E019
+  return 0
+}
+
+module Secrets
+struct OptBox { item: T? } where T in any
+fn digest(x: T) -> u64 where T in any { return hash(x) }
+fn hidden(s: [secret u8]) -> u64 {
+  let x: [secret u8]? = s
+  return digest(x = x)  // says SEC07 "uses a secret type"
+}
+fn holding_branch(b: &OptBox(secret u8)) -> u8 {
+  if let slot = &b.item {
+    if slot == 0 { return 1 }  // says SEC01
+  }
+  return 0
+}
+fn holding_return(b: &OptBox(secret u8)) -> u8 {  // says SEC04
+  if let slot = &b.item { return slot }
+  return 0
+}
+
+module JsonRefused
+import Json
+import JsonRooms
+import Lists
+import Maps
+import Supplies
+struct Wrap { a: T b: T? } where T in any
+struct WithList { xs: Lists.List(u32 in 0..=9?) }
+struct WithMap { m: Maps.Map(u32, bool?) }
+struct WithPerhaps { p: Json.Perhaps(u32?) }
+fn no_nested_write(room: &Supplies.Supply) -> [u8]? {
+  let inner: u32? = none
+  let w = stack(Wrap(a = inner, b = inner))
+  return JsonRooms.text_of(value = w, indent = 0, more = &room)  // says T011 "nested optionals"
+}
+fn no_nested_perhaps(room: &Supplies.Supply) -> [u8]? {
+  let w = stack(WithPerhaps)
+  return JsonRooms.text_of(value = w, indent = 0, more = &room)  // says T011 "nested optionals"
+}
+fn no_nonzero_list(text: [u8], room: &Supplies.Supply) -> bool {
+  let w = stack(WithList)
+  let r = stack(Json.Reader(text = text))
+  return JsonRooms.read_in(r = &r, to = &w, more = &room)  // says T011 "has a `none` that is not 0"
+}
+fn no_nonzero_map(text: [u8], room: &Supplies.Supply) -> bool {
+  let w = stack(WithMap)
+  let r = stack(Json.Reader(text = text))
+  return JsonRooms.read_in(r = &r, to = &w, more = &room)  // says T011 "has a `none` that is not 0"
+}

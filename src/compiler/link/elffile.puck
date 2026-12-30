@@ -520,15 +520,15 @@ export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Write
   let imports = slots.imports
   let library = slots.library
   let n = length(imports)
-  let all = room([File; 1], &from) else { return none }
+  let all = alloc([File; 1], &from) else { return none }
   let f = &all[0]
   f.chip = image.chip
   f.page = Binaries.machine(image.chip).page
-  f.library_at = room([u32; length(slots.libraries)], &from) else { return none }
-  f.symbol_at = room([u32; n], &from) else { return none }
-  f.frame_at = room([u32; length(image.functions)], &from) else { return none }
-  let numbers = room([u32; n], &from) else { return none }
-  let pairs = room([Pair; n], &from) else { return none }
+  f.library_at = alloc([u32; length(slots.libraries)], &from) else { return none }
+  f.symbol_at = alloc([u32; n], &from) else { return none }
+  f.frame_at = alloc([u32; length(image.functions)], &from) else { return none }
+  let numbers = alloc([u32; n], &from) else { return none }
+  let pairs = alloc([Pair; n], &from) else { return none }
   var count: u32 = 0
   for k in 0..n {
     let home = library[k] else { return none }
@@ -553,7 +553,7 @@ export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Write
     Binaries.too_large(told = &told)
     return none
   }
-  let file = room([u8; f.tape.used], &from) else { return none }
+  let file = alloc([u8; f.tape.used], &from) else { return none }
   f.tape.to = file
   f.put_parts(&image, &slots)
   f.put_headers(image.entry)

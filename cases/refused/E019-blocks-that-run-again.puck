@@ -11,13 +11,13 @@ fn from_the_run_before(a: &Arenas.Arena, n: u32) -> u32 {
   times(n = n, do = () {
     a.reset(0)
     sum = was[0] else 0  // says E019
-    was = room([u32; 2], &a.source) else []
+    was = alloc([u32; 2], &a.source) else []
   })
   return sum
 }
 
 fn where_none_ran(a: &Arenas.Arena, n: u32) -> u32 {
-  var words: [u32] = room([u32; 2], &a.source) else []
+  var words: [u32] = alloc([u32; 2], &a.source) else []
   times(n = n, do = () { words = [] })
   a.reset(0)
   return words[0] else 0  // says E019
@@ -29,7 +29,7 @@ fn new_each_time(a: &Arenas.Arena, n: u32) -> u32 {
   var words: [u32] = []
   times(n = n, do = () {
     a.reset(0)
-    words = room([u32; 2], &a.source) else []
+    words = alloc([u32; 2], &a.source) else []
     sum = words[0] else 0
   })
   return sum ^ (words[0] else 0)

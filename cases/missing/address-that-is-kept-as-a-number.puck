@@ -8,7 +8,7 @@ struct Job { owner: ptr }
 struct Plan { arena: Arenas.Arena jobs: &[Job] }
 
 fn begin(p: &Plan) {
-  p.jobs = room([Job; 1], &p.arena.source) else { return }
+  p.jobs = alloc([Job; 1], &p.arena.source) else { return }
   p.jobs[0].owner = address(p) else { return }
 }
 fn plans(memory: &[u8]) {
@@ -19,6 +19,6 @@ fn plans(memory: &[u8]) {
 fn plans_itself(memory: &[u8]) {
   let p = stack(Plan)
   p.arena.over(memory)
-  p.jobs = room([Job; 1], &p.arena.source) else { return }
+  p.jobs = alloc([Job; 1], &p.arena.source) else { return }
   p.jobs[0].owner = address(p) else { return }
 }

@@ -503,11 +503,9 @@ fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
   return true
 }
 
-/// Returns `true` if [a] and [b] have the same length and the same bytes. Write `a == b`: the compiler makes a call of
-/// this function from it, or less where a length is short and known.
-export fn equal(a: [u8], b: [u8]) -> bool {
+// The compiler passes the same byte count for both operands of a view comparison.
+fn equal(a: [u8], b: [u8]) -> bool where length(a) == length(b) {
   let n = length(a)
-  if n != length(b) { return false }
   // Loads from opposite ends may overlap, avoiding a tail loop.
   if n >= size(u64) {
     if n > vector { return long_equal(a = a, b = b) }
@@ -524,6 +522,12 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   return n == 0 or a[0] == b[0]
 }
 
+/// Returns `true` if [a] and [b] have the same length and the same bytes. Write `a == b`: the compiler makes a call of
+/// this function from it, or less where a length is short and known.
+export fn equals(a: [u8], b: [u8]) -> bool {
+  return length(a) == length(b) and equal(a = a, b = b)
+}
+
 // Flipping any bit before byte [n] must break equality. Flipping one at [n] must have no effect.
 property(n: u32 in 0..=longest_tried) {
   let a = stack([u8; longest_tried + 1])
@@ -532,17 +536,17 @@ property(n: u32 in 0..=longest_tried) {
     a[i] = u8(i)
     b[i] = u8(i)
   }
-  equal(a = a[0..n], b = b[0..n])
+  equals(a = a[0..n], b = b[0..n])
   for i in 0..n + 1 {
     for bit in 0..bits(u8) {
       b[i] = a[i] ^ u8(1 << bit)
-      equal(a = a[0..n], b = b[0..n]) == (i >= n)
+      equals(a = a[0..n], b = b[0..n]) == (i >= n)
     }
     b[i] = a[i]
   }
 }
 
-example { not equal(a = "a", b = "ab") }
+example { not equals(a = "a", b = "ab") }
 
 // Two names, some of which begin alike, and two long texts that are the same.
 workload usual(n: u32 in 1..=31, same: u32 in 0..=31) {
@@ -552,9 +556,9 @@ workload usual(n: u32 in 1..=31, same: u32 in 0..=31) {
     a[i] = 'a' + u8(i % 26)
     b[i] = if i < same then a[i] else 'z'
   }
-  let _ = equal(a = a[0..n], b = b[0..n])
+  let _ = equals(a = a[0..n], b = b[0..n])
 }
-workload long(n: u32 in 64..=1024) { let _ = equal(a = stack([u8; 1024])[0..n], b = stack([u8; 1024])[0..n]) }
+workload long(n: u32 in 64..=1024) { let _ = equals(a = stack([u8; 1024])[0..n], b = stack([u8; 1024])[0..n]) }
 
 // Finish with 64 bytes or, for views shorter than that, two overlapping 32-byte vectors.
 fn long_equal(a: [u8], b: [u8]) -> bool where length(a) > vector and length(a) == length(b) {
@@ -592,7 +596,7 @@ export fn equal_secret(a: [secret u8], b: [secret u8]) -> secret bool {
   return differ == 0
 }
 
-// What [equal] says of the same bytes, and so does `==`. Flipping any bit before byte [n] must break equality.
+// What [equals] says of the same bytes, and so does `==`. Flipping any bit before byte [n] must break equality.
 // Flipping one at [n] must have no effect, and neither view may be longer than the other.
 property(n: u32 in 0..=longest_tried) {
   let a = stack([secret u8; longest_tried + 1])
@@ -770,20 +774,20 @@ const longest_text: u32 = blocks_tried * size_of_block + size(u64)
 
 /// Returns the 64 bytes of [text] that begin at [from], for a loop that takes a text in
 /// [blocks](../../../spec/lang.md#blocks) and has the last one filled up. Those behind the end of [text] are [pad], and
-/// then the block lies in [room], which holds it until the next one is asked for.
+/// then the block lies in [buffer], which holds it until the next one is asked for.
 export positional fn block_at(
   text: [u8],
   from: u64,
   pad: u8,
-  room: &[u8; size_of_block],
+  buffer: &[u8; size_of_block],
 ) -> [u8] where length(result) == size_of_block {
   let rest = text[min(from, length(text))..]
   if let whole = rest[0..size_of_block] { return whole }
   let padding = u64x4(u64(pad) * each_byte)
-  store(u64x4, room, padding)
-  store(u64x4, room[vector..], padding)
-  copy(to = room, from = rest[0..min(length(rest), size_of_block)])
-  return room
+  store(u64x4, buffer, padding)
+  store(u64x4, buffer[vector..], padding)
+  copy(to = buffer, from = rest[0..min(length(rest), size_of_block)])
+  return buffer
 }
 
 // Blocks that begin anywhere in a text, and up to a word behind its end.

@@ -199,7 +199,7 @@ positional fn types_in(text: [u8]) -> u64 in 0..=most_types {
 }
 
 positional fn open(w: &Work, l: &Layouts.Layout, text: [u8]) -> bool {
-  let types = room([Layouts.Type; types_in(text)], &w.supply.from) else { return false }
+  let types = alloc([Layouts.Type; types_in(text)], &w.supply.from) else { return false }
   return l.open(types = types, text = text) == .none
 }
 
@@ -211,7 +211,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let s = stack(Opening)
   let copy = w.supply.copy(text)
   let own = l.types
-  let places = room([u32; length(own)], &w.supply.from) else { return none }
+  let places = alloc([u32; length(own)], &w.supply.from) else { return none }
   s.places = places
   // The least of them is a variant with a key of one letter: 3 bytes, 8 of its number, and 2 for no earlier keys.
   s.parts = w.supply.zeros(length(text) / 13)
@@ -343,8 +343,8 @@ enum Held: u8 { plain = 0 tagged = 1 folded = 2 }
 
 // The descriptor of the layout of [sample], or nothing.
 positional fn layout_of(sample: Sample, from: &Memory.Source) -> [u8] {
-  let types = room([Interfaces.Type; 1], &from) else { return "" }
-  let ends = room([u8; 8], &from) else { return "" }
+  let types = alloc([Interfaces.Type; 1], &from) else { return "" }
+  let ends = alloc([u8; 8], &from) else { return "" }
   store(u32, ends, sample.low)
   store(u32, ends[4..], sample.high)
   let all = Measures.number(kind = u32(sample.kind)) else { return "" }
@@ -373,11 +373,11 @@ positional fn layout_of(sample: Sample, from: &Memory.Source) -> [u8] {
     let inner = d.type(types, 0)
     of = d.optional(tag, inner, "", false, sample.held == .folded)
   }
-  let members = room([Drafts.Member; 1], &from) else { return "" }
+  let members = alloc([Drafts.Member; 1], &from) else { return "" }
   members[0] = Drafts.Member(name = "n", of = of)
   let whole = d.record(members)
   // A state begins with a value of its type, so a number that is no optional begins at its low end.
-  let image = room([u8; 16], &from) else { return "" }
+  let image = alloc([u8; 16], &from) else { return "" }
   if sample.held == .plain { store(u32, image, sample.low) }
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, d.count, d.pen.text.used(), image[0..min(whole.bytes, 16)], &from)
@@ -521,7 +521,7 @@ example {
 
 // A state of one field `n` of the id type [name], counted to [most] in a number of [kind], with [marks] `?`, up to 2.
 positional fn layout_of_id(name: [u8], kind: Layouts.Kind, most: u32, marks: u32, from: &Memory.Source) -> [u8] {
-  let types = room([Interfaces.Type; 1], &from) else { return "" }
+  let types = alloc([Interfaces.Type; 1], &from) else { return "" }
   types[0].form = .id
   types[0].home = "Bay"
   types[0].name = name
@@ -541,10 +541,10 @@ positional fn layout_of_id(name: [u8], kind: Layouts.Kind, most: u32, marks: u32
   } else {
     of = d.type(types, 0)
   }
-  let members = room([Drafts.Member; 1], &from) else { return "" }
+  let members = alloc([Drafts.Member; 1], &from) else { return "" }
   members[0] = Drafts.Member(name = "n", of = of)
   let whole = d.record(members)
-  let image = room([u8; 16], &from) else { return "" }
+  let image = alloc([u8; 16], &from) else { return "" }
   if marks == 0 { store(u32, image, 1) }
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, d.count, d.pen.text.used(), image[0..min(whole.bytes, 16)], &from)
@@ -926,7 +926,7 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
     return w.refuse(.LAY07, key, key, say, [key])
   }
   let olds = was.parts
-  let used = room([bool; length(olds)], &w.supply.from) else {
+  let used = alloc([bool; length(olds)], &w.supply.from) else {
     w.supply.mark_short()
     return false
   }
@@ -1850,7 +1850,7 @@ export fn derive(before: [Block], after: [Block], cuts: bool, to: &Derived, from
 }
 
 positional fn blocks(w: &Work, before: [Part], after: &[Part], cuts: bool) -> bool {
-  let matched = room([bool; length(before)], &w.supply.from) else { return false }
+  let matched = alloc([bool; length(before)], &w.supply.from) else { return false }
   // Where nothing was before, no type is asked for.
   if length(before) != 0 {
     for i in 0..length(after) { after[i].of = w.opened(after[i].start) else { return false } }

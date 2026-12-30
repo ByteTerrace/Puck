@@ -10,11 +10,12 @@
 /// A truth that anything else reads stays as it is.
 module FlagJumps
 import Lir
+import IdMaps
 import Notes
 import Supplies
 
 struct Work {
-  reads: &[u32]     // By value how many operands read it,
+  reads: IdMaps.IdMap(Lir.RegId, u32)     // By value how many operands read it,
   entered: &[u32]   // and by label how many jumps and ways of tables lead to it.
 }
 
@@ -29,7 +30,8 @@ positional fn ins(c: &Lir.Code, n: u32) -> Lir.Ins { return c.ins.get(n) else Li
 
 // Whether [i] defines the value of [a].
 positional fn writes(c: &Lir.Code, i: Lir.Ins, a: Lir.Arg) -> bool {
-  return a.what == .value and any(for d in c.defined(i) { d.what == .value and d.value == a.value })
+  let id = a.register() else { return false }
+  return any(for d in c.defined(i) { d.register() == id })
 }
 
 // The jump that reads the flags of the comparison at [n]: moves and a step may stand between, which leave them alone.
@@ -52,14 +54,14 @@ positional fn ask_flags(w: &Work, c: &Lir.Code, n: u32) {
   if jump.op != .jcc or (jump.cond != .equal and jump.cond != .unequal) { return }
   // Another jump can read the same flags.
   if ins(&c, sat(at + 1)).op == .jcc { return }
-  let truth = (c.used(ask)[0] else Lir.Arg())
-  let zero = (c.used(ask)[1] else Lir.Arg())
-  if truth.what != .value or zero.what != .number or zero.number != 0 { return }
+  let truth = (c.used(ask)[0] else Lir.Arg.absent)
+  let zero = (c.used(ask)[1] else Lir.Arg.absent)
+  if zero != .number(0) { return }
 
   let hands = stack([Hand; most_hands])
   var count: u32 = 0
-  var value = truth.value
-  if (w.reads[value] else 0) != 1 { return }
+  var value = truth.register() else { return }
+  if w.reads.must_get(value) != 1 { return }
   var made = Lir.none_such
   var k = n
   while k != 0 bound greatest(u32) {
@@ -70,23 +72,24 @@ positional fn ask_flags(w: &Work, c: &Lir.Code, n: u32) {
     if i.cold != ask.cold { return }
     if i.op == .label and (w.entered[i.label] else 1) != 0 { return }
     if i.op == .jump or i.op == .table or i.op == .leave or i.op == .fault { return }
-    let place = first_position(for d in c.defined(i) where d.what == .value and d.value == value) else { continue }
+    let place = first_position(for d in c.defined(i) where d.register() == value) else { continue }
     if i.op == .set and i.defines == 1 and i.takes == 0 {
       made = k
       break
     }
     if i.op != .moves or count >= most_hands { return }
-    let from = (c.used(i)[place] else Lir.Arg())
-    if from.what != .value or (w.reads[from.value] else 0) != 1 { return }
+    let from = (c.used(i)[place] else Lir.Arg.absent)
+    let id = from.register() else { return }
+    if w.reads.must_get(id) != 1 { return }
     let hand = &hands[count] else { return }
     hand = Hand(at = k, place = place)
     count += 1
-    value = from.value
+    value = id
   }
   if made == Lir.none_such { return }
   let set = ins(&c, made)
-  let a = (c.used(set)[0] else Lir.Arg())
-  let b = (c.used(set)[1] else Lir.Arg())
+  let a = (c.used(set)[0] else Lir.Arg.absent)
+  let b = (c.used(set)[1] else Lir.Arg.absent)
   // Where all between leaves the flags alone, the comparison takes the place of the truth value: what it compares is
   // then read no later than before, so it needs no register for longer.
   var is_quiet = true
@@ -105,7 +108,7 @@ positional fn ask_flags(w: &Work, c: &Lir.Code, n: u32) {
   for h in 0..count {
     let hand = (hands[h] else Hand())
     let move = ins(&c, hand.at)
-    if let d = &c.args.used()[u64(move.first) + hand.place] { d = Lir.Arg() }
+    if let d = &c.args.used()[u64(move.first) + hand.place] { d = Lir.Arg.absent }
     if let u = &c.args.used()[u64(move.first) + move.defines + hand.place] { u = Lir.number(0) }
   }
   jump.cond = if jump.cond == .unequal then set.cond else Notes.other(set.cond)
@@ -130,16 +133,13 @@ positional fn ask_flags(w: &Work, c: &Lir.Code, n: u32) {
 /// Rewrites the jumps of [c].
 export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   let w = stack(Work)
-  w.reads = room.zeros(c.regs.count)
+  room.follow(&w.reads, &c.regs)
   w.entered = room.zeros(c.labels)
   if room.short { return }
   for n in 0..c.ins.count {
     let i = ins(&c, n)
     if i.op == .jump or i.op == .jcc { if let had = &w.entered[i.label] { had = sat(had + 1) } }
-    for one in c.used(i) {
-      if one.what != .value { continue }
-      if let had = &w.reads[one.value] { had = sat(had + 1) }
-    }
+    for a in c.used(i) { Lir.count_ref(&w.reads, a) }
   }
   for at in c.ways.used() { if let had = &w.entered[at] { had = sat(had + 1) } }
   for n in 0..c.ins.count { ask_flags(&w, &c, n) }

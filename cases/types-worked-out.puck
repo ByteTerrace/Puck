@@ -64,9 +64,7 @@ struct S60 { a: S59 }
 struct S61 { a: S60 }
 struct S62 { a: S61 }
 struct S63 { a: S62 }
-struct S64 { a: S63 }
 fn through(p: S63) -> u8 { return keep(x = p) }
-fn past(p: S64) -> u8 { return keep(x = p) }
 
 module Seen
 struct A {
@@ -74,7 +72,6 @@ struct A {
 }
 fn count(p: [A]) -> u64 { return length(p) }
 property(p: [A]) { count(p = p) == length(p) }
-fn counts(p: [[A]]) -> u64 { return length(p) }
 
 raw module OtherWidths
 fn f(a: T, b: T) -> T where T in integer { return min(a, b) }

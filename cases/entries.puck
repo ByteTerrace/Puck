@@ -15,7 +15,7 @@ fn split(line: [u8], mark: u8) -> Entry {
 /// Returns the entries that [text] has, one in each line, in room from [from], or `none` if it has no room.
 export fn read(text: [u8], from: &Memory.Source) -> &[Entry]? {
   // Two views whose bytes are zero show nothing, so an entry that is not written yet is one.
-  let all = room([Entry; count(for c in text where c == '\n') + 1], &from) else { return none }
+  let all = alloc([Entry; count(for c in text where c == '\n') + 1], &from) else { return none }
   var rest = text
   for i in 0..length(all) {
     let line = split(line = rest, mark = '\n')
@@ -27,7 +27,7 @@ export fn read(text: [u8], from: &Memory.Source) -> &[Entry]? {
 
 // Makes room for one more, with [entry] in it.
 fn grown(entries: &[Entry], entry: Entry, from: &Memory.Source) -> &[Entry]? {
-  let more = room([Entry; length(entries) + 1], &from, entries) else { return none }
+  let more = resize([Entry; length(entries) + 1], &from, entries) else { return none }
   more[length(entries)] = entry else { return none }
   return more
 }

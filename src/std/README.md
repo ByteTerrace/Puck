@@ -6,7 +6,7 @@ Folders group related sources. Name files after their modules.
 Keep calls of the host and the OS outside this tree: [`src/system`](../system/README.md) has files, arguments and output.
 Its `Startup.open_memory`, and `Os.open_memory` of [the host](../host/win/os.puck), supply system function addresses to
 [Pages](memory/pages.puck).
-Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
+Pass a [memory source](../../spec/lang.md#memory-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
 [Contracts](contracts/) say what two programs hand each other, such as the host and
@@ -110,6 +110,8 @@ Which of two neighbours to take:
   lies, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
   answers count.
   [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
+- [Binomial](maths/binomial.puck) for exact confidence intervals, trials without a miss and Fisher's exact test.
+- [Designs](maths/designs.puck) for minimum pair coverage and orthogonal runs with known interaction aliases.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
@@ -167,10 +169,14 @@ Which of two neighbours to take:
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and an [interner](collections/interners.puck) gives each text an id,
-  its name, so that a name is taken for no other number.
-- [Tables](collections/tables.puck) for rows that are named by an id type of yours, `export id Value: u32 with Tables`:
-  a `Table` makes the ids and keeps a row for each, a `Beside` keeps more for the same ids, an `IdSet` is a set of them,
-  a bit each, and a `Run` is ids that follow each other. Rows that die one by one are a population.
+  its name, so that a name is taken for no other number. Compare contents with `a.equals(&b)`. Order matters for
+  lists, rings and interners. Maps and sets can have their keys in different orders.
+- [IdLists](collections/idlists.puck) gives each pushed row a typed id, starting at 1: declare
+  `export id Value: u32 with IdLists`. Use [IdRanges](collections/idranges.puck) to walk consecutive ids (add `IdRanges`
+  behind `with`), [IdMaps](collections/idmaps.puck) for another value per id (no `with` needed), and
+  [IdSets](collections/idsets.puck) for membership at one bit per id (add `IdSets` behind `with` to walk members).
+  `IdLists.write` and `IdLists.read` turn an id into text and back.
+  Rows that die one by one in a state belong in a population.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A `Queues.Queue(Order, 8)` holds up to eight orders. Its `pop` moves the others up and restores the last slot
   so the bytes and hash of a queue started with its defaults depend only on what still waits. A ring has any size,
@@ -188,7 +194,8 @@ Which of two neighbours to take:
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, how many edges away each is, and an order with each
-  behind what it leads to or in front of it.
+  behind what it leads to or in front of it. From a vertex to itself, `shortest_path` gives that vertex alone.
+  Use `shortest_cycle` for a way back that takes at least one edge.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.
@@ -215,10 +222,10 @@ Which of two neighbours to take:
   There a number that may have no word needs an `else`.
 - [Atomic bit sets](collections/atomicbitsets.puck) for the same sets where several threads change and walk them without a
   lock. `add` and `remove` tell which thread made the change.
-- [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
-  the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
-  `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the
-  faster ones, and so is `sort_by_key` for keys with an ID each in rows of their own. If the
+- [Sorts](collections/sorts.puck) for a stable order, in scratch space for as many elements again. `sort(items, scratch)` goes by
+  the order that numbers, `bool` and enums have of their own, `sort(items, scratch, less)` by a rule, and
+  `sort_by_key(items, scratch, key)` by a `u64` that a block gives for each element. The first and the last are the
+  faster ones, and so is `sort_pairs` for keys with an ID each in rows of their own. If the
   checker cannot prove that the elements fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
 - [Grids](collections/grids.puck) for sets of cells on a grid: what is connected, near or in line. A `Grid(19, 19)` is

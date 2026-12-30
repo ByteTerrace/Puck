@@ -157,7 +157,7 @@ export positional fn chosen(s: &Leaves.Work, step: Pir.Step) -> Lir.Arg {
   let up = step.op == .deposit
   let mask = s.leaf(reads[1] else 0, 0)
   // A loop asks nothing of the numbers.
-  let may = if mask.what == .number then bits_of(&s, a) else every_bit
+  let may = if mask.is_immediate() then bits_of(&s, a) else every_bit
   return placed(&s, up, size, s.leaf(a, 0), mask, may, s.asked[result] else every_bit)
 }
 
@@ -173,9 +173,9 @@ export positional fn placed(
   wanted: u64,
 ) -> Lir.Arg {
   if s.has(.places_bits) { return s.make(Lir.Ins(op = if up then .deposit else .gather, size = size), [a, mask]) }
-  if mask.what != .number { return by_turns(&s, up, size, a, mask) }
+  if not mask.is_immediate() { return by_turns(&s, up, size, a, mask) }
   let p = stack(BitPlans.Plan)
-  BitPlans.plan(&p, up, size == 8, mask.number, may, wanted, s.chip == .x64 and s.has(.pclmulqdq))
+  BitPlans.plan(&p, up, size == 8, mask.immediate(), may, wanted, s.chip == .x64 and s.has(.pclmulqdq))
   return if p.is_zero then Lir.number(0) else written(&s, &p, size, a)
 }
 
@@ -213,12 +213,12 @@ positional fn by_turns(s: &Leaves.Work, up: bool, size: u8, a: Lir.Arg, mask: Li
   let third = s.code.word(&s.room)
   s.moves([left, sum, third], [mask, Lir.number(0), if up then a else Lir.number(0)])
   let head = s.code.label()
-  let number = s.code.open_loop(&s.room)
+  let loop = s.code.open_loop(&s.room) else { return Lir.Arg.absent }
   let _ = s.code.add(&s.room, Lir.Ins(op = .label, label = head, number = 8 * i64(size)), [], [])
   let next = s.alu(4, size, s.alu(5, size, left, Lir.number(1)), left)
   let low = s.alu(6, size, left, next)
-  var bit = Lir.Arg()
-  var after = Lir.Arg()
+  var bit = Lir.Arg.absent
+  var after = Lir.Arg.absent
   if up {
     // All bits or none, by the lowest bit of what is left.
     let all = s.make(Lir.Ins(op = .negate, size = size), [s.alu(4, size, third, Lir.number(1))])
@@ -233,7 +233,7 @@ positional fn by_turns(s: &Leaves.Work, up: bool, size: u8, a: Lir.Arg, mask: Li
   s.code.compare(&s.room, size, next, Lir.number(0))
   s.moves([left, sum, third], [next, more, after])
   s.code.jump_if(&s.room, .unequal, head)
-  s.code.close_loop(number)
+  s.code.close_loop(loop)
   return sum
 }
 

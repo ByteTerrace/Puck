@@ -156,8 +156,8 @@ export positional fn measured(c: &Lir.Code, step: Pir.Step, from: u32) {
 // How many bits the time of the instruction of [i] hangs on, which moves bits under a mask where [is_moved].
 positional fn width_of(c: &Lir.Code, i: Lir.Ins, is_moved: bool) -> u64 {
   if is_moved {
-    let mask = c.used(i)[1] else Lir.Arg()
-    if mask.what == .number { return u64(popcount(mask.number)) }
+    let mask = c.used(i)[1] else Lir.Arg.absent
+    if mask.is_immediate() { return u64(popcount(mask.immediate())) }
   }
   if i.told != Lir.uncounted { return i.told }
   if is_moved { return if i.size == 8 then 32 else 16 }

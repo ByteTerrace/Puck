@@ -1087,6 +1087,22 @@ export positional fn decided(c: &Writing.Writer, node: u32, at: u32, t: &Opens.T
       t.given[k] = given else { return false }
     }
     if given == 0 {
+      // A `none` for an unrelated parameter says nothing about this missing type.
+      for i in 0..length(taken) {
+        let one = taken[i].node
+        if one == nowhere or c.s.kind(one) != .Name or not is_nothing_word(&c, one) { continue }
+        let param = c.s.param_of(f, i).type
+        let is = c.s.row(param).is
+        if param != opens[k] and (is.form != .maybe or is.of != opens[k]) { continue }
+        c.s.tell(
+          .T041,
+          one,
+          "`none` leaves `{a}` open\nhelp: Give the argument a type, as in `let item: u32? = none`, and pass `item`.",
+          c.s.text(c.s.row(opens[k]).is.name),
+          "",
+        )
+        return false
+      }
       no_place(&c, node, opens[k], f.gives, taken)
       return false
     }
@@ -1137,49 +1153,7 @@ export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: 
   }
   // Which types are data is what writes their JSON says ([JsonCode.stand_in]).
   if is.marks & .data != .none { return true }
-  let traits = c.s.row(given).traits
-  if traits & .stands == .none {
-    c.s.tell(
-      .T011,
-      node,
-      "`{a}` cannot replace `{b}`\nhelp: Use a copyable type without arrays or references.",
-      Typing.told(&c.s, given),
-      name,
-    )
-    return false
-  }
-  if is.marks & .id != .none and c.s.row(given).is.marks & .id == .none {
-    c.s.tell(
-      .T011,
-      node,
-      "`{a}` stands for an id type, which `{b}` is not\nhelp: Pass an id.",
-      name,
-      Typing.told(&c.s, given),
-    )
-    return false
-  }
-  if is.marks & .zeroed != .none and traits & .has_zero == .none {
-    c.s.tell(
-      .T011,
-      node,
-      "`{a}` allows all zero bytes but `{b}` does not\nhelp: Use a type that does.\nplaceholder: false",
-      name,
-      Typing.told(&c.s, given),
-    )
-    return false
-  }
-  // Zeros can be a value and yet not what it begins with, and the generic code takes zeros for that.
-  if is.marks & .zeroed != .none and traits & .fills != .none {
-    c.s.tell(
-      .T011,
-      node,
-      "`{b}` does not begin as zeros, which `{a}` takes it to\nnote: A `T?` in it has a `none` that is not 0.\nhelp: Count its range from 1, or keep it in room that `room` or `stack` gives.\nplaceholder: false",
-      name,
-      Typing.told(&c.s, given),
-    )
-    return false
-  }
-  return true
+  return c.s.is_known(Typing.fitting(&c.s, node, open, given))
 }
 
 positional fn no_place(c: &Writing.Writer, node: u32, open: u32, gives: u32, taken: [Writing.Taken]) {

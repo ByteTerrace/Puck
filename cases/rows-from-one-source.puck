@@ -5,12 +5,12 @@ export struct Row { names: [[u8]] sizes: [u32] }
 
 // All that it takes comes from one source in one call, but the names are parts of [text].
 export fn read(text: [u8], from: &Memory.Source) -> [Row] {
-  let rows = room([Row; 2], &from) else { return [] }
+  let rows = alloc([Row; 2], &from) else { return [] }
   for k in 0..2 {
-    let names = room([[u8]; 2], &from) else { return [] }
+    let names = alloc([[u8]; 2], &from) else { return [] }
     for i in 0..2 { names[i] = text }
     rows[k].names = names
-    rows[k].sizes = room([u32; 2], &from) else { return [] }
+    rows[k].sizes = alloc([u32; 2], &from) else { return [] }
   }
   return rows
 }

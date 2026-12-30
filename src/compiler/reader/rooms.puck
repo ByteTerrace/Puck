@@ -11,7 +11,6 @@ import Modules
 import Naming
 import Opens
 import Operators
-import Relied
 import StandIns
 import Subjects
 import Types
@@ -39,16 +38,16 @@ export positional fn can_begin(c: &Writing.Writer, type: u32, node: u32, around:
 }
 
 /// The same for what a source of memory gives, which is all zeros.
-export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32) -> bool {
+export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32, name: [u8]) -> bool {
   let row = c.s.row(type)
   if row.traits & .has_zero != .none and row.traits & .peopled == .none { return true }
   if row.is.form == .open {
     c.s.tell(
       .T049,
       node,
-      "`room` fills elements with zeros, which `{a}` may exclude\nhelp: Use `where {a} in zeroed`.",
+      "`{b}` fills elements with zeros, which `{a}` may exclude\nhelp: Use `where {a} in zeroed`.",
       c.s.text(row.is.name),
-      "",
+      name,
     )
     return false
   }
@@ -57,10 +56,10 @@ export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32) -
   c.s.tell(
     .A003,
     node,
-    if could then "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Use `{c}?` to start with `none`."
-        else "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Allow zero in each member.",
+    if could then "{a} excludes zero\nnote: `{b}` fills with zeros.\nhelp: Use `{c}?` to start with `none`."
+        else "{a} excludes zero\nnote: `{b}` fills with zeros.\nhelp: Allow zero in each member.",
     c.s.kept.joined(["`", c.s.book.c, "`"]),
-    "",
+    name,
   )
   return false
 }
@@ -80,20 +79,14 @@ positional fn erases(c: &Writing.Writer, type: u32) -> bool depth Writing.most_n
       and all(for one in c.s.parts(type) { erases(&c, one.type) else false })
 }
 
-/// Whether [type] is `Memory.Source`.
-export positional fn is_source_type(c: &Writing.Writer, type: u32) -> bool {
-  let is = c.s.row(type).is
-  return is.form == .record and c.s.text(is.name) == Relied.source and c.s.text(is.home) == Relied.memory
-}
-
 /// Whether [found], which stands at [node], is a source of memory that can be asked. If not, it is told.
-export positional fn is_source(c: &Writing.Writer, found: Writing.Found, node: u32) -> bool {
-  if found.is == .place and found.writes and is_source_type(&c, found.type) { return true }
+export positional fn is_source(c: &Writing.Writer, found: Writing.Found, node: u32, name: [u8]) -> bool {
+  if found.is == .place and found.writes and Naming.is_source_type(&c, found.type) { return true }
   c.s.tell(
     .T001,
     node,
-    "`room` needs a `&Memory.Source`\nhelp: Pass the source member, as in `&arena.source`.\nplaceholder: {}.source",
-    "",
+    "`{a}` needs a `&Memory.Source`\nhelp: Pass the source member, as in `&arena.source`.\nplaceholder: {}.source",
+    name,
     "",
   )
   return false

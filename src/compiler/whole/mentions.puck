@@ -9,9 +9,9 @@ module Mentions
 import Arenas
 import Grammar
 import Lists
+import IdSets
 import Interners
 import Supplies
-import Tables
 import Words
 
 const nowhere: u32 = Grammar.nowhere
@@ -59,9 +59,9 @@ positional struct Own { token: u32 by: u32 }
 export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Lists.List(u32), room: &Supplies.Supply) {
   if of.kind(module) != .Module { return }
   // Those of [known] that the module imports or that are listed.
-  let marks = stack(Tables.IdSet(Interners.Name))
+  let marks = stack(IdSets.IdSet(Interners.Name))
   if let last = known.names.newest() {
-    let _ = room.grow((from) { marks.cover_set(last = last, from = &from) })
+    let _ = room.grow((from) { marks.cover(last = last, from = &from) })
   }
   let whole = of.node(module)
   var item = wrap(module + 1)

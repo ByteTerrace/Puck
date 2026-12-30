@@ -176,7 +176,7 @@ export enum Kind: u8 {
 export struct Node { kind: Kind a: u32 b: u32 c: u32 at: u32 }
 
 /// The tree of a pattern.
-export struct Tree {
+export struct Tree without == {
   nodes: &[Node] = []
   count: u32 = 0
   kids: &[u32] = []       /// The children of the nodes that have a list of them.
@@ -205,7 +205,7 @@ export struct Frame {
 export enum Last: u8 { nothing = 0 part = 1 repeated = 2 }
 
 /// A reader with all it keeps. It is made on the stack and used for one text.
-export struct Reader {
+export struct Reader without == {
   text: [u8] = ""
   at: u64 = 0
   allows: Allows = .none
@@ -269,14 +269,14 @@ export fn read(r: &Reader, spelling: [u8], allows: Allows, from: &Memory.Source)
 positional fn open(r: &Reader, from: &Memory.Source) -> bool {
   // A byte of the text makes two nodes at most, and each is the child of one.
   let most = sat(sat(u32(length(r.text)) * 4) + 16)
-  let nodes = room([Node; most], &from) else { return false }
-  let kids = room([u32; most], &from) else { return false }
-  let items = room([u32; most], &from) else { return false }
-  let frames = room([Frame; most_nesting + 1], &from) else { return false }
-  let drafted = room([PatternLetters.Range; most_in_set], &from) else { return false }
-  let spare = room([PatternLetters.Range; most_in_set], &from) else { return false }
-  let held = room([PatternLetters.Range; most_in_set], &from) else { return false }
-  let aside = room([PatternLetters.Range; most_in_set], &from) else { return false }
+  let nodes = alloc([Node; most], &from) else { return false }
+  let kids = alloc([u32; most], &from) else { return false }
+  let items = alloc([u32; most], &from) else { return false }
+  let frames = alloc([Frame; most_nesting + 1], &from) else { return false }
+  let drafted = alloc([PatternLetters.Range; most_in_set], &from) else { return false }
+  let spare = alloc([PatternLetters.Range; most_in_set], &from) else { return false }
+  let held = alloc([PatternLetters.Range; most_in_set], &from) else { return false }
+  let aside = alloc([PatternLetters.Range; most_in_set], &from) else { return false }
   r.tree.nodes = nodes
   r.tree.kids = kids
   r.items = items

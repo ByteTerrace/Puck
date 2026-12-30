@@ -5,6 +5,7 @@
 /// [drawn] paints her at a place beside her feet. [husk] paints the empty shell of one who fell and was forgiven.
 module Pilot
 import Angles
+import Vectors
 
 /// What the picture has to know of her. Lengths are in meters, and speeds in meters a second.
 export struct Look {
@@ -172,7 +173,7 @@ export fn rod(p: float32x2, a: float32x2, b: float32x2, ra: float32, rb: float32
   let q = p - a
   let t = clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.0001), 0, 1)
   let to = q - d * t
-  return sqrt(to.x * to.x + to.y * to.y) - (ra + (rb - ra) * t)
+  return Vectors.magnitude(v = to) - (ra + (rb - ra) * t)
 }
 
 // The joint between [a] and [b], when both bones are [long] and it bends to the side [way].
@@ -385,7 +386,7 @@ export fn guest(p: float32x2, look: Look, come: float32) -> float32x3 {
   // It comes in bows, each smaller than the last.
   let at = seat + (Angles.cos(turns = come * 2.3) * far * 1.7, abs(Angles.sin(turns = come * 3.1)) * far * 1.1)
   let d = p - at
-  let r = sqrt(d.x * d.x + d.y * d.y)
+  let r = Vectors.magnitude(v = d)
   let breath = 0.75 + 0.25 * Angles.sin(turns = look.clock * 0.6)
   let body = clamp((0.05 - r) * 40, 0, 1)
   let halo = 0.0035 / (r * r + 0.012) - 0.0035 / 0.262

@@ -49,7 +49,7 @@ property(size: u32 in 0..=19, seed: u64, number: u32 in 0..1216, differs: bool) 
   let one = a[0..size]
   let other = b[0..size]
   let is_there = differs and number < 64 * size
-  BitWords.equal(a = one, b = other) == not is_there
+  BitWords.equals(a = one, b = other) == not is_there
   same_words(a = one, b = other) == not is_there
   let is_inside = not is_there or holds(of = other, number = number)
   BitWords.is_subset(a = one, of = other) == is_inside

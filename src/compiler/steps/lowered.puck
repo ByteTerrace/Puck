@@ -43,6 +43,7 @@ export fn lies_as(one: Piece) -> Kinds.Kind { return if one.kept == .none then o
 /// Where an atom stands in a value.
 export struct Spot {
   type: Pir.Type = Pir.Type()
+  kept: Kinds.Kind = .none  /// The narrower kind in which it lies in memory where the code has a wider one.
   piece: u32 = 0            /// The piece that it is, or in which it begins,
   bits: u32 = 0             /// and how many bits lie in front of it there.
   at: u32 = 0               /// How many bytes behind the beginning of the value it lies in memory.
@@ -746,7 +747,8 @@ export positional fn read_spot(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
 /// The atom at [spot], of which [x] is what was taken from the pieces or read from memory there.
 export positional fn opened(l: &Lowered, x: u32, spot: Spot) -> u32 {
   let pattern = spot.pattern else { return x }
-  if spot.is_flag { return l.both(.unequal, .proved, x, l.pattern_in(pattern, spot.type.kind, l.c.type(x))) }
+  let kind = if spot.kept == .none then spot.type.kind else spot.kept
+  if spot.is_flag { return l.both(.unequal, .proved, x, l.pattern_in(pattern, kind, l.c.type(x))) }
   return l.into(x, spot.gives)
 }
 
@@ -826,17 +828,29 @@ positional fn kept_at(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
     return l.zero(spot.type)
   }
   if not spot.in_words { return piece }
+  let stored = if spot.kept == .none then spot.type.kind else spot.kept
   if spot.type.lanes <= 1 {
-    return l.from_bits(l.bits_at(pieces, spot.piece, spot.bits, spot.type.kind), spot.type.kind)
+    return l.unpacked_bits(l.bits_at(pieces, spot.piece, spot.bits, stored), spot.type.kind, spot.kept)
   }
   let lanes = stack(Lists.List(u32))
-  let size = 8 * u32(spot.type.kind.bytes())
+  let size = 8 * u32(stored.bytes())
   for k in 0..spot.type.lanes {
     let all = sat(spot.bits + k * size)
-    let bits = l.bits_at(pieces, (spot.piece + all / 64), all % 64, spot.type.kind)
-    l.c.room.push(&lanes, l.from_bits(bits, spot.type.kind))
+    let bits = l.bits_at(pieces, (spot.piece + all / 64), all % 64, stored)
+    l.c.room.push(&lanes, l.unpacked_bits(bits, spot.type.kind, spot.kept))
   }
   return l.vector(lanes.used(), spot.type)
+}
+
+// The unsigned bits [bits] of a field stored as [kept] (or [kind] when [kept] is none), as a number of [kind].
+positional fn unpacked_bits(l: &Lowered, bits: u32, kind: Kinds.Kind, kept: Kinds.Kind) -> u32 {
+  if kept != .none and kept.is_signed() and kept.bytes() < kind.bytes() {
+    let shift = sat(8 * u32(kind.bytes()) - 8 * u32(kept.bytes()))
+    let type = Pir.single(kind = kind)
+    let top = l.both(.shift_left, .wrap, bits, l.constant(l.c.type(bits), shift))
+    return l.both(.shift_right, .proved, l.of_one(.wrap, top, type), l.constant(type, shift))
+  }
+  return l.from_bits(bits, kind)
 }
 
 // The bits of a number of [kind] behind the first [bits] of the piece [nth], as one without a sign.
@@ -853,6 +867,11 @@ positional fn bits_at(l: &Lowered, pieces: [u32], nth: u32, bits: u32, kind: Kin
       else if kind.bytes() == 2 then .u16
       else if kind.bytes() == 4 then .u32
       else .u64
+  if l.is_carded() and own.bytes() < 4 {
+    let wide = Pir.single(kind = .u32)
+    let low = if type.kind == .u32 then moved else l.of_one(.wrap, moved, wide)
+    return l.both(.bits_and, .proved, low, l.constant(wide, lane_mask(own)))
+  }
   return if own == type.kind then moved else l.of_one(.wrap, moved, Pir.single(kind = own))
 }
 
@@ -877,7 +896,7 @@ export positional fn to_bits(l: &Lowered, x: u32) -> u32 {
       else if kind.bytes() == 16 then .u128
       else .u64
   if kind == word { return x }
-  let to = Pir.single(kind = word)
+  let to = l.carded(Pir.single(kind = word))
   if kind == .bool { return l.of_truth(x, to) }
   if kind.is_fixed() { return l.of_one(.wrap, l.steps_of(x), to) }
   if let bits = l.known(x) { return l.constant(to, bits) }
@@ -929,7 +948,9 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
               else if row.bytes == 2 then .u16
               else if row.bytes == 4 then .u32
               else .u64
-          l.c.room.push(&to, Piece(type = Pir.single(kind = kind), at = at))
+          let own = l.carded(Pir.single(kind = kind))
+          let is_wider = l.is_carded() and kind.bytes() < own.kind.bytes()
+          l.c.room.push(&to, Piece(type = own, at = at, kept = if is_wider then kind else .none))
         } else {
           for k in 0..row.bytes / 8 { l.c.room.push(&to, Piece(type = word, at = sat(at + 8 * k))) }
         }
@@ -996,6 +1017,8 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
         found.pattern = pattern
         found.is_flag = left == 0
         found.type = l.sole(is.of)
+        let kind = l.sole_kind(is.of)
+        if l.is_carded() and kind.bytes() < found.type.kind.bytes() { found.kept = kind }
         found.gives = if left == 0 then Pir.single(kind = .bool) else l.plain(l.counted_as(is.of))
         return found
       }
@@ -1013,6 +1036,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
       found.in_words = true
       if left == 0 {
         found.type = l.carded(Pir.single(kind = .u8))
+        if l.is_carded() { found.kept = .u8 }
         return found
       }
       let parts = types.parts(is.parts)
@@ -1030,6 +1054,8 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
       return found
     }
     found.type = l.plain(of)
+    let stored = l.stored_kind(of)
+    if l.is_carded() and stored.bytes() > 0 and stored.bytes() < found.type.kind.bytes() { found.kept = stored }
     return found
   }
   return found
@@ -1196,9 +1222,10 @@ positional fn gathers_one(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to:
     let own = stack(Lists.List(Piece))
     l.pieces_of(type, 0, &own) else { return }
     let first = own.get(0) else { return }
-    if first.type.kind.bytes() < 8 {
+    let stored = lies_as(one = first)
+    if stored.bytes() < 8 {
       // One of less than a word can lie within the word of an enum that holds it.
-      l.c.room.push(&to, l.bits_at(pieces, spot.piece, spot.bits, first.type.kind))
+      l.c.room.push(&to, l.bits_at(pieces, spot.piece, spot.bits, stored))
     } else {
       l.c.room.push_all(&to, pieces[spot.piece..][0..own.count] else [])
     }
@@ -1257,10 +1284,14 @@ positional fn packs(l: &Lowered, type: u32, nth: u32, inner: [u32], to: &Lists.L
   for k in 0..own.count {
     let piece = own.get(k) else { break }
     let x = held[k] else { break }
+    let stored = lies_as(one = piece)
+    let lane_bits = 8 * u32(stored.bytes())
     for n in 0..max(piece.type.lanes, 1) {
-      let lane_bits = 8 * u32(piece.type.kind.bytes())
       let from: u32 = min(8 * u64(piece.at) + u64(n) * lane_bits, greatest(u32))
       var bits = l.to_bits(l.lane(x, n))
+      if piece.kept != .none {
+        bits = l.both(.bits_and, .proved, bits, l.constant(l.c.type(bits), lane_mask(stored)))
+      }
       for part_ in 0..max(lane_bits / 64, 1) {
         let at: u32 = min(u64(from) + 64 * u64(part_), greatest(u32))
         let which = i64(first) + i64(at / size)

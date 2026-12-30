@@ -2,6 +2,7 @@
 module Look
 import DotLetters
 import Orbit
+import Vectors
 input flight: Flight
 input pad_input: Gamepads.Gamepad
 // What the world beside this one found, which flies the same tape at another rate.
@@ -171,7 +172,6 @@ const quad: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 const scale = 0.000016
 const ground = 0.64
 
-fn radius(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
 fn box(p: float32x2, half: float32x2) -> float32 {
   let d = abs(p) - half
   return max(d.x, d.y)
@@ -197,7 +197,7 @@ pass dusk: graphics(screen, clear = (0, 0, 0, 1)) {
   fragment(p: float32x2) -> color0 {
     let t = min(float32(shown(age)) / 800, 1.3)
     let sun = p - sunlight(t = t)
-    let r = radius(p = sun)
+    let r = Vectors.magnitude(v = sun)
     let h = p.y - 0.37 - 0.032 * p.x * p.x
     let haze = max(0.0, 1 + h * 0.85)
     var c: float32x3 = (0.004, 0.008, 0.032) + (0.133, 0.071, 0.23) * haze * haze
@@ -322,12 +322,12 @@ pass rendezvous: graphics(screen) {
         discard
       }
     } else if object == 1 {
-      let r = radius(p = q)
+      let r = Vectors.magnitude(v = q)
       if abs(r - 0.82) < 0.027 and min(x, abs(q.y)) > 0.09 {
         c = gold
       } else if abs(x + abs(q.y) - 0.99) < 0.05 and min(x, abs(q.y)) < 0.14 {
         c = ice
-      } else if radius(p = q + (0, 0.17)) < 0.22 {
+      } else if Vectors.magnitude(v = q + (0, 0.17)) < 0.22 {
         c = if q.y < -0.23 then ice else gold
       } else if x < 0.19 and q.y > 0 and q.y < 0.25 {
         c = gold

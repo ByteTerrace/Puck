@@ -192,6 +192,35 @@ it takes a file at most every six hours, in the time at which the file was writt
 specific declaration it narrows the check to potential uses and their
 dependencies. A lookup cannot certify the whole program.
 
+`puckc ask Module.function --alike [<path>...]` suggests up to five other functions to review, ranking
+behavioral matches before word-and-type matches and `src/std` first within each tier. It takes the same
+paths, `--and` and `--root` as a name lookup. Without paths it searches the checkout's programs (including
+`tools`) and worlds. Use narrower paths if more than one declaration has that name.
+
+The name cache keeps words, written types and normalized body tokens by source file. For instruction,
+loop and sample comparisons, the search selects functions with the same written result and parameter
+types in any order, ignoring trailing `in` ranges. Parameter types that start with a capital letter
+count alike so records can match across renames. This filter can miss the same computation with a
+different number of parameters or a different spelling of a type.
+
+The search uses the first program that includes each file. It reads selected modules and their
+dependencies as for a name lookup, then lowers the selected functions and their callees without
+applying source rewrite rules. A change in a dependency can repeat that work unless every selected
+function in the file uses only built-in scalars, its parameters and literals. Where the compiler
+can trace all calls and tables, it reuses samples by the content of the lowered code and everything
+it calls. Use `--cache-report` to see phase times.
+
+Each suggestion includes the signature, the first sentence of the doc comment when present, and the
+evidence. Behavioral evidence compares normalized body tokens, loop updates, instruction fingerprints, and
+sampled results on supported scalar inputs or a single byte view. The search tries argument permutations
+for up to four lowered arguments and uses the declared order above that limit. For
+small straight-line functions the compiler also tries to prove equality or find a counterexample for the
+paired lowered inputs. Word-and-type evidence requires either the same written signature (ignoring `in`
+range constraints) with the same name or at least two shared words, or the same name with the same non-void
+return type and either a multi-word name or a shared parameter type and two shared summary words. At most one
+closing line tells whether this function was compared by behavior or only by words. Check source contracts
+and intent before sharing a function.
+
 `puckc ask <Module.function> --code` shows the instructions of a function, and `--steps` the steps that they are
 chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
@@ -463,7 +492,7 @@ for code:
 |---|---|---|
 | `rename` | `folder`, `name`, `to`, `root`, `paths`, `wait_ms` | [Renames](#renaming) in all files or none. |
 | `edit` | `folder`, `edits`, `root`, `paths`, `wait_ms` | [Replaces, adds and removes](#editing-by-name) declarations by name, in all files or none, and checks them. |
-| `ask` | `folder`, `name`, `root`, `paths`, `source`, `code`, `called`, `isa`, `wait_ms` | Tells what a name is, what uses it and what it costs. With `source`, shows its text and the code that `edit` takes. |
+| `ask` | `folder`, `name`, `root`, `paths`, `source`, `alike`, `code`, `called`, `isa`, `wait_ms` | Shows a declaration, its uses and cost. With `source`, shows the text and code for `edit`. With `alike`, suggests up to five similar functions. |
 | `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
 | `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
 

@@ -28,7 +28,7 @@ Apply each replacement only in the stated sense. Keep literal names, commands an
 | `behind` in a sequence or address | after, at a byte offset of … from … (for bytes) | `in front of` in a sequence | before |
 | `whole number`, `truth value` as types | integer, boolean | `letter` as a unit of text | byte, code point or character as appropriate. Keep “letter” for alphabetic characters. |
 | `lies`, `stands` at a location | is, appears, is stored | `mistake`, `mend` | error for the defect, diagnostic for the report, fix for the correction |
-| `says`, `tells` | declares in source, reports a result, prints text | `room` for storage | space, capacity, memory or buffer. Keep `room` for the built-in or a place in a game. |
+| `says`, `tells` | declares in source, reports a result, prints text | `room` for storage | space, capacity, memory or buffer. Keep `room` for a place in a game. |
 | `gives` a result, `given back` (resource) | returns a result, released | `stretch`, `meets`, `apart` in liveness analysis | segment of a live range, overlaps, disjoint |
 | `asks`, `question` | tests, condition for a branch. Use request or question for a port call. | `left open` | generic (for a type, constant or function parameter) |
 | `work out`, `hangs on` | compute, depends on | `step` in intermediate code | instruction when it denotes one. Keep `step` for the named operation. |

@@ -141,7 +141,7 @@ export fn same(of: [u32], bad: float32) -> u32 {
 export fn gives_back(of: [u64], bad: u64, a: &Arenas.Arena) -> u64 {
   for x in of {
     let mark = a.mark()
-    let held = room([u64; 4], &a.source) else { return 1 }
+    let held = alloc([u64; 4], &a.source) else { return 1 }
     held[0] = x
     if held[0] == bad {
       a.reset(mark)

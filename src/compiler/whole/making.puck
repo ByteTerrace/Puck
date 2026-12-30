@@ -31,6 +31,7 @@ import Grains
 import Guarding
 import Hearing
 import Inspecting
+import Interners
 import Linked
 import Lists
 import Merged
@@ -89,6 +90,7 @@ export struct Order {
   /// Whether blocks of every sort have code, and what a world calls of its module, for who asks which code there is
   /// ([CodeShowing]): a function that leaves something open has code only for who calls it.
   callers: bool = false
+  all_functions: bool = false  /// Ask for each plain function that needs no types or blocks from a caller.
   also: [u8] = ""                /// Another function that gets code, as `Module.name`.
   tells: bool = false            /// Whether the steps say where they come from ([Edited.place_of]).
   /// Whether the steps go through the passes later ([polish]), which use the lines with `=>` of all modules as
@@ -100,6 +102,8 @@ export struct Order {
 
 export struct Making {
   program: Sourcing.Program
+  /// Qualified names to compare under [Order.all_functions]. An empty set selects all plain functions.
+  selected: Interners.Interner
   versions: Versions.Versions
   press: Printing.Press
   kept: Arenas.Arena
@@ -840,6 +844,10 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
   }
   if may_hear(order) { asked.hear = asks_of(&h, StopWords.hearer, Hearing.hears) }
+  if order.all_functions {
+    asks_all(&h)
+    return
+  }
   if order.examples or order.workloads {
     for k in 0..p.units.count {
       let unit = p.units.get(k) else { break }
@@ -866,6 +874,34 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     for k in 0..m.functions.count {
       let f = m.functions.get(k) else { break }
       if exported(&types, &m, f) { let _ = h.versions.asked(root, k, 0) }
+    }
+  }
+}
+
+// Asks for each plain function in the asked modules that needs no types or blocks from a caller.
+positional fn asks_all(h: &Making) {
+  let p = &h.program
+  let types = &Sourcing.table(&p)[0] else { return }
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if not unit.is_asked or not Sourcing.is_sound(&p, k) { continue }
+    let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    for n in 0..m.functions.count {
+      let f = m.functions.get(n) else { break }
+      if f.role != .plain
+          or f.code.regions.count == 0
+          or f.is_wrong
+          or f.marks & (.imported | .shades | .closed) != .none
+          or f.opens != 0
+          or f.first != nowhere {
+        continue
+      }
+      if any(for param in (f.params.view(m.params.used()) else []) { is_handed(&types, param) }) { continue }
+      if not h.selected.is_empty() {
+        let name = h.room.joined([types.run(unit.name), ".", types.run(f.name)])
+        if not h.selected.contains(name) { continue }
+      }
+      let _ = h.versions.asked(k, n, 0)
     }
   }
 }

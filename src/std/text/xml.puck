@@ -140,7 +140,7 @@ positional fn pass(r: &Texts.Cursor, end: [u8]) -> bool {
 
 /// Reads [text] into [d]. Returns `false` if it is not well formed as far as this looks, has a document type, or has
 /// elements too deep in each other.
-export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> bool {
+export positional fn read(d: &Document, text: [u8], supply: &Supplies.Supply) -> bool {
   d.nodes = Lists.List(memory = [])
   d.attributes = Lists.List(memory = [])
   if not Utf8.valid(bytes = text) { return false }
@@ -157,8 +157,8 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
     if depth == 0 {
       if Texts.trimmed(between) != "" { return false }
     } else if between != "" {
-      let piece = decoded(between, &room) else { return false }
-      add(&pending, piece, &room)
+      let piece = decoded(between, &supply) else { return false }
+      add(&pending, piece, &supply)
     }
     if r.rest == "" { break }
     if r.consume_prefix("<!--") {
@@ -173,7 +173,7 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
       let rest = r.rest
       let end = Texts.find(text = rest, part = "]]>") else { return false }
       if depth == 0 { return false }
-      add(&pending, rest[0..end], &room)
+      add(&pending, rest[0..end], &supply)
       r.rest = rest[end + 3..]
       continue
     }
@@ -184,7 +184,7 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
       depth = depth - 1 else { return false }
       if name != names[depth] { return false }
       let place = open[depth]
-      settle(&d, place, false, &pending, &room)
+      settle(&d, place, false, &pending, &supply)
       let own = &d.nodes.used()[place] else { return false }
       own.end = d.nodes.count
       continue
@@ -215,15 +215,15 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
     }
     r.rest = rest[end + 1..] else { return false }
     if depth > 0 {
-      settle(&d, open[depth - 1], true, &pending, &room)
+      settle(&d, open[depth - 1], true, &pending, &supply)
       let own = &d.nodes.used()[open[depth - 1]] else { return false }
       own.end = 1        // It has an element in it.
     }
     let place = d.nodes.count
     let first = d.attributes.count
     let stop = if is_empty then (end - 1) else end
-    if not read_attributes(&d, rest[size..min(stop, length(rest))] else "", &room) { return false }
-    room.push(
+    if not read_attributes(&d, rest[size..min(stop, length(rest))] else "", &supply) { return false }
+    supply.push(
       &d.nodes,
       Node(
         name = bare(name),
@@ -231,14 +231,14 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
         end = if is_empty then (place + 1) else 0,
       ),
     )
-    if room.short { return false }
+    if supply.short { return false }
     if not is_empty {
       open[depth] = place else { return false }
       names[depth] = name else { return false }
       depth = depth + 1 else { return false }
     }
   }
-  return depth == 0 and d.nodes.count > 0 and not room.short
+  return depth == 0 and d.nodes.count > 0 and not supply.short
 }
 
 /// Returns the first element with the name [name] that stands in [of], or [nowhere].
@@ -274,12 +274,12 @@ export positional fn attribute(d: &Document, of: u32, name: [u8]) -> [u8]? {
 }
 
 /// Returns all the text that stands in [of] at any depth, in its order.
-export positional fn text_in(d: &Document, of: u32, room: &Supplies.Supply) -> [u8] {
+export positional fn text_in(d: &Document, of: u32, supply: &Supplies.Supply) -> [u8] {
   let all = d.nodes.used()
   let own = all[of] else { return "" }
   if own.end == of + 1 { return own.text }
   let text = stack(Lists.List(u8))
-  for at in of..min(own.end, d.nodes.count) { room.push_all(&text, (all[at] else Node()).text) }
+  for at in of..min(own.end, d.nodes.count) { supply.push_all(&text, (all[at] else Node()).text) }
   return text.used()
 }
 
@@ -296,31 +296,31 @@ export positional fn name_of(d: &Document, at: u32) -> [u8] {
 }
 
 /// Puts [text] behind [to] so that it means itself between two tags.
-export positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
+export positional fn put_text(supply: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
   for c in text {
     if c == '&' {
-      room.push_all(&to, "&amp;")
+      supply.push_all(&to, "&amp;")
     } else if c == '<' {
-      room.push_all(&to, "&lt;")
+      supply.push_all(&to, "&lt;")
     } else if c == '>' {
-      room.push_all(&to, "&gt;")
+      supply.push_all(&to, "&gt;")
     } else if c == '\r' {
-      room.push_all(&to, "&#13;")
+      supply.push_all(&to, "&#13;")
     } else {
-      room.push(&to, c)
+      supply.push(&to, c)
     }
   }
 }
 
 /// Puts `<name>text</name>` behind [to].
-export positional fn put_element(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8], text: [u8]) {
-  room.push(&to, '<')
-  room.push_all(&to, name)
-  room.push(&to, '>')
-  put_text(&room, &to, text)
-  room.push_all(&to, "</")
-  room.push_all(&to, name)
-  room.push(&to, '>')
+export positional fn put_element(supply: &Supplies.Supply, to: &Lists.List(u8), name: [u8], text: [u8]) {
+  supply.push(&to, '<')
+  supply.push_all(&to, name)
+  supply.push(&to, '>')
+  put_text(&supply, &to, text)
+  supply.push_all(&to, "</")
+  supply.push_all(&to, name)
+  supply.push(&to, '>')
 }
 
 example {

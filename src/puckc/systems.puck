@@ -171,7 +171,7 @@ const wholes: [Whole; Program] = [
   puckc = ("puckc", ""),
   channel = (
     "channel",
-    "src/channel src/node/plans.puck src/node/players.puck src/node/refusals.puck src/host/channeldownloads.puck src/host/release.puck"
+    "src/channel src/node/plans.puck src/node/players.puck src/node/refusals.puck src/host/channeldownloads.puck src/host/release.puck tests/twins"
   ),
   node = ("node", "src/std"),
   host_windows = ("host-windows", "src/std"),

@@ -1,0 +1,43 @@
+case	intent	parent tree	first traced together (Dec 2026)	left	right	kind	reason	source rank	lowered rank and verdict	day slice evidence
+1	shared	767079a6c1^	29 b9900f236b	src/compiler/reader/pauses:leaves_walk	src/compiler/reader/settling:leaves_unless	loop exit	extra bookkeeping before leaving the script	-	- (partial)	-
+2	shared	1c33ba96b1^	27 6476982126	src/compiler/native/carries:least_steps	src/compiler/two_carries:least_steps	carry threshold	same minimum length for selecting and emitting chains	constant 8807	blocked	constant 5
+3	shared	1c33ba96b1^	27 6476982126	src/compiler/native/carries:most_long	src/compiler/two_carries:most_long	carry capacity	same scratch limit on both sides	constant 8808	blocked	constant 6
+4	shared	1c33ba96b1^	27 4a078e1537	src/compiler/passes/polishing:most_hands	src/compiler/whole/dividing:most_hands	thread limit	shared cap on worker rows	constant 8850	blocked	constant 1
+5	shared	1c33ba96b1^	27 422410fc69	src/compiler/whole/spreading:most_hands	src/compiler/whole/vetting:most_hands	thread limit	shared cap on worker rows	constant 8983	blocked	constant 3
+6	shared	1c33ba96b1^	27 7afe7dca70	src/compiler/whole/eaching:most_workers	src/compiler/whole/sourcing:most_readers	command limit	worker and reader caps have different names	-	blocked	-
+7	shared	2f3b26a6ca^	28 6ac9dc75d7	src/std/text/patternletters:Step	src/std/text/patterntables:Step	UTF-8 step	same letter and width including bounds	members 965	- (partial)	members 11
+8	shared	2f3b26a6ca^	28 6ac9dc75d7	src/std/text/patternletters:from_on	src/std/text/patterntables:from_on	suffix	same empty result past the end	body 1081	- (partial)	body 12
+9	shared	2f3b26a6ca^	28 6ac9dc75d7	src/std/text/patternletters:forward	src/std/text/patterntables:forward	UTF-8 forward	alphabet object versus separate generic tables	-	- (partial)	-
+10	shared	2f3b26a6ca^	28 6ac9dc75d7	src/std/text/patternletters:backward	src/std/text/patterntables:backward	UTF-8 backward	alphabet object versus separate generic tables	-	- (partial)	-
+11	shared	2f3b26a6ca^	28 6ac9dc75d7	src/std/text/patternletters:boundary	src/std/text/patterntables:boundary	UTF-8 boundary	local slice and saturated offset versus nested call and plain offset	-	- (partial)	-
+12	shared	2f3b26a6ca^	28 6ac9dc75d7	src/std/text/patternletters:letter_of	src/std/text/patterntables:letter_of	character lookup	delegated versus inline binary search	-	- (partial)	-
+13	shared	835680308f^	26 1b952e3650 (BitSets)	src/std/collections/atomicbitsets:bit	src/std/collections/bitwords:bit	set bit	mask versus remainder over one word	-	steps+draws 1 proved	steps 1 open
+14	shared	835680308f^	26 260a0fd450	src/std/collections/atomicbitsets:from_bit	src/std/collections/bitwords:from_bit	upper mask	32 versus 64 bit index	-	-	-
+15	shared	835680308f^	26 260a0fd450	src/std/collections/atomicbitsets:part	src/std/collections/bitwords:to_bit	lower mask	part also handles both ends of a range	-	-	-
+16	shared	eee3cf18a2^	25 b65220b484	src/aws/aws_credentials:header_of	src/azure/azure_signatures:header_of	HTTP header	same case-insensitive name search	body 167	- (partial)	body 1
+17	shared	3defc6c8c4^	26 b24088fdb3	src/std/net/http:has_break	src/stub/channeldownloads:has_control	HTTP control	same byte exclusion with tab exception	body 1	steps+draws 1 open	body 1 and steps+draws 1 open
+18	shared	3defc6c8c4^	26 2d06d38db6	src/std/net/http:parse	src/stub/channeldownloads:read_response_head	HTTP response	shared parsing rules inside different readers	-	-	-
+19	shared	5dcc14180a^	24 caa826be84 (already present)	src/puckc/seeding:parts	src/puckc/twice:parts	build inputs	folder versus file and order of entries differ	- (partial)	blocked	-
+20	shared	a93df72223^	25 5ba43abaae	src/puckc/measuring:brand	src/puckc/timing:processor	CPU name	processor access and different output buffers	- (partial)	blocked	-
+21	shared	42e1df07c1^	24 caa826be84 (already present)	src/compiler/comments:skip_line	src/puckc/cases:line_end	line end	explicit loop returning u32 versus first_position returning u64	-	blocked	-
+22	shared	42e1df07c1^	24 caa826be84 (already present)	src/compiler/documents:line_end	src/puckc/cases:line_end	line end	offset versus whole view	-	blocked	-
+23	shared	42e1df07c1^	24 caa826be84 (already present)	src/puckc/ranked:line_of	src/puckc/referring:count_lines	line count	prefix versus full text	-	blocked	-
+24	shared	a274fa2662^	24 caa826be84 (already present)	src/puckc/cardtimes:put_padded	src/puckc/timing:put_padded	padding	writers with different trailing space	-	blocked	-
+25	shared	75bf0a5ce1^	24 caa826be84 (already present)	src/compiler/forms:part	src/compiler/instructions:column	field scan	arbitrary separator versus space	-	- (partial)	-
+26	shared	75bf0a5ce1^	24 caa826be84 (already present)	src/compiler/checker/builtins:split	src/compiler/instructions:column	field scan	bulk split versus one field	-	- (partial)	-
+27	shared	75bf0a5ce1^	24 caa826be84 (already present)	src/compiler/rules:line_of	src/compiler/forms:part	field scan	newline cursor versus arbitrary separator	-	- (partial)	-
+28	shared	996cc79826^	25 c7152404b6	src/compiler/unwinding:put_leb	src/compiler/wasm_bytes:number	LEB writer	mutating output and u32 versus u64	- (partial)	blocked	- (partial)
+29	shared	996cc79826^	25 c7152404b6	src/compiler/unwound:leb	src/compiler/wasm_bytes:number_of	LEB reader	reader state and u32 versus variable width	- (partial)	blocked	- (partial)
+30	shared	6822ed801f^	25 386623611e	src/compiler/contents_trials:draw	src/compiler/drawn:next	random draw	pre versus post increment around shared high word	- (partial)	blocked	-
+31	shared	2263f2a001^	27 3d52e7d2d4	src/compiler/steps/ticking:place_of	src/compiler/whole/worldmaking:one.input, length	input ordering	rank calculation embedded in building a plan	-	blocked	-
+32	shared	43476a166a^	29 7159cc8437	src/compiler/whole/making:puckc bug compiling	src/compiler/whole/worldmaking:puckc bug compiling	missing code	message assembly inside two compiler paths	-	- (partial)	-
+33	shared	5d384ae9c5^	24 caa826be84 (already present)	src/compiler/replays:take_record	src/stub/replays:walk	tick validation	flag checks already disagree on unknown bits	-	blocked	-
+34	shared	516e6d5254^	24 96200bf3a8	src/compiler/reused:n.row == ret	src/compiler/notes:goes_on	fallthrough	two partial opcode checks versus one predicate	-	-	-
+35	shared	31e67c0a98^	24 caa826be84 (already present)	src/node/plans:number	src/node/scheduler:is_asking	open questions	second walk across calls after numbering already saw wait bits	-	- (partial)	-
+36	separate	1c33ba96b1^	24 caa826be84 (already present)	src/compiler/joins:reach	src/compiler/shortcuts:reach	independent bounds	same 48 but independent optimization budgets	constant 8705	blocked	constant 22
+37	separate	835680308f^	26 1b952e3650 (BitSets)	src/std/collections/bitwords:lowest	src/std/collections/bitwords:highest	bit positions	word 3 gives opposite ends	-	-	-
+38	separate	835680308f^	26 1b952e3650 (BitSets)	src/std/collections/bitwords:first	src/std/collections/bitwords:first_absent	membership	first set bit versus first hole	-	-	-
+39	separate	2f3b26a6ca^	28 c7f473fb47	src/std/text/patternletters:forward	src/std/text/patternletters:backward	UTF-8 direction	start versus end cursor	-	- (partial)	-
+40	shared	ef5151a81f^	26 6ee67cb5ea	worlds/pinball/eclipse:glyphs	worlds/slice/slice:glyphs	glyph table	same 36 masks for digits and capitals, Slice moved to BlockLetters	table 142	- (partial)	table 1
+41	shared	e6feb256d6^	29 ac045f88bf	src/std/text/patternletters:keep	src/std/text/patternletters:cut	interning	two folds per range versus one per sign word followed by linear probing	-	-	-
+42	shared	af2fe3fcbe^	24 caa826be84 (already present)	src/compiler/alterations:with_all	src/compiler/excerpts:mended	edit sorting	insertion sort and text tie-break versus library sort on start and end	-	- (partial)	-

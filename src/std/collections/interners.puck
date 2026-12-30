@@ -1,5 +1,5 @@
 /// Gives each distinct byte string a [Name], an id, in order of first meeting. This is called interning. Compare names
-/// from one table, and keep more for each in a [Tables.Beside] or a [Tables.IdSet].
+/// from one table, and keep more for each in an [IdMaps.IdMap] or an [IdSets.IdSet].
 ///
 ///     let names = stack(Interners.Interner)
 ///     let key = names.intern("width", &arena.source) else { return none }
@@ -13,12 +13,14 @@
 module Interners
 import Arenas
 import Growable
+import IdMaps
+import IdRanges
+import IdSets
 import Indexes
 import Lists
 import Memory
 import MulCrc
 import Shortages
-import Tables
 import Views
 
 // The texts that the property draws from, with the empty one and one of more than a vector, and room for any of them.
@@ -26,10 +28,10 @@ const spoken: [[u8]; 8] = ["", "a", "b", "ab", "ba", "tide", "a name that is lon
 const spoken_bytes: u32 = 64
 
 /// The name of a text in an [Interner]. A missing name is `none` of `Name?`.
-export id Name: u32 with Tables
+export id Name: u32 with IdRanges, IdSets
 
-/// A table of interned texts in the order of their names.
-export struct Interner {
+/// A table of interned texts in the order of their names. Compare tables with [equals].
+export struct Interner without == {
   /// The texts in the order of their names, borrowed or copied. Leave their contents and order unchanged.
   texts: Lists.List([u8])
   /// Maps text hashes to candidate positions in [texts]. Maintain both fields through the table's functions.
@@ -41,6 +43,41 @@ export fn count(of: &Interner) -> u32 { return of.texts.count }
 
 /// Returns whether the table holds no text.
 export fn is_empty(of: &Interner) -> bool { return of.texts.count == 0 }
+
+/// Returns whether both tables hold the same texts in the same order, whatever their capacities or seeds.
+export fn equals(a: &Interner, b: &Interner) -> bool {
+  let left = a.texts.used()
+  let right = b.texts.used()
+  return length(left) == length(right) and all(for i in 0..length(left) { left[i] == right[i] })
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let a = stack(Interner)
+  let b = stack(Interner)
+  a.index.seed = 1
+  b.index.seed = 77
+  b.reserve(least = 32, from = &arena.source)
+  a.equals(&b) and b.equals(&a)
+  // Different capacities, seeds, growth and borrowed versus copied bytes.
+  let buf = stack([u8; 5])
+  Views.copy_items(to = &buf, from = "width")
+  a.intern("width", &arena.source) != none and a.intern("height", &arena.source) != none
+  b.intern_copy(buf, &arena.source) != none and b.intern_copy("height", &arena.source) != none
+  buf[0] = 'x'
+  a.capacity() != b.capacity() and a.equals(&b) and b.equals(&a) and a.equals(&a)
+  // One more text or a different last text breaks equality.
+  b.intern("depth", &arena.source) != none and not a.equals(&b) and not b.equals(&a)
+  a.intern("other", &arena.source) != none and not a.equals(&b) and not b.equals(&a)
+  // Unused slots left behind by [clear] do not affect equality; insertion order does because names differ.
+  a.clear()
+  b.clear()
+  a.equals(&b)
+  a.intern("a", &arena.source) != none and a.intern("b", &arena.source) != none
+  b.intern("b", &arena.source) != none and b.intern("a", &arena.source) != none
+  not a.equals(&b)
+}
 
 /// Returns the texts in the order of their names, as a read-only view. Take it anew after any change to the table.
 export fn used(of: &Interner) -> [[u8]] { return of.texts.used() }
@@ -67,17 +104,17 @@ fn name_of(at: u32) -> Name? {
   return Name.named(number = number)
 }
 
-/// Returns the name of the text that was met last, or `none` in an empty table. It is how far a [Tables.Beside] or a
-/// [Tables.IdSet] has to cover.
+/// Returns the name of the text that was met last, or `none` in an empty table. It is how far an [IdMaps.IdMap] or an
+/// [IdSets.IdSet] has to cover.
 export fn newest(of: &Interner) -> Name? {
   if of.texts.count == 0 { return none }
   return name_of(at = of.texts.count - 1)
 }
 
 /// Returns the names of all texts, in the order of first meeting.
-export fn ids(of: &Interner) -> Tables.Run(Name) {
-  if of.texts.count == 0 { return Tables.Run() }
-  return Tables.Run(start = name_of(at = 0), count = of.texts.count)
+export fn ids(of: &Interner) -> IdRanges.IdRange(Name) {
+  if of.texts.count == 0 { return IdRanges.IdRange() }
+  return IdRanges.IdRange(start = name_of(at = 0), count = of.texts.count)
 }
 
 example {
@@ -88,7 +125,7 @@ example {
   let first = names.intern("width", &arena.source) else { return false }
   let other = names.intern("height", &arena.source) else { return false }
   let all = names.ids()
-  all.count == 2 and all.get_run(0) == first and all.get_run(1) == other and all.get_run(2) == none
+  all.count == 2 and all.get(0) == first and all.get(1) == other and all.get(2) == none
   names.newest() == other
 }
 
@@ -222,13 +259,13 @@ export positional fn intern_copy(into: &Interner, text: [u8], from: &Memory.Sour
     forget(from = &into, text = text, number = found)
     return none
   }
-  let own = room([u8; length(text)], &from) else {
+  let own = alloc([u8; length(text)], &from) else {
     forget(from = &into, text = text, number = found)
     return none
   }
   Views.copy_items(to = &own, from = text)
   if not Growable.push(to = &into.texts, item = own, from = &from) {
-    Growable.free_room(block = own, from = &from)
+    Growable.free_block(block = own, from = &from)
     forget(from = &into, text = text, number = found)
     return none
   }
@@ -280,7 +317,7 @@ example {
   length(names.texts.memory) == 8
   // Leave room for the copy but not for a longer list.
   let filler: u64 = sat(976 - arena.in_use())
-  let _ = room([u8; filler], &arena.source)
+  let _ = alloc([u8; filler], &arena.source)
   arena.in_use() == 976
   names.intern_copy("depth", &arena.source) == none
   arena.in_use() == 976

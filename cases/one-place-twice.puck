@@ -7,7 +7,7 @@ struct Pair { x: [u8] y: [u8] }
 struct Desk { a: Arenas.Arena b: Arenas.Arena p: Pair t: [u8] }
 
 fn took(of: &Arenas.Arena, n: u8) -> [u8] {
-  let own = room([u8; 4], &of.source) else { return "" }
+  let own = alloc([u8; 4], &of.source) else { return "" }
   own[0] = n
   return own
 }

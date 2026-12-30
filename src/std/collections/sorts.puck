@@ -3,8 +3,8 @@
 /// ends. The default uses numeric ranks and can switch to counting digits, typically faster beyond a few dozen
 /// elements.
 ///
-/// Choose [sort_by_number] for a computed `u64` key, [sort_by_key] for separate arrays of `u64` keys and `u32` indices,
-/// or [sort_places] to avoid a second buffer of large elements.
+/// Choose [sort_by_key] for a computed `u64` key, [sort_pairs] for separate arrays of `u64` keys and `u32` indices, or
+/// [sort_places] to avoid a second buffer of large elements.
 module Sorts
 import Multipliers
 import Views
@@ -35,16 +35,16 @@ const most_asked: u32 = 600
 // Generate a mixed sequence by hashing distinct indices.
 fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) } }
 
-/// Stably sorts [items] by [less] or the type's natural order using a separate scratch buffer [room]. Return `true`
+/// Stably sorts [items] by [less] or the type's natural order using a separate scratch buffer [scratch]. Return `true`
 /// from [less] only when the first argument belongs strictly before the second. Use a strict weak ordering. Both
 /// precedence and ties must be transitive. Elements that compare neither way keep their original order.
 ///
-/// When you omit [less], [sort] passes each element's `rank` to [sort_by_number]. This works for integers up to 64
-/// bits, `fixed32`, `fixed64`, `unit64`, booleans and enums without payloads. Prefer it for numbers, especially beyond
-/// a few dozen elements. Supply a comparator for records.
+/// When you omit [less], [sort] passes each element's `rank` to [sort_by_key]. This works for integers up to 64 bits,
+/// `fixed32`, `fixed64`, `unit64`, booleans and enums without payloads. Prefer it for numbers, especially beyond a few
+/// dozen elements. Supply a comparator for records.
 ///
-/// Provide disjoint [room] for at least as many elements. Overlap with [items] can destroy data. The length check does
-/// not detect overlap. Handle an unproved length with `else`. A short buffer leaves [items] unchanged, even for a
+/// Provide disjoint [scratch] for at least as many elements. Overlap with [items] can destroy data. The length check
+/// does not detect overlap. Handle an unproved length with `else`. A short buffer leaves [items] unchanged, even for a
 /// single element. Scratch contents are unspecified after success.
 ///
 /// For a nonempty input of n elements the comparison path calls [less] at most `n * ceil(log2(n))` times. The number of
@@ -53,17 +53,17 @@ fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) 
 /// the remaining elements are merged. The main merge selects elements without branching on each comparison, so a simple
 /// rule without short-circuit `and` or `or` can avoid unpredictable branches.
 ///
-///     Sorts.sort(items = times, room = stack([u32; 300]))
-///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.suit < b.suit })
+///     Sorts.sort(items = times, scratch = stack([u32; 300]))
+///     Sorts.sort(items = hand, scratch = stack([Card; 8]), less = (a, b) { a.suit < b.suit })
 export fn sort(
   items: &[T],
-  room: &[T],
+  scratch: &[T],
   less: fn(a: T, b: T) -> bool = none,
-) where T in any where length(items) <= length(room) {
+) where T in any where length(items) <= length(scratch) {
   if let rule = less {
-    merged(items = items, room = room, before = rule)
+    merged(items = items, scratch = scratch, before = rule)
   } else {
-    sort_by_number(items = items, room = room, number = (it) { rank(it) })
+    sort_by_key(items = items, scratch = scratch, key = (it) { rank(it) })
   }
 }
 
@@ -71,42 +71,42 @@ export fn sort(
 workload usual(seed: u32) {
   let units = stack([u8x4; 32])
   for i in 0..32 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
-  sort(items = units, room = stack([u8x4; 32]), less = (a, b) { a.x < b.x })
+  sort(items = units, scratch = stack([u8x4; 32]), less = (a, b) { a.x < b.x })
 }
 
 // Small input with the same ordering rule.
 workload short(seed: u32, n: u32 in 1..=8) {
   let units = stack([u8x4; 8])
   for i in 0..8 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
-  sort(items = units[0..n], room = stack([u8x4; 8]), less = (a, b) { a.x < b.x })
+  sort(items = units[0..n], scratch = stack([u8x4; 8]), less = (a, b) { a.x < b.x })
 }
 
 // Numbers in natural order.
 workload thousand(seed: u64) {
   let all = stack([u64; 1000])
   draw(seed = seed, to = all)
-  sort(items = all, room = stack([u64; 1000]))
+  sort(items = all, scratch = stack([u64; 1000]))
 }
 workload hundred(seed: u64) {
   let all = stack([u64; 100])
   draw(seed = seed, to = all)
-  sort(items = all, room = stack([u64; 100]))
+  sort(items = all, scratch = stack([u64; 100]))
 }
 workload sixteen(seed: u64) {
   let all = stack([u64; 16])
   draw(seed = seed, to = all)
-  sort(items = all, room = stack([u64; 16]))
+  sort(items = all, scratch = stack([u64; 16]))
 }
 workload few_values(seed: u64) {
   let all = stack([u64; 1000])
   draw(seed = seed, to = all)
   for i in 0..1000 { all[i] = all[i] % 8 }
-  sort(items = all, room = stack([u64; 1000]))
+  sort(items = all, scratch = stack([u64; 1000]))
 }
 workload halves(seed: u64) {
   let all = stack([i32; 1000])
   for i in 0..1000 { all[i] = wrap(i32(hash(i, seed))) }
-  sort(items = all, room = stack([i32; 1000]))
+  sort(items = all, scratch = stack([i32; 1000]))
 }
 
 // Compare explicit numeric ordering on random, sorted, reversed and low-cardinality inputs, plus 10 new values after
@@ -114,39 +114,39 @@ workload halves(seed: u64) {
 workload thousand_by_rule(seed: u64) {
   let all = stack([u64; 1000])
   draw(seed = seed, to = all)
-  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+  sort(items = all, scratch = stack([u64; 1000]), less = (a, b) { a < b })
 }
 workload hundred_by_rule(seed: u64) {
   let all = stack([u64; 100])
   draw(seed = seed, to = all)
-  sort(items = all, room = stack([u64; 100]), less = (a, b) { a < b })
+  sort(items = all, scratch = stack([u64; 100]), less = (a, b) { a < b })
 }
 workload sixteen_by_rule(seed: u64) {
   let all = stack([u64; 16])
   draw(seed = seed, to = all)
-  sort(items = all, room = stack([u64; 16]), less = (a, b) { a < b })
+  sort(items = all, scratch = stack([u64; 16]), less = (a, b) { a < b })
 }
 workload in_order(step: u64 in 1..=1000) {
   let all = stack([u64; 1000])
   for i in 0..1000 { all[i] = i * step }
-  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+  sort(items = all, scratch = stack([u64; 1000]), less = (a, b) { a < b })
 }
 workload turned_around(step: u64 in 1..=1000) {
   let all = stack([u64; 1000])
   for i in 0..1000 { all[i] = (1000 - i) * step }
-  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+  sort(items = all, scratch = stack([u64; 1000]), less = (a, b) { a < b })
 }
 workload few_values_by_rule(seed: u64) {
   let all = stack([u64; 1000])
   draw(seed = seed, to = all)
   for i in 0..1000 { all[i] = all[i] % 8 }
-  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+  sort(items = all, scratch = stack([u64; 1000]), less = (a, b) { a < b })
 }
 workload some_new(seed: u64) {
   let all = stack([u64; 1000])
   draw(seed = seed, to = all)
   for i in 0..990 { all[i] = u64(i) << 54 }
-  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+  sort(items = all, scratch = stack([u64; 1000]), less = (a, b) { a < b })
 }
 
 // Element type for the [sort_places] workload.
@@ -171,14 +171,14 @@ example {
   // Even a single element requires scratch space.
   let one = stack([7u32])
   var short = false
-  sort(items = one, room = small[0..0]) else { short = true }
+  sort(items = one, scratch = small[0..0]) else { short = true }
   short and one[0] == 7
   small[8] = 1
   let room = stack([u32; 9])
   var refused = false
-  sort(items = small, room = room[1..], less = (a, b) { a > b }) else { refused = true }
+  sort(items = small, scratch = room[1..], less = (a, b) { a > b }) else { refused = true }
   refused and small[8] == 1
-  sort(items = small, room = room, less = (a, b) { a > b })
+  sort(items = small, scratch = room, less = (a, b) { a > b })
   small[0] == 1 and small[8] == 0
 }
 
@@ -190,7 +190,7 @@ property(all: [u8x2], ranks: u8 in 1..=9, large: bool) {
   if large {
     sort_places(items = sorted[0..n], less = (a, b) { a.x < b.x })
   } else {
-    sort(items = sorted[0..n], room = stack([u8x2; tried]), less = (a, b) { a.x < b.x })
+    sort(items = sorted[0..n], scratch = stack([u8x2; tried]), less = (a, b) { a.x < b.x })
   }
   for i in 1..n { sorted[i - 1].x < sorted[i].x or (sorted[i - 1].x == sorted[i].x and sorted[i - 1].y < sorted[i].y) }
   for i in 0..n {
@@ -216,7 +216,7 @@ property(ranks: u32 in 0..6561, n: u32 in 0..=8) {
   }
   let sorted = stack([u8x2; 8])
   for i in 0..n { sorted[i] = all[i] }
-  sort(items = sorted[0..n], room = stack([u8x2; 8]), less = (a, b) { a.x < b.x })
+  sort(items = sorted[0..n], scratch = stack([u8x2; 8]), less = (a, b) { a.x < b.x })
   for i in 1..n { sorted[i - 1].x < sorted[i].x or (sorted[i - 1].x == sorted[i].x and sorted[i - 1].y < sorted[i].y) }
   for i in 0..n { sorted[i].y < n and all[sorted[i].y].x == sorted[i].x }
 }
@@ -272,7 +272,7 @@ fn are_ranked(items: [Large]) -> bool where length(items) == 100 {
 example {
   let items = stack([Large; 100])
   for i in 0..100 { items[i] = record(id = i, rank = u64(i) * 37 % 11) }
-  sort(items = items, room = stack([Large; 100]), less = (a, b) { a.rank < b.rank })
+  sort(items = items, scratch = stack([Large; 100]), less = (a, b) { a.rank < b.rank })
   are_ranked(items = items)
   for i in 0..100 { items[i] = record(id = i, rank = u64(i) * 37 % 11) }
   sort_places(items = items, less = (a, b) { a.rank < b.rank })
@@ -298,7 +298,7 @@ fn questions(seed: u64, n: u32 in 0..=most_asked, rising: u32) -> u32 {
   let numbers = stack([u64; most_asked])
   for i in 0..n { numbers[i] = if i < rising then u64(i) << 50 else hash(i, seed) >> 4 }
   var asked: u32 = 0
-  sort(items = numbers[0..n], room = stack([u64; most_asked]), less = (a, b) {
+  sort(items = numbers[0..n], scratch = stack([u64; most_asked]), less = (a, b) {
     wrap(asked += 1)
     a < b
   })
@@ -318,7 +318,7 @@ property(n: u32 in 2..=most_asked, prefix: u32 in 1..=most_asked, descending: bo
     items[i] = if descending then n - 1 - value else value
   }
   var asked: u32 = 0
-  sort(items = items[0..n], room = stack([u32; most_asked]), less = (a, b) {
+  sort(items = items[0..n], scratch = stack([u32; most_asked]), less = (a, b) {
     wrap(asked += 1)
     a < b
   })
@@ -337,7 +337,7 @@ example {
   // Exact tightest point: six prefix comparisons plus 18 for an eight-element block equal 24 = 8 * ceil(log2(8)).
   let tight = stack([1u32, 2, 3, 4, 5, 6, 0, 7])
   var asked: u32 = 0
-  sort(items = tight, room = stack([u32; 8]), less = (a, b) {
+  sort(items = tight, scratch = stack([u32; 8]), less = (a, b) {
     wrap(asked += 1)
     a < b
   })
@@ -348,7 +348,7 @@ example {
   mid[62] = 59
   mid[63] = 57
   asked = 0
-  sort(items = mid, room = stack([u32; 64]), less = (a, b) {
+  sort(items = mid, scratch = stack([u32; 64]), less = (a, b) {
     wrap(asked += 1)
     a < b
   })
@@ -367,7 +367,11 @@ example {
 }
 
 // Only a strictly descending prefix can be reversed without reversing ties.
-fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(items) <= length(room) {
+fn merged(
+  items: &[T],
+  scratch: &[T],
+  before: fn(a: T, b: T) -> bool,
+) where T in any where length(items) <= length(scratch) {
   let n = length(items)
   if n < 2 { return }
   let falls = before(a = items[1], b = items[0])
@@ -384,13 +388,13 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
     let sorted = insert_tail(items = items, done = done, before = before)
     if sorted == n { return }
     // Completed insertions leave the first `sorted` elements ordered. Sort only the untouched tail before merging.
-    let spare = &room[0..n]
-    merge_bottom_up(items = &items[sorted..], room = &spare[sorted..], ready = 0, before = before)
+    let spare = &scratch[0..n]
+    merge_bottom_up(items = &items[sorted..], scratch = &spare[sorted..], ready = 0, before = before)
     merge_any(from = items, middle = sorted, to = spare, before = before)
     Views.copy_items(to = items, from = spare)
     return
   }
-  merge_bottom_up(items = items, room = room, ready = ready, before = before)
+  merge_bottom_up(items = items, scratch = scratch, ready = ready, before = before)
 }
 
 // A short tail can still cost quadratic work if every new element precedes the prefix. Stop before opening a gap
@@ -439,7 +443,7 @@ example {
     items[32 + i] = 48 + i
     items[48 + i] = 32 + i
   }
-  sort(items = items, room = stack([u32; 64]), less = (a, b) { a < b })
+  sort(items = items, scratch = stack([u32; 64]), less = (a, b) { a < b })
   for i in 0..64 { items[i] == i }
 }
 
@@ -448,26 +452,26 @@ example {
   let both = stack([u8x2; 256])
   let items = &both[0..128]
   for i in 0..128 { items[i] = (if i < 124 or i == 126 then 1 else 0, i) }
-  sort(items = items, room = &both[128..], less = (a, b) { a.x < b.x })
+  sort(items = items, scratch = &both[128..], less = (a, b) { a.x < b.x })
   items[0] == (0, 124) and items[1] == (0, 125) and items[2] == (0, 127)
   for i in 0..124 { items[i + 3] == (1, i) }
   items[127] == (1, 126)
 }
 
 // Merge from the bottom up: runs of eight first, then pairs of runs until one is left. The first [ready] elements of
-// [items] are already whole runs of eight. The runs of eight go to whichever of [items] and [room] lets the last level
+// [items] are already whole runs of eight. The runs of eight go to whichever of [items] and [scratch] lets the last level
 // end in [items]. Each case names its two views, because a view that is chosen at run time may be either one to the
 // memory check, which then cannot judge the merges whole.
 fn merge_bottom_up(
   items: &[T],
-  room: &[T],
+  scratch: &[T],
   ready: u64,
   before: fn(a: T, b: T) -> bool,
-) where T in any where length(items) <= length(room) and ready <= length(items) {
+) where T in any where length(items) <= length(scratch) and ready <= length(items) {
   let n = length(items)
   if n == 0 { return }
   let levels = bits(u64) - u64(lzcnt((n - 1) / first_run))
-  let spare = &room[0..n]
+  let spare = &scratch[0..n]
   // Reuse complete runs found by the scan. Each saves 18 comparisons for eight already scanned
   // elements. Keep the partial run with the tail so every merge still starts on a run boundary.
   if levels % 2 == 0 {
@@ -1019,7 +1023,7 @@ fn by_places(items: &[T], before: fn(a: T, b: T) -> bool) where T in any where l
   let n = length(items)
   let places = stack([u32; n])
   for i in 0..n { places[i] = i }
-  merged(items = places, room = stack([u32; n]), before = (a, b) {
+  merged(items = places, scratch = stack([u32; n]), before = (a, b) {
     if a < length(items) and b < length(items) then before(a = items[a], b = items[b]) else false
   })
   place(of = items, from = places)
@@ -1085,7 +1089,7 @@ struct Pairs { keys: &[T] ids: &[I] } where T in any, I in any where length(ids)
 
 struct Keyed { key: u64 id: u32 }
 
-// Cover distinct paths in [sort_by_key] with keys varying throughout, in two three-bit groups, rarely in high bits,
+// Cover distinct paths in [sort_pairs] with keys varying throughout, in two three-bit groups, rarely in high bits,
 // in a few high and many low bits, nearly ordered, or clustered at low values with outliers on either side.
 fn tried_key(seed: u64, i: u32, kind: u32 in 0..6) -> u64 {
   let drawn = hash(i, seed)
@@ -1108,9 +1112,9 @@ fn draw_pairs(seed: u64, width: u64 in 1..=bits(u64), keys: &[u64], ids: &[u32])
 }
 
 /// Stably sorts [keys] in ascending order and moves each corresponding ID with its key. Supply four disjoint views.
-/// [keys] and [ids] must have equal length and both [room] and [room_ids] must be at least that long. Check lengths
-/// before calling. If one condition remains unproved, handle it with `else`. A failed length check leaves [keys] and
-/// [ids] unchanged. Scratch contents are unspecified after success.
+/// [keys] and [ids] must have equal length and both [scratch] and [scratch_ids] must be at least that long. Check
+/// lengths before calling. If one condition remains unproved, handle it with `else`. A failed length check leaves
+/// [keys] and [ids] unchanged. Scratch contents are unspecified after success.
 ///
 /// Keep the previous tick's order when possible. Ordered input needs one scan. For more than four keys, a second scan
 /// detects strict descent and the sort reverses the pairs. Nearly sorted input has taken about a fifth of the time of
@@ -1121,16 +1125,16 @@ fn draw_pairs(seed: u64, width: u64 in 1..=bits(u64), keys: &[u64], ids: &[u32])
 /// and finish by insertion. When at least three quarters share a prefix, it can sort by digits that distinguish that
 /// group and move outliers to either side. If these shortcuts fail or too many smaller groups share prefixes, it
 /// processes all necessary digits.
-export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) where length(keys) == length(ids)
-    and length(keys) <= length(room)
-    and length(keys) <= length(room_ids) {
+export fn sort_pairs(keys: &[u64], ids: &[u32], scratch: &[u64], scratch_ids: &[u32]) where length(keys) == length(ids)
+    and length(keys) <= length(scratch)
+    and length(keys) <= length(scratch_ids) {
   let n = length(keys)
   let all = Pairs(keys = keys, ids = ids)
   if settled(all = all, number = (it) { it }, carries = () { true }) { return }
   if n <= few { together(all = all) return }
   by_radix(
     all = all,
-    spare = Pairs(keys = room[0..n], ids = room_ids[0..n]),
+    spare = Pairs(keys = scratch[0..n], ids = scratch_ids[0..n]),
     number = (it) { it },
     carries = () { true },
   )
@@ -1145,7 +1149,7 @@ property(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6) {
     ids[i] = i
   }
   let room = stack([u64; tried_keys])
-  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = stack([u32; tried_keys]))
+  sort_pairs(keys = sorted[0..n], ids = ids[0..n], scratch = room, scratch_ids = stack([u32; tried_keys]))
   for i in 0..n { ids[i] < n and sorted[i] == tried_key(seed = seed, i = ids[i], kind = kind) }
   for i in 1..n { sorted[i - 1] < sorted[i] or (sorted[i - 1] == sorted[i] and ids[i - 1] < ids[i]) }
 }
@@ -1157,13 +1161,13 @@ example {
   let room = stack([u64; 2])
   let room_ids = stack([u32; 2])
   var refused = false
-  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids) else { refused = true }
+  sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids) else { refused = true }
   refused
   refused = false
-  sort_by_key(keys = keys, ids = ids[0..2], room = room[0..1], room_ids = room_ids) else { refused = true }
+  sort_pairs(keys = keys, ids = ids[0..2], scratch = room[0..1], scratch_ids = room_ids) else { refused = true }
   refused
   refused = false
-  sort_by_key(keys = keys, ids = ids[0..2], room = room, room_ids = room_ids[0..1]) else { refused = true }
+  sort_pairs(keys = keys, ids = ids[0..2], scratch = room, scratch_ids = room_ids[0..1]) else { refused = true }
   refused and keys[0] == 1
 }
 
@@ -1171,31 +1175,31 @@ workload thousand(seed: u64) {
   let keys = stack([u64; 1000])
   let ids = stack([u32; 1000])
   draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
-  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+  sort_pairs(keys = keys, ids = ids, scratch = stack([u64; 1000]), scratch_ids = stack([u32; 1000]))
 }
 workload of_16_bits(seed: u64) {
   let keys = stack([u64; 1000])
   let ids = stack([u32; 1000])
   draw_pairs(seed = seed, width = 16, keys = keys, ids = ids)
-  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+  sort_pairs(keys = keys, ids = ids, scratch = stack([u64; 1000]), scratch_ids = stack([u32; 1000]))
 }
 workload of_24_bits(seed: u64) {
   let keys = stack([u64; 1000])
   let ids = stack([u32; 1000])
   draw_pairs(seed = seed, width = 24, keys = keys, ids = ids)
-  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+  sort_pairs(keys = keys, ids = ids, scratch = stack([u64; 1000]), scratch_ids = stack([u32; 1000]))
 }
 workload hundred(seed: u64) {
   let keys = stack([u64; 100])
   let ids = stack([u32; 100])
   draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
-  sort_by_key(keys = keys, ids = ids, room = stack([u64; 100]), room_ids = stack([u32; 100]))
+  sort_pairs(keys = keys, ids = ids, scratch = stack([u64; 100]), scratch_ids = stack([u32; 100]))
 }
 workload thirty(seed: u64) {
   let keys = stack([u64; 30])
   let ids = stack([u32; 30])
   draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
-  sort_by_key(keys = keys, ids = ids, room = stack([u64; 30]), room_ids = stack([u32; 30]))
+  sort_pairs(keys = keys, ids = ids, scratch = stack([u64; 30]), scratch_ids = stack([u32; 30]))
 }
 workload nearly(seed: u64) {
   let keys = stack([u64; 1000])
@@ -1208,7 +1212,7 @@ workload nearly(seed: u64) {
     keys[at] = keys[at + 1]
     keys[at + 1] = one
   }
-  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+  sort_pairs(keys = keys, ids = ids, scratch = stack([u64; 1000]), scratch_ids = stack([u32; 1000]))
 }
 workload low_bits(seed: u64) {
   let keys = stack([u64; 1000])
@@ -1216,31 +1220,31 @@ workload low_bits(seed: u64) {
   draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
   // A few high bits vary above many differing low bits, defeating the high-digit shortcut.
   for i in 0..1000 { keys[i] = if keys[i] % 64 == 0 then keys[i] else keys[i] >> 32 }
-  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+  sort_pairs(keys = keys, ids = ids, scratch = stack([u64; 1000]), scratch_ids = stack([u32; 1000]))
 }
 
-/// Stably sorts [items] by the unsigned 64-bit key returned by [number]. The callback may run repeatedly for an element
-/// and must give consistent results. Supply disjoint [room] for at least as many elements, as for [sort]. Handle an
+/// Stably sorts [items] by the unsigned 64-bit key returned by [key]. The callback may run repeatedly for an element
+/// and must give consistent results. Supply disjoint [scratch] for at least as many elements, as for [sort]. Handle an
 /// unproved length with `else`. A short buffer leaves [items] unchanged. The implementation compares keys for up to 72
-/// elements and uses the adaptive radix strategy of [sort_by_key] above that threshold, where it is usually faster.
+/// elements and uses the adaptive radix strategy of [sort_pairs] above that threshold, where it is usually faster.
 ///
-///     Sorts.sort_by_number(items = hits, room = stack([Hit; most]), number = (it) { raw_distance(it) })
-export fn sort_by_number(
+///     Sorts.sort_by_key(items = hits, scratch = stack([Hit; most]), key = (it) { raw_distance(it) })
+export fn sort_by_key(
   items: &[T],
-  room: &[T],
-  number: fn(it: T) -> u64,
-) where T in any where length(items) <= length(room) {
+  scratch: &[T],
+  key: fn(it: T) -> u64,
+) where T in any where length(items) <= length(scratch) {
   let n = length(items)
   if n <= few_alone {
-    merged(items = items, room = room, before = (a, b) { number(it = a) < number(it = b) })
+    merged(items = items, scratch = scratch, before = (a, b) { key(it = a) < key(it = b) })
     return
   }
-  let there = &room[0..n]
-  if settled(all = Pairs(keys = items, ids = items), number = number, carries = () { false }) { return }
+  let there = &scratch[0..n]
+  if settled(all = Pairs(keys = items, ids = items), number = key, carries = () { false }) { return }
   by_radix(
     all = Pairs(keys = items, ids = items),
     spare = Pairs(keys = there, ids = there),
-    number = number,
+    number = key,
     carries = () { false },
   )
 }
@@ -1254,8 +1258,8 @@ property(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6) {
     same[i] = all[i]
   }
   let room = stack([Keyed; tried_keys])
-  sort_by_number(items = all[0..n], room = room, number = (it) { it.key })
-  sort(items = same[0..n], room = room, less = (a, b) { a.key < b.key })
+  sort_by_key(items = all[0..n], scratch = room, key = (it) { it.key })
+  sort(items = same[0..n], scratch = room, less = (a, b) { a.key < b.key })
   for i in 0..n { all[i] == same[i] }
 }
 
@@ -1265,7 +1269,7 @@ example {
   items[0] = Keyed(key = 1, id = 7)
   items[1] = Keyed(key = 0, id = 8)
   items[2] = Keyed(key = 1, id = 3)
-  sort_by_number(items = items, room = stack([Keyed; 3]), number = (it) { it.key })
+  sort_by_key(items = items, scratch = stack([Keyed; 3]), key = (it) { it.key })
   items[0].id == 8 and items[1].id == 7 and items[2].id == 3
 }
 
@@ -1278,8 +1282,8 @@ fn is_as_by_rule(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6, like: T
     same[i] = all[i]
   }
   let room = stack([T; tried_keys])
-  sort(items = all[0..n], room = room)
-  sort(items = same[0..n], room = room, less = (a, b) { a < b })
+  sort(items = all[0..n], scratch = room)
+  sort(items = same[0..n], scratch = room, less = (a, b) { a < b })
   return not any(for i in 0..n { all[i] != same[i] })
 }
 
@@ -1300,26 +1304,26 @@ example {
     keys[i] = u64(199 - i) << 3
     ids[i] = i
   }
-  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for i in 0..200 { keys[i] == u64(i) << 3 and ids[i] == 199 - i }
   for i in 0..200 {
     keys[i] = u64((199 - i) / 2)
     ids[i] = i
   }
-  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for i in 0..200 { keys[i] == u64(i / 2) }
   for i in 0..100 { ids[2 * i] == 198 - 2 * i and ids[2 * i + 1] == 199 - 2 * i }
 }
 
 example {
-  // The same two rows as records, more than [sort_by_number] sorts by comparing.
+  // The same two rows as records, more than [sort_by_key] sorts by comparing.
   let all = stack([Keyed; 200])
   let room = stack([Keyed; 200])
   for i in 0..200 { all[i] = Keyed(key = u64(199 - i), id = i) }
-  sort_by_number(items = all, room = room, number = (it) { it.key })
+  sort_by_key(items = all, scratch = room, key = (it) { it.key })
   for i in 0..200 { all[i].key == u64(i) and all[i].id == 199 - i }
   for i in 0..200 { all[i] = Keyed(key = u64((199 - i) / 2), id = i) }
-  sort_by_number(items = all, room = room, number = (it) { it.key })
+  sort_by_key(items = all, scratch = room, key = (it) { it.key })
   for i in 0..200 { all[i].key == u64(i / 2) }
   for i in 0..100 { all[2 * i].id == 198 - 2 * i and all[2 * i + 1].id == 199 - 2 * i }
 }
@@ -1329,10 +1333,10 @@ example {
   let items = stack([Large; 120])
   let room = stack([Large; 120])
   for i in 0..100 { items[i] = record(id = i, rank = u64(i) * 37 % 11) }
-  sort_by_number(items = items[0..100], room = room, number = (it) { it.rank })
+  sort_by_key(items = items[0..100], scratch = room, key = (it) { it.rank })
   are_ranked(items = items[0..100])
   for i in 0..120 { items[i] = record(id = i, rank = three_digits(i = i)) }
-  sort_by_number(items = items, room = room, number = (it) { it.rank })
+  sort_by_key(items = items, scratch = room, key = (it) { it.rank })
   for i in 0..120 {
     let id = wrap(u32(items[i].one.x))
     id < 120 and is_record(got = items[i], id = id, rank = three_digits(i = id))
@@ -1349,7 +1353,7 @@ example {
   items[0] = 2
   items[1] = 1
   var refused = false
-  sort_by_number(items = items, room = stack([u32; 1]), number = (it) { u64(it) }) else { refused = true }
+  sort_by_key(items = items, scratch = stack([u32; 1]), key = (it) { u64(it) }) else { refused = true }
   refused and items[0] == 2 and items[1] == 1
 }
 
@@ -1567,7 +1571,7 @@ example {
       keys[i] = grouped(i = i, wide = wide == 1)
       ids[i] = i
     }
-    sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+    sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
     for i in 0..200 { ids[i] < 200 and keys[i] == grouped(i = ids[i], wide = wide == 1) }
     for i in 1..200 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
     ids[0] == 0 and ids[1] == 20 and ids[9] == 180 and ids[190] == 10 and ids[199] == 190
@@ -1699,7 +1703,7 @@ example {
     keys[i] = u64(i * 37 % 11)
     ids[i] = i
   }
-  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for i in 0..120 { ids[i] < 120 and keys[i] == u64(ids[i]) * 37 % 11 }
   for i in 1..120 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
   ids[0] == 0 and ids[1] == 11 and ids[119] == 118
@@ -1707,7 +1711,7 @@ example {
     keys[i] = three_digits(i = i)
     ids[i] = i
   }
-  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for i in 0..120 { ids[i] < 120 and keys[i] == three_digits(i = ids[i]) }
   for i in 1..120 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
   // 0 and 105 have the key 0, and 104 has the greatest one.
@@ -1722,7 +1726,7 @@ example {
     small_keys[i] = u64((i * 7 + 3) % 5)
     small_ids[i] = i
   }
-  sort_by_key(keys = small_keys, ids = small_ids, room = stack([u64; 20]), room_ids = stack([u32; 20]))
+  sort_pairs(keys = small_keys, ids = small_ids, scratch = stack([u64; 20]), scratch_ids = stack([u32; 20]))
   for i in 0..20 { small_ids[i] < 20 and small_keys[i] == u64((small_ids[i] * 7 + 3) % 5) }
   for i in 1..20 {
     small_keys[i - 1] < small_keys[i] or (small_keys[i - 1] == small_keys[i] and small_ids[i - 1] < small_ids[i])
@@ -1737,7 +1741,7 @@ example {
     keys[i] = u64((i * 37 + 5) % 13)
     ids[i] = i
   }
-  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for i in 0..99 { ids[i] < 99 and keys[i] == u64((ids[i] * 37 + 5) % 13) }
   for i in 1..99 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
   // 2 digits (`by_two` tail + even digit count).
@@ -1745,7 +1749,7 @@ example {
     keys[i] = (u64(i % 4) << 8) | u64((i * 53 + 7) % 17)
     ids[i] = i
   }
-  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for i in 0..99 { ids[i] < 99 and keys[i] == ((u64(ids[i] % 4) << 8) | u64((ids[i] * 53 + 7) % 17)) }
   for i in 1..99 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
   // 8 digits with 7 equal top-16-bit groups (`49 % 7 == 0` defeats `alike`, 1/7 < 3/4 defeats `member_of_most`).
@@ -1755,7 +1759,7 @@ example {
     keys[i] = high | (hash(i, 19) & ((1 << 48) - 1))
     ids[i] = i
   }
-  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for i in 0..99 {
     let id = ids[i]
     let g = u64(id % 7)
@@ -2022,7 +2026,7 @@ fn together(all: Pairs(u64, u32)) where length(all.keys) <= few {
   let n = length(all.keys)
   let own = stack([Keyed; n])
   for i in 0..n { own[i] = Keyed(key = all.keys[i], id = all.ids[i]) }
-  sort(items = own, room = stack([Keyed; n]), less = (a, b) { a.key < b.key })
+  sort(items = own, scratch = stack([Keyed; n]), less = (a, b) { a.key < b.key })
   for i in 0..n {
     all.keys[i] = own[i].key
     all.ids[i] = own[i].id

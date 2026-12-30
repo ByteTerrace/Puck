@@ -16,13 +16,13 @@ struct Desk {
   items: &[Item]
 }
 
-positional fn fill(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
-positional fn fill_other(d: &Desk) { d.other = room([u8; 4], &d.a.source) else { return } }
+positional fn fill(d: &Desk) { d.text = alloc([u8; 4], &d.a.source) else { return } }
+positional fn fill_other(d: &Desk) { d.other = alloc([u8; 4], &d.a.source) else { return } }
 positional fn fill_all(d: &Desk) {
   fill(&d)
-  d.row[1] = room([u8; 4], &d.a.source) else { return }
-  if length(d.items) != 0 { d.items[0].text = room([u8; 4], &d.a.source) else { return } }
-  let new = room([u8; 4], &d.a.source) else { return }
+  d.row[1] = alloc([u8; 4], &d.a.source) else { return }
+  if length(d.items) != 0 { d.items[0].text = alloc([u8; 4], &d.a.source) else { return } }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   let _ = d.names.push(new)
 }
 positional fn open(d: &Desk) { d.work.open(&d.a.source) }

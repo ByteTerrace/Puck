@@ -46,7 +46,7 @@ fn in_a_block_of_an_arena() -> u32 {
   a.over(stack([u8; 256]))
   let row = stack([[Desk]; 1])
   lend(n = 4, do = (v) {  // says E011
-    if let one = room([Desk; 2], &a.source) {
+    if let one = alloc([Desk; 2], &a.source) {
       one[0].taken = v
       row[0] = one
     }

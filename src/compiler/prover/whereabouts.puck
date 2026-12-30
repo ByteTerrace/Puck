@@ -525,7 +525,7 @@ export positional fn effects(k: &Proof.Knowledge, own: Core.Step) {
   match own.op {
     store, copy, begin, fill, move_elements, erase, pack { let _ = puts(&k, own) }
     // The source calls a function with an address of its own, which writes to the struct around it.
-    room {
+    alloc {
       k.c.lend(spot_of(&k, a))
       k.c.all_written()
     }

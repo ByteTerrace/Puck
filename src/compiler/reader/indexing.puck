@@ -124,7 +124,6 @@ export positional fn element(c: &Writing.Writer, node: u32, given: Writing.Found
     }
     return c.broken()
   }
-  if Settling.is_packed(&c, all.of, node) { return c.broken() }
   let d = &c.draft
   // The row of a table can have an element for each variant of an enum. Every one of these has one.
   let by = (if is.form == .array then c.s.types_in(is.given)[0] else 0) else 0

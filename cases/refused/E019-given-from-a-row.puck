@@ -7,7 +7,7 @@ struct Shelf { size: u32 a: Arenas.Arena names: Lists.List([u8]) }
 struct Hall { all: &[Shelf] }
 
 positional fn push_to(own: &Shelf) {
-  let new = room([u8; 4], &own.a.source) else { return }
+  let new = alloc([u8; 4], &own.a.source) else { return }
   let _ = own.names.push(new)
 }
 

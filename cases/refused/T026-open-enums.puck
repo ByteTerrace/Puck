@@ -24,8 +24,6 @@ fn inferred_view(x: [u8]) { let _ = Found.there(x) }  // says T026
 fn no_hint() { let _ = Found.there(5) }  // says T041
 fn wrong_result() -> Found(u8) { return .there(300) }  // says T002
 id Key: u8
-enum Direct { item(Key?) empty }  // says T026
-enum MaybeKey { item(I?) empty } where I in id  // says T026
 fn no_zero(x: Start(Key)) { let _ = x }  // says T011
 fn lost() { let _ = Found.gone }  // says T041
 fn partial(x: Found(u32)) -> u32 {

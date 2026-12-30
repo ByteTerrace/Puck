@@ -9,7 +9,7 @@ export struct Desk { a: Arenas.Arena text: [u8] other: [u8] }
 
 positional fn fill(d: &Desk, with: u8) {
   d.text = ""
-  let new = room([u8; 4], &d.a.source) else { return }
+  let new = alloc([u8; 4], &d.a.source) else { return }
   new[0] = with
   d.text = new
 }

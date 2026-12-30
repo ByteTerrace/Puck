@@ -149,7 +149,7 @@ export positional fn long_text(p: &Pen, it: [u8]) -> [u8] {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 140000]))
-  let text = room([u8; 65536], &arena.source) else { return false }
+  let text = alloc([u8; 65536], &arena.source) else { return false }
   let p = stack(Pen)
   p.write(&arena.source)
   let _ = p.string(text[1..])
@@ -205,7 +205,7 @@ export fn rows(p: &Pen, count: u32, items: [T], each: fn(it: T) -> T) -> [T] whe
     return items
   }
   // Each has a byte at least, so a number that is no count takes no room to speak of.
-  let made = room([T; if count <= length(p.bytes.rest) then count else 0], &p.from) else {
+  let made = alloc([T; if count <= length(p.bytes.rest) then count else 0], &p.from) else {
     p.short = true
     return []
   }
@@ -221,7 +221,7 @@ export positional fn strings(p: &Pen, items: [[u8]]) -> [[u8]] {
     for it in items { let _ = p.string(it) }
     return items
   }
-  let made = room([[u8]; count], &p.from) else {
+  let made = alloc([[u8]; count], &p.from) else {
     p.short = true
     return []
   }
@@ -273,7 +273,7 @@ const words: [[u8]] = ["", "one", "two"]
 property(a: u8, b: u16, c: u64, d: bool, cut: u8) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let names = room([[u8]; 3], &arena.source) else { return false }
+  let names = alloc([[u8]; 3], &arena.source) else { return false }
   for i in 0..3 { names[i] = words[i] }
   let p = stack(Pen)
   p.write(&arena.source)
@@ -307,7 +307,7 @@ const packed_numbers: [u32] = [7, 0x89ABCDEF]
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))
-  let names = room([[u8]; 2], &arena.source) else { return false }
+  let names = alloc([[u8]; 2], &arena.source) else { return false }
   names[0] = "one"
   let p = stack(Pen)
   p.write(&arena.source)

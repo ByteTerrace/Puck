@@ -25,28 +25,28 @@ fn reads(a: &Arenas.Arena, d: &D, do: fn()) -> u8 {
 }
 fn zero_first(a: &Arenas.Arena, n: u32, do: fn()) { a.reset(0) passes(a = &a, n = n, do = do) }
 fn b1(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
-  passes(a = &a, n = n, do = () { d.v = room([u8; 4], &a.source) else [] })
+  passes(a = &a, n = n, do = () { d.v = alloc([u8; 4], &a.source) else [] })
   return d.v[0] else 0  // says E019
 }
 fn b2(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
-  wraps(a = &a, n = n, do = () { d.v = room([u8; 4], &a.source) else [] })
+  wraps(a = &a, n = n, do = () { d.v = alloc([u8; 4], &a.source) else [] })
   return d.v[0] else 0  // says E019
 }
 fn b3(a: &Arenas.Arena, d: &D, n: u32) {
   zero(a = &a, n = n, do = () {
     d.n = u64(d.v[0] else 0)  // says E019
-    d.v = room([u8; 4], &a.source) else []
+    d.v = alloc([u8; 4], &a.source) else []
   })
 }
 fn b4(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
-  some(a = &a, n = n, do = () { d.v = room([u8; 4], &a.source) else [] })
+  some(a = &a, n = n, do = () { d.v = alloc([u8; 4], &a.source) else [] })
   return d.v[0] else 0  // says E019
 }
 fn b5(a: &Arenas.Arena, d: &D) -> u8 {
-  return reads(a = &a, d = &d, do = () { d.v = room([u8; 4], &a.source) else [] })  // says E019
+  return reads(a = &a, d = &d, do = () { d.v = alloc([u8; 4], &a.source) else [] })  // says E019
 }
 fn b6(a: &Arenas.Arena, n: u32) -> u64 {
-  let v = room([u8; 4], &a.source) else { return 0 }
+  let v = alloc([u8; 4], &a.source) else { return 0 }
   var s: u64 = 0
   zero_first(a = &a, n = n, do = () { s = u64(v[0]) })  // says E019
   return s
@@ -54,12 +54,12 @@ fn b6(a: &Arenas.Arena, n: u32) -> u64 {
 fn b7(a: &Arenas.Arena, d: &D, n: u32) {
   wraps(a = &a, n = n, do = () {
     d.n = u64(d.v[0] else 0)  // says E019
-    d.v = room([u8; 4], &a.source) else []
+    d.v = alloc([u8; 4], &a.source) else []
   })
 }
 fn b8(a: &Arenas.Arena, d: &D, n: u32) {
   passes(a = &a, n = n, do = () {
     d.n = u64(d.v[0] else 0)  // says E019
-    d.v = room([u8; 4], &a.source) else []
+    d.v = alloc([u8; 4], &a.source) else []
   })
 }

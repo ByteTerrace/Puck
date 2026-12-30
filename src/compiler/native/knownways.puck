@@ -32,7 +32,7 @@ struct Work {
   before: &[u32]               // By instruction the one in front of it in the bytes and 1, or 0 for the first,
   behind: &[u32]               // and the one behind it.
   place: &[u32]                // By label its instruction and 1.
-  loop: &[u32]                 // By instruction the innermost loop that it is in, and 1.
+  loop: &[Lir.LoopId?]         // By instruction the innermost loop that holds it, if any.
   within: &[u32]               // By instruction the label that is put in front of it and 1, or 0,
   jumps: &[u32]                // and the label to which a jump is put there, and 1.
   copies: Lists.List(Copy)     // In the order of [Copy.at].
@@ -50,7 +50,8 @@ const most_moves: u32 = 8
 // The jump that a question ends with: to [label] if [value] and [number] compare as [cond] says in [size] bytes, and
 // else on with the instruction [next]. Between its label and that, from the instruction [first] to [jump], values move.
 struct Question {
-  first: u32 = 0 jump: u32 = 0 value: u32 = 0 number: u64 = 0 size: u8 = 0 cond: Notes.Condition = .equal label: u32 = 0
+  first: u32 = 0 jump: u32 = 0 value: Lir.RegId number: u64 = 0 size: u8 = 0 cond: Notes.Condition = .equal
+  label: u32 = 0
   next: u32 = 0 given: u64 = 0
 }
 
@@ -87,7 +88,8 @@ positional fn question(w: &Work, c: &Lir.Code, at: u32) -> Question? {
   let uses = c.used(ask)
   let a = uses[0] else { return none }
   let b = uses[1] else { return none }
-  if a.what != .value or b.what != .number { return none }
+  let id = a.register() else { return none }
+  if not b.is_immediate() { return none }
   let past_it = w.behind[n] else 0
   if past_it == 0 { return none }
   let m = acts(&w, &c, past_it - 1, true)
@@ -102,8 +104,8 @@ positional fn question(w: &Work, c: &Lir.Code, at: u32) -> Question? {
   return Question(
     first = from,
     jump = m,
-    value = a.value,
-    number = b.number,
+    value = id,
+    number = b.immediate(),
     size = ask.size,
     cond = jump.cond,
     label = jump.label,
@@ -154,8 +156,8 @@ positional fn told(w: &Work, c: &Lir.Code, n: u32, q: Question, is_taken: bool) 
   let uses = c.used(ask)
   let a = uses[0] else { return none }
   let b = uses[1] else { return none }
-  if a.what != .value or a.value != q.value or b.what != .number { return none }
-  return follows(q, if is_taken then jump.cond else Notes.other(jump.cond), ask.size, b.number)
+  if a.register() != q.value or not b.is_immediate() { return none }
+  return follows(q, if is_taken then jump.cond else Notes.other(jump.cond), ask.size, b.immediate())
 }
 
 // What the instruction `i` says of the value that a question asks.
@@ -163,23 +165,21 @@ enum Says: u8 { nothing = 0 other = 1 number = 2 unknown = 3 }
 
 // What [i] says of the value of [q], which is another one in front of it then, or [Question.given].
 positional fn says(c: &Lir.Code, q: &Question, i: Lir.Ins) -> Says {
-  let k = first_position(for d in c.defined(i) where d.what == .value and d.value == q.value) else { return .nothing }
+  let k = first_position(for d in c.defined(i) where d.register() == q.value) else { return .nothing }
   if i.op != .moves { return .unknown }
   let from = c.used(i)[k] else { return .unknown }
-  if from.what == .number {
-    q.given = from.number
+  if from.is_immediate() {
+    q.given = from.immediate()
     return .number
   }
-  if from.what != .value { return .unknown }
-  q.value = from.value
+  q.value = from.register() else { return .unknown }
   return .other
 }
 
 // The answer to the question [asked] behind `label` where the instruction [from] is done, or its jump is taken, and the
 // moves that stand in [Work.copies] from [first] on.
 positional fn answer(w: &Work, c: &Lir.Code, from: u32, is_taken: bool, asked: Question, first: u32) -> bool? {
-  let q = stack(Question)
-  q = asked
+  let q = stack(asked)
   // Backwards through what moves in front of the question, and through what this jump takes along already.
   var at = w.before[acts(&w, &c, q.first, true)] else 0
   while at > q.first bound greatest(u32) {
@@ -209,23 +209,20 @@ positional fn answer(w: &Work, c: &Lir.Code, from: u32, is_taken: bool, asked: Q
   return none
 }
 
-// Whether the loop [loop] holds the instruction [n]: itself, or in a loop within it. [loop] is its number and 1, as in
-// [Work.loop].
-positional fn lies_in(w: &Work, c: &Lir.Code, n: u32, loop: u32) -> bool {
-  var mine = w.loop[n] else 0
-  while mine != 0 bound greatest(u32) {
-    if mine == loop { return true }
-    mine = wrap((c.loops.get(mine - 1) else Lir.Loop()).parent + 1)
+// Whether [loop] holds instruction [n], directly or in a loop within it.
+positional fn lies_in(w: &Work, c: &Lir.Code, n: u32, loop: Lir.LoopId) -> bool {
+  var mine = w.loop[n] else { return false }
+  while mine != loop bound greatest(u32) {
+    mine = c.loop_of(mine).parent else { return false }
   }
-  return false
+  return true
 }
 
 // Whether going to the instruction [to] surely leaves the loop around [from], so that nobody reads its counter any more.
 // What runs from [to] on is asked, through jumps that hang on nothing: the label of a way out can be the last
 // instruction of the loop, and one in the loop can only jump on to what stands behind it.
 positional fn leaves(w: &Work, c: &Lir.Code, from: u32, to: u32) -> bool {
-  let loop = w.loop[from] else 0
-  if loop == 0 { return false }
+  let loop = w.loop[from] else { return false }
   var at = to
   for _ in 0..most_passed {
     let n = acts(&w, &c, at, false)
@@ -241,13 +238,13 @@ positional fn leaves(w: &Work, c: &Lir.Code, from: u32, to: u32) -> bool {
 // Whether a jump at [from] can go to the instruction [to]: it stands in all loops that hold [to], but for one that
 // begins there.
 positional fn reaches(w: &Work, c: &Lir.Code, from: u32, to: u32) -> bool {
-  var holder = w.loop[to] else 0
-  while holder != 0 bound greatest(u32) {
-    let one = c.loops.get(holder - 1) else { return false }
+  var holder = w.loop[to] else { return true }
+  while true bound greatest(u32) {
+    let one = c.loop_of(holder)
     if one.head != to { break }
-    holder = wrap(one.parent + 1)
+    holder = one.parent else { return true }
   }
-  return holder == 0 or lies_in(&w, &c, from, holder)
+  return lies_in(&w, &c, from, holder)
 }
 
 // The label in front of the instruction [n], which may be a new one.
@@ -347,11 +344,10 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
     last[side] = n + 1
     if i.op == .label { w.place[i.label] = n + 1 else { return } }
   }
-  // An outer loop has a lower number than one within it.
-  for k in 0..c.loops.count {
-    let one = c.loops.get(k) else { break }
-    for n in one.head..=min(one.end, sat(count - 1)) { w.loop[n] = k + 1 else { break } }
-  }
+  // A loop opened later overwrites its parent where it holds the instruction.
+  c.loops.each(do = (id, one) {
+    for n in one.head..=min(one.end, sat(count - 1)) { w.loop[n] = id else { break } }
+  })
   for n in 0..count {
     let i = ins(&c, n)
     if i.op == .jump or i.op == .jcc {
@@ -427,11 +423,7 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
     room.push(&c.ins, i)
     if ends(i.op) { ended[side] = true }
   }
-  for k in 0..c.loops.count {
-    let one = &c.loops.used()[k] else { break }
-    one.head = now[one.head] else one.head
-    one.end = now[one.end] else one.end
-  }
+  c.move_loops(now)
 }
 
 positional fn counts(refs: &[u32], at: u32) {
@@ -451,8 +443,9 @@ export positional fn drop_dead(c: &Lir.Code, lives: &LiveRanges.Lives) {
     if i.op != .moves { continue }
     for k in 0..i.defines {
       let one = &c.args.used()[u64(i.first) + k] else { break }
-      if one.what != .value or lives.is_live(one.value, wrap(LiveRanges.points * (n + 1) - 1)) { continue }
-      one = Lir.Arg()
+      let id = one.register() else { continue }
+      if lives.is_live(id, wrap(LiveRanges.points * (n + 1) - 1)) { continue }
+      one = Lir.Arg.absent
     }
   }
 }
@@ -487,7 +480,10 @@ positional fn ask_zero(c: &Lir.Code, room: &Supplies.Supply, value: Lir.Arg, con
   c.jump_if(&room, cond, label)
 }
 
-positional fn stops(c: &Lir.Code, room: &Supplies.Supply) { let _ = c.add(&room, Lir.Ins(op = .leave), [], []) }
+positional fn stops(c: &Lir.Code, room: &Supplies.Supply) {
+  let call = c.add_call(&room, Lir.Call()) else { fault("no room for the return") }
+  let _ = c.add(&room, Lir.Ins(op = .leave, call = call), [], [])
+}
 
 // A loop whose turn ends where its two sides meet: one gives a value 1 and jumps there, the other gives it 0 and runs
 // into that place. There the value is asked and the counter steps. The loop goes round while the value is not 0, by one
@@ -507,7 +503,7 @@ positional fn meets(counts: bool, carries: bool) -> Ways {
   let other = c.label()
   let join = c.label()
   let exit = c.label()
-  let number = c.open_loop(&room)
+  let loop = c.open_loop(&room) else { fault("no room for the loop") }
   c.bind(&room, head)
   ask_zero(&c, &room, side, .equal, other)
   give(&c, &room, value, 1)
@@ -533,7 +529,7 @@ positional fn meets(counts: bool, carries: bool) -> Ways {
   } else {
     c.jump_if(&room, .unequal, head)
   }
-  c.close_loop(number)
+  c.close_loop(loop)
   stops(&c, &room)
   take(&c, &room)
   return ways(&c, head)
@@ -555,7 +551,7 @@ positional fn goes_on() -> Ways {
   let second = c.label()
   let join = c.label()
   let further = c.label()
-  let number = c.open_loop(&room)
+  let loop = c.open_loop(&room) else { fault("no room for the loop") }
   c.bind(&room, head)
   ask_zero(&c, &room, side, .equal, second)
   give(&c, &room, value, 1)
@@ -570,7 +566,7 @@ positional fn goes_on() -> Ways {
   c.bind(&room, further)
   c.compare(&room, 4, counter, Lir.number(10))
   c.jump_if(&room, .unequal, head)
-  c.close_loop(number)
+  c.close_loop(loop)
   stops(&c, &room)
   take(&c, &room)
   return ways(&c, head)
@@ -592,7 +588,7 @@ positional fn sent_on() -> Ways {
   let body = c.label()
   let join = c.label()
   let far = c.label()
-  let number = c.open_loop(&room)
+  let loop = c.open_loop(&room) else { fault("no room for the loop") }
   c.bind(&room, head)
   ask_zero(&c, &room, kept, .unequal, body)
   stops(&c, &room)
@@ -607,7 +603,7 @@ positional fn sent_on() -> Ways {
   c.bind(&room, far)
   give(&c, &room, value, 1)
   c.jump(&room, join)
-  c.close_loop(number)
+  c.close_loop(loop)
   take(&c, &room)
   return ways(&c, head)
 }

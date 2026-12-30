@@ -262,14 +262,22 @@ positional fn emit_helpers(p: &Program, to: &Lists.List(u8), is_raw: bool) {
   }
   if p.needs & need_longer != 0 {
     say(&p, &to, "fn longer(block: &[u32], more: u32 in 1..=64, from: &Memory.Source) -> &[u32]? {\n")
-    say(&p, &to, "  let made = room([u32; length(block) + more], &from, block) else { return none }\n  return made\n}\n")
+    say(
+      &p,
+      &to,
+      "  let made = resize([u32; length(block) + more], &from, block) else { return none }\n  return made\n}\n",
+    )
   }
   if p.needs & need_cut != 0 {
     say(&p, &to, "fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {\n")
-    say(&p, &to, "  let made = room([u32; count], &from, block) else { return none }\n  return made\n}\n")
+    say(&p, &to, "  let made = resize([u32; count], &from, block) else { return none }\n  return made\n}\n")
   }
   if p.needs & need_give_back != 0 {
-    say(&p, &to, "fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_room(block = block, from = &from) }\n")
+    say(
+      &p,
+      &to,
+      "fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_block(block = block, from = &from) }\n",
+    )
   }
   if p.needs & need_drop_view != 0 { say(&p, &to, "fn drop_view(block: &[u32]) ends block { }\n") }
   if p.needs & need_peek != 0 { say(&p, &to, "fn peek(v: [u32], at: u32) -> u32 { return v[at] else 1000 }\n") }
@@ -286,20 +294,28 @@ positional fn emit_helpers(p: &Program, to: &Lists.List(u8), is_raw: bool) {
     say(&p, &to, "fn end_and_val(a: &Arenas.Arena) -> u32 {\n  a.reset(0)\n  return 7\n}\n")
   }
   if p.needs & need_take_one != 0 {
-    say(&p, &to, "fn take_one(a: &Arenas.Arena) -> [u32] { return room([u32; 4], &a.source) else [] }\n")
+    say(&p, &to, "fn take_one(a: &Arenas.Arena) -> [u32] { return alloc([u32; 4], &a.source) else [] }\n")
   }
   if p.needs & need_box != 0 {
     if p.needs & need_box_clear != 0 {
-      say(&p, &to, "struct Box { pool: Arenas.Arena room: Supplies.Supply names: Lists.List([u32]) v: [u32] w: [u32] mv: &[u32] l: Lists.List(u32) }\n")
+      say(
+        &p,
+        &to,
+        "struct Box { pool: Arenas.Arena room: Supplies.Supply names: Lists.List([u32]) v: [u32] w: [u32] mv: &[u32] l: Lists.List(u32) }\n",
+      )
     } else {
       say(&p, &to, "struct Box { pool: Arenas.Arena v: [u32] w: [u32] mv: &[u32] l: Lists.List(u32) }\n")
     }
   }
   if p.needs & need_pair != 0 {
-    say(&p, &to, "struct Pair { x: [u32] y: [u32] }\nfn save_pair(p: &Pair) { p.y = p.x }\nfn drop_x(p: &Pair) ends p.x { }\n")
+    say(
+      &p,
+      &to,
+      "struct Pair { x: [u32] y: [u32] }\nfn save_pair(p: &Pair) { p.y = p.x }\nfn drop_x(p: &Pair) ends p.x { }\n",
+    )
   }
   if p.needs & need_box_fill != 0 {
-    say(&p, &to, "fn fill_box(b: &Box) { b.v = room([u32; 4], &b.pool.source) else [] }\n")
+    say(&p, &to, "fn fill_box(b: &Box) { b.v = alloc([u32; 4], &b.pool.source) else [] }\n")
     say(&p, &to, "fn get_v(b: &Box) -> [u32] { return b.v }\n")
     say(&p, &to, "fn peek_box(b: &Box) -> u32 { return b.v[0] else 0 }\n")
   }
@@ -319,15 +335,17 @@ positional fn emit_helpers(p: &Program, to: &Lists.List(u8), is_raw: bool) {
   }
   if p.needs & need_box_two != 0 {
     say(&p, &to, "fn alias_swap(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u32] {\n  p.x = []\n")
-    say(&p, &to, "  q.x = room([u32; 4], &a.source) else []\n  return p.x\n}\n")
+    say(&p, &to, "  q.x = alloc([u32; 4], &a.source) else []\n  return p.x\n}\n")
   }
   if p.needs & need_loop_list != 0 { say(&p, &to, "struct LoopList { l: Lists.List(u32) s: Memory.Source }\n") }
   if p.needs & need_run_once != 0 { say(&p, &to, "fn run_once(do: fn()) { do() }\n") }
   if p.needs & need_run_twice != 0 { say(&p, &to, "fn run_twice(do: fn()) {\n  do()\n  do()\n}\n") }
-  if p.needs & need_run_end != 0 { say(&p, &to, "fn run_then_end(a: &Arenas.Arena, do: fn()) {\n  do()\n  a.reset(0)\n}\n") }
+  if p.needs & need_run_end != 0 {
+    say(&p, &to, "fn run_then_end(a: &Arenas.Arena, do: fn()) {\n  do()\n  a.reset(0)\n}\n")
+  }
   if p.needs & need_run_grow != 0 {
     say(&p, &to, "fn run_then_grow(b: &Box, h: &Heaps.Heap, want: fn() -> bool) {\n  if not want() { return }\n")
-    say(&p, &to, "  b.mv = room([u32; 4], &h.source, b.mv) else { return }\n}\n")
+    say(&p, &to, "  b.mv = resize([u32; 4], &h.source, b.mv) else { return }\n}\n")
   }
   if p.needs & need_run_put != 0 {
     say(&p, &to, "fn run_put(b: &Box, do: fn() -> [u32]) {\n  b.v = do()\n  let _ = do()\n}\n")
@@ -410,7 +428,7 @@ positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Lists.List(
   p.step_no = wrap(p.step_no + 1)
   p.next_kin = wrap(p.next_kin + 1)
   name_next(&p, &to)
-  say(&p, &to, " = room([u32; ")
+  say(&p, &to, " = alloc([u32; ")
   num(&p, &to, count)
   say(&p, &to, "], ")
   say(&p, &to, src_expr(src))
@@ -423,10 +441,7 @@ positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Lists.List(
   say(&p, &to, "[i] = i * ")
   num(&p, &to, p.spread)
   say(&p, &to, " + 1 }\n")
-  add_view(
-    &p,
-    View(count = count, sure = count, filled = count, born = p.step_no, source = src, kin = p.next_kin),
-  )
+  add_view(&p, View(count = count, sure = count, filled = count, born = p.step_no, source = src, kin = p.next_kin))
 }
 
 // Writes an unrelated block that overwrites freed memory in executable arena runs.
@@ -435,7 +450,7 @@ positional fn put_other(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
   p.others = wrap(p.others + 1)
   say(&p, &to, "  let o")
   num(&p, &to, p.others)
-  say(&p, &to, " = room([u32; ")
+  say(&p, &to, " = alloc([u32; ")
   num(&p, &to, count)
   say(&p, &to, "], ")
   say(&p, &to, kept_source)
@@ -459,7 +474,7 @@ positional fn draw_work(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     p.step_no = wrap(p.step_no + 1)
     p.has_nested = true
     p.backing_born = p.step_no
-    say(&p, &to, "  let backing = room([u8; 4096], &kept.source) else { return 1000 }\n")
+    say(&p, &to, "  let backing = alloc([u8; 4096], &kept.source) else { return 1000 }\n")
     say(&p, &to, "  let nested = stack(Arenas.Arena)\n")
     say(&p, &to, "  nested.over(backing)\n")
   }
@@ -522,7 +537,7 @@ positional fn draw_work(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
         num(&p, &to, more)
         say(&p, &to, ", from = &kept.source)")
       } else {
-        say(&p, &to, " = room([u32; ")
+        say(&p, &to, " = resize([u32; ")
         num(&p, &to, count)
         say(&p, &to, "], &kept.source, v0)")
       }
@@ -547,7 +562,7 @@ positional fn draw_work(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
         let mid_idx = p.count
         p.step_no = wrap(p.step_no + 1)
         name_next(&p, &to)
-        say(&p, &to, " = room([u32; ")
+        say(&p, &to, " = resize([u32; ")
         num(&p, &to, c1)
         say(&p, &to, "], ")
         say(&p, &to, src_expr(was.source))
@@ -555,7 +570,10 @@ positional fn draw_work(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
         num(&p, &to, base_idx)
         say(&p, &to, ")")
         say(&p, &to, or_leave)
-        add_view(&p, View(count = c1, sure = c1, filled = was.filled, born = p.step_no, source = was.source, kin = was.kin))
+        add_view(
+          &p,
+          View(count = c1, sure = c1, filled = was.filled, born = p.step_no, source = was.source, kin = was.kin),
+        )
         let c2 = if d.is_so(65) then c1 - 1 else d.below(c1)
         let via_cut = d.is_so(50)
         p.step_no = wrap(p.step_no + 1)
@@ -570,7 +588,7 @@ positional fn draw_work(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
           say(&p, &to, src_expr(was.source))
           say(&p, &to, ")")
         } else {
-          say(&p, &to, " = room([u32; ")
+          say(&p, &to, " = resize([u32; ")
           num(&p, &to, c2)
           say(&p, &to, "], ")
           say(&p, &to, src_expr(was.source))
@@ -581,7 +599,17 @@ positional fn draw_work(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
         say(&p, &to, or_leave)
         end_kin(&p, was.kin)
         let sure2 = if via_cut then 0u32 else c2
-        add_view(&p, View(count = c2, sure = sure2, filled = min(was.filled, c2), born = p.step_no, source = was.source, kin = was.kin))
+        add_view(
+          &p,
+          View(
+            count = c2,
+            sure = sure2,
+            filled = min(was.filled, c2),
+            born = p.step_no,
+            source = was.source,
+            kin = was.kin,
+          ),
+        )
         if p.allow_e019 and not p.work_said and d.is_so(70) {
           emit_read(&p, &d, &to, base_idx, true)
           p.work_said = true
@@ -744,7 +772,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     } else {
       if way == 1 {
         p.imports = p.imports | imp_growable
-        say(&p, &to, "  Growable.free_room(block = v")
+        say(&p, &to, "  Growable.free_block(block = v")
       } else {
         use_helper(&p, need_give_back, imp_growable | imp_memory)
         say(&p, &to, "  give_back(block = v")
@@ -791,7 +819,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     made.sure = 0
     made.is_given = true
     is_proved = was.is_given
-    say(&p, &to, " = room([u32; n], ")
+    say(&p, &to, " = resize([u32; n], ")
     say(&p, &to, src)
     say(&p, &to, ", v")
     num(&p, &to, last)
@@ -807,7 +835,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     say(&p, &to, src)
     say(&p, &to, ")")
   } else if how == 3 and is_known {
-    say(&p, &to, " = room([u32; length(v")
+    say(&p, &to, " = resize([u32; length(v")
     num(&p, &to, last)
     say(&p, &to, ") + ")
     num(&p, &to, more)
@@ -819,7 +847,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
   } else if how == 8 {
     made.sure = 0
     p.imports = p.imports | imp_growable
-    say(&p, &to, " = Growable.shrink_room(block = v")
+    say(&p, &to, " = Growable.shrink_block(block = v")
     num(&p, &to, last)
     say(&p, &to, ", count = ")
     num(&p, &to, count)
@@ -838,7 +866,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     say(&p, &to, ")")
   } else {
     is_proved = grows and (is_known or (was.is_given and count == most_items))
-    say(&p, &to, " = room([u32; ")
+    say(&p, &to, " = resize([u32; ")
     num(&p, &to, count)
     say(&p, &to, "], ")
     say(&p, &to, src)
@@ -1033,12 +1061,16 @@ positional fn draw_flow_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.L
     // Repeated condition splitting across two structs (M44): k == 0 picks `b0`, k > 0 resets `one`.
     use_helper(&p, need_box | need_box_fill, imp_arenas | imp_lists)
     say(&p, &to, "\nfn check_correlated(b0: &Box, b1: &Box) -> u32 {\n  fill_box(b = &b0)\n  let first = b0.v\n")
-    say(&p, &to, "  for k in 0..3u32 {\n    let one = if k == 0 then &b0 else &b1\n    if k > 0 { one.pool.reset(0) }\n  }\n")
+    say(
+      &p,
+      &to,
+      "  for k in 0..3u32 {\n    let one = if k == 0 then &b0 else &b1\n    if k > 0 { one.pool.reset(0) }\n  }\n",
+    )
     say(&p, &to, "  return first[0] else 0\n}\n")
   } else {
     p.imports = p.imports | imp_arenas
     say(&p, &to, "\nfn check_correlated(a: &Arenas.Arena, flag: bool) -> u32 {\n")
-    say(&p, &to, "  let v = room([u32; 4], &a.source) else { return 0 }\n")
+    say(&p, &to, "  let v = alloc([u32; 4], &a.source) else { return 0 }\n")
     say(&p, &to, "  if flag { a.reset(0) }\n  if not flag { return v[0] }\n  return 1\n}\n")
   }
 }
@@ -1054,7 +1086,7 @@ positional fn draw_block_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.
   } else if which == 1 {
     use_helper(&p, need_box | need_run_grow, imp_arenas | imp_heaps | imp_lists)
     say(&p, &to, "(h: &Heaps.Heap, flag: bool) -> u32 {\n  let b = stack(Box)\n")
-    say(&p, &to, "  b.mv = room([u32; 1], &h.source) else { return 0 }\n")
+    say(&p, &to, "  b.mv = alloc([u32; 1], &h.source) else { return 0 }\n")
     say(&p, &to, "  run_then_grow(b = &b, h = &h, want = () { flag })\n  return b.mv[0] else 0\n}\n")
   } else if which == 2 {
     use_helper(&p, need_take_one | need_run_once, imp_arenas)
@@ -1122,13 +1154,21 @@ positional fn draw_block_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.
       mark_e019(&p, &to)
       say(&p, &to, "\n}\n")
     } else {
-      say(&p, &to, "  var got: u32 = 0\n  keeps_first(a = &a, b = &b, do = (v) {\n    got = v[0] else 0\n    []\n  })\n")
+      say(
+        &p,
+        &to,
+        "  var got: u32 = 0\n  keeps_first(a = &a, b = &b, do = (v) {\n    got = v[0] else 0\n    []\n  })\n",
+      )
       say(&p, &to, "  return got\n}\n")
     }
   } else {
     use_helper(&p, need_box | need_take_one | need_lends_two, imp_arenas | imp_lists)
     say(&p, &to, "(a: &Arenas.Arena, b: &Box) -> u32 {\n  b.v = take_one(a = &a)\n  var seen: [u32] = []\n")
-    say(&p, &to, "  var got: u32 = 0\n  lends_two(a = &a, b = &b, do = (v) {\n    got = v[0] else 0\n    seen = v\n  })\n")
+    say(
+      &p,
+      &to,
+      "  var got: u32 = 0\n  lends_two(a = &a, b = &b, do = (v) {\n    got = v[0] else 0\n    seen = v\n  })\n",
+    )
     say(&p, &to, "  return wrap(got + (seen[0] else 0))\n}\n")
   }
 }
@@ -1137,13 +1177,13 @@ positional fn draw_block_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.
 positional fn draw_rhs_late_probe(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   if d.is_so(50) {
     use_helper(&p, need_end_and_val, imp_arenas)
-    say(&p, &to, "\nfn check_rhs(a: &Arenas.Arena) -> u32 {\n  let z = room([u32; 4], &a.source) else { return 0 }\n")
+    say(&p, &to, "\nfn check_rhs(a: &Arenas.Arena) -> u32 {\n  let z = alloc([u32; 4], &a.source) else { return 0 }\n")
     say(&p, &to, "  z[0] = end_and_val(a = &a)")
     mark_e019(&p, &to)
     say(&p, &to, "\n  return 1\n}\n")
   } else {
     use_helper(&p, need_end_and_peek, imp_arenas)
-    say(&p, &to, "\nfn check_late(a: &Arenas.Arena) -> u32 {\n  let z = room([u32; 4], &a.source) else { return 0 }\n")
+    say(&p, &to, "\nfn check_late(a: &Arenas.Arena) -> u32 {\n  let z = alloc([u32; 4], &a.source) else { return 0 }\n")
     say(&p, &to, "  return end_and_peek(a = &a, v = z)")
     mark_e019(&p, &to)
     say(&p, &to, "\n}\n")
@@ -1155,7 +1195,11 @@ positional fn draw_silent_probe(p: &Program, d: &Decisions.Decisions, to: &Lists
   let which = d.below(3)
   say(&p, &to, "\nfn check_silent(sp: &SilentPool) {\n")
   if which == 0 {
-    say(&p, &to, "  sp.source = Memory.Source(take = address(fake_take), resize = address(fake_resize), of = address(sp))")
+    say(
+      &p,
+      &to,
+      "  sp.source = Memory.Source(take = address(fake_take), resize = address(fake_resize), of = address(sp))",
+    )
     mark_e019(&p, &to)
     say(&p, &to, "\n}\n")
   } else if which == 1 {
@@ -1184,7 +1228,7 @@ positional fn draw_reserve_probe(p: &Program, d: &Decisions.Decisions, to: &List
     mark_e019(&p, &to)
     say(&p, &to, "\n  r.close()\n  return x\n}\n")
   } else {
-    say(&p, &to, "  r.reset()\n  let v = room([u32; 4], &r.source) else {\n    r.close()\n    return 0\n  }\n")
+    say(&p, &to, "  r.reset()\n  let v = alloc([u32; 4], &r.source) else {\n    r.close()\n    return 0\n  }\n")
     say(&p, &to, "  v[0] = 7\n  let x = v[0]\n  r.close()\n  return x\n}\n")
   }
 }

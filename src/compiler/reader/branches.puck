@@ -270,7 +270,9 @@ export positional fn opened_place(c: &Writing.Writer, found: Writing.Found, node
   let is = c.s.row(found.type).is
   if is.form != .maybe { return found }
   let d = &c.draft
-  let flag = d.work(Core.Step(op = .load, type = c.s.plain(.bool)), stack([found.value]))
+  // Read the presence atom of the optional itself: a niche-encoded optional has no tag byte at offset 0.
+  let loaded = d.work(Core.Step(op = .load, type = found.type), stack([found.value]))
+  let flag = d.atom(loaded, 0)
   let _ = d.check(.given, stack([flag]), found.type, node, c.fails)
   let step = Core.Step(op = .holding, type = d.place_type(is.of, found.writes), number = 1)
   return Settling.place(&c, d.work(step, stack([found.value])), is.of, found.writes)

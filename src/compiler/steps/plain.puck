@@ -304,7 +304,7 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     }
     machine { machines(&w, at, own) }
     call_host { calls_host(&l, at, own) }
-    room { rooms(&l, own) }
+    alloc { rooms(&l, own) }
     reveal {
       let made = stack(Lists.List(u32))
       for x in l.all_of(a) { l.c.room.push(&made, l.of_one(.reveal, x, l.c.type(x))) }

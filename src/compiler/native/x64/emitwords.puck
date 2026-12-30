@@ -91,16 +91,14 @@ positional fn times(w: &Seats.Work, size: u8, to: u8, a: Lir.Arg, by: u64) {
 }
 
 // Whether the carry that an instruction takes or gives is held by the flag alone.
-positional fn is_in_flag(a: Lir.Arg) -> bool {
-  return a.what == .flag
-}
+positional fn is_in_flag(a: Lir.Arg) -> bool { return a.flag_of() != none }
 
 /// The memory that [i] takes an operand from, whose last two uses are the base and the index.
 export positional fn taken(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> Seats.Mem {
   let uses = c.used(i)
   let count = length(uses)
-  let base = uses[sat(count - 2)] else Lir.Arg()
-  return w.place(base, uses[sat(count - 1)] else Lir.Arg(), i.scale, i.disp)
+  let base = uses[sat(count - 2)] else Lir.Arg.absent
+  return w.place(base, uses[sat(count - 1)] else Lir.Arg.absent, i.scale, i.disp)
 }
 
 /// Whether the address [m] is made of [register].
@@ -177,7 +175,7 @@ positional fn memory_flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // the table takes of the first cache. `Encode` has it read 4 where a way lies further back than 2 say, and knows the
 // load by the label of its note. r10 takes the distance and r11 the address.
 positional fn table(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
-  let which = w.held_in(c.used(i)[0] else Lir.Arg(), Seats.r10)
+  let which = w.held_in(c.used(i)[0] else Lir.Arg.absent, Seats.r10)
   w.n.reach_table(i.label)
   w.n.add(Assembler.Note(
     row = the_lea.row,
@@ -242,9 +240,10 @@ positional fn adds_beside(w: &Seats.Work, i: Lir.Ins, to: u8, first: Lir.Arg, se
 
 // Works on a value of the frame in its slot, where that gets the result and no register holds it.
 positional fn works_in_place(w: &Seats.Work, i: Lir.Ins, d: Lir.Arg, first: Lir.Arg, second: Lir.Arg) -> bool {
-  if d.what != .value or not w.stays.is_framed(d) or w.stays.kept_for(d.value) != Stays.nowhere { return false }
+  let id = d.register() else { return false }
+  if not w.stays.is_framed(d) or w.stays.kept_for(id) != Stays.nowhere { return false }
   let at = w.spot(first)
-  let home = w.home(d.value)
+  let home = w.home(id)
   if not Notes.is_slot(at) or not Notes.same(at, home) or is_near(&w, d) { return false }
   let m = Seats.Mem(base = at.register, disp = at.disp)
   let other = w.spot(second)
@@ -255,7 +254,7 @@ positional fn works_in_place(w: &Seats.Work, i: Lir.Ins, d: Lir.Arg, first: Lir.
   } else {
     return false
   }
-  w.stays.made(d.value, Stays.nowhere)
+  w.stays.made(id, Stays.nowhere)
   return true
 }
 
@@ -275,8 +274,8 @@ positional fn two_operands(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   var to = w.target_over(d, first)
   if w.register_of(second) == to and w.register_of(first) != to { to = w.scratch() }
-  if multiplies and second.what == .number and Seats.is_small(second.number, i.size) {
-    times(&w, i.size, to, first, second.number)
+  if multiplies and second.is_immediate() and Seats.is_small(second.immediate(), i.size) {
+    times(&w, i.size, to, first, second.immediate())
     w.put(d, to)
     return
   }
@@ -301,10 +300,10 @@ positional fn shift(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let a = uses[0] else { return }
   let by = uses[1] else { return }
-  if by.what == .number {
+  if by.is_immediate() {
     let to = w.target_over(d, a)
     w.get(to, a)
-    let turns: u64 = by.number & (if i.size == 4 then 31u64 else 63)
+    let turns: u64 = by.immediate() & (if i.size == 4 then 31u64 else 63)
     if turns != 0 { w.with(shift_row(i.member), i.size, to, wrap(turns)) }
     w.put(d, to)
     return
@@ -324,9 +323,9 @@ positional fn rotate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let a = uses[0] else { return }
   let by = uses[1] else { return }
   let from = w.held(a)
-  if by.what == .number {
+  if by.is_immediate() {
     let wide: u64 = if i.size == 4 then 32 else 64
-    let turns = by.number % wide
+    let turns = by.immediate() % wide
     let right = if i.member == 1 then turns else (wide - turns) % wide
     let to = w.target_over(d, a)
     w.pair_with(the_rorx, i.size, to, from, wrap(right))
@@ -353,9 +352,9 @@ positional fn extend(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let a = c.used(i)[0] else { return }
   let to = w.target_over(d, a)
   let bytes: u8 = if i.number >= 8 then 8 else if i.number >= 4 then 4 else if i.number >= 2 then 2 else 1
-  if a.what == .number {
+  if a.is_immediate() {
     let bits = 8 * u32(bytes)
-    var made: u64 = a.number
+    var made: u64 = a.immediate()
     if bits < 64 {
       let mask = (1u64 << (bits & 63)) - 1
       made = made & mask
@@ -374,18 +373,17 @@ positional fn extend(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // modulo the size, and of a word in memory would read any word there, so both work on registers.
 positional fn tested(w: &Seats.Work, i: Lir.Ins, a: Lir.Arg, b: Lir.Arg) {
   let register = w.held(a)
-  let number: i64 = wrap(b.number)
   if i.tests == 2 {
-    if b.what == .number {
-      w.with(the_bt, i.size, register, number)
+    if b.is_immediate() {
+      w.with(the_bt, i.size, register, wrap(b.immediate()))
     } else {
       w.pair(the_bt, i.size, register, w.held(b))
     }
     return
   }
   // A mask that 4 bytes hold asks the same of the lower half of 8, where 8 would give it the sign of its bit 31.
-  if b.what == .number and b.number <= 0xFFFFFFFF {
-    w.with(the_test, 4, register, number)
+  if b.is_immediate() and b.immediate() <= 0xFFFFFFFF {
+    w.with(the_test, 4, register, wrap(b.immediate()))
     return
   }
   w.pair(the_test, i.size, register, w.held(b))
@@ -418,7 +416,7 @@ positional fn single(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     return
   }
   if i.member == u8(Lir.Bit.rounding) {
-    let places: i64 = wrap(b.number & 63)
+    let places: i64 = wrap(b.immediate() & 63)
     let half = (1u64 << u32((places - 1) & 63)) - 1
     // A number of more than 31 bits takes a register, which is loaded in front of the bit's way into the carry.
     let big = if Notes.is_small(half) then no_register else w.held(Lir.number(half))
@@ -439,8 +437,8 @@ positional fn single(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     let row = if i.member == u8(Lir.Bit.set) then the_bts
         else if i.member == u8(Lir.Bit.clear) then the_btr
         else the_btc
-    if b.what == .number {
-      let number: i64 = wrap(b.number)
+    if b.is_immediate() {
+      let number: i64 = wrap(b.immediate())
       w.with(row, i.size, to, number)
     } else {
       w.pair(row, i.size, to, w.held(b))
@@ -492,7 +490,7 @@ positional fn flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     }
   }
   let register = w.held(a)
-  if b.what == .number and b.number == 0 {
+  if b == .number(0) {
     // The same flags in a byte less, or for nothing.
     if not w.tells_zero(register, i.size) { w.pair(the_test, i.size, register, register) }
     return
@@ -505,7 +503,7 @@ const soon: u32 = 4
 
 // Whether one of the next instructions reads the value of the frame [a] too.
 positional fn is_near(w: &Seats.Work, a: Lir.Arg) -> bool {
-  let next = w.stays.next_use(w.stays.whole(a.value)) else { return false }
+  let next = w.stays.next_use(w.stays.whole(a.require_id())) else { return false }
   return next - w.stays.number <= soon
 }
 
@@ -539,7 +537,7 @@ positional fn load(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let base = uses[0] else { return }
   let index = uses[1] else { return }
   let m = w.place(base, index, i.scale, i.disp)
-  let vector = d.what == .value and (w.regs[d.value] else Lir.Reg()).vector
+  let vector = if let id = d.register() then w.regs.must_get(id).vector else false
   if vector {
     let to = w.vector_target(d)
     let name = if i.bytes <= 4 then "movss"
@@ -571,7 +569,7 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let value = uses[2] else { return }
   let m = w.place(base, index, i.scale, i.disp)
   let at = w.spot(value)
-  let vector = value.what == .value and (w.regs[value.value] else Lir.Reg()).vector
+  let vector = if let id = value.register() then w.regs.must_get(id).vector else false
   if vector {
     let from = w.vector_held(value, Seats.xmm15)
     let name = if i.bytes <= 4 then "movss"
@@ -661,14 +659,14 @@ positional fn beside(w: &Seats.Work, d: Lir.Arg, a: Lir.Arg, b: Lir.Arg, of: u32
   let more = if turned then a else b
   let to = begun(&w, d, from, [more])
   let row = if of == Carries.first then the_adcx else the_adox
-  if more.what == .number { w.pair(row, 8, to, w.held(more)) } else { w.read(row, 8, to, more) }
+  if more.is_immediate() { w.pair(row, 8, to, w.held(more)) } else { w.read(row, 8, to, more) }
   w.put(d, to)
 }
 
 // Has the carry flag be the lowest bit of the truth value [from], which takes no register.
 positional fn raise(w: &Seats.Work, from: Lir.Arg) {
-  if from.what == .number {
-    w.bare(if from.number & 1 == 0 then the_clc else the_stc)
+  if from.is_immediate() {
+    w.bare(if from.immediate() & 1 == 0 then the_clc else the_stc)
     return
   }
   let there = w.spot(from)
@@ -687,8 +685,9 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   var a = uses[0] else { return }
   var b = uses[1] else { return }
   let carry = uses[2] else { return }
-  if carry.what == .flag and carry.value != Carries.alone {
-    beside(&w, d, a, b, carry.value)
+  let sum = carry.flag_of() else Carries.alone
+  if sum != Carries.alone {
+    beside(&w, d, a, b, sum)
     return
   }
   if (i.member == 0 or i.member == 7) and turns(&w, d, a, b) {
@@ -700,7 +699,7 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     let from = w.held(b)
     w.get(Seats.rax, a)
     w.one(the_mul, i.size, from)
-    if over.what == .value {
+    if over.register() != none {
       let told = w.target(over)
       answer(&w, told, .overflow)
       w.put(over, told)
@@ -716,8 +715,8 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     var from = no_register
     let at = w.spot(b)
     if at.at == .number and not Seats.is_small(at.number, i.size) { from = w.held(b) }
-    if carry.what == .number {
-      if carry.number != 0 {
+    if carry.is_immediate() {
+      if carry.immediate() != 0 {
         w.bare(the_stc)
         member = if i.member == 0 then 2 else 3
       }
@@ -735,7 +734,7 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   // A carry that only the next step takes stays in the flag, which the moves in between leave as it is. One that is no
   // value nobody reads.
-  if is_in_flag(over) or over.what != .value {
+  if is_in_flag(over) or over.register() == none {
     w.put(d, to)
     return
   }
@@ -766,8 +765,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     alu, multiply { if i.takes != 0 { with_memory(&w, &c, i) } else { two_operands(&w, &c, i) } }
     negate, invert {
       let d = defs[0] else { return true }
-      let to = w.target_over(d, uses[0] else Lir.Arg())
-      w.get(to, uses[0] else Lir.Arg())
+      let to = w.target_over(d, uses[0] else Lir.Arg.absent)
+      w.get(to, uses[0] else Lir.Arg.absent)
       w.one(Seats.named(if i.op == .negate then "neg" else "not"), i.size, to)
       w.put(d, to)
     }
@@ -777,8 +776,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     extend { extend(&w, &c, i) }
     step {
       let d = defs[0] else { return true }
-      let from = w.held(uses[0] else Lir.Arg())
-      let to = w.target_over(d, uses[0] else Lir.Arg())
+      let from = w.held(uses[0] else Lir.Arg.absent)
+      let to = w.target_over(d, uses[0] else Lir.Arg.absent)
       w.memory(the_lea, i.size, to, Seats.Mem(base = from, disp = sat(i32(i.number))))
       w.put(d, to)
     }
@@ -795,7 +794,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     store { store(&w, &c, i) }
     address {
       let d = defs[0] else { return true }
-      let m = w.place(uses[0] else Lir.Arg(), uses[1] else Lir.Arg(), i.scale, i.disp)
+      let m = w.place(uses[0] else Lir.Arg.absent, uses[1] else Lir.Arg.absent, i.scale, i.disp)
       let to = w.target(d)
       w.memory(the_lea, 8, to, m)
       w.put(d, to)
@@ -815,7 +814,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     }
     saturate { saturate(&w, &c, i) }
     overflows { overflows(&w, &c, i) }
-    raise { raise(&w, uses[0] else Lir.Arg()) }
+    raise { raise(&w, uses[0] else Lir.Arg.absent) }
     clear {
       let d = defs[0] else { return true }
       let to = w.target(d)

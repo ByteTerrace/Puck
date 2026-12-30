@@ -8,7 +8,7 @@
 [tables of functions](#functions-in-constants), [open types](#a-type-left-open), [queries](#queries), [operators & loops](#operators-and-loops), [built-ins](#built-ins), [random](#random-draws)) ·
 [5. Node & host](#5-node-and-host-code) · [6. Arrays & populations](#6-arrays-and-references) · [7. Nodes](#7-nodes) ·
 [8. Worlds](#8-worlds) ([scripts](#scripts), [ports](#ports)) · [9. Interfaces](#9-interfaces) ·
-[10. Exports & enums](#10-exports-enums-and-flag-sets) · [11. Views](#11-views) ([room](#room-from-a-source), [failure](#failure), [proofs](#proofs-and-lifetimes)) ·
+[10. Exports & enums](#10-exports-enums-and-flag-sets) · [11. Views](#11-views) ([alloc](#memory-from-a-source), [failure](#failure), [proofs](#proofs-and-lifetimes)) ·
 [Form](#form) · [Documentation](#documentation) · [Diagnostics](#diagnostics)
 
 ## 1. Source and drawing
@@ -572,7 +572,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | `number` | `integer` and `fractional` |
 | explicit list | e.g. `where T in u32, u64` |
 | `any` | [every value type](#a-type-left-open) |
-| `zeroed` | `any` types that [start as zeros](#failure) ([`room`](#room-from-a-source)) |
+| `zeroed` | `any` types that [start as zeros](#failure) ([`alloc`](#memory-from-a-source)) |
 | `data` | types that have a [form in JSON](#values-as-json), in Json and JsonRooms alone |
 | `id` | the [ids](#ids) that modules declare |
 
@@ -741,22 +741,27 @@ export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T 
 let low = Views.partition_point(items = keys, before = (it) { it < key })
 ```
 
-- Allowed ops on `T`: move, store, return, pass, `==`/`!=`, [`hash`](#built-ins) and [`rank`](#built-ins). Pass behaviour for other ordering/fields and `room: &[T]` for storage.
-- `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`).
+- Allowed ops on `T`: move, store, return, pass, `==`/`!=`, [`hash`](#built-ins) and [`rank`](#built-ins). Pass behaviour for other ordering/fields and `scratch: &[T]` for storage.
+- `T` covers numbers, vectors, `bool`, enums, IDs, views and structs of these (no structs with arrays, `T011`).
+  In functions, structs and enums, `any` and `zeroed` accept an optional of a value type under the same rules as
+  other values. Apply the conditions to the whole type. For example, `Loop?` for `id Loop: u32` starts as zeros,
+  although `Loop` itself does not. Every layer of an optional must [start as zeros](#failure) for `zeroed`.
+- An open `T?` can be passed, returned and read, including in a member. The body works with presence and value
+  separately. The concrete type determines [how they fit in memory](layout.md#2-sizes-and-alignment).
+  When `T` is `X?`, returning a `T` as `T?` gives a present row even for a missing value.
+  So [a list of optionals](../cases/optional-elements.puck) distinguishes a missing index from a stored `none`.
 - Views and structs holding them work when the function only moves values,
   as in `Lists.List([u8])`. Comparing or hashing such a `T`, even through a
   callee, would compare addresses (`T011`). `rank` in a function binds its callers in the same way. Stored views must outlive the
   [storage](#proofs-and-lifetimes).
 - Infer `T` from container elements, then values, then the expected result.
-  Bare numbers supply no type. A result-only `T` needs a typed destination
+  Bare numbers and `none` supply no type. In `list.push(none)` the list supplies it. A result-only `T` needs a typed destination
   such as `let x: &[Part] = w.zeros(n)` (`T041`).
-- `where T in zeroed` restricts to types that [start as zeros](#failure), enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
-- Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically). An
-  [open id type](#ids) is no such type.
+- `where T in zeroed` restricts to types that [start as zeros](#failure), enabling [`alloc`](#memory-from-a-source) (`any` cannot call `alloc` or `resize` or pass `T` to `zeroed`, `T011`/`T049`).
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
-  A property uses `T = u32`. Equal memory shapes
-  share one version, including in shaders.
+  A property uses `T = u32`. Each version depends on the types supplied, including their ranges and optional
+  layers. Two values of the same size can have different patterns for `none`.
 - Generic structs and enums work as ordinary state, save and export types, as in
   `orders: Queues.Queue(Order, 8)` from [Queues](../src/std/collections/queues.puck).
 - Each caller makes the code for its types, so only a `raw` module can call such a function of a `raw` module (`T040`).
@@ -1221,7 +1226,7 @@ by length and contents, as on its own. Ordered vector comparisons need
 
 Write `struct S without == { ... }` when comparing all members makes no sense.
 Then `==`, `!=` and `hash` refuse an `S` or a value containing one (`T011`).
-Use the module's `equal` if it has one, otherwise compare the members that matter.
+Use the module's comparison function, such as `IdSets.equals`, or compare the members that matter.
 
 Constant tables accept nested lists, fixed-length byte strings and
 comprehensions. In a typed constant a block yields the last expression
@@ -1258,7 +1263,7 @@ const largest: u32 = {
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
   Unequal fixed lengths give `R011`. The compiler may call
-  `Views.equal` from std for this, so that module has to be among its inputs even without an import.
+  `Views.equals` from std for this, so that module has to be among its inputs even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
   can differ in length across rows. Such a list can be [another
@@ -1355,7 +1360,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 
 - Members use explicit defaults or zero where valid, and `none` for a `T?`. A constructor
   may omit defaulted members. State can omit initialized fields. `stack(T)` initializes defaults, whereas
-  [room](#room-from-a-source) supplies zero bytes and writes start values only into elements that do not
+  [`alloc`](#memory-from-a-source) supplies zero bytes and writes start values only into elements that do not
   [start as zeros](#failure).
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
@@ -1368,14 +1373,14 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 
 ### Ids
 
-A row of a table is named by an id: a number that the checker keeps apart from every number and from the ids of every
-other table. A module declares each such type:
+An id names a row. The checker keeps its type apart from plain numbers and every other id type.
+A module declares each such type:
 
 ```puck
 module Values
 
-/// Names one value. A table makes them.
-export id Value: u32 with Tables
+/// Names a row in an id list.
+export id Value: u32 with IdLists, IdRanges, IdSets
 
 export struct Step { gives: Value? takes: Value? }
 ```
@@ -1388,8 +1393,12 @@ module and those behind `with` make an id from a number:
 |---|---|
 | `Value.named(number = n)` | `Value?`: the id with that number, `none` for 0 and above the greatest |
 
-Every other module gets ids from a table, which makes them as rows are pushed, and gives them to a table. What every
-module can do with them:
+[IdLists](../src/std/collections/idlists.puck) makes ids on push and when reading text.
+[IdRanges](../src/std/collections/idranges.puck) and [IdSets](../src/std/collections/idsets.puck) make them when
+walking consecutive ids or set members. [IdMaps](../src/std/collections/idmaps.puck) uses ids it receives, so it
+needs no place behind `with`. Include only the modules whose id-making functions you use; omitting one reports `T055`
+naming the missing module. A dot call looks up the function in the module declaring the receiver's type.
+What every module can do with an id:
 
 | Form | Meaning |
 |---|---|
@@ -1400,22 +1409,22 @@ module can do with them:
 
 Nothing else: no arithmetic and no order by `<` (`T054`: take the `rank`), no `u32(a)` and no `Value(n)`, no index
 of a list, view or array, no count and no end of a range, no `min`, `max` or `sum`, and no `match`. Making an id where
-the module may not is told as `T055`. Code gets to a row by the table that made its id.
+the module may not is told as `T055`. Code gets to a row by the id list that made its id.
 
-An id is one type for all tables that it names rows of: `Values.Value` goes into any table of `Value`. Where two number
-spaces exist side by side, each has its own id type, and a function of the owner leads from one to the other.
+An id is one type for all id lists that it names rows of: `Values.Value` goes into any id list of `Value`. Where two
+number spaces exist side by side, each has its own id type, and a function of the owner leads from one to the other.
 
 A bare `Value` has no start value, since no row is 0: a struct holds `Value?` or gives the member a value, and
-[`room`](#room-from-a-source) makes none. `Value?` is one number of the same size, with `none` as 0.
+[`alloc`](#memory-from-a-source) makes none. `Value?` is one number of the same size, with `none` as 0.
 
-`where I in id` leaves an id type open, so that a table can be written once. `I?` is one number with `none` as 0
+`where I in id` leaves an id type open, so that an id list can be written once. `I?` is one number with `none` as 0
 whichever id fills `I`, so generic structs, parameters and views hold it as any other value, unlike the `T?` of
 [another open type](#a-type-left-open). A function over `I` compares, hashes and ranks its ids and reads `v.number`,
 a `u32` there. It can also use `I.named(number = n)`, and then each call with an id whose declaration does not name the
 module of the function is refused (`T055`), also through other generic functions.
 
 A state keeps ids as it keeps their numbers: in a field, a struct, an array or a population, and `Id?` is 0 where it is
-`none`. An id in a state means something only beside the state of the table that gave it. The checker does not prove
+`none`. An id in a state means something only beside the state of the list that gave it. The checker does not prove
 that the two are kept together.
 
 Between worlds an id stands in an export, an input, a question and an answer. Both sides have to name the same id type,
@@ -1662,7 +1671,7 @@ Use `At.shelf` without a type context and `.shelf` with one (`T037`). An enum ca
 Initialize state explicitly, as in
 `rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
 Variants have no order. A payload holds whole or fixed-point numbers, their vectors, booleans, enums
-or structs of these. A [`match`](#match) names all variants, or has an `else` for the rest, and
+or structs or optionals of these. A [`match`](#match) names all variants, or has an `else` for the rest, and
 can bind a payload with `deck(d)`.
 
 During [migration](layout.md#7-zeroing-and-what-migrations-derive),
@@ -1690,7 +1699,7 @@ with its backing integer. It supports `| & ^ ~` within the type.
   ([`R008`](../cases/refused/R008-a-buffer-past-the-frame.puck),
   [a struct, a value and an array](../cases/refused/R008-a-room-past-the-frame.puck)): a thread that Windows begins has
   1 MiB of stack in all unless it is asked for more, so a larger one fits on no such thread. Take larger room from a
-  [source](#room-from-a-source), such as an arena over pages of the system. Of a type that is left open the size is not
+  [source](#memory-from-a-source), such as an arena over pages of the system. Of a type that is left open the size is not
   known here. A test runs on a thread with 256 MiB, so a room of a test
   [may take as much](../cases/a-buffer-in-a-test-block.puck), whether the source says its size or the code
   [works it out](../cases/a-buffer-by-a-count-in-a-test-block.puck).
@@ -1712,17 +1721,17 @@ with its backing integer. It supports `| & ^ ~` within the type.
 
 Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors and flag sets. Read an enum as its number, as in `Exit(load(u32, v))`.
 
-### Room from a source
+### Memory from a source
 
-`room([T; n], &source)` is a zeroed writable view `&[T]` from a `Memory.Source` ([std](../src/std/README.md)), such as an arena's `source`. As it can fail, it stands before an `else` or in `if let`:
+`alloc([T; n], &source)` is a zeroed writable view `&[T]` from a `Memory.Source` ([std](../src/std/README.md)), such as an arena's `source`. As it can fail, it stands before an `else` or in `if let`:
 
 ```puck
 module Doubles
 import Memory
 
-/// Returns `items`, each twice as large, in room from `from`, or `none` if that has no room.
+/// Returns `items`, each twice as large, in memory from `from`, or `none` if that has no space.
 export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
-  let all = room([u64; length(items)], &from) else { return none }
+  let all = alloc([u64; length(items)], &from) else { return none }
   for i in 0..length(items) { all[i] = u64(items[i]) * 2 }
   return all
 }
@@ -1731,22 +1740,22 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 An allocation fails if the source lacks space or the byte count exceeds
 2³² − 1. See [failure](#failure) for handling `none` (`T032`). Zero bytes must
 represent a valid `T` (`A003`), so a view starts empty even inside a struct.
-A source gives zeros, so where an element holds a `T?` whose `none` is not 0, `room` then writes the
-[start value](#failure) of each element that it adds.
-`room` takes no initial values: for a struct without such a zero ask for
-[`T?`](../cases/room-for-what-may-be-missing.puck), whose elements begin as `none`.
+A source gives zeros, so where an element holds a `T?` whose `none` is not 0, `alloc` and `resize` then write the
+[start value](#failure) of each element that they add.
+`alloc` takes no initial values: for a struct without such a zero ask for
+[`T?`](../cases/alloc-for-what-may-be-missing.puck), whose elements begin as `none`.
 
 Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lifetimes)
 for how calls retain them.
 
-`room([T; n], &source, old)` resizes a view from the same source. `old` has to be the whole view
+`resize([T; n], &source, old)` resizes a view from the same source. `old` has to be the whole view
 that this gave, and neither a part of it nor other memory, such as a `stack` array. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
 Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
 ends every view of it.
 
-Only node code, and [what makes a constant](#what-makes-a-constant), can use `room` (`E002`). An arena can use local
-storage with `Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only raw modules
+Only node code, and [what makes a constant](#what-makes-a-constant), can use `alloc` and `resize` (`E002`). An arena can use local
+storage with `Arenas.over(of = &arena, memory = stack([u8; 1024]))`. Only raw modules
 construct a [Memory.Source](../src/std/memory/memory.puck).
 
 ### Failure
@@ -1754,8 +1763,8 @@ construct a [Memory.Source](../src/std/memory/memory.puck).
 Handle unproved accesses, range checks, conversions such as `u8(n)`, divisors that can be zero,
 `view_from_pointer` and `T?` calls with `if let` or `else`. On a binding or assignment the `else` block must
 `return`, `break` or `continue`. A standalone call without a result can continue
-after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
-`room` without `else`. Reads inside `e` still need proof.
+after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?`,
+`alloc` or `resize` without `else`. Reads inside `e` still need proof.
 
 An `else` answers for a divisor that is one number, also one that is written as a formula: `a / (b * c) else d` gives
 `d` where `b * c` is exactly zero, so where `b` or `c` is, and nowhere else. A fixed-point divisor
@@ -1824,7 +1833,7 @@ may stand in each other (`R013`).
 
 **Fresh memory holds the start value of its type.** A `T?` whose `none` is not 0 does not start as zeros, and neither
 does what holds one: a struct, an array, or an enum in its variant numbered 0. The compiler writes `none` into the
-state of a world as it starts, into `room` from a source and `stack`, and into what a
+state of a world as it starts, into `alloc` from a source and `stack`, and into what a
 [constructor](#2-migration) leaves out. Where it has no place to write it, the type is refused:
 
 - where zeros are taken as they are by [`where T in zeroed`](#a-type-left-open), such as `Supplies.zeros`, `Growable`
@@ -1833,8 +1842,8 @@ state of a world as it starts, into `room` from a source and `stack`, and into w
 - a seat or a port whose record holds one (`T009`);
 - an array that JSON reads into room of a supply.
 
-A type whose `none` is 0 starts as zeros and is refused in none of these. A contract that crosses a boundary writes its
-optional ranges from 1.
+A zero pattern for `none` needs no write. Check the inner layers too, even when the outer layer has a tag.
+A contract that crosses a boundary writes its optional ranges from 1.
 
 So views and references of `T?` with two ranges show different memory: neither goes where the other is due (`T001`).
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
@@ -1967,7 +1976,7 @@ function that puts it there. Copy what is still needed first, or take the view
 again:
 
 ```puck
-let first = room([u8; 16], &arena.source) else { return 0 }
+let first = alloc([u8; 16], &arena.source) else { return 0 }
 let kept = first[0]
 arena.reset(0)
 return kept        // `first[0]` here is E019
@@ -1998,7 +2007,7 @@ it [`frees`](../src/std/memory/memory.puck), as a
 [heap](../src/std/memory/heaps.puck) and a
 [buffer](../src/std/memory/buffers.puck) do. Whoever gives a source a `resize` says there that it frees, or that it
 `keeps` what lay there ([`E019`](../cases/refused/E019-a-silent-source.puck)). With an arena or a reserve they
-stay while the block grows. `room` with an old view ends it for any source,
+stay while the block grows. `resize` ends the old view for any source,
 unless the new count is proved to be no smaller than the old one: what a shorter
 block gives back can be another one's at once
 ([`E019`](../cases/refused/E019-shrunk-blocks.puck)). That ends each view of the

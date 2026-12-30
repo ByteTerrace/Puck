@@ -571,7 +571,7 @@ positional fn orders(v: &Versions) {
     ids[k] = wrap(u32(k))
     had[k] = all[k]
   }
-  Sorts.sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  Sorts.sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)
   for k in 0..count {
     let from = ids[k]
     all[k] = had[from] else Pir.Function()

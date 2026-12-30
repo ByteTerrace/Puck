@@ -107,7 +107,7 @@ export struct Connection {
   is_secret: bool = false
   origin: [u8; origin_bytes]   // Whom it is connected with, to use it once more.
   origin_count: u32 in 0..=origin_bytes = 0
-  room: &[u8]                  // What has come and was not read, from [at] to [filled].
+  buffer: &[u8]                // What has come and was not read, from [at] to [filled].
   at: u64 = 0
   filled: u64 = 0
   idle_timeout: u32 = usual_idle
@@ -123,12 +123,12 @@ export struct Connection {
   error: Error = .none         /// Why the last call said `false` or `none`.
 }
 
-/// The bytes of the room that [initialize] takes.
+/// The bytes of the buffer that [initialize] takes.
 export const buffer_bytes: u64 = capacity
 
-/// Has [c] put what comes into [room], of [buffer_bytes] bytes.
-export positional fn initialize(c: &Connection, room: &[u8]) {
-  c = Connection(room = room, headers = Lists.List(memory = []))
+/// Has [c] put what comes into [buffer], of [buffer_bytes] bytes.
+export positional fn initialize(c: &Connection, buffer: &[u8]) {
+  c = Connection(buffer = buffer, headers = Lists.List(memory = []))
 }
 
 positional fn fail(c: &Connection, why: Error) -> bool {
@@ -145,7 +145,7 @@ export positional fn close(c: &Connection) {
   c.at = 0
   c.filled = 0
   c.is_persistent = false
-  Bytes.fill(to = address(c.room), value = 0, count = length(c.room))
+  Bytes.fill(to = address(c.buffer), value = 0, count = length(c.buffer))
 }
 
 // Returns when [milliseconds] are over, or all the time of the request if that is sooner.
@@ -161,18 +161,18 @@ positional fn send(c: &Connection, bytes: [u8]) -> bool {
 }
 
 // What has come and was not read.
-positional fn come(c: &Connection) -> [u8] { return c.room[c.at..c.filled] else "" }
+positional fn come(c: &Connection) -> [u8] { return c.buffer[c.at..c.filled] else "" }
 
 // Has more come into the room, whose front it uses again. Returns 0 at the end of the connection.
 positional fn more(c: &Connection) -> u64? {
   if c.at > 0 {
     let rest = come(&c)
-    Bytes.copy(to = address(c.room), from = address(rest), count = length(rest))
+    Bytes.copy(to = address(c.buffer), from = address(rest), count = length(rest))
     c.at = 0
     c.filled = length(rest)
   }
   let until = in_time(&c, c.idle_timeout)
-  let to = &c.room[c.filled..] else { return none }
+  let to = &c.buffer[c.filled..] else { return none }
   if length(to) == 0 {
     let _ = fail(&c, .head_too_long)
     return none
@@ -181,7 +181,7 @@ positional fn more(c: &Connection) -> u64? {
     let _ = fail(&c, if Surroundings.now() >= until then .timed_out else .connection_lost)
     return none
   }
-  c.filled = min(sat(c.filled + got), length(c.room))
+  c.filled = min(sat(c.filled + got), length(c.buffer))
   return got
 }
 
@@ -228,7 +228,7 @@ positional fn is_same(c: &Connection, origin: [u8]) -> bool {
 }
 
 /// Sends [request], over the connection of the request before if that goes to the same place and was kept.
-export positional fn send_request(c: &Connection, request: &Request, room: &Supplies.Supply) -> bool {
+export positional fn send_request(c: &Connection, request: &Request, supply: &Supplies.Supply) -> bool {
   c.error = .none
   c.status = 0
   c.headers = Lists.List(memory = [])
@@ -241,32 +241,32 @@ export positional fn send_request(c: &Connection, request: &Request, room: &Supp
   for one in request.headers {
     if not HttpMessages.is_token(one.name) or not HttpMessages.is_line_text(one.value) { return fail(&c, .bad_header) }
   }
-  if Surroundings.is_page() { return send_fetch(&c, &request, &room) }
+  if Surroundings.is_page() { return send_fetch(&c, &request, &supply) }
   let is_secret = Urls.has_scheme(url = &url, scheme = "https")
-  let host = if url.is_v6 then room.joined(["[", url.host, "]"]) else url.host
-  let whole = room.joined([host, ":", room.decimal(url.port)])
+  let host = if url.is_v6 then supply.joined(["[", url.host, "]"]) else url.host
+  let whole = supply.joined([host, ":", supply.decimal(url.port)])
   let shown = if url.port == (if is_secret then Urls.https_port else Urls.http_port) then host else whole
   let head = stack(Lists.List(u8))
-  for text in stack([request.method, " ", if url.path == "" then "/" else url.path]) { room.push_all(&head, text) }
+  for text in stack([request.method, " ", if url.path == "" then "/" else url.path]) { supply.push_all(&head, text) }
   if url.query != "" {
-    room.push(&head, '?')
-    room.push_all(&head, url.query)
+    supply.push(&head, '?')
+    supply.push_all(&head, url.query)
   }
-  room.push_all(&head, " HTTP/1.1\r\nHost: ")
-  room.push_all(&head, shown)
+  supply.push_all(&head, " HTTP/1.1\r\nHost: ")
+  supply.push_all(&head, shown)
   if length(request.body) != 0 or request.sends_zero_length {
-    room.push_all(&head, "\r\nContent-Length: ")
-    room.push_number(&head, length(request.body))
+    supply.push_all(&head, "\r\nContent-Length: ")
+    supply.push_number(&head, length(request.body))
   }
-  for one in request.headers { for text in stack(["\r\n", one.name, ": ", one.value]) { room.push_all(&head, text) } }
-  room.push_all(&head, "\r\n\r\n")
-  let origin = room.joined([if is_secret then "s" else "p", shown, "/", room.hex(request.pin), "/", request.proxy])
-  if room.short { return fail(&c, .out_of_memory) }
+  for one in request.headers { for text in stack(["\r\n", one.name, ": ", one.value]) { supply.push_all(&head, text) } }
+  supply.push_all(&head, "\r\n\r\n")
+  let origin = supply.joined([if is_secret then "s" else "p", shown, "/", supply.hex(request.pin), "/", request.proxy])
+  if supply.short { return fail(&c, .out_of_memory) }
   if not is_same(&c, origin) {
     close(&c)
     let until = in_time(&c, request.connect_timeout)
     if request.proxy != "" and is_secret and not Trusted.is_near(url.host) {
-      if not open_tunnel(&c, request.proxy, whole, &room, until) { return false }
+      if not open_tunnel(&c, request.proxy, whole, &supply, until) { return false }
     } else {
       let why = stack([Surroundings.Met.there])
       c.link = Surroundings.connect(url.host, url.port, until, why)
@@ -285,8 +285,8 @@ export positional fn send_request(c: &Connection, request: &Request, room: &Supp
   c.is_persistent = false
   // A small body goes with the head in one piece.
   if length(request.body) <= sent_along {
-    room.push_all(&head, request.body)
-    if room.short { return fail(&c, .out_of_memory) }
+    supply.push_all(&head, request.body)
+    if supply.short { return fail(&c, .out_of_memory) }
     return send(&c, head.used())
   }
   return send(&c, head.used()) and send(&c, request.body)
@@ -307,8 +307,8 @@ positional fn send_fetch(c: &Connection, request: &Request, room: &Supplies.Supp
 }
 
 positional fn read_fetch_head(c: &Connection, was_head: bool, room: &Supplies.Supply) -> bool {
-  let count = Surroundings.fetched(c.link, &c.room) else { return fail(&c, .fetch_refused) }
-  let r = stack(Texts.Cursor(rest = c.room[0..count] else ""))
+  let count = Surroundings.fetched(c.link, &c.buffer) else { return fail(&c, .fetch_refused) }
+  let r = stack(Texts.Cursor(rest = c.buffer[0..count] else ""))
   c.status = u32(Texts.parse_u64(text = r.read_part('\n')) else 0) else 0
   if c.status < u32(HttpMessages.Status.ok) or c.status > HttpMessages.greatest_status {
     return fail(&c, .malformed_response)
@@ -355,8 +355,8 @@ positional fn receive_head(c: &Connection, most: u64, was_head: bool, head: &Htt
 
 /// Waits for the response and reads its head. [was_head] says that the request was a `HEAD`, whose response has the
 /// length of a body and none.
-export positional fn read_response_head(c: &Connection, was_head: bool, room: &Supplies.Supply) -> bool {
-  if Surroundings.is_page() { return read_fetch_head(&c, was_head, &room) }
+export positional fn read_response_head(c: &Connection, was_head: bool, supply: &Supplies.Supply) -> bool {
+  if Surroundings.is_page() { return read_fetch_head(&c, was_head, &supply) }
   let head = stack(HttpMessages.ResponseHead)
   for _ in 0..=HttpMessages.most_interim {
     if not receive_head(&c, most_head, was_head, &head) { return false }
@@ -370,9 +370,9 @@ export positional fn read_response_head(c: &Connection, was_head: bool, room: &S
   let one = stack(HttpMessages.Field)
   while r.rest != "" bound greatest(u32) {
     if not HttpMessages.read_field(&r, &one) { return fail(&c, .malformed_response) }
-    room.push(&c.headers, Header(name = room.copy(one.name), value = room.copy(one.value)))
+    supply.push(&c.headers, Header(name = supply.copy(one.name), value = supply.copy(one.value)))
   }
-  if room.short { return fail(&c, .out_of_memory) }
+  if supply.short { return fail(&c, .out_of_memory) }
   c.is_chunked = head.body.framing == .chunked
   c.is_first_chunk = c.is_chunked
   c.ends_with_connection = head.body.framing == .until_close

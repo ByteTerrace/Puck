@@ -71,13 +71,13 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 ```puck
 module Values
 
-/// Names one value. A table makes and reads them.
-export id Value: u32 with Tables
+/// Names a row in an id list.
+export id Value: u32 with IdLists
 ```
 
-An [id](lang.md#ids) is a number that names a row. It can be compared with `==`, hashed and ranked, and only the
-declaring module and those behind `with` convert it, with `Value.named(number = n)` and `v.number`. `id` is a word only
-in front of an item, and a name everywhere else.
+An [id](lang.md#ids) is a number that names a row. Any module can read `v.number`, compare ids with `==`, hash them
+and rank them. Only the declaring module and those behind `with` can make one with `Value.named(number = n)`.
+`id` is a word only in front of an item, and a name everywhere else.
 
 ## What differs from what you know
 
@@ -139,8 +139,9 @@ fn low(n: u64) -> u32? {
 
 - `let a = stack(S)` makes a thing in place, and `a` stands for it. What holds
   arrays is not returned, and is passed by its address: `&a` for a function to fill.
-- `T?` holds numbers, truth values, enums and structs of these. A function can
-  give `[T]?`, but no `T?` of a struct with a view in it.
+- An [open type](lang.md#a-type-left-open) can itself be optional. A list of `u32?` gives `u32??` from
+  `get`. The first `if let` finds the row and the second finds the number. A view inside an optional
+  still depends on the lifetime of its memory.
 - A view stays valid as long as its memory does. A function cannot return a
   view of its own `stack`, and none is used after `arena.reset(mark)`. A
   function that gives memory back says `ends of` or `ends of since to`.

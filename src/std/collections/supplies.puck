@@ -43,6 +43,8 @@ import Memory
 import Shortages
 import Sorts
 import Spans
+import IdLists
+import IdMaps
 import Texts
 import Views
 
@@ -164,6 +166,72 @@ workload(had: u32 in 0..32, item: u32) {
   desk.put(&list, item)
 }
 
+id Small: u8 with IdLists
+
+/// Fits [map] to [list] as in [IdMaps.follow]. A shortage leaves the map unchanged and marks [of] short. Like [grow],
+/// this faults outside [open] or [run] and leaves the map alone if [of] is already short.
+export positional discrete fn follow(
+  of: &Supply,
+  map: &IdMaps.IdMap(I, T),
+  list: &IdLists.IdList(I, U),
+) where I in id, T in zeroed, U in any {
+  if not gives(&of) or not map.follow(list = &list, from = &of.from) { of.mark_short() }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let rows = stack(IdLists.IdList(Small, u8))
+  let id = match rows.push(item = 1, from = &arena.source) { made(key) { key } else { return false } }
+  let map = stack(IdMaps.IdMap(Small, u32))
+  let room = stack(Supply)
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  room.open(&spent.source)
+  room.follow(&map, &rows)
+  room.short and map.is_empty()
+  room.open(&arena.source)
+  room.follow(&map, &rows)
+  not room.short and map.get(id) == 0
+}
+
+/// Appends [item] as in [IdLists.push]. Only a shortage marks [of] short. Like [grow], this faults outside [open] or
+/// [run] and leaves the table alone if [of] is already short.
+export positional fn put_row(
+  of: &Supply,
+  to: &IdLists.IdList(I, T),
+  item: T,
+) -> IdLists.Pushed(I) where I in id, T in zeroed {
+  if gives(&of) {
+    let pushed = to.push(item = item, from = &of.from)
+    if pushed != .no_room { return pushed }
+  }
+  of.mark_short()
+  return .no_room
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supply)
+  room.open(&arena.source)
+  let rows = stack(IdLists.IdList(Small, u8))
+  for k in 0..greatest(u8) {
+    match room.put_row(&rows, u8(k)) {
+      made(id) { rows.get(id) == k }
+      else { return false }
+    }
+  }
+  room.put_row(&rows, 0) == .no_ids and not room.short and rows.count() == greatest(u8)
+  let empty = stack(IdLists.IdList(Small, u8))
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  room.open(&spent.source)
+  room.put_row(&empty, 0) == .no_room and room.short and empty.is_empty()
+  rows.clear()
+  room.put_row(&rows, 0) == .no_room and rows.is_empty()
+}
+
 /// Appends [items] in order and returns their span, empty at the old end of [to] if growth fails. Empty input gives the
 /// same span. Check the job result to distinguish the two.
 export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
@@ -271,13 +339,15 @@ example {
 /// Allocates [count] zeroed elements, returning an empty view on failure. Use `if length(all) != count { return }` to
 /// prove the length to the checker. The supply has already recorded any shortage. A count of zero takes no memory and
 /// records none, but faults outside [run] or [open] like any other.
+///
+/// Each optional in the element must start with `none` in zero bytes. For other patterns use `alloc` directly.
 export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   // An empty block would still pad an arena to its next boundary, and would fail where that lies past the end.
   if count == 0 {
     if not of.is_open { fault("memory was asked of a supply outside `run` or `open`") }
     return []
   }
-  if gives(&of) { if let all = room([T; count], &of.from) { return all } }
+  if gives(&of) { if let all = alloc([T; count], &of.from) { return all } }
   of.mark_short()
   return []
 }
@@ -319,12 +389,12 @@ export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool = none) wh
   let scratch: &[T] = of.zeros(length(items))
   if length(scratch) != length(items) { return }
   if let rule = less {
-    Sorts.sort(items = items, room = scratch, less = rule)
+    Sorts.sort(items = items, scratch = scratch, less = rule)
   } else {
-    Sorts.sort(items = items, room = scratch)
+    Sorts.sort(items = items, scratch = scratch)
   }
   // Taken above and shown to nobody else, so no view of it is left.
-  Growable.free_room(block = scratch, from = &of.from)
+  Growable.free_block(block = scratch, from = &of.from)
 }
 
 // A shortage leaves the elements where they were.

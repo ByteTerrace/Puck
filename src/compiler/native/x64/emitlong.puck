@@ -102,7 +102,7 @@ positional fn divide_long(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let low = uses[0] else { return }
   let high = uses[1] else { return }
-  let by = w.held_in(uses[2] else Lir.Arg(), Seats.r11)
+  let by = w.held_in(uses[2] else Lir.Arg.absent, Seats.r11)
   w.get(Seats.rdx, high)
   if i.member == 0 {
     let fits = w.n.new_label()
@@ -117,9 +117,9 @@ positional fn divide_long(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   w.get(Seats.rax, low)
   w.one(the_div, 8, by)
-  w.put(defs[0] else Lir.Arg(), Seats.rax)
-  w.put(defs[1] else Lir.Arg(), Seats.r10)
-  w.put(defs[2] else Lir.Arg(), Seats.rdx)
+  w.put(defs[0] else Lir.Arg.absent, Seats.rax)
+  w.put(defs[1] else Lir.Arg.absent, Seats.r10)
+  w.put(defs[2] else Lir.Arg.absent, Seats.rdx)
 }
 
 positional fn wide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
@@ -136,21 +136,21 @@ positional fn wide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     }
     let other = w.held(second)
     w.get(Seats.rdx, first)
-    let high = w.target(defs[1] else Lir.Arg())
+    let high = w.target(defs[1] else Lir.Arg.absent)
     // One register for both words gets the high one (Intel SDM Vol. 2, MULX), which saves one for a low word that
     // nobody reads.
-    let is_read = (defs[0] else Lir.Arg()).what == .value
-    let low = if is_read then w.target(defs[0] else Lir.Arg()) else high
+    let is_read = (defs[0] else Lir.Arg.absent).register() != none
+    let low = if is_read then w.target(defs[0] else Lir.Arg.absent) else high
     w.three(the_mulx, 8, high, low, other)
-    if is_read { w.put(defs[0] else Lir.Arg(), low) }
-    w.put(defs[1] else Lir.Arg(), high)
+    if is_read { w.put(defs[0] else Lir.Arg.absent, low) }
+    w.put(defs[1] else Lir.Arg.absent, high)
     return
   }
   let from = w.held(second)
   w.get(Seats.rax, first)
   w.one(name("imul"), 8, from)
-  w.put(defs[0] else Lir.Arg(), Seats.rax)
-  w.put(defs[1] else Lir.Arg(), Seats.rdx)
+  w.put(defs[0] else Lir.Arg.absent, Seats.rax)
+  w.put(defs[1] else Lir.Arg.absent, Seats.rdx)
 }
 
 // The product without carries, by way of two vector registers.
@@ -158,9 +158,9 @@ positional fn carryless(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let defs = c.defined(i)
   let uses = c.used(i)
   let movq = the_movq
-  let first = w.held(uses[0] else Lir.Arg())
+  let first = w.held(uses[0] else Lir.Arg.absent)
   w.pair(movq, 8, Seats.xmm14, first)
-  let second = w.held(uses[1] else Lir.Arg())
+  let second = w.held(uses[1] else Lir.Arg.absent)
   w.pair(movq, 8, Seats.xmm15, second)
   w.n.add(Assembler.Note(
     row = the_pclmulqdq.row,
@@ -171,16 +171,16 @@ positional fn carryless(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     count = 3,
     numbered = true,
   ))
-  let low = w.target(defs[0] else Lir.Arg())
+  let low = w.target(defs[0] else Lir.Arg.absent)
   w.pair(movq, 8, low, Seats.xmm14)
-  w.put(defs[0] else Lir.Arg(), low)
+  w.put(defs[0] else Lir.Arg.absent, low)
   // The high word takes a `pextrq` of its own, two micro-operations, and a register, so it is taken out only where
   // somebody reads it: [Lir.drop_unread] has left nothing in its place otherwise. A checksum folds by the low word
   // alone.
-  if (defs[1] else Lir.Arg()).what != .value { return }
-  let high = w.target(defs[1] else Lir.Arg())
+  if (defs[1] else Lir.Arg.absent).register() == none { return }
+  let high = w.target(defs[1] else Lir.Arg.absent)
   w.pair_with(the_pextrq, 8, high, Seats.xmm14, 1)
-  w.put(defs[1] else Lir.Arg(), high)
+  w.put(defs[1] else Lir.Arg.absent, high)
 }
 
 // The product of two signed words over 2^k, rounded to even and stopped at the ends of a word (`spec/arithmetic.md`).
@@ -188,8 +188,8 @@ positional fn fixed_multiply(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let uses = c.used(i)
   let k: i64 = i.number & 63
-  w.get(Seats.rax, uses[0] else Lir.Arg())
-  let from = w.held_in(uses[1] else Lir.Arg(), Seats.r11)
+  w.get(Seats.rax, uses[0] else Lir.Arg.absent)
+  let from = w.held_in(uses[1] else Lir.Arg.absent, Seats.r11)
   w.one(the_imul, 8, from)
   // Half a step less one, and one more where the quotient is odd, then down.
   copy(&w, Seats.r10, Seats.rax)
@@ -459,8 +459,8 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     EmitWords.move_if(&w, .unequal, 8, Seats.rax, Seats.rdx)
     EmitWords.move_if(&w, .unequal, 8, Seats.rdx, Seats.r10)
   }
-  w.put(defs[0] else Lir.Arg(), Seats.rax)
-  w.put(defs[1] else Lir.Arg(), Seats.rdx)
+  w.put(defs[0] else Lir.Arg.absent, Seats.rax)
+  w.put(defs[1] else Lir.Arg.absent, Seats.rdx)
 }
 
 // The bytes of a buffer from which the widest registers of the processor are asked for.
@@ -541,28 +541,34 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let from = uses[0] else { return }
   let bytes = uses[1] else { return }
   let mov = the_mov
-  let m = w.place(from, Lir.Arg(), 1, 0)
-  if bytes.what == .number and bytes.number <= 128 {
-    let end = u32(bytes.number)
-    var at: u32 = 0
-    if end >= 16 { w.three(the_xorps, 16, Seats.xmm15, Seats.xmm15, Seats.xmm15) }
-    while at < end bound 32 {
-      let left = end - at
-      let size: u8 = if left >= 32 and w.n.vexed then 32 else if left >= 16 then 16 else 8
-      var one = m
-      one.disp = sat(m.disp + i32(at))
-      if size == 8 {
-        w.into_number(mov, 8, one, 0)
-      } else {
-        w.into(if size == 32 then the_movupd else the_movups, size, one, Seats.xmm15)
+  let m = w.place(from, Lir.Arg.absent, 1, 0)
+  if bytes.is_immediate() {
+    let count = bytes.immediate()
+    if count <= 128 {
+      let end = u32(count)
+      var at: u32 = 0
+      if end >= 16 { w.three(the_xorps, 16, Seats.xmm15, Seats.xmm15, Seats.xmm15) }
+      while at < end bound 32 {
+        let left = end - at
+        let size: u8 = if left >= 32 and w.n.vexed then 32 else if left >= 16 then 16 else 8
+        var one = m
+        one.disp = sat(m.disp + i32(at))
+        if size == 8 {
+          w.into_number(mov, 8, one, 0)
+        } else {
+          w.into(if size == 32 then the_movupd else the_movups, size, one, Seats.xmm15)
+        }
+        at = (at + size)
       }
-      at = (at + size)
+      return
     }
-    return
-  }
-  if bytes.what == .number and from.what == .buffer {
-    zero_buffer(&w, m, bytes.number)
-    return
+    match from {
+      buffer {
+        zero_buffer(&w, m, count)
+        return
+      }
+      else { }
+    }
   }
   let left = w.scratch()
   w.get(left, bytes)
@@ -602,7 +608,7 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     return
   }
   if i.member == 5 {
-    let from = w.held(uses[2] else Lir.Arg())
+    let from = w.held(uses[2] else Lir.Arg.absent)
     w.get(Seats.rax, value)
     w.into(the_cmpxchg, i.size, m, from)
     w.put(d, Seats.rax)
@@ -661,14 +667,14 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       }
       let to = EmitWords.begun(&w, d, uses[0], [word])
       // `crc32` has no form that takes a number, so a word that is one goes through a register.
-      if word.what == .number { w.pair(the_crc32, 8, to, w.held(word)) } else { w.read(the_crc32, 8, to, word) }
+      if word.is_immediate() { w.pair(the_crc32, 8, to, w.held(word)) } else { w.read(the_crc32, 8, to, word) }
       w.put(d, to)
     }
     deposit, gather {
       let d = defs[0] else { return true }
-      let from = w.held(uses[0] else Lir.Arg())
-      let mask = w.held(uses[1] else Lir.Arg())
-      let to = w.target_over(d, uses[0] else Lir.Arg())
+      let from = w.held(uses[0] else Lir.Arg.absent)
+      let mask = w.held(uses[1] else Lir.Arg.absent)
+      let to = w.target_over(d, uses[0] else Lir.Arg.absent)
       let row = name(if i.op == .deposit then "pdep" else "pext")
       w.three(row, i.size, to, from, mask)
       w.put(d, to)
@@ -684,23 +690,23 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     pause { w.bare(the_pause) }
     fault {
       // What hears the fault reads `ud1 eax, [rip + text]` (`src/host/faults.puck`).
-      let m = w.place(uses[0] else Lir.Arg(), uses[1] else Lir.Arg(), i.scale, i.disp)
+      let m = w.place(uses[0] else Lir.Arg.absent, uses[1] else Lir.Arg.absent, i.scale, i.disp)
       w.memory(the_ud1, 4, Seats.rax, m)
     }
     cpuid {
-      w.get(Seats.rax, uses[0] else Lir.Arg())
-      w.get(Seats.rcx, uses[1] else Lir.Arg())
+      w.get(Seats.rax, uses[0] else Lir.Arg.absent)
+      w.get(Seats.rcx, uses[1] else Lir.Arg.absent)
       w.bare(the_cpuid)
       // The words in the order of the values: EAX, EBX, ECX and EDX.
       let from = stack([Seats.rax, 3, Seats.rcx, Seats.rdx])
-      for k in 0..4 { w.put(defs[k] else Lir.Arg(), from[k]) }
+      for k in 0..4 { w.put(defs[k] else Lir.Arg.absent, from[k]) }
     }
     xcr0 {
       w.pair(EmitWords.alu_row(6), 4, Seats.rcx, Seats.rcx)
       w.bare(the_xgetbv)
       w.with(the_shl, 8, Seats.rdx, 32)
       alu(&w, 1, Seats.rax, Seats.rdx)
-      w.put(defs[0] else Lir.Arg(), Seats.rax)
+      w.put(defs[0] else Lir.Arg.absent, Seats.rax)
     }
     nothing { return true }
     else { return false }

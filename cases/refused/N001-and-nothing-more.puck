@@ -23,7 +23,7 @@ fn counts() -> u32 {
 }
 
 fn room_for(source: &Memory.Source) -> bool {
-  let all = room([Item; 4], &source) else { return false }  // says A003
+  let all = alloc([Item; 4], &source) else { return false }  // says A003
   let one = &all[0]
   one = Item(next = 3)
   return true

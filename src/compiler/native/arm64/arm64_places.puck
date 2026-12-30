@@ -9,6 +9,8 @@ import Allot
 import Arm64Assembler
 import Arm64Instructions
 import Arm64Moves
+import IdLists
+import IdMaps
 import Lir
 import Lists
 
@@ -50,8 +52,8 @@ export struct Frame {
 /// The sequences of a function while they are noted, and where its values are.
 export struct Work {
   m: Arm64Moves.Work
-  homes: [Allot.Home]
-  regs: [Lir.Reg]
+  homes: IdMaps.IdMap(Lir.RegId, Allot.Home)
+  regs: IdLists.IdList(Lir.RegId, Lir.Reg)
   frame: Frame
   division: u32        /// The label of the fault of division and 1, or 0 while nothing goes there.
   refused: bool        /// Whether an instruction asked for what ARM64 has no sequence for.
@@ -89,9 +91,9 @@ export positional fn register(number: u32) -> Spot {
 }
 
 /// Where the value [number] of [Lir] is.
-export positional fn home(w: &Work, number: u32) -> Spot {
-  let own = w.regs[number] else Lir.Reg()
-  let held = w.homes[number] else { return Spot() }
+export positional fn home(w: &Work, number: Lir.RegId) -> Spot {
+  let own = w.regs.must_get(number)
+  let held = w.homes.must_get(number)
   let bytes: u32 = if own.vector and own.bytes > 8 then 16 else 8
   if held.in_register {
     if u32(held.register) >= vector_base { return vector((u32(held.register) - vector_base), bytes) }
@@ -102,20 +104,22 @@ export positional fn home(w: &Work, number: u32) -> Spot {
 
 /// Where the operand [a] is.
 export positional fn spot(w: &Work, a: Lir.Arg) -> Spot {
-  if a.what == .value { return w.home(a.value) }
-  if a.what == .number { return Spot(at = .number, number = a.number) }
-  if a.what == .buffer {
-    let from = w.frame.buffers[a.value] else 0
-    return Spot(at = .frame_address, off = (i64(from) + a.past), buffer = sat(a.value + 1))
+  return match a {
+    value(id) { w.home(id) }
+    number(bits) { Spot(at = .number, number = bits) }
+    buffer(place) {
+      let from = w.frame.buffers[place.at] else 0
+      Spot(at = .frame_address, off = (i64(from) + place.past), buffer = sat(place.at + 1))
+    }
+    symbol(place) { Spot(at = .symbol, off = place.past, symbol = place.at) }
+    contents(id) { Spot(at = .contents, symbol = id) }
+    absent, flag { Spot() }
   }
-  if a.what == .symbol { return Spot(at = .symbol, off = a.past, symbol = a.value) }
-  if a.what == .contents { return Spot(at = .contents, symbol = a.value) }
-  return Spot()
 }
 
 /// Whether the operand [a] is held in a vector register or in a slot of one.
 export positional fn is_vector(w: &Work, a: Lir.Arg) -> bool {
-  return a.what == .value and (w.regs[a.value] else Lir.Reg()).vector
+  return if let id = a.register() then w.regs.must_get(id).vector else false
 }
 
 // Has the general register [r] hold what [from] is.
@@ -234,7 +238,7 @@ export positional fn move_all(w: &Work, list: &Lists.List(Move)) {
 /// The general register that holds the operand [a]: its own, `xzr` for the number 0, or [scratch], which is filled.
 /// Only for places of an instruction where 31 is zero.
 export positional fn read(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
-  if a.what == .number and a.number == 0 { return zr }
+  if a == .number(0) { return zr }
   return w.real(a, scratch)
 }
 
@@ -268,12 +272,12 @@ export positional fn open_vector(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
 
 /// Puts what the general register [r] holds where the definition [a] is.
 export positional fn close(w: &Work, a: Lir.Arg, r: u32) {
-  if a.what == .value { w.move(w.spot(a), general(r)) }
+  if a.register() != none { w.move(w.spot(a), general(r)) }
 }
 
 /// Puts what the vector register [v] holds where the definition [a] is.
 export positional fn close_vector(w: &Work, a: Lir.Arg, v: u32) {
-  if a.what != .value { return }
+  if a.register() == none { return }
   let to = w.spot(a)
   w.move(to, vector(v, to.bytes))
 }

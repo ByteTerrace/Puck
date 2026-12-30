@@ -1999,7 +1999,7 @@ export positional fn check(
       return false
     }
   }
-  let states = room([State; count], &from) else {
+  let states = alloc([State; count], &from) else {
     found = Finding(why = .memory)
     return false
   }

@@ -6,8 +6,11 @@ export struct Pair { left: A right: B } where A in any, B in any
 export fn nested(a: Pair(A, B)) -> u64 where A in any, B in any { return code(a = a) }
 
 module Uses
+import Lists
 import Maps
 import Queries
+import Rings
+import Sets
 struct Key without == { value: u32 }
 enum Result { empty some(Key) }
 
@@ -34,4 +37,12 @@ example {
   Queries.same(a = k, b = k)  // says T011 "Key"
   let keys = stack(Maps.Map(Key, u32))
   not keys.contains(k)  // says T011 "Key"
+  let map = stack(Maps.Map(u32, Key))
+  map.equals(&map)  // says T011 "Key" "equals"
+  let ring = stack(Rings.Ring(Key))
+  ring.equals(&ring)  // says T011 "Key" "equals"
+  let list = stack(Lists.List(Key))
+  list.equals(&list)  // says T011 "Key" "equals"
+  let set = stack(Sets.Set(Key))
+  set.equals(&set)  // says T011 "Key" "equals"
 }

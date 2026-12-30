@@ -23,7 +23,7 @@ fn good2(d: &D) -> u32 {
 }
 // Views in the elements stay.
 fn good3(d: &D) -> u8 {
-  let text = room([u8; 4], &d.heap.source) else { return 0 }
+  let text = alloc([u8; 4], &d.heap.source) else { return 0 }
   let _ = Growable.push(to = &d.names, item = text, from = &d.heap.source)
   let one = d.names.get(0) else ""
   let _ = Growable.push(to = &d.names, item = "x", from = &d.heap.source)

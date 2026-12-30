@@ -228,7 +228,7 @@ positional fn from_step(r: &Revealed, types: &Types.Table, m: &Modules.Module, b
   let step = b.step(of)
   let nth = sat(one.value - step.value)
   match step.op {
-    stack, stack_many, text, table, cell, state, input, room { find(&r, one.value, one.path, one.is_whole) }
+    stack, stack_many, text, table, cell, state, input, alloc { find(&r, one.value, one.path, one.is_whole) }
     member {
       wait_behind(&r, b.read(step, 0), min(u128(step.number) + 1, some_member), one)
     }

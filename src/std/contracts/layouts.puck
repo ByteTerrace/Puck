@@ -324,25 +324,20 @@ fn claims_of(types: [Type], text: [u8], named: Type) -> Claims {
   if of.kind != .named or of.held or of.folded or of.form == .flags or of.form == .optional { return Claims() }
   let under = types[of.of] else { return Claims() }
   let signed = Measures.is_signed(kind = u32(under.kind))
-  let end = Measures.extreme(bytes = bytes, signed = signed)
-  let all = Measures.mask(bytes = bytes)
   let r = stack(Readers.Reader)
   of.open_variants(text = text, r = &r)
   let part = stack(Variant)
-  var has_zero = false
-  // It begins at the other end of the type from the extreme.
-  var nearest: u128 = if signed then wrap(end - 1) & all else 0
+  let used = stack(Measures.Taken)
+  used = Measures.taken(bytes = bytes, signed = signed)
   // The retired ones follow in a second list, and their numbers are taken too.
-  for list in 0..2 {
+  for _ in 0..2 {
     for _ in 0..r.entries() {
       next_variant(r = &r, form = of.form, to = &part)
-      let bits = u128(part.number) & all
-      has_zero = has_zero or bits == 0
-      nearest = Measures.nearer(bytes = bytes, signed = signed, a = nearest, b = bits)
+      used.claim(number = u128(part.number))
     }
   }
-  let count = Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = nearest)
-  return Claims(count = count, signed = signed, has_zero = has_zero)
+  let count = Measures.spares(bytes = bytes, signed = signed, has_zero = used.has_zero, nearest = used.nearest)
+  return Claims(count = count, signed = signed, has_zero = used.has_zero)
 }
 
 // The pattern of `none` where `T?` of the type [of], one of [types] of the descriptor [text], is one number, or `none`.
@@ -663,7 +658,7 @@ export fn kept(facts: [u8], block: [u8]) -> bool {
     if length(head) < fact_head { return true }
     let low = load(u64, head)
     let high = load(u64, head[size(u64)..])
-    var sum: i128 = wrap((u128(high) << bits(u64)) | low)
+    var sum: i128 = wrap(Integers.u128_of(high = high, low = low))
     let terms = min(load(u16, head[size(i128)..]), most_terms)
     rest = rest[fact_head..] else { return true }
     for k in 0..terms {
@@ -1346,7 +1341,7 @@ fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
 /// `none` where [part] is no such `T?`.
 export positional fn none_pattern(part: Type) -> u128? {
   if not part.folded { return none }
-  return (u128(part.unsaid_high) << bits(u64)) | part.unsaid_low
+  return Integers.u128_of(high = part.unsaid_high, low = part.unsaid_low)
 }
 
 /// Returns what [stored] says, the bytes of [part], a `T?` of one number ([Type.folded]) of an opened layout: `none`,

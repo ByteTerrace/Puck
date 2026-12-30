@@ -675,8 +675,8 @@ positional fn report_of(
     buttons = all,
     left = left,
     right = right,
-    left_trigger = GamepadReports.pulled(gamepad.triggers[0], 0, xinput_trigger_most),
-    right_trigger = GamepadReports.pulled(gamepad.triggers[1], 0, xinput_trigger_most),
+    left_trigger = GamepadReports.pulled(value = gamepad.triggers[0], low = 0, high = xinput_trigger_most),
+    right_trigger = GamepadReports.pulled(value = gamepad.triggers[1], low = 0, high = xinput_trigger_most),
     power = power,
     charge = charge,
   )

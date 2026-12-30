@@ -55,10 +55,10 @@ example {
   arena.over(stack([u8; 256]))
   let short = stack(Shortage)
   over(&short, &arena, 2)
-  let first = room([u8; 16], &short.source) else { return false }
-  if let _ = room([u8; 32], &short.source, first) { return false }
-  if let _ = room([u8; 24], &short.source, first) { return false }
+  let first = alloc([u8; 16], &short.source) else { return false }
+  if let _ = resize([u8; 32], &short.source, first) { return false }
+  if let _ = resize([u8; 24], &short.source, first) { return false }
   first[0] = 7
-  let again = room([u8; 32], &short.source, first) else { return false }
+  let again = resize([u8; 32], &short.source, first) else { return false }
   again[0] == 7 and short.asked == 4
 }

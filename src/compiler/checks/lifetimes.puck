@@ -249,7 +249,7 @@ export struct Lifetimes {
   names: Lists.List(u32)  /// and of one to a member of a population the slot of that.
   all_refers: u32 = 0     // All of them, as a set.
   faults: Lists.List(Fault)
-  undo: &[u32] = []       /// Of each `room` what it moved, which is not so where it fails,
+  undo: &[u32] = []       /// Of each `alloc` or `resize` what it moved, which is not so where it fails,
   is_first: &[bool] = []  /// and whether it was the first that ended something.
   known: &[Nosmaller.Known] = []
   knows: u32 = 0
@@ -6338,7 +6338,7 @@ positional fn answered_by(l: &Lifetimes, types: &Types.Table, facts: &Summaries.
 // Where a source has no room, as [v] says, nothing moved.
 positional fn taken_back(l: &Lifetimes, v: u32) {
   let asked = whole_of(&l, v)
-  if l.body.maker(asked).op != .room { return }
+  if l.body.maker(asked).op != .alloc { return }
   let from = value_of(&l, asked).of
   let moved = l.undo[from] else empty
   l.now.dead = SetPools.without(&l.sets, l.now.dead, moved)
@@ -6506,7 +6506,7 @@ positional fn plain(
         if step.op == .place_at { typed(&l, from, shown_type(&types, made.type)) }
       }
     }
-    room { take_room(&l, &types, &facts, at, step) }
+    alloc { take_room(&l, &types, &facts, at, step) }
     call { calls(&l, &types, &m, others, at, step, nowhere, nowhere, &facts) }
     call_block { runs(&l, &types, &facts, at, step) }
     // The host and what lies at an address are given addresses and numbers, and no views: who takes an address answers
@@ -8492,7 +8492,7 @@ export positional fn walk(
   l.times = supply.zeros(values)
   l.shared = supply.zeros(values)
   l.spread = supply.zeros(values)
-  l.slots = room([State; (u64(deepest(&body)) + 1) * u64(states_each)], &from) else { return false }
+  l.slots = alloc([State; (u64(deepest(&body)) + 1) * u64(states_each)], &from) else { return false }
   l.slot_of = supply.zeros(steps)
   l.next_of = supply.zeros(steps)
   l.made_at = supply.zeros(steps)

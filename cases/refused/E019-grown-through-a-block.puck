@@ -13,7 +13,7 @@ fn add_if(list: &Lists.List(u32), wanted: fn() -> bool, from: &Memory.Source) ->
 
 fn kept_from_before(a: &Arenas.Arena) -> u32 {
   let buffer = stack(Buffers.Buffer)
-  buffer.over(room = stack([u8; 32]), next = &a.source)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
   let list = stack(Lists.List(u32))
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   let view = list.used()
@@ -23,7 +23,7 @@ fn kept_from_before(a: &Arenas.Arena) -> u32 {
 
 fn kept_by_the_block(a: &Arenas.Arena) -> u32 {
   let buffer = stack(Buffers.Buffer)
-  buffer.over(room = stack([u8; 32]), next = &a.source)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
   let list = stack(Lists.List(u32))
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   var kept: [u32] = []
@@ -45,7 +45,7 @@ fn grown_ahead(list: &Lists.List(u32), seen: fn(), from: &Memory.Source) {
 }
 fn read_behind_the_growth(a: &Arenas.Arena) -> u32 {
   let buffer = stack(Buffers.Buffer)
-  buffer.over(room = stack([u8; 32]), next = &a.source)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
   let list = stack(Lists.List(u32))
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   let view = list.used()
@@ -68,7 +68,7 @@ fn grown_between(list: &Lists.List(u32), seen: fn(), from: &Memory.Source) {
 }
 fn read_in_a_later_run(a: &Arenas.Arena) -> u32 {
   let buffer = stack(Buffers.Buffer)
-  buffer.over(room = stack([u8; 32]), next = &a.source)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
   let list = stack(Lists.List(u32))
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   let view = list.used()

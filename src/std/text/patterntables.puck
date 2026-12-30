@@ -232,12 +232,12 @@ export struct Notes {
 /// [next], of one pattern or table alone.
 ///
 /// The first call goes through the text from its end and marks where matches begin, and each call then reads forward
-/// from the first mark. The marks and the notes of runs that went further than their match lie in [Search.room]:
-/// `Patterns.room_for` and [room_for] say how many words that takes, and a search that is given so many does not fail
-/// for want of room. Nothing else may write into the room between two calls.
-export struct Search {
+/// from the first mark. The marks and the notes of runs that went further than their match lie in [Search.scratch]:
+/// `Patterns.scratch_for` and [room_for] say how many words that takes, and a search that is given so many does not
+/// fail for want of room. Nothing else may write into the scratch space between two calls.
+export struct Search without == {
   text: [u8]
-  room: &[u64] = []
+  scratch: &[u64] = []
   /// Matches from this place on are asked for. Set back behind where the marks begin, it has them made again.
   at: u64 = 0
   marked: u64? = none     // The place from which on the marks are made, once they are.
@@ -255,8 +255,8 @@ positional fn ends_of(s: &Search, branch: u32) -> u64 { return sat(starts_of(&s,
 // the room has fewer words than [room_of] says.
 positional fn lay_out(s: &Search, branches: u32, states: u32) -> bool {
   let need = room_of(length(s.text), branches, states)
-  if need > length(s.room) { return false }
-  let room = s.room
+  if need > length(s.scratch) { return false }
+  let room = s.scratch
   for i in 0..need bound greatest(u32) { if not put_word(room, i, 0u64) { return false } }
   s.words = words_of_places(length(s.text))
   s.notes = Notes(base = sat(sat(s.words * 2) * branches), per = note_words(length(s.text), states), states = states)
@@ -290,7 +290,7 @@ positional fn first_mark(s: &Search, branches: u32, from: u64) -> u64? {
   let first = from / bits(u64)
   for w in first..s.words bound greatest(u32) {
     var marks: u64 = 0
-    for b in 0..branches { marks = marks | (s.room[sat(starts_of(&s, b) + w)] else 0) }
+    for b in 0..branches { marks = marks | (s.scratch[sat(starts_of(&s, b) + w)] else 0) }
     if w == first { marks = marks & (greatest(u64) << (from % bits(u64))) }
     if marks != 0 { return ((w * bits(u64)) + tzcnt(marks)) }
   }
@@ -476,13 +476,13 @@ export positional fn whole_match(
 
 /// Returns the longest match of one of [branches] that begins at [at], or `absent` if none does, also where [at] is
 /// within a letter. It is `failed` if the machine cannot go on, or if a lookahead of more than one letter needs more
-/// words of [room] than it has, which takes a bit for each place of the text, `length(text) / 64 + 1` words.
+/// words of [scratch] than it has, which takes a bit for each place of the text, `length(text) / 64 + 1` words.
 /// `Patterns.longest` and [longest] call this.
 export positional fn longest_match(
   branches: [Branch],
   text: [u8],
   at: u64,
-  room: &[u64],
+  scratch: &[u64],
   step_on: fn(from: u64) -> Step,
   step_back: fn(to: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
@@ -507,11 +507,11 @@ export positional fn longest_match(
     var settled: u64? = none
     if branch.has_ahead and not branch.ahead_local {
       // Only a pass from the end of the text can tell where such a condition holds.
-      if words > length(room) { return .failed }
+      if words > length(scratch) { return .failed }
       var ahead = branch.ahead_back
       var place = length(text)
       while true bound greatest(u32) {
-        put_bit(room, 0, place, can_end(state = ahead))
+        put_bit(scratch, 0, place, can_end(state = ahead))
         if place <= at { break }
         let step = step_back(to = place)
         ahead = advance(state = ahead, letter = step.letter) else { return .failed }
@@ -519,7 +519,7 @@ export positional fn longest_match(
       }
       settled = 0
     }
-    let ran = run(b, branch, text, at, room, settled, Notes(), step_on, advance, can_end) else { return .failed }
+    let ran = run(b, branch, text, at, scratch, settled, Notes(), step_on, advance, can_end) else { return .failed }
     if let reached = ran.end { end = max(end else reached, reached) }
   }
   let found = end else { return .absent }
@@ -549,7 +549,7 @@ export positional fn next_match(
       let branch = branch_in(branches, b) else { return .failed }
       let starts = starts_of(&s, b)
       if branch.has_behind {
-        let done = pass_behind(branch, s.text, s.room, starts, step_on, advance, can_end)
+        let done = pass_behind(branch, s.text, s.scratch, starts, step_on, advance, can_end)
         if not done { return .failed }
       }
       let done = pass_back(
@@ -557,7 +557,7 @@ export positional fn next_match(
         branch,
         s.text,
         s.at,
-        s.room,
+        s.scratch,
         starts,
         ends_of(&s, b),
         step_back,
@@ -575,10 +575,12 @@ export positional fn next_match(
   }
   var end: u64? = none
   for b in 0..count {
-    if not bit(s.room, starts_of(&s, b), start) { continue }
+    if not bit(s.scratch, starts_of(&s, b), start) { continue }
     let branch = branch_in(branches, b) else { return .failed }
     let settled: u64? = if branch.has_ahead then ends_of(&s, b) else none
-    let ran = run(b, branch, s.text, start, s.room, settled, s.notes, step_on, advance, can_end) else { return .failed }
+    let ran = run(b, branch, s.text, start, s.scratch, settled, s.notes, step_on, advance, can_end) else {
+      return .failed
+    }
     if let reached = ran.end { end = max(end else reached, reached) }
   }
   // Each mark is the start of a match.
@@ -859,8 +861,8 @@ example {
   not fits(short, table)
   accepts(words = short, table = table, text = "aa") == none
   let room = stack([u64; 16])
-  longest(words = short, table = table, text = "aa", at = 0, room = room) == .failed
-  let s = stack(Search(text = "aa", room = room))
+  longest(words = short, table = table, text = "aa", at = 0, scratch = room) == .failed
+  let s = stack(Search(text = "aa", scratch = room))
   next(words = short, table = table, s = &s) == .failed
   s.at == 0 and s.marked == none
   next(words = kept.words, table = table, s = &s) == .found(Match(at = 0, end = 2))
@@ -1040,11 +1042,11 @@ export fn accepts(words: [u32], table: Table, text: [u8]) -> bool? {
 export fn room_for(table: Table, bytes: u64) -> u64 { return room_of(bytes, table.branches, table.states) }
 
 /// Returns the longest match that begins at the place [at], by the table that [words] are, or `absent` if none does,
-/// also where [at] is within a letter. [room] is needed only for a lookahead of more than one letter, and then
-/// `length(text) / 64 + 1` words are enough, which [room_for] says more than. It writes into [room], so give it not
-/// that of a [Search] that is under way. It is `failed` if the room is too small, or if [words] are not as many as
-/// [table] was checked for.
-export fn longest(words: [u32], table: Table, text: [u8], at: u64, room: &[u64]) -> Outcome {
+/// also where [at] is within a letter. [scratch] is needed only for a lookahead of more than one letter, and then
+/// `length(text) / 64 + 1` words are enough, which [room_for] says more than. It writes into [scratch], so give it not
+/// that of a [Search] that is under way. It is `failed` if the scratch space is too small, or if [words] are not as
+/// many as [table] was checked for.
+export fn longest(words: [u32], table: Table, text: [u8], at: u64, scratch: &[u64]) -> Outcome {
   if not fits(words, table) { return .failed }
   let made = stack([Branch; most_branches])
   for b in 0..table.branches { made[b] = branch_at(words, b) }
@@ -1055,7 +1057,7 @@ export fn longest(words: [u32], table: Table, text: [u8], at: u64, room: &[u64])
     made[0..table.branches],
     text,
     at,
-    room,
+    scratch,
     (place) { forward(starts, of_run, of_ascii, text, place) },
     (to) { backward(starts, of_run, of_ascii, text, to) },
     (state, letter) { step_of(words, table, state, letter) },

@@ -1232,7 +1232,12 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
     o.places[has] = wrap(u32(k)) else { return }
     has += 1
   }
-  Sorts.sort_by_key(keys = &o.keys[0..has], ids = &o.places[0..has], room = &o.spare, room_ids = &o.spare_places) else {
+  Sorts.sort_pairs(
+    keys = &o.keys[0..has],
+    ids = &o.places[0..has],
+    scratch = &o.spare,
+    scratch_ids = &o.spare_places,
+  ) else {
     return
   }
   // Where the rows end that were seen, how many of them nobody has, and where those that stay end now.

@@ -365,20 +365,6 @@ export positional fn place(c: &Writing.Writer, at: u32, type: u32, writes: bool)
   return Writing.Found(is = .place, type = type, value = at, writes = writes, written = sat(c.draft.writes + 1))
 }
 
-/// Tells `T049` if a value of [type] has no size that is known, as an optional value of an open type has none, and
-/// returns whether it has none. A place can be named, and no value is read of it.
-export positional fn is_packed(c: &Writing.Writer, type: u32, node: u32) -> bool {
-  if c.s.row(type).traits & (.packs | .in_place) != .packs { return false }
-  c.s.tell(
-    .T049,
-    node,
-    "This optional value depends on an open parameter\nhelp: Specify the type or number first.\nplaceholder: u32",
-    "",
-    "",
-  )
-  return true
-}
-
 /// What lies at the place [found]. What holds an array stays there.
 export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   if found.is == .made {
@@ -386,7 +372,6 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
     return c.broken()
   }
   if found.is != .place { return found }
-  if is_packed(&c, found.type, node) { return c.broken() }
   if found.written != 0 and found.written != sat(c.draft.writes + 1) and c.draft.maker(found.value).op != .table {
     // Whoever works out several parts one after the other reads each in its turn.
     c.s.stop(node, "A read moved past a possible write to the same location")
@@ -793,6 +778,11 @@ export positional fn stored(
     // A value that is itself of what may be none here is there, whatever it holds: a `T?` where a `T??` is due.
     if own.is == .value and from.form == .maybe and not goes_to(&c, own.type, is.of) {
       if goes_to(&c, from.of, is.of) { return retyped(&c, own.value, type) }
+      // Inside an `else`, unwrap one layer of a nested optional (`T??` -> `T?`).
+      if c.fails != nowhere and c.s.row(from.of).is.form == .maybe and (from.of == type or goes_to(&c, from.of, type)) {
+        let opened = asked(&c, own, node)
+        return if opened.type == type then opened.value else retyped(&c, opened.value, type)
+      }
       Operators.mismatch(&c, own, type, node)
       return nowhere
     }

@@ -57,7 +57,7 @@ export const empty_word: u32 = 1
 const words: u32 = 4
 
 /// Terms and states, in room that is taken once. Nothing here grows: what does not fit is said in [full].
-export struct Store {
+export struct Store without == {
   letters: u32 = 0      /// How many letters there are, from 1 to 256.
   terms: &[Term] = []
   count: u32 = 0
@@ -96,20 +96,20 @@ export positional fn open(
   while slots < sat(terms * 2) bound 28 { slots = sat(slots * 2) }
   // Unions and intersections have four parts for each term between them; one that does not fit sets [Store.full].
   let parts = sat(terms * 4)
-  let all = room([Term; terms], &from) else { return false }
-  let masks = room([u64; u64(terms) * words], &from) else { return false }
-  let part_room = room([u32; parts], &from) else { return false }
-  let buckets = room([u32; slots], &from) else { return false }
-  let given = room([u32; parts], &from) else { return false }
-  let gathered = room([u32; parts], &from) else { return false }
-  let spine = room([u32; terms], &from) else { return false }
-  let walk = room([u32; terms], &from) else { return false }
-  let next_part = room([u32; terms], &from) else { return false }
-  let made = room([u32; terms], &from) else { return false }
-  let stamp = room([u32; terms], &from) else { return false }
-  let mirrored = room([u32; terms], &from) else { return false }
-  let term_of = room([u32; states], &from) else { return false }
-  let next = room([u32; u64(states) * letters], &from) else { return false }
+  let all = alloc([Term; terms], &from) else { return false }
+  let masks = alloc([u64; u64(terms) * words], &from) else { return false }
+  let part_room = alloc([u32; parts], &from) else { return false }
+  let buckets = alloc([u32; slots], &from) else { return false }
+  let given = alloc([u32; parts], &from) else { return false }
+  let gathered = alloc([u32; parts], &from) else { return false }
+  let spine = alloc([u32; terms], &from) else { return false }
+  let walk = alloc([u32; terms], &from) else { return false }
+  let next_part = alloc([u32; terms], &from) else { return false }
+  let made = alloc([u32; terms], &from) else { return false }
+  let stamp = alloc([u32; terms], &from) else { return false }
+  let mirrored = alloc([u32; terms], &from) else { return false }
+  let term_of = alloc([u32; states], &from) else { return false }
+  let next = alloc([u32; u64(states) * letters], &from) else { return false }
   s.letters = letters
   s.terms = all
   s.count = 0

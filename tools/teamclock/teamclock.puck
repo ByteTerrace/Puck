@@ -73,7 +73,7 @@ fn busy(ns: u64) {
 positional fn say_times(times: &[u64], room: &[u64; most_rounds], rounds: u32 in 1..=most_rounds) {
   for way in 0..2 {
     let all = times[way * most_rounds..way * most_rounds + rounds] else { return }
-    Sorts.sort(items = all, room = room)
+    Sorts.sort(items = all, scratch = room)
     for at in stack([rounds / 2, rounds * 9 / 10]) {
       let tenths = (all[at] else 0) / 100
       Console.write("  ")

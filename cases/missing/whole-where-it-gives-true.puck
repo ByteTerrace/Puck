@@ -9,7 +9,7 @@ fn is_ready(m: &Machine, asked: u32) -> bool {
   if m.known == asked { return true }
   m.known = 0
   m.arena.reset(0)
-  m.lanes = room([u32; 4], &m.arena.source) else { return false }
+  m.lanes = alloc([u32; 4], &m.arena.source) else { return false }
   m.known = asked
   return true
 }

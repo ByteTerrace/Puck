@@ -658,7 +658,7 @@ workload usual(which: u32 in 0..length(sizes), at: u32, other: u32) {
 
 /// Returns whether the sets have the same members, treating missing words as zeros. For arrays of equal length, `==`
 /// returns the same result.
-export fn equal(a: [u64], b: [u64]) -> bool {
+export fn equals(a: [u64], b: [u64]) -> bool {
   let n = min(length(a), length(b))
   if not all(for i in 0..n { a[i] == b[i] }) { return false }
   if length(a) == length(b) { return true }
@@ -671,10 +671,10 @@ example {
   let b = stack([u64; 15])
   a[5] = 1
   b[5] = 1
-  equal(a = a, b = b) and equal(a = b, b = a)
+  equals(a = a, b = b) and equals(a = b, b = a)
   for i in 0..length(b) {
     b[i] = b[i] ^ 1
-    not equal(a = a, b = b) and not equal(a = b, b = a)
+    not equals(a = a, b = b) and not equals(a = b, b = a)
     b[i] = b[i] ^ 1
   }
 }
@@ -682,7 +682,7 @@ example {
 workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   let a = stack([u64; sizes[which]])
   fill_sample(to = a, seed = seed)
-  equal(a = a, b = a)
+  equals(a = a, b = a)
 }
 
 /// Returns whether the sets have at least one member in common.
@@ -807,9 +807,9 @@ example {
   more[0] == 2 and more[1] == 1
   // The word that `few` lacks counts as zero.
   intersect_with(of = more, other = few)
-  is_empty(of = more) and not equal(a = more, b = few)
+  is_empty(of = more) and not equals(a = more, b = few)
   union_with(to = more, other = few)
-  equal(a = more, b = few) and equal(a = few, b = more)
+  equals(a = more, b = few) and equals(a = few, b = more)
   difference_with(from = few, other = more)
   is_empty(of = few)
   // A longer set is refused, though its second word is zero.
@@ -1076,9 +1076,9 @@ property(numbers: [u64], others: [u64], number: u32 in 0..test_bits, sparse: boo
   intersection_count(a = a, b = b) == both
   intersects(a = a, b = b) == (both != 0)
   is_subset(a = a, of = b) == (both == total_a)
-  is_subset(a = a, of = a) and equal(a = a, b = a)
-  equal(a = a, b = b) == (both == total_a and both == total_b)
-  equal(a = a, b = one) and equal(a = one, b = a)
+  is_subset(a = a, of = a) and equals(a = a, b = a)
+  equals(a = a, b = b) == (both == total_a and both == total_b)
+  equals(a = a, b = one) and equals(a = one, b = a)
   let before = stack([u64; test_words])
   for way in 0..4u32 {
     for i in 0..test_words { before[i] = a[i] else 0 }

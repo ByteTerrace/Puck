@@ -5,9 +5,9 @@ import Arenas
 
 struct Desk { taken: [u32] n: u32 }
 
-fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
 fn lent(a: &Arenas.Arena, do: fn(v: [u32])) {
-  if let v = room([u32; 2], &a.source) { do(v = v) }
+  if let v = alloc([u32; 2], &a.source) { do(v = v) }
   a.reset(0)
 }
 fn behind_the_inner(a: &Arenas.Arena) -> u32 {
@@ -25,7 +25,7 @@ fn then_free(a: &Arenas.Arena, do: fn()) {
 }
 fn from_before(a: &Arenas.Arena) -> u32 {
   var sum: u32 = 0
-  let was = room([u32; 2], &a.source) else []
+  let was = alloc([u32; 2], &a.source) else []
   then_free(a = &a, do = () { sum = was[0] else 1 })
   return sum ^ (was[0] else 1)  // says E019
 }

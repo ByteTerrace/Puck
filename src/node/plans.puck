@@ -68,7 +68,6 @@ export struct Pattern { low: u64 = 0 high: u64 = 0 }
 positional fn split(number: u128) -> Pattern {
   return Pattern(low = wrap(u64(number)), high = wrap(u64(number >> bits(u64))))
 }
-positional fn joined(of: Pattern) -> u128 { return (u128(of.high) << bits(u64)) | of.low }
 /// Code image entry and its import binding slot list.
 export struct Code {
   image: [u8]
@@ -866,7 +865,7 @@ export fn dress(p: &Plan) -> Refusals.Why {
   let exports = p.exports
   for k in 0u32..offers_count {
     let name = offer_name(Offer(k) else .over)
-    let nth = first_position(for one in exports where Views.equal(a = one.key, b = name)) else {
+    let nth = first_position(for one in exports where Views.equals(a = one.key, b = name)) else {
       p.offers[k] = none
       continue
     }
@@ -963,7 +962,7 @@ export fn learn(shape: &Shape, layout: &Layouts.Layout) {
 fn blank(shape: &Shape, to: &[u8]) {
   Views.clear(of = to)
   let own = stack([u8; 16])
-  store(u128, own, joined(shape.unsaid))
+  store(u128, own, Integers.u128_of(high = shape.unsaid.high, low = shape.unsaid.low))
   Views.copy(to = to, from = own[0..min(length(to), size(u128))])
 }
 
@@ -984,7 +983,7 @@ export fn unanswer(p: &Plan, state: &[u8]) {
 // and all of its bytes are then zero.
 fn says_none(shape: &Shape, value: [u8]) -> bool {
   return if length(value) > size(u128) then Views.is_zero(of = value)
-      else Layouts.low_bits(value) == joined(shape.unsaid)
+      else Layouts.low_bits(value) == Integers.u128_of(high = shape.unsaid.high, low = shape.unsaid.low)
 }
 
 // The type of what `some` of the optional with a tag [part] holds, among those of [layout].
@@ -1034,7 +1033,7 @@ export fn byte_at(d: Declined, k: u32) -> u8 {
   if k < d.at { return 0 }
   let past = k - d.at
   if past >= d.size { return 0 }
-  return wrap(u8(joined(d.pattern) >> (8 * min(past, 15))))
+  return wrap(u8(Integers.u128_of(high = d.pattern.high, low = d.pattern.low) >> (8 * min(past, 15))))
 }
 
 // What an answer says of who goes over, of which the value is of the type [type] of [layout] and, where it has a tag,
@@ -1064,7 +1063,8 @@ fn leads_over(gives: &Gives, answer: [u8]) -> bool {
   let there = rest[0..gives.bytes] else { return false }
   let number = Layouts.low_bits(there)
   if gives.truth { return number == 1 }
-  return number != joined(gives.own) and number != joined(gives.under)
+  return number != Integers.u128_of(high = gives.own.high, low = gives.own.low)
+      and number != Integers.u128_of(high = gives.under.high, low = gives.under.low)
 }
 
 // Returns whether [answer], the bytes that the function of [one] has given, takes a player of [seat] along. Bytes that
@@ -1397,19 +1397,19 @@ export fn start(p: &Plan, t: u64) {
 /// Runs the function of answer [i] on [question], which [asker] asks as its question [number], and keeps the answer in
 /// that row of [state]. The player of the mark [brings] goes over if the answer takes them. Does nothing if nobody has
 /// the row, or if it has a decision for this number already. A script that runs takes no other question, which stays
-/// open and comes again. [room] holds a copy of the question at the alignment that compiled code reads it with.
-export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, question: [u8], room: &[u8], state: &[u8]) {
+/// open and comes again. [scratch] holds a copy of the question at the alignment that compiled code reads it with.
+export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, question: [u8], scratch: &[u8], state: &[u8]) {
   let one = &p.answers[i] else { return }
   let block = &p.blocks[one.block] else { return }
   if asker >= one.askers { return }
   let rest = state[one.row_at(asker)..] else { return }
   let row = rest[0..one.stride] else { return }
-  if length(row) < row_head or length(room) < length(question) { return }
+  if length(row) < row_head or length(scratch) < length(question) { return }
   if Views.is_zero(of = row[0..32]) or not one.is_new(row = row, number = number) { return }
   if one.running(state) != none { return }
   store(u64, row[decided_at..], number)
   if one.later { row[runs_at] = 1 else { return } }
-  Views.copy(to = room, from = question)
+  Views.copy(to = scratch, from = question)
   let place = row[one.answer_at..] else { return }
   // A script answers when it returns, and until then its row has `none`.
   if one.later {
@@ -1419,9 +1419,15 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
   let self = state[block.offset..] else { return }
   // A script also says whether it goes on. WebAssembly stops a call that asks for another result than the function gives.
   if one.later {
-    let _ = still(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
+    let _ = still(
+      at = one.call,
+      self = address(self),
+      question = address(scratch),
+      answer = address(place),
+      asker = asker,
+    )
   } else {
-    decide(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
+    decide(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker)
   }
   let seat = &p.seats[one.seat] else { return }
   if brings == 0 { return }

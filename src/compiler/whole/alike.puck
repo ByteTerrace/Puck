@@ -1,0 +1,474 @@
+/// Keeps the comparisons for `ask --alike` in the name cache. A change in a callee can change the result of a draw, so
+/// the key includes bodies as well as declarations, even in other files.
+module Alike
+import CacheDigests
+import CachedLines
+import Domains
+import Interpreter
+import Kinds
+import Lists
+import Making
+import NameBook
+import Pens
+import Pir
+import ResultCaches
+import Shell
+import Similar
+import Spans
+import Symbols
+import TwinFunctions
+import Verdicts
+import Views
+
+positional fn optional(p: &Pens.Pen, it: u64?) -> u64? {
+  if not p.flag(it != none) { return none }
+  return p.long(it else 0)
+}
+
+positional fn keys(p: &Pens.Pen, items: [TwinFunctions.Key]) -> [TwinFunctions.Key] {
+  return p.list(items = items, each = (it) {
+    TwinFunctions.Key(digest = p.long(it.digest), order = p.list(items = it.order, each = (n) { p.word(n) }))
+  })
+}
+
+positional fn span(p: &Pens.Pen, it: Spans.Span) -> Spans.Span {
+  return Spans.Span(at = p.word(it.at), count = p.word(it.count))
+}
+
+// The circuit accepts only single lanes. Keep the operation and overflow mode and all operands in order.
+positional fn scalar(p: &Pens.Pen, it: Pir.Type) -> Pir.Type {
+  let kind = Kinds.Kind(p.byte(u8(it.kind))) else { p.short = true return Pir.Type() }
+  return Pir.Type(kind = kind, lanes = 1)
+}
+
+positional fn instruction(p: &Pens.Pen, s: Pir.Step) -> Pir.Step {
+  let op = Pir.Op(p.byte(u8(s.op))) else { p.short = true return Pir.Step() }
+  let mode = Pir.Mode(p.byte(u8(s.mode))) else { p.short = true return Pir.Step() }
+  return Pir.Step(
+    op = op,
+    mode = mode,
+    results = span(&p, s.results),
+    operands = span(&p, s.operands),
+    extra = span(&p, s.extra),
+    number = wrap(i64(p.long(wrap(u64(s.number))))),
+  )
+}
+
+positional fn formula(p: &Pens.Pen, it: TwinFunctions.Formula) -> TwinFunctions.Formula {
+  if not p.flag(length(it.params) > 0) { return TwinFunctions.Formula() }
+  return TwinFunctions.Formula(
+    params = p.list(items = it.params, each = (t) { scalar(&p, t) }),
+    steps = p.list(items = it.steps, each = (s) { instruction(&p, s) }),
+    values = p.list(items = it.values, each = (v) { Pir.Value(type = scalar(&p, v.type)) }),
+    operands = p.list(items = it.operands, each = (n) { p.word(n) }),
+    numbers = p.list(items = it.numbers, each = (n) {
+      let low = p.long(wrap(u64(n)))
+      u128(low) | (u128(p.long(u64(n >> 64))) << 64)
+    }),
+  )
+}
+
+positional fn behavior(p: &Pens.Pen, b: TwinFunctions.Behavior) -> TwinFunctions.Behavior {
+  return TwinFunctions.Behavior(
+    size = p.word(b.size),
+    effects = p.flag(b.effects),
+    limited = p.flag(b.limited),
+    supported = p.flag(b.supported),
+    stopped = p.word(b.stopped),
+    trials = p.word(b.trials),
+    steps = keys(&p, b.steps),
+    draws = keys(&p, b.draws),
+    updates = p.list(items = b.updates, each = (u) {
+      TwinFunctions.Update(digest = p.long(u.digest), size = 0, step = 0, slot = 0)
+    }),
+    code = formula(&p, b.code),
+  )
+}
+
+positional fn entry(p: &Pens.Pen, it: Similar.Function) -> Similar.Function {
+  return Similar.Function(
+    path = p.long_text(it.path),
+    node = p.word(it.node),
+    name = p.long_text(it.name),
+    library = p.flag(it.library),
+    words = p.list(items = it.words, each = (n) { p.long(n) }),
+    title = p.word(it.title),
+    params = p.list(items = it.params, each = (n) { p.long(n) }),
+    inputs = p.long(it.inputs),
+    independent = p.flag(it.independent),
+    result = optional(&p, it.result),
+    body = optional(&p, it.body),
+  )
+}
+
+positional fn functions(p: &Pens.Pen, items: [Similar.Function]) -> [Similar.Function] {
+  return p.list(items = items, each = (it) {
+    entry(&p, it)
+  })
+}
+
+// Only the files that supply a root or a dependency can affect the selected versions. Keep resolution order.
+positional fn key(m: &Shell.Shell, b: &NameBook.Book, files: [u32], marks: [bool], names: [[u8]]) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.string("alike roots")
+  let _ = p.digest(b.front)
+  let _ = p.list(items = names, each = (name) { p.long_text(name) })
+  for at in files {
+    if not (marks[at] else false) { continue }
+    let source = b.now.table.sources.get(at) else { return "" }
+    let number = b.numbers.get(at) else { return "" }
+    let part = Verdicts.part(&m, &b.facts, number, false)
+    if part == "" { return "" }
+    let _ = p.long_text(source.path)
+    let _ = p.digest(part)
+  }
+  return if p.is_whole() then CacheDigests.digest(&m.room, p.text.used()) else ""
+}
+
+// The first sentence affects ranking even when no code changes.
+positional fn describe(m: &Shell.Shell, b: &NameBook.Book, at: u32, rows: &Lists.List(Similar.Function)) -> bool {
+  let t = &b.now.table
+  let source = t.sources.get(at) else { return false }
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.string("alike source")
+  let _ = p.digest(b.front)
+  let _ = p.long_text(source.path)
+  let _ = p.flag(source.standard)
+  let _ = p.digest(CacheDigests.digest(&m.room, source.text))
+  if not p.is_whole() { return false }
+  let stamp = CacheDigests.digest(&m.room, p.text.used())
+  let had: [u32]? = b.store.find(stamp)
+  if let cached = had {
+    if not m.verifies_cache {
+      p.read(Verdicts.bytes_of(&m.room, cached), &m.room.from)
+      let found = functions(&p, [])
+      if not p.is_whole() or p.bytes.rest != "" { return false }
+      m.room.push_all(&rows, found)
+      return true
+    }
+  }
+  let first = rows.count
+  let file = &t.tree(at)[0]
+  if length(file.mistakes) != 0 {
+    Shell.warn(m.room.joined(["puckc: cannot compare functions in `", source.path, "` because parsing failed\n"]))
+    return false
+  }
+  Similar.describe(&m.room, &file.tree, source.path, source.standard, &rows)
+  p.write(&m.room.from)
+  let _ = functions(&p, rows.used()[first..] else [])
+  return p.is_whole() and save_bytes(&m, &b.store, stamp, had != none, had else [], p.text.used())
+}
+
+// The check cache follows calls and tables. Instruction fingerprints also read the spellings of symbols,
+// which a proof can ignore. Without a complete key keep the behavior in the record for this group alone.
+positional fn body_key(h: &Making.Making, keys: &CachedLines.Keys, row: u32) -> [u8] {
+  let f = h.steps.functions.get(row) else { return "" }
+  let inputs = stack(Domains.Inputs)
+  let code = keys.key_of(&h.steps, f.name, &inputs)
+  if code == "" { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&h.room.from)
+  let _ = p.string("alike body")
+  let _ = p.digest(code)
+  for s in (f.steps.view(h.steps.steps.used()) else []) {
+    if s.symbol != 0 { let _ = p.long_text(Pir.text(of = &h.steps, symbol = s.symbol)) }
+  }
+  return if p.is_whole() then CacheDigests.digest(&h.room, p.text.used()) else ""
+}
+
+positional fn read_behavior(m: &Shell.Shell, words: [u32]) -> TwinFunctions.Behavior? {
+  let p = stack(Pens.Pen)
+  p.read(Verdicts.bytes_of(&m.room, words), &m.room.from)
+  let one = behavior(&p, TwinFunctions.Behavior())
+  if not p.is_whole() or p.bytes.rest != "" { return none }
+  return one
+}
+
+// One file's selected functions occupy consecutive slots in the batch of cache misses.
+struct Group { slots: Spans.Span stamp: [u8] }
+
+struct Selection {
+  groups: Lists.List(Group)
+  indices: Lists.List(u32)
+  sources: Lists.List(u32)
+  names: Lists.List([u8])
+  marks: &[bool]
+  asked: &[bool]
+}
+
+positional fn save_groups(
+  m: &Shell.Shell,
+  store: &ResultCaches.Cache,
+  selected: &Selection,
+  stamps: [[u8]],
+  all: [Similar.Function],
+) -> bool {
+  for group in selected.groups.used() {
+    let p = stack(Pens.Pen)
+    p.write(&m.room.from)
+    for k in group.slots.at..group.slots.end() {
+      let stamp = stamps[k] else { return false }
+      if p.flag(stamp != "") {
+        let _ = p.digest(stamp)
+      } else {
+        let index = selected.indices.get(k) else { return false }
+        let item = all[index] else { return false }
+        let _ = behavior(&p, item.behavior)
+      }
+    }
+    let had: [u32]? = store.find(group.stamp)
+    if not p.is_whole() or not save_bytes(&m, &store, group.stamp, had != none, had else [], p.text.used()) {
+      return false
+    }
+  }
+  return true
+}
+
+positional fn lower_selected(
+  m: &Shell.Shell,
+  now: &NameBook.Edition,
+  h: &Making.Making,
+  number: u32,
+  selected: &Selection,
+  r: &Interpreter.Run,
+  lowered: &Lists.List(TwinFunctions.Named),
+) -> bool {
+  for name in selected.names.used() {
+    let _ = h.selected.intern(name, &h.room.from) else { return false }
+  }
+  if h.selected.count() != selected.indices.count { return false }
+  let units = stack(Lists.List(u32))
+  NameBook.add_all(&m, &now, number, selected.marks, selected.asked, &h.program, &units)
+  m.lap("parsing dependencies")
+  if not TwinFunctions.prepare(&m, &h, &r, &lowered) or h.program.wrong != 0 {
+    Shell.warn(h.program.messages.used())
+    return false
+  }
+  m.lap("reading and lowering selected functions")
+  return true
+}
+
+// Returns whether the comparison came from the cache, or none if the record or measurement is incomplete.
+positional fn compare_body(
+  m: &Shell.Shell,
+  store: &ResultCaches.Cache,
+  h: &Making.Making,
+  r: &Interpreter.Run,
+  row: u32,
+  stamp: [u8],
+  item: &Similar.Function,
+) -> bool? {
+  let had: [u32]? = store.find(stamp)
+  if let cached = had {
+    if not m.verifies_cache {
+      item.behavior = read_behavior(&m, cached) else { return none }
+      return true
+    }
+  }
+  item.behavior = TwinFunctions.measure(&m, &h, &r, row) else { return none }
+  if stamp == "" { return false }
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = behavior(&p, item.behavior)
+  if not p.is_whole() or not save_bytes(&m, &store, stamp, had != none, had else [], p.text.used()) { return none }
+  return false
+}
+
+positional fn measure_bodies(
+  m: &Shell.Shell,
+  b: &NameBook.Book,
+  h: &Making.Making,
+  r: &Interpreter.Run,
+  lowered: [TwinFunctions.Named],
+  selected: &Selection,
+  all: &[Similar.Function],
+) -> bool {
+  let keys = stack(CachedLines.Keys)
+  keys.begin(&h.steps, b.front, &h.room)
+  let stamps: &[[u8]] = h.room.zeros(selected.indices.count)
+  var reused: u32 = 0
+  for one in lowered {
+    let id = h.selected.find(one.name) else { return false }
+    let slot = id.number - 1 else { return false }
+    let index = selected.indices.get(slot) else { return false }
+    let item = &all[index] else { return false }
+    let stamp = body_key(&h, &keys, one.row)
+    stamps[slot] = stamp else { return false }
+    let cached = compare_body(&m, &b.store, &h, &r, one.row, stamp, &item) else { return false }
+    if cached { reused += 1 }
+  }
+  m.lap("fingerprinting and sampling")
+  if m.reports_cache {
+    Shell.warn(m.room.joined([
+      "cache: reused ",
+      m.room.decimal(reused),
+      " of ",
+      m.room.decimal(length(lowered)),
+      " lowered functions\n"
+    ]))
+  }
+  if keys.steps.room.short or h.room.short or m.room.short { return false }
+  return save_groups(&m, &b.store, &selected, stamps, all)
+}
+
+// A function record can age out before the list of keys. Rebuild the group in that case.
+positional fn decode(
+  m: &Shell.Shell,
+  store: &ResultCaches.Cache,
+  bytes: [u8],
+  indices: [u32],
+  all: &[Similar.Function],
+) -> bool {
+  let p = stack(Pens.Pen)
+  p.read(bytes, &m.room.from)
+  for index in indices {
+    let item = &all[index] else { return false }
+    if p.flag(false) {
+      let cached = store.find(p.digest("")) else { return false }
+      item.behavior = read_behavior(&m, cached) else { return false }
+    } else {
+      item.behavior = behavior(&p, TwinFunctions.Behavior())
+    }
+  }
+  return p.is_whole() and p.bytes.rest == ""
+}
+
+positional fn save_bytes(
+  m: &Shell.Shell,
+  store: &ResultCaches.Cache,
+  stamp: [u8],
+  has_had: bool,
+  had: [u32],
+  bytes: [u8],
+) -> bool {
+  if has_had {
+    if Verdicts.bytes_of(&m.room, had) != bytes {
+      m.cache_differs(store.injects_fault and store.has_injected)
+      store.drop(stamp)
+    }
+  }
+  let stored = Verdicts.words_of(&m.room, bytes)
+  if m.room.short { return false }
+  store.put(stamp, stored)
+  return not m.lacks()
+}
+
+// Compare a shared source in its first program only. Imports of later programs may still need its code.
+positional fn select_files(
+  m: &Shell.Shell,
+  b: &NameBook.Book,
+  number: u32,
+  files: [u32],
+  seen: &[bool],
+  spans: [Spans.Span],
+  all: &[Similar.Function],
+  query: u32,
+  selected: &Selection,
+) -> bool {
+  let item = all[query] else { return false }
+  let own = stack(item)
+  for at in files {
+    if at >= length(seen) { return false }
+    if seen[at] { continue }
+    seen[at] = true
+    let span = spans[at] else { return false }
+    let first = selected.indices.count
+    var independent = true
+    for index in span.at..span.end() {
+      let row = all[index] else { return false }
+      let f = stack(row)
+      if not Similar.comparable(&own, &f) { continue }
+      independent = independent and f.independent
+      m.room.push(&selected.indices, index)
+      m.room.push(&selected.names, f.name)
+    }
+    if first == selected.indices.count { continue }
+    let slots = Spans.between(at = first, end = selected.indices.count)
+    let names = slots.view(selected.names.used()) else { return false }
+    let indices = slots.view(selected.indices.used()) else { return false }
+    Views.fill(to = selected.marks, value = false)
+    if independent {
+      selected.marks[at] = true else { return false }
+    } else {
+      NameBook.mark_needed(&b.now, number, stack([at]), selected.marks)
+    }
+    let stamp = key(&m, &b, files, selected.marks, names)
+    if stamp == "" { return false }
+    if not m.verifies_cache {
+      if let cached = b.store.find(stamp) {
+        if decode(&m, &b.store, Verdicts.bytes_of(&m.room, cached), indices, all) {
+          selected.indices.truncate(first)
+          selected.names.truncate(first)
+          continue
+        }
+        b.store.drop(stamp)
+      }
+    }
+    selected.asked[at] = true else { return false }
+    m.room.push(&selected.sources, at)
+    m.room.push(&selected.groups, Group(slots = slots, stamp = stamp))
+  }
+  return not m.room.short
+}
+
+positional fn compare_program(
+  m: &Shell.Shell,
+  b: &NameBook.Book,
+  number: u32,
+  selected: &Selection,
+  all: &[Similar.Function],
+) -> bool {
+  Views.fill(to = selected.marks, value = false)
+  NameBook.mark_needed(&b.now, number, selected.sources.used(), selected.marks)
+  m.lap("selecting functions and looking up comparisons")
+  let h = stack(Making.Making)
+  if not h.open(&m.system) { return false }
+  let lowered = stack(Lists.List(TwinFunctions.Named))
+  let r = stack(Interpreter.Run)
+  let ok = lower_selected(&m, &b.now, &h, number, &selected, &r, &lowered)
+      and measure_bodies(&m, &b, &h, &r, lowered.used(), &selected, all)
+  // The name book still needs the trees for the signatures of the matches.
+  NameBook.detach(&h.program)
+  h.close()
+  return ok and not m.lacks() and not b.now.table.room.short
+}
+
+/// Appends the source evidence for each file. Returns its row ranges or none on failure.
+export positional fn gather(m: &Shell.Shell, b: &NameBook.Book, all: &Lists.List(Similar.Function)) -> [Spans.Span]? {
+  let n = b.now.table.sources.count
+  b.store.injects_fault = m.plants()
+  let spans: &[Spans.Span] = m.room.zeros(n)
+  for at in 0..n {
+    let start = all.count
+    if not describe(&m, &b, at, &all) { return none }
+    spans[at] = Spans.between(at = start, end = all.count) else { return none }
+  }
+  if m.lacks() or b.now.table.room.short { return none }
+  m.lap("reading words, types and body tokens")
+  return spans
+}
+
+/// Adds behavior for the query and functions with comparable inputs and results. Returns false if a program fails.
+export positional fn compare(
+  m: &Shell.Shell,
+  b: &NameBook.Book,
+  spans: [Spans.Span],
+  rows: &[Similar.Function],
+  query: u32,
+) -> bool {
+  let n = b.now.table.sources.count
+  let seen: &[bool] = m.room.zeros(n)
+  for k in 0..b.now.table.programs.count {
+    let files = (b.now.table.programs.get(k) else Symbols.Program()).files
+    let selected = stack(Selection)
+    selected.marks = m.room.zeros(n)
+    selected.asked = m.room.zeros(n)
+    if not select_files(&m, &b, k, files, seen, spans, rows, query, &selected) { return false }
+    if selected.indices.count == 0 { continue }
+    if not compare_program(&m, &b, k, &selected, rows) { return false }
+  }
+  m.lap("finishing comparisons")
+  return not m.lacks() and not b.now.table.room.short
+}

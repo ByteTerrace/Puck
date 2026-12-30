@@ -4,8 +4,8 @@ import Arenas
 
 struct Desk { a: Arenas.Arena text: [u8] other: [u8] row: [[u8]; 3] }
 
-positional fn put(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
-positional fn put_at(d: &Desk, at: u32 in 0..3) { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+positional fn put(d: &Desk) { d.text = alloc([u8; 4], &d.a.source) else { return } }
+positional fn put_at(d: &Desk, at: u32 in 0..3) { d.row[at] = alloc([u8; 4], &d.a.source) else { return } }
 positional fn copy(d: &Desk) { d.other = d.text }
 positional fn pick(d: &Desk, i: u32 in 0..3) { d.row[1] = d.row[i] }
 

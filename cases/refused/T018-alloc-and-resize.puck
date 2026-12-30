@@ -1,0 +1,11 @@
+module Main
+import Memory
+fn f(from: &Memory.Source, had: &[u8]) -> u64 {
+  // says T018 "needs 2 arguments"
+  let all = alloc([u8; 4], &from, had) else { return 0 }
+  // says T018 "needs 3 arguments"
+  let more = resize([u8; 4], &from) else { return 0 }
+  // says T032 "`alloc` may run out of memory"
+  let bare = alloc([u8; 4], &from)
+  return length(all) + length(more) + length(bare)
+}

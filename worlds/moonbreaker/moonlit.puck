@@ -3,6 +3,8 @@
 module Moonlit
 import Lattices
 import Perlin
+import Cels
+import Vectors
 
 input game: Moonbreaker
 
@@ -13,10 +15,6 @@ const ember: float32x3 = (1.0, 0.36, 0.07)
 const gold: float32x3 = (1.0, 0.68, 0.24)
 const ice: float32x3 = (0.42, 0.62, 1.0)
 const pieces = 72
-
-fn mixed(a: float32x3, b: float32x3, share: float32) -> float32x3 { return a + (b - a) * clamp(share, 0, 1) }
-
-fn size_of(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
 
 fn rough(at: float32x2) -> float32 {
   let cell: i32x2 = (sat(floor(at.x)), sat(floor(at.y)))
@@ -38,7 +36,7 @@ fn on_screen(p: float32x2, size: float32x2, jolt: float32x2) -> float32x4 {
 fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
   let d = b - a
   let t = clamp(sum((p - a) * d) / (sum(d * d) + 0.0001), 0, 1)
-  return size_of(p = p - a - d * t) - r
+  return Vectors.magnitude(v = p - a - d * t) - r
 }
 
 // The hills before and behind: the near ones are black.
@@ -57,18 +55,18 @@ fn piece(k: i32) -> float32x2 {
 }
 
 fn moonstone(q: float32x2, look: float32x2, open: float32, sore: float32) -> float32x3 {
-  let r = size_of(p = q)
+  let r = Vectors.magnitude(v = q)
   let seas = smoothstep(-0.05, 0.35, rough(at = q * 2.1 + (3.3, 0)) + rough(at = q * 5.3) * 0.4)
-  var ink = mixed(a = (0.95, 0.97, 1.05), b = (0.45, 0.52, 0.72), share = seas * 0.8) * (1.05 - r * r * 0.45)
+  var ink = Cels.mix((0.95, 0.97, 1.05), (0.45, 0.52, 0.72), seas * 0.8) * (1.05 - r * r * 0.45)
   if open > 0 {
     // The lid goes up from the middle.
     let lid = abs(q.y) - 0.62 * open * (1 - q.x * q.x * 1.25)
     if lid < 0 {
       let e = q - look * 0.3
-      let i = size_of(p = e)
+      let i = Vectors.magnitude(v = e)
       let spokes = 0.65 + 0.5 * rough(at = (i * 3, atan_like(p = e) * 9))
       ink = if i < 0.13 then (0.01, 0, 0.02)
-          else if i < 0.42 then mixed(a = (2.4, 0.5, 0.1), b = (0.75, 0.02, 0.12), share = (i - 0.13) * 3.6) * spokes
+          else if i < 0.42 then Cels.mix((2.4, 0.5, 0.1), (0.75, 0.02, 0.12), (i - 0.13) * 3.6) * spokes
           else (1.1, 0.85, 0.75) * (1.1 - i * 0.5)
       ink = ink * smoothstep(0, 0.1, -lid)
     } else {
@@ -95,7 +93,7 @@ pass reach: compute(rays) {
       let q = shown(game.moths[i].p) - lamp
       let along = sum(q * d)
       if along < 0.5 or along > far { continue }
-      let beside = abs(q.x * d.y - q.y * d.x)
+      let beside = abs(Vectors.cross(a = q, b = d))
       if beside < 0.17 { far = along }
     }
     return far
@@ -103,7 +101,7 @@ pass reach: compute(rays) {
 }
 
 fn colour_of(heat: float32) -> float32x3 {
-  return mixed(a = ember, b = (1.0, 0.5, 0.13), share = heat) * (1.0 + heat * 0.55)
+  return Cels.mix(ember, (1.0, 0.5, 0.13), heat) * (1.0 + heat * 0.55)
 }
 
 pass air: graphics(screen, clear = (0, 0, 0, 1)) {
@@ -119,7 +117,7 @@ pass air: graphics(screen, clear = (0, 0, 0, 1)) {
     let since = clock - float32(latest(game.broken) % 100000)
     // The sky
     let high = clamp(p.y / 18, 0, 1)
-    var ink = mixed(a = (0.05, 0.014, 0.085), b = (0.003, 0.005, 0.028), share = high * 1.25)
+    var ink = Cels.mix((0.05, 0.014, 0.085), (0.003, 0.005, 0.028), high * 1.25)
     let cell: i32x2 = (sat(floor(p.x * 2.2)), sat(floor(p.y * 2.2)))
     let h = float32(Lattices.hash2(seed = 3, x = cell.x, y = cell.y) % 1024) / 1023
     if h > 0.86 {
@@ -129,14 +127,14 @@ pass air: graphics(screen, clear = (0, 0, 0, 1)) {
     }
     // The moon, whole
     let m = (p - moon) / float32(Moonbreaker.moon_size)
-    let mr = size_of(p = m)
+    let mr = Vectors.magnitude(v = m)
     let open = clamp((float32(shown(game.round)) - float32(Moonbreaker.opens)) / 40, 0, 1)
     if not is_broken {
       let hostile = open * 0.9
-      ink = ink + mixed(a = ice * 0.16, b = (0.42, 0.012, 0.05), share = hostile) / (0.5 + mr * mr * 1.3)
+      ink = ink + Cels.mix(ice * 0.16, (0.42, 0.012, 0.05), hostile) / (0.5 + mr * mr * 1.3)
       if mr < 1 {
         let to = lamp - moon
-        let look = to / max(size_of(p = to), 0.1)
+        let look = to / max(Vectors.magnitude(v = to), 0.1)
         ink = moonstone(q = m, look = look, open = open, sore = max(float32(shown(game.sore)) / 34 - 0.4, 0))
         // The cracks run along the borders of the pieces that it will break into.
         let hurt = float32(latest(game.hurt)) / float32(Moonbreaker.strong)
@@ -144,7 +142,7 @@ pass air: graphics(screen, clear = (0, 0, 0, 1)) {
           var a: float32 = 9
           var b: float32 = 9
           for k in 0..pieces {
-            let e = size_of(p = m - piece(k = k))
+            let e = Vectors.magnitude(v = m - piece(k = k))
             if e < a {
               b = a
               a = e
@@ -153,7 +151,7 @@ pass air: graphics(screen, clear = (0, 0, 0, 1)) {
             }
           }
           let wide = (b - a) * 9 + max(0.0, 1.15 - hurt * 1.3 + rough(at = m * 1.7) * 1.4)
-          ink = mixed(a = colour_of(heat = 1) * 1.7, b = ink, share = wide)
+          ink = Cels.mix(colour_of(heat = 1) * 1.7, ink, wide)
         }
         ink = ink * smoothstep(0, 0.03, 1 - mr)
       }
@@ -164,13 +162,12 @@ pass air: graphics(screen, clear = (0, 0, 0, 1)) {
       let edge = hill(x = p.x, k = k) - p.y
       if edge > 0 {
         let lit = exp(-edge * 5) * 1.1 / (1 + sum((p - lamp) * (p - lamp)) * 0.05)
-        ink = mixed(a = (0.012, 0.008, 0.03), b = (0.04, 0.014, 0.075), share = k * 0.36)
-            + colour_of(heat = heat) * lit * 0.5
+        ink = Cels.mix((0.012, 0.008, 0.03), (0.04, 0.014, 0.075), k * 0.36) + colour_of(heat = heat) * lit * 0.5
       }
     }
     // The light in the air
     let q = p - lamp
-    let r = size_of(p = q)
+    let r = Vectors.magnitude(v = q)
     let a = fract(atan_turns(p = q) + 1)
     var open_way: float32 = 0
     for j in 0..7 {
@@ -247,10 +244,10 @@ pass rubble: graphics(screen, blend = over) {
   }
   fragment(q: float32x2, n: u32) -> color0 {
     if sum(q * q) > 1 { discard }
-    let own = size_of(p = q - piece(k = i32(n % 72)))
+    let own = Vectors.magnitude(v = q - piece(k = i32(n % 72)))
     var other: float32 = 9
     for k in 0..pieces {
-      if u32(k) != n { other = min(other, size_of(p = q - piece(k = k))) }
+      if u32(k) != n { other = min(other, Vectors.magnitude(v = q - piece(k = k))) }
     }
     if other < own { discard }
     let hot = clamp(1 - (other - own) * 7, 0, 1)
@@ -268,7 +265,7 @@ pass moths: graphics(screen, blend = over) {
     if kind == 0 { return ((2, 2, 0, 1), (0, 0), 0, (0, 0, 0)) }
     let at = shown(game.moths[m].p)
     let v = shown(game.moths[m].v)
-    let fast = max(size_of(p = v), 0.01)
+    let fast = max(Vectors.magnitude(v = v), 0.01)
     let up: float32x2 = v / fast
     let size = 0.24 + 0.26 * float32(kind / 64 % 32) / 32
     let p = square[i]
@@ -290,12 +287,12 @@ pass moths: graphics(screen, blend = over) {
   }
   fragment(p: float32x2, wing: float32, lit: float32x3) -> color0 {
     let x = abs(p.x) / wing
-    let fore = size_of(p = ((x - 0.5) / 0.5, (p.y - 0.22 - x * 0.25) / 0.4))
-    let hind = size_of(p = ((x - 0.36) / 0.34, (p.y + 0.36) / 0.36))
-    let body = size_of(p = (p.x / 0.1, p.y / 0.55))
+    let fore = Vectors.magnitude(v = ((x - 0.5) / 0.5, (p.y - 0.22 - x * 0.25) / 0.4))
+    let hind = Vectors.magnitude(v = ((x - 0.36) / 0.34, (p.y + 0.36) / 0.36))
+    let body = Vectors.magnitude(v = (p.x / 0.1, p.y / 0.55))
     let r = min(min(fore, hind), body)
     if r > 1 { discard }
-    let spot = smoothstep(0.3, 0.2, size_of(p = (x - 0.6, p.y - 0.36)))
+    let spot = smoothstep(0.3, 0.2, Vectors.magnitude(v = (x - 0.6, p.y - 0.36)))
     let ink = if body < 1 then lit * 0.12 else lit * (0.16 + 0.95 * r * r * r) + lit * spot * 0.5
     (ink, 1)
   }
@@ -344,31 +341,31 @@ pass she: graphics(screen, blend = over) {
     }
     // The chain
     let c = lamp - her
-    let long = max(size_of(p = c), 0.01)
+    let long = max(Vectors.magnitude(v = c), 0.01)
     let n = c / long
     let e = p - her
     let along = sum(e * n)
-    let beside = abs(e.x * n.y - e.y * n.x)
+    let beside = abs(Vectors.cross(a = e, b = n))
     if along > 0.5 and along < long - 0.7 {
       let link = fract(along * 1.9)
-      let ring = abs(size_of(p = ((link - 0.5) * 1.05 / 1.9, beside)) - 0.2) - 0.06
+      let ring = abs(Vectors.magnitude(v = ((link - 0.5) * 1.05 / 1.9, beside)) - 0.2) - 0.06
       d = min(d, ring)
     }
     let q = p - lamp
     let turned: float32x2 = (q.x * -n.y + q.y * n.x, -(q.x * n.x + q.y * n.y))
     let heat = shown(game.heat)
     // The lantern: hoops of iron with fire in them, that hangs along its chain.
-    let body = size_of(p = (turned.x * (1.12 + turned.y * 0.16), turned.y * 0.82)) - 0.86 - heat * 0.12
+    let body = Vectors.magnitude(v = (turned.x * (1.12 + turned.y * 0.16), turned.y * 0.82)) - 0.86 - heat * 0.12
     if body < 0.03 {
       let hoop = fract(turned.y * 1.9 + turned.x * turned.x * 0.35 + 0.3) < 0.2 or body > -0.09
       if hoop { return ((0.03, 0.004, 0.012), 1) }
       let core = exp(-sum(turned * turned) * 1.6)
       return (soft(ink = colour_of(heat = heat) * (1.15 + core * 0.8) + float32x3(core * 0.45)), 1)
     }
-    let by = size_of(p = q)
+    let by = Vectors.magnitude(v = q)
     let cover = clamp(0.5 - d / (scale * 2), 0, 1)
     if cover <= 0 { discard }
-    let eye = size_of(p = p - head - (face * 0.25, 0.12)) < 0.13
+    let eye = Vectors.magnitude(v = p - head - (face * 0.25, 0.12)) < 0.13
     // Her edge has the light on the side that it is on.
     let rim = smoothstep(-0.12, 0, d) / (1 + by * by * 0.07)
     let ink = if eye then (0.5, 1.6, 1.5) else (0.002, 0.002, 0.007) + colour_of(heat = heat) * rim * 0.9
@@ -384,7 +381,7 @@ pass wake: graphics(screen, blend = add) {
     let a = shown(game.trace[k])
     let b = shown(game.trace[k + 1])
     let d = a - b
-    let long = max(size_of(p = d), 0.001)
+    let long = max(Vectors.magnitude(v = d), 0.001)
     if long < 0.12 { return ((2, 2, 0, 1), 0, 0) }
     let across = (-d.y, d.x) / long
     let at = square[i]
@@ -427,13 +424,12 @@ pass sparks: graphics(screen, blend = add) {
     let place = latest(game.burst[b].p)
     let p = (float32(place.x), float32(place.y)) + v * slow - (0, 3.5) * age * age
     let now = v * exp(-age * 3.2) - (0, 7) * age
-    let fast = max(size_of(p = now), 0.01)
+    let fast = max(Vectors.magnitude(v = now), 0.01)
     let ahead = now / fast
     let left = 1 - age / lasts
     let q = square[i]
     let size: float32x2 = (0.07 + fast * 0.022, 0.055) * (0.4 + 0.6 * left) * (if kind == 1 then float32(1.7) else 1)
-    let hot = if kind == 1 then ice * 1.5 + float32x3(0.4)
-        else mixed(a = ember, b = (1, 0.95, 0.75), share = left * left)
+    let hot = if kind == 1 then ice * 1.5 + float32x3(0.4) else Cels.mix(ember, (1, 0.95, 0.75), left * left)
     (
       on_screen(
         p = p + ahead * q.x * size.x + (-ahead.y, ahead.x) * q.y * size.y,

@@ -151,7 +151,7 @@ struct File {
 
 // Room for a file that is to be made.
 positional fn opened(from: &Memory.Source) -> &[File]? {
-  let all = room([File; 1], &from) else { return none }
+  let all = alloc([File; 1], &from) else { return none }
   all[0].at = page
   return all
 }
@@ -196,7 +196,7 @@ positional fn since(f: &File, at: u32) -> Directory {
 // Takes room for all that the tape has counted and for the headers of so many sections, and begins again behind them.
 positional fn rewind(f: &File, from: &Memory.Source) -> bool {
   let first = Binaries.up(x = sections_at + size(Section) * f.count, to = file_page)
-  f.tape.to = room([u8; first + f.tape.used], &from) else { return false }
+  f.tape.to = alloc([u8; first + f.tape.used], &from) else { return false }
   f.tape.used = first
   f.sections[0].offset = clamp(first)
   f.count = 0
@@ -383,8 +383,8 @@ export fn write(
     told.write("EXE03 UEFI programs cannot import library functions")
     return none
   }
-  f.symbol_at = room([u32; length(slots.imports)], &from) else { return none }
-  f.library_at = room([u32; length(slots.libraries)], &from) else { return none }
+  f.symbol_at = alloc([u32; length(slots.imports)], &from) else { return none }
+  f.library_at = alloc([u32; length(slots.libraries)], &from) else { return none }
   f.put_sections(&image, &slots, &who)
   if f.at >= Binaries.most_bytes {
     Binaries.too_large(told = &told)

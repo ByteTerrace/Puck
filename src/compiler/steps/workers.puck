@@ -51,6 +51,7 @@ export struct Version {
   threads: Spans.Span = Spans.Span()  // The types of what the blocks among these change.
   counts: Keyed.Counts = .begins
   is_bare: bool = false
+  is_carded: bool = false
   veiled: u64 = 0
   symbol: u32 = 0           /// What it is called, in the program, or for one that a worker was asked for in that.
   lacks: u32 = nowhere      /// The first step of its core that has no code, or [nowhere],
@@ -175,6 +176,7 @@ export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
   let m = &shown.module[0] else { return }
   let f = stack(Modules.Function)
   f = m.functions.get(one.function) else { return }
+  if one.is_carded { f.marks = f.marks | .shades }
   if f.library != 0 or m.is_interface {
     outside(&t, &k, one, f, &m)
   } else {
@@ -258,6 +260,7 @@ positional fn wants(
   threads: [Pir.Type],
   counts: Keyed.Counts,
   is_bare: bool,
+  is_carded: bool,
   veiled: u64,
 ) -> u32 {
   // Nothing in place of nothing is no version.
@@ -280,6 +283,7 @@ positional fn wants(
   let other = k.others[there] else { return 0 }
   let o = &other.module[0] else { return 0 }
   let f = o.functions.get(at) else { return 0 }
+  let carded = is_carded and f.role != .pass and f.marks & .shades == .none
   let name = Keyed.name(
     &t.o,
     f,
@@ -293,6 +297,7 @@ positional fn wants(
       threads = threads,
       counts = how,
       is_bare = is_bare,
+      is_carded = carded,
       veiled = veiled,
     ),
   )
@@ -321,6 +326,7 @@ positional fn wants(
       threads = t.o.room.put_all(&t.types, threads),
       counts = how,
       is_bare = is_bare,
+      is_carded = carded,
       veiled = veiled,
       symbol = name,
     ),
@@ -371,7 +377,7 @@ positional fn resolved(t: &Worker, k: &Known, one: Version, own: u32, link: Weav
           let how = counts_on(&k, one, row.function, .asks)
           // Who is handed it calls it, and shows nothing of what its head says.
           let types = Filling.closed_run(&t.w.desk, row.given, one.given)
-          row.symbol = wants(&t, &k, one.home, row.function, types, [], [], how, true, 0)
+          row.symbol = wants(&t, &k, one.home, row.function, types, [], [], how, true, t.w.l.is_carded(), 0)
         }
         t.o.now.push(&handed, row)
       }
@@ -383,11 +389,23 @@ positional fn resolved(t: &Worker, k: &Known, one: Version, own: u32, link: Weav
       for n in sat(count - link.changed)..count { t.o.now.push(&threads, t.w.l.c.type(results[n])) }
       let how = counts_on(&k, one, link.number, .goes_on)
       let given = Filling.closed_run(&t.w.desk, link.other, one.given)
-      return wants(&t, &k, one.home, link.number, given, handed.used(), threads.used(), how, false, link.veiled)
+      return wants(
+        &t,
+        &k,
+        one.home,
+        link.number,
+        given,
+        handed.used(),
+        threads.used(),
+        how,
+        false,
+        t.w.l.is_carded(),
+        link.veiled,
+      )
     }
     relied {
       return if link.number == Weaving.folds_word then relied(&t, &k, Relied.hashes, "fold_word")
-          else if link.number == Weaving.equal_bytes then relied(&t, &k, Relied.views, "equal")
+          else if link.number == Weaving.equal_bytes then relied(&t, &k, Relied.views, "equals")
           else relied(&t, &k, Relied.views, "equal_secret")
     }
     text { return ConstantTables.text_table(&t.tables, &t.o, link.number) }
@@ -411,7 +429,7 @@ positional fn relied(t: &Worker, k: &Known, home: [u8], name: [u8]) -> u32 {
   let m = &shown.module[0] else { return 0 }
   let at = first_position(for one in m.functions.used() where t.o.text(one.name) == name
       and one.marks & .imported == .none) else { return 0 }
-  return wants(&t, &k, u32(there), u32(at), 0, [], [], .begins, false, 0)
+  return wants(&t, &k, u32(there), u32(at), 0, [], [], .begins, false, t.w.l.is_carded(), 0)
 }
 
 // ---- What the program does not hold the code of
@@ -614,7 +632,19 @@ positional fn stands_for(
     t.o.now.push(&on, row)
   }
   // Who calls this one without showing anything has it show nothing to the other either.
-  let next = wants(&t, &k, one.home, one.function, one.given, on.used(), threads, .goes_on, one.is_bare, one.veiled)
+  let next = wants(
+    &t,
+    &k,
+    one.home,
+    one.function,
+    one.given,
+    on.used(),
+    threads,
+    .goes_on,
+    one.is_bare,
+    one.is_carded,
+    one.veiled,
+  )
   for link in t.w.links.used() {
     if link.is == .again {
       if let step = &t.w.l.c.steps.used()[link.row] { step.symbol = next }
@@ -1238,6 +1268,7 @@ positional fn prepares(
   f: &Modules.Function,
 ) -> bool {
   f = m.functions.get(one.function) else { return false }
+  if version.is_carded { f.marks = f.marks | .shades }
   let read = stack(Core.Body)
   if not Core.show(&m.core, f.code, &read) or length(read.regions) == 0 { return false }
   t.w.looped.read = read
@@ -1378,7 +1409,7 @@ positional fn wraps(
   Lowering.wraps(&t.w, one.counts == .asks, one.counts == .goes_on)
   reports(&t, one)
   if let unit = &t.units.used()[t.current] { unit.is_state = true }
-  let merged = wants_loop(&t, &k, one.home, circle)
+  let merged = wants_loop(&t, &k, one.home, circle, one.is_carded)
   for link in t.w.links.used() {
     if link.is == .again {
       if let step = &t.w.l.c.steps.used()[link.row] { step.symbol = merged }
@@ -1393,7 +1424,7 @@ positional fn wraps(
 }
 
 // The name of the merged function of [circle], which is put on the list of those that are wanted.
-positional fn wants_loop(t: &Worker, k: &Known, home: u32, circle: Circle) -> u32 {
+positional fn wants_loop(t: &Worker, k: &Known, home: u32, circle: Circle, is_carded: bool) -> u32 {
   let first = circle.members[circle.first] else { return 0 }
   let handed = stack(Lists.List(Weaving.Handing))
   for had in first.handings {
@@ -1411,6 +1442,7 @@ positional fn wants_loop(t: &Worker, k: &Known, home: u32, circle: Circle) -> u3
     first.threads,
     .loops,
     first.is_bare,
+    is_carded,
     first.veiled,
   )
 }
@@ -1512,7 +1544,7 @@ positional fn writes_loop(
     t.w.l.is_unmerged = false
     t.w.l.unproved = nowhere
     // What the arm names is named for its function and its types.
-    let as_ = Version(home = one.home, function = member.function, given = member.given)
+    let as_ = Version(home = one.home, function = member.function, given = member.given, is_carded = one.is_carded)
     let base = arm_name(&t, own, n)
     for nth in links..t.w.links.count {
       let link = t.w.links.get(nth) else { break }
@@ -1544,7 +1576,7 @@ positional fn writes_loop(
       lacking(&t, 0, .nothing, 0)
       return
     }
-    let as_ = Version(home = one.home, function = member.function, given = member.given)
+    let as_ = Version(home = one.home, function = member.function, given = member.given, is_carded = one.is_carded)
     let base = arm_name(&t, own, later.member)
     let name = block_name(&t, base, later.region)
     writes(

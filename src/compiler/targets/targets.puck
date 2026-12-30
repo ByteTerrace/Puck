@@ -8,6 +8,7 @@
 /// [compile] calls, and the thunks and routines of the `match`es below. The image format of `link` holds two levels.
 module Targets
 import Allot
+import Arenas
 import Arm64Instructions
 import Arm64Routines
 import Arm64Thunks
@@ -30,12 +31,15 @@ import Lir
 import Operands
 import Pages
 import Pir
+import PirText
 import Processors
 import Routines
 import CodeNames
+import Shortages
 import Supplies
 import Texts
 import Thunks
+import Verifier
 
 /// Which target.
 export enum Which: u8 {
@@ -112,17 +116,19 @@ export positional fn compile(w: &Isel.Work, m: &Pir.Module, outside: bool, from:
   let s = &w.s
   if s.fault != .none { return }
   Lir.drop_unread(&s.code, &s.room)
-  if not s.hides { KnownWays.take(&s.code, &s.room) }
-  if not s.hides { FlagJumps.take(&s.code, &s.room) }
-  if s.chip == .x64 {
+  if not s.room.short and not s.hides { KnownWays.take(&s.code, &s.room) }
+  if not s.room.short and not s.hides { FlagJumps.take(&s.code, &s.room) }
+  if not s.room.short and s.chip == .x64 {
     Operands.take(&s.code, &s.room)
-    Carries.take(&s.code, &s.room, s.features)
+    if not s.room.short { Carries.take(&s.code, &s.room, s.features) }
   }
   let lives = stack(LiveRanges.Lives)
-  LiveRanges.find(&s.code, s.chip, &s.room, &lives)
-  if not s.hides { KnownWays.drop_dead(&s.code, &lives) }
+  if not s.room.short { LiveRanges.find(&s.code, s.chip, &s.room, &lives) }
   let homes = stack(Allot.Homes)
-  if not s.room.short { Allot.choose(&s.code, &lives, s.chip, &s.room, &homes) }
+  if not s.room.short {
+    if not s.hides { KnownWays.drop_dead(&s.code, &lives) }
+    Allot.choose(&s.code, &lives, s.chip, &s.room, &homes)
+  }
   if s.room.short {
     s.refuse(.room)
     return
@@ -249,7 +255,7 @@ export positional fn veneer(which: Which, symbol: u32, from: &Memory.Source, out
     out.fault = .frame
     return
   }
-  let bytes = room([u8; 3 * instruction_bytes], &from) else {
+  let bytes = alloc([u8; 3 * instruction_bytes], &from) else {
     out.fault = .room
     return
   }
@@ -298,3 +304,209 @@ positional fn taken(code: &Handmade.Code, from: &Memory.Source, out: &Emitted.Co
   out.body = code.body
   out.fault = if room.short then .room else .none
 }
+
+// Small modules covering an empty body, nested loops/calls/branches, vectors and 128-bit math, secrets with a stack
+// buffer, data and jump tables, and register spills in a loop, so every native pass runs under a shortage.
+const shortage_sources: [[u8]] = [
+  """
+  module m
+
+  fn @empty() -> () effect sim {
+    return
+  }
+  """,
+  """
+  module m
+
+  fn @step(%x: u64) -> (u64) effect sim {
+    return %x
+  }
+
+  fn @main(%n: u64) -> (u64) effect sim {
+    %zero = const u64 0
+    %outer = loop %i bound 2 carry(%s: u64 = %n) -> (u64) {
+      %inner = loop %j bound 2 carry(%t: u64 = %s) -> (u64) {
+        %eq = eq %t, %zero
+        %pick = if %eq -> (u64) {
+          %c = call @step(%t) -> (u64)
+          yield %c
+        } else {
+          yield %t
+        }
+        next %pick
+      }
+      next %inner
+    }
+    return %outer
+  }
+  """,
+  """
+  module m
+
+  fn @wide_vec(%a: u128, %b: u128, %x: u32, %y: u32) -> (u128) effect sim {
+    %v1 = vec u32x4, %x, %y, %x, %y
+    %v2 = vec u32x4, %y, %x, %y, %x
+    %vs = add.wrap %v1, %v2
+    %lane = extract %vs, 1
+    %w = convert u128, %lane
+    %sum = add.wrap %a, %b
+    %prod = mul.wrap %sum, %w
+    %out = sub.wrap %prod, %a
+    return %out
+  }
+  """,
+  """
+  module m
+
+  fn @secret_buf(%k: secret u64) -> (secret u64) effect sim {
+    %buf = stack 16 hides [secret u8, 16]
+    store %k, %buf + 0
+    %v = load u64, %buf + 0
+    %c = const u64 7
+    %r = xor %v, %c
+    return %r
+  }
+  """,
+  """
+  module m
+
+  table @tab u64 [3, 5, 7, 11]
+
+  fn @tables(%k: u32, %idx: u32 in 0 to 3, %a: u64, %b: u64) -> (u64) effect sim {
+    %idxp = prove %idx, 0, 3
+    %lu = lookup u64, @tab, %idxp
+    %res = loop %i bound 2 carry(%s: u64 = %lu) -> (u64) {
+      %x = add.wrap %s, %a
+      %picked = switch %k, [0, 1, 0, 1, 0, 1, 0] -> (u64) {
+        yield %x
+      } or {
+        yield %b
+      } or {
+        yield %s
+      }
+      next %picked
+    }
+    return %res
+  }
+  """,
+  """
+  module m
+
+  fn @step(%x: u64) -> (u64) effect sim {
+    return %x
+  }
+
+  fn @spills(%a: u64, %b: u64, %c: u64, %d: u64, %e: u64, %f: u64, %g: u64, %h: u64) -> (u64) effect sim {
+    %t0 = add.wrap %a, %b
+    %t1 = add.wrap %c, %d
+    %t2 = add.wrap %e, %f
+    %t3 = add.wrap %g, %h
+    %res = loop %i bound 2 carry(%s: u64 = %t0) -> (u64) {
+      %called = call @step(%s) -> (u64)
+      %s0 = add.wrap %called, %t0
+      %s1 = add.wrap %s0, %t1
+      %s2 = add.wrap %s1, %t2
+      %s3 = add.wrap %s2, %t3
+      %s4 = add.wrap %s3, %a
+      %s5 = add.wrap %s4, %b
+      %s6 = add.wrap %s5, %c
+      %s7 = add.wrap %s6, %d
+      %s8 = add.wrap %s7, %e
+      %s9 = add.wrap %s8, %f
+      %s10 = add.wrap %s9, %g
+      %s11 = add.wrap %s10, %h
+      next %s11
+    }
+    return %res
+  }
+  """,
+]
+
+// Runs [compile] on [f] for [which], refusing allocation [refused] of the working room. Returns how many requests were
+// made, or `none` if it left a loop open or reported a non-room fault.
+positional fn compile_once(
+  m: &Pir.Module,
+  names: [CodeNames.Entry],
+  f: Pir.Function,
+  which: Which,
+  refused: u64,
+) -> u64? {
+  let w = stack(Isel.Work)
+  if not Pir.show(of = &m, function = f, to = &w.s.body) { return none }
+  w.s.hides = Leaves.has_secrets(&m, names, f, &w.s.body)
+  let work_arena = stack(Arenas.Arena)
+  work_arena.over(stack([u8; 1 << 17]))
+  let emit_arena = stack(Arenas.Arena)
+  emit_arena.over(stack([u8; 1 << 17]))
+  let short = stack(Shortages.Shortage)
+  Shortages.over(&short, &work_arena, refused)
+  w.s.room.open(&short.source)
+  prepare(which, &w, names, .sysv, true)
+  let out = stack(Emitted.Code)
+  compile(&w, &m, false, &emit_arena.source, &out)
+  if w.s.code.loop != none { return none }
+  if refused == 0 {
+    if w.s.fault != .none or out.fault != .none or length(out.bytes) == 0 { return none }
+    return short.asked
+  }
+  let ok = w.s.fault == .room or out.fault == .room
+  return if ok then short.asked else none
+}
+
+// Refusing any working allocation during selection, optimization, register allocation or encoding reports a shortage
+// cleanly for x86-64 and ARM64 without leaving a loop open or faulting.
+positional fn shortages_hold(which: Which, case_: u64, part: u64 in 0..8, parts: u64 in 1..=8) -> bool {
+  let source = shortage_sources[case_] else { return false }
+  let setup = stack(Arenas.Arena)
+  setup.over(stack([u8; 1 << 17]))
+  let room = stack(Supplies.Supply)
+  room.open(&setup.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &setup.source) { return false }
+  if not Verifier.verify(of = &m, told = &told, from = &setup.source) { return false }
+  let names = CodeNames.index(&room, &m)
+  let last: u32 = m.functions.count - 1 else { return false }
+  let f = m.functions.get(last) else { return false }
+  let asked = compile_once(&m, names, f, which, 0) else { return false }
+  if asked == 0 or asked > 2000 { return false }
+  let start = 1 + (asked * part) / parts
+  let end = (asked * (part + 1)) / parts
+  for refused in start..=end {
+    let _ = compile_once(&m, names, f, which, refused) else { return false }
+  }
+  return true
+}
+
+example { shortages_hold(.x64, 0, 0, 1) }
+example { shortages_hold(.x64, 1, 0, 2) }
+example { shortages_hold(.x64, 1, 1, 2) }
+example { shortages_hold(.x64, 2, 0, 2) }
+example { shortages_hold(.x64, 2, 1, 2) }
+example { shortages_hold(.x64, 3, 0, 1) }
+example { shortages_hold(.x64, 4, 0, 2) }
+example { shortages_hold(.x64, 4, 1, 2) }
+example { shortages_hold(.x64, 5, 0, 8) }
+example { shortages_hold(.x64, 5, 1, 8) }
+example { shortages_hold(.x64, 5, 2, 8) }
+example { shortages_hold(.x64, 5, 3, 8) }
+example { shortages_hold(.x64, 5, 4, 8) }
+example { shortages_hold(.x64, 5, 5, 8) }
+example { shortages_hold(.x64, 5, 6, 8) }
+example { shortages_hold(.x64, 5, 7, 8) }
+example { shortages_hold(.arm64, 0, 0, 1) }
+example { shortages_hold(.arm64, 1, 0, 2) }
+example { shortages_hold(.arm64, 1, 1, 2) }
+example { shortages_hold(.arm64, 2, 0, 2) }
+example { shortages_hold(.arm64, 2, 1, 2) }
+example { shortages_hold(.arm64, 3, 0, 1) }
+example { shortages_hold(.arm64, 4, 0, 2) }
+example { shortages_hold(.arm64, 4, 1, 2) }
+example { shortages_hold(.arm64, 5, 0, 8) }
+example { shortages_hold(.arm64, 5, 1, 8) }
+example { shortages_hold(.arm64, 5, 2, 8) }
+example { shortages_hold(.arm64, 5, 3, 8) }
+example { shortages_hold(.arm64, 5, 4, 8) }
+example { shortages_hold(.arm64, 5, 5, 8) }
+example { shortages_hold(.arm64, 5, 6, 8) }
+example { shortages_hold(.arm64, 5, 7, 8) }

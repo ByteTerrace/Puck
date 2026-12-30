@@ -88,7 +88,7 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
     address { k.c.lend(Whereabouts.spot_of(&k, a)) }
     // The report of a test is nothing that the program knows of.
     write { if own.flags & .made == .none { Whereabouts.effects(&k, own) } }
-    write_release, exchange, keep_stores, call_at, call_host, play, machine, shade, room {
+    write_release, exchange, keep_stores, call_at, call_host, play, machine, shade, alloc {
       Whereabouts.effects(&k, own)
     }
     else { }

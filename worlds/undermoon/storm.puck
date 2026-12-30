@@ -5,6 +5,8 @@ module Storm
 import Hero
 import Pilot
 import Stampede
+import Cels
+import Vectors
 
 input game: Undermoon
 
@@ -35,7 +37,6 @@ fn cross3(a: float32x3, b: float32x3) -> float32x3 {
 }
 fn far3(a: float32x3) -> float32 { return sqrt(a.x * a.x + a.y * a.y + a.z * a.z) }
 fn unit3(a: float32x3) -> float32x3 { return a / max(far3(a = a), 0.0001) }
-fn mix3(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * clamp(t, 0, 1) }
 
 // The same corners for a function, which can have no table.
 fn corner_of(k: i32) -> float32x2 {
@@ -393,7 +394,7 @@ const air_cells = air_x * air_y * air_z
 const thin: float32 = 0.13
 fn deep_of(k: float32) -> float32 { return 1.6 * exp(k * thin) }
 
-fn hue(open: float32) -> float32x3 { return mix3(a = ember, b = gold, t = open) }
+fn hue(open: float32) -> float32x3 { return Cels.mix(ember, gold, open) }
 
 pass air: compute(air_cells) {
   kernel(n: element_index) -> float32x4 {
@@ -539,7 +540,7 @@ fn solid(
 fn sky_at(ray: float32x3, clock: float32) -> float32x3 {
   let d = unit3(a = (ray.x, abs(ray.y), ray.z))
   let up = d.y
-  var c = mix3(a = (0.05, 0.095, 0.21), b = (0.006, 0.01, 0.034), t = up * 1.9)
+  var c = Cels.mix((0.05, 0.095, 0.21), (0.006, 0.01, 0.034), up * 1.9)
   let m = d - unit3(a = (-0.36, 0.62, 0.72))
   let r = far3(a = m)
   c = c + (0.55, 0.62, 0.78) * (0.05 / (0.05 + r * r * 12) * 0.35)
@@ -791,7 +792,7 @@ pass water: graphics(screen, depth, blend = over) {
     for k in 0..6 {
       let foot = frame[f_feet + k]
       let d: float32x2 = (at.x - foot.x, at.z - foot.z)
-      let r = sqrt(d.x * d.x + d.y * d.y) + 0.001
+      let r = Vectors.magnitude(v = d) + 0.001
       let gone = foot.w
       let ring = r - gone * 0.95
       if abs(ring) > 1.6 and r > 2 { continue }
@@ -933,7 +934,7 @@ pass runner: graphics(screen, depth, blend = over) {
     let falls = lamp.w * 60 / (5 + r2)
     // Which way the lantern is on the screen: that side of her burns.
     let q = (dot3(a = d, b = v.right), dot3(a = d, b = v.up))
-    let way = q / max(sqrt(q.x * q.x + q.y * q.y), 0.01)
+    let way = q / max(Vectors.magnitude(v = q), 0.01)
     let beside = p + way * 0.085
     let other = Pilot.drawn(p = (beside.x * side, beside.y + 1), look = look, sharp = 40)
     let rim = clamp(she.cover - other.cover, 0, 1)
@@ -1038,7 +1039,7 @@ pass glows: graphics(screen, depth, blend = add) {
       p.x * flap * sin_turns(tilt) + p.y * cos_turns(tilt)
     )
     let there = at + v.right * (r.x * size) + v.up * (r.y * size)
-    (seen(v = v, at = there), p, mix3(a = (1.9, 0.62, 0.12), b = (1.5, 1, 0.42), t = l2) * 1.1, 2)
+    (seen(v = v, at = there), p, Cels.mix((1.9, 0.62, 0.12), (1.5, 1, 0.42), l2) * 1.1, 2)
   }
   fragment(p: float32x2, ink: float32x3, kind: i32) -> color0 {
     let r2 = p.x * p.x + p.y * p.y

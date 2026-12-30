@@ -12,8 +12,10 @@
 module Operands
 import BitOps
 import Lir
+import IdMaps
 import Lists
 import Supplies
+import Views
 
 /// [Lir.Ins.takes]: the second operand lies in memory,
 export const second_in_memory: u8 = 1
@@ -29,12 +31,12 @@ positional fn commutes(i: Lir.Ins) -> bool {
 }
 
 // Which operand of [i] is the value [v], so that it can be read from memory: a place of [Lir.Ins.takes], or 0.
-positional fn takes(c: &Lir.Code, i: Lir.Ins, v: u32) -> u8 {
+positional fn takes(c: &Lir.Code, i: Lir.Ins, v: Lir.RegId) -> u8 {
   // `crc32` has its word as the second operand, and a count of bits its only one. `bswap` is no count: a load with its
   // bytes turned is an instruction of its own.
   if i.op == .checksum or (i.op == .count and i.member != 3) {
     let word = c.used(i)[if i.op == .checksum then 1 else 0] else { return 0 }
-    return if word.what == .value and word.value == v then second_in_memory else 0
+    return if word.register() == v then second_in_memory else 0
   }
   // `cmovcc` reads its memory whether it moves or not, which the load in front of it did too. What is compared stays in
   // registers.
@@ -42,8 +44,8 @@ positional fn takes(c: &Lir.Code, i: Lir.Ins, v: u32) -> u8 {
     let uses = c.used(i)
     let yes = uses[2] else { return 0 }
     let no = uses[3] else { return 0 }
-    if yes.what == .value and yes.value == v { return first_in_memory }
-    return if no.what == .value and no.value == v then second_in_memory else 0
+    if yes.register() == v { return first_in_memory }
+    return if no.register() == v then second_in_memory else 0
   }
   if i.op != .alu and i.op != .multiply and i.op != .compare { return 0 }
   // `test` and `bt` read their operands from registers.
@@ -51,8 +53,8 @@ positional fn takes(c: &Lir.Code, i: Lir.Ins, v: u32) -> u8 {
   let uses = c.used(i)
   let a = uses[0] else { return 0 }
   let b = uses[1] else { return 0 }
-  if b.what == .value and b.value == v { return second_in_memory }
-  if a.what != .value or a.value != v { return 0 }
+  if b.register() == v { return second_in_memory }
+  if a.register() != v { return 0 }
   if i.op == .compare { return first_in_memory }
   // The other one then goes into the result, which a number does as well.
   return if commutes(i) then second_in_memory else 0
@@ -76,18 +78,18 @@ positional fn lets_by(i: Lir.Ins) -> bool {
 }
 
 // Where the instruction stands that reads what the load [n] of [c] gives, if the load can move there: else 0.
-positional fn reader(c: &Lir.Code, n: u32, got: u32) -> u32 {
+positional fn reader(c: &Lir.Code, n: u32, got: Lir.RegId) -> u32 {
   let load = c.ins.used()[n] else { return 0 }
   let address = c.used(load)
   for k in 1..=reach {
     let at: u32 = (n + k)
     let i = c.ins.used()[at] else { return 0 }
     if i.cold != load.cold { return 0 }
-    if any(for one in c.used(i) { one.what == .value and one.value == got }) { return at }
+    if any(for one in c.used(i) { one.register() == got }) { return at }
     if not lets_by(i) { return 0 }
     for made in c.defined(i) {
-      if made.what != .value { continue }
-      if made.value == got or any(for one in address { one.what == .value and one.value == made.value }) { return 0 }
+      let id = made.register() else { continue }
+      if id == got or any(for one in address { one.register() == id }) { return 0 }
     }
   }
   return 0
@@ -99,7 +101,7 @@ const most_alike: u64 = 0x7F
 // Whether the comparison at [at] can be one of the `bytes` bytes that a load gives, which are fewer than it has: what
 // asks for its flags only wants to know whether that is the number [other].
 positional fn is_alike(c: &Lir.Code, at: u32, other: Lir.Arg) -> bool {
-  if other.what != .number or other.number > most_alike { return false }
+  if not other.is_immediate() or other.immediate() > most_alike { return false }
   let asks = c.ins.used()[sat(at + 1)] else { return false }
   let next = c.ins.used()[sat(at + 2)] else Lir.Ins()
   return asks.op == .jcc and (asks.cond == .equal or asks.cond == .unequal) and next.op != .jcc
@@ -111,7 +113,7 @@ positional fn is_same_place(c: &Lir.Code, load: Lir.Ins, store: Lir.Ins) -> bool
   if load.scale != store.scale or load.disp != store.disp { return false }
   let from = c.used(load)
   let to = c.used(store)
-  return all(for k in 0..2 { Lir.same(from[k] else Lir.Arg(), to[k] else Lir.Arg()) })
+  return all(for k in 0..2 { (from[k] else Lir.Arg.absent) == (to[k] else Lir.Arg.absent) })
 }
 
 // Whether a load at [from] can move down to [to], and what else is read there is still what it was behind [since]:
@@ -123,18 +125,24 @@ positional fn holds_still(c: &Lir.Code, from: u32, since: u32, to: u32, other: L
     let i = c.ins.used()[at] else { return false }
     if i.cold != load.cold or not lets_by(i) { return false }
     for made in c.defined(i) {
-      if made.what != .value { continue }
-      if any(for one in address { Lir.same(one, made) }) { return false }
-      if at > since and Lir.same(made, other) { return false }
+      if made.register() == none { continue }
+      if any(for one in address { one == made }) { return false }
+      if at > since and made == other { return false }
     }
   }
   return true
 }
 
 // Whether [v] is a general value that one instruction writes and one reads.
-positional fn is_passed(c: &Lir.Code, reads: &[u32], writes: &[u32], v: Lir.Arg) -> bool {
-  if v.what != .value or (c.regs.used()[v.value] else Lir.Reg()).vector { return false }
-  return (reads[v.value] else 0) == 1 and (writes[v.value] else 0) == 1
+positional fn is_passed(
+  c: &Lir.Code,
+  reads: &IdMaps.IdMap(Lir.RegId, u32),
+  writes: &IdMaps.IdMap(Lir.RegId, u32),
+  v: Lir.Arg,
+) -> bool {
+  let id = v.register() else { return false }
+  if c.regs.must_get(id).vector { return false }
+  return reads.must_get(id) == 1 and writes.must_get(id) == 1
 }
 
 // Has the store at [n] be a change in memory, if it writes back what a sum, a difference or the bits of what lay there
@@ -144,17 +152,23 @@ positional fn is_passed(c: &Lir.Code, reads: &[u32], writes: &[u32], v: Lir.Arg)
 //
 // It comes before the instructions on single bits: `bts`, `btr` and `btc` in memory with a register change bits outside
 // of the word, so they would leave the load and the store by themselves.
-positional fn update(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes: &[u32], n: u32) {
+positional fn update(
+  c: &Lir.Code,
+  room: &Supplies.Supply,
+  reads: &IdMaps.IdMap(Lir.RegId, u32),
+  writes: &IdMaps.IdMap(Lir.RegId, u32),
+  n: u32,
+) {
   let store = c.ins.used()[n] else { return }
   if store.op != .store or store.order != 0 or store.member != 0 or store.bytes == 2 or store.bytes > 8 { return }
   var value = c.used(store)[2] else { return }
-  if not is_passed(&c, reads, writes, value) { return }
+  if not is_passed(&c, &reads, &writes, value) { return }
   var k = BitOps.maker(&c, n, value) else { return }
   var cut = Lir.none_such
   let narrows = c.ins.used()[k] else { return }
   if narrows.op == .extend and narrows.number >= i64(store.bytes) {
     value = c.used(narrows)[0] else { return }
-    if not is_passed(&c, reads, writes, value) { return }
+    if not is_passed(&c, &reads, &writes, value) { return }
     cut = k
     k = BitOps.maker(&c, k, value) else { return }
   }
@@ -165,7 +179,7 @@ positional fn update(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes
   for slot in 0..(if turns then 2u32 else 1) {
     let got = c.used(sum)[slot] else { return }
     let other = c.used(sum)[1 - slot] else { return }
-    if not is_passed(&c, reads, writes, got) { continue }
+    if not is_passed(&c, &reads, &writes, got) { continue }
     let from = BitOps.maker(&c, k, got) else { continue }
     let load = c.ins.used()[from] else { continue }
     if not is_same_place(&c, load, store) or not holds_still(&c, from, k, n, other) { continue }
@@ -190,16 +204,22 @@ positional fn update(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes
 
 // `movbe` loads and stores a word with its bytes turned, in place of a move and `bswap`. A function with secrets keeps
 // `bswap`, which is on Intel's list of instructions whose time says nothing of their operands: `movbe` is not.
-positional fn turned(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes: &[u32], n: u32) {
+positional fn turned(
+  c: &Lir.Code,
+  room: &Supplies.Supply,
+  reads: &IdMaps.IdMap(Lir.RegId, u32),
+  writes: &IdMaps.IdMap(Lir.RegId, u32),
+  n: u32,
+) {
   let i = c.ins.used()[n] else { return }
   if c.hides or i.order != 0 { return }
   if i.op == .count and i.member == 3 and i.takes == 0 {
     let word = c.used(i)[0] else { return }
-    if not is_passed(&c, reads, writes, word) { return }
+    if not is_passed(&c, &reads, &writes, word) { return }
     let from = BitOps.maker(&c, n, word) else { return }
     var load = c.ins.used()[from] else { return }
     if load.op != .load or load.order != 0 or load.member != 0 or load.bytes != i.size { return }
-    if not holds_still(&c, from, from, n, Lir.Arg()) { return }
+    if not holds_still(&c, from, from, n, Lir.Arg.absent) { return }
     let result = c.defined(i)[0] else { return }
     let base = c.used(load)[0] else { return }
     let index = c.used(load)[1] else { return }
@@ -215,7 +235,7 @@ positional fn turned(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes
   }
   if i.op != .store or i.member != 0 or (i.bytes != 4 and i.bytes != 8) { return }
   let value = c.used(i)[2] else { return }
-  if not is_passed(&c, reads, writes, value) { return }
+  if not is_passed(&c, &reads, &writes, value) { return }
   let from = BitOps.maker(&c, n, value) else { return }
   let swap = c.ins.used()[from] else { return }
   if swap.op != .count or swap.member != 3 or swap.takes != 0 or swap.size != i.bytes { return }
@@ -253,56 +273,38 @@ positional fn narrows_load(c: &Lir.Code, room: &Supplies.Supply, n: u32, at: u32
 /// Takes the loads of [c] into the instructions that read them. The instructions on single bits are chosen first
 /// ([BitOps]), since they read registers.
 export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
-  let reads: &[u32] = room.zeros(c.regs.count)
-  let writes: &[u32] = room.zeros(c.regs.count)
+  let reads = stack(IdMaps.IdMap(Lir.RegId, u32))
+  let writes = stack(IdMaps.IdMap(Lir.RegId, u32))
+  c.count_uses(&room, &reads, &writes)
   if room.short { return }
   for n in 0..c.ins.count {
-    let i = c.ins.used()[n] else { break }
-    for one in c.used(i) {
-      if one.what != .value { continue }
-      let had = reads[one.value] else { continue }
-      reads[one.value] = sat(had + 1) else { continue }
-    }
-    for one in c.defined(i) {
-      if one.what != .value { continue }
-      let had = writes[one.value] else { continue }
-      writes[one.value] = sat(had + 1) else { continue }
-    }
-  }
-  for n in 0..c.ins.count {
-    update(&c, &room, reads, writes, n)
-    turned(&c, &room, reads, writes, n)
+    update(&c, &room, &reads, &writes, n)
+    turned(&c, &room, &reads, &writes, n)
   }
   BitOps.take(&c, &room)
   // What both took away reads nothing now, so it is counted again.
   if room.short { return }
-  for k in 0..length(reads) { reads[k] = 0 }
-  for n in 0..c.ins.count {
-    let i = c.ins.used()[n] else { break }
-    for one in c.used(i) {
-      if one.what != .value { continue }
-      let had = reads[one.value] else { continue }
-      reads[one.value] = sat(had + 1) else { continue }
-    }
-  }
+  Views.fill(to = reads.items(), value = 0)
+  for i in c.ins.used() { for a in c.used(i) { Lir.count_ref(&reads, a) } }
   for n in 0..c.ins.count {
     let load = c.ins.used()[n] else { break }
     if load.op != .load or load.order != 0 or load.member != 0 { continue }
     let got = c.defined(load)[0] else { continue }
-    if got.what != .value or (reads[got.value] else 0) != 1 { continue }
-    if (c.regs.used()[got.value] else Lir.Reg()).vector { continue }
-    let at = reader(&c, n, got.value)
+    let id = got.register() else { continue }
+    if reads.must_get(id) != 1 { continue }
+    if c.regs.must_get(id).vector { continue }
+    let at = reader(&c, n, id)
     if at == 0 { continue }
     if narrows_load(&c, &room, n, at) { continue }
     var next = c.ins.used()[at] else { break }
     if next.takes != 0 { continue }
-    let which = takes(&c, next, got.value)
+    let which = takes(&c, next, id)
     if which == 0 { continue }
     // What stays: the other operands, in their order.
     let kept = stack([Lir.Arg; most_kept])
     var stayed: u32 = 0
     for one in c.used(next) {
-      if one.what == .value and one.value == got.value { continue }
+      if one.register() == id { continue }
       kept[stayed] = one else { break }
       stayed = sat(stayed + 1)
     }
@@ -322,14 +324,14 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
     let address = c.used(load)
     let base = address[0] else { continue }
     let index = address[1] else { continue }
-    let result = if next.defines == 1 then (c.defined(next)[0] else Lir.Arg()) else Lir.Arg()
+    let result = if next.defines == 1 then (c.defined(next)[0] else Lir.Arg.absent) else Lir.Arg.absent
     next.first = c.args.count
     next.uses = sat(stayed + 2)
     next.takes = which
     next.scale = load.scale
     next.disp = load.disp
     if next.defines == 1 { let _ = room.put(&c.args, result) }
-    for k in 0..stayed { let _ = room.put(&c.args, kept[k] else Lir.Arg()) }
+    for k in 0..stayed { let _ = room.put(&c.args, kept[k] else Lir.Arg.absent) }
     let _ = room.put(&c.args, base)
     let _ = room.put(&c.args, index)
     if room.short { return }

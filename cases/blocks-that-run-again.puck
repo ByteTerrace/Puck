@@ -7,7 +7,7 @@ struct Desk { taken: [u32] n: u32 }
 
 fn times(n: u32, do: fn()) { for _ in 0..n { do() } }
 fn some(a: &Arenas.Arena, n: u32) -> [u32] {
-  let v = room([u32; 2], &a.source) else { return [] }
+  let v = alloc([u32; 2], &a.source) else { return [] }
   v[0] = n
   return v
 }
@@ -56,7 +56,7 @@ fn by_the_room_itself(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
     sum = wrap(sum * 10 + length(d.taken))
     times(n = 3, do = () {
       a.reset(0)
-      d.taken = room([u32; 2], &a.source) else []
+      d.taken = alloc([u32; 2], &a.source) else []
     })
     sum = sum ^ (d.taken[0] else 0)
   }
@@ -68,7 +68,7 @@ fn in_inner_turns(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
     sum = wrap(sum * 10 + (d.taken[0] else 0))
     for _ in 0..3 {
       a.reset(0)
-      let own = room([u32; 2], &a.source) else { return 0 }
+      let own = alloc([u32; 2], &a.source) else { return 0 }
       own[0] = k
       d.taken = own
     }
