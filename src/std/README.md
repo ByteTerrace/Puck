@@ -109,7 +109,7 @@ Which of two neighbours to take:
   are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
   worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
 - [Samples](maths/samples.puck) for what somebody measured several times: the middle, between which two numbers it
-  lies, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
+  lies, their mean and how far off it may be, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
   answers count.
   [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
 - [Binomial](maths/binomial.puck) for exact confidence intervals, trials without a miss and Fisher's exact test.
@@ -140,9 +140,9 @@ Which of two neighbours to take:
   [Headings](maths/headings.puck) are directions in the plane. [Rates](maths/rates.puck) divide a change per second among
   ticks without drift, and [Powers](maths/powers.puck) has logarithms and powers of numbers from 0 to 1.
 - For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, [Bits](maths/bits.puck) masks and
-  permutes, also the bits of a square of 64 words, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and [Primes](maths/primes.puck) tests and
-  factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers in the memory of its caller, and
-  [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
+  permutes, also the bits of a square of 64 words, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and
+  [Primes](maths/primes.puck) tests and factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers
+  in the memory of its caller, and [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
 - For bodies in a world, start with [Boxes](physics/boxes.puck). [Broadphase](physics/broadphase.puck) finds the pairs that
   may touch, [Contacts](physics/contacts.puck) how far two convex solids are apart or in each other, by their
   [Supports](physics/supports.puck), and [Sweeps](physics/sweeps.puck) how far a sphere or a capsule gets.
