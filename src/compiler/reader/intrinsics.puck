@@ -489,6 +489,13 @@ positional fn begins_end(c: &Writing.Writer, state: &Invoked) {
     return
   }
   let one = argument(&c, &state, 0)
+  let type = Typing.type_in(&c.s, one)
+  if own.does == .end and Operators.kind_of(&c, type) == .float32 {
+    // The ends of the finite `float32` have the greatest exponent that is a number's, and all bits of the fraction.
+    let bits: u32 = if own.op == .greatest then 0x7F7FFFFF else 0xFF7FFFFF
+    is_all(&state, Operators.value(&c, c.draft.number_in(type, Edges.of(bits), 0), type))
+    return
+  }
   is_all(&state, Rooms.no_type_there(&c, node, one))
 }
 

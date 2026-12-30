@@ -1728,6 +1728,9 @@ positional fn called(
     if name != "bits" { if let told_of = without_bounds(&s, one, name, type) { return told_of } }
     if is.form != .plain { return none }
     if name == "bits" { return Constant(number = r.whole(is.kind.width()), is_there = true) }
+    // A `float32` has its ends as a value of the code. As a whole number one of them would be refused where a
+    // `float32` is due (`begins_end`).
+    if is.kind == .float32 { return none }
     let limits = s.limits(type)
     let end = r.of(if name == "least" then limits.low else limits.high)
     let number = if is.kind.is_fixed() then r.divide(end, r.of(Edges.power(is.kind.fraction()))) else end
@@ -1770,9 +1773,10 @@ positional fn called(
   return best
 }
 
-// Only a single number has a least and a greatest value: a `bool`, an address and a vector have none, nor has a type that
-// is made of others. Tells that of [type], which [node] writes for the function [name], and gives the broken constant; else
-// gives `none`, also for what says no type or one that is left open, which whoever asks tells.
+// Only a single integer, fixed-point number or `float32` has a least and a greatest value: a `bool`, an address and a
+// vector have none, nor has a type that is made of others, nor `float16` and `snorm16`. Tells that of [type], which
+// [node] writes for the function [name], and gives the broken constant; else gives `none`, also for what says no
+// type or one that is left open, which whoever asks tells.
 positional fn without_bounds(s: &Subjects.Subject, node: u32, name: [u8], type: u32) -> Constant? {
   let is = s.row(type).is
   match is.form {
@@ -1780,11 +1784,20 @@ positional fn without_bounds(s: &Subjects.Subject, node: u32, name: [u8], type: 
     else { }
   }
   if not s.is_known(type) { return none }
-  if is.form == .plain and is.lanes == 1 and is.kind.sort() != .other { return none }
+  let has_ends = is.form == .plain and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .float32)
+  if has_ends and is.lanes == 1 { return none }
   let shown = told(&s, type)
   if is.form == .plain and is.kind == .bool {
     s.tell(.T006, node, "`{a}` is no number type, so it has no bounds\nhelp: Write `true` or `false`.", shown, "")
-  } else if is.form == .plain and is.kind.sort() != .other {
+  } else if is.form == .plain and (is.kind == .float16 or is.kind == .snorm16) {
+    s.tell(
+      .T006,
+      node,
+      "`{a}` only stores numbers, and has no bounds\nhelp: Ask the type you compute in, as `{b}(fixed64)`.",
+      shown,
+      name,
+    )
+  } else if has_ends {
     let lane = s.kept.joined([name, "(", is.kind.name(), ")"])
     s.tell(
       .T006,

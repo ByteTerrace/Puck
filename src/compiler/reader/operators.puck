@@ -396,7 +396,9 @@ export positional fn constant_in(c: &Writing.Writer, number: Exacts.Number, type
     // Without a word a whole number goes there only where each one has a `float32` of its own (`spec/lang.md`,
     // Numbers), as a stored one does in [number_in]. `float32(..)` asks for the nearest one: [float_constant].
     let most = r.whole(most_float_whole)
-    if r.is_whole(number) and (r.compare(number, most.negated()) < 0 or r.compare(number, most) > 0) {
+    // Past the greatest number no `float32(..)` helps, so [float_constant] tells that instead.
+    let has_one = float32_of(&c, number) & float_size != float_endless
+    if has_one and r.is_whole(number) and (r.compare(number, most.negated()) < 0 or r.compare(number, most) > 0) {
       c.s.tell(
         .T002,
         node,

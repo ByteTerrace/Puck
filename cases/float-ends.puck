@@ -1,0 +1,53 @@
+/// `least(float32)` and `greatest(float32)` are the two finite numbers that lie farthest from 0, as `float32` values
+/// wherever one is due: bit for bit those of IEEE 754.
+module FloatEnds
+
+struct Held { low: float32 high: float32 }
+
+const low: float32 = least(float32)
+const high: float32 = greatest(float32)
+const both: [float32] = [least(float32), greatest(float32)]
+
+fn bottom() -> float32 { return least(float32) }
+
+fn top() -> float32 { return greatest(float32) }
+
+fn converted() -> float32 { return float32(greatest(float32)) }
+
+fn negated() -> float32 { return -greatest(float32) }
+
+fn same(x: float32, bits: u32) -> bool { return x == float32_from_raw(bits) }
+
+fn passed() -> bool { return same(x = greatest(float32), bits = 0x7F7FFFFF) }
+
+fn stored(at: &Held) {
+  at.low = least(float32)
+  at.high = greatest(float32)
+}
+
+fn held() -> bool {
+  let at = stack(Held)
+  stored(at = &at)
+  return same(x = at.low, bits = 0xFF7FFFFF) and same(x = at.high, bits = 0x7F7FFFFF)
+}
+
+// Beside a `float32`, on both sides of the comparison.
+fn within(x: float32) -> bool { return least(float32) <= x and greatest(float32) >= x and x > least(float32) / 2 }
+
+fn most_of(like: T) -> T where T in fractional { return greatest(T) }
+
+fn made_for_floats() -> float32 { return most_of(like = float32(1)) }
+
+example {
+  same(x = bottom(), bits = 0xFF7FFFFF)
+  same(x = top(), bits = 0x7F7FFFFF)
+  same(x = converted(), bits = 0x7F7FFFFF)
+  same(x = negated(), bits = 0xFF7FFFFF)
+  same(x = low, bits = 0xFF7FFFFF)
+  same(x = high, bits = 0x7F7FFFFF)
+  same(x = both[0], bits = 0xFF7FFFFF) and same(x = both[1], bits = 0x7F7FFFFF)
+  passed()
+  held()
+  within(x = 1) and not within(x = float32_from_raw(0x7F800000))
+  same(x = made_for_floats(), bits = 0x7F7FFFFF)
+}

@@ -584,11 +584,13 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
   `float32`. A numeric property covers each remaining type.
 
 `bits(T)` gives a bare integer usable in ranges. `least(T)` and `greatest(T)`
-give the bounds of a number type: an integer, a fixed-point type or a floating-point type. No other type has any, and
-asking [`bool`, a vector or another type](../cases/refused/T006-bounds.puck) is refused (`T006`). Integer bounds act as
-literals and supply width for `~`,
-`wrap` and `sat`. `unsigned(T)` and `signed(T)` preserve width. `wide(T)`
-doubles it. `unit(T)` maps fixed point to `unit64` and preserves `float32`.
+give the bounds of an integer, a fixed-point type or `float32`. No other type has any, and
+asking [`bool`, a vector or another type](../cases/refused/T006-bounds.puck) is refused (`T006`), also `float16` and
+`snorm16`, which only store numbers. Integer bounds act as literals and supply width for `~`,
+`wrap` and `sat`. The bounds of `float32` are [its greatest finite number and the opposite](../cases/float-ends.puck),
+as `float32` values. `wrap` and `sat` [refuse them](../cases/refused/T019-float-ends.puck) as they refuse every float.
+`unsigned(T)` and `signed(T)` preserve width. `wide(T)` doubles it. `unit(T)` maps fixed point to `unit64` and
+preserves `float32`.
 
 **Lanes.** `N in 1..=4` covers scalars (`N = 1`) and vectors (`N = 2..4`): `TxN`, `fixed64xN`, `unit(T)xN`.
 
