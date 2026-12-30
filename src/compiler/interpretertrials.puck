@@ -1,0 +1,468 @@
+/// Holds the two ways in which [Interpreter] runs code against each other: the entries that [Runcode] makes of a
+/// function, and its steps one by one as the module has them. Both have to give the same, leave the same memory, and
+/// stop for the same reason at the same step with the same number of steps left. Nothing but tests stands here.
+module InterpreterTrials
+import Arenas
+import Interpreter
+import Pir
+import PirText
+import RunTrials
+import SplitMix64
+import Supplies
+import Texts
+
+const base: u64 = 4096
+const memory_bytes: u32 = 256
+
+// How a run ended. [plain] is no part of what has to be the same.
+struct Ended {
+  stop: Interpreter.Stop = .unknown
+  step: u32 = 0
+  left: u64 = 0
+  count: u64 = 0
+  gives: [u128; 4]
+  plain: u64 = 0
+}
+
+positional fn ran(
+  m: &Pir.Module,
+  memory: &[u8],
+  given: [u128],
+  left: u64,
+  plain: bool,
+  from: &Arenas.Arena,
+  to: &Ended,
+) {
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = memory
+  r.base = base
+  r.left = left
+  r.only_plain = plain
+  if not r.open(from = &from.source) { return }
+  let own = r.arguments(u32(min(length(given), 16)), &from.source) else { return }
+  for k in 0..length(own) { own[k] = given[k] else 0 }
+  to.stop = r.enter(0, &from.source)
+  if to.stop == .none { to.stop = r.go(&from.source) }
+  to.step = r.step
+  to.left = r.left
+  to.plain = r.plain
+  let gives = r.handed()
+  to.count = length(gives)
+  for k in 0..4 { to.gives[k] = gives[k] else 0 }
+}
+
+// Reads [source] into [m]. The verifier has to take it too, but for one that begins with a remark: a divisor or a shift
+// that nothing proves goes both ways as well, and there a run has to stop.
+positional fn is_read(source: [u8], m: &Pir.Module, from: &Arenas.Arena) -> bool {
+  if not Texts.starts_with(text = source, front = "#") { return RunTrials.read(source, &m, &from) == .same }
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  return PirText.read(source = source, to = &m, told = &told, from = &from.source)
+}
+
+// Runs [source] both ways with the numbers [given] and [left] steps, and says in [to] how the entries ended. Returns
+// whether both ways did the same. A source that is not right is told too: it would compare nothing.
+positional fn both(source: [u8], given: [u128], left: u64, to: &Ended) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let m = stack(Pir.Module)
+  if not is_read(source, &m, &from) { return false }
+  let memory = stack([u8; memory_bytes])
+  let other = stack([u8; memory_bytes])
+  for k in 0..memory_bytes {
+    memory[k] = wrap(u8(SplitMix64.at(seed = 7, index = k)))
+    other[k] = memory[k]
+  }
+  let plain = stack(Ended)
+  ran(&m, &memory, given, left, false, &from, &to)
+  ran(&m, &other, given, left, true, &from, &plain)
+  return to.stop == plain.stop
+      and to.step == plain.step
+      and to.left == plain.left
+      and (not hands_over(to.stop) or (to.count == plain.count and to.gives == plain.gives))
+      and memory == other
+}
+
+// Whether a run that stops so says something by [Interpreter.handed]. Otherwise what lies there is left over.
+positional fn hands_over(stop: Interpreter.Stop) -> bool {
+  return stop == .done or stop == .refused or stop == .asks_call or stop == .asks_pointer or stop == .asks_split
+}
+
+// Whether [source] stops both ways alike at its step [step], since that has no result.
+positional fn refuses(source: [u8], given: [u128], step: u32) -> bool {
+  let to = stack(Ended)
+  return both(source, given, 1000, &to) and to.stop == .refused and to.step == step
+}
+
+// Whether it comes to its end with [gives] first, and no step went the other way.
+positional fn gives(source: [u8], given: [u128], number: u128) -> bool {
+  let to = stack(Ended)
+  return both(source, given, 1000, &to) and to.stop == .done and to.gives[0] == number and to.plain == 1
+}
+
+// A claim, the index that rests on it and the load there are one entry. Its claim fails in the middle of a run, behind a
+// store that stays made, and the load behind it is not done.
+const claims_and_loads: [u8] = """
+module m
+
+fn @main(%m: ptr 256, %i: u64, %n: u64) -> (u32) effect sim {
+  %seven = const u32 7
+  store %seven, %m + 128
+  %k = prove %i, 0, 15 at most %n less 1
+  %p = index %m, %k, 4
+  %x = load u32, %p + 0
+  store %x, %m + 132
+  return %x
+}
+"""
+
+example {
+  refuses(claims_and_loads, [base, 3, 3], 2)
+  refuses(claims_and_loads, [base, 16, 100], 2)
+  refuses(claims_and_loads, [base, 0, 0], 2)
+  let to = stack(Ended)
+  both(claims_and_loads, [base, 2, 3], 1000, &to) and to.stop == .done
+}
+
+// Each way that the entries of a loop, a branch and a call can go, with every number of steps: a run that is given up
+// stands at the same step with the same memory, whether or not a straight run was begun.
+const loops_and_calls: [u8] = """
+module m
+
+fn @main(%m: ptr 256, %a: u64, %b: u64) -> (u64, u64, u64) effect sim {
+  %one = const u64 1
+  %zero = const u64 0
+  %x, %y, %z = loop %i bound 9 carry(%s: u64 = %a, %t: u64 = %b, %u: u64 = %zero) -> (u64, u64, u64) {
+    %w = add.wrap %s, %t
+    %c = lt %w, %t
+    %v = if %c -> (u64) {
+      %d = call @twice(%w) -> (u64)
+      yield %d
+    } else {
+      %e = xor %w, %one
+      yield %e
+    }
+    %at = and %u, %one
+    %p = index %m, %at, 8
+    store %v, %p + 0
+    %next = add.wrap %u, %one
+    %more = lt %next, %b
+    next %t, %v, %next while %more
+  }
+  return %x, %y, %z
+}
+
+fn @twice(%x: u64) -> (u64) effect pure {
+  %one = const u64 1
+  %y = shl.wrap %x, %one
+  return %y
+}
+"""
+
+property(a: u64, b: u64, small: bool, left: u32 in 0..=160) {
+  let to = stack(Ended)
+  both(loops_and_calls, [base, a, if small then b % 12 else b], left, &to)
+}
+
+// Two numbers that a loop carries trade places in each turn, so neither can be made where the other still lies.
+const trades: [u8] = """
+module m
+
+fn @main(%a: u64, %b: u64, %n: u64) -> (u64, u64, u64) effect pure {
+  %one = const u64 1
+  %zero = const u64 0
+  %x, %y, %z = loop bound 100 carry(%s: u64 = %a, %t: u64 = %b, %k: u64 = %zero) -> (u64, u64, u64) {
+    %next = add %k, %one
+    %more = lt %next, %n
+    next %t, %s, %next while %more
+  }
+  return %x, %y, %z
+}
+"""
+
+example { gives(trades, [5, 8, 1], 8) and gives(trades, [5, 8, 2], 5) and gives(trades, [5, 8, 7], 8) }
+
+// A loop that claims to end by itself is stopped in front of the turn past its bound, and any other just ends there.
+const ends_itself: [u8] = """
+module m
+
+fn @main(%n: u32) -> (u32) effect pure {
+  %one = const u32 1
+  %zero = const u32 0
+  %x = loop bound 4 ends carry(%k: u32 = %zero) -> (u32) {
+    %next = add %k, %one
+    %more = lt %next, %n
+    next %next while %more
+  }
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(ends_itself, [4], 1000, &to) and to.stop == .done and to.gives[0] == 4
+  both(ends_itself, [5], 1000, &to) and to.stop == .endless
+}
+
+// Numbers with a sign in less than a word: a sum that passes an end, and a comparison across zero.
+const signs: [u8] = """
+module m
+
+fn @main(%a: i32, %b: i32) -> (i32, i64, bool) effect pure {
+  %s = add %a, %b
+  %w = convert i64, %s
+  %c = lt %s, %a
+  return %s, %w, %c
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(signs, [0xFFFFFFFE, 1], 1000, &to) and to.stop == .done
+  to.gives[0] == 0xFFFFFFFF and to.gives[1] == 0xFFFFFFFFFFFFFFFF and to.gives[2] == 0
+  refuses(signs, [0x7FFFFFFF, 1], 0) and refuses(signs, [0x80000000, 0xFFFFFFFF], 0)
+}
+
+// A loop that only the number of its turns ends, which sets the bit of each word that is not 0. The claim of the count
+// has the slot of the count itself, and the bits so far are made where the next turn has them.
+const gathers_bits: [u8] = """
+module m
+
+fn @main(%a: ptr, %x: u32) -> (u32) effect sim {
+  %zero = const u32 0
+  %all = loop %i bound 8 carry(%s: u32 = %x) -> (u32) {
+    %p = index %a, %i, 4
+    %v = load u32, %p + 0
+    %one = const u32 1
+    %is = ne %v, %zero
+    %k = prove %i, 0, 7
+    %bit = shl.wrap %one, %k
+    %c = select %is, %bit, %zero
+    %t = or %s, %c
+    next %t
+  }
+  return %all
+}
+"""
+
+example { gives(gathers_bits, [base, 0], 255) and gives(gathers_bits, [base, 256], 511) }
+
+// What a claim gives of a constant is that constant, whose slot is known last of all.
+const claims_a_constant: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32, u64) effect pure {
+  %five = const u32 5
+  %k = prove %five, 0, 7
+  %w = convert u64, %k
+  %y = add.wrap %x, %k
+  return %y, %w
+}
+"""
+
+example { gives(claims_a_constant, [100], 105) }
+
+// The entries of one step more or less, for each width: a load behind an index, with a claim in front of it or without,
+// and the claim with the index alone. [kind] and [each] say the width, and [claims] whether there is a claim.
+positional fn element(room: &Supplies.Supply, kind: [u8], each: [u8], claims: bool, loads: bool) -> [u8] {
+  return room.joined([
+    "module m\n\nfn @main(%m: ptr, %i: u64, %n: u64) -> (", if loads then kind else "ptr",
+    ") effect sim {\n  %seven = const u32 7\n  store %seven, %m + 128\n",
+    if claims then "  %k = prove %i, 0, 15 at most %n less 1\n" else "  %k = offset %m + 0\n",
+    if claims then "  %p = index %m, %k, " else "  %p = index %k, %i, ", each,
+    if loads then "\n  %x = load " else "\n  return %p\n}\n", if loads then kind else "",
+    if loads then ", %p + 0\n  return %x\n}\n" else ""
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let names: [[u8]] = ["u8", "u16", "u32", "u64"]
+  let sizes: [[u8]] = ["1", "2", "4", "8"]
+  let to = stack(Ended)
+  for k in 0..4 {
+    let source = element(&room, names[k], sizes[k], true, true)
+    // In time, past the number it is below, and past the most that it says it is.
+    both(source, [base, 5, 6], 1000, &to) and to.stop == .done and to.plain == 1
+    refuses(source, [base, 5, 5], 2) and refuses(source, [base, 16, 99], 2)
+    // Memory that is not there is met at the load, with the claim and the index behind the run.
+    let free = element(&room, names[k], sizes[k], false, true)
+    both(free, [base, 5, 0], 1000, &to) and to.stop == .done and to.plain == 1
+    both(free, [base, 1 << 20, 0], 1000, &to) and to.stop == .astray and to.step == 4
+  }
+  let place = element(&room, "u32", "4", true, false)
+  gives(place, [base, 5, 6], base + 20)
+  refuses(place, [base, 5, 5], 2) and refuses(place, [base, 16, 99], 2)
+}
+
+// ---- One step
+
+// What a step takes and gives: two numbers of a type and one like them, the answer to a question of two, one of one,
+// one of three, or a number of another type.
+enum Shape: u8 { two = 0 asks = 1 one = 2 three = 3 cast = 4 }
+positional struct Tried { text: [u8] shape: Shape }
+
+const steps: [Tried] = [
+  ("add", .two), ("add.wrap", .two), ("add.sat", .two), ("sub", .two), ("sub.wrap", .two), ("sub.sat", .two),
+  ("mul", .two), ("mul.wrap", .two), ("mul.sat", .two), ("div", .two), ("rem", .two), ("min", .two), ("max", .two),
+  ("and", .two), ("or", .two), ("xor", .two), ("shl", .two), ("shl.wrap", .two), ("shr", .two), ("rotl", .two),
+  ("rotr", .two), ("eq", .asks), ("ne", .asks), ("lt", .asks), ("le", .asks), ("gt", .asks), ("ge", .asks),
+  ("not", .one), ("neg", .one), ("abs", .one), ("popcount", .one), ("lzcnt", .one), ("tzcnt", .one), ("bswap", .one),
+  ("isqrt", .one), ("clamp", .three), ("convert", .cast), ("wrap", .cast), ("narrow", .cast), ("raw", .cast),
+  ("mul.wide", .cast)
+]
+const kinds: [[u8]] = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "fixed64", "unit64"]
+const widths: [u32] = [8, 8, 16, 16, 32, 32, 64, 64, 128, 128, 64, 64]
+const lanes_of: [[u8]] = ["", "x2", "x3", "x4"]
+
+positional fn typed(room: &Supplies.Supply, kind: u32, lanes: u32) -> [u8] {
+  let name = kinds[kind] else ""
+  let many = lanes_of[lanes - 1] else ""
+  return room.joined([name, many])
+}
+
+positional fn one_step(room: &Supplies.Supply, which: Tried, from: u32, to: u32, lanes: u32) -> [u8] {
+  let type = typed(&room, from, lanes)
+  let other = typed(&room, to, lanes)
+  let gives = if which.shape == .asks then "bool" else if which.shape == .cast then other else type
+  let is_wide = which.text == "mul.wide"
+  // The first ten kinds are whole numbers.
+  let is_claim = from < 10
+      and (which.text == "div"
+          or which.text == "rem"
+          or which.text == "shl"
+          or which.text == "shl.wrap"
+          or which.text == "shr")
+  return room.joined([
+    if is_claim then "# unproved\n" else "", "module m\n\nfn @main(%a: ", type, ", %b: ", type, ", %c: ", type,
+    ") -> (", gives, ") effect pure {\n  %d = ", which.text,
+    if which.shape == .cast and not is_wide then room.joined([" ", other]) else "",
+    if which.shape == .cast and not is_wide then ", %a" else " %a",
+    if which.shape == .two or which.shape == .asks or which.shape == .three or is_wide then ", %b" else "",
+    if which.shape == .three then ", %c" else "", "\n  return %d\n}\n"
+  ])
+}
+
+// A number of so many bits, often one at an end of a type or next to one.
+positional fn drawn(width: u32 in 1..=128, draw: u64) -> u128 {
+  let top = 1u128 << (width - 1)
+  let ends = stack([0u128, 1, 2, top, wrap(top - 1), wrap(top + 1), greatest(u128), greatest(u128) - 1, draw % 130])
+  let wide = (u128(SplitMix64.at(seed = draw, index = 1)) << 64) | draw
+  let one = ends[(draw >> 32) % 14] else wide
+  return one & (greatest(u128) >> (128 - width))
+}
+
+// What an entry gives for a step is what the evaluator says, of each kind and up to four lanes, and it stops where that
+// has no answer. A step that no such type has is none, and the example behind this says that each step has one.
+property(nth: u32 in 0..length(steps), from: u32 in 0..12, to: u32 in 0..12, lanes: u32 in 1..=4, seed: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 12]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let source = one_step(&room, steps[nth], from, to, lanes)
+  if not is_there(source) { return true }
+  let given = stack([u128; 12])
+  for k: u32 in 0..3 * lanes {
+    given[k] = drawn(clamp(widths[from], 1, 128), SplitMix64.at(seed = seed, index = k)) else { break }
+  }
+  let ended = stack(Ended)
+  both(source, given[0..3 * lanes], 100, &ended)
+}
+
+positional fn is_there(source: [u8]) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  return is_read(source, &m, &from)
+}
+
+// Each step stands for some type, so the property compares something for all of them.
+example {
+  for one in steps { stands_somewhere(one) }
+}
+
+positional fn stands_somewhere(one: Tried) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  for from: u32 in 0..12 {
+    for to: u32 in 0..12 {
+      if one.shape != .cast and to != 0 { break }
+      if is_there(one_step(&room, one, from, to, 1)) { return true }
+    }
+  }
+  return false
+}
+
+// A branch and the end of a turn ask the question in front of them themselves, and turn it round for a `not`.
+positional fn asking(room: &Supplies.Supply, kind: [u8], question: [u8], turned: bool) -> [u8] {
+  return room.joined([
+    "module m\n\nfn @main(%a: ", kind, ", %b: ", kind, ") -> (u32, u32) effect pure {\n",
+    "  %one = const u32 1\n  %two = const u32 2\n  %zero = const u32 0\n  %q = ", question, " %a, %b\n",
+    if turned then "  %c = not %q\n" else "",
+    if turned then "  %x = if %c -> (u32) {\n" else "  %x = if %q -> (u32) {\n",
+    "    yield %one\n  } else {\n    yield %two\n  }\n",
+    "  %y = loop bound 3 carry(%s: u32 = %zero) -> (u32) {\n    %t = add %s, %one\n    %r = ", question, " %a, %b\n",
+    "    next %t while %r\n  }\n  return %x, %y\n}\n"
+  ])
+}
+
+property(nth: u32 in 0..6, kind: u32 in 0..8, turned: bool, same: bool, seed: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 12]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let questions: [[u8]] = ["eq", "ne", "lt", "le", "gt", "ge"]
+  let a = drawn(clamp(widths[kind], 1, 128), SplitMix64.at(seed = seed, index = 0))
+  let b = if same then a else drawn(clamp(widths[kind], 1, 128), SplitMix64.at(seed = seed, index = 1))
+  let ended = stack(Ended)
+  both(asking(&room, kinds[kind], questions[nth], turned), [a, b], 100, &ended)
+  ended.stop == .done and ended.plain == 1
+}
+
+// A row of numbers is read and written whole. The last place at which it fits is 16 bytes in front of the end, and one
+// that leaves its memory writes none of its numbers.
+const rows_of_four: [u8] = """
+module m
+
+fn @main(%m: ptr, %i: u64) -> (u32) effect sim {
+  %v = load u32x4, %m + 16
+  %p = index %m, %i, 4
+  store %v, %p + 0
+  %x = extract %v, 3
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  is_there(rows_of_four)
+  both(rows_of_four, [base, 60], 100, &to)
+  to.stop == .done
+  to.plain == 1
+  both(rows_of_four, [base, 61], 100, &to) and to.stop == .astray and to.step == 2
+}
+
+// A sum of vectors that is refused in its second lane is told with its operands as they were, though the sum is what the
+// next turn gets in their place.
+const sums_of_two: [u8] = """
+module m
+
+fn @main(%a: u32x2, %b: u32x2) -> (u32x2) effect pure {
+  %x = loop bound 3 carry(%s: u32x2 = %a) -> (u32x2) {
+    %t = add %s, %b
+    next %t
+  }
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(sums_of_two, [1, 2, 3, 4], 100, &to) and to.stop == .done and to.gives[0] == 10 and to.gives[1] == 14
+  both(sums_of_two, [1, 2, 3, greatest(u32)], 100, &to) and to.stop == .refused and to.gives[0] == 1
+}
