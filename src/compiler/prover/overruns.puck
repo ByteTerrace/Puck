@@ -289,15 +289,18 @@ export positional fn table(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, go
   )
 }
 
+// Whether [name] is a built-in that asks a source for memory.
+positional fn takes_memory(name: [u8]) -> bool { return name == "alloc" or name == "resize" or name == "room" }
+
 export positional fn missing(s: &Subjects.Subject, f: Modules.Function, own: Core.Step) {
   let node = own.node
-  if s.kind(node) == .Invoke and s.word(node, 0) == "room" {
+  if s.kind(node) == .Invoke and takes_memory(s.word(node, 0)) {
     s.book.c = StandIns.giving(&s, f.gives)
     s.tell(
       .T032,
       node,
-      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { {c} }",
-      "",
+      "`{a}` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { {c} }",
+      s.word(node, 0),
       "",
     )
     return

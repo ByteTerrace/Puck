@@ -144,6 +144,8 @@ export const rows: [Row] = [
   Row(text = "length", is = BuiltIn(does = .length, stays = true, reads = true)),
   Row(text = "stack", is = BuiltIn(does = .stack)),
   Row(text = "room", is = BuiltIn(does = .grant, takes = 2, more = true)),
+  Row(text = "alloc", is = BuiltIn(does = .grant, takes = 2)),
+  Row(text = "resize", is = BuiltIn(does = .grant, takes = 3)),
   Row(text = "size", is = BuiltIn(does = .size)),
   Row(text = "load", is = BuiltIn(does = .load, takes = 2)),
   Row(text = "store", is = BuiltIn(does = .store, takes = 3)),

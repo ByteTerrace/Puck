@@ -1,0 +1,24 @@
+// `alloc` takes a block of zeros from a source, and `resize` keeps what fits, zeros what is new and frees with 0.
+raw module Main
+import Arenas
+import Memory
+
+fn grown(from: &Memory.Source) -> &[u32]? {
+  let all = alloc([u32; 3], &from) else { return none }
+  for i in 0..3 { all[i] = i + 1 }
+  let more = resize([u32; 5], &from, all) else { return none }
+  return more
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let all = grown(from = &arena.source) else { return false }
+  all == stack([1u32, 2, 3, 0, 0])
+  let less = resize([u32; 2], &arena.source, all) else { return false }
+  less == stack([1u32, 2]) and arena.in_use() == 8
+  let gone = resize([u32; 0], &arena.source, less) else { return false }
+  length(gone) == 0 and arena.in_use() == 0
+  if let _ = alloc([u8; 65], &arena.source) { return false }
+  true
+}
