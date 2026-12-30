@@ -28,11 +28,15 @@ jobs:
     steps:
       - name: What runs here
         run: |
-          echo 'Skipped hold and kept (local inputs), worlds-counted (hardware counters) and timings (dedicated machines).' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Library runs web passes without the second ISA required by std-web.' >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            echo 'Packaging and baseline saves run only on pushes, baseline saves only on vnext.' >> "$GITHUB_STEP_SUMMARY"
-          fi
+          {
+            echo '- Skipped `hold` and `kept` (local inputs), `worlds-counted` (hardware counters) and timings (dedicated machines).'
+            echo '- `library` runs web passes without the second ISA required by `std-web`.'
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              echo '- Packaging and baseline saves run only on pushes (baseline saves only on `vnext` seed commits).'
+            elif [[ "$GITHUB_REF" != refs/heads/vnext ]]; then
+              echo '- Baseline saves run only on `vnext` seed commits.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Check out the sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,7 +109,11 @@ jobs:
           commit=$(git log -1 --format=%H HEAD^ -- bootstrap/seed/puckc)
           test -n "$commit"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          if [[ $(git log -1 --format=%H HEAD -- bootstrap/seed/puckc) == "$GITHUB_SHA" ]]; then
+            echo 'is_seed=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Take this group's comparison files
+        if: matrix.groups != 'states'
         id: baseline
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -124,14 +132,15 @@ jobs:
           HIT: ${{ steps.baseline.outputs.cache-hit }}
           SUFFIX: ${{ matrix.system == 'windows' && '.exe' || '' }}
         run: |
-          if [[ "$HIT" == true ]]; then mv out/tnow-only out/tbefore; else mkdir out/tbefore; fi
+          if [[ "$HIT" == true ]]; then mv out/tnow-only out/tbefore; else mkdir -p out/tbefore; fi
           if [[ "$HIT" != true && "$GROUPS_TO_RUN" == cases ]]; then
             # Exit 1 includes known failures. land checks the summary and compares each failure.
             cd out/previous
             "./bootstrap/seed/puckc$SUFFIX" check --each cases > ../tbefore/cases-new.txt 2>&1 || test $? = 1
             cd ../..
+            rm -rf out/previous
           elif [[ "$HIT" != true && "$GROUPS_TO_RUN" != states ]]; then
-            echo "::notice::No comparison files for $BEFORE. See unheld verdicts."
+            echo "No comparison files for $BEFORE; groups without a baseline will report unheld."
           fi
           echo "$BEFORE" > out/tbefore/commit
           # land requires this file for every group, but only cases reads its summary.
@@ -176,7 +185,7 @@ jobs:
             out/tnow-only/compose/*.log
           retention-days: 14
       - name: Save this group's results for the next landing
-        if: github.event_name == 'push' && github.ref == 'refs/heads/vnext'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/vnext' && steps.before.outputs.is_seed == 'true' && matrix.groups != 'states'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ env.BASELINE }}-${{ github.sha }}
@@ -220,7 +229,8 @@ jobs:
           chmod +x "out/made/puckc$SUFFIX"
           "./out/made/puckc$SUFFIX" check src/std --passes --platform web > out/said.txt 2>&1 || {
             echo '::error::The WebAssembly library check failed. See the library log artifact.'
-            tail -n 12 out/said.txt | cut -c1-500 | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 40 out/said.txt
+            tail -n 12 out/said.txt | tr -d '\r' | cut -c1-500 | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
           tail -n 1 out/said.txt | cut -c1-1500 >> "$GITHUB_STEP_SUMMARY"

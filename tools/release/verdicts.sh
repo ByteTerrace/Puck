@@ -30,11 +30,11 @@ if [[ -f out/tnow-only/table.txt ]]; then
 fi
 if ! "$reported"; then
   echo '::error::land failed outside a group or before writing its verdict'
-  tail -n 12 out/said.txt | cut -c1-500 | sed 's/^/    /' >> "$summary"
+  tail -n 12 out/said.txt | tr -d '\r' | cut -c1-500 | sed 's/^/    /' >> "$summary"
 fi
 # The first failed assertion often says more than a trial's exit code.
 for log in out/tnow-only/*.out; do
   [[ -f "$log" ]] || continue
-  grep -m 1 -A 3 '^FAIL' "$log" | cut -c1-300 | sed 's/^/    /' >> "$summary" || test $? = 1
+  grep -m 1 -A 3 '^FAIL' "$log" | tr -d '\r' | cut -c1-300 | sed 's/^/    /' >> "$summary" || test $? = 1
 done
 echo $'\nFull output in the logs artifact for this job.' >> "$summary"
