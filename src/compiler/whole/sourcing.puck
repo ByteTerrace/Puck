@@ -962,6 +962,7 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     if at == k and unit.is_asked and is_link {
       // What names itself is not read further, since its calls would only be told of again.
       cycle(&p, k, id, at)
+      unit.closes = true
       unit.state = 3
       return true
     }
@@ -971,6 +972,9 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
         unit.closes = true
       }
       if not plan(&p, &names, at, sat(deep + 1)) { return false }
+      // One that names itself is never read, so what names it is read as what a mistake hides something from.
+      let other = p.units.get(at) else Unit()
+      if other.closes and other.state == 3 and other.read == 0 { unit.closes = true }
       need(&p, &needs, at)
     }
     id += 1
