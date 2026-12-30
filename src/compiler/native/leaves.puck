@@ -175,9 +175,8 @@ export positional fn define(s: &Work, value: u32) -> [Lir.Arg] {
 
 /// Has the value [value] be [args], which take no step of their own.
 export positional fn set(s: &Work, value: u32, args: [Lir.Arg]) {
-  let at = s.leaves.count
-  s.room.push_all(&s.leaves, args)
-  if let span = &s.spans[value] { span = Spans.between(at = at, end = s.leaves.count) }
+  let put = s.room.put_all(&s.leaves, args)
+  if let span = &s.spans[value] { span = put }
 }
 
 /// The leaves of [value].
