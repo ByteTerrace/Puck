@@ -52,6 +52,13 @@ export struct Version {
   surely_beside: bool = false
 }
 
+/// The place [place] is the slot [slot] inside the memory [version]: a view that is stored there, as in a row of views
+/// or a member of a struct in a block.
+export struct Content { version: u32 slot: u32 place: u32 }
+
+// The first number of a place inside a memory. The places that a program names are below it.
+const first_inside: u32 = 1 << 20
+
 /// The versions of a step that takes a block in a loop, by the opening [opening]: [now] for the turn at hand, and
 /// [earlier] for all turns before it.
 export struct Step { step: u32 opening: u32 now: u32 earlier: u32 }
@@ -68,6 +75,7 @@ export struct World {
   openings: Lists.List(Opening)
   marks: Lists.List(u32)
   steps: Lists.List(Step)
+  contents: Lists.List(Content)
 }
 
 /// The version [version] was given before the mark [mark] was made.
@@ -121,6 +129,7 @@ export positional fn open(w: &World, from: &Memory.Source) {
   w.openings = stack(Lists.List(Opening))
   w.marks = stack(Lists.List(u32))
   w.steps = stack(Lists.List(Step))
+  w.contents = stack(Lists.List(Content))
 }
 
 /// Opens [s] as the state in which nothing was given and every holder is closed, with memory from [from].
@@ -161,6 +170,75 @@ positional fn lives(s: &State, version: u32) -> bool {
 
 positional fn learn(s: &State, place: u32, version: u32, is: Is) {
   if not knows(&s, place, version, is) { s.room.push(&s.facts, Fact(place = place, version = version, is = is)) }
+}
+
+/// Returns the place that is the slot [slot] inside the memory [version], the same one each time. What it shows is read
+/// and written through a place that shows the memory ([load], [store]).
+export positional fn inside(w: &World, version: u32, slot: u32) -> u32 {
+  for one in w.contents.used() { if one.version == version and one.slot == slot { return one.place } }
+  let place = first_inside + w.contents.count
+  w.room.push(&w.contents, Content(version = version, slot = slot, place = place))
+  return place
+}
+
+// Whether one of [one] and [other] came from the other by resizing, so that they can lie in the same bytes.
+positional fn shares(w: &World, one: u32, other: u32) -> bool {
+  return one == other or came_from(&w, one, other) or came_from(&w, other, one)
+}
+
+// Whether [late] was resized from [early], through any number of blocks between.
+positional fn came_from(w: &World, late: u32, early: u32) -> bool {
+  var at = late
+  for _ in 0..w.versions.count {
+    let block = w.versions.get(at) else { break }
+    let before = block.from else { break }
+    if before == early { return true }
+    at = before
+  }
+  return false
+}
+
+/// Writes what [from] shows into the slot [slot] of the memory that [through] shows. Returns what [use] of [through]
+/// returns, and writes nothing where that is `false`.
+///
+/// Where [through] shows one memory, its slot shows what [from] shows and nothing else. Where it can show several, each
+/// slot can show that beside what it showed. A memory that this one was resized from or to can lie in the same bytes,
+/// so its slot can show it too.
+export positional fn store(w: &World, s: &State, through: u32, slot: u32, from: u32) -> bool {
+  if not use(&s, through) { return false }
+  let shown = stack(Lists.List(u32))
+  for f in s.facts.used() { if f.place == through { s.room.push(&shown, f.version) } }
+  for v in shown.used() {
+    let is_alone = shown.count == 1 and not (w.versions.get(v) else Version()).many
+    if is_alone { copy(&s, inside(&w, v, slot), from) } else { put_too(&s, inside(&w, v, slot), from) }
+    let known = s.given.count
+    for k in 0..known {
+      let other = s.given.get(k) else { break }
+      if other != v and shares(&w, other, v) { put_too(&s, inside(&w, other, slot), from) }
+    }
+  }
+  return true
+}
+
+/// Has [to] show what the slot [slot] of the memory that [through] shows can show. Returns what [use] of [through]
+/// returns, and leaves [to] as it was where that is `false`.
+export positional fn load(w: &World, s: &State, to: u32, through: u32, slot: u32) -> bool {
+  if not use(&s, through) { return false }
+  let shown = stack(Lists.List(u32))
+  for f in s.facts.used() { if f.place == through { s.room.push(&shown, f.version) } }
+  clear(&s, to)
+  for v in shown.used() { put_too(&s, to, inside(&w, v, slot)) }
+  return true
+}
+
+// Has the slots of [to] show what those of [from] show beside what they showed: a block that was copied, or one that
+// stands for another from now on.
+positional fn hand_on(w: &World, s: &State, from: u32, to: u32) {
+  let known = w.contents.count
+  for k in 0..known {
+    let one = w.contents.get(k) else { break }
+    if one.version == from { put_too(&s, inside(&w, to, one.slot), one.place) }
+  }
 }
 
 /// Returns a buffer of a frame as a version of its own, which nobody gave.
@@ -361,6 +439,11 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
     let _ = s.facts.set(index = k, item = Fact(place = f.place, version = known.earlier, is = f.is))
   }
   dedupe(&s)
+  hand_on(&w, &s, known.now, known.earlier)
+  for k in 0..w.contents.count {
+    let one = w.contents.get(k) else { break }
+    if one.version == known.now { clear(&s, one.place) }
+  }
   let rows = s.befores.count
   for k in 0..rows {
     let row = s.befores.get(k) else { break }
@@ -607,6 +690,8 @@ export positional fn resize(w: &World, s: &State, holder: u32, place: u32, how: 
   let made = w.room.put(&w.versions, Version(opening = by, from = from))
   s.room.push(&s.given, made)
   s.room.push(&s.whole, made)
+  // What fits into the new block is in it, moved or not.
+  for block in blocks.used() { hand_on(&w, &s, block, made) }
   return made
 }
 
@@ -1060,4 +1145,74 @@ example {
   reset(&w, &resets, arena, none)
   not use(&resets, b) and not use(&resets, a)
   take(&w, &resets, other_arena) == none and resets.has(.unusable)
+}
+
+// A view that is stored inside a block. A reset to a mark between the two ends the second block, and a read of the
+// view through the first is refused although the first is still there.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 16384]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  took(&w, &s, arena, a)
+  let m = mark(&w, &s, arena) else { return false }
+  took(&w, &s, arena, b)
+  store(&w, &s, a, 0, b)
+  load(&w, &s, c, a, 0) and use(&s, c)
+  reset(&w, &s, arena, m)
+  use(&s, a)
+  load(&w, &s, c, a, 0) and not use(&s, c)
+  // Nothing is read through a block that is gone.
+  reset(&w, &s, arena, none)
+  not load(&w, &s, c, a, 0)
+}
+
+// A row of views that grows in an arena, which keeps the shorter row. A view that is stored through the longer name
+// can be read through the shorter one, as both can lie in the same bytes: when its memory ends, that read is refused.
+// A view that was stored before the row grew is in the longer row too.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 32768]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  let _ = opened(&w, &s, other_arena, none, none)
+  let shorter: u32 = 5
+  let longer: u32 = 6
+  took(&w, &s, arena, shorter)
+  took(&w, &s, other_arena, a)
+  store(&w, &s, shorter, 0, a)
+  regrown(&w, &s, arena, shorter, longer, .longer, .kept)
+  took(&w, &s, other_arena, b)
+  store(&w, &s, longer, 1, b)
+  load(&w, &s, c, longer, 0) and use(&s, c)
+  load(&w, &s, c, shorter, 1) and use(&s, c)
+  reset(&w, &s, other_arena, none)
+  load(&w, &s, c, longer, 0) and not use(&s, c)
+  load(&w, &s, c, shorter, 1) and not use(&s, c)
+  use(&s, shorter) and use(&s, longer)
+}
+
+// A slot that is written again shows the new view alone, where one row is written and no other can share its bytes.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 16384]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  let _ = opened(&w, &s, arena, none, none)
+  let _ = opened(&w, &s, other_arena, none, none)
+  took(&w, &s, arena, a)
+  took(&w, &s, other_arena, b)
+  store(&w, &s, a, 0, b)
+  reset(&w, &s, other_arena, none)
+  took(&w, &s, other_arena, b)
+  store(&w, &s, a, 0, b)
+  load(&w, &s, c, a, 0) and use(&s, c)
 }
