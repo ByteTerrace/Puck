@@ -272,3 +272,76 @@ export positional fn left_of(source: [u8], op: Pir.Op, order: Polishing.Order, s
   }
   return count
 }
+
+// A function with a `split` goes into a caller that is `sim`, and stays a call in one that is `node`, which may not
+// split (PIR08). Both give what they gave.
+example {
+  held(splits_from_node, [trial_base], 1, Polishing.Order(), Stages()) == .same
+  held(splits_from_sim, [trial_base], 1, Polishing.Order(), Stages()) == .same
+  (left_of(splits_from_node, .split, Polishing.Order(), Stages()) else 9) == 0
+  (left_of(splits_from_sim, .split, Polishing.Order(), Stages()) else 9) == 1
+}
+
+const splits_from_node: [u8] = """
+module m
+
+fn @main(%a: ptr 800) -> (u32) effect node {
+  %b = call @fill(%a) -> (u32)
+  return %b
+}
+
+fn @fill(%a: ptr 800) -> (u32) effect sim {
+  %turns = const u32 200
+  %zero = const u64 0
+  %own = stack 16, %zero
+  store %a, %own + 0
+  store %zero, %own + 8
+  %left = split @steps, %own, %turns, 64
+  return %left
+}
+
+fn @steps(%own: ptr, %from: u32, %to: u32, %place: u32) -> (u32) effect sim {
+  %one = const u32 1
+  %rows = load ptr 800 buffer 1, %own + 0
+  %end = loop bound 200 ends carry(%i: u32 = %from) -> (u32) {
+    %p = index %rows, %i, 4
+    store loose %i, %p + 0
+    %next = add %i, %one
+    %more = lt %next, %to
+    next %next while %more
+  }
+  return %to
+}
+"""
+
+const splits_from_sim: [u8] = """
+module m
+
+fn @main(%a: ptr 800) -> (u32) effect sim {
+  %b = call @fill(%a) -> (u32)
+  return %b
+}
+
+fn @fill(%a: ptr 800) -> (u32) effect sim {
+  %turns = const u32 200
+  %zero = const u64 0
+  %own = stack 16, %zero
+  store %a, %own + 0
+  store %zero, %own + 8
+  %left = split @steps, %own, %turns, 64
+  return %left
+}
+
+fn @steps(%own: ptr, %from: u32, %to: u32, %place: u32) -> (u32) effect sim {
+  %one = const u32 1
+  %rows = load ptr 800 buffer 1, %own + 0
+  %end = loop bound 200 ends carry(%i: u32 = %from) -> (u32) {
+    %p = index %rows, %i, 4
+    store loose %i, %p + 0
+    %next = add %i, %one
+    %more = lt %next, %to
+    next %next while %more
+  }
+  return %to
+}
+"""

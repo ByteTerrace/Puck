@@ -2092,6 +2092,8 @@ positional fn is_changed(g: &Frame, region: Pir.Region, nth: u32, v: u32, nexts:
 positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   let one = w.callees[step.symbol] else { return false }
   if not w.order.calls or one.row == 0 or one.stays or not one.is_done { return false }
+  // The caller may not do what the steps do ([Scouting.Callee.splits]).
+  if one.splits and w.is_node { return false }
   // Its regions would stand inside those that are open here. One that would pass the depth of the walk stays a call,
   // and the rest of the function keeps its passes.
   if sat(w.open + one.nests) > Pir.most_region_calls { return false }

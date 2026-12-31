@@ -900,6 +900,7 @@ positional fn counts(
     if op == .loop { of.has_loops = true }
     if op == .stack { sat(of.buffers += u64(max(step.number, 0))) }
     if op == .call or op == .call_pointer or op == .split { of.has_calls = true }
+    if op == .split { of.splits = true }
   }
   let room = stack(Supplies.Supply)
   room.open(&h.work.source)
