@@ -10,6 +10,7 @@ module WebRules
 import Lists
 import Readers
 import Supplies
+import Views
 import WebBytes
 
 /// An instruction by its bytes: the one, or the prefix and the number behind it. The names are those of the
@@ -240,17 +241,16 @@ export const all: [Rule] = [
 // Whether the bytes rise, so that [rule_of] finds each.
 example { all(for k in 1..length(all) { u16(all[k].op) > u16(all[k - 1].op) }) }
 
+// A table of structs cannot form a view. Search its column of numbers.
+const opcodes: [u16] = [for k in 0..length(all) { u16(all[k].op) }]
+
 // The row of [op].
 positional fn rule_of(op: Op) -> Rule {
-  let code = u16(op)
-  var low: u32 = 0
-  var high: u32 = length(all)
-  while low < high bound 32 {
-    let middle = low + (high - low) / 2
-    if u16((all[middle] else all[0]).op) < code { low = middle + 1 } else { high = middle }
-  }
+  let low = Views.partition_point(items = opcodes, before = (code) { code < u16(op) })
   return all[low] else all[0]
 }
+
+example { all(for row in all { rule_of(row.op) == row }) }
 
 /// The name that the specification has for [op].
 export positional fn name_of(op: Op) -> [u8] { return rule_of(op).name }
