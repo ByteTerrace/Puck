@@ -1,6 +1,7 @@
 # Splitting the verdict on a source in two
 
-A design, 2026-12-31. Nothing of it is built. It changes what a check trusts, so the owner decides.
+A design, 2026-12-31. The split is not built. It changes what a check trusts, so the owner decides. The first step of the
+advice at the end is built, and its numbers stand there.
 
 ## Why
 
@@ -96,7 +97,20 @@ A check with `--cache-verify` has to hold both halves against what is found anew
 
 ## What I would do
 
-First open the store of functions in `check` (it is there, and a build uses it). It is asked by function behind the reading, by a key that builds
-already trust, and it aims at the same 4.7 s, without the first new trust of a whole verdict in the face. Then keep the summaries by the
-face, which aims at the 25.2 s. Measure. Only if what is left is worth it, split the verdict, the half that was read first, and the half
-of the tests only with an answer to the second point above.
+First keep in `check` what the checks of functions found, by the keys that a build has for them. That aims at the same 4.7 s, without
+the first new trust of a whole verdict in the face. Then keep the summaries by the face, which aims at the 25.2 s. Measure. Only if what
+is left is worth it, split the verdict, the half that was read first, and the half of the tests only with an answer to the second point
+above.
+
+### The first step, measured
+
+`check` keeps one result for each module, in the file of the verdicts, by the keys of all its functions. The store of a build has one for
+each function and all proofs; opening that took as long as it saved. Steam Machine, all threads, `check --program puckc`, two runs each:
+
+| Edit of a body in | Whole command before | after | The checks before | after | Functions checked before | after |
+|---|---|---|---|---|---|---|
+| `src/std/text/texts.puck` | 29.5, 29.7 s | 25.8, 26.2 s | 4.8 s | 1.2 s | 18,404 | 273 |
+| `src/std/collections/supplies.puck` | 25.3, 25.2 s | 23.1, 22.9 s | 4.0 s | 1.7 s | 14,100 | 2,606 |
+| nothing kept, one run | 65.5 s | 66.9 s | | | | |
+
+Of what the checks still take, 1.1 s is one thread that makes the keys.
