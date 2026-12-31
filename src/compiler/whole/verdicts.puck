@@ -785,7 +785,9 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
         v.stamps[at] = stamp(&m, &v, at, marks, false) else { break }
         v.bare_stamps[at] = stamp(&m, &v, at, marks, true) else { break }
         var held: Verdict? = found(&m, &v, at, marks, taken)
-        if held == none and not v.verifies and not v.asks_all { held = found_bare(&m, &v, at, marks, taken) }
+        if held == none and not v.verifies and not v.asks_all and not v.unsettles {
+          held = found_bare(&m, &v, at, marks, taken)
+        }
         if let had = held {
           if not v.verifies and not v.asks_all {
             how = .known
