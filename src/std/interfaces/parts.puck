@@ -311,6 +311,7 @@ positional fn is_in_a_line(kind: Kind) -> bool {
 }
 
 example {
+  holds(.pick, .option) and not holds(.pick, .text) and not holds(.group, .option) and holds(.steps, .item)
   holds(.group, .paragraph) and holds(.passage, .link) and holds(.label, .field) and holds(.list, .item)
   not holds(.passage, .group) and not holds(.label, .label) and not holds(.group, .item) and not holds(.main, .page)
 }
@@ -877,4 +878,71 @@ export positional fn on_key(
   ui.keys[ui.key_count] = Heard(part = at, key = key)
   ui.key_events[ui.key_count] = event
   ui.key_count += 1
+}
+
+enum Look: u8 { plain = 0 loud = 1 }
+enum Act: u8 { go = 0 write = 1 away = 2 }
+
+fn fill(ui: &Ui(Look, Act, 8, 64)) {
+  ui.form(.loud, "/to", .go, () {
+    ui.field(none, .write, Field(value = "secret", entry = .password, label = "Word"))
+    ui.on_key(.escape, .away)
+    ui.group(none, () { ui.send(.plain, "Go") })
+  })
+  ui.rule(none)
+}
+
+// A tree knows where each part ends, what it is called and what happens with it.
+example {
+  let ui = stack(Ui(Look, Act, 8, 64))
+  fill(ui = &ui)
+  ui.count == 5 and ui.parts[0].end == 4 and ui.parts[2].end == 4 and ui.parts[3].end == 4 and not ui.short
+  ui.class_of(0) == .loud and ui.class_of(1) == none and ui.class_of(3) == .plain
+  ui.event_of(0) == .go and ui.event_of(1) == .write and ui.event_of(3) == none
+  ui.text_of(ui.parts[0].link) == "/to" and ui.text_of(ui.parts[1].text) == "secret"
+  ui.text_of(ui.parts[1].cover) == "******" and ui.text_of(ui.parts[1].label) == "Word"
+  key_event_of(ui = &ui, way = [0, 1], key = .escape) == .away
+  key_event_of(ui = &ui, way = [0, 1], key = .enter) == none and key_event_of(ui = &ui, way = [0, 2], key = .escape) == none
+  ui.set_by_hand(1, "new", false)
+  ui.text_of(ui.parts[1].text) == "new"
+  ui.clear()
+  ui.count == 0 and ui.text_of(ui.parts[1].text) == "new"
+}
+
+// What has no room is left out, and the tree says so.
+example {
+  let ui = stack(Ui(Look, Act, 2, 4))
+  ui.group(none, () {
+    ui.text(none, "four")
+    ui.text(none, "")
+  })
+  ui.short and ui.count == 2 and ui.parts[0].end == 2
+  ui.clear()
+  not ui.short
+  ui.text(none, "fives")
+  ui.short and ui.text_of(ui.parts[0].text) == ""
+}
+
+// An option stands for its value, or for its text if it has none, and one choice takes the mark from the others of its
+// name, but not from those in another form.
+example {
+  let ui = stack(Ui(Look, Act, 16, 64))
+  ui.pick(none, .go, "", "Color", () {
+    ui.option("Red", "r", true)
+    ui.option("Blue", "", false)
+  })
+  ui.set_by_hand(0, "Blue", false)
+  not ui.parts[1].is_chosen and ui.parts[2].is_chosen
+  ui.set_by_hand(0, "r", false)
+  ui.parts[1].is_chosen and not ui.parts[2].is_chosen
+  ui.form(none, "", none, () {
+    ui.choice(none, .go, "by", "", true)
+    ui.choice(none, .go, "by", "", false)
+  })
+  ui.choice(none, .go, "by", "", true)
+  ui.check(none, .go, "", false)
+  ui.set_by_hand(5, "on", true)
+  not ui.parts[4].is_chosen and ui.parts[5].is_chosen and ui.parts[6].is_chosen
+  ui.set_by_hand(7, "on", true)
+  ui.parts[7].is_chosen
 }

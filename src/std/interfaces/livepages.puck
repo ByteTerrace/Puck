@@ -173,6 +173,11 @@ example {
   piece("\u{9}\u{0}\u{0}\u{0}ab", 0) == none and piece("ab", 0) == none and piece("", 0) == none
 }
 
+example {
+  length_of("\u{1}\u{2}\u{3}\u{4}") == 0x04030201
+  length_of("\u{1}\u{2}\u{3}") == none and length_of("\u{1}\u{0}\u{0}\u{0}\u{7}") == 1
+}
+
 positional fn part_for(
   ui: &Parts.Ui(C, E, N, B),
   told: &Told(B),
@@ -197,6 +202,12 @@ positional fn hears(kind: Parts.Kind, act: Act) -> bool {
     dialog { act == .close }
     else { act == .press }
   }
+}
+
+example {
+  hears(.field, .write) and hears(.pick, .turn) and hears(.form, .send) and hears(.dialog, .close)
+  not hears(.field, .press) and not hears(.pick, .write) and not hears(.form, .press) and not hears(.dialog, .press)
+  hears(.button, .press) and not hears(.button, .send)
 }
 
 enum Class: u8 { page = 0 }
