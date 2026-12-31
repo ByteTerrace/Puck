@@ -1,0 +1,53 @@
+/// The trials of `src/git` and `src/github` against their stand-ins in a page, which `nettrials serve` keeps open. The
+/// words of the program are the addresses of the doors, and the page has the files in its memory.
+raw module PageGitTrials takes Arenas, Console, Credentials, Disk, Environment, GitHub, GitHubStand, GitHubTrials, GitServerTrials, Heaps, Http, HttpRequests, Jobs, Memory, Native, Pages, PageSide, Program, Services, Stands, Startup, Streams, Surroundings, Threads, TrialRuns
+import Environment
+import GitHubStand
+import GitHubTrials
+import GitServerTrials
+import Jobs
+import Lists
+import Native
+import Program
+import Surroundings
+import SystemErrors
+import TrialRuns
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(2) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) { return p.end(2) }
+  Native.begin()
+  let base = &Jobs.open_base()[0] else { return p.end(2) }
+  let side = &Jobs.open(&base)[0] else { return p.end(2) }
+  let origins: &[[u8]] = base.room.zeros(words.count)
+  for i in 0..u32(min(length(origins), words.count)) {
+    origins[i] = base.room.copy((words.used()[i] else Environment.Argument()).text)
+  }
+  let r = stack(TrialRuns.Run(
+    origins = origins,
+    folder = "/trial",
+    side = address(side),
+    is_small = true,
+    spoken = Lists.List(memory = []),
+    names = Lists.List(memory = []),
+  ))
+  for text in stack([GitHubStand.token_front, GitHubStand.refresh_front]) { base.room.push(&r.spoken, text) }
+  GitServerTrials.all(&r, &p.system)
+  GitHubTrials.all(&r)
+  side.begin()
+  Surroundings.say(side.room.joined([
+    "\n",
+    side.room.decimal(r.good),
+    " held, ",
+    side.room.decimal(r.bad),
+    " did not, ",
+    side.room.decimal(r.left),
+    " left out.\n"
+  ]))
+  return p.end(if r.bad == 0 then 0 else 1)
+}

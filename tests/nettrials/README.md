@@ -29,3 +29,8 @@ Then open `http://127.0.0.1:18506/` in a browser that lets the page open windows
 `chrome --headless=new --disable-popup-blocking --user-data-dir=<an empty folder> <the address>`. The last command ends
 with the page, with 0 if all held, 1 if something did not, and 3 after 5 minutes without an end. `puckc check` takes the
 paths of the link too, and `src/system/*.puck` with `src/system/web` besides.
+
+[PageGitTrials](../pagegittrials/page_git_trials.puck) does the trials of `src/git` and `src/github` in the same way. It is
+linked with `src/git`, `src/github` and `src/voice/ways/web/native.puck` besides, with all of these trials but `NetTrials`,
+`LiveTrials`, `WireTrials` and `JobTrials`, and takes the six addresses as its words. GitHub signs nobody in from a page,
+so the trials of that are refused there.
