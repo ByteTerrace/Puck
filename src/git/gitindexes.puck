@@ -238,7 +238,7 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
     }
     // Whatever is done with a file is done at its path, so none may lead out of the worktree or into `.git`. No Git
     // makes such an entry, but others make files too.
-    if own.mode == .tree { return damaged(&why, path) }
+    if own.mode == .none or own.mode == .tree { return damaged(&why, path) }
     if x.room.short { return GitTroubles.refuse(&why, .no_memory, "", path) }
     if name == "" {
       return GitTroubles.refuse(&why, .not_supported, "a part of this index lies in another file", path)
@@ -445,6 +445,19 @@ positional fn make(x: &Index, to: &Lists.List(u8), path: [u8], why: &GitTroubles
   GitIds.write(GitIds.of_whole(x.naming, to.used()), x.naming, id)
   x.room.push_all(&to, id[0..bytes])
   return not x.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let x = stack(Index)
+  x.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  let text = stack(Lists.List(u8))
+  x.room.push(&x.entries, Entry(path = "a", mode = .none))
+  x.make(&text, "index", &why)
+  x.entries.clear()
+  not x.parse(text.used(), "index", &why) and why.kind == .damaged
 }
 
 positional fn put_big(room: &Supplies.Supply, to: &Lists.List(u8), value: u32) {
