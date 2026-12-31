@@ -1,0 +1,17 @@
+// puckc compose --platform windows --out out/own fails "stack bytes but allows 524288"
+// puckc compose --platform linux --out out/own fails "stack bytes but allows 524288"
+// puckc compose --platform web --out out/own fails "stack bytes but allows 524288"
+module Deep
+state { index: u32 = 0 }
+
+fn dive(n: u32) -> u32 depth 48 bound 256 {
+  let words = stack([u32; 3000])
+  words[n % 3000] = n
+  if n == 0 { return n }
+  let below = dive(n = n - 1)
+  return wrap(below + words[below % 3000])
+}
+
+tick { index = dive(n = index % 48) }
+
+world deep { rate 60 Deep() budget { cpu 32 KiB, gpu 0 } }

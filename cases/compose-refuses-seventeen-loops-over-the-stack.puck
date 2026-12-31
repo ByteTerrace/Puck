@@ -70,9 +70,9 @@ positional fn step16(own: &State) {
 }
 
 positional fn step17(own: &State) {
-  let cells = stack([u32; 131072])
+  let cells = stack([u32; 130560])
   for i in 0..length(cells) { cells[i] = i }
-  own.cells[0] = cells[own.cells[0] % 131072]
+  own.cells[0] = cells[own.cells[0] % 130560]
 }
 
 tick { step1(&state) }
