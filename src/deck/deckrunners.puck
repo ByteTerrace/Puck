@@ -10,6 +10,7 @@ import DeckPictures
 import DeckProcessors
 import DeckSounds
 import Decks
+import DeckTones
 
 // How far the parts are that follow, and how long the processor hears nothing of them.
 struct Lag {
@@ -28,26 +29,28 @@ struct Lag {
 const never: u64 = 1 << 62
 
 /// Goes [ticks] ticks on, as [Decks.step] would.
-export positional fn run(deck: &Decks.Deck, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels], ticks: u32) {
+export positional fn run(deck: &Decks.Deck, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
+    tones: &DeckTones.Tones, ticks: u32) {
   let before = u32((Decks.cycle_ticks - deck.now % Decks.cycle_ticks) % Decks.cycle_ticks)
   if before >= ticks {
-    deck.step(chips, &to, ticks)
+    deck.step(chips, &to, &tones, ticks)
     return
   }
-  deck.step(chips, &to, before)
+  deck.step(chips, &to, &tones, before)
   let end = (deck.now + (ticks - before)) / Decks.cycle_ticks
-  run_cycles(&deck, chips, &to, end)
-  deck.step(chips, &to, (ticks - before) % u32(Decks.cycle_ticks))
+  run_cycles(&deck, chips, &to, &tones, end)
+  deck.step(chips, &to, &tones, (ticks - before) % u32(Decks.cycle_ticks))
 }
 
-positional fn run_cycles(deck: &Decks.Deck, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels], end: u64) {
+positional fn run_cycles(deck: &Decks.Deck, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
+    tones: &DeckTones.Tones, end: u64) {
   let notes = stack(DeckLines.Notes)
   let at = deck.now / Decks.cycle_ticks
   let lag = stack(Lag(picture = deck.now, sound = at, picture_calls = at, sound_calls = at))
   while deck.now < end * Decks.cycle_ticks bound 4000000000 {
     let now = deck.now / Decks.cycle_ticks
     if now >= lag.sound_calls {
-      follow_sound(&deck, &lag, now)
+      follow_sound(&deck, &tones, &lag, now)
       lag.sound_calls = calls_of_sound(deck.sound, now)
       lag.heard = if deck.sound.irq then refused else deck.sound.status(0)
       lag.heard_calls = now + deck.sound.calm_cycles()
@@ -71,16 +74,17 @@ positional fn run_cycles(deck: &Decks.Deck, chips: DeckBoards.Chips, to: &[u16; 
         heard_for = u32(min(sat(lag.heard_calls - now), 100000)),
       ))
     }
-    cycle(&deck, chips, &to, &notes, &lag)
+    cycle(&deck, chips, &to, &tones, &notes, &lag)
   }
-  follow_sound(&deck, &lag, end)
+  follow_sound(&deck, &tones, &lag, end)
   follow_picture(&deck, chips, &to, &notes, &lag, deck.now)
   DeckLines.catch_up(&deck.picture, &notes)
 }
 
-positional fn follow_sound(deck: &Decks.Deck, lag: &Lag, until: u64) {
+positional fn follow_sound(deck: &Decks.Deck, tones: &DeckTones.Tones, lag: &Lag, until: u64) {
   if until <= lag.sound { return }
-  deck.sound.go(until - lag.sound)
+  let cycles = until - lag.sound
+  if tones.is_on { deck.sound.play(lag.sound, cycles, &tones) } else { deck.sound.go(cycles) }
   lag.sound = until
 }
 
@@ -187,7 +191,7 @@ positional fn dots_to_count(p: DeckPictures.Picture, board: DeckBoards.Board, no
 
 // Does one cycle, with the picture and the sound where the processor meets them.
 positional fn cycle(deck: &Decks.Deck, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    notes: &DeckLines.Notes, lag: &Lag) {
+    tones: &DeckTones.Tones, notes: &DeckLines.Notes, lag: &Lag) {
   let now = deck.now / Decks.cycle_ticks
   let is_get = deck.sound.is_get != ((now ^ lag.sound) & 1 != 0)
   deck.begin_cycle(is_get)
@@ -210,7 +214,7 @@ positional fn cycle(deck: &Decks.Deck, chips: DeckBoards.Chips, to: &[u16; DeckP
   // The registers in the chip can answer at any address.
   if (deck.processor.access().address & 0xFFE0 == 0x4000 or address & 0xFFE0 == 0x4000) and address != 0x4014
       and address != 0x4016 {
-    follow_sound(&deck, &lag, now)
+    follow_sound(&deck, &tones, &lag, now)
     lag.sound_calls = now + 1
   }
   if sees or (is_port and (deck.board.watches() or (deck.writes and address & 7 < 2))) { lag.picture_calls = now + 1 }

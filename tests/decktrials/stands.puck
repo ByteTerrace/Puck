@@ -5,6 +5,7 @@ import DeckCartridges
 import DeckPictures
 import DeckRunners
 import Decks
+import DeckTones
 
 /// Ticks of a picture, or a third of a dot less.
 export const picture_ticks: u32 = 357366
@@ -14,6 +15,7 @@ export struct Stand {
   cartridge: DeckCartridges.Cartridge
   picture: [u16; DeckPictures.pixels]
   memory: [u8; 1 << 19]
+  tones: DeckTones.Tones
   chips: DeckBoards.Chips
   is_plain: bool
 }
@@ -26,17 +28,18 @@ export positional fn begin(s: &Stand, image: [u8], phase: u32 in 0..4) -> DeckCa
   s.chips = DeckBoards.Chips(image = image, memory = memory)
   for i in 0..length(s.memory) { s.memory[i] = 0 }
   for i in 0..DeckPictures.pixels { s.picture[i] = 0 }
+  s.tones = DeckTones.Tones()
   Decks.begin(&s.deck, s.cartridge, s.chips, phase)
   return none
 }
 
 /// Goes [ticks] on in the plain way.
-export positional fn step(s: &Stand, ticks: u32) { s.deck.step(s.chips, &s.picture, ticks) }
+export positional fn step(s: &Stand, ticks: u32) { s.deck.step(s.chips, &s.picture, &s.tones, ticks) }
 
 export positional fn peek(s: &Stand, address: u16) -> u8 { return s.deck.peek(s.chips, address) }
 
 /// Goes [ticks] on in the fast way.
-export positional fn run(s: &Stand, ticks: u32) { DeckRunners.run(&s.deck, s.chips, &s.picture, ticks) }
+export positional fn run(s: &Stand, ticks: u32) { DeckRunners.run(&s.deck, s.chips, &s.picture, &s.tones, ticks) }
 
 /// Says what the two machines have not in common, or nothing where they are the same to the last bit.
 export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
@@ -49,6 +52,8 @@ export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
   if view_from_pointer([u8], address(a.deck), size(Decks.Deck)) != view_from_pointer([u8], address(b.deck), size(Decks.Deck)) { return "the rest of the machine" }
   if a.picture != b.picture { return "the picture" }
   if a.memory != b.memory { return "the memory of the board" }
+  if a.tones.count != b.tones.count or a.tones.level != b.tones.level { return "what is heard" }
+  for i in 0..a.tones.count { if a.tones.changes[i] != b.tones.changes[i] { return "what is heard" } }
   return ""
 }
 
@@ -64,16 +69,19 @@ export positional fn place(a: &Stand, b: &Stand) -> u64 {
 export positional fn go(s: &Stand, ticks: u32) { if s.is_plain { step(&s, ticks) } else { run(&s, ticks) } }
 
 /// What a machine holds at a moment.
-export struct Moment { deck: Decks.Deck picture: [u16; DeckPictures.pixels] memory: [u8; 1 << 19] }
+export struct Moment { deck: Decks.Deck picture: [u16; DeckPictures.pixels] memory: [u8; 1 << 19] level: u32 in 0..=2 * DeckTones.loudest = 0 }
 
 export positional fn keep(s: &Stand, to: &Moment) {
   to.deck = s.deck
   to.picture = s.picture
   to.memory = s.memory
+  to.level = s.tones.level
 }
 
 export positional fn restore(s: &Stand, from: &Moment) {
   s.deck = from.deck
   s.picture = from.picture
   s.memory = from.memory
+  s.tones.count = 0
+  s.tones.level = from.level
 }

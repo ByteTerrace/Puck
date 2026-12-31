@@ -3,6 +3,7 @@
 /// the processor at a time with [step]. What it gives are the five levels of [levels], and mixing them is the work of
 /// another module.
 module DeckSounds
+import DeckTones
 
 // A length counter begins with one of these, by the high five bits of a write.
 const lengths: [u8; 32] = [
@@ -176,13 +177,16 @@ positional fn clock_sweep(p: &Pulse, is_first: bool) {
   }
 }
 
+// It goes down from 15 and up again.
+positional fn triangle_level(place: u32 in 0..32) -> u8 in 0..16 { return u8(if place < 16 then 15 - place else place - 16) }
+
 /// Returns the levels as they stand.
 export fn levels(s: Sound) -> Levels {
   let t = s.triangle.place
   return Levels(
     one = pulse_level(s.one, true),
     two = pulse_level(s.two, false),
-    triangle = u8(if t < 16 then 15 - t else t - 16),
+    triangle = triangle_level(t),
     noise = if s.noise.length.left == 0 or s.noise.bits & 1 != 0 then 0 else loudness(s.noise.envelope),
     samples = s.samples.level,
   )
@@ -246,21 +250,120 @@ export positional fn go(s: &Sound, cycles: u64) {
   while left != 0 bound 4000000000 {
     let calm = calm_cycles(s)
     let many = u32(min(left, calm))
+    left -= many
     if many == 0 {
       step(&s)
       left -= 1
       continue
     }
     s.cycle = min(s.cycle + many, 37282)
-    // The pulses move in the cycles that follow one for reading.
-    let moves = if s.is_get then (many + 1) / 2 else many / 2
-    s.is_get = s.is_get != (many & 1 != 0)
-    go_pulse(&s.one, moves)
-    go_pulse(&s.two, moves)
-    go_triangle(&s.triangle, many)
     go_noise(&s.noise, many)
     go_samples(&s.samples, many)
+    move(&s, many)
+  }
+}
+
+// Has the two pulses and the triangle go on by so many cycles.
+positional fn move(s: &Sound, many: u32 in 0..=37282) {
+  // The pulses move in the cycles that follow one for reading.
+  let moves = if s.is_get then (many + 1) / 2 else many / 2
+  s.is_get = s.is_get != (many & 1 != 0)
+  go_pulse(&s.one, moves)
+  go_pulse(&s.two, moves)
+  go_triangle(&s.triangle, many)
+}
+
+/// Notes in [to] what is heard behind [cycle].
+export positional fn tell(s: Sound, cycle: u64, to: &DeckTones.Tones) {
+  let l = levels(s = s)
+  to.change(cycle, DeckTones.mix(one = l.one, two = l.two, triangle = l.triangle, noise = l.noise, samples = l.samples))
+}
+
+const never: u32 = 0xFFFFFFFF
+
+/// Goes as far as [go] does, from the cycle [now] on, and notes what is heard behind each cycle.
+export positional fn play(s: &Sound, now: u64, cycles: u64, to: &DeckTones.Tones) {
+  var at = now
+  var left = cycles
+  while left != 0 bound 4000000000 {
+    // What a write left behind is heard from the next cycle on.
+    step(&s)
+    tell(s, at, &to)
+    left -= 1
+    wrap(at += 1)
+    let many = u32(min(left, calm_cycles(s)))
+    if many == 0 { continue }
     left -= many
+    s.cycle = min(s.cycle + many, 37282)
+    // The first cycle, counted from 1, in which each tone that is heard moves.
+    let first: u32 = if s.is_get then 1 else 2
+    let l = levels(s = s)
+    var one = first + 2 * u32(s.one.wait)
+    if s.one.length.left == 0 or is_muted(s.one, true) or loudness(s.one.envelope) == 0 { one = never }
+    var two = first + 2 * u32(s.two.wait)
+    if s.two.length.left == 0 or is_muted(s.two, false) or loudness(s.two.envelope) == 0 { two = never }
+    var three = 1 + u32(s.triangle.wait)
+    if s.triangle.length.left == 0 or s.triangle.linear == 0 { three = never }
+    let hiss_most = if s.noise.length.left == 0 then 0 else loudness(s.noise.envelope)
+    // Noise without a sound goes on at once.
+    var four = 1 + u32(s.noise.wait)
+    if hiss_most == 0 {
+      go_noise(&s.noise, many)
+      four = never
+    }
+    var five = 1 + u32(s.samples.wait)
+    var level_one = l.one
+    var level_two = l.two
+    var pulses = DeckTones.mix_pulses(level_one, level_two)
+    var others = DeckTones.mix_others(l.triangle, l.noise, l.samples)
+    var place_one = s.one.place
+    var place_two = s.two.place
+    var place_three = s.triangle.place
+    var hiss = l.noise
+    while true bound 40000 {
+      let next = min(min(min(one, two), min(three, four)), five)
+      if next > many { break }
+      if next == one {
+        place_one = (place_one + 1) & 7
+        level_one = if (duties[s.one.duty] >> (7 - place_one)) & 1 == 0 then 0 else loudness(s.one.envelope)
+        pulses = DeckTones.mix_pulses(level_one, level_two)
+        one += 2 * (u32(s.one.period) + 1)
+      }
+      if next == two {
+        place_two = (place_two + 1) & 7
+        level_two = if (duties[s.two.duty] >> (7 - place_two)) & 1 == 0 then 0 else loudness(s.two.envelope)
+        pulses = DeckTones.mix_pulses(level_one, level_two)
+        two += 2 * (u32(s.two.period) + 1)
+      }
+      if next == min(min(three, four), five) {
+        let at_three = three
+        let was_hiss = hiss
+        let was_level = s.samples.level
+        if next == four {
+          let n = &s.noise
+          n.bits = (n.bits >> 1) | (((n.bits ^ (n.bits >> (if n.is_short then 6 else 1))) & 1) << 14)
+          hiss = if n.bits & 1 != 0 then 0 else hiss_most
+          four += n.period
+        }
+        if next == five {
+          s.samples.wait = 0
+          step_samples(&s.samples)
+          five += s.samples.period
+        }
+        if next == three {
+          place_three = (place_three + 1) & 31
+          three += u32(s.triangle.period) + 1
+        }
+        if next == at_three or hiss != was_hiss or s.samples.level != was_level {
+          others = DeckTones.mix_others(triangle_level(place_three), hiss, s.samples.level)
+        }
+      }
+      to.change(wrap(at + (next - 1)), pulses + others)
+    }
+    if hiss_most != 0 { s.noise.wait = u16(min(four - many - 1, 4067)) }
+    s.samples.wait = u16(min(five - many - 1, 427))
+    move(&s, many)
+    wrap(at += many)
   }
 }
 
@@ -307,10 +410,18 @@ positional fn go_triangle(t: &Triangle, steps: u32 in 0..=37283) {
 positional fn go_noise(n: &Noise, steps: u32 in 0..=37283) {
   let done = turns(n.wait, n.period - 1, steps)
   n.wait = u16(min(done.wait, 4067))
+  // Several steps at once, as long as none needs a bit that another one of them made.
   let from: u32 = if n.is_short then 6 else 1
-  var bits = n.bits
-  for _ in 0..done.count { bits = (bits >> 1) | (((bits ^ (bits >> from)) & 1) << 14) }
-  n.bits = bits
+  let most: u32 = if n.is_short then 9 else 14
+  var bits = u32(n.bits)
+  var left = done.count
+  while left != 0 bound 20000 {
+    let some = min(left, most)
+    let made = (bits ^ (bits >> from)) & ((1 << some) - 1)
+    bits = ((bits >> some) | (made << (15 - some))) & 0x7FFF
+    left -= some
+  }
+  n.bits = u16(bits)
 }
 
 positional fn go_samples(c: &Samples, steps: u32 in 0..=37283) {
@@ -537,6 +648,16 @@ export positional fn write(s: &Sound, register: u32 in 0..32, value: u8) {
     }
     else { }
   }
+}
+
+// Many steps of the noise at once come to what one after the other does.
+property(bits: u16 in 0..0x8000, is_short: bool, steps: u32 in 0..100) {
+  let fast = stack(Noise(is_short = is_short, period = 4, bits = bits))
+  let slow = stack(Sound(noise = fast))
+  slow.resets_in = 0
+  go_noise(&fast, steps)
+  for _ in 0..steps { slow.step() }
+  fast.bits == slow.noise.bits and fast.wait == slow.noise.wait
 }
 
 example {

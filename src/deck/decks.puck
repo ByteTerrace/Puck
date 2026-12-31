@@ -5,6 +5,7 @@ import DeckCartridges
 import DeckPictures
 import DeckProcessors
 import DeckSounds
+import DeckTones
 
 /// Ticks of the clock in a second, times [clock_seconds]. The processor takes twelve for a cycle and the picture unit
 /// four for a dot.
@@ -88,7 +89,8 @@ export fn reset(deck: &Deck) {
 export positional fn press(deck: &Deck, port: u32 in 0..2, buttons: Buttons) { deck.pads[port].buttons = buttons }
 
 /// Goes [ticks] ticks on, each one for itself. This says what the machine does, and is not the fast way.
-export positional fn step(deck: &Deck, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels], ticks: u32) {
+export positional fn step(deck: &Deck, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
+    tones: &DeckTones.Tones, ticks: u32) {
   for _ in 0..ticks {
     let at = deck.now % cycle_ticks
     if at == 0 { begin_cycle(&deck, deck.sound.is_get) }
@@ -105,6 +107,7 @@ export positional fn step(deck: &Deck, chips: DeckBoards.Chips, to: &[u16; DeckP
       fall(&deck, chips)
       deck.processor.end_cycle(irq = (deck.board_asks and deck.board.irq) or deck.sound.asks(), nmi = deck.picture.asks())
       deck.sound.step()
+      if tones.is_on { DeckSounds.tell(deck.sound, sat(deck.now / cycle_ticks - 1), &tones) }
       deck.use = .processor
       deck.address = 0
       deck.value = 0

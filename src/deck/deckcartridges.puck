@@ -24,7 +24,7 @@ export enum Region: u8 { ntsc = 0 pal = 1 both = 2 dendy = 3 }
 /// Why a file is no cartridge of this machine.
 export enum Refusal: u8 {
   signature = 0        /// It does not begin as such a file does.
-  header = 1           /// Bits are set that nothing gives a meaning, so its other numbers cannot be trusted.
+  header = 1           /// It says to be NES 2.0 and has bits that this gives no meaning, so nothing in it can be trusted.
   length = 2           /// It ends before the last of its chips.
   console = 3          /// It is for an arcade machine or a later console.
   board = 4            /// It has a board that the machine does not have.
@@ -72,13 +72,15 @@ export positional fn kept_of(cartridge: Cartridge, memory: &[u8]) -> &[u8] {
 /// Reads the header of [image] into [to]. Returns `none`, or why it is refused.
 export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   if length(image) < header_size { return .signature }
-  let h = image[0..16]
+  let h = stack([u8; header_size])
+  for i in 0..header_size { h[i] = image[i] }
   if h[0] != 'N' or h[1] != 'E' or h[2] != 'S' or h[3] != 0x1A { return .signature }
   let is_second = h[7] & 0x0C == 0x08
   if not is_second {
-    // Tools once left their names here, so the high half of the board number can be a letter.
-    if h[7] & 0x0C != 0 or h[9] & 0xFE != 0 or h[10] & 0xCC != 0 { return .header }
-    if any(for i in 11..16 where h[i] != 0) { return .header }
+    // Tools once left their names from here on, and then nothing of it says anything.
+    if h[7] & 0x0C != 0 or h[9] & 0xFE != 0 or h[10] & 0xCC != 0 or any(for i in 11..16 where h[i] != 0) {
+      for i in 7..header_size { h[i] = 0 }
+    }
   } else if h[12] & 0xFC != 0 or h[14] & 0xFC != 0 or h[15] & 0x80 != 0 or (h[7] & 3 == 0 and h[13] != 0) {
     return .header
   }
@@ -181,9 +183,11 @@ example {
   read(plain, &c) == none
   c.wiring == .vertical and length(kept_of(c, stack([u8; 8192]))) == 8192
   read(plain[0..24591], &c) == Refusal.length
-  // The name of an old tool.
+  // The name of an old tool hides the board that its letters would be.
+  plain[7] = 'D'
   plain[12] = 'u'
-  read(plain, &c) == Refusal.header
+  read(plain, &c) == none
+  c.mapper == 0
   // The same file as NES 2.0, with 2 KiB of memory.
   plain[12] = 0
   plain[7] = 8
