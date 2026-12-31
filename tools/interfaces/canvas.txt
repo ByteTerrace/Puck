@@ -1,12 +1,15 @@
 /// Shows [{Name}] on a `<canvas>`: the same view, styles and events as the page, with layout and painting done entirely
 /// by this program. The canvas also contains the page itself as invisible elements, for screen readers and for the
 /// keyboard (`canvas.js`).
-raw module {Name}Canvas takes {Name}Canvas, {Name}Steps
+raw module {Name}Canvas takes Arenas, {Name}Canvas, {Name}Steps
+import Arenas
 import Drawings
 import Gestures
 import HtmlTexts
+import Memory
 import Parts
 import Patches
+import Placements
 import Screens
 import {Name}
 import {Letters}
@@ -28,7 +31,14 @@ foreign sysv "ui" {
 }
 
 const parts: u32 = {parts}
+const words: u32 = {words}
+const lanes: u32 = {lanes}
 const most_pixels: u32 = 8294400
+// Room for the six backing arrays of `Screens.Screen` plus alignment padding for each block and for `Arenas.over`.
+const screen_bytes: u64 = u64(parts) * (size(Placements.Item) + size(Screens.Worn) + size(i32x2))
+    + u64(words) * (size(Placements.Word) + size(Screens.Said))
+    + u64(lanes) * size(Placements.Lane)
+    + 8 * Memory.aligned
 
 // The input from the page, with a size of 4096 bytes.
 struct Told {
@@ -59,6 +69,7 @@ struct Shown {
   moods: Drawings.Moods
   way: [u32; Parts.deepest]
   ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
+  screen_memory: [u8; screen_bytes]
   drawing: Drawings.Drawing(4096)
   /// The capacity for part positions, the number of parts, and the position of each.
   room: u32
@@ -70,7 +81,7 @@ struct Shown {
 fn show(
   s: &Shown,
   ui: &Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}),
-  screen: &Screens.Screen({parts}, {words}),
+  screen: &Screens.Screen,
   window: Screens.Window,
 ) {
   ui.clear()
@@ -100,10 +111,22 @@ entry(start: ptr) -> u32 {
     placed(live = address(s.live), places = address(s.room))
   }
   if s.live.page.told.act != .draw { return {Name}Steps.step(&s.live) }
-  // These are needed only for one picture, but are too large for the stack.
+  // These are needed only for one picture, but live in caller-provided linear memory instead of the stack.
+  let arena = stack(Arenas.Arena)
+  if not arena.over(&s.screen_memory) { fault("the screen buffer cannot open") }
+  let screen = stack(Screens.Screen)
+  if let _ = Screens.open(screen = &screen, parts = parts, words = words, lanes = lanes, from = &arena.source) {
+    arena.reset(to = 0)
+    fault("the screen buffer is too small")
+  }
+  let says = draw_frame(s = &s, screen = &screen)
+  arena.reset(to = 0)
+  return says
+}
+
+fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
   let ui = &s.ui
   let drawing = &s.drawing
-  let screen = stack(Screens.Screen({parts}, {words}))
   let told = &s.told
   let window = Screens.Window(wide = clamp(told.wide), high = clamp(told.high))
   show(s = &s, ui = &ui, screen = &screen, window = window)
@@ -170,8 +193,8 @@ entry(start: ptr) -> u32 {
   s.room = parts
   s.count = ui.count
   for i in 0..ui.count {
-    let at = screen.at[i]
-    let is = screen.page.items[i].size
+    let at = screen.at[i] else i32x2(0)
+    let is = (screen.page.items[i] else Placements.Item()).size
     s.places[i] = Place(x = at.x, y = at.y, wide = is.x, high = is.y)
   }
   let used: u32 = if was_used then 4 else 0

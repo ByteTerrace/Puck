@@ -137,11 +137,7 @@ positional fn made(w: &Work) -> bool {
     if not copied(&w, "src/host/web/interface.js", "interface.js") { return false }
     if not types(&w) { return false }
   }
-  // The working memory for drawing is on the stack, which is too small for a page with long texts.
-  let is_large = room_of(&w) > 1048576
-  if w.letters != "" and is_large {
-    Console.write_error("this interface is too large to be drawn by a program of its own, so there is only its page: that goes up to about 400 parts with 8,192 bytes, or 320 with 32,768\n")
-  } else if w.letters != "" {
+  if w.letters != "" {
     let world = w.p.room.joined([w.made, "/", w.name, "_world.puck"])
     if not written(&w, world, world_text, font_name) { return false }
     let canvas = w.p.room.joined([w.made, "/", w.name, "_canvas.puck"])
@@ -197,10 +193,6 @@ positional fn value_of_constant(w: &Work, text: [u8]) -> u64 {
   let rest = behind_all(w.text, w.p.room.joined(["\nexport const ", text, ":"]))
   let value = Texts.trimmed(Texts.nth_part(Texts.nth_part(rest, '\n', 0), '=', 1))
   return Texts.parse_u64(text = value) else 0
-}
-// Returns how much stack space the layout of all parts and the search for them need, in bytes.
-positional fn room_of(w: &Work) -> u64 {
-  return clamp(w.most_parts, 0, 1 << 20) * 2264 + min(w.most_bytes / 4 + 64, 8192) * 32 + 50000
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
@@ -297,6 +289,7 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   // Assumes at least four bytes per word on average, including the space after it. Words beyond this capacity are left
   // out.
   if word == "words" { return w.p.room.decimal(min(w.most_bytes / 4 + 64, 8192)) }
+  if word == "lanes" { return w.p.room.decimal(min(max(w.most_parts * 2, 64), 1024)) }
   if word == "is_live" { return if w.is_live then "true" else "false" }
   if word == "is_part" { return if w.tag != "" then "true" else "false" }
   if word == "source" { return w.source }

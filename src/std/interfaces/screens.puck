@@ -5,9 +5,12 @@
 /// measures them with a baked font, and lets [Placements] position everything. [Drawings] turns the result into a
 /// picture.
 module Screens
+import Arenas
 import DotFont
 import Fonts
+import Integers
 import LineBreaks
+import Memory
 import Parts
 import Placements
 import SplitMix64
@@ -16,6 +19,8 @@ import Utf8
 
 /// The largest size of a text in bytes. Anything beyond that is cut off.
 export const longest_text: u32 = 16384
+/// The default number of grid track slots allocated for a [Screen].
+export const default_lanes: u32 = 1024
 // A word with more bytes than this can break between any two characters if it does not fit into a line.
 const long_word: u32 = 20
 
@@ -25,13 +30,46 @@ export struct Window {
   high: i32 in 1..=16384 = 720
 }
 
+/// The visual and clipping properties of a resolved style that drawing and interaction read after layout.
+export struct Coat {
+  flow: Styles.Flow = .stack
+  overflow: Styles.Overflow = .shown
+  background: Styles.Paint = .clear
+  border: Styles.Paint = .clear
+  border_width: fixed64 = 0
+  round: Styles.Length = .px(0)
+  shadow: Styles.Shadow = .none
+  hover: Styles.Look? = none
+  pressed: Styles.Look? = none
+  chosen: Styles.Look? = none
+  disabled: Styles.Look? = none
+  motion: Styles.Motion = .none
+}
+
+positional fn coat_of(s: Styles.Style) -> Coat {
+  return Coat(
+    flow = s.flow,
+    overflow = s.overflow,
+    background = s.background,
+    border = s.border,
+    border_width = s.border_width,
+    round = s.round,
+    shadow = s.shadow,
+    hover = s.hover,
+    pressed = s.pressed,
+    chosen = s.chosen,
+    disabled = s.disabled,
+    motion = s.motion,
+  )
+}
+
 /// The resolved style of a part, from its class, its kind and the parts around it.
 export struct Worn {
-  style: Styles.Style                /// Including the changes for the width of the window.
+  style: Coat                        /// Including the changes for the width of the window.
   size: i32 in 0..=Placements.farthest = 16 * Placements.step    /// The font size in steps.
   line: i32 in 0..=Placements.farthest = 24 * Placements.step    /// The line height in steps.
   line_by: fixed64 = 1.5
-  weight: Styles.Weight = .regular
+  weight: Styles.Weight? = .regular
   face: Styles.Face = .text
   lean: Styles.Lean = .start
   blanks: Styles.Blanks = .joined
@@ -54,17 +92,153 @@ export struct Said {
   line: u32 = 0
 }
 
-/// A tree with its resolved styles, positions and words.
-export struct Screen {
-  page: Placements.Page(N, W, 1024)
-  worn: [Worn; N]
-  at: [i32x2; N] = i32x2(0)          /// The upper left corner of each part on the page, in steps.
-  said: [Said; W]
-  words: u32 in 0..=W = 0
+/// A tree with its resolved styles, positions and words. The caller supplies the backing memory, either from a
+/// [Memory.Source] via [open] or from a [Room] via [over].
+export struct Screen without == {
+  page: Placements.Page
+  worn: &[Worn]
+  at: &[i32x2]
+  said: &[Said]
+  words: u32 in 0..=Placements.most_words = 0
   window: Window
   /// Whether something was left out because it did not fit.
   short: bool = false
-} where N in 1..=Parts.most_nodes, W in 1..=65536
+} where words <= length(said)
+
+/// Fixed backing storage for a [Screen], for callers without a [Memory.Source] such as worlds and small tests.
+export struct Room {
+  page: Placements.Room(N, W, L)
+  worn: [Worn; N]
+  at: [i32x2; N] = i32x2(0)
+  said: [Said; W]
+} where N in 1..=Parts.most_nodes, W in 1..=Placements.most_words, L in 1..=Placements.most_items
+
+/// Creates a [Screen] viewing the fixed arrays of [room].
+export positional fn over(
+  room: &Room(N, W, L),
+) -> Screen where N in 1..=Parts.most_nodes, W in 1..=Placements.most_words, L in 1..=Placements.most_items {
+  return Screen(page = Placements.over(&room.page), worn = room.worn, at = room.at, said = room.said)
+}
+
+/// Why [open] could not allocate a [Screen] from a [Memory.Source].
+export struct Refusal {
+  requested: u32 = 0                 /// The number of parts asked for.
+  /// The largest number of parts that fits in the source now with the same words and lanes.
+  fits: u32 = 0
+  needed: u64 = 0                    /// The aligned bytes required for [requested] parts, words and lanes.
+}
+
+/// Returns the exact byte span needed by [open] for [parts], [words] and [lanes], accounting for [Memory.aligned]
+/// padding between blocks.
+export positional fn bytes_needed(
+  parts: u32 in 0..=Parts.most_nodes,
+  words: u32 in 0..=Placements.most_words,
+  lanes: u32 in 0..=Placements.most_items,
+) -> u64 {
+  let a = Memory.aligned
+  let p = u64(parts)
+  let w = u64(words)
+  let l = u64(lanes)
+  let items_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(Placements.Item), to = a) else 0)
+  let words_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = w * size(Placements.Word), to = a) else 0)
+  let lanes_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = l * size(Placements.Lane), to = a) else 0)
+  let worn_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(Worn), to = a) else 0)
+  let at_b: u64 in 0..=1 << 34 = clamp(Integers.align_up(x = p * size(i32x2), to = a) else 0)
+  let said_b: u64 in 0..=1 << 34 = clamp(w * size(Said))
+  return items_b + words_b + lanes_b + worn_b + at_b + said_b
+}
+
+// Tests whether a single contiguous allocation of [bytes] fits in [from], immediately releasing it so bump allocators
+// rewind cleanly to their original mark.
+fn has_room(bytes: u64, from: &Memory.Source) -> bool {
+  let probe = alloc([u8; bytes], &from) else { return false }
+  let _ = resize([u8; 0], &from, probe)
+  return true
+}
+
+// Allocates the six backing views for a [Screen] from [from], returning `false` after releasing any partial blocks.
+fn try_open(
+  screen: &Screen,
+  parts: u32 in 1..=Parts.most_nodes,
+  words: u32 in 1..=Placements.most_words,
+  lanes: u32 in 1..=Placements.most_items,
+  from: &Memory.Source,
+) -> bool {
+  let items = alloc([Placements.Item; parts], &from) else { return false }
+  let page_words = alloc([Placements.Word; words], &from) else {
+    let _ = resize([Placements.Item; 0], &from, items)
+    return false
+  }
+  let page_lanes = alloc([Placements.Lane; lanes], &from) else {
+    let _ = resize([Placements.Word; 0], &from, page_words)
+    let _ = resize([Placements.Item; 0], &from, items)
+    return false
+  }
+  let worn = alloc([Worn; parts], &from) else {
+    let _ = resize([Placements.Lane; 0], &from, page_lanes)
+    let _ = resize([Placements.Word; 0], &from, page_words)
+    let _ = resize([Placements.Item; 0], &from, items)
+    return false
+  }
+  let at = alloc([i32x2; parts], &from) else {
+    let _ = resize([Worn; 0], &from, worn)
+    let _ = resize([Placements.Lane; 0], &from, page_lanes)
+    let _ = resize([Placements.Word; 0], &from, page_words)
+    let _ = resize([Placements.Item; 0], &from, items)
+    return false
+  }
+  let said = alloc([Said; words], &from) else {
+    let _ = resize([i32x2; 0], &from, at)
+    let _ = resize([Worn; 0], &from, worn)
+    let _ = resize([Placements.Lane; 0], &from, page_lanes)
+    let _ = resize([Placements.Word; 0], &from, page_words)
+    let _ = resize([Placements.Item; 0], &from, items)
+    return false
+  }
+  screen = Screen(
+    page = Placements.Page(items = items, words = page_words, lanes = page_lanes),
+    worn = worn,
+    at = at,
+    said = said,
+  )
+  return true
+}
+
+/// Allocates backing storage for [screen] from [from] for [parts], [words] and [lanes]. Returns `none` on success. If
+/// [from] lacks space, releases every partial allocation and returns a [Refusal] saying how many parts fit in [from]
+/// now.
+export fn open(
+  screen: &Screen,
+  parts: u32 in 1..=Parts.most_nodes,
+  words: u32 in 1..=Placements.most_words,
+  lanes: u32 in 1..=Placements.most_items,
+  from: &Memory.Source,
+) -> Refusal? {
+  let needed = bytes_needed(parts, words, lanes)
+  if has_room(bytes = needed, from = &from)
+      and try_open(screen = &screen, parts = parts, words = words, lanes = lanes, from = &from) {
+    return none
+  }
+  var low: u32 in 0..=Parts.most_nodes = 0
+  var high: u32 in 0..=Parts.most_nodes = parts
+  while low + 1 < high bound 20 {
+    let mid: u32 in 1..=Parts.most_nodes = clamp(low + (high - low) / 2)
+    if has_room(bytes = bytes_needed(mid, words, lanes), from = &from) { low = mid } else { high = mid }
+  }
+  return Refusal(requested = parts, fits = low, needed = needed)
+}
+
+/// Releases the backing memory of a [Screen] opened with [open] back to [from] and clears [screen].
+export fn close(screen: &Screen, from: &Memory.Source) {
+  let own = screen
+  screen = stack(Screen)
+  let _ = resize([Said; 0], &from, own.said)
+  let _ = resize([i32x2; 0], &from, own.at)
+  let _ = resize([Worn; 0], &from, own.worn)
+  let _ = resize([Placements.Lane; 0], &from, own.page.lanes)
+  let _ = resize([Placements.Word; 0], &from, own.page.words)
+  let _ = resize([Placements.Item; 0], &from, own.page.items)
+}
 
 // ---- Lengths
 
@@ -176,23 +350,34 @@ positional fn by_kind(kind: Parts.Kind, given: Styles.Style) -> Styles.Style {
   return s
 }
 
+/// Returns the number of parts that [screen] can hold across all its per-part tables.
+export positional fn part_room(screen: &Screen) -> u32 in 0..=Parts.most_nodes {
+  return u32(min(length(screen.page.items), length(screen.worn), length(screen.at), Parts.most_nodes))
+}
+
+/// Returns the number of words that [screen] can hold across its word tables.
+export positional fn word_room(screen: &Screen) -> u32 in 0..=Placements.most_words {
+  return u32(min(length(screen.page.words), length(screen.said), Placements.most_words))
+}
+
 /// Writes the path to the part [i] to [way], in the form that [Patches.part_at] takes, and returns its length. For each
 /// level, starting at the root, it contains the number of the child.
-export positional fn way_of(
-  screen: &Screen(N, W),
-  i: u32 in 0..N,
-  way: &[u32; Parts.deepest],
-) -> u32 where N in 1..=Parts.most_nodes, W in 1..=65536 where result <= Parts.deepest {
+export positional fn way_of(screen: &Screen, i: u32, way: &[u32; Parts.deepest]) -> u32 where result <= Parts.deepest {
+  let worn = screen.worn
+  let items = screen.page.items
+  let limit = u32(min(length(items), length(worn), Parts.most_nodes))
+  if i >= limit { return 0 }
   // Collect the path from the part to the root, then reverse it.
   var many: u32 in 0..=Parts.deepest = 0
-  var at: u32 in 0..N = i
-  while at != 0 and many < Parts.deepest bound Parts.deepest {
-    let up: u32 in 0..N = clamp(screen.worn[at].parent)
+  var at: u32 = i
+  while at != 0 and at < limit and many < Parts.deepest bound Parts.deepest {
+    let up = min(worn[at].parent, limit - 1)
     var nth: u32 = 0
     var k = up + 1
     while k < at bound Parts.most_nodes {
       sat(nth += 1)
-      k = max(screen.page.items[k % N].end, k + 1)
+      let next = if k < length(items) then items[k].end else k + 1
+      k = max(next, k + 1)
     }
     way[many] = nth
     many += 1
@@ -224,54 +409,65 @@ export positional fn has_text(kind: Parts.Kind) -> bool {
 /// Returns `false` and sets [Screen.short] if something did not fit.
 export fn lay(
   ui: &Parts.Ui(C, E, N, B),
-  screen: &Screen(N, W),
+  screen: &Screen,
   window: Window,
   style: fn(class: C) -> Styles.Style,
   turned: [u64],
   letters: [u32],
   font: Fonts.Font,
-) -> bool extra where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+) -> bool extra where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   screen.window = window
-  screen.short = ui.short
+  let cap = u32(min(length(screen.page.items), length(screen.worn), length(screen.at), Parts.most_nodes))
+  let count: u32 in 0..=N = min(ui.count, cap)
+  screen.short = ui.short or count < ui.count
   screen.words = 0
-  let count = ui.count
-  screen.page.count = count
+  if count <= length(screen.page.items) { screen.page.count = count }
+  if count == 0 { return not screen.short }
+  let worn_all = screen.worn[0..count]
+  let items = screen.page.items[0..count]
+  let at_all = screen.at[0..count]
   // The ancestors of the current part, and the number of children so far on each level.
   let around = stack([u32; Parts.deepest + 1])
   let nth = stack([u32; Parts.deepest + 1])
   var depth: u32 in 0..=Parts.deepest = 0
   for i in 0..count {
     while depth > 0 and i >= ui.parts[around[depth] % N].end bound Parts.deepest { depth -= 1 }
-    let up = if i == 0 then 0 else around[depth] % N
+    let up: u32 in 0..N = if i == 0 then 0 else min(around[depth], count - 1)
     let part = ui.parts[i]
-    let worn = &screen.worn[i]
     let given = if part.has_class then style(class = ui.classes[i]) else Styles.Style()
     let s = by_kind(part.kind, changed(changed(given, given.wide, window), given.wider, window))
-    let from = if i == 0 then Worn() else screen.worn[up]
-    worn.style = s
-    worn.parent = up
-    worn.size = if let size = s.size then clamp(steps_of(size, window) else from.size) else from.size
-    worn.line_by = s.line else from.line_by
-    worn.line = clamp(floor(fixed64(worn.size) * clamp(worn.line_by, 0, 64) + 0.5))
-    worn.weight = s.weight else from.weight
-    worn.face = s.face else from.face
-    worn.lean = s.lean else from.lean
-    // Browsers have their own rules for white space in these parts.
-    worn.blanks = s.blanks else match part.kind {
-          field { .whole }
-          area { .kept }
-          button, pick, file { .joined }
-          else { from.blanks }
-        }
-    worn.tracking = s.tracking else from.tracking
-    worn.color = s.color else from.color
-    worn.is_slanted = from.is_slanted or part.kind == .emphasis
-    worn.is_underlined = s.underlined else (is_inline(part.kind) and from.is_underlined)
+    let from = if i == 0 then Worn() else worn_all[up]
+    let size: i32 in 0..=Placements.farthest = if let want = s.size then clamp(steps_of(want, window) else from.size)
+        else from.size
+    let line_by = s.line else from.line_by
+    let line: i32 in 0..=Placements.farthest = clamp(floor(fixed64(size) * clamp(line_by, 0, 64) + 0.5))
     let own = (u64(u8(part.kind)) << 56) | (if part.key != 0 then u64(part.key) << 24 else u64(nth[depth]))
-    worn.id = if i == 0 then 1 else SplitMix64.at(seed = from.id, index = own)
+    let id = if i == 0 then 1 else SplitMix64.at(seed = from.id, index = own)
     wrap(nth[depth] += 1)
-    worn.is_open = part.kind == .details and part.is_chosen != any(for one in turned { one == worn.id })
-    item_of(&ui, &screen, i, up, window)
+    worn_all[i] = Worn(
+      style = coat_of(s),
+      size = size,
+      line = line,
+      line_by = line_by,
+      weight = s.weight else from.weight,
+      face = s.face else from.face,
+      lean = s.lean else from.lean,
+      // Browsers have their own rules for white space in these parts.
+      blanks = s.blanks else match part.kind {
+            field { .whole }
+            area { .kept }
+            button, pick, file { .joined }
+            else { from.blanks }
+          },
+      tracking = s.tracking else from.tracking,
+      color = s.color else from.color,
+      is_underlined = s.underlined else (is_inline(part.kind) and from.is_underlined),
+      is_slanted = from.is_slanted or part.kind == .emphasis,
+      is_open = part.kind == .details and part.is_chosen != any(for one in turned { one == id }),
+      id = id,
+      parent = up,
+    )
+    item_of(&ui, items, worn_all, s, i, up, window)
     if part.end > i + 1 and depth < Parts.deepest {
       depth += 1
       around[depth] = i
@@ -281,8 +477,9 @@ export fn lay(
   // The words of a passage use the styles of the parts inside it, so create the words after all styles are resolved.
   for i in 0..count {
     let kind = ui.parts[i].kind
-    if not has_text(kind) or (i > 0 and ui.parts[screen.worn[i].parent % N].kind == .passage) { continue }
-    if screen.page.items[i].flow != .gone { screen.page.items[i].flow = .text }
+    let up = min(worn_all[i].parent, N - 1)
+    if not has_text(kind) or (i > 0 and ui.parts[up].kind == .passage) { continue }
+    if items[i].flow != .gone { items[i].flow = .text }
     speak(&ui, &screen, i, letters, font)
   }
   if not screen.page.place(wide = clamp(i32(window.wide) * Placements.step), high = none) { screen.short = true }
@@ -293,13 +490,13 @@ export fn lay(
   }
   // Convert positions relative to the parent into positions on the page.
   for i in 0..count {
-    let up = screen.worn[i].parent % N
+    let up = min(worn_all[i].parent, count - 1)
     // The position of a dialog is relative to the window, not the page.
-    screen.at[i] = if i == 0 then i32x2(0)
-        else if ui.parts[i].kind == .dialog then screen.page.items[i].at
-        else wrap(screen.at[up] + screen.page.items[i].at)
+    at_all[i] = if i == 0 then i32x2(0)
+        else if ui.parts[i].kind == .dialog then items[i].at
+        else wrap(at_all[up] + items[i].at)
   }
-  for i in 0..count { if screen.page.items[i].flow == .text { set_lines(&ui, &screen, i) } }
+  for i in 0..count { if items[i].flow == .text { set_lines(&ui, &screen, i) } }
   return not screen.short
 }
 
@@ -310,16 +507,19 @@ positional fn is_inline(kind: Parts.Kind) -> bool {
 // Creates the [Placements] item for the part [i], whose parent is [up].
 positional fn item_of(
   ui: &Parts.Ui(C, E, N, B),
-  screen: &Screen(N, W),
+  items: &[Placements.Item],
+  worn: [Worn],
+  s: Styles.Style,
   i: u32 in 0..N,
   up: u32 in 0..N,
   window: Window,
-) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where i < length(items)
+    and i < length(worn)
+    and up < length(worn) {
   let part = ui.parts[i]
-  let s = screen.worn[i].style
   let border: i32 = steps(s.border_width)
   let gap = edge(s.gap, window)
-  screen.page.items[i] = Placements.Item(
+  items[i] = Placements.Item(
     end = part.end,
     flow = match s.flow { stack { .stack } row { .row } column { .column } grid, layers { .grid } gone { .gone } },
     wraps = s.wraps,
@@ -352,17 +552,17 @@ positional fn item_of(
     columns = if s.flow == .grid then tracks_of(s.columns, window) else .one,
     columns_wide = s.columns_wide,
     rows_high = s.rows_high,
-    line_height = screen.worn[i].line,
-    is_whole = screen.worn[i].blanks == .whole or part.kind == .pick,
+    line_height = worn[i].line,
+    is_whole = worn[i].blanks == .whole or part.kind == .pick,
     is_apart = part.kind == .dialog,
   )
   if i == 0 { return }
-  let it = &screen.page.items[i]
+  let it = &items[i]
   let around = ui.parts[up]
-  if screen.worn[up].style.flow == .layers { it.column = 1 it.line = 1 }
+  if worn[up].style.flow == .layers { it.column = 1 it.line = 1 }
   // A part centered with automatic margins is only as wide as its content requires.
-  if s.is_centered and screen.worn[up].style.flow == .column { it.own = .center }
-  if around.kind == .details and not screen.worn[up].is_open and part.kind != .summary { it.flow = .gone }
+  if s.is_centered and worn[up].style.flow == .column { it.own = .center }
+  if around.kind == .details and not worn[up].is_open and part.kind != .summary { it.flow = .gone }
   if part.kind == .option { it.flow = .gone }
   // An empty field is as high as one with text.
   if part.kind == .field and s.height == .auto and s.least_height == .auto {
@@ -413,44 +613,52 @@ export positional fn width_of(text: [u8], worn: Worn, letters: [u32], font: Font
 // Appends the words of the part [i], from its own text or from the pieces of a passage.
 positional fn speak(
   ui: &Parts.Ui(C, E, N, B),
-  screen: &Screen(N, W),
+  screen: &Screen,
   i: u32 in 0..N,
   letters: [u32],
   font: Fonts.Font,
-) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let items = screen.page.items
+  let worn_all = screen.worn
+  let page_words = screen.page.words
+  let limit = u32(min(length(items), length(worn_all), Parts.most_nodes))
+  if i >= limit { return }
   let part = ui.parts[i]
-  screen.page.items[i].words = screen.words
+  let start = screen.words
+  items[i].words = start
   if part.kind == .passage {
     var before: LineBreaks.Class = .blank
-    for k in i + 1..min(part.end, ui.count) {
+    for k in i + 1..min(part.end, ui.count, limit) {
       let text = ui.text_of(ui.parts[k].text)
       if text == "" { continue }
       let first = LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = 0).scalar)
       let is_apart = before == .blank or first == .blank
-      if first == .blank and before != .blank and screen.words > screen.page.items[i].words {
+      if first == .blank and before != .blank and screen.words > start {
         // A space at the start of a piece belongs to the word before it.
         let last = screen.words - 1
-        screen.page.words[last].blank = width_of(" ", screen.worn[i], letters, font)
+        if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], letters, font) }
       }
       say(&ui, &screen, k, ui.parts[k].text, not is_apart and not LineBreaks.may_break(before, first), letters, font)
       before = last_class(text)
     }
-    screen.page.items[i].past_words = screen.words
+    items[i].past_words = screen.words
     return
   }
   if part.kind == .summary {
-    let is_open = screen.worn[screen.worn[i].parent % N].is_open
+    let up = min(worn_all[i].parent, limit - 1)
+    let is_open = worn_all[up].is_open
     let sign = Parts.Span(
       from = if is_open then sat(part.hint.from + 1) else part.hint.from,
       bytes = if is_open then 3 else 1,
     )
     say(&ui, &screen, i, sign, false, letters, font)
-    if screen.words > screen.page.items[i].words {
-      screen.page.words[screen.words - 1].blank = width_of(" ", screen.worn[i], letters, font)
+    if screen.words > start {
+      let last = screen.words - 1
+      if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], letters, font) }
     }
   }
   say(&ui, &screen, i, shown(&ui, i), false, letters, font)
-  screen.page.items[i].past_words = screen.words
+  items[i].past_words = screen.words
 }
 
 /// Returns the bytes that a part shows: its text, the placeholder of an empty field, or the chosen option of a pick.
@@ -494,15 +702,15 @@ positional fn last_class(text: [u8]) -> LineBreaks.Class {
 
 positional fn say(
   ui: &Parts.Ui(C, E, N, B),
-  screen: &Screen(N, W),
+  screen: &Screen,
   i: u32 in 0..N,
   span: Parts.Span,
   is_glued: bool,
   letters: [u32],
   font: Fonts.Font,
-) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let worn = screen.worn[i] else { return }
   let text = ui.text_of(span)
-  let worn = screen.worn[i]
   let blank = width_of(" ", worn, letters, font)
   let keeps = worn.blanks != .joined
   // The text of these parts never wraps, so its words can be joined.
@@ -562,7 +770,7 @@ positional fn say(
 
 positional fn put(
   ui: &Parts.Ui(C, E, N, B),
-  screen: &Screen(N, W),
+  screen: &Screen,
   part: u32,
   from: u32,
   bytes: u32,
@@ -570,12 +778,17 @@ positional fn put(
   blank: i32,
   ends_line: bool,
   is_glued: bool,
-) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let n = screen.words
-  if n >= W { screen.short = true return }
-  screen.said[n] = Said(from = from, bytes = bytes, part = part)
-  screen.page.words[n] = Placements.Word(wide = wide, blank = blank, ends_line = ends_line, is_glued = is_glued)
-  screen.words = n + 1
+  let cap = u32(min(length(screen.page.words), length(screen.said), Placements.most_words))
+  if n >= cap { screen.short = true return }
+  let said = screen.said
+  let page_words = screen.page.words
+  if n + 1 <= length(screen.said) { screen.words = n + 1 }
+  if n < length(said) { said[n] = Said(from = from, bytes = bytes, part = part) }
+  if n < length(page_words) {
+    page_words[n] = Placements.Word(wide = wide, blank = blank, ends_line = ends_line, is_glued = is_glued)
+  }
 }
 
 /// The content box of a part: its position relative to the upper left corner of the part, and its size, in steps.
@@ -595,12 +808,15 @@ export positional fn inside(it: Placements.Item) -> Inside {
 // Finds the line and the horizontal position of each word of a text.
 positional fn set_lines(
   ui: &Parts.Ui(C, E, N, B),
-  screen: &Screen(N, W),
+  screen: &Screen,
   i: u32 in 0..N,
-) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
-  let it = screen.page.items[i]
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let it = screen.page.items[i] else { return }
+  let lean = (screen.worn[i] else Worn()).lean
   let room = inside(it).wide
-  let lean = screen.worn[i].lean
+  let said = screen.said
+  let page_words = screen.page.words
+  let cap = word_room(&screen)
   var nth: u32 = 0
   screen.page.break_lines(
     from = it.words,
@@ -609,10 +825,12 @@ positional fn set_lines(
     line = (first, past, wide) {
       let free = clamp(i64(max(room, 0)) * Placements.grain - wide, -(1 << 40), 1 << 40)
       var pen: i64 = match lean { start { 0 } center { max(free, 0) / 2 } end { max(free, 0) } }
-      for w in first..u32(min(past, W)) {
-        screen.said[w].line = nth
-        screen.said[w].x = clamp(pen / Placements.grain, -(1 << 30), 1 << 30)
-        pen = sat(pen + screen.page.words[w].wide + screen.page.words[w].blank)
+      for w in first..u32(min(past, cap)) {
+        if w < length(said) {
+          said[w].line = nth
+          said[w].x = clamp(pen / Placements.grain, -(1 << 30), 1 << 30)
+        }
+        if w < length(page_words) { pen = sat(pen + page_words[w].wide + page_words[w].blank) }
       }
       wrap(nth += 1)
     },
@@ -624,27 +842,31 @@ export struct Spot { x: i32 = 0 line: u32 = 0 }
 /// Returns the position of the byte [at] in the text of the part [i].
 export positional fn spot_of(
   ui: &Parts.Ui(C, E, N, B),
-  screen: &Screen(N, W),
+  screen: &Screen,
   i: u32 in 0..N,
   at: u32,
   letters: [u32],
   font: Fonts.Font,
-) -> Spot where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
-  let it = screen.page.items[i]
+) -> Spot where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let it = screen.page.items[i] else { return Spot() }
+  let worn = screen.worn[i] else { return Spot() }
+  let cap = word_room(&screen)
+  let said_all = screen.said
+  let page_words = screen.page.words
   let front = shown(&ui, i).from
   var spot = Spot()
-  for w in it.words..u32(min(it.past_words, W)) {
-    let said = screen.said[w]
+  for w in it.words..u32(min(it.past_words, cap)) {
+    let said = said_all[w] else { break }
     let from = sat(said.from - front)
     if from > at { break }
-    let word = screen.page.words[w]
+    let word = page_words[w] else { break }
     let inner = min(at - from, said.bytes)
     let part = ui.text_of(Parts.Span(from = said.from, bytes = inner))
-    let ink = if inner >= said.bytes then word.wide else width_of(part, screen.worn[i], letters, font)
+    let ink = if inner >= said.bytes then word.wide else width_of(part, worn, letters, font)
     // The spaces after a word belong to it, and what comes after a line break is on the next line.
     let blanks: u32 = sat(at - from - said.bytes)
-    let blank = min(i64(blanks) * width_of(" ", screen.worn[i], letters, font), word.blank)
-    let is_past = word.ends_line and blanks > 0 and i64(blanks) * 1 > blanks_of(word, screen.worn[i], letters, font)
+    let blank = min(i64(blanks) * width_of(" ", worn, letters, font), word.blank)
+    let is_past = word.ends_line and blanks > 0 and i64(blanks) * 1 > blanks_of(word, worn, letters, font)
     spot = Spot(x = sat(said.x + i32(clamp((i64(ink) + blank) / Placements.grain, 0, 1 << 30))), line = said.line)
     if is_past { spot = Spot(x = 0, line = min(said.line, 65535) + 1) }
   }
@@ -659,38 +881,42 @@ positional fn blanks_of(word: Placements.Word, worn: Worn, letters: [u32], font:
 /// [line].
 export positional fn byte_at(
   ui: &Parts.Ui(C, E, N, B),
-  screen: &Screen(N, W),
+  screen: &Screen,
   i: u32 in 0..N,
   x: i32,
   line: u32,
   letters: [u32],
   font: Fonts.Font,
-) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
-  let it = screen.page.items[i]
+) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let it = screen.page.items[i] else { return 0 }
+  let worn = screen.worn[i] else { return 0 }
+  let cap = word_room(&screen)
+  let said_all = screen.said
+  let page_words = screen.page.words
   let text = ui.parts[i].text
   let front = shown(&ui, i).from
   var best: u32 = 0
-  for w in it.words..u32(min(it.past_words, W)) {
-    let said = screen.said[w]
+  for w in it.words..u32(min(it.past_words, cap)) {
+    let said = said_all[w] else { break }
     if said.line > line { break }
     let from = sat(said.from - front)
     // If [line] is after the last line, use the end of the text.
     best = min(from + min(said.bytes, longest_text), text.bytes)
     if said.line < line { continue }
-    let word = screen.page.words[w]
+    let word = page_words[w] else { break }
     let wide = sat(i64(word.wide) + word.blank) / Placements.grain
     if x > sat(i64(said.x) + wide) { continue }
     let all = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
     var at: u32 = 0
     while at < length(all) bound longest_text {
       let next = u32(min(u64(at) + max(Utf8.decode(bytes = all, at = at).length, 1), length(all)))
-      let low = width_of(all[0..at] else "", screen.worn[i], letters, font) / Placements.grain
-      let high = width_of(all[0..next] else "", screen.worn[i], letters, font) / Placements.grain
+      let low = width_of(all[0..at] else "", worn, letters, font) / Placements.grain
+      let high = width_of(all[0..next] else "", worn, letters, font) / Placements.grain
       if (i64(x) - said.x) * 2 < i64(low) + high { return min(from + at, text.bytes) }
       at = next
     }
     // The position is in the spaces after the word. A line break is not one of them.
-    let blank = max(width_of(" ", screen.worn[i], letters, font) / Placements.grain, 1)
+    let blank = max(width_of(" ", worn, letters, font) / Placements.grain, 1)
     let most = max(i64(word.blank) / blank / Placements.grain, 0)
     let over = clamp((i64(x) - said.x - word.wide / Placements.grain + blank / 2) / blank, 0, most)
     return min(best + u32(clamp(over, 0, longest_text)), text.bytes)
@@ -716,7 +942,7 @@ fn style(class: Class) -> Styles.Style {
   }
 }
 
-fn show(ui: &Parts.Ui(Class, bool, 16, 256), screen: &Screen(16, 64), wide: i32 in 1..=2000) -> bool {
+fn show(ui: &Parts.Ui(Class, bool, 16, 256), screen: &Screen, wide: i32 in 1..=2000) -> bool {
   return lay(
     ui = &ui,
     screen = &screen,
@@ -731,7 +957,8 @@ fn show(ui: &Parts.Ui(Class, bool, 16, 256), screen: &Screen(16, 64), wide: i32 
 // The advance width in this font is three quarters of the font size: six pixels at eight.
 example {
   let ui = stack(Parts.Ui(Class, bool, 16, 256))
-  let screen = stack(Screen(16, 64))
+  let room = stack(Room(16, 64, 32))
+  let screen = stack(over(&room))
   ui.page(.page, () {
     ui.passage(.lead, () {
       ui.words("ab ")
@@ -746,16 +973,53 @@ example {
   })
   show(ui = &ui, screen = &screen, wide = 88)
   // The content box is 72 pixels wide and the text "ab cdef g" 54, so the text starts at 18 when aligned to the end.
-  screen.page.items[1].text_lines == 1 and screen.said[0].x == 18 * Placements.step
+  room.page.items[1].text_lines == 1 and room.said[0].x == 18 * Placements.step
   // "cd" and "ef" are joined into one word although they belong to two parts.
-  screen.page.words[2].is_glued and not screen.page.words[1].is_glued and screen.said[2].x == 48 * Placements.step
-  screen.worn[3].weight == .bold and screen.worn[2].weight == .regular
+  room.page.words[2].is_glued and not room.page.words[1].is_glued and room.said[2].x == 48 * Placements.step
+  room.worn[3].weight == .bold and room.worn[2].weight == .regular
   show(ui = &ui, screen = &screen, wide = 50)
   // With 34 pixels, "cdef" moves to the next line as one word.
-  screen.said[0].line == 0 and screen.said[1].line == 1 and screen.said[2].line == 1 and screen.said[3].line == 2
+  room.said[0].line == 0 and room.said[1].line == 1 and room.said[2].line == 1 and room.said[3].line == 2
   // Hidden and closed parts take no space, and the padding changes with the window.
-  screen.page.items[5].size == i32x2(0) or screen.page.items[5].flow == .gone
-  screen.at[1].x == 8 * Placements.step
+  room.page.items[5].size == i32x2(0) or room.page.items[5].flow == .gone
+  room.at[1].x == 8 * Placements.step
   show(ui = &ui, screen = &screen, wide = 400)
-  screen.at[1].x == 20 * Placements.step
+  room.at[1].x == 20 * Placements.step
+}
+
+// A screen opened from a caller's source can hold more parts than fit on a 1 MiB stack, and refuses cleanly with how
+// many parts fit when the source is too small.
+example {
+  let backing = stack([u8; 720000])
+  let arena = stack(Arenas.Arena)
+  arena.over(memory = backing)
+  bytes_needed(600, 600, 64) <= length(backing)
+  let screen = stack(Screen)
+  open(screen = &screen, parts = 600, words = 600, lanes = 64, from = &arena.source) == none
+  let ui = stack(Parts.Ui(Class, bool, 600, 4096))
+  ui.page(.page, () { for _ in 0..599 { ui.paragraph(none, "a") } })
+  let good = lay(
+    ui = &ui,
+    screen = &screen,
+    window = Window(wide = 400, high = 200),
+    style = (class) { style(class = class) },
+    turned = [],
+    letters = DotFont.metrics,
+    font = DotFont.font,
+  )
+  good and ui.count == 600 and screen.page.count == 600 and screen.words == 599
+  close(screen = &screen, from = &arena.source)
+  // A small buffer refuses with the exact part count that fits without consuming space from the source.
+  let small = stack([u8; 32768])
+  let tight = stack(Arenas.Arena)
+  tight.over(memory = small)
+  let probe = stack(Screen)
+  let refused: Refusal? = open(screen = &probe, parts = 200, words = 32, lanes = 16, from = &tight.source)
+  let fits = if let r = refused then r.fits else 0
+  if let r = refused { r.requested == 200 and r.needed == bytes_needed(200, 32, 16) } else { false }
+  fits > 0 and fits < 200 and tight.in_use() == 0
+  open(screen = &probe, parts = clamp(fits), words = 32, lanes = 16, from = &tight.source) == none
+  tight.reset(to = 0)
+  let one_more: Refusal? = open(screen = &probe, parts = clamp(fits + 1), words = 32, lanes = 16, from = &tight.source)
+  if let r = one_more { r.fits == fits } else { false }
 }

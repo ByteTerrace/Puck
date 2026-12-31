@@ -25,7 +25,7 @@ const texels: u32 = length({Letters}.ink)
 export state {
 %live:  model: {Name}.Model
 %effects:  later: Requests.Later({Name}.Event)
-  screen: Screens.Screen({parts}, {words})
+  room: Screens.Room({parts}, {words}, {lanes})
   touched: Drawings.Touched
   moods: Drawings.Moods
   drawing: Drawings.Drawing(marks)
@@ -40,7 +40,7 @@ export state {
 // Builds the tree and computes the layout.
 fn show(
   ui: &Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}),
-  screen: &Screens.Screen({parts}, {words}),
+  screen: &Screens.Screen,
 %live:  model: {Name}.Model,
   touched: Drawings.Touched,
 ) {
@@ -75,6 +75,7 @@ tick {
     return
   }
   let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
+  let screen = stack(Screens.over(&room))
 %live:  show(ui = &ui, screen = &screen, model = model, touched = touched)
 %!live:  show(ui = &ui, screen = &screen, touched = touched)
   let done = stack(Gestures.Done({Event}))

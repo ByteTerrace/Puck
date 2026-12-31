@@ -183,7 +183,8 @@ tick {
   is_open = true
   let ui = stack(Parts.Ui(Class, bool, 32, 1024))
   view(ui = &ui, told = told, own = gloves)
-  let screen = stack(Screens.Screen(32, 96))
+  let room = stack(Screens.Room(32, 96, 64))
+  let screen = stack(Screens.over(&room))
   Screens.lay(
     ui = &ui,
     screen = &screen,

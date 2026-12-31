@@ -64,9 +64,10 @@ itself as elements that nobody sees, and both have one model: a screen reader re
 them, and a press on one changes the picture. Browser search, translation and selection by the browser do not work
 there.
 
-**How large.** A page goes up to 16,384 parts and 1 MiB of text. A canvas and a picture go up to about 400 parts with
-8,192 bytes of text, or 320 with 32,768, because their places lie on a stack of 1 MiB. The canvas draws up to 8.3
-million pixels, which is a 3840 × 2160 window, and enlarges a smaller picture beyond that.
+**How large.** A page goes up to 16,384 parts and 1 MiB of text. Drawn targets hold their places in memory given by the
+caller (`Screens.open` from a `Memory.Source`, refusing with how many parts fit when memory is short, or `Screens.Room`
+in linear memory or world state) rather than on the 1 MiB stack, so they reach the same 16,384 parts. The canvas draws
+up to 8.3 million pixels, which is a 3840 × 2160 window, and enlarges a smaller picture beyond that.
 
 **Mixing static and live.** A page is complete before its program arrives: it can be read, and its links and forms work.
 The program builds its own first tree with the same `view` and changes nothing until an event. A static page can contain

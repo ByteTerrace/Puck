@@ -113,8 +113,8 @@ export struct Item {
   more_rows: Track = .auto                    /// The size of the rows after those in [rows].
   column: u32 in 0..=most_tracks = 0          /// Its first column, counted from 1, or 0 for automatic placement.
   line: u32 in 0..=most_tracks = 0            /// Its first row, in the same way.
-  columns_wide: u32 in 1..=most_tracks = 1
-  rows_high: u32 in 1..=most_tracks = 1
+  columns_wide: u32 in 0..=most_tracks = 1
+  rows_high: u32 in 0..=most_tracks = 1
   words: u32 = 0                              /// The indices of its first word and after its last.
   past_words: u32 = 0
   line_height: i32 = 0                        /// The height of a line of its text.
@@ -166,16 +166,36 @@ export struct Lane {
   at: i32 = 0                                 /// Its start, measured from the content box.
 }
 
-/// The boxes of an interface, with their words and working memory for grid tracks.
-export struct Page {
-  count: u32 in 0..=N = 0
+/// The boxes of an interface, with their words and working memory for grid tracks. The caller supplies the backing
+/// memory, either from a [Memory.Source] or via [over] on a [Room].
+export struct Page without == {
+  count: u32 in 0..=most_items = 0
+  items: &[Item]
+  words: &[Word]
+  lanes: &[Lane]
+  /// Whether something was left out: boxes nested too deeply, or a grid with more tracks than fit.
+  short: bool = false
+} where count <= length(items)
+
+// Working state for one layout pass.
+struct Run {
+  used: u32 in 0..=most_items = 0
+  short: bool = false
+}
+
+/// Fixed backing storage for a [Page], for callers without a [Memory.Source] such as worlds and small tests.
+export struct Room {
   items: [Item; N]
   words: [Word; W]
   lanes: [Lane; L]
-  used: u32 = 0
-  /// Whether something was left out: boxes nested too deeply, or a grid with more tracks than fit.
-  short: bool = false
 } where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items
+
+/// Creates a [Page] viewing the fixed arrays of [room].
+export positional fn over(
+  room: &Room(N, W, L),
+) -> Page where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
+  return Page(items = room.items, words = room.words, lanes = room.lanes)
+}
 
 /// The number of text units in a step. Text widths are added in this finer unit, so a line is rounded once and not at
 /// each word.
@@ -279,108 +299,102 @@ positional fn filled(it: &Item, room: i32, of: i32) -> i32 in 0..=farthest {
 /// [high] steps high. If [high] is `none`, it has its declared height, or else that of its content.
 ///
 /// Returns `false` if [Page.short] reports that something did not fit. Everything else is still laid out.
-export fn place(
-  page: &Page(N, W, L),
-  wide: i32 in 0..=farthest,
-  high: i32?,
-) -> bool extra where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  page.short = false
-  page.used = 0
+export fn place(page: &Page, wide: i32 in 0..=farthest, high: i32?) -> bool extra {
+  let items = page.items[0..page.count]
+  let words = page.words
+  let lanes = page.lanes
+  let run = stack(Run)
   // Children have larger indices than their parent, so this loop visits them first.
-  var n = page.count
+  var n = u32(length(items))
   while n > 0 bound most_items {
     n -= 1
-    page.items[n].asked = i32x2(nothing)
-    page.items[n].measured = i32x2(nothing)
-    page.items[n].is_loose = false
-    page.widths(n)
+    items[n].asked = i32x2(nothing)
+    items[n].measured = i32x2(nothing)
+    items[n].is_loose = false
+    widths(items, words, lanes, &run, n)
   }
-  if page.count == 0 { return true }
-  let own = height_of(&page.items[0], nothing)
+  if length(items) == 0 { page.short = false return true }
+  let own = height_of(&items[0], nothing)
   let by: i32 = high else own
-  let _ = page.settle(0, wide, by, by, true) else page.too_deep()
-  return not page.short
+  let _ = settle(items, words, lanes, &run, 0, wide, by, by, true) else too_deep(&run)
+  page.short = run.short
+  return not run.short
 }
 
 /// Centers the box [n], which has [Item.is_apart], in the window. Call it after [place]. The box is as large as its
 /// content unless its size is declared, but keeps a distance of at least [edge] to each side of the window. Returns
 /// `false` if [Page.short] reports that something did not fit.
-export fn place_apart(
-  page: &Page(N, W, L),
-  n: u32 in 0..N,
-  window: i32x2 in 0..=farthest,
-  edge: i32 in 0..=farthest,
-) -> bool extra where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  page.short = false
+export fn place_apart(page: &Page, n: u32, window: i32x2 in 0..=farthest, edge: i32 in 0..=farthest) -> bool extra {
+  let items = page.items[0..page.count]
+  if n >= length(items) { page.short = true return false }
+  let words = page.words
+  let lanes = page.lanes
+  let run = stack(Run)
   let most: i32x2 in 0..=farthest = max(window - 2 * i32x2(edge), i32x2(0))
-  let wide = min(fitted(&page.items[n], most.x, window.x), most.x)
-  let own = height_of(&page.items[n], window.y)
-  let high = (if own >= 0 then own else page.settle(n, wide, nothing, window.y, false)) else page.too_deep()
-  let _ = page.settle(n, wide, min(high, most.y), window.y, true) else page.too_deep()
-  page.items[n].at = (window - page.items[n].size) / 2
-  return not page.short
+  let wide = min(fitted(&items[n], most.x, window.x), most.x)
+  let own = height_of(&items[n], window.y)
+  let high = (if own >= 0 then own else settle(items, words, lanes, &run, n, wide, nothing, window.y, false))
+      else too_deep(&run)
+  let _ = settle(items, words, lanes, &run, n, wide, min(high, most.y), window.y, true) else too_deep(&run)
+  items[n].at = (window - items[n].size) / 2
+  page.short = run.short
+  return not run.short
 }
 
-// Returns the first box among the siblings from [at] to before [past] that takes part in the layout, or `N` if there is
-// none.
-positional fn child(
-  p: &Page(N, W, L),
-  at: u32,
-  past: u32,
-) -> u32 where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
+// Returns the first box among the siblings from [at] to before [past] that takes part in the layout, or `length(items)`
+// if there is none.
+positional fn child(items: [Item], at: u32, past: u32) -> u32 where result <= length(items) {
   var c = at
-  while c < past and c < N bound most_items {
-    if p.items[c].flow != .gone and not p.items[c].is_apart { return c }
-    c = max(p.items[c].end, wrap(c + 1))
+  let stop = u32(min(past, length(items)))
+  while c < stop bound most_items {
+    if items[c].flow != .gone and not items[c].is_apart { return c }
+    c = max(items[c].end, wrap(c + 1))
   }
-  return N
+  return u32(min(length(items), most_items))
 }
 
 // ---- Min-content and max-content widths
 
-positional fn widths(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
-) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let past = min(p.items[n].end, p.count)
+positional fn widths(items: &[Item], words: [Word], lanes: &[Lane], run: &Run, n: u32) where n < length(items) {
+  let past = u32(min(items[n].end, length(items)))
   var low: i64 = 0
   var high: i64 = 0
-  match p.items[n].flow {
+  match items[n].flow {
     gone { }
     text {
-      let both = p.text_widths(n)
+      let both = text_widths(items, words, n)
       low = both.x
       high = both.y
     }
     stack, column {
-      var c = p.child(n + 1, past)
-      while c < N bound most_items {
-        let by = gives(&p.items[c])
+      var c = child(items, n + 1, past)
+      while c < length(items) bound most_items {
+        let by = gives(&items[c])
         low = max(low, by.x)
         high = max(high, by.y)
-        c = p.child(p.items[c].end, past)
+        c = child(items, items[c].end, past)
       }
     }
     row {
       var many: i64 in 0..=most_items = 0
-      var c = p.child(n + 1, past)
-      while c < N bound most_items {
-        let by = if p.items[n].wraps then gives(&p.items[c]) else gives_in_row(&p.items[c])
-        low = if p.items[n].wraps then max(low, by.x) else sat(low + by.x)
+      var c = child(items, n + 1, past)
+      while c < length(items) bound most_items {
+        let by = if items[n].wraps then gives(&items[c]) else gives_in_row(&items[c])
+        low = if items[n].wraps then max(low, by.x) else sat(low + by.x)
         high = sat(high + by.y)
         many = min(many + 1, most_items)
-        c = p.child(p.items[c].end, past)
+        c = child(items, items[c].end, past)
       }
-      let gaps = max(many - 1, 0) * p.items[n].gap.x
+      let gaps = max(many - 1, 0) * items[n].gap.x
       high = sat(high + gaps)
-      if not p.items[n].wraps { low = sat(low + gaps) }
+      if not items[n].wraps { low = sat(low + gaps) }
     }
     grid {
-      low = p.grid_width(n, .least)
-      high = p.grid_width(n, .most)
+      low = grid_width(items, words, lanes, &run, n, .least)
+      high = grid_width(items, words, lanes, &run, n, .most)
     }
   }
-  let it = &p.items[n]
+  let it = &items[n]
   let frame = frame_wide(&it)
   it.narrow = capped(sat(low + frame))
   it.broad = capped(sat(high + frame))
@@ -389,16 +403,13 @@ positional fn widths(
 // Converts text units to steps. Rounds up, as Chrome does for the width of a line.
 positional fn steps_of(grains: i64) -> i32 in 0..=farthest { return capped(sat(max(grains, 0) + (grain - 1)) / grain) }
 
-positional fn text_widths(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
-) -> i32x2 in 0..=farthest where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
+positional fn text_widths(items: [Item], words: [Word], n: u32) -> i32x2 in 0..=farthest where n < length(items) {
   var low: i64 = 0
   var high: i64 = 0
   var pen: i64 = 0
   var whole: i64 = 0                          // the width of a word and all words joined to it
-  for i in p.items[n].words..p.items[n].past_words bound most_words {
-    let word = p.words[i] else { break }
+  for i in items[n].words..items[n].past_words bound most_words {
+    let word = words[i] else { break }
     whole = if word.is_glued then sat(whole + word.wide) else i64(word.wide)
     low = max(low, whole)
     high = max(high, sat(pen + word.wide))
@@ -408,14 +419,10 @@ positional fn text_widths(
 }
 
 // Returns the width of a word and all words joined to it.
-positional fn glued(
-  page: &Page(N, W, L),
-  from: u32 in 0..W,
-  past: u32,
-) -> i64 where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  var wide: i64 = page.words[from].wide
+positional fn glued(words: [Word], from: u32, past: u32) -> i64 where from < length(words) {
+  var wide: i64 = words[from].wide
   for i in from + 1..past bound most_words {
-    let word = page.words[i] else { break }
+    let word = words[i] else { break }
     if not word.is_glued { break }
     wide = sat(wide + word.wide)
   }
@@ -424,20 +431,19 @@ positional fn glued(
 
 /// Breaks the words of a text into lines. Calls [line] for each with the index of its first word, the index after its
 /// last, and its width in units of [grain] without the spaces at its end.
-export fn break_lines(
-  page: &Page(N, W, L),
-  from: u32,
-  past: u32,
-  room: i32,
-  line: fn(first: u32, past: u32, wide: i64),
-) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
+export fn break_lines(page: &Page, from: u32, past: u32, room: i32, line: fn(first: u32, past: u32, wide: i64)) {
+  break_words(page.words, from, past, room, line)
+}
+
+positional fn break_words(words: [Word], from: u32, past: u32, room: i32, line: fn(first: u32, past: u32, wide: i64)) {
   if from >= past { return }
   var first = from
   var pen: i64 = 0
   var ink: i64 = 0
   for i in from..past bound most_words {
-    let word = page.words[i] else { break }
-    if i > first and steps_of(sat(pen + (if word.is_glued then i64(word.wide) else glued(&page, i, past)))) > room {
+    if i >= length(words) { break }
+    let word = words[i]
+    if i > first and steps_of(sat(pen + (if word.is_glued then i64(word.wide) else glued(words, i, past)))) > room {
       line(first = first, past = i, wide = ink)
       first = i
       pen = 0
@@ -463,21 +469,23 @@ export fn break_lines(
 // finally. The first result is cached. Each box is therefore computed about twice, instead of twice as often for each
 // level of nesting.
 positional fn settle(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
+  items: &[Item],
+  words: [Word],
+  lanes: &[Lane],
+  run: &Run,
+  n: u32,
   wide: i32,
   high: i32,
   of: i32,
   final: bool,
-) -> i32 in 0..=farthest depth 4
-    * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
+) -> i32 in 0..=farthest depth 4 * deepest bound greatest(u32) where n < length(items) {
   if not final {
     if high >= 0 { return capped(high) }
-    if p.items[n].measured.x == wide { return capped(p.items[n].measured.y) }
-  } else if p.items[n].asked == (wide, high) {
-    return capped(p.items[n].size.y)
+    if items[n].measured.x == wide { return capped(items[n].measured.y) }
+  } else if items[n].asked == (wide, high) {
+    return capped(items[n].size.y)
   }
-  let it = &p.items[n]
+  let it = &items[n]
   let frame = frame_high(&it)
   let room = capped(i64(wide) - frame_wide(&it))
   let inner: i32 in -1..=farthest = if high >= 0 then capped(i64(high) - frame) else nothing
@@ -489,76 +497,72 @@ positional fn settle(
   let sure = if final and it.is_loose then nothing else inner
   if final { it.inside = i32x2(0) }
   var content: i32 in 0..=farthest = 0
-  match p.items[n].flow {
+  match items[n].flow {
     gone { }
     text {
       var lines: u32 = 0
-      break_lines(
-        page = &p,
-        from = p.items[n].words,
-        past = p.items[n].past_words,
-        room = if p.items[n].is_whole then farthest else room,
-        line = (_, _, _) { sat(lines += 1) },
+      break_words(
+        words,
+        items[n].words,
+        items[n].past_words,
+        if items[n].is_whole then farthest else room,
+        (_, _, _) { sat(lines += 1) },
       )
-      if final { p.items[n].text_lines = lines }
-      content = capped(i64(lines) * p.items[n].line_height)
+      if final { items[n].text_lines = lines }
+      content = capped(i64(lines) * items[n].line_height)
     }
-    stack { content = p.settle_stack(n, room, sure, final) else p.too_deep() }
-    row { content = p.settle_row(n, room, inner, sure, low, most, final) else p.too_deep() }
-    column { content = p.settle_column(n, room, inner, sure, low, most, final) else p.too_deep() }
-    grid { content = p.settle_grid(n, room, inner, low, final) else p.too_deep() }
+    stack { content = settle_stack(items, words, lanes, &run, n, room, sure, final) else too_deep(&run) }
+    row { content = settle_row(items, words, lanes, &run, n, room, inner, sure, low, most, final) else too_deep(&run) }
+    column {
+      content = settle_column(items, words, lanes, &run, n, room, inner, sure, low, most, final) else too_deep(&run)
+    }
+    grid { content = settle_grid(items, words, lanes, &run, n, room, inner, low, final) else too_deep(&run) }
   }
-  let height = if high >= 0 then capped(high) else tall(&p.items[n], i64(content) + frame, of)
+  let height = if high >= 0 then capped(high) else tall(&items[n], i64(content) + frame, of)
   if final {
-    p.items[n].asked = (wide, high)
-    p.items[n].size = (wide, height)
+    items[n].asked = (wide, high)
+    items[n].size = (wide, height)
   } else {
-    p.items[n].measured = (wide, height)
+    items[n].measured = (wide, height)
   }
   return height
 }
 
-positional fn too_deep(
-  p: &Page(N, W, L),
-) -> i32 in 0..=farthest where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  p.short = true
+positional fn too_deep(run: &Run) -> i32 in 0..=farthest {
+  run.short = true
   return 0
 }
 
 // Positions the child [c] of [n] at coordinates relative to the content box.
-positional fn put(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
-  c: u32 in 0..N,
-  x: i64,
-  y: i64,
-) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let box = &p.items[n]
+positional fn put(items: &[Item], n: u32, c: u32, x: i64, y: i64) where n < length(items) and c < length(items) {
+  let box = &items[n]
   let left = sat(x + i64(box.border.left) + box.padding.left)
   let top = sat(y + i64(box.border.top) + box.padding.top)
-  let it = &p.items[c]
+  let it = &items[c]
   it.at = (placed(left), placed(top))
   let reach: i32x2 = (placed(sat(x + it.size.x)), placed(sat(y + it.size.y)))
-  p.items[n].inside = max(p.items[n].inside, reach)
+  items[n].inside = max(items[n].inside, reach)
 }
 
 positional fn settle_stack(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
+  items: &[Item],
+  words: [Word],
+  lanes: &[Lane],
+  run: &Run,
+  n: u32,
   room: i32,
   inner: i32,
   final: bool,
-) -> i32 in 0..=farthest depth 4
-    * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let past = min(p.items[n].end, p.count)
+) -> i32 in 0..=farthest depth 4 * deepest bound greatest(u32) where n < length(items) {
+  let past = u32(min(items[n].end, length(items)))
   var y: i64 = 0
-  var c = p.child(n + 1, past)
-  while c < N bound most_items {
-    let wide = filled(&p.items[c], room, room)
-    let high = p.settle(c, wide, height_of(&p.items[c], inner), inner, final) else p.too_deep()
-    if final { p.put(n, c, if p.items[c].is_centered then max(i64(room) - wide, 0) / 2 else 0, y) }
+  var c = child(items, n + 1, past)
+  while c < length(items) bound most_items {
+    let wide = filled(&items[c], room, room)
+    let high = settle(items, words, lanes, &run, c, wide, height_of(&items[c], inner), inner, final) else too_deep(&run)
+    if final { put(items, n, c, if items[c].is_centered then max(i64(room) - wide, 0) / 2 else 0, y) }
     y = sat(y + high)
-    c = p.child(p.items[c].end, past)
+    c = child(items, items[c].end, past)
   }
   return capped(y)
 }
@@ -582,33 +586,26 @@ positional fn pull(it: &Item, grows: bool, wide: bool) -> i128 in 0..=most_pull 
 // Distributes the free or missing space of [inner] among the children between [from] and [past] in the line [line]:
 // “Resolving Flexible Lengths” in CSS Flexible Box Layout. Each child has its base size in `main` and its limits in
 // `low` and `high`, and receives its size in `target`.
-positional fn share_out(
-  p: &Page(N, W, L),
-  from: u32,
-  past: u32,
-  line: u32,
-  inner: i64,
-  wide: bool,
-) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
+positional fn share_out(items: &[Item], from: u32, past: u32, line: u32, inner: i64, wide: bool) {
   var all: i64 = 0
   var many: u32 in 0..=most_items = 0
-  var c = p.child(from, past)
-  while c < N bound most_items {
-    let it = &p.items[c]
+  var c = child(items, from, past)
+  while c < length(items) bound most_items {
+    let it = &items[c]
     if it.row_at == line {
       it.target = held(it.main, it.low, it.high, 0)
       all = sat(all + it.target)
       many = min(many + 1, most_items)
     }
-    c = p.child(p.items[c].end, past)
+    c = child(items, items[c].end, past)
   }
   let grows = all < inner
-  c = p.child(from, past)
-  while c < N bound most_items {
-    let it = &p.items[c]
+  c = child(items, from, past)
+  while c < length(items) bound most_items {
+    let it = &items[c]
     let by = if grows then it.grows else it.shrinks
     it.is_frozen = it.row_at != line or by == 0 or (if grows then it.main > it.target else it.main < it.target)
-    c = p.child(p.items[c].end, past)
+    c = child(items, items[c].end, past)
   }
   var first_left: i64? = none
   // Each iteration except the last freezes at least one more child.
@@ -617,16 +614,16 @@ positional fn share_out(
     var pulls: i128 = 0
     var plain: i64 = 0
     var is_any = false
-    c = p.child(from, past)
-    while c < N bound most_items {
-      let it = &p.items[c]
+    c = child(items, from, past)
+    while c < length(items) bound most_items {
+      let it = &items[c]
       if it.row_at == line { left = sat(left - (if it.is_frozen then it.target else it.main)) }
       if not it.is_frozen {
         is_any = true
         plain = sat(plain + i64(floor((if grows then it.grows else it.shrinks) * 1048576)))
         pulls = sat(pulls + pull(&it, grows, wide))
       }
-      c = p.child(p.items[c].end, past)
+      c = child(items, items[c].end, past)
     }
     if not is_any { return }
     let whole = first_left else left
@@ -639,23 +636,23 @@ positional fn share_out(
     let shared: i64 in -(1 << 48)..=1 << 48 = clamp(left)
     // The sum of what the limits add to all sizes or remove from them.
     var off: i64 = 0
-    c = p.child(from, past)
-    while c < N bound most_items {
-      let it = &p.items[c]
+    c = child(items, from, past)
+    while c < length(items) bound most_items {
+      let it = &items[c]
       if not it.is_frozen {
         it.main_and = sat(i64(it.main) + part_of(shared, pull(&it, grows, wide), pulls))
         it.target = held(it.main_and, it.low, it.high, 0)
         off = sat(off + it.target - it.main_and)
       }
-      c = p.child(p.items[c].end, past)
+      c = child(items, items[c].end, past)
     }
-    c = p.child(from, past)
-    while c < N bound most_items {
-      let it = &p.items[c]
+    c = child(items, from, past)
+    while c < length(items) bound most_items {
+      let it = &items[c]
       if not it.is_frozen {
         it.is_frozen = off == 0 or (if off > 0 then it.target > it.main_and else it.target < it.main_and)
       }
-      c = p.child(p.items[c].end, past)
+      c = child(items, items[c].end, past)
     }
   }
 }
@@ -699,27 +696,29 @@ positional fn beside(how: Align, left: i64) -> i64 {
 }
 
 positional fn settle_row(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
+  items: &[Item],
+  words: [Word],
+  lanes: &[Lane],
+  run: &Run,
+  n: u32,
   room: i32,
   inner: i32,
   sure: i32,
   least: i32,
   most: i32,
   final: bool,
-) -> i32 in 0..=farthest depth 4
-    * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let past = min(p.items[n].end, p.count)
-  let first = p.child(n + 1, past)
-  if first >= N { return 0 }
-  let gap: i64x2 = (p.items[n].gap.x, p.items[n].gap.y)
-  let wraps = p.items[n].wraps
+) -> i32 in 0..=farthest depth 4 * deepest bound greatest(u32) where n < length(items) {
+  let past = u32(min(items[n].end, length(items)))
+  let first = child(items, n + 1, past)
+  if first >= length(items) { return 0 }
+  let gap: i64x2 = (items[n].gap.x, items[n].gap.y)
+  let wraps = items[n].wraps
   // Compute the base size of each child and assign it to a line.
   var last_line: u32 in 0..=most_items = 0
   var filled_to: i64 = 0
   var c = first
-  while c < N bound most_items {
-    let it = &p.items[c]
+  while c < length(items) bound most_items {
+    let it = &items[c]
     let frame = frame_wide(&it)
     let own = width_of(&it, it.width, room)
     let basis = width_of(&it, it.basis, room)
@@ -743,31 +742,35 @@ positional fn settle_row(
       filled_to = next
     }
     it.row_at = last_line
-    c = p.child(p.items[c].end, past)
+    c = child(items, items[c].end, past)
   }
   // Compute the height of each line. The only line of a row that does not wrap is as high as the box.
   var all: i64 = last_line * gap.y
   for line in 0..=last_line {
     var many: i64 in 0..=most_items = 0
     c = first
-    while c < N bound most_items {
-      if p.items[c].row_at == line { many = min(many + 1, most_items) }
-      c = p.child(p.items[c].end, past)
+    while c < length(items) bound most_items {
+      if items[c].row_at == line { many = min(many + 1, most_items) }
+      c = child(items, items[c].end, past)
     }
-    p.share_out(first, past, line, sat(i64(room) - max(many - 1, 0) * gap.x), true)
+    share_out(items, first, past, line, sat(i64(room) - max(many - 1, 0) * gap.x), true)
     var high: i32 = 0
     c = first
-    while c < N bound most_items {
-      if p.items[c].row_at == line {
-        high = max(high, p.settle(c, p.items[c].target, height_of(&p.items[c], sure), sure, false) else p.too_deep())
+    while c < length(items) bound most_items {
+      if items[c].row_at == line {
+        high = max(
+          high,
+          settle(items, words, lanes, &run, c, items[c].target, height_of(&items[c], sure), sure, false)
+              else too_deep(&run),
+        )
       }
-      c = p.child(p.items[c].end, past)
+      c = child(items, items[c].end, past)
     }
     if not wraps { high = if inner >= 0 then inner else held(high, least, most, 0) }
     c = first
-    while c < N bound most_items {
-      if p.items[c].row_at == line { p.items[c].line_high = high }
-      c = p.child(p.items[c].end, past)
+    while c < length(items) bound most_items {
+      if items[c].row_at == line { items[c].line_high = high }
+      c = child(items, items[c].end, past)
     }
     all = sat(all + high)
   }
@@ -775,7 +778,7 @@ positional fn settle_row(
   if not final { return capped(all) }
   // Free height goes to the lines, or between them.
   let left = sat(whole - all)
-  let lines: Spread? = p.items[n].lines
+  let lines: Spread? = items[n].lines
   let between = if let how = lines then spread_out(how, left, last_line + 1) else i64x2(0)
   let more = if lines == none and wraps then max(left, 0) / (i64(last_line) + 1) else 0
   var y = between.x
@@ -784,28 +787,28 @@ positional fn settle_row(
     var used: i64 = 0
     var high: i64 = 0
     c = first
-    while c < N bound most_items {
-      if p.items[c].row_at == line {
+    while c < length(items) bound most_items {
+      if items[c].row_at == line {
         many = min(many + 1, most_items)
-        used = sat(used + p.items[c].target)
-        high = sat(i64(p.items[c].line_high) + more)
+        used = sat(used + items[c].target)
+        high = sat(i64(items[c].line_high) + more)
       }
-      c = p.child(p.items[c].end, past)
+      c = child(items, items[c].end, past)
     }
     let free = sat(i64(room) - used - max(i64(many) - 1, 0) * gap.x)
-    let by = spread_out(p.items[n].spread, free, many)
+    let by = spread_out(items[n].spread, free, many)
     var x = by.x
     c = first
-    while c < N bound most_items {
-      if p.items[c].row_at == line {
-        let how = p.items[c].own else p.items[n].align
-        let own = height_of(&p.items[c], sure)
-        let given = if how == .stretch and own < 0 then i32(tall(&p.items[c], high, sure)) else own
-        let took = p.settle(c, p.items[c].target, given, sure, true) else p.too_deep()
-        p.put(n, c, x, sat(y + beside(how, sat(high - took))))
-        x = sat(x + p.items[c].target + gap.x + by.y)
+    while c < length(items) bound most_items {
+      if items[c].row_at == line {
+        let how = items[c].own else items[n].align
+        let own = height_of(&items[c], sure)
+        let given = if how == .stretch and own < 0 then i32(tall(&items[c], high, sure)) else own
+        let took = settle(items, words, lanes, &run, c, items[c].target, given, sure, true) else too_deep(&run)
+        put(items, n, c, x, sat(y + beside(how, sat(high - took))))
+        x = sat(x + items[c].target + gap.x + by.y)
       }
-      c = p.child(p.items[c].end, past)
+      c = child(items, items[c].end, past)
     }
     y = sat(y + high + gap.y + between.y)
   }
@@ -813,74 +816,76 @@ positional fn settle_row(
 }
 
 positional fn settle_column(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
+  items: &[Item],
+  words: [Word],
+  lanes: &[Lane],
+  run: &Run,
+  n: u32,
   room: i32,
   inner: i32,
   sure: i32,
   least: i32,
   most: i32,
   final: bool,
-) -> i32 in 0..=farthest depth 4
-    * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let past = min(p.items[n].end, p.count)
-  let first = p.child(n + 1, past)
-  if first >= N { return 0 }
-  let gap = p.items[n].gap.y
-  let align = p.items[n].align
+) -> i32 in 0..=farthest depth 4 * deepest bound greatest(u32) where n < length(items) {
+  let past = u32(min(items[n].end, length(items)))
+  let first = child(items, n + 1, past)
+  if first >= length(items) { return 0 }
+  let gap = items[n].gap.y
+  let align = items[n].align
   var many: u32 in 0..=most_items = 0
   var all: i64 = 0
   var c = first
-  while c < N bound most_items {
-    let wide = across_width(align, &p.items[c], room)
-    let frame = frame_high(&p.items[c])
-    let own = height_of(&p.items[c], sure)
-    let basis = asked_for(p.items[c].basis, sure)
-    let limit = asked_for(p.items[c].most_height, sure)
+  while c < length(items) bound most_items {
+    let wide = across_width(align, &items[c], room)
+    let frame = frame_high(&items[c])
+    let own = height_of(&items[c], sure)
+    let basis = asked_for(items[c].basis, sure)
+    let limit = asked_for(items[c].most_height, sure)
     let high: i32 = if limit >= 0 then max(limit, frame) else nothing
-    var low: i32 = asked_for(p.items[c].least_height, sure)
+    var low: i32 = asked_for(items[c].least_height, sure)
     var content: i32 = 0
-    if (basis < 0 and own < 0) or (low < 0 and not p.items[c].clips) {
+    if (basis < 0 and own < 0) or (low < 0 and not items[c].clips) {
       // The height of the content, regardless of any declared height.
-      content = p.content_height(c, wide, sure) else p.too_deep()
+      content = content_height(items, words, lanes, &run, c, wide, sure) else too_deep(&run)
     }
     if low < 0 {
-      low = if p.items[c].clips then 0 else if own >= 0 then min(content, own) else content
+      low = if items[c].clips then 0 else if own >= 0 then min(content, own) else content
       if high >= 0 { low = min(low, high) }
     }
-    let it = &p.items[c]
+    let it = &items[c]
     it.main = max(if basis >= 0 then basis else if own >= 0 then own else content, frame)
     it.low = max(low, frame)
     it.high = high
     it.row_at = 0
     all = sat(all + held(it.main, it.low, it.high, 0))
     many = min(many + 1, most_items)
-    c = p.child(p.items[c].end, past)
+    c = child(items, items[c].end, past)
   }
   let gaps = max(i64(many) - 1, 0) * gap
   all = sat(all + gaps)
   if not final { return capped(all) }
   let whole: i64 = if inner >= 0 then inner else held(all, least, most, 0)
-  p.share_out(first, past, 0, sat(whole - gaps), false)
+  share_out(items, first, past, 0, sat(whole - gaps), false)
   var used = gaps
   c = first
-  while c < N bound most_items {
-    used = sat(used + p.items[c].target)
-    c = p.child(p.items[c].end, past)
+  while c < length(items) bound most_items {
+    used = sat(used + items[c].target)
+    c = child(items, items[c].end, past)
   }
-  let by = spread_out(p.items[n].spread, sat(whole - used), many)
+  let by = spread_out(items[n].spread, sat(whole - used), many)
   var y = by.x
   c = first
-  while c < N bound most_items {
-    let wide = across_width(align, &p.items[c], room)
-    p.items[c].is_loose = sure < 0
-        and asked_for(p.items[c].basis, sure) < 0
-        and (p.items[c].basis != .auto or height_of(&p.items[c], sure) < 0)
-    let took = p.settle(c, wide, p.items[c].target, sure, true) else p.too_deep()
-    let how = if p.items[c].is_centered then .center else (p.items[c].own else align)
-    p.put(n, c, beside(how, i64(room) - wide), y)
+  while c < length(items) bound most_items {
+    let wide = across_width(align, &items[c], room)
+    items[c].is_loose = sure < 0
+        and asked_for(items[c].basis, sure) < 0
+        and (items[c].basis != .auto or height_of(&items[c], sure) < 0)
+    let took = settle(items, words, lanes, &run, c, wide, items[c].target, sure, true) else too_deep(&run)
+    let how = if items[c].is_centered then .center else (items[c].own else align)
+    put(items, n, c, beside(how, i64(room) - wide), y)
     y = sat(y + took + gap + by.y)
-    c = p.child(p.items[c].end, past)
+    c = child(items, items[c].end, past)
   }
   return capped(whole)
 }
@@ -893,19 +898,28 @@ positional fn across_width(align: Align, it: &Item, room: i32) -> i32 in 0..=far
 
 // Returns the height of the content of [c] at the width [wide], including its frame but ignoring its declared height
 // and limits.
-positional fn content_height(p: &Page(N, W, L), c: u32 in 0..N, wide: i32, of: i32) -> i32 in 0..=farthest depth 4
-    * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let low = p.items[c].least_height
-  let high = p.items[c].most_height
-  if low == .auto and high == .auto { return p.settle(c, wide, nothing, of, false) else p.too_deep() }
-  p.items[c].least_height = .auto
-  p.items[c].most_height = .auto
-  p.items[c].measured = i32x2(nothing)
-  let took = p.settle(c, wide, nothing, of, false) else p.too_deep()
-  p.items[c].least_height = low
-  p.items[c].most_height = high
+positional fn content_height(
+  items: &[Item],
+  words: [Word],
+  lanes: &[Lane],
+  run: &Run,
+  c: u32,
+  wide: i32,
+  of: i32,
+) -> i32 in 0..=farthest depth 4 * deepest bound greatest(u32) where c < length(items) {
+  let low = items[c].least_height
+  let high = items[c].most_height
+  if low == .auto and high == .auto {
+    return settle(items, words, lanes, &run, c, wide, nothing, of, false) else too_deep(&run)
+  }
+  items[c].least_height = .auto
+  items[c].most_height = .auto
+  items[c].measured = i32x2(nothing)
+  let took = settle(items, words, lanes, &run, c, wide, nothing, of, false) else too_deep(&run)
+  items[c].least_height = low
+  items[c].most_height = high
   // Discard this result, because it ignores the limits.
-  p.items[c].measured = i32x2(nothing)
+  items[c].measured = i32x2(nothing)
   return took
 }
 
@@ -954,24 +968,25 @@ positional fn count_tracks(of: Tracks, room: i32, gap: i32) -> u32 in 1..=most_t
 // Assigns each child of the grid [n] its first row and column, counted from 0, and returns the number of rows. Children
 // fill the free cells in tree order and never return to a cell that was skipped.
 positional fn seat(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
+  items: &[Item],
+  run: &Run,
+  n: u32,
   columns: u32 in 1..=most_tracks,
-) -> u32 in 1..=most_rows where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
+) -> u32 in 1..=most_rows where n < length(items) {
   let taken = stack([u64; most_rows])
-  let past = min(p.items[n].end, p.count)
+  let past = u32(min(items[n].end, length(items)))
   var rows: u32 in 1..=most_rows = 1
   // First the children with a fixed row and column, then those with a fixed row, then all others.
   for turn in 0..3 {
     var row: u32 in 0..most_rows = 0
     var column: u32 in 0..=most_tracks = 0
-    var c = p.child(n + 1, past)
-    while c < N bound most_items {
-      let it = &p.items[c]
+    var c = child(items, n + 1, past)
+    while c < length(items) bound most_items {
+      let it = &items[c]
       let kind: u32 = if it.line > 0 and it.column > 0 then 0 else if it.line > 0 then 1 else 2
       if kind == turn {
-        let wide = min(it.columns_wide, columns)
-        let high = it.rows_high
+        let wide = min(max(it.columns_wide, 1), columns)
+        let high = max(it.rows_high, 1)
         let mask = (if wide >= 64 then greatest(u64) else (1u64 << wide) - 1)
         if it.line > 0 { row = it.line - 1 column = 0 }
         if it.column > 0 {
@@ -984,7 +999,7 @@ positional fn seat(
           if column + wide > columns {
             if turn == 1 { break }
             column = if it.column > 0 then min(it.column - 1, columns - wide) else 0
-            if row + 1 >= most_rows { p.short = true break }
+            if row + 1 >= most_rows { run.short = true break }
             row = min(row + 1, most_rows - 1)
             continue
           }
@@ -1003,7 +1018,7 @@ positional fn seat(
         rows = max(rows, min(row + high, most_rows))
         column = min(column + wide, most_tracks)
       }
-      c = p.child(p.items[c].end, past)
+      c = child(items, items[c].end, past)
     }
   }
   return rows
@@ -1035,15 +1050,10 @@ struct Sizing {
 enum Stage: u8 { minimum = 0 least_floor = 1 most_floor = 2 least_limit = 3 most_limit = 4 }
 
 // Allocates lanes for tracks. Returns the index of the first, or `none` if they do not fit.
-positional fn open_lanes(
-  p: &Page(N, W, L),
-  of: Tracks,
-  more: Track,
-  many: u32,
-  room: i32,
-) -> u32? where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let from = p.used
-  if from > L or many > L - from { p.short = true return none }
+positional fn open_lanes(lanes: &[Lane], run: &Run, of: Tracks, more: Track, many: u32, room: i32) -> u32? {
+  let cap = u32(min(length(lanes), most_items))
+  let from = run.used
+  if from > cap or many > cap - from { run.short = true return none }
   let listed = count_tracks(of, room, 0)
   for i in 0..many {
     var kind = more
@@ -1061,9 +1071,9 @@ positional fn open_lanes(
       share(_) { if let least = floor_of(of) { lane.base = if room >= 0 then min(least, room) else least } }
       else { }
     }
-    p.lanes[from + i] = lane
+    lanes[from + i] = lane
   }
-  p.used = wrap(from + many)
+  run.used = from + many
   return from
 }
 
@@ -1073,100 +1083,95 @@ positional fn floor_of(t: Tracks) -> i32? { return match t { fill(s) { s } else 
 
 // Stores what each child requires of its tracks: its automatic minimum size in `low`, its min-content size in `main`,
 // its max-content size in `target`, and its size without content in `main_and`.
-positional fn ask_all(p: &Page(N, W, L), n: u32 in 0..N, s: Sizing, columns: u32) depth 4
-    * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let past = min(p.items[n].end, p.count)
-  var c = p.child(n + 1, past)
-  while c < N bound most_items {
+positional fn ask_all(items: &[Item], words: [Word], lanes: &[Lane], run: &Run, n: u32, s: Sizing, columns: u32) depth 4
+    * deepest bound greatest(u32) where n < length(items) {
+  let past = u32(min(items[n].end, length(items)))
+  var c = child(items, n + 1, past)
+  while c < length(items) bound most_items {
     if s.is_across {
-      let by = gives(&p.items[c])
-      let it = &p.items[c]
+      let by = gives(&items[c])
+      let it = &items[c]
       it.main = by.x
       it.target = by.y
       let bare = if width_of(&it, it.width, nothing) >= 0 then by.x else limited(&it, 0, nothing)
       it.main_and = bare
       it.low = if it.least_width != .auto or it.clips then bare else by.x
     } else {
-      let wide = p.area_width(n, c, columns)
-      let own = height_of(&p.items[c], nothing)
-      let took = if own >= 0 then own else (p.settle(c, wide, nothing, nothing, false) else p.too_deep())
-      let it = &p.items[c]
+      let wide = area_width(items, lanes, n, c, columns)
+      let own = height_of(&items[c], nothing)
+      let took = if own >= 0 then own
+          else (settle(items, words, lanes, &run, c, wide, nothing, nothing, false) else too_deep(&run))
+      let it = &items[c]
       it.main = took
       it.target = took
       let bare: i32 = if own < 0 then tall(&it, 0, nothing) else took
       it.main_and = bare
       it.low = if it.clips or it.least_height != .auto then bare else took
     }
-    c = p.child(p.items[c].end, past)
+    c = child(items, items[c].end, past)
   }
 }
 
 // Returns the width of the child [c] in its cell. [columns] is the index of the first column lane.
 positional fn area_width(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
-  c: u32 in 0..N,
+  items: &[Item],
+  lanes: [Lane],
+  n: u32,
+  c: u32,
   columns: u32,
-) -> i32 in 0..=farthest where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let it = &p.items[c]
-  let cell = p.area_of(u64(columns) + it.column_at, it.columns_wide)
-  let how = it.own_across else p.items[n].across
+) -> i32 in 0..=farthest where n < length(items) and c < length(items) {
+  let it = &items[c]
+  let cell = area_of(lanes, u64(columns) + it.column_at, max(it.columns_wide, 1))
+  let how = it.own_across else items[n].across
   return if how == .stretch then filled(&it, cell.y, cell.y) else fitted(&it, cell.y, cell.y)
 }
 
 // Returns the start of the lane [first], and the total size of [many] lanes from there, including the gaps between
 // them.
-positional fn area_of(
-  p: &Page(N, W, L),
-  first: u64,
-  many: u32,
-) -> i32x2 where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let a = p.lanes[first] else { return i32x2(0) }
-  let b = p.lanes[first + many - 1] else { return i32x2(0) }
+positional fn area_of(lanes: [Lane], first: u64, many: u32) -> i32x2 {
+  let a = lanes[first] else { return i32x2(0) }
+  let b = lanes[first + many - 1] else { return i32x2(0) }
   return (a.at, capped(i64(b.at) + b.base - a.at))
 }
 
 // Sizes the lanes of [s]: “Track Sizing Algorithm” in CSS Grid Layout. The children provide their requirements in
 // `low`, `main` and `target`. Returns the total size of all lanes with their gaps.
-positional fn size_lanes(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
-  s: Sizing,
-) -> i64 where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let past = min(p.items[n].end, p.count)
-  let from = min(s.from, u32(L))
-  let end = min(s.past, u32(L))
+positional fn size_lanes(items: [Item], lanes: &[Lane], n: u32, s: Sizing) -> i64 where n < length(items) {
+  let past = u32(min(items[n].end, length(items)))
+  let cap = u32(min(length(lanes), most_items))
+  let from = min(s.from, cap)
+  let end = min(s.past, cap)
   if from >= end { return 0 }
   let gap = i64(max(s.gap, 0))
   let gaps = (i64(end - from) - 1) * gap
   // Size the tracks that depend on their content: first for children that span one track, then two and so on, and last
   // for children that span a track with a share of the free space.
-  if any(for i in from..end { is_by_content(p.lanes[i].kind) }) {
+  if any(for i in from..end { is_by_content(lanes[i].kind) }) {
     var widest: u32 = 1
-    var c = p.child(n + 1, past)
-    while c < N bound most_items {
-      widest = max(widest, if s.is_across then p.items[c].columns_wide else p.items[c].rows_high)
-      c = p.child(p.items[c].end, past)
+    var c = child(items, n + 1, past)
+    while c < length(items) bound most_items {
+      widest = max(widest, max(if s.is_across then items[c].columns_wide else items[c].rows_high, 1))
+      c = child(items, items[c].end, past)
     }
     for span in 1..=widest + 1 bound most_tracks + 1 {
       for stage in 0..5 {
         let now = Stage(stage) else { break }
-        for i in from..end { p.lanes[i].extra = 0 }
-        c = p.child(n + 1, past)
-        while c < N bound most_items {
-          let wide = if s.is_across then p.items[c].columns_wide else p.items[c].rows_high
-          let at = u64(from) + (if s.is_across then p.items[c].column_at else p.items[c].row_at)
+        for i in from..end { lanes[i].extra = 0 }
+        c = child(items, n + 1, past)
+        while c < length(items) bound most_items {
+          let wide = max(if s.is_across then items[c].columns_wide else items[c].rows_high, 1)
+          let at = u64(from) + (if s.is_across then items[c].column_at else items[c].row_at)
           if at < end {
             let last = min(at + wide, end)
-            let is_flexible = any(for i in at..last { is_shared(p.lanes[i].kind) })
+            let is_flexible = any(for i in at..last { is_shared(lanes[i].kind) })
             if (if span > widest then is_flexible else wide == span and not is_flexible) {
-              p.give(c, at, last, s, now, is_flexible)
+              give(items, lanes, c, at, last, s, now, is_flexible)
             }
           }
-          c = p.child(p.items[c].end, past)
+          c = child(items, items[c].end, past)
         }
         for i in from..end {
-          let lane = &p.lanes[i]
+          let lane = &lanes[i]
           if stage < 3 {
             lane.base = capped(i64(lane.base) + lane.extra)
           } else if lane.extra > 0 or (lane.limit == none and lane.is_open) {
@@ -1178,20 +1183,20 @@ positional fn size_lanes(
       }
     }
   }
-  for i in from..end { if p.lanes[i].limit == none { p.lanes[i].limit = p.lanes[i].base } }
+  for i in from..end { if lanes[i].limit == none { lanes[i].limit = lanes[i].base } }
   // Distribute the free space evenly among all tracks below their limits.
-  var all = sat(sum_lanes(&p, from, end) + gaps)
+  var all = sat(sum_lanes(lanes, from, end) + gaps)
   let is_most = s.how == .most
   for _ in from..end {
     let left = sat(s.room - all)
     if s.room < 0 and not is_most { break }
     if s.room >= 0 and left <= 0 { break }
-    let open = count(for i in from..end where p.lanes[i].base < (p.lanes[i].limit else 0))
+    let open = count(for i in from..end where lanes[i].base < (lanes[i].limit else 0))
     if open == 0 { break }
     let each = max(left / open, 1)
     var rest = left
     for i in from..end {
-      let lane = &p.lanes[i]
+      let lane = &lanes[i]
       let limit = lane.limit else 0
       if lane.base >= limit { continue }
       if is_most { lane.base = limit continue }
@@ -1199,38 +1204,34 @@ positional fn size_lanes(
       lane.base = capped(i64(lane.base) + by)
       rest = sat(rest - by)
     }
-    all = sat(sum_lanes(&p, from, end) + gaps)
+    all = sat(sum_lanes(lanes, from, end) + gaps)
   }
-  p.share_lanes(n, s, from, end, gaps)
-  all = sat(sum_lanes(&p, from, end) + gaps)
+  share_lanes(items, lanes, n, s, from, end, gaps)
+  all = sat(sum_lanes(lanes, from, end) + gaps)
   // With the default `normal`, `auto` tracks stretch into the space that is still free.
   let whole = if s.room >= 0 then s.room else s.low
-  let how: Spread? = if s.is_across then (if p.items[n].spread == .start then none else p.items[n].spread)
-      else p.items[n].lines
+  let how: Spread? = if s.is_across then (if items[n].spread == .start then none else items[n].spread)
+      else items[n].lines
   if s.how == .auto and whole > all and how == none {
-    let many = count(for i in from..end where p.lanes[i].kind == .auto)
+    let many = count(for i in from..end where lanes[i].kind == .auto)
     if many > 0 {
       let each = sat(whole - all) / many
-      for i in from..end { if p.lanes[i].kind == .auto { p.lanes[i].base = capped(sat(p.lanes[i].base + each)) } }
-      all = sat(sum_lanes(&p, from, end) + gaps)
+      for i in from..end { if lanes[i].kind == .auto { lanes[i].base = capped(sat(lanes[i].base + each)) } }
+      all = sat(sum_lanes(lanes, from, end) + gaps)
     }
   }
   let by = if let set = how then spread_out(set, sat(max(whole, 0) - all), end - from) else i64x2(0)
   var at = by.x
   for i in from..end {
-    p.lanes[i].at = placed(at)
-    at = sat(at + p.lanes[i].base + gap + by.y)
+    lanes[i].at = placed(at)
+    at = sat(at + lanes[i].base + gap + by.y)
   }
   return all
 }
 
-positional fn sum_lanes(
-  p: &Page(N, W, L),
-  from: u32,
-  end: u32,
-) -> i64 where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items where end <= L {
+positional fn sum_lanes(lanes: [Lane], from: u32, end: u32) -> i64 where end <= length(lanes) {
   var all: i64 = 0
-  for i in from..end { all = sat(all + p.lanes[i].base) }
+  for i in from..end { all = sat(all + lanes[i].base) }
   return all
 }
 
@@ -1248,19 +1249,20 @@ positional fn takes(lane: Lane, stage: Stage, how: Track) -> bool {
 // Gives the lanes between [at] and [last] the space that the child [c] requires beyond their current sizes. Each lane
 // stores in `extra` the largest amount that any child requires of it.
 positional fn give(
-  p: &Page(N, W, L),
-  c: u32 in 0..N,
+  items: [Item],
+  lanes: &[Lane],
+  c: u32,
   at: u64,
   last: u64,
   s: Sizing,
   stage: Stage,
   is_flexible: bool,
-) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items where last <= L {
+) where c < length(items) and last <= length(lanes) {
   let ask: i64 = match stage {
     // Content that spans several tracks, one of them with a share of the free space, does not widen them on its own.
-    minimum { if is_flexible and last - at > 1 then p.items[c].main_and else p.items[c].low }
-    least_floor, least_limit { p.items[c].main }
-    most_floor, most_limit { p.items[c].target }
+    minimum { if is_flexible and last - at > 1 then items[c].main_and else items[c].low }
+    least_floor, least_limit { items[c].main }
+    most_floor, most_limit { items[c].target }
   }
   let is_limit = stage == .least_limit or stage == .most_limit
   if is_limit and is_flexible { return }
@@ -1268,28 +1270,28 @@ positional fn give(
   var many: i64 = 0
   var shares: i64 = 0
   for i in at..last {
-    let lane = p.lanes[i]
+    let lane = lanes[i]
     left = sat(left
         - (if is_limit then (lane.limit else lane.base) else lane.base)
         - (if i > at then max(s.gap, 0) else 0))
     if takes(lane, stage, s.how) and (not is_flexible or is_shared(lane.kind)) {
       many = sat(many + 1)
       shares = sat(shares + shares_of(lane.kind))
-      if is_limit { p.lanes[i].is_open = true }
+      if is_limit { lanes[i].is_open = true }
     }
   }
   if many == 0 or left <= 0 { return }
   let got = stack([i64; most_tracks])
   if is_flexible {
     for i in at..last {
-      let lane = p.lanes[i]
+      let lane = lanes[i]
       if not takes(lane, stage, s.how) or not is_shared(lane.kind) { continue }
       let own: i64 = clamp(
         if shares > 0 then i128(left) * shares_of(lane.kind) / shares else i128(left / many),
         0,
         farthest,
       )
-      p.lanes[i].extra = max(lane.extra, capped(own))
+      lanes[i].extra = max(lane.extra, capped(own))
     }
     return
   }
@@ -1300,7 +1302,7 @@ positional fn give(
       var open: i64 = 0
       for i in at..last {
         let k: u32 in 0..most_tracks = i - at else { break }
-        if takes(p.lanes[i], stage, s.how) and has_room(p.lanes[i], got[k], is_limit, past_limits == 1) {
+        if takes(lanes[i], stage, s.how) and has_room(lanes[i], got[k], is_limit, past_limits == 1) {
           open = sat(open + 1)
         }
       }
@@ -1308,7 +1310,7 @@ positional fn give(
       let each = max(left / open, 1)
       for i in at..last {
         let k: u32 in 0..most_tracks = i - at else { break }
-        let lane = p.lanes[i]
+        let lane = lanes[i]
         if left <= 0 or not takes(lane, stage, s.how) or not has_room(lane, got[k], is_limit, past_limits == 1) {
           continue
         }
@@ -1323,7 +1325,7 @@ positional fn give(
   }
   for i in at..last {
     let k: u32 in 0..most_tracks = i - at else { break }
-    p.lanes[i].extra = max(p.lanes[i].extra, capped(got[k]))
+    lanes[i].extra = max(lanes[i].extra, capped(got[k]))
   }
 }
 
@@ -1335,68 +1337,69 @@ positional fn has_room(lane: Lane, got: i64, is_limit: bool, past_limits: bool) 
 
 // “Expand Flexible Tracks”: distributes the free space among the lanes with a share of it.
 positional fn share_lanes(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
+  items: [Item],
+  lanes: &[Lane],
+  n: u32,
   s: Sizing,
   from: u32,
   end: u32,
   gaps: i64,
-) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items where end <= L {
-  if not any(for i in from..end { shares_of(p.lanes[i].kind) > 0 }) or s.how == .least { return }
+) where n < length(items) and end <= length(lanes) {
+  if not any(for i in from..end { shares_of(lanes[i].kind) > 0 }) or s.how == .least { return }
   var room: i64 = s.room
   if s.room < 0 {
     // The space is unknown. One share is as large as the lane or child that requires the most per share.
     var unit: i64 = 0
     for i in from..end {
-      let lane = p.lanes[i]
+      let lane = lanes[i]
       let by = shares_of(lane.kind)
       if by > 0 { unit = max(unit, i64(lane.base) * weight_step / max(by, weight_step)) }
     }
-    let past = min(p.items[n].end, p.count)
-    var c = p.child(n + 1, past)
-    while c < N bound most_items {
-      let wide = if s.is_across then p.items[c].columns_wide else p.items[c].rows_high
-      let at = u64(from) + (if s.is_across then p.items[c].column_at else p.items[c].row_at)
+    let past = u32(min(items[n].end, length(items)))
+    var c = child(items, n + 1, past)
+    while c < length(items) bound most_items {
+      let wide = max(if s.is_across then items[c].columns_wide else items[c].rows_high, 1)
+      let at = u64(from) + (if s.is_across then items[c].column_at else items[c].row_at)
       if at < end {
         let last = min(at + wide, end)
-        var left = i64(p.items[c].target)
+        var left = i64(items[c].target)
         var by: i64 = 0
         for i in at..last {
-          let own = shares_of(p.lanes[i].kind)
+          let own = shares_of(lanes[i].kind)
           by = sat(by + own)
-          left = sat(left - (if own > 0 then 0 else p.lanes[i].base) - (if i > at then max(s.gap, 0) else 0))
+          left = sat(left - (if own > 0 then 0 else lanes[i].base) - (if i > at then max(s.gap, 0) else 0))
         }
         if by > 0 and left > 0 { unit = max(unit, i64(capped(left)) * weight_step / max(by, weight_step)) }
       }
-      c = p.child(p.items[c].end, past)
+      c = child(items, items[c].end, past)
     }
     var all = gaps
     for i in from..end {
-      let by = shares_of(p.lanes[i].kind)
-      let size = max(i64(p.lanes[i].base), i64(sat(i128(unit) * by / weight_step)))
+      let by = shares_of(lanes[i].kind)
+      let size = max(i64(lanes[i].base), i64(sat(i128(unit) * by / weight_step)))
       all = sat(all + size)
-      if by > 0 { p.lanes[i].target = capped(size) }
+      if by > 0 { lanes[i].target = capped(size) }
     }
     if all >= s.low {
-      for i in from..end { if shares_of(p.lanes[i].kind) > 0 { p.lanes[i].base = p.lanes[i].target } }
+      for i in from..end { if shares_of(lanes[i].kind) > 0 { lanes[i].base = lanes[i].target } }
       return
     }
     room = s.low
   }
   // A lane that needs more than its share keeps its size, and the others share the rest.
-  for i in from..end { p.lanes[i].is_open = shares_of(p.lanes[i].kind) > 0 }
+  for i in from..end { lanes[i].is_open = shares_of(lanes[i].kind) > 0 }
   for _ in from..=end {
     var left = sat(room - gaps)
     var by: i64 = 0
     for i in from..end {
-      if p.lanes[i].is_open { by = sat(by + shares_of(p.lanes[i].kind)) } else { left = sat(left - p.lanes[i].base) }
+      if lanes[i].is_open { by = sat(by + shares_of(lanes[i].kind)) } else { left = sat(left - lanes[i].base) }
     }
     if by == 0 { break }
     let whole = max(by, weight_step)
     let free = capped(left)
     var changed = false
     for i in from..end {
-      let lane = &p.lanes[i]
+      let lane = &lanes[i]
       if lane.is_open and i128(free) * shares_of(lane.kind) < i128(lane.base) * whole {
         lane.is_open = false
         changed = true
@@ -1407,7 +1410,7 @@ positional fn share_lanes(
     var sum_by: i64 = 0
     var was: i32 = 0
     for i in from..end {
-      let lane = &p.lanes[i]
+      let lane = &lanes[i]
       if not lane.is_open { continue }
       sum_by = sat(sum_by + shares_of(lane.kind))
       let to = capped(i64(sat(i128(free) * sum_by / whole)))
@@ -1416,52 +1419,57 @@ positional fn share_lanes(
     }
     break
   }
-  for i in from..end { p.lanes[i].is_open = false }
+  for i in from..end { lanes[i].is_open = false }
 }
 
 // Returns the min-content or max-content width of a grid.
 positional fn grid_width(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
+  items: &[Item],
+  words: [Word],
+  lanes: &[Lane],
+  run: &Run,
+  n: u32,
   how: Track,
-) -> i64 where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let mark = p.used
-  let gap = p.items[n].gap.x
-  let many = count_tracks(p.items[n].columns, nothing, gap)
-  let _ = p.seat(n, many)
-  let from = p.open_lanes(p.items[n].columns, .auto, many, nothing) else { return 0 }
+) -> i64 where n < length(items) {
+  let mark = run.used
+  let gap = items[n].gap.x
+  let many = count_tracks(items[n].columns, nothing, gap)
+  let _ = seat(items, &run, n, many)
+  let from = open_lanes(lanes, &run, items[n].columns, .auto, many, nothing) else { return 0 }
   let s = Sizing(from = from, past = wrap(from + many), gap = gap, room = nothing, how = how, is_across = true)
-  p.ask_all(n, s, from) else { p.short = true }
-  let all = p.size_lanes(n, s)
-  p.used = mark
+  ask_all(items, words, lanes, &run, n, s, from) else { run.short = true }
+  let all = size_lanes(items, lanes, n, s)
+  run.used = mark
   return all
 }
 
 positional fn settle_grid(
-  p: &Page(N, W, L),
-  n: u32 in 0..N,
+  items: &[Item],
+  words: [Word],
+  lanes: &[Lane],
+  run: &Run,
+  n: u32,
   room: i32,
   inner: i32,
   low: i32,
   final: bool,
-) -> i32 in 0..=farthest depth 4
-    * deepest bound greatest(u32) where N in 1..=most_items, W in 1..=most_words, L in 1..=most_items {
-  let mark = p.used
-  let gap = p.items[n].gap
-  let columns = count_tracks(p.items[n].columns, room, gap.x)
-  let rows = p.seat(n, columns)
-  let across = p.open_lanes(p.items[n].columns, .auto, columns, room) else { return 0 }
+) -> i32 in 0..=farthest depth 4 * deepest bound greatest(u32) where n < length(items) {
+  let mark = run.used
+  let gap = items[n].gap
+  let columns = count_tracks(items[n].columns, room, gap.x)
+  let rows = seat(items, &run, n, columns)
+  let across = open_lanes(lanes, &run, items[n].columns, .auto, columns, room) else { return 0 }
   let by_x = Sizing(from = across, past = wrap(across + columns), gap = gap.x, room = room, is_across = true)
-  p.ask_all(n, by_x, across) else { p.short = true }
-  let _ = p.size_lanes(n, by_x)
-  let along = p.open_lanes(p.items[n].rows, p.items[n].more_rows, rows, inner) else { p.used = mark return 0 }
+  ask_all(items, words, lanes, &run, n, by_x, across) else { run.short = true }
+  let _ = size_lanes(items, lanes, n, by_x)
+  let along = open_lanes(lanes, &run, items[n].rows, items[n].more_rows, rows, inner) else { run.used = mark return 0 }
   let by_y = Sizing(from = along, past = wrap(along + rows), gap = gap.y, room = inner, low = low, is_across = false)
-  p.ask_all(n, by_y, across) else { p.short = true }
-  let all = p.size_lanes(n, by_y)
-  if final and inner < 0 and any(for i in 0..6 { is_part(track_at(p.items[n].rows, i)) }) {
+  ask_all(items, words, lanes, &run, n, by_y, across) else { run.short = true }
+  let all = size_lanes(items, lanes, n, by_y)
+  if final and inner < 0 and any(for i in 0..6 { is_part(track_at(items[n].rows, i)) }) {
     // Compute the height from rows without percentages, then resolve the percentages with that height.
-    p.used = along
-    let _ = p.open_lanes(p.items[n].rows, p.items[n].more_rows, rows, capped(all)) else { return capped(all) }
+    run.used = min(along, most_items)
+    let _ = open_lanes(lanes, &run, items[n].rows, items[n].more_rows, rows, capped(all)) else { return capped(all) }
     let again = Sizing(
       from = along,
       past = wrap(along + rows),
@@ -1470,25 +1478,25 @@ positional fn settle_grid(
       low = low,
       is_across = false,
     )
-    let _ = p.size_lanes(n, again)
+    let _ = size_lanes(items, lanes, n, again)
   }
   if final {
-    let past = min(p.items[n].end, p.count)
-    var c = p.child(n + 1, past)
-    while c < N bound most_items {
-      let x = p.area_of(u64(across) + p.items[c].column_at, p.items[c].columns_wide)
-      let y = p.area_of(u64(along) + p.items[c].row_at, p.items[c].rows_high)
-      let wide = p.area_width(n, c, across)
-      let how = p.items[c].own else p.items[n].align
-      let how_across = p.items[c].own_across else p.items[n].across
-      let own = height_of(&p.items[c], y.y)
-      let given = if how == .stretch and own < 0 then i32(tall(&p.items[c], y.y, y.y)) else own
-      let took = p.settle(c, wide, given, y.y, true) else p.too_deep()
-      p.put(n, c, sat(x.x + beside(how_across, i64(x.y) - wide)), sat(y.x + beside(how, i64(y.y) - took)))
-      c = p.child(p.items[c].end, past)
+    let past = u32(min(items[n].end, length(items)))
+    var c = child(items, n + 1, past)
+    while c < length(items) bound most_items {
+      let x = area_of(lanes, u64(across) + items[c].column_at, max(items[c].columns_wide, 1))
+      let y = area_of(lanes, u64(along) + items[c].row_at, max(items[c].rows_high, 1))
+      let wide = area_width(items, lanes, n, c, across)
+      let how = items[c].own else items[n].align
+      let how_across = items[c].own_across else items[n].across
+      let own = height_of(&items[c], y.y)
+      let given = if how == .stretch and own < 0 then i32(tall(&items[c], y.y, y.y)) else own
+      let took = settle(items, words, lanes, &run, c, wide, given, y.y, true) else too_deep(&run)
+      put(items, n, c, sat(x.x + beside(how_across, i64(x.y) - wide)), sat(y.x + beside(how, i64(y.y) - took)))
+      c = child(items, items[c].end, past)
     }
   }
-  p.used = mark
+  run.used = mark
   return capped(all)
 }
 
@@ -1505,30 +1513,32 @@ export fn height_in(item: &Item) -> i32? {
 // ---- Examples
 
 // Appends a box as a descendant of the first one.
-fn box(p: &Page(8, 8, 8), of: Item) {
+fn box(p: &Page, of: Item) {
   let n = p.count
-  if n >= 8 { return }
-  p.items[n] = of
-  p.items[n].end = n + 1
+  if n >= length(p.items) or n >= most_items { return }
+  let items = p.items
   p.count = n + 1
-  p.items[0].end = n + 1
+  items[n] = of
+  items[n].end = n + 1
+  items[0].end = n + 1
 }
 
 fn is_at(
-  p: Page(8, 8, 8),
+  p: Page,
   n: u32 in 0..8,
   x: i32 in 0..=999,
   y: i32 in 0..=999,
   wide: i32 in 0..=999,
   high: i32 in 0..=999,
 ) -> bool {
-  let it = p.items[n]
+  let it = p.items[n] else { return false }
   return it.at == (x * step, y * step) and it.size == (wide * step, high * step)
 }
 
 // A row distributes free space by the factors of its children. If it is too narrow, the children that can shrink do.
 example {
-  let p = stack(Page(8, 8, 8))
+  let room = stack(Room(8, 8, 8))
+  let p = stack(over(&room))
   box(p = &p, of = Item(flow = .row, gap = (10 * step, 0)))
   box(p = &p, of = Item(width = .steps(100 * step), height = .steps(20 * step)))
   box(p = &p, of = Item(height = .steps(40 * step), grows = 1))
@@ -1544,7 +1554,8 @@ example {
 
 // A grid has as many columns as fit, and each row is as high as its highest box.
 example {
-  let p = stack(Page(8, 8, 8))
+  let room = stack(Room(8, 8, 8))
+  let p = stack(over(&room))
   box(p = &p, of = Item(flow = .grid, gap = (10 * step, 10 * step), columns = .fill(100 * step)))
   for i in 0..3 { box(p = &p, of = Item(least_height = .steps((i32(i) + 1) * 10 * step))) }
   place(page = &p, wide = 230 * step, high = none)
@@ -1555,30 +1566,32 @@ example {
 
 // Words are broken into lines, and joined words stay together if they fit into one line.
 example {
-  let p = stack(Page(8, 8, 8))
+  let room = stack(Room(8, 8, 8))
+  let p = stack(over(&room))
   box(p = &p, of = Item(flow = .text, past_words = 4, line_height = 20 * step))
   let word = 40 * step * grain
-  p.words[0] = Word(wide = word, blank = word / 4)
-  p.words[1] = Word(wide = word)
-  p.words[2] = Word(wide = word, is_glued = true)
-  p.words[3] = Word(wide = word, is_glued = true)
+  room.words[0] = Word(wide = word, blank = word / 4)
+  room.words[1] = Word(wide = word)
+  room.words[2] = Word(wide = word, is_glued = true)
+  room.words[3] = Word(wide = word, is_glued = true)
   place(page = &p, wide = 130 * step, high = none)
   // The three joined words are below the first one.
-  p.items[0].text_lines == 2 and is_at(p = p, n = 0, x = 0, y = 0, wide = 130, high = 40)
+  room.items[0].text_lines == 2 and is_at(p = p, n = 0, x = 0, y = 0, wide = 130, high = 40)
   place(page = &p, wide = 90 * step, high = none)
   // No line can hold all three, so they are separated.
-  p.items[0].text_lines == 3
+  room.items[0].text_lines == 3
 }
 
 // Two boxes in the same line never overlap, whatever their declared sizes, and boxes that grow fill the line.
 property(a: u32 in 0..=300, b: u32 in 0..=300, wide: u32 in 0..=600, grows: bool) {
-  let p = stack(Page(8, 8, 8))
+  let room = stack(Room(8, 8, 8))
+  let p = stack(over(&room))
   box(p = &p, of = Item(flow = .row, wraps = true))
   box(p = &p, of = Item(width = .steps(i32(a) * step), height = .steps(step), grows = if grows then 1 else 0))
   box(p = &p, of = Item(width = .steps(i32(b) * step), height = .steps(step), grows = if grows then 1 else 0))
   place(page = &p, wide = i32(wide) * step, high = none)
-  let one = p.items[1]
-  let two = p.items[2]
+  let one = room.items[1]
+  let two = room.items[2]
   two.at.y > one.at.y or two.at.x >= one.at.x + one.size.x
   not grows or two.at.y > one.at.y or abs(i64(two.at.x) + two.size.x - i64(wide) * step) <= 2 or a + b == 0
 }
@@ -1621,7 +1634,10 @@ const spreads: [Spread] = [.start, .center, .end, .between, .around, .evenly]
 const flows: [Flow] = [.stack, .row, .column, .grid, .row, .grid, .text, .gone]
 
 // Twelve boxes, some nested, with random properties.
-fn some_page(p: &Page(12, 32, 64), from: &SplitMix64.Stream) {
+fn some_page(p: &Page, from: &SplitMix64.Stream) {
+  if length(p.items) < 12 or length(p.words) < 32 { return }
+  let items = p.items
+  let words_to = p.words
   p.count = 12
   var words: u32 = 0
   for n in 0..12 {
@@ -1665,7 +1681,7 @@ fn some_page(p: &Page(12, 32, 64), from: &SplitMix64.Stream) {
       it.words = words
       for _ in 0..1 + from.next_below(6) {
         if words >= 32 { break }
-        p.words[words] = Word(
+        words_to[words] = Word(
           wide = i32(from.next_below(90)) * step * grain,
           blank = i32(from.next_below(8)) * step * grain,
           is_glued = from.next_below(5) == 0,
@@ -1674,13 +1690,14 @@ fn some_page(p: &Page(12, 32, 64), from: &SplitMix64.Stream) {
       }
       it.past_words = words
     }
-    p.items[n] = it
+    items[n] = it
   }
 }
 
 // Without a given height, the root has its declared one.
 example {
-  let p = stack(Page(8, 8, 8))
+  let room = stack(Room(8, 8, 8))
+  let p = stack(over(&room))
   box(p = &p, of = Item(flow = .row, height = .steps(300 * step)))
   box(p = &p, of = Item(width = .steps(20 * step)))
   place(page = &p, wide = 100 * step, high = none)
@@ -1693,13 +1710,14 @@ fn places_of(seed: u64) -> u64 {
   let from = stack(SplitMix64.Stream(seed = seed))
   var sum: u64 = 0
   for _ in 0..40 {
-    let p = stack(Page(12, 32, 64))
+    let room = stack(Room(12, 32, 64))
+    let p = stack(over(&room))
     some_page(p = &p, from = &from)
-    p.items[0].height = .auto
+    room.items[0].height = .auto
     let wide = i32(from.next_below(800)) * step
     place(page = &p, wide = wide, high = if from.next_below(2) == 0 then none else 300 * step)
     for n in 0..12 {
-      let it = p.items[n]
+      let it = room.items[n]
       for one in stack([it.at.x, it.at.y, it.size.x, it.size.y]) {
         let bits: u32 = wrap(one)
         sum = SplitMix64.at(seed = sum, index = bits)

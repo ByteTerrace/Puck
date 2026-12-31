@@ -8,6 +8,7 @@ import FileSystem
 import HtmlTexts
 import Lists
 import Parts
+import Placements
 import Pngs
 import Program
 import Screens
@@ -30,11 +31,21 @@ entry(start: ptr) -> u32 {
   let high: u32 in 1..=4096 = clamp(number(given, 2, 800))
   let name = given[0].text else ""
   let is_dark = number(given, 3, 0) != 0
-  // Allocate these separately to leave space on the stack for the layout.
+  // Allocate the tree, drawing and screen from the program's memory source instead of the stack.
   let rest: &[u64] = p.room.zeros(size(Rest) / 8 + 1)
   let ui = &Rest(address(rest)).ui
   let drawing = &Rest(address(rest)).drawing
-  let screen = stack(Screens.Screen({parts}, {words}))
+  let screen = stack(Screens.Screen)
+  if let refused = Screens.open(screen = &screen, parts = {parts}, words = {words}, lanes = {lanes}, from = &p.room.from) {
+    let msg = stack(Texts.Writer(to = stack([u8; 160])))
+    msg.write("not enough memory for ")
+    msg.write_number(refused.requested)
+    msg.write(" parts (")
+    msg.write_number(refused.fits)
+    msg.write(" fit)\n")
+    Console.write_error(msg.shortened())
+    return p.end(1)
+  }
 %live:  let model = stack({Name}.Model)
   let moods = stack(Drawings.Moods)
   let touched = stack(Drawings.Touched)
@@ -77,8 +88,10 @@ entry(start: ptr) -> u32 {
   if number(given, 4, 0) != 0 {
     let all = stack(Texts.Writer(to = p.room.zeros(1 << 20)))
     for i in 0..ui.count {
-      if screen.page.items[i].flow == .gone { continue }
-      for n in stack([i32(i), screen.at[i].x, screen.at[i].y, screen.page.items[i].size.x, screen.page.items[i].size.y]) {
+      let it = screen.page.items[i] else { continue }
+      if it.flow == .gone { continue }
+      let at = screen.at[i] else i32x2(0)
+      for n in stack([i32(i), at.x, at.y, it.size.x, it.size.y]) {
         all.write_number(n)
         all.write(" ")
       }
