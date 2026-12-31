@@ -22,9 +22,10 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the launcher).
-raw module HostProgram takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
+raw module HostProgram takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Firmware, Gates, Heads, Host, Identities, Installs, Map, MemoryFiles, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
 import ChannelDownloads
 import FileAccess
+import Heads
 import Os
 import Bytes
 import Codes
@@ -91,6 +92,11 @@ const trying: u32 = 0x10000
 const consoled: u32 = 0x20000
 
 entry(start: ptr) -> u32 {
+  Os.begin(start = start)
+  return Os.end(code = launched(start = start))
+}
+
+fn launched(start: ptr) -> u32 {
   if Terminal.lacks() { return u32(Exit.refused) }
   Terminal.begin(start = start)
   let verb = Terminal.argument(index = 1, to = stack([u8; Terminal.argument_room])) else { return usage() }
@@ -143,7 +149,7 @@ fn first_install() -> u32 {
   }
   ChannelDownloads.set_server(at = address(server))
   let good = Terminal.enter(create = true, who = "the host's first install")
-      and Updates.install(channel = channel, own = own)
+      and Updates.install(channel = channel, own = own, pinned = true)
   return u32(if good then Exit.good else Exit.refused)
 }
 
@@ -283,7 +289,7 @@ struct Launch {
 
 // [unheard] is what the OS took no handler for ([Os.listen_quit]). Only here is there a log that can say it.
 fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
-  if not Terminal.enter(create = false, who = "the host") { return u32(Exit.refused) }
+  if not Terminal.enter(create = Os.installs_alone(), who = "the host") { return u32(Exit.refused) }
   if length(unheard) > 0 {
     let w = stack(Texts.Writer(to = stack([u8; 256])))
     w.write("the system does not let the host hear ")
@@ -292,7 +298,8 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
     Terminal.note(text = w.shortened())
   }
   let r = stack(Installs.Record)
-  if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
+  let before = r.read()
+  if Views.is_zero(of = asked.server) and before == .whole { asked.server = r.server }
   let is_installed = not Views.is_zero(of = asked.server) or not Views.is_zero(of = asked.selected)
   if is_installed and asked.flags & Boots.following != 0 {
     return refused(
@@ -301,8 +308,13 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
     )
   }
   ChannelDownloads.set_server(at = address(asked.server))
-  // A trial runs the release it was staged with rather than updating to a newer channel head.
-  if length(ChannelDownloads.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
+  let is_served = length(ChannelDownloads.server()) > 0
+  if is_served and before != .whole and before.may_begin() and Os.installs_alone() {
+    if not Updates.install(channel = Heads.trial_channel, own = stack([u8; 32]), pinned = false) {
+      return u32(Exit.refused)
+    }
+  } else if is_served and not trial and not Updates.update(selected = asked.selected) {
+    // A trial runs the release it was staged with rather than updating to a newer channel head.
     return u32(Exit.restart)
   }
   let found = r.read()

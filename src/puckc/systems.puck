@@ -60,9 +60,17 @@ const all: [Row; System] = [
     "src/host/* !src/host/root.puck !src/host/map.puck src/host/store src/host/web/os.puck src/host/web/host src/host/test-root",
     "src/host/web/os.puck src/host/web/sampler.puck"
   ),
-  // A machine with no system but its firmware (`spec/uefi.md`). `link` makes programs for it. No host and no node of
-  // it are in the checkout, and puckc does not run there.
-  uefi = ("uefi", "uefi", ".efi", "", "", "", "", "")
+  // A machine with no system but its firmware (`spec/uefi.md`). `puckc` itself does not run there.
+  uefi = (
+    "uefi",
+    "uefi",
+    ".efi",
+    "",
+    "",
+    "",
+    "src/host/* !src/host/root.puck src/host/store src/host/uefi src/host/test-root",
+    ""
+  )
 ]
 
 /// The system that puckc runs on.
@@ -163,12 +171,13 @@ export enum Program: u8 {
   worlds_fall = 13
   doom = 14
   system_uefi = 15
+  host_uefi = 16
 }
 
 /// All of them, by their numbers.
 export const programs: [Program] = [
   .puckc, .channel, .node, .host_windows, .host_linux, .host_web, .launcher, .system_memory, .net, .net_page, .tools,
-  .trials, .worlds, .worlds_fall, .doom, .system_uefi
+  .trials, .worlds, .worlds_fall, .doom, .system_uefi, .host_uefi
 ]
 
 // What `--program` calls a program, and the files that it has beside those which [program] adds for its systems, as a
@@ -215,7 +224,8 @@ const wholes: [Whole; Program] = [
   worlds_fall = ("worlds-fall", "tests/rows/fall.puck src/std"),
   // A game and not a part of the engine: its modules have names that other programs can want, as `Games` and `States`.
   doom = ("doom", "src/doom src/std"),
-  system_uefi = ("system-uefi", "tests/uefisystemtrials src/std")
+  system_uefi = ("system-uefi", "tests/uefisystemtrials src/std"),
+  host_uefi = ("host-uefi", "src/std")
 ]
 
 /// What `--program` calls it.
@@ -239,6 +249,7 @@ export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &L
     host_windows { hosted(&m, root, .windows, &to) }
     host_linux { hosted(&m, root, .linux, &to) }
     host_web { hosted(&m, root, .web, &to) }
+    host_uefi { host(&m, root, .uefi, &to) }
     launcher, net, tools, trials { services(&m, root, .windows, &to) }
     net_page { services(&m, root, .web, &to) }
     system_uefi { services(&m, root, .uefi, &to) }
@@ -258,7 +269,7 @@ example {
 }
 
 // Each program is called by one word, which names it again.
-property(one: u32 in 0..=15) {
+property(one: u32 in 0..=16) {
   let which = programs[one] else { return }
   u32(which) == one and (program_named(program_word(which)) else .puckc) == which
 }

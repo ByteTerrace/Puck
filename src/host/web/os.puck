@@ -760,3 +760,9 @@ export fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
   if count < 0 { return none }
   return to[0..count] else none
 }
+
+export fn begin(start: ptr) { }
+export fn end(code: u32) -> u32 { return code }
+export fn give_turn() { }
+export fn installs_alone() -> bool { return false }
+export fn unsigned_trial() -> bool { return false }

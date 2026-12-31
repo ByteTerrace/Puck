@@ -262,7 +262,10 @@ export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
   let is_seal = target == k.seal
   if is_alone or atomic_exchange(u32, address(c.taken), 1) != 0 {
     if count > 1 { if is_seal { wrap(k.seals_alone += 1) } else { wrap(k.ticks_alone += 1) } }
-    for i in 0..count { one(at = target, host = host, own = own, i = i) }
+    for i in 0..count {
+      Os.give_turn()
+      one(at = target, host = host, own = own, i = i)
+    }
     return
   }
   let began = Os.timer()
@@ -300,6 +303,8 @@ positional fn drain(word: ptr, hurries: bool) {
   while seen(word) != 0 unbounded {
     if hurries and load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
     sat(turns += 1)
+    // Where threads take turns, another one computes while this one waits for the helpers.
+    Os.give_turn()
     if turns < turns_before_sleep { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
 }
@@ -309,6 +314,7 @@ fn take_calls() {
   while true unbounded {
     let i = atomic_add(u64, address(next_call), 1)
     if i >= c.count { return }
+    Os.give_turn()
     one(at = c.target, host = c.host, own = c.own, i = wrap(u32(i)))
   }
 }

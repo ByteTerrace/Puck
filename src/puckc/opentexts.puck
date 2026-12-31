@@ -368,8 +368,8 @@ positional fn words_of_checkout(d: &Desk, path: [u8], to: &Lists.List(Shell.Path
   // All of them, so that no file of the checkout is checked without the program that it stands in. The first that has a
   // file wins, so those that only share files with others come last.
   let engine: [Systems.Program] = [
-    .node, .host_windows, .host_linux, .host_web, .launcher, .channel, .system_memory, .system_uefi, .net, .tools,
-    .puckc, .net_page, .trials, .worlds, .worlds_fall, .doom
+    .node, .host_windows, .host_linux, .host_web, .host_uefi, .launcher, .channel, .system_memory, .system_uefi, .net,
+    .tools, .puckc, .net_page, .trials, .worlds, .worlds_fall, .doom
   ]
   for which in engine {
     let paths = stack(Lists.List(Shell.Path))
