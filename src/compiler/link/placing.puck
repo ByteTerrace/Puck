@@ -56,6 +56,9 @@ export struct Linker {
   scratch: Arenas.Arena          // What one function needs while it is placed, and nothing keeps: it begins anew.
   names: [CodeNames.Entry]
   goal: Linked.Goal
+  frames_only: bool   /// Stop before laying out code and keep only stack facts in the cache.
+  low_frames: Depths.Rows   /// Frames and edges of the base form.
+  wide_frames: Depths.Rows  /// Frames and edges when a separate wide form was made.
   first: u32                     /// The function that the start of a program calls, or 0 for `entry`.
   /// By symbol the functions whose code is that for every processor, whatever the goal says: what runs before a program
   /// knows which one it is on.
@@ -209,6 +212,11 @@ positional fn ask(l: &Linker, m: &Pir.Module, name: u32, wide: bool, cache: &Bui
   let passing = stack(Supplies.Supply)
   passing.open(&l.scratch.source)
   asked.key = l.room.copy(Kept.key_of(&l.keys, &m, l.names, f, l.goal, which, &passing))
+  if l.frames_only and asked.key != "" {
+    let key = stack([u8; 32])
+    Sha256.hash(data = passing.joined(["stack rows", asked.key]), out = &key)
+    asked.key = l.room.copy(key)
+  }
   if asked.key != "" { asked.there = cache.find(asked.key) }
   if asked.there != "" and not cache.verifies {
     let text = Pir.text(of = &m, symbol = name)
@@ -269,6 +277,15 @@ positional fn piece(
     if not l.make(&m, asked, &made, &told) { return none }
     let name = Pir.text(of = &m, symbol = asked.name)
     Traces.end(l.trace, begun, Traces.Piece(stage = .code, name = name, amount = length(made.bytes)))
+  }
+  if l.frames_only {
+    made.bytes = []
+    made.steps = []
+    made.changes = []
+    made.told = []
+    made.constants = []
+    made.line = 0
+    made.body = 0
   }
   if row != 0 { wrap(l.made += 1) }
   // Where a statement stands in its source is no part of the key, so code that says it is not kept. A store that is
@@ -488,25 +505,30 @@ struct Plan {
 }
 
 // Works out how much stack each of the placed functions takes. Returns `false` if there is no memory.
-positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
+positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan, wide: bool) -> bool {
   let frames: &[Depths.Frame] = l.room.zeros(length(p.order))
+  let symbols: &[u32] = l.room.zeros(length(frames))
   let calls = stack(Lists.List(Depths.Call))
   for k in 0..length(frames) {
-    let one = p.order[k] else { break }
+    let one = p.order[k] else { return false }
+    symbols[k] = one.name else { return false }
     let from = wrap(u32(k))
-    let own = if one.row == 0 then Pir.Function() else (m.functions.get(one.row - 1) else Pir.Function())
+    var own = Pir.Function()
+    if one.row != 0 { own = m.functions.get(one.row - 1) else { return false } }
     var unknown: u64 = if one.points then Linked.foreign_stack else 0
     for x in one.fixups {
-      if x.sort == .function {
-        let to = if x.called then Linked.entry(&p.at, x.symbol) else 0
-        if to != 0 { l.room.push(&calls, Depths.Call(from = from, to = to - 1)) }
+      if x.sort == .function and x.called {
+        let to = Linked.entry(&p.at, x.symbol)
+        if to == 0 { return false }
+        l.room.push(&calls, Depths.Call(from = from, to = to - 1))
       }
       if x.sort != .import { continue }
       let name = Pir.text(of = &m, symbol = x.symbol)
       if Texts.starts_with(text = name, front = "split ") {
-        let body = Pir.find(of = &m, name = name[6..] else "") else 0
+        let body = Pir.find(of = &m, name = name[6..] else "") else { return false }
         let to = Linked.entry(&p.at, body)
-        if to != 0 { l.room.push(&calls, Depths.Call(from = from, to = to - 1, above = Linked.split_stack)) }
+        if to == 0 { return false }
+        l.room.push(&calls, Depths.Call(from = from, to = to - 1, above = Linked.split_stack))
         continue
       }
       // A function of another image. One of the system may take a lot.
@@ -521,6 +543,10 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
     }
     frames[k] = Depths.Frame(bytes = one.frame, unknown = unknown, depth = own.depth, is_counted = own.counted)
   }
+  if l.room.short { return false }
+  let rows = Depths.Rows(frames = frames, calls = calls.used(), symbols = symbols)
+  if wide { l.wide_frames = rows } else { l.low_frames = rows }
+  if l.frames_only { return true }
   if not p.depths.begin(&l.room.from, frames, calls.used()) { return false }
   p.depths.measure(frames)
   return not p.depths.room.short
@@ -828,10 +854,11 @@ export positional fn link(
       l.room.push(&to.reveals, '\n')
     }
   }
-  if not l.measure(&m, &p) {
-    told.write("out of memory linking code")
+  if not l.measure(&m, &p, wide) {
+    told.write("cannot measure native stack: missing call target, invalid cycle or out of memory")
     return false
   }
+  if l.frames_only { return true }
   l.join(&m, &p)
   if not l.lay_out(&m, &p, &to, &told) {
     if l.room.short { told.write("out of memory linking code") }

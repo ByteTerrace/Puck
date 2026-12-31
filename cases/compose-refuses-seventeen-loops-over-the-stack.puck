@@ -1,6 +1,6 @@
 // Each function loops and calls the next from inside its loop, seventeen deep, and each of those loops could run on
 // several cores with the host under its steps.
-// puckc compose --out out/own fails "stand 17 deep in each other through calls, and a world may have 16 (BUD07)"
+// puckc compose --out out/own fails "stack bytes but allows 524288"
 module Made
 
 state { cells: [u32; 64] }
@@ -70,7 +70,9 @@ positional fn step16(own: &State) {
 }
 
 positional fn step17(own: &State) {
-  for i in 0..64 { own.cells[i] = wrap(own.cells[i] + 1) }
+  let cells = stack([u32; 131072])
+  for i in 0..length(cells) { cells[i] = i }
+  own.cells[0] = cells[own.cells[0] % 131072]
 }
 
 tick { step1(&state) }

@@ -8,7 +8,6 @@ import Arenas
 import Blueprints
 import CodeTables
 import CommandLine
-import Linked
 import Lists
 import Os
 import Paths
@@ -354,27 +353,15 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
         let _ = wrong.add(&m, [name, " is another world for ", system.word, " than for ", systems[0].word, "\n"])
         continue
       }
-      // Whether it is admitted is decided by what it is counted with. No code may pass that by more than what the host
-      // takes under split loops, which the count has no part in.
       let table = stack(CodeTables.Table)
       if table_in(&m, folder, first, system, &table)
-          and table.stack <= table.counted + Processors.split_levels_most * Linked.split_stack {
+          and table.processor == Processors.named(system.processor)
+          and length(table.codes) != 0
+          and table.stack <= Processors.stack_most {
         continue
       }
       differ += 1
-      let _ = wrong.add(
-        &m,
-        [
-          name,
-          " takes ",
-          m.room.decimal(table.stack),
-          " bytes of stack for ",
-          system.word,
-          " and is counted with ",
-          m.room.decimal(table.counted),
-          "\n"
-        ],
-      )
+      let _ = wrong.add(&m, [name, " has no valid code table within the stack limit for ", system.word, "\n"])
     }
   }
   if differ != 0 or files.count == 0 { return false }
@@ -382,7 +369,7 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
     &m,
     [
       m.room.decimal(files.count),
-      " worlds have one plan for Windows, for Linux and for a page, and no code is deeper than what is counted and what split loops may add\n"
+      " worlds have one plan for Windows, for Linux and for a page, with each code table within the stack limit\n"
     ],
   )
   return true

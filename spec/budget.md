@@ -32,40 +32,36 @@ World plans have no node limits or pools (`BUD06`).
 
 ### Who is admitted
 
-A world is admitted on every machine or on none. So whatever decides it follows from the world alone, and what a machine
-has to say of it only tells how well it runs there:
+A world is admitted on every machine or on none. A compose checks every supported form whatever platform it writes.
 
 | Figure | Follows from | Decides |
 |---|---|---|
 | cpu need, gpu need (`BUD01`, `BUD02`) | the layouts and what is declared | yes, when the plan is made |
-| stack (`BUD07`) | the steps that the source means, before functions go into each other or a processor has a part in them | yes, when the plan is made |
+| stack (`BUD07`) | the finished code after the passes, on every form | yes, when the plan is made |
 | stack bytes of a [code table](plan.md#the-code-table) | the machine code of one processor, the deepest of its forms | no: it is held against the room that each thread has |
 | tick and frame targets, `bake`, frame ops | what is declared, and the number of passes | no |
 | size of the code | the machine code | no: a node whose `code` pool is full (`BUD04`) can take the world once it has room |
 | time of a tick or a frame, limits of a card | the machine | no |
 
-`BUD07` counts each function with all its values and buffers as if nothing shared a place, with 160 bytes for the call,
-and allows 512 KiB for a call with all that it calls. A thread has 768 KiB for the code of a world. A frame of the code
-shares places, so it is smaller. Nothing proves that for all code.
+Each thread has 512 KiB for a world. Start at each begin, tick, export and applicable migration. Follow the open
+calls in the finished code, through the bindings of imports, and take the deepest chain. Include saved registers and
+return addresses. Charge 4,096 bytes for the host under the body of each split on that chain. A
+[tail call](lang.md#tail-calls) that becomes a jump opens no frame. On a cycle charge the deepest stretch between
+counted calls up to the depth limit, with the entry stretch first. A proved cycle uses its widest frame at its proved
+depth. Add the deepest exit once.
 
-A loop that runs on several cores has the host under its steps, with 4,096 bytes of stack. The count has no part of
-that: which loops run so the passes decide, and whether a world is admitted hangs on its source alone. What a thread
-has beside the count holds it. Through the calls of a world, at most 16 loops that may run on several cores stand
-inside each other, whether the passes split them or not, and `BUD07` refuses a world with more. One function adds one
-to those of what it calls from inside its loops, and a loop whose turns call a function that calls itself counts for
-nothing, since it stays as it is.
+Check x86-64 with and without the wider instructions, ARM64 and both forms of WebAssembly. On a page follow two
+stacks separately across every import. One uses the frame in linear memory. The other models the browser's call
+stack with `160 + 8 * (parameters + results + locals + v128 locals)` bytes per call. Count the locals declared after
+numbering, with each vector occupying two words. Each stack must fit. The model gives no guarantee about a particular
+browser. [system.js](web.md#2-memory) catches exhaustion and stops the tick.
 
-[`puckc states`](../src/puckc/README.md) holds each world of the checkout, for every form of its code, to its count and
-the 64 KiB of 16 such loops. Code that takes more than the 768 KiB is a fault of the compiler, which says so (`BUD07`),
-and then the world has no plan there.
+A missing form, frame or callee, an unresolved call, overflow or an unfinished walk refuses the plan. When a chain
+exceeds the limit, `BUD07` gives the world, form, bytes needed and allowed and how that chain takes them.
 
 ### Reading an estimate
 
-Stack depth follows
-the deepest chain of open calls, including saved registers and return addresses.
-A [tail call](lang.md#tail-calls) on a cycle opens none, so a cycle of them counts once.
-The composer allows 8 MiB for an unresolved system call. Frame recording
-counts five operations per pass.
+Frame recording counts five operations per pass.
 
 `puckc ask <Module.function>` says what a call costs on a Steam Deck (Zen 2), usually and at the longest, one line
 for each `workload` of the function, and `--code` says it behind the code. It builds the module for that, as code of the
@@ -138,10 +134,10 @@ Exhaustion, commit failure and `host.map` error 101 give `BUD04`.
 Worlds on the same plan can share a mapping. If the `saves` pool cannot hold
 a world's arena, that world plays on but saves only at shutdown.
 
-The [scheduler](../src/node/scheduler.puck) has 768 KiB of stack for a world ([§2](#who-is-admitted)). The table holds [4,096 worlds](../src/std/contracts/boots.puck), and a node does not start with more (`NOD10`).
+The [scheduler](../src/node/scheduler.puck) has 512 KiB of stack for a world ([§2](#who-is-admitted)). The table holds [4,096 worlds](../src/std/contracts/boots.puck), and a node does not start with more (`NOD10`).
 Nor does it start without a thread for its worker (`NOD11`). Without one for saves it saves only as the game ends.
 On Windows the launch thread has 1 MiB of stack, so the limit leaves
-256 KiB for the host and node below the tick. Helpers also get 1 MiB.
+512 KiB for the host and node below the tick. Helpers also get 1 MiB.
 [Spawn requests](input.md#a-question-that-starts-a-world) wait for space.
 In live play they also wait when existing worlds take over 75% of elapsed
 time. The scheduler uses observed work for this decision.

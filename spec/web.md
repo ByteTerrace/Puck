@@ -65,10 +65,10 @@ most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs
 160 MiB, of which 96 MiB are the pools. To build one the compiler takes from 160 MiB to 1.2 GiB, and more than 1 GiB for
 `nightshift`, `pinball` and `slice`.
 
-`puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
-stack is the browser's: the code cannot see it, and `Wasm` counts 8 bytes for each local
-and 160 for each call, which is more than the engines take. The larger of both is held against the [budget](budget.md)
-of the thread. A browser that ends its own stack before that stops the tick with a
+Each form has two [stack limits](budget.md#who-is-admitted) of 512 KiB per thread. Calls across modules add the
+linear frames together and the browser frames together. For the latter `puckc` models each call as
+`160 + 8 * (parameters + results + locals + v128 locals)` bytes, using the locals the function declares.
+If the browser runs out of stack, `system.js` stops the tick with a
 [fault](abi.md#9-a-fault-in-the-code-of-a-world).
 
 ## 3. Threads

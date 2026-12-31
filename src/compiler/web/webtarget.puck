@@ -18,6 +18,7 @@ import Evaluator
 import Indexes
 import Integers
 import Leaves
+import Linked
 import Lists
 import Merged
 import ModuleHeads
@@ -27,7 +28,6 @@ import PirText
 import Positions
 import Purposes
 import CodeNames
-import Readers
 import Spans
 import Supplies
 import Texts
@@ -79,10 +79,8 @@ export struct Made {
   /// [most_ranges], and for each its beginning and its end. [turn_at] bytes in are the three of [Order.counts].
   turns_at: u32
   needs: [Need]        /// By the row of a function.
-  /// By the row of a function the calls of other images under it, in [all_outside], with what is in use there of the
-  /// stack that has more in use.
-  outside: [Spans.Span]
-  all_outside: [Depths.Outside]
+  memory: Depths.Rows   /// Local linear frames and the calls that use them.
+  browser: Depths.Rows  /// The same calls with the browser model's frames.
   /// The rows of the externals that the module takes from `m`, in the order of those imports: `m.0` is the first.
   called: [u32]
 }
@@ -113,15 +111,11 @@ const guard_bytes: u32 = turn_at + 24
 // The helper `refill` of [WebHelps] reads there.
 example { turn_at == 1000 }
 
-/// What a function that is called through its address may take of both stacks. Nobody knows which one that is.
-export const behind_pointer: u64 = 1 << 20
-
 // The browser does not expose its stack. The budget models one word per slot and a fixed cost per call.
 positional fn caches_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
 
 const nowhere: u32 = Pir.nowhere
-// The bytes of the stack in memory that lie between a step that runs on several threads and the function that it runs.
-const split_stack: u64 = 4096
+
 /// How many bytes each cell takes.
 export const cell_bytes: u32 = 64
 // The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
@@ -351,41 +345,6 @@ positional fn in_lanes(
   return true
 }
 
-// WebFolds omits slots that no instruction still names. Only the runs before the instructions count.
-positional fn declared(part: &Part) -> bool {
-  let code = stack(Readers.Reader(rest = part.code))
-  let b = stack(Readers.Reader(rest = WebBytes.text_of(&code)))
-  if not WebBytes.is_whole(&code) { return false }
-  var locals: u64 = 0
-  var doubles: u64 = 0
-  for _ in 0..b.leb(32) bound greatest(u32) {
-    let count = b.leb(32)
-    let type = b.byte()
-    if b.cut or WebBytes.letter_of(type) == 0 { return false }
-    locals = sat(locals + count)
-    if locals > greatest(u32) { return false }
-    if type == u8(WebBytes.Type.v128) { doubles = doubles + count }
-  }
-  if b.cut or b.rest == "" { return false }
-  part.locals = locals
-  part.doubles = doubles
-  return true
-}
-
-example {
-  let part = stack(Part)
-  part.code = [7, 2, 128, 1, 0x7f, 3, 0x7b, 11]
-  declared(&part) and part.locals == 131 and part.doubles == 3
-  part.code = [2, 0, 11]
-  declared(&part) and part.locals == 0 and part.doubles == 0
-  part.code = [3, 1, 1, 0x7f]
-  not declared(&part)
-  part.code = [4, 1, 1, 0, 11]
-  not declared(&part)
-  part.code = [2, 0]
-  not declared(&part)
-}
-
 /// Writes the code of the function in the row [row] of [m] to [part], whose bytes are kept in [keep]. All else lies in
 /// [scratch], which the caller can take back afterwards. It changes nothing of the plan.
 export positional fn make(
@@ -396,7 +355,10 @@ export positional fn make(
   keep: &Supplies.Supply,
   part: &Part,
 ) {
-  let f = m.functions.get(row) else { return }
+  let f = m.functions.get(row) else {
+    part.refusal = "missing function row"
+    return
+  }
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body) {
     part.refusal = "puckc bug reading function body. Report with the smallest failing program"
@@ -421,9 +383,8 @@ export positional fn make(
   part.asked = keep.copy(w.asked)
   part.frame = w.frame
   part.short = w.room.short or keep.short
-  if not part.short and part.refusal == "" and not declared(&part) {
-    part.refusal = "cannot read the locals of the emitted function"
-  }
+  part.locals = w.locals.count
+  part.doubles = count(for one in w.locals.used() where one == u8(WebBytes.Type.v128))
 }
 
 /// Puts the module together of the plan and of what [make] wrote of each function, by its row. Returns `false`, and
@@ -442,8 +403,8 @@ export positional fn join(
   if not w.put_functions(&p, &m, parts, &told) { return false }
   made.has_wide = w.put_helps(&p)
   if not w.put_exports(&p, &m, exports, &told) { return false }
-  if not w.measure(&made) {
-    told.write(no_memory)
+  if not w.measure(&m, &made) {
+    told.write("cannot measure the web call graph")
     return false
   }
   made.tables_at = p.tables_at
@@ -610,6 +571,10 @@ positional fn put_effect(all: &[WebFolds.Effect], at: u64, takes: u64, gives: u6
 
 // Puts the signature and the code of each function behind those before it, and notes what it takes of the stacks.
 positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], told: &Texts.Writer) -> bool {
+  if length(parts) != m.functions.count {
+    told.write("missing web function row")
+    return false
+  }
   let room = &w.room
   let d = &p.desk
   // Calls already carry helper numbers. Keep the gaps up to the last reachable helper so
@@ -651,7 +616,10 @@ positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], 
     let signature = WebDesk.number_of_signature(&d.signatures, takes.used(), gives.used()) else 0
     room.push_leb(&w.functions, signature)
     room.push_all(&w.codes, part.code)
-    w.note_stacks(&p, &m, k, f, part, u64(takes.count) + gives.count)
+    if not w.note_stacks(&p, &m, k, f, part, u64(takes.count) + gives.count) {
+      told.write("cannot collect web stack frames")
+      return false
+    }
     if length(part.hints) == 0 { continue }
     w.hinted = sat(w.hinted + 1)
     room.push_leb(&w.hints, d.first_function + k)
@@ -666,25 +634,37 @@ positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], 
 }
 
 // Notes what the function [k] takes, with so many [numbers] that it takes and gives.
-positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Function, part: Part, numbers: u64) {
+positional fn note_stacks(
+  w: &Whole,
+  p: &Plan,
+  m: &Pir.Module,
+  k: u32,
+  f: Pir.Function,
+  part: Part,
+  numbers: u64,
+) -> bool {
   let d = &p.desk
   var unknown: u64 = 0
-  for step in (f.steps.view(m.steps.used()) else []) {
-    if step.op == .call_pointer { unknown = behind_pointer }
+  let steps = f.steps.view(m.steps.used()) else { return false }
+  for step in steps {
+    if step.op == .call_pointer { unknown = Linked.foreign_stack }
     if step.op != .call and step.op != .split { continue }
     let to = d.names[step.symbol] else CodeNames.Entry()
     if to.what == .function {
-      let above: u64 = if step.op == .split then split_stack else 0
+      let above: u64 = if step.op == .split then Linked.split_stack else 0
       w.room.push(&w.calls, Depths.Call(from = k, to = to.row, above = above))
     } else if to.what == .external and not (d.foreign[to.row] else true) {
       w.room.push(&w.calls, Depths.Call(from = k, symbol = step.symbol))
+    } else {
+      unknown = Linked.foreign_stack
     }
   }
   let own = Depths.Frame(bytes = part.frame, unknown = unknown, depth = f.depth, is_counted = f.counted)
-  w.frames[k] = own else { return }
+  w.frames[k] = own else { return false }
   var kept = own
   kept.bytes = caches_of(sat(numbers + sat(part.locals + part.doubles)))
-  w.kept[k] = kept else { return }
+  w.kept[k] = kept else { return false }
+  return not w.room.short
 }
 
 // Writes the helpers behind the functions. Returns whether one that is called is an instruction of wide arithmetic.
@@ -725,23 +705,63 @@ positional fn put_exports(w: &Whole, p: &Plan, m: &Pir.Module, exports: [Export]
   return true
 }
 
+positional fn record(w: &Whole, m: &Pir.Module, made: &Made) -> bool {
+  let names: &[u32] = w.room.zeros(m.functions.count)
+  for k in 0..length(names) {
+    let f = m.functions.get(k) else { return false }
+    names[k] = f.name
+  }
+  made.memory = Depths.Rows(frames = w.frames, calls = w.calls.used(), symbols = names)
+  made.browser = Depths.Rows(frames = w.kept, calls = w.calls.used(), symbols = names)
+  return not w.room.short
+}
+
+/// Collects the frames and calls for an unrequested form. Each function's instructions die with its scratch space.
+export positional fn frames_of(
+  room: &Supplies.Supply,
+  by: &Pages.System,
+  m: &Pir.Module,
+  wide: bool,
+  made: &Made,
+) -> bool {
+  let p = stack(Plan)
+  if not plan(&room, &m, Order(is_wide = wide), &p) { return false }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = 1 << 22) { return false }
+  let w = stack(Whole)
+  w.room.open(&room.from)
+  w.frames = room.zeros(m.functions.count)
+  w.kept = room.zeros(m.functions.count)
+  var done: u32 = 0
+  for k in 0..m.functions.count {
+    arena.reset(0)
+    let scratch = stack(Supplies.Supply)
+    scratch.open(&arena.source)
+    let f = m.functions.get(k) else { break }
+    let part = stack(Part)
+    make(&p, &m, k, &scratch, &scratch, &part)
+    if part.refusal != "" or part.short { break }
+    let effect = p.desk.effects[u64(p.desk.first_function) + k] else { break }
+    if not w.note_stacks(&p, &m, k, f, part, u64(effect.takes) + effect.gives) { break }
+    done += 1
+  }
+  arena.close()
+  return done == m.functions.count and not room.short and w.record(&m, &made)
+}
+
 // Works out what each function takes of both stacks with all that it calls.
-positional fn measure(w: &Whole, made: &Made) -> bool {
+positional fn measure(w: &Whole, m: &Pir.Module, made: &Made) -> bool {
   let d = stack(Depths.Work)
   if not d.begin(&w.room.from, w.frames, w.calls.used()) { return false }
   d.measure(w.frames)
   let memory = d.stacks
-  let theirs = d.all_outside.used()
+  if d.room.short { return false }
   d.measure(w.kept)
+  if d.room.short or length(d.stacks) != length(memory) { return false }
   let needs: &[Need] = w.room.zeros(length(memory))
   for k in 0..length(needs) { needs[k] = Need(memory = memory[k] else 0, kept = d.stacks[k] else 0) }
-  // Both times the same calls lead out, and stand in the same order.
-  let all = &d.all_outside.used()
-  for k in 0..length(all) { all[k].stack = max(all[k].stack, (theirs[k] else all[k]).stack) }
   made.needs = needs
-  made.outside = d.outside
-  made.all_outside = all
-  return not d.room.short and not w.room.short
+  return w.record(&m, &made)
 }
 
 // ---- The file
