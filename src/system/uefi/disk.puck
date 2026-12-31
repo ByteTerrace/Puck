@@ -201,7 +201,7 @@ export fn open_folder(path: [u8]) -> Services.Answer {
 
 export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
   if not MemoryFiles.is_begun() { return Services.Found(code = no_file_open) }
-  let one = MemoryFiles.next_in(folder = folder, to = &to)
+  let one = MemoryFiles.next_in(folder = folder, to = &to) else { return Services.Found(code = no_file_open) }
   if one.too_long { return Services.Found(code = too_long) }
   if not one.found { return Services.Found() }
   return Services.Found(count = one.count, kind = if one.is_folder then .folder else .file)

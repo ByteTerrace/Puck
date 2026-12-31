@@ -91,9 +91,7 @@ entry(start: ptr) -> u32 {
   for _ in 0..MemoryFiles.most_open { if MemoryFiles.open(path = "/y", mode = .over) == 0 { return 29 } }
   if MemoryFiles.open(path = "/z", mode = .new) != 0 or MemoryFiles.failure() != .full { return 30 }
   if MemoryFiles.remove(path = "/z") or MemoryFiles.failure() != .absent { return 31 }
-  // Direct offset I/O, truncation, non-replacing rename, kind_of, and folder cursors.
   let f1 = MemoryFiles.open(path = "/y", mode = .existing)
-  // Note: all 256 open slots were filled above, so check kind_of/folder cursor without needing a file open slot first.
   if f1 != 0 { return 32 }
   if MemoryFiles.kind_of(path = "/") != .folder or MemoryFiles.kind_of(path = "/y") != .file { return 33 }
   if MemoryFiles.kind_of(path = "/missing") != .absent { return 34 }
@@ -102,16 +100,19 @@ entry(start: ptr) -> u32 {
   let fc = MemoryFiles.open_folder(path = "/")
   if fc == 0 { return 37 }
   let entry_buf = stack([u8; 32])
+  let short = MemoryFiles.next_in(folder = fc, to = &entry_buf[0..0]) else { return 41 }
+  if not short.too_long { return 42 }
   var found_y = false
   var found_dir = false
   for _ in 0..8 {
-    let one = MemoryFiles.next_in(folder = fc, to = &entry_buf)
+    let one = MemoryFiles.next_in(folder = fc, to = &entry_buf) else { return 43 }
     if not one.found { break }
     let name = entry_buf[0..min(one.count, 32)]
     if name == "y" and not one.is_folder { found_y = true }
     if name == "dir" and one.is_folder { found_dir = true }
   }
   if not found_y or not found_dir or not MemoryFiles.close_folder(folder = fc) { return 38 }
+  if let _ = MemoryFiles.next_in(folder = fc, to = &entry_buf) { return 44 }
   if not MemoryFiles.remove(path = "/dir") { return 39 }
   return if MemoryFiles.is_directory(path = "/") then 0 else 40
 }

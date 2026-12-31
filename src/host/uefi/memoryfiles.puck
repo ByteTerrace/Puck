@@ -513,19 +513,20 @@ positional fn folder_cursor(f: &Files, folder: u64) -> u64? {
   let first = u64(address(f.folders))
   if folder < first or (folder - first) % size(FolderCursor) != 0 { return none }
   let k = (folder - first) / size(FolderCursor)
-  if k >= 32 or not f.folders[k].active { return none }
+  if k >= length(f.folders) or not f.folders[k].active { return none }
   return k
 }
 
-/// Writes the next direct child name of [folder] into [to]. Returns `found = false` at the end.
-export fn next_in(folder: u64, to: &[u8]) -> Next {
+/// Writes the next direct child name of [folder] into [to]. Returns `found = false` at the end and `none` for a closed
+/// cursor.
+export fn next_in(folder: u64, to: &[u8]) -> Next? {
   let f = &Files(at())
   let slot = f.folder_cursor(folder) else {
     f.failed = .absent
-    return Next()
+    return none
   }
-  let c = &f.folders[slot] else { return Next() }
-  let dir = Bytes.borrow_c_string(p = c.path) else ""
+  let c = &f.folders[slot] else { return none }
+  let dir = Bytes.borrow_c_string(p = c.path) else { return none }
   let rows = f.rows()
   let limit = min(f.used, length(rows))
   for k in c.next..limit {
