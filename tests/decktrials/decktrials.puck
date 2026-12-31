@@ -3,7 +3,7 @@
 raw module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
 import Console
 import Environment
-import Decks
+import DeckMachines
 import FileSystem
 import Json
 import JsonSupplies
@@ -107,7 +107,7 @@ positional fn hex(value: u64, digits: u32 in 1..=8) {
 positional fn number_behind(line: [u8], label: [u8], is_hex: bool) -> u32 {
   let at = Texts.find(text = line, part = label) else { return greatest(u32) }
   var n: u32 = 0
-  let text = Texts.trimmed(line[at + length(label)..] else "")
+  let text = Texts.trimmed(line[at + length(label)..])
   for c in text {
     let digit: u32 = if c >= '0' and c <= '9' then c - '0' else if is_hex and c >= 'A' and c <= 'F' then c - 'A' + 10 else 99
     if digit == 99 { break }
@@ -134,7 +134,7 @@ positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
     let cpu = &deck.processor
     let dot = (deck.picture.dot + 1) % 341
     let from: u64 = Texts.find(text = line, part = "PPU:") else 0
-    let seen = line[from..] else ""
+    let seen = line[from..]
     let is_same = cpu.pc == number_behind(line, "", true) and cpu.a == number_behind(line, "A:", true)
         and cpu.x == number_behind(line, "X:", true) and cpu.y == number_behind(line, "Y:", true)
         and cpu.flags == number_behind(line, " P:", true) and cpu.s == number_behind(line, "SP:", true)
@@ -154,7 +154,7 @@ positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
       Console.write("\n")
       return false
     }
-    count = sat(count + 1)
+    count += 1
     stand.step(12)
     while not cpu.is_at_opcode() bound 20 { stand.step(12) }
   }
@@ -233,9 +233,9 @@ positional fn coin(p: &Program.Program, words: [Environment.Argument], is_plain:
   stand.is_plain = is_plain
   if stand.begin(image, u32(phase & 3)) != none { return false }
   for _ in 0..120 { stand.go(Stands.picture_ticks) }
-  Decks.press(&stand.deck, 0, .start)
+  DeckMachines.press(&stand.deck, 0, .start)
   for _ in 0..4 { stand.go(Stands.picture_ticks) }
-  Decks.press(&stand.deck, 0, .none)
+  DeckMachines.press(&stand.deck, 0, .none)
   // At its end the cartridge puts a jump to its menu at $0700.
   var pictures: u32 = 0
   while (stand.peek(0x700) != 0x4C or stand.peek(0x701) != 0x08 or stand.peek(0x702) != 0x93) and pictures < 4500
@@ -254,8 +254,8 @@ positional fn coin(p: &Program.Program, words: [Environment.Argument], is_plain:
     if seen[image[at + 1]] { continue }
     seen[image[at + 1]] = true
     let verdict = stand.peek(0x400 | u16(image[at + 1]))
-    all = sat(all + 1)
-    if verdict & 3 == 1 { passed = sat(passed + 1) continue }
+    all += 1
+    if verdict & 3 == 1 { passed += 1 continue }
     Console.write(image[from..at])
     Console.write(if verdict == 0xFF then ": skipped\n" else if verdict == 0 then ": not run\n" else ": failed ")
     if verdict != 0xFF and verdict != 0 {
@@ -272,37 +272,37 @@ positional fn coin(p: &Program.Program, words: [Environment.Argument], is_plain:
   return passed == all
 }
 
-// A number that looks like chance, by the one before.
-positional fn after(seed: u64) -> u64 {
-  var n = wrap(seed + 0x9E3779B97F4A7C15)
-  n = wrap((n ^ (n >> 30)) * 0xBF58476D1CE4E5B9)
-  n = wrap((n ^ (n >> 27)) * 0x94D049BB133111EB)
-  return n ^ (n >> 31)
-}
-
 // Runs a cartridge on two machines, one in the plain way and one in the fast one, with the same buttons pressed by chance,
 // and compares them whole after pieces of any length. With the seed 0 only Start is pressed, once. Returns false and tells
 // where, if they are not the same.
-positional fn agree(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], first_seed: u64, pictures: u64) -> bool {
+positional fn agree(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], first_seed: u64, pictures: u64, jolts: bool) -> bool {
   var seed = first_seed
   let starts = seed == 0
-  let phase = u32(after(seed) & 3)
+  let phase = u32(WildCartridges.after(seed) & 3)
   if plain.begin(image, phase) != none or fast.begin(image, phase) != none {
     Console.write("refused\n")
     return true
   }
+  if jolts {
+    plain.stir(seed)
+    fast.stir(seed)
+  }
   let end = min(pictures, 100000) * Stands.picture_ticks
   let kept = stack(Stands.Moment)
   while plain.deck.now < end bound 10000000 {
-    seed = after(seed)
+    seed = WildCartridges.after(seed)
     // Mostly whole pictures, and now and then pieces down to a tick.
-    let ticks = u32((seed >> 8) % (match seed & 7 { 0 { 40 } 1 { 1400 } 2 { 40000 } else { 2 * Stands.picture_ticks } }))
+    let ticks = u32((seed >> 8) % (match seed & 7 { 0 { 40 } 1 { 1400 } 2, 3 { 40000 } else { if jolts then 100000 else 2 * Stands.picture_ticks } }))
     let picture = plain.deck.now / Stands.picture_ticks
     if starts or (seed >> 40) & 7 == 0 {
-      let chosen = Decks.Buttons(u8((seed >> 48) & 0xFF))
+      let chosen = DeckMachines.Buttons(u8((seed >> 48) & 0xFF))
       let buttons = if not starts then chosen else if picture >= 120 and picture < 126 then .start else .none
       plain.deck.press(0, buttons)
       fast.deck.press(0, buttons)
+    }
+    if jolts {
+      plain.jolt(seed)
+      fast.jolt(seed)
     }
     plain.tones.is_on = true
     fast.tones.is_on = true
@@ -330,7 +330,7 @@ positional fn agree(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], firs
     Console.write_number(kept.deck.now)
     Console.write(", so many further and what stands there: ")
     for _ in 0..bad {
-      if plain.deck.now % Decks.cycle_ticks == 0 and plain.deck.processor.step == 0 and plain.deck.now + 1700 > kept.deck.now + bad {
+      if plain.deck.now % DeckMachines.cycle_ticks == 0 and plain.deck.processor.step == 0 and plain.deck.now + 1700 > kept.deck.now + bad {
         Console.write("\n  ")
         Console.write_number(sat(plain.deck.now - kept.deck.now))
         let pc = plain.deck.processor.pc
@@ -377,7 +377,7 @@ positional fn lockstep(p: &Program.Program, words: [Environment.Argument]) -> bo
     let image = read(&p, file.text) else { return false }
     Console.write(Texts.last_part(file.text, '/'))
     Console.write(": ")
-    if agree(&plain, &fast, image, seed, pictures) { Console.write("the same\n") } else { are_right = false }
+    if agree(&plain, &fast, image, seed, pictures, false) { Console.write("the same\n") } else { are_right = false }
   }
   return are_right
 }
@@ -394,7 +394,7 @@ positional fn wild(words: [Environment.Argument]) -> bool {
   for i in 0..min(count, 1000000) {
     let seed = wrap(first + i)
     let size = WildCartridges.fill(&image, seed)
-    if agree(&plain, &fast, image[0..size], seed | 1, pictures) { right += 1 continue }
+    if agree(&plain, &fast, image[0..size], seed | 1, pictures, true) { right += 1 continue }
     Console.write("  that was the seed ")
     Console.write_number(seed)
     Console.write("\n")

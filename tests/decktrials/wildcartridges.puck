@@ -10,14 +10,19 @@ export const most: u32 = 16 + (1 << 17) + (1 << 15)
 export struct Chance { state: u64 }
 
 export positional fn next(c: &Chance) -> u64 {
-  c.state = wrap(c.state + 0x9E3779B97F4A7C15)
-  var n = c.state
+  c.state = after(c.state)
+  return c.state
+}
+
+/// Returns the number of such a row that comes behind [number].
+export positional fn after(number: u64) -> u64 {
+  var n = wrap(number + 0x9E3779B97F4A7C15)
   n = wrap((n ^ (n >> 30)) * 0xBF58476D1CE4E5B9)
   n = wrap((n ^ (n >> 27)) * 0x94D049BB133111EB)
   return n ^ (n >> 31)
 }
 
-positional fn below(c: &Chance, end: u32 in 1..) -> u32 { return u32(next(&c) >> 32) % end }
+positional fn below(c: &Chance, end: u32 in 1..) -> u32 in 0..end { return u32(next(&c) >> 32) % end }
 
 // An address that is worth a visit: memory, a register, or the program itself.
 positional fn address(c: &Chance) -> u16 {
@@ -68,6 +73,22 @@ export positional fn fill(image: &[u8; most], seed: u64) -> u32 in 0..=most {
     // Jumps go forwards for the most part, so that the program gets around.
     if DeckProcessors.mode_of(opcode) == .relative and below(&c, 4) != 0 { place[1] = u8(below(&c, 24) & 31) }
     at += size
+    // A short loop around the last few of them, by a branch or a jump.
+    if below(&c, 6) != 0 { continue }
+    let back = 1 + below(&c, 8)
+    if at + 3 > min(end, most) or at < 32 + back { break }
+    let loop = &image[at..at + 3]
+    if below(&c, 2) == 0 {
+      loop[0] = u8(0x10 | (below(&c, 8) << 5))
+      loop[1] = u8((254 - back) & 0xFF)
+      at += 2
+    } else {
+      let start = 0x8000 | ((at - 16 - back) & 0x7FFF)
+      loop[0] = 0x4C
+      loop[1] = u8(start & 0xFF)
+      loop[2] = u8((start >> 8) & 0xFF)
+      at += 3
+    }
   }
   let last = min(end, most)
   for i in at..last { image[i] = 0xEA }

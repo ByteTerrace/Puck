@@ -4,14 +4,16 @@ import DeckBoards
 import DeckCartridges
 import DeckPictures
 import DeckRunners
-import Decks
+import DeckMachines
 import DeckTones
+import MulCrc
+import WildCartridges
 
 /// Ticks of a picture, or a third of a dot less.
 export const picture_ticks: u32 = 357366
 
 export struct Stand {
-  deck: Decks.Deck
+  deck: DeckMachines.Machine
   cartridge: DeckCartridges.Cartridge
   picture: [u16; DeckPictures.pixels]
   memory: [u8; 1 << 19]
@@ -29,7 +31,7 @@ export positional fn begin(s: &Stand, image: [u8], phase: u32 in 0..4) -> DeckCa
   for i in 0..length(s.memory) { s.memory[i] = 0 }
   for i in 0..DeckPictures.pixels { s.picture[i] = 0 }
   s.tones = DeckTones.Tones()
-  Decks.begin(&s.deck, s.cartridge, s.chips, phase)
+  DeckMachines.begin(&s.deck, s.cartridge, s.chips, phase)
   return none
 }
 
@@ -41,6 +43,56 @@ export positional fn peek(s: &Stand, address: u16) -> u8 { return s.deck.peek(s.
 /// Goes [ticks] on in the fast way.
 export positional fn run(s: &Stand, ticks: u32) { DeckRunners.run(&s.deck, s.chips, &s.picture, &s.tones, ticks) }
 
+/// Fills all memories by [chance], once a cartridge is in.
+export positional fn stir(s: &Stand, chance: u64) {
+  let c = stack(WildCartridges.Chance(state = chance))
+  let p = &s.deck.picture
+  for i in 0..length(s.deck.ram) { s.deck.ram[i] = u8(c.next() & 0xFF) }
+  for i in 0..length(p.memory) { p.memory[i] = u8(c.next() & 0xFF) }
+  for i in 0..length(p.objects) { p.objects[i] = u8(c.next() & (if i & 3 == 2 then 0xE3 else 0xFF)) }
+  for i in 0..32u32 { if i & 0x13 != 0x10 { p.palette[i] = u8(c.next() & 0x3F) } }
+  let memory = &s.chips.memory
+  for i in 0..length(memory) { memory[i] = u8(c.next() & 0xFF) }
+}
+
+/// Has the processor go on somewhere else with other registers, if it stands between two instructions, and puts something
+/// else into a part of the memory. A program by chance gets nowhere for long without that.
+export positional fn jolt(s: &Stand, chance: u64) {
+  let more = wrap(chance * 0x9E3779B97F4A7C15)
+  for i in 0..8u32 { s.deck.ram[(u32(more >> 53) + i) & 2047] = u8((chance >> (8 * i)) & 0xFF) }
+  let c = &s.deck.processor
+  if not c.is_at_opcode() { return }
+  c.pc = 0x8000 | u16(chance & 0x7FFF)
+  c.a = u8((chance >> 16) & 0xFF)
+  c.x = u8((chance >> 24) & 0xFF)
+  c.y = u8((chance >> 32) & 0xFF)
+  c.s = u8((chance >> 40) & 0xFF)
+  if (chance >> 54) & 63 == 0 { s.deck.reset() }
+  // Nor do they get to all banks, or copy the objects often.
+  if chance >> 60 < 5 {
+    for i in 0..5u32 {
+      let to = 0x8000 | u16((more >> 3) & 0x6001)
+      DeckBoards.write(&s.deck.board, s.chips, to, u8((more >> (16 + 7 * i)) & 0x7F), sat(s.deck.now / DeckMachines.cycle_ticks - 30) + 4 * i)
+    }
+  }
+  if chance >> 60 == 5 {
+    s.deck.object_asks = true
+    s.deck.object_page = u8((more >> 40) & 7)
+    s.deck.object_at = 0
+    s.deck.object_is_read = false
+  }
+  // Few programs by chance bring the channels to sound, above all that of samples.
+  if chance >> 62 != 0 { return }
+  s.deck.sound.write(16, u8((more >> 8) & 0xFF))
+  s.deck.sound.write(19, u8((more >> 16) & 3))
+  s.deck.sound.write(21, u8(0x10 | ((more >> 24) & 15)))
+  for channel in 0..4u32 {
+    s.deck.sound.write(4 * channel, u8((more >> (32 + channel)) & 0xFF))
+    s.deck.sound.write(4 * channel + 2, u8((more >> (40 + channel)) & 0xFF))
+    s.deck.sound.write(4 * channel + 3, u8((more >> (48 + channel)) & 0xFF))
+  }
+}
+
 /// Says what the two machines have not in common, or nothing where they are the same to the last bit.
 export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
   if a.deck.now != b.deck.now { return "the clock" }
@@ -49,7 +101,7 @@ export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
   if a.deck.sound != b.deck.sound { return "the sound" }
   if a.deck.ram != b.deck.ram { return "the memory" }
   if view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture)) != view_from_pointer([u8], address(b.deck.picture), size(DeckPictures.Picture)) { return "the picture unit" }
-  if view_from_pointer([u8], address(a.deck), size(Decks.Deck)) != view_from_pointer([u8], address(b.deck), size(Decks.Deck)) { return "the rest of the machine" }
+  if view_from_pointer([u8], address(a.deck), size(DeckMachines.Machine)) != view_from_pointer([u8], address(b.deck), size(DeckMachines.Machine)) { return "the rest of the machine" }
   if a.picture != b.picture { return "the picture" }
   if a.memory != b.memory { return "the memory of the board" }
   if a.tones.count != b.tones.count or a.tones.level != b.tones.level { return "what is heard" }
@@ -61,7 +113,7 @@ export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
 export positional fn place(a: &Stand, b: &Stand) -> u64 {
   let one = view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture))
   let two = view_from_pointer([u8], address(b.deck.picture), size(DeckPictures.Picture))
-  for i in 0..length(one) { if one[i] != (two[i] else 0) { return i } }
+  for i in 0..length(one) { if one[i] != two[i] { return i } }
   return length(one)
 }
 
@@ -69,7 +121,7 @@ export positional fn place(a: &Stand, b: &Stand) -> u64 {
 export positional fn go(s: &Stand, ticks: u32) { if s.is_plain { step(&s, ticks) } else { run(&s, ticks) } }
 
 /// What a machine holds at a moment.
-export struct Moment { deck: Decks.Deck picture: [u16; DeckPictures.pixels] memory: [u8; 1 << 19] level: u32 in 0..=2 * DeckTones.loudest = 0 }
+export struct Moment { deck: DeckMachines.Machine picture: [u16; DeckPictures.pixels] memory: [u8; 1 << 19] level: u32 in 0..=2 * DeckTones.loudest = 0 }
 
 export positional fn keep(s: &Stand, to: &Moment) {
   to.deck = s.deck
@@ -84,4 +136,31 @@ export positional fn restore(s: &Stand, from: &Moment) {
   s.memory = from.memory
   s.tones.count = 0
   s.tones.level = from.level
+}
+
+/// Adds to the digest [all] what the machine is in the midst of.
+export positional fn digest(s: &Stand, all: u64) -> u64 {
+  var sum = all
+  let c = s.deck.processor
+  let p = &s.deck.picture
+  for n in stack([
+      s.deck.now, u64(c.pc), u64(c.a), u64(c.x), u64(c.y), u64(c.s), u64(c.flags), u64(c.step), u64(s.deck.bus), u64(p.v),
+      u64(p.t), u64(p.control), u64(p.mask), u64(p.object_at), if p.hits then 1 else 0, if p.overflows then 1 else 0,
+      u64(s.tones.count), u64(s.tones.level), u64(s.deck.sound.status(0)), u64(s.deck.sound.cycle), u64(s.deck.sound.samples.left)
+  ]) {
+    sum = wrap((sum ^ (sum >> 32) ^ n) * 0x9E3779B97F4A7C15)
+  }
+  return sum
+}
+
+/// Adds all of its memories and the picture.
+export positional fn digest_memory(s: &Stand, all: u64) -> u64 {
+  let p = &s.deck.picture
+  var sum = MulCrc.hash(data = s.memory, seed = all)
+  sum = MulCrc.hash(data = s.deck.ram, seed = sum)
+  sum = MulCrc.hash(data = p.memory, seed = sum)
+  sum = MulCrc.hash(data = p.objects, seed = sum)
+  sum = MulCrc.hash(data = view_from_pointer([u8], address(s.picture), 2 * DeckPictures.pixels), seed = sum)
+  for i in 0..32 { sum = wrap((sum ^ (sum >> 32) ^ p.palette[i]) * 0x9E3779B97F4A7C15) }
+  return sum
 }

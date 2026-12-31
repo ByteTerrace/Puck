@@ -1,263 +1,130 @@
-/// The Humble Gaming Deck: a whole machine of 1985 with a cartridge in it, tick by tick of its clock.
+/// A machine of 1985 that plays cartridges: what a world or a program that wants one calls. [insert] switches a [Deck] on
+/// with the bytes of a cartridge file, [press] says what the players hold, [run] and [run_picture] have it go on, and then
+/// [Deck.picture] has what is seen and [hear] what was heard.
+///
+/// A deck holds no address of anything, and the file is given anew with each call. So a copy of a deck is a save of the
+/// whole machine in the midst of whatever it did, and goes on from there. The part of it that a battery kept in the
+/// cartridge is [kept].
 module Decks
 import DeckBoards
 import DeckCartridges
+import DeckLines
+import DeckMachines
 import DeckPictures
-import DeckProcessors
-import DeckSounds
+import DeckRunners
 import DeckTones
 
-/// Ticks of the clock in a second, times [clock_seconds]. The processor takes twelve for a cycle and the picture unit
-/// four for a dot.
-export const clock: u64 = 236250000
-export const clock_seconds: u64 = 11
-export const cycle_ticks: u64 = 12
-/// The tick of a cycle in which the picture unit takes part of its answer.
-export const open_tick: u64 = 8
+/// The size of a picture.
+export const wide: u32 = 256
+export const tall: u32 = DeckPictures.tall
+/// Room for the memory of any board that the machine has: 32 KiB that a battery can keep, and 256 KiB of patterns.
+export const memory_most: u32 = 32768 + (1 << 18)
+export const kept_most: u32 = 32768
 
-/// The buttons of a pad, as they come out of it.
-export flags Buttons: u8 { none = 0 a = 0x01 b = 0x02 select = 0x04 start = 0x08 up = 0x10 down = 0x20 left = 0x40 right = 0x80 }
-
-//// What the bus does in a cycle, and for whom.
-export enum Use: u8 {
-  processor = 0
-  held = 1             // The processor reads its address once more and is told nothing.
-  sample = 2           // A byte for the channel of samples,
-  object_read = 3      // or one of the 256 that $4014 copies,
-  object_write = 4     // which goes on to $2004 in the next cycle.
-}
-
-export struct Pad {
-  buttons: Buttons
-  shift: u8 = 0
-  bit: u8 in 0..2 = 0            // what it gave last
-  read_at: u64 = 0               // the cycle of that read, and one more
-}
-
-/// All that the machine holds but the memory of the cartridge.
 export struct Deck {
-  /// Ticks since power on.
-  now: u64 = 0
-  phase: u32 in 0..4 = 0         // how the dots lie to the cycles
-  processor: DeckProcessors.Processor
-  picture: DeckPictures.Picture
-  sound: DeckSounds.Sound
-  board: DeckBoards.Board
-  ram: [u8; 2048]
-  bus: u8 = 0                    // the last byte that was driven outside of the processor's chip,
-  inner: u8 = 0                  // and inside of it
-  use: Use = .processor
-  address: u16 = 0               // what the bus is taken for in this cycle
-  value: u8 = 0
-  writes: bool = false
-  board_asks: bool = false       // Its interrupt stood in the midst of the cycle.
-  is_halted: bool = false        // The units for direct memory access have the bus.
-  served: u32 in 0..3 = 0        // cycles that the channel of samples has waited since
-  object_asks: bool = false
-  object_page: u8 = 0
-  object_at: u32 in 0..=256 = 0
-  object_is_read: bool = false
-  object: u8 = 0
-  strobe_written: bool = false
-  strobe: bool = false
-  pads: [Pad; 2]
+  is_on: bool = false          /// whether a cartridge is in it
+  cartridge: DeckCartridges.Cartridge
+  machine: DeckMachines.Machine
+  memory: [u8; memory_most]    /// the memory of the cartridge
+  /// The picture, from the upper left to the lower right. Each point is a number for [DeckColors.colors].
+  picture: [u16; DeckPictures.pixels]
+  tones: DeckTones.Tones
 }
 
-/// Puts the cartridge that [cartridge] describes into [deck] and switches it on. The [phase] is how the dots of the
-/// picture lie to the cycles of the processor, one of four ways that a real machine falls into by chance.
-export positional fn begin(deck: &Deck, cartridge: DeckCartridges.Cartridge, chips: DeckBoards.Chips, phase: u32 in 0..4) {
+/// Puts the cartridge file [image] in and switches the machine on. All that was in the deck before is lost. Returns why it
+/// does not take that file, or `none`. Consoles differ in how the clocks of their chips lie to each other when they come
+/// on, and [phase] says which of the four ways it is. It hardly matters to any game.
+export positional fn insert(deck: &Deck, image: [u8], phase: u32 in 0..4) -> DeckCartridges.Refusal? {
+  let hears = deck.tones.is_on
   deck = Deck()
-  deck.phase = phase
-  DeckBoards.begin(&deck.board, cartridge)
-  if cartridge.trainer_at != 0 {
-    let from = chips.image[cartridge.trainer_at..] else []
-    for i in 0..DeckCartridges.trainer_size { chips.memory[0x1000 + i] = from[i] else { break } }
-  }
+  if let why = DeckCartridges.read(image, &deck.cartridge) { return why }
+  let memory = memory_in(&deck) else { return .memory }
+  deck.machine.begin(deck.cartridge, DeckBoards.Chips(image = image, memory = memory), phase)
+  deck.tones.is_on = hears
+  deck.is_on = true
+  return none
 }
 
-/// Presses the button for a reset. All memory stays as it is. Call it between two cycles, where [Deck.now] is a multiple of
-/// [cycle_ticks].
-export fn reset(deck: &Deck) {
-  deck.processor.reset_line()
-  deck.picture.reset()
-  deck.sound.reset()
-  deck.object_asks = false
-  deck.object_is_read = false
+positional fn memory_in(deck: &Deck) -> &[u8]? {
+  return &deck.memory[0..DeckCartridges.memory_of(cartridge = deck.cartridge)] else none
 }
 
-/// Says which buttons of the pad [port] are down.
-export positional fn press(deck: &Deck, port: u32 in 0..2, buttons: Buttons) { deck.pads[port].buttons = buttons }
-
-/// Goes [ticks] ticks on, each one for itself. This says what the machine does, and is not the fast way.
-export positional fn step(deck: &Deck, chips: DeckBoards.Chips, to: &[u16; DeckPictures.pixels],
-    tones: &DeckTones.Tones, ticks: u32) {
-  for _ in 0..ticks {
-    let at = deck.now % cycle_ticks
-    if at == 0 { begin_cycle(&deck, deck.sound.is_get) }
-    // What the board asks for later than here is too late for this cycle.
-    if at == open_tick {
-      open(&deck)
-      deck.board_asks = deck.board.irq
-    }
-    wrap(deck.now += 1)
-    let part = (deck.now + deck.phase) & 3
-    if part == 0 { deck.picture.step(&deck.board, chips, &to, deck.now) }
-    if part == 2 { deck.picture.turn(&deck.board, chips, deck.now) }
-    if at == cycle_ticks - 1 {
-      fall(&deck, chips)
-      deck.processor.end_cycle(irq = (deck.board_asks and deck.board.irq) or deck.sound.asks(), nmi = deck.picture.asks())
-      deck.sound.step()
-      if tones.is_on { DeckSounds.tell(deck.sound, sat(deck.now / cycle_ticks - 1), &tones) }
-      deck.use = .processor
-      deck.address = 0
-      deck.value = 0
-      deck.writes = false
-    }
-  }
+/// Goes on by [ticks] of the clock, of which 236,250,000 are eleven seconds. The [image] is the file that [insert] had.
+export positional fn run(deck: &Deck, image: [u8], ticks: u32) {
+  if not deck.is_on { return }
+  let memory = memory_in(&deck) else { return }
+  DeckRunners.run(&deck.machine, DeckBoards.Chips(image = image, memory = memory), &deck.picture, &deck.tones, ticks)
 }
 
-/// Finds out who has the bus in the cycle that begins, which is one for reading or for writing.
-export positional fn begin_cycle(deck: &Deck, is_get: bool) {
-  if not is_get {
-    // The pads see the line that a write to $4016 set only from such a cycle on.
-    deck.strobe = deck.strobe_written
-    if deck.strobe { for i in 0..2 { deck.pads[i].shift = u8(deck.pads[i].buttons) } }
-  }
-  let wanted = deck.processor.access()
-  let sample_asks = deck.sound.samples.asks
-  if not sample_asks { deck.served = 0 }
-  if not sample_asks and not deck.object_asks { deck.is_halted = false }
-  deck.use = .processor
-  deck.address = wanted.address
-  deck.value = wanted.value
-  deck.writes = wanted.writes
-  if deck.is_halted {
-    deck.use = .held
-    deck.writes = false
-    if is_get {
-      if sample_asks and deck.served == 2 {
-        deck.use = .sample
-        deck.address = deck.sound.samples.address
-      } else if deck.object_asks and not deck.object_is_read {
-        deck.use = .object_read
-        deck.address = (u16(deck.object_page) << 8) | (deck.object_at & 0xFF)
-      }
-    } else if deck.object_is_read {
-      deck.use = .object_write
-      deck.address = 0x2004
-      deck.value = deck.object
-      deck.writes = true
-    }
-  } else if (sample_asks or deck.object_asks) and not wanted.writes {
-    deck.is_halted = true
-    deck.use = .held
-  }
-  if sample_asks and deck.is_halted and deck.served < 2 {
-    deck.served += 1
-    if deck.served == 2 { deck.sound.samples.is_served = true }
-  }
+/// Goes on until the next picture is whole. That is a sixtieth of a second and a little less: there are 60.0988 in one.
+export positional fn run_picture(deck: &Deck, image: [u8]) {
+  run(&deck, image, 4 * DeckLines.dots_to(deck.machine.picture, DeckPictures.tall, 2))
 }
 
-/// Tells a register of the picture unit that an access to it is under way. Only those see more than the end of one.
-export positional fn open(deck: &Deck) {
-  if deck.address & 0xE000 != 0x2000 { return }
-  if deck.writes { deck.picture.open_write(deck.address) } else { deck.picture.open_read(deck.address) }
+/// Says which buttons the player at [port] holds from now on.
+export positional fn press(deck: &Deck, port: u32 in 0..2, buttons: DeckMachines.Buttons) { deck.machine.press(port, buttons) }
+
+/// Presses the button of the console that has the game begin anew. What is in its memory stays.
+export positional fn reset(deck: &Deck, image: [u8]) {
+  // It counts from the next cycle on.
+  let past = u32(deck.machine.now % DeckMachines.cycle_ticks)
+  if past != 0 { run(&deck, image, u32(DeckMachines.cycle_ticks) - past) }
+  deck.machine.reset()
 }
 
-/// Ends the access of the cycle.
-export positional fn fall(deck: &Deck, chips: DeckBoards.Chips) {
-  if deck.writes {
-    write(&deck, chips, deck.address, deck.value)
-  } else {
-    deck.value = read(&deck, chips, deck.address)
-  }
-  // A byte for the channel of samples leaves the wires inside as they were.
-  if deck.use != .sample { deck.inner = deck.value }
-  match deck.use {
-    processor { deck.processor.take(deck.value) }
-    held { deck.processor.hold(deck.value) }
-    sample {
-      deck.sound.give(deck.value)
-      deck.served = 0
-    }
-    object_read {
-      deck.object = deck.value
-      deck.object_is_read = true
-    }
-    object_write {
-      deck.object_is_read = false
-      if deck.object_at < 255 {
-        deck.object_at += 1
-      } else {
-        deck.object_asks = false
-      }
-    }
-  }
+/// Turns what was heard since the last call into so many samples as [to] has room for, however long that was. With
+/// `deck.tones.is_on` as it is at first nothing is heard, and that is a little faster.
+export positional fn hear(deck: &Deck, to: &[i16]) { deck.tones.take(deck.machine.now, &to) }
+
+/// The memory that a battery keeps, or nothing. These bytes are what other machines have in a file `.sav`, and to put
+/// some back before the game looks for them is to have its saves again.
+export positional fn kept(deck: &Deck) -> &[u8] {
+  return if deck.is_on then DeckCartridges.kept_of(deck.cartridge, &deck.memory) else []
 }
 
-positional fn read(deck: &Deck, chips: DeckBoards.Chips, address: u16) -> u8 {
-  let outer: u8 = if address < 0x2000 then deck.ram[address & 0x7FF]
-      else if address < 0x4000 then deck.picture.close_read(address)
-      else if address < 0x4020 then deck.bus
-      else deck.board.read(chips, address, deck.bus)
-  // The registers inside the chip answer by the low bits of any address, but only while the processor itself, stopped
-  // or not, stands at one of theirs.
-  let stands_at = deck.processor.access().address
-  if stands_at & 0xFFE0 != 0x4000 {
-    deck.bus = outer
-    return outer
-  }
-  let register = address & 0x1F
-  if register == 0x15 {
-    // This one stays inside, and leaves the bus as it was.
-    let status = deck.sound.read_status(deck.inner)
-    deck.bus = outer
-    return status
-  }
-  var value = outer
-  if register == 0x16 or register == 0x17 {
-    let bit = pad_bit(&deck, if register == 0x16 then 0 else 1)
-    value = (outer & 0xE0) | bit
-  }
-  deck.bus = value
-  return value
+// A cartridge that counts in the memory of its battery, turns the background green in every picture and plays a tone.
+const program: [u8] = [
+  0xA9, 0x08, 0x8D, 0x01, 0x20,         // the background on
+  0xA9, 0x01, 0x8D, 0x15, 0x40,         // the first pulse on, loud and long
+  0xA9, 0xBF, 0x8D, 0x00, 0x40, 0xA9, 0xFD, 0x8D, 0x02, 0x40, 0xA9, 0x00, 0x8D, 0x03, 0x40,
+  0xAD, 0x02, 0x20, 0x10, 0xFB,         // waits for the end of the picture
+  0xEE, 0x00, 0x60,                     // counts at $6000
+  0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x2A, 0x8D, 0x07, 0x20,
+  0xA9, 0x00, 0x8D, 0x06, 0x20, 0x8D, 0x06, 0x20,
+  0x4C, 0x19, 0x80
+]
+const cartridge_bytes: u32 = 16 + 16384 + 8192
+positional fn make(image: &[u8; cartridge_bytes]) {
+  let head: [u8] = [0x4E, 0x45, 0x53, 0x1A, 1, 1, 2]
+  for i in 0..length(head) { image[i] = head[i] }
+  for i in 0..length(program) { image[16 + i] = program[i] }
+  image[16 + 0x3FFD] = 0x80
 }
 
-// A pad moves on as its read ends. Reads in cycles that follow each other are one for it.
-positional fn pad_bit(deck: &Deck, port: u32 in 0..2) -> u8 in 0..2 {
-  let pad = &deck.pads[port]
-  let cycle = deck.now / cycle_ticks
-  let goes_on = pad.read_at == cycle
-  pad.read_at = cycle + 1
-  if goes_on { return pad.bit }
-  if deck.strobe { pad.shift = u8(pad.buttons) }
-  pad.bit = pad.shift & 1
-  if not deck.strobe { pad.shift = (pad.shift >> 1) | 0x80 }
-  return pad.bit
-}
-
-positional fn write(deck: &Deck, chips: DeckBoards.Chips, address: u16, value: u8) {
-  deck.bus = value
-  if address < 0x2000 {
-    deck.ram[address & 0x7FF] = value
-  } else if address < 0x4000 {
-    deck.picture.close_write(&deck.board, address, value, deck.now)
-  } else if address == 0x4014 {
-    deck.object_asks = true
-    deck.object_page = value
-    deck.object_at = 0
-    deck.object_is_read = false
-  } else if address == 0x4016 {
-    deck.strobe_written = value & 1 != 0
-  } else if address < 0x4020 {
-    deck.sound.write(address & 0x1F, value)
-  } else {
-    deck.board.write(chips, address, value, deck.now / cycle_ticks)
-  }
-}
-
-/// Returns the byte at [address] without the machine noticing, or 0 where only a real read would tell.
-export positional fn peek(deck: Deck, chips: DeckBoards.Chips, address: u16) -> u8 {
-  if address < 0x2000 { return deck.ram[address & 0x7FF] }
-  return if address < 0x4020 then 0 else deck.board.read(chips, address, 0)
+example {
+  let image = stack([u8; cartridge_bytes])
+  let deck = stack(Deck)
+  insert(&deck, image, 0) == DeckCartridges.Refusal.signature
+  not deck.is_on and length(kept(&deck)) == 0
+  run_picture(&deck, image)
+  make(&image)
+  deck.tones.is_on = true
+  insert(&deck, image, 0) == none
+  for _ in 0..4 { run_picture(&deck, image) }
+  deck.picture[0] == 0x2A and deck.picture[DeckPictures.pixels - 1] == 0x2A
+  let count = kept(&deck)[0] else 0
+  count >= 2 and count <= 4 and length(kept(&deck)) == 8192
+  let heard = stack([i16; 800])
+  hear(&deck, &heard)
+  any(for x in heard where x > 1000) and any(for x in heard where x < -1000)
+  // A copy goes on from where it was taken, and comes to the same.
+  let copy = stack(Deck)
+  copy = deck
+  run(&deck, image, 100001)
+  run(&copy, image, 100001)
+  copy.machine.now == deck.machine.now and copy.picture == deck.picture and copy.memory == deck.memory
+  // The button for a reset leaves what is in memory.
+  reset(&deck, image)
+  run_picture(&deck, image)
+  (kept(&deck)[0] else 0) != 0
 }

@@ -1,0 +1,66 @@
+/// What holds for any cartridge, tried with those of [WildCartridges]: the fast way of the machine is the plain one, and a
+/// change that was not meant to change what the machine does changes nothing.
+raw module WildPromises
+import MulCrc
+import Stands
+import WildCartridges
+
+// Runs two machines with the cartridge of [seed], one in each way, and compares them after pieces of [ticks].
+positional fn agrees(seed: u64, ticks: u32 in 1..100000, turns: u32 in 0..1000) -> bool {
+  let image = stack([u8; WildCartridges.most])
+  let size = WildCartridges.fill(&image, seed)
+  let plain = stack(Stands.Stand)
+  let fast = stack(Stands.Stand)
+  let phase = u32(seed & 3)
+  if plain.begin(image[0..size], phase) != none or fast.begin(image[0..size], phase) != none { return false }
+  plain.stir(seed)
+  fast.stir(seed)
+  plain.tones.is_on = true
+  fast.tones.is_on = true
+  var chance = seed
+  for _ in 0..turns {
+    chance = WildCartridges.after(chance)
+    plain.jolt(chance)
+    fast.jolt(chance)
+    plain.step(ticks)
+    fast.run(ticks)
+    if Stands.difference(&plain, &fast) != "" { return false }
+  }
+  return true
+}
+
+property(seed: u64, ticks: u32 in 1..20000) { agrees(seed, ticks, 30) }
+
+// Short pieces show the flags of more instructions.
+example { all(for seed in 0..40u32 { agrees(seed, 1500 + seed, 300) }) }
+
+// What twenty of these cartridges leave behind after some three pictures, by the plain way. The numbers were taken when the
+// machine passed all of the test cartridges in [README.md](README.md). Where one of them changes, the machine does
+// something else than it did, and those cartridges have to say whether that is right.
+const digests: [u64; 20] = [
+  943580130327235013, 18373827126976229281, 12669735967324872756, 5413254758477712039,
+  5245925828886507241, 13834537834552503016, 14669477529463498548, 4177624326132265569,
+  2407567153835716781, 2209386101260188544, 7396679200802054408, 8813856237009863481,
+  14462732266089335386, 17945848123320105547, 17610638812124399602, 3917293157057361737,
+  16060424411313364861, 18201255570918745158, 9308401948714626325, 3226634343091709649
+]
+
+positional fn digest_of(seed: u64) -> u64 {
+  let image = stack([u8; WildCartridges.most])
+  let size = WildCartridges.fill(&image, seed)
+  let stand = stack(Stands.Stand)
+  if stand.begin(image[0..size], u32(seed & 3)) != none { return 0 }
+  stand.stir(seed)
+  stand.tones.is_on = true
+  var chance = seed
+  var all: u64 = 0
+  for _ in 0..100 {
+    chance = WildCartridges.after(chance)
+    stand.jolt(chance)
+    stand.step(10000)
+    all = stand.digest(all)
+  }
+  return stand.digest_memory(all)
+}
+
+example { all(for i in 0..20u32 { digest_of(i) == digests[i] }) }
