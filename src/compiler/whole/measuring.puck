@@ -373,7 +373,7 @@ positional fn timed_all(
   let which: Targets.Which = if w.is_upper then .x64_wide else .x64
   let order = stack(Making.Order(
     target = which,
-    windows = w.host.windows,
+    system = if w.host.windows then .windows else .linux,
     crew = Commands.deep_crew(&m),
     workloads = true,
     also = against,

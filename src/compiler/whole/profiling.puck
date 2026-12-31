@@ -443,7 +443,7 @@ positional fn make(p: &Program, m: &Shell.Shell, sources: [Assembling.Source]) -
   for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
   let order = stack(Making.Order(
     target = .x64,
-    windows = Systems.own == .windows,
+    system = if Systems.own == .windows then .windows else .linux,
     crew = Commands.deep_crew(&m),
     tells = true,
   ))

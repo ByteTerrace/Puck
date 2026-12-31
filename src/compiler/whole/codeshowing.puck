@@ -115,7 +115,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let which: Targets.Which = if arm64 then .arm64 else if upper then .x64_wide else .x64
   let order = stack(Making.Order(
     target = which,
-    windows = not arm64 and Systems.own == .windows,
+    system = if not arm64 and Systems.own == .windows then .windows else .linux,
     examples = true,
     runs_here = ran,
     crew = Commands.deep_crew(&m),

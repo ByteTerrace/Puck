@@ -270,7 +270,7 @@ export positional fn said(m: &Shell.Shell, paths: [Shell.Path], module: [u8], fu
     for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
     let order = stack(Making.Order(
       target = .x64,
-      windows = true,
+      system = .windows,
       examples = true,
       crew = Commands.deep_crew(&m),
       workloads = true,

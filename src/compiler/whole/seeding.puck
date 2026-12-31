@@ -205,7 +205,7 @@ positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.Syste
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,
-    windows = system == .windows,
+    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
     crew = Commands.deep_crew(&m),
   ))
   h.counts_rows = m.tells_memory

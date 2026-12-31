@@ -2,7 +2,7 @@
 /// the linker of `link`: the linker, the last check, and the writer of the file. The file comes out of [made] alone,
 /// and only behind the check.
 ///
-///     press.open(which, windows, returns, wider, crew, &by)
+///     press.open(which, system, wider, crew, &by)
 ///     let file = press.made(&steps, &program, &origins, &versions, window, &cache, &by, &told)
 ///     press.close()
 ///
@@ -50,8 +50,7 @@ const most_stack: u64 = Os.deep_stack
 export struct Press {
   linker: Placing.Linker
   linked: Linked.Program
-  windows: bool
-  returns: bool            /// Whether a program returns to who started it, as an application of UEFI does.
+  system: Linked.System = .windows
   who: Resources.Identity  /// What a file for Windows says of itself. Set it before [made]; all empty says nothing.
   is_wide: bool
   is_guarded: bool         /// Whether a program for the upper target begins with the guard. Set it before [link_up].
@@ -65,27 +64,28 @@ export struct Press {
   roots: [[u8]] = []
 }
 
-/// Opens [p] for programs of the target [which]. Returns `false` if the system gives no memory.
+/// Opens [p] for programs of the target [which] on [system]. Returns `false` if the system gives no memory.
 export positional fn open(
   p: &Press,
   which: Targets.Which,
-  windows: bool,
-  returns: bool,
+  system: Linked.System,
   wider: bool,
   crew: Crews.Crew,
   by: &Pages.System,
 ) -> bool {
-  p.windows = windows
-  p.returns = returns
+  p.system = system
   p.is_wide = Targets.is_above(which)
   p.is_guarded = p.is_wide
-  let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
+  let chip = Targets.row(which).chip
+  // On x86-64 the firmware calls and is called as Windows does (UEFI 2.11 §2.3.4.2), and on ARM64 by AAPCS64.
+  let platform = if system == .windows or (system == .uefi and chip == .x64) then Pir.Convention.win64
+      else Pir.Convention.sysv
   let goal = Linked.Goal(
     which = if p.is_wide then Targets.row(which).base else which,
     wide = which,
     platform = platform,
     executable = true,
-    returns = returns,
+    returns = system == .uefi,
     wider = wider,
   )
   if not p.linker.open(goal, &by) { return false }
@@ -119,7 +119,7 @@ export positional fn link_up(
   // and growing it can give back what [steps] still shows.
   Edited.own_names(&l.room, &m)
   // The firmware hears what `entry` returns (UEFI 2.11 §4.1.1), so its program calls nothing to end.
-  if not p.returns { put_exit(&p, &m) }
+  if p.system != .uefi { put_exit(&p, &m) }
   let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
   l.first = Merged.symbol_in(&l.room, &m, begins)
   l.prepare(&m)
@@ -133,7 +133,7 @@ export positional fn link_up(
   // Nothing of the program goes out before its bytes hold what was declared.
   if not p.stays_here and not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
   if p.is_shown { return true }
-  return Binaries.fill(&l.room, &m, &p.linked, p.windows, p.returns, &image, &told)
+  return Binaries.fill(&l.room, &m, &p.linked, p.system, &image, &told)
 }
 
 /// Makes the file of the program of `linked`. Returns `none`, and tells why, where there is none. The file can be read
@@ -208,22 +208,23 @@ positional fn guarded(p: &Press, m: &Pir.Module) {
 // The function of the system that ends a program, which the start of a program calls.
 positional fn put_exit(p: &Press, m: &Pir.Module) {
   let room = &p.linker.room
-  let text: [u8] = if p.windows then "ExitProcess" else "exit"
+  let windows = p.system == .windows
+  let text: [u8] = if windows then "ExitProcess" else "exit"
   let name = Merged.symbol_in(&room, &m, text)
   if any(for one in m.externals.used() { one.convention != .puck and one.symbol == name }) { return }
   var one = Pir.External()
   one.name = name
   one.symbol = name
-  one.convention = if p.windows then .win64 else .sysv
+  one.convention = if windows then .win64 else .sysv
   one.effect = .node
-  let library: [u8] = if p.windows then "kernel32.dll" else "libc.so.6"
+  let library: [u8] = if windows then "kernel32.dll" else "libc.so.6"
   one.library = Merged.symbol_in(&room, &m, library)
-  if not p.windows {
+  if not windows {
     let chip = Targets.row(p.linker.goal.which).chip
     one.version = Merged.symbol_in(&room, &m, Binaries.machine(chip).libc)
     one.versioned = true
   }
-  let code = Pir.Type(kind = if p.windows then .u32 else .i32)
+  let code = Pir.Type(kind = if windows then .u32 else .i32)
   one.takes = Spans.Span(at = room.put(&m.types, code), count = 1)
   room.push(&m.externals, one)
 }
@@ -274,15 +275,15 @@ positional fn deepen(p: &Press, file: &[u8]) {
 
 positional fn write(p: &Press, image: &Binaries.Image, window: bool, told: &Texts.Writer) -> &[u8]? {
   let from = &p.linker.room.from
-  if not p.windows and not p.returns { return Elffile.write(image = &image, from = &from, told = &told) }
+  if p.system == .linux { return Elffile.write(image = &image, from = &from, told = &told) }
   let file = Pefile.write(
     image = &image,
-    subsystem = if p.returns then .efi_application else if window then .window else .console,
+    subsystem = if p.system == .uefi then .efi_application else if window then .window else .console,
     who = &p.who,
     from = &from,
     told = &told,
   ) else { return none }
   // The firmware reads no size of a stack from the file.
-  if not p.returns { deepen(&p, file) }
+  if p.system == .windows { deepen(&p, file) }
   return file
 }

@@ -24,6 +24,9 @@ export const split_stack: u64 = 4096
 /// The name of the function with which a program starts.
 export const process_start: [u8] = "process start"
 
+/// Which system starts a program that is linked for a processor.
+export enum System: u8 { windows = 0 linux = 1 uefi = 2 }
+
 /// Whom code is made for.
 export struct Goal {
   which: Targets.Which = .x64   /// The target whose code every processor of the kind runs,
