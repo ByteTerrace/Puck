@@ -57,13 +57,35 @@ struct Spills { bytes: u64 = 0 places: [u32] = [] base: u32 = 0 word: u32 = 0 }
 // Spend memory traffic only when the locals of a recursive function alone take over half the thread's stack.
 // Balance the two charges for storage: moving an i32 saves eight bytes in the browser and takes four in memory.
 // Leave the most frequently named locals in the browser. No parameter or unwritten zero vector can move.
-positional fn spill(room: &Supplies.Supply, frame: &Frame, takes: u32, types: [u8], uses: &[u32]) -> Spills {
+positional fn spill(
+  room: &Supplies.Supply,
+  frame: &Frame,
+  takes: u32,
+  types: [u8],
+  uses: &[u32],
+  taken: [u32],
+  mentions: [Mention],
+) -> Spills {
   if frame.depth == 0 { return Spills() }
   let browser: u64 = 8 * u64(count(for k in 0..length(types) where (uses[u64(takes) + k] else 0) != 0))
   if sat(browser * frame.depth) <= Processors.stack_most / 2 or browser <= frame.bytes { return Spills() }
+  // A browser local starts at zero. A stack word can still hold what the last call left there.
+  // Check each name separately, since a write under an earlier name can disappear in folding.
+  // This catches a first read in code order. WebCode must still write the result on every path to a join.
+  let written: &[bool] = room.zeros(takes + length(taken))
+  let keep: &[bool] = room.zeros(length(uses))
+  for one in mentions {
+    if one.local < takes { continue }
+    if one.op != .local_get {
+      written[one.local] = true else { return Spills() }
+    } else if not (written[one.local] else false) {
+      keep[home_of(takes, taken, one.local)] = true else { return Spills() }
+    }
+  }
   let words = stack(Lists.List(u32))
   for k in 0..length(types) {
     let own: u32 = clamp(takes + k)
+    if (keep[own] else true) { continue }
     if types[k] == u8(WebBytes.Type.i32) and (uses[own] else 0) != 0 { room.push(&words, own) }
   }
   let count: u32 = clamp(min(words.count, (browser - frame.bytes) / (8 + 4)))
@@ -90,15 +112,16 @@ example {
   let types = stack([u8; 9])
   Views.fill(to = &types, value = u8(WebBytes.Type.i32))
   types[1] = u8(WebBytes.Type.i64)
-  let uses = stack([1u32, 10, 1, 4, 2, 2, 3, 3, 5, 9])
+  let uses = stack([1u32, 10, 1, 4, 2, 2, 3, 3, 9, 9])
   let frame = stack(Frame)
-  spill(&room, &frame, 1, types, &uses).bytes == 0
+  spill(&room, &frame, 1, types, &uses, [], []).bytes == 0
   frame.depth = 65536
   frame.bytes = 80
-  spill(&room, &frame, 1, types, &uses).bytes == 0
+  spill(&room, &frame, 1, types, &uses, [], []).bytes == 0
   frame.bytes = 0
-  let s = spill(&room, &frame, 1, types, &uses)
+  let s = spill(&room, &frame, 1, types, &uses, [], [])
   s.bytes == 32 and frame.bytes == 32 and s.base == 1 and s.word == 2
+  // Locals 8 and 9 tie for the last place. The stable sort keeps the lower number first.
   s.places == stack([0u32, 0, 0, 5, 1, 2, 3, 4, 6, 0])
   uses == stack([1u32, 10, 1, 0, 0, 0, 0, 0, 0, 9])
   frame.locals.used() == stack([u8(WebBytes.Type.i64), u8(WebBytes.Type.i32)])
@@ -190,7 +213,7 @@ export positional fn fold(
     }
   }
   let numbers: &[u32] = room.zeros(takes + length(types))
-  let extra = spill(&room, &frame, takes, types, uses)
+  let extra = spill(&room, &frame, takes, types, uses, taken, mentions)
   number_locals(&room, takes, types, uses, numbers, &frame.locals, &to)
   if extra.bytes != 0 { move_stack(extra, &room, &to, false) }
   let c = stack(Copied)
@@ -475,4 +498,25 @@ example {
     if one.op == .i32_load { loads += 1 }
   }
   WebBytes.is_whole(&b) and stores == 6 and loads == 6
+}
+
+// The first three locals rely on their initial zero. Even the third, written just after the read, must stay.
+// That leaves only two to move, no saving over the two locals needed to reach them.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let types = stack([u8; 5])
+  Views.fill(to = &types, value = u8(WebBytes.Type.i32))
+  let code = stack([
+    0x20u8, 1, 0x1A, 0x20, 2, 0x1A, 0x20, 3, 0x21, 3, 0x20, 0, 0x21, 4, 0x20, 0, 0x21, 5, 0x02, 0x40, 0x20, 4, 0x1A,
+    0x20, 5, 0x1A, 0x0B, 0x0B
+  ])
+  let made = stack(Lists.List(u8))
+  let frame = stack(Frame(depth = 65536))
+  fold(&room, code, 1, types, [1, 2, 3, 4, 5], [], [], room.zeros(0), &frame, &made)
+  not room.short and frame.bytes == 0 and frame.locals.count == 5
+  let bytes: [u8] = made.used()
+  (bytes[3..] else "") == code
 }

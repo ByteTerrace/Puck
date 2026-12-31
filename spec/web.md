@@ -22,6 +22,7 @@ place, and nothing else is.
 | `worlds` | the sources of the worlds, a bundle |
 | `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources that a world is built with (the library and [`ShaderMath`](../src/compiler/shader_math.puck)) and the compiled objects of the node, which no page builds |
 | `version` | the digest of `puckc.wasm`, `host.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
+| `tree` | a bundle with the sources of the compiler and of what stands around the world, which the command `page` needs to build the page again in the browser. Only that command fetches it. Its file `/web/tree-of` names the `version` that it belongs to, and with another one the command is refused. |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
 
@@ -63,12 +64,12 @@ Nothing there is reserved without being taken. So arenas begin small in a page a
 ([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A host gets at
 most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
 160 MiB, of which 96 MiB are the pools. To build one the compiler takes from 160 MiB to 1.2 GiB, and more than 1 GiB for
-`nightshift`, `pinball` and `slice`.
+`nightshift`, `pinball` and `slice`. To build a page with itself in it (the command `page`) takes nearly all of the 4 GiB.
 
-`puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
-stack is the browser's: the code cannot see it, and `Wasm` counts 8 bytes for each local
-and 160 for each call, which is more than the engines take. The larger of both is held against the [budget](budget.md)
-of the thread. A browser that ends its own stack before that stops the tick with a
+Each form has two [stack limits](budget.md#who-is-admitted) of 512 KiB per thread. Calls across modules add the
+linear frames together and the browser frames together. For the latter `puckc` models each call as
+`160 + 8 * (parameters + results + locals + v128 locals)` bytes, using the locals the function declares.
+If the browser runs out of stack, `system.js` stops the tick with a
 [fault](abi.md#9-a-fault-in-the-code-of-a-world).
 
 ## 3. Threads
