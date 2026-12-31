@@ -613,28 +613,27 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 /// Has a helper know the code that was placed since it last worked.
 export fn catch_up() { take_code() }
 
-/// What [browser] gives says of a call that needed more of the browser's own stack than there is, which no code sees
-/// and no program can make larger.
+/// What [try_module] says of a call that needed more of the browser's own stack than there is, which no code sees and
+/// no program can make larger.
 export const too_deep: u32 = 6
 
-/// Writes to [to] the functions with which the browser runs modules of WebAssembly beside this program: `place_trial`,
-/// `drop_trial` and `try_trial`, as they stand above. A system that runs such modules of no program returns `false`.
-export fn browser(to: &[ptr; 3]) -> bool {
-  to[0] = address(to_place)
-  to[1] = address(to_drop)
-  to[2] = address(to_try)
-  return true
+/// Whether a browser runs modules of WebAssembly beside this program, as [place_module] asks it to.
+export const runs_modules = true
+
+/// Has the browser run the module of WebAssembly at [bytes] with its constants at [base]. Writes the places of its
+/// first [exports] functions to [to], and returns a number for [drop_module], or `0` if the browser refuses it.
+export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
+  return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
 }
 
-// An address leads to a function of this module, and to none of the page.
-foreign puck {
-  fn to_place(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
-    return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
-  }
-  fn to_drop(module: u64) { drop_trial(module = module) }
-  fn to_try(target: ptr, context: ptr, end: ptr, came: ptr) -> u32 {
-    return try_trial(target = target, context = context, end = end, came = came)
-  }
+/// Takes such a module away.
+export fn drop_module(module: u64) { drop_trial(module = module) }
+
+/// Calls `target(context)` of such a module with its stack in memory ending at [end]. Returns 0 if it returned, with
+/// what it returned at [came], and else what ended it: the number of a `Faults.Cause`, with the address of its words
+/// behind that at [came], or [too_deep].
+export fn try_module(target: ptr, context: ptr, end: ptr, came: ptr) -> u32 {
+  return try_trial(target = target, context = context, end = end, came = came)
 }
 
 /// What this machine lacks to run programs of the engine: nothing, as its browser took the code. That one says which

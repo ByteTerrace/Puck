@@ -1129,8 +1129,11 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 /// Has a helper know the code that was mapped since it last worked, which each thread sees here at once.
 export fn catch_up() { }
 
-/// Writes to [to] the functions with which a browser runs modules of WebAssembly beside this program. There is none.
-export fn browser(to: &[ptr; 3]) -> bool { return false }
+/// See `host/web/os.puck`: no browser runs modules beside a program of this system, so none is placed or called.
+export const runs_modules = false
+export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 { return 0 }
+export fn drop_module(module: u64) { }
+export fn try_module(target: ptr, context: ptr, end: ptr, came: ptr) -> u32 { return 0 }
 
 /// What this machine lacks to run programs of the engine, or an empty text. Runs on any x86-64 processor.
 export fn lacking() -> [u8] { return Cpu.missing_baseline_feature() }
