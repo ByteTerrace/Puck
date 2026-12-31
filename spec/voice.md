@@ -214,7 +214,7 @@ only by `wss`, so a host for pages elsewhere stands behind a server that has a c
 
 ## 9. Voices in a world
 
-A world and the voice program of the same machine write each other [letters](input.md#9-letters-between-machines), which
+A world and the voice program of the same machine write each other [letters](input.md#9-datagrams-between-machines), which
 are input of a tick. So a recording has all of it, and a replay ends in the same state without a voice. The engine knows
 nothing of this. [`Nearby`](../src/std/voice/nearby.puck) is the side of a world, and
 [`clearing`](../worlds/clearing/clearing.puck) a world that uses it.

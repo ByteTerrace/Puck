@@ -1,7 +1,7 @@
 # Presenter
 
 How a window shows several things at once, and how they trade places. The voice program has it. A world in the corner of
-a circle and a circle around a world are the same parts in other places. The [router of the hands](input.md#who-has-the-hands)
+a circle and a circle around a world are the same parts in other places. The [router of the focus](input.md#who-has-the-focus)
 decides who gets what a player does, and this says where things are and who draws them.
 
 ## 1. Parts and places
@@ -45,7 +45,7 @@ all there is, with a strip above that says who speaks, or the circle is.
 - Nothing restarts, nothing is loaded and no sound stops.
 - The hands go to the main place with it.
 
-The keys are the player's as [`Parts`](../src/std/hands/parts.puck) has them: Ctrl+Alt with Enter to trade, M to mute, N to
+The keys are the player's as [`Focus`](../src/std/input/focus.puck) has them: Ctrl+Alt with Enter to trade, M to mute, N to
 deafen, A to arrange and Escape to go back, and the button with the sign of the maker. While a world is in or somebody
 talks they count whoever has the keyboard. A system that lets nobody do that (Wayland, a page without the focus) keeps
 them to the own window.
