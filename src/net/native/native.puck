@@ -213,12 +213,13 @@ fn move_file(from: ptr, to: ptr) -> u32 {
   return 0
 }
 
-// A file for this user alone. It is on the disk when this returns, since keys are kept by it.
-fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
+// A file for this user alone.
+fn keep_file(path: ptr, bytes: ptr, count: u64, lasts: u32) -> u32 {
   let how = FileSystem.How(rights = .private)
   let own = Bytes.borrow_c_string(p = path) else { return 0 }
   let why = stack(SystemErrors.Failure)
-  if FileSystem.write(own, text(bytes, count), .stored, how, &why) { return 1 }
+  let least = FileSystem.Lasts(lasts) else .stored
+  if FileSystem.write(own, text(bytes, count), least, how, &why) { return 1 }
   note(why.code)
   return 0
 }

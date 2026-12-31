@@ -484,7 +484,7 @@ positional fn arc(t: &Stands.Talk) {
     let path = j.room.joined([s.folder, "\\AzureConnectedMachineAgent\\Tokens\\", number, ".key"])
     let key = j.room.joined(["made-up-key-", number])
     known[0].text = Stands.keep(&s, key)
-    let _ = Surroundings.keep_file(j.room.joined([path, "\0"]), key)
+    let _ = Surroundings.keep_file(j.room.joined([path, "\0"]), key, .visible)
     let named = if length(lies) > 0 and lies[0].text != "" then lies[0].text else path
     Stands.put_header(&t, "WWW-Authenticate", j.room.joined(["Basic realm=", named]))
     let _ = Stands.answer(&t, 401, "", "")

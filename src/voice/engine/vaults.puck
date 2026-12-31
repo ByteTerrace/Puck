@@ -177,7 +177,7 @@ export positional fn keep(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> boo
   for i in 0..12 { room[i] = nonce[i] }
   let made = Surroundings.seal(false, v.key, nonce, name, bytes, &room[12..]) else { return false }
   let place = stack([u8; 512])
-  return Surroundings.keep_file(path_in(v, name, &place), room[0..made + 12] else "")
+  return Surroundings.keep_file(path_in(v, name, &place), room[0..made + 12] else "", .stored)
 }
 
 /// Whether there is no file [name], as the system itself says.

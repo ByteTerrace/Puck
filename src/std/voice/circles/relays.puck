@@ -159,7 +159,7 @@ positional fn save(r: &Relay) -> bool {
   w.put8(4)
   w.put64(r.files)
   let path = stack([u8; 512])
-  let is_kept = not w.is_full and Surroundings.keep_file(path_of(r, "state", "", 0, &path), w.written())
+  let is_kept = not w.is_full and Surroundings.keep_file(path_of(r, "state", "", 0, &path), w.written(), .stored)
   if not is_kept { WholeFiles.say(&r.trouble, .full, Surroundings.why_not(), "state") }
   r.cannot_keep = not is_kept
   return is_kept
@@ -1052,7 +1052,7 @@ positional fn hand(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWire
   }
   let path = stack([u8; 512])
   let number = to.mail_next
-  if not Surroundings.keep_file(path_of(r, "mail", to.name, number, &path), bytes) { return }
+  if not Surroundings.keep_file(path_of(r, "mail", to.name, number, &path), bytes, .stored) { return }
   to.mail_next = sat(number + 1)
   if not save(&r) {
     to.mail_next = number

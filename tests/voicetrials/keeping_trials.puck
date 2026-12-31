@@ -98,7 +98,7 @@ positional fn copy_in(own: &Room, part: [u8], name: [u8]) -> u64 {
 }
 positional fn put_back(own: &Room, part: [u8], name: [u8], count: u64) {
   let place = stack([u8; 1200])
-  let _ = Surroundings.keep_file(path_of(own, part, name, &place), own.kept[0..count] else "")
+  let _ = Surroundings.keep_file(path_of(own, part, name, &place), own.kept[0..count] else "", .visible)
 }
 
 // ---- A device with words
@@ -169,8 +169,8 @@ positional fn harm(own: &Room, part: [u8], name: [u8], how: Harm, count: u64, lo
       // On Linux a lock keeps nobody from reading.
       return lock[0] != 0 and (Blocks.is_shut(path) or Os.system != "win")
     }
-    empty { return Surroundings.keep_file(path, "") }
-    cut { return Surroundings.keep_file(path, own.kept[0..count / 2] else "") }
+    empty { return Surroundings.keep_file(path, "", .visible) }
+    cut { return Surroundings.keep_file(path, own.kept[0..count / 2] else "", .visible) }
     gone { return Surroundings.remove_file(path) }
   }
 }
@@ -502,7 +502,7 @@ positional fn hosts(own: &Room) {
   // Groups without the state that says whose they are.
   let place = stack([u8; 1200])
   let count = copy_in(&own, part, "state")
-  let _ = Surroundings.keep_file(path_of(own, part, "groups/0011", &place), "words of friends")
+  let _ = Surroundings.keep_file(path_of(own, part, "groups/0011", &place), "words of friends", .visible)
   let _ = Surroundings.remove_file(path_of(own, part, "state", &place))
   holds(not host_runs(&own, part), "a host with groups and no state does not start", "")
   holds(not print_of(&own, part, "state").is_there, "and makes none", "")

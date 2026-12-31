@@ -1053,7 +1053,7 @@ export positional fn start_with_system(line: [u8], on: bool) -> bool {
   text.write(line)
   text.write("\n")
   // Whole or not at all, and the old one stays if this cannot be written.
-  return Surroundings.keep_file(whole_path, text.shortened())
+  return Surroundings.keep_file(whole_path, text.shortened(), .visible)
 }
 
 /// The hour and minute of a time in seconds since 1970 where this machine is, and how many days ago it was.

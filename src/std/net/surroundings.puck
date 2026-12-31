@@ -111,7 +111,7 @@ foreign puck {
   fn sizes(file: u64) -> i64
   fn moves(file: u64, place: u64, bytes: ptr, count: u64) -> i64
   fn closes(number: u64)
-  fn keeps_file(path: ptr, bytes: ptr, count: u64) -> u32
+  fn keeps_file(path: ptr, bytes: ptr, count: u64, lasts: u32) -> u32
   fn removes(path: ptr) -> u32
   fn looks(path: ptr, to: ptr, code: ptr) -> u32
   fn makes(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32
@@ -330,14 +330,27 @@ export positional fn close_file(file: u64) {
   if f != null and file != 0 { closes(at = f, number = file) }
 }
 
+/// How long a file that was kept lasts.
+export enum Lasts: u32 {
+  /// Everybody finds the new file. A loss of power can take it away again: for what can be got anew.
+  visible = 0
+  stored = 1           /// It lies on the disk, which takes some milliseconds. After a loss of power it is there.
+}
+
 /// Puts [bytes] in the place of the file [path] in one step, as a file that only the user of the program can read.
-/// Makes the folder that it lies in if there is none. A loss of power leaves the old file or the new one. It also takes
-/// the place of a file that could not be read, so whoever keeps something looks first ([look]).
-export positional fn keep_file(path: [u8], bytes: [u8]) -> bool {
+/// Makes the folder that it lies in if there is none. [lasts] says what is so when this returns. It also takes the
+/// place of a file that could not be read, so whoever keeps something looks first ([look]).
+export positional fn keep_file(path: [u8], bytes: [u8], lasts: Lasts) -> bool {
   let f = own(.file_keep)
   return f != null
       and ends_with_zero(path)
-      and keeps_file(at = f, path = address(path), bytes = address(bytes), count = length(bytes)) == 1
+      and keeps_file(
+        at = f,
+        path = address(path),
+        bytes = address(bytes),
+        count = length(bytes),
+        lasts = u32(lasts),
+      ) == 1
 }
 
 /// Moves the file [from] to [to], over what is there. After a power cut [to] has all of the old bytes or all of the new
