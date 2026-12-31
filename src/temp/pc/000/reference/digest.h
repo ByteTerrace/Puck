@@ -1,4 +1,4 @@
-/* The digest of all that a level is made of, as src/temporary/pc/000/traces.puck makes it of the port: FNV-1a of 32 bits over words
+/* The digest of all that a level is made of, as src/temp/pc/000/traces.puck makes it of the port: FNV-1a of 32 bits over words
    of 32 bits, the lowest byte first. A program that is made of the released source includes this and has `tics` and
    `shown`. This file is under the GNU General Public License, version 2 or later: see README.md. */
 

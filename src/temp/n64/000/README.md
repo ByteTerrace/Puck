@@ -54,13 +54,13 @@ the original need a dump of the cartridge (USA, Rev A, as `.z64`) or a recording
 | [Ties](ties.puck), [Turrets](turrets.puck), [Buildings](buildings.puck), [Generators](generators.puck), [Tanks](tanks.puck), [Droids](droids.puck), [Dishes](dishes.puck), [Vehicles](vehicles.puck), [Boats](boats.puck), [Yachts](yachts.puck) | the things of the levels that are ported. Walkers, soldiers, shuttles, trains, wingmen and shields are not yet |
 | [Battles](battles.puck), [Sorties](sorties.puck) | a whole level in play, and the world that flies a recording of the original again and compares everybody in it |
 
-    puckc run $(ls src/temporary/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties')
-    puckc run $(ls src/temporary/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --text "words=detail"
+    puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties')
+    puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --text "words=detail"
 
 shows the flight. `detail` colours the tiles by how fine they are, `night` has the light of lamps, and `empty` and
 `empty night` leave out the crafts.
 
-    puckc run $(ls src/temporary/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|flyover\|concerts\|playbacks\|recitals\|sorties') --data rom=rogue.z64 --text "words=0"
+    puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|flyover\|concerts\|playbacks\|recitals\|sorties') --data rom=rogue.z64 --text "words=0"
 
 flies over a real level, here the one of Mos Eisley. The number goes from 0 to 20 in the game's own order. 10 has no
 ground, and 19 is for the menus. It plays the level's song. Nothing else sounds yet, since ships and shots aren't there.

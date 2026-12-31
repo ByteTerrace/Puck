@@ -233,7 +233,7 @@ const wholes: [Whole; Program] = [
   ),
   worlds_fall = ("worlds-fall", "tests/rows/fall.puck src/std"),
   // A game and not a part of the engine: its modules have names that other programs can want, as `Games` and `States`.
-  doom = ("doom", "src/temporary/pc/000 src/std"),
+  doom = ("doom", "src/temp/pc/000 src/std"),
   // The window of voice is one program for each system, by the files that `src/voice/README.md` links.
   voice_windows = (
     "voice-windows",
