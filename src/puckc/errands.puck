@@ -12,6 +12,7 @@ import Arenas
 import Commands
 import Examining
 import Grammar
+import Hosting
 import Letters
 import Lists
 import Looks
@@ -28,6 +29,7 @@ import Supplies
 import Symbols
 import TextChanges
 import Texts
+import Trapping
 import Views
 
 const nowhere: u32 = greatest(u32)
@@ -254,13 +256,86 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   }
   for one in e.files.used() { Examining.add(&m, &h, one.path, one.text, one.path == e.path) }
   let told = stack(Examining.Told)
-  let _ = Examining.check(&h, Commands.deep_crew(&m), &told, &m.system)
+  // The blocks run as machine code too, as for `puckc check`. The interpreter alone gives up on a long block.
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  let _ = Trapping.open_trials(&host)
+  let _ = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
+  Sourcing.settle(&h.program)
   put_told(&h, &e)
+  // A complaint that is no mistake in a source says that something was not checked.
+  let is_complained = h.program.wrong != 0 and not any(for one in h.program.told.used() { not one_is_remark(one) })
   // Only then is a block that nothing is told of one that held.
   let is_tried = told.untried.blocks == 0 and told.unended.blocks == 0
-  let is_complete = is_sound_at(&h, e.path) and told.is_whole and is_tried
-  judge(&e, is_complete, is_tried)
+  let is_sound = is_sound_at(&h, e.path)
+  let is_complete = is_sound and told.is_whole and is_tried and not is_complained
+  var why: [u8] = ""
+  if not is_complete {
+    let complaint = first_complaint(e.here, h.program.messages.used())
+    let elsewhere = first_elsewhere(&e, h.program.told.used())
+    let is_blamed = elsewhere != "" and (not is_sound or complaint == "")
+    why = if is_blamed then elsewhere
+        else if complaint != "" then e.room.joined(["Not all blocks of this text were tried to their end: ", complaint])
+        else "Not all blocks of this text were tried, and puckc does not say why."
+  }
+  judge(&e, is_complete, is_tried, why)
   Making.close(&h)
+}
+
+positional fn one_is_remark(one: Sourcing.Told) -> bool { return Sourcing.is_remark(one.said) }
+
+// Says that the first mistake of [told] in another file than that of [e] left the text untried, with its file, line,
+// code and problem, or returns nothing.
+positional fn first_elsewhere(e: &Errand, told: [Sourcing.Told]) -> [u8] {
+  for one in told {
+    if one.path == e.path or one_is_remark(one) { continue }
+    let line = e.room.decimal(one.line)
+    return e.room.joined([
+      "This text was not tried because of a mistake elsewhere, at ",
+      below(e.here, one.path),
+      ":",
+      line,
+      " (",
+      one.code,
+      "): ",
+      one.problem
+    ])
+  }
+  return ""
+}
+
+// The first line of [messages] that is no diagnostic of a source, as a complaint of what could not be checked is, or
+// nothing. A path in the folder [here] is given from there on.
+positional fn first_complaint(here: [u8], messages: [u8]) -> [u8] {
+  var rest = messages
+  while length(rest) != 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    rest = rest[end + 1..] else ""
+    if line == "" or (line[0] else ' ') == ' ' { continue }
+    let is_diagnostic = any(for front in stack([": info ", ": warning ", ": error "]) {
+      Texts.find(text = line, part = front) != none
+    })
+    // Said of a sound program too, and counts as no mistake.
+    if is_diagnostic or Texts.find(text = line, part = "`migrate`") != none { continue }
+    return below(here, line)
+  }
+  return ""
+}
+
+// [text] without the path of the folder [here] in front, if it has that.
+positional fn below(here: [u8], text: [u8]) -> [u8] {
+  let n = length(here)
+  if n == 0 or not Texts.starts_with(text = text, front = here) or (text[n] else ' ') != '/' { return text }
+  return text[n + 1..]
+}
+
+example {
+  below("D:/a", "D:/a/b.puck") == "b.puck" and below("D:/a", "D:/ab.puck") == "D:/ab.puck" and below("", "/b") == "/b"
+  first_complaint(
+    "D:/a",
+    "D:/a/b.puck:1:2: info T032: x\n  help: y\nD:/a/b.puck:3: not tried\n",
+  ) == "b.puck:3: not tried"
+  first_complaint("D:/a", "D:/a/b.puck:1:2: error S001: x\n") == ""
 }
 
 // Puts what the check behind [h] told of the text of [e] behind its remarks.
@@ -292,8 +367,8 @@ positional fn is_sound_at(h: &Making.Making, path: [u8]) -> bool {
 }
 
 // Notes by the remarks of [e] what came of each of its blocks, and what to tell the author. [is_complete] says that a
-// block of which nothing is told held, and [is_tried] that none was left out or given up.
-positional fn judge(e: &Errand, is_complete: bool, is_tried: bool) {
+// block of which nothing is told held, [is_tried] that none lacked an instruction, and [why] why not all held.
+positional fn judge(e: &Errand, is_complete: bool, is_tried: bool, why: [u8]) {
   let is_failed = put_outcomes(&e, is_complete)
   e.is_right = is_complete and not is_failed
   let is_wrong = any(for one in e.facts.remarks.used() { not one.is_remark and not is_trial_code(one.code) })
@@ -304,7 +379,7 @@ positional fn judge(e: &Errand, is_complete: bool, is_tried: bool) {
   } else if not is_tried {
     e.said = "Not all blocks of this text were tried to their end."
   } else if not is_complete {
-    e.said = "Something is wrong elsewhere in the program, so this text was not tried."
+    e.said = why
   }
 }
 
