@@ -840,6 +840,30 @@ positional fn try_wanting(r: &Run) {
   let cold = said_of(&r, ["check", folder, "--cache-at", path(&r, "wanting/anew")])
   let is_told = cached.code != 0 and cached.code == cold.code and has(cached.text, "user.puck")
   hold(&r, "  and with a cache and without a mistake reads the same", is_told and cached.text == cold.text, cached.text)
+  // Neither the filler nor the reader is read again, and the second is wrong only by what the first learned.
+  write(&r, "wanted/shelf.puck", shelf)
+  write(&r, "wanted/filler.puck", filler)
+  write(&r, "wanted/reader.puck", edited(&r, reader, "  return had", "  return all[0] else had"))
+  write(&r, "wanted/wanting.puck", wanting)
+  let late = path(&r, "wanted/trace.json")
+  let again = said_of(&r, ["check", path(&r, "wanted"), "--cache-at", path(&r, "wanted/kept"), "--trace", late])
+  let is_partial = readings(&r, "wanted/trace.json", "Wanting") == 2
+      and readings(&r, "wanted/trace.json", "Filler") == 1
+      and readings(&r, "wanted/trace.json", "Reader") == 1
+  hold(&r, "  and what one that is not read again learned", is_partial and has(again.text, "error E019"), again.text)
+  write(&r, "wanted/wanting.puck", "module Wanting\n")
+  let once = said_of(&r, ["check", path(&r, "wanted"), "--cache-at", path(&r, "wanted/anew"), "--trace", late])
+  let is_once = readings(&r, "wanted/trace.json", "Wanting") == 1
+  let is_same = again.code == once.code and mistake_of(again.text) == mistake_of(once.text)
+  hold(&r, "  is told as where all are read once", is_once and is_same and mistake_of(once.text) != "", once.text)
+}
+
+// What [text] says from its first use after a release up to the times of the trace, or nothing if it tells none.
+positional fn mistake_of(text: [u8]) -> [u8] {
+  let at = Texts.find(text = text, part = "error E019") else { return "" }
+  let rest = text[at..] else ""
+  let end = Texts.find(text = rest, part = "\ntrace: ") else length(rest)
+  return rest[0..end] else ""
 }
 
 const shelf_of_any: [u8] = """
