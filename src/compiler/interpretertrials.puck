@@ -29,6 +29,7 @@ struct Ended {
   entries: u64 = 0
   bytes: u64 = 0
   plain: u64 = 0
+  suspended_at: u32? = none
 }
 
 positional fn ran(
@@ -57,6 +58,7 @@ positional fn ran(
   to.step = r.step
   to.left = r.left
   to.plain = r.plain
+  to.suspended_at = if r.frames.count > 1 then r.frames.memory[0].at else none
   let size_of_main = &r.sizes[0] else { return }
   if let entry = &size_of_main.made.code[to.look] {
     to.how = entry.how
@@ -1160,6 +1162,7 @@ fn @combine(%a: u64, %b: u64, %c: u64, %d: u64) -> (u64) effect pure {
 example {
   let to = stack(Ended)
   both(four_at_once, [2, 3, 5], 100, &to) and to.stop == .done and to.gives[0] == 24 and to.left == 89
+  to.plain == 2
   for left in 0..12 { both(four_at_once, [2, 3, 5], left, &to) }
 }
 
@@ -1411,4 +1414,56 @@ example {
   to.look = 1
   both(full_range, [greatest(u64)], 100, &to) and to.how == .widen_signed and to.gives[0] == greatest(u128)
   refuses(full_range, [5000000001], 0)
+}
+
+// The first descent prepares both callees. On the second one a handoff in the leaf needs
+// both callers' PIR positions. All three buffers must survive until their own return.
+const suspended: [u8] = """
+module m
+fn @main(%x: u64) -> (u64) effect sim {
+  %p = stack 8
+  store %x, %p + 0
+  %a = call @twice(%x) -> (u64)
+  %one = const u64 1
+  %b = call @twice(%a) -> (u64)
+  %saved = load u64, %p + 0
+  %all = add.wrap %b, %saved
+  %answer = add.wrap %all, %one
+  return %answer
+}
+fn @twice(%x: u64) -> (u64) effect sim {
+  %p = stack 8
+  store %x, %p + 0
+  %one = const u64 1
+  %a = add.wrap %x, %one
+  %v = call @low(%a) -> (u64)
+  %saved = load u64, %p + 0
+  %sum = add.wrap %v, %saved
+  return %sum
+}
+fn @low(%x: u64) -> (u64) effect sim {
+  %p = stack 8
+  store %x, %p + 0
+  %bits = const u64 15
+  %saved = load u64, %p + 0
+  %v = bits.deposit %saved, %bits
+  return %v
+}
+"""
+
+example {
+  let to = stack(Ended)
+  for left in 0..17 { both(suspended, [2], left, &to) }
+}
+
+example {
+  let to = stack(Ended)
+  for left in 17..32 { both(suspended, [2], left, &to) }
+  both(suspended, [2], 26, &to) and to.stop == .tired and to.suspended_at == 4
+}
+
+example {
+  let to = stack(Ended)
+  both(suspended, [2], 100, &to) and to.stop == .done and to.gives[0] == 14 and to.left == 63
+  for left in 32..38 { both(suspended, [2], left, &to) }
 }

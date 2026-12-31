@@ -395,8 +395,8 @@ positional fn write_8(r: &Run, there: u64, value: u64) -> bool {
 }
 
 // Clears a stack buffer and fills its unused tail with 0xCD, kept out of [fast].
-positional discrete fn clears_buffer(r: &Run, frame: &[u64], one: &Runcode.Code) -> bool {
-  let at = buffers_at + u64(r.now.buffers) + one.c
+positional discrete fn clears_buffer(r: &Run, frame: &[u64], one: &Runcode.Code, low: u32) -> bool {
+  let at = buffers_at + u64(low) + one.c
   var used = one.number
   if one.each != 0 { used = frame[one.a] else { return false } }
   let all = r.bytes(at, one.number) else { return false }
@@ -729,8 +729,13 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
   var left = r.left
   var here = entry
   var paid = true
+  // Calls above base keep their caller's entry in the callee. No frame can move until we give
+  // control back to run. Only a handoff needs the PIR positions of suspended calls.
+  var base = r.frames.count
+  r.frames.memory[base - 1] = r.now else { return false }
   while true unbounded {
-    let own = &r.sizes[r.now.function] else { return false }
+    let active = &r.frames.memory[r.frames.count - 1] else { return false }
+    let own = &r.sizes[active.function] else { return false }
     let code = own.made.code
     if length(code) == 0 { return false }
     let code_mask: u64 = length(code) - 1
@@ -739,7 +744,7 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
     let unpaid: u32 = length(code) else { return false }
     if not paid {
       let price = code[here & code_mask].rest
-      if price > left { return r.rests(here, left) }
+      if price > left { return r.pauses(base, here, left, false) }
       left -= price
     }
     paid = false
@@ -749,7 +754,7 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
     let copy_at = own.made.pool_at
     let cap = own.made.cap
     if cap == 0 { return false }
-    let frame = &r.words.memory[r.now.low..][0..cap] else { return false }
+    let frame = &r.words.memory[active.low..][0..cap] else { return false }
     let mask: u64 = cap - 1
     while true unbounded {
       let one = &code[here & code_mask]
@@ -1470,7 +1475,7 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         buffer {
-          if not r.clears_buffer(frame, &one) { break }
+          if not r.clears_buffer(frame, &one, active.buffers) { break }
           wrap(here += 1)
         }
         other {
@@ -1479,15 +1484,16 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         }
       }
     }
-    if here >= unpaid { return r.rests(here - unpaid, left) }
+    if here >= unpaid { return r.pauses(base, here - unpaid, left, false) }
     let exit = &code[here] else { return false }
     if exit.how == .call {
-      if not r.goes_in(&exit, here) { return r.resumes(here, left) }
+      if not r.goes_in(&exit, here, &own, frame) { return r.pauses(base, here, left, true) }
       here = 0
     } else if exit.how == .leave {
-      here = r.goes_out(&exit) else { return r.resumes(here, left) }
+      here = r.goes_out(&exit, base) else { return r.pauses(base, here, left, true) }
+      base = min(base, r.frames.count)
     } else {
-      return r.resumes(here, left)
+      return r.pauses(base, here, left, true)
     }
   }
   return false
@@ -1642,9 +1648,8 @@ positional fn turned(x: u64, by: u32, wide: u32) -> u64 {
 
 // Goes into the function that the call [one] names, which stands at the entry [here], if there is room and its code is
 // ready. Else it has done nothing.
-positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32) -> bool {
+positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32, caller: &Size, from: [u64]) -> bool {
   let size = &r.sizes[one.c] else { return false }
-  let caller = &r.sizes[r.now.function] else { return false }
   if not size.made.is_made { return false }
   let depth = r.frames.count
   let low = r.end
@@ -1654,12 +1659,9 @@ positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32) -> bool {
   if need > length(r.words.memory) or top > length(r.buffers.memory) or depth >= length(r.frames.memory) {
     return false
   }
-  let from = &r.words.memory[r.now.low..low] else { return false }
   let to = &r.words.memory[low..end] else { return false }
   if one.many != size.made.takes or one.many > size.made.pool_at { return false }
   let copied = size.made.copied
-  let last = &r.frames.memory[depth - 1] else { return false }
-  let place = caller.made.steps[here] else { return false }
   if one.each != 0 {
     // The new frame is private until the push. A short copy can abandon it without changing the caller.
     let word0 = from[one.a] else { return false }
@@ -1687,11 +1689,8 @@ positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32) -> bool {
     Views.copy_items(to = behind, from = copy_from)
   }
   // There is room for the frame by the depth check above.
-  let new = Frame(function = one.c, low = low, buffers = r.top)
+  let new = Frame(function = one.c, at = here, low = low, buffers = r.top)
   if not r.frames.push(new) { return false }
-  r.now.at = place.own
-  last = r.now
-  r.now = new
   r.end = end
   r.top = top
   return true
@@ -1699,13 +1698,17 @@ positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32) -> bool {
 
 // Goes back from the function whose `leave` is [one] to the call that began it, and gives that its results, if that was
 // a plain one. Returns the entry where the caller goes on, or `none` if it has done nothing.
-positional fn goes_out(r: &Run, one: &Runcode.Code) -> u32? {
-  let own = r.now
+positional fn goes_out(r: &Run, one: &Runcode.Code, base: u32) -> u32? {
   let depth = r.frames.count
+  let own = &r.frames.memory[depth - 1] else { return none }
   if own.side != 0 or depth < 2 { return none }
-  let last = r.frames.memory[depth - 2] else { return none }
+  let last = &r.frames.memory[depth - 2] else { return none }
   let size = &r.sizes[last.function] else { return none }
-  let entry: u32 = (size.made.marks[last.at] else Runcode.Mark()).entry - 1 else { return none }
+  var entry = own.at
+  if depth <= base {
+    // The reference may have begun the call or taken control inside it.
+    entry = (size.made.marks[last.at] else Runcode.Mark()).entry - 1 else { return none }
+  }
   let call = &size.made.code[entry] else { return none }
   if call.how != .call or call.number >> 32 != one.many { return none }
   let from = &r.words.memory[own.low..r.end] else { return none }
@@ -1720,7 +1723,6 @@ positional fn goes_out(r: &Run, one: &Runcode.Code) -> u32? {
   }
   r.end = own.low
   r.top = own.buffers
-  r.now = last
   r.frames.truncate(depth - 1)
   return wrap(entry + 1)
 }
@@ -2739,4 +2741,20 @@ positional discrete fn walks(r: &Run, frame: &[u64], code: [Runcode.Code]) -> bo
   wrap(turns += extra)
   r.left = left
   return true
+}
+
+// Rebuild every suspended PIR position before run can inspect or grow the stack. Walk up so
+// that each link is read before we overwrite it with the call of its own child.
+positional fn pauses(r: &Run, base: u32, here: u32, left: u64, paid: bool) -> bool {
+  let frames = r.frames.used()
+  for k in u64(base)..length(frames) {
+    let link = frames[k].at
+    let caller = &frames[k - 1] else { return false }
+    let size = &r.sizes[caller.function] else { return false }
+    let place = size.made.steps[link] else { return false }
+    caller.at = place.own
+  }
+  r.now = r.frames.last() else { return false }
+  if paid { return r.resumes(here, left) }
+  return r.rests(here, left)
 }
