@@ -1,22 +1,40 @@
 /// A variant can have the name of what begins a declaration. The code that writes and reads it for Json has these names
-/// where a line begins.
+/// where a line begins, including payload arms and enum-keyed maps.
 module JsonNamesOfDeclarations
+import Indexes
 import Json
+import Lists
+import Maps
 
 enum Shows { world entry state tick pass }
-enum Holds { world(u32) entry }
+enum Holds { world(u32) entry(u32) state }
 struct Both { shows: Shows holds: Holds }
 
-fn comes_back(shows: Shows) -> bool {
+fn comes_back(shows: Shows, holds: Holds) -> bool {
   let w = stack(Json.Writer(to = stack([u8; 64])))
-  let is = Both(shows = shows, holds = .world(3))
+  let is = Both(shows = shows, holds = holds)
   if not Json.write(w = &w, value = is) { return false }
   let r = stack(Json.Reader(text = w.written() else ""))
-  let back = stack(Both(shows = .world, holds = .entry))
+  let back = stack(Both(shows = .world, holds = .state))
   return Json.read(r = &r, to = &back) and back == is
 }
 
 example {
-  comes_back(shows = .world) and comes_back(shows = .entry) and comes_back(shows = .state)
-  comes_back(shows = .tick) and comes_back(shows = .pass)
+  comes_back(shows = .world, holds = .world(3)) and comes_back(shows = .entry, holds = .entry(4))
+  comes_back(shows = .state, holds = .state) and comes_back(shows = .tick, holds = .entry(5))
+  comes_back(shows = .pass, holds = .world(6))
 }
+
+fn map_writes() -> bool {
+  let entries = stack(Maps.Map(
+    entries = Lists.List(memory = stack([Maps.Entry(Shows, u32); 4])),
+    index = Indexes.Index(slots = stack([u64; 8])),
+  ))
+  let _ = entries.put(key = .world, value = 1)
+  let _ = entries.put(key = .entry, value = 2)
+  let _ = entries.put(key = .state, value = 3)
+  let w = stack(Json.Writer(to = stack([u8; 128])))
+  return Json.write(w = &w, value = entries) and w.written() == "{\"world\":1,\"entry\":2,\"state\":3}"
+}
+
+example { map_writes() }

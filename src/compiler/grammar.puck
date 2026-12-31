@@ -502,7 +502,9 @@ positional fn begins_item(p: &Parser, i: u32) -> bool {
   // `id` begins an item only in front of one: it is a name everywhere else, so it is none of [items].
   if not is_item(word) and word != "raw" and word != "id" and not Texts.has_word(tops, word) { return false }
   let next = p.kind_at(wrap(i + 1))
-  return next == .Name or next == .OpenBrace or (next == .OpenParen and Texts.has_word("property identity entry", word))
+  return next == .Name
+      or (next == .OpenBrace and Texts.has_word("state begin tick migrate example", word))
+      or (next == .OpenParen and Texts.has_word("property identity entry", word))
 }
 
 positional fn starts_item(p: &Parser) -> bool {
