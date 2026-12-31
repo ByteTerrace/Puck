@@ -634,6 +634,45 @@ positional discrete fn fast_other(r: &Run, words: &[u64], one: &Runcode.Code) ->
       let second = signed_at(words, one.b) else { return false }
       return put_pair(&words, one.to, wrap(u128(max(first, second))))
     }
+    nonzero { return (words[one.a] else 0) != 0 }
+    absolute {
+      let x = words[one.a] else { return false }
+      let magnitude = abs(i128(as_signed(x)))
+      if magnitude > one.number { return false }
+      words[one.to] = wrap(u64(magnitude)) else { return false }
+      return true
+    }
+    multiply_most {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      words[one.to] = wrap(u64(min(u128(x) * y, one.number))) else { return false }
+      return true
+    }
+    floor_fixed {
+      let x = words[one.a] else { return false }
+      if x == 1 << 63 { return false }
+      words[one.to] = wrap(u64(as_signed(x) >> Kinds.Kind.fixed64.fraction())) else { return false }
+      return true
+    }
+    multiply_fixed {
+      let x = words[one.a] else { return false }
+      let y = words[one.b] else { return false }
+      if x == 1 << 63 { return false }
+      let exact = i128(as_signed(x)) * as_signed(y)
+      let near = Integers.nearest_shift(a = exact, b = 1i128 << Kinds.Kind.fixed64.fraction())
+      words[one.to] = fixed_of(near) else { return false }
+      return true
+    }
+    near_root {
+      let x = pair_at(&words, one.a) else { return false }
+      let low: u64 = isqrt(x) else { return false }
+      // The next square need not fit. It is 2 * low + 1 above this square.
+      let past: u128 = x - u128(low) * low else { return false }
+      if past > 2 * u128(low) { return false }
+      let next = if past > low then u128(low) + 1 else low
+      words[one.to] = wrap(u64(min(next, greatest(i64)))) else { return false }
+      return true
+    }
     add_fixed {
       let x = words[one.a] else { return false }
       let y = words[one.b] else { return false }

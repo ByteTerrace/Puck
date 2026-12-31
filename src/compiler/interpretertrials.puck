@@ -1467,3 +1467,88 @@ example {
   both(suspended, [2], 100, &to) and to.stop == .done and to.gives[0] == 14 and to.left == 63
   for left in 32..38 { both(suspended, [2], left, &to) }
 }
+
+const either_sign: [u8] = """
+module m
+fn @main(%x: i64) -> (i64) effect pure {
+  %v = prove %x, -7, 9, nonzero
+  return %v
+}
+"""
+
+example {
+  gives(either_sign, [greatest(u64) - 6], greatest(u64) - 6)
+  gives(either_sign, [9], 9)
+  refuses(either_sign, [0], 0)
+  refuses(either_sign, [10], 0)
+}
+
+const whole_part: [u8] = """
+module m
+fn @main(%x: fixed64) -> (i64) effect pure {
+  %v = floor i64, %x
+  return %v
+}
+"""
+
+const by_fixed: [u8] = """
+module m
+fn @main(%x: fixed64, %y: fixed64) -> (fixed64) effect pure {
+  %v = mul %x, %y
+  return %v
+}
+"""
+
+example {
+  gives(whole_part, [greatest(u64)], greatest(u64))
+  gives(whole_part, [131071], 1)
+  refuses(whole_part, [1 << 63], 0)
+}
+
+example {
+  gives(by_fixed, [32768, 3], 2)
+  gives(by_fixed, [32768, 1], 0)
+  gives(by_fixed, [greatest(u64) - 32767, 3], greatest(u64) - 1)
+  gives(by_fixed, [greatest(i64), greatest(i64)], greatest(i64))
+  refuses(by_fixed, [1 << 63, 3], 0)
+}
+
+const distance: [u8] = """
+# unproved
+module m
+fn @main(%x: i32) -> (i32) effect pure {
+  %v = abs %x
+  return %v
+}
+"""
+
+const multiplied: [u8] = """
+module m
+fn @main(%x: u64, %y: u64) -> (u64) effect pure {
+  %v = mul.sat %x, %y
+  return %v
+}
+"""
+
+example {
+  gives(distance, [greatest(u32) - 2], 3)
+  refuses(distance, [1 << 31], 0)
+  gives(multiplied, [greatest(u64), 2], greatest(u64))
+  gives(multiplied, [1 << 32, 3], 3 << 32)
+}
+
+const nearest_root: [u8] = """
+module m
+fn @main(%x: u128) -> (i64) effect pure {
+  %v = sqrt %x
+  return %v
+}
+"""
+
+example {
+  gives(nearest_root, [0], 0)
+  gives(nearest_root, [12], 3)
+  gives(nearest_root, [13], 4)
+  gives(nearest_root, [greatest(u128)], greatest(i64))
+  gives(nearest_root, [1 << 100], 1 << 50)
+}

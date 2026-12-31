@@ -212,6 +212,12 @@ export enum Other: u8 {
   add_fixed = 36
   subtract_fixed = 37
   multiply_pair_signed = 38
+  nonzero = 39
+  floor_fixed = 40
+  multiply_fixed = 41
+  multiply_most = 42
+  absolute = 43
+  near_root = 44
 }
 
 /// An entry. What it does not use is 0.
@@ -844,10 +850,14 @@ positional fn puts_claim(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from: 
   let numbers = step.extra.view(b.numbers) else []
   var low: i256 = Evaluator.number(kind, numbers[0] else 0)
   var high: i256 = Evaluator.number(kind, numbers[1] else 0)
+  var excludes_zero = false
   if step.traits & .nonzero == .nonzero {
     if low == 0 { low = 1 }
     if high == 0 { high = -1 }
-    if low < 0 and high > 0 { return false }
+    if low < 0 and high > 0 {
+      if kind.bytes() > 8 or step.operands.count > 1 { return false }
+      excludes_zero = true
+    }
   }
   if low > high { return false }
   let first = m.places[(reads[0] else nowhere)] else 0
@@ -873,6 +883,12 @@ positional fn puts_claim(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from: 
     let y = m.in_frame(m.places[(reads[1] else nowhere)] else 0, &from)
     m.put(k, Code(how = .holds_order, a = x, b = y, number = wrap(u64(high)), c = less), &from)
     return true
+  }
+  if excludes_zero {
+    for lane in 0..u32(type.lanes) {
+      let x = m.in_frame(wrap(first + lane), &from)
+      m.put(k, Code(how = .other, each = u8(Other.nonzero), a = x), &from)
+    }
   }
   if is_all { return true }
   for lane in 0..u32(type.lanes) { m.puts_range(wrap(first + lane), least, span, k, &from) }
@@ -960,8 +976,16 @@ positional fn puts_lane(
     }
     return true
   }
-  if own == .fixed64 and a == .fixed64 and c == .fixed64 and step.mode == .proved and (op == .add or op == .subtract) {
-    let sub = if op == .add then Other.add_fixed else .subtract_fixed
+  if op == .root and a == .u128 and own == .i64 {
+    m.put(k, Code(how = .other, each = u8(Other.near_root), to = s.to, a = s.x), &from)
+    return true
+  }
+  if op == .floor and a == .fixed64 and own == .i64 {
+    m.put(k, Code(how = .other, each = u8(Other.floor_fixed), to = s.to, a = m.in_frame(s.x, &from)), &from)
+    return true
+  }
+  if own == .fixed64 and a == .fixed64 and c == .fixed64 and step.mode == .proved and op.within(.add, .multiply) {
+    let sub = if op == .add then Other.add_fixed else if op == .subtract then .subtract_fixed else .multiply_fixed
     m.put(
       k,
       Code(how = .other, each = u8(sub), to = s.to, a = m.in_frame(s.x, &from), b = m.in_frame(s.y, &from)),
@@ -1194,8 +1218,12 @@ positional fn puts_sum(m: &Maker, step: Pir.Step, kind: Kinds.Kind, s: Slots, k:
     return true
   }
   if not is_signed {
-    if op == .multiply { return false }
-    code.how = if op == .add then .add_most else .subtract_least
+    if op == .multiply {
+      code.how = .other
+      code.each = u8(Other.multiply_most)
+    } else {
+      code.how = if op == .add then .add_most else .subtract_least
+    }
     code.number = mask
     m.put(k, code, &from)
     return true
@@ -1321,6 +1349,14 @@ positional fn puts_word(
         number = mask,
         c = bits,
       ),
+      &from,
+    )
+    return true
+  }
+  if op == .absolute and a == own and is_signed {
+    m.put(
+      k,
+      Code(how = .other, each = u8(Other.absolute), to = s.to, a = m.in_frame(s.x, &from), number = mask >> 1),
       &from,
     )
     return true
@@ -1913,10 +1949,12 @@ positional fn checks_other(code: &Code, words: u32) -> bool {
   let sub = Other(code.each) else { return false }
   match sub {
     holds_wide { return words >= 2 and code.a < words - 1 and code.b < words - 1 and code.c < words - 1 }
-    divide_signed, remainder_signed, turn_up, turn_down, add_fixed, subtract_fixed {
+    divide_signed, remainder_signed, turn_up, turn_down, add_fixed, subtract_fixed, multiply_fixed, multiply_most {
       return code.a < words and code.b < words and code.to < words
     }
-    negate_signed, negate_low, root { return code.a < words and code.to < words }
+    nonzero { return code.a < words }
+    near_root { return words >= 2 and code.a < words - 1 and code.to < words }
+    negate_signed, negate_low, root, floor_fixed, absolute { return code.a < words and code.to < words }
     load_16, widen { return words >= 2 and code.a < words and code.to < words - 1 }
     store_16 { return words >= 2 and code.a < words - 1 and code.b < words }
     multiply_wide, multiply_wide_signed {
