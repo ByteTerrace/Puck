@@ -34,7 +34,9 @@ export struct Shell {
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say who holds memory (`--memory`, [tell_memory]).
-  most_held: u64      // The most that all purposes had at one moment, as far as [Pages.take_highest] has told it.
+  most_held: u64      // The most that all purposes had at one moment, as far as [Pages.take_highest] has told it,
+  most_in: [u8]       // and the phase that this was in, or nothing for none.
+  phases: Traces.Phases  // Who is told when a phase ends ([tell_phase]).
   tells_reveals: bool  /// Whether `link` lists each place where a secret becomes public (`--reveals`).
   reports_cache: bool  /// Whether to say what was made and what was cached,
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
@@ -77,6 +79,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   // operands, so what is taken here is what the declaration takes.
   m.tells_memory = false
   m.most_held = 0
+  m.most_in = ""
   m.guards = false
   m.lessens = false
   var hashes: u64 = 0
@@ -101,6 +104,10 @@ export fn open(m: &Shell, start: ptr) -> bool {
     if one == CommandLine.opt_processor.name { before = 2 }
   }
   m.system.counts = m.tells_memory
+  if m.tells_memory {
+    m.phases = Traces.Phases(closed = u64(address(phase_closed)), given = u64(address(m)), name = "")
+    m.trace.phases = u64(address(m.phases))
+  }
   m.system.secret = hashes
   if m.guards and not Arenas.guard(by = &m.system) { return false }
   m.last = now()
@@ -926,7 +933,7 @@ export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }
 /// purposes need not be of the same moment, so what stands for all together is the most that there was at one.
 export positional fn tell_memory(m: &Shell, of: [u8]) {
   if not m.tells_memory { return }
-  m.most_held = max(m.most_held, Pages.take_highest(by = &m.system))
+  let _ = m.note_highest(m.phases.name)
   warn(m.room.joined(["memory of ", of, ", committed now and at most, each purpose at a moment of its own:\n"]))
   for k in 0..Purposes.numbers {
     let purpose = Purposes.Purpose(k) else { continue }
@@ -934,6 +941,71 @@ export positional fn tell_memory(m: &Shell, of: [u8]) {
     if most != 0 { m.say_held(Purposes.title(purpose), m.system.committed.now[k], most) }
   }
   m.say_held("all together, at most at one moment", m.system.committed.all, m.most_held)
+  warn(m.room.joined(if m.most_in == "" then ["  that was in no phase\n"]
+      else ["  that was in the phase `", m.most_in, "`\n"]))
+}
+
+// Returns the most that all purposes had at one moment since the last call, which was in the phase [name], and keeps
+// it if there was never more.
+positional fn note_highest(m: &Shell, name: [u8]) -> u64 {
+  let highest = Pages.take_highest(by = &m.system)
+  if highest > m.most_held {
+    m.most_held = highest
+    m.most_in = name
+  }
+  return highest
+}
+
+// The phase of the peak is neither the last one nor the one at whose end the most is left.
+example {
+  let m = stack(Shell)
+  m.system.counts = true
+  Pages.count_committed(by = &m.system, kind = 1, bytes = 65536)
+  m.note_highest("read") == 65536
+  Pages.count_committed(by = &m.system, kind = 2, bytes = 196608)
+  Pages.count_given_back(by = &m.system, kind = 2, bytes = 196608)
+  m.note_highest("check") == 262144
+  Pages.count_committed(by = &m.system, kind = 3, bytes = 131072)
+  m.note_highest("link") == 196608
+  m.most_held == 262144 and m.most_in == "check"
+}
+
+// What [Traces.Phases] calls: [given] is the [Shell].
+fn phase_closed(given: ptr, name: ptr, count: u64) {
+  tell_phase(&view_from_pointer(&[Shell], given, 1)[0], view_from_pointer([u8], name, min(count, greatest(u32))))
+}
+
+// Says who holds memory where the phase [name] ends, and the most that all had at one moment of it. What was committed
+// in no phase gets no line, but counts for [tell_memory]. The text takes nothing of [Shell.room], from which the
+// command may be taking something here.
+positional fn tell_phase(m: &Shell, name: [u8]) {
+  let highest = m.note_highest(name)
+  if name == "" { return }
+  let w = stack(Texts.Writer(to = stack([u8; 2048])))
+  w.write("memory after ")
+  w.write(name)
+  w.write(": ")
+  write_mib(&w, m.system.committed.all)
+  w.write(", at most ")
+  write_mib(&w, highest)
+  for k in 0..Purposes.numbers {
+    let purpose = Purposes.Purpose(k) else { continue }
+    let held = m.system.committed.now[k]
+    // Less than what shows as 0.1 MiB.
+    if held < (1 << 20) / 10 { continue }
+    w.write("; ")
+    w.write(Purposes.title(purpose))
+    w.write(" ")
+    write_mib(&w, held)
+  }
+  w.write("\n")
+  warn(w.shortened())
+}
+
+// Writes [bytes] in MiB with one place behind the point.
+positional fn write_mib(w: &Texts.Writer, bytes: u64) {
+  w.write(Texts.decimal_steps(sat(bytes * 10) / (1 << 20), 1, stack([u8; Texts.longest_number])))
+  w.write(" MiB")
 }
 
 // One line of [tell_memory], in MiB with one place behind the point.
@@ -946,9 +1018,10 @@ positional fn say_held(m: &Shell, title: [u8], now: u64, most: u64) {
 /// The nanoseconds of a clock that only goes forward.
 export fn now() -> u64 { return Os.now_ns() }
 
-/// Tells the trace that the phase [name] ends now, if `--trace` asks for one. Nothing else says how long a phase took.
+/// Tells that the phase [name] ends now, if `--trace` or `--memory` asks for that. Nothing else says how long a phase
+/// took or what held memory behind it.
 export positional fn lap(m: &Shell, name: [u8]) {
-  if m.trace.book == 0 { return }
+  if m.trace.book == 0 and m.trace.phases == 0 { return }
   let time = now()
   Traces.ended(m.trace, m.last, name)
   m.last = time

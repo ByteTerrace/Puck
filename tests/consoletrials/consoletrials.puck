@@ -6,8 +6,8 @@
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
 /// `out/run/balance+5-8267f6c15848`. With `--window` it opens windows for the pictures. It takes about a minute. The
 /// parts are `messages`, `code`, `worlds`, `steps`, `rows`, `edits`, `again`, `late`, `looks`, `sessions`, `channels`,
-/// `replay` and `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but
-/// not `channels` beside `loss`.
+/// `replay`, `loss`, `ends` and `memory`. Without a part it tries all of them. With folders of their own, some can run
+/// beside others, but not `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
@@ -50,6 +50,7 @@ const parts: [[u8]] = [
   "replay",
   "loss",
   "ends",
+  "memory",
 ]
 
 fn command(start: ptr) -> u32 {
@@ -92,6 +93,7 @@ positional fn tried(m: &Program.Program, b: &Bench, all: [Environment.Argument])
   if is_wanted(all, "replay") { try_replay(&m, &b) }
   if is_wanted(all, "loss") { try_loss(&m, &b) }
   if is_wanted(all, "ends") { try_ends(&m, &b) }
+  if is_wanted(all, "memory") { try_memory(&m, &b) }
   if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
     try_early_picture(&m, &b)
@@ -962,6 +964,39 @@ positional fn try_ends(m: &Program.Program, b: &Bench) {
         else "ends: one with an error in its source ends with 1, and waits for nobody"
     expect(&m, &b, name, is_written and is_right, m.room.joined([m.room.decimal(code), " ", told]))
   }
+}
+
+// A check says with `--memory` at the end of each phase who holds memory, without a trace. The total at its end is the
+// peak of the phase that it names.
+positional fn try_memory(m: &Program.Program, b: &Bench) {
+  // What a cache knows of the file already is not checked, and then there is no phase.
+  let cache = m.room.joined([b.folder, "/cache-of-memory"])
+  if FileSystem.is_folder(cache) and not FileSystem.remove_all(cache, &m.room, &b.why) {
+    expect(&m, &b, "memory: (the cache begins empty)", false, b.why.path)
+  }
+  let t = stack(Talk)
+  let words = m.room.joined(["check\0--memory\0--cache-at\0", cache, "\0src/std/memory/pages.puck\0"])
+  let _ = begin(&m, &b, &t, words)
+  while not t.is_over unbounded { let _ = line_of(&m, &t) }
+  let code = close(&t)
+  let said = errors(&m, &b)
+  let is_told = has(said, "memory after read: ")
+      and has(said, "\nmemory after check: ")
+      and has(said, "\nmemory after link: ")
+  expect(&m, &b, "memory: a check tells it after each phase", code == 0 and is_told and not has(said, "trace: "), said)
+  let named = part_behind(said, "that was in the phase `")
+  let phase = named[0..(first_position(for c in named where c == '`') else 0)] else ""
+  let line = part_behind(said, m.room.joined(["memory after ", phase, ": "]))
+  let total = part_behind(said, "all together, at most at one moment: ")
+  let most = behind(total, "MiB, ")
+  let is_named = phase != "" and most != "" and most == behind(line, "at most ")
+  expect(&m, &b, "memory: the total is the peak of the phase that it names", is_named, said)
+}
+
+// All of [of] behind [front], or nothing where that is not in it.
+positional fn part_behind(of: [u8], front: [u8]) -> [u8] {
+  let at = Texts.find(text = of, part = front) else { return "" }
+  return of[at + length(front)..]
 }
 
 // The client of a run is gone in the midst of an operation. The node keeps what came of it for the next one, and the
