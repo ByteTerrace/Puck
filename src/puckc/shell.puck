@@ -1000,6 +1000,39 @@ positional fn tell_phase(m: &Shell, name: [u8]) {
   }
   w.write("\n")
   warn(w.shortened())
+  if m.phases.stayed != 0 {
+    w.clear()
+    write_stays(&w, &m.phases)
+    warn(w.shortened())
+    m.phases.stayed = 0
+  }
+}
+
+// Says how many modules kept the memory that they were read in ([Traces.stays]), and names the first of them.
+positional fn write_stays(w: &Texts.Writer, p: &Traces.Phases) {
+  w.write("memory that stays since something may still lead into it: readings: ")
+  w.write_number(p.stayed)
+  for k in 0..min(p.stayed, Traces.most_stays) {
+    w.write(if k == 0 then ", of " else ", ")
+    w.write(p.stays[k].module)
+    w.write(" by word ")
+    w.write_number(p.stays[k].word)
+  }
+  if p.stayed > Traces.most_stays { w.write(", and more") }
+  w.write("\n")
+}
+
+example {
+  let p = stack(Traces.Phases)
+  Traces.notes_stay(&p, Traces.Stay(module = "Tides", word = 261))
+  Traces.notes_stay(&p, Traces.Stay(module = "Boats", word = 7))
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  write_stays(&w, &p)
+  w.written() == "memory that stays since something may still lead into it: readings: 2, of Tides by word 261, Boats by word 7\n"
+  for _ in 0..Traces.most_stays { Traces.notes_stay(&p, Traces.Stay(module = "Tides", word = 1)) }
+  w.clear()
+  write_stays(&w, &p)
+  Texts.ends_with(text = w.written() else "", end = "Tides by word 1, and more\n")
 }
 
 // Writes [bytes] in MiB with one place behind the point.

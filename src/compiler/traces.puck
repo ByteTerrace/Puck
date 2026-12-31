@@ -45,10 +45,11 @@ export enum Stage: u8 {
   native = 14  /// The code that was made of a block runs.
   wait = 15    /// A thread has nothing to do.
   face = 16    /// The interface and the layout of a module are written as a world has them.
+  stay = 17    /// Memory of a module that was read stays, as something may still lead into it.
 }
 
 /// One more than the largest number of a [Stage].
-export const stages: u32 = 17
+export const stages: u32 = 18
 
 /// How the file says [stage].
 export positional fn word(stage: Stage) -> [u8] {
@@ -70,6 +71,7 @@ export positional fn word(stage: Stage) -> [u8] {
     native { "native" }
     wait { "wait" }
     face { "face" }
+    stay { "stay" }
   }
 }
 
@@ -79,6 +81,7 @@ positional fn unit(stage: Stage) -> [u8] {
     file, code, face { "bytes" }
     module { "nodes" }
     body, passes, block { "steps" }
+    stay { "word" }
     else { "" }
   }
 }
@@ -177,6 +180,12 @@ export struct Part {
 /// The most names of phases that are summed up. Those behind them are in the file alone.
 export const most_parts: u32 = 48
 
+/// How many modules [Phases.stays] has room for.
+export const most_stays: u32 = 4
+
+/// A module whose memory stayed behind its reading, and the word of its state that may lead there.
+export struct Stay { module: [u8] = "" word: u32 = 0 }
+
 /// Who is told when a phase ends, whether or not there is a [Book]. So it costs none of the work that is done only for
 /// a book, and nobody may go by it but to say something. Only the thread of the command uses it.
 export struct Phases {
@@ -185,6 +194,9 @@ export struct Phases {
   closed: u64
   given: u64    /// What that gets as `given`.
   name: [u8]    /// The phase that is open, or nothing.
+  /// The modules whose memory stayed ([stays]) since who is told last took them from here: the first of them,
+  stays: [Stay; most_stays]
+  stayed: u32 = 0  /// and how many there are.
 }
 
 foreign puck {
@@ -388,6 +400,28 @@ export positional fn phase(t: Trace, name: [u8]) {
 
 positional fn phases(t: Trace) -> &[Phases] where length(result) == 1 {
   return view_from_pointer(&[Phases], ptr(t.phases), 1)
+}
+
+/// Tells that the memory in which [module] was read stays, since the word [word] of its state may still lead there.
+/// That is right and costs memory, so it is told where memory and time are. Only the thread of the command does so, and
+/// [module] has to stay until the phase ends.
+export positional fn stays(t: Trace, module: [u8], word: u32) {
+  if t.phases != 0 { notes_stay(&phases(t)[0], Stay(module = module, word = word)) }
+  end(t, begin(t), Piece(stage = .stay, name = module, amount = word))
+}
+
+/// Puts [one] behind those that [p] has, where it has room, and counts it.
+export positional fn notes_stay(p: &Phases, one: Stay) {
+  if let slot = &p.stays[p.stayed] { slot = one }
+  p.stayed = sat(p.stayed + 1)
+}
+
+// All are counted, and the first ones have their names.
+example {
+  let p = stack(Phases)
+  for k in 0..most_stays + 2 { notes_stay(&p, Stay(module = "Tides", word = k)) }
+  p.stayed == most_stays + 2
+  p.stays[most_stays - 1].word == most_stays - 1 and p.stays[0].module == "Tides"
 }
 
 positional fn tell_closed(p: &Phases, name: [u8]) {

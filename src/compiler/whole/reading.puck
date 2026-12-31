@@ -85,6 +85,9 @@ export struct Read {
   lies: Summaries.Shapes
   seen_lies: u32             // How many of its rows came from other modules.
   is_too_deep: bool          // Whether it is nested too deep for any walk over it ([Entering.all]).
+  /// The word of this that may still lead into memory that the reading is done with, as `Clearing` last found. Then
+  /// that memory stays.
+  leftover: u32? = none
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
