@@ -4,11 +4,13 @@
 /// modules.
 raw module ChannelDownloads
 import ContentStore
+import Durations
 import FileAccess
 import Os
 import Bytes
 import HttpMessages
 import Texts
+import Timers
 import Views
 
 // The statuses that HTTP has.
@@ -19,10 +21,8 @@ const most_status = 599
 const buffer_bytes = 16384
 const request_room = 4096
 
-// Nanoseconds: in a millisecond and a second, and the most that [ready] charges for one wait.
-const ns_per_ms = 1000000
-const ns_per_second = 1000000000
-const most_charged = 100000000
+// The most that [ready] charges for one wait.
+const most_charged: Durations.Duration = Durations.milliseconds(100)
 const longest_slice = 50                         // Milliseconds of one wait in [ready].
 const slowest_rate = 4096                        // Bytes a second that keep a request alive.
 
@@ -81,26 +81,35 @@ cell channel_server
 /// at the start, nothing is fetched.
 export fn set_server(at: ptr) { store(ptr, address(channel_server), at) }
 
-/// Returns the address of the channel's server, or an empty text.
-export fn server() -> [u8] { return Bytes.borrow_c_string(p = load(ptr, address(channel_server))) }
+/// Returns the address of the channel's server, or an empty text where [set_server] had none, or one of more than
+/// 65,536 bytes, which is no address.
+export fn server() -> [u8] { return Bytes.borrow_c_string(p = load(ptr, address(channel_server))) else "" }
 
-// Budget of silence for one request (10 s). Each received byte credits back time at 4 KiB/s up to it, so stalled servers
+// Budget of silence for one request. Each received byte credits back time at 4 KiB/s up to it, so stalled servers
 // abort quickly while steady downloads continue.
-const silence: u64 = 10000000000
+const silence: Durations.Duration = Durations.seconds(10)
 
-// Buffered TCP connection state; filled/at index buffer, patience is what is left of the silence in nanoseconds, and
-// length is that of the body.
-struct Connection { socket: u64 filled: u64 at: u64 patience: u64 length: u64 buffer: [u8; buffer_bytes] }
+// Buffered TCP connection state; filled/at index buffer, patience is what is left of the silence, and length is that of
+// the body.
+struct Connection {
+  socket: u64
+  filled: u64
+  at: u64
+  patience: Durations.Duration
+  length: u64
+  buffer: [u8; buffer_bytes]
+}
 
 // Waits until the socket can send, or else until something has come. Returns false on failure, on quit, or when the
 // patience is over. Polls in slices of at most [longest_slice] ms so quit is noticed promptly, and charges at most
-// 100 ms for each, so that process suspension does not consume the whole budget.
+// [most_charged] for each, so that process suspension does not consume the whole budget.
 fn ready(c: &Connection, sends: bool) -> bool {
-  while c.patience > 0 and load(u32, Os.quit_cell()) == 0 bound greatest(u32) {
-    let from = Os.now_ns()
-    let slice = min(c.patience / ns_per_ms + 1, longest_slice)
+  while c.patience != Durations.Duration() and load(u32, Os.quit_cell()) == 0 bound greatest(u32) {
+    let from = Os.timer()
+    let slice = min(c.patience.whole_milliseconds() + 1, longest_slice)
     let come = Os.poll(s = c.socket, sends = sends, milliseconds = slice) else { return false }
-    sat(c.patience -= min(wrap(Os.now_ns() - from), most_charged))
+    let charged = Durations.shorter(Os.timer().since(from), most_charged)
+    c.patience = c.patience.minus(charged) else Durations.Duration()
     if come { return true }
   }
   return false
@@ -162,7 +171,8 @@ fn more(c: &Connection) -> bool {
   if length(room) == 0 or not c.ready(false) { return false }
   let got = Os.receive(s = c.socket, to = &room)
   if got <= 0 { return false }
-  c.patience = min(sat(c.patience + u64(min(got, buffer_bytes)) * ns_per_second / slowest_rate), silence)
+  let credit = Durations.seconds(u64(min(got, buffer_bytes))).divided(slowest_rate)
+  c.patience = Durations.shorter(c.patience.plus(credit) else Durations.longest, silence)
   c.filled = min(sat(c.filled + u64(got)), length(c.buffer))
   return true
 }

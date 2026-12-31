@@ -25,6 +25,20 @@ export positional fn home(m: &Shell.Shell) -> [u8] {
 
 const sign: [u8] = "/src/std/memory/memory.puck"
 
+// The module of the compiler that is made into the programs that it builds: what a card has no instruction for is laid
+// from its functions, so a world with a shader may need it.
+const shader_math: [u8] = "/src/compiler/shader_math.puck"
+
+/// Puts behind [to] the sources of the checkout at [root] that a program takes beside those that are named: the
+/// standard library and `ShaderMath`. A reading takes each only where something names it. Whoever hands a compiler the
+/// sources to build with takes this list, so that a page has what a checkout has. Returns `false` once it said which
+/// folder cannot be read. A file of the list that is not there is for who reads it to say.
+export positional fn list_library(m: &Shell.Shell, root: [u8], to: &Lists.List(Shell.Path)) -> bool {
+  if not m.list_all(m.room.joined([root, "/src/std"]), ".puck", &to) { return false }
+  m.room.push(&to, Shell.Path(text = m.room.joined([root, shader_math])))
+  return true
+}
+
 positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
   var at = from
   for _ in 0..64 {

@@ -374,12 +374,12 @@ positional fn all_functions(w: &Walk, module: [u8]) {
 // Has what a module can be asked for a value of its types count, which no name leads to.
 positional fn meet_homes(w: &Walk) {
   // Json writes what goes through a type, and asks the module of the type for a form of its own.
-  let json = stack([w.module_of("Json"), w.module_of("JsonRooms")])
+  let json = stack([w.module_of("Json"), w.module_of("JsonSupplies")])
   let has_json = any(for of in json { known_at(&w.known, of).number != 0 })
   // What the language writes for a type calls these too, which no source says.
   if has_json {
     w.all_functions("Json")
-    w.all_functions("JsonRooms")
+    w.all_functions("JsonSupplies")
   }
   for k in 0..w.homes.count {
     let home = w.homes.get(k) else { break }

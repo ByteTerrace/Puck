@@ -5,7 +5,7 @@ import EntraStand
 import Http
 import Durations
 import Instants
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Judges
 import Lists
@@ -629,7 +629,7 @@ export positional fn vault(t: &Stands.Talk) {
   }
   let found = &ThingStand.find(&t, "vault", name)
   if length(found) == 0 or length(found[0].pieces) == 0 { return }
-  let body: [u8] = JsonRooms.text_of(
+  let body: [u8] = JsonSupplies.text_of(
     value = Told(
       value = found[0].pieces[0] else "",
       id = j.room.joined([Stands.origin_of(&s, .vault), "/secrets/", name, "/11111111111111111111111111111111"]),

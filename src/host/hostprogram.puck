@@ -22,7 +22,7 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the launcher).
-raw module HostProgram takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
+raw module HostProgram takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, PageSounds, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
 import ChannelDownloads
 import FileAccess
 import Os

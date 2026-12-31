@@ -3,9 +3,11 @@
 /// meanwhile runs all of its steps alone, and so does a loop inside a loop. This module is `raw` because it calls
 /// mapped code and shares memory between threads.
 raw module Team
+import Durations
 import Os
 import Faults
 import Texts
+import Timers
 
 // Threads that work on one loop, at most (Pir.Split.Places): the one that came to it at place 0, and the helpers.
 const places = 16
@@ -25,18 +27,18 @@ const minus_one: u32 = 0xFFFFFFFF
 // Cores that a tick takes unless the host was told a number. More would leave less to the frames for little gain.
 const usual_cores: u32 = 8
 
-// Nanoseconds that a helper looks out for the next loop before it sleeps: about what it takes to wake one. One that looks
+// How long a helper looks out for the next loop before it sleeps: about what it takes to wake one. One that looks
 // out holds back the core that it shares and the clock of all, so work that the caller does alone meanwhile takes longer.
-// On an i7-1255U a tick with one loop in the middle took up to 15 us less than with 50000 here.
-const patience: u64 = 15000
+// On an i7-1255U a tick with one loop in the middle took up to 15 us less than with 50 us here.
+const patience: Durations.Duration = Durations.microseconds(15)
 // What one does that shares its core with no other thread of the team, once two loops in a row came within that time of the
 // one before, as they do where ticks run without a clock. It holds nobody back but by the clock of all, and in nightshift,
-// which has a loop every 25 to 35 us on a Zen 4 with 6 cores, all helpers were woken for each with 15000: a tick took 3 to
+// which has a loop every 25 to 35 us on a Zen 4 with 6 cores, all helpers were woken for each with 15 us: a tick took 3 to
 // 19 % longer. With two threads on each of three cores there, it took 3 % less so.
-const long_patience: u64 = 50000
+const long_patience: Durations.Duration = Durations.microseconds(50)
 
-// Nanoseconds that a range behind the step that ended the loop may go on before it is stopped.
-const leave: u64 = 50000
+// How long a range behind the step that ended the loop may go on before it is stopped.
+const leave: Durations.Duration = Durations.microseconds(50)
 
 // The compiler makes a range about 5 us, so the ranges of a loop say what it takes. One of fewer than this wakes nobody:
 // whoever looks out helps. On a Zen 4 with 6 cores a loop of 20 us gained 10 with helpers that slept, and one of 15 lost
@@ -148,11 +150,12 @@ export fn entry_point(signature: [u8]) -> ptr {
 
 // Counts a loop, or the calls of an instant, that ends now: the caller had nothing left to do from [worked] on. Returns
 // the time.
-positional fn note(of: &Spent, began: u64, worked: u64) -> u64 {
-  let ended = Os.now_ns()
-  let waited = wrap(ended - worked)
+positional fn note(of: &Spent, began: Timers.Reading, worked: Timers.Reading) -> Timers.Reading {
+  let ended = Os.timer()
+  // The counts are in nanoseconds, as [tell] writes them.
+  let waited = ended.since(worked).nanoseconds
   wrap(of.loops += 1)
-  wrap(of.time += wrap(ended - began))
+  wrap(of.time += ended.since(began).nanoseconds)
   wrap(of.waited += waited)
   of.longest = max(of.longest, waited)
   return ended
@@ -173,8 +176,8 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   if is_alone or l.helpers == 0 or sat(to - from) / 2 <= grain or atomic_exchange(u32, address(l.taken), 1) != 0 {
     return steps(at = body, context = context, from = from, to = to, place = 0)
   }
-  let began = Os.now_ns()
-  let is_near = sat(began - load(u64, address(shut))) < long_patience
+  let began = Os.timer()
+  let is_near = began.since(Timers.Reading(nanoseconds = load(u64, address(shut)))).is_shorter(long_patience)
   store(u32, address(near), if is_near then sat(load(u32, address(near)) + 1) else 0)
   let spent = &Spent(if is_short then address(short_ones) else address(long_ones))
   let _ = sits(place = 0)
@@ -193,11 +196,11 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   }
   let thread = Os.thread_id()
   work(place = 0, thread = thread)
-  let worked = Os.now_ns()
+  let worked = Os.timer()
   atomic_add(u32, address(r.open), 1)
   // A helper that comes in after this finds the loop shut. One that came in before has ended its last range as it goes.
   drain(address(inside), true)
-  store(u64, address(shut), note(&spent, began, worked))
+  store(u64, address(shut), note(&spent, began, worked).nanoseconds)
   let event = load(u64, address(first))
   let fault = if event != nothing and event & places != 0 then Faults.last(place = event & (places - 1)) else null
   atomic_exchange(u32, address(l.taken), 0)
@@ -262,7 +265,7 @@ export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
     for i in 0..count { one(at = target, host = host, own = own, i = i) }
     return
   }
-  let began = Os.now_ns()
+  let began = Os.timer()
   let spent = &Spent(if is_seal then address(seals) else address(ticks))
   c.target = target
   c.host = host
@@ -282,7 +285,7 @@ export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
   // on this processor would hold it up with all the others: 15 ticks of 20 us and one of 400 took eight slow cores of an
   // i7-1255U 848 us so, and 526 without. In return a helper on a slow core can take it there while this one is on a fast one.
   take_calls()
-  let worked = Os.now_ns()
+  let worked = Os.timer()
   atomic_add(u32, address(calls_open), 1)
   // As in [split]: a helper that comes in after this finds nothing to take.
   drain(address(calls_inside), false)
@@ -293,7 +296,7 @@ export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
 // Waits until the count of helpers in [word] is 0. With [hurries] it stops the ranges behind a step that ended the loop.
 positional fn drain(word: ptr, hurries: bool) {
   var turns: u32 = 0
-  var until: u64 = greatest(u64)
+  var until: Timers.Reading? = none
   while seen(word) != 0 unbounded {
     if hurries and load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
     sat(turns += 1)
@@ -339,16 +342,16 @@ fn work(place: u32 in 0..places, thread: u64) {
 }
 
 // Stops the ranges at the places from..to that are behind the step that ended the loop, once [until] has come, and returns
-// when to look again. The greatest number stands for a first look.
-fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: u64) -> u64 {
-  let now = Os.now_ns()
-  if until == greatest(u64) { return wrap(now + leave) }
-  if now < until { return until }
+// when to look again. There is no [until] at a first look.
+fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: Timers.Reading?) -> Timers.Reading {
+  let now = Os.timer()
+  let due = until else { return now.plus(leave) }
+  if now.is_before(due) { return due }
   for place in from..to {
     let call = Faults.behind(place = place)
     if call != null { Os.stop(call = call) }
   }
-  return wrap(now + leave)
+  return now.plus(leave)
 }
 
 // Keeps the least event.
@@ -393,7 +396,7 @@ fn help(given: ptr) -> u32 {
       Os.catch_up()
       work(place = place, thread = thread)
       // The caller stops the helpers once it has ended its own range, and a helper sees to it that it does.
-      var until: u64 = greatest(u64)
+      var until: Timers.Reading? = none
       while Faults.behind(place = 0) != null unbounded {
         until = hurry(from = 0, to = 1, until = until)
         rest()
@@ -417,10 +420,10 @@ fn sits(place: u32 in 0..places) -> bool {
 fn opened(word: ptr, last: u32, place: u32 in 0..places) -> u32 {
   let asleep = address(Round(address(round)).asleep)
   let looks = if not sits(place = place) and load(u32, address(near)) >= near_in_a_row then long_patience else patience
-  let until = wrap(Os.now_ns() + looks)
+  let until = Os.timer().plus(looks)
   atomic_add(u32, address(looking), 1)
   while load(u32, word) == last unbounded {
-    if Os.now_ns() < until {
+    if Os.timer().is_before(until) {
       for turn in 0..turns_each_look {
         if load(u32, word) != last { break }
         rest()

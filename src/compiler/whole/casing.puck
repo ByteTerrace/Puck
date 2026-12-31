@@ -18,7 +18,7 @@ import Expectations
 import Overwriting
 import Files
 import Hosting
-import JsonRooms
+import JsonSupplies
 import LineBooks
 import Lists
 import Making
@@ -176,7 +176,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
     let crew = Commands.deep_crew(&m)
     if order.tests {
-      let _ = Trapping.open(&host)
+      let _ = Trapping.open_trials(&host)
       run_ways(&m, &h, crew, host, order.tries, &to)
     } else {
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))
@@ -515,13 +515,13 @@ struct Told { code: [u8] path: [u8] problem: [u8] severity: [u8] trust: [u8] fix
 export positional fn say_line(m: &Shell.Shell, path: [u8], problem: [u8]) {
   let one = Told(
     code = "CASE",
-    path = JsonRooms.as_text(path, &m.room),
-    problem = JsonRooms.as_text(problem, &m.room),
+    path = JsonSupplies.as_text(path, &m.room),
+    problem = JsonSupplies.as_text(problem, &m.room),
     severity = "error",
     trust = "no edit",
     fix = [],
   )
-  Shell.say(JsonRooms.text_of(value = one, indent = 0, more = &m.room) else "")
+  Shell.say(JsonSupplies.text_of(value = one, indent = 0, more = &m.room) else "")
   Shell.say("\n")
 }
 

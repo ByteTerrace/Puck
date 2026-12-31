@@ -4,7 +4,7 @@
 module Talks
 import Arenas
 import Json
-import JsonRooms
+import JsonSupplies
 import JsonRpc
 import Lists
 import Readings
@@ -78,7 +78,7 @@ export positional fn write(t: &Talk, parts: [[u8]]) { for one in parts { t.more.
 /// [text] in quotes, as JSON has it, in memory of [spare].
 export positional fn quoted(text: [u8], spare: &Supplies.Supply) -> [u8] {
   let made = stack(Lists.List(u8))
-  JsonRooms.push_text(&made, JsonRooms.as_text(text, &spare), &spare)
+  JsonSupplies.push_text(&made, JsonSupplies.as_text(text, &spare), &spare)
   return made.used()
 }
 
@@ -109,7 +109,8 @@ export struct Trial {
 export positional fn begin(t: &Trial, order: Order) {
   let fresh = stack(Talk)
   t.talk = fresh
-  t.arena.over(&t.room)
+  // A trial that begins again keeps its arena and empties it.
+  if t.arena.is_open() { t.arena.reset(0) } else { t.arena.over(&t.room) }
   t.talk.more.open(&t.arena.source)
   t.talk.order = order
 }

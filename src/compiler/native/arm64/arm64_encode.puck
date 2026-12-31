@@ -408,12 +408,14 @@ positional fn shift_by(w: &ArmPlaces.Work, member: u8, size: u8, d: u32, n: u32,
   }
 }
 
-// The address that a load or a store names: a register and a number of bytes above it. The register may be `x16`.
+// The address that a load or a store names: a register and a number of bytes above it. The register may be `x17`, and
+// never `x16`: reading or writing a slot or a place that lies far takes `x16` for its address (`Arm64Moves`), so what
+// stayed in it across a load of a value or a store of a result would be lost.
 // [buffer] is the number and 1 of the buffer of the frame that it is made from, or 0.
 struct Reach { base: u32 disp: i64 buffer: u32 }
 
 positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> Reach {
-  var from: u32 = x16
+  var from: u32 = x17
   var past: i64 = disp
   var buffer: u32 = 0
   match base {
@@ -423,16 +425,17 @@ positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8
       from = fp
       past = (past + start + place.past)
     }
-    else { from = w.real(base, x16) }
+    else { from = w.real(base, x17) }
   }
   if index.is_immediate() {
     let nth: i64 = wrap(index.immediate())
     past = sat(past + sat(nth * i64(scale)))
   } else if index != .absent {
-    let which = w.read(index, x17)
+    // The base is there, so an index that lies far is read by its own register, the free one.
+    let which = w.read(index, x16)
     let shift = min(tzcnt(u32(max(scale, 1))), 3)
-    w.m.i(add_r, "fdnms", [1, x16, from, which, shift])
-    from = x16
+    w.m.i(add_r, "fdnms", [1, x17, from, which, shift])
+    from = x17
   }
   return Reach(base = from, disp = past, buffer = buffer)
 }
@@ -460,9 +463,9 @@ positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   if count > 1 or i.order != 0 {
     // The first definition may take the register that the address is in.
     w.m.named = named.buffer
-    w.m.add_number(x16, from, past)
+    w.m.add_number(x17, from, past)
     w.m.named = 0
-    from = x16
+    from = x17
     past = 0
   }
   let each = bytes / max(count, 1)
@@ -503,9 +506,9 @@ positional fn writes_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   if count == 0 { return }
   if i.order != 0 {
     w.m.named = named.buffer
-    w.m.add_number(x16, from, past)
+    w.m.add_number(x17, from, past)
     w.m.named = 0
-    from = x16
+    from = x17
     past = 0
   }
   let each = u32(i.bytes) / max(count, 1)
@@ -916,29 +919,30 @@ positional fn shift_pair(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // written one store each. More are a loop of one store, one step and one comparison, which is the shape in which the
 // check for secrets knows that all of them are zeros behind it (`Lastcheck`).
 positional fn zero_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  w.move(ArmPlaces.general(x16), w.spot(arg(&s, i, 0)))
+  // The address is in `x17`, as each that is held ([Reach]): the count may lie in a slot that is far.
+  w.move(ArmPlaces.general(x17), w.spot(arg(&s, i, 0)))
   let count = arg(&s, i, 1)
   if count.is_immediate() and count.immediate() <= 128 {
     for k in 0..16u32 {
       if u64(k) * 8 >= count.immediate() { break }
-      w.m.write(zr, x16, 8 * i64(k), 8)
+      w.m.write(zr, x17, 8 * i64(k), 8)
     }
     return
   }
-  w.move(ArmPlaces.general(x17), w.spot(count))
-  w.m.rrr(add_r, true, x17, x16, x17)
+  w.move(ArmPlaces.general(x15), w.spot(count))
+  w.m.rrr(add_r, true, x15, x17, x15)
   let again = w.m.n.new_label()
   let done = w.m.n.new_label()
   // A count that is a number is above 128 here, so the loop is never empty. A way around it would be one on which the
   // check sees no zeros.
   if not count.is_immediate() {
-    w.m.compare(true, x16, x17)
+    w.m.compare(true, x17, x15)
     w.m.jump_if(Arm64Moves.eq, done)
   }
   w.m.n.bind(again)
-  w.m.write(zr, x16, 0, 8)
-  w.m.add_number(x16, x16, 8)
-  w.m.compare(true, x16, x17)
+  w.m.write(zr, x17, 0, 8)
+  w.m.add_number(x17, x17, 8)
+  w.m.compare(true, x17, x15)
   w.m.jump_if(Arm64Moves.ne, again)
   w.m.n.bind(done)
 }
@@ -951,7 +955,7 @@ positional fn shared(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let d = def(&s, i, 0)
   let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
   w.m.named = named.buffer
-  w.m.add_number(x16, named.base, named.disp)
+  w.m.add_number(x17, named.base, named.disp)
   w.m.named = 0
   let value = w.read(arg(&s, i, 2), x13)
   let compares = i.member == 5
@@ -970,7 +974,7 @@ positional fn shared(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     let text = w.m.n.room.joined([name, " ", letter])
     if compares {
       w.m.rrr(orr_r, is_wide, x14, zr, value)
-      w.m.by_name(text, "mdn", [x14, third, x16])
+      w.m.by_name(text, "mdn", [x14, third, x17])
     } else {
       var given = value
       // `ldclr` clears the bits that it is given, so an `and` gives the others.
@@ -978,25 +982,25 @@ positional fn shared(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
         w.m.i(orn_r, "fdnm", [1, x15, zr, value])
         given = x15
       }
-      w.m.by_name(text, "mdn", [given, x14, x16])
+      w.m.by_name(text, "mdn", [given, x14, x17])
     }
   } else {
     let again = w.m.n.new_label()
     let out = w.m.n.new_label()
     w.m.n.bind(again)
-    w.m.by_name(if is_wide then "ldaxr Xd,[n]" else "ldaxr Wd,[n]", "dn", [x14, x16])
+    w.m.by_name(if is_wide then "ldaxr Xd,[n]" else "ldaxr Wd,[n]", "dn", [x14, x17])
     var stored = value
     if i.member >= 1 and i.member <= 4 {
       let op = if i.member == 1 then add_r else if i.member == 2 then and_r else if i.member == 3 then orr_r else eor_r
-      w.m.rrr(op, is_wide, x17, x14, value)
-      stored = x17
+      w.m.rrr(op, is_wide, x16, x14, value)
+      stored = x16
     } else if compares {
       // Where another value is there it writes nothing, and is a read that acquires and no more.
       w.m.compare(is_wide, x14, value)
       w.m.jump_if(Arm64Moves.ne, out)
       stored = third
     }
-    w.m.by_name(if is_wide then "stlxr Wm,Xd,[n]" else "stlxr Wm,Wd,[n]", "mdn", [x15, stored, x16])
+    w.m.by_name(if is_wide then "stlxr Wm,Xd,[n]" else "stlxr Wm,Wd,[n]", "mdn", [x15, stored, x17])
     w.m.jump_if_zero(x15, false, false, again)
     w.m.n.bind(out)
     w.m.by_name("dmb =ish", "", [])
@@ -1028,8 +1032,8 @@ positional fn counter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.by_name("isb -", "", [])
   w.m.by_name("mrs Xd,%i", "di", [x14, counter])
   w.m.by_name("isb -", "", [])
-  w.move(ArmPlaces.general(x16), w.spot(arg(&s, i, 0)))
-  w.m.write(x14, x16, 0, 8)
+  w.move(ArmPlaces.general(x17), w.spot(arg(&s, i, 0)))
+  w.m.write(x14, x17, 0, 8)
   w.close(def(&s, i, 0), x14)
 }
 

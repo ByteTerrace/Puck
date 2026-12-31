@@ -124,24 +124,33 @@ property(n: u32 in 0..=longest_tried) {
   for limit in 0..=longest_tried + 1 { c_string_length(text = text, limit = limit) == min(limit, n) }
 }
 
-/// Borrows a view at [p] ending before the first NUL or after 65,536 bytes, whichever comes first. Returns an empty
-/// view for `null`, as for an empty text. Nothing says whether the text was cut: who must have all of it asks
-/// [c_string_length] with a limit of their own, which gives the limit back for a text that is longer. The view shows
-/// the memory at [p] and lives no longer than that.
-export fn borrow_c_string(p: ptr) -> [u8] {
-  if p == null { return "" }
-  return view_from_pointer([u8], p, c_string_length(text = p, limit = longest_c_string))
+/// Borrows a view of the text at [p] up to its first NUL, which is no part of it. Returns `none` for `null`, and for a
+/// text of more than 65,536 bytes, so that no view holds a part of a text. An empty text is an empty view. It reads
+/// byte by byte as far as the NUL, and 65,537 bytes at most, and nothing waits. The view shows the memory at [p] and
+/// lives no longer than that. For a longer text, ask [c_string_length] with a limit of your own.
+export fn borrow_c_string(p: ptr) -> [u8]? {
+  if p == null { return none }
+  // One byte more than is taken, as the NUL of the longest text stands behind it.
+  let n = c_string_length(text = p, limit = longest_c_string + 1)
+  if n > longest_c_string { return none }
+  return view_from_pointer([u8], p, n)
 }
 
 example {
-  borrow_c_string(p = "store") == "store"
-  length(borrow_c_string(p = null)) == 0 and length(borrow_c_string(p = "")) == 0
+  (borrow_c_string(p = "store") else "") == "store"
+  let empty = borrow_c_string(p = "") else { fault("an empty text is a text") }
+  length(empty) == 0
+  let _ = borrow_c_string(p = null) else { return }
+  fault("`null` is no text")
 }
 
-// A text that is longer than a borrowed view comes cut, and the same length says nothing of it.
+// The longest text comes whole, and one byte more is refused, not cut.
 example {
   let long = stack(longest_c_string + 2)
-  fill(to = long, value = 'a', count = longest_c_string + 1)
-  length(borrow_c_string(p = long)) == longest_c_string
-  c_string_length(text = long, limit = longest_c_string + 2) == longest_c_string + 1
+  fill(to = long, value = 'a', count = longest_c_string)
+  let whole = borrow_c_string(p = long) else { fault("the longest text is refused") }
+  length(whole) == longest_c_string
+  store(u8, long + longest_c_string, 'a')
+  let _ = borrow_c_string(p = long) else { return }
+  fault("a text that is too long came cut")
 }

@@ -9,7 +9,7 @@ import CommandLine
 import Consoles
 import Consoling
 import Json
-import JsonRooms
+import JsonSupplies
 import Letters
 import Lists
 import Mcp
@@ -194,12 +194,12 @@ export positional fn find(t: &Table, id: [u8; Consoles.id_bytes]) -> u32 in 0..m
   return first(for k in 0..most_commands where t.all[k].is_there and t.all[k].id == id { k })
 }
 
-/// Ends [c] at once. Returns nothing, or why it goes on.
+/// Ends [c] at once, also one that the system is only starting. Returns nothing, or why it goes on.
 export positional fn end(c: &Command) -> [u8] {
   if is_over(&c) { return "" }
   if c.stays { return "this command is not cut off, as it may be writing files, all or none: it ends by itself" }
   c.is_cut = true
-  Os.end_process(process = atomic_add(u32, address(c.process), 0))
+  Os.end_started(started = address(c.process))
   return ""
 }
 
@@ -262,6 +262,7 @@ struct Lack { status: Consoles.Status why: [u8] }
 // Why a command that is over has nothing to tell, or `none` if it has. On Linux one that was cut off ends by a signal,
 // and has the same [code] as any other that did.
 positional fn lacking(is_cut: bool, code: u32?) -> Lack? {
+  if is_cut and code == none { return Lack(status = .refused, why = "it was cut off before it started") }
   if is_cut { return Lack(status = .unknown, why = "it was cut off, and what it had done by then stays") }
   if code == none { return Lack(status = .refused, why = "the system did not start `puckc`") }
   return none
@@ -271,6 +272,7 @@ example {
   let by_signal: u32? = greatest(u32)
   (lacking(true, by_signal) else Lack(status = .pending, why = "")).status == .unknown
   (lacking(true, 1) else Lack(status = .pending, why = "")).status == .unknown
+  (lacking(true, none) else Lack(status = .pending, why = "")).status == .refused
   (lacking(false, none) else Lack(status = .pending, why = "")).status == .refused
   // One that the system ended, as for its memory, was started.
   lacking(false, by_signal) == none and lacking(false, 0) == none
@@ -293,7 +295,7 @@ export positional fn told(c: &Command, m: &Shell.Shell) -> Told {
   came.code = c.code
   let all = m.read(c.log_path) else ""
   let said = if c.tool == .check then put_diagnostics(&m, &came, all) else all
-  came.said = JsonRooms.as_text(front_of(said), &m.room)
+  came.said = JsonSupplies.as_text(front_of(said), &m.room)
   if length(said) > most_said or came.untold != none { came.log = c.log_path }
   // A check that finds a mistake did what it was asked for.
   let is_answer = c.code == 0 or (c.tool == .check and c.code == 1)
@@ -301,7 +303,7 @@ export positional fn told(c: &Command, m: &Shell.Shell) -> Told {
 }
 
 positional fn json(m: &Shell.Shell, of: Came) -> [u8] {
-  return JsonRooms.text_of(value = of, indent = 0, more = &m.room) else "{}"
+  return JsonSupplies.text_of(value = of, indent = 0, more = &m.room) else "{}"
 }
 
 // The lines of [text] that an answer has.
@@ -333,7 +335,7 @@ positional fn put_diagnostics(m: &Shell.Shell, came: &Came, text: [u8]) -> [u8] 
   }
   m.room.push(&found, ']')
   if untold != 0 { came.untold = untold }
-  came.diagnostics = JsonRooms.some(Json.look(found.used()), &m.room)
+  came.diagnostics = JsonSupplies.some(Json.look(found.used()), &m.room)
   return others.used()
 }
 

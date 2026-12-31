@@ -18,8 +18,9 @@ import EntraTenants
 import Http
 import HttpMessages
 import HttpRequests
+import Instants
 import Jobs
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Lists
 import Secrets
@@ -40,7 +41,7 @@ const longest_name: u32 = 127
 export struct Properties {
   name: [u8] = ""
   content_type: [u8] = ""
-  updated: u64 = 0           /// The second since 1970 of the last change.
+  updated: Instants.Instant? = none  /// When it was last changed, if the vault says so.
   is_enabled: bool = true    /// Whether its value can be read.
 }
 
@@ -52,6 +53,18 @@ export struct Page {
 
 // What a vault takes for a secret.
 struct Written { value: [u8] content_type: [u8] = "" as "contentType" }
+
+// The moment that [seconds] since 1970 stand for, or `none` without them or for one behind the year 9999.
+positional fn moment(seconds: u64?) -> Instants.Instant? {
+  let since = seconds else { return none }
+  if since > Instants.last_unix { return none }
+  return Instants.from_unix(i64(since))
+}
+
+example {
+  moment(none) == none and moment(0) == Instants.from_unix(0) and moment(greatest(u64)) == none
+  moment(1700000000) == Instants.from_unix(1700000000)
+}
 
 positional fn is_name(name: [u8]) -> bool {
   return name != ""
@@ -126,7 +139,7 @@ positional fn tenant_in(j: &Jobs.Job, response: &HttpRequests.Response, domain: 
 positional fn failed(j: &Jobs.Job, response: &HttpRequests.Response, what: [u8], has_text: bool) -> bool {
   let d = stack(JsonTrees.Tree)
   let _ = d.read_from(response.body, &j.room)
-  let error = d.member(0, "error")
+  let error: u32? = d.member(0, "error")
   let inner = d.text(d.member(d.member(error, "innererror"), "code"))
   let code = if inner != "" then inner else d.text(d.member(error, "code"))
   return HttpRequests.fail_with_status(
@@ -259,7 +272,7 @@ export positional fn put(
   if not is_name(name) { return refuse_name(&j, name) }
   // A vault takes one, but [get] could not tell it from none.
   if not Secrets.is_there(value) { return j.fail(.wrong, ["writing a secret: the value is empty"]) }
-  let body: [u8] = JsonRooms.text_of(
+  let body: [u8] = JsonSupplies.text_of(
     value = Written(value = Secrets.disclosed(value), content_type = content_type),
     indent = 0,
     more = &j.room,
@@ -316,22 +329,22 @@ export positional fn list(j: &Jobs.Job, vault: [u8], who: &Credentials.Credentia
   let d = stack(JsonTrees.Tree)
   let first = j.room.joined(["?maxresults=", page_size, "&"])
   if not call(&j, vault, &who, "listing the secrets", "GET", first, page.marker, "", &d) { return false }
-  let all = d.member(0, "value")
+  let all: u32? = d.member(0, "value")
   if d.kind(all) != .list { return j.fail(.failed, ["listing the secrets: the answer is no list"]) }
   let secrets = stack(Lists.List(Properties))
-  var at = d.first_of(all)
-  while at != JsonTrees.nowhere bound greatest(u32) {
+  var at: u32? = d.first_of(all)
+  while at != none bound greatest(u32) {
     // `https://<vault>/secrets/<name>`
     let id = stack(Urls.Url)
     let name = if Urls.read(text = d.text(d.member(at, "id")), to = &id) then Texts.nth_part(id.path, '/', 2) else ""
     if not is_name(name) { return j.fail(.failed, ["listing the secrets: one of them has no name"]) }
-    let own = d.member(at, "attributes")
+    let own: u32? = d.member(at, "attributes")
     j.room.push(
       &secrets,
       Properties(
         name = name,
         content_type = d.text(d.member(at, "contentType")),
-        updated = d.amount(d.member(own, "updated")) else 0,
+        updated = moment(d.amount(d.member(own, "updated"))),
         is_enabled = d.truth(d.member(own, "enabled")) else true,
       ),
     )

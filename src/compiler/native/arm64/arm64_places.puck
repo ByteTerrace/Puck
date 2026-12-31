@@ -2,8 +2,9 @@
 /// places: one at a time, and many at once.
 ///
 /// The encoder's registers hold nothing from one instruction of [Lir] to the next (`Chips`): `x8` breaks a circle of
-/// moves, `x13` to `x15` take operands that lie elsewhere, `x16` and `x17` take an address or a number on the way, and
-/// `v29` to `v31` serve vectors. A move changes no flag.
+/// moves, `x13` to `x15` take operands that lie elsewhere, `x16` takes the address of a place that lies far, so a move
+/// may change it, `x17` takes an address or a number on the way, and `v29` to `v31` serve vectors. A move changes no
+/// flag.
 module ArmPlaces
 import Allot
 import Arm64Assembler

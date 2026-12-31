@@ -665,10 +665,33 @@ export positional fn remove_files(m: &Shell, files: [Path]) -> bool {
 /// Takes the folder at [path] away with all that lies in it. It goes by the rules of [list_to_remove], and where those
 /// hold it back it leaves all as it was. A file that somebody has open stays, and the rest goes. Returns `false` once
 /// it said why the folder is still there, with the first thing in it that stays.
+///
+/// A program can leave paths there that are longer than a command takes. A folder with such a path in it first moves
+/// right into [path], and it stays there where something holds this back.
 export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
+  if not m.is_own(path) { return false }
   let folders = stack(Lists.List(Path))
   let files = stack(Lists.List(Path))
-  if not m.is_own(path) or not m.walk(path, &folders, &files) { return false }
+  let roots = stack(Lists.List(Path))
+  m.room.push(&roots, Path(text = path))
+  var next: u32 = 0
+  while next < roots.count bound greatest(u32) {
+    let root = roots.used()[next] else { break }
+    next += 1
+    let deep = stack(Lists.List(Path))
+    if not m.walk(root.text, &folders, &files, &deep) { return false }
+    for one in deep.used() {
+      // A root lies as high as it can.
+      if one.text == root.text { return m.is_too_deep(one.text) }
+      let to = m.free_name(path, roots.count)
+      if not m.moved(ended(one.text, stack([u8; 1024])), ended(to, stack([u8; 1024])), false, patience) {
+        warn(m.room.joined(["cannot move the folder `", one.text, "` to `", to, "`: ", m.why(), "\n"]))
+        return false
+      }
+      m.room.push(&roots, Path(text = to))
+    }
+  }
+  if m.lacks() { return false }
   var is_gone = true
   for one in files.used() {
     // Only the first that stays is waited for and named: a folder can have thousands.
@@ -686,6 +709,31 @@ export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
   return is_gone
 }
 
+// A short path right in [folder] at which nothing lies: the first from the number [from] on.
+positional fn free_name(m: &Shell, folder: [u8], from: u32) -> [u8] {
+  var number: u64 = from
+  while true unbounded {
+    let to = m.room.joined([folder, "/~", m.room.decimal(number)])
+    if m.lacks() or (Os.version(path = ended(to, stack([u8; 1024]))) == none and Os.absent()) { return to }
+    sat(number += 1)
+  }
+  return ""
+}
+
+// Says that something in [folder] has a path that is too long, and returns `false`.
+positional fn is_too_deep(m: &Shell, folder: [u8]) -> bool {
+  m.refused = Os.too_long
+  m.say_listed("cannot reach all in the folder `", folder, m.room.joined(["`: ", m.why()]))
+  return false
+}
+
+// Whether a command can open [path] and, if it is a folder, list it. Windows counts from the root on, and puts two
+// units behind the path of what it lists.
+positional fn is_in_reach(m: &Shell, path: [u8]) -> bool {
+  let is_short = length(m.here) + length(path) + 3 <= Os.longest_path
+  return length(path) <= longest and (is_short or length(m.whole(path)) + 2 <= Os.longest_path)
+}
+
 /// Takes the folder at [path] away if it is empty.
 export positional fn remove_folder(path: [u8]) { let _ = Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
 
@@ -698,7 +746,9 @@ fn put_name(given: ptr, name: ptr) {
   let to = &view_from_pointer(&[Lists.List(Path)], n.to, 1)[0]
   let folder = view_from_pointer([Path], n.folder, 1)[0].text
   let front = if folder == "" then "" else m.room.joined([folder, "/"])
-  m.room.push(&to, Path(text = m.room.joined([front, Bytes.borrow_c_string(p = name)])))
+  // No system has a name that long, and a list without the entry would say that it is not there.
+  let entry = Bytes.borrow_c_string(p = name) else { fault("the name of an entry of a folder has no end") }
+  m.room.push(&to, Path(text = m.room.joined([front, entry])))
 }
 
 // What a folder is asked for.
@@ -757,17 +807,32 @@ export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.Lis
 }
 
 // Puts [folder] and all folders under it behind [folders], each before what lies in it, and their files behind [files]. It
-// goes into no link. Returns `false` once it said which folders it cannot read, with all that it could.
-positional fn walk(m: &Shell, folder: [u8], folders: &Lists.List(Path), files: &Lists.List(Path)) -> bool {
+// goes into no link. Returns `false` once it said which folders it cannot read, with all that it could. A folder in which
+// a path is too long comes behind [deep], and nothing that lies in it behind the others.
+positional fn walk(
+  m: &Shell,
+  folder: [u8],
+  folders: &Lists.List(Path),
+  files: &Lists.List(Path),
+  deep: &Lists.List(Path),
+) -> bool {
   var next = folders.count
   var is_whole = true
   m.room.push(&folders, Path(text = folder))
   while next < folders.count bound greatest(u32) {
     let one = folders.used()[next] else { break }
     next += 1
+    let above = folders.count
+    let before = files.count
     let has_folders = m.list(one.text, true, &folders)
     let has_files = m.list(one.text, false, &files)
     is_whole = is_whole and has_folders and has_files
+    let is_reached = all(for new in (folders.used()[above..] else []) { m.is_in_reach(new.text) })
+        and all(for new in (files.used()[before..] else []) { m.is_in_reach(new.text) })
+    if is_reached { continue }
+    m.room.push(&deep, one)
+    folders.truncate(above)
+    files.truncate(before)
   }
   return is_whole and not m.lacks()
 }
@@ -778,7 +843,9 @@ positional fn walk(m: &Shell, folder: [u8], folders: &Lists.List(Path), files: &
 export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) -> bool {
   let from = to.count
   let files = stack(Lists.List(Path))
-  let is_whole = m.walk(folder, stack(Lists.List(Path)), &files)
+  let deep = stack(Lists.List(Path))
+  var is_whole = m.walk(folder, stack(Lists.List(Path)), &files, &deep)
+  for one in deep.used() { is_whole = m.is_too_deep(one.text) }
   for one in files.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
   let found = &to.used()[from..to.count] else { return is_whole }
   sort_paths(&m, &found)

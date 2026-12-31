@@ -31,7 +31,7 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
 together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds` and `worlds-fall`. [Systems](systems.puck) says what each is made of. Every Puck
+`net-page`, `tools`, `trials`, `worlds`, `worlds-fall` and `doom`. [Systems](systems.puck) says what each is made of. Every Puck
 file under `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a
 new module name that another file of the program has in another program. The check of a program runs the tests of its
 files on the machine of the check, also of those for another system: they cannot call a system.
@@ -640,6 +640,11 @@ Puck files that Git has under `src`, `tools` and `tests` to those programs. A fi
 and is named, unless [the list](landings.puck) of those that no check takes on the machine of a landing has it with why.
 The list is empty.
 
+`web-check` is the group that runs the compiler inside a page: it makes a page, and under node
+[`checks.mjs`](../../tests/pagevisits/checks.mjs) has the compiler of the page build and check each world, whose answers
+are held against those of `check` here. A world that the page cannot build or answers otherwise is wrong. The page runs
+the tests as WebAssembly, so it has to finish all that machine code finishes here.
+
 The groups are [a table](landings.puck): the name of each, what it waits for and on how many cores it runs, what it
 runs, what it keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone.
 The seed that was made does the rest, each group in a process of its own: side by side, each once its cores are free,
@@ -671,9 +676,11 @@ A group that runs a `check` passes it where that ends with 0 and reports either 
 run both in the interpreter and as machine code, which names each by its file, function, kind and why, and also for
 those that ran both ways for some of their inputs only, and keeps both. A block that did not run both ways and that the
 landing before did not have among those, or one more of a name, makes the group `BAD`; a landing before that kept no
-list is `unheld`. One that ran both ways for all its inputs before and does for some now is noted by name and
-is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
-that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
+list is `unheld`. A program that the landing before did not check has nothing to be held against: `programs` names it
+as `unheld` and keeps its blocks, so that the next landing holds them. In the same way `worlds-1` names a world that
+the landing before did not run, whose state has no text there. One that ran both ways for all its inputs before and
+does for some now is noted by name and is no fault, since how many inputs the interpreter finishes moves with every
+change of code. `explain` holds the cases that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is
@@ -755,6 +762,9 @@ file that one of them wrote.
 system behind `--platform`. A path on the command line that has a module of that name goes before them. It adds `Stops`
 too, by which [every linked program for x86-64 says why it stops](../../spec/executables.md#4-a-program-that-stops-itself),
 and refuses a program with another module of that name.
+
+`puckc link --platform uefi [--arch x86-64|arm64]` makes an application for the firmware of a machine with no
+system ([spec/uefi.md](../../spec/uefi.md)).
 
 Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
 twice, and what a pass reads six times more, once for each pass that reads it.

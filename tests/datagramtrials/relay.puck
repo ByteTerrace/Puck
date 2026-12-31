@@ -4,6 +4,7 @@
 raw module RelayTrial takes Arenas, Bytes, Console, Cpu, DatagramServing, Disk, Environment, Faults, Gates, HttpConnections, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import DatagramServing
+import Durations
 import HttpConnections
 import Lists
 import Os
@@ -16,10 +17,10 @@ const relay_port: u32 = 18746
 const peer_port: u32 = 18747
 const localhost: u32 = 0x7F000001
 
-// How often a datagram goes, and how long (ns) more than half of them may take. A wait of 2 ms that a datagram does not
+// How often a datagram goes, and how long more than half of them may take. A wait of 2 ms that a datagram does not
 // end lasts 2 ms on Linux and up to 15 on Windows, so half of what comes would lie for longer than this.
 const rounds: u32 = 101
-const soon: u64 = 500000
+const soon: Durations.Duration = Durations.microseconds(500)
 
 entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
 
@@ -102,12 +103,12 @@ positional fn carried(room: &Supplies.Supply, port: u32 in 0..=65535, peer: u64)
   for i in 0..rounds {
     // By then the relay waits.
     Os.sleep_ms(milliseconds = 3)
-    let began = Os.now_ns()
+    let began = Os.timer()
     Os.send_datagram(s = peer, to = address(there), bytes = stack([u8(i)]))
     // The front of a frame with 7 bytes, the address and the port of the peer, and what it sent.
     let frame = stack([u8; 9])
     if not take(&c, &frame) or frame[0] != 0x82 or frame[1] != 7 or frame[8] != i { return none }
-    if sat(Os.now_ns() - began) < soon { sat(quick += 1) }
+    if Os.timer().since(began).is_shorter(soon) { sat(quick += 1) }
     // The same back, with a mask that changes nothing.
     let reply = stack([u8; 13])
     reply[0] = 0x82

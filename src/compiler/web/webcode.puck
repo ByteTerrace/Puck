@@ -285,7 +285,8 @@ positional fn open_loop(w: &WebDesk.Work, step: Pir.Step, k: u32) {
   w.long(0)
   w.op(.i64_lt_s)
   w.begin(.branch)
-  w.op(.unreachable)
+  get_constant(&w, w.plan.turns_at)
+  w.help("refill")
   w.op(.end)
 }
 

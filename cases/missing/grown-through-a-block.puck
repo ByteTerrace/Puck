@@ -1,0 +1,57 @@
+// Missing: a function runs a block and returns without growing a list, or grows it. What lies in the list behind the
+// call is its new block or the one that it kept, and not one that growing moved it from; the check refuses the read
+// all the same. The other side is `cases/refused/E019-grown-through-a-block.puck`.
+module GrownThroughABlock
+import Arenas
+import Buffers
+import Growable
+import Lists
+import Memory
+
+fn add_if(list: &Lists.List(u32), item: u32, wanted: fn(item: u32) -> bool, from: &Memory.Source) -> bool {
+  if not wanted(item = item) { return false }
+  return Growable.push(to = &list, item = item, from = &from)
+}
+
+fn every_other(a: &Arenas.Arena) -> u32 {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
+  let list = stack(Lists.List(u32))
+  let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
+  var sum: u32 = 0
+  for k in 0..40u32 {
+    let _ = add_if(list = &list, item = k, wanted = (item) { item % 2 == 0 }, from = &buffer.source)  // says E019
+    sum = wrap(sum + (list.used()[0] else 0))  // says E019, E019
+  }
+  return wrap(sum * 100 + list.count)
+}
+
+// The block reads the list, which grows behind it.
+fn read_by_the_block(a: &Arenas.Arena) -> u32 {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
+  let list = stack(Lists.List(u32))
+  let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
+  var sum: u32 = 0
+  for k in 0..40u32 {
+    let _ = add_if(  // says E019
+      list = &list,
+      item = k,
+      wanted = (item) {
+        sum = wrap(sum + (list.used()[0] else 0))  // says E019, E019
+        item % 2 == 0
+      },
+      from = &buffer.source,
+    )
+  }
+  return wrap(sum * 100 + list.count)
+}
+
+example {
+  let memory = stack([u8; 1024])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  every_other(a = &a) == 4021
+  a.reset(0)
+  read_by_the_block(a = &a) == 4021
+}

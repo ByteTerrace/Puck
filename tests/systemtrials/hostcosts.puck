@@ -8,6 +8,7 @@
 /// program here works until the system has counted it the time, not until a time has passed.
 raw module HostCosts
 import Console
+import Durations
 import Environment
 import FileSystem
 import Lists
@@ -16,9 +17,11 @@ import Program
 import Promises
 import SystemErrors
 import Texts
+import Timers
+import TimesOfDay
 
 const mib: u64 = 1 << 20
-const ms: u64 = 1000000
+const ms: u64 = Durations.milliseconds(1).nanoseconds      // As `Os.Cost` counts.
 const page: u64 = 4096
 
 // What the program that does the work holds and the processor time that it uses, and the same of the one that starts
@@ -41,7 +44,7 @@ const charge_step_ms: u64 = 16
 // `CLOCK_THREAD_CPUTIME_ID` of Linux, and what a `FILETIME` counts in.
 const clock_thread_cputime: i32 = 3
 const filetime_ns: u64 = 100
-const second_ns: u64 = 1000000000
+const second_ns: u64 = TimesOfDay.nanoseconds_of_second
 
 // The calls that tell a thread its processor time, of Windows and of Linux.
 foreign win64 {
@@ -83,6 +86,7 @@ fn command(start: ptr) -> u32 {
   try_work(&r)
   try_children(&r)
   try_ended(&r)
+  try_early(&r)
   try_left(&r)
   try_absent(&r)
   Console.write_number(r.good)
@@ -176,19 +180,19 @@ fn print(cost: &Os.Cost) {
 
 // Whether [cost] has at least [least_ms] of processor time, no more than all the processors could have given since
 // [from] and in the step that was running then, and a peak of at least [held] MiB and at most [spare_mib] more.
-fn is_within(cost: &Os.Cost, from: u64, least_ms: u64, held: u64) -> bool {
+fn is_within(cost: &Os.Cost, from: Timers.Reading, least_ms: u64, held: u64) -> bool {
   print(cost = &cost)
   let cpu = cost.cpu_ns else { return false }
   let peak = cost.peak_bytes else { return false }
   return cpu >= sat(least_ms * ms)
-      and cpu <= sat(sat(sat(Os.now_ns() - from) + charge_step_ms * ms) * u64(Os.threads()))
+      and cpu <= sat(sat(Os.timer().since(from).nanoseconds + charge_step_ms * ms) * u64(Os.threads()))
       and peak >= sat(held * mib)
       and peak <= sat(sat(held + spare_mib) * mib)
 }
 
 positional fn try_work(r: &Promises.Run) {
   let cost = stack(Os.Cost)
-  let from = Os.now_ns()
+  let from = Os.timer()
   let arguments = r.program.room.joined(["--work\0", "200\0", "400\0"])
   let code: u32? = Os.run_program_costed(
     path = address(own(&r)),
@@ -204,7 +208,7 @@ positional fn try_work(r: &Promises.Run) {
 
 positional fn try_children(r: &Promises.Run) {
   let cost = stack(Os.Cost)
-  let from = Os.now_ns()
+  let from = Os.timer()
   let code: u32? = Os.run_program_costed(
     path = address(own(&r)),
     arguments = "--parent\0",
@@ -240,7 +244,7 @@ positional fn try_ended(r: &Promises.Run) {
   c.path = address(own(&r))
   let file = Promises.at(&r, "ready")
   c.arguments = r.program.room.joined(["--forever\0", file, "\0"])
-  let from = Os.now_ns()
+  let from = Os.timer()
   if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) {
     Promises.hold(&r, "a thread starts", false)
     return
@@ -255,6 +259,59 @@ positional fn try_ended(r: &Promises.Run) {
   let is_right = is_within(cost = &c.cost, from = from, least_ms = ended_ms, held = much_mib)
   Promises.hold(&r, "it is costed all the same", is_right)
 }
+
+// Waits up to [milliseconds] for the end of the thread of [c]. Returns whether it came.
+positional fn has_ended(c: &Child, milliseconds: u32) -> bool {
+  // By the clock: Windows can sleep many times the millisecond that it is asked for, and a program that nobody ended
+  // would end by itself meanwhile.
+  let from = Os.timer()
+  let most = Durations.milliseconds(milliseconds)
+  while atomic_add(u32, address(c.done), 0) == 0 and Os.timer().since(from).is_shorter(most) unbounded {
+    Os.sleep_ms(milliseconds = 1)
+  }
+  return atomic_add(u32, address(c.done), 0) != 0
+}
+
+// Programs that are ended sooner and later after they were asked for: before there is a process, while it is made, and
+// once it runs. Each would work far longer than anybody waits here.
+positional fn try_early(r: &Promises.Run) {
+  let before = stack(Child)
+  before.path = address(own(&r))
+  before.arguments = r.program.room.joined(["--work\0", "1\0", "20000\0"])
+  Os.end_started(started = address(before.process))
+  let _ = follow(given = address(before))
+  let has_none = before.code == none and before.cost.cpu_ns == none
+  Promises.hold(&r, "one that is ended before it is asked for does not start", has_none)
+  var ended: u32 = 0
+  var unborn: u32 = 0
+  for round in 0..early_rounds {
+    let c = stack(Child)
+    c.path = before.path
+    c.arguments = before.arguments
+    if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) { break }
+    let from = Os.timer()
+    while Os.timer().since(from).nanoseconds < u64(round) * early_step_ns unbounded { }
+    if atomic_add(u32, address(c.process), 0) == 0 { sat(unborn += 1) }
+    Os.end_started(started = address(c.process))
+    let has_come = has_ended(&c, 5000)
+    // Its thread writes into this `Child`, so nothing goes on before that is over.
+    while not has_ended(&c, 1) unbounded { Os.end_started(started = address(c.process)) }
+    // One that did not end is enough, and each more would take as long.
+    if not has_come { break }
+    sat(ended += 1)
+  }
+  Console.write("     had no process yet: ")
+  Console.write_number(unborn)
+  Console.write(", ended: ")
+  Console.write_number(ended)
+  Console.write("\n")
+  Promises.hold(&r, "some are ended before they have a process", unborn > 0)
+  Promises.hold(&r, "each program ends, whenever it is ended", ended == early_rounds)
+}
+
+// How many programs [try_early] ends, each this much later after its start than the one before.
+const early_rounds: u32 = 60
+const early_step_ns: u64 = 20000
 
 // Starts a program that outlives this one, and ends.
 positional fn leave(r: &Promises.Run, file: [u8]) -> u32 {

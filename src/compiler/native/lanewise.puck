@@ -48,7 +48,8 @@
 /// With AVX-512 the turns that the whole blocks leave are one more block under a mask of the lanes that still have a
 /// turn, so they need no loop of their own, and a lane that the mask leaves out neither reads nor writes. Without it
 /// the loop as it was does the turns that are left, and only loops that carry their counter are taken. No block without
-/// a mask is made for a loop that never has as many turns as a block takes ([Edited.most_turns]).
+/// a mask is made for a loop that never has as many turns as a block takes ([Edited.most_turns]). Where no turn is
+/// left, neither the block under a mask nor the loop as it was runs.
 ///
 /// Where one address is stored through and another one is read, a comparison in front asks whether their bytes are
 /// apart, and the loop as it was runs if they are not.
@@ -2089,6 +2090,66 @@ positional fn block(
   }
 }
 
+// Puts the block of the turns that the whole blocks leave at the end of [region]: a lane that its mask leaves out
+// neither reads nor writes. [enters] is what the whole blocks reached, the turns done first and then each sum, and the
+// sums of [outs] become what they are behind this block.
+//
+// No mask is empty when it is used. A load or store that leaves out every lane reads and writes nothing, but where its
+// address lies in a page that nothing has touched yet it can take some 55 ns (Zen 4), and a view that ends where a
+// page does has that address behind its last turn. So the block stands in a branch, which costs a test and a jump that
+// is predicted where turns are left. Where the number of turns is known, there is no branch.
+positional fn last_block(
+  c: &Edited.Code,
+  p: &Plan,
+  turns: u32,
+  start: u32,
+  enters: [u32],
+  outs: &Lists.List(u32),
+  region: u32,
+) {
+  let long = Pir.single(kind = .u64)
+  // The whole blocks do as many turns as the lanes, a power of two, go into all of them.
+  let below = number(&c, &p, long, u128(p.lanes) - 1, nowhere)
+  let left = two(&c, &p, .bits_and, turns, below, long, region)
+  let zero = number(&c, &p, long, 0, nowhere)
+  let is_left = two(&c, &p, .unequal, left, zero, Pir.single(kind = .bool), region)
+  let known: u128? = number_of(&c, is_left)
+  if known != none and (known else 0) == 0 {
+    for k in 0..p.sums.count { let _ = outs.set(index = k + 1, item = enters[k + 1] else nowhere) }
+    return
+  }
+  var home = region
+  var none_left = nowhere
+  let behind = stack(Lists.List(u32))
+  if known == none {
+    for k in 0..p.sums.count { c.room.push(&behind, fresh(&c, c.type(enters[k + 1] else nowhere))) }
+    let asks = c.append(Pir.Step(op = .branch, mark = c.step(p.loop_).mark), [is_left], behind.used(), region)
+    home = c.region(asks)
+    none_left = c.region(asks)
+    if let made = &c.steps.used()[asks] {
+      made.region = home
+      made.other = none_left
+    }
+  }
+  let done_so_far = enters[0] else nowhere
+  let count = as_type(&c, &p, left, Pir.single(kind = .u32), home)
+  let type = Pir.vector(kind = .bool, lanes = u8(p.lanes))
+  let mask = put(&c, &p, Pir.Step(op = .lanes_first), [count], type, home)
+  let first = two(&c, &p, .add, start, done_so_far, long, home)
+  block(&c, &p, p.body, nowhere, first, nowhere, mask, enters[1..] else c.no_values(), home)
+  let made = stack(Lists.List(u32))
+  for k in 0..p.sums.count {
+    let sum = p.sums.get(k) else Sum()
+    c.room.push(&made, lanes_for(&c, &p, c.result(sum.step)))
+  }
+  if known == none {
+    does(&c, &p, Pir.Step(op = .yield), made.used(), home)
+    does(&c, &p, Pir.Step(op = .yield), enters[1..] else c.no_values(), none_left)
+  }
+  let gives = if known == none then behind.used() else made.used()
+  for k in 0..p.sums.count { let _ = outs.set(index = k + 1, item = gives[k] else nowhere) }
+}
+
 // Puts the blocks in front of the loop, and the loop behind them for what they leave.
 positional fn widen(c: &Edited.Code, p: &Plan) {
   let at = p.loop_
@@ -2279,18 +2340,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   if masked {
     does(&c, &p, Pir.Step(op = .yield), outs.used(), home)
     does(&c, &p, Pir.Step(op = .yield), begins.used(), short)
-    // The block of the turns that are left, which may be none: a lane that the mask leaves out neither reads nor writes.
-    let done_so_far = enters.get(0) else nowhere
-    let left = two(&c, &p, .subtract, turns, done_so_far, long, yes)
-    let count = as_type(&c, &p, left, Pir.single(kind = .u32), yes)
-    let type = Pir.vector(kind = .bool, lanes = u8(p.lanes))
-    let mask = put(&c, &p, Pir.Step(op = .lanes_first), [count], type, yes)
-    let last = two(&c, &p, .add, start, done_so_far, long, yes)
-    block(&c, &p, p.body, nowhere, last, nowhere, mask, enters.used()[1..] else c.no_values(), yes)
-    for k in 0..p.sums.count {
-      let sum = p.sums.get(k) else Sum()
-      let _ = outs.set(index = k + 1, item = lanes_for(&c, &p, c.result(sum.step)))
-    }
+    last_block(&c, &p, turns, start, enters.used(), &outs, yes)
   }
 
   // Behind the blocks: the counter, and each sum with its lanes put together.

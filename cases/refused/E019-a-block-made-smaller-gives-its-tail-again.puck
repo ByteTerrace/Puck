@@ -1,0 +1,16 @@
+/// A block that got smaller gives its tail out again.
+module D1Shrunk
+import Arenas
+struct Row { n: u32 in 0..=3 }
+fn door() -> bool {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 64]))
+  let words = alloc([u32; 8], &kept.source) else { return false }
+  let few = resize([u32; 1], &kept.source, words) else { return false }
+  let rows = alloc([Row; 2], &kept.source) else { return false }
+  // says E019 no edit "released by `resize([u32; 1], &kept.source, words)`"
+  words[4] = 100
+  let n = rows[0].n
+  return n > 3
+}
+example { door() }

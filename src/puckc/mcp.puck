@@ -10,7 +10,7 @@ import Arenas
 import CommandLine
 import CommandLines
 import Json
-import JsonRooms
+import JsonSupplies
 import JsonRpc
 import Lists
 import Supplies
@@ -109,17 +109,17 @@ positional fn supported(r: &Supplies.Supply, asked: [u8]) -> [u8] {
   r.push_all(&to, "{\"supported\":")
   put_versions(&r, &to)
   r.push_all(&to, ",\"requested\":")
-  JsonRooms.push_text(&to, asked, &r)
+  JsonSupplies.push_text(&to, asked, &r)
   r.push(&to, '}')
   return to.used()
 }
 
 positional fn put_versions(r: &Supplies.Supply, to: &Lists.List(u8)) {
   r.push(&to, '[')
-  JsonRooms.push_text(&to, modern, &r)
+  JsonSupplies.push_text(&to, modern, &r)
   for one in legacy {
     r.push(&to, ',')
-    JsonRooms.push_text(&to, one, &r)
+    JsonSupplies.push_text(&to, one, &r)
   }
   r.push(&to, ']')
 }
@@ -181,14 +181,14 @@ export positional fn answer(r: &Supplies.Supply, m: Message) -> [u8] {
       r.joined(["\"protocolVersion\":\"", version, "\",\"capabilities\":{\"tools\":{}},\"serverInfo\":", server]),
     )
     r.push_all(&own, ",\"instructions\":")
-    JsonRooms.push_text(&own, instructions, &r)
+    JsonSupplies.push_text(&own, instructions, &r)
     return result(&r, m, own.used(), "")
   }
   if m.method == "server/discover" {
     r.push_all(&own, "\"supportedVersions\":")
     put_versions(&r, &own)
     r.push_all(&own, ",\"capabilities\":{\"tools\":{}},\"instructions\":")
-    JsonRooms.push_text(&own, instructions, &r)
+    JsonSupplies.push_text(&own, instructions, &r)
     return result(&r, m, own.used(), kept)
   }
   let why = r.joined(["this server has no method `", m.method, "`"])
@@ -200,7 +200,7 @@ export positional fn answer(r: &Supplies.Supply, m: Message) -> [u8] {
 export positional fn told(r: &Supplies.Supply, m: Message, value: [u8], picture: [u8], is_error: bool) -> [u8] {
   let to = stack(Lists.List(u8))
   r.push_all(&to, "\"content\":[{\"type\":\"text\",\"text\":")
-  JsonRooms.push_text(&to, value, &r)
+  JsonSupplies.push_text(&to, value, &r)
   r.push(&to, '}')
   if picture != "" {
     r.push_all(&to, ",{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"")
@@ -215,7 +215,7 @@ export positional fn told(r: &Supplies.Supply, m: Message, value: [u8], picture:
 export positional fn progress(r: &Supplies.Supply, token: [u8], seconds: u64, says: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   r.push_all(&to, r.joined(["{\"progressToken\":", token, ",\"progress\":", r.decimal(seconds), ",\"message\":"]))
-  JsonRooms.push_text(&to, says, &r)
+  JsonSupplies.push_text(&to, says, &r)
   r.push(&to, '}')
   return JsonRpc.notification(&r, "notifications/progress", to.used(), .standard) else unwritten
 }
@@ -523,7 +523,7 @@ positional fn tools(r: &Supplies.Supply) -> [u8] {
         while left.rest != "" bound 64 { r.push(&allowed, left.read_part('|')) }
         own.choices = allowed.used()
       }
-      if p.takes == .texts { own.items = JsonRooms.some(Element(type = "string"), &r) }
+      if p.takes == .texts { own.items = JsonSupplies.some(Element(type = "string"), &r) }
       r.push(&properties, Json.Entry(name = p.name, value = own))
       if p.is_needed { r.push(&needed, p.name) }
     }
@@ -538,7 +538,7 @@ positional fn tools(r: &Supplies.Supply) -> [u8] {
       ),
     )
   }
-  return JsonRooms.text_of(value = all.used(), indent = 0, more = &r) else "[]"
+  return JsonSupplies.text_of(value = all.used(), indent = 0, more = &r) else "[]"
 }
 
 /// The tool that a call names, or none.

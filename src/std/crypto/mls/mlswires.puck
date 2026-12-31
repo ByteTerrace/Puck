@@ -1,0 +1,170 @@
+/// Bytes as MLS lays them out (RFC 9420 §2.1): numbers with the high byte first, and rows with their length in front in
+/// one, two or four bytes. What is read comes from others, so a [Reader] goes bad and gives nothing once something does
+/// not fit.
+module MlsWires
+
+/// Writes into [to]. [is_full] says that something had no room, and then nothing of it counts.
+export struct Writer { to: &[u8] at: u64 = 0 is_full: bool = false }
+
+export positional fn put(w: &Writer, bytes: [u8]) {
+  let room = &w.to[w.at..] else {
+    w.is_full = true
+    return
+  }
+  if length(bytes) > length(room) {
+    w.is_full = true
+    return
+  }
+  for i in 0..length(bytes) { room[i] = bytes[i] }
+  w.at = sat(w.at + length(bytes))
+}
+
+export positional fn put8(w: &Writer, value: u8) { put(&w, [value]) }
+export positional fn put16(w: &Writer, value: u16) { put(&w, [u8(value >> 8), u8(value & 255)]) }
+export positional fn put32(w: &Writer, value: u32) {
+  put16(&w, u16(value >> 16))
+  put16(&w, u16(value & 0xFFFF))
+}
+export positional fn put64(w: &Writer, value: u64) {
+  put32(&w, u32(value >> 32))
+  put32(&w, u32(value & 0xFFFFFFFF))
+}
+
+const zeros: [u8] = [0, 0, 0, 0]
+
+// The bytes that a length takes.
+positional fn head(count: u64) -> u32 in 1..=4 { return if count < 64 then 1 else if count < 16384 then 2 else 4 }
+
+positional fn put_length(w: &Writer, count: u64) {
+  match head(count) {
+    1 { put8(&w, u8(count & 63)) }
+    2 { put16(&w, u16(count & 0x3FFF) | 0x4000) }
+    else { put32(&w, u32(count & 0x3FFFFFFF) | 0x80000000) }
+  }
+}
+
+/// Writes [bytes] with their length in front.
+export positional fn put_row(w: &Writer, bytes: [u8]) {
+  put_length(&w, length(bytes))
+  put(&w, bytes)
+}
+
+/// Gives what has been written since the place [from] its length in front. So a row can be written before anybody knows
+/// how long it gets: `let from = w.at`, then all of it, then `w.end_row(from)`.
+export positional fn end_row(w: &Writer, from: u64) {
+  let count = w.at - from else {
+    w.is_full = true
+    return
+  }
+  let more = head(count)
+  // Room for the length, then the bytes move up behind it.
+  put(&w, zeros[0..more])
+  if w.is_full { return }
+  for k in 0..count bound 1 << 24 else {
+    w.is_full = true
+    return
+  } {
+    let i = count - 1 - k
+    w.to[from + more + i] = w.to[from + i] else {
+      w.is_full = true
+      return
+    }
+  }
+  let end = w.at
+  w.at = from
+  put_length(&w, count)
+  w.at = end
+}
+
+/// What was written, or nothing if it did not fit.
+export positional fn written(w: &Writer) -> [u8] {
+  if w.is_full { return "" }
+  return w.to[0..w.at] else ""
+}
+
+/// Reads [rest] from its front on.
+export struct Reader { rest: [u8] is_bad: bool = false }
+
+/// The next [count] bytes, or none of them and a reader that `is_bad`.
+export positional fn take(r: &Reader, count: u64) -> [u8] {
+  if r.is_bad or count > length(r.rest) {
+    r.is_bad = true
+    r.rest = ""
+    return ""
+  }
+  let own = r.rest[0..count]
+  r.rest = r.rest[count..]
+  return own
+}
+
+export positional fn take8(r: &Reader) -> u8 {
+  let own = take(&r, 1)
+  return own[0] else 0
+}
+export positional fn take16(r: &Reader) -> u16 {
+  let high = take8(&r)
+  return (u16(high) << 8) | take8(&r)
+}
+export positional fn take32(r: &Reader) -> u32 {
+  let high = take16(&r)
+  return (u32(high) << 16) | take16(&r)
+}
+export positional fn take64(r: &Reader) -> u64 {
+  let high = take32(&r)
+  return (u64(high) << 32) | take32(&r)
+}
+
+/// The next row. A length that could have been written in fewer bytes is refused, as §2.1.2 has it.
+export positional fn take_row(r: &Reader) -> [u8] {
+  let first = take8(&r)
+  let some = u32(first & 63)
+  let count: u32 = match first >> 6 {
+    0 { some }
+    1 { (some << 8) | take8(&r) }
+    2 {
+      let more = take8(&r)
+      ((some << 24) | (u32(more) << 16)) | take16(&r)
+    }
+    else {
+      r.is_bad = true
+      0
+    }
+  }
+  if head(count) != (match first >> 6 { 0 { 1u32 } 1 { 2 } else { 4 } }) { r.is_bad = true }
+  return take(&r, count)
+}
+
+/// The next row if it has exactly as many bytes as [to], or else the reader `is_bad`.
+export positional fn take_exactly(r: &Reader, to: &[u8]) {
+  let own = take_row(&r)
+  if length(own) != length(to) {
+    r.is_bad = true
+    return
+  }
+  for i in 0..length(to) { to[i] = own[i] }
+}
+
+/// What a reader has gone over since its rest was [before].
+export positional fn passed(r: &Reader, before: [u8]) -> [u8] {
+  let count = length(before) - length(r.rest) else { return "" }
+  return before[0..count]
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 200])))
+  let from = w.at
+  put(&w, "abc")
+  end_row(&w, from)
+  put_row(&w, stack([u8; 70]))
+  put64(&w, 0x0102030405060708)
+  let r = stack(Reader(rest = written(&w)))
+  take_row(&r) == "abc"
+  length(take_row(&r)) == 70
+  take64(&r) == 0x0102030405060708
+  length(r.rest) == 0 and not r.is_bad
+  // A length of 5 in two bytes, and one beyond the end.
+  let long = stack(Reader(rest = [0x40, 5, 1, 2, 3, 4, 5]))
+  length(take_row(&long)) == 0 and long.is_bad
+  let short = stack(Reader(rest = [9, 1]))
+  length(take_row(&short)) == 0 and short.is_bad
+}

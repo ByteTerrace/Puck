@@ -91,9 +91,12 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
     if not add_worlds(&m, folder.text, m.room.joined(["/worlds/", Paths.name_of(folder.text)]), &worlds) { return 1 }
   }
   if not put(&m, m.room.joined([out, "/worlds"]), worlds.used()) { return 1 }
-  // The sources for an author: the library, what `explain` and `check` read, and the node, which no page makes itself.
+  // The sources for an author: those that a compiler builds with, what `explain` and `check` read, and the node, which
+  // no page makes itself.
   let all = stack(Lists.List(u8))
-  if not add_folder(&m, m.room.joined([home, "/src/std"]), "/src/std", ".puck", &all) { return 1 }
+  let library = stack(Lists.List(Shell.Path))
+  if not Checkouts.list_library(&m, home, &library) { return 1 }
+  if not add_files(&m, library.used(), home, "", &all) { return 1 }
   if not add_folder(&m, m.room.joined([home, "/explain"]), "/explain", "", &all) { return 1 }
   let objects = m.room.joined([work, "/node"])
   Shell.make_folders(m.room.joined([objects, "/"]))

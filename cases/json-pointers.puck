@@ -25,8 +25,7 @@ positional fn found(n: u32 in 1..=600) -> bool {
   more.open(&arena.source)
   let tree = stack(JsonTrees.Tree)
   if not tree.read_from(t.shortened(), &more) { return false }
-  return Json.look(t.shortened()).at_pointer(p.shortened()).is_there()
-      and tree.find(0, p.shortened()) != JsonTrees.nowhere
+  return Json.look(t.shortened()).at_pointer(p.shortened()).is_there() and tree.find(0, p.shortened()) != none
 }
 
 example {
@@ -43,7 +42,7 @@ example {
   let text = "{\"a\\\\b/c\":1,\"d~\":2}"
   tree.read_from(text, &more)
   tree.whole(tree.find(0, "/a\\b~1c")) == 1 and tree.whole(tree.find(0, "/d~0")) == 2
-  tree.find(0, "/d~") == JsonTrees.nowhere and tree.find(0, "/d~2") == JsonTrees.nowhere
+  tree.find(0, "/d~") == none and tree.find(0, "/d~2") == none
   Json.look(text).at_pointer("/a\\b~1c").whole() == 1 and not Json.look(text).at_pointer("/d~").is_there()
   not Json.look(text).at_pointer("/d~0x").is_there()
 }

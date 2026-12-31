@@ -1,0 +1,41 @@
+/// Where one way empties a member and gives its memory back, and another leaves it, the member is good until that
+/// memory is given back again, and again once it is set anew. A mark that was taken behind it ends nothing of it, and
+/// neither does what is given back from another arena.
+module GoodBehindWaysThatGiveBack
+import Arenas
+
+struct Desk { a: Arenas.Arena b: Arenas.Arena t: [u32] }
+
+export fn fill(d: &Desk) { d.t = alloc([u32; 2], &d.a.source) else [] }
+
+fn empties(d: &Desk, s: bool, q: bool) {
+  if s { return }
+  if q { return }
+  d.t = []
+  d.a.reset(0)
+}
+
+export fn reads_behind_the_call(d: &Desk, s: bool, q: bool) -> u32 {
+  empties(d = &d, s = s, q = q)
+  return d.t[0] else 0
+}
+
+export fn gives_back_to_a_mark(d: &Desk, s: bool, q: bool) -> u32 {
+  empties(d = &d, s = s, q = q)
+  let mark = d.a.mark()
+  d.a.reset(mark)
+  return d.t[0] else 0
+}
+
+export fn gives_back_another_arena(d: &Desk, s: bool, q: bool) -> u32 {
+  empties(d = &d, s = s, q = q)
+  d.b.reset(0)
+  return d.t[0] else 0
+}
+
+export fn sets_it_anew(d: &Desk, s: bool, q: bool) -> u32 {
+  empties(d = &d, s = s, q = q)
+  d.a.reset(0)
+  d.t = alloc([u32; 2], &d.a.source) else { return 0 }
+  return d.t[0] else 0
+}

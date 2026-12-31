@@ -1,0 +1,158 @@
+/// A recording as a file that plays everywhere: sound of Opus in WebM, which is Matroska with less in it (RFC 9559, RFC
+/// 8794, and "WebM Container Guidelines"; Opus in Matroska is RFC 7845 §5.1 for the head and codec specifications of
+/// Matroska for the rest).
+///
+/// The file is written from its front to its end, a second at a time, so what is on the disk plays also if the program
+/// ends in the middle. At the end only the length is written into the front, by [length_bytes].
+module Webm
+import MlsWires
+
+/// The most bytes that [begin] and [cluster_front] write.
+export const front_most: u32 = 400
+/// Samples of a frame, 20 ms at 48 kHz.
+export const frame: u32 = 960
+
+// An element is its number, its length and its bytes. The numbers have their own length in front, and so have lengths,
+// which are written with 8 bytes here where they are not known before.
+positional fn put_id(w: &MlsWires.Writer, id: u32) {
+  if id > 0xFFFFFF {
+    w.put32(id)
+  } else if id > 0xFFFF {
+    w.put8(u8(id >> 16))
+    w.put16(u16(id & 0xFFFF))
+  } else if id > 0xFF {
+    w.put16(u16(id))
+  } else {
+    w.put8(u8(id & 255))
+  }
+}
+
+positional fn put_bytes(w: &MlsWires.Writer, id: u32, bytes: [u8]) {
+  put_id(&w, id)
+  let count = min(length(bytes), 0x3FFE)
+  if count < 127 { w.put8(u8(0x80 | count)) } else { w.put16(u16(0x4000 | count)) }
+  w.put(bytes[0..count])
+}
+
+positional fn put_number(w: &MlsWires.Writer, id: u32, value: u64) {
+  put_id(&w, id)
+  w.put8(0x88)
+  w.put64(value)
+}
+
+// The bits of [n] as a number of 64 bits of IEEE 754.
+positional fn double_bits(n: u64) -> u64 {
+  if n == 0 { return 0 }
+  let top = 63 - lzcnt(n)
+  let rest = if top <= 52 then n << (52 - top) else n >> (top - 52)
+  return (u64(1023 + top) << 52) | (rest & 0xFFFFFFFFFFFFF)
+}
+
+positional fn put_double(w: &MlsWires.Writer, id: u32, value: u64) {
+  put_id(&w, id)
+  w.put8(0x88)
+  w.put64(double_bits(value))
+}
+
+// Opens an element whose length [end_master] writes.
+positional fn begin_master(w: &MlsWires.Writer, id: u32) -> u64 {
+  put_id(&w, id)
+  w.put64(0x01FFFFFFFFFFFFFF)
+  return w.at
+}
+
+positional fn end_master(w: &MlsWires.Writer, from: u64) {
+  let count = sat(w.at - from)
+  let at = from - 8 else { return }
+  if w.is_full { return }
+  for i in 0..8u32 { w.to[at + i] = u8(((0x0100000000000000 | count) >> (56 - 8 * i)) & 255) else { return } }
+}
+
+/// Writes the front of a file with one track of sound for two ears, from an encoder whose first [skips] samples are
+/// only its beginning. [program] is what made it. Returns where the length goes that [length_bytes] writes at the end.
+export positional fn begin(w: &MlsWires.Writer, program: [u8], skips: u16) -> u64 {
+  let head = begin_master(&w, 0x1A45DFA3)
+  put_number(&w, 0x4286, 1)
+  put_number(&w, 0x42F7, 1)
+  put_number(&w, 0x42F2, 4)
+  put_number(&w, 0x42F3, 8)
+  put_bytes(&w, 0x4282, "webm")
+  put_number(&w, 0x4287, 4)
+  put_number(&w, 0x4285, 2)
+  end_master(&w, head)
+  // The segment goes on to the end of the file, however long that is.
+  let _ = begin_master(&w, 0x18538067)
+  let info = begin_master(&w, 0x1549A966)
+  // Times are in milliseconds.
+  put_number(&w, 0x2AD7B1, 1000000)
+  put_bytes(&w, 0x4D80, program)
+  put_bytes(&w, 0x5741, program)
+  put_double(&w, 0x4489, 0)
+  let length_at = sat(w.at - 8)
+  end_master(&w, info)
+  let tracks = begin_master(&w, 0x1654AE6B)
+  let track = begin_master(&w, 0xAE)
+  put_number(&w, 0xD7, 1)
+  put_number(&w, 0x73C5, 1)
+  put_number(&w, 0x83, 2)
+  put_number(&w, 0x9C, 0)
+  put_bytes(&w, 0x86, "A_OPUS")
+  // What an Opus file begins with (RFC 7845 §5.1), with its numbers lowest byte first.
+  let opus = stack(MlsWires.Writer(to = stack([u8; 19])))
+  opus.put("OpusHead")
+  opus.put8(1)
+  opus.put8(2)
+  opus.put16(bswap(skips))
+  opus.put32(bswap(48000u32))
+  opus.put16(0)
+  opus.put8(0)
+  put_bytes(&w, 0x63A2, opus.written())
+  // How much of the beginning is not to be heard, and how much a player has to hear again after a jump, in nanoseconds.
+  put_number(&w, 0x56AA, u64(skips) * 62500 / 3)
+  put_number(&w, 0x56BB, 80000000)
+  let audio = begin_master(&w, 0xE1)
+  put_double(&w, 0xB5, 48000)
+  put_number(&w, 0x9F, 2)
+  end_master(&w, audio)
+  end_master(&w, track)
+  end_master(&w, tracks)
+  return length_at
+}
+
+/// The 8 bytes that say at [begin]'s place how long all of it is.
+export positional fn length_bytes(milliseconds: u64, to: &[u8; 8]) {
+  let bits = double_bits(milliseconds)
+  for i in 0..8u32 { to[i] = u8((bits >> (56 - 8 * i)) & 255) }
+}
+
+/// Writes the front of a part that begins at [milliseconds] and has [bytes] of blocks ([put_block]) behind it.
+export positional fn cluster_front(w: &MlsWires.Writer, milliseconds: u64, bytes: u64) {
+  put_id(&w, 0x1F43B675)
+  w.put64(0x0100000000000000 | (min(bytes, 0xFFFFFFFFFF) + 10))
+  put_number(&w, 0xE7, milliseconds)
+}
+
+/// Writes a packet of sound that begins [later] milliseconds after its part does.
+export positional fn put_block(w: &MlsWires.Writer, later: u16 in 0..32768, packet: [u8]) {
+  put_id(&w, 0xA3)
+  let count = min(length(packet), 0x3FF0)
+  w.put16(u16(0x4000 | (count + 4)))
+  w.put8(0x81)
+  w.put16(later)
+  // Every block can be the first one that somebody hears.
+  w.put8(0x80)
+  w.put(packet[0..count])
+}
+
+example {
+  double_bits(1) == 0x3FF0000000000000 and double_bits(48000) == 0x40E7700000000000
+  double_bits(20040) == 0x40D3920000000000 and double_bits(0) == 0
+  let room = stack([u8; front_most])
+  let w = stack(MlsWires.Writer(to = room))
+  let at = begin(&w, "Puck voice", 312)
+  not w.is_full and at > 100 and at < 200
+  room[0] == 0x1A and room[1] == 0x45 and room[4] == 1
+  let b = stack(MlsWires.Writer(to = stack([u8; 64])))
+  put_block(&b, 20, "abc")
+  b.written() == stack([0xA3u8, 0x40, 7, 0x81, 0, 20, 0x80, 'a', 'b', 'c'])
+}

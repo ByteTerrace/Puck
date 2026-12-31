@@ -106,7 +106,7 @@ fn holding_return(b: &OptBox(secret u8)) -> u8 {  // says SEC04
 
 module JsonRefused
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Maps
 import Supplies
@@ -117,19 +117,19 @@ struct WithPerhaps { p: Json.Perhaps(u32?) }
 fn no_nested_write(room: &Supplies.Supply) -> [u8]? {
   let inner: u32? = none
   let w = stack(Wrap(a = inner, b = inner))
-  return JsonRooms.text_of(value = w, indent = 0, more = &room)  // says T011 "nested optionals"
+  return JsonSupplies.text_of(value = w, indent = 0, more = &room)  // says T011 "nested optionals"
 }
 fn no_nested_perhaps(room: &Supplies.Supply) -> [u8]? {
   let w = stack(WithPerhaps)
-  return JsonRooms.text_of(value = w, indent = 0, more = &room)  // says T011 "nested optionals"
+  return JsonSupplies.text_of(value = w, indent = 0, more = &room)  // says T011 "nested optionals"
 }
 fn no_nonzero_list(text: [u8], room: &Supplies.Supply) -> bool {
   let w = stack(WithList)
   let r = stack(Json.Reader(text = text))
-  return JsonRooms.read_in(r = &r, to = &w, more = &room)  // says T011 "has a `none` that is not 0"
+  return JsonSupplies.read_in(r = &r, to = &w, more = &room)  // says T011 "has a `none` that is not 0"
 }
 fn no_nonzero_map(text: [u8], room: &Supplies.Supply) -> bool {
   let w = stack(WithMap)
   let r = stack(Json.Reader(text = text))
-  return JsonRooms.read_in(r = &r, to = &w, more = &room)  // says T011 "has a `none` that is not 0"
+  return JsonSupplies.read_in(r = &r, to = &w, more = &room)  // says T011 "has a `none` that is not 0"
 }

@@ -476,18 +476,11 @@ export positional fn every_state(m: &Shell.Shell, of: &LandingRuns.Setup, t: &La
   t.compared(&m, entries_in(m.read(m.room.joined([of.home, "/spec/states.txt"])) else ""))
 }
 
-// The flag that a node needs in front of a page, if it takes it: one that has the promise integration without it
-// refuses it.
-const node_flag: [u8] = "--experimental-wasm-jspi"
-
 /// `pages`: a page is made and each of its worlds played under node by the page's own `system.js`. No other group sees
 /// this, since `run --platform web` and `states` make machine code of the WebAssembly again.
 export positional fn page_played(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
-  let node = m.find_program("node")
-  if node == "" {
-    t.tells_bad(&m, ["node is not on this machine: no page was played"])
-    return
-  }
+  let all = stack(Lists.List(u8))
+  let node = of.node_for_a_page(&m, &t, &all) else { return }
   if not Shell.is_file(m.room.joined([of.home, "/tests/pagevisits/plays.mjs"])) {
     t.tells_bad(&m, ["tests/pagevisits/plays.mjs is not there"])
     return
@@ -499,13 +492,6 @@ export positional fn page_played(m: &Shell.Shell, of: &LandingRuns.Setup, t: &La
     t.tells_bad(&m, ["puckc page ended with ", m.room.decimal(code), " (page.txt)"])
     return
   }
-  let probe = LandingRuns.words(&m, [node_flag, "-e", "0"])
-  let takes = LandingRuns.run_into(&m, node, probe, of.in_folder(&m, ".status/node")) else {
-    t.tells_bad(&m, ["node does not run"])
-    return
-  }
-  let all = stack(Lists.List(u8))
-  if takes == 0 { LandingRuns.put_word(&m, &all, node_flag) }
   LandingRuns.put_word(&m, &all, "tests/pagevisits/plays.mjs")
   LandingRuns.put_word(&m, &all, page)
   let ended = LandingRuns.run_into(&m, node, all.used(), of.in_folder(&m, "plays.txt")) else {

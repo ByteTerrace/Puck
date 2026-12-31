@@ -12,10 +12,11 @@ raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Envi
 import Children
 import Console
 import Consoles
+import Durations
 import Environment
 import FileSystem
 import Json
-import JsonRooms
+import JsonSupplies
 import JsonRpc
 import Lists
 import Program
@@ -235,7 +236,7 @@ positional fn call(m: &Program.Program, t: &Talk, tool: [u8], given: [u8]) -> [u
 positional fn text(m: &Program.Program, name: [u8], of: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, m.room.joined(["\"", name, "\":"]))
-  JsonRooms.push_text(&to, of, &m.room)
+  JsonSupplies.push_text(&to, of, &m.room)
   return to.used()
 }
 
@@ -342,7 +343,22 @@ positional fn try_cut(m: &Program.Program, b: &Bench, t: &Talk) {
   let cut = call(&m, &t, "wait", m.room.joined(["\"operation\":", id, ",\"cancel\":true"]))
   let is_told = member(cut, "/status") == "\"unknown\"" and has(cut, "it was cut off")
   expect(&m, &b, "code: one that is cut off was not refused", is_told, cut)
+  // Cut off as soon as it is asked for, it may have no process yet. None goes on, whichever comes first.
+  var over: u32 = 0
+  var last: [u8] = ""
+  for _ in 0..hasty_cuts {
+    let begun = call(&m, &t, "puckc", m.room.joined([text(&m, "folder", b.here), ",", words, ",\"wait_ms\":0"]))
+    let hasty = m.room.joined(["\"operation\":", member(begun, "/operation"), ",\"cancel\":true,\"wait_ms\":1000"])
+    last = call(&m, &t, "wait", hasty)
+    let status = member(last, "/status")
+    if status == "\"unknown\"" or status == "\"refused\"" { sat(over += 1) }
+  }
+  let count = m.room.joined([m.room.decimal(over), " of ", m.room.decimal(hasty_cuts), " ended, the last: ", last])
+  expect(&m, &b, "code: one that is cut off at once does not go on", over == hasty_cuts, count)
 }
+
+// So many that some come before the system has started the program.
+const hasty_cuts: u32 = 20
 
 positional fn try_worlds(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
@@ -546,7 +562,7 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     let began = Time.timer()
     var said: [u8] = ""
     while member(said, "/lines/0/value") != one.new and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
-      Time.pause(50)
+      Time.pause(Durations.milliseconds(50))
       put(&m, &t, one.shown)
       said = line_of(&m, &t)
     }
@@ -568,7 +584,7 @@ positional fn changed(m: &Program.Program, b: &Bench, t: &Talk, path: [u8], by: 
   let began = Time.timer()
   var said: [u8] = ""
   while not has(said, by.value) and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
-    Time.pause(20)
+    Time.pause(Durations.milliseconds(20))
     put(&m, &t, by.line)
     said = line_of(&m, &t)
   }
@@ -750,8 +766,30 @@ positional fn try_looks(m: &Program.Program, b: &Bench) {
   }
 }
 
+const long_name: [u8; 200] = [for i in 0..200 { u8('a' + i % 26) }]
+
+// A session takes away what one before it left, also paths that are longer than `puckc` takes: `land` could not start
+// again where a trial had left some. Of two that part late, each has to move, and to a name of its own.
+positional fn try_leftovers(m: &Program.Program, b: &Bench) {
+  let left = m.room.joined([b.here, "/out/mcp/left-by-a-trial"])
+  for branch in stack(["one", "two"]) {
+    var path = m.room.joined([left, "/~0/", branch])
+    for _ in 0..12 { path = m.room.joined([path, "/", long_name]) }
+    let is_made = FileSystem.create_folders(path, .visible, &b.why)
+        and FileSystem.write(m.room.joined([path, "/f"]), branch, .visible, FileSystem.How(), &b.why)
+    expect(&m, &b, "leftovers: (a long path is made)", is_made, b.why.path)
+  }
+  let one = stack(Talk)
+  let _ = client(&m, &b, &one)
+  let _ = close(&one)
+  let is_gone = FileSystem.kind_of(left, stack(SystemErrors.Failure)) == .absent
+  expect(&m, &b, "leftovers: a session takes away paths of thousands of letters", is_gone, errors(&m, &b))
+  if not is_gone { let _ = FileSystem.remove_all(left, &m.room, &b.why) }
+}
+
 // Two sessions, each with a world of its own.
 positional fn try_sessions(m: &Program.Program, b: &Bench) {
+  try_leftovers(&m, &b)
   let one = stack(Talk)
   let other = stack(Talk)
   let _ = client(&m, &b, &one)
@@ -952,7 +990,7 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   for _ in 0..1500 {
     is_gone = Children.at(number) == none
     if is_gone { break }
-    Time.pause(10)
+    Time.pause(Durations.milliseconds(10))
   }
   expect(&m, &b, "a lost session: its own worlds end", ran and is_gone, own)
   let _ = close(&next)

@@ -13,9 +13,11 @@
 /// ([fork](https://man7.org/linux/man-pages/man2/fork.2.html)). So all memory is made before, and what follows only
 /// calls the system.
 raw module Processes
+import Durations
 import Services
 import Startup
 import Texts
+import Time
 import Views
 
 foreign sysv "libc.so.6" {
@@ -110,7 +112,6 @@ const bytes_most = 1 << 30       // of all that a program is started with,
 const words_most = 1 << 24       // and of its arguments
 const exit_no_program = 127      // as a shell ends that cannot start one
 const exit_signaled = 128        // and what it adds to the signal that ended one
-const millisecond_ns = 1000000
 const depth_most = 1000          // processes above one another
 const path_room = 40             // bytes for `/proc/<process>/stat`
 const stat_bytes = 1024
@@ -508,16 +509,16 @@ fn end_those(rows: [u8], parent: u32) {
 
 // Waits until one of [all] has something, or for so long. Returns whether one has.
 fn waited(all: &[Polled], milliseconds: u32) -> bool {
-  let until = sat(Startup.now() + u64(milliseconds) * millisecond_ns)
+  let until = Time.timer().plus(Durations.milliseconds(milliseconds))
   while true unbounded {
-    let left = sat(until - Startup.now()) / millisecond_ns + 1
+    let left = until.since(Time.timer()).whole_milliseconds() + 1
     let time: i32 = if milliseconds == greatest(u32) then forever
         else if milliseconds == 0 then 0
         else i32(min(left, int_max))
     let count = c_poll(all = address(all), count = length(all), milliseconds = time)
     if count > 0 { return true }
     if count < 0 and said() != broken_off { return false }
-    if milliseconds != greatest(u32) and Startup.now() >= until { return false }
+    if milliseconds != greatest(u32) and not Time.timer().is_before(until) { return false }
   }
   return false
 }

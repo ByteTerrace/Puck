@@ -25,6 +25,17 @@ it shows. The [console](contracts/consoles.puck) has its steps and outcomes, and
 [messages](contracts/consolewires.puck) on the way.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
+What takes a secret key goes to the library of the system by [Surroundings](net/surroundings.puck): AES-GCM, and
+agreement and signatures with P-256. On top of that stand [HKDF](crypto/hkdf.puck), [HPKE](crypto/hpke.puck) and
+[groups that share keys](crypto/mls/mlsgroups.puck) (Messaging Layer Security, RFC 9420).
+
+[Mixes](sounds/mixes.puck) makes what is heard of the sound of a world and of voices, and
+[SoundRings](sounds/soundrings.puck) brings the samples of a world from its clock and rate to those of a sound card.
+
+[Voice](voice/) has what a room of friends is made of ([contract](../../spec/voice.md)): [Opus](voice/opus/opusdecoder.puck),
+the [sound of a room](voice/sounds/voicetalks.puck) with echo and noise taken out, a [circle](voice/circles/circles.puck) and its
+[host](voice/circles/relays.puck), and [Nearby](voice/nearby.puck) for a world in which friends hear each other by where
+they stand. [Faces](faces/) is for a program that paints itself ([contract](../../spec/presenter.md)).
 
 [Aes](crypto/aes.puck) keeps messages secret and shows whether anybody changed one: `begin` a key, `seal`, `open` and
 `wipe`. A key and a message that is not sealed are `secret` by their types, and what is sealed is public. No nonce may
@@ -88,13 +99,12 @@ Which of two neighbours to take:
   columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
   values is what the text has to keep to. Its `look` takes a few things out of a long document without the rest.
-  [JsonRooms](text/jsonrooms.puck) does the same with a supply, for lists and maps of any length, and takes a document that
-  arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before, and
-  [JsonMessages](text/jsonmessages.puck) has what each of these takes for messages of 44 to 300 bytes.
+  [JsonSupplies](text/jsonsupplies.puck) does the same with a supply, for lists and maps of any length, and takes a document that
+  arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
+  [JsonCodecs](text/jsoncodecs.puck) has what the code calls that the compiler writes for a type, and what sorts the
+  names of an object.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
-- [JsonRpc](text/jsonrpc.puck) reads and writes the messages of JSON-RPC 2.0, also for a server that leaves out the
-  version. A message in which a name stands twice is refused.
 - For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled
   up, for `positions`, `look_up` and `pack`. [ByteWords](memory/bytewords.puck) takes eight bytes as one number, for views
   that are shorter than a block, and marks those of them that somebody looks for. [AsciiWords](text/asciiwords.puck)
@@ -249,7 +259,9 @@ Which of two neighbours to take:
   section of its own.
   Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
   be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
-  any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
+  any kind, and refuses what two readers could understand in two ways. [JsonRpc](net/jsonrpc.puck) reads and writes the
+  messages of JSON-RPC 2.0, also for a server that leaves out the version, and refuses a message in which a name stands
+  twice. Who writes a credential fills a
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
 - [Cameras](pictures/cameras.puck) follow a body over ground, as state that a tick keeps, and project places for passes.
@@ -269,9 +281,13 @@ Which of two neighbours to take:
   `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
   [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole
   seconds since 1970 and `unix_seconds` rounds down to the containing second, even before 1970.
-  [Durations](time/durations.puck) has lengths of elapsed time and readings of a timer. Use
-  `at.plus(Durations.hours(24))` for 24 hours later. A program gets moments from [Time.now](../system/time.puck)
-  and measures elapsed time with `Time.timer().since(start)`. Pass the moment to code that needs it.
+  `from_unix_milliseconds` and `unix_milliseconds` do the same for the milliseconds of web pages and JSON, and
+  `unix_nanoseconds` gives every moment as an `i128`.
+  [Durations](time/durations.puck) has lengths of elapsed time. Use `at.plus(Durations.hours(24))` for 24 hours later.
+  Two lengths are compared with `is_shorter` and combined with `plus`, `minus` and `times`, which give `none` where no
+  length holds the answer. [Timers](time/timers.puck) has the readings of a timer, which a deadline is counted from.
+  A program gets moments from [Time.now](../system/time.puck) and measures elapsed time with
+  `Time.timer().since(start)`. Pass the moment to code that needs it.
   [TimeTexts](text/timetexts.puck) reads and writes calendar dates and RFC 3339 timestamps with an offset, writing UTC.
   For HTTP it writes IMF-fixdate and reads all three forms in years 1900 through 9999. Give `read_http` the current
   moment to resolve a two-digit year. A named time zone needs rules outside these modules.

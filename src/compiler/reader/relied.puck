@@ -16,3 +16,9 @@ export const memory: [u8] = "Memory"
 
 /// The struct of [memory] that is asked.
 export const source: [u8] = "Source"
+
+/// What the code that the compiler writes for JSON calls, beside the pieces of Json.
+export const json_codecs: [u8] = "JsonCodecs"
+
+/// The modules through which a program asks for that code. One that names one of them has [json_codecs] read too.
+export const json_faces: [[u8]] = ["Json", "JsonSupplies"]

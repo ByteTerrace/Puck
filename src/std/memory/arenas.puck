@@ -186,14 +186,19 @@ fn beginning(by: &Pages.System, first: u64) -> u64 {
 }
 
 /// Opens [of] by reserving [first] bytes through [by], rounded up to a multiple of [Pages.step], or 1 MiB at most with
-/// [guard] and 256 KiB at most for a system that is [Pages.System.flat]. No pages are committed yet. Returns `false` if
-/// the size is zero, exceeds [Pages.most] or cannot be reserved. Keep [by] at a fixed address until [close].
+/// [guard] and 256 KiB at most for a system that is [Pages.System.flat]. No pages are committed yet. Keep [by] at a
+/// fixed address until [close].
+///
+/// Returns `false`, and changes nothing, if [of] is open already: [close] it first. Returns `false` too if the size is
+/// zero, exceeds [Pages.most] or cannot be reserved, and the arena stays closed then. [is_open] tells the two apart.
 export fn open(of: &Arena, by: &Pages.System, first: u64) -> bool {
   return of.open_range(by = &by, bytes = beginning(by = &by, first = first))
 }
 
 /// Does [open] with a range of [bytes] bytes in any case, for whoever knows how long the first block gets.
 export fn open_range(of: &Arena, by: &Pages.System, bytes: u64) -> bool {
+  // Starting over an open arena would lose its ranges.
+  if of.is_open() { return false }
   // [Pages.reserve] refuses zero bytes, so it refuses a size above [Pages.most] too.
   let whole = Pages.whole(bytes = bytes) else 0
   let base = range_of(by = &by, bytes = whole)
@@ -239,13 +244,39 @@ fn header(first: &Arena, bytes: u64) -> ptr {
   return at
 }
 
-/// Has [to], which is closed, go on in place of [of], which is closed after it. Views into the arena stay as they are,
-/// but a source that somebody took from [of] is not good any more.
-export fn move(of: &Arena, to: &Arena) {
+/// Has [to] go on in place of [of], which is closed after it. Views into the arena stay as they are, but a source that
+/// somebody took from [of] is not good any more. Returns `false`, and changes nothing, if [to] is open: that would open
+/// what is open, and lose its memory. Takes constant time.
+export fn move(of: &Arena, to: &Arena) -> bool {
+  if to.is_open() { return false }
   let empty = stack(Arena)
   to = of
   if to.by != null or to.base != null { to.source.of = address(to) }
   of = empty
+  return true
+}
+
+// An arena that is open is opened by nothing: no buffer, no range and no other arena.
+example {
+  let s = stack(Pages.System)
+  let one = stack(Arena)
+  one.over(stack([u8; 64]))
+  let base = one.base
+  let _ = one.take(16)
+  not one.over(stack([u8; 64]))
+  not one.open(by = &s, first = 65536)
+  not one.open_range(by = &s, bytes = 65536)
+  one.base == base and one.in_use() == 16 and s.lacks == 0
+
+  let two = stack(Arena)
+  two.over(stack([u8; 64]))
+  let other = two.base
+  not one.move(to = &two)
+  one.base == base and two.base == other and two.in_use() == 0
+
+  // Closed, it opens again.
+  one.close()
+  one.over(stack([u8; 64]))
 }
 
 example {
@@ -261,9 +292,13 @@ example {
 }
 
 /// Opens [of] over a zeroed buffer supplied by the caller. [memory] must stay valid until [close]. Allocation starts at
-/// the first 16-byte boundary and stops at the end of the buffer. The arena stays closed if even the alignment padding
-/// does not fit.
-export fn over(of: &Arena, memory: &[u8]) ends of {
+/// the first 16-byte boundary and stops at the end of the buffer. Takes constant time.
+///
+/// Returns `false`, and changes nothing, if [of] is open already, over a buffer or not: [close] it first. Returns
+/// `false` too if even the alignment padding does not fit, and the arena stays closed then. [is_open] tells the two
+/// apart.
+export fn over(of: &Arena, memory: &[u8]) -> bool extra {
+  if of.is_open() { return false }
   let at = address(memory)
   let skip = wrap(0 - u64(at)) % aligned
   if length(memory) < skip {
@@ -272,6 +307,7 @@ export fn over(of: &Arena, memory: &[u8]) ends of {
     of.start(base = at + skip, bytes = length(memory) - skip)
     of.ready = of.most
   }
+  return of.is_open()
 }
 
 // Any alignment of the buffer, and lengths from one block to a page.

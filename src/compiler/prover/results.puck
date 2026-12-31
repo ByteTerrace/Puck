@@ -102,6 +102,7 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
   if own.op == .reveal { revealed(&k, v, a) }
   if own.op == .look_up { Whereabouts.looked_up(&k, v, own.number, x_range(&k, a)) }
   if own.op == .load { Whereabouts.loaded(&k, own, a) } else { knows(&k, own, v, a, b) }
+  if own.op == .subtract { sided(&k, v) }
   if own.op == .add or own.op == .subtract { held_where_made(&k, v) }
   Whereabouts.places(&k, v)
 }
@@ -143,6 +144,26 @@ positional fn nearer(k: &Proof.Knowledge, v: u32) {
   let limits = Proof.limits(&k, own.type)
   if Proof.range_of(&k, v).within(limits) or not Bounding.fits(&k, v, limits) { return }
   k.r.narrow(v, limits)
+}
+
+// Knows on which side of 0 the difference [v] lies where its ends do not say it and what is known of its parts beside
+// each other does: behind `a > b` the number `a - b` is at least 1, behind `a >= b` at least 0, and what is stored of it
+// or divided by it has that. The whole difference has to lie in its type, so of two parts that can be further apart
+// than the type reaches nothing is noted, and what is told there is that the difference may not fit.
+positional fn sided(k: &Proof.Knowledge, v: u32) {
+  let own = k.body.value(v)
+  if not own.is_loose or own.unit != 0 or k.r.is_idle or not Proof.is_sure(&k) { return }
+  let range = Proof.range_of(&k, v)
+  if not range.low.is_below(Edges.of(1)) { return }
+  let most = Proof.limits(&k, own.type).high
+  let above = Bounds.Range(low = Edges.of(1), high = most)
+  if Bounding.fits(&k, v, above) {
+    k.r.narrow(v, above)
+    return
+  }
+  if not range.low.is_below(Edges.End()) { return }
+  let from_zero = Bounds.Range(low = Edges.End(), high = most)
+  if Bounding.fits(&k, v, from_zero) { k.r.narrow(v, from_zero) }
 }
 
 // Notes that the sum or difference [v] lies in its type where it is made, if what is known there says so and the ends
