@@ -10,8 +10,10 @@
 /// program without such a list, as `Os` does, can hand one of them on in the moment before they are closed.
 raw module Processes
 import Disk
+import Durations
 import Services
 import Startup
+import Time
 import Utf16
 
 foreign win64 "kernel32.dll" {
@@ -141,7 +143,6 @@ const buffers = 4                              // of units that [begun] has
 const attributes_bytes = 512                   // of room for the list of attributes
 const pipe_bytes = 1 << 16
 const ended_code = 1                           // of a program that was ended here
-const millisecond_ns = 1000000
 
 // What Windows said last, of a call that failed.
 fn said() -> u32 {
@@ -486,7 +487,7 @@ export fn end_all(running: &Services.Running) -> u32 {
   while code == 0 and count_in(job = job) != 0 bound last_wait {
     if waited == last_wait { code = is_late }
     waited = (waited + 1)
-    Startup.pause(milliseconds = 1)
+    Time.pause(Durations.milliseconds(1))
   }
   return code
 }
@@ -618,7 +619,7 @@ fn pipe_to(ends: &[u64; 2]) -> u32 {
 const longest_nap: u32 = 16
 
 export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answer {
-  let until = sat(Startup.now() + u64(milliseconds) * millisecond_ns)
+  let until = Time.timer().plus(Durations.milliseconds(milliseconds))
   var nap: u32 in 1..=longest_nap = 1
   while true unbounded {
     if has_some(pipe = running.output) { return Services.Answer(value = 1) }
@@ -626,7 +627,7 @@ export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answe
       // All that the program wrote was there before it ended.
       return Services.Answer(value = if has_some(pipe = running.output) then 1 else 2)
     }
-    if milliseconds != greatest(u32) and Startup.now() >= until { return Services.Answer() }
+    if milliseconds != greatest(u32) and not Time.timer().is_before(until) { return Services.Answer() }
     // The end of the program wakes this at once.
     let _ = WaitForSingleObject(handle = ptr(running.handle), milliseconds = nap)
     nap = min(2 * nap, longest_nap)
