@@ -6,13 +6,13 @@ import Heaps
 
 fn the_first(kept: &Heaps.Heap) -> u32 {
   let block = alloc([u32; 9], &kept.source) else { return 1000 }
-  let few = Growable.shrink_block(block = block, count = 2, from = &kept.source)
+  let few = Growable.shrink_block(block = block, count = 2, from = &kept.source).block
   return block[0] ^ (few[0] else 7)  // says E019
 }
 
 fn twice(kept: &Heaps.Heap) -> u32 {
   let block = alloc([u32; 9], &kept.source) else { return 1000 }
-  let few = Growable.shrink_block(block = block, count = 4, from = &kept.source)
-  let least = Growable.shrink_block(block = few, count = 2, from = &kept.source)
+  let few = Growable.shrink_block(block = block, count = 4, from = &kept.source).block
+  let least = Growable.shrink_block(block = few, count = 2, from = &kept.source).block
   return (few[0] else 7) ^ (least[0] else 7)  // says E019
 }
