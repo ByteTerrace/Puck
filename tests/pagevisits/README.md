@@ -16,6 +16,13 @@ browser give up a step that writes a save. Others give the same file to the page
 note of it. The editor visit adds an example and runs it in the browser. It also checks an edit made just before
 switching files and an edit that empties a file.
 
+To compare a generated canvas with its native picture, pass the output folder of [interfaces](../../tools/interfaces/README.md)
+and the base name of the picture. This visit requires a nonempty, nonuniform picture and compares every pixel.
+
+```
+node tests/pagevisits/visits.mjs <path of puckc> out/shelf <path of Chrome> --picture shelf
+```
+
 [`inputs.mjs`](inputs.mjs) takes the listeners out of the [page](../../src/host/web/page.js) and plays events to them
 that a browser sends: a gamepad that leaves while its motors run, and a composition whose last input is told twice. It
 needs neither a page that is made nor a browser, says nothing if all holds, and throws what does not.

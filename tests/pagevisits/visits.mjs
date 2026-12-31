@@ -11,6 +11,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const [,, puckc, folder, given, ...options] = process.argv;
+const picture = options[0] === '--picture' ? options.splice(0, 2)[1] : null;
+if (picture !== null && !/^[a-z][a-z_0-9]*$/.test(picture ?? '')) throw new Error('expected --picture <module name>');
 const chrome = given ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
 const port = 18600 + Math.floor(Math.random() * 400), home = `http://127.0.0.1:${port}/?world=`;
 const sleep = time => new Promise(done => setTimeout(done, time));
@@ -309,17 +311,50 @@ const blank = async () => {
   holds('an empty edit is saved as zero bytes', (await files_kept()).get(path) === '');
 };
 
+// Compare the canvas of an interface with the PNG that its native painter made on the same first view.
+const pixels = async name => {
+  await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await command('Page.navigate', { url: new URL('/', home).href });
+  await until('the interface', () => look(`location.protocol === 'http:' && document.readyState === 'complete'`));
+  const result = await look(`(async () => {
+    const { show } = await import('./canvas.js');
+    const program = await WebAssembly.compileStreaming(fetch('./${name}_canvas.wasm'));
+    const file = await fetch('./${name}.png');
+    const picture = await createImageBitmap(await file.blob(), { colorSpaceConversion: 'none' });
+    const { width, height } = picture;
+    const reference = new OffscreenCanvas(width, height).getContext('2d');
+    reference.drawImage(picture, 0, 0);
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'width:' + width + 'px;height:' + height + 'px;position:fixed;inset:0';
+    document.body.append(canvas);
+    const page = await show(program, canvas);
+    page.paint();
+    const values = ctx => new Uint32Array(ctx.getImageData(0, 0, width, height).data.buffer);
+    const expected = values(reference), got = values(canvas.getContext('2d'));
+    let different = 0;
+    for (let i = 0; i < expected.length; i++) if (expected[i] !== got[i]) different++;
+    return { different, count: expected.length, size: canvas.width === width && canvas.height === height,
+      content: expected.some(value => value !== expected[0]) };
+  })()`);
+  holds(`canvas and native picture agree for ${name} (${result.different} of ${result.count} pixels differ)`,
+    result.size && result.content && result.different === 0);
+};
+
 let code = 1;
 try {
   await connect();
-  await seeds();
-  await network();
-  await steps();
-  await data();
-  version();
-  await edits();
-  await other_file();
-  await blank();
+  if (picture) await pixels(picture);
+  else {
+    await seeds();
+    await network();
+    await steps();
+    await data();
+    version();
+    await edits();
+    await other_file();
+    await blank();
+  }
   code = failed ? 1 : 0;
 } catch (error) {
   console.log(`FAIL  ${error.message}`);
