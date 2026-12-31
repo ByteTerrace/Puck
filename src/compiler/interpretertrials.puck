@@ -502,3 +502,35 @@ example {
   both(seven_in_turn, [10, 11, 12, 13, 14, 15, 16], 1000, &to) and to.stop == .done
   to.gives[0] == 15 and to.gives[1] == 10 and to.gives[2] == 12 and to.gives[3] == 13
 }
+
+// These steps move bits, but [Interpreter.Run.same_everywhere] asks about their result too.
+const chosen_float: [u8] = """
+module m
+fn @main(%yes: bool, %a: float32, %b: float32) -> (float32) effect floats {
+  %x = select %yes, %a, %b
+  return %x
+}
+"""
+const one_float: [u8] = """
+module m
+fn @main(%v: float32x2) -> (float32) effect floats {
+  %x = extract %v, 1
+  return %x
+}
+"""
+const two_floats: [u8] = """
+module m
+fn @main(%v: float32x2, %a: float32) -> (float32x2) effect floats {
+  %x = insert %v, 1, %a
+  return %x
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let nan: u128 = 0x7FC00001
+  both(chosen_float, [1, nan, 0], 100, &to) and to.stop == .unsettled
+  both(chosen_float, [0, nan, 0], 100, &to) and to.stop == .done
+  both(one_float, [0, nan], 100, &to) and to.stop == .unsettled
+  both(two_floats, [0, 0, nan], 100, &to) and to.stop == .unsettled
+}

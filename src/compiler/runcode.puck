@@ -679,7 +679,9 @@ positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory
           or op == .call
           or op == .split
           or op == .stack)
-  if is_told {
+  // Even a choice or a lane taken as it lies can give a NaN. Only the reference asks whether that stops the run.
+  let asks_float = own.kind == .float32 and (op == .select or op == .insert or op == .extract)
+  if is_told or asks_float {
     m.puts_stay(op, k, &from)
     return
   }
