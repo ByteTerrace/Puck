@@ -23,6 +23,7 @@ import Bits
 import Integers
 import Powers
 import Rotations
+import Utf16
 import Vectors
 
 foreign c {
@@ -504,14 +505,11 @@ positional fn tell(out: ptr, letter: u64, x: u64, known: u64) -> u32 {
   return if x == known then 0 else 1
 }
 
-// Writes [line] and a new line by [out]. The console takes words of 16 bits with a NUL behind them (UEFI 2.11 §12.4).
+// Writes [line], of at most 63 words, by [out]. The console takes words of 16 bits with a NUL behind them (UEFI 2.11 §12.4).
 positional fn say(out: ptr, line: [u8]) {
+  // The last word stays 0, which ends the text.
   let text = stack([u16; 64])
-  for k in 0..min(length(line), 61) { text[k] = u16(line[k] else 0) }
-  let end = min(length(line), 61)
-  text[end] = 13
-  text[end + 1] = 10
-  text[end + 2] = 0
+  let _ = Utf16.from_utf8(text = line, to = &text[0..63])
   let _ = call_2(at = load(ptr, out + 8), a = out, b = address(text))
 }
 
@@ -537,6 +535,6 @@ entry(start: ptr) -> u32 {
   sat(others += tell(out, 'o', rotations(first), rotations_known))
   let _ = tell(out, '#', u64(others), 0)
   // The verdict, in words that a script can look for.
-  say(out, if others == 0 then "puck: sums agree" else "puck: sums differ")
+  say(out, if others == 0 then "puck: sums agree\r\n" else "puck: sums differ\r\n")
   return others
 }

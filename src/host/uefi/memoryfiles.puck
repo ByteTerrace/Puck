@@ -10,6 +10,7 @@
 /// system. The module is raw because all of it is addresses.
 raw module MemoryFiles
 import Bytes
+import Paths
 
 /// The most files that are open at once.
 export const most_open: u64 = 256
@@ -127,20 +128,13 @@ positional fn is_folder(f: &Files, path: [u8]) -> bool {
   return e.is_folder
 }
 
-// The folder that [path] lies in.
-positional fn folder_of(path: [u8]) -> [u8] {
-  var count = length(path)
-  while count > 0 and path[count - 1] != '/' bound 4294967295 { count -= 1 }
-  return plain(path[0..count])
-}
-
 // Makes a row for [path], whose folder has to be there. Returns its place, or `none`.
 positional fn made(f: &Files, path: [u8], is_folder: bool) -> u64? {
   if length(path) > longest_path {
     f.failed = .too_long
     return none
   }
-  if length(path) == 0 or not f.is_folder(folder_of(path)) {
+  if length(path) == 0 or not f.is_folder(plain(Paths.folder_by(path, .linux))) {
     f.failed = .absent
     return none
   }
@@ -339,7 +333,7 @@ export fn rename(from: [u8], to: [u8]) -> bool {
     return false
   }
   if before == name { return true }
-  if lies_under(name, before) or not f.is_folder(folder_of(name)) {
+  if lies_under(name, before) or not f.is_folder(plain(Paths.folder_by(name, .linux))) {
     f.failed = .absent
     return false
   }
