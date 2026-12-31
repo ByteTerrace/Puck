@@ -19,6 +19,7 @@ struct Views { all: [Json.Entry(Point)] = [] }
 struct Tried { arena: Arenas.Arena more: Supplies.Supply room: &[u8] = [] }
 
 positional fn begin(t: &Tried, room: &[u8]) {
+  t.arena.close()
   t.arena.over(&room)
   t.more.open(&t.arena.source)
 }

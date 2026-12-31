@@ -94,6 +94,7 @@ example {
   words[0].times == 3
   words[1].start == 8
   // A source without room gives none.
+  arena.close()
   Arenas.over(of = &arena, memory = stack([u8; 64]))
   repeated(text = "the cat and the dog", from = &arena.source) == none
 }
