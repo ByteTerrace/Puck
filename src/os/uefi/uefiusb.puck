@@ -11,11 +11,13 @@ import Bytes
 import Descriptors
 import Devices
 import Drivers
+import Durations
 import GamepadModels
 import GamepadReports
 import Haptics
 import InputRequests
 import Texts
+import Timers
 
 foreign c {
   // Of the boot services: `LocateHandleBuffer`, `FreePool`, `OpenProtocol`, `CloseProtocol` and `ConnectController`
@@ -114,8 +116,8 @@ const descriptor_interface: u16 = 4
 // How long the device may take for an answer when it is opened, and while a world plays, in ms.
 const patience_opening: u32 = 100
 const patience_playing: u32 = 20
-// The firmware is asked this often which devices there are, in ns.
-const look_interval: u64 = 1000000000
+const handles_most: u64 = 4096
+const not_found: u64 = 0x800000000000000E
 
 /// How many devices are open at a time.
 export const most: u32 = 12
@@ -174,7 +176,8 @@ export struct State {
   first_counter: u64         // What the counter said when this began, and the clock of the host then in ns,
   first_ns: u64
   counts_per_ms: u64         // and what it counts in a millisecond, or 0 until that is known.
-  next_look: u64             // When the firmware is asked next which devices there are.
+  next_look: Timers.Reading  // When the firmware is asked next which devices there are.
+  uncertain: bool            // The last scan could not tell whether the handles still name our devices.
   opened: [Opened; most]
   refused: [ptr; refused_most]
   /// What the keyboards and the mice did, for the caller to tell and to set back to nothing.
@@ -202,7 +205,8 @@ export fn open(s: &State, table: ptr, image: ptr, callback: ptr, counter: ptr, s
   s.counter = counter
   s.first_counter = read_counter(at = counter)
   s.first_ns = now
-  s.next_look = now
+  s.next_look = Timers.Reading(nanoseconds = now)
+  s.uncertain = false
   // An interface that an application holds for itself alone cannot be taken away by the firmware: when its device is
   // unplugged, the bus driver fails to remove the handle and keeps it for ever. A driver is asked to stop, by `Stop`
   // of the binding on the handle that it opened the protocol with (UEFI §7.3.3, §7.3.13). So the image gets such a
@@ -228,8 +232,22 @@ export fn open(s: &State, table: ptr, image: ptr, callback: ptr, counter: ptr, s
   connect_controllers(s = &s)
 }
 
+// Only EFI_NOT_FOUND means all devices left. Forgetting one outside a partial list lets another device
+// take its ring while the firmware can still call the old callback.
+positional fn complete_count(status: u64, has_buffer: bool, count: u64) -> u64 in 0..=handles_most? {
+  if status == not_found { return 0 }
+  if status != 0 or not has_buffer or count == 0 or count > handles_most { return none }
+  return count
+}
+
+example {
+  complete_count(not_found, false, 0) == 0 and complete_count(0, true, handles_most) == handles_most
+  complete_count(1, false, 0) == none and complete_count(0, false, 1) == none
+  complete_count(0, true, handles_most + 1) == none and complete_count(0, true, 0) == none
+}
+
 // The handles that have the protocol [name], which the caller frees with [free]. Returns how many.
-positional fn handles_with(s: &State, name: [u8; 16], to: &[ptr; 1]) -> u64 in 0..=4096 {
+positional fn handles_with(s: &State, name: [u8; 16], to: &[ptr; 1]) -> u64 in 0..=handles_most? {
   let count = stack([0u64])
   to[0] = null
   let status = locate_handle_buffer(
@@ -240,8 +258,14 @@ positional fn handles_with(s: &State, name: [u8; 16], to: &[ptr; 1]) -> u64 in 0
     count = address(count),
     buffer = address(to),
   )
-  if status != 0 or to[0] == null { return 0 }
-  return min(count[0], 4096)
+  if status != 0 { to[0] = null }
+  let total = complete_count(status, to[0] != null, count[0]) else {
+    s.free(to[0])
+    to[0] = null
+    s.say("could not read the complete list of controllers or USB interfaces", .none, "")
+    return none
+  }
+  return total
 }
 
 positional fn free(s: &State, handles: ptr) {
@@ -253,10 +277,10 @@ positional fn free(s: &State, handles: ptr) {
 // of PCI whose configuration has the class 12, a serial bus, and the subclass 3, USB.
 fn connect_controllers(s: &State) {
   let found = stack([null])
-  let some = s.handles_with(usb_io, &found)
+  let some = s.handles_with(usb_io, &found) else { return }
   s.free(found[0])
   if some != 0 { return }
-  let count = s.handles_with(pci_io, &found)
+  let count = s.handles_with(pci_io, &found) else { return }
   for k in 0..count {
     let handle = load(ptr, found[0] + 8 * k)
     let io = s.protocol_of(handle, pci_io, get_protocol)
@@ -572,14 +596,18 @@ positional fn drop(s: &State, one: &Opened, ring: &Devices.Ring, time: u32, is_t
 }
 
 // Whether [handle] is one of the [count] handles at [all].
-positional fn is_among(all: ptr, count: u64 in 0..=4096, handle: ptr) -> bool {
+positional fn is_among(all: ptr, count: u64 in 0..=handles_most, handle: ptr) -> bool {
   return any(for i in 0..count { load(ptr, all + 8 * i) == handle })
 }
 
 // Asks the firmware which interfaces there are: one that is gone is let go, and one that is new is looked at.
 positional fn look(s: &State, ring: &Devices.Ring, now: u64, time: u32) {
   let found = stack([null])
-  let count = s.handles_with(usb_io, &found)
+  let count = s.handles_with(usb_io, &found) else {
+    s.uncertain = true
+    return
+  }
+  s.uncertain = false
   let all = found[0]
   for k in 0..most {
     let one = &s.opened[k]
@@ -620,10 +648,12 @@ export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
   if s.counts_per_ms == 0 and since >= 100000000 and since < 1 << 40 {
     s.counts_per_ms = (wrap(counts - s.first_counter) & 0xFFFFFFFFFFFF) * 1000000 / since
   }
-  if now >= s.next_look {
-    s.next_look = wrap(now + look_interval)
+  let reading = Timers.Reading(nanoseconds = now)
+  if not reading.is_before(s.next_look) {
+    s.next_look = reading.plus(Durations.seconds(1))
     s.look(&to, now, time)
   }
+  if s.uncertain { return }
   for k in 0..most {
     let one = &s.opened[k]
     if one.sort == .none { continue }
