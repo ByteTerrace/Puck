@@ -99,13 +99,13 @@ struct Tired { block: u32 = 0 needs: u64 = 0 on: [u8] = "" }
 const page: u64 = 4096
 const frame_step: u64 = 64
 
+/// What the line of a block says that the interpreter gave up on where no code runs at all. [Landings] looks for it in
+/// what a check in a page says.
+export const not_tried_here: [u8] = "this block was not tried to its end: no machine code runs here"
+
 // What a block says that the interpreter gave up on after [steps] steps, where no code runs at all.
 positional fn not_tried(room: &Supplies.Supply, steps: u32) -> [u8] {
-  return room.joined([
-    "this block was not tried to its end: no machine code runs here, and the interpreter gave up after ",
-    room.decimal(steps),
-    " steps"
-  ])
+  return room.joined([not_tried_here, ", and the interpreter gave up after ", room.decimal(steps), " steps"])
 }
 
 example {

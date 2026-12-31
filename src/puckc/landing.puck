@@ -457,6 +457,7 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     worlds_check { LandingWorlds.checked(&m, &of, &t) }
     web_link { LandingWorlds.web_images(&m, &of, &t) }
     web_compose { LandingWorlds.composed(&m, &of, &t) }
+    web_check { LandingWorlds.page_checked(&m, &of, &t) }
     worlds_8 { LandingWorlds.on_eight_cores(&m, &of, &t) }
     format { formatted(&m, &of, &t) }
     systemtrials { LandingTrials.system_trials(&m, &of, &t) }
