@@ -14,7 +14,7 @@ import SplitMix64
 import Styles
 import Utf8
 
-/// The largest size of a text in bytes. Anything beyond that is cut off.
+/// The largest size of a text in bytes. Longer texts make [lay] report that the screen is short.
 export const longest_text: u32 = 16384
 /// The default number of grid track slots allocated for a [Screen].
 export const default_lanes: u32 = 1024
@@ -609,6 +609,7 @@ positional fn say(
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let worn = screen.worn[i] else { return }
   let text = ui.text_of(span)
+  if length(text) > longest_text { screen.short = true return }
   let blank = width_of(" ", worn, faces)
   let keeps = worn.blanks != .joined
   // The text of these parts never wraps, so its words can be joined.
@@ -880,4 +881,22 @@ example {
   room.at[1].x == 8 * Placements.step
   show(ui = &ui, screen = &screen, wide = 400)
   room.at[1].x == 20 * Placements.step
+}
+
+example {
+  let ui = stack(Parts.Ui(Class, bool, 1, longest_text + 1))
+  let text = stack([u8; longest_text + 1])
+  ui.paragraph(none, text)
+  let room = stack(Room(1, 1, 1))
+  let screen = stack(over(&room))
+  not ui.short
+  not lay(
+    ui = &ui,
+    screen = &screen,
+    window = Window(),
+    style = (class) { style(class = class) },
+    turned = [],
+    faces = single(DotFont.metrics, DotFont.font),
+  )
+  screen.short and screen.words == 0
 }

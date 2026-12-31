@@ -83,7 +83,7 @@ entry(start: ptr) -> u32 {
     turned = touched.turned,
     faces = faces(),
   )
-  if not fits { Console.write_error("it did not fit\n") }
+  if not fits { Console.write_error("the interface did not fit in its layout storage\n") return p.end(1) }
   // Load PNG files referenced by image parts from the interface's directory (or the current directory).
   let pics = stack(Lists.List(Drawings.Picture))
   let pic_pixels = stack(Lists.List(u32))
@@ -119,7 +119,7 @@ entry(start: ptr) -> u32 {
     pictures = pics.used(),
     to = &drawing,
   )
-  if drawing.short { Console.write_error("the drawing is too short\n") }
+  if drawing.short { Console.write_error("the drawing ran out of marks\n") return p.end(1) }
   let bytes: &[u8] = p.room.zeros(u64(wide) * high * 4)
   let pixels = view_from_pointer(&[u32], address(bytes), length(bytes) / 4)
   let page = if Styles.is_night(theme, is_dark) then theme.page.dark else theme.page.light

@@ -65,14 +65,14 @@ fn show(
   ui.clear()
 %live:  {Name}.view(ui = &ui, model = model)
 %!live:  {Name}.view(ui = &ui)
-  Screens.lay(
+  if not Screens.lay(
     ui = &ui,
     screen = &screen,
     window = Screens.Window(wide = wide, high = high),
     style = (class) { {Name}.styles[class] },
     turned = touched.turned,
     faces = faces(),
-  )
+  ) { fault("the interface did not fit in its layout storage") }
 }
 
 tick {
@@ -112,12 +112,11 @@ tick {
 %effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value), do = &do)
 %!effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value))
 %live:  }
-%effects:  // Requests that do not fit are left out.
-%effects:  later.take_all(&do, now)
+%effects:  if not later.take_all(&do, now) { fault("too many pending interface requests") }
 %effects:  while true bound Requests.most_open {
 %effects:    let event = later.next(now) else { break }
 %effects:    {Name}.update(model = &model, event = event, value = "", do = &do)
-%effects:    later.take_all(&do, now)
+%effects:    if not later.take_all(&do, now) { fault("too many pending interface requests") }
 %effects:    done.is_changed = true
 %effects:  }
 %live:  if done.is_changed { show(ui = &ui, screen = &screen, model = model, touched = touched) }
@@ -135,6 +134,7 @@ tick {
 %!pictures:    pictures = [],
     to = &drawing,
   )
+  if drawing.short { fault("the drawing ran out of marks") }
   is_open = true
   writing.on = false
   if let f = Gestures.find(&ui, &screen, touched.focused) { writing.on = ui.parts[f].kind == .field or ui.parts[f].kind == .area }

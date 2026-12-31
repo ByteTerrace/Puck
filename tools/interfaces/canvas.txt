@@ -104,14 +104,14 @@ fn show(
   ui.clear()
 %live:  {Name}.view(ui = &ui, model = s.live.model)
 %!live:  {Name}.view(ui = &ui)
-  Screens.lay(
+  if not Screens.lay(
     ui = &ui,
     screen = &screen,
     window = window,
     style = (class) { {Name}.styles[class] },
     turned = s.touched.turned,
     faces = faces(),
-  )
+  ) { fault("the interface did not fit in its layout storage") }
 }
 
 /// Handles all input except requests for a picture as a live page does. Without an address, returns the size of the
@@ -208,6 +208,7 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
 %!pictures:    pictures = [],
     to = &drawing,
   )
+  if drawing.short { fault("the drawing ran out of marks") }
   s.room = parts
   s.count = ui.count
   for i in 0..ui.count {
