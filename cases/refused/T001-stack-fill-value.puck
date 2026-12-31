@@ -1,0 +1,25 @@
+// The brackets that `stack` takes hold the type of an element, so a value in them is told as one and not as a type
+// that nobody knows.
+module M
+const five: u32 = 5
+export fn parameter(n: u32) -> u64 {
+  // says T001 "`stack` takes an element type"
+  let all = stack([n; 3])
+  return length(all)
+}
+export fn constant() -> u64 {
+  // says T001 "`stack` takes an element type"
+  let all = stack([five; 3])
+  return length(all)
+}
+export fn local() -> u64 {
+  let k = 5u32
+  // says T001 "`stack` takes an element type"
+  let all = stack([k; 3])
+  return length(all)
+}
+export fn unknown() -> u64 {
+  // says N001
+  let all = stack([zork; 3])
+  return length(all)
+}
