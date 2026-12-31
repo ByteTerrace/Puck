@@ -134,7 +134,7 @@ export positional fn has_run_short(hand: &Hand, c: &Writing.Writer) -> bool {
 
 /// Has everything in [c] that can show memory of its rooms `work` begin anew: lists, the draft and the texts of the
 /// last message. Who gives that memory back, or gives [c] other rooms, does this first. A list that is only cleared
-/// still shows its old memory, and the next push writes there. [leads_into] finds what is missing here.
+/// still shows its old memory, and the next push writes there. `Clearing` finds what is missing here.
 export positional fn renew(c: &Writing.Writer) {
   c.s.given = Lists.List(memory = [])
   c.s.worked = Lists.List(memory = [])
@@ -156,28 +156,9 @@ export positional fn renew(c: &Writing.Writer) {
   c.s.book.d = ""
 }
 
-// The most words that [leads_into] asks.
-const most_words: u32 = 1 << 20
-
-/// The first of the whole words in the [bytes] bytes from [at] on that is an address in [arena] below its mark. It asks
-/// every word, whatever that stands for, so no member can be left out. It does not follow a view to what that shows.
-/// Two small numbers side by side can make such an address by chance. That is rare enough for the few words of a
-/// struct, and not for the rows of a module.
-export positional fn leads_into(arena: &Arenas.Arena, at: ptr, bytes: u64) -> u32? {
-  if bytes / 8 > most_words { fault("too much to look for addresses in") }
-  let words = view_from_pointer([u64], at, clamp(bytes / 8, 0, most_words))
-  return first_position(for one in words where arena.holds(at = ptr(one), bytes = 1))
-}
-
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 64]))
-  let made = arena.take(32)
-  let words = stack([7, u64(made + 31), 0])
-  leads_into(&arena, address(words), 24) == 1
-  leads_into(&arena, address(words), 8) == none
-  words[1] = u64(made + 32)
-  leads_into(&arena, address(words), 24) == none
+positional fn shows(arena: &Arenas.Arena, c: &Writing.Writer) -> bool {
+  let words = view_from_pointer([u64], address(c), size(Writing.Writer) / 8)
+  return any(for one in words { arena.holds(at = ptr(one), bytes = 1) })
 }
 
 // Each member that [renew] has to begin anew, by itself: it shows the memory, and nothing does behind [renew].
@@ -205,9 +186,9 @@ property(nth: u32 in 0..16) {
     14 { c.s.book.c = room.copy("c") }
     else { c.s.book.d = room.copy("d") }
   }
-  not room.short and leads_into(&arena, address(c), size(Writing.Writer)) != none
+  not room.short and shows(&arena, &c)
   renew(&c)
-  leads_into(&arena, address(c), size(Writing.Writer)) == none
+  not shows(&arena, &c)
 }
 
 /// Gives [c] what the writer [main] of the module has, with lists of its own where a body appends and no code.
