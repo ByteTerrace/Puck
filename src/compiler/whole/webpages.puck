@@ -63,7 +63,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   if program == "" or not put(&m, m.room.joined([out, "/puckc.wasm"]), program) { return 1 }
   let s = stack(Standing.Store)
   Standing.open(&m, work, &s)
-  let host = Performing.host(&m, home, .web, .web, &s)
+  let host = Performing.host(&m, &s, home, .web, .web)
   if host == "" or not put(&m, m.room.joined([out, "/host.wasm"]), host) { return 1 }
   for name in own_files {
     let from = m.room.joined([home, "/src/host/web", name])

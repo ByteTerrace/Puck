@@ -203,13 +203,55 @@ positional fn cached_host(m: &Shell.Shell, had: [u8]) -> [u8]? {
   return m.room.copy(image)
 }
 
+positional fn remember_host(m: &Shell.Shell, s: &Standing.Store, key: [u8], messages: [u8], program: [u8]) {
+  let pen = stack(Pens.Pen)
+  pen.write(&m.room.from)
+  let _ = pen.long_text(messages)
+  let _ = pen.long_text(program)
+  if pen.is_whole() { Standing.keep(&m, &s, key, pen.text.used(), 0) }
+}
+
+positional fn compile_host(
+  m: &Shell.Shell,
+  s: &Standing.Store,
+  system: Systems.System,
+  arch: Processors.Processor,
+  sources: [Assembling.Source],
+  key: [u8],
+) -> [u8] {
+  let chip = Processors.names[u32(arch)]
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) {
+    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
+    return ""
+  }
+  h.program.lines_known = LineBooks.of(&m)
+  for one in sources { Making.add(&h, one.path, one.text, one.is_asked) }
+  let order = stack(Making.Order(
+    target = if system == .web then .web else if arch == .arm64 then .arm64 else .x64,
+    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
+    crew = Commands.deep_crew(&m),
+  ))
+  var program: [u8] = ""
+  Packs.open(&m, &h.cache, s.folder, stack(["host", Systems.word_of(system), chip]))
+  if Making.make(&h, order) { program = m.room.copy(h.image) }
+  Packs.close(&m, &h.cache, "the host")
+  tell_cached(&m, "the host", false)
+  Shell.say(h.program.messages.used())
+  if program != "" {
+    remember_host(&m, &s, key, h.program.messages.used(), program)
+  }
+  Making.close(&h)
+  return program
+}
+
 /// The host of the checkout at [home] as a program of [system], or nothing once it said why there is none.
 export positional fn host(
   m: &Shell.Shell,
+  s: &Standing.Store,
   home: [u8],
   system: Systems.System,
   arch: Processors.Processor,
-  s: &Standing.Store,
 ) -> [u8] {
   if system != .uefi {
     if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
@@ -225,33 +267,7 @@ export positional fn host(
   let key = Standing.key(&m, &s, "host", [Systems.word_of(system), chip], sources.used())
   let had = Standing.recall(&m, &s, key)
   if let image = cached_host(&m, had) { return image }
-  let h = stack(Making.Making)
-  if not Making.open(&h, &m.system) {
-    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
-    return ""
-  }
-  h.program.lines_known = LineBooks.of(&m)
-  for one in sources.used() { Making.add(&h, one.path, one.text, one.is_asked) }
-  let order = stack(Making.Order(
-    target = if system == .web then .web else if arch == .arm64 then .arm64 else .x64,
-    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
-    crew = Commands.deep_crew(&m),
-  ))
-  var program: [u8] = ""
-  Packs.open(&m, &h.cache, s.folder, stack(["host", Systems.word_of(system), chip]))
-  if Making.make(&h, order) { program = m.room.copy(h.image) }
-  Packs.close(&m, &h.cache, "the host")
-  tell_cached(&m, "the host", false)
-  Shell.say(h.program.messages.used())
-  if program != "" {
-    let pen = stack(Pens.Pen)
-    pen.write(&m.room.from)
-    let _ = pen.long_text(h.program.messages.used())
-    let _ = pen.long_text(program)
-    if pen.is_whole() { Standing.keep(&m, &s, key, pen.text.used(), 0) }
-  }
-  Making.close(&h)
-  return program
+  return compile_host(&m, &s, system, arch, sources.used(), key)
 }
 
 // With `--cache-report`, says whether [what] was taken from the cache or made.
@@ -565,7 +581,7 @@ positional fn prepared(
   if not worlds(&m, &s, sources.used(), declares.used(), system, &o, &p, &made) { return false }
   let home = Checkouts.home(&m)
   let plan = node(&m, &s, home, false, system, &p)
-  let program = if plan == "" then "" else host(&m, home, system, o.arch, &s)
+  let program = if plan == "" then "" else host(&m, &s, home, system, o.arch)
   return program != "" and Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), system) == 0
 }
 
@@ -734,7 +750,7 @@ positional fn play_in(
   let plan = node_drawn(&m, &s, home, &o, o.system, &p)
   if plan == "" { return 1 }
   m.lap("the plan of the node")
-  let program = host(&m, home, o.system, o.arch, &s)
+  let program = host(&m, &s, home, o.system, o.arch)
   if program == "" { return 1 }
   LineBooks.give(&m)
   let judged = m.cache_judged(0)
