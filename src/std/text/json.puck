@@ -1047,8 +1047,8 @@ positional fn end_object(r: &Reader, names: &Names) -> bool {
 }
 
 // The name whose `"` stands at [at], as it is written.
-positional fn name_at(text: [u8], at: u32) -> [u8] {
-  let from = u64(at) + 1
+positional fn name_at(text: [u8], at: u64) -> [u8] {
+  let from = sat(at + 1)
   return text[from..text_end(text, from)] else ""
 }
 
@@ -2774,8 +2774,11 @@ export positional fn last_of(r: &Reader, at: u64, name: [u8]) -> u64 {
 
 /// Returns whether the name that stands at [at] says [name].
 export positional fn has_name(r: &Reader, at: u64, name: [u8]) -> bool {
-  return says(name_at(r.text, wrap(u32(at))), name, r.allows)
+  return says(name_at(r.text, at), name, r.allows)
 }
+
+// A place behind the text holds no name, also where its low 32 bits are those of one that does.
+example { not has_name(&stack(Reader(text = "\"a\":1")), 1 << 32, "a") }
 
 /// Writes the name [name] of a member and its colon, behind a `{` if it [is_first] and else behind a `,`.
 export positional fn put_name(w: &Writer, at: u64, is_first: bool, name: [u8]) -> u64 {
