@@ -1,0 +1,120 @@
+/// How a body gets going, stops and turns on its feet. It asks for a way and for nothing else: where the body ends up
+/// is for the world to say, which knows its walls, and [met] tells the walker what became of it.
+///
+/// The ground has two numbers, x to the east and y to the south. Lengths are in meters and speeds in meters a second.
+/// [Walker.turn] is in turns, 0 to the north and a quarter to the east, and never wraps, as the turn of a camera.
+module Walkers
+import Halvings
+import Turns
+import Vectors
+
+/// The least and most that the numbers can be, a choice.
+export const fastest = 256
+export const most_ticks = 240
+
+/// How it moves.
+export struct Style {
+  starts: fixed64 in 0..=10000 = 40         /// How fast its speed changes while somebody pushes, in m/s²,
+  stops: fixed64 in 0..=10000 = 50          /// and with nobody pushing.
+  turns: fixed64 in 0..=10 = 0.035          /// In so many seconds half of the way that it has to turn is done.
+  slow: fixed64 in 0..=fastest = 0.5        /// Below this speed it faces the push at once.
+  skid: fixed64 in 0..=2 = 0.1              /// Pushed back it brakes and looks on for so long, or 0 to never do so,
+  spin: fixed64 in 0..=2 = 0.1              /// and then turns round in so long.
+  back: fixed64 in 0..=0.5 = 0.2785         /// So far from where it looks a push is one back,
+  quick: fixed64 in 0..=fastest = 2.5       /// if it goes at least that fast.
+}
+
+export struct Walker {
+  velocity: fixed64x2 in -fastest..=fastest = (0, 0)
+  turn: fixed64 = 0
+  around: u32 in 0..=4 * most_ticks = 0     /// For how many ticks it still turns round, skid and spin.
+}
+
+/// What it is asked for in a tick.
+export struct Wish {
+  way: fixed64x2 in -fastest..=fastest = (0, 0)     /// The speed that the player wants, over the ground.
+  holds: bool = true                                /// Whether the feet have the ground.
+  target: fixed64? = none                           /// It looks that way and goes sideways.
+}
+
+/// One tick: the walker, and the way that it wants to go in it.
+export struct Step { walker: Walker way: fixed64x2 }
+
+fn ticks_of(seconds: fixed64 in 0..=2, hz: u32 in 1..=most_ticks) -> u32 in 0..=2 * most_ticks {
+  return round(seconds * hz)
+}
+
+/// One tick on.
+export fn step(w: Walker, style: Style, asked: Wish, ticks_per_second: u32 in 1..=most_ticks) -> Step {
+  var next = w
+  let wish = asked.way
+  let holds = asked.holds
+  let pushes = wish != (0, 0)
+  let speed = Vectors.magnitude(v = w.velocity)
+  let skids = ticks_of(seconds = style.skid, hz = ticks_per_second)
+  let spins = ticks_of(seconds = style.spin, hz = ticks_per_second)
+  let off = if let to = Turns.along(way = wish) then Turns.nearest(from = w.turn, to = to) else 0fixed64
+
+  if not holds or asked.target != none { next.around = 0 }
+  if skids != 0
+      and holds
+      and asked.target == none
+      and next.around == 0
+      and speed >= style.quick
+      and abs(off) > style.back {
+    next.around = skids + spins
+  }
+  let is_skid = next.around > spins
+
+  // The speed goes straight to what is asked for. In a skid nothing is.
+  let to: fixed64x2 = if is_skid then (0, 0) else wish
+  let change = to - w.velocity
+  let far = Vectors.magnitude(v = change)
+  let most = (if pushes then style.starts else style.stops) / ticks_per_second
+  next.velocity = if far <= most then to else clamp(w.velocity + change * most / max(far, 0.001), -fastest, fastest)
+
+  if let there = asked.target {
+    next.turn = w.turn + Turns.nearest(from = w.turn, to = there)
+  } else if pushes and not is_skid {
+    next.turn = w.turn
+        + (if next.around != 0 then off / next.around
+            else if speed < style.slow then off
+            else off * (1 - Halvings.left(seconds = style.turns, ticks_per_second = ticks_per_second)))
+  }
+  next.around = sat(next.around - 1)
+  // It goes with the new speed at once, so that a push shows in the tick that it came in.
+  return Step(walker = next, way = next.velocity / ticks_per_second)
+}
+
+/// What the walker has learnt from the world: it went [went] and wanted to go [wanted]. A wall takes the speed into it.
+export fn met(
+  w: Walker,
+  wanted: fixed64x2 in -16..=16,
+  went: fixed64x2 in -16..=16,
+  ticks_per_second: u32 in 1..=most_ticks,
+) -> Walker {
+  // A small miss counts too: at 240 ticks a second a wall takes some millimeters of a tick's way.
+  let missed = (wanted - went) * ticks_per_second
+  let far = Vectors.magnitude(v = missed)
+  if far < 0.001 { return w }
+  let n = missed / far
+  // Not more than was missed, for a floor that moves has its share in the way.
+  let into = min(w.velocity.x * n.x + w.velocity.y * n.y, far)
+  if into <= 0 { return w }
+  var there = w
+  there.velocity = clamp(w.velocity - n * into, -fastest, fastest)
+  return there
+}
+
+example {
+  // Along a wall to the east it keeps what goes along it.
+  let w = Walker(velocity = (3, 4)).met(wanted = (0.05, 0.0667), went = (0, 0.0667), ticks_per_second = 60)
+  Vectors.distance(a = w.velocity, b = (0, 4)) < 0.01
+  // Pushed back it skids on the ground, and in the air it turns at once, for there is nothing to skid on.
+  let runs = Walker(velocity = (0, -8))
+  runs.step(style = Style(), asked = Wish(way = (0, 8)), ticks_per_second = 60).walker.turn == 0
+  var skids = runs.step(style = Style(), asked = Wish(way = (0, 8)), ticks_per_second = 60).walker
+  skids.around != 0
+  skids = skids.step(style = Style(), asked = Wish(way = (0, 8), holds = false), ticks_per_second = 60).walker
+  skids.around == 0 and skids.turn != 0
+}

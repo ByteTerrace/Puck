@@ -1,0 +1,164 @@
+/// Pulling up onto a ledge: whether there is one that the body can stand on, and the way up over its edge.
+///
+/// The body feels up, over and down, as [Touches] has it. So the top is found wherever it is, and not at a few heights
+/// that were guessed, and nothing in a world has to be marked as a ledge.
+module Ledges
+import Touches
+import Vectors
+
+export const most_ticks = 240
+
+export struct Style {
+  high: fixed64 in 0..=8 = 1.9              /// It gets up on a top so high above its feet,
+  low: fixed64 in 0..=8 = 0.3               /// and leaves one lower than this to its feet ([Footings]).
+  deep: fixed64 in 0..=4 = 0.45             /// It wants to stand so far in from where the wall stops it.
+  reach: fixed64 in 0..=4 = 0.5             /// It feels for the wall so far ahead.
+  lean: fixed64 in 0..=1 = 0.5              /// It has to go into the wall at least so straight.
+  seconds: fixed64 in 0.05..=4 = 0.3        /// It takes so long.
+}
+
+/// A way that a body is on and that takes its time. Nothing else moves it until it is over.
+export struct Carry {
+  by: fixed64x3 in -16..=16 = (0, 0, 0)     /// From where it began to where it ends,
+  high: fixed64 in 0..=16 = 0               /// and so high above where it began it goes over the edge.
+  goes: fixed64x3 in -16..=16 = (0, 0, 0)   /// How far the ledge went in the tick in which it took hold, and goes on.
+  ticks: u32 in 0..=4 * most_ticks = 0
+  done: u32 in 0..=4 * most_ticks = 0
+}
+
+/// One tick: the carry, and how far it goes in it.
+export struct Step { carry: Carry way: fixed64x3 }
+
+/// Whether it is still on its way.
+export fn is_going(c: Carry) -> bool { return c.done < c.ticks }
+
+/// How much of the way is done.
+export fn part(c: Carry) -> fixed64 in 0..=1 { return clamp(fixed64(c.done) / max(c.ticks, 1), 0, 1) }
+
+fn eased(t: fixed64) -> fixed64 in 0..=1 {
+  let u: fixed64 in 0..=1 = clamp(t, 0, 1)
+  return clamp(u * u * (3 - 2 * u), 0, 1)
+}
+
+/// Where it is once [part] of the way is done: first up, and then over.
+export fn along(c: Carry, part: fixed64 in 0..=1) -> fixed64x3 {
+  let over = eased(t = (part - 0.5) * 2)
+  let up = eased(t = part / 0.65)
+  let down = eased(t = (part - 0.75) * 4)
+  return (c.by.x * over, c.by.y * over, c.high * up + (c.by.z - c.high) * down)
+}
+
+/// The ledge that a body at [at] can pull itself up on if it goes [on], or none. [feel] is asked about the whole body,
+/// or about a point there if [thin].
+export fn find(
+  style: Style,
+  at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+  on: fixed64x2 in -1..=1,
+  ticks_per_second: u32 in 1..=most_ticks,
+  feel: fn(
+    at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+    by: fixed64x3 in -Touches.longest..=Touches.longest,
+    thin: bool,
+  ) -> Touches.Touch,
+) -> Carry? {
+  let wall = feel(at = at, by = (on * style.reach, 0), thin = false)
+  if not wall.is_met() or wall.is_floor() or wall.into(way = (on, 0)) < style.lean { return none }
+  let over: fixed64x3 in -8..=8 = clamp((on * (style.reach * wall.part + style.deep), 0), -8, 8)
+  let room = style.high + 0.05
+  let free: fixed64 in 0..=16 = clamp(room * feel(at = at, by = (0, 0, clamp(room, 0, 16)), thin = false).part, 0, 16)
+  // From the highest place down, for under a lintel only a lower one leads in.
+  for i in 0..4u32 {
+    let wants = style.high - (style.high - style.low) * i / 4 + 0.05
+    if wants <= style.low or free <= style.low { break }
+    let up: fixed64 in 0..=16 = clamp(min(wants, free), 0, 16)
+    let top = clamp(at + (0, 0, up), -Touches.farthest, Touches.farthest)
+    if feel(at = top, by = over, thin = false).is_met() { continue }
+    let there = clamp(top + over, -Touches.farthest, Touches.farthest)
+    let floor = feel(at = there, by = (0, 0, -up), thin = false)
+    if not floor.is_floor() { continue }
+    let high = up * (1 - floor.part)
+    if high <= style.low or high > style.high { continue }
+    // Its middle has to stand on it too, or it would hang on the far edge.
+    let under = feel(at = there, by = (0, 0, -up), thin = true)
+    if not under.is_met() or up * under.part > up * floor.part + 0.1 { continue }
+    let near = clamp(at + (0, 0, high + 0.02), -Touches.farthest, Touches.farthest)
+    return Carry(
+      by = clamp((over.x, over.y, high), -16, 16),
+      high = clamp(if feel(at = near, by = over, thin = false).is_met() then up else high + 0.02, 0, 16),
+      goes = floor.goes,
+      ticks = max(round(style.seconds * ticks_per_second), 1),
+    )
+  }
+  return none
+}
+
+/// One tick on.
+export fn step(c: Carry) -> Step {
+  if c.done >= c.ticks { return Step(carry = c, way = (0, 0, 0)) }
+  var next = c
+  next.done = min(c.done + 1, c.ticks)
+  return Step(carry = next, way = next.along(part = next.part()) - c.along(part = c.part()) + c.goes)
+}
+
+// A shelf of so much height that begins a meter to the north and is so deep, for a body that is a post 0.6 m wide.
+fn shelf(
+  at: fixed64x3 in -Touches.farthest..=Touches.farthest,
+  by: fixed64x3 in -Touches.longest..=Touches.longest,
+  thin: bool,
+  high: fixed64 in 0..=16,
+  deep: fixed64 in 0..=16,
+) -> Touches.Touch {
+  let wide: fixed64 = if thin then 0 else 0.3
+  if by.y < 0 and at.z < high and at.y > -1 + wide {
+    let part = (at.y + 1 - wide) / -by.y
+    return if part < 1 then Touches.Touch(part = clamp(part, 0, 1), out = (0, 1, 0), grips = true) else Touches.Touch()
+  }
+  if by.z < 0 {
+    let floor = if at.y < -1 + wide and at.y > -1 - deep - wide then high else 0fixed64
+    let part = (at.z - floor) / -by.z
+    return if part < 1 then Touches.Touch(part = clamp(part, 0, 1), out = (0, 0, 1)) else Touches.Touch()
+  }
+  return Touches.Touch()
+}
+
+example {
+  // Tops of every height within its reach are found where they are, and the way ends on them.
+  for i in 0..15u32 {
+    let high: fixed64 in 0..=16 = 0.4 + fixed64(i) * 0.1
+    let c = find(
+      style = Style(),
+      at = (0, -0.4, 0),
+      on = (0, -1),
+      ticks_per_second = 60,
+      feel = (at, by, thin) { shelf(at = at, by = by, thin = thin, high = high, deep = 4) },
+    ) else { return false }
+    abs(c.by.z - high) < 0.001
+    var at: fixed64x3 = (0, 0, 0)
+    var now = c
+    for _ in 0..18u32 {
+      let s = now.step()
+      now = s.carry
+      at = clamp(at + s.way, -16, 16)
+    }
+    not now.is_going()
+    Vectors.distance(a = at, b = c.by) < 0.001
+  }
+}
+
+fn is_found(high: fixed64 in 0..=16, deep: fixed64 in 0..=16) -> bool {
+  return find(
+    style = Style(),
+    at = (0, -0.4, 0),
+    on = (0, -1),
+    ticks_per_second = 60,
+    feel = (at, by, thin) { shelf(at = at, by = by, thin = thin, high = high, deep = deep) },
+  ) != none
+}
+
+example {
+  is_found(high = 1.5, deep = 1)
+  // Too high, a mere step, and too narrow to stand on.
+  not is_found(high = 2.1, deep = 4)
+  not is_found(high = 0.25, deep = 4)
+  not is_found(high = 1.5, deep = 0.1)
+}
