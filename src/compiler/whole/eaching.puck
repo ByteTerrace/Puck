@@ -153,7 +153,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   var missed: u32 = 0
   let unrun = stack(Lists.List(u8))
   if own.count != 0 {
-    let folder = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
+    let folder = m.room.joined([root, "/", m.room.decimal(Os.timer().nanoseconds)])
     // It is there already for a run that began in the same nanosecond, and else the system said why.
     if not m.make_folder(folder) { return Checkouts.cannot(&m, "make a folder for this run in", root) }
     // The cores are not handed on: each process gets one. [Examining.Tries.effort] has no words yet: every process

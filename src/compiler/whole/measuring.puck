@@ -35,6 +35,7 @@ import Commands
 import Cores
 import Cpu
 import Domains
+import Durations
 import Enrolling
 import Examining
 import Excerpts
@@ -57,6 +58,7 @@ import SplitMix64
 import Supplies
 import Targets
 import Texts
+import TimesOfDay
 import Trapping
 import Trying
 import Views
@@ -94,8 +96,8 @@ const least_batch: u64 = 32
 // How many rounds a row takes at most, and after how many it may end before its time is over.
 const most_rounds: u32 = 2000
 const least_rounds: u32 = 50
-// The nanoseconds that the core works before the first sample, so that its frequency has settled.
-const spin: u64 = 300000000
+// How long the core works before the first sample, so that its frequency has settled.
+const spin: Durations.Duration = Durations.milliseconds(300)
 // By how much the loop of empty calls beside a sample may take more than at its calmest, as a part of that: with a
 // counter of the core's own cycles, and with the time-stamp counter, which also counts more where the core is slower.
 const calm_cycles: u64 = 32
@@ -247,7 +249,7 @@ struct Work {
   clock: u64
   now: u64
   seed: u64
-  budget: u64          // The nanoseconds of a row,
+  budget: Durations.Duration  // The time of a row,
   places: u32          // and the places among which they are parted.
   baseline: bool
   counts: bool         // Whether the core says its own cycles.
@@ -293,7 +295,7 @@ struct Planned {
 export positional fn measure(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let w = stack(Work)
   let budget = CommandLines.number(&typed, CommandLine.opt_budget) else 0
-  w.budget = sat(budget * 1000000000)
+  w.budget = Durations.seconds(min(budget, Durations.most_seconds))
   w.seed = CommandLines.number(&typed, CommandLine.opt_random_seed) else 0
   let layouts = CommandLines.number(&typed, CommandLine.opt_layouts) else 0
   w.places = u32(min(layouts, u64(most_places)))
@@ -926,7 +928,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     batch = row.batch,
     middles = middles,
   )
-  let began = Os.now_ns()
+  let began = Os.timer()
   var nth: u32 = 0
   var k: u32 = 0
   var parts = places.count
@@ -938,7 +940,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     let usual_here = bytes_at(place.usual, bytes)
     let longest_here = bytes_at(place.longest, bytes)
     for count in 0..=most_rounds / max(parts, 1) {
-      let since = Os.now_ns()
+      let since = Os.timer()
       for pass in 0..2u32 {
         for i in 0..min(drawn, greatest(u32)) {
           order[i] = wrap(u32(w.draw() % max(b.cases, 1))) else { break }
@@ -960,20 +962,23 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
         }
       }
       sat(nth += 1)
-      let now = Os.now_ns()
+      let now = Os.timer()
       if count == 0 {
         if let mine = &places.used()[k] {
           mine.from = nth
           mine.end = nth
         }
         // Calls that take so long that there is no time for as many places have fewer.
-        let there = w.budget / max(sat(2 * sat(now - since)), 1)
+        let twice = now.since(since).times(2) else Durations.longest
+        // The piece has a length, so there is always a count.
+        let there = w.budget.whole_pieces(Durations.longer(twice, Durations.Duration(nanoseconds = 1))) else 0
         if k == 0 { parts = min(parts, max(u32(min(there, most_places)), 1)) }
         continue
       }
       if let mine = &places.used()[k] { mine.end = nth }
       sat(row.rounds += 1)
-      if sat(now - began) > w.budget / max(parts, 1) * (k + 1) { break }
+      let so_far = w.budget.divided(max(parts, 1)).times(u64(k) + 1) else Durations.longest
+      if so_far.is_shorter(now.since(began)) { break }
       if count < max(least_rounds / max(parts, 1), 8) or count % 4 != 0 { continue }
       w.sift(&r, &cycles, &ticks, &beside)
       all.places = places.used()[0..parts] else []
@@ -1065,16 +1070,17 @@ positional fn begun(frame: u64, records: u64, count: u64) {
 // [clock]. Returns what the time-stamp counter counts in a second.
 positional fn spun(now: u64, clock: u64) -> u64 {
   let frame = ptr(clock)
-  let from = Os.now_ns()
+  let from = Os.timer()
   let _ = timed(at = ptr(now), frame = frame)
   let first = load(u64, frame + (Probing.before_at + 16))
   var last = from
-  while sat(last - from) < spin unbounded {
+  while last.since(from).is_shorter(spin) unbounded {
     for _ in 0..1000 { let _ = timed(at = ptr(now), frame = frame) }
-    last = Os.now_ns()
+    last = Os.timer()
   }
   let ticks = wrap(load(u64, frame + (Probing.before_at + 16)) - first)
-  return max(wrap(u64(u128(ticks) * 1000000000 / max(sat(last - from), 1))), 1)
+  let spent = max(last.since(from).nanoseconds, 1)
+  return max(wrap(u64(u128(ticks) * TimesOfDay.nanoseconds_of_second / spent)), 1)
 }
 
 // How many of the event [k] the loop had that wrote into the frame at [frame].
@@ -1725,7 +1731,7 @@ positional fn ratio_of(r: &Supplies.Supply, part: i64, whole: i64) -> [u8] {
 positional fn time_of(w: &Work, ticks: i64) -> i64 {
   if ticks == nothing { return nothing }
   if ticks <= 0 { return 0 }
-  return wrap(i64(min(i128(ticks) * 1000000000 / max(w.hertz, 1), 1 << 62)))
+  return wrap(i64(min(i128(ticks) * TimesOfDay.nanoseconds_of_second / max(w.hertz, 1), 1 << 62)))
 }
 
 // [text] at the right end of [width] columns.

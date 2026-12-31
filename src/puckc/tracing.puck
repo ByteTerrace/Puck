@@ -3,12 +3,14 @@
 raw module Tracing
 import CommandLine
 import CommandLines
+import Durations
 import Os
 import Shell
 import Texts
 import Traces
 
-fn time() -> u64 { return Os.now_ns() }
+// The clock of a book gives bare nanoseconds, in which [Traces] counts all its times.
+fn time() -> u64 { return Os.timer().nanoseconds }
 
 fn thread() -> u64 { return Os.thread_id() }
 
@@ -61,8 +63,8 @@ export positional fn close(m: &Shell.Shell, word: [u8], typed: &CommandLines.Par
   if m.trace.book == 0 { return }
   let b = &view_from_pointer(&[Traces.Book], ptr(m.trace.book), 1)[0]
   let is_first = CommandLines.given(&typed, CommandLine.opt_trace)
-  let took = sat(Shell.now() - m.began)
-  Traces.end(m.trace, m.began, Traces.Piece(stage = .command, name = m.room.joined(["puckc ", word])))
+  let took = Os.timer().since(m.began).nanoseconds
+  Traces.end(m.trace, m.began.nanoseconds, Traces.Piece(stage = .command, name = m.room.joined(["puckc ", word])))
   Traces.finish(m.trace)
   if is_first { let _ = Os.write(file = b.given, bytes = "]\n") }
   Os.close(file = b.given)
@@ -142,6 +144,7 @@ positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {
 }
 
 positional fn seconds(m: &Shell.Shell, nanoseconds: u64) -> [u8] {
-  let text = Texts.decimal_steps(nanoseconds / 1000000, 3, stack([u8; Texts.longest_number]))
+  let milliseconds = Durations.Duration(nanoseconds = nanoseconds).whole_milliseconds()
+  let text = Texts.decimal_steps(milliseconds, 3, stack([u8; Texts.longest_number]))
   return m.room.joined([text, " s"])
 }

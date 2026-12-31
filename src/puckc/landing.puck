@@ -37,6 +37,7 @@ import Os
 import Shell
 import Systems
 import Texts
+import Timers
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn land(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
@@ -313,7 +314,10 @@ positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
   let at = of.in_folder(&m, ".status/head")
   if not m.write(at, head, false) { return Checkouts.cannot(&m, "write", at) }
   let started = of.in_folder(&m, ".status/started")
-  if not m.write(started, m.room.decimal(Os.now_ns()), false) { return Checkouts.cannot(&m, "write", started) }
+  // The file keeps what the timer showed in bare nanoseconds, for [tabled] of the new seed to read.
+  if not m.write(started, m.room.decimal(Os.timer().nanoseconds), false) {
+    return Checkouts.cannot(&m, "write", started)
+  }
   let seed_by = CommandLines.value(&typed, CommandLine.opt_seed_by) else ""
   of.seeds_by = if seed_by == "" then of.program else m.whole(m.room.copy(seed_by))
   // Ahead of the seed, so that what Git does not give is told at once.
@@ -411,7 +415,8 @@ positional fn line_of(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.Gro
 positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup, lines: [Landings.Line]) -> u32 {
   let started = Texts.parse_u64(text = of.text_in(&m, ".status/started")) else 0
   let text = stack(Lists.List(u8))
-  let code = Landings.table(&m.room, lines, sat(Os.now_ns() - started) / 1000000000, &text)
+  let total = Os.timer().since(Timers.Reading(nanoseconds = started)).whole_seconds()
+  let code = Landings.table(&m.room, lines, total, &text)
   let table = m.room.joined(["---- t", of.name, " against t", of.before, "\n", text.used()])
   Shell.say(m.room.joined(["\n", table]))
   let at = of.in_folder(&m, "table.txt")
@@ -423,7 +428,7 @@ positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup, lines: [Landings.L
 // Runs the group [one], says its verdict and writes its row. Returns whether it is not `BAD`.
 positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.Group) -> bool extra {
   let name = Landings.rows[one].name
-  let began = Os.now_ns()
+  let began = Os.timer()
   let at = of.in_folder(&m, m.room.joined([".status/", name, ".row"]))
   // It stands if the group does not come to write another: a process that dies in it leaves this.
   if not m.write(at, "BAD 0\nended without a verdict\n", false) { return Checkouts.cannot(&m, "write", at) == 0 }
@@ -432,7 +437,7 @@ positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.G
   m.shared = of.cache
   if Landings.rows[one].cold { run_cold(&m, &of, &t, one) } else { perform(&m, &of, &t, one) }
   let found = Landings.judge(&m.room, &t.found, t.is_done, t.done)
-  let seconds = m.room.decimal(sat(Os.now_ns() - began) / 1000000000)
+  let seconds = m.room.decimal(Os.timer().since(began).whole_seconds())
   let verdict = Landings.word_of(found.verdict)
   let row = m.room.joined([verdict, " ", seconds, "\n", found.words, "\n"])
   if not m.write(at, row, false) { return Checkouts.cannot(&m, "write", at) == 0 }

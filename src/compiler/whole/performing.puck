@@ -25,6 +25,7 @@ import LineBooks
 import LineChannel
 import Lists
 import Making
+import Durations
 import Narrowing
 import Os
 import Packs
@@ -616,7 +617,7 @@ positional fn play_in(
   let paths = stack(Lists.List(Shell.Path))
   Stores.read_options(&m, &typed, &o, &paths)
   let by = watcher[0]
-      else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
+      else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, most = none, quiet = false)
   if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless and not o.software {
     // A replay without a window comes as fast as it computes too, and ends by itself.
     if o.replay == "" { o.ticks = Stores.no_end }
@@ -714,22 +715,23 @@ positional fn play_in(
   let _ = LineBooks.of(&m)
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     // A run of a few milliseconds is over before a longer pause ends, and nobody would have looked at it.
-    let is_soon = f.by.begun != null and f.started_at == 0
-    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else f.wait)
+    let is_soon = f.by.begun != null and f.started_at == none
+    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else f.wait.nanoseconds)
     let mark = m.arena.mark()
     let process = atomic_add(u32, address(p.process), 0)
-    if process != 0 and f.started_at == 0 and by.begun != null {
+    if process != 0 and f.started_at == none and by.begun != null {
       watch_begun(at = by.begun, given = by.given, process = process)
     }
-    let now = Shell.now()
-    if by.seconds != 0
-        and f.started_at != 0
-        and f.asked_at == 0
-        and sat(now - f.started_at) / 1000000000 >= by.seconds {
-      if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
-      f.asked_at = now
-      Os.close(file = p.bond.kept)
-      p.bond.kept = 0
+    let now = Os.timer()
+    if let most = by.most {
+      if let started = f.started_at {
+        if f.asked_at == none and not now.since(started).is_shorter(most) {
+          if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
+          f.asked_at = now
+          Os.close(file = p.bond.kept)
+          p.bond.kept = 0
+        }
+      }
     }
     if Stores.tend(&m, &p, &f, process, &watch, paths.used(), known.used()) {
       let edited = stack(Made)
