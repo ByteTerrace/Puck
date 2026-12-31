@@ -2860,6 +2860,17 @@ positional fn try_mutate(r: &Run) {
   write(&r, "long/long.puck", endless)
   let long_words = stack(["mutate", path(&r, "long")])
   says(&r, "a block that the interpreter gives up leaves mutations not judged", long_words, false, " not judged")
+  let one_file: [u8] = "src/compiler/prover/relations.puck"
+  says(&r, "a file is not mutated without what it imports", stack(["mutate", one_file]), false, "error N004: ")
+  // Another file of the program has a function of this name, and many have no tests. The end of the command hangs on what
+  // the example of the function misses, which is not asked here.
+  let whole = said_of(&r, stack(["mutate", one_file, "--program", "puckc", "--only", "comes_again"]))
+  let is_one = Texts.find(text = whole.text, part = " in 1 function of Relations: ") != none
+      and Texts.find(text = whole.text, part = " of Collisions: ") == none
+      and Texts.find(text = whole.text, part = "Skipped") == none
+  hold(&r, "  and is with the files of its program, which are not", is_one, whole.text)
+  let unknown = stack(["mutate", one_file, "--program", "nowhere"])
+  says(&r, "  and a program that is none is refused", unknown, false, "no program of the checkout is called `nowhere`")
 }
 
 positional fn try_profile(r: &Run) {
