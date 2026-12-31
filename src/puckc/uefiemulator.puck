@@ -4,7 +4,7 @@
 /// ARM64) inside the `localhost/uefi-emulator:latest` container without a network, and streams the cleaned serial
 /// console to standard output. The folder itself is only read: what comes of the run goes into `<folder>-emulated`, the
 /// console as `console.txt`, the last picture as `picture.ppm`, and `::puck` and `::console.txt` of the volume into
-/// `volume`.
+/// `volume`, with `complete` behind them once all of it is there.
 ///
 /// Network mode (`--netboot`) runs `puckc run --platform uefi --at 127.0.0.1:8080 --power-off` beside QEMU in the same
 /// container so OVMF fetches the launcher over HTTP from `10.0.2.2:8080` and runs with its store in memory.
@@ -32,6 +32,10 @@ export const default_seconds: u64 = 60
 
 // The most that a console or a serial log holds. A run whose log was cut fails.
 const log_bytes: u64 = 16777216
+
+/// The file of the folder of a disk boot that says that the store was copied back whole: the number of its files and
+/// their bytes. It is written last.
+export const complete_file: [u8] = "complete"
 
 // What stays free on a disk beside what a run can write.
 const reserve_bytes: u64 = 1073741824
@@ -519,10 +523,13 @@ export positional fn usb_devices(m: &Shell.Shell, spec: [u8]) -> [u8]? {
   return out.used()
 }
 
-// The image leaves a second copy of the store for drafts and 64 MiB for FAT and saves.
-positional fn folder_megabytes(m: &Shell.Shell, folder: [u8]) -> u64? {
+/// The files under a folder, the marker and the lock of [Shell.claim] aside, and the bytes that they hold.
+export struct Size { files: u64 = 0 bytes: u64 = 0 }
+
+/// The size of what lies under [folder], or `none` if not all of it can be read. One that is not there holds nothing.
+export positional fn folder_size(m: &Shell.Shell, folder: [u8]) -> Size? {
   let files = stack(Lists.List(Shell.Path))
-  if not m.list_all(folder, "", &files) or files.count == 0 { return none }
+  if not m.list_all(folder, "", &files) { return none }
   var bytes: u64 = 0
   for one in files.used() {
     let file = stack(Shell.File)
@@ -530,7 +537,14 @@ positional fn folder_megabytes(m: &Shell.Shell, folder: [u8]) -> u64? {
     file.close_file()
     bytes = bytes + file.left else { return none }
   }
-  let mb = bytes / 1048576 + 1
+  return Size(files = u64(files.count), bytes = bytes)
+}
+
+// The image leaves a second copy of the store for drafts and 64 MiB for FAT and saves.
+positional fn folder_megabytes(m: &Shell.Shell, folder: [u8]) -> u64? {
+  let size = folder_size(&m, folder) else { return none }
+  if size.files == 0 { return none }
+  let mb = size.bytes / 1048576 + 1
   return mb * 2 + 64
 }
 
@@ -616,7 +630,11 @@ export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megab
     "-no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait && touch /tmp/finished ) | ",
     "sed -u -e 's/\\x1b\\[[0-9;=?]*[A-Za-z]//g' -e 's/\\r//g' | ", capped, "/out/console.txt\n", fails_if_cut,
     "test -f /tmp/finished\nwait $watch\ntest -s /out/picture.ppm\n", "if test -d /volume/puck; then\n",
-    " mkdir /out/volume\n mcopy -i /tmp/vol.img -s ::puck ::console.txt /out/volume/\nfi\n"
+    " mkdir /out/volume\n mcopy -i /tmp/vol.img -s ::puck ::console.txt /out/volume/\n",
+    // Only behind a copy that succeeded, and last: the files of the store that was copied and their bytes.
+    " python3 -c 'import os\nn=[os.path.getsize(os.path.join(d,f)) for d,_,s in os.walk(\"/out/volume/puck\")",
+    " for f in s if f not in (\"", Shell.made_file, "\",\"", Shell.held_file, "\")]\nprint(len(n),sum(n))'", " >/out/",
+    complete_file, "\nfi\n"
   ])
 }
 
@@ -799,6 +817,8 @@ example {
   let script = build_boot_script(&m, &stack(DiskOrder(arch = "x86-64")), 64, "")
   Texts.find(text = script, part = "/out/console.txt\nif test -e /tmp/cut") != none
   Texts.find(text = script, part = "/volume/picture") == none
+  Texts.find(text = script, part = "/out/volume/\n python3") != none
+  Texts.find(text = script, part = "print(len(n),sum(n))' >/out/complete\nfi\n") != none
   let netboot = build_netboot_script(&m, "/c/puckc", "/c/out/n", 60, "x86-64", "", 4, 3, true, false, ["w"])
   Texts.find(text = netboot, part = "--cache-at '/c/out/n/cache'") != none
   Texts.find(text = netboot, part = "'/c/out/n/serial.txt'\nif test -e /tmp/cut") != none

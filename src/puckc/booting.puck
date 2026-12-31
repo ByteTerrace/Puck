@@ -4,7 +4,9 @@
 /// Without `--emulator`, [play] boots the medium directly via [UefiEmulator.boot_folder]. When `--emulator` names a
 /// command, it is invoked with its own words followed by `--arch <processor> --seconds <seconds> <folder>`. It only
 /// reads the folder. It writes the console to `<folder>-emulated/console.txt`, and what the machine's volume held at
-/// the end under `<folder>-emulated/volume`.
+/// the end under `<folder>-emulated/volume`. Behind a copy of all of it, and only then, it writes
+/// `<folder>-emulated/complete`: the number of files under `volume/puck`, a space, the bytes that they hold and a
+/// newline ([is_whole_copy]).
 raw module Booting
 import BootFiles
 import Checkouts
@@ -69,10 +71,31 @@ example {
   ended_code("puck: ended ") == none
 }
 
+/// Whether a copy of a store is whole: its [marker] tells the files and bytes that lie [there].
+export positional fn is_whole_copy(marker: [u8], there: UefiEmulator.Size) -> bool {
+  if not Texts.ends_with(text = marker, end = "\n") { return false }
+  let rest = stack(Texts.Cursor(rest = marker[0..length(marker) - 1] else ""))
+  let files = Texts.parse_u64(text = rest.read_part(' ')) else { return false }
+  let bytes = Texts.parse_u64(text = rest.rest) else { return false }
+  return files == there.files and bytes == there.bytes
+}
+
+example {
+  let two = UefiEmulator.Size(files = 2, bytes = 10)
+  is_whole_copy("2 10\n", two)
+  // A marker that was cut short, or says nothing.
+  not is_whole_copy("\n", UefiEmulator.Size()) and not is_whole_copy("2 1", two) and not is_whole_copy("2\n", two)
+  // A marker without the files, and files without a marker.
+  not is_whole_copy("2 10\n", UefiEmulator.Size()) and not is_whole_copy("", two)
+  // A copy that lacks a file, or a part of one.
+  not is_whole_copy("2 10\n", UefiEmulator.Size(files = 1, bytes = 10))
+  not is_whole_copy("2 10\n", UefiEmulator.Size(files = 2, bytes = 9))
+}
+
 /// Boots the store at [root] with [program] as the launcher and [words] behind `run` and the store, for at most
 /// [seconds], in a folder beside the store. [command] is an external emulator with its words, or empty to run
-/// [UefiEmulator.boot_folder] directly. Makes the store what the machine's copy of it is at the end, and returns the
-/// code that the launcher ended with.
+/// [UefiEmulator.boot_folder] directly. Makes the store what the machine's copy of it is at the end, if that copy is
+/// whole ([is_whole_copy]), and returns the code that the launcher ended with. Else the store stays as it was.
 export positional fn play(
   m: &Shell.Shell,
   command: [u8],
@@ -129,10 +152,20 @@ export positional fn play(
     return if code != 0 then code else Checkouts.cannot(&m, "read", console)
   }
   if let launcher = ended_code(said) {
-    // A machine that did not run to its end, or whose log was cut, gives nothing back. An emulator that fails because
-    // the launcher did has still run the machine.
+    // An emulator that fails because the launcher did has still run the machine.
     if code != 0 and launcher == 0 { return code }
     let volume = m.room.joined([out, "/volume", store])
+    // The mirror takes away what the copy lacks, so a copy that stopped half way would take saves away.
+    let marker = m.read(m.room.joined([out, "/", UefiEmulator.complete_file])) else ""
+    // A copy that cannot be measured counts as none, and the mirror refuses one with no file.
+    let there = UefiEmulator.folder_size(&m, volume) else UefiEmulator.Size()
+    if not is_whole_copy(marker, there) {
+      return Checkouts.refuse(
+        first = "the copy back from the machine was not whole, so the store is as it was. What came of it lies in `",
+        second = volume,
+        third = "` until the next run",
+      )
+    }
     if not mirrored(&m, volume, root) { return Checkouts.cannot(&m, "copy back", root) }
     return launcher
   }
