@@ -86,12 +86,17 @@ jobs:
         with:
           node-version: 26.15.1
           package-manager-cache: false
+      # The Marketplace takes each version once and none below the last, so the landing numbers it.
       - name: Build the extension with the seeds and library of this commit
+        env:
+          LANDING: ${{ steps.landing.outputs.landing }}
         working-directory: editors/vscode
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
+          npm version --no-git-tag-version --allow-same-version "0.0.$LANDING"
           npm run server
           npm run package
+          [[ $(unzip -p puck.vsix extension/package.json | jq -r .version) == "0.0.$LANDING" ]]
           unzip -tq puck.vsix
           unzip -p puck.vsix extension/server/linux-x64/puckc | cmp - ../../bootstrap/seed/puckc
           unzip -p puck.vsix extension/server/win32-x64/puckc.exe | cmp - ../../bootstrap/seed/puckc.exe
