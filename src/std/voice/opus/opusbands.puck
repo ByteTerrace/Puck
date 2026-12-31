@@ -1283,27 +1283,165 @@ positional fn special_hybrid_folding(norm: &[i16], norm2: &[i16], start: i32, m:
   }
 }
 
+// Where a band is folded from, in the spectrum of the bands before it, and which blocks of those have something in them:
+// a conservative estimate for each channel.
+struct Folding { lowband: i32 x_cm: u32 y_cm: u32 }
+
+// Finds that for the band at [i].
+positional fn fold_from(
+  collapse_masks: [u8],
+  i: i32,
+  lowband_offset: i32,
+  norm_offset: i32,
+  m: i32,
+  n: i32,
+  c: i32,
+) -> Folding? {
+  // This ensures we never repeat spectral content within one band
+  let lowband = max(0, wrap(m * OpusModes.e_bands[lowband_offset] - norm_offset - n)) else { return none }
+  var fold_start: i32 = lowband_offset
+  while true bound 65536 else { return none } {
+    let goes_3 = (m * OpusModes.e_bands[(fold_start - 1)] > lowband + norm_offset) else false
+    wrap(fold_start -= 1)
+    if not goes_3 { break }
+  }
+  var fold_end: i32 = wrap(lowband_offset - 1)
+  while true bound 65536 else { return none } {
+    let goes_4 = fold_end + 1 < i and ((m * OpusModes.e_bands[(fold_end + 1)] < lowband + norm_offset + n) else false)
+    wrap(fold_end += 1)
+    if not goes_4 { break }
+  }
+  var y_cm: u32 = 0
+  var x_cm: u32 = 0
+  var fold_i: i32 = fold_start
+  while true bound 65536 else { return none } {
+    x_cm = x_cm | u32(collapse_masks[fold_i * c + 0]) else 0
+    y_cm = y_cm | u32(collapse_masks[fold_i * c + c - 1]) else 0
+    wrap(fold_i += 1)
+    if fold_i >= fold_end { break }
+  }
+  return Folding(lowband = lowband, x_cm = x_cm, y_cm = y_cm)
+}
+
+// Codes the band at [i] of two channels with its angle rounded down and then up, and keeps what is nearer to it.
+// Returns which blocks have something in them, or `none` where a place is outside of its buffer. [norm] has the bands
+// before it from [lowband_at] on and gets this one at [out_at], where -1 says nowhere.
+positional fn quant_band_both_ways(
+  ctx: &Context,
+  x: &[i16],
+  y: &[i16],
+  norm: &[i16],
+  lowband_scratch: &[i16],
+  band_e: [i32],
+  i: i32,
+  n: i32,
+  b: i32,
+  b_: i32,
+  lm: i32,
+  cm: u32,
+  lowband_at: i32,
+  out_at: i32,
+  start: i32,
+  m: i32,
+  norm2_at: i32,
+  dual_stereo: i32,
+) -> u32? {
+  let x_save = stack([i16; 176])
+  let y_save = stack([i16; 176])
+  let x_save2 = stack([i16; 176])
+  let y_save2 = stack([i16; 176])
+  let norm_save2 = stack([i16; 176])
+  let ec_save = stack(OpusCoder.Coder)
+  let ec_save2 = stack(OpusCoder.Coder)
+  let ctx_save = stack(Context)
+  let ctx_save2 = stack(Context)
+  let bytes_save = stack([u8; 1275])
+  let w = stack([i16; 2])
+  let ex_9: i32 = band_e[i] else 0
+  let ey_10: i32 = band_e[i + 21] else 0
+  compute_channel_weights(ex_9, ey_10, &w)
+  // Make a copy.
+  ec_save = ctx.ec
+  ctx_save = ctx
+  OpusMaths.copy(&x_save, x, n)
+  OpusMaths.copy(&y_save, y, n)
+  // Encode and round down.
+  ctx.theta_round = -1
+  let part_11: &[i16] = if lowband_at != -1 then (&norm[lowband_at..] else []) else []
+  let part_12: &[i16] = if out_at == -1 then [] else (&norm[out_at..] else [])
+  var x_cm: u32 = quant_band_stereo(&ctx, &x, &y, n, b, b_, &part_11, lm, &part_12, &lowband_scratch, wrap(cm))
+  let dist0: i32 = wrap(OpusMaths.mult16_32_q15(w[0], OpusPitches.inner_prod(x_save, x, n))
+      + OpusMaths.mult16_32_q15(w[1], OpusPitches.inner_prod(y_save, y, n)))
+  // Save first result.
+  let cm2: u32 = x_cm
+  ec_save2 = ctx.ec
+  ctx_save2 = ctx
+  OpusMaths.copy(&x_save2, x, n)
+  OpusMaths.copy(&y_save2, y, n)
+  if out_at != -1 {
+    let from_13 = norm[out_at..] else { return none }
+    OpusMaths.copy(&norm_save2, from_13, n)
+  }
+  let nstart_bytes: i32 = wrap(ec_save.offs)
+  let nend_bytes: i32 = wrap(ec_save.storage)
+  let bytes_buf_at: i32 = nstart_bytes
+  let save_bytes: i32 = wrap(nend_bytes - nstart_bytes)
+  let from_14 = ec_save.buf[bytes_buf_at..] else { return none }
+  OpusMaths.copy(&bytes_save, from_14, save_bytes)
+  // Restore
+  ctx.ec = ec_save
+  ctx = ctx_save
+  OpusMaths.copy(&x, x_save, n)
+  OpusMaths.copy(&y, y_save, n)
+  if i == start + 1 {
+    let norm_2_15 = &norm[0..]
+    let norm_2_16 = &norm[norm2_at..] else { return none }
+    special_hybrid_folding(&norm_2_15, &norm_2_16, start, m, dual_stereo)
+  }
+  // Encode and round up.
+  ctx.theta_round = 1
+  let part_17: &[i16] = if lowband_at != -1 then (&norm[lowband_at..] else []) else []
+  let part_18: &[i16] = if out_at == -1 then [] else (&norm[out_at..] else [])
+  x_cm = quant_band_stereo(&ctx, &x, &y, n, b, b_, &part_17, lm, &part_18, &lowband_scratch, wrap(cm))
+  let dist1: i32 = wrap(OpusMaths.mult16_32_q15(w[0], OpusPitches.inner_prod(x_save, x, n))
+      + OpusMaths.mult16_32_q15(w[1], OpusPitches.inner_prod(y_save, y, n)))
+  if dist0 >= dist1 {
+    x_cm = cm2
+    ctx.ec = ec_save2
+    ctx = ctx_save2
+    OpusMaths.copy(&x, x_save2, n)
+    OpusMaths.copy(&y, y_save2, n)
+    if out_at != -1 {
+      let to_19 = &norm[out_at..] else { return none }
+      OpusMaths.copy(&to_19, norm_save2, n)
+    }
+    let to_20 = &ec_save.buf[bytes_buf_at..] else { return none }
+    OpusMaths.copy(&to_20, bytes_save, save_bytes)
+  }
+  return x_cm
+}
+
 /// See `quant_all_bands` of the reference.
 export positional fn quant_all_bands(
-  encode: i32,
-  start: i32,
-  end: i32,
   x_: &[i16],
   y_: &[i16],
   collapse_masks: &[u8],
   band_e: [i32],
   pulses: &[i32],
+  tf_res: &[i32],
+  ec: &OpusCoder.Coder,
+  seed: &[u32],
+  encode: i32,
+  start: i32,
+  end: i32,
   short_blocks: i32,
   spread: i32,
   given_dual_stereo: i32,
   intensity: i32,
-  tf_res: &[i32],
   total_bits: i32,
   given_balance: i32,
-  ec: &OpusCoder.Coder,
   lm: i32,
   coded_bands: i32,
-  seed: &[u32],
   complexity: i32,
   disable_inv: i32,
 ) {
@@ -1339,11 +1477,6 @@ export positional fn quant_all_bands(
   } else {
     lowband_scratch = &x_[m * OpusModes.e_bands[e_bands_at + 20]..] else { return }
   }
-  let x_save = stack([i16; 176])
-  let y_save = stack([i16; 176])
-  let x_save2 = stack([i16; 176])
-  let y_save2 = stack([i16; 176])
-  let norm_save2 = stack([i16; 176])
   var lowband_offset: i32 = 0
   ctx.band_e = band_e
   ctx.ec = ec
@@ -1411,30 +1544,10 @@ export positional fn quant_all_bands(
     // Get a conservative estimate of the collapse_mask's for the bands we're
     // going to be folding from.
     if lowband_offset != 0 and (spread != OpusSizes.spread_aggressive or b_ > 1 or tf_change < 0) {
-      // This ensures we never repeat spectral content within one band
-      effective_lowband = max(0, wrap(m * OpusModes.e_bands[e_bands_at + lowband_offset] - norm_offset - n))
-      var fold_start: i32 = lowband_offset
-      while true bound 65536 else { return } {
-        let goes_3 = (m * OpusModes.e_bands[e_bands_at + (fold_start - 1)] > effective_lowband + norm_offset) else false
-        wrap(fold_start -= 1)
-        if not goes_3 { break }
-      }
-      var fold_end: i32 = wrap(lowband_offset - 1)
-      while true bound 65536 else { return } {
-        let goes_4 = fold_end + 1 < i
-            and ((m * OpusModes.e_bands[e_bands_at + (fold_end + 1)] < effective_lowband + norm_offset + n) else false)
-        wrap(fold_end += 1)
-        if not goes_4 { break }
-      }
-      y_cm = 0
-      x_cm = y_cm
-      var fold_i: i32 = fold_start
-      while true bound 65536 else { return } {
-        x_cm = x_cm | u32(collapse_masks[fold_i * c + 0]) else 0
-        y_cm = y_cm | u32(collapse_masks[fold_i * c + c - 1]) else 0
-        wrap(fold_i += 1)
-        if fold_i >= fold_end { break }
-      }
+      let from = fold_from(collapse_masks, i, lowband_offset, norm_offset, m, n, c) else { return }
+      effective_lowband = from.lowband
+      x_cm = from.x_cm
+      y_cm = from.y_cm
     } else {
       // Otherwise, we'll be using the LCG to fold, so all blocks will (almost
       // always) be non-zero.
@@ -1462,76 +1575,29 @@ export positional fn quant_all_bands(
     } else {
       if length(y) != 0 {
         if theta_rdo != 0 and i < intensity {
-          let ec_save = stack(OpusCoder.Coder)
-          let ec_save2 = stack(OpusCoder.Coder)
-          let ctx_save = stack(Context)
-          let ctx_save2 = stack(Context)
-          let bytes_save = stack([u8; 1275])
-          let w = stack([i16; 2])
-          let ex_9: i32 = band_e[i] else 0
-          let ey_10: i32 = band_e[i + 21] else 0
-          compute_channel_weights(ex_9, ey_10, &w)
-          // Make a copy.
-          let cm: u32 = x_cm | y_cm
-          ec_save = ctx.ec
-          ctx_save = ctx
-          OpusMaths.copy(&x_save, x, n)
-          OpusMaths.copy(&y_save, y, n)
-          // Encode and round down.
-          ctx.theta_round = -1
-          let part_11: &[i16] = if effective_lowband != -1 then (&norm_2[norm_at + effective_lowband..] else []) else []
-          let part_12: &[i16] = if last != 0 then []
-              else (&norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else [])
-          x_cm = quant_band_stereo(&ctx, &x, &y, n, b__2, b_, &part_11, lm, &part_12, &lowband_scratch, wrap(cm))
-          let dist0: i32 = wrap(OpusMaths.mult16_32_q15(w[0], OpusPitches.inner_prod(x_save, x, n))
-              + OpusMaths.mult16_32_q15(w[1], OpusPitches.inner_prod(y_save, y, n)))
-          // Save first result.
-          let cm2: u32 = x_cm
-          ec_save2 = ctx.ec
-          ctx_save2 = ctx
-          OpusMaths.copy(&x_save2, x, n)
-          OpusMaths.copy(&y_save2, y, n)
-          if last == 0 {
-            let from_13 = norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else { return }
-            OpusMaths.copy(&norm_save2, from_13, n)
-          }
-          let nstart_bytes: i32 = wrap(ec_save.offs)
-          let nend_bytes: i32 = wrap(ec_save.storage)
-          let bytes_buf_at: i32 = nstart_bytes
-          let save_bytes: i32 = wrap(nend_bytes - nstart_bytes)
-          let from_14 = ec_save.buf[bytes_buf_at..] else { return }
-          OpusMaths.copy(&bytes_save, from_14, save_bytes)
-          // Restore
-          ctx.ec = ec_save
-          ctx = ctx_save
-          OpusMaths.copy(&x, x_save, n)
-          OpusMaths.copy(&y, y_save, n)
-          if i == start + 1 {
-            let norm_2_15 = &norm_2[norm_at..] else { return }
-            let norm_2_16 = &norm_2[norm2_at..] else { return }
-            special_hybrid_folding(&norm_2_15, &norm_2_16, start, m, dual_stereo)
-          }
-          // Encode and round up.
-          ctx.theta_round = 1
-          let part_17: &[i16] = if effective_lowband != -1 then (&norm_2[norm_at + effective_lowband..] else []) else []
-          let part_18: &[i16] = if last != 0 then []
-              else (&norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else [])
-          x_cm = quant_band_stereo(&ctx, &x, &y, n, b__2, b_, &part_17, lm, &part_18, &lowband_scratch, wrap(cm))
-          let dist1: i32 = wrap(OpusMaths.mult16_32_q15(w[0], OpusPitches.inner_prod(x_save, x, n))
-              + OpusMaths.mult16_32_q15(w[1], OpusPitches.inner_prod(y_save, y, n)))
-          if dist0 >= dist1 {
-            x_cm = cm2
-            ctx.ec = ec_save2
-            ctx = ctx_save2
-            OpusMaths.copy(&x, x_save2, n)
-            OpusMaths.copy(&y, y_save2, n)
-            if last == 0 {
-              let to_19 = &norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else { return }
-              OpusMaths.copy(&to_19, norm_save2, n)
-            }
-            let to_20 = &ec_save.buf[bytes_buf_at..] else { return }
-            OpusMaths.copy(&to_20, bytes_save, save_bytes)
-          }
+          let norm_view = &norm_2[norm_at..]
+          let place = wrap(m * OpusModes.e_bands[e_bands_at + i] - norm_offset) else { return }
+          let out_at: i32 = if last != 0 then -1 else place
+          x_cm = quant_band_both_ways(
+            &ctx,
+            &x,
+            &y,
+            &norm_view,
+            &lowband_scratch,
+            band_e,
+            i,
+            n,
+            b__2,
+            b_,
+            lm,
+            x_cm | y_cm,
+            effective_lowband,
+            out_at,
+            start,
+            m,
+            norm2_at,
+            dual_stereo,
+          ) else { return }
         } else {
           ctx.theta_round = 0
           let part_21: &[i16] = if effective_lowband != -1 then (&norm_2[norm_at + effective_lowband..] else []) else []
