@@ -2,6 +2,7 @@
 raw module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import Drawings
+%pictures:import {Pictures}
 %effects:import Requests
 import Environment
 import FileSystem
@@ -84,29 +85,8 @@ entry(start: ptr) -> u32 {
     faces = faces(),
   )
   if not fits { Console.write_error("the interface did not fit in its layout storage\n") return p.end(1) }
-  // Load PNG files referenced by image parts from the interface's directory (or the current directory).
-  let pics = stack(Lists.List(Drawings.Picture))
-  let pic_pixels = stack(Lists.List(u32))
-  for i in 0..ui.count {
-    if ui.parts[i].kind != .image { continue }
-    let src = ui.text_of(ui.parts[i].link)
-    if src == "" or any(for prev in pics.used() { prev.source == src }) { continue }
-    let path = if "{source_dir}" == "" then src else p.room.joined(["{source_dir}/", src])
-    let raw = FileSystem.read(path, 1 << 24, &p.room, &why) else { continue }
-    let decoded = Pngs.read(&p.room, raw, 1 << 22) else { continue }
-    let offset = pic_pixels.count
-    p.room.push_all(&pic_pixels, decoded.pixels)
-    p.room.push(
-      &pics,
-      Drawings.Picture(
-        source = src,
-        offset = offset,
-        wide = clamp(decoded.wide, 1, 16384),
-        high = clamp(decoded.high, 1, 16384),
-      ),
-    )
-  }
-  let image_pixels = pic_pixels.used()
+%pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
+%pictures:  {Pictures}.pictures(&pics)
 %theme:  let theme = {Name}.theme
 %!theme:  let theme = Styles.Theme()
   let _ = Drawings.draw(
@@ -116,7 +96,8 @@ entry(start: ptr) -> u32 {
     moods = &moods,
     how = Drawings.How(theme = theme, is_dark = is_dark),
     faces = faces(),
-    pictures = pics.used(),
+%pictures:    pictures = pics,
+%!pictures:    pictures = [],
     to = &drawing,
   )
   if drawing.short { Console.write_error("the drawing ran out of marks\n") return p.end(1) }
@@ -131,7 +112,8 @@ entry(start: ptr) -> u32 {
     wide = wide,
     scale = 1,
     read = (n) { texel(n) },
-    read_image = (n) { image_pixels[n] else 0 },
+%pictures:    read_image = (n) { {Pictures}.pixels[n] else 0 },
+%!pictures:    read_image = (_) { 0 },
   )
   // For tests, print each part: its index, left, top, width and height in 1/64 pixel, and its element.
   if number(given, 4, 0) != 0 {
@@ -147,7 +129,8 @@ entry(start: ptr) -> u32 {
       all.write(HtmlTexts.element_of(ui.parts[i]))
       all.write("\n")
     }
-    Console.write(all.written() else "")
+    let positions = all.written() else { Console.write_error("positions did not fit\n") return p.end(1) }
+    Console.write(positions)
     return p.end(0)
   }
   let count = drawing.count
@@ -156,6 +139,7 @@ entry(start: ptr) -> u32 {
   to.write(" marks\n")
   Console.write(to.shortened())
   let file = Pngs.png(&p.room, bytes, wide, high, .red_first)
+  if file == "" { Console.write_error("cannot encode the picture\n") return p.end(1) }
   if FileSystem.write(name, file, .stored, FileSystem.How(), &why) { return p.end(0) }
   for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
   return p.end(1)

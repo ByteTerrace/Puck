@@ -74,6 +74,19 @@ entry(start: ptr) -> u32 {
     },
   )
   if faults > 0 { return p.end(1) }
+%font:  let paths = stack(Lists.List(u8))
+%font:  for i in 0..ui.count {
+%font:    if ui.parts[i].kind != .image { continue }
+%font:    let src = ui.text_of(ui.parts[i].link)
+%font:    if src == "" or any(for c in src { c < ' ' }) { Console.write_error("invalid image path\n") return p.end(1) }
+%font:    p.room.push_all(&paths, src)
+%font:    p.room.push(&paths, '\n')
+%font:  }
+%font:  let list = p.room.joined([folder, "/made/images.txt"])
+%font:  if p.room.short or not FileSystem.write(list, paths.used(), .stored, FileSystem.How(), &why) {
+%font:    Console.write_error("cannot write the list of images\n")
+%font:    return p.end(1)
+%font:  }
   let html = stack(Texts.Writer(to = p.room.zeros(1 << 22)))
 %!part:  HtmlTexts.write_document(
 %!part:    to = &html,

@@ -17,11 +17,13 @@ import Console
 import Environment
 import FileSystem
 import Lists
+import Paths
 import Pngs
 import Program
 import Supplies
 import SystemErrors
 import Texts
+import Views
 
 const page_text: [u8] = file("page.txt")
 const live_text: [u8] = file("live.txt")
@@ -60,6 +62,7 @@ struct Work {
   has_attributes: bool
   has_heard: bool
   has_effects: bool
+  images: Lists.List([u8])
   has_pictures: bool
   begins: bool
 }
@@ -76,6 +79,7 @@ entry(start: ptr) -> u32 {
     let word = words.used()[n].text else ""
     let next = words.used()[sat(n + 1)].text else ""
     if word == "--out" { w.out = next sat(n += 2) continue }
+    if word == "--image" { w.p.room.push(&w.images, next) sat(n += 2) continue }
     if word == "--letters" { w.letters = next sat(n += 2) continue }
     if word == "--bold-letters" { w.bold_letters = next sat(n += 2) continue }
     if word == "--tag" { w.tag = next sat(n += 2) continue }
@@ -86,7 +90,11 @@ entry(start: ptr) -> u32 {
     sat(n += 1)
   }
   if w.source == "" {
-    Console.write_error("interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--bold-letters <bold.ttf>] [--tag <name-of-element>] [--puckc <compiler>] [--cores <count>] [--cache-at <folder>]\n")
+    Console.write_error("interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--bold-letters <bold.ttf>] [--image <path.png>] [--tag <name-of-element>] [--puckc <compiler>] [--cores <count>] [--cache-at <folder>]\n")
+    return w.p.end(2)
+  }
+  if w.letters == "" and (w.bold_letters != "" or w.images.count > 0) {
+    Console.write_error("interfaces: --bold-letters and --image require --letters\n")
     return w.p.end(2)
   }
   if made(&w) { return w.p.end(0) }
@@ -101,7 +109,7 @@ positional fn made(w: &Work) -> bool {
   w.text = without_comments(&w.p.room, w.text)
   w.module_name = behind(w.text, "\nmodule ")
   w.name = snake(&w.p.room, w.module_name)
-  w.source_dir = folder_of(w.source)
+  w.source_dir = Paths.folder_of(w.source)
   let of = behind_all(w.text, "fn view(")
   let sizes = behind_all(of, "Ui(")
   w.parts = Texts.trimmed(Texts.nth_part(sizes, ',', 2))
@@ -128,7 +136,7 @@ positional fn made(w: &Work) -> bool {
   if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
   // Create the font first, because the drawn targets measure text with it.
   let letters = w.p.room.joined([w.made, "/", w.name, "_letters.puck"])
-  let font_name = file_name(w.letters)
+  let font_name = Paths.name_of(w.letters)
   if w.letters != "" {
     let baker = w.p.room.joined([w.made, "/letters", program_end()])
     if not linked(&w, "tools/letters/letterbaker.puck", false, baker) { return false }
@@ -143,14 +151,14 @@ positional fn made(w: &Work) -> bool {
       ) {
         return false
       }
-      if not copied(&w, w.bold_letters, file_name(w.bold_letters)) { return false }
+      if not copied(&w, w.bold_letters, Paths.name_of(w.bold_letters)) { return false }
     }
-    if not bake_pictures(&w) { return false }
   }
   let page = w.p.room.joined([w.made, "/", w.name, "_page.puck"])
   let writer = w.p.room.joined([w.made, "/", w.name, "_page", program_end()])
   if not written(&w, page, page_text, font_name) or not linked(&w, page, false, writer) { return false }
   if not run(&w, writer, [w.out]) { return false }
+  if w.letters != "" and not bake_pictures(&w) { return false }
   let steps = w.p.room.joined([w.made, "/", w.name, "_steps.puck"])
   if (w.is_live or w.letters != "") and not written(&w, steps, steps_text, font_name) { return false }
   if w.is_live {
@@ -183,45 +191,58 @@ positional fn made(w: &Work) -> bool {
 // Returns the suffix of executable files on this system.
 positional fn program_end() -> [u8] { return if Environment.is_windows() then ".exe" else "" }
 
-// Returns the name of a file without its folders. Windows accepts both separators.
-positional fn file_name(path: [u8]) -> [u8] {
-  var at = length(path)
-  while at > 0 and path[at - 1] != '/' and path[at - 1] != '\\' bound 65536 { at -= 1 }
-  return path[at..] else ""
+// The same relative path must name a file on both hosts, a URL in the page, and a
+// quoted string in the generated module. A folder above the output is not ours to write.
+positional fn image_path(path: [u8]) -> bool {
+  if path == "" or has(path, "#") or has(path, "%") { return false }
+  let parts = stack(Texts.Cursor(rest = path))
+  while parts.rest != "" bound Views.most {
+    if not Paths.is_fit(parts.read_part('/'), .windows) { return false }
+  }
+  return Texts.ends_with(text = path, end = ".png") or Texts.ends_with(text = path, end = ".PNG")
 }
 
-// Returns the folder part of [path] without a trailing slash, or "" if it has none.
-positional fn folder_of(path: [u8]) -> [u8] {
-  var at = length(path)
-  while at > 0 and path[at - 1] != '/' and path[at - 1] != '\\' bound 65536 { at -= 1 }
-  return if at > 0 then path[0..at - 1] else ""
+example {
+  image_path("tiles/one.png")
+  not image_path("../one.png")
+  not image_path("tiles/\".png")
+  not image_path("tile.png#two")
 }
 
-// Decodes PNG files referenced by literal `.image(...)` calls into `{Name}Pictures` for canvas and world targets.
+// The page writer sees the actual first view, including paths selected by a function.
+// --image adds the pictures that first appear after an event.
 positional fn bake_pictures(w: &Work) -> bool {
   let room = &w.p.room
-  let sources = stack(Lists.List([u8]))
-  var rest = w.text
-  while rest != "" bound 1024 {
-    rest = behind_all(rest, ".image(")
-    if rest == "" { break }
-    let call = rest[0..Texts.end_of_part(rest, ')')]
-    let first_q = Texts.end_of_part(call, '"')
-    if first_q + 1 >= length(call) { continue }
-    let after = call[first_q + 1..]
-    let end_q = Texts.end_of_part(after, '"')
-    let src = after[0..end_q]
-    if src == "" or any(for prev in sources.used() { prev == src }) { continue }
-    room.push(&sources, src)
-  }
-  if sources.count == 0 { return true }
+  let list = FileSystem.read_whole(room.joined([w.made, "/images.txt"]), &room, &w.why) else { return false }
+  let paths = stack(Texts.Cursor(rest = list))
+  while paths.rest != "" bound Views.most { room.push(&w.images, paths.read_part('\n')) }
+  let sources = w.images.used()
+  if length(sources) == 0 { return not room.short }
+  room.sort(items = &sources, less = (a, b) { Views.is_less(a = a, b = b) })
   let entries = stack(Lists.List(u8))
   let pixels = stack(Lists.List(u32))
   var count: u32 = 0
-  for src in sources.used() {
+  var previous: [u8]? = none
+  for src in sources {
+    if let last = previous { if src == last { continue } }
+    previous = src
+    if not image_path(src) {
+      for part in stack(["interfaces: expected a relative PNG path, got ", src, "\n"]) { Console.write_error(part) }
+      return false
+    }
     let path = if w.source_dir == "" then src else room.joined([w.source_dir, "/", src])
-    let raw = FileSystem.read(path, 1 << 24, &w.p.room, &w.why) else { w.why.path = "" continue }
-    let pic = Pngs.read(&w.p.room, raw, 1 << 20) else { continue }
+    let raw = FileSystem.read(path, 1 << 24, &w.p.room, &w.why) else { return false }
+    let pic = Pngs.read(&w.p.room, raw, 1 << 20) else {
+      for part in stack([path, ": invalid or unsupported PNG, or more than 1048576 pixels\n"]) {
+        Console.write_error(part)
+      }
+      return false
+    }
+    let target = room.joined([w.out, "/", src])
+    if not FileSystem.create_folders(Paths.folder_of(target), .stored, &w.why)
+        or not FileSystem.write(target, raw, .stored, FileSystem.How(), &w.why) {
+      return false
+    }
     let offset = pixels.count
     room.push_all(&pixels, pic.pixels)
     if count > 0 { room.push(&entries, '\n') }
@@ -243,9 +264,11 @@ positional fn bake_pictures(w: &Work) -> bool {
     )
     count += 1
   }
-  if count == 0 { return true }
+  if count == 0 or room.short { return false }
   w.has_pictures = true
-  let out = stack(Texts.Writer(to = room.zeros(u64(pixels.count) * 12 + entries.count + 4096)))
+  // Ten decimal digits, comma, space and one indented line break per eight pixels.
+  let bytes = u64(pixels.count) * 12 + (u64(pixels.count) + 7) / 8 * 2 + entries.count + 4096
+  let out = stack(Texts.Writer(to = room.zeros(bytes)))
   out.write("/// Baked PNG pixels for drawn targets of [")
   out.write(w.module_name)
   out.write("].\nmodule ")
@@ -262,7 +285,8 @@ positional fn bake_pictures(w: &Work) -> bool {
   }
   out.write("\n]\n")
   let path = room.joined([w.made, "/", w.name, "_pictures.puck"])
-  return FileSystem.write(path, out.written() else "", .stored, FileSystem.How(), &w.why)
+  let code = out.written() else { Console.write_error("the image module did not fit\n") return false }
+  return FileSystem.write(path, code, .stored, FileSystem.How(), &w.why)
 }
 
 // ---- Reading the module
@@ -370,7 +394,6 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
       if value != ""
           or word == "font"
           or word == "bold_font"
-          or word == "source_dir"
           or word == "attribute_lines"
           or word == "heard_lines"
           or word == "fields" {
@@ -396,8 +419,7 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "Letters" { return w.p.room.joined([w.module_name, "Letters"]) }
   if word == "BoldLetters" { return w.p.room.joined([w.module_name, "BoldLetters"]) }
   if word == "Pictures" { return w.p.room.joined([w.module_name, "Pictures"]) }
-  if word == "bold_font" { return file_name(w.bold_letters) }
-  if word == "source_dir" { return w.source_dir }
+  if word == "bold_font" { return Paths.name_of(w.bold_letters) }
   if word == "Event" { return if w.is_live then w.p.room.joined([w.module_name, ".Event"]) else "bool" }
   if word == "Model" { return if w.is_live then w.p.room.joined([w.module_name, ".Model"]) else "bool" }
   if word == "view_call" {
@@ -419,8 +441,6 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "blank" { return blank(&w) }
   if word == "heard" { return heard(&w) }
   if word == "heard_lines" { return if w.has_heard then heard_lines(&w) else "" }
-  // JSON can need six bytes for one byte of text.
-  if word == "said_bytes" { return w.p.room.decimal(min(w.most_bytes, 1 << 30) * 6 + 1024) }
   if word == "begin_call" {
     return w.p.room.joined([w.module_name, ".begin(model = &live.model", if w.has_effects then ", do = &do)" else ")"])
   }
@@ -446,7 +466,7 @@ positional fn linked(w: &Work, module: [u8], is_web: bool, to: [u8]) -> bool {
     room.push(&words, room.joined([w.made, "/", w.name, "_letters.puck"]))
     if w.bold_letters != "" { room.push(&words, room.joined([w.made, "/", w.name, "_bold_letters.puck"])) }
   }
-  if has(module, "_canvas.puck") and w.has_pictures {
+  if (has(module, "_canvas.puck") or has(module, "_picture.puck")) and w.has_pictures {
     room.push(&words, room.joined([w.made, "/", w.name, "_pictures.puck"]))
   }
   if has(module, "_page.puck") or is_live or has(module, "_picture.puck") or has(module, "_canvas.puck") {

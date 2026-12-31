@@ -234,15 +234,15 @@ tracks that add up to less than 1 beside a track that the item does not span.
   thickened synthetically, and emphasis is slanted by the painter. No kerning, ligatures, right-to-left text, combining
   marks, Thai, or Chinese and Japanese fonts. Pages have all of these.
 - **Drawn images:** PNG images (`Pngs.read`) are drawn with bilinear sampling, rounded corners, borders and opacity
-  (`Drawings.Sort.picture`). Pictures load PNG files from disk; canvases and worlds use baked pixel tables; an image
-  without pixel data shows a fallback outline. Worlds lack runtime image loading and read-only GPU textures, so baked
+  (`Drawings.Sort.picture`). The three drawn targets use the same baked pixels. The tool reads the first view
+  and any additional paths supplied by `--image`. An unlisted image in a later view gets an outline. Worlds lack runtime image loading and read-only GPU textures, so baked
   image pixels sit in `state` beside the font.
 - **Drawn list markers:** pages hide theirs too, so that both agree. An author writes numbers as text.
 - **Worlds:** no hover, because a tick does not know where the pointer is while no button is down. The layout size is
   fixed at 1280 × 720 and scaled, because a tick does not know the size of the window, and it always shows the colors of
   the night. A world cannot open a link or load an address: `do.load` fails there at once. The GPU blends in linear
-  light and a browser in sRGB, so the edges of letters differ slightly. The letters lie in the state of the world, which
-  takes 256 KiB, since a shader reads no constant table of more than 256 numbers.
+  light and a browser in sRGB, so the edges of letters differ slightly. A shader reads no constant table of more than 256 numbers, so the font data lies
+  in the state of the world and each pass that reads it needs snapshots.
 - **Fields that are drawn:** a password shows a star for each byte. No input method on a canvas.
 - **Controls:** no date or color field.
 - **Numbers:** a `u64` or `i64` beyond 2⁵³ is rounded in an event of the page.
