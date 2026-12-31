@@ -90,3 +90,23 @@ the words of a row. A check that took these words in place of the source would n
 Cached and cold say the same, byte for byte and with the same exit code, after nine edits one on top of the other: a comment, a comment lower
 down, a body, a signature, a member of `Supplies.Supply`, a new type, an import, the import gone again, and an import of nothing. What each
 read is in [decide](edits/decide).
+
+## What others learned comes from the cache
+
+Before: 08c71b6c30. After: 5ec6111d8e, which hands a check what others learned of its types as the cache has it, and reads none of them for
+that. A comment at the end of one file, 778 files in all, the two compilers in turns, three runs each, least to greatest. Each began
+with a copy of a cache that its own compiler filled from these sources.
+
+| File | all threads, before | after | thread 4 alone, before | after | peak on all threads |
+|---|---|---|---|---|---|
+| `src/puckc/partings.puck` | 11.98 to 12.47 s | 1.61 to 1.63 s | 25.21 to 25.24 s | 2.22 to 2.23 s | 951 to 277 MiB |
+| `src/compiler/checks/lifetimes.puck` | 11.55 to 11.86 s | 1.59 s | 23.36 to 23.38 s | 1.95 to 1.97 s | 827 to 217 MiB |
+| `src/std/collections/supplies.puck` | 11.58 to 11.87 s | 0.68 to 0.71 s | 23.63 to 23.65 s | 1.13 to 1.14 s | 854 to 197 MiB |
+| `src/std/maths/solver.puck` | 11.68 to 11.85 s | 0.62 to 0.63 s | 23.11 to 23.19 s | 0.69 s | 840 to 188 MiB |
+| `src/std/text/texts.puck` | 0.81 to 0.82 s | 0.82 to 0.83 s | 1.54 s | 1.54 s | 221 to 224 MiB |
+
+Before is slower here than in the table above, 12 s against 7.3 to 7.9 s: the tree has other sources and landings in it, and I did not look
+into which of them it is. A body and a signature gain nothing.
+
+The nine edits from above, one on top of the other: cached and cold say the same, byte for byte and with the same exit code. What each
+read is in [taught](edits/taught), with the rows of all runs.

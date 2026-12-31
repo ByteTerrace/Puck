@@ -1,0 +1,11 @@
+cache: out/ks, 8 files to check, 770 known as right, 672 to read for that, 9 only for what they learned, 1 new texts
+cache: to check `src/puckc/partings.puck`
+cache: to check `src/compiler/bit_proofs.puck`
+cache: to check `src/compiler/whole/commanding.puck`
+cache: to check `src/compiler/whole/measuring.puck`
+cache: to check `src/compiler/whole/oneworld.puck`
+cache: to check `src/compiler/whole/why.puck`
+cache: to check `src/compiler/whole/witnessing.puck`
+cache: to check `src/std/net/jobs.puck`
+cache: 72 lines with `=>` known to hold, 0 decided anew
+cache: 29 runs of blocks known to hold, 1 made anew, 0 that cannot be kept

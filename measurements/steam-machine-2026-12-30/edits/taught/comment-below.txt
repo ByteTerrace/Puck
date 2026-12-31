@@ -1,0 +1,4 @@
+cache: out/ks, 2 files to check, 776 known as right, 32 to read for that, 1 only for what they learned, 2 new texts
+cache: to check `src/std/collections/supplies.puck`
+cache: to check `src/std/text/texts.puck`
+cache: 199 runs of blocks known to hold, 73 made anew, 0 that cannot be kept

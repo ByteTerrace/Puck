@@ -1,0 +1,1 @@
+cache: out/ks, 0 files to check, 778 known as right, 0 to read for that, 0 only for what they learned, 0 new texts
