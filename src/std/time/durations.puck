@@ -164,6 +164,27 @@ example {
   Duration(nanoseconds = 7).divided(2) == Duration(nanoseconds = 3)
 }
 
+/// Returns how many whole [piece]s fit in [of], or `none` for a piece of no length, of which any number would fit.
+export positional fn whole_pieces(of: Duration, piece: Duration) -> u64? {
+  if piece.nanoseconds == 0 { return none }
+  return of.nanoseconds / piece.nanoseconds
+}
+
+property(of: Duration, piece: Duration) {
+  if let count = whole_pieces(of, piece) {
+    let all = u256(count) * piece.nanoseconds
+    all <= of.nanoseconds and all + piece.nanoseconds > of.nanoseconds
+  } else {
+    piece.nanoseconds == 0
+  }
+}
+
+example {
+  whole_pieces(seconds(1), milliseconds(1)) == 1000 and whole_pieces(milliseconds(5), milliseconds(2)) == 2
+  whole_pieces(Duration(), seconds(1)) == 0 and whole_pieces(seconds(1), Duration()) == none
+  whole_pieces(longest, Duration(nanoseconds = 1)) == greatest(u64) and whole_pieces(longest, longest) == 1
+}
+
 /// Returns [of] taken [count] times, or `none` where that is longer than [longest].
 export positional fn times(of: Duration, count: u64) -> Duration? {
   let all: u64 = of.nanoseconds * count else { return none }

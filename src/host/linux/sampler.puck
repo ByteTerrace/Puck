@@ -32,8 +32,8 @@ export const most_threads: u32 = 256
 /// A thread of the process.
 export struct Thread {
   id: u64
-  looks: u64           /// How many milliseconds it lived,
-  in_system: u64       /// and for how many of these it worked in the kernel, which counts them by tens.
+  looks: u64           /// How many notes were due while it lived, one each [period],
+  in_system: u64       /// and in how many of these it worked in the kernel, which counts its time in steps of 10 ms.
   page: ptr            // What the kernel writes the notes to: a page about them, and behind it those.
   since: Timers.Reading    // When it was found.
   before: u64          // What it had worked in the kernel when somebody looked first.
@@ -125,6 +125,11 @@ fn find_threads(t: &Target) {
   let _ = Os.each_directory(path = address(path.to), given = address(t), visit = address(note_thread))
 }
 
+// How many notes are due in [length], one each [period].
+positional fn notes_in(length: Durations.Duration) -> u64 {
+  return length.whole_pieces(period) else fault("the period of the notes has no length")
+}
+
 fn note_thread(given: ptr, name: ptr) {
   let t = &view_from_pointer(&[Target], given, 1)[0]
   // A name that no view holds is no number of a thread.
@@ -135,9 +140,10 @@ fn note_thread(given: ptr, name: ptr) {
     let one = &t.threads[i]
     if one.id != id { continue }
     one.is_there = true
-    // A note is due every [period], which is a millisecond.
-    one.looks = now.since(one.since).whole_milliseconds()
-    one.in_system = sat(kernel_time(t = &t, id = id) - one.before)
+    // A note is due every [period].
+    one.looks = notes_in(now.since(one.since))
+    let in_kernel = min(sat(kernel_time(t = &t, id = id) - one.before), Durations.most_milliseconds)
+    one.in_system = notes_in(Durations.milliseconds(in_kernel))
     return
   }
   let one = &t.threads[t.count] else { return }

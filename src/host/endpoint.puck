@@ -31,9 +31,9 @@ cell noticed           // The [Consoles.Notice], with the secret.
 export fn desk() -> ptr { return ptr(atomic_add(u64, address(State(address(state)).desk), 0)) }
 
 // For how long a channel may be silent before it has proved itself, and how long a wait for a word lasts at most, so
-// that the end of the node is noticed (ms).
+// that the end of the node is noticed.
 const patience: Durations.Duration = Durations.seconds(5)
-const each_look: u32 = 100
+const each_look: u32 = 100             // Milliseconds, as [Os.poll] takes them.
 const localhost: u32 = 0x0100007F      // 127.0.0.1, the highest byte first.
 const af_inet = 2
 const sockaddr_bytes = 16
