@@ -664,6 +664,12 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     )
     return false
   }
+  for k in 0..p.units.count {
+    let read = &read_of(&p, k)[0] else { continue }
+    let word = read.leftover else { continue }
+    let types = &table(&p)[0] else { break }
+    Traces.stays(crew.trace, types.run((p.units.get(k) else Unit()).name), word)
+  }
   Traces.phase(crew.trace, "check")
   // What is known of where views lie, which the checks of every module read.
   let told_lies = lies_said(&p)

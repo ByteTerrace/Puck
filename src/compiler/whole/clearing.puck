@@ -1,5 +1,7 @@
 /// Gives back the memory that a module was read in, once it is read ([pause]) and once its tests are too ([settle]).
-/// Nothing in a [Reading.Read] may lead there then, and that is looked for each time.
+/// Nothing in a [Reading.Read] should lead there then, and that is looked for each time. Where something may, the
+/// memory stays and [Reading.Read.leftover] says so. A mistake would come and go with where the system puts an arena,
+/// since a number can look like an address, and keeping the memory is right each time.
 raw module Clearing
 import Arenas
 import Core
@@ -8,8 +10,6 @@ import Purposes
 import Reading
 import Spreading
 import Supplies
-
-const nowhere: u32 = Core.nowhere
 
 /// Gives back what [to] worked in and packs its bodies, for who reads its tests only when other modules are read. What
 /// runs its constants and what proves stays, since the tests ask both.
@@ -94,15 +94,12 @@ positional fn packs(to: &Reading.Read, by: &Pages.System) -> bool {
   let code = stack(Arenas.Arena)
   let work = stack(Arenas.Arena)
   if not to.code.move(&code) or not to.work.move(&work) { fault("a new arena is open") }
-  let word = leads_into(&to, &code) else leads_into(&to, &work) else nowhere
-  if word != nowhere {
+  to.leftover = leads_into(&to, &code)
+  if to.leftover == none { to.leftover = leads_into(&to, &work) }
+  if to.leftover != none {
     to.writer.s.m.core = before
     if not code.move(&to.code) or not work.move(&to.work) { fault("the memory of a reading was not moved") }
     fresh.close()
-    let kept = &to.writer.s.kept
-    let nth = kept.decimal(word)
-    let why = stack(["word ", nth, " of a reading still leads into memory that it is done with"])
-    to.writer.s.stop(to.writer.s.node, kept.joined(why))
     return false
   }
   code.close()
