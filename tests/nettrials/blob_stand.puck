@@ -478,8 +478,8 @@ positional fn delegation_key(t: &Stands.Talk) {
     let _ = Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Only a token of Entra ID gets this key.")
     return
   }
-  let from: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Start"))
-  let until: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Expiry"))
+  let from: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Start") else "")
+  let until: Instants.Instant? = TimeTexts.read_rfc3339(text = d.text_of(0, "Expiry") else "")
   let now = Stands.now(&t)
   if let date = TimeTexts.http(at = now, to = &stack([u8; TimeTexts.longest])) {
     Stands.put_header(&t, "Date", j.room.copy(date))
@@ -505,11 +505,11 @@ positional fn delegation_key(t: &Stands.Talk) {
   Stands.put(&t, ["<?xml version=\"1.0\" encoding=\"utf-8\"?><UserDelegationKey>"])
   Xml.put_element(&j.room, &to, "SignedOid", who)
   Xml.put_element(&j.room, &to, "SignedTid", EntraStand.tenant)
-  Xml.put_element(&j.room, &to, "SignedStart", d.text_of(0, "Start"))
-  Xml.put_element(&j.room, &to, "SignedExpiry", d.text_of(0, "Expiry"))
+  Xml.put_element(&j.room, &to, "SignedStart", d.text_of(0, "Start") else "")
+  Xml.put_element(&j.room, &to, "SignedExpiry", d.text_of(0, "Expiry") else "")
   Xml.put_element(&j.room, &to, "SignedService", "b")
   Xml.put_element(&j.room, &to, "SignedVersion", Stands.header(&t, "x-ms-version"))
-  Xml.put_element(&j.room, &to, "Value", key_for(&t, who, d.text_of(0, "Expiry")))
+  Xml.put_element(&j.room, &to, "Value", key_for(&t, who, d.text_of(0, "Expiry") else ""))
   Stands.put(&t, ["</UserDelegationKey>"])
 }
 
