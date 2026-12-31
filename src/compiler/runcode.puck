@@ -689,6 +689,19 @@ positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory
     if not m.puts_claim(&b, step, k, &from) { m.puts_stay(op, k, &from) }
     return
   }
+  // A raw fixed number keeps its slot, but the least signed word is no number of its type.
+  if op == .raw {
+    let value = reads[0] else nowhere
+    let type = type_of(&b, value)
+    if type.kind == .fixed64 or type.kind == .fixed32 {
+      let high = mask_of(type.kind) >> 1
+      let first = m.places[value] else { m.is_short = true return }
+      for lane in 0..u32(type.lanes) {
+        m.puts_range(wrap(first + lane), wrap(0u64 - high), 2 * u128(high), k, &from)
+      }
+      return
+    }
+  }
   if op == .keep_stores or lies_there(&b, step) != none { return }
   let is_put = if op == .branch or op.within(.yield, .leave) or op == .loop or op == .switch or op == .call
       then m.puts_way(&b, &about, step, k, &from)

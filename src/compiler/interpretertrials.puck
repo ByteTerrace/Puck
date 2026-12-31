@@ -534,3 +534,18 @@ example {
   both(one_float, [0, nan], 100, &to) and to.stop == .unsettled
   both(two_floats, [0, 0, nan], 100, &to) and to.stop == .unsettled
 }
+
+// The least signed word is outside fixed64, even where only its bits are asked for.
+const fixed_bits: [u8] = """
+module m
+fn @main(%x: fixed64) -> (i64) effect pure {
+  %y = raw i64, %x
+  return %y
+}
+"""
+
+example {
+  let to = stack(Ended)
+  refuses(fixed_bits, [1 << 63], 0)
+  both(fixed_bits, [(1 << 63) + 1], 100, &to) and to.stop == .done and to.gives[0] == (1 << 63) + 1
+}
