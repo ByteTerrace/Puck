@@ -652,11 +652,12 @@ that folder alone, and run it at the root.
 
 ## Landing
 
-    puckc land 140
+    puckc land 0.0.2
 
-runs what a landing runs, in the same way on every system, and holds it against landing 139: `--before <M>` names another
-one, which is needed where the name is no number. The landing keeps its results in `out/t140`, and the builds of its
-worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
+runs what a landing runs, in the same way on every system, and holds it against landing 0.0.1. A landing is named by
+its version, and the seed commit, the tag `puckc-0.0.2`, the archives and the editor extension carry that one name.
+`--before <M>` names another one to hold it against, which is needed where the last number is 0 or the name is no
+version. The landing keeps its results in `out/t0.0.2`, and the builds of its worlds in `out/cache-0.0.2`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
 [seed](../../bootstrap/seed/README.md), so run it whole on the machine that is meant for that. `--seed-by <compiler>`
 makes the first seed with another compiler than the one in the checkout. Where `--only` leaves the seed out, that
 compiler runs the groups, so a landing can be tried without touching the seed.
@@ -676,7 +677,7 @@ The groups are [a table](landings.puck): the name of each, what it waits for and
 runs, what it keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone.
 The seed that was made does the rest, each group in a process of its own: side by side, each once its cores are free,
 the earlier of the table first. What they say comes in the order of the table. `programs` checks its programs side by
-side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t140-only`, which is
+side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t0.0.2-only`, which is
 nobody's baseline.
 
 `cases`, `std-web`, `passes`, `explain`, `own`, `own-web`, `programs` and `scribble`, which check the compiler and the

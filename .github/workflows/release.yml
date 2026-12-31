@@ -2,15 +2,16 @@ name: Release puckc
 
 # A release is made by hand: put a tag on the commit of a landing and push it.
 #
-#     git tag puckc-156 <commit>
-#     git push origin puckc-156
+#     git tag puckc-0.0.1 <commit>
+#     git push origin puckc-0.0.1
 #
 # Protect puckc-* tags in the repository.
 # A tag runs its commit's workflow. These checks catch mistakes, not a writer changing this file.
 # If a release is bad, mark its predecessor latest and put the fix in a higher landing.
 # Re-run failed jobs for an interrupted upload or public download check.
 #
-# The last job hands the same puck.vsix to the Visual Studio Marketplace as version 0.0.N. It has no secret: the
+# A landing is named by its version, and tag, archives and extension carry that one name. The last job hands the same
+# puck.vsix to the Visual Studio Marketplace. It has no secret: the
 # publisher ByteTerrace trusts this file, in this repository, in the environment VisualStudio-Marketplace, which takes
 # puckc-* tags alone. Rename none of the three without changing the policy there. A version is published once and
 # cannot be taken back or gone below.
@@ -47,8 +48,8 @@ jobs:
           FORCED: ${{ github.event.forced }}
           DELETED: ${{ github.event.deleted }}
         run: |
-          [[ $CREATED == true && $FORCED == false && $DELETED == false && $GITHUB_REF_NAME =~ ^puckc-([1-9][0-9]{0,8})$ ]] || {
-            echo '::error::Push a new puckc-N tag. Do not delete, move or reuse a release tag.'
+          [[ $CREATED == true && $FORCED == false && $DELETED == false && $GITHUB_REF_NAME =~ ^puckc-((0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8}))$ ]] || {
+            echo '::error::Push a new tag such as puckc-0.0.1. Do not delete, move or reuse a release tag.'
             exit 1
           }
           echo "number=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
@@ -109,8 +110,10 @@ jobs:
             exit 1
           }
           gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -s 'add' > releases.json
-          newest=$(jq '[.[] | select(.draft == false) | .tag_name | select(test("^puckc-[1-9][0-9]{0,8}$")) | .[6:] | tonumber] | max // 0' releases.json)
-          if (( LANDING <= newest )); then
+          # Versions stand in the order of their first difference, which is that of `sort -V` for three plain numbers.
+          jq -r '.[] | select(.draft == false) | .tag_name | select(test("^puckc-[0-9]+\\.[0-9]+\\.[0-9]+$")) | .[6:]' releases.json > published
+          newest=$( { cat published; echo "$LANDING"; } | sort -V | tail -n 1)
+          if grep -Fxq -- "$LANDING" published || [[ $newest != "$LANDING" ]]; then
             echo "::error::Landing $newest is already published. Re-run only failed jobs to retry a download check."
             exit 1
           fi

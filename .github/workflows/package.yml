@@ -8,7 +8,7 @@ on:
     inputs:
       landing:
         default: ""
-        description: The validated tag number, or empty to try the latest seed in this branch.
+        description: The version of the validated tag, or empty to try the latest seed in this branch.
         type: string
 
 permissions: {}
@@ -68,7 +68,7 @@ jobs:
         id: landing
         run: |
           subject=$(git log -1 --format=%s -- bootstrap/seed/puckc)
-          [[ $subject =~ ^Rebuild\ the\ seed\ for\ landing\ ([1-9][0-9]{0,8})$ ]] || {
+          [[ $subject =~ ^Rebuild\ the\ seed\ for\ landing\ ((0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8}))$ ]] || {
             echo '::error::The last seed commit does not name a landing'
             exit 1
           }
@@ -86,17 +86,17 @@ jobs:
         with:
           node-version: 26.15.1
           package-manager-cache: false
-      # The Marketplace takes each version once and none below the last, so the landing numbers it.
+      # The Marketplace takes each version once and none below the last. The extension has that of its landing.
       - name: Build the extension with the seeds and library of this commit
         env:
           LANDING: ${{ steps.landing.outputs.landing }}
         working-directory: editors/vscode
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npm version --no-git-tag-version --allow-same-version "0.0.$LANDING"
+          npm version --no-git-tag-version --allow-same-version "$LANDING"
           npm run server
           npm run package
-          [[ $(unzip -p puck.vsix extension/package.json | jq -r .version) == "0.0.$LANDING" ]]
+          [[ $(unzip -p puck.vsix extension/package.json | jq -r .version) == "$LANDING" ]]
           unzip -tq puck.vsix
           unzip -p puck.vsix extension/server/linux-x64/puckc | cmp - ../../bootstrap/seed/puckc
           unzip -p puck.vsix extension/server/win32-x64/puckc.exe | cmp - ../../bootstrap/seed/puckc.exe

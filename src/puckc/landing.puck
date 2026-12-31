@@ -38,6 +38,7 @@ import Shell
 import Systems
 import Texts
 import Timers
+import VersionNumbers
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn land(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
@@ -59,13 +60,26 @@ export positional fn land(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
 // ---- What is asked
 
 positional fn is_landing_name(name: [u8]) -> bool {
-  return name != "" and all(for c in name { Texts.is_name_byte(c = c) or c == '-' })
+  if name == "" or Texts.starts_with(text = name, front = ".") or Texts.find(text = name, part = "..") != none {
+    return false
+  }
+  return all(for c in name { Texts.is_name_byte(c = c) or c == '-' or c == '.' })
 }
 
-// A name is part of the path of a folder that the command removes, so it leads nowhere else.
+// A name is part of the path of a folder that the command removes, so it leads nowhere else. A landing is named by its
+// version; what it is held against can be any folder of results.
 example {
-  is_landing_name("140") and is_landing_name("140-b")
+  is_landing_name("0.0.1") and is_landing_name("159") and is_landing_name("0.0.1-b")
   not is_landing_name("") and not is_landing_name("..") and not is_landing_name("a/b")
+  not is_landing_name(".") and not is_landing_name(".hidden") and not is_landing_name("0..1")
+}
+
+// The name of the landing before the one named [name], which is the version one below it, or nothing where [name] is
+// no version or its last number is 0.
+positional fn name_before(m: &Shell.Shell, name: [u8]) -> [u8] {
+  let now = VersionNumbers.parse(text = name) else { return "" }
+  let was = VersionNumbers.before(of = now) else { return "" }
+  return m.room.joined([m.room.decimal(was.major), ".", m.room.decimal(was.minor), ".", m.room.decimal(was.patch)])
 }
 
 // Whether [a] and [b] name one folder: a system may take no notice of the case of a letter.
@@ -89,16 +103,15 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
   let name = m.room.copy(CommandLines.operand(&typed, 0) else "")
   var before: [u8] = m.room.copy(CommandLines.value(&typed, CommandLine.opt_before) else "")
   if before == "" {
-    let number = Texts.parse_u64(text = name) else 0
-    if number == 0 {
+    before = name_before(&m, name)
+    if before == "" {
       let _ = Checkouts.refuse(
         first = "name the landing before with `--before`: `",
         second = name,
-        third = "` is no number from 1 on",
+        third = "` is no version such as 0.0.2, which has one before it",
       )
       return false
     }
-    before = m.room.decimal(number - 1)
   }
   if not is_landing_name(name) or not is_landing_name(before) {
     let _ = Checkouts.refuse(first = "a landing is named with letters, digits, `_` and `-`", second = "", third = "")

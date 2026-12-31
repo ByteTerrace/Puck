@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run beside the downloaded release/ and trial/ artifacts, outside any checkout.
 set -euo pipefail
-landing=${1:?expected a landing number}
+landing=${1:?expected the version of a landing}
 case $2 in
   linux) platform=linux-x64; suffix=; tar=tar ;;
   windows) platform=win-x64; suffix=.exe; tar=/c/Windows/System32/tar.exe ;;
