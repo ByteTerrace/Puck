@@ -1,0 +1,23 @@
+Measured on AMD Custom CPU 1772, on its processor 4, which the system ranks at 196 where this machine has 144 to 196,
+in cycles of the core (APERF, read by `rdpru`). The time-stamp counter counts 3.19 GHz. The system did not let the thread run before others.
+The code is for the upper target.
+A call takes what a loop of 2n calls takes more than one of n. `empty` is the same loop around a function that does
+nothing, and for calls that wait around one that gives its first argument back. `net` is a call without
+that.
+The events are those of the code alone, without the empty loop: `guessed wrong` are jumps, `cache fills` lines that a
+load or a store waited for, and `held up` loads that needed a store before them which had only a part of their bytes.
+
+cycles a call                                  empty     net   empty     net     net  passes  layouts
+                                               alone           waiting         longest
+Sums.total usual of_8                           5.30   11.66    7.97   40.10   11.66  0.11 %  7.20 %
+Sums.total usual of_9                           5.28   11.64    7.85   40.36   11.64  0.09 %  8.22 %
+Sums.total usual of_64                          5.34   23.91    7.93   66.71   23.91  0.58 %  5.72 %
+Sums.total usual of_65                          5.28   24.03    7.88   66.88   24.03  0.60 %  5.84 %
+Sums.total usual of_2047                        5.36  641.33    7.92  690.12  641.33  0.07 %  2.47 %
+Sums.total usual of_2048                        5.32  642.01    7.98  690.24  642.01  0.08 %  2.33 %
+
+6 rows. Two passes of a row differ by 0.10 % in the middle row and by 0.60 % at most.
+Another run may lie 5.78 % from this one in the middle row, 8.22 % in 1 of 20 and 8.22 % at most, by how far the places of a row are apart.
+Of 96384 samples 11661 were thrown away: 0 in which the thread did not run all the time,
+19 in which the system moved it or mended a page, 8949 in which the core changed its frequency, 1948 in which twice the calls took no longer,
+and 745 beside which the core did other work: a loop of empty calls took longer there.

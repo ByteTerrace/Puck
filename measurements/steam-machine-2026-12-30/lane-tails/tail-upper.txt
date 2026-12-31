@@ -1,0 +1,84 @@
+# base 1
+2047 words, untouched behind: 75825 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 75826 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   36137 ns for a thousand calls, sum 523776
+2047 words, touched behind:   75870 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   75796 ns for a thousand calls, sum 2096128
+# new 1
+2047 words, untouched behind: 75882 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 76745 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   35858 ns for a thousand calls, sum 523776
+2047 words, touched behind:   76454 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   76635 ns for a thousand calls, sum 2096128
+# base 2
+2047 words, untouched behind: 75926 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 131042 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   36167 ns for a thousand calls, sum 523776
+2047 words, touched behind:   76159 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   75908 ns for a thousand calls, sum 2096128
+# new 2
+2047 words, untouched behind: 76023 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 76500 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   35845 ns for a thousand calls, sum 523776
+2047 words, touched behind:   75681 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   76667 ns for a thousand calls, sum 2096128
+# base 3
+2047 words, untouched behind: 75839 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 75849 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   36126 ns for a thousand calls, sum 523776
+2047 words, touched behind:   76871 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   75796 ns for a thousand calls, sum 2096128
+# new 3
+2047 words, untouched behind: 76981 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 76722 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   35782 ns for a thousand calls, sum 523776
+2047 words, touched behind:   75830 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   76666 ns for a thousand calls, sum 2096128
+# base 4
+2047 words, untouched behind: 75832 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 131145 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   36225 ns for a thousand calls, sum 523776
+2047 words, touched behind:   76311 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   75932 ns for a thousand calls, sum 2096128
+# new 4
+2047 words, untouched behind: 76020 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 76648 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   35823 ns for a thousand calls, sum 523776
+2047 words, touched behind:   75724 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   76692 ns for a thousand calls, sum 2096128
+# base 5
+2047 words, untouched behind: 75788 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 131022 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   36103 ns for a thousand calls, sum 523776
+2047 words, touched behind:   76785 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   75936 ns for a thousand calls, sum 2096128
+# new 5
+2047 words, untouched behind: 76310 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 76622 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   35840 ns for a thousand calls, sum 523776
+2047 words, touched behind:   75841 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   76590 ns for a thousand calls, sum 2096128
+# base 6
+2047 words, untouched behind: 76876 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 75950 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   36081 ns for a thousand calls, sum 523776
+2047 words, touched behind:   75930 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   75915 ns for a thousand calls, sum 2096128
+# new 6
+2047 words, untouched behind: 75998 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 76575 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   35848 ns for a thousand calls, sum 523776
+2047 words, touched behind:   76237 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   76578 ns for a thousand calls, sum 2096128
+# base 7
+2047 words, untouched behind: 75910 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 75817 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   36093 ns for a thousand calls, sum 523776
+2047 words, touched behind:   76973 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   76084 ns for a thousand calls, sum 2096128
+# new 7
+2047 words, untouched behind: 76042 ns for a thousand calls, sum 2094081
+2048 words, untouched behind: 76630 ns for a thousand calls, sum 2096128
+1024 words, touched behind:   35765 ns for a thousand calls, sum 523776
+2047 words, touched behind:   74419 ns for a thousand calls, sum 2094081
+2048 words, touched behind:   76663 ns for a thousand calls, sum 2096128
