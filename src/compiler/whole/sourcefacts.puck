@@ -44,6 +44,8 @@ export struct Facts {
   beside: [[u8]] = []      /// The files beside it that its constants name.
   code: [u8] = ""          /// The digest of its code without comments, blanks and tests but for lines with `=>`,
   heads: [u8] = ""         /// and of that without the bodies of its functions.
+  tokens: [u8] = ""        /// The digest of all of it but the comments and the blanks.
+  has_mistakes: bool = false  /// Whether it could not be read whole, which whoever adds it is told.
 }
 
 positional fn is_capital(text: [u8]) -> bool {
@@ -132,6 +134,7 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
     }
   }
   let code = stack(Lists.List(u8))
+  let tested = stack(Lists.List(u8))
   let heads = stack(Lists.List(u8))
   for k in 0..count {
     put_links(&room, tree.tokens.trivia(k), &links)
@@ -148,11 +151,15 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
     }
     let is_file = (tree.tokens.kinds[k] else .End) == .String and k >= 2 and tree.tokens.text((k - 2)) == "file"
     if is_file { put_name(&room, &beside, tree.tokens.value(k)) }
+    // Whether a token begins a line can say how it is read, and where, and whether it stands at the one before it.
+    let is_first = k == 0 or tree.tokens.begins_line(k)
+    let front: u8 = if is_first then '\n' else if tree.tokens.token(k).start == tree.tokens.gap(k) then 1 else ' '
+    let to = if sort == 2 then &tested else &code
+    room.push(&to, front)
+    if is_first { room.push_number(&to, tree.tokens.column(k)) }
+    room.push(&to, ' ')
+    room.push_all(&to, text)
     if sort == 2 { continue }
-    // Whether a token begins a line can say how it is read.
-    let front: u8 = if k == 0 or tree.tokens.begins_line(k) then '\n' else ' '
-    room.push(&code, front)
-    room.push_all(&code, text)
     if sort == 1 { continue }
     room.push(&heads, front)
     room.push_all(&heads, text)
@@ -164,6 +171,8 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
       if any(for face in Relied.json_faces where to.find(face) != none) { put_name(&room, &to, Relied.json_codecs) }
     }
   }
+  let of_code = CacheDigests.digest(&room, code.used())
+  let all = room.joined([of_code, CacheDigests.digest(&room, tested.used())])
   return Facts(
     pages = pages.used(),
     names = names.used(),
@@ -172,8 +181,10 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
     beside = beside.used(),
     bare = bare.used(),
     bare_tests = bare_tests.used(),
-    code = CacheDigests.digest(&room, code.used()),
+    code = of_code,
+    tokens = CacheDigests.digest(&room, all),
     heads = CacheDigests.digest(&room, heads.used()),
+    has_mistakes = is_cut,
   )
 }
 
@@ -208,6 +219,8 @@ export positional fn go(p: &Pens.Pen, facts: &Facts) {
   facts.bare_tests = p.strings(facts.bare_tests)
   facts.code = p.digest(facts.code)
   facts.heads = p.digest(facts.heads)
+  facts.tokens = p.digest(facts.tokens)
+  facts.has_mistakes = p.flag(facts.has_mistakes)
 }
 
 positional fn facts_of(source: [u8], room: &Supplies.Supply) -> Facts {
@@ -256,4 +269,10 @@ example {
   // Comments, blanks and tests belong to neither.
   let more = facts_of("// A comment.\nmodule  A\n\nfn a() -> u32 { return 1 } // One.\nexample { a() == 1 }", &room)
   first.code == more.code and first.heads == more.heads
+  // A test is no code, and yet it is more than a comment.
+  first.tokens != more.tokens
+  facts_of("// A comment.\nmodule A\n\nfn a() -> u32 { return 1 }", &room).tokens == first.tokens
+  // How deep a line stands and whether two tokens touch says how they are read.
+  facts_of("module A\n fn a() -> u32 { return 1 }", &room).code != first.code
+  facts_of("module A\nfn a () -> u32 { return 1 }", &room).code != first.code
 }

@@ -27,6 +27,7 @@ import Measuring
 import Moving
 import Os
 import Performing
+import Planmaking
 import Renaming
 import Reviewing
 import Mutating
@@ -111,7 +112,7 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   if word == "check" { return Reviewing.check(&m, &typed) }
   if word == "link" { return Shipping.link(&m, &typed) }
   if word == "build" { return Assembling.build(&m, &typed) }
-  if word == "compose" { return Assembling.compose(&m, &typed) }
+  if word == "compose" { return Planmaking.compose(&m, &typed) }
   if word == "run" { return Performing.run(&m, &typed) }
   if word == "states" { return Witnessing.states(&m, &typed) }
   if word == "explain" { return Expounding.explain(&m, &typed) }

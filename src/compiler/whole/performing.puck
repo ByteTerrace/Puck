@@ -25,6 +25,7 @@ import LineBooks
 import LineChannel
 import Lists
 import Making
+import Narrowing
 import Os
 import Packs
 import Paths
@@ -195,7 +196,9 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
   if system == .web { Checkouts.add_services(&m, system, &paths) }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return "" }
-  let key = Standing.key(&m, &s, "host", [Systems.word_of(system)], sources.used())
+  let n = stack(Narrowing.Narrowed)
+  Narrowing.open(&m, &n, sources.used(), false)
+  let key = Standing.key(&m, &s, "host", [Systems.word_of(system)], n.sources.used())
   let had = Standing.recall(&m, &s, key)
   if had != "" {
     let pen = stack(Pens.Pen)
@@ -214,7 +217,11 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
     return ""
   }
   h.program.lines_known = LineBooks.of(&m)
-  for one in sources.used() { Making.add(&h, one.path, one.text, one.is_asked) }
+  Narrowing.read(&m, &n)
+  for one in n.sources.used() {
+    if one.is_away { Assembling.add_names(&h.program, one) }
+        else { Making.add(&h, one.path, one.text, one.is_asked) }
+  }
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,
     windows = system == .windows,
@@ -243,14 +250,14 @@ positional fn tell_cached(m: &Shell.Shell, what: [u8], is_taken: bool) {
   Shell.warn(m.room.joined(["cache: ", what, if is_taken then " taken\n" else " made\n"]))
 }
 
-// The worlds and nodes that [sources] declare, into [to]: from the store where the sources are as before.
-positional fn declared(
+/// The worlds and nodes that the sources of [n] declare, into [to]: from the store where the sources are as before.
+export positional fn declared(
   m: &Shell.Shell,
   s: &Standing.Store,
-  sources: [Assembling.Source],
+  n: &Narrowing.Narrowed,
   to: &Lists.List(Assembling.Named),
 ) -> bool {
-  let key = Standing.key(&m, &s, "declared", [], sources)
+  let key = Standing.key(&m, &s, "declared", [], n.sources.used())
   let had = Standing.recall(&m, &s, key)
   if had != "" {
     let pen = stack(Pens.Pen)
@@ -270,7 +277,8 @@ positional fn declared(
     if pen.is_whole() { return true }
     to.count = 0
   }
-  if not Assembling.worlds_of(&m, sources, &to) { return false }
+  Narrowing.read(&m, &n)
+  if not Assembling.worlds_of(&m, n.sources.used(), &to) { return false }
   let pen = stack(Pens.Pen)
   pen.write(&m.room.from)
   let _ = pen.word(to.count)
@@ -340,6 +348,7 @@ positional fn takes_again(
   let plan = m.room.hex(digest)
   let bytes = Stores.object(&m, folder, plan) else { return false }
   if not Assembling.leads(&m, &asked, one, plan, table, rules) { return false }
+  if not asked.is_store and not Assembling.lead(&m, m.room.joined([asked.out, "/w/", one.name]), plan) { return false }
   Shell.say(said)
   Shell.warn(warned)
   to.digest = m.room.copy(digest)
@@ -348,12 +357,12 @@ positional fn takes_again(
   return true
 }
 
-// Makes the plan of [one] into the store, or takes the one of a run before where that is the same. The store has the
-// plan from which the one that is taken was made, or that one itself, which is kept for both.
-positional fn planned(
+/// Makes the plan of [one] into the store, or takes the one of a command before where that is the same. The store has
+/// the plan from which the one that is taken was made, or that one itself, which is kept for both.
+export positional fn planned(
   m: &Shell.Shell,
   s: &Standing.Store,
-  sources: [Assembling.Source],
+  n: &Narrowing.Narrowed,
   one: Assembling.Named,
   asked: &Assembling.Asked,
   folder: [u8],
@@ -364,12 +373,17 @@ positional fn planned(
   Assembling.start(&m, one.name, &asked, folder, &order)
   aims_card(&o, &order)
   let before: [u8] = if length(order.before) == 0 then "" else Assembling.digest_of(&m, order.before)
-  let key = plan_key(&m, &s, sources, one, &asked, before, m.room.hex(order.before_table), order.stages)
+  let key = plan_key(&m, &s, n.sources.used(), one, &asked, before, m.room.hex(order.before_table), order.stages)
   if takes_again(&m, &s, key, one, &asked, folder, &to) {
     tell_cached(&m, m.room.joined(["the plan of ", one.name]), true)
     return true
   }
-  if not Assembling.made(&m, sources, one, &asked, &order, folder, &to) { return false }
+  Narrowing.read(&m, &n)
+  if not Assembling.made(&m, n.sources.used(), one, &asked, &order, folder, &to) {
+    if not to.is_too_narrow { return false }
+    Narrowing.widen(&m, &n)
+    if not Assembling.made(&m, n.sources.used(), one, &asked, &order, folder, &to) { return false }
+  }
   tell_cached(&m, m.room.joined(["the plan of ", one.name]), false)
   let pen = stack(Pens.Pen)
   pen.write(&m.room.from)
@@ -390,19 +404,20 @@ positional fn planned(
   if not pen.is_whole() { return true }
   Standing.keep(&m, &s, key, pen.text.used(), given)
   let plan = m.room.hex(to.digest)
-  if plan != before {
-    let same = plan_key(&m, &s, sources, one, &asked, plan, to.table, order.stages)
+  // What a switch drops is said of that one alone.
+  if plan != before and not to.drops {
+    let same = plan_key(&m, &s, n.sources.used(), one, &asked, plan, to.table, order.stages)
     Standing.keep(&m, &s, same, pen.text.used(), given)
   }
   return true
 }
 
-// Makes the plans of the worlds of [names], which [sources] declare, into the folder of the objects of [p], and puts
+// Makes the plans of the worlds of [names], which the sources of [n] declare, into the folder of the objects of [p], and puts
 // them into [to].
 positional fn worlds(
   m: &Shell.Shell,
   s: &Standing.Store,
-  sources: [Assembling.Source],
+  n: &Narrowing.Narrowed,
   names: [Assembling.Named],
   system: Systems.System,
   o: &Stores.Options,
@@ -421,7 +436,7 @@ positional fn worlds(
   for one in names {
     if one.is_node { continue }
     let made = stack(Assembling.Planned)
-    if not planned(&m, &s, sources, one, &asked, p.objects, &o, &made) { return false }
+    if not planned(&m, &s, &n, one, &asked, p.objects, &o, &made) { return false }
     m.room.push(&to.worlds, Stores.Made(name = one.name, digest = made.digest, rules = made.rules, plan = made.plan))
     asked_data(&m, made.plan, &to.data)
   }
@@ -484,8 +499,11 @@ positional fn node_drawn(
   let made = stack(Assembling.Planned)
   let one = stack(Assembling.Named(name = Systems.node_of(system), is_node = true))
   // A node draws nothing of its own, so its plan is made without stages.
-  if not planned(&m, &s, sources.used(), one, &asked, p.objects, &stack(Stores.Options()), &made) { return "" }
-  return made.digest
+  let n = stack(Narrowing.Narrowed)
+  Narrowing.open(&m, &n, sources.used(), false)
+  let is_made = planned(&m, &s, &n, one, &asked, p.objects, &stack(Stores.Options()), &made)
+  Narrowing.close(&m, &n)
+  return if is_made then made.digest else ""
 }
 
 // Copies the objects of the node that came along to [objects], and returns the digest of its plan, whose digits are
@@ -528,9 +546,9 @@ positional fn prepared(
 ) -> bool {
   // The seed of a new world is chance.
   let o = stack(Stores.Options(out = out, fresh = true, headless = true))
-  let sources = stack(Lists.List(Assembling.Source))
+  let n = stack(Narrowing.Narrowed)
   let declares = stack(Lists.List(Assembling.Named))
-  if not read_worlds(&m, &s, stack([Shell.Path(text = folder)]), &sources, &declares) { return false }
+  if not read_worlds(&m, &s, stack([Shell.Path(text = folder)]), &n, &declares) { return false }
   let names = stack(Lists.List(Shell.Path))
   names_of(&m, declares.used(), &names)
   if names.count == 0 {
@@ -539,22 +557,27 @@ positional fn prepared(
   let saved = stack(Lists.List(Stores.Saved))
   if Stores.take_inputs(&m, &o) != 0 or Stores.take_store(&m, &o, names.used(), &p, &saved) != 0 { return false }
   let made = stack(Made)
-  if not worlds(&m, &s, sources.used(), declares.used(), system, &o, &p, &made) { return false }
+  let are_made = worlds(&m, &s, &n, declares.used(), system, &o, &p, &made)
+  Narrowing.close(&m, &n)
+  if not are_made { return false }
   let home = Checkouts.home(&m)
   let plan = node(&m, &s, home, false, system, &p)
   let program = if plan == "" then "" else host(&m, home, system, &s)
   return program != "" and Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), system) == 0
 }
 
-// Reads the sources of [paths] into [sources], and into [to] what they declare.
+// Opens [n] for the sources of [paths], and puts into [to] what they declare. Whoever calls it closes [n].
 positional fn read_worlds(
   m: &Shell.Shell,
   s: &Standing.Store,
   paths: [Shell.Path],
-  sources: &Lists.List(Assembling.Source),
+  n: &Narrowing.Narrowed,
   to: &Lists.List(Assembling.Named),
 ) -> bool {
-  return Assembling.gather(&m, paths, &sources) and declared(&m, &s, sources.used(), &to)
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths, &sources) { return false }
+  Narrowing.open(&m, &n, sources.used(), false)
+  return declared(&m, &s, &n, &to)
 }
 
 // The names of the worlds among [declares] in order, which the store is called by.
@@ -608,9 +631,9 @@ positional fn play_in(
   }
   let names = stack(Lists.List(Shell.Path))
   Standing.open(&m, o.out, &s)
-  let sources = stack(Lists.List(Assembling.Source))
+  let n = stack(Narrowing.Narrowed)
   let declares = stack(Lists.List(Assembling.Named))
-  if not read_worlds(&m, &s, paths.used(), &sources, &declares) { return 2 }
+  if not read_worlds(&m, &s, paths.used(), &n, &declares) { return 2 }
   names_of(&m, declares.used(), &names)
   m.lap("naming the worlds")
   if names.count == 0 {
@@ -635,7 +658,9 @@ positional fn play_in(
   if not takes_over(&m, p.root, saved.used()) { return 1 }
   m.lap("the store")
   let made = stack(Made)
-  if not worlds(&m, &s, sources.used(), declares.used(), Systems.own, &o, &p, &made) { return 1 }
+  let are_made = worlds(&m, &s, &n, declares.used(), Systems.own, &o, &p, &made)
+  Narrowing.close(&m, &n)
+  if not are_made { return 1 }
   m.lap("the plans of the worlds")
   let plan = node_drawn(&m, &s, home, &o, Systems.own, &p)
   if plan == "" { return 1 }
@@ -709,10 +734,10 @@ positional fn play_in(
     }
     if Stores.tend(&m, &p, &f, process, &watch, paths.used(), known.used()) {
       let edited = stack(Made)
-      let changed = stack(Lists.List(Assembling.Source))
+      let changed = stack(Narrowing.Narrowed)
       let anew = stack(Lists.List(Assembling.Named))
       if read_worlds(&m, &s, paths.used(), &changed, &anew)
-          and worlds(&m, &s, changed.used(), anew.used(), Systems.own, &o, &p, &edited)
+          and worlds(&m, &s, &changed, anew.used(), Systems.own, &o, &p, &edited)
           and Stores.publish(&m, p.root, edited.worlds.used()) {
         say_plans(&m, edited.worlds.used())
         // Those of earlier edits stay, since the log can still say that a world took one ([Stores.Edited]).
@@ -725,6 +750,7 @@ positional fn play_in(
         Shell.say("worlds continue with the previous code\n")
         if reads { tell(&m, &o, Event(event = "edit", applied = false)) }
       }
+      Narrowing.close(&m, &changed)
     }
     m.arena.reset(mark)
   }

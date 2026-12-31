@@ -179,6 +179,12 @@ export positional fn write(s: &Cache, room: &Supplies.Supply) -> [u8] {
   if not s.is_open or not s.fresh { return "" }
   let p = stack(Pens.Pen)
   p.write(&room.from)
+  // A text that grows leaves as much behind as it has, and this one is the largest of a command.
+  var bytes: u64 = CacheDigests.front_bytes + 8
+  for number in pack.entries.used() {
+    bytes = sat(bytes + length((s.entries.get(number) else Entry()).bytes) + Pens.digest_bytes + 4)
+  }
+  p.text = Lists.List(memory = room.zeros(bytes))
   // Room for the front, which is two digests.
   let _ = p.digest("")
   let _ = p.digest("")
