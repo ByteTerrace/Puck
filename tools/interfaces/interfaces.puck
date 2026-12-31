@@ -13,6 +13,7 @@
 raw module InterfaceMaker takes Arenas, Bytes, Children, Console, Disk, Environment, InterfaceMaker, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
 import Arenas
 import Children
+import CommandLines
 import Console
 import Environment
 import FileSystem
@@ -68,6 +69,97 @@ struct Work {
   begins: bool
 }
 
+positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> CommandLines.Outcome {
+  let command = stack(CommandLines.Command(
+    operands = "<module.puck>",
+    summary = "Make a page and the drawn forms of an interface.",
+    least = 1,
+    most = 1,
+    options = [
+      CommandLines.Option(name = "--out", value = "<folder>", kind = .text, says = "Write the files here."),
+      CommandLines.Option(
+        name = "--letters",
+        value = "<font.ttf>",
+        kind = .text,
+        says = "Bake the font and make the drawn targets.",
+      ),
+      CommandLines.Option(name = "--bold-letters", value = "<font.ttf>", kind = .text, says = "Bake a bold face too."),
+      CommandLines.Option(
+        name = "--image",
+        value = "<path.png>",
+        kind = .text,
+        multiple = true,
+        says = "Include a later image. May repeat.",
+      ),
+      CommandLines.Option(
+        name = "--tag",
+        value = "<name>",
+        kind = .text,
+        says = "Make a web component with this name.",
+      ),
+      CommandLines.Option(name = "--puckc", value = "<compiler>", kind = .text, says = "Link with this compiler."),
+      CommandLines.Option(
+        name = "--cores",
+        value = "<count>",
+        kind = .number,
+        low = 1,
+        high = 64,
+        says = "Pass the thread count to the compiler.",
+      ),
+      CommandLines.Option(name = "--cache-at", value = "<folder>", kind = .text, says = "Use this compiler cache.")
+    ],
+    rules = [
+      CommandLines.Rule(option = "--bold-letters", other = "--letters"),
+      CommandLines.Rule(option = "--image", other = "--letters")
+    ],
+  ))
+  let why = stack(CommandLines.Problem)
+  if not CommandLines.sound(command, [], &why) { fault("the interface command is inconsistent") }
+  let parsed = stack(CommandLines.Parsed)
+  let result = CommandLines.parse(command, [], words, &parsed, &why)
+  if result == .help { CommandLines.write_help("interfaces", command, [], &text) return result }
+  if result == .refused { CommandLines.say(why, &text) return result }
+  let it = stack(CommandLines.items(&parsed))
+  while it.next() bound CommandLines.most_words {
+    if it.is_operand {
+      w.source = it.value
+    } else if it.name == "--image" {
+      w.p.room.push(&w.images, it.value)
+    } else if it.name == "--out" {
+      w.out = it.value
+    } else if it.name == "--letters" {
+      w.letters = it.value
+    } else if it.name == "--bold-letters" {
+      w.bold_letters = it.value
+    } else if it.name == "--tag" {
+      w.tag = it.value
+    } else if it.name == "--puckc" {
+      w.puckc = it.value
+    } else if it.name == "--cores" {
+      w.cores = it.value
+    } else if it.name == "--cache-at" {
+      w.cache_at = it.value
+    } else {
+      fault("the interface command left an option unread")
+    }
+  }
+  return .read
+}
+
+example {
+  let w = stack(Work)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  w.p.room.open(&arena.source)
+  let text = stack(Texts.Writer(to = stack([u8; 4096])))
+  read_command(&w, ["--help"], &text) == .help and text.written() != none
+  read_command(&w, ["ui.puck", "--letters", "a.ttf", "--image", "a.png", "--image", "b.png"], &text) == .read
+  w.images.count == 2 and (w.images.used()[1] else "") == "b.png"
+  read_command(&w, ["ui.puck", "--image", "a.png"], &text) == .refused
+  read_command(&w, ["ui.puck", "--bold-letters"], &text) == .refused
+  read_command(&w, ["ui.puck", "--lettters", "a.ttf"], &text) == .refused
+}
+
 entry(start: ptr) -> u32 {
   let w = stack(Work)
   if not w.p.open(start, &w.why) { return w.p.end(1) }
@@ -75,29 +167,24 @@ entry(start: ptr) -> u32 {
   if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
   w.puckc = if Environment.is_windows() then "bootstrap/seed/puckc.exe" else "bootstrap/seed/puckc"
   w.out = "out/interface"
-  var n: u32 = 0
-  while n < words.count bound 64 {
-    let word = words.used()[n].text else ""
-    let next = words.used()[sat(n + 1)].text else ""
-    if word == "--out" { w.out = next sat(n += 2) continue }
-    if word == "--image" { w.p.room.push(&w.images, next) sat(n += 2) continue }
-    if word == "--letters" { w.letters = next sat(n += 2) continue }
-    if word == "--bold-letters" { w.bold_letters = next sat(n += 2) continue }
-    if word == "--tag" { w.tag = next sat(n += 2) continue }
-    if word == "--cores" { w.cores = next sat(n += 2) continue }
-    if word == "--cache-at" { w.cache_at = next sat(n += 2) continue }
-    if word == "--puckc" { w.puckc = next sat(n += 2) continue }
-    w.source = word
-    sat(n += 1)
+  let given = stack(Lists.List([u8]))
+  for word in words.used() { w.p.room.push(&given, word.text) }
+  let text = stack(Texts.Writer(to = stack([u8; 4096])))
+  if w.p.room.short { Console.write_error("not enough memory for arguments\n") return w.p.end(1) }
+  match read_command(&w, given.used(), &text) {
+    help {
+      let usage = text.written() else { return w.p.end(1) }
+      Console.write(usage)
+      return w.p.end(0)
+    }
+    refused {
+      Console.write_error(text.shortened())
+      Console.write_error("\n")
+      return w.p.end(2)
+    }
+    read { }
   }
-  if w.source == "" {
-    Console.write_error("interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--bold-letters <bold.ttf>] [--image <path.png>] [--tag <name-of-element>] [--puckc <compiler>] [--cores <count>] [--cache-at <folder>]\n")
-    return w.p.end(2)
-  }
-  if w.letters == "" and (w.bold_letters != "" or w.images.count > 0) {
-    Console.write_error("interfaces: --bold-letters and --image require --letters\n")
-    return w.p.end(2)
-  }
+  if w.p.room.short { Console.write_error("not enough memory for image paths\n") return w.p.end(1) }
   if made(&w) { return w.p.end(0) }
   if w.why.path != "" {
     for part in stack([w.why.path, ": ", w.p.reason(&w.why), "\n"]) { Console.write_error(part) }
