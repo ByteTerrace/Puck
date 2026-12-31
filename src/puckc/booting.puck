@@ -65,18 +65,17 @@ export positional fn lay_out(m: &Shell.Shell, root: [u8], program: [u8], words: 
 
 /// Parses the exit code from the last `puck: ended <code>` line in [console], or `none` if no such line is present.
 export positional fn ended_code(console: [u8]) -> u32? {
-  var rest = console
-  var is_said = false
-  // The last such line counts.
-  while true bound 65536 {
-    let at = Texts.find(text = rest, part = ended) else { break }
-    rest = rest[at + length(ended)..]
-    is_said = true
+  let rest = stack(Texts.Cursor(rest = console))
+  var result: u32? = none
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_line()
+    if not Texts.starts_with(text = line, front = ended) { continue }
+    let digits = line[length(ended)..] else { return none }
+    let code = Texts.parse_u64(text = digits) else { return none }
+    if code > greatest(u32) { return none }
+    result = u32(code)
   }
-  if not is_said { return none }
-  let digits = first_position(for c in rest where c < '0' or c > '9') else length(rest)
-  let number = Texts.parse_u64(text = rest[0..digits] else "") else 1
-  return clamp(number)
+  return result
 }
 
 example {
@@ -84,6 +83,11 @@ example {
   ended_code("puck: ended 1\npuck: ended 0\n") == 0
   ended_code("puck: ended 42") == 42
   ended_code("puck: ready\n") == none
+  ended_code("puck: ended 0\r\n") == 0
+  ended_code("stale puck: ended 0\n") == none
+  ended_code("puck: ended 0\npuck: ended 0x\n") == none
+  ended_code("puck: ended 4294967296") == none
+  ended_code("puck: ended ") == none
 }
 
 /// Boots the store at [root] with [program] as the launcher and [words] behind `run` and the store, for at most

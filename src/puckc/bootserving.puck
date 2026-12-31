@@ -9,6 +9,7 @@
 /// one keeps heads that publishers signed, and takes none without a signature. The module is raw because each
 /// connection has a thread.
 raw module BootServing
+import Booting
 import Bytes
 import Checkouts
 import HttpConnections
@@ -24,8 +25,6 @@ struct Server {
 }
 cell server
 
-/// The line of the console that says how the launcher ended.
-export const ended: [u8] = "puck: ended "
 // What a datagram of the console begins with, before the count of its line as `u32`.
 const mark: [u8] = "PUCK"
 
@@ -148,10 +147,8 @@ export positional fn serve(
       let line: [u8] = bytes[8..]
       Shell.say(line)
       Shell.say("\n")
-      if Texts.starts_with(text = line, front = ended) {
-        let rest: [u8] = line[length(ended)..] else ""
-        let digits = first_position(for c in rest where c < '0' or c > '9') else length(rest)
-        exit_code = clamp(Texts.parse_u64(text = rest[0..digits]) else 1)
+      if Texts.starts_with(text = line, front = Booting.ended) {
+        exit_code = Booting.ended_code(line) else 1
         break
       }
     }
