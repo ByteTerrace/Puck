@@ -33,6 +33,7 @@ import Effort
 import Excerpts
 import Files
 import Grammar
+import Graphs
 import Growable
 import JsonCode
 import Leads
@@ -171,7 +172,7 @@ export struct Program {
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List(Faulty)  /// The sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
-  again: bool              // Whether the tests of a module asked for something to be written.
+  wanting: Lists.List(u32)  // The units whose tests asked for something to be written.
   unjudged: Unjudged       // The functions of which the memory check could say nothing, since of mistakes.
   /// What is said of the program beside its messages, which have it too: what was not tried or judged since of
   /// mistakes.
@@ -629,11 +630,8 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     elsewhere(&p, &given, k)
     if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
   }
-  // What a reading told goes with it where another one follows, which tells it again.
-  let told = p.messages.count
-  let kept = p.told.count
-  let wrong = p.wrong
-  let faulty = p.faulty.count
+  // Which units a reading takes: first all, and then those that [due] names.
+  var takes: [bool] = []
   // Once more for what tests ask to be written, and once more for what that asks in turn.
   for round in 0..most_again {
     for k in 0..p.units.count {
@@ -643,17 +641,15 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     if not run(&p, &names, crew, &by) { return false }
     if tests or p.lines {
       for k in 0..p.units.count {
-        if not read_tests(&p, &names, k, crew, &by) { return false }
+        if (takes[k] else true) and not read_tests(&p, &names, k, crew, &by) { return false }
       }
     }
-    if not p.again or round + 1 == most_again { break }
-    forget(&p)
-    p.messages.truncate(told)
-    p.told.truncate(kept)
-    p.wrong = wrong
-    p.faulty.truncate(faulty)
+    if p.wanting.count == 0 or round + 1 == most_again { break }
+    // What was told so far is of the plan, which stands. What is wrong in a module is told behind the last reading.
+    takes = due(&p) else { return false }
+    forget(&p, takes)
   }
-  if p.again {
+  if p.wanting.count != 0 {
     let so_often = p.room.decimal(most_again)
     complain(
       &p,
@@ -1244,7 +1240,7 @@ positional fn run(p: &Program, names: &Names, crew: Crews.Crew, by: &Pages.Syste
   wave.crew = if many > 1 then crew else Crews.alone_of(crew)
   wave.inner = if many > 1 then Crews.alone_of(crew) else crew
   wave.by = address(by)
-  wave.left = sat(p.jobs.count - p.done)
+  wave.left = u32(count(for k in p.done..p.jobs.count where not (p.jobs.get(k) else Job()).is_taken))
   let readers = stack(Lists.List(u64))
   for k in 0..many {
     let one = &p.readers[k] else { break }
@@ -1525,28 +1521,47 @@ positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
   return true
 }
 
-// Has all modules be unread again that are not lent, with what was written behind them. No module may hold numbers of a
-// reading that is gone, so all are, and one that is lent sees none of these.
-positional fn forget(p: &Program) {
+// By unit whether it has to be read again for what is written behind those of [Program.wanting]: these, and all that
+// lead to one, by what they name or by what only their tests do. They hold places in a reading that goes, and their
+// tests stand in one with them. No other one saw anything of these. `none` says that there was no memory.
+positional fn due(p: &Program) -> [bool]? {
+  let ways = stack(Lists.List(Graphs.Edge))
+  for job in p.jobs.used() { for need in job.needs { p.room.push(&ways, Graphs.Edge(from = need, to = job.unit)) } }
+  for k in 0..p.units.count {
+    for at in (p.units.get(k) else Unit()).asides { p.room.push(&ways, Graphs.Edge(from = at, to = k)) }
+  }
+  let leads = stack(Graphs.Graph)
+  let marks: &[bool] = p.room.zeros(p.units.count)
+  if p.room.short or not leads.build(edges = ways.used(), count = p.units.count, from = &p.room.from) { return none }
+  for k in p.wanting.used() { marks[k] = true else { continue } }
+  if not leads.mark_reachable(marks = marks, from = &p.room.from) { return none }
+  return marks
+}
+
+// Has the modules that [takes] names be unread again, with what was written behind them. No module may hold numbers of
+// a reading that is gone ([due]). What a module names is the same as before, so the plan stands: each has its place in
+// [Program.order] and its job, which has to be done once more.
+positional fn forget(p: &Program, takes: [bool]) {
   for k in 0..p.units.count {
     let unit = &p.units.used()[k] else { break }
-    if unit.is_lent { continue }
+    let is_due = takes[k] else true
+    if unit.is_lent or not is_due { continue }
     if unit.read != 0 { unit.told = [] }
     drop_read(unit.read)
     unit.read = 0
-    unit.state = 0
-    unit.job = 0
     unit.stamp = ""
     unit.whole = ""
     unit.secret = []
     if let own = &p.shown.used()[k] { own.module = [] }
+    // One that names itself, or of which nobody has the file, has no job and stays unread.
+    let job = &p.jobs.used()[i64(unit.job) - 1] else { continue }
+    unit.state = 2
+    job.is_taken = false
   }
-  p.order.truncate(p.lent)
-  p.jobs.truncate(p.lent)
   p.done = p.lent
   let none = stack(Summaries.Shapes)
   p.lies = none
-  p.again = false
+  p.wanting.truncate(0)
 }
 
 // Has [own] show the module of [to].
@@ -1606,7 +1621,7 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   // stays open until [forget] closes all of them together.
   if JsonCode.is_wanted(&to.writer) {
     if not written(&p, k, &to) { return false }
-    p.again = true
+    p.room.push(&p.wanting, k)
   } else if p.skims {
     let lines = stack(Lists.List(u8))
     let first = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0].tree
