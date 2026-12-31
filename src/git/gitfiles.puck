@@ -55,8 +55,9 @@ positional fn read_open(
 // So often a file is read again that somebody makes longer or shorter meanwhile: half of one is not what it says.
 const most_reads: u32 = 8
 
-/// Returns [path] from the root on, where it is meant from [here], as the system goes there: a `..` behind a link leads
-/// to the folder above the one that the link leads to. It is empty if there is no memory or no such place.
+/// Returns [path] from the root on, where it is meant from [here], as the system goes there. On Linux a `..` behind a
+/// link leads to the folder above the one that the link leads to, and Windows takes it by the text. It is empty if
+/// there is no memory or no such place.
 export positional fn whole(room: &Supplies.Supply, path: [u8], here: [u8]) -> [u8] {
   let rules = Startup.rules()
   let to: &[u8] = room.zeros(length(path) + length(here) + 2)
@@ -66,10 +67,36 @@ export positional fn whole(room: &Supplies.Supply, path: [u8], here: [u8]) -> [u
   return walk(&room, path, here, false)
 }
 
-/// Does the same, and goes behind every link: two paths of one file are the same then. On Windows it is [path].
+/// Does the same, and goes behind every symbolic link: two paths of one file are the same then. A junction of Windows
+/// is no symbolic link and stays. On Windows a `..` goes by the text, also behind a link, in [path] and in the target
+/// of a link, and a [path] that does not go from a root on stays as it is.
 export positional fn real(room: &Supplies.Supply, path: [u8]) -> [u8] {
-  if Startup.rules() == .windows { return path }
-  return walk(&room, path, "/", true)
+  return if Startup.rules() == .windows then resolved(&room, path) else walk(&room, path, "/", true)
+}
+
+// [real] of Windows. The target of a link is meant from the folder that the link really lies in, and what stood behind
+// the link goes on from there.
+positional fn resolved(room: &Supplies.Supply, path: [u8]) -> [u8] {
+  if not Paths.is_whole(path) { return path }
+  var now = whole(&room, path, path)
+  var at: u64 = 0
+  var links: u32 = 0
+  while at < length(now) bound greatest(u32) {
+    var end = at + 1
+    while end < length(now) and now[end] != '/' bound greatest(u32) { end += 1 }
+    let front = now[0..end]
+    at = end
+    // A disk and a root are no links, and `C:` alone would be the folder that somebody stands in there.
+    if front == "/" or Texts.ends_with(text = front, end = "/") or Texts.ends_with(text = front, end = ":") { continue }
+    let target = FileSystem.read_link(front, &room, stack(SystemErrors.Failure)) else { continue }
+    links = links + 1
+    if links > most_links { return "" }
+    let found = whole(&room, target, Paths.folder_by(front, .windows))
+    let rest = now[end + 1..] else ""
+    now = if rest == "" or found == "" then found else whole(&room, rest, found)
+    at = 0
+  }
+  return now
 }
 
 positional fn walk(room: &Supplies.Supply, path: [u8], here: [u8], follows: bool) -> [u8] {
@@ -137,8 +164,8 @@ export positional fn drop_made(path: [u8], first: [u8], disk: &SystemErrors.Fail
   return true
 }
 
-// As many as Linux follows.
-const most_links: u32 = 40
+/// How many links are followed on one way, which is as many as Linux follows.
+export const most_links: u32 = 40
 
 positional fn has_way_up(path: [u8]) -> bool {
   let c = stack(Texts.Cursor(rest = path))

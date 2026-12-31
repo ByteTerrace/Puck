@@ -19,6 +19,7 @@ import Lists
 import Paths
 import Program
 import Promises
+import Services
 import SystemErrors
 import Texts
 import Time
@@ -57,6 +58,7 @@ fn command(start: ptr) -> u32 {
   }
   Promises.try_all(&r)
   try_links(&r)
+  try_symbolic(&r)
   try_closed(&r)
   try_held(&r)
   try_rights(&r)
@@ -133,6 +135,10 @@ positional fn try_links(r: &Promises.Run) {
   Promises.hold(&r, "(and one in a circle)", link(&r, "links/own/up", "links"))
   let away = Promises.at(&r, "links/away")
   Promises.hold(&r, "a link is one", FileSystem.kind_of(away, &r.why) == .link)
+  if Environment.is_windows() {
+    let is_read = FileSystem.read_link(away, &room, &r.why) != none
+    Promises.hold(&r, "a junction is no link to read", not is_read and Promises.was(&r, .not_supported))
+  }
   Promises.hold(&r, "and leads to a folder", FileSystem.kind_behind(away, &r.why) == .folder)
   let all = stack(Lists.List(FileSystem.Entry))
   let is_whole = FileSystem.list_all(Promises.at(&r, "links"), &room, &all, &r.why)
@@ -150,20 +156,113 @@ positional fn try_links(r: &Promises.Run) {
   let is_gone = FileSystem.remove(away, &r.why) and FileSystem.kind_of(away, &r.why) == .absent
   Promises.hold(&r, "removing takes the link", is_gone and FileSystem.remove(Promises.at(&r, "links/own/up"), &r.why))
   Promises.hold(&r, "and not what it leads to", Promises.has(&r, "outside/precious.txt", "precious"))
-  if Environment.is_windows() { return }
+}
+
+// Whether this user may make symbolic links. It says so where not, and counts any other refusal as a failure.
+positional fn makes_links(r: &Promises.Run) -> bool {
+  if FileSystem.make_link(Promises.at(&r, "a-first-link"), "nowhere", &r.why) {
+    Promises.hold(&r, "(a first link goes)", FileSystem.remove(Promises.at(&r, "a-first-link"), &r.why))
+    return true
+  }
+  if Promises.was(&r, .not_supported) {
+    Console.write("not tried: links: this user cannot make one\n")
+  } else {
+    Promises.hold(&r, "a first link is made, or refused as not supported", false)
+  }
+  return false
+}
+
+// Whether the link [name] can be read, and gives [target] as it was made with.
+positional fn leads(r: &Promises.Run, name: [u8], target: [u8]) -> bool {
+  return FileSystem.read_link(Promises.at(&r, name), &r.program.room, &r.why) == target
+}
+
+positional fn made(r: &Promises.Run, name: [u8], target: [u8]) -> bool {
+  return FileSystem.make_link(Promises.at(&r, name), target, &r.why)
+}
+
+// Whether the link [name] is one, also to who looks, has the size of [target], and leads to [behind].
+positional fn is_link_to(r: &Promises.Run, name: [u8], target: [u8], behind: Services.Kind) -> bool {
+  let path = Promises.at(&r, name)
+  let seen = stack(Services.Seen)
+  return leads(&r, name, target)
+      and FileSystem.kind_of(path, &r.why) == .link
+      and FileSystem.kind_behind(path, &r.why) == behind
+      and FileSystem.look_at(path, false, &seen, &r.why)
+      and seen.kind == .link
+      and seen.size == length(target)
+}
+
+// Symbolic links that this program makes itself.
+positional fn try_symbolic(r: &Promises.Run) {
+  if not makes_links(&r) { return }
+  let room = &r.program.room
+  let _ = Promises.write(&r, "sym/far/target", "target", .visible)
+  let _ = Promises.write(&r, "sym/far/dir/f", "f", .visible)
+  let _ = Promises.write(&r, "sym/sub/own", "own", .visible)
+  Promises.hold(&r, "a link to a file", made(&r, "sym/to-file", "far/target"))
+  Promises.hold(&r, "is one, and leads there", is_link_to(&r, "sym/to-file", "far/target", .file))
+  Promises.hold(&r, "with what the file holds", Promises.has(&r, "sym/to-file", "target"))
+  Promises.hold(&r, "a link to a folder", made(&r, "sym/to-dir", "far/dir"))
+  Promises.hold(&r, "is one, and leads to a folder", is_link_to(&r, "sym/to-dir", "far/dir", .folder))
+  Promises.hold(&r, "with what that holds", Promises.has(&r, "sym/to-dir/f", "f"))
+  Promises.hold(&r, "one that goes up", made(&r, "sym/sub/up", "../far/dir"))
+  Promises.hold(&r, "reads as it was made", is_link_to(&r, "sym/sub/up", "../far/dir", .folder))
+  let is_again = made(&r, "sym/to-file", "far/dir")
+  Promises.hold(&r, "none over what is there", not is_again and Promises.was(&r, .there_already))
+  let seen = stack(Services.Seen)
+  let is_behind = FileSystem.look_at(Promises.at(&r, "sym/to-file"), true, &seen, &r.why)
+  Promises.hold(&r, "a look behind tells of the file", is_behind and seen.kind == .file and seen.size == 6)
+  let is_other = FileSystem.read_link(Promises.at(&r, "sym/far/target"), &room, &r.why) != none
+  Promises.hold(&r, "a file is no link to read", not is_other)
+
+  // The target of a link goes on from the folder that it really lies in, which is not the one of the path here.
+  let _ = Promises.write(&r, "sym/deep/inner/f", "f", .visible)
+  let _ = Promises.write(&r, "sym/deep/beside/f", "beside", .visible)
+  Promises.hold(&r, "(a short way)", made(&r, "sym/short", "deep/inner"))
+  Promises.hold(&r, "a link made behind a link", made(&r, "sym/short/back", "../beside"))
+  Promises.hold(&r, "leads from where it lies", is_link_to(&r, "sym/deep/inner/back", "../beside", .folder))
+  Promises.hold(&r, "and its folder is read", Promises.has(&r, "sym/deep/inner/back/f", "beside"))
+
+  Promises.hold(&r, "a link to nothing", made(&r, "sym/nowhere", "none"))
+  Promises.hold(&r, "is one, and leads nowhere", is_link_to(&r, "sym/nowhere", "none", .absent))
+  let own = r.program.environment.working_folder(&r.program.room, &r.why) else ""
+  let there = Promises.at(&r, "sym/far/dir")
+  let whole: &[u8] = room.copy(if Paths.is_whole(there) then there else room.joined([own, "/", there]))
+  for i in 0..length(whole) { if Environment.is_windows() and whole[i] == '\\' { whole[i] = '/' } }
+  Promises.hold(&r, "a link with a whole path", made(&r, "sym/whole", whole))
+  Promises.hold(&r, "reads as it was made", is_link_to(&r, "sym/whole", whole, .folder))
+
+  let all = stack(Lists.List(FileSystem.Entry))
+  let is_listed = FileSystem.list_all(Promises.at(&r, "sym/sub"), &room, &all, &r.why)
+  let links = count(for one in all.used() where one.kind == .link)
+  Promises.hold(&r, "a walk tells them and goes into none", is_listed and all.count == 2 and links == 1)
+  let is_folder = FileSystem.remove_folder(Promises.at(&r, "sym/to-dir"), &r.why)
+  Promises.hold(&r, "it is no folder to remove", not is_folder and Promises.was(&r, .is_link))
+  let is_gone = FileSystem.remove(Promises.at(&r, "sym/to-dir"), &r.why) and kind_at(&r, "sym/to-dir") == .absent
+  Promises.hold(&r, "removing takes a link to a folder", is_gone)
+  Promises.hold(&r, "and not the folder", Promises.has(&r, "sym/far/dir/f", "f"))
+  let is_file_gone = FileSystem.remove(Promises.at(&r, "sym/to-file"), &r.why) and kind_at(&r, "sym/to-file") == .absent
+  Promises.hold(&r, "removing takes a link to a file", is_file_gone)
+  Promises.hold(&r, "and not the file", Promises.has(&r, "sym/far/target", "target"))
+  let is_all_gone = FileSystem.remove_all(Promises.at(&r, "sym/sub"), &room, &r.why)
+  Promises.hold(&r, "a folder goes with the links in it", is_all_gone and kind_at(&r, "sym/sub") == .absent)
+  Promises.hold(&r, "and not with what they lead to", Promises.has(&r, "sym/far/dir/f", "f"))
+
   let _ = Promises.write(&r, "real", "real", .visible)
-  Promises.hold(&r, "(a link to a file, and one to nothing)", link(&r, "l", "real") and link(&r, "nowhere", "none"))
-  let is_led = FileSystem.kind_behind(Promises.at(&r, "l"), &r.why) == .file
-      and FileSystem.kind_behind(Promises.at(&r, "nowhere"), &r.why) == .absent
-  Promises.hold(&r, "one leads to a file, and one to nothing", is_led)
+  Promises.hold(&r, "(a link to a file, and one to nothing)", made(&r, "l", "real") and made(&r, "lost", "none"))
   let is_file = Promises.write(&r, "l", "x", .visible)
   Promises.hold(
     &r,
     "no write goes through one",
     not is_file and Promises.was(&r, .is_link) and Promises.has(&r, "real", "real"),
   )
-  let is_lost = Promises.write(&r, "nowhere", "x", .visible)
+  let is_lost = Promises.write(&r, "lost", "x", .visible)
   Promises.hold(&r, "also where it leads nowhere", not is_lost and Promises.was(&r, .is_link))
+}
+
+positional fn kind_at(r: &Promises.Run, name: [u8]) -> Services.Kind {
+  return FileSystem.kind_of(Promises.at(&r, name), &r.why) else .other
 }
 
 // Closes [name] to this user, or opens it again.
