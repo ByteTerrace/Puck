@@ -55,6 +55,7 @@
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
 /// - Whether a file that only its owner may open stays so when `format` and `rename` write it again. The system is
 ///   asked with `icacls` or `stat`.
+/// - Whether the code of a long constant is given back once it has run, by the memory that `--memory` tells.
 /// - Whether `profile` names the function and the line where a program spends nearly all of its time.
 ///
 /// To link it for Windows, and for Linux with `--platform linux`:
@@ -152,6 +153,7 @@ fn command(start: ptr) -> u32 {
   try_files(&r)
   try_ended(&r)
   try_rights(&r)
+  try_answered(&r)
   try_profile(&r)
   Console.write_number(r.good)
   Console.write(" held, ")
@@ -2471,6 +2473,60 @@ entry(start: ptr) -> u32 {
 }
 
 """
+
+// Two constants whose code gives back each of many elements, the second one made of the first.
+const tables: [u8] = """
+module Tables
+const count: u32 = 49152
+const made: [u8; count] = {
+  let to = stack([u8; count])
+  for i in 0..count { to[i] = u8(i % 200) }
+  to
+}
+const again: [u8; count] = {
+  let to = stack([u8; count])
+  for i in 0..count { to[i] = made[i] }
+  to
+}
+export fn at(k: u32 in 0..count) -> u8 { return again[k] }
+example { at(k = 49151) == 151 }
+"""
+
+// The most MiB that the rows of the bodies may take for [tables]. They take 143 where each constant gives back what
+// ran, and 322 where it stays.
+const most_bodies: u64 = 200
+
+// The most whole MiB that `--memory` tells of [purpose] in [text], or `none` where it tells nothing of it.
+positional fn told_memory(text: [u8], purpose: [u8]) -> u64? {
+  let at = Texts.find(text = text, part = purpose) else { return none }
+  let line = stack(Texts.Cursor(rest = text[at + length(purpose)..]))
+  let words = stack(Texts.Cursor(rest = line.read_part('\n')))
+  let _ = words.read_part(',')
+  let number = stack(Texts.Cursor(rest = words.rest))
+  let whole = number.read_part('.')
+  return Texts.parse_u64(text = whole[1..] else "")
+}
+
+example {
+  told_memory("x\n  bodies: 0.0 MiB, 142.7 MiB\n  rest: 0.0 MiB, 9.1 MiB\n", "  bodies:") == 142
+  told_memory("x\n  bodies: 0.0 MiB, 142.7 MiB\n", "  types:") == none
+}
+
+positional fn try_answered(r: &Run) {
+  write(&r, "answered/tables.puck", tables)
+  let words = stack([
+    "check",
+    path(&r, "answered"),
+    "--cache-at",
+    path(&r, "answered/kept"),
+    "--cores",
+    "1",
+    "--memory"
+  ])
+  let one = said_of(&r, words)
+  let most = told_memory(one.text, "  the bodies of modules:") else greatest(u64)
+  hold(&r, "the code of a constant is given back once it has run", one.code == 0 and most <= most_bodies, one.text)
+}
 
 positional fn try_profile(r: &Run) {
   write(&r, "hot/hot.puck", hot)

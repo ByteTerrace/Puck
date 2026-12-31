@@ -96,8 +96,50 @@ positional fn copied(c: &Writing.Writer) -> Core.Code {
   )
 }
 
+/// How many rows the code of a module had, and how many codes in them wait for the checks of calls ([begun_at]).
+export struct Written {
+  steps: u32 = 0
+  values: u32 = 0
+  regions: u32 = 0
+  operands: u32 = 0
+  numbers: u32 = 0
+  ways: u32 = 0
+  handed: u32 = 0
+  calls: u32 = 0
+}
+
+/// What the code of the module has by now, for [take_back].
+export positional fn begun_at(s: &Subjects.Subject) -> Written {
+  let had = &s.m.core
+  return Written(
+    steps = had.steps.count,
+    values = had.values.count,
+    regions = had.regions.count,
+    operands = had.operands.count,
+    numbers = had.numbers.count,
+    ways = had.ways.count,
+    handed = had.handed.count,
+    calls = s.constant_calls.count,
+  )
+}
+
+/// Takes back the rows that were written since [before], which the next code gets. Call it when all of them have run
+/// and nothing shows them any more. Where one waits for the checks of calls ([Subjects.Subject.constant_calls]) all of
+/// them stay: an answer is there once, so the next reading of the item does not write that code again.
+export positional fn take_back(s: &Subjects.Subject, before: Written) {
+  if s.constant_calls.count > before.calls { return }
+  let had = &s.m.core
+  had.steps.truncate(before.steps)
+  had.values.truncate(before.values)
+  had.regions.truncate(before.regions)
+  had.operands.truncate(before.operands)
+  had.numbers.truncate(before.numbers)
+  had.ways.truncate(before.ways)
+  had.handed.truncate(before.handed)
+}
+
 /// Keeps the code that was written for a constant, a default or a number in a type, if it asks something of its
-/// numbers: whoever stands above the reader proves it ([Modules.Module.asked]). Returns whether it did.
+/// numbers:whoever stands above the reader proves it ([Modules.Module.asked]). Returns whether it did.
 export positional fn to_prove(c: &Writing.Writer) -> bool {
   if not c.s.proves or not any(for one in c.draft.steps.used() { one.op == .check }) { return false }
   c.s.kept.push(&c.s.m.asked, Modules.Asked(code = copied(&c), refused = c.s.kept.copy(c.s.refused.used())))

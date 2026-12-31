@@ -288,12 +288,22 @@ positional fn formula(c: &Writing.Writer, at: u32) {
   if let own = &c.s.m.functions.used()[at] { own.formula = made }
 }
 
+// What was there before a reading of an item: what was told, what is left to prove, and the rows of the code.
+struct Before { told: Said.Mark asked: u32 rows: Reckoning.Written }
+
+// Begins one more reading of the item.
+positional fn begins(c: &Writing.Writer) -> Before {
+  c.s.nth = 0
+  return Before(told = c.s.book.mark(), asked = c.s.m.asked.count, rows = Reckoning.begun_at(&c.s))
+}
+
 // Whether the item has to be read once more: it wanted code run, which was done now, and what it told and left to
-// prove goes, to come again.
-positional fn again(c: &Writing.Writer, machine: &Machines.Machine, told: Said.Mark, asked: u32) -> bool {
+// prove goes, to come again. The rows of that code go too, since the machine has made its own of what ran.
+positional fn again(c: &Writing.Writer, machine: &Machines.Machine, before: Before) -> bool {
   if not Evaluating.answer(&machine, &c) { return false }
-  c.s.book.cut(told)
-  c.s.m.asked.truncate(asked)
+  c.s.book.cut(before.told)
+  c.s.m.asked.truncate(before.asked)
+  Reckoning.take_back(&c.s, before.rows)
   return true
 }
 
@@ -308,44 +318,36 @@ positional fn forget(c: &Writing.Writer) {
 positional fn prepared(c: &Writing.Writer, machine: &Machines.Machine, node: u32) {
   forget(&c)
   while true bound most_rounds {
-    let told = c.s.book.mark()
-    let asked = c.s.m.asked.count
-    c.s.nth = 0
+    let before = begins(&c)
     Preparing.all(&c, node)
-    if not again(&c, &machine, told, asked) { return }
+    if not again(&c, &machine, before) { return }
   }
 }
 
 positional fn declared_type(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   forget(&c)
   while true bound most_rounds {
-    let told = c.s.book.mark()
-    let asked = c.s.m.asked.count
-    c.s.nth = 0
+    let before = begins(&c)
     Declaring.type(&c, at)
-    if not again(&c, &machine, told, asked) { return }
+    if not again(&c, &machine, before) { return }
   }
 }
 
 positional fn constant(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   forget(&c)
   while true bound most_rounds {
-    let told = c.s.book.mark()
-    let asked = c.s.m.asked.count
-    c.s.nth = 0
+    let before = begins(&c)
     Reckoning.constant(&c, at)
-    if not again(&c, &machine, told, asked) { return }
+    if not again(&c, &machine, before) { return }
   }
 }
 
 positional fn fed(c: &Writing.Writer, machine: &Machines.Machine) {
   forget(&c)
   while true bound most_rounds {
-    let told = c.s.book.mark()
-    let asked = c.s.m.asked.count
-    c.s.nth = 0
+    let before = begins(&c)
     Feeding.all(&c)
-    if not again(&c, &machine, told, asked) { return }
+    if not again(&c, &machine, before) { return }
   }
 }
 
