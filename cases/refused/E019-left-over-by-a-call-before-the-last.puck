@@ -1,0 +1,20 @@
+/// `takes` leaves a member over memory that it gave back, and says `true`. A second call that says `false` did nothing,
+/// so the member is still over. Another block has the memory by then.
+module LeftOverByACallBeforeTheLast
+import Arenas
+
+struct Desk { arena: Arenas.Arena taken: [u32] }
+
+fn takes(d: &Desk, skips: bool) -> bool {
+  if skips { return false }
+  d.taken = alloc([u32; 2], &d.arena.source) else { return false }
+  d.arena.reset(0)
+  return true
+}
+fn reads(d: &Desk, first: bool, second: bool) -> u32 {
+  if not takes(d = &d, skips = first) { return 0 }
+  if takes(d = &d, skips = second) { return 0 }
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}

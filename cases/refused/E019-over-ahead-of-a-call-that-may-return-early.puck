@@ -1,0 +1,20 @@
+/// `readies` returns early, or resets the arena and takes the member anew. On its early way a member that was over
+/// ahead of the call still is, and another block has the memory by then.
+module OverAheadOfACallThatMayReturnEarly
+import Arenas
+
+struct Desk { arena: Arenas.Arena taken: [u32] }
+
+fn readies(d: &Desk, skips: bool) {
+  if skips { return }
+  d.arena.reset(0)
+  d.taken = alloc([u32; 2], &d.arena.source) else []
+}
+fn reads(d: &Desk, skips: bool) -> u32 {
+  d.taken = alloc([u32; 2], &d.arena.source) else { return 0 }
+  d.arena.reset(0)
+  readies(d = &d, skips = skips)
+  let other = alloc([u32; 2], &d.arena.source) else { return 0 }
+  other[0] = 9
+  return d.taken[0] else 0  // says E019
+}
