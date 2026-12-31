@@ -420,13 +420,7 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
       if at == "" { break }
       let end = Texts.end_of_part(at, '}')
       let word = at[1..end] else ""
-      let value = value_of(&w, word, font)
-      if value != ""
-          or word == "font"
-          or word == "bold_font"
-          or word == "attribute_lines"
-          or word == "heard_lines"
-          or word == "fields" {
+      if let value = value_of(&w, word, font) {
         room.push_all(&to, value)
         at = at[sat(end + 1)..] else ""
       } else {
@@ -436,16 +430,15 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
     }
     room.push(&to, '\n')
   }
+  if room.short { Console.write_error("not enough memory to fill the template\n") return false }
   return FileSystem.write(path, to.used(), .stored, FileSystem.How(), &w.why)
 }
 
-positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
+// A pair of braces can be part of the source. Only a known placeholder is replaced, even when its value is empty.
+positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8]? {
   if word == "Name" { return w.module_name }
   if word == "name" { return w.name }
   if word == "class_names" { return quoted_variants(&w, "Class", true) }
-  if word == "Saying" { return saying(&w) }
-  if word == "saying_names" { return quoted_variants(&w, saying(&w), false) }
-  if word == "fields" { return if w.direct_says then send_fields(&w) else "" }
   if word == "Letters" { return w.p.room.joined([w.module_name, "Letters"]) }
   if word == "BoldLetters" { return w.p.room.joined([w.module_name, "BoldLetters"]) }
   if word == "Pictures" { return w.p.room.joined([w.module_name, "Pictures"]) }
@@ -465,6 +458,13 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "index" { return if w.tag == "" then "index.html" else "part.html" }
   if word == "tag" { return w.tag }
   if word == "font" { return font }
+  return event_code(&w, word)
+}
+
+positional fn event_code(w: &Work, word: [u8]) -> [u8]? {
+  if word == "Saying" { return saying(&w) }
+  if word == "saying_names" { return quoted_variants(&w, saying(&w), false) }
+  if word == "fields" { return if w.direct_says then send_fields(&w) else "" }
   if word == "attributes" { return attributes(&w) }
   if word == "blank" { return blank(&w) }
   if word == "heard" { return heard(&w) }
@@ -475,7 +475,15 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   // A component begins when it has received its attributes, and a page immediately.
   if word == "begins_when" { return if w.tag != "" then "told.act == .begin" else "not live.page.is_open" }
   if word == "attribute_lines" { return if w.has_attributes then attribute_lines(&w) else "" }
-  return ""
+  return none
+}
+
+example {
+  let w = stack(Work)
+  value_of(&w, "not_a_name", "") == none
+  value_of(&w, "font", "") == ""
+  value_of(&w, "fields", "") == ""
+  value_of(&w, "Event", "") == "bool"
 }
 
 positional fn copied(w: &Work, from: [u8], name: [u8]) -> bool {
