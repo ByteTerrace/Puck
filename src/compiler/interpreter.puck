@@ -1682,6 +1682,20 @@ export positional fn bytes(r: &Run, at: u64, count: u64) -> &[u8]? {
   return part(r.memory, from, count)
 }
 
+/// The [count] bytes at the address [at] that a run of the function [function] left, which began while no call was open
+/// and came to its end: those of a buffer of that function itself, or of a table. `none` for any other address, such as
+/// one in a buffer of a function that it called. The next call writes over them.
+///
+/// A call that ends only counts its buffers as free, so what lay in them is there until then.
+export positional fn left_behind(r: &Run, function: u32, at: u64, count: u64) -> &[u8]? {
+  if r.frames.count != 0 { return none }
+  if at >= tables_at and at < cells_at { return part(r.module.data.used(), at - tables_at, count) }
+  if at < buffers_at or at >= tables_at { return none }
+  let size = r.sizes[function] else { return none }
+  let own = &r.buffers.memory[0..size.buffers] else { return none }
+  return part(own, at - buffers_at, count)
+}
+
 positional fn part(of: &[u8], at: u64, count: u64) -> &[u8]? {
   if at > length(of) or count > length(of) - at { return none }
   return &of[at..at + count]
