@@ -57,6 +57,7 @@ positional fn work(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
   merging(&t, first, &from)
   pushes(&t, third, &from)
   objects(&t, &from)
+  borrowed(&t, &from)
   chains(&t, &from)
   doubles(&t, &from)
   twins(&t, shape, first, &from)
@@ -581,6 +582,44 @@ positional fn takes(
     return false
   }
   return v.finish(&t.r.store, stack([id]), &why) != none
+}
+
+// A thin pack fits until the receiver puts the missing base in it.
+positional fn borrowed(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
+  let base = t.r.store.write(.blob, "base", &why) else GitIds.Id()
+  let id = GitIds.of(t.r.naming, .blob, "next") else GitIds.Id()
+  let pack = stack(Lists.List(u8))
+  t.room.push_all(&pack, "PACK\0\0\0\u{2}\0\0\0\u{1}")
+  // Kind 7 names the base. Replace its four bytes with these four.
+  let change = "\u{4}\u{4}\u{4}next"
+  t.room.push(&pack, (7 << 4) | u8(length(change)))
+  let bytes = GitIds.bytes_of(t.r.naming)
+  let sum = stack([u8; GitIds.most_bytes])
+  GitIds.write(base, t.r.naming, sum)
+  t.room.push_all(&pack, sum[0..bytes])
+  t.room.push_all(&pack, Deflates.zlib(&t.room, change))
+  GitIds.write(GitIds.of_whole(t.r.naming, pack.used()), t.r.naming, sum)
+  t.room.push_all(&pack, sum[0..bytes])
+  for limited in stack([true, false]) {
+    let v = stack(GitReceives.Receiver)
+    let limits = if limited then GitReceives.Limits(most_bytes = pack.count) else GitReceives.Limits()
+    let begun = v.begin(&t.r.store, &system, 1, [], limits, &from, &why)
+    let fed = begun and v.feed(pack.used(), &why)
+    t.goes("the thin pack fits", fed, &why)
+    if not fed {
+      if begun { v.drop() }
+      return
+    }
+    let done = v.finish(&t.r.store, stack([id]), &why) != none
+    if limited {
+      t.is_refused("the complete pack is too large", done, .too_large, &why)
+      t.goes("no pack was published", t.r.store.refresh(&why) and not t.r.store.has(id), &why)
+    } else {
+      t.goes("with room for its base", done and t.r.store.refresh(&why) and t.r.store.has(id), &why)
+    }
+  }
 }
 
 // A pack in which each object is a change to the one before it. What takes too many steps to make nobody could read

@@ -65,7 +65,7 @@ export struct Done {
 /// What a pack may be. Whoever sends one is a stranger, so each of these is a number that the caller can go by, and one
 /// that is reached is a refusal and never a part of the pack.
 export struct Limits {
-  /// It is refused as soon as more bytes have come.
+  /// The whole pack must fit, including any bases taken from the repository.
   most_bytes: u64 = usual_bytes
   /// How many bytes one object may have, up to [GitPacks.most_object].
   most_object: u64 = GitPacks.most_object
@@ -707,6 +707,11 @@ positional fn borrow(v: &Receiver, store: &GitStores.Store, why: &GitTroubles.Tr
     v.room.push(&v.entries, entry)
     if v.room.short {
       let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+      return none
+    }
+    // The checksum goes back behind the last base.
+    if sat(end + own.count + bytes) > v.limits.most_bytes {
+      let _ = GitTroubles.refuse(&why, .too_large, "the pack has more bytes than it may", "")
       return none
     }
     if not FileSystem.write_at(&v.file, end, own.used(), &disk) {
