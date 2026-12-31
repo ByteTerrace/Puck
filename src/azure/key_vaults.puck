@@ -20,7 +20,7 @@ import HttpMessages
 import HttpRequests
 import Instants
 import Jobs
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Lists
 import Secrets
@@ -272,7 +272,7 @@ export positional fn put(
   if not is_name(name) { return refuse_name(&j, name) }
   // A vault takes one, but [get] could not tell it from none.
   if not Secrets.is_there(value) { return j.fail(.wrong, ["writing a secret: the value is empty"]) }
-  let body: [u8] = JsonRooms.text_of(
+  let body: [u8] = JsonSupplies.text_of(
     value = Written(value = Secrets.disclosed(value), content_type = content_type),
     indent = 0,
     more = &j.room,

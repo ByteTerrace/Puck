@@ -21,7 +21,7 @@ import Excerpts
 import Expectations
 import Hosting
 import Interners
-import JsonRooms
+import JsonSupplies
 import LineBooks
 import LinkChecks
 import Lists
@@ -814,15 +814,15 @@ positional fn say(m: &Shell.Shell, p: &Sourcing.Program, json: bool) {
       let text = one.words[e.text.start..sat(e.text.start + e.text.length)] else ""
       page.room.push(&edits, Edit(line = place.line, column = place.column, start = e.start, end = e.end, text = text))
     }
-    let line: [u8] = JsonRooms.text_of(
+    let line: [u8] = JsonSupplies.text_of(
       value = Diagnostic(
         code = one.code,
-        path = JsonRooms.as_text(one.path, &page.room),
+        path = JsonSupplies.as_text(one.path, &page.room),
         line = at.line,
         column = at.column,
         start = one.said.start,
         end = one.said.end,
-        problem = JsonRooms.as_text(one.problem, &page.room),
+        problem = JsonSupplies.as_text(one.problem, &page.room),
         note = one.note,
         help = one.help,
         severity = if is_remark then "info" else "error",

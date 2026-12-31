@@ -2,7 +2,7 @@
 module JsonEntries
 import Arenas
 import Json
-import JsonRooms
+import JsonSupplies
 import Lists
 import Supplies
 
@@ -29,5 +29,5 @@ example {
   arena.over(stack([u8; 4096]))
   let more = stack(Supplies.Supply)
   more.open(&arena.source)
-  JsonRooms.text_of(value = Table(m = twice), indent = 0, more = &more) == none and not more.short
+  JsonSupplies.text_of(value = Table(m = twice), indent = 0, more = &more) == none and not more.short
 }

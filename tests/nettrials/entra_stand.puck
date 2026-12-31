@@ -2,7 +2,7 @@
 /// documents of each grant say, and issues tokens that the other stand-ins of [Stands] know.
 raw module EntraStand
 import Http
-import JsonRooms
+import JsonSupplies
 import JsonTrees
 import Lists
 import Stands
@@ -153,7 +153,7 @@ positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], li
     &t,
     200,
     "application/json; charset=utf-8",
-    JsonRooms.text_of(value = body, indent = 0, more = &j.room) else "",
+    JsonSupplies.text_of(value = body, indent = 0, more = &j.room) else "",
   )
 }
 
