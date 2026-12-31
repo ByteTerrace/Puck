@@ -131,13 +131,18 @@ jobs:
             }
           else
             cat > notes.md <<END
-          Puck for x64 with its standard library. Extract the whole folder and add \`puckc-$LANDING\` to \`PATH\` rather than moving the executable out, because \`puckc\` reads \`src/\` and \`explain/\` beside itself.
+          Puck is a programming language and engine for games and simulations: a program describes worlds, which advance in fixed ticks and, from the same build, seed and inputs, reach the same state on every machine.
+          - \`puckc-$LANDING-linux-x64.tar\`, the compiler and standard library for Linux: \`tar -xf puckc-$LANDING-linux-x64.tar\`, then \`./puckc-$LANDING/puckc help\` lists the commands.
+          - \`puckc-$LANDING-win-x64.tar\`, the same for Windows: \`tar -xf puckc-$LANDING-win-x64.tar\`, then \`.\\puckc-$LANDING\\puckc.exe help\` lists them.
+          - \`puck.vsix\`, the VS Code extension with both compilers: \`code --install-extension puck.vsix\`.
 
-          - Linux — \`tar -xf puckc-$LANDING-linux-x64.tar\`, then \`./puckc-$LANDING/puckc help\`
-          - Windows PowerShell — \`tar -xf puckc-$LANDING-win-x64.tar\`, then \`.\\puckc-$LANDING\\puckc.exe help\`
-          - VS Code — \`code --install-extension puck.vsix\` installs the extension with both compilers.
+          Keep the unpacked folder whole, also when you add it to \`PATH\`: \`puckc\` reads \`src/\` and \`explain/\` beside itself.
+          Documentation: [set up]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/spec/author.md#set-up) · [Puck in one page]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/spec/syntax.md) · [language reference]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/spec/lang.md)
 
-          Unsigned. Compare SHA-256 and byte size with the \`file download\` lines of \`puckc-release.txt\` before opening a download.
+          Unsigned: nothing proves who built these files, and whoever could replace one here could also replace the hashes in \`puckc-release.txt\`, so a match only shows that your download is the file the list names. Compare its SHA-256 and byte size:
+          - Linux: \`grep '^file download ' puckc-release.txt; sha256sum puckc-$LANDING-linux-x64.tar; stat -c %s puckc-$LANDING-linux-x64.tar\`
+          - PowerShell: \`Select-String '^file download ' puckc-release.txt; (Get-FileHash puckc-$LANDING-win-x64.tar).Hash.ToLower(); (Get-Item puckc-$LANDING-win-x64.tar).Length\`
+
           [Checks for $GITHUB_SHA]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA/checks)
           $marker
           END
