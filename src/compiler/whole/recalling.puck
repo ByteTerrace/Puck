@@ -312,31 +312,68 @@ export positional fn type_digest(
   own.called = if is.form == .measure then is.called else 0
   put_hashes(&room, &all, hash(own, first_seed), hash(own, second_seed))
   if is.form != .entry { put_text(&room, &all, t.run(is.name)) }
-  for run in stack([is.home, is.spelled, is.low, is.high, is.facts]) { put_text(&room, &all, t.run(run)) }
+  for run in stack([is.home, is.spelled, is.low, is.high]) { put_text(&room, &all, t.run(run)) }
   put_text(&room, &all, type_digest(&t, &room, &r, is.of))
   for run in stack([is.given, is.by]) {
     let types = t.types(run)
     put(&room, &all, length(types))
     for one in types { put_text(&room, &all, type_digest(&t, &room, &r, one)) }
   }
-  let parts = t.parts(is.parts)
-  put(&room, &all, length(parts))
-  for part in parts {
-    var one = part
-    one.name = 0
-    one.type = 0
-    one.was = 0
-    one.bare = 0
-    one.start = 0
-    one.number = 0
-    one.called = 0
-    one.by = 0
-    one.bits = 0
-    put_hashes(&room, &all, hash(one, first_seed), hash(one, second_seed))
-    for run in stack([part.name, part.start, part.number]) { put_text(&room, &all, t.run(run)) }
-    for inner in stack([part.type, part.by, part.bits]) { put_text(&room, &all, type_digest(&t, &room, &r, inner)) }
+  // What a struct says of its numbers is a list of parts too, each with its fact in a run of its own.
+  for list in stack([is.parts, is.facts]) {
+    let parts = t.parts(list)
+    put(&room, &all, length(parts))
+    for part in parts {
+      var one = part
+      one.name = 0
+      one.type = 0
+      one.was = 0
+      one.bare = 0
+      one.start = 0
+      one.number = 0
+      one.called = 0
+      one.by = 0
+      one.bits = 0
+      put_hashes(&room, &all, hash(one, first_seed), hash(one, second_seed))
+      for run in stack([part.name, part.start, part.number]) { put_text(&room, &all, t.run(run)) }
+      for inner in stack([part.type, part.by, part.bits]) { put_text(&room, &all, type_digest(&t, &room, &r, inner)) }
+    }
   }
   return note(&room, &r.types, &r.digests, type, all.used())
+}
+
+// The digest of a struct of one number, of which it says [fact], in a table that has the runs [before] already.
+positional fn digest_with(before: [[u8]], fact: [u8], to: &[u8; 32]) {
+  let t = stack(Types.Table)
+  t.arena.over(stack([u8; 16384]))
+  t.rows_room.over(stack([u8; 8192]))
+  t.runs_room.over(stack([u8; 1024]))
+  t.work.over(stack([u8; 256]))
+  let _ = t.start()
+  for one in before { let _ = t.enter_run(one) }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let word = t.enter(Types.Type(form = .plain, kind = .u32, lanes = 1))
+  let parts = t.enter_parts(stack([Types.Part(name = t.enter_run("a"), type = word)]))
+  let facts = t.enter_parts(stack([Types.Part(start = t.enter_run(fact))]))
+  let made = t.enter(Types.Type(form = .record, name = t.enter_run("One"), parts = parts, facts = facts))
+  let made_digest = type_digest(&t, &room, &stack(Read), made)
+  for k in 0..32 { to[k] = made_digest[k] else 0 }
+}
+
+// A digest says the same in a run that numbered its runs otherwise, and what a struct says of its numbers counts.
+example {
+  let first = stack([u8; 32])
+  let again = stack([u8; 32])
+  let other = stack([u8; 32])
+  digest_with([], "a fact", &first)
+  digest_with(stack(["x", "y"]), "a fact", &again)
+  digest_with([], "another", &other)
+  any(for one in first { one != 0 })
+  first == again
+  first != other
 }
 
 // The same of a type of the module that [c] reads.
