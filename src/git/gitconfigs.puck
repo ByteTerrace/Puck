@@ -10,12 +10,14 @@
 /// the quotes of a section, as `origin` does, keeps its letters.
 module GitConfigs
 import Arenas
+import FileSystem
 import GitFiles
 import GitPatterns
 import GitTroubles
 import Lists
 import Memory
 import Supplies
+import SystemErrors
 import Texts
 import Views
 
@@ -36,6 +38,10 @@ export struct Config {
   /// Whether a condition asked for the address of a server (`hasconfig:remote.*.url:`), and those that [urls_of] found.
   asks_for_urls: bool = false
   urls: Lists.List([u8])
+  /// A condition that takes too long to be held against a path or a name, or nothing. What was read is refused then.
+  hard: [u8] = ""
+  /// Whether what a file includes is left out: of a file that is a stranger's.
+  is_alone: bool = false
 }
 
 const most_depth: u32 = 10
@@ -47,6 +53,8 @@ export positional fn open(c: &Config, from: &Memory.Source) {
   c.git = ""
   c.branch = ""
   c.urls = Lists.List(memory = [])
+  c.hard = ""
+  c.is_alone = false
   c.room.open(&from)
 }
 
@@ -62,6 +70,29 @@ export positional fn urls_of(c: &Config) -> bool {
   return c.urls.count != 0
 }
 
+/// Returns the setting by which Git would ask another server than the one at [url] (`url.<base>.insteadOf`), or
+/// nothing. For a push there is one of its own.
+export positional fn leads_elsewhere(c: &Config, url: [u8], is_push: bool) -> [u8] {
+  for one in c.settings.used() {
+    let is_one = Texts.starts_with(text = one.name, front = "url.")
+        and (Texts.ends_with(text = one.name, end = ".insteadof")
+            or (is_push and Texts.ends_with(text = one.name, end = ".pushinsteadof")))
+    if is_one and one.value != "" and Texts.starts_with(text = url, front = one.value) { return one.name }
+  }
+  return ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let c = stack(Config)
+  c.open(&arena.source)
+  let text = "[url \"https://b/\"]\ninsteadOf = https://a/\npushInsteadOf = https://c/"
+  c.add(text, "", stack(GitTroubles.Trouble))
+  c.leads_elsewhere("https://a/x", false) == "url.https://b/.insteadof" and c.leads_elsewhere("https://b/x", true) == ""
+  c.leads_elsewhere("https://c/x", false) == "" and c.leads_elsewhere("https://c/x", true) != ""
+}
+
 /// Reads the file at [path], and those that it includes. One that is not there is right.
 export positional fn add_file(c: &Config, path: [u8], why: &GitTroubles.Trouble) -> bool {
   let text = stack(Lists.List(u8))
@@ -70,6 +101,32 @@ export positional fn add_file(c: &Config, path: [u8], why: &GitTroubles.Trouble)
   if own.kind == .absent { return true }
   why = own
   return false
+}
+
+/// Adds the setting [name], such as `core.autoCRLF`, that stands in no file: it goes before all that were read so far.
+export positional fn give(c: &Config, name: [u8], value: [u8], why: &GitTroubles.Trouble) -> bool {
+  let first = Texts.end_of_part(name, '.')
+  let last = Texts.last_position(name, '.') else length(name)
+  if first == 0 or last + 1 >= length(name) {
+    return GitTroubles.refuse(&why, .damaged, "this is no name of a setting", name)
+  }
+  // The part in the middle, if there is one, is as it is.
+  let own: &[u8] = c.room.copy(name)
+  for i in 0..length(own) { if i < first or i > last { own[i] = Texts.lowercase(c = own[i]) } }
+  let setting = Setting(name = own, value = c.room.copy(value))
+  c.room.push(&c.settings, setting)
+  return c.follow(setting, "", &why) and (not c.room.short or GitTroubles.refuse(&why, .no_memory, "", name))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let c = stack(Config)
+  let why = stack(GitTroubles.Trouble)
+  c.open(&arena.source)
+  c.give("Core.AutoCRLF", "true", &why) and c.get("core.autocrlf") == "true"
+  c.give("URL.https://A.b/.insteadOf", "x", &why) and c.get("url.https://A.b/.insteadof") == "x"
+  not c.give("core", "true", &why) and not c.give("", "true", &why) and not c.give("core.", "true", &why)
 }
 
 // What was read of a file so far, and where the next setting begins.
@@ -223,14 +280,22 @@ positional fn value_of(c: &Config, p: &Parser, to: &Lists.List(u8)) -> bool {
 
 // Reads the file that [own] includes, if it is such a setting.
 positional fn follow(c: &Config, own: Setting, path: [u8], why: &GitTroubles.Trouble) -> bool {
+  if c.is_alone { return true }
   if own.name != "include.path" {
     let r = stack(Texts.Cursor(rest = own.name))
     if not r.consume_prefix("includeif.") or not Texts.ends_with(text = r.rest, end = ".path") { return true }
-    if not c.holds(r.rest[0..sat(length(r.rest) - 5)], GitFiles.folder_of(path)) { return true }
+    let holds = c.holds(r.rest[0..sat(length(r.rest) - 5)], GitFiles.folder_of(path))
+    if c.hard != "" { return GitTroubles.refuse(&why, .too_large, "this condition takes too long to follow", c.hard) }
+    if not holds { return true }
   }
   let there = c.path_from(own.value, GitFiles.folder_of(path))
   let text = stack(Lists.List(u8))
   let trouble = stack(GitTroubles.Trouble)
+  // To read a pipe is to wait for somebody who writes into it.
+  let is_odd = (FileSystem.kind_behind(there, stack(SystemErrors.Failure)) else .absent) == .other
+  if is_odd and there != "/dev/null" {
+    return GitTroubles.refuse(&why, .not_supported, "the settings include something that is no file", there)
+  }
   if GitFiles.read(there, &text, 0, &c.room, &trouble) {
     let is_right = c.add(text.used(), there, &why) else {
       return GitTroubles.refuse(&why, .damaged, "files of settings include each other", path)
@@ -247,12 +312,12 @@ positional fn holds(c: &Config, condition: [u8], folder: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = condition))
   if r.consume_prefix("hasconfig:remote.*.url:") {
     c.asks_for_urls = true
-    return any(for url in c.urls.used() { GitPatterns.matches(r.rest, url, GitPatterns.How()) })
+    return any(for url in c.urls.used() { c.is_for(r.rest, url, false) })
   }
   if r.consume_prefix("onbranch:") {
     c.asks_for_branch = true
     let pattern = if Texts.ends_with(text = r.rest, end = "/") then c.room.joined(stack([r.rest, "**"])) else r.rest
-    return c.branch != "" and GitPatterns.matches(pattern, c.branch, GitPatterns.How())
+    return c.branch != "" and c.is_for(pattern, c.branch, false)
   }
   let folds = r.consume_prefix("gitdir/i:")
   if not folds and not r.consume_prefix("gitdir:") { return false }
@@ -265,7 +330,13 @@ positional fn holds(c: &Config, condition: [u8], folder: [u8]) -> bool {
     pattern = c.room.joined(stack(["**/", pattern]))
   }
   if Texts.ends_with(text = pattern, end = "/") { pattern = c.room.joined(stack([pattern, "**"])) }
-  return c.git != "" and GitPatterns.matches(pattern, c.git, GitPatterns.How(folds = folds))
+  return c.git != "" and c.is_for(pattern, c.git, folds)
+}
+
+positional fn is_for(c: &Config, pattern: [u8], text: [u8], folds: bool) -> bool {
+  if let own = GitPatterns.matches(pattern, text, GitPatterns.How(folds = folds)) { return own }
+  c.hard = pattern
+  return false
 }
 
 positional fn behind_tilde(path: [u8]) -> [u8] { return path[1..] else "" }
@@ -289,12 +360,13 @@ export positional fn find(c: &Config, name: [u8]) -> Setting? {
 /// Returns the value of the last setting [name], or nothing.
 export positional fn get(c: &Config, name: [u8]) -> [u8] { return (c.find(name) else Setting()).value }
 
-/// Returns whether the setting [name] says yes, or [usual] if there is none.
+/// Returns whether the setting [name] says yes, or [usual] if there is none or if it says neither yes nor no.
 export positional fn is_on(c: &Config, name: [u8], usual: bool) -> bool {
   let own = c.find(name) else { return usual }
   if own.is_bare { return true }
   for word in stack(["true", "yes", "on"]) { if Texts.is_same_word(a = own.value, b = word) { return true } }
-  return (c.number(name) else 0) != 0
+  for word in stack(["false", "no", "off", ""]) { if Texts.is_same_word(a = own.value, b = word) { return false } }
+  return (c.number(name) else if usual then 1 else 0) != 0
 }
 
 /// Returns the number that the setting [name] is, with `k`, `m` or `g` behind it for 1024 and its powers.

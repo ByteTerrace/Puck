@@ -39,6 +39,8 @@ export struct Server {
   most_lines: u32 = 1 << 22
   heard_lines: u32 = 0
   heard_bytes: u64 = 0
+  /// How many references [list] passed over since no reference can have their names.
+  unnamed: u32 = 0
 }
 
 /// Who asks, for the lines of a question.
@@ -66,7 +68,7 @@ export positional fn open(
 
 positional fn hear_abilities(s: &Server, j: &Jobs.Job, why: &GitTroubles.Trouble) -> bool {
   var is_new = false
-  while true bound 1 << 16 {
+  while true bound 1 << 16 else { return s.broken(&j, &why) } {
     let kind = s.lines.next(&j.connection)
     if kind == .flush {
       if is_new { break }
@@ -156,6 +158,8 @@ export positional fn open_for_push(
     }
     let line = stack(Texts.Cursor(rest = GitLines.text(&s.lines)))
     if is_first and line.rest == "version 1" { continue }
+    // Where its own history ends. What goes there does not depend on that.
+    if Texts.starts_with(text = line.rest, front = "shallow ") { continue }
     let own = line.read_part('\0')
     if is_first {
       is_first = false
@@ -313,6 +317,7 @@ export positional fn list(
   to: &Lists.List(GitRefs.Ref),
   why: &GitTroubles.Trouble,
 ) -> bool {
+  s.unnamed = 0
   let body = stack(Lists.List(u8))
   s.put_command(&s.room, &body, "ls-refs")
   GitLines.put(&s.room, &body, stack(["peel\n"]))
@@ -336,9 +341,12 @@ export positional fn list(
     let name = line.read_part(' ')
     if first != "unborn" { own.id = GitIds.parse(first, s.naming) else { return s.broken(&j, &why) } }
     // A name that no reference can have would end as a path here.
-    if name != "HEAD" and not GitRefs.is_name(name) { continue }
+    if name != "HEAD" and not GitRefs.is_name(name) {
+      s.unnamed = sat(s.unnamed + 1)
+      continue
+    }
     own.name = s.room.copy(name)
-    while line.rest != "" bound 64 {
+    while line.rest != "" bound GitLines.most_line {
       let more = stack(Texts.Cursor(rest = line.read_part(' ')))
       if more.consume_prefix("symref-target:") and GitRefs.is_name(more.rest) { own.target = s.room.copy(more.rest) }
       if more.consume_prefix("peeled:") { own.peeled = GitIds.parse(more.rest, s.naming) else GitIds.Id() }

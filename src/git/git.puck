@@ -43,7 +43,12 @@ export struct User {
   /// Who writes a commit and who makes it, where that goes before the settings (`GIT_AUTHOR_NAME` and the like).
   author: Name = Name()
   committer: Name = Name()
+  /// Settings that go before those of all files (`GIT_CONFIG_COUNT`).
+  given: [Given] = []
 }
+
+/// A setting that stands in no file, such as `core.autoCRLF`.
+export struct Given { name: [u8] = "" value: [u8] = "" }
 
 /// How a repository keeps its references.
 export enum Form: u32 {
@@ -112,7 +117,9 @@ const most_folders: u32 = 1 << 15
 positional fn discover(r: &Repository, at: [u8], why: &GitTroubles.Trouble) -> bool {
   let rules = Startup.rules()
   var folder = at
-  while true bound most_folders {
+  while true bound most_folders else {
+    return GitTroubles.refuse(&why, .too_large, "the folders are too deep", at)
+  } {
     let git = r.room.joined(stack([folder, if Texts.ends_with(text = folder, end = "/") then "" else "/", ".git"]))
     if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", at) }
     if FileSystem.is_folder(git) and is_git(&r.room, git) {
@@ -272,7 +279,8 @@ positional fn read_shallow(r: &Repository, why: &GitTroubles.Trouble) -> bool {
     }
     r.room.push(&r.store.shallow, id)
   }
-  return true
+  r.room.sort(items = r.store.shallow.used(), less = GitIds.is_before)
+  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
 }
 
 /// Writes that the history is cut at the commits [all], whose parents are not here. What reads it from now on goes by
@@ -296,7 +304,9 @@ export positional fn set_shallow(r: &Repository, all: [GitIds.Id], why: &GitTrou
     return false
   }
   let now = r.store.shallow.used()
-  if length(now) != was.count or not all(for id in now { any(for it in was.used() { it.number == id.number }) }) {
+  // Both stand in one order.
+  if length(now) != was.count
+      or any(for i in 0..length(now) { now[i].number != (was.used()[i] else GitIds.Id()).number }) {
     lock.drop()
     return GitTroubles.refuse(&why, .changed, "another program has cut the history meanwhile", path)
   }
@@ -341,6 +351,7 @@ positional fn read_own_settings(r: &Repository, why: &GitTroubles.Trouble) -> bo
   let c = &r.config
   if not c.add_file(r.shared("config"), &why) { return false }
   if c.is_on("extensions.worktreeconfig", false) and not c.add_file(r.own("config.worktree"), &why) { return false }
+  for one in r.user.given { if not c.give(one.name, one.value, &why) { return false } }
   return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", r.git)
 }
 

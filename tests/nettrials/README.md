@@ -4,12 +4,15 @@ A program with stand-ins for the services, which check what they get with [arith
 and tokens in it are made up.
 
 ```
-puckc link src/azure src/github tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
+puckc link src/azure src/git src/github tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
 out/nettrials.exe out/trial
 ```
 
 runs everything against the stand-ins, all of them on 127.0.0.1, and ends with 0 if all held. It makes the folder if there
-is none. `loud` behind it shows what a stand-in found wrong. On Linux take `src/host/linux` and `--platform linux`.
+is none. `loud` behind it shows what a stand-in found wrong. One of them is a server of Git that nobody should trust: it
+sends one commit with something wrong in it, and a copy or a fetch has to refuse that and leave nothing. It also says of
+a history that it ends or goes on where it does not, has names that cannot be beside each other, and does not say what
+became of a push. On Linux take `src/host/linux` and `--platform linux`.
 
 `out/nettrials.exe live out/trial` goes to real accounts, by the variables that [`LiveTrials`](live_trials.puck) lists.
 

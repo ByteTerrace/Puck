@@ -13,11 +13,13 @@ module GitIndexes
 import FileSystem
 import GitFiles
 import GitIds
+import GitNames
 import GitObjects
 import GitTroubles
 import Lists
 import Memory
 import Services
+import Startup
 import Supplies
 import SystemErrors
 import Texts
@@ -52,6 +54,25 @@ export positional fn stat_of(seen: &Services.Seen) -> Stat {
 }
 
 const second: i64 = 1000000000
+
+/// Whether a file that looks like [now] looked like [before] when the index was written. A number that is 0 there says
+/// nothing: Git for Windows keeps none for the disk, the file, the user and the group.
+export positional fn is_as_before(before: Stat, now: Stat) -> bool {
+  var own = now
+  if before.disk == 0 { own.disk = 0 }
+  if before.number == 0 { own.number = 0 }
+  if before.user == 0 { own.user = 0 }
+  if before.group == 0 { own.group = 0 }
+  return own == before
+}
+
+example {
+  let now = Stat(written = 1, disk = 2, number = 3, user = 4, size = 5)
+  is_as_before(now, now)
+      and is_as_before(Stat(written = 1, size = 5), now)
+      and not is_as_before(Stat(written = 2, size = 5), now)
+      and not is_as_before(Stat(written = 1, disk = 2, number = 4, size = 5), now)
+}
 
 /// A file of the index.
 export struct Entry {
@@ -214,12 +235,21 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
       let before = x.entries.last() else Entry()
       if order(before.path, before.stage, name, own.stage) >= 0 { return damaged(&why, path) }
     }
-    if name == "" or own.mode == .tree { return damaged(&why, path) }
+    // Whatever is done with a file is done at its path, so none may lead out of the worktree or into `.git`. No Git
+    // makes such an entry, but others make files too.
+    if own.mode == .tree { return damaged(&why, path) }
+    if x.room.short { return GitTroubles.refuse(&why, .no_memory, "", path) }
+    if name == "" {
+      return GitTroubles.refuse(&why, .not_supported, "a part of this index lies in another file", path)
+    }
+    if not GitNames.is_path(name, .linux) {
+      return GitTroubles.refuse(&why, .damaged, "the index has a file with a name that is not safe", name)
+    }
     x.room.push(&x.entries, own)
     last = name
     at = at + taken
   }
-  while at + 8 <= end bound 64 {
+  while at + 8 <= end bound greatest(u32) {
     // A small letter in front says that no reader may pass over it.
     let first = text[at]
     if first < 'A' or first > 'Z' {
@@ -329,6 +359,19 @@ export positional fn is_in_doubt(x: &Index, entry: &Entry, now: i64) -> bool {
 /// Writes the index to the file that [lock] holds, and gives the lock back.
 export positional fn write(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Trouble) -> bool {
   let to = stack(Lists.List(u8))
+  if x.make(&to, lock.path, &why) and lock.replace(to.used(), .visible, &why) { return true }
+  lock.drop()
+  return false
+}
+
+/// Does [write] and keeps the lock: other programs find the new index, and none of them changes it yet.
+export positional fn write_held(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Trouble) -> bool {
+  let to = stack(Lists.List(u8))
+  return x.make(&to, lock.path, &why) and lock.put(to.used(), .visible, &why)
+}
+
+// Puts the bytes of the index at [path] behind [to].
+positional fn make(x: &Index, to: &Lists.List(u8), path: [u8], why: &GitTroubles.Trouble) -> bool {
   let bytes = GitIds.bytes_of(x.naming)
   let needs_more = any(for it in x.entries.used() { it.is_skipped or it.is_intended })
   x.room.reserve(&to, u64(x.entries.count) * 160 + 64)
@@ -342,7 +385,14 @@ export positional fn write(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Tr
     let own = &one[0]
     let from = to.count
     let has_more = own.is_skipped or own.is_intended
-    let stat = own.stat
+    var stat = own.stat
+    // Git for Windows takes a file for changed that has any of these, and would read all of them again.
+    if Startup.rules() == .windows {
+      stat.disk = 0
+      stat.number = 0
+      stat.user = 0
+      stat.group = 0
+    }
     for word in stack([
       stat.changed,
       stat.changed_ns,
@@ -375,11 +425,7 @@ export positional fn write(x: &Index, lock: &GitFiles.Lock, why: &GitTroubles.Tr
   }
   GitIds.write(GitIds.of_whole(x.naming, to.used()), x.naming, id)
   x.room.push_all(&to, id[0..bytes])
-  if x.room.short {
-    lock.drop()
-    return GitTroubles.refuse(&why, .no_memory, "", lock.path)
-  }
-  return lock.replace(to.used(), .visible, &why)
+  return not x.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
 }
 
 positional fn put_big(room: &Supplies.Supply, to: &Lists.List(u8), value: u32) {

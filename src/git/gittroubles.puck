@@ -60,7 +60,8 @@ export positional fn refuse_disk(why: &Trouble, disk: &SystemErrors.Failure) -> 
 /// The most bytes that [said_of] writes.
 export const longest: u32 = 1024
 
-/// Returns in one line why something failed.
+/// Returns in one line why something failed. Letters that would steer a screen are `?` in it: a part of it can be the
+/// words of a server, or the name of a file.
 export positional fn said_of(why: &Trouble, naming: GitIds.Naming, to: &[u8; longest]) -> [u8] {
   let w = stack(Texts.Writer(to = to))
   w.write(if why.what != "" then why.what else match why.kind {
@@ -83,11 +84,15 @@ export positional fn said_of(why: &Trouble, naming: GitIds.Naming, to: &[u8; lon
     if w.used != 0 { w.write(": ") }
     w.write(SystemErrors.said_of(&why.disk, stack([u8; SystemErrors.longest])))
   }
-  return w.shortened()
+  let count = length(w.shortened())
+  for i in 0..min(count, longest) { if to[i] < ' ' or to[i] == 127 { to[i] = '?' } }
+  return to[0..min(count, longest)]
 }
 
 example {
   let why = stack(Trouble)
   not refuse(&why, .absent, "no such branch", "main")
   said_of(&why, .sha1, stack([u8; longest])) == "no such branch: main"
+  not refuse(&why, .server, "the server says no", "a\u{1b}[2J\nb")
+  said_of(&why, .sha1, stack([u8; longest])) == "the server says no: a?[2J?b"
 }

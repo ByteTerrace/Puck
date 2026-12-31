@@ -605,7 +605,9 @@ const few: u32 = 3
 positional fn end_part(m: &Maker, why: &GitTroubles.Trouble) -> bool {
   if m.is_open and not m.end_block(&why) { return false }
   var index: u64 = 0
-  while m.steps.count > few bound most_levels {
+  while m.steps.count > few bound most_levels else {
+    return GitTroubles.refuse(&why, .too_large, "the names are too long for a table of references", "")
+  } {
     // The index of many blocks takes some itself, which the next one leads to.
     let all = stack(Lists.List(Step))
     let text = stack(Lists.List(u8))

@@ -1,0 +1,1134 @@
+/// The commands of [GitTool], each in the words that a person gives it. They are a module of their own so that trials
+/// can say the same words.
+///
+/// It writes what `git` writes for the command beside it, so that the two can be compared:
+///
+/// | command | like |
+/// |---|---|
+/// | `cat <object>` | `git cat-file -p` of a commit, a tag or a file |
+/// | `tree <object>` | `git ls-tree -r -t` |
+/// | `refs [whole]` | `git for-each-ref` with the name and the object |
+/// | `log <commit>..` | `git rev-list` |
+/// | `objects [fast]` | `git cat-file --batch-all-objects --batch-check --unordered` of what lies in packs, and checks the name of each unless it is to be fast |
+/// | `take <pack> [<threads>]` | `git index-pack --stdin --strict` |
+/// | `fetch <url> [<depth>]` | `git fetch origin`, and `git remote add origin <url>` behind the first one |
+/// | `clone <url> <folder> [<depth>] [files]` | `git clone` |
+/// | `status` | `git status --porcelain --no-renames` |
+/// | `add [<file>] ...` | `git add`, of all without a file |
+/// | `commit <message> [no-hooks]` | `git commit -m`, and refused beside a hook that it does not run |
+/// | `checkout <branch or commit>` | `git checkout`, which does nothing for `HEAD` |
+/// | `push <url> <branch or tag> ...` | `git push`, and `HEAD` is the branch that is checked out |
+/// | `push <url> <what>:<branch>` | the same with another name there, or `refs/tags/<name>` |
+/// | `push <url> +<what>:<branch>[:<commit>]` | `git push --force-with-lease`: the server has to have what the last fetch saw, or that commit |
+/// | `push <url> -:<branch>[:<commit>]` | `git push --delete`, with the same rule |
+/// | `push <url> ... no-hooks` | `git push --no-verify` |
+/// | `worktree` | `git worktree list` |
+/// | `worktree add <folder> <branch> [<commit>]` | `git worktree add`, with a new branch if there is a commit |
+/// | `worktree detach <folder> <commit>` | `git worktree add --detach` |
+/// | `worktree remove <folder> [force or force-locked]` | `git worktree remove`, with `-f` or `-f -f` |
+/// | `worktree tidy` | `git worktree prune` |
+/// | `init <folder> [sha256] [files] [bare]` | `git init` |
+/// | `log-of <reference>` | `git reflog show` |
+/// | `branch <name> [<commit>]` | `git branch`, at `HEAD` without a commit |
+/// | `drop-branch <name> [force]` | `git branch -d`, `git branch -D` |
+/// | `tidy` | `git pack-refs --all` for tables |
+/// | `compare <a> <b>` | `git rev-list --left-right --count a...b` |
+///
+/// Behind `take`, `fetch` and `clone` a word like `most=20g` says how many bytes may come, for more than the usual
+/// limit ([GitReceives.Limits]).
+///
+/// A word that is empty is refused, also behind the ones that a command needs: in a script it is a variable that nobody
+/// set. So are words that a command does not take, and all with a `-` in front, which is how other programs mark what
+/// this one has other words for: `./-a` is the file `-a`. What loses something says what it was: `was <commit>`.
+///
+/// Paths are written as `git` writes them, in quotes if there is anything odd in them (`core.quotePath`). What a server
+/// says to the user has `remote: ` in front of each line.
+raw module GitCommands takes Arenas, GitHub, Time, Credentials, Native, Jobs, Http, HttpRequests, Surroundings, Admissions, Net, Heaps, GitCrews, GitReceives, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+import Console
+import Environment
+import FileSystem
+import Credentials
+import Git
+import GitClones
+import GitCommits
+import GitFetches
+import GitHub
+import GitHistory
+import GitIds
+import GitObjects
+import GitPushes
+import GitPacks
+import GitReceives
+import GitRefs
+import GitRevisions
+import GitSides
+import GitSwitches
+import GitTroubles
+import GitUsers
+import GitWorktrees
+import Jobs
+import Lists
+import Memory
+import Paths
+import Program
+import SystemErrors
+import Texts
+import Time
+
+/// The words that were said, and what is known behind them.
+export struct Tool {
+  r: Git.Repository
+  refs: GitRefs.Refs
+  // The folder that the words are meant from.
+  here: [u8] = ""
+  out: Lists.List(u8)
+  /// The command and what it is to work on.
+  words: Lists.List(Environment.Argument)
+  fetch: GitFetches.Fetch
+  clone: GitClones.Clone
+  w: GitWorktrees.Worktree
+}
+
+positional fn word(t: &Tool, at: u32) -> [u8] { return (t.words.used()[at] else Environment.Argument()).text }
+
+/// Does what [Tool.words] say in the folder [here], and puts what there is to say behind [Tool.out].
+export positional fn run(
+  p: &Program.Program,
+  t: &Tool,
+  here: [u8],
+  heap: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  t.here = here
+  if not is_clear(&p, &t, &why) { return false }
+  let user = GitUsers.user_of(&p.environment, &p.room)
+  let what = word(&t, 0)
+  if what == "init" { return create(&p, &t, &heap, user, &why) }
+  if what == "clone" { return clone(&p, &t, &heap, here, user, &why) }
+  if not t.r.open(here, user, &p.arena.source, &why) { return false }
+  t.refs.open(&p.arena.source)
+  let is_right = act(&p, &t, &heap, what, &why)
+  t.refs.close()
+  t.r.close()
+  return is_right
+}
+
+// How many words a command takes behind its name.
+struct Takes { name: [u8] = "" least: u32 = 0 most: u32 = 0 }
+
+const any_number: u32 = greatest(u32)
+
+const commands: [Takes] = [
+  Takes(name = "cat", least = 1, most = 1),
+  Takes(name = "tree", least = 1, most = 1),
+  Takes(name = "refs", most = 1),
+  Takes(name = "log", least = 1, most = any_number),
+  Takes(name = "objects", most = 1),
+  Takes(name = "take", least = 1, most = 3),
+  Takes(name = "fetch", least = 1, most = 3),
+  Takes(name = "clone", least = 2, most = 5),
+  Takes(name = "status"),
+  Takes(name = "add", most = any_number),
+  Takes(name = "commit", least = 1, most = 2),
+  Takes(name = "checkout", least = 1, most = 1),
+  Takes(name = "push", least = 2, most = any_number),
+  Takes(name = "worktree", most = 4),
+  Takes(name = "init", least = 1, most = 4),
+  Takes(name = "log-of", least = 1, most = 1),
+  Takes(name = "branch", least = 1, most = 2),
+  Takes(name = "drop-branch", least = 1, most = 2),
+  Takes(name = "tidy"),
+  Takes(name = "compare", least = 2, most = 2)
+]
+
+// Variables that have `git` work with another repository, or with parts of one, than the folder has, or with other
+// settings than the files say.
+const leads: [[u8]] = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_SHALLOW_FILE",
+  "GIT_GRAFT_FILE",
+  "GIT_ATTR_SOURCE",
+  "GIT_CONFIG_PARAMETERS",
+]
+
+// Variables that say when a commit was made.
+const dates: [[u8]] = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"]
+
+// Whether the words are ones that a command takes. Nothing is done before that is known.
+positional fn is_clear(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let own = first(for it in commands where it.name == word(&t, 0)) else Takes()
+  if own.name == "" { return GitTroubles.refuse(&why, .refused, "there is no such command", word(&t, 0)) }
+  let count = sat(t.words.count - 1)
+  if any(for it in t.words.used() { it.text == "" }) {
+    return GitTroubles.refuse(&why, .refused, "one of the words is empty", own.name)
+  }
+  for one in t.words.used() {
+    if not Texts.starts_with(text = one.text, front = "-") { continue }
+    // `-:<branch>` takes a branch away.
+    if own.name == "push" and Texts.starts_with(text = one.text, front = "-:") { continue }
+    return GitTroubles.refuse(&why, .refused, "this tool has no words with a `-` in front", one.text)
+  }
+  if count < own.least { return GitTroubles.refuse(&why, .refused, "this command takes more words", own.name) }
+  if count > own.most { return GitTroubles.refuse(&why, .refused, "this command takes fewer words", own.name) }
+  let names = stack(Lists.List([u8]))
+  for name in leads { p.room.push(&names, name) }
+  if own.name == "commit" { for name in dates { p.room.push(&names, name) } }
+  for name in names.used() {
+    if p.environment.variable_or_empty(name, &p.room) == "" { continue }
+    return GitTroubles.refuse(&why, .not_supported, "this variable is set, and this tool does not go by it", name)
+  }
+  return true
+}
+
+positional fn act(p: &Program.Program, t: &Tool, heap: &Memory.Source, what: [u8], why: &GitTroubles.Trouble) -> bool {
+  if what == "cat" { return cat(&p, &t, &why) }
+  if what == "refs" { return refs(&p, &t, &why) }
+  if what == "log" { return log(&p, &t, &why) }
+  if what == "objects" { return objects(&p, &t, &why) }
+  if what == "compare" { return compare(&p, &t, &why) }
+  if what == "fetch" { return fetch(&p, &t, &heap, &why) }
+  if what == "status" { return status(&p, &t, &why) }
+  if what == "add" { return add(&p, &t, &why) }
+  if what == "push" { return push(&p, &t, &why) }
+  if what == "branch" { return branch(&t, &why) }
+  if what == "drop-branch" { return drop_branch(&p, &t, &why) }
+  if what == "tidy" { return t.refs.tidy(&t.r, &why) }
+  if what == "log-of" { return log_of(&p, &t, &why) }
+  if what == "worktree" { return worktree(&p, &t, t.here, &why) }
+  if what == "commit" { return commit(&p, &t, &why) }
+  if what == "checkout" { return checkout(&p, &t, &why) }
+  if what == "take" { return take(&p, &t, &heap, &why) }
+  if what == "tree" {
+    let id = GitRevisions.resolve(&t.refs, &t.r, word(&t, 1), &why) else { return false }
+    let own = GitRevisions.peel(&t.r, id, .tree, &why) else { return false }
+    return tree(&p, &t, own, "", &why)
+  }
+  return GitTroubles.refuse(&why, .refused, "there is no such command", what)
+}
+
+positional fn say(p: &Program.Program, t: &Tool, text: [u8]) {
+  p.room.push_all(&t.out, text)
+  if t.out.count >= 1 << 16 {
+    Console.write(t.out.used())
+    t.out.clear()
+  }
+}
+
+positional fn say_id(p: &Program.Program, t: &Tool, id: GitIds.Id) {
+  say(&p, &t, GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits])))
+}
+
+positional fn say_number(p: &Program.Program, t: &Tool, number: u64) { p.room.push_number(&t.out, number) }
+
+// Says a path as Git does: one with odd letters stands in quotes, and with [quotes_blanks] also one with a blank.
+positional fn say_path(p: &Program.Program, t: &Tool, path: [u8], quotes_blanks: bool) {
+  let quotes_high = t.r.config.is_on("core.quotepath", true)
+  let is_odd = any(for c in path { c < ' ' or c == '"' or c == '\\' or c == 127 or (quotes_high and c > 127) })
+  let is_quoted = is_odd or (quotes_blanks and any(for c in path { c == ' ' }))
+  if is_quoted { say(&p, &t, "\"") }
+  for c in path {
+    let short = match c {
+      7 { "\\a" }
+      8 { "\\b" }
+      9 { "\\t" }
+      10 { "\\n" }
+      11 { "\\v" }
+      12 { "\\f" }
+      13 { "\\r" }
+      '"' { "\\\"" }
+      '\\' { "\\\\" }
+      else { "" }
+    }
+    if short != "" {
+      say(&p, &t, short)
+    } else if c < ' ' or c == 127 or (quotes_high and c > 127) {
+      say(&p, &t, stack(['\\', '0' + (c >> 6), '0' + ((c >> 3) & 7), '0' + (c & 7)]))
+    } else {
+      say(&p, &t, stack([c]))
+    }
+  }
+  if is_quoted { say(&p, &t, "\"") }
+}
+
+// Says words of somebody else in one line, with `?` for the letters that would steer the screen.
+positional fn say_plain(p: &Program.Program, t: &Tool, text: [u8]) {
+  let own: &[u8] = p.room.copy(text)
+  for i in 0..length(own) { if own[i] < ' ' or own[i] == 127 { own[i] = if own[i] == '\t' then ' ' else '?' } }
+  say(&p, &t, own)
+}
+
+// Says what a server said to the user. Nothing in it steers the screen, or looks like words of this program.
+positional fn say_remote(p: &Program.Program, t: &Tool, text: [u8]) {
+  let lines = stack(Texts.Cursor(rest = Texts.trimmed_end(text)))
+  while lines.rest != "" bound greatest(u32) {
+    say(&p, &t, "remote: ")
+    say_plain(&p, &t, Texts.trimmed_end(lines.read_part('\n')))
+    say(&p, &t, "\n")
+  }
+}
+
+// Says of each file in [paths] that it is there as the repository has it.
+positional fn say_untreated(p: &Program.Program, t: &Tool, paths: [[u8]]) {
+  for one in paths {
+    say(&p, &t, "left as the repository has it, since its filter or its letters are not made here: ")
+    say_path(&p, &t, one, false)
+    say(&p, &t, "\n")
+  }
+}
+
+positional fn cat(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let id = GitRevisions.resolve(&t.refs, &t.r, word(&t, 1), &why) else { return false }
+  let text = stack(Lists.List(u8))
+  let _ = t.r.store.read(id, &text, &p.room, &why) else { return false }
+  say(&p, &t, text.used())
+  return true
+}
+
+positional fn refs(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let all = stack(Lists.List(GitRefs.Ref))
+  if not has_only(&t, 1, stack(["whole"]), &why) or not t.refs.list(&t.r, "refs/", &all, &why) { return false }
+  for one in all.used() {
+    say_id(&p, &t, one.id)
+    say(&p, &t, " ")
+    say(&p, &t, one.name)
+    if has_word(&t, 1, "whole") {
+      say(&p, &t, " ")
+      if not GitIds.is_nothing(one.peeled) { say_id(&p, &t, one.peeled) }
+      say(&p, &t, one.target)
+    }
+    say(&p, &t, "\n")
+  }
+  return true
+}
+
+positional fn log(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let h = stack(GitHistory.History)
+  h.open(&p.arena.source)
+  for i in 1..t.words.count {
+    let text = word(&t, i)
+    let dots = Texts.find(text = text, part = "..") else length(text)
+    let is_out = Texts.starts_with(text = text, front = "^")
+    let front = if is_out then (text[1..] else "") else text[0..dots]
+    let id = GitRevisions.resolve(&t.refs, &t.r, front, &why) else { return false }
+    if not h.add(&t.r.store, id, is_out or dots < length(text), &why) { return false }
+    if dots == length(text) { continue }
+    let other = GitRevisions.resolve(&t.refs, &t.r, text[dots + 2..] else "", &why) else { return false }
+    if not h.add(&t.r.store, other, false, &why) { return false }
+  }
+  let own = stack(GitTroubles.Trouble)
+  while h.next(&t.r.store, &own) unbounded {
+    say_id(&p, &t, h.id)
+    say(&p, &t, "\n")
+  }
+  if own.kind == .none { return true }
+  why = own
+  return false
+}
+
+positional fn tree(
+  p: &Program.Program,
+  t: &Tool,
+  id: GitIds.Id,
+  path: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool depth 4096 bound greatest(u32) {
+  let text = stack(Lists.List(u8))
+  if not t.r.store.read_as(id, .tree, &text, &p.room, &why) { return false }
+  let entries = stack(GitObjects.Entries(rest = text.used(), naming = t.r.naming))
+  let one = stack(GitObjects.Entry)
+  while entries.next(&one) unbounded {
+    say(&p, &t, match one.mode {
+      tree { "040000 tree " }
+      file { "100644 blob " }
+      runnable { "100755 blob " }
+      link { "120000 blob " }
+      module { "160000 commit " }
+      none { "" }
+    })
+    say_id(&p, &t, one.id)
+    say(&p, &t, "\t")
+    let whole = p.room.joined(stack([path, one.name]))
+    say_path(&p, &t, whole, false)
+    say(&p, &t, "\n")
+    if one.mode == .tree {
+      let is_right = tree(&p, &t, one.id, p.room.joined(stack([whole, "/"])), &why) else {
+        return GitTroubles.refuse(&why, .too_large, "the folders are too deep", whole)
+      }
+      if not is_right { return false }
+    }
+  }
+  return not entries.is_damaged or GitTroubles.refuse_id(&why, .damaged, "this is no tree:", id)
+}
+
+positional fn objects(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let text = stack(Lists.List(u8))
+  if not has_only(&t, 1, stack(["fast"]), &why) { return false }
+  let checks = word(&t, 1) != "fast"
+  for nth in 0..t.r.store.packs.packs.count {
+    // In the order in which they lie, so that what they are changes to is still there.
+    let all = stack(Lists.List(GitPacks.Place))
+    let ids = stack(Lists.List(GitIds.Id))
+    let search = stack(GitPacks.Search(pack = nth))
+    let own = stack(GitTroubles.Trouble)
+    while t.r.store.packs.next(&search, &own) unbounded {
+      p.room.push(&all, GitPacks.Place(pack = ids.count, at = search.at))
+      p.room.push(&ids, search.id)
+    }
+    if own.kind != .none {
+      why = own
+      return false
+    }
+    p.room.sort(items = all.used(), less = (a, b) { a.at < b.at })
+    for one in all.used() {
+      let place = GitPacks.Place(pack = nth, at = one.at)
+      let kind = t.r.store.packs.read(place, &text, &p.room, &why) else { return false }
+      let id = ids.used()[one.pack] else GitIds.Id()
+      if checks and (GitIds.of(t.r.naming, kind, text.used()) else GitIds.Id()) != id {
+        return GitTroubles.refuse_id(&why, .forged, "the bytes are not those of", id)
+      }
+      say_id(&p, &t, id)
+      say(&p, &t, " ")
+      say(&p, &t, GitIds.word_of(kind))
+      say(&p, &t, " ")
+      say_number(&p, &t, text.count)
+      say(&p, &t, "\n")
+    }
+  }
+  return true
+}
+
+positional fn compare(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let one = GitRevisions.resolve(&t.refs, &t.r, word(&t, 1), &why) else { return false }
+  let other = GitRevisions.resolve(&t.refs, &t.r, word(&t, 2), &why) else { return false }
+  let h = stack(GitHistory.History)
+  h.open(&p.arena.source)
+  let distance = h.compare(&t.r.store, one, other, &why) else { return false }
+  say_number(&p, &t, distance.ahead)
+  say(&p, &t, "\t")
+  say_number(&p, &t, distance.behind)
+  say(&p, &t, "\n")
+  say_id(&p, &t, distance.base)
+  say(&p, &t, "\n")
+  return true
+}
+
+// Takes in a pack that lies in a file, as if a server sent it.
+positional fn take(p: &Program.Program, t: &Tool, heap: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let v = stack(GitReceives.Receiver)
+  let limits = stack(GitReceives.Limits)
+  let file = stack(FileSystem.File)
+  let most = take_most(&p, &t, &why) else { return false }
+  if most != 0 { limits.most_bytes = most }
+  let threads = number_at(&t, 2, 4, &why) else { return false }
+  if not FileSystem.open(&file, word(&t, 1), .reads, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  if not v.begin(&t.r.store, &p.system, u32(clamp(threads, 1, 64)), [], limits, &heap, &why) { return false }
+  let part: &[u8] = p.room.zeros(1 << 16)
+  var at: u64 = 0
+  while true unbounded {
+    let count = FileSystem.read_at(&file, at, part, &disk) else {
+      v.drop()
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+    if count == 0 { break }
+    at = wrap(at + count)
+    if v.feed(part[0..count] else "", &why) { continue }
+    v.drop()
+    return false
+  }
+  let done = v.finish(&t.r.store, [], &why) else { return false }
+  say_number(&p, &t, done.objects)
+  say(&p, &t, " ")
+  say(&p, &t, done.path)
+  say(&p, &t, "\n")
+  return true
+}
+
+// Says which references of a server did not come.
+positional fn say_refused(p: &Program.Program, t: &Tool, all: [GitFetches.Refusal]) {
+  for one in all {
+    say(&p, &t, "refused ")
+    say(&p, &t, one.name)
+    say(&p, &t, " ")
+    say_plain(&p, &t, one.said)
+    say(&p, &t, "\n")
+  }
+}
+
+// Says that a server had references that nobody can have.
+positional fn say_unnamed(p: &Program.Program, t: &Tool, count: u32) {
+  if count == 0 { return }
+  say_number(&p, &t, count)
+  say(&p, &t, " references passed over: none can have such a name\n")
+}
+
+// Gets the branches and tags of another repository.
+positional fn fetch(p: &Program.Program, t: &Tool, heap: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
+  let f = &t.fetch
+  f.url = word(&t, 1)
+  if t.r.config.get(origin_url) != "" and not is_origin(&t, f.url) {
+    return GitTroubles.refuse(
+      &why,
+      .refused,
+      "refs/remotes/origin stands for another server, by remote.origin.url",
+      f.url,
+    )
+  }
+  let is_first = t.r.config.get(origin_url) == ""
+  let was_seen = has_seen(&t, &why) else { return false }
+  if is_first and was_seen {
+    return GitTroubles.refuse(
+      &why,
+      .refused,
+      "nobody says which server refs/remotes/origin stands for: set remote.origin.url",
+      f.url,
+    )
+  }
+  f.most_bytes = take_most(&p, &t, &why) else { return false }
+  let depth = number_at(&t, 2, 0, &why) else { return false }
+  f.depth = u32(min(depth, 1 << 30))
+  let base = &Jobs.open_base()[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let j = &Jobs.open(&base)[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let who = stack(Credentials.Credential)
+  if not let_in(&j, &who, &why) { return false }
+  let spec = GitFetches.spec_of(origin_spec) else GitFetches.Spec()
+  f.specs = t.r.room.copy(stack([spec]))
+  f.note = GitRefs.Note(who = who(&t), what = "fetch")
+  var is_right = GitFetches.run(&f, &t.r, &t.refs, &j, &who, &p.system, &heap, &why)
+  j.close()
+  base.close_base()
+  // Only a server that gave something is the origin: a wrong word would have to be taken back by hand.
+  let trouble = stack(GitTroubles.Trouble)
+  if is_first and (has_seen(&t, &trouble) else false) {
+    if GitClones.add_origin(&t.r, f.url, origin_spec, "", &trouble) {
+      say(&p, &t, "origin is now ")
+      say(&p, &t, f.url)
+      say(&p, &t, "\n")
+    } else if is_right {
+      why = trouble
+      is_right = false
+    }
+  }
+  say_number(&p, &t, f.objects)
+  say(&p, &t, " objects, ")
+  say_number(&p, &t, f.bytes)
+  say(&p, &t, " bytes\n")
+  let h = stack(GitHistory.History)
+  h.open(&p.arena.source)
+  for one in f.changes.used() {
+    let is_ahead = GitIds.is_nothing(one.before)
+        or (h.is_before(&t.r.store, one.before, one.after, stack(GitTroubles.Trouble)) else false)
+    if is_ahead {
+      say(&p, &t, one.name)
+      say(&p, &t, "\n")
+    } else {
+      say_was(&p, &t, one.name, one.before)
+    }
+  }
+  say_unnamed(&p, &t, f.unnamed)
+  say_refused(&p, &t, f.refused.used())
+  return is_right
+}
+
+// Who does it, for logs, or nothing if the settings do not say.
+positional fn who(t: &Tool) -> [u8] {
+  let now = Time.now()
+  return GitCommits.identity_of(
+    &t.r,
+    .committer,
+    now.unix_seconds(),
+    Time.minutes_ahead(now),
+    stack(GitTroubles.Trouble),
+  )
+      else ""
+}
+
+positional fn clone(
+  p: &Program.Program,
+  t: &Tool,
+  heap: &Memory.Source,
+  here: [u8],
+  user: Git.User,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let c = &t.clone
+  c.fetch.most_bytes = take_most(&p, &t, &why) else { return false }
+  // `files` can stand in the place of a depth.
+  let last = t.words.count - 1 else { return false }
+  if word(&t, last) == "files" and last > 2 {
+    c.form = .files
+    t.words.truncate(last)
+  }
+  if t.words.count > 4 { return GitTroubles.refuse(&why, .refused, "this command takes no such word", word(&t, 4)) }
+  let path: &[u8] = p.room.zeros(4096)
+  c.url = word(&t, 1)
+  c.top = Paths.whole(path = word(&t, 2), here = here, to = path) else ""
+  let depth = number_at(&t, 3, 0, &why) else { return false }
+  c.depth = u32(min(depth, 1 << 30))
+  let base = &Jobs.open_base()[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let j = &Jobs.open(&base)[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let anyone = stack(Credentials.Credential)
+  if not let_in(&j, &anyone, &why) { return false }
+  let is_right = GitClones.run(&c, &t.r, &t.refs, &j, &anyone, user, &p.system, &heap, &why)
+  j.close()
+  base.close_base()
+  if not is_right { return false }
+  t.refs.close()
+  say_number(&p, &t, c.fetch.objects)
+  say(&p, &t, " objects, ")
+  say_number(&p, &t, c.written)
+  say(&p, &t, " files\n")
+  say_untreated(&p, &t, c.untreated)
+  say_refused(&p, &t, c.fetch.refused.used())
+  say_unnamed(&p, &t, c.fetch.unnamed)
+  t.r.close()
+  return true
+}
+
+// The tree of the last commit, or nothing without one.
+positional fn head_tree(t: &Tool, why: &GitTroubles.Trouble) -> GitIds.Id? {
+  let head = t.refs.resolve(&t.r, "HEAD", &why) else { return none }
+  if GitIds.is_nothing(head.id) { return GitIds.Id() }
+  return GitRevisions.peel(&t.r, head.id, .tree, &why)
+}
+
+positional fn letter(change: GitWorktrees.Change) -> [u8] {
+  return match change {
+    none { " " }
+    added { "A" }
+    modified { "M" }
+    deleted { "D" }
+    retyped { "T" }
+    unsettled { "U" }
+    unknown { "?" }
+    ignored { "!" }
+  }
+}
+
+// What Git writes for a file that a merge could not settle.
+positional fn letters_of(versions: u32) -> [u8] {
+  return match versions & 7 {
+    1 { "DD" }
+    2 { "AU" }
+    3 { "UD" }
+    4 { "UA" }
+    5 { "DU" }
+    6 { "AA" }
+    else { "UU" }
+  }
+}
+
+positional fn status(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let items = stack(Lists.List(GitWorktrees.Item))
+  let head = head_tree(&t, &why) else { return false }
+  if not t.w.open(&t.r, &p.arena.source, &why) or not t.w.status(&t.r, head, &items, &why) { return false }
+  if t.w.has_changed { let _ = GitCommits.store(&t.w, &t.r, stack(GitTroubles.Trouble)) }
+  for is_unknown in stack([false, true]) {
+    for one in items.used() {
+      if (one.disk == .unknown and one.staged == .none) != is_unknown { continue }
+      if one.versions != 0 {
+        say(&p, &t, letters_of(one.versions))
+      } else {
+        say(&p, &t, if is_unknown then "?" else letter(one.staged))
+        say(&p, &t, letter(one.disk))
+      }
+      say(&p, &t, " ")
+      say_path(&p, &t, one.path, true)
+      say(&p, &t, "\n")
+    }
+  }
+  return true
+}
+
+positional fn add(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  if not t.w.open(&t.r, &p.arena.source, &why) { return false }
+  if t.words.count == 1 { return GitCommits.add_all(&t.w, &t.r, &why) and GitCommits.store(&t.w, &t.r, &why) }
+  for i in 1..t.words.count {
+    // A path is meant from the folder on that this program stands in.
+    let path = Paths.whole(path = word(&t, i), here = t.here, to = p.room.zeros(1 << 16)) else ""
+    let name = t.w.name_of(path) else {
+      t.w.let_go()
+      return GitTroubles.refuse(&why, .refused, "this does not lie in the repository", word(&t, i))
+    }
+    let kind = t.w.kind_of(name)
+    if Texts.ends_with(text = word(&t, i), end = "/") and kind != .folder and kind != .absent {
+      t.w.let_go()
+      return GitTroubles.refuse(&why, .refused, "this is no folder", word(&t, i))
+    }
+    let is_right = if name == "" then GitCommits.add_all(&t.w, &t.r, &why) else GitCommits.add(&t.w, &t.r, name, &why)
+    if not is_right { return false }
+  }
+  return GitCommits.store(&t.w, &t.r, &why)
+}
+
+positional fn commit(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let now = Time.now()
+  let seconds = now.unix_seconds()
+  let minutes = Time.minutes_ahead(now)
+  let author = GitCommits.identity_of(&t.r, .author, seconds, minutes, &why) else { return false }
+  let committer = GitCommits.identity_of(&t.r, .committer, seconds, minutes, &why) else { return false }
+  if not t.w.open(&t.r, &p.arena.source, &why) { return false }
+  t.w.passes_hooks = has_switch(&t, 2, "no-hooks", &why) else { return false }
+  let id = GitCommits.commit(&t.w, &t.r, &t.refs, word(&t, 1), author, committer, [], false, &why) else { return false }
+  say_id(&p, &t, id)
+  say(&p, &t, "\n")
+  return true
+}
+
+// Whether the word at [at] is [wanted], or `none` if it is another one.
+positional fn has_switch(t: &Tool, at: u32, wanted: [u8], why: &GitTroubles.Trouble) -> bool? {
+  let own = word(&t, at)
+  if own == "" or own == wanted { return own != "" }
+  let _ = GitTroubles.refuse(&why, .refused, "this command takes no such word", own)
+  return none
+}
+
+positional fn checkout(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let s = stack(GitSwitches.Switch)
+  let name = word(&t, 1)
+  // To where it stands already: it stays on its branch, and nothing is looked at.
+  if name == "HEAD" or name == "@" { return GitRevisions.resolve(&t.refs, &t.r, "HEAD", &why) != none }
+  // A branch goes before a tag of its name here, as with Git.
+  let trouble = stack(GitTroubles.Trouble)
+  if t.refs.read(&t.r, p.room.joined(stack(["refs/heads/", name])), &trouble) != none {
+    s.branch = name
+  } else {
+    if trouble.kind != .absent and trouble.kind != .refused {
+      why = trouble
+      return false
+    }
+    let to = GitRevisions.resolve(&t.refs, &t.r, name, &why) else { return false }
+    s.commit = GitRevisions.peel(&t.r, to, .commit, &why) else { return false }
+  }
+  if not t.w.open(&t.r, &p.arena.source, &why) { return false }
+  t.w.keeps = t.w.name_of(t.here) else ""
+  let is_right = s.run(&t.w, &t.r, &t.refs, who(&t), &p.arena.source, &why)
+  for path in s.out.in_the_way.used() {
+    say_path(&p, &t, path, false)
+    say(&p, &t, "\n")
+  }
+  for path in s.out.stuck.used() {
+    say(&p, &t, "not brought back: ")
+    say_path(&p, &t, path, false)
+    say(&p, &t, "\n")
+  }
+  if s.out.aside != "" {
+    say(&p, &t, "old files are left in ")
+    say(&p, &t, s.out.aside)
+    say(&p, &t, "\n")
+  }
+  if is_right { say_untreated(&p, &t, t.w.untreated.used()) }
+  if not GitIds.is_nothing(s.left) { say_was(&p, &t, "no branch has the commit that HEAD stood at", s.left) }
+  return is_right
+}
+
+positional fn say_was(p: &Program.Program, t: &Tool, what: [u8], id: GitIds.Id) {
+  say(&p, &t, what)
+  say(&p, &t, ": was ")
+  say_id(&p, &t, id)
+  say(&p, &t, "\n")
+}
+
+const origin_url = "remote.origin.url"
+const origin_spec = "+refs/heads/*:refs/remotes/origin/*"
+
+// Whether [url] is the server whose branches `refs/remotes/origin` stands for: all others know nothing of them. If the
+// settings do not say which one that is, none is.
+positional fn is_origin(t: &Tool, url: [u8]) -> bool {
+  let own = trimmed_url(url)
+  for name in stack([origin_url, "remote.origin.pushurl"]) {
+    let there = t.r.config.get(name)
+    if there != "" and trimmed_url(there) == own { return true }
+  }
+  return false
+}
+
+// Whether there are branches of a server that was asked before.
+positional fn has_seen(t: &Tool, why: &GitTroubles.Trouble) -> bool? {
+  let there = stack(Lists.List(GitRefs.Ref))
+  t.refs.refresh()
+  if not t.refs.list(&t.r, "refs/remotes/origin/", &there, &why) { return none }
+  return there.count != 0
+}
+
+// Takes the word `most=<bytes>` out of the others. Without it, it is 0.
+positional fn take_most(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> u64? {
+  let front = "most="
+  for i in 2..t.words.count {
+    let r = stack(Texts.Cursor(rest = word(&t, i)))
+    if not r.consume_prefix(front) { continue }
+    let c = stack(GitConfigs.Config)
+    c.open(&p.arena.source)
+    c.room.push(&c.settings, GitConfigs.Setting(name = front, value = r.rest))
+    let own = c.number(front) else 0
+    if own == 0 {
+      let _ = GitTroubles.refuse(&why, .refused, "this is no number of bytes", word(&t, i))
+      return none
+    }
+    let _ = t.words.remove(index = i)
+    return own
+  }
+  return 0
+}
+
+// The number that the word at [at] is, or [usual] without a word.
+positional fn number_at(t: &Tool, at: u32, usual: u64, why: &GitTroubles.Trouble) -> u64? {
+  let own = word(&t, at)
+  if own == "" { return usual }
+  if let number = Texts.parse_u64(text = own) { return number }
+  let _ = GitTroubles.refuse(&why, .refused, "this is no number", own)
+  return none
+}
+
+// The address without the `/` at its end. `a` and `a.git` are two repositories on some servers, so they stay apart.
+positional fn trimmed_url(url: [u8]) -> [u8] {
+  return if Texts.ends_with(text = url, end = "/") then url[0..sat(length(url) - 1)] else url
+}
+
+const heads = "refs/heads/"
+const tags = "refs/tags/"
+
+// Returns the branch or the tag that [from] names here with all of its name, `HEAD` as the branch that is checked out,
+// or one without a name if it is something else, such as a commit. A word that is both is refused, as with Git.
+positional fn source_of(p: &Program.Program, t: &Tool, from: [u8], why: &GitTroubles.Trouble) -> GitRefs.Ref? {
+  let own = stack(GitTroubles.Trouble)
+  let found = stack(GitRefs.Ref)
+  if from == "HEAD" or from == "@" {
+    let head = t.refs.read(&t.r, "HEAD", &why) else { return none }
+    if head.target == "" { return GitRefs.Ref() }
+    let branch = t.refs.read(&t.r, head.target, &why) else { return none }
+    return branch
+  }
+  for front in stack([heads, tags, ""]) {
+    if front == "" and not Texts.starts_with(text = from, front = "refs/") { continue }
+    let there = t.refs.read(&t.r, p.room.joined(stack([front, from])), &own) else {
+      if own.kind != .absent and own.kind != .refused {
+        why = own
+        return none
+      }
+      own = GitTroubles.Trouble()
+      continue
+    }
+    if found.name != "" {
+      let _ = GitTroubles.refuse(&why, .refused, "a branch and a tag have this name: write all of it", from)
+      return none
+    }
+    found = there
+  }
+  return found
+}
+
+// Reads what is to go, as `main`, `v1`, `+mend:main`, `v1:refs/tags/v1` or `-:mend`.
+positional fn move_of(
+  p: &Program.Program,
+  t: &Tool,
+  text: [u8],
+  is_ours: bool,
+  why: &GitTroubles.Trouble,
+) -> GitPushes.Move? {
+  let line = stack(Texts.Cursor(rest = text))
+  let own = stack(GitPushes.Move(is_forced = line.consume_prefix("+")))
+  let has_name = Texts.end_of_part(line.rest, ':') < length(line.rest)
+  let from = line.read_part(':')
+  let has_lease = Texts.end_of_part(line.rest, ':') < length(line.rest)
+  var name = if has_name then line.read_part(':') else from
+  if from == "" or name == "" or (has_lease and line.rest == "") {
+    // `$BRANCH:main` with nothing in `BRANCH` must not take `main` away.
+    let _ = GitTroubles.refuse(
+      &why,
+      .refused,
+      "write what goes, a `:` and where, or `-:<branch>` to take one away",
+      text,
+    )
+    return none
+  }
+  own.goes = from == "-"
+  if not own.goes {
+    let source = source_of(&p, &t, from, &why) else { return none }
+    if source.name != "" {
+      own.after = source.id
+    } else {
+      own.after = GitRevisions.resolve(&t.refs, &t.r, from, &why) else { return none }
+    }
+    let is_tag = Texts.starts_with(text = source.name, front = tags)
+    if not has_name { name = source.name }
+    if name == "" or (is_tag and has_name and not Texts.starts_with(text = name, front = "refs/")) {
+      // What Git makes of it depends on what the server has.
+      let _ = GitTroubles.refuse(
+        &why,
+        .refused,
+        "this is no branch: write a `:` and all of the name that it is to have there, as refs/heads/main",
+        text,
+      )
+      return none
+    }
+  }
+  own.name = p.room.joined(stack([if Texts.starts_with(text = name, front = "refs/") then "" else heads, name]))
+  if own.name == "refs/heads/HEAD" {
+    let _ = GitTroubles.refuse(&why, .refused, "no branch can have this name", text)
+    return none
+  }
+  if line.rest != "" {
+    own.expected = GitRevisions.resolve(&t.refs, &t.r, line.rest, &why) else { return none }
+    own.is_checked = true
+  } else if is_ours and Texts.starts_with(text = own.name, front = heads) {
+    let short: [u8] = own.name[length(heads)..] else ""
+    let seen = p.room.joined(stack(["refs/remotes/origin/", short]))
+    own.expected = (t.refs.read(&t.r, seen, stack(GitTroubles.Trouble)) else GitRefs.Ref()).id
+  }
+  return own
+}
+
+positional fn push(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let own = stack(GitPushes.Push)
+  own.url = word(&t, 1)
+  own.note = GitRefs.Note(who = who(&t), what = "update by push")
+  let is_ours = is_origin(&t, own.url)
+  for i in 2..t.words.count {
+    if word(&t, i) == "no-hooks" {
+      own.passes_hooks = true
+      continue
+    }
+    let one = move_of(&p, &t, word(&t, i), is_ours, &why) else { return false }
+    p.room.push(&own.moves, one)
+  }
+  if own.moves.count == 0 { return GitTroubles.refuse(&why, .refused, "it is not said what goes there", own.url) }
+  let spec = GitFetches.spec_of(origin_spec) else GitFetches.Spec()
+  own.specs = if is_ours then stack([spec]) else []
+  let base = &Jobs.open_base()[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let j = &Jobs.open(&base)[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let anyone = stack(Credentials.Credential)
+  if not let_in(&j, &anyone, &why) { return false }
+  let is_right = GitPushes.run(&own, &t.r, &t.refs, &j, &anyone, &p.arena.source, &why)
+  j.close()
+  base.close_base()
+  for one in own.moves.used() {
+    say(
+      &p,
+      &t,
+      if one.is_done then "done "
+          else if one.is_unknown then "unknown "
+          else if one.said != "" then "refused "
+          else "not asked for ",
+    )
+    say(&p, &t, one.name)
+    say(&p, &t, " ")
+    let was_moved = one.before.number != one.after.number and not GitIds.is_nothing(one.before)
+    if one.is_done and (one.goes or one.is_forced) and was_moved {
+      say_was(&p, &t, if one.goes then "gone" else "forced", one.before)
+      continue
+    }
+    say_plain(&p, &t, one.said)
+    say(&p, &t, "\n")
+  }
+  say_number(&p, &t, own.objects)
+  say(&p, &t, " objects, ")
+  say_number(&p, &t, own.changed)
+  say(&p, &t, " of them as changes, ")
+  say_number(&p, &t, own.bytes)
+  say(&p, &t, " bytes\n")
+  say_remote(&p, &t, own.said.used())
+  return is_right
+}
+
+// Who asks a server: nobody, or a user who signs in to the GitHub App that `PUCK_GITHUB_APP` names, at
+// `PUCK_GITHUB_HOST` if that is set.
+positional fn let_in(j: &Jobs.Job, to: &Credentials.Credential, why: &GitTroubles.Trouble) -> bool {
+  let app = j.variable("PUCK_GITHUB_APP")
+  if app == "" {
+    Credentials.anonymous(&to)
+    return true
+  }
+  if GitHub.device_code(&j, &to, app, &stack(GitHub.Options(host = j.variable("PUCK_GITHUB_HOST")))) { return true }
+  return GitTroubles.refuse(&why, .no_rights, "nobody can sign in", j.reason())
+}
+
+positional fn worktree(p: &Program.Program, t: &Tool, here: [u8], why: &GitTroubles.Trouble) -> bool {
+  let act = word(&t, 1)
+  let top = Paths.whole(path = word(&t, 2), here = here, to = p.room.zeros(1 << 16)) else ""
+  let has_top = act == "remove" or act == "add" or act == "detach"
+  if has_top != (word(&t, 2) != "") {
+    return GitTroubles.refuse(&why, .refused, "this command takes a folder, or none", act)
+  }
+  let note = GitRefs.Note(who = who(&t), what = "worktree: added")
+  if act == "" {
+    let all = stack(Lists.List(GitSides.Side))
+    if not GitSides.list(&t.r, &t.refs, &all, &why) { return false }
+    for one in all.used() {
+      say_path(&p, &t, if one.top == "" then one.git else one.top, false)
+      say(&p, &t, " ")
+      say_id(&p, &t, one.head)
+      say(&p, &t, " ")
+      say(&p, &t, if one.branch == "" then "detached" else one.branch)
+      say(&p, &t, if one.is_locked then " locked" else "")
+      say(&p, &t, if one.is_gone then " prunable" else "")
+      say(&p, &t, "\n")
+    }
+    return true
+  }
+  if act == "remove" {
+    let how = word(&t, 3)
+    let force = if how == "" then GitSides.Force.nothing
+        else if how == "force" then GitSides.Force.changes
+        else GitSides.Force.locked
+    if force == .locked and how != "force-locked" {
+      return GitTroubles.refuse(&why, .refused, "this command takes no such word", how)
+    }
+    let all = stack(Lists.List(GitSides.Side))
+    if not GitSides.list(&t.r, &t.refs, &all, &why) { return false }
+    let one = first(for it in all.used() where it.top == top) else GitSides.Side()
+    if t.here == top or Texts.starts_with(text = t.here, front = p.room.joined(stack([top, "/"]))) {
+      return GitTroubles.refuse(&why, .refused, "this program stands in the folder that is to go", top)
+    }
+    if not GitSides.remove(&t.r, &t.refs, top, force, t.r.user, &p.arena.source, &why) { return false }
+    if one.branch == "" and not GitIds.is_nothing(one.head) { say_was(&p, &t, "gone", one.head) }
+    return true
+  }
+  if act == "tidy" {
+    let _ = GitSides.tidy(&t.r, &t.refs, &p.arena.source, &why) else { return false }
+    let left = stack(Lists.List(GitSides.Side))
+    if not GitSides.list(&t.r, &t.refs, &left, &why) { return false }
+    for one in left.used() {
+      if not one.is_gone or one.is_locked { continue }
+      say(&p, &t, one.top)
+      say_was(&p, &t, " stays: no branch has its commit", one.head)
+    }
+    return true
+  }
+  if act != "add" and act != "detach" { return GitTroubles.refuse(&why, .refused, "there is no such command", act) }
+  let a = stack(GitSides.Added(top = top))
+  let commit = word(&t, if act == "add" then 4 else 3)
+  if word(&t, 3) == "" or (act == "detach" and word(&t, 4) != "") {
+    return GitTroubles.refuse(&why, .refused, "say a branch, or a commit for `detach`", act)
+  }
+  if act == "add" { a.branch = word(&t, 3) }
+  a.is_new = act == "add" and commit != ""
+  if commit != "" {
+    let id = GitRevisions.resolve(&t.refs, &t.r, commit, &why) else { return false }
+    a.start = GitRevisions.peel(&t.r, id, .commit, &why) else { return false }
+  }
+  if not GitSides.add(&a, &t.r, &t.refs, note, t.r.user, &p.arena.source, &why) { return false }
+  say(&p, &t, top)
+  say(&p, &t, "\n")
+  say_untreated(&p, &t, a.untreated)
+  return true
+}
+
+// Whether one of the words from [from] on is [wanted].
+positional fn has_word(t: &Tool, from: u32, wanted: [u8]) -> bool {
+  for i in from..t.words.count { if word(&t, i) == wanted { return true } }
+  return false
+}
+
+// Whether all words from [from] on are among [known]. One that nobody goes by would look as if it had been done.
+positional fn has_only(t: &Tool, from: u32, known: [[u8]], why: &GitTroubles.Trouble) -> bool {
+  for i in from..t.words.count {
+    let own = word(&t, i)
+    if any(for it in known { it == own }) { continue }
+    return GitTroubles.refuse(&why, .refused, "this command takes no such word", own)
+  }
+  return true
+}
+
+positional fn create(
+  p: &Program.Program,
+  t: &Tool,
+  heap: &Memory.Source,
+  user: Git.User,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if not has_only(&t, 2, stack(["bare", "sha256", "files"]), &why) { return false }
+  let top = Paths.whole(path = word(&t, 1), here = t.here, to = p.room.zeros(4096)) else ""
+  let shape = Git.Shape(
+    is_bare = has_word(&t, 2, "bare"),
+    naming = if has_word(&t, 2, "sha256") then .sha256 else .sha1,
+    form = if has_word(&t, 2, "files") then .files else .tables,
+  )
+  if not t.r.create(top, shape, user, &heap, &why) { return false }
+  t.r.close()
+  return true
+}
+
+positional fn log_of(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let all = stack(Lists.List(GitRefs.Line))
+  if not t.refs.read_log(&t.r, word(&t, 1), &all, &why) { return false }
+  // A log can be there without its reference. If neither is, the word is wrong.
+  if all.count == 0 and t.refs.read(&t.r, word(&t, 1), &why) == none { return false }
+  for one in all.used() {
+    say_id(&p, &t, one.after)
+    say(&p, &t, " ")
+    say_plain(&p, &t, one.who.name)
+    say(&p, &t, " <")
+    say_plain(&p, &t, one.who.mail)
+    say(&p, &t, "> ")
+    say_number(&p, &t, u64(max(one.who.time, 0)))
+    say(&p, &t, if one.who.zone < 0 then " -" else " +")
+    say_number(&p, &t, u64(clamp(if one.who.zone < 0 then sat(-one.who.zone) else one.who.zone, 0, 6000)))
+    say(&p, &t, " ")
+    say_plain(&p, &t, one.what)
+    say(&p, &t, "\n")
+  }
+  return true
+}
+
+// The whole name of the branch that the first word names, or `none`.
+positional fn branch_name(t: &Tool, why: &GitTroubles.Trouble) -> [u8]? {
+  let short = word(&t, 1)
+  let name = t.r.room.joined(stack([heads, short]))
+  // With a `-` in front it would be an option for every other program, and with this front it is hardly what was meant.
+  let is_odd = Texts.starts_with(text = short, front = "-") or Texts.starts_with(text = short, front = "refs/")
+  if GitRefs.is_name(name) and not is_odd and short != "HEAD" { return name }
+  let _ = GitTroubles.refuse(&why, .refused, "no branch can have this name", short)
+  return none
+}
+
+positional fn branch(t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let name = branch_name(&t, &why) else { return false }
+  let start = if word(&t, 2) == "" then "HEAD" else word(&t, 2)
+  let note = GitRefs.Note(who = who(&t), what = t.r.room.joined(stack(["branch: Created from ", start])))
+  let id = GitRevisions.resolve(&t.refs, &t.r, start, &why) else { return false }
+  let commit = GitRevisions.peel(&t.r, id, .commit, &why) else { return false }
+  if t.refs.read(&t.r, name, stack(GitTroubles.Trouble)) != none {
+    return GitTroubles.refuse(&why, .refused, "there is a branch with this name already", word(&t, 1))
+  }
+  return t.refs.change(&t.r, GitRefs.Change(name = name, after = commit), note, &why)
+}
+
+// Takes a branch away. Without force, `HEAD` or the branch that it follows on the server has to have its commits.
+positional fn drop_branch(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> bool {
+  let is_forced = has_switch(&t, 2, "force", &why) else { return false }
+  let name = branch_name(&t, &why) else { return false }
+  let now = t.refs.read(&t.r, name, &why) else { return false }
+  let trouble = stack(GitTroubles.Trouble)
+  let other = GitSides.user_of(&t.r, &t.refs, name, &trouble) else GitSides.Side()
+  if trouble.kind != .none {
+    why = trouble
+    return false
+  }
+  if other.git != "" { return GitTroubles.refuse(&why, .refused, "this branch is checked out, in", other.top) }
+  if not is_forced {
+    let seen = p.room.joined(stack(["refs/remotes/origin/", word(&t, 1)]))
+    let there = (t.refs.read(&t.r, seen, stack(GitTroubles.Trouble)) else GitRefs.Ref()).id
+    let head = t.refs.resolve(&t.r, "HEAD", &why) else { return false }
+    let h = stack(GitHistory.History)
+    h.open(&p.arena.source)
+    var is_kept = false
+    for id in stack([there, head.id]) {
+      if GitIds.is_nothing(id) or is_kept { continue }
+      is_kept = id.number == now.id.number or (h.is_before(&t.r.store, now.id, id, &trouble) else false)
+    }
+    if not is_kept {
+      return GitTroubles.refuse(&why, .refused, "HEAD does not have its commits: add `force` to lose them", word(&t, 1))
+    }
+  }
+  let change = GitRefs.Change(name = name, before = now.id, goes = true)
+  if not t.refs.change(&t.r, change, GitRefs.Note(who = who(&t)), &why) { return false }
+  say_was(&p, &t, word(&t, 1), now.id)
+  return true
+}

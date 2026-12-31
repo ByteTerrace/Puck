@@ -34,6 +34,8 @@ export struct Rule {
   is_path: bool = false
   /// What it is for, if it has no letter with a meaning in it.
   is_plain: bool = false
+  /// Whether [pattern] is a name that stands for [words] in other rules (`[attr]binary -diff -merge -text`).
+  is_macro: bool = false
 }
 
 /// The rules that hold now.
@@ -44,11 +46,19 @@ export struct Rules {
   folds: bool = false
   /// So many of the first rules are for a treatment that wins over all others.
   firm: u32 = 0
+  /// A pattern that takes too long to be held against a path, or nothing. Then nothing that these rules said since can
+  /// be gone by.
+  hard: [u8] = ""
+  told: Lists.List([u8])      // The names with a meaning of their own that were told of the path so far.
+  rest: Lists.List([u8])      // The words that are still to be read, those of an inner name last.
 }
 
 /// Begins without rules, and with memory from [from].
 export positional fn open(r: &Rules, from: &Memory.Source) {
   r.rules = Lists.List(memory = [])
+  r.told = Lists.List(memory = [])
+  r.rest = Lists.List(memory = [])
+  r.hard = ""
   r.room.open(&from)
 }
 
@@ -100,18 +110,85 @@ positional fn push(r: &Rules, rule: &Rule, pattern: [u8]) {
 positional fn add_treated(r: &Rules, line: [u8], folder: [u8]) {
   let own = stack(Texts.Cursor(rest = Texts.trimmed(line)))
   if own.rest == "" or Texts.starts_with(text = own.rest, front = "#") { return }
-  var end = first_position(for c in own.rest where c == ' ' or c == '\t') else length(own.rest)
-  var pattern = own.rest[0..end] else own.rest
-  var words = own.rest[end..] else ""
-  if own.consume_prefix("\"") {
-    // A name with spaces stands in quotes. Those with a `\` in them are read as they are.
-    pattern = own.read_until('"') else { return }
-    words = own.rest
+  var pattern: [u8] = ""
+  // A name with spaces stands in quotes. Without an end they belong to the name.
+  let is_quoted = (own.rest[0] else 0) == '"'
+  if is_quoted { pattern = r.unquoted(&own) else "" }
+  if pattern == "" {
+    let word = stack(Texts.Cursor(rest = read_word(&own)))
+    // With a blank behind it, `[attr]` is a pattern for one letter.
+    let is_macro = word.rest != "[attr]" and word.consume_prefix("[attr]")
+    pattern = word.rest
+    if is_macro {
+      // Only those of the top and of the user count, as with Git.
+      if folder != "" or not is_attribute(pattern) or not are_attributes(own.rest) { return }
+      r.room.push(&r.rules, Rule(pattern = pattern, words = Texts.trimmed(own.rest), is_macro = true))
+      return
+    }
   }
   // A folder has no treatment of its own.
   if Texts.starts_with(text = pattern, front = "!") or Texts.ends_with(text = pattern, end = "/") { return }
-  let rule = stack(Rule(folder = folder, words = Texts.trimmed(words)))
+  // Git passes over the whole line if a word of it can be no name.
+  if not are_attributes(own.rest) { return }
+  let rule = stack(Rule(folder = folder, words = Texts.trimmed(own.rest)))
   r.push(&rule, pattern)
+}
+
+positional fn read_word(r: &Texts.Cursor) -> [u8] {
+  let end = first_position(for c in r.rest where c == ' ' or c == '\t' or c == '\r') else length(r.rest)
+  let word = r.rest[0..end] else r.rest
+  r.rest = Texts.trimmed(r.rest[end..] else "")
+  return word
+}
+
+positional fn is_attribute(name: [u8]) -> bool {
+  let is_right = all(for c in name { Texts.is_name_byte(c = c) or c == '-' or c == '.' })
+  return is_right and name != "" and not Texts.starts_with(text = name, front = "-")
+}
+
+positional fn are_attributes(words: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = Texts.trimmed(words)))
+  while r.rest != "" bound Views.most { if not is_attribute(word_of(read_word(&r)).name) { return false } }
+  return true
+}
+
+// Reads a name in quotes, with the marks of C in it, or `none` if it does not end or has another mark.
+positional fn unquoted(r: &Rules, from: &Texts.Cursor) -> [u8]? {
+  let to = stack(Lists.List(u8))
+  let own = stack(Texts.Cursor(rest = from.rest[1..] else ""))
+  while own.rest != "" bound Views.most {
+    var c = own.rest[0] else 0
+    own.rest = own.rest[1..] else ""
+    if c == '"' {
+      from.rest = Texts.trimmed(own.rest)
+      return to.used()
+    }
+    if c == '\\' {
+      let mark = own.rest[0] else { return none }
+      let digits = own.rest[0..3] else "9"
+      if mark >= '0' and mark <= '3' and all(for it in digits { it >= '0' and it <= '7' }) {
+        var value: u32 = 0
+        for it in digits { value = (value << 3) | (u32(it) & 7) }
+        c = wrap(u8(value))
+        own.rest = own.rest[2..] else ""
+      } else {
+        c = match mark {
+          'a' { 7 }
+          'b' { 8 }
+          't' { 9 }
+          'n' { 10 }
+          'v' { 11 }
+          'f' { 12 }
+          'r' { 13 }
+          '"', '\\' { mark }
+          else { return none }
+        }
+      }
+      own.rest = own.rest[1..] else ""
+    }
+    r.room.push(&to, c)
+  }
+  return none
 }
 
 /// Returns whether [rule] is for [path], which goes from the top on.
@@ -130,7 +207,10 @@ export positional fn is_for(r: &Rules, rule: &Rule, path: [u8], is_folder: bool)
   if not r.folds and not rule.is_path and (rule.pattern[0] else 0) == '*' and not has_meaning(end) {
     return Texts.ends_with(text = name, end = end)
   }
-  return GitPatterns.matches(rule.pattern, name, GitPatterns.How(folds = r.folds))
+  if r.hard != "" { return false }
+  if let own = GitPatterns.matches(rule.pattern, name, GitPatterns.How(folds = r.folds)) { return own }
+  r.hard = rule.pattern
+  return false
 }
 
 /// Returns whether [path] is ignored by a rule of its own, not because a folder above it is.
@@ -150,8 +230,9 @@ export positional fn says_of(r: &Rules, path: [u8], is_folder: bool) -> bool? {
 
 // ---- How files are treated
 
-/// What is said of an attribute.
-export enum State { unsaid on off auto }
+/// What is said of the ends of lines (`text`): that they are changed, that they are not, that it depends on what is in
+/// the file, or that they are only changed on the way into the repository.
+export enum State { unsaid on off auto input }
 
 /// The end of the lines of a file on the disk.
 export enum Ends { unsaid lf crlf }
@@ -168,63 +249,117 @@ export struct Treatment {
   has_ident: bool = false
 }
 
-/// Returns how [path] is treated.
-export positional fn treatment_of(r: &Rules, path: [u8]) -> Treatment {
-  var own = Treatment()
-  var filter_said = false
-  let all = r.rules.used()
-  let firm = min(u64(r.firm), length(all))
-  for i in 0..length(all) {
-    let rule = &all[if i < firm then firm - 1 - i else length(all) - 1 - (i - firm)]
-    if not r.is_for(&rule, path, false) { continue }
-    let line = stack(Treated)
-    line.read(rule.words)
-    if own.text == .unsaid { own.text = line.text }
-    if own.ends == .unsaid { own.ends = line.ends }
-    if line.has_filter and not filter_said {
-      own.filter = line.filter
-      filter_said = true
-    }
-    if own.encoding == "" { own.encoding = line.encoding }
-    own.has_ident = own.has_ident or line.has_ident
-  }
-  return own
+// A word of a rule: `name`, `-name`, `!name` or `name=value`.
+struct Word { name: [u8] = "" value: [u8] = "" is: Is = .on }
+
+enum Is { on off unset valued }
+
+positional fn word_of(text: [u8]) -> Word {
+  if Texts.starts_with(text = text, front = "-") { return Word(name = text[1..] else "", is = .off) }
+  if Texts.starts_with(text = text, front = "!") { return Word(name = text[1..] else "", is = .unset) }
+  let at = Texts.end_of_part(text, '=')
+  if at == length(text) { return Word(name = text) }
+  return Word(name = text[0..at], value = text[at + 1..], is = .valued)
 }
 
+/// Returns how [path] is treated.
+export positional fn treatment_of(r: &Rules, path: [u8]) -> Treatment {
+  let t = stack(Treated)
+  r.told.clear()
+  for i in 0..r.rules.count {
+    let rule = &r.nth(i)[0] else { break }
+    if rule.is_macro or not r.is_for(&rule, path, false) { continue }
+    r.read(&t, rule.words)
+  }
+  if t.own.text == .unsaid { t.own.text = t.older }
+  return t.own
+}
+
+// The rule that wins in the place [i]: the firm ones go first, and else the last one.
+positional fn nth(r: &Rules, i: u32) -> &[Rule] {
+  let all = r.rules.used()
+  let firm = min(u64(r.firm), length(all))
+  return &all[if i < firm then firm - 1 - i else sat(length(all) - 1 - (i - firm))..] else []
+}
+
+// What was told of a path so far. The first word about a name wins, also one that takes it back.
 struct Treated {
-  text: State = .unsaid
-  ends: Ends = .unsaid
-  filter: [u8] = ""
+  own: Treatment = Treatment()
+  older: State = .unsaid       // What `crlf` says, as `text` was called before 2010.
+  has_text: bool = false
+  has_older: bool = false
+  has_ends: bool = false
   has_filter: bool = false
-  encoding: [u8] = ""
+  has_encoding: bool = false
   has_ident: bool = false
 }
 
-// Reads the words of one line, of which the last one wins.
-positional fn read(t: &Treated, words: [u8]) {
-  let r = stack(Texts.Cursor(rest = words))
-  while r.rest != "" bound Views.most {
-    let word = r.read_part(if any(for c in r.rest { c == ' ' }) then ' ' else '\t')
-    for part in stack([word]) {
-      let own = Texts.trimmed(part)
-      let value = stack(Texts.Cursor(rest = own))
-      if own == "text" { t.text = .on }
-      if own == "-text" or own == "binary" { t.text = .off }
-      if own == "text=auto" { t.text = .auto }
-      if own == "!text" { t.text = .unsaid }
-      if own == "eol=lf" { t.ends = .lf }
-      if own == "eol=crlf" { t.ends = .crlf }
-      if own == "ident" { t.has_ident = true }
-      if own == "-filter" or own == "!filter" {
-        t.has_filter = true
-        t.filter = ""
-      }
-      if value.consume_prefix("filter=") {
-        t.has_filter = true
-        t.filter = value.rest
-      }
-      if value.consume_prefix("working-tree-encoding=") { t.encoding = value.rest }
+// Reads the words of a rule from the last one on, and in the place of a name that stands for others these.
+positional fn read(r: &Rules, t: &Treated, words: [u8]) {
+  r.rest.clear()
+  r.room.push(&r.rest, words)
+  while r.rest.count != 0 bound Views.most {
+    let all = &r.rest.used()[r.rest.count - 1..] else { break }
+    if length(all) == 0 { break }
+    let own = Texts.trimmed_end(all[0])
+    if own == "" {
+      r.rest.truncate(r.rest.count - 1)
+      continue
     }
+    var at = length(own)
+    while at > 0 and not Texts.is_blank(c = own[at - 1]) bound Views.most { at -= 1 }
+    all[0] = own[0..at]
+    let word = word_of(own[at..])
+    t.take(word)
+    let macro = r.macro_of(word.name) else { continue }
+    if any(for it in r.told.used() { it == word.name }) { continue }
+    r.room.push(&r.told, word.name)
+    if word.is == .on { r.room.push(&r.rest, macro) }
+  }
+}
+
+// The words that [name] stands for.
+positional fn macro_of(r: &Rules, name: [u8]) -> [u8]? {
+  for i in 0..r.rules.count {
+    let rule = &r.nth(i)[0] else { break }
+    if rule.is_macro and rule.pattern == name { return rule.words }
+  }
+  return if name == "binary" then "-diff -merge -text" else none
+}
+
+positional fn take(t: &Treated, word: Word) {
+  let own = &t.own
+  let value = if word.is == .valued then word.value else ""
+  let state: State = if word.is == .on then .on
+      else if word.is == .off then .off
+      else if value == "auto" then .auto
+      else if value == "input" then .input
+      else .unsaid
+  let name = word.name
+  if name == "text" {
+    if not t.has_text { own.text = state }
+    t.has_text = true
+  }
+  if name == "crlf" {
+    if not t.has_older { t.older = state }
+    t.has_older = true
+  }
+  if name == "eol" {
+    if not t.has_ends { own.ends = if value == "lf" then .lf else if value == "crlf" then .crlf else .unsaid }
+    t.has_ends = true
+  }
+  if name == "filter" {
+    if not t.has_filter { own.filter = value }
+    t.has_filter = true
+  }
+  if name == "working-tree-encoding" {
+    let is_usual = Texts.is_same_word(a = value, b = "utf-8") or Texts.is_same_word(a = value, b = "utf8")
+    if not t.has_encoding and not is_usual { own.encoding = value }
+    t.has_encoding = true
+  }
+  if name == "ident" {
+    if not t.has_ident { own.has_ident = word.is == .on }
+    t.has_ident = true
   }
 }
 
@@ -259,4 +394,50 @@ example {
       and r.treatment_of("a b").text == .off
   r.firm = 2
   r.treatment_of("a.png").text == .off and r.treatment_of("a b").text == .auto
+}
+
+// What `git check-attr` says of each.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let r = stack(Rules)
+  r.open(&arena.source)
+  r.add("[attr]code text eol=lf\n[attr]raw -text\n[attr]deep code ident\n*.c code\n*.r raw\n*.d deep\n", "", .treats)
+  r.treatment_of("a.c") == Treatment(text = .on, ends = .lf)
+  r.treatment_of("a.r").text == .off
+  r.treatment_of("a.d") == Treatment(text = .on, ends = .lf, has_ident = true)
+  // The word behind wins over what a name stands for, and one that takes a name back wins too.
+  r.add(
+    "a.c code text=auto\nb.c !text\nc.c -code\n*.x\ttext \t-text  eol=crlf\n*.i crlf=input\n*.j -crlf text\n",
+    "",
+    .treats,
+  )
+  r.treatment_of("a.c") == Treatment(text = .auto, ends = .lf) and r.treatment_of("b.c").text == .unsaid
+  r.treatment_of("c.c") == Treatment() and r.treatment_of("a.x") == Treatment(text = .off, ends = .crlf)
+  r.treatment_of("a.i").text == .input and r.treatment_of("a.j").text == .on
+  // A name with a meaning that stands in a folder below has none, and `binary` can get another one.
+  r.add("[attr]mine -text\n*.m mine\n*.q binary\n", "sub/", .treats)
+  r.treatment_of("sub/a.m").text == .unsaid and r.treatment_of("sub/a.q").text == .off
+  r.add("[attr]binary text\n\"a\\tb\\303\\244\" -text\n*.e working-tree-encoding=UTF-16\n*.bad text a+b\n", "", .treats)
+  r.treatment_of("sub/a.q").text == .on and r.treatment_of("a\tb\u{E4}").text == .off
+  r.treatment_of("a.e").encoding == "UTF-16" and r.treatment_of("a.bad").text == .unsaid
+}
+
+// A rule that nobody can follow to its end is named, so that no file is taken for one that it does not mean.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let text = stack([u8; 20000])
+  for i in 0..length(text) { text[i] = 'a' }
+  text[0] = '*'
+  text[length(text) - 1] = 'b'
+  let path = stack([u8; 40000])
+  for i in 0..length(path) { path[i] = 'a' }
+  let r = stack(Rules)
+  r.open(&arena.source)
+  r.folds = true
+  r.add(text, "", .ignores)
+  r.hard == "" and not r.is_ignored("a", false) and r.hard == ""
+  let _ = r.is_ignored(path, false)
+  r.hard == text
 }

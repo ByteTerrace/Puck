@@ -1,0 +1,356 @@
+/// The words of the tool ([GitCommands]), said as a script says them: with one that is empty, one that is missing, one
+/// too many and one that is misspelled. None of those may do anything, and what loses something has to say what it was.
+///
+/// The server that they name takes no connection, so a word that is judged only behind that shows by another refusal.
+raw module GitWordTrials
+import Environment
+import Git
+import GitCommands
+import GitIds
+import GitRefs
+import GitRuns
+import GitTroubles
+import Lists
+import Memory
+import Program
+import Texts
+
+// Whoever runs this can have settings of all kinds.
+const settings = "[user]\n\tname = Ada\n\temail = ada@example.org\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n\thooksPath =\n"
+
+// Nobody listens at this port.
+const nowhere = "http://127.0.0.1:1/a/b"
+
+/// Runs all of them, in the folder `words` of this round.
+export positional fn all(t: &GitRuns.Run, p: &Program.Program, shape: Git.Shape, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.goes("one more repository", t.r.create(t.path("words"), shape, Git.User(), &from, &why), &why)
+  t.refs.open(&from)
+  let text = t.text_of("words/.git/config")
+  t.put("words/.git/config", t.room.joined(stack([text, settings])))
+  t.put("words/a", "1\n")
+  t.holds("a file is added", says(&t, &p, stack(["add"]), &from, &why))
+  t.goes("and committed", says(&t, &p, stack(["commit", "first"]), &from, &why), &why)
+  let first = head(&t)
+  t.put("words/a", "2\n")
+  t.goes("and once more", says(&t, &p, stack(["add", "a"]), &from, &why), &why)
+  t.goes("with another text", says(&t, &p, stack(["commit", "second"]), &from, &why), &why)
+  nothing(&t, &p, &from)
+  branches(&t, &p, first, &from)
+  pushes(&t, &p, &from)
+  servers(&t, &p, &from)
+  folders(&t, &p, &from)
+  t.refs.close()
+  t.r.close()
+}
+
+// Says [words] in the folder of the repository. What the tool writes is in [GitRuns.Run.text] then.
+positional fn says(
+  t: &GitRuns.Run,
+  p: &Program.Program,
+  words: [[u8]],
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  return says_in(&t, &p, "words", words, &from, &why)
+}
+
+// Does [says] in another [folder] of this round.
+positional fn says_in(
+  t: &GitRuns.Run,
+  p: &Program.Program,
+  folder: [u8],
+  words: [[u8]],
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let own = stack(GitCommands.Tool)
+  for one in words { t.room.push(&own.words, Environment.Argument(text = one)) }
+  why = GitTroubles.Trouble()
+  let is_right = GitCommands.run(&p, &own, t.path(folder), &from, &why)
+  t.text = t.room.copy(own.out.used())
+  t.refs.refresh()
+  return is_right
+}
+
+positional fn head(t: &GitRuns.Run) -> GitIds.Id { return at(&t, "HEAD") }
+
+// The commit that [name] stands at, or nothing.
+positional fn at(t: &GitRuns.Run, name: [u8]) -> GitIds.Id {
+  return (t.refs.resolve(&t.r, name, stack(GitTroubles.Trouble)) else GitRefs.Ref()).id
+}
+
+// All references and where they stand, as one text.
+positional fn all_of(t: &GitRuns.Run) -> [u8] {
+  let why = stack(GitTroubles.Trouble)
+  let all = stack(Lists.List(GitRefs.Ref))
+  let text = stack(Lists.List(u8))
+  t.refs.refresh()
+  if not t.refs.list(&t.r, "refs/", &all, &why) { return "nobody can say" }
+  for one in all.used() {
+    t.room.push_all(&text, one.name)
+    t.room.push_all(&text, GitIds.digits(one.id, t.r.naming, stack([u8; GitIds.most_digits])))
+  }
+  return text.used()
+}
+
+// Has each of [lines], whose words stand apart by one blank, be refused with [what], and nothing move. `_` is an empty
+// word.
+positional fn are_refused(t: &GitRuns.Run, p: &Program.Program, lines: [[u8]], what: [u8], from: &Memory.Source) {
+  let before = all_of(&t)
+  let stood = head(&t)
+  for line in lines {
+    let words = stack(Lists.List([u8]))
+    let r = stack(Texts.Cursor(rest = line))
+    while r.rest != "" bound 64 {
+      let one = r.read_part(' ')
+      t.room.push(&words, if one == "_" then "" else if one == "URL" then nowhere else one)
+    }
+    let why = stack(GitTroubles.Trouble)
+    let is_done = says(&t, &p, words.used(), &from, &why)
+    let is_right = not is_done and why.kind == .refused and Texts.find(text = why.what, part = what) != none
+    t.holds(t.room.joined(stack(["refused: ", line, " (", why.what, ")"])), is_right)
+  }
+  t.holds("no reference has moved", all_of(&t) == before and head(&t).number == stood.number)
+}
+
+positional fn nothing(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source) {
+  are_refused(&t, &p, stack(["brunch x", "_", "-"]), "there is no such command", &from)
+  let marked = stack([
+    "commit -m",
+    "commit --amend",
+    "add --all",
+    "branch -d",
+    "drop-branch -D x",
+    "push URL --force main",
+    "push URL -main",
+    "checkout -",
+    "fetch URL -1",
+    "status --short",
+  ])
+  are_refused(&t, &p, stack(["commit x --amend"]), "with a `-` in front", &from)
+  for line in marked { are_refused(&t, &p, stack([line]), "", &from) }
+  let empty = stack([
+    "branch _",
+    "branch x _",
+    "drop-branch _",
+    "drop-branch x _",
+    "checkout _",
+    "add _",
+    "commit _",
+    "push URL _",
+    "push _ main:main",
+    "fetch _",
+    "clone URL _",
+    "init _",
+    "worktree add _ x",
+    "worktree remove _",
+    "log _",
+  ])
+  are_refused(&t, &p, empty, "one of the words is empty", &from)
+  let few = stack(["branch", "drop-branch", "checkout", "commit", "push URL", "fetch", "clone URL", "init", "take"])
+  are_refused(&t, &p, few, "takes more words", &from)
+  let many = stack(["status x", "branch x HEAD y", "drop-branch x force y", "checkout main x", "commit a no-hooks x"])
+  are_refused(&t, &p, many, "takes fewer words", &from)
+  let odd = stack(["drop-branch x forced", "commit a nohooks", "init x sha265", "refs all", "objects quick"])
+  are_refused(&t, &p, odd, "takes no such word", &from)
+  t.holds("no folder was made", not t.is_there("words/x"))
+}
+
+positional fn branches(t: &GitRuns.Run, p: &Program.Program, first: GitIds.Id, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let last = head(&t)
+  let digits = GitIds.digits(first, t.r.naming, stack([u8; GitIds.most_digits]))
+  t.goes("a branch at HEAD", says(&t, &p, stack(["branch", "one"]), &from, &why), &why)
+  t.holds("stands there", at(&t, "refs/heads/one").number == last.number)
+  t.goes("one at a commit", says(&t, &p, stack(["branch", "two", digits]), &from, &why), &why)
+  t.holds("stands at that", at(&t, "refs/heads/two").number == first.number)
+  are_refused(&t, &p, stack(["branch one", "branch two HEAD"]), "there is a branch with this name", &from)
+  let bad = stack(["branch refs/heads/x", "branch a..b", "branch HEAD", "branch a.lock"])
+  are_refused(&t, &p, bad, "no branch can have this name", &from)
+  t.holds("one that nobody has", not says(&t, &p, stack(["drop-branch", "three"]), &from, &why) and why.kind == .absent)
+
+  // `two` is before HEAD, so nothing is lost with it. A commit of its own makes the difference.
+  t.goes("the branch is taken", says(&t, &p, stack(["checkout", "two"]), &from, &why), &why)
+  are_refused(&t, &p, stack(["drop-branch two", "drop-branch two force"]), "checked out", &from)
+  t.put("words/b", "of two\n")
+  t.goes("and a file", says(&t, &p, stack(["add", "b"]), &from, &why), &why)
+  t.goes("and a commit", says(&t, &p, stack(["commit", "third"]), &from, &why), &why)
+  let third = head(&t)
+  t.goes("and back", says(&t, &p, stack(["checkout", "main"]), &from, &why), &why)
+  are_refused(&t, &p, stack(["drop-branch two"]), "HEAD does not have its commits", &from)
+  t.goes("by force it goes", says(&t, &p, stack(["drop-branch", "two", "force"]), &from, &why), &why)
+  t.holds("and what it was is said", has_id(&t, "two: was ", third) and GitIds.is_nothing(at(&t, "refs/heads/two")))
+  t.goes("one whose commits are kept", says(&t, &p, stack(["drop-branch", "one"]), &from, &why), &why)
+  t.holds("goes without", has_id(&t, "one: was ", last) and GitIds.is_nothing(at(&t, "refs/heads/one")))
+
+  // A checkout of a commit that no branch has, and away from it.
+  let far = GitIds.digits(third, t.r.naming, stack([u8; GitIds.most_digits]))
+  t.goes("a commit alone", says(&t, &p, stack(["checkout", far]), &from, &why), &why)
+  t.goes("is left", says(&t, &p, stack(["checkout", "main"]), &from, &why), &why)
+  t.holds("and that is said", has_id(&t, "was ", third))
+  t.put("words/a", "mine\n")
+  let is_done = says(&t, &p, stack(["checkout", digits]), &from, &why)
+  t.is_refused("a checkout over a change", is_done, .refused, &why)
+  t.holds("names the file", t.text == "a\n" and t.text_of("words/a") == "mine\n")
+  t.put("words/a", "2\n")
+}
+
+// Whether the tool wrote [front] and then [id].
+positional fn has_id(t: &GitRuns.Run, front: [u8], id: GitIds.Id) -> bool {
+  let digits = GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits]))
+  return Texts.find(text = t.text, part = t.room.joined(stack([front, digits]))) != none
+}
+
+// What goes to a server. A variable that nobody set must not take a branch away.
+positional fn pushes(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let half = stack([
+    "push URL :main",
+    "push URL main:",
+    "push URL :",
+    "push URL +:main",
+    "push URL +",
+    "push URL -:",
+    "push URL main :main",
+    "push URL main:other:",
+    "push URL -:main:",
+  ])
+  are_refused(&t, &p, half, "write what goes", &from)
+  are_refused(&t, &p, stack(["push URL no-hooks"]), "it is not said what goes there", &from)
+  t.holds("a branch that is not there", not says(&t, &p, stack(["push", nowhere, "x:main"]), &from, &why))
+  t.holds("is absent", why.kind == .absent)
+  for line in stack(["main", "main:other", "+main:main", "-:main"]) {
+    let is_done = says(&t, &p, stack(["push", nowhere, line]), &from, &why)
+    t.is_refused("words that are right come to the server", is_done, .network, &why)
+  }
+  names(&t, &p, &from)
+}
+
+// A word of a push, and the name that it stands for there.
+struct Named { word: [u8] = "" name: [u8] = "" }
+
+// Under which name a word goes there, which shows in what was not asked for.
+positional fn names(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let tag = GitRefs.Change(name = "refs/tags/v1", after = head(&t))
+  t.goes("a tag", t.refs.change(&t.r, tag, GitRuns.note("tag"), &why), &why)
+  let names = stack([
+    Named(word = "main", name = "refs/heads/main"),
+    Named(word = "HEAD", name = "refs/heads/main"),
+    Named(word = "@", name = "refs/heads/main"),
+    Named(word = "v1", name = "refs/tags/v1"),
+    Named(word = "refs/tags/v1", name = "refs/tags/v1"),
+    Named(word = "v1:refs/heads/x", name = "refs/heads/x"),
+    Named(word = "HEAD:x", name = "refs/heads/x")
+  ])
+  for one in names {
+    let is_done = says(&t, &p, stack(["push", nowhere, one.word]), &from, &why)
+    t.is_refused(t.room.joined(stack(["push ", one.word])), is_done, .network, &why)
+    let line = t.room.joined(stack(["not asked for ", one.name, " \n"]))
+    t.holds("goes there by its name", Texts.starts_with(text = t.text, front = line))
+  }
+  are_refused(&t, &p, stack(["push URL v1:x", "push URL HEAD~1", "push URL v1^{commit}"]), "this is no branch", &from)
+  are_refused(&t, &p, stack(["push URL main:HEAD"]), "no branch can have this name", &from)
+  are_refused(&t, &p, stack(["worktree add ../head HEAD main"]), "no branch can have this name", &from)
+  t.holds("no worktree is made", not t.is_there("head"))
+  t.holds("a log of nothing", not says(&t, &p, stack(["log-of", "refs/heads/none"]), &from, &why))
+  why = GitTroubles.Trouble()
+  // Somebody else can have made a tag that is called like the branch.
+  let twin = GitRefs.Change(name = "refs/tags/main", after = head(&t))
+  t.goes("a tag like the branch", t.refs.change(&t.r, twin, GitRuns.note("tag"), &why), &why)
+  are_refused(&t, &p, stack(["push URL main", "push URL main:x"]), "a branch and a tag have this name", &from)
+  t.holds("all of it", not says(&t, &p, stack(["push", nowhere, "refs/heads/main"]), &from, &why))
+  t.holds("is clear", why.kind == .network)
+  for name in stack(["refs/tags/main", "refs/tags/v1"]) {
+    let gone = GitRefs.Change(name = name, before = head(&t), goes = true)
+    t.goes("it goes", t.refs.change(&t.r, gone, GitRuns.note(""), &why), &why)
+  }
+}
+
+positional fn servers(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  are_refused(&t, &p, stack(["fetch URL 2x", "clone URL x deep"]), "this is no number", &from)
+  let sizes = stack(["fetch URL most=", "fetch URL most=0", "fetch URL 1 most=1x", "clone URL x most=lots"])
+  are_refused(&t, &p, sizes, "this is no number of bytes", &from)
+  are_refused(&t, &p, stack(["clone URL x 1 y"]), "takes no such word", &from)
+  t.holds("a clone that did not begin", not says(&t, &p, stack(["clone", nowhere, "x"]), &from, &why))
+  t.holds("leaves no folder", why.kind == .network and not t.is_there("words/x"))
+
+  // The branches that a fetch has seen are those of one server.
+  let config = t.text_of("words/.git/config")
+  let seen = GitRefs.Change(name = "refs/remotes/origin/main", after = head(&t))
+  t.goes("a branch of a server", t.refs.change(&t.r, seen, GitRuns.note("seen"), &why), &why)
+  are_refused(&t, &p, stack(["fetch URL"]), "nobody says which server", &from)
+  t.holds("no server was written down", t.text_of("words/.git/config") == config)
+  // Git would ask another server.
+  t.put("words/.git/config", t.room.joined(stack([config, "[url \"https://b/\"]\n\tpushInsteadOf = http://127\n"])))
+  let is_sent = says(&t, &p, stack(["push", nowhere, "main"]), &from, &why)
+  t.is_refused("an address that stands for another one", is_sent, .not_supported, &why)
+  let more = "[remote \"origin\"]\n\turl = https://example.org/a.git\n"
+  t.put("words/.git/config", t.room.joined(stack([config, more])))
+  are_refused(&t, &p, stack(["fetch URL"]), "stands for another server", &from)
+}
+
+// What a checkout and a worktree do beside the files.
+positional fn folders(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let config = t.text_of("words/.git/config")
+  t.goes("a branch", says(&t, &p, stack(["branch", "deep"]), &from, &why), &why)
+  t.goes("is taken", says(&t, &p, stack(["checkout", "deep"]), &from, &why), &why)
+  for word in stack(["HEAD", "@"]) {
+    t.goes("a checkout of where it stands", says(&t, &p, stack(["checkout", word]), &from, &why), &why)
+    t.holds("stays on the branch", (t.refs.read(&t.r, "HEAD", &why) else GitRefs.Ref()).target == "refs/heads/deep")
+  }
+  t.put("words/d/e/x", "1\n")
+  t.put("words/a b", "1\n")
+  t.put("words/\u{e9}", "1\n")
+  t.put("words/.gitattributes", "*.bin filter=big\n*.t text\n")
+  t.put("words/w.t", "1\n")
+  t.put("words/x.bin", "1\n")
+  t.goes("files", says(&t, &p, stack(["status"]), &from, &why), &why)
+  let names = "?? \".gitattributes\"\n"
+  t.holds("a plain name is plain", Texts.find(text = t.text, part = names) == none)
+  t.holds("a blank has quotes", Texts.find(text = t.text, part = "?? \"a b\"\n") != none)
+  t.holds("and an odd letter its number", Texts.find(text = t.text, part = "?? \"\\303\\251\"\n") != none)
+  t.goes("are added", says(&t, &p, stack(["add"]), &from, &why), &why)
+  t.goes("and committed", says(&t, &p, stack(["commit", "deep"]), &from, &why), &why)
+  let deep = head(&t)
+  let is_gone = says_in(&t, &p, "words/d/e", stack(["checkout", "main"]), &from, &why)
+  t.goes("a checkout from within a folder that goes", is_gone, &why)
+  t.holds("leaves that folder there", t.is_there("words/d/e") and not t.is_there("words/d/e/x"))
+  let filter = "[filter \"big\"]\n\tsmudge = cat\n\trequired = true\n[core]\n\teol = CRLF\n"
+  t.put("words/.git/config", t.room.joined(stack([config, filter])))
+  t.goes("with a filter", says(&t, &p, stack(["checkout", "deep"]), &from, &why), &why)
+  t.holds("a setting in large letters counts", t.text_of("words/w.t") == "1\r\n")
+  t.holds("a file without it is named", Texts.find(text = t.text, part = "are not made here: x.bin\n") != none)
+
+  let far = GitIds.digits(deep, t.r.naming, stack([u8; GitIds.most_digits]))
+  t.goes("a worktree", says(&t, &p, stack(["worktree", "detach", "../side", far]), &from, &why), &why)
+  t.holds("names it too", Texts.find(text = t.text, part = "are not made here: x.bin\n") != none)
+  let is_left = says_in(&t, &p, "side/d", stack(["worktree", "remove", ".."]), &from, &why)
+  t.is_refused("who stands in it does not take it away", is_left, .refused, &why)
+  t.holds("it is there", t.text_of("side/d/e/x") == "1\n")
+
+  // Only the worktree itself has this reference, and nobody else has the commit.
+  let side = stack(Git.Repository)
+  let refs = stack(GitRefs.Refs)
+  refs.open(&from)
+  t.goes("the worktree", side.open(t.path("side"), Git.User(), &from, &why), &why)
+  let text = "\nauthor A <a> 1 +0000\ncommitter A <a> 1 +0000\n\nAlone\n"
+  let tree = side.store.write(.tree, "", &why) else GitIds.Id()
+  let digits = GitIds.digits(tree, side.naming, stack([u8; GitIds.most_digits]))
+  let alone = side.store.write(.commit, t.room.joined(stack(["tree ", digits, text])), &why) else GitIds.Id()
+  let mark = GitRefs.Change(name = "refs/worktree/mark", after = alone)
+  t.goes("has a mark", refs.change(&side, mark, GitRuns.note("mark"), &why), &why)
+  refs.close()
+  let is_lost = says(&t, &p, stack(["worktree", "remove", "../side"]), &from, &why)
+  t.is_refused("a commit that goes with the worktree", is_lost, .refused, &why)
+  let gone = GitRefs.Change(name = mark.name, before = alone, goes = true)
+  t.goes("the mark goes", refs.change(&side, gone, GitRuns.note("mark"), &why), &why)
+  refs.close()
+  side.close()
+  t.goes("another one does", says(&t, &p, stack(["worktree", "remove", "../side"]), &from, &why), &why)
+  t.holds("and it says where it stood", not t.is_there("side") and has_id(&t, "gone: was ", deep))
+  t.put("words/.git/config", config)
+}

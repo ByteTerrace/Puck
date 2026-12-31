@@ -1,0 +1,183 @@
+/// What Git reads in two files of a commit before anybody has looked at them, and what harm they can do there: those of
+/// `.gitmodules`, which name other repositories and the commands to get them, and `.gitattributes`. Nothing here gets
+/// another repository. A copy that is made here can be used with Git later, so what `git fsck` calls an error is one
+/// here too.
+module GitModules
+import Arenas
+import GitConfigs
+import GitTroubles
+import Memory
+import Supplies
+import Texts
+import Views
+
+/// Returns whether [text] can have something for Git to read as a file `.gitmodules`: most texts cannot, and that is
+/// found out at once. Of those that can, [fault_of] says more.
+export positional fn may_be(text: [u8]) -> bool {
+  let first = text[0] else { return false }
+  // A mark of the coding, a comment, a blank or a section.
+  if first != 0xEF and first != '#' and first != ';' and first != '[' and not Texts.is_blank(c = first) { return false }
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound Views.most {
+    if r.read_until('[') == none { return false }
+    if Texts.is_same_word(a = r.rest[0..9] else "", b = "submodule") { return true }
+  }
+  return false
+}
+
+// No real one comes near to this, and Git does not read one that is too large either.
+const most_bytes: u64 = 1 << 24
+
+/// Returns what is wrong with [text] as a file `.gitmodules`, in a few words, or nothing. One with a mistake is right
+/// as far as it can be read, since Git reads it so far too.
+export positional fn fault_of(text: [u8], from: &Memory.Source) -> [u8] {
+  if not may_be(text) { return "" }
+  if length(text) > most_bytes { return "a file .gitmodules is too large" }
+  let c = stack(GitConfigs.Config)
+  c.open(&from)
+  c.is_alone = true
+  let _ = c.add(text, "", stack(GitTroubles.Trouble))
+  if c.room.short { return "a file .gitmodules takes more memory than there is" }
+  for one in c.settings.used() {
+    let r = stack(Texts.Cursor(rest = one.name))
+    if not r.consume_prefix("submodule.") { continue }
+    let at = Texts.last_position(r.rest, '.') else { continue }
+    let key = r.rest[at + 1..]
+    if not is_safe_name(r.rest[0..at]) { return "a file .gitmodules has a name that leads out of its folder" }
+    if one.is_bare { continue }
+    let is_option = Texts.starts_with(text = one.value, front = "-")
+    if key == "url" and (is_option or not is_safe_url(one.value)) {
+      return "a file .gitmodules has an address that is not safe"
+    }
+    if key == "path" and is_option { return "a file .gitmodules has a path that a program would take for an option" }
+    if key == "update" and Texts.starts_with(text = one.value, front = "!") {
+      return "a file .gitmodules has a command to run"
+    }
+  }
+  return ""
+}
+
+positional fn is_slash(c: u8) -> bool { return c == '/' or c == '\\' }
+
+// A name is a path below `.git/modules`.
+positional fn is_safe_name(name: [u8]) -> bool {
+  if name == "" { return false }
+  for i in 0..length(name) {
+    if i != 0 and not is_slash(name[i - 1]) { continue }
+    if (name[i..i + 2] else "") == ".." and is_slash(name[i + 2] else '/') { return false }
+  }
+  return true
+}
+
+positional fn is_safe_url(url: [u8]) -> bool {
+  if has_newline(url) { return false }
+  let r = stack(Texts.Cursor(rest = url))
+  // An address from the one of this repository on: with too many steps up it would name another server.
+  var steps: u32 = 0
+  while true bound Views.most {
+    if (r.rest[0..2] else "") == ".." and is_slash(r.rest[2] else 0) {
+      steps = 1
+      r.rest = r.rest[3..] else ""
+    } else if (r.rest[0] else 0) == '.' and is_slash(r.rest[1] else 0) {
+      r.rest = r.rest[2..] else ""
+    } else {
+      break
+    }
+  }
+  if steps != 0 { return (r.rest[0] else 0) != ':' and (r.rest[0] else 0) != '/' }
+  for way in stack(["http", "https", "ftp", "ftps"]) {
+    let own = stack(Texts.Cursor(rest = url))
+    if not own.consume_prefix(way) { continue }
+    if own.consume_prefix("::") {
+      let front = own.rest[0..Texts.end_of_part(own.rest, ':')]
+      if not any(for it in stack(["http", "https", "ftp", "ftps"]) { it == front }) { return false }
+      own.rest = own.rest[length(front)..]
+    }
+    if own.consume_prefix("://") { return has_host(own.rest) }
+  }
+  return true
+}
+
+// Whether a server is named between `://` and the next `/`, and its port is a number.
+positional fn has_host(rest: [u8]) -> bool {
+  let end = first_position(for c in rest where c == '/' or c == '?' or c == '#') else length(rest)
+  var host = rest[0..end] else ""
+  if let at = Texts.last_position(host, '@') { host = host[at + 1..] }
+  // An address of the sixth version stands in brackets.
+  let start = if Texts.starts_with(text = host, front = "[") then Texts.end_of_part(host, ']') else 0
+  let port = Texts.last_position(host, ':') else greatest(u64)
+  if port != greatest(u64) and port >= start {
+    let digits = host[port + 1..]
+    if digits != "" and (Texts.parse_u64(text = digits) else 1 << 16) >= 1 << 16 { return false }
+    host = host[0..port]
+  }
+  return host != "" and not any(for c in host { c <= ' ' or c == '\\' or c == 127 })
+}
+
+// Whether there is an end of a line in [url], also one that is written as `%0a`: it would end what a program is told.
+positional fn has_newline(url: [u8]) -> bool {
+  for i in 0..length(url) {
+    if url[i] == '\n' or url[i] == '\r' { return true }
+    let own = url[i..i + 3] else "   "
+    if Texts.is_same_word(a = own, b = "%0a") or Texts.is_same_word(a = own, b = "%0d") { return true }
+  }
+  return false
+}
+
+// Older programs of Git count the bytes of a line of `.gitattributes` in a number that is too small.
+const most_line: u64 = 2048
+const most_attributes: u64 = 100 << 20
+
+/// Returns whether [text] may be a file `.gitattributes`: whether none of its lines is longer than Git takes.
+export positional fn is_fit_for_attributes(text: [u8]) -> bool {
+  if length(text) > most_attributes { return false }
+  var start: u64 = 0
+  while length(text) - start >= most_line bound Views.most else { return true } {
+    // The last end of a line in reach: only what is behind it can begin a long one.
+    var at = start + most_line - 1
+    while text[at] != '\n' bound most_line {
+      if at == start { return false }
+      at -= 1
+    }
+    start = at + 1
+  }
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let good = stack([
+    "",
+    "[submodule \"a/b\"]\n\tpath = a/b\n\turl = https://example.org/a.git\n",
+    "[submodule \"a..b\"]\n\turl = ../../b.git\n[submodule \"c\"]\n\turl = git@example.org:c\n",
+    "[submodule \"a\"]\n\turl = https://me@[::1]:80/a\n\tupdate = none\n",
+    "[core]\n\turl = -a\n",
+    "module A\n[submodule \"a\"]\n\turl = -a\n",
+  ])
+  all(for it in good { fault_of(it, &arena.source) == "" })
+  let bad = stack([
+    "[submodule \"..\"]\n\tpath = a\n",
+    "# x\n[submodule \"a/../b\"]\n\tpath = a\n",
+    "[SubModule \"a\\\\..\"]\n\tpath = a\n",
+    "[submodule \"a\"]\n\turl = -a\n",
+    "[submodule \"a\"]\n\turl = \"https://example.org/\\n\"\n",
+    "[submodule \"a\"]\n\turl = https://example.org/%0Ahost\n",
+    "[submodule \"a\"]\n\turl = https:///a\n",
+    "[submodule \"a\"]\n\turl = http::https://:80/a\n",
+    "[submodule \"a\"]\n\turl = .././..//a\n",
+    "[submodule \"a\"]\n\turl = ../:a\n",
+    "[submodule \"a\"]\n\tpath = -a\n",
+    "[submodule \"a\"]\n\tupdate = !a\n",
+    "[submodule \"a\"]\n\turl = -a\n[[[\n",
+  ])
+  all(for it in bad { fault_of(it, &arena.source) != "" })
+}
+
+example {
+  let text = stack([u8; 5000])
+  for i in 0..length(text) { text[i] = if i % 2048 == 2047 then '\n' else 'a' }
+  is_fit_for_attributes(text) and is_fit_for_attributes("") and is_fit_for_attributes("*.c text\n")
+  text[2047] = 'a'
+  not is_fit_for_attributes(text) and is_fit_for_attributes(text[0..2047])
+}

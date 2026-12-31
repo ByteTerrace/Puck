@@ -30,6 +30,7 @@ foreign win64 "kernel32.dll" {
     kind_size: u32,
   ) -> i32
   fn GetFileAttributesW(path: ptr) -> u32
+  fn SetFileAttributesW(path: ptr, attributes: u32) -> i32
   fn GetFileInformationByHandle(file: ptr, information: ptr) -> i32
   fn DeleteFileW(path: ptr) -> i32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
@@ -93,6 +94,7 @@ const security_descriptor = 8                  // its `.lpSecurityDescriptor`
 export const text_per_unit = 6
 const part_most = 255                          // units of one part of a path
 const invalid_file_attributes: u32 = 0xFFFFFFFF
+const file_attribute_readonly: u32 = 1
 const file_attribute_directory: u32 = 0x10
 const file_attribute_device: u32 = 0x40
 const file_attribute_reparse_point: u32 = 0x400
@@ -604,7 +606,13 @@ export fn remove(path: [u8]) -> u32 {
     let own = kind_at(name = name, follows = false)
     let attributes = GetFileAttributesW(path = name)
     let is_link = own.code == 0 and own.value == u32(Services.Kind.link) and attributes & file_attribute_directory != 0
-    let code = told(if is_link then RemoveDirectoryW(path = name) else DeleteFileW(path = name))
+    var code = told(if is_link then RemoveDirectoryW(path = name) else DeleteFileW(path = name))
+    // A file that is only for reading goes here too, as on every other system: the folder has it, and not the file.
+    let is_kept = code == refuses and own.code == 0 and attributes & file_attribute_readonly != 0
+    if is_kept and SetFileAttributesW(path = name, attributes = attributes & ~file_attribute_readonly) != 0 {
+      code = told(if is_link then RemoveDirectoryW(path = name) else DeleteFileW(path = name))
+      if code != 0 { let _ = SetFileAttributesW(path = name, attributes = attributes) }
+    }
     Services.Answer(code = if code == 0 then 0 else meant(code = code, name = name, count = count))
   })
   return done.code

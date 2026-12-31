@@ -280,7 +280,11 @@ export positional fn next_change(s: &Stack) -> u64 {
 export positional fn begin(s: &Stack, how: How, why: &GitTroubles.Trouble) -> bool {
   if not GitFiles.take_in(&s.lock, s.list_path(), how.patience, &s.by.room, &why) { return false }
   s.refresh()
-  if s.load(&why) { return true }
+  var is_right = s.load(&why)
+  if is_right and s.next_change() == greatest(u64) {
+    is_right = GitTroubles.refuse(&why, .damaged, "the numbers for the changes of the tables are used up", s.folder)
+  }
+  if is_right { return true }
   s.drop()
   return false
 }

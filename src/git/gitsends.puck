@@ -49,6 +49,9 @@ export struct Sender {
   packer: Deflates.Packer
   /// How many objects went as a change of another one.
   changed: u32 = 0
+  /// Whether a commit at which the history is cut counts as the first one, with all of its tree. The other side could
+  /// do nothing with it, so [collect] refuses it without this.
+  takes_cut: bool = false
 }
 
 // As with Git: more in a row take long to read.
@@ -67,6 +70,7 @@ export positional fn open(s: &Sender, from: &Memory.Source) {
   s.maker = GitDeltas.Maker(slots = Lists.List(memory = []))
   s.packer = stack(Deflates.Packer)
   s.changed = 0
+  s.takes_cut = false
 }
 
 /// Adds the object [id] by itself, such as a tag with a text of its own. Returns `false` if it was there.
@@ -107,10 +111,11 @@ positional fn collect_commit(s: &Sender, store: &GitStores.Store, id: GitIds.Id,
   let _ = s.add(id, .commit, GitIds.Id())
   let tree = c.tree
   var before = GitIds.Id()
-  if c.parents != 0 and store.parents_of(id, &c) == 0 {
+  let is_cut = c.parents != 0 and store.parents_of(id, &c) == 0
+  if is_cut and not s.takes_cut {
     return GitTroubles.refuse_id(&why, .not_supported, "this copy does not have what comes before", id)
   }
-  if c.parents != 0 {
+  if c.parents != 0 and not is_cut {
     let parent = c.parent(0)
     if not store.read_as(parent, .commit, &s.text, &s.room, &why) { return false }
     if not c.parse(s.text.used(), store.naming) {
@@ -118,8 +123,20 @@ positional fn collect_commit(s: &Sender, store: &GitStores.Store, id: GitIds.Id,
     }
     before = c.tree
   }
-  let is_right = s.collect_tree(&store, tree, before, &why) else {
-    return GitTroubles.refuse_id(&why, .too_large, "the folders are too deep in the tree", tree)
+  return s.collect_changes(&store, tree, before, &why)
+}
+
+/// Adds what the tree [id] has and the tree [before] does not have at the same place. The other side has that one, or
+/// it is nothing.
+export positional fn collect_changes(
+  s: &Sender,
+  store: &GitStores.Store,
+  id: GitIds.Id,
+  before: GitIds.Id,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let is_right = s.collect_tree(&store, id, before, &why) else {
+    return GitTroubles.refuse_id(&why, .too_large, "the folders are too deep in the tree", id)
   }
   return is_right
 }

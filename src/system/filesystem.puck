@@ -417,7 +417,8 @@ positional fn write_by(
     return false
   }
   if not placed(draft, path, lasts, how.over, &why) {
-    if why.left != .done { let _ = Disk.remove(path = draft) }
+    // Also if the file has its name: where that takes two steps, the draft can still have its own.
+    let _ = Disk.remove(path = draft)
     return false
   }
   if lasts == .visible or flush_folders(folder, old_part[0], &why) { return true }

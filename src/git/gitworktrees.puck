@@ -18,6 +18,7 @@ import GitIds
 import GitIndexes
 import GitNames
 import GitObjects
+import GitPlaces
 import GitRefs
 import GitRules
 import GitStores
@@ -63,6 +64,9 @@ export struct Worktree {
   /// Which files are to be on the disk, if somebody wants only some (`git sparse-checkout`).
   wanted: GitRules.Rules
   is_sparse: bool = false
+  /// Whether a file that is there although nobody wants it there is looked at all the same: with `core.sparseCheckout`,
+  /// also without a word on which ones are wanted.
+  looks_at_skipped: bool = false
   /// How many of [ignores] and [treats] hold for all folders.
   fixed_ignores: u32 = 0
   fixed_treats: u32 = 0
@@ -72,6 +76,8 @@ export struct Worktree {
   has_links: bool = true
   has_runs: bool = true
   folds: bool = false
+  /// What the disk calls the files.
+  places: GitPlaces.Places
   /// The files whose treatment asks for what this library does not do, such as a filter. They were taken as they are.
   untreated: Lists.List([u8])
   room: Supplies.Supply
@@ -90,6 +96,9 @@ export struct Worktree {
   /// Whether commits are made although the repository has a hook that would be asked first (`pre-commit` and
   /// `commit-msg`): none is run.
   passes_hooks: bool = false
+  /// The folder that a checkout leaves there even if nothing is in it any more, as [name_of] says it: whoever stands in
+  /// it could go nowhere from there.
+  keeps: [u8] = ""
   /// The lock of the index while somebody changes it ([hold]).
   lock: GitFiles.Lock = GitFiles.Lock()
 }
@@ -122,7 +131,9 @@ export positional fn open(w: &Worktree, r: &Git.Repository, from: &Memory.Source
   w.ignores.folds = w.folds
   w.treats.folds = w.folds
   w.wanted.folds = w.folds
+  w.places.open(w.top, ".git", ".GIT", w.folds, &from)
   w.is_sparse = c.is_on("core.sparsecheckout", false)
+  w.looks_at_skipped = w.is_sparse
   if w.is_sparse {
     let text = stack(Lists.List(u8))
     let trouble = stack(GitTroubles.Trouble)
@@ -140,7 +151,9 @@ export positional fn open(w: &Worktree, r: &Git.Repository, from: &Memory.Source
   w.texts = GitTexts.Settings(
     adds = adds,
     removes = is_input or adds,
-    ends = if ends == "crlf" or (ends != "lf" and w.rules == .windows) then .crlf else .lf,
+    ends = if Texts.is_same_word(a = ends, b = "crlf")
+        or (not Texts.is_same_word(a = ends, b = "lf") and w.rules == .windows) then .crlf
+        else .lf,
   )
   let user = r.user
   let folder = if user.settings != "" then user.settings else w.room.joined(stack([user.home, "/.config"]))
@@ -167,6 +180,7 @@ export positional fn hold(w: &Worktree, r: &Git.Repository, why: &GitTroubles.Tr
   if w.lock.is_held { return true }
   if not GitFiles.take_in(&w.lock, r.own("index"), patience, &w.room, &why) { return false }
   w.has_changed = false
+  w.places.forget()
   if w.index.read(r.own("index"), r.naming, &why) { return true }
   w.lock.drop()
   return false
@@ -178,17 +192,27 @@ export positional fn let_go(w: &Worktree) { w.lock.drop() }
 /// Writes the index that is taken, and lets others go on, whatever comes. The objects that it leads to are the business
 /// of the caller: [GitCommits.store] has them lie on the disk first.
 export positional fn write_index(w: &Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
-  // A file that changed right behind the last look, in the same step of the clock, would look the same from now on.
-  let now = stack(Services.Seen)
-  let _ = FileSystem.look_at(w.lock.lock, false, &now, stack(SystemErrors.Failure))
+  w.clear_doubts(&r)
+  return w.index.write(&w.lock, &why)
+}
+
+/// Does [write_index] and keeps the index: others can read the new one, and none can change it until [let_go]. It is
+/// for who has to do more before somebody else may go on, or may have to take it back.
+export positional fn write_held(w: &Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
+  w.clear_doubts(&r)
+  return w.index.write_held(&w.lock, &why)
+}
+
+// A file that changed right behind the last look, in the same step of the clock, would look the same from now on.
+positional fn clear_doubts(w: &Worktree, r: &Git.Repository) {
+  let now = w.lock.time_of() else 0
   let all = w.index.entries.used()
   for i in 0..length(all) {
     let own = &all[i]
-    if not w.index.is_in_doubt(&own, now.written) or own.stage != 0 { continue }
+    if not w.index.is_in_doubt(&own, now) or own.stage != 0 { continue }
     own.is_seen = false
     if w.compare(&r, &own, stack(GitTroubles.Trouble)) == .modified { own.stat.size = 0 }
   }
-  return w.index.write(&w.lock, &why)
 }
 
 /// Returns what the repository calls the file at [path], which goes from the root on: nothing for [Worktree.top]
@@ -225,25 +249,44 @@ export positional fn is_wanted(w: &Worktree, path: [u8]) -> bool {
   return false
 }
 
-/// Returns whether the rules leave [path] out, a file that the index does not know, or a folder above it.
-export positional fn is_left_out(w: &Worktree, path: [u8]) -> bool {
+/// Returns whether the rules leave [path] out, a file or, if it [is_folder], a folder that the index does not know, or
+/// a folder above it.
+export positional fn is_left_out(w: &Worktree, r: &Git.Repository, path: [u8], is_folder: bool) -> bool {
   w.ignores.rules.truncate(w.fixed_ignores)
-  w.add_rules(w.path_of(".gitignore"), "", .ignores)
+  w.enter_ignores(&r, "", w.kind_of(".gitignore") != .absent)
   var is_out = false
   for i in 0..length(path) {
     if path[i] != '/' or is_out { continue }
     is_out = w.ignores.is_ignored(path[0..i], true)
     let folder = w.room.copy(path[0..=i])
-    w.add_rules(w.path_of(w.room.joined(stack([folder, ".gitignore"]))), folder, .ignores)
+    w.enter_ignores(&r, folder, w.kind_of(w.room.joined(stack([folder, ".gitignore"]))) != .absent)
   }
-  is_out = is_out or w.ignores.is_ignored(path, false)
+  is_out = is_out or w.ignores.is_ignored(path, is_folder)
   w.ignores.rules.truncate(w.fixed_ignores)
   return is_out
+}
+
+// Adds the rules of the file `.gitignore` in [folder]: that on the disk if it [is_there], or that of the index if
+// somebody wants it not there (`git sparse-checkout`).
+positional fn enter_ignores(w: &Worktree, r: &Git.Repository, folder: [u8], is_there: bool) {
+  let path = w.room.joined(stack([folder, ".gitignore"]))
+  if is_there {
+    w.add_rules(w.path_of(path), folder, .ignores)
+    return
+  }
+  let own = w.index.find(path) else GitIndexes.Entry()
+  let text = stack(Lists.List(u8))
+  let trouble = stack(GitTroubles.Trouble)
+  if own.is_skipped and r.store.read_as(own.id, .blob, &text, &w.room, &trouble) {
+    w.ignores.add(text.used(), folder, .ignores)
+  }
 }
 
 // Adds the rules of the file at [path], if it is there.
 positional fn add_rules(w: &Worktree, path: [u8], folder: [u8], says: GitRules.Says) {
   let text = stack(Lists.List(u8))
+  // To read a pipe is to wait for somebody who writes into it.
+  if (FileSystem.kind_behind(path, stack(SystemErrors.Failure)) else .absent) != .file { return }
   if not GitFiles.read(path, &text, 0, &w.room, stack(GitTroubles.Trouble)) { return }
   let to = if says == .ignores then &w.ignores else &w.treats
   to.add(text.used(), folder, says)
@@ -251,7 +294,7 @@ positional fn add_rules(w: &Worktree, path: [u8], folder: [u8], says: GitRules.S
 
 // Has [Worktree.treats] have the rules for [path]: those of each folder on the way to it, the deeper ones last.
 positional fn enter(w: &Worktree, r: &Git.Repository, path: [u8]) {
-  while w.levels.count != 0 bound GitTrees.most_levels {
+  while w.levels.count != 0 bound greatest(u32) {
     let last = w.levels.used()[w.levels.count - 1] else { break }
     if Texts.starts_with(text = path, front = last.folder) { break }
     w.treats.rules.truncate(last.before)
@@ -300,13 +343,34 @@ export positional fn path_of(w: &Worktree, path: [u8]) -> [u8] {
   w.room.push_all(&w.place, w.top)
   if not Texts.ends_with(text = w.top, end = "/") { w.room.push(&w.place, '/') }
   w.room.push_all(&w.place, path)
-  return w.place.used()
+  // Without memory for all of it, it would be the path of something else.
+  return if w.room.short then "" else w.place.used()
+}
+
+/// Returns whether this system can have a file [path] at all. On another one a commit can have a name that Windows
+/// takes for a device or for a part of another file, and nothing is done there with such a one.
+export positional fn can_have(w: &Worktree, path: [u8]) -> bool {
+  if w.rules != .windows { return true }
+  let r = stack(Texts.Cursor(rest = path))
+  while r.rest != "" bound Views.most { if not Paths.is_fit(r.read_part('/'), w.rules) { return false } }
+  return true
+}
+
+/// Returns how the index spells the file or folder [path], if the disk finds it by more than one name ([GitPlaces]). Of
+/// what is not there it returns [path].
+export positional fn known_as(w: &Worktree, path: [u8]) -> [u8] {
+  if not w.places.folds or path == "" or not w.can_have(path) or not w.has_real_folder(path) { return path }
+  let real = w.places.real_of(w.top, path) else { return path }
+  return if real == "" then path else w.places.known_as(w.top, &w.index, real)
 }
 
 /// Returns what lies at [path] of the repository, and `other` if the system does not tell: then nobody can say that the
 /// place is free.
 export positional fn kind_of(w: &Worktree, path: [u8]) -> Services.Kind {
-  return FileSystem.kind_of(w.path_of(path), stack(SystemErrors.Failure)) else .other
+  let place = w.path_of(path)
+  if place == "" { return .other }
+  if not w.can_have(path) { return .absent }
+  return FileSystem.kind_of(place, stack(SystemErrors.Failure)) else .other
 }
 
 /// Returns whether every folder on the way to [path] is one, and no link that leads somewhere else.
@@ -355,17 +419,34 @@ export positional fn bytes_of(
     return target
   }
   if not GitFiles.read(place, &w.file, 0, &w.room, &why) { return none }
-  let text: [u8] = w.file.used()
   let way = w.way_of(&r, path)
+  let text = w.with_ends(&r, path, w.file.used(), way)
+  return if w.treats.treatment_of(path).has_ident then GitTexts.without_ident(text, &w.room) else text
+}
+
+// Does what [way] says to the ends of the lines of [text], which is on its way into the repository.
+positional fn with_ends(w: &Worktree, r: &Git.Repository, path: [u8], text: [u8], way: GitTexts.Way) -> [u8] {
   if not way.is_text or Texts.end_of_part(text, '\r') == length(text) { return text }
   var has_cr = false
   if way.is_guessed {
-    let entry = w.index.find(path) else GitIndexes.Entry()
+    let entry = w.own_version(path)
     if entry.path != "" and r.store.read(entry.id, &w.blob, &w.room, stack(GitTroubles.Trouble)) != none {
       has_cr = GitTexts.has_crlf(w.blob.used())
     }
   }
   return GitTexts.to_repository(text, way, has_cr, &w.room)
+}
+
+// The entry of the file [path], and in a merge that is not settled the one of the branch that is checked out.
+positional fn own_version(w: &Worktree, path: [u8]) -> GitIndexes.Entry {
+  let all = w.index.entries.used()
+  let from = w.index.place_of(path)
+  for i in 0..4 {
+    let one = all[sat(from + i)] else { break }
+    if one.path != path { break }
+    if one.stage == 0 or one.stage == 2 { return one }
+  }
+  return GitIndexes.Entry()
 }
 
 /// Returns the mode of a file that looks like [seen], which was [before] in the index.
@@ -386,7 +467,11 @@ export positional fn compare(
   why: &GitTroubles.Trouble,
 ) -> Change {
   if entry.stage != 0 { return .unsettled }
-  if (entry.is_assumed or entry.is_skipped) and not w.looks_at_all { return .none }
+  // One that somebody wants not on the disk and that lies there is looked at like all others, as with Git.
+  let is_passed = entry.is_assumed or (entry.is_skipped and not w.looks_at_skipped)
+  if is_passed and not w.looks_at_all { return .none }
+  // This system can have no such file, so that it is not there says nothing.
+  if not w.can_have(entry.path) { return if w.looks_at_all then .deleted else .none }
   let seen = stack(Services.Seen)
   let disk = stack(SystemErrors.Failure)
   // A file that is skipped need not be there.
@@ -408,7 +493,7 @@ export positional fn compare(
   if (mode == .link) != (entry.mode == .link) { return .retyped }
   if mode != entry.mode { return .modified }
   let stat = GitIndexes.stat_of(&seen)
-  if stat == entry.stat and not w.index.is_racy(&entry) { return .none }
+  if GitIndexes.is_as_before(entry.stat, stat) and not w.index.is_racy(&entry) { return .none }
   // Another length is another text, unless Git had no time to look and wrote a zero.
   if stat.size != entry.stat.size and entry.stat.size != 0 { return .modified }
   let bytes = w.bytes_of(&r, entry.path, seen.kind == .link, &why) else { return .modified }
@@ -451,6 +536,9 @@ export positional fn filter_of(w: &Worktree, r: &Git.Repository, path: [u8]) -> 
 }
 
 // ---- Status
+
+/// How the names begin under which a checkout moves old files aside in a worktree whose repository is on another disk.
+export const aside_front = ".puck-old-"
 
 /// Puts all that differs behind [to], in the order of the paths: between the tree [head] and the index, between that
 /// and the disk, and what nobody knows. [head] is that of the last commit, or nothing without one. A file that was
@@ -511,7 +599,23 @@ export positional fn find_changes(
     if change != .none { w.room.push(&to, Item(path = own.path, disk = change)) }
   }
   w.ignores.rules.truncate(w.fixed_ignores)
-  if not w.find_unknown("", &to, &why) { return GitTroubles.refuse(&why, .too_large, "the folders are too deep", "") }
+  let is_right = w.find_unknown(&r, "", &to, &why) else {
+    return GitTroubles.refuse(&why, .too_large, "the folders are too deep", "")
+  }
+  return is_right and w.is_told(&why)
+}
+
+/// Returns whether all that was asked of [w] has an answer. It has none if the memory did not suffice or if a rule of
+/// `.gitignore` or `.gitattributes` takes too long to be held against a path. Ask it before you go by what was said of
+/// the files.
+export positional fn is_told(w: &Worktree, why: &GitTroubles.Trouble) -> bool {
+  let short = w.room.short or w.index.room.short or w.places.room.short
+  if short or any(for it in stack([w.ignores.room.short, w.treats.room.short, w.wanted.room.short]) { it }) {
+    return GitTroubles.refuse(&why, .no_memory, "", w.top)
+  }
+  for hard in stack([w.ignores.hard, w.treats.hard, w.wanted.hard]) {
+    if hard != "" { return GitTroubles.refuse(&why, .too_large, "this rule for files takes too long to follow", hard) }
+  }
   return true
 }
 
@@ -561,7 +665,8 @@ positional fn compare_tree(
       w.room.push(&to, Item(path = own.path, staged = if is_retyped then .retyped else .modified))
     }
     // The other versions of a file that is not settled.
-    while (w.index.entries.used()[at] else GitIndexes.Entry()).path == own.path and at < w.index.entries.count bound 3 {
+    while (w.index.entries.used()[at] else GitIndexes.Entry()).path == own.path
+        and at < w.index.entries.count bound greatest(u32) {
       at += 1
     }
     if not is_new { has_more = walk.next(&r.store, &trouble) }
@@ -578,6 +683,7 @@ export positional fn has_known(w: &Worktree, folder: [u8]) -> bool {
 // Puts what the index does not know in [folder] behind [to].
 positional fn find_unknown(
   w: &Worktree,
+  r: &Git.Repository,
   folder: [u8],
   to: &Lists.List(Item),
   why: &GitTroubles.Trouble,
@@ -590,19 +696,20 @@ positional fn find_unknown(
     return disk.kind == .absent or disk.kind == .no_permission or GitTroubles.refuse_disk(&why, &disk)
   }
   let before = w.ignores.rules.count
-  if any(for it in all.used() { it.kind == .file and Texts.ends_with(text = it.path, end = "/.gitignore") }) {
-    w.add_rules(w.room.joined(stack([base, "/.gitignore"])), folder, .ignores)
-  }
+  w.enter_ignores(&r, folder, any(for it in all.used() { Texts.ends_with(text = it.path, end = "/.gitignore") }))
   for one in all.used() {
     let slash = Texts.last_position(one.path, '/') else { continue }
     let name = one.path[slash + 1..]
     // Other names that a system takes for `.git` are not hidden: to add one is refused.
     if name == ".git" or (w.folds and Texts.is_same_word(a = name, b = ".git")) { continue }
+    // What a checkout that was ended in the middle has left ([GitCheckouts]) is nobody's work.
+    if Texts.starts_with(text = name, front = aside_front) { continue }
     if one.kind != .folder {
       if one.kind != .file and one.kind != .link { continue }
       let path = w.room.joined(stack([folder, name]))
       let known = w.index.entries.used()[w.index.place_of(path)] else GitIndexes.Entry()
       if known.path == path or w.ignores.is_ignored(path, false) { continue }
+      if w.places.owner_of(w.top, &w.index, path) != none { continue }
       w.room.push(&to, Item(path = path, disk = .unknown))
       continue
     }
@@ -610,18 +717,20 @@ positional fn find_unknown(
     let bare = path[0..sat(length(path) - 1)]
     let is_other = w.kind_of(w.room.joined(stack([path, ".git"]))) != .absent
     // What lies in the folder of another repository is not for this one, also where a merge could not settle that.
-    let there = w.index.entries.used()[w.index.place_of(bare)] else GitIndexes.Entry()
-    if there.path == bare and there.mode == .module { continue }
+    let place = w.places.owner_of(w.top, &w.index, bare) else greatest(u64)
+    let there = w.index.entries.used()[place] else GitIndexes.Entry()
+    if there.mode == .module { continue }
     // In an ignored folder all is ignored, also beside a file that the index knows.
     if w.ignores.is_ignored(bare, true) { continue }
-    if w.has_known(path) or (w.shows_all and not is_other) {
-      let is_right = w.find_unknown(path, &to, &why) else { return false }
+    let has_known = w.has_known(path) or w.places.has_other(w.top, &w.index, path)
+    if has_known or (w.shows_all and not is_other) {
+      let is_right = w.find_unknown(&r, path, &to, &why) else { return false }
       if not is_right { return false }
       continue
     }
-    let is_unknown = w.has_any(path)
+    let is_unknown = w.has_any(&r, path)
     // As with Git, one in the place of a file that the index knows is not named: that this is gone says it.
-    if is_unknown and (w.shows_all or there.path != bare) {
+    if is_unknown and (w.shows_all or there.path == "") {
       w.room.push(&to, Item(path = path, disk = .unknown))
     }
   }
@@ -630,22 +739,26 @@ positional fn find_unknown(
 }
 
 // Whether anything in [folder], where nothing is known, is not ignored. Another repository in it counts as one thing.
-positional fn has_any(w: &Worktree, folder: [u8]) -> bool depth GitTrees.most_levels bound greatest(u32) {
+positional fn has_any(
+  w: &Worktree,
+  r: &Git.Repository,
+  folder: [u8],
+) -> bool depth GitTrees.most_levels bound greatest(u32) {
   let all = stack(Lists.List(FileSystem.Entry))
   let base = w.room.copy(w.path_of(folder[0..sat(length(folder) - 1)]))
   if not FileSystem.list(base, &w.room, &all, stack(SystemErrors.Failure)) { return false }
   if any(for it in all.used() { Texts.ends_with(text = it.path, end = "/.git") }) { return true }
   let before = w.ignores.rules.count
-  if any(for it in all.used() { it.kind == .file and Texts.ends_with(text = it.path, end = "/.gitignore") }) {
-    w.add_rules(w.room.joined(stack([base, "/.gitignore"])), folder, .ignores)
-  }
+  w.enter_ignores(&r, folder, any(for it in all.used() { Texts.ends_with(text = it.path, end = "/.gitignore") }))
   var found = false
   for one in all.used() {
     if found { break }
     let slash = Texts.last_position(one.path, '/') else { continue }
+    if Texts.starts_with(text = one.path[slash + 1..], front = aside_front) { continue }
     let path = w.room.joined(stack([folder, one.path[slash + 1..]]))
     if w.ignores.is_ignored(path, one.kind == .folder) { continue }
-    found = if one.kind == .folder then (w.has_any(w.room.joined(stack([path, "/"]))) else true) else one.kind != .other
+    found = if one.kind == .folder then (w.has_any(&r, w.room.joined(stack([path, "/"]))) else true)
+        else one.kind != .other
   }
   w.ignores.rules.truncate(before)
   return found

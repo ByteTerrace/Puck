@@ -9,14 +9,15 @@ export struct How {
   folds: bool = false
 }
 
-// How many steps one comparison takes at most. A pattern with many `*` could else keep a program for years, and one that
-// comes with a repository is a stranger's.
-const most_steps: u32 = 1 << 20
+// How many steps one comparison takes at most. A pattern with many `*` could else keep a program for a long time, and one
+// that comes with a repository is a stranger's. A pattern of 4096 bytes and a path of as many stay below it.
+const most_steps: u32 = 1 << 24
 
 const none_yet: u64 = greatest(u64)
 
-/// Returns whether [path] is one of those that [pattern] stands for, all of it.
-export positional fn matches(pattern: [u8], path: [u8], how: How) -> bool {
+/// Returns whether [path] is one of those that [pattern] stands for, all of it. It is `none` if that takes too many
+/// steps to find out: then nobody knows, and whoever asked has to refuse what hangs on it.
+export positional fn matches(pattern: [u8], path: [u8], how: How) -> bool? {
   var p: u64 = 0
   var t: u64 = 0
   // Where to go on if what follows a `*` does not fit: behind the star, and at the place that it took last.
@@ -24,7 +25,7 @@ export positional fn matches(pattern: [u8], path: [u8], how: How) -> bool {
   var star_at: u64 = 0
   var wide: u64 = none_yet
   var wide_at: u64 = 0
-  while true bound most_steps {
+  while true bound most_steps else { return none } {
     var fits = false
     if p >= length(pattern) {
       if t >= length(path) { return true }
@@ -85,7 +86,7 @@ export positional fn matches(pattern: [u8], path: [u8], how: How) -> bool {
     }
     return false
   }
-  return false
+  return none
 }
 
 // Where the pattern goes on behind `**/` at [at], or behind a `**` at its end, or 0 if none of them stands there as a
@@ -169,7 +170,7 @@ positional fn is_of_class(name: [u8], c: u8) -> bool {
           and (Texts.is_digit(c = c) or (Texts.lowercase(c = c) >= 'a' and Texts.lowercase(c = c) <= 'f'))
 }
 
-positional fn is(pattern: [u8], path: [u8]) -> bool { return matches(pattern, path, How()) }
+positional fn is(pattern: [u8], path: [u8]) -> bool { return matches(pattern, path, How()) else false }
 
 // The cases of `t/t3070-wildmatch.sh` of Git that differ from each other.
 example {
@@ -191,9 +192,21 @@ example {
       and is("**/bar/*/*", "deep/foo/bar/baz/x")
   is("a[c-c]st", "acrt") == false and is("a[c-c]rt", "acrt") and not is("[!]-]", "]") and is("[!]-]", "a")
   is("[[:alpha:]][[:digit:]][[:upper:]]", "a1B") and not is("[[:digit:][:upper:][:space:]]", "a")
-  is("[a-c]b*", "bbb") and matches("[A-Z]", "a", How(folds = true)) and matches("FOO", "foo", How(folds = true))
+  is("[a-c]b*", "bbb") and (matches("[A-Z]", "a", How(folds = true)) else false)
+  matches("FOO", "foo", How(folds = true)) else false
   is("-*-*-*-*-*-*-12-*-*-*-m-*-*-*", "-adobe-courier-bold-o-normal--12-120-75-75-m-70-iso8859-1")
   is("**/*a*b*g*n*t", "abcd/abcdefg/abcdefghijk/abcdefghijklmnop.txt")
   not is("**/*a*b*g*n*t", "abcd/abcdefg/abcdefghijk/abcdefghijklmnop.txtz")
   is("[\\]]", "]") and is("[\\-a]", "-") and not is("[", "a") and not is("a[", "ab")
+}
+
+// One that takes too long is no answer, neither yes nor no.
+example {
+  let to = stack([u8; 40000])
+  for i in 0..length(to) { to[i] = 'a' }
+  let pattern = stack([u8; 20000])
+  for i in 0..length(pattern) { pattern[i] = 'a' }
+  pattern[0] = '*'
+  pattern[length(pattern) - 1] = 'b'
+  matches(pattern, to, How()) == none and matches("*b", to, How()) == false
 }

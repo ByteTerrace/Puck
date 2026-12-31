@@ -35,7 +35,8 @@ export positional fn way_of(own: GitRules.Treatment, settings: Settings) -> Way 
     let is_touched = settings.adds or settings.removes
     return Way(is_text = is_touched, is_guessed = is_touched, has_crlf = settings.adds)
   }
-  return Way(is_text = true, is_guessed = own.text == .auto, has_crlf = if has_ends then own.ends == .crlf else usual)
+  let is_crlf = if has_ends then own.ends == .crlf else usual and own.text != .input
+  return Way(is_text = true, is_guessed = own.text == .auto, has_crlf = is_crlf)
 }
 
 struct Counted { zeros: u32 shown: u32 odd: u32 crlf: u32 lone_cr: u32 lone_lf: u32 }
@@ -98,6 +99,27 @@ export positional fn to_repository(text: [u8], way: Way, has_cr: bool, room: &Su
   return to[0..count]
 }
 
+/// Returns [text] without what Git has filled in between `$Id:` and `$` (`ident`), in memory of [room] if it differs.
+export positional fn without_ident(text: [u8], room: &Supplies.Supply) -> [u8] {
+  let front = "$Id:"
+  let r = stack(Texts.Cursor(rest = text))
+  let to = stack(Lists.List(u8))
+  var has_any = false
+  while true bound greatest(u32) {
+    let at = Texts.find(text = r.rest, part = front) else { break }
+    let rest = r.rest[at + length(front)..]
+    let end = Texts.end_of_part(rest, '$')
+    let is_one = end < length(rest) and Texts.end_of_part(rest[0..end], '\n') == end
+    room.push_all(&to, r.rest[0..at])
+    room.push_all(&to, if is_one then "$Id$" else front)
+    r.rest = if is_one then rest[end + 1..] else rest
+    has_any = has_any or is_one
+  }
+  if not has_any { return text }
+  room.push_all(&to, r.rest)
+  return to.used()
+}
+
 /// Returns [text] from the repository as the disk is to have it, in memory of [room] if it differs.
 export positional fn to_disk(text: [u8], way: Way, room: &Supplies.Supply) -> [u8] {
   if not way.is_text or not way.has_crlf { return text }
@@ -136,6 +158,16 @@ example {
   to_disk("a\r\nb\n", usual, &room) == "a\r\nb\n"
       and to_disk("\n", usual, &room) == "\r\n"
       and to_disk("a\n", auto, &room) == "a\n"
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  without_ident("a $Id: 12 $ b $Id: $\n", &room) == "a $Id$ b $Id$\n"
+      and without_ident("$Id: 1\n$ $Id$ $Id: 2$", &room) == "$Id: 1\n$ $Id$ $Id$"
+      and without_ident("$Id: ", &room) == "$Id: "
 }
 
 // What goes to the disk with `\r\n` comes back as it was.

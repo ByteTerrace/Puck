@@ -4,6 +4,7 @@ module GitFiles
 import FileSystem
 import GitTroubles
 import Lists
+import Services
 import Startup
 import Supplies
 import SystemErrors
@@ -118,6 +119,26 @@ export positional fn replace(l: &Lock, bytes: [u8], lasts: FileSystem.Lasts, why
   }
   l.drop()
   return GitTroubles.refuse_disk(&why, &disk)
+}
+
+/// Does [replace] and keeps the lock: nobody else changes the file until [drop].
+export positional fn put(l: &Lock, bytes: [u8], lasts: FileSystem.Lasts, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  if not l.is_held { return GitTroubles.refuse(&why, .held, "this is not locked", l.path) }
+  return FileSystem.write(l.path, bytes, lasts, FileSystem.How(), &disk) or GitTroubles.refuse_disk(&why, &disk)
+}
+
+/// Returns what the disk takes for the time now, or `none` if it does not tell. It is that of the file of the lock,
+/// which is written for it.
+export positional fn time_of(l: &Lock) -> i64? {
+  let disk = stack(SystemErrors.Failure)
+  let file = stack(FileSystem.File)
+  let seen = stack(Services.Seen)
+  if not l.is_held or not FileSystem.open(&file, l.lock, .empties, &disk) { return none }
+  let is_written = FileSystem.append(&file, " ", &disk)
+  if not FileSystem.close(&file, &disk) or not is_written { return none }
+  if not FileSystem.look_at(l.lock, false, &seen, &disk) { return none }
+  return seen.written
 }
 
 /// Gives the lock back and leaves the file as it was.

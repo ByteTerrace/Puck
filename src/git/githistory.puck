@@ -57,6 +57,9 @@ export struct History {
   is_begun: bool = false
   /// Whether [next] follows only the first parent of each commit.
   first_only: bool = false
+  /// Whether what is left out may lack a part of what comes before it, such as a commit that only the other side has
+  /// whole.
+  forgives: bool = false
   witness: u32 = 0             // One that still waits and is not done, as was seen last.
 }
 
@@ -65,6 +68,7 @@ export positional fn open(h: &History, from: &Memory.Source) {
   h.room.open(&from)
   h.text = Lists.List(memory = [])
   h.first_only = false
+  h.forgives = false
   h.clear()
 }
 
@@ -220,7 +224,12 @@ positional fn follow(h: &History, store: &GitStores.Store, node: u32, adds: u32,
   let count = if h.first_only and adds == 0 then min(value.count, 1) else value.count
   for i in 0..count {
     let parent = h.parents.used()[u64(value.parents) + i] else { break }
-    if not h.learn(&store, parent, &why) { return false }
+    let own_trouble = stack(GitTroubles.Trouble)
+    if not h.learn(&store, parent, &own_trouble) {
+      if h.forgives and own_trouble.kind == .absent and adds & is_left_out != 0 { continue }
+      why = own_trouble
+      return false
+    }
     let there = h.entry(parent)
     if length(there) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
     let marks = there[0].value.marks

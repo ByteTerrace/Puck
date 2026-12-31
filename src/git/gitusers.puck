@@ -3,15 +3,16 @@
 ///     let user = GitUsers.user_of(&p.environment, &p.room)
 ///
 /// It is the way of `git` itself, so that both see the same: with the variables `GIT_CONFIG_GLOBAL`,
-/// `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM`, and with the names that `GIT_AUTHOR_NAME` and its kin give. On
-/// Windows the settings of the machine come with Git and lie in its folder, which is found by `PATH` or in the usual
-/// places. They matter there: the installer writes `core.autocrlf = true` into them, and without that each text that
-/// Git has checked out looks changed.
+/// `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM` and `GIT_CONFIG_COUNT`, and with the names that `GIT_AUTHOR_NAME` and its
+/// kin give. On Windows the settings of the machine come with Git and lie in its folder, which is found by `PATH` or in
+/// the usual places. They matter there: the installer writes `core.autocrlf = true` into them, and without that each
+/// text that Git has checked out looks changed.
 module GitUsers
 import Arenas
 import Environment
 import FileSystem
 import Git
+import Lists
 import Paths
 import Startup
 import Supplies
@@ -60,8 +61,32 @@ export positional fn user_of(e: &Environment.Environment, room: &Supplies.Supply
     name = e.variable_or_empty("GIT_COMMITTER_NAME", &room),
     mail = e.variable_or_empty("GIT_COMMITTER_EMAIL", &room),
   )
+  user.given = given_by(&e, &room)
   return user
 }
+
+// The settings that `GIT_CONFIG_COUNT` counts and `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0` and so on hold. Where that is
+// wrong, one of them has no name, which nobody takes ([GitConfigs.give]): Git goes no further then either.
+positional fn given_by(e: &Environment.Environment, room: &Supplies.Supply) -> [Git.Given] {
+  let text = e.variable_or_empty("GIT_CONFIG_COUNT", &room)
+  if text == "" { return [] }
+  let count = Texts.parse_u64(text = text) else greatest(u64)
+  if count > most_given { return room.copy(stack([Git.Given()])) }
+  let all = stack(Lists.List(Git.Given))
+  for i in 0..count {
+    let nth = room.decimal(i)
+    room.push(
+      &all,
+      Git.Given(
+        name = e.variable_or_empty(room.joined(stack(["GIT_CONFIG_KEY_", nth])), &room),
+        value = e.variable_or_empty(room.joined(stack(["GIT_CONFIG_VALUE_", nth])), &room),
+      ),
+    )
+  }
+  return all.used()
+}
+
+const most_given: u64 = 1 << 12
 
 // Whether [text] says yes, as a setting does.
 positional fn is_yes(text: [u8]) -> bool {

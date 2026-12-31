@@ -56,7 +56,30 @@ export positional fn is_git(name: [u8]) -> bool {
 }
 
 /// Returns whether a link called [name] is to be refused, because Git reads the file with that name for what to do.
-export positional fn is_no_link(name: [u8]) -> bool { return is_called(name, ".gitmodules") }
+export positional fn is_no_link(name: [u8]) -> bool { return is_modules(name) }
+
+/// Returns whether some system takes [name] for `.gitmodules`.
+export positional fn is_modules(name: [u8]) -> bool {
+  return is_called(name, ".gitmodules") or is_short_for(name, "gitmod", "gi7eba")
+}
+
+/// Returns whether some system takes [name] for `.gitattributes`.
+export positional fn is_attributes(name: [u8]) -> bool {
+  return is_called(name, ".gitattributes") or is_short_for(name, "gitatt", "gi7d29")
+}
+
+// Whether [name] is one that Windows makes for a longer one: the first six letters, `~` and a number up to 4, and
+// behind that some letters of the name with a number made of the rest ([hashed]), eight letters in all.
+positional fn is_short_for(name: [u8], front: [u8], hashed: [u8]) -> bool {
+  let own = name[0..8] else { return false }
+  if not only_ends(name[8..]) { return false }
+  let at = Texts.end_of_part(own, '~')
+  let digits = own[at + 1..] else { return false }
+  let first = digits[0] else 0
+  if first < '1' or first > '9' or not all(for c in digits { Texts.is_digit(c = c) }) { return false }
+  if at == 6 and first <= '4' and Texts.is_same_word(a = own[0..6], b = front) { return true }
+  return at <= 6 and Texts.is_same_word(a = own[0..at], b = hashed[0..at] else "")
+}
 
 positional fn is_called(name: [u8], word: [u8]) -> bool {
   if ends_there(name, word) { return true }
@@ -76,8 +99,11 @@ positional fn is_called(name: [u8], word: [u8]) -> bool {
 // behind which a stream of a file is named, or up to a `\`.
 positional fn ends_there(name: [u8], word: [u8]) -> bool {
   let front = name[0..length(word)] else { return false }
-  if not Texts.is_same_word(a = front, b = word) { return false }
-  for c in name[length(word)..] {
+  return Texts.is_same_word(a = front, b = word) and only_ends(name[length(word)..])
+}
+
+positional fn only_ends(rest: [u8]) -> bool {
+  for c in rest {
     if c == ':' or c == '\\' { return true }
     if c != ' ' and c != '.' { return false }
   }
@@ -100,4 +126,7 @@ example {
   is_path("a/b/.c", .linux) and not is_path("a//b", .linux) and not is_path("/a", .linux) and not is_path("a/", .linux)
   not is_path("a/.git/config", .linux) and not is_path("../a", .linux) and not is_path("", .linux)
   is_no_link(".gitmodules") and is_no_link(".GITMODULES") and not is_no_link(".gitignore")
+  is_modules("gitmod~1") and is_modules("GI7EBA~1. ") and is_modules("gi7eb~42") and is_modules("~1000000")
+  not is_modules("gitmod~5") and not is_modules("gi7eba~0") and not is_modules("gitmod~1x") and not is_modules("gitmod")
+  is_attributes(".gitattributes ") and is_attributes("gitatt~2") and not is_attributes("gitmod~1")
 }

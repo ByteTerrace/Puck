@@ -19,9 +19,7 @@ import Memory
 import Supplies
 import SystemErrors
 import Texts
-
-// How many repositories in a row can borrow from each other, as with Git.
-const most_borrowed: u32 = 5
+import Views
 
 /// The objects that one thread reads.
 export struct Store {
@@ -38,7 +36,7 @@ export struct Store {
   /// The files of objects that [write] made and that may not lie on the disk yet ([flush]).
   fresh: Lists.List([u8])
   /// The commits at which the history was cut (`git clone --depth`): their parents are not here. [Git.Repository] keeps
-  /// it, and whoever goes from a commit to its parents asks [parents_of].
+  /// it in the order of the names, and whoever goes from a commit to its parents asks [parents_of].
   shallow: Lists.List(GitIds.Id)
   /// Whether [read] makes sure that the bytes are those that the name stands for, also of a pack.
   checks: bool = false
@@ -64,14 +62,20 @@ export positional fn open(
   s.packs.open(naming, &from)
   s.path = s.room.zeros(most_path)
   s.room.push(&s.folders, folder)
-  if not s.borrow(folder, 0, &why) { return false }
+  if not s.borrow(folder, &why) { return false }
   return s.refresh(&why)
 }
 
 /// Returns how many parents of the commit [id], which is [commit], belong to the history here: all of them, or none if
 /// it was cut there. A parent can be here all the same, from elsewhere, and does not count then either.
 export positional fn parents_of(s: &Store, id: GitIds.Id, commit: &GitObjects.Commit) -> u32 {
-  return if any(for it in s.shallow.used() { it.number == id.number }) then 0 else commit.parents
+  return if is_cut_at(s.shallow.used(), id) then 0 else commit.parents
+}
+
+/// Returns whether [id] is one of the commits [cut], which stand in the order of their names.
+export positional fn is_cut_at(cut: [GitIds.Id], id: GitIds.Id) -> bool {
+  let place = Views.partition_point(items = cut, before = (it) { GitIds.is_before(it, id) })
+  return (cut[place] else GitIds.Id()).number == id.number and place < length(cut)
 }
 
 /// Returns the folder that new objects go to.
@@ -80,10 +84,15 @@ export positional fn own_folder(s: &Store) -> [u8] { return s.folders.used()[0] 
 /// Closes the files of [s].
 export positional fn close(s: &Store) { s.packs.close() }
 
+// How many repositories one may borrow from, and those from others.
+const most_borrowed: u32 = 64
+
 // Adds the folders that `info/alternates` names, and theirs.
-positional fn borrow(s: &Store, folder: [u8], depth: u32, why: &GitTroubles.Trouble) -> bool {
+positional fn borrow(s: &Store, folder: [u8], why: &GitTroubles.Trouble) -> bool {
   var next: u32 = 0
-  while next < s.folders.count bound 64 {
+  while next < s.folders.count bound most_borrowed else {
+    return GitTroubles.refuse(&why, .too_large, "this repository borrows its objects from too many others", folder)
+  } {
     let one = s.folders.used()[next] else { break }
     next += 1
     let path = s.room.joined(stack([one, "/info/alternates"]))
@@ -98,6 +107,9 @@ positional fn borrow(s: &Store, folder: [u8], depth: u32, why: &GitTroubles.Trou
     while r.rest != "" bound greatest(u32) {
       let line = Texts.trimmed_end(r.read_part('\n'))
       if line == "" or Texts.starts_with(text = line, front = "#") { continue }
+      if Texts.starts_with(text = line, front = "\"") {
+        return GitTroubles.refuse(&why, .not_supported, "a path in quotes is not read here", path)
+      }
       let there = if is_from_root(line) then line else s.room.joined(stack([one, "/", line]))
       if not any(for it in s.folders.used() { it == there }) { s.room.push(&s.folders, there) }
     }
@@ -140,6 +152,19 @@ export positional fn has(s: &Store, id: GitIds.Id) -> bool {
   if s.packs.find(id, &why) != none { return true }
   for folder in s.folders.used() { if FileSystem.is_file(path_of(folder, id, s.naming, s.path)) { return true } }
   return false
+}
+
+/// Returns what the object [id] is, or `none`. A pack says so in front of it, so little is read.
+export positional fn kind_of(s: &Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Kind? {
+  let own = stack(GitTroubles.Trouble)
+  let place = s.packs.find(id, &own) else GitPacks.Place(pack = greatest(u32))
+  if own.kind != .none {
+    why = own
+    return none
+  }
+  if place.pack == greatest(u32) { return s.read(id, &s.again, &s.room, &why) }
+  let head = s.packs.look(place, &why) else { return none }
+  return head.kind
 }
 
 /// Has [to] hold the object [id], with its memory from [room], and returns what it is, or `none`.

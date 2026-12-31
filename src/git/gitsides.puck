@@ -110,12 +110,12 @@ export positional fn user_of(
   if not list(&r, &refs, &all, &why) { return none }
   for one in all.used() {
     if one.name == "" and one.top == "" { continue }
-    if one.branch == branch { return one }
+    if refs.is_same(&r, one.branch, branch) { return one }
     for file in stack(["/rebase-merge/head-name", "/rebase-apply/head-name"]) {
-      if words_of(&r, r.room.joined(stack([one.git, file]))) == branch { return one }
+      if refs.is_same(&r, words_of(&r, r.room.joined(stack([one.git, file]))), branch) { return one }
     }
     let start = words_of(&r, r.room.joined(stack([one.git, "/BISECT_START"])))
-    if start != "" and r.room.joined(stack(["refs/heads/", start])) == branch { return one }
+    if start != "" and refs.is_same(&r, r.room.joined(stack(["refs/heads/", start])), branch) { return one }
   }
   return none
 }
@@ -136,6 +136,7 @@ export struct Added {
   name: [u8] = ""
   written: u32 = 0
   untreated: [[u8]] = []
+  is_whole: bool = false        // Whether its files are there. Then it stays, whatever comes.
 }
 
 /// Adds the worktree [a] with the files of its commit. [note] says who does it, for the logs.
@@ -149,6 +150,9 @@ export positional fn add(
   why: &GitTroubles.Trouble,
 ) -> bool {
   let full = if a.branch == "" then "" else r.room.joined(stack(["refs/heads/", a.branch]))
+  if a.is_new and a.branch == "HEAD" {
+    return GitTroubles.refuse(&why, .refused, "no branch can have this name", a.branch)
+  }
   let id = start_of(&a, &r, &refs, full, &why) else { return false }
   let disk = stack(SystemErrors.Failure)
   let there = stack(Lists.List(FileSystem.Entry))
@@ -172,7 +176,10 @@ export positional fn add(
     }
   }
   if fill(&a, &r, git, full, id, note, user, &from, &why) { return true }
-  let _ = remove_all(&r.room, a.top, not was_there, &disk)
+  if a.is_whole { return false }
+  // The files were taken back already. What lies there now somebody else has put there.
+  let _ = FileSystem.remove(r.room.joined(stack([a.top, "/.git"])), &disk)
+  if not was_there { let _ = FileSystem.remove_folder(a.top, &disk) }
   let _ = remove_all(&r.room, git, true, &disk)
   if has_branch {
     let _ = refs.change(&r, GitRefs.Change(name = full, before = id, goes = true), note, stack(GitTroubles.Trouble))
@@ -290,6 +297,7 @@ positional fn fill(
   }
   if has_tables and not r.begin_tables(git, r.naming, full, &from, &why) { return false }
   if not check_out(&a, id, note, user, &from, &why) { return false }
+  a.is_whole = true
   let locked = files[0]
   if a.is_locked {
     let words = r.room.joined(stack([a.reason, if a.reason == "" then "" else "\n"]))
@@ -372,7 +380,7 @@ export positional fn remove(
     if not is_ours(&r, one) {
       return GitTroubles.refuse(&why, .refused, "the `.git` in this folder leads to another repository", top)
     }
-    if force == .nothing and not is_clean(one, user, &from, &why) { return false }
+    if force == .nothing and not is_clean(&r, &refs, one, user, &from, &why) { return false }
   }
   if force == .nothing and one.branch == "" and not GitIds.is_nothing(one.head) {
     let has_name = is_kept(&r, &refs, one.head, &from, &why) else { return false }
@@ -380,7 +388,7 @@ export positional fn remove(
       return GitTroubles.refuse_id(&why, .refused, "no branch and no tag has the commit that it stands at,", one.head)
     }
   }
-  if not one.is_gone and not remove_all(&r.room, top, true, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  if not one.is_gone and not take_away(&r, top, &why) { return false }
   return remove_all(&r.room, one.git, true, &disk) or GitTroubles.refuse_disk(&why, &disk)
 }
 
@@ -424,7 +432,14 @@ positional fn is_ours(r: &Git.Repository, one: Side) -> bool {
 }
 
 // Whether all that lies in [one] is in its commit, but for what is ignored.
-positional fn is_clean(one: Side, user: Git.User, from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
+positional fn is_clean(
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  one: Side,
+  user: Git.User,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
   let own = stack(Git.Repository)
   let w = stack(GitWorktrees.Worktree)
   let commit = stack(GitObjects.Commit)
@@ -444,7 +459,20 @@ positional fn is_clean(one: Side, user: Git.User, from: &Memory.Source, why: &Gi
   let own_refs = stack(GitRefs.Refs)
   own_refs.open(&from)
   let state = GitStates.state_of(&own, &own_refs)
+  // These go with it, since only it sees them.
+  let marks = stack(Lists.List(GitRefs.Ref))
+  is_right = is_right and own_refs.list(&own, "refs/worktree/", &marks, &why)
   own_refs.close()
+  for mark in marks.used() {
+    if not is_right or GitIds.is_nothing(mark.id) { continue }
+    let has_name = is_kept(&r, &refs, mark.id, &from, &why) else {
+      is_right = false
+      break
+    }
+    if not has_name {
+      is_right = GitTroubles.refuse_id(&why, .refused, "only a reference of this worktree has the commit", mark.id)
+    }
+  }
   if is_right and state != .none and state != .searching {
     is_right = GitTroubles.refuse(&why, .refused, GitStates.words_of(state), one.top)
   }
@@ -454,6 +482,21 @@ positional fn is_clean(one: Side, user: Git.User, from: &Memory.Source, why: &Gi
     return GitTroubles.refuse(&why, .refused, "this worktree has something that is in no commit", path)
   }
   return is_right
+}
+
+// Takes the folder [top] away with all in it. It gets another name first, in one step: Windows refuses that while any
+// file in it is open, and so nobody is left with half of a worktree.
+positional fn take_away(r: &Git.Repository, top: [u8], why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let rules = Startup.rules()
+  let chance = stack([u8; 8])
+  if Startup.random(to = chance) != 0 { store(u64, chance, Startup.now()) }
+  let base = Paths.folder_by(top, rules)
+  let name = r.room.joined(stack([base, "/", GitWorktrees.aside_front, r.room.hex(chance)]))
+  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", top) }
+  let is_moved = FileSystem.move(top, name, .visible, .anything, &disk)
+  if not is_moved and rules == .windows { return GitTroubles.refuse_disk(&why, &disk) }
+  return remove_all(&r.room, if is_moved then name else top, true, &disk) or GitTroubles.refuse_disk(&why, &disk)
 }
 
 // Takes away all that lies in the folder [top], and that itself if it [goes]. It goes into no link.

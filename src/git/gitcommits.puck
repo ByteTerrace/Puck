@@ -26,17 +26,19 @@ import Texts
 /// Has the index have [path] as it is on the disk now: a file or a link, one that is gone, or all in a folder that is
 /// not ignored. [path] is as the repository calls it ([GitWorktrees.name_of]). It is refused if no commit may have such
 /// a name ([GitNames]), if nothing is there and the index does not know it either, if the rules leave it out and if it
-/// belongs to another repository.
+/// belongs to another repository. Where the disk finds a file by more than one name, the index goes on spelling it as
+/// it does ([GitWorktrees.known_as]).
 ///
 /// The index is taken for that ([GitWorktrees.hold]), and [store] writes it. If it returns `false`, the index is given
 /// back as it was, without what others calls had added.
 export positional fn add(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8], why: &GitTroubles.Trouble) -> bool {
   if not w.hold(&r, &why) { return false }
-  if (w.index.find(path) else GitIndexes.Entry()).mode == .module and w.kind_of(path) == .folder {
-    add_module(&w, &r, path)
+  let own = w.known_as(path)
+  if (w.index.find(own) else GitIndexes.Entry()).mode == .module and w.kind_of(own) == .folder {
+    add_module(&w, &r, own)
     return true
   }
-  if is_ours(&w, path, &why) and add_named(&w, &r, path, &why) { return true }
+  if is_ours(&w, own, &why) and add_named(&w, &r, own, &why) and w.is_told(&why) { return true }
   w.let_go()
   return false
 }
@@ -56,8 +58,8 @@ positional fn belongs(why: &GitTroubles.Trouble, path: [u8]) -> bool {
 
 // Whether the folder [path] is that of another repository, on the disk or in the index.
 positional fn is_other(w: &GitWorktrees.Worktree, path: [u8]) -> bool {
-  let git = w.room.joined(stack([path, "/.git"]))
-  return w.kind_of(git) != .absent or (w.index.find(path) else GitIndexes.Entry()).mode == .module
+  if (w.index.find(path) else GitIndexes.Entry()).mode == .module { return true }
+  return w.kind_of(path) == .folder and w.kind_of(w.room.joined(stack([path, "/.git"]))) != .absent
 }
 
 // Has the index have the commit that the other repository in the folder [path] stands at.
@@ -88,7 +90,9 @@ positional fn settle_folder(
 
 positional fn add_named(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8], why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
-  let first = w.index.entries.used()[w.index.place_of(path)] else GitIndexes.Entry()
+  let trouble = stack(GitTroubles.Trouble)
+  let nth = w.index.place_of(path)
+  let first = w.index.entries.used()[nth] else GitIndexes.Entry()
   let is_known = first.path == path
   let kind = FileSystem.kind_of(w.path_of(path), &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
   if kind != .absent and not w.has_real_folder(path) {
@@ -102,18 +106,34 @@ positional fn add_named(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8
     // One that is left out is not there, and that does not mean that it goes.
     for one in w.index.entries.used() {
       let is_meant = one.path == path or Texts.starts_with(text = one.path, front = under)
-      if is_meant and (one.is_skipped or one.is_assumed) { return is_left_alone(&why, one.path) }
+      if is_meant and is_passed(&w, one) { return is_left_alone(&why, one.path) }
     }
     w.index.remove(path)
     return true
   }
   if kind == .folder and is_known and first.stage != 0 and not settle_folder(&w, &r, path, &why) { return false }
+  let has_known = w.has_known(w.room.joined(stack([path, "/"])))
+  if kind == .folder and not has_known and w.is_left_out(&r, path, true) {
+    return GitTroubles.refuse(&why, .refused, "the rules in .gitignore leave this folder out", path)
+  }
   if kind == .folder { return add_changes(&w, &r, w.room.joined(stack([path, "/"])), &why) }
-  if is_known and (first.is_skipped or first.is_assumed) { return is_left_alone(&why, path) }
-  if not is_known and w.is_left_out(path) {
+  if is_known and (first.is_assumed or (first.is_skipped and not w.looks_at_skipped)) {
+    return is_left_alone(&why, path)
+  }
+  if not is_known and w.is_left_out(&r, path, false) {
     return GitTroubles.refuse(&why, .refused, "the rules in .gitignore leave this file out", path)
   }
+  // Nobody touched it. New rules for the ends of its lines are no change of the file, as with Git.
+  let files = w.index.entries.used()
+  if is_known and nth < length(files) {
+    if w.compare(&r, &files[nth], &trouble) == .none and trouble.kind == .none { return true }
+  }
   return add_file(&w, &r, path, &why)
+}
+
+// Whether nobody is to look at the file of [one], which is not there.
+positional fn is_passed(w: &GitWorktrees.Worktree, one: GitIndexes.Entry) -> bool {
+  return one.is_skipped or one.is_assumed or not w.can_have(one.path)
 }
 
 positional fn is_left_alone(why: &GitTroubles.Trouble, path: [u8]) -> bool {
@@ -160,7 +180,7 @@ positional fn add_file(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8]
 /// [store] writes it.
 export positional fn add_all(w: &GitWorktrees.Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
   if not w.hold(&r, &why) { return false }
-  if add_changes(&w, &r, "", &why) { return true }
+  if add_changes(&w, &r, "", &why) and w.is_told(&why) { return true }
   w.let_go()
   return false
 }
@@ -179,8 +199,9 @@ positional fn add_changes(
   w.shows_all = was
   if not is_right { return false }
   for one in items.used() {
+    let path = if one.disk == .unknown then w.known_as(one.path) else one.path
     // A file in the place of the folder is another one than those that lay in it.
-    if not Texts.starts_with(text = one.path, front = folder) { continue }
+    if not Texts.starts_with(text = path, front = folder) { continue }
     if Texts.ends_with(text = one.path, end = "/") {
       return GitTroubles.refuse(&why, .not_supported, "another repository lies in this folder", one.path)
     }
@@ -192,7 +213,7 @@ positional fn add_changes(
       if not settle_folder(&w, &r, one.path, &why) { return false }
     } else if one.disk == .modified and (w.index.find(one.path) else GitIndexes.Entry()).mode == .module {
       add_module(&w, &r, one.path)
-    } else if not add_file(&w, &r, one.path, &why) {
+    } else if not add_file(&w, &r, path, &why) {
       return false
     }
   }
@@ -340,7 +361,7 @@ positional fn commit_held(
   made: Made,
   why: &GitTroubles.Trouble,
 ) -> GitIds.Id? {
-  for name in stack(["pre-commit", "commit-msg"]) {
+  for name in stack(["pre-commit", "prepare-commit-msg", "commit-msg", "reference-transaction"]) {
     let hook = r.hook_of(name)
     if hook == "" or w.passes_hooks { continue }
     let _ = GitTroubles.refuse(
@@ -391,6 +412,9 @@ positional fn commit_held(
       return none
     }
     put_parent(&r, &text, head.id)
+  } else if w.index.entries.count == 0 and others.count == 0 and not made.may_be_empty {
+    let _ = GitTroubles.refuse(&why, .absent, "the first commit would have no files", "")
+    return none
   }
   for one in others.used() {
     if not r.store.has(one) {

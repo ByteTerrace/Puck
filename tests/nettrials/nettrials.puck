@@ -14,6 +14,8 @@ import Environment
 import FileSystem
 import GitHubStand
 import GitHubTrials
+import GitServerTrials
+import GitStand
 import JobTrials
 import Jobs
 import Lists
@@ -40,7 +42,10 @@ fn serve(given: ptr) {
     vault { BlobStand.vault(&t) }
     host { let _ = EntraStand.host(&t) }
     page { PageStand.page(&t) }
-    github { GitHubStand.github(&t) }
+    github {
+      GitHubStand.github(&t)
+      GitStand.repository(&t)
+    }
   }
 }
 
@@ -153,6 +158,7 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   WireTrials.all(&r)
   StorageTrials.resumed(&r)
   GitHubTrials.all(&r)
+  GitServerTrials.all(&r, &p.system)
   AzureTrials.all(&r)
   return finish(&r, &side)
 }

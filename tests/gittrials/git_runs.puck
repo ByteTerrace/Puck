@@ -1,0 +1,130 @@
+/// What the trials of the client of Git have in common: the repository they work in, a few things that a user does
+/// there, and the count of what held.
+raw module GitRuns
+import FileSystem
+import Git
+import GitCommits
+import GitIds
+import GitIndexes
+import GitRefs
+import GitSwitches
+import GitTroubles
+import GitWorktrees
+import Lists
+import Memory
+import Supplies
+import SystemErrors
+
+/// Who does all of it.
+export const who = "Ada <ada@example.org> 1700000000 -0530"
+
+/// What the trials work in, and how many of them held.
+export struct Run without == {
+  /// The folder of this round.
+  top: [u8] = ""
+  room: Supplies.Supply
+  /// The repository that the helpers below work in.
+  r: Git.Repository
+  refs: GitRefs.Refs
+  held: u32 = 0
+  failed: u32 = 0
+  said: Lists.List(u8)
+  /// What a command wrote.
+  text: [u8] = ""
+  system: ptr = null
+}
+
+/// What goes into a log.
+export positional fn note(what: [u8]) -> GitRefs.Note { return GitRefs.Note(who = who, what = what) }
+
+/// Counts [what] as held if it [is_so], and writes it down if not.
+export positional fn holds(t: &Run, what: [u8], is_so: bool) {
+  if is_so {
+    t.held = sat(t.held + 1)
+    return
+  }
+  t.failed = sat(t.failed + 1)
+  t.room.push_all(&t.said, "did not hold: ")
+  t.room.push_all(&t.said, what)
+  t.room.push_all(&t.said, "\n")
+}
+
+/// Says that something could not be tried here.
+export positional fn skips(t: &Run, what: [u8]) {
+  t.room.push_all(&t.said, "not tried: ")
+  t.room.push_all(&t.said, what)
+  t.room.push_all(&t.said, "\n")
+}
+
+/// Does [holds] of something that can say why it did not go. [why] is empty afterwards.
+export positional fn goes(t: &Run, what: [u8], is_done: bool, why: &GitTroubles.Trouble) {
+  let words = GitTroubles.said_of(&why, t.r.naming, stack([u8; GitTroubles.longest]))
+  t.holds(if is_done then what else t.room.joined(stack([what, ": ", words])), is_done)
+  why = GitTroubles.Trouble()
+}
+
+/// The same of something that has to be refused, for this [kind] of reason.
+export positional fn is_refused(t: &Run, what: [u8], is_done: bool, kind: GitTroubles.Kind, why: &GitTroubles.Trouble) {
+  t.holds(what, not is_done and why.kind == kind)
+  why = GitTroubles.Trouble()
+}
+
+/// The path of what is called [name] in the folder of this round.
+export positional fn path(t: &Run, name: [u8]) -> [u8] { return t.room.joined(stack([t.top, "/", name])) }
+
+/// Writes a file, with the folders above it.
+export positional fn put(t: &Run, name: [u8], text: [u8]) {
+  let _ = FileSystem.write(t.path(name), text, .visible, FileSystem.How(), stack(SystemErrors.Failure))
+}
+
+/// Whether anything lies at [name], also a link that leads nowhere.
+export positional fn is_there(t: &Run, name: [u8]) -> bool {
+  let kind = FileSystem.kind_of(t.path(name), stack(SystemErrors.Failure)) else { return false }
+  return kind != .absent
+}
+
+/// Commits all files of the worktree.
+export positional fn commit(t: &Run, what: [u8], from: &Memory.Source) -> GitIds.Id {
+  let w = stack(GitWorktrees.Worktree)
+  let why = stack(GitTroubles.Trouble)
+  if not w.open(&t.r, &from, &why) or not GitCommits.add_all(&w, &t.r, &why) { return GitIds.Id() }
+  return GitCommits.commit(&w, &t.r, &t.refs, what, who, who, [], false, &why) else GitIds.Id()
+}
+
+/// Returns what is in the file [name].
+export positional fn text_of(t: &Run, name: [u8]) -> [u8] {
+  return FileSystem.read(t.path(name), 1 << 16, &t.room, stack(SystemErrors.Failure)) else "nothing is there"
+}
+
+/// Takes the file or the link [name] away.
+export positional fn drop(t: &Run, name: [u8]) { let _ = FileSystem.remove(t.path(name), stack(SystemErrors.Failure)) }
+
+/// Goes to [branch].
+export positional fn goes_to(t: &Run, branch: [u8], from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  let s = stack(GitSwitches.Switch)
+  s.branch = branch
+  return w.open(&t.r, &from, &why) and s.run(&w, &t.r, &t.refs, who, &from, &why)
+}
+
+/// Has the index have [name], as `git add`.
+export positional fn stages(t: &Run, name: [u8], from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  return w.open(&t.r, &from, &why) and GitCommits.add(&w, &t.r, name, &why) and GitCommits.store(&w, &t.r, &why)
+}
+
+/// Returns what the index on the disk has of [name].
+export positional fn entry_of(t: &Run, name: [u8], from: &Memory.Source) -> GitIndexes.Entry {
+  let w = stack(GitWorktrees.Worktree)
+  if not w.open(&t.r, &from, stack(GitTroubles.Trouble)) { return GitIndexes.Entry() }
+  return w.index.find(name) else GitIndexes.Entry()
+}
+
+/// Has the index on the disk have [entry].
+export positional fn mark(t: &Run, entry: &GitIndexes.Entry, from: &Memory.Source) {
+  let w = stack(GitWorktrees.Worktree)
+  let why = stack(GitTroubles.Trouble)
+  let is_held = w.open(&t.r, &from, &why) and w.hold(&t.r, &why)
+  if is_held { w.index.put(&entry) }
+  t.goes("an entry of the index", is_held and GitCommits.store(&w, &t.r, &why), &why)
+}

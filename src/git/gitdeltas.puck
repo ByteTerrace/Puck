@@ -43,6 +43,44 @@ export positional fn sizes_of(delta: [u8]) -> Sizes? {
   return Sizes(from = from, to = to)
 }
 
+/// Returns whether [delta] makes as many bytes as it says of a text of so many. Ask it before you take the memory for
+/// them: a few bytes can say that they make 2 GiB.
+export positional fn is_whole(delta: [u8], base: u64) -> bool {
+  let r = stack(Reader(rest = delta))
+  if r.number() != base { return false }
+  let to = r.number()
+  var made: u64 = 0
+  while r.rest != "" bound Views.most {
+    let own = r.byte()
+    if own < 128 {
+      if own == 0 { return false }
+      made = made + own
+      r.rest = r.rest[own..] else { return false }
+      continue
+    }
+    let one = r.part(own)
+    if one.from + one.count > base { return false }
+    made = made + one.count
+  }
+  return made == to and not r.is_cut
+}
+
+// Which part of the base a word says to copy.
+struct Part { from: u64 in 0..=greatest(u32) = 0 count: u64 in 0..=0xFFFFFF = 0 }
+
+positional fn part(r: &Reader, own: u32) -> Part {
+  var from: u32 = 0
+  var count: u32 in 0..=0xFFFFFF = 0
+  if own & 1 != 0 { from = r.byte() }
+  if own & 2 != 0 { from = from | (r.byte() << 8) }
+  if own & 4 != 0 { from = from | (r.byte() << 16) }
+  if own & 8 != 0 { from = from | (r.byte() << 24) }
+  if own & 16 != 0 { count = r.byte() }
+  if own & 32 != 0 { count = count | (r.byte() << 8) }
+  if own & 64 != 0 { count = count | (r.byte() << 16) }
+  return Part(from = from, count = if count == 0 then 0x10000 else count)
+}
+
 /// Writes what [delta] makes of [base] to [to], which has just as many bytes as [sizes_of] says. Returns `false` if it
 /// is no delta for them. It never reads or writes past them, whoever made it.
 export positional fn apply(base: [u8], delta: [u8], to: &[u8]) -> bool {
@@ -52,20 +90,11 @@ export positional fn apply(base: [u8], delta: [u8], to: &[u8]) -> bool {
   while r.rest != "" bound Views.most {
     let own = r.byte()
     if own >= 128 {
-      var from: u64 = 0
-      var count: u64 = 0
-      if own & 1 != 0 { from = r.byte() }
-      if own & 2 != 0 { from = from | (u64(r.byte()) << 8) }
-      if own & 4 != 0 { from = from | (u64(r.byte()) << 16) }
-      if own & 8 != 0 { from = from | (u64(r.byte()) << 24) }
-      if own & 16 != 0 { count = r.byte() }
-      if own & 32 != 0 { count = count | (u64(r.byte()) << 8) }
-      if own & 64 != 0 { count = count | (u64(r.byte()) << 16) }
-      if count == 0 { count = 0x10000 }
-      let part = base[from..from + count] else { return false }
-      let room = to[at..at + count] else { return false }
-      put(&room, part)
-      at = at + count
+      let one = r.part(own)
+      let bytes = base[one.from..one.from + one.count] else { return false }
+      let room = to[at..at + one.count] else { return false }
+      put(&room, bytes)
+      at = at + one.count
     } else {
       let rest = r.rest
       let part = rest[0..own] else { return false }
@@ -286,7 +315,9 @@ const of_trial: [u8; 11] = [11, 10, 0x91, 6, 5, 3, 'a', 'b', 'c', 0x90, 2]
 example {
   let to = stack([u8; 10])
   apply("hello world", of_trial, to) and to == "worldabche"
-  sizes_of(of_trial) == Sizes(from = 11, to = 10)
+  sizes_of(of_trial) == Sizes(from = 11, to = 10) and is_whole(of_trial, 11) and not is_whole(of_trial, 12)
+  not is_whole(of_trial[0..10], 11) and not is_whole(stack([11, 200, 1, 0x90, 2]), 11)
+  not is_whole(stack([11, 2, 0x91, 10, 2]), 11) and is_whole(stack([11, 1, 0x91, 10, 1]), 11)
   not apply("hello worl", of_trial, to) and not apply("hello world", of_trial, to[0..9])
   not apply("hello world", of_trial[0..10], to) and not apply("hello world", of_trial[0..7], to)
   not apply("hello world", stack([11, 10, 0]), to)

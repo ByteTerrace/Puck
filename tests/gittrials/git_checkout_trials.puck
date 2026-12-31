@@ -1,0 +1,475 @@
+/// The ways in which a checkout could lose what the user has, each in the files of a repository of its own: a change
+/// that no commit has, a name that differs only in its letters, a link in the way, a program that was ended in the
+/// middle and one that is refused there, and what cannot be brought back then.
+raw module GitCheckoutTrials
+import FileSystem
+import Git
+import GitCheckouts
+import GitCommits
+import GitIds
+import GitIndexes
+import GitRefs
+import GitRevisions
+import GitRuns
+import GitTrees
+import GitTroubles
+import GitWorktrees
+import Lists
+import Memory
+import SystemErrors
+import Texts
+
+// A file of a commit.
+struct File { path: [u8] = "" text: [u8] = "" }
+
+/// Runs all of them, in the folder `disk` of this round.
+export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.goes("one more repository", t.r.create(t.path("disk"), shape, Git.User(), &from, &why), &why)
+  t.refs.open(&from)
+  let main = stack([
+    File(path = "both", text = "in both\n"),
+    File(path = "edit", text = "of main\n"),
+    File(path = "gone", text = "of main\n"),
+    File(path = "way/file", text = "of main\n")
+  ])
+  let other = stack([
+    File(path = "both", text = "in both\n"),
+    File(path = "edit", text = "of other\n"),
+    File(path = "gone", text = "of other\n"),
+    File(path = "new", text = "of other\n"),
+    File(path = "way/file", text = "of other\n")
+  ])
+  branch(&t, "main", main, &from)
+  branch(&t, "other", other, &from)
+  t.goes("the files of main", t.goes_to("main", &from, &why), &why)
+  t.holds("are there", is_at(&t, main, &from))
+
+  edits(&t, main, &from)
+  deletions(&t, main, &from)
+  links(&t, main, &from)
+  refusals(&t, main, &from)
+  ends(&t, main, other, &from)
+  tampering(&t, main, &from)
+  letters(&t, &from)
+  line_ends(&t, &from)
+  strays(&t, &from)
+  rules(&t, &from)
+  settling(&t, &from)
+  thin(&t, &from)
+  t.refs.close()
+  t.r.close()
+}
+
+// Has the branch [name] stand at a commit with [files], which are in the order of an index, and leaves the disk alone.
+positional fn branch(t: &GitRuns.Run, name: [u8], files: [File], from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let x = stack(GitIndexes.Index)
+  x.open(&from)
+  x.naming = t.r.naming
+  for one in files {
+    let id = t.r.store.write(.blob, one.text, &why) else GitIds.Id()
+    x.put(&stack(GitIndexes.Entry(path = x.room.copy(one.path), id = id, mode = .file)))
+  }
+  let tree = GitTrees.write(&x, &t.r.store, &t.room, &why) else GitIds.Id()
+  let digits = GitIds.digits(tree, t.r.naming, stack([u8; GitIds.most_digits]))
+  let who = GitRuns.who
+  let text = t.room.joined(stack(["tree ", digits, "\nauthor ", who, "\ncommitter ", who, "\n\n", name, "\n"]))
+  let id = t.r.store.write(.commit, text, &why) else GitIds.Id()
+  let full = t.room.joined(stack(["refs/heads/", name]))
+  t.refs.refresh()
+  let is_done = t.refs.change(&t.r, GitRefs.Change(name = full, after = id), GitRuns.note("made"), &why)
+  t.goes("a branch with files", is_done, &why)
+}
+
+positional fn file(t: &GitRuns.Run, path: [u8]) -> [u8] { return t.room.joined(stack(["disk/", path])) }
+
+// Whether the disk has [files], and neither the index nor the disk differs from the last commit.
+positional fn is_at(t: &GitRuns.Run, files: [File], from: &Memory.Source) -> bool {
+  for one in files { if t.text_of(file(&t, one.path)) != one.text { return false } }
+  return is_clean(&t, &from)
+}
+
+positional fn is_clean(t: &GitRuns.Run, from: &Memory.Source) -> bool {
+  return count_changes(&t, &from) == 0 and not t.is_there("disk/.git/index.lock") and not has_leftovers(&t)
+}
+
+// How many files differ, or one more than any repository has if nobody can say.
+positional fn count_changes(t: &GitRuns.Run, from: &Memory.Source) -> u32 {
+  let why = stack(GitTroubles.Trouble)
+  let w = stack(GitWorktrees.Worktree)
+  let items = stack(Lists.List(GitWorktrees.Item))
+  let head = t.refs.resolve(&t.r, "HEAD", &why) else GitRefs.Ref()
+  let tree = GitRevisions.peel(&t.r, head.id, .tree, &why) else GitIds.Id()
+  if not w.open(&t.r, &from, &why) or not w.status(&t.r, tree, &items, &why) { return greatest(u32) }
+  return items.count
+}
+
+// Whether a folder with old files is still there.
+positional fn has_leftovers(t: &GitRuns.Run) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  for folder in stack(["disk/.git", "disk"]) {
+    let _ = FileSystem.list(t.path(folder), &t.room, &all, stack(SystemErrors.Failure))
+  }
+  return any(for it in all.used() { Texts.find(text = it.path, part = "puck-old-") != none })
+}
+
+// Changes on the disk that nobody has added.
+positional fn edits(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.put("disk/edit", "mine\n")
+  t.is_refused("a checkout over a change that is only on the disk", t.goes_to("other", &from, &why), .refused, &why)
+  t.holds("the change is there", t.text_of("disk/edit") == "mine\n")
+  t.holds("and nothing else has moved", t.text_of("disk/gone") == "of main\n" and not t.is_there("disk/new"))
+  t.put("disk/edit", "of main\n")
+  t.put("disk/both", "mine\n")
+  t.goes("a change in a file that both have", t.goes_to("other", &from, &why), &why)
+  t.holds("goes along", t.text_of("disk/both") == "mine\n" and t.text_of("disk/edit") == "of other\n")
+  t.goes("and back", t.goes_to("main", &from, &why), &why)
+  t.holds("and is one still", t.text_of("disk/both") == "mine\n" and count_changes(&t, &from) == 1)
+  t.put("disk/both", "in both\n")
+  t.put("disk/new", "mine\n")
+  t.is_refused("a checkout over a file that nobody has added", t.goes_to("other", &from, &why), .refused, &why)
+  t.holds("the file is there", t.text_of("disk/new") == "mine\n")
+  t.drop("disk/new")
+  t.holds("all is as it was", is_at(&t, main, &from))
+}
+
+// A file that the next commit is to be without.
+positional fn deletions(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.drop("disk/gone")
+  t.goes("a file that goes", t.stages("gone", &from, &why), &why)
+  t.is_refused("a checkout that would bring it back", t.goes_to("other", &from, &why), .refused, &why)
+  t.holds("it is gone still", not t.is_there("disk/gone") and t.entry_of("gone", &from).path == "")
+  t.put("disk/gone", "of main\n")
+  t.goes("it is taken back", t.stages("gone", &from, &why), &why)
+  t.drop("disk/both")
+  t.goes("one that both have goes", t.stages("both", &from, &why), &why)
+  t.goes("and that goes along", t.goes_to("other", &from, &why), &why)
+  t.holds("it does not come", not t.is_there("disk/both") and t.entry_of("both", &from).path == "")
+  t.goes("also not back in main", t.goes_to("main", &from, &why) and not t.is_there("disk/both"), &why)
+  t.put("disk/both", "in both\n")
+  t.goes("until the user has it again", t.stages("both", &from, &why), &why)
+  t.holds("then all is as it was", is_at(&t, main, &from))
+}
+
+// A link in the place of a folder leads out of the repository.
+positional fn links(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let disk = stack(SystemErrors.Failure)
+  t.put("elsewhere/file", "not of this repository\n")
+  let _ = FileSystem.remove_all(t.path("disk/way"), &t.room, &disk)
+  if not FileSystem.make_link(t.path("disk/way"), t.path("elsewhere"), &disk) {
+    // Windows lets only some users make one.
+    t.skips("links: this user cannot make one")
+    t.put("disk/way/file", "of main\n")
+    return
+  }
+  t.is_refused("a checkout through a link", t.goes_to("other", &from, &why), .refused, &why)
+  t.is_refused("a file behind it", t.stages("way/file", &from, &why), .refused, &why)
+  t.holds("what it leads to is as it was", t.text_of("elsewhere/file") == "not of this repository\n")
+  t.holds("and so is the link", FileSystem.kind_of(t.path("disk/way"), &disk) == .link)
+  t.drop("disk/way")
+  t.put("disk/way/file", "of main\n")
+  t.holds("without it all is as it was", is_at(&t, main, &from))
+}
+
+// Somebody else is about to move `HEAD`: that shows only once the files have come.
+positional fn refusals(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let lock = if t.r.form == .files then "disk/.git/HEAD.lock" else "disk/.git/reftable/tables.list.lock"
+  t.put(lock, "")
+  t.is_refused("a checkout while HEAD is taken", t.goes_to("other", &from, &why), .held, &why)
+  t.drop(lock)
+  t.holds("the files are those of main again", is_at(&t, main, &from) and not t.is_there("disk/new"))
+}
+
+// Does all of a checkout but the end, as a program that is ended there.
+positional fn begins(
+  t: &GitRuns.Run,
+  c: &GitCheckouts.Checkout,
+  w: &GitWorktrees.Worktree,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let main = t.refs.read(&t.r, "refs/heads/main", &why) else { return false }
+  let other = t.refs.read(&t.r, "refs/heads/other", &why) else { return false }
+  let before = GitRevisions.peel(&t.r, main.id, .tree, &why) else { return false }
+  let tree = GitRevisions.peel(&t.r, other.id, .tree, &why) else { return false }
+  return w.open(&t.r, &from, &why) and c.bring(&w, &t.r, before, tree, &from, &why)
+}
+
+// A program that is ended leaves the lock, the old files aside and files of both commits. The next one goes on.
+positional fn ends(t: &GitRuns.Run, main: [File], other: [File], from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let index = t.text_of("disk/.git/index")
+  for how in 0..3 {
+    let w = stack(GitWorktrees.Worktree)
+    let c = stack(GitCheckouts.Checkout)
+    t.goes("a checkout up to its end", begins(&t, &c, &w, &from, &why), &why)
+    // It can be ended before the index is written, and then also before the last files have come.
+    if how != 0 { t.put("disk/.git/index", index) }
+    if how == 2 {
+      t.drop("disk/new")
+      t.put("disk/way/file", "of main\n")
+    }
+    t.is_refused("the index is taken still", t.goes_to("other", &from, &why), .held, &why)
+    t.drop("disk/.git/index.lock")
+    t.holds("old files lie aside", has_leftovers(&t))
+    if c.aside != "" { let _ = FileSystem.remove_all(c.aside, &t.room, stack(SystemErrors.Failure)) }
+    t.goes("the same one goes on", t.goes_to("other", &from, &why), &why)
+    t.holds("and ends like one that was not ended", is_at(&t, other, &from))
+    t.goes("and back", t.goes_to("main", &from, &why), &why)
+    t.holds("with the files of main", is_at(&t, main, &from) and not t.is_there("disk/new"))
+  }
+}
+
+// Somebody writes into a file between the checkout and its way back.
+positional fn tampering(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let w = stack(GitWorktrees.Worktree)
+  let c = stack(GitCheckouts.Checkout)
+  t.goes("a checkout that is to be taken back", begins(&t, &c, &w, &from, &why), &why)
+  t.put("disk/edit", "somebody else's\n")
+  let reason = "HEAD is taken"
+  let _ = GitTroubles.refuse(&why, .held, reason, "")
+  c.undo(&w, &t.r, &why)
+  w.let_go()
+  t.holds("names what it could not bring back", any(for it in c.stuck.used() { it == "edit" }))
+  t.holds("and says so to who asked", Texts.find(text = why.what, part = "edit could not be brought back") != none)
+  t.holds("behind the reason", why.kind == .held and Texts.find(text = why.what, part = reason) != none)
+  t.holds("what somebody wrote stays", t.text_of("disk/edit") == "somebody else's\n")
+  t.holds("all else is back", t.text_of("disk/gone") == "of main\n" and not t.is_there("disk/new"))
+  let aside = stack(Lists.List(FileSystem.Entry))
+  let disk = stack(SystemErrors.Failure)
+  let _ = c.aside != "" and FileSystem.list(c.aside, &t.room, &aside, &disk)
+  let first_one = (aside.used()[0] else FileSystem.Entry()).path
+  let text = FileSystem.read(first_one, 1 << 16, &t.room, &disk) else ""
+  t.holds("and the old file is aside", aside.count == 1 and text == "of main\n")
+  let _ = FileSystem.remove_all(c.aside, &t.room, &disk)
+  t.put("disk/edit", "of main\n")
+  why = GitTroubles.Trouble()
+  t.holds("then all is as it was", is_at(&t, main, &from))
+
+  // The user writes into an old file, by a program that had it open, before it goes.
+  let v = stack(GitWorktrees.Worktree)
+  let d = stack(GitCheckouts.Checkout)
+  t.goes("a checkout that is to stay", begins(&t, &d, &v, &from, &why), &why)
+  aside.clear()
+  let _ = FileSystem.list(d.aside, &t.room, &aside, &disk)
+  let first = (aside.used()[0] else FileSystem.Entry()).path
+  let _ = FileSystem.write(first, "written late\n", .visible, FileSystem.How(), &disk)
+  d.settle()
+  v.let_go()
+  t.holds("what came late is kept aside", (FileSystem.read(first, 1 << 16, &t.room, &disk) else "") == "written late\n")
+  if d.aside != "" { let _ = FileSystem.remove_all(d.aside, &t.room, &disk) }
+  t.goes("its branch", t.goes_to("other", &from, &why) and t.goes_to("main", &from, &why), &why)
+  t.holds("and main again", is_at(&t, main, &from))
+}
+
+// Two commits whose names differ only in their letters. Most disks of Windows and macOS have one place for both.
+positional fn letters(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let low = stack([
+    File(path = "alike/one", text = "same\n"),
+    File(path = "alike/two", text = "low\n"),
+    File(path = "both", text = "in both\n"),
+    File(path = "readme", text = "the same text\n"),
+    File(path = "\u{e9}t\u{e9}", text = "same\n")
+  ])
+  let high = stack([
+    File(path = "Alike/one", text = "same\n"),
+    File(path = "Alike/two", text = "high\n"),
+    File(path = "README", text = "the same text\n"),
+    File(path = "both", text = "in both\n"),
+    File(path = "\u{c9}t\u{e9}", text = "same\n")
+  ])
+  branch(&t, "low", low, &from)
+  branch(&t, "high", high, &from)
+  t.goes("a branch with small letters", t.goes_to("low", &from, &why), &why)
+  t.holds("has its files", is_at(&t, low, &from))
+  for turn in 0..2 {
+    t.goes("one with capitals", t.goes_to("high", &from, &why), &why)
+    t.holds("has all of them too", is_at(&t, high, &from) and has_name(&t, "README") and has_name(&t, "\u{c9}t\u{e9}"))
+    t.goes("and back", t.goes_to("low", &from, &why), &why)
+    t.holds("with all that it had", is_at(&t, low, &from) and has_name(&t, "readme") and has_name(&t, "\u{e9}t\u{e9}"))
+  }
+  t.put("disk/readme", "mine\n")
+  t.is_refused("one that the user has changed", t.goes_to("high", &from, &why), .refused, &why)
+  t.holds("stays", t.text_of("disk/readme") == "mine\n" and has_name(&t, "readme"))
+  t.put("disk/readme", "the same text\n")
+  // The index goes on spelling a file as it does, whatever the user types and the disk says.
+  t.put("disk/README", "another text\n")
+  t.goes("by its other name", t.stages("README", &from, &why), &why)
+  let is_one = t.text_of("disk/readme") == "another text\n"
+  t.holds("a file is one entry", (t.entry_of("README", &from).path == "") == is_one)
+  if not is_one { t.drop("disk/README") }
+  t.put("disk/readme", "the same text\n")
+  t.goes("by either name", t.stages("README", &from, &why) and t.stages("readme", &from, &why), &why)
+  t.goes("it can be taken back", t.goes_to("main", &from, &why), &why)
+}
+
+// Whether the folder of the files spells one of them as [name].
+positional fn has_name(t: &GitRuns.Run, name: [u8]) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(t.path("disk"), &t.room, &all, stack(SystemErrors.Failure)) { return false }
+  let whole = t.path(file(&t, name))
+  return any(for it in all.used() { it.path == whole })
+}
+
+// Text whose lines end as Windows has them.
+positional fn line_ends(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let rules = "*.txt text eol=crlf\n*.raw -text\n"
+  let one = stack([
+    File(path = ".gitattributes", text = rules),
+    File(path = "a.raw", text = "x\r\ny\n"),
+    File(path = "a.txt", text = "x\ny\n")
+  ])
+  let two = stack([
+    File(path = ".gitattributes", text = rules),
+    File(path = "a.raw", text = "x\r\nz\n"),
+    File(path = "a.txt", text = "x\nz\n")
+  ])
+  branch(&t, "ends-one", one, &from)
+  branch(&t, "ends-two", two, &from)
+  t.goes("text for Windows", t.goes_to("ends-one", &from, &why), &why)
+  t.holds("ends its lines so", t.text_of("disk/a.txt") == "x\r\ny\r\n" and t.text_of("disk/a.raw") == "x\r\ny\n")
+  t.holds("and is no change", is_clean(&t, &from))
+  t.goes("the next one", t.goes_to("ends-two", &from, &why), &why)
+  t.holds(
+    "too",
+    t.text_of("disk/a.txt") == "x\r\nz\r\n" and t.text_of("disk/a.raw") == "x\r\nz\n" and is_clean(&t, &from),
+  )
+  let was = t.entry_of("a.txt", &from)
+  t.put("disk/a.txt", "x\nz\n")
+  t.holds("other ends count as one until it is added, as with Git", count_changes(&t, &from) == 1)
+  t.goes("then", t.stages("a.txt", &from, &why), &why)
+  t.holds("they are none", t.entry_of("a.txt", &from).id.number == was.id.number and is_clean(&t, &from))
+  t.put("disk/a.txt", "x\r\nz\r\n!\r\n")
+  t.holds("another line is one", count_changes(&t, &from) == 1)
+  t.is_refused("and is not written over", t.goes_to("ends-one", &from, &why), .refused, &why)
+  t.goes("it is added", t.stages("a.txt", &from, &why), &why)
+  let id = GitIds.of(t.r.naming, .blob, "x\nz\n!\n") else GitIds.Id()
+  t.holds("as the repository ends lines", t.entry_of("a.txt", &from).id.number == id.number)
+  t.put("disk/a.txt", "x\r\nz\r\n")
+  t.goes("and taken back", t.stages("a.txt", &from, &why), &why)
+  t.holds("as it was", t.entry_of("a.txt", &from).id.number == was.id.number)
+  t.goes("back to main", t.goes_to("main", &from, &why), &why)
+  t.holds("which has no such rules", not t.is_there("disk/a.txt") and is_clean(&t, &from))
+}
+
+// An index with paths that lead out of the repository, as only a hostile program writes one.
+positional fn strays(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.put("outside", "a secret\n")
+  let right = t.text_of("disk/.git/index")
+  for path in stack(["../outside", "way/../../outside", ".git/config", "/outside", "way//file"]) {
+    let own = stack(t.entry_of("edit", &from))
+    own.path = path
+    t.mark(&own, &from)
+    let config = t.text_of("disk/.git/config")
+    t.is_refused("an index with a path that leads out", t.goes_to("other", &from, &why), .damaged, &why)
+    t.holds("nothing there has gone", t.text_of("outside") == "a secret\n" and t.text_of("disk/.git/config") == config)
+    t.put("disk/.git/index", right)
+  }
+}
+
+// Rules that stand for others.
+positional fn rules(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let config = t.text_of("disk/.git/config")
+  t.r.close()
+  t.put("disk/.git/config", t.room.joined(stack([config, "[filter \"big\"]\n\tclean = cat\n\trequired = true\n"])))
+  t.goes("with a filter", t.r.open(t.path("disk"), Git.User(), &from, &why), &why)
+  t.put("disk/.gitattributes", "[attr]big filter=big -text\n*.bin big\n")
+  t.put("disk/a.bin", "x\n")
+  t.put("disk/abig", "x\n")
+  t.is_refused("a file whose rule stands for a filter", t.stages("a.bin", &from, &why), .not_supported, &why)
+  t.goes("one that is called like the rule", t.stages("abig", &from, &why), &why)
+  t.is_refused("all of them", t.stages("", &from, &why), .refused, &why)
+  t.drop("disk/abig")
+  t.drop("disk/a.bin")
+  t.goes("without them", t.stages("abig", &from, &why), &why)
+
+  t.drop("disk/.gitattributes")
+  t.holds("all is as it was", is_clean(&t, &from))
+}
+
+// A file that a merge could not settle, and one with `$Id$` in it. What goes in has to be what Git would take.
+positional fn settling(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let config = t.text_of("disk/.git/config")
+  t.r.close()
+  t.put("disk/.git/config", t.room.joined(stack([config, "[core]\n\tautocrlf = true\n"])))
+  t.goes("with lines of Windows", t.r.open(t.path("disk"), Git.User(), &from, &why), &why)
+  let w = stack(GitWorktrees.Worktree)
+  t.goes("a merge", w.open(&t.r, &from, &why) and w.hold(&t.r, &why), &why)
+  // Ours has them in the repository too, so they stay when it is settled.
+  let texts = stack(["x\n", "x\r\ny\r\n", "x\nz\n"])
+  for i in 0..length(texts) {
+    let id = t.r.store.write(.blob, texts[i], &why) else GitIds.Id()
+    w.room.push(&w.index.entries, GitIndexes.Entry(path = "c.txt", id = id, mode = .file, stage = u32(i) + 1))
+  }
+  w.index.sort()
+  t.goes("that is not settled", GitCommits.store(&w, &t.r, &why), &why)
+  t.put("disk/c.txt", "x\r\ny\r\nz\r\n")
+  t.goes("is settled", t.stages("c.txt", &from, &why), &why)
+  let id = GitIds.of(t.r.naming, .blob, "x\r\ny\r\nz\r\n") else GitIds.Id()
+  t.holds("with the ends of lines that ours has", t.entry_of("c.txt", &from).id.number == id.number)
+  t.drop("disk/c.txt")
+  t.goes("and gone", t.stages("c.txt", &from, &why), &why)
+  t.r.close()
+  t.put("disk/.git/config", config)
+  t.goes("as before", t.r.open(t.path("disk"), Git.User(), &from, &why), &why)
+
+  t.put("disk/.gitattributes", "*.id ident\n")
+  t.put("disk/a.id", "$Id: 0123 $\n$Id: a\n$Idea$\n")
+  t.goes("a file with its own name in it", t.stages("a.id", &from, &why), &why)
+  let bare = GitIds.of(t.r.naming, .blob, "$Id$\n$Id: a\n$Idea$\n") else GitIds.Id()
+  t.holds("goes in without that", t.entry_of("a.id", &from).id.number == bare.number)
+  t.drop("disk/a.id")
+  t.goes("and gone too", t.stages("a.id", &from, &why), &why)
+  t.drop("disk/.gitattributes")
+  t.holds("all is as it was", is_clean(&t, &from))
+}
+
+// A worktree that has only some of its files (`git sparse-checkout`): the rest of them still counts.
+positional fn thin(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let files = stack([
+    File(path = ".gitignore", text = "*.log\n"),
+    File(path = "far/a", text = "far\n"),
+    File(path = "near", text = "near\n")
+  ])
+  let config = t.text_of("disk/.git/config")
+  t.r.close()
+  t.put("disk/.git/config", t.room.joined(stack([config, "[core]\n\tsparseCheckout = true\n"])))
+  t.goes("not all of the files", t.r.open(t.path("disk"), Git.User(), &from, &why), &why)
+  branch(&t, "thin", files, &from)
+  t.goes("a branch", t.goes_to("thin", &from, &why), &why)
+  for path in stack([".gitignore", "far/a"]) {
+    let own = stack(t.entry_of(path, &from))
+    own.is_skipped = true
+    t.mark(&own, &from)
+    t.drop(file(&t, path))
+  }
+  t.holds("of which some files are left out", is_clean(&t, &from))
+  t.put("disk/a.log", "x\n")
+  t.holds("knows what the rules say that are not there", is_clean(&t, &from))
+  t.is_refused("and takes nothing that they leave out", t.stages("a.log", &from, &why), .refused, &why)
+  t.drop("disk/a.log")
+  t.put("disk/far/a", "mine\n")
+  t.holds("a file that is there all the same is looked at", count_changes(&t, &from) == 1)
+  t.is_refused("and is not written over", t.goes_to("main", &from, &why), .refused, &why)
+  t.holds("it is there", t.text_of("disk/far/a") == "mine\n")
+  t.put("disk/far/a", "far\n")
+
+  // What a checkout puts aside is nobody's file, also if it could not take it away.
+  t.put("disk/.puck-old-0/a", "x\n")
+  t.holds("old files that were put aside are none", count_changes(&t, &from) == 0)
+  let _ = FileSystem.remove_all(t.path("disk/.puck-old-0"), &t.room, stack(SystemErrors.Failure))
+  t.goes("back to main", t.goes_to("main", &from, &why), &why)
+  t.holds("with all of its files", is_clean(&t, &from) and t.text_of("disk/both") == "in both\n")
+}

@@ -13,12 +13,14 @@ import Git
 import GitFiles
 import GitIds
 import GitObjects
+import GitPlaces
 import GitStacks
 import GitTables
 import GitTroubles
 import Lists
 import Memory
 import Services
+import Startup
 import Supplies
 import SystemErrors
 import Texts
@@ -44,6 +46,9 @@ export struct Refs without == {
   packed_seen: Services.Seen = Services.Seen()   // What the file looked like then.
   is_read: bool = false
   text: Lists.List(u8)
+  // What the disk calls the files in [base]: it can find that of `main` by `MAIN` too, and these are two branches.
+  places: GitPlaces.Places
+  base: [u8] = ""
 }
 
 // How many symbolic references may lead to each other in a row, as with Git.
@@ -55,6 +60,7 @@ export positional fn open(s: &Refs, from: &Memory.Source) {
   s.packed = Lists.List(memory = [])
   s.text = Lists.List(memory = [])
   s.is_read = false
+  s.base = ""
   for i in 0..2 { s.sides[i].open("", .sha1, &from) }
 }
 
@@ -107,6 +113,28 @@ positional fn is_own(name: [u8]) -> bool {
 
 positional fn path_of(r: &Git.Repository, name: [u8]) -> [u8] {
   return if is_own(name) then r.own(name) else r.shared(name)
+}
+
+// Returns how the disk spells the file or folder of [name], and nothing if none is there. Where it tells all names
+// apart, that is [name].
+positional fn spelled(s: &Refs, r: &Git.Repository, name: [u8]) -> [u8] {
+  let base = if is_own(name) then r.git else r.common
+  if s.base != base {
+    s.base = base
+    s.places.open(base, "HEAD", "head", r.config.is_on("core.ignorecase", false), &s.room.from)
+  }
+  if not s.places.folds { return name }
+  s.places.forget()
+  return s.places.real_of(base, name) else name
+}
+
+/// Returns whether the branches [a] and [b] are one, as where Git has made `HEAD` lead to `MAIN` on a disk that finds
+/// the file of `main` by that name.
+export positional fn is_same(s: &Refs, r: &Git.Repository, a: [u8], b: [u8]) -> bool {
+  if a == b { return true }
+  if r.form != .files or not Texts.is_same_word(a = a, b = b) { return false }
+  let _ = s.spelled(&r, a)
+  return s.places.folds
 }
 
 // ---- Reading
@@ -241,8 +269,9 @@ export positional fn read(s: &Refs, r: &Git.Repository, name: [u8], why: &GitTro
   }
   if is_in_tables(&r, name) { return s.read_row(&r, name, &why) }
   let own = stack(GitTroubles.Trouble)
-  if let one = s.read_file(&r, path_of(&r, name), name, &own) { return one }
-  if own.kind != .absent {
+  let one_there = s.read_file(&r, path_of(&r, name), name, &own) else Ref()
+  if one_there.name != "" and s.spelled(&r, name) == name { return one_there }
+  if own.kind != .none and own.kind != .absent {
     why = own
     return none
   }
@@ -277,7 +306,13 @@ export positional fn resolve(s: &Refs, r: &Git.Repository, name: [u8], why: &Git
   for i in 0..=most_steps {
     let own = stack(GitTroubles.Trouble)
     let one = s.read(&r, at, &own) else {
-      if own.kind == .absent and i != 0 { return Ref(name = at) }
+      if own.kind == .absent and i != 0 {
+        let real = if r.form == .files then s.spelled(&r, at) else ""
+        if real == "" or real == at { return Ref(name = at) }
+        // Git goes on to the file that the disk finds.
+        at = real
+        continue
+      }
       why = own
       return none
     }
@@ -408,8 +443,18 @@ positional fn is_said(change: Change, why: &GitTroubles.Trouble) -> bool {
   return GitTroubles.refuse(&why, .refused, "it is not said whether this reference moves or goes", change.name)
 }
 
-/// What goes into the log of a reference: who did it, as [GitObjects.person_of] reads it, and what it was.
+/// What goes into the log of a reference: who did it, as [GitObjects.person_of] reads it, and what it was. If it is not
+/// said who, the log has somebody unknown and the time of the change: Git passes over a line without these, and what
+/// only that line names would soon be cleared away.
 export struct Note { who: [u8] = "" what: [u8] = "" }
+
+positional fn who_of(s: &Refs, note: Note) -> [u8] {
+  let person = GitObjects.person_of(note.who)
+  if person.time != 0 and (person.name != "" or person.mail != "") { return note.who }
+  let mail = if person.mail == "" then "unknown" else person.mail
+  let time = s.room.decimal(Startup.unix_nanoseconds() / 1000000000)
+  return s.room.joined(stack([if person.name == "" then "unknown" else person.name, " <", mail, "> ", time, " +0000"]))
+}
 
 /// Makes one [change], and writes it to the log of the reference, and to that of `HEAD` if this leads there. If the
 /// reference does not stand where the caller took it for, the kind is [GitTroubles.Kind.changed].
@@ -490,9 +535,23 @@ positional fn has_place(s: &Refs, r: &Git.Repository, name: [u8], why: &GitTroub
     let there = s.read(&r, above, stack(GitTroubles.Trouble)) else { continue }
     if there.name == above { return in_the_way(&why, there.name) }
   }
+  if not s.is_spelled_so(&r, name, &why) { return false }
   // Folders in which no reference is any more are no reason.
   let path = path_of(&r, name)
   if FileSystem.is_folder(path) and not clear_folder(&s.room, path) { return in_the_way(&why, under) }
+  return true
+}
+
+// Whether nothing lies on the way to the file of [name] that is spelled in another way: the reference would get the name
+// of the folder that is there, or take the place of another one.
+positional fn is_spelled_so(s: &Refs, r: &Git.Repository, name: [u8], why: &GitTroubles.Trouble) -> bool {
+  for i in 5..=length(name) {
+    if i != length(name) and name[i] != '/' { continue }
+    let part = name[0..i]
+    let real = s.spelled(&r, part)
+    if not s.places.folds or real == "" { return true }
+    if real != part { return in_the_way(&why, real) }
+  }
   return true
 }
 
@@ -535,11 +594,14 @@ positional fn remove(s: &Refs, r: &Git.Repository, change: Change, why: &GitTrou
     s.refresh()
   }
   packed.drop()
-  if is_right and FileSystem.is_file(path) and not FileSystem.remove(path, &disk) {
+  // Behind the name can lie the file of another reference. That stays, and so does its log.
+  let real = s.spelled(&r, change.name)
+  let is_ours = real == "" or real == change.name
+  if is_right and is_ours and FileSystem.is_file(path) and not FileSystem.remove(path, &disk) {
     is_right = GitTroubles.refuse_disk(&why, &disk)
   }
   own.drop()
-  if is_right { let _ = FileSystem.remove(log_path(&r, change.name), &disk) }
+  if is_right and is_ours { let _ = FileSystem.remove(log_path(&r, change.name), &disk) }
   return is_right
 }
 
@@ -555,8 +617,21 @@ positional fn put_packed(room: &Supplies.Supply, to: &Lists.List(u8), one: Ref, 
   room.push(&to, '\n')
 }
 
-/// Writes all of [refs] at once, for a new repository that has none yet. The order does not matter.
+/// Writes all of [refs] at once, for a new repository that has none yet. The order does not matter. Two of one name and
+/// two of which one is in the way of the other are refused, as in [change]. What a tag leads to it finds out itself.
 export positional fn write_all(s: &Refs, r: &Git.Repository, refs: &[Ref], why: &GitTroubles.Trouble) -> bool {
+  s.room.sort(items = refs, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  for i in 0..length(refs) {
+    let name = refs[i].name
+    if not is_name(name) { return GitTroubles.refuse(&why, .refused, "no reference can have this name", name) }
+    let is_twice = i > 0 and refs[i - 1].name == name
+    let under = s.room.joined(stack([name, "/"]))
+    let place = Views.partition_point(items = refs, before = (it) { Views.is_less(a = it.name, b = under) })
+    refs[i].peeled = s.peeled(&r, name, refs[i].id)
+    if is_twice or Texts.starts_with(text = (refs[place] else Ref()).name, front = under) {
+      return in_the_way(&why, name)
+    }
+  }
   if r.form == .tables {
     let rows = stack(Lists.List(GitStacks.Row))
     for one in refs { s.push_ref(&rows, one, r.naming) }
@@ -565,7 +640,6 @@ export positional fn write_all(s: &Refs, r: &Git.Repository, refs: &[Ref], why: 
   }
   let lock = stack(GitFiles.Lock)
   let text = stack(Lists.List(u8))
-  s.room.sort(items = refs, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   s.room.push_all(&text, "# pack-refs with: peeled fully-peeled sorted \n")
   for one in refs { put_packed(&s.room, &text, one, r.naming) }
   if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
@@ -877,7 +951,7 @@ positional fn push_log(
 ) {
   let side = s.side_of(&r, name)
   if not is_logged(&r, name) and not s.has_log(&r, name) { return }
-  let who = GitObjects.person_of(note.who)
+  let who = GitObjects.person_of(s.who_of(note))
   let value = stack(Lists.List(u8))
   s.push_id(&value, before, r.naming)
   s.push_id(&value, after, r.naming)
@@ -1052,13 +1126,15 @@ positional fn log(s: &Refs, r: &Git.Repository, name: [u8], before: GitIds.Id, a
   s.room.push(&text, ' ')
   s.room.push_all(&text, GitIds.digits(after, r.naming, digits))
   s.room.push(&text, ' ')
-  s.room.push_all(&text, note.who)
+  for c in s.who_of(note) { s.room.push(&text, if c == '\n' or c == '\t' then ' ' else c) }
   s.room.push(&text, '\t')
   // One line, whatever the words are.
   for c in note.what { s.room.push(&text, if c == '\n' then ' ' else c) }
   s.room.push(&text, '\n')
   let file = stack(FileSystem.File)
   if s.room.short or not FileSystem.create_folders(GitFiles.folder_of(path), .visible, &disk) { return }
+  // Of a branch `a/b` that is gone the folder for the log of `a` can be left.
+  if FileSystem.is_folder(path) and not clear_folder(&s.room, path) { return }
   if not FileSystem.open(&file, path, .appends, &disk) { return }
   let _ = FileSystem.append(&file, text.used(), &disk)
   let _ = FileSystem.close(&file, &disk)

@@ -4,8 +4,9 @@
 ///     s.branch = "mend"
 ///     if not s.run(&w, &r, &refs, who, &source, &why) { for path in s.out.in_the_way.used() { ... } }
 ///
-/// All that can refuse it is asked before the first file changes. If somebody else moves `HEAD` meanwhile, the files
-/// are brought back.
+/// All that can refuse it is asked before the first file changes. The index stays taken until `HEAD` has moved, so no
+/// other program finds one without the other and changes it. If somebody else moves `HEAD` or the branch meanwhile, the
+/// files and the index are brought back, and what cannot be is named ([GitCheckouts.Checkout.stuck]).
 module GitSwitches
 import Git
 import GitCheckouts
@@ -42,10 +43,6 @@ export positional fn run(
   from: &Memory.Source,
   why: &GitTroubles.Trouble,
 ) -> bool {
-  let state = GitStates.state_of(&r, &refs)
-  if state != .none {
-    return GitTroubles.refuse(&why, .refused, GitStates.words_of(state), "end it or give it up with Git first")
-  }
   let to = stack(GitRefs.Ref(name = "HEAD", id = s.commit))
   if s.branch != "" {
     let full = r.room.joined(stack(["refs/heads/", s.branch]))
@@ -63,8 +60,15 @@ export positional fn run(
     s.commit = own.id
   }
   if not w.hold(&r, &why) { return false }
+  // Asked only now: a merge that another program is about to end writes what it left before it gives the index back.
+  let state = GitStates.state_of(&r, &refs)
+  if state != .none {
+    w.let_go()
+    return GitTroubles.refuse(&why, .refused, GitStates.words_of(state), "end it or give it up with Git first")
+  }
   let is_right = s.go(&w, &r, &refs, to, who, &from, &why)
   w.let_go()
+  if is_right { s.out.settle() }
   return is_right
 }
 
@@ -85,20 +89,36 @@ positional fn go(
   let tree = tree_of(&r, s.commit, &why) else { return false }
   var was_kept = s.before.target != ""
   if not was_kept { was_kept = GitSides.is_kept(&r, &refs, last.id, &from, stack(GitTroubles.Trouble)) else false }
-  if not s.out.run(&w, &r, before, tree, &from, &why) { return false }
+  if not s.out.bring(&w, &r, before, tree, &from, &why) { return false }
   let what = r.room.joined(stack([
     "checkout: moving from ",
     short(&r, s.before),
     " to ",
     if s.branch != "" then s.branch else short(&r, to)
   ]))
-  if refs.stand(&r, s.before, to, GitRefs.Note(who = who, what = what), &why) {
-    if not was_kept and last.id.number != s.commit.number { s.left = last.id }
-    return true
+  let is_right = s.is_still(&r, &refs, to, &why)
+      and refs.stand(&r, s.before, to, GitRefs.Note(who = who, what = what), &why)
+  if not is_right {
+    s.out.undo(&w, &r, &why)
+    return false
   }
-  let back = stack(GitCheckouts.Checkout)
-  let _ = back.run(&w, &r, tree, before, &from, stack(GitTroubles.Trouble))
-  return false
+  if not was_kept and last.id.number != s.commit.number { s.left = last.id }
+  return true
+}
+
+// Whether the branch still stands at the commit whose files came.
+positional fn is_still(
+  s: &Switch,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  to: GitRefs.Ref,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if to.target == "" { return true }
+  refs.refresh()
+  let now = refs.read(&r, to.target, &why) else { return false }
+  if now.id.number == s.commit.number { return true }
+  return GitTroubles.refuse(&why, .changed, "somebody has moved this branch meanwhile", to.target)
 }
 
 // What Git calls the place that `HEAD` stands at: it finds the way back by these words.

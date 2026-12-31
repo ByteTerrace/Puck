@@ -45,7 +45,7 @@ export positional fn parse(c: &Commit, text: [u8], naming: GitIds.Naming) -> boo
   c.naming = naming
   let r = stack(Texts.Cursor(rest = text))
   if not r.consume_prefix("tree ") { return false }
-  c.tree = GitIds.parse(r.read_line(), naming) else { return false }
+  c.tree = GitIds.parse(r.read_part('\n'), naming) else { return false }
   let digits = 2 * GitIds.bytes_of(naming)
   let step = length(parent_word) + digits + 1
   c.parent_lines = r.rest
@@ -57,9 +57,9 @@ export positional fn parse(c: &Commit, text: [u8], naming: GitIds.Naming) -> boo
     r.rest = r.rest[step..]
   }
   if not r.consume_prefix("author ") { return false }
-  c.author = r.read_line()
+  c.author = r.read_part('\n')
   if not r.consume_prefix("committer ") { return false }
-  c.committer = r.read_line()
+  c.committer = r.read_part('\n')
   let more = r.rest
   skip_headers(&r)
   c.more = more[0..sat(length(more) - length(r.rest))]
@@ -260,12 +260,12 @@ export struct Tag {
 export positional fn parse_tag(t: &Tag, text: [u8], naming: GitIds.Naming) -> bool {
   let r = stack(Texts.Cursor(rest = text))
   if not r.consume_prefix("object ") { return false }
-  t.target = GitIds.parse(r.read_line(), naming) else { return false }
+  t.target = GitIds.parse(r.read_part('\n'), naming) else { return false }
   if not r.consume_prefix("type ") { return false }
-  t.kind = GitIds.kind_of(r.read_line())
+  t.kind = GitIds.kind_of(r.read_part('\n'))
   if t.kind == .none or not r.consume_prefix("tag ") { return false }
-  t.name = r.read_line()
-  t.tagger = if r.consume_prefix("tagger ") then r.read_line() else ""
+  t.name = r.read_part('\n')
+  t.tagger = if r.consume_prefix("tagger ") then r.read_part('\n') else ""
   skip_headers(&r)
   t.message = r.rest[1..] else ""
   return true
@@ -273,14 +273,15 @@ export positional fn parse_tag(t: &Tag, text: [u8], naming: GitIds.Naming) -> bo
 
 // ---- The strict judge
 
-/// Returns what `git fsck --strict` would have against the object, in a few words, or nothing if it is right. If the
+/// Returns what `git fsck --strict` calls an error in the object, in a few words, or nothing if it is right. What it
+/// only warns of is right: an odd mode of a file, a tag that nobody signed with a name or whose own name is odd. If the
 /// judge is not [is_strict], what old programs wrote wrong and what harms nobody is right too: an odd line that says
-/// who made a commit, and a mode with a zero in front.
+/// who made a commit or a tag, and a mode with a zero in front. What stands in files is for [GitModules] to judge.
 export positional fn fault_of(kind: GitIds.Kind, text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
   return match kind {
     commit { commit_fault(text, naming, is_strict) }
     tree { tree_fault(text, naming, is_strict) }
-    tag { if parse_tag(stack(Tag), text, naming) then "" else "it is no tag" }
+    tag { tag_fault(text, naming, is_strict) }
     blob { "" }
     none { "it has no kind" }
   }
@@ -291,11 +292,28 @@ positional fn commit_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -
   if not c.parse(text, naming) { return "it is no commit" }
   if not is_strict { return "" }
   if any(for byte in text { byte == 0 }) { return "a commit has a zero in it" }
+  if not has_end(text) { return "the head of a commit does not end" }
   for line in stack([c.author, c.committer]) {
     let who = person_fault(line)
     if who != "" { return who }
   }
   return ""
+}
+
+// Whether the lines in front of the message end, with an empty line or with the text.
+positional fn has_end(text: [u8]) -> bool {
+  return Texts.ends_with(text = text, end = "\n") or Texts.find(text = text, part = "\n\n") != none
+}
+
+positional fn tag_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {
+  let t = stack(Tag)
+  if not t.parse_tag(text, naming) { return "it is no tag" }
+  if not is_strict { return "" }
+  let end = Texts.find(text = text, part = "\n\n") else length(text)
+  let head = text[0..end]
+  if any(for byte in head { byte == 0 }) { return "the head of a tag has a zero in it" }
+  if not has_end(text) { return "the head of a tag does not end" }
+  return if t.tagger == "" then "" else person_fault(t.tagger)
 }
 
 positional fn person_fault(line: [u8]) -> [u8] {
@@ -307,6 +325,7 @@ positional fn person_fault(line: [u8]) -> [u8] {
   let mail = r.read_until('>') else { return "a mail address does not end" }
   if any(for byte in mail { byte == '<' }) { return "a mail address has a `<` in it" }
   if not r.consume_prefix(" ") { return "a space is missing in front of a time" }
+  while r.consume_prefix(" ") bound Views.most { }
   let time = r.read_until(' ') else { return "a time zone is missing" }
   if Texts.parse_u64(text = time) == none { return "a time is no number" }
   let is_signed = Texts.starts_with(text = r.rest, front = "+") or Texts.starts_with(text = r.rest, front = "-")
@@ -329,9 +348,21 @@ export struct Judge {
   is_strict: bool = true
   /// What is wrong, once [next] has returned `false`, or nothing.
   fault: [u8] = ""
+  /// What Git reads the file of the last entry for, whatever its name looks like.
+  role: Role = .none
   last: [u8] = ""             // The name of the entry before this one.
   last_is_tree: bool = false
+  // The files that the names from one on begin with, by the number of their letters, and the longest of them. Behind the
+  // file `a` can come `a-b` and `a.c` before the folder `a`, and all of them begin with it.
+  fronts: [u64; most_name / 64 + 1] = 0
+  longest: u64 = 0
 }
+
+/// What Git reads a file for: `.gitmodules` or `.gitattributes`.
+export enum Role { none modules attributes }
+
+// No disk takes a name of more letters, and Git warns of one.
+const most_name: u32 = 4096
 
 /// Does [next] of [Entries], and returns `false` also where something is wrong.
 export positional fn next_right(j: &Judge, e: &Entries, to: &Entry) -> bool {
@@ -342,30 +373,69 @@ export positional fn next_right(j: &Judge, e: &Entries, to: &Entry) -> bool {
   }
   let name = to.name
   let first = name[0] else 0
+  j.role = .none
+  if length(name) > most_name { return j.blame("a name is longer than any disk takes") }
   if has_zero and j.is_strict { return j.blame("a mode has a zero in front") }
   if Texts.end_of_part(name, '/') != length(name) { return j.blame("a name has a `/` in it") }
   // Only these begin what some system takes for `.git`, and most names begin with none of them.
   if first == '.' or first == 'g' or first == 'G' or first >= 128 {
     if name == "." or name == ".." or GitNames.is_git(name) { return j.blame("a name that no file may have") }
-    if to.mode == .link and GitNames.is_no_link(name) { return j.blame("a link that may not be one") }
+    if GitNames.is_modules(name) {
+      if to.mode == .link { return j.blame("a link that may not be one") }
+      if to.mode != .file and to.mode != .runnable { return j.blame("the name `.gitmodules` for what is no file") }
+      j.role = .modules
+    } else if GitNames.is_attributes(name) and (to.mode == .file or to.mode == .runnable) {
+      j.role = .attributes
+    }
   }
   if GitIds.is_nothing(to.id) { return j.blame("an entry names nothing") }
   let is_tree = to.mode == .tree
   // Most neighbours differ in their first letter.
   let before = j.last[0] else 0
-  if before >= first {
-    if before > first or order(j.last, j.last_is_tree, name, is_tree) >= 0 {
-      return j.blame("the entries are not in order")
-    }
-    // A folder stands as if it had a `/` at its end, so between it and a file of its name there can be others.
-    if is_tree and Texts.starts_with(text = j.last, front = name) {
-      let is_twice = (entry_of(j.text, name, e.naming) else Entry()).mode != .tree
-      if is_twice { return j.blame("two entries have one name") }
-    }
+  if before > first { return j.blame("the entries are not in order") }
+  if before == first {
+    if order(j.last, j.last_is_tree, name, is_tree) >= 0 { return j.blame("the entries are not in order") }
+    if j.is_twice(name, is_tree) { return j.blame("two entries have one name") }
+  } else if j.longest != 0 {
+    j.keep_fronts(0)
   }
   j.last = name
   j.last_is_tree = is_tree
   return true
+}
+
+// Whether [name] is also that of an entry before the last one: a folder stands as if it had a `/` at its end, so
+// between it and a file of its name there can be others. It has [Judge.fronts] stand for [name].
+positional fn is_twice(j: &Judge, name: [u8], is_tree: bool) -> bool {
+  let both = Texts.shared_prefix_length(a = j.last, b = name)
+  j.keep_fronts(both)
+  if not j.last_is_tree and both == length(j.last) {
+    let nth = both / 64 % length(j.fronts)
+    j.fronts[nth] = j.fronts[nth] | (u64(1) << (both % 64))
+    j.longest = both
+  }
+  return is_tree and j.longest == length(name) and both == length(name)
+}
+
+// Forgets the files with names of more letters than [count].
+positional fn keep_fronts(j: &Judge, count: u64) {
+  if j.longest <= count { return }
+  var nth = j.longest / 64
+  var word = j.fronts[nth % length(j.fronts)] & (greatest(u64) >> (63 - j.longest % 64))
+  j.longest = 0
+  while true bound most_name / 64 + 2 {
+    let kept = if nth == count / 64 then word & (greatest(u64) >> (63 - count % 64))
+        else if nth > count / 64 then 0
+        else word
+    j.fronts[nth % length(j.fronts)] = kept
+    if kept != 0 {
+      j.longest = nth * 64 + 63 - lzcnt(kept)
+      return
+    }
+    if nth == 0 { return }
+    nth -= 1
+    word = j.fronts[nth % length(j.fronts)]
+  }
 }
 
 positional fn blame(j: &Judge, fault: [u8]) -> bool {
@@ -465,5 +535,36 @@ example {
   let t = stack(Tag)
   let text = "object ce013625030ba8dba906f756967f9e9ca394464a\ntype commit\ntag v1\ntagger A <b> 5 +0000\n\nOne\n"
   t.parse_tag(text, .sha1) and t.kind == .commit and t.name == "v1" and t.message == "One\n"
+  fault_of(.tag, text, .sha1, true) == "" and fault_of(.tag, text[0..80], .sha1, true) != ""
   not t.parse_tag(text[0..50], .sha1) and not t.parse_tag("object x\n", .sha1)
+}
+
+// Two entries with one name are found wherever they stand, and nothing else is taken for that.
+property(seed: u64, count: u32 in 2..=9) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all: &[Entry] = room.zeros(count)
+  for i in 0..length(all) {
+    let own = hash(seed, i)
+    let word = "aaaa-a-a.aaa0a.a"
+    let from = (own >> 8) % 12
+    // Names of all lengths, so that those of more than 64 letters are among them.
+    let long = room.joined(stack([word, word, word, word, word]))
+    let name = (if own % 3 == 0 then long[0..60 + from] else word[0..1 + from % 4]) else "a"
+    let end = word[from..min(from + 1 + (own >> 24) % 3, length(word))]
+    let whole = room.joined(stack([name, if (own >> 20) % 2 == 0 then "" else end]))
+    all[i] = Entry(
+      mode = if (own >> 32) % 2 == 0 then .tree else .file,
+      name = whole,
+      id = GitIds.Id(number = 1 << 200),
+    )
+  }
+  room.sort(items = all, less = (a, b) { order(a.name, a.mode == .tree, b.name, b.mode == .tree) < 0 })
+  let text = stack(Lists.List(u8))
+  for i in 0..length(all) { put(&room, &text, &all[i], .sha1) }
+  var is_twice = false
+  for i in 0..length(all) { for k in 0..i { is_twice = is_twice or all[i].name == all[k].name } }
+  not room.short and (fault_of(.tree, text.used(), .sha1, true) == "") == not is_twice
 }

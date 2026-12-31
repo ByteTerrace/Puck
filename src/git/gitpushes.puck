@@ -48,6 +48,8 @@ export struct Move {
   is_done: bool = false
   /// Why not, in words of this library or of the server.
   said: [u8] = ""
+  /// Whether it was asked for and nobody said what became of it: the server may have made it.
+  is_unknown: bool = false
 }
 
 /// What to send, and what came of it.
@@ -72,9 +74,12 @@ export struct Push {
 
 // So much of what a server says to the user is kept.
 const most_said: u32 = 1 << 16
+// And a report may have so many bytes: more than a line for each reference that a push can name.
+const most_report: u32 = 1 << 26
 
-/// Sends what [p] asks for. Returns `false` if anything of it was not done: if that is a single move, the kind is
-/// [GitTroubles.Kind.refused] and [Move.said] tells why, and the others can be done.
+/// Sends what [p] asks for. Returns `false` if anything of it was not done, or may not have been. If that is a single
+/// move, the kind is [GitTroubles.Kind.refused] and [Move.said] tells why, and the others can be done. A move that
+/// [Move.is_unknown] says so there too, also where the connection broke off.
 export positional fn run(
   p: &Push,
   r: &Git.Repository,
@@ -86,6 +91,10 @@ export positional fn run(
 ) -> bool {
   let s = stack(GitServers.Server)
   let can = stack(GitServers.Abilities)
+  let other = r.config.leads_elsewhere(p.url, true)
+  if other != "" {
+    return GitTroubles.refuse(&why, .not_supported, "a setting has another server in the place of this one", other)
+  }
   if not s.open_for_push(&j, p.url, &who, &from, &p.refs, &can, &why) { return false }
   if s.naming != r.naming {
     return GitTroubles.refuse(&why, .not_supported, "the two repositories name their objects in different ways", s.url)
@@ -113,7 +122,8 @@ export positional fn run(
   }
   let lost = first(for it in p.moves.used() where not it.is_done) else Move(is_done = true)
   if lost.is_done { return true }
-  return GitTroubles.refuse(&why, .refused, r.room.joined(stack([lost.name, " did not move"])), lost.said)
+  let what = if lost.is_unknown then ": nobody knows whether it moved" else " did not move"
+  return GitTroubles.refuse(&why, .refused, r.room.joined(stack([lost.name, what])), lost.said)
 }
 
 positional fn is_open(one: Move) -> bool { return not one.is_done and one.said == "" }
@@ -135,9 +145,18 @@ export positional fn judge(
     let there = first(for it in p.refs.used() where it.name == one.name) else GitRefs.Ref()
     one.before = there.id
     one.is_done = false
+    one.is_unknown = false
     one.said = ""
+    if any(for k in 0..i { all[k].name == one.name }) {
+      one.said = "this reference is named twice"
+      continue
+    }
     if one.goes != GitIds.is_nothing(one.after) {
       one.said = "it is not said whether this reference moves or goes"
+      continue
+    }
+    if one.goes and GitIds.is_nothing(there.id) {
+      one.said = "the server has nothing of this name"
       continue
     }
     one.is_done = there.id.number == one.after.number
@@ -189,6 +208,8 @@ positional fn send(
   let sender = stack(GitSends.Sender)
   sender.open(&from)
   h.clear()
+  // The server has all of its own, whatever part of it lies here.
+  h.forgives = true
   let trouble = stack(GitTroubles.Trouble)
   var has_new = false
   for one in p.moves.used() {
@@ -208,8 +229,20 @@ positional fn send(
   p.objects = sender.items.count
   p.changed = sender.changed
   p.bytes = body.count
-  if not s.ask(&j, "/git-receive-pack", GitServers.asks_receive, body.used(), &why) { return false }
-  return hear(&p, &r, &s, &j, &can, &why)
+  let is_right = s.ask(&j, "/git-receive-pack", GitServers.asks_receive, body.used(), &why)
+      and hear(&p, &r, &s, &j, &can, &why)
+  // Who may not push has changed nothing, and neither has one whose objects were refused.
+  if not is_right and why.kind != .no_rights and why.kind != .absent and why.kind != .refused {
+    let all = p.moves.used()
+    for i in 0..length(all) { if is_open(all[i]) { leave_open(&all[i]) } }
+  }
+  return is_right
+}
+
+// Says that nobody knows what became of the move [one].
+positional fn leave_open(one: &Move) {
+  one.is_unknown = true
+  one.said = "the server did not say what became of it: fetch to see"
 }
 
 // Begins at [id]. A tag with a text of its own goes along, and also the one that it can lead to.
@@ -289,8 +322,12 @@ positional fn hear(
       if band == 3 {
         return GitTroubles.refuse(&why, .server, "the server gave up", r.room.copy(Texts.trimmed(own)))
       }
-      let to = if band == 1 then &report else &p.said
-      if to.count + length(own) <= most_said { r.room.push_all(&to, own) }
+      if band == 1 {
+        if report.count + length(own) > most_report { return s.broken(&j, &why) }
+        r.room.push_all(&report, own)
+      } else if p.said.count + length(own) <= most_said {
+        r.room.push_all(&p.said, own)
+      }
     }
     j.connection.finish_response()
     let lines = stack(GitLines.Reader)
@@ -318,7 +355,10 @@ positional fn hear_report(
   let first_line = stack(Texts.Cursor(rest = lines.text()))
   if not first_line.consume_prefix("unpack ") { return GitTroubles.refuse(&why, .network, odd, s.url) }
   if first_line.rest != "ok" {
-    return GitTroubles.refuse(&why, .server, "the server did not take the objects", r.room.copy(first_line.rest))
+    let what = "the server did not take the objects"
+    let all = p.moves.used()
+    for i in 0..length(all) { if is_open(all[i]) { all[i].said = what } }
+    return GitTroubles.refuse(&why, .refused, what, r.room.copy(first_line.rest))
   }
   while true bound greatest(u32) {
     let kind = lines.next(&c)
@@ -337,7 +377,7 @@ positional fn hear_report(
     }
   }
   let all = p.moves.used()
-  for i in 0..length(all) { if is_open(all[i]) { all[i].said = "the server did not say what became of it" } }
+  for i in 0..length(all) { if is_open(all[i]) { leave_open(&all[i]) } }
   return true
 }
 

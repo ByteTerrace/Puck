@@ -3,8 +3,8 @@
 ///     let c = stack(GitClones.Clone(url = "https://github.com/a/b", top = "/home/ada/b", threads = 8))
 ///     if not GitClones.run(&c, &r, &refs, &j, &who, user, &system, &source, &why) { ... }
 ///
-/// If it fails, it takes away what it made, and leaves what was there: it only goes into a folder that is empty or not
-/// there yet.
+/// It only goes into a folder that is empty or not there yet. If it fails, it takes away what it made, and nothing that
+/// somebody else has put there meanwhile.
 module GitClones
 import Credentials
 import FileSystem
@@ -74,20 +74,40 @@ export positional fn run(
   let s = stack(GitServers.Server)
   if not s.open(&j, c.url, &who, &from, &why) { return false }
   if fill(&c, &r, &refs, &s, &j, user, &system, &from, &why) { return true }
+  // Windows takes no file away that somebody has open.
+  refs.close()
   r.close()
-  clear(&room, c.top, was_there)
+  clear(&room, c.top, c.is_bare, was_there)
   return false
 }
 
-// Takes away what is in the folder [top], which was empty before, and that itself if it was not there.
-positional fn clear(room: &Supplies.Supply, top: [u8], was_there: bool) {
+// What a new repository has in its folder.
+const own_names: [[u8]] = [
+  "HEAD",
+  "config",
+  "info",
+  "logs",
+  "objects",
+  "packed-refs",
+  "refs",
+  "reftable",
+  "shallow",
+  "index",
+]
+
+// Takes the repository in the folder [top] away, and that itself if it was not there. The files of a commit were taken
+// back already.
+positional fn clear(room: &Supplies.Supply, top: [u8], is_bare: bool, was_there: bool) {
   let disk = stack(SystemErrors.Failure)
-  let all = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all(top, &room, &all, &disk) { return }
-  for i in 0..all.count {
-    let one = all.used()[all.count - 1 - i] else { break }
-    let _ = if one.kind == .folder then FileSystem.remove_folder(one.path, &disk)
-        else FileSystem.remove(one.path, &disk)
+  if is_bare {
+    for name in own_names {
+      let path = room.joined(stack([top, "/", name]))
+      if not FileSystem.remove(path, &disk) and disk.kind == .is_folder {
+        let _ = FileSystem.remove_all(path, &room, &disk)
+      }
+    }
+  } else {
+    let _ = FileSystem.remove_all(room.joined(stack([top, "/.git"])), &room, &disk)
   }
   if not was_there { let _ = FileSystem.remove_folder(top, &disk) }
 }
@@ -117,14 +137,16 @@ positional fn fill(
   let named = head.target[length(front)..] else ""
   let branch = if c.branch != "" then c.branch else if is_named then named else "main"
   let full = s.room.joined(stack([front, branch]))
-  if not GitRefs.is_name(full) { return GitTroubles.refuse(&why, .refused, "no branch can have this name", branch) }
+  if not GitRefs.is_name(full) or branch == "HEAD" {
+    return GitTroubles.refuse(&why, .refused, "no branch can have this name", branch)
+  }
   let shape = Git.Shape(is_bare = c.is_bare, naming = s.naming, form = c.form, branch = branch)
   if not Git.create(&r, c.top, shape, user, &from, &why) { return false }
   refs.open(&from)
   let mapped = if c.is_bare then "refs/heads/" else "refs/remotes/origin/"
   let what = if c.is_single then branch else "*"
   let spec = r.room.joined(stack(["+", front, what, ":", mapped, what]))
-  if not write_settings(&c, &r, s.url, spec, branch, &why) { return false }
+  if not add_origin(&r, s.url, spec, if c.is_bare then "" else branch, &why) { return false }
   let f = &c.fetch
   f.url = s.url
   f.depth = c.depth
@@ -134,7 +156,13 @@ positional fn fill(
   f.note = GitRefs.Note(who = c.who, what = r.room.joined(stack(["clone: from ", s.url])))
   let own_spec = GitFetches.spec_of(spec) else GitFetches.Spec()
   f.specs = r.room.copy(stack([own_spec]))
-  if not GitFetches.go(&f, &r, &refs, &s, &j, &system, &from, &why) { return false }
+  // The server can stand at a commit that no branch of it has.
+  if not GitIds.is_nothing(head.id) and not is_named and c.branch == "" { f.others = r.room.copy(stack([head.id])) }
+  if not GitFetches.go(&f, &r, &refs, &s, &j, &system, &from, &why) {
+    // A reference that cannot be here is no reason to have none of the others. The caller sees it in [Clone.fetch].
+    if why.kind != .refused or f.refused.count == 0 { return false }
+    why = GitTroubles.Trouble()
+  }
   if c.is_bare { return true }
   let start = refs.read(&r, r.room.joined(stack([mapped, branch])), stack(GitTroubles.Trouble)) else GitRefs.Ref()
   // A server can stand at no branch, or say that its first one is one that it does not have. Then the copy stands at the
@@ -175,9 +203,9 @@ positional fn check_out(
   return true
 }
 
-// Says in the settings where the copy came from.
-positional fn write_settings(
-  c: &Clone,
+/// Says in the settings of [r] that `origin` is the server at [url], whose references are called here as [spec] says,
+/// and that [branch] follows its branch there, if that is not nothing.
+export positional fn add_origin(
   r: &Git.Repository,
   url: [u8],
   spec: [u8],
@@ -191,13 +219,18 @@ positional fn write_settings(
     lock.drop()
     return false
   }
+  if text.count != 0 and not Texts.ends_with(text = text.used(), end = "\n") { r.room.push(&text, '\n') }
   GitConfigs.put_section(&r.room, &text, "remote", "origin")
   GitConfigs.put(&r.room, &text, "url", url)
   GitConfigs.put(&r.room, &text, "fetch", spec)
-  if not c.is_bare {
+  if branch != "" {
     GitConfigs.put_section(&r.room, &text, "branch", branch)
     GitConfigs.put(&r.room, &text, "remote", "origin")
     GitConfigs.put(&r.room, &text, "merge", r.room.joined(stack([front, branch])))
+  }
+  if r.room.short {
+    lock.drop()
+    return GitTroubles.refuse(&why, .no_memory, "", "")
   }
   return lock.replace(text.used(), .visible, &why) and r.read_settings(&why)
 }

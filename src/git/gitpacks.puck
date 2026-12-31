@@ -45,8 +45,9 @@ const window_step: u64 = window_bytes / 2
 const windows: u32 = 32
 const ring_bytes: u64 = 64 << 20
 const ring_slots: u32 = 1 << 14
-// How long a row of changes to changes can be. Git makes no longer ones than 4095.
-const most_chain: u32 = 1 << 14
+/// How many changes may have to be made one after the other for one object, and that itself. Git makes no more of them
+/// in a row than 4095.
+export const most_chain: u32 = 1 << 14
 
 // The names of one part of an index, and behind them the places of their objects.
 export struct Bucket { names: [u8] = "" places: [u8] = "" is_read: bool = false }
