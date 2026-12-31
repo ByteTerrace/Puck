@@ -307,14 +307,7 @@ export positional fn reserve_pages(boot: ptr, bytes: u64) -> ptr {
   let data_pages = (bytes + page_bytes - 1) / page_bytes
   let total_pages = data_pages + step_pages
   let base_out = stack([0u64])
-  let status = do_4(
-    boot,
-    allocate_pages_at,
-    ptr(any_pages),
-    ptr(loader_data),
-    ptr(total_pages),
-    address(base_out),
-  )
+  let status = do_4(boot, allocate_pages_at, ptr(any_pages), ptr(loader_data), ptr(total_pages), address(base_out))
   if status != 0 or base_out[0] == 0 { return null }
   // Advance strictly past `base` to the next 64 KiB boundary so at least 4 KiB precedes `aligned` for the header.
   let aligned = after_header(base_out[0]) else 0

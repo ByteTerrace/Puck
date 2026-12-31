@@ -2840,7 +2840,9 @@ export fn close_socket(s: u64) {
         let until = timer().plus(Durations.milliseconds(50))
         // The other threads go on meanwhile, and their turn has the firmware look for the answer ([tend_sockets]):
         // a world that plays does not stand still for a connection that is closed beside it.
-        while atomic_add(u32, address(c.closed), 0) == 0 and timer().is_before(until) unbounded { sleep_ms(milliseconds = 1) }
+        while atomic_add(u32, address(c.closed), 0) == 0 and timer().is_before(until) unbounded {
+          sleep_ms(milliseconds = 1)
+        }
       }
     }
     // `Configure` with no data takes every token back and resets the instance (UEFI §28.1.3).
