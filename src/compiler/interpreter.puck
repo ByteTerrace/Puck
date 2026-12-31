@@ -674,6 +674,7 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         continue
       }
       loop {
+        if one.to >= length(words) { break }
         if not copies(words, pairs, one.number, one.many) { break }
         words[one.to] = 0 else { break }
         here = one.c
@@ -903,11 +904,45 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
 // Copies the words of [many] pairs from [first] on, one after the other.
 positional fn copies(words: &[u64], pairs: [Runcode.Pair], first: u64, many: u32) -> bool {
   let some = pairs[first..][0..many] else { return false }
+  // A later pair can read a saved word made by an earlier one. Check the slots first, then copy in order.
+  if many > 1 {
+    for one in some { if one.from >= length(words) or one.to >= length(words) { return false } }
+  }
   for one in some {
     let word = words[one.from] else { return false }
     words[one.to] = word else { return false }
   }
   return true
+}
+
+example {
+  let words = stack([3u64, 5])
+  let pairs = stack([Runcode.Pair(from = 0, to = 1), Runcode.Pair(from = 2, to = 0)])
+  not copies(&words, pairs, 0, 2) and words[1] == 5
+  pairs[1] = Runcode.Pair(from = 1, to = 2)
+  not copies(&words, pairs, 0, 2) and words[1] == 5
+  copies(&words, pairs, 0, 1) and words[1] == 3
+}
+
+// Copies arguments or results between disjoint frames. Nothing in the destination changes on failure.
+positional fn gathers(to: &[u64], from: [u64], some: [Runcode.Pair]) -> bool {
+  if length(some) > length(to) { return false }
+  if length(some) > 1 {
+    for one in some { if one.from >= length(from) { return false } }
+  }
+  for k in 0..length(some) {
+    let word = from[some[k].from] else { return false }
+    to[k] = word
+  }
+  return true
+}
+
+example {
+  let words = stack([3u64, 5])
+  let pairs = stack([Runcode.Pair(from = 1), Runcode.Pair(from = 2)])
+  not gathers(&words, [7, 9], pairs) and words[0] == 3
+  not gathers(&words[0..1], [7, 9, 11], pairs) and words[0] == 3
+  gathers(&words, [7, 9, 11], pairs) and words[0] == 9 and words[1] == 11
 }
 
 // The current call stands in front of the entry [here], which is not paid for, with [left] steps left.
@@ -998,21 +1033,22 @@ positional fn goes_in(r: &Run, one: &Runcode.Code, here: u32) -> bool {
     return false
   }
   let from = &r.words.memory[r.now.low..low] else { return false }
-  let to = &r.words.memory[low..] else { return false }
+  let to = &r.words.memory[low..end] else { return false }
+  if one.many != size.made.takes or one.many > size.made.pool_at { return false }
   let some = caller.made.pairs[(one.number & greatest(u32))..][0..one.many] else { return false }
-  for k in 0..length(some) {
-    let word = from[some[k].from] else { return false }
-    to[k] = word else { return false }
-  }
   let pool = size.made.pool
   let behind = &to[size.made.pool_at..] else { return false }
-  for k in 0..length(pool) { behind[k] = pool[k] else { return false } }
+  if length(pool) > length(behind) { return false }
   let last = &r.frames.memory[depth - 1] else { return false }
   let place = caller.made.steps[here] else { return false }
+  if not gathers(to, from, some) { return false }
+  Views.copy_items(to = behind, from = pool)
+  // There is room for the frame by the depth check above.
+  let new = Frame(function = one.c, low = low, buffers = r.top)
+  if not r.frames.push(new) { return false }
   r.now.at = place.own
   last = r.now
-  r.now = Frame(function = one.c, low = low, buffers = r.top)
-  if not r.frames.push(r.now) { return false }
+  r.now = new
   r.end = end
   r.top = top
   return true
@@ -1031,13 +1067,9 @@ positional fn goes_out(r: &Run, one: &Runcode.Code) -> u32? {
   if call.how != .call or call.number >> 32 != one.many { return none }
   let callee = &r.sizes[own.function] else { return none }
   let some = callee.made.pairs[one.number..][0..one.many] else { return none }
-  let from = &r.words.memory[own.low..] else { return none }
-  let to = &r.words.memory[u64(last.low) + call.to..] else { return none }
-  // They lie before those of this call.
-  for k in 0..length(some) {
-    let word = from[some[k].from] else { return none }
-    to[k] = word else { return none }
-  }
+  let from = &r.words.memory[own.low..r.end] else { return none }
+  let to = &r.words.memory[u64(last.low) + call.to..own.low] else { return none }
+  if not gathers(to, from, some) { return none }
   r.end = own.low
   r.top = own.buffers
   r.now = last
