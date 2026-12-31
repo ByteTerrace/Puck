@@ -27,7 +27,7 @@ The [large tree](many.puck) reserves 16,384 parts and 1 MiB of text and draws 60
 the page writer, native painter and canvas with that tree, run
 
 ```
-<path of interfaces> tests/pagevisits/many.puck --puckc <path of puckc> --out out/many --letters worlds/court/JetBrainsMono-Regular.ttf
+<path of interfaces> tests/pagevisits/many.puck --puckc <path of puckc> --out out/many --letters worlds/gloves/JetBrainsMono-Regular.ttf
 node tests/pagevisits/visits.mjs <path of puckc> out/many <path of Chrome> --picture many
 ```
 

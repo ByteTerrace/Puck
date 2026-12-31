@@ -23,8 +23,8 @@ Copyright © 1991-2026 Unicode, Inc. Unicode License V3; its notice stands with 
 
 By the JetBrains Mono Project Authors: <https://github.com/JetBrains/JetBrainsMono>.
 
-[JetBrainsMono-Regular.ttf](worlds/court/JetBrainsMono-Regular.ttf) is the font as they publish it, unchanged. The
-reader of fonts is tried against it, and the world `court` shows letters of it.
+[JetBrainsMono-Regular.ttf](worlds/gloves/JetBrainsMono-Regular.ttf) is the font as they publish it, unchanged. The
+[letters](worlds/gloves/letters.puck) of the world `gloves` are baked from it, and `tests/pagevisits` draws with it.
 
 Copyright 2020 The JetBrains Mono Project Authors. SIL Open Font License, Version 1.1; it stands with the file in
-[JetBrainsMono-LICENSE.txt](worlds/court/JetBrainsMono-LICENSE.txt) and stays with it.
+[JetBrainsMono-LICENSE.txt](worlds/gloves/JetBrainsMono-LICENSE.txt) and stays with it.

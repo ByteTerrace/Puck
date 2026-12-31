@@ -5,7 +5,7 @@ canvas program, a world and a picture.
 
 ```
 puckc link tools/interfaces/interfaces.puck --platform linux --out-file out/interfaces
-out/interfaces examples/guide/interface/shelf.puck --out out/shelf --letters worlds/court/JetBrainsMono-Regular.ttf
+out/interfaces examples/guide/interface/shelf.puck --out out/shelf --letters worlds/gloves/JetBrainsMono-Regular.ttf
 out/interfaces examples/guide/interface/amount.puck --out out/amount --tag puck-amount
 ```
 
