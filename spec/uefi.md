@@ -65,8 +65,10 @@ direction flag, and says nothing of `CR4.OSXSAVE` or `XCR0`. All code of Puck fo
 ([ABI §1](abi.md#1-the-puck-abi)). So the function that the firmware enters, which has no AVX itself
 ([`Thunks.make_start_returning`](../src/compiler/thunks.puck)), does what a system does before any other code runs:
 
-1. `CPUID` leaf 1 has to report XSAVE and AVX in `ecx`, bits 26 and 28 (Intel SDM Vol. 2, CPUID). Without both it
-   returns `EFI_UNSUPPORTED`, and no other code has run.
+1. `CPUID` has to report all of ISA 1 ([ABI §1](abi.md#1-the-puck-abi)): basic leaves up to 13, leaf 1 `ecx` (SSE3,
+   PCLMULQDQ, SSSE3, FMA, CMPXCHG16B, SSE4.1, SSE4.2, MOVBE, POPCNT, AES, XSAVE, AVX, F16C), leaf 7 subleaf 0 `ebx`
+   (BMI1, AVX2, BMI2, ADX), extended leaf `0x80000001` `ecx` (LAHF/SAHF, LZCNT), and leaf 13 subleaf 0 `eax` (x87,
+   SSE, AVX states). Without all of them it returns `EFI_UNSUPPORTED`, and no other code has run.
 2. It sets `CR4.OSXSAVE`, bit 18 (Intel SDM Vol. 3 §2.5), without which `XSETBV` is undefined.
 3. It sets in `XCR0` the states x87, SSE and AVX, bits 0 to 2, and the three of AVX-512, bits 5 to 7, each where
    `CPUID` leaf 13 reports it (Intel SDM Vol. 1 §13.3).
