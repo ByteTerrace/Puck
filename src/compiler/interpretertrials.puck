@@ -611,4 +611,219 @@ example {
   let minus = one_step(&room, Tried("sub", .two), fixed, fixed, 1)
   gives(plus, [high, 1, 0], high) and gives(minus, [low, 1, 0], low)
   refuses(plus, [high + 1, high, 0], 0)
+  // The missing fixed64 bit pattern in the second operand saturates like Evaluator.one.
+  gives(plus, [0, high + 1, 0], low)
+  gives(minus, [0, high + 1, 0], high)
+}
+
+// A bool byte other than 0 or 1 in memory still masks to its low bit on plain, indexed and fused loads.
+const bool_from_memory: [u8] = """
+module m
+
+fn @main(%m: ptr 256, %i: u64, %n: u64) -> (bool, bool, bool, u32) effect sim {
+  %two = const u8 2
+  %three = const u8 3
+  %fe = const u8 254
+  %ff = const u8 255
+  store %two, %m + 0
+  store %three, %m + 1
+  store %fe, %m + 2
+  store %ff, %m + 3
+  %k = prove %i, 0, 3 at most %n less 1
+  %p = index %m, %k, 1
+  %a = load bool, %p + 0
+  %b = load bool, %m + 2
+  %c = not %a
+  %one = const u32 1
+  %zero = const u32 0
+  %d = if %a -> (u32) {
+    yield %one
+  } else {
+    yield %zero
+  }
+  return %a, %b, %c, %d
+}
+"""
+
+example {
+  let to = stack(Ended)
+  for i in 0..4u128 { both(bool_from_memory, [base, i, 4], 100, &to) and to.stop == .done }
+  both(bool_from_memory, [base, 0, 4], 100, &to) and to.gives[0] == 0 and to.gives[1] == 0 and to.gives[3] == 0
+  both(bool_from_memory, [base, 1, 4], 100, &to) and to.gives[0] == 1 and to.gives[3] == 1
+  both(bool_from_memory, [base, 2, 4], 100, &to) and to.gives[0] == 0 and to.gives[2] == 1
+  both(bool_from_memory, [base, 3, 4], 100, &to) and to.gives[0] == 1 and to.gives[2] == 0
+}
+
+// Signed division by -1 succeeds away from MIN, fails at MIN for every width, and negative shifts always refuse.
+const narrow_signed_limits: [u8] = """
+# unproved
+module m
+
+fn @main(%a: i8, %b: i8) -> (i8, i8, i8) effect pure {
+  %q = div %a, %b
+  %r = rem %a, %b
+  %n = neg %a
+  return %q, %r, %n
+}
+"""
+
+const negative_shift: [u8] = """
+# unproved
+module m
+
+fn @main(%a: i32, %b: i32) -> (i32, i32) effect pure {
+  %u = shl.wrap %a, %b
+  %d = shr %a, %b
+  return %u, %d
+}
+"""
+
+const fixed32_bits: [u8] = """
+module m
+
+fn @main(%x: fixed32) -> (i32) effect pure {
+  %y = raw i32, %x
+  return %y
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(narrow_signed_limits, [10, 0xFF], 100, &to) and to.stop == .done and to.gives[0] == 0xF6
+  refuses(narrow_signed_limits, [0x80, 0xFF], 0)
+  refuses(narrow_signed_limits, [0x80, 2], 2)
+  refuses(negative_shift, [1, 0xFFFFFFFF], 0)
+  refuses(negative_shift, [1, 32], 0)
+  both(negative_shift, [0x80000000, 31], 100, &to) and to.stop == .done
+  refuses(fixed32_bits, [0x80000000], 0)
+  both(fixed32_bits, [0x80000001], 100, &to) and to.stop == .done and to.gives[0] == 0x80000001
+}
+
+// 128-bit values across two slots: arithmetic, clamp, load, store, widen, wrap and prove.
+const wide_slots: [u8] = """
+module m
+
+fn @main(%m: ptr 256, %a: u128, %b: u128, %c: i64) -> (u128, i128, u32) effect sim {
+  store %a, %m + 0
+  %loaded = load u128, %m + 0
+  %sum = add.wrap %loaded, %b
+  %clamped = clamp %sum, %a, %b
+  %wide = convert i128, %c
+  %neg = sub.wrap %wide, %wide
+  %cut = wrap u32, %clamped
+  return %clamped, %neg, %cut
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let big: u128 = (u128(0x123456789ABCDEF0) << 64) | 0xFEDCBA9876543210
+  let hi: u128 = (u128(0x7FFFFFFFFFFFFFFF) << 64) | greatest(u64)
+  both(wide_slots, [base, big, hi, 1 << 63], 100, &to) and to.stop == .done and to.plain == 1
+  both(wide_slots, [base, hi, big, 0], 100, &to) and to.stop == .done
+}
+
+// A zero-word callee, a call through a pointer returning to its caller, a duplicate overwritten source in a turn,
+// and exact step counts at every budget across constants, stays and cycle calls.
+const calls_and_empty: [u8] = """
+module m
+
+fn @main(%x: u64) -> (u64) effect node {
+  call @empty()
+  %f = address @bump
+  %a = callptr puck %f(%x) -> (u64)
+  %b = call @cycled(%a) -> (u64)
+  %s = wrap i64, %b
+  %c = abs %s
+  %u = wrap u64, %c
+  return %u
+}
+
+fn @empty() -> () effect pure {
+  return
+}
+
+fn @bump(%x: u64) -> (u64) effect pure {
+  %one = const u64 1
+  %y = add.wrap %x, %one
+  return %y
+}
+
+fn @cycled(%x: u64) -> (u64) effect pure depth 4 calls 8 {
+  %y = call @bump(%x) -> (u64)
+  return %y
+}
+"""
+
+const duplicate_turn: [u8] = """
+module m
+
+fn @main(%a: u64, %b: u64) -> (u64, u64, u64) effect pure {
+  %x, %y, %z = loop bound 3 carry(%p: u64 = %a, %q: u64 = %b, %r: u64 = %a) -> (u64, u64, u64) {
+    next %q, %p, %p
+  }
+  return %x, %y, %z
+}
+"""
+
+const clamp_in_place: [u8] = """
+module m
+
+fn @main(%a: u64, %b: u64, %c: u64) -> (u64) effect pure {
+  %r = loop bound 3 carry(%s: u64 = %c) -> (u64) {
+    %t = clamp %a, %b, %s
+    next %t
+  }
+  return %r
+}
+"""
+
+example {
+  let to = stack(Ended)
+  for left in stack([0u64, 1, 2, 3, 5, 8, 12, 16]) { both(calls_and_empty, [41], left, &to) }
+  both(calls_and_empty, [41], 100, &to) and to.stop == .done and to.gives[0] == 43
+  both(duplicate_turn, [10, 20], 100, &to) and to.stop == .done
+  to.gives[0] == 20 and to.gives[1] == 10 and to.gives[2] == 10
+  both(clamp_in_place, [50, 10, 30], 100, &to) and to.stop == .done and to.gives[0] == 30
+  both(clamp_in_place, [5, 10, 30], 100, &to) and to.stop == .done and to.gives[0] == 10
+}
+
+// Random small functions with loops, rotations, branches, calls and memory match the reference at every budget.
+positional fn random_function(room: &Supplies.Supply, seed: u64) -> [u8] {
+  let ops: [[u8]] = ["add.wrap", "sub.wrap", "mul.wrap", "xor", "and", "or"]
+  let cmps: [[u8]] = ["eq", "ne", "lt", "le", "gt", "ge"]
+  let op1 = ops[SplitMix64.at(seed = seed, index = 0) % length(ops)]
+  let op2 = ops[SplitMix64.at(seed = seed, index = 1) % length(ops)]
+  let cmp = cmps[SplitMix64.at(seed = seed, index = 2) % length(cmps)]
+  let rot = SplitMix64.at(seed = seed, index = 3) % 3
+  let turn = if rot == 0 then "%t, %u, %v" else if rot == 1 then "%u, %v, %t" else "%v, %t, %v"
+  let lim = room.decimal(1 + SplitMix64.at(seed = seed, index = 4) % 5)
+  let k = room.decimal(1 + SplitMix64.at(seed = seed, index = 5) % 7)
+  return room.joined([
+    "module m\n\nfn @main(%m: ptr 256, %a: u64, %b: u64, %c: u64) -> (u64, u64, u64) effect sim {\n",
+    "  %k = const u64 ", k, "\n  %lim = const u32 ", lim, "\n  %mask = const u64 7\n",
+    "  %x, %y, %z = loop %i bound 5 carry(%s: u64 = %a, %t: u64 = %b, %u: u64 = %c) -> (u64, u64, u64) {\n",
+    "    %w = ", op1, " %s, %t\n    %q = ", cmp, " %w, %u\n",
+    "    %v = if %q -> (u64) {\n      %called = call @step(%w, %k) -> (u64)\n      yield %called\n    } else {\n",
+    "      %alt = ", op2, " %w, %k\n      yield %alt\n    }\n",
+    "    %at = and %v, %mask\n    %p = index %m, %at, 8\n    store %v, %p + 0\n    %back = load u64, %p + 0\n",
+    "    %r = xor %v, %back\n    %more = lt %i, %lim\n    next ", turn, " while %more\n  }\n  return %x, %y, %z\n}\n",
+    "fn @step(%x: u64, %y: u64) -> (u64) effect pure {\n  %z = ", op2, " %x, %y\n  return %z\n}\n"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let to = stack(Ended)
+  for seed in 0..6u64 {
+    let source = random_function(&room, seed)
+    let a = SplitMix64.at(seed = seed, index = 10)
+    let b = SplitMix64.at(seed = seed, index = 11)
+    let c = SplitMix64.at(seed = seed, index = 12)
+    both(source, [base, a, b, c], 200, &to) and to.stop == .done
+    both(source, [base, a, b, c], seed * 5 + 1, &to)
+  }
 }

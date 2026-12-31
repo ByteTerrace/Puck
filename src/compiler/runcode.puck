@@ -714,7 +714,15 @@ positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory
 
 positional fn puts_stay(m: &Maker, op: Pir.Op, k: u64, from: &Memory.Source) {
   m.put(k, Code(how = .stays), &from)
-  if op == .branch or op == .switch or op == .loop or op == .fault or op == .discard or op.within(.yield, .leave) {
+  if op == .branch
+      or op == .switch
+      or op == .loop
+      or op == .call
+      or op == .call_pointer
+      or op == .split
+      or op == .fault
+      or op == .discard
+      or op.within(.yield, .leave) {
     m.ends_run(k)
   }
 }
@@ -1423,7 +1431,10 @@ positional fn puts_next(m: &Maker, b: &Pir.Body, step: Pir.Step, reads: [u32], k
   let own = if owner.traits & .indexed == .indexed then 1 else 0
   if not m.hands(&b, carried, wrap(region.params.at + own), &from) { return false }
   let many: u16 = m.pairs.count - first else { return false }
-  // The pairs that nobody takes if the last entry asks in place of this one stay as they are.
+  // Prepare both copy lists before emitting or fusing, so a failure leaves the previous entry intact.
+  let behind = m.pairs.count
+  if not m.hands(&b, carried, owner.results.at, &from) { return false }
+  let left: u16 = m.pairs.count - behind else { return false }
   var code = Code(
     how = if is_asked then .next else .next_always,
     each = if owner.traits & .ends == .ends then 1 else 0,
@@ -1443,9 +1454,6 @@ positional fn puts_next(m: &Maker, b: &Pir.Body, step: Pir.Step, reads: [u32], k
     code.a = m.places[asks] else 0
     m.put(k, code, &from)
   }
-  let behind = m.pairs.count
-  if not m.hands(&b, carried, owner.results.at, &from) { return false }
-  let left: u16 = m.pairs.count - behind else { return false }
   m.put(k, Code(how = .jump, many = left, to = Pir.after(of = &b, at = at), number = behind), &from)
   m.ends_run(k)
   return true
