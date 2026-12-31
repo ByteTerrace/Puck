@@ -19,6 +19,7 @@ foreign c {
 /// `EFI_NOT_FOUND`, `EFI_UNSUPPORTED`, `EFI_BUFFER_TOO_SMALL`, `EFI_ACCESS_DENIED` and `EFI_OUT_OF_RESOURCES` (UEFI
 /// Appendix D).
 export const not_found: u64 = 0x800000000000000E
+export const aborted: u64 = 0x8000000000000015
 export const unsupported: u64 = 0x8000000000000003
 export const buffer_too_small: u64 = 0x8000000000000005
 export const access_denied: u64 = 0x800000000000000F
@@ -221,6 +222,8 @@ export fn widen(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> u
 }
 
 struct Count { units: u64 bytes: u64 }
+
+example { aborted >> 63 == 1 and wrap(u8(aborted)) == 21 }
 
 positional fn converted(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> Count {
   var used: u64 = 0

@@ -603,7 +603,7 @@ fn look_after_helpers() {
   let _ = out(text = text[0..used])
   if atomic_add(u32, address(s.faulted), 0) != 0 {
     let _ = end(code = 1)
-    let _ = Firmware.do_4(s.boot, Firmware.exit_at, s.image, ptr(1), null, null)
+    let _ = Firmware.do_4(s.boot, Firmware.exit_at, s.image, ptr(Firmware.aborted), null, null)
   }
 }
 
@@ -2490,7 +2490,7 @@ export fn end_by_fault(call: ptr) {
   let _ = out(text = Faults.line(to = stack([u8; Faults.line_room]), fault = &ended))
   let s = &Machine(m())
   let _ = end(code = 1)
-  let _ = Firmware.do_4(s.boot, Firmware.exit_at, s.image, ptr(1), null, null)
+  let _ = Firmware.do_4(s.boot, Firmware.exit_at, s.image, ptr(Firmware.aborted), null, null)
 }
 
 /// Says that the launcher has started: from here on a line of the console can end it ([hear_console]). Returns an empty
