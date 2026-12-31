@@ -128,26 +128,14 @@ export positional fn control_snr(ps_enc_c: &SilkStates.EncoderState, given_targe
   if ps_enc_c.nb_subfr == 2 {
     target_rate_bps = wrap(target_rate_bps - (2000 + ps_enc_c.fs_k_hz / 16))
   }
-  var bound_: i32
-  var snr_table: [u8]
-  if ps_enc_c.fs_k_hz == 8 {
-    bound_ = 107
-    snr_table = target_rate_nb_21
-  } else {
-    if ps_enc_c.fs_k_hz == 12 {
-      bound_ = 155
-      snr_table = target_rate_mb_21
-    } else {
-      bound_ = 191
-      snr_table = target_rate_wb_21
-    }
-  }
-  var id: i32 = wrap(target_rate_bps + 200) / 400
-  id = min(wrap(id - 10), wrap(bound_ - 1))
+  let snr_table: [u8] = if ps_enc_c.fs_k_hz == 8 then target_rate_nb_21
+      else if ps_enc_c.fs_k_hz == 12 then target_rate_mb_21
+      else target_rate_wb_21
+  let id = min(i64(wrap(target_rate_bps + 200) / 400) - 10, i64(length(snr_table)) - 1)
   if id <= 0 {
     ps_enc_c.snr_d_b_q7 = 0
   } else {
-    ps_enc_c.snr_d_b_q7 = wrap(i32(snr_table[id] else 0) * 21)
+    ps_enc_c.snr_d_b_q7 = wrap(i32(snr_table[id]) * 21)
   }
   return 0
 }
