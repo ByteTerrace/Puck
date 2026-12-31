@@ -30,6 +30,25 @@ export struct Window {
   high: i32 in 1..=16384 = 720
 }
 
+/// The baked fonts used to measure and draw text. When [bold_font] is supplied, parts with weight >= 600 use [bold] and
+/// [bold_font], with [bold_offset] texels ahead of the bold glyphs in the shared texel buffer. Otherwise drawn targets
+/// thicken [regular] synthetically.
+export struct Faces {
+  regular: [u32] = []
+  font: Fonts.Font
+  bold: [u32] = []
+  bold_font: Fonts.Font? = none
+  bold_offset: u32 = 0
+}
+
+/// Wraps a single regular font as [Faces] without a separate bold cut.
+export positional fn single(letters: [u32], font: Fonts.Font) -> Faces {
+  return Faces(regular = letters, font = font)
+}
+
+/// Returns whether [worn] has a bold weight (600 or heavier).
+export positional fn is_bold(worn: Worn) -> bool { return u16(worn.weight else .regular) >= 600 }
+
 /// The visual and clipping properties of a resolved style that drawing and interaction read after layout.
 export struct Coat {
   flow: Styles.Flow = .stack
@@ -403,8 +422,8 @@ export positional fn has_text(kind: Parts.Kind) -> bool {
 }
 
 /// Lays out the tree [ui] for [window]. Call it after the view has built the tree. [style] returns the style of a
-/// class. [letters] contains the data of the font [font]. [turned] contains the [Worn.id] of each details part that the
-/// user has toggled, so it is open if the view has it closed, and closed if the view has it open.
+/// class. [faces] holds the regular (and optional bold) font metrics. [turned] contains the [Worn.id] of each details
+/// part that the user has toggled, so it is open if the view has it closed, and closed if the view has it open.
 ///
 /// Returns `false` and sets [Screen.short] if something did not fit.
 export fn lay(
@@ -413,8 +432,7 @@ export fn lay(
   window: Window,
   style: fn(class: C) -> Styles.Style,
   turned: [u64],
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Faces,
 ) -> bool extra where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   screen.window = window
   let cap = u32(min(length(screen.page.items), length(screen.worn), length(screen.at), Parts.most_nodes))
@@ -480,7 +498,7 @@ export fn lay(
     let up = min(worn_all[i].parent, N - 1)
     if not has_text(kind) or (i > 0 and ui.parts[up].kind == .passage) { continue }
     if items[i].flow != .gone { items[i].flow = .text }
-    speak(&ui, &screen, i, letters, font)
+    speak(&ui, &screen, i, faces)
   }
   if not screen.page.place(wide = clamp(i32(window.wide) * Placements.step), high = none) { screen.short = true }
   let all: i32x2 in 0..=Placements.farthest = clamp((window.wide, window.high) * Placements.step)
@@ -596,8 +614,12 @@ positional fn between(worn: Worn) -> i64 {
   return clamp(floor(clamp(worn.tracking, -4, 4) * fixed64(min(worn.size, 65535)) * Placements.grain + 0.5))
 }
 
-/// Returns the width of [text] in units of [Placements.grain].
-export positional fn width_of(text: [u8], worn: Worn, letters: [u32], font: Fonts.Font) -> i32 {
+/// Returns the width of [text] in units of [Placements.grain], using the bold cut of [faces] when present for bold
+/// text.
+export positional fn width_of(text: [u8], worn: Worn, faces: Faces) -> i32 {
+  let use_bold = is_bold(worn) and faces.bold_font != none
+  let letters = if use_bold then faces.bold else faces.regular
+  let font = if use_bold then (faces.bold_font else faces.font) else faces.font
   var units: u64 in 0..=1 << 32 = 0
   var many: i64 = 0
   var at: u32 = 0
@@ -615,8 +637,7 @@ positional fn speak(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screen,
   i: u32 in 0..N,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Faces,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let items = screen.page.items
   let worn_all = screen.worn
@@ -636,9 +657,9 @@ positional fn speak(
       if first == .blank and before != .blank and screen.words > start {
         // A space at the start of a piece belongs to the word before it.
         let last = screen.words - 1
-        if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], letters, font) }
+        if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], faces) }
       }
-      say(&ui, &screen, k, ui.parts[k].text, not is_apart and not LineBreaks.may_break(before, first), letters, font)
+      say(&ui, &screen, k, ui.parts[k].text, not is_apart and not LineBreaks.may_break(before, first), faces)
       before = last_class(text)
     }
     items[i].past_words = screen.words
@@ -651,13 +672,13 @@ positional fn speak(
       from = if is_open then sat(part.hint.from + 1) else part.hint.from,
       bytes = if is_open then 3 else 1,
     )
-    say(&ui, &screen, i, sign, false, letters, font)
+    say(&ui, &screen, i, sign, false, faces)
     if screen.words > start {
       let last = screen.words - 1
-      if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], letters, font) }
+      if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], faces) }
     }
   }
-  say(&ui, &screen, i, shown(&ui, i), false, letters, font)
+  say(&ui, &screen, i, shown(&ui, i), false, faces)
   items[i].past_words = screen.words
 }
 
@@ -706,12 +727,11 @@ positional fn say(
   i: u32 in 0..N,
   span: Parts.Span,
   is_glued: bool,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Faces,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let worn = screen.worn[i] else { return }
   let text = ui.text_of(span)
-  let blank = width_of(" ", worn, letters, font)
+  let blank = width_of(" ", worn, faces)
   let keeps = worn.blanks != .joined
   // The text of these parts never wraps, so its words can be joined.
   let is_one_line = ui.parts[i].kind == .field or ui.parts[i].kind == .pick
@@ -738,7 +758,7 @@ positional fn say(
         i,
         sat(span.from + at),
         u32(min(length(word), longest_text)),
-        width_of(word, worn, letters, font),
+        width_of(word, worn, faces),
         gap,
         keeps and one.ends_line,
         glued,
@@ -755,7 +775,7 @@ positional fn say(
           i,
           u32(min(span.from + u64(at) + from, Parts.most_bytes)),
           next - from,
-          width_of(word[from..next] else "", worn, letters, font),
+          width_of(word[from..next] else "", worn, faces),
           if is_last then gap else 0,
           is_last and keeps and one.ends_line,
           from > 0 or glued,
@@ -845,8 +865,7 @@ export positional fn spot_of(
   screen: &Screen,
   i: u32 in 0..N,
   at: u32,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Faces,
 ) -> Spot where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let it = screen.page.items[i] else { return Spot() }
   let worn = screen.worn[i] else { return Spot() }
@@ -862,18 +881,18 @@ export positional fn spot_of(
     let word = page_words[w] else { break }
     let inner = min(at - from, said.bytes)
     let part = ui.text_of(Parts.Span(from = said.from, bytes = inner))
-    let ink = if inner >= said.bytes then word.wide else width_of(part, worn, letters, font)
+    let ink = if inner >= said.bytes then word.wide else width_of(part, worn, faces)
     // The spaces after a word belong to it, and what comes after a line break is on the next line.
     let blanks: u32 = sat(at - from - said.bytes)
-    let blank = min(i64(blanks) * width_of(" ", worn, letters, font), word.blank)
-    let is_past = word.ends_line and blanks > 0 and i64(blanks) * 1 > blanks_of(word, worn, letters, font)
+    let blank = min(i64(blanks) * width_of(" ", worn, faces), word.blank)
+    let is_past = word.ends_line and blanks > 0 and i64(blanks) * 1 > blanks_of(word, worn, faces)
     spot = Spot(x = sat(said.x + i32(clamp((i64(ink) + blank) / Placements.grain, 0, 1 << 30))), line = said.line)
     if is_past { spot = Spot(x = 0, line = min(said.line, 65535) + 1) }
   }
   return spot
 }
-positional fn blanks_of(word: Placements.Word, worn: Worn, letters: [u32], font: Fonts.Font) -> i64 {
-  let one = width_of(" ", worn, letters, font)
+positional fn blanks_of(word: Placements.Word, worn: Worn, faces: Faces) -> i64 {
+  let one = width_of(" ", worn, faces)
   return if one <= 0 then 0 else i64(word.blank) / one
 }
 
@@ -885,8 +904,7 @@ export positional fn byte_at(
   i: u32 in 0..N,
   x: i32,
   line: u32,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Faces,
 ) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let it = screen.page.items[i] else { return 0 }
   let worn = screen.worn[i] else { return 0 }
@@ -910,13 +928,13 @@ export positional fn byte_at(
     var at: u32 = 0
     while at < length(all) bound longest_text {
       let next = u32(min(u64(at) + max(Utf8.decode(bytes = all, at = at).length, 1), length(all)))
-      let low = width_of(all[0..at] else "", worn, letters, font) / Placements.grain
-      let high = width_of(all[0..next] else "", worn, letters, font) / Placements.grain
+      let low = width_of(all[0..at] else "", worn, faces) / Placements.grain
+      let high = width_of(all[0..next] else "", worn, faces) / Placements.grain
       if (i64(x) - said.x) * 2 < i64(low) + high { return min(from + at, text.bytes) }
       at = next
     }
     // The position is in the spaces after the word. A line break is not one of them.
-    let blank = max(width_of(" ", worn, letters, font) / Placements.grain, 1)
+    let blank = max(width_of(" ", worn, faces) / Placements.grain, 1)
     let most = max(i64(word.blank) / blank / Placements.grain, 0)
     let over = clamp((i64(x) - said.x - word.wide / Placements.grain + blank / 2) / blank, 0, most)
     return min(best + u32(clamp(over, 0, longest_text)), text.bytes)
@@ -949,8 +967,7 @@ fn show(ui: &Parts.Ui(Class, bool, 16, 256), screen: &Screen, wide: i32 in 1..=2
     window = Window(wide = wide, high = 100),
     style = (class) { style(class = class) },
     turned = [],
-    letters = DotFont.metrics,
-    font = DotFont.font,
+    faces = single(DotFont.metrics, DotFont.font),
   )
 }
 
@@ -1004,8 +1021,7 @@ example {
     window = Window(wide = 400, high = 200),
     style = (class) { style(class = class) },
     turned = [],
-    letters = DotFont.metrics,
-    font = DotFont.font,
+    faces = single(DotFont.metrics, DotFont.font),
   )
   good and ui.count == 600 and screen.page.count == 600 and screen.words == 599
   close(screen = &screen, from = &arena.source)

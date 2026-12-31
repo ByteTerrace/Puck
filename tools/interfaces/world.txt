@@ -8,6 +8,8 @@ import PlayerDevices
 import Screens
 import {Name}
 import {Letters}
+%bold_font:import {BoldLetters}
+%pictures:import {Pictures}
 import Styles
 import TextInput
 
@@ -18,6 +20,20 @@ const wide: u32 = 1280
 const high: u32 = 720
 const marks: u32 = 1024
 const texels: u32 = length({Letters}.ink)
+%bold_font:const bold_texels: u32 = length({BoldLetters}.ink)
+%bold_font:const reg_texels: u32 = texels * 4
+%pictures:const picture_pixels: u32 = length({Pictures}.pixels)
+
+positional fn faces() -> Screens.Faces {
+%bold_font:  return Screens.Faces(
+%bold_font:    regular = {Letters}.metrics,
+%bold_font:    font = {Letters}.font,
+%bold_font:    bold = {BoldLetters}.metrics,
+%bold_font:    bold_font = {BoldLetters}.font,
+%bold_font:    bold_offset = reg_texels,
+%bold_font:  )
+%!bold_font:  return Screens.single({Letters}.metrics, {Letters}.font)
+}
 
 %theme:const theme: Styles.Theme = {Name}.theme
 %!theme:const theme: Styles.Theme = Styles.Theme()
@@ -31,6 +47,8 @@ export state {
   drawing: Drawings.Drawing(marks)
   value: Gestures.Value
   ink: [u32; texels] = {Letters}.ink
+%bold_font:  bold_ink: [u32; bold_texels] = {BoldLetters}.ink
+%pictures:  images: [u32; picture_pixels] = {Pictures}.pixels
   is_open: bool = false
   is_moving: bool = false
   now: i64 = 0
@@ -53,8 +71,7 @@ fn show(
     window = Screens.Window(wide = wide, high = high),
     style = (class) { {Name}.styles[class] },
     turned = touched.turned,
-    letters = {Letters}.metrics,
-    font = {Letters}.font,
+    faces = faces(),
   )
 }
 
@@ -84,8 +101,7 @@ tick {
     screen = &screen,
     touched = &touched,
     given = given,
-    letters = {Letters}.metrics,
-    font = {Letters}.font,
+    faces = faces(),
     value = &value,
     done = &done,
   )
@@ -106,14 +122,17 @@ tick {
 %effects:  }
 %live:  if done.is_changed { show(ui = &ui, screen = &screen, model = model, touched = touched) }
 %!live:  if done.is_changed { show(ui = &ui, screen = &screen, touched = touched) }
+%pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
+%pictures:  {Pictures}.pictures(&pics)
   is_moving = Drawings.draw(
     ui = &ui,
     screen = &screen,
     touched = &touched,
     moods = &moods,
     how = Drawings.How(theme = theme, is_dark = true, now = now),
-    letters = {Letters}.metrics,
-    font = {Letters}.font,
+    faces = faces(),
+%pictures:    pictures = pics,
+%!pictures:    pictures = [],
     to = &drawing,
   )
   is_open = true
@@ -136,9 +155,13 @@ pass interface: graphics(screen, blend = over, clear = (0.0075, 0.0065, 0.0116, 
   fragment(at: float32x2, nth: u32) -> color0 {
     let mark = latest(drawing.marks[nth % marks])
     let covers = Drawings.cover(at = at, pixel = 1 / fit(screen_size), mark = mark, read = (k) {
-      ((latest(ink[(k >> 2) % texels]) >> ((k & 3) * 8)) & 255) * 0x1010101
+%bold_font:      let word = if k < reg_texels then latest(ink[(k >> 2) % texels]) else latest(bold_ink[((k - reg_texels) >> 2) % bold_texels])
+%bold_font:      let shift = (if k < reg_texels then k else k - reg_texels) & 3
+%bold_font:      ((word >> (shift * 8)) & 255) * 0x1010101
+%!bold_font:      ((latest(ink[(k >> 2) % texels]) >> ((k & 3) * 8)) & 255) * 0x1010101
     })
-    Drawings.ink(mark = mark, covers = covers)
+%pictures:    Drawings.ink_at(at = at, mark = mark, covers = covers, read_image = (k) { latest(images[k % picture_pixels]) })
+%!pictures:    Drawings.ink(mark = mark, covers = covers)
   }
   draw 6, instances = marks
 }

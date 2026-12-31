@@ -230,9 +230,13 @@ A world skips its work in ticks without input or motion.
 Two layouts of 565 differ: the width that a wrapping row with several items asks for when none of them grows, and `fr`
 tracks that add up to less than 1 beside a track that the item does not span.
 
-- **Drawn text:** one baked font of one weight. Bold is thickened and emphasis is slanted by the painter. No kerning,
-  ligatures, right-to-left text, combining marks, Thai, or Chinese and Japanese fonts. Pages have all of these.
-- **Drawn images:** an image keeps its place but its pixels are not drawn.
+- **Drawn text:** regular and optional bold baked fonts (`--letters` and `--bold-letters`); without a bold cut, bold is
+  thickened synthetically, and emphasis is slanted by the painter. No kerning, ligatures, right-to-left text, combining
+  marks, Thai, or Chinese and Japanese fonts. Pages have all of these.
+- **Drawn images:** PNG images (`Pngs.read`) are drawn with bilinear sampling, rounded corners, borders and opacity
+  (`Drawings.Sort.picture`). Pictures load PNG files from disk; canvases and worlds use baked pixel tables; an image
+  without pixel data shows a fallback outline. Worlds lack runtime image loading and read-only GPU textures, so baked
+  image pixels sit in `state` beside the font.
 - **Drawn list markers:** pages hide theirs too, so that both agree. An author writes numbers as text.
 - **Worlds:** no hover, because a tick does not know where the pointer is while no button is down. The layout size is
   fixed at 1280 × 720 and scaled, because a tick does not know the size of the window, and it always shows the colors of

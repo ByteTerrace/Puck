@@ -16,6 +16,7 @@ import Console
 import Environment
 import FileSystem
 import Lists
+import Pngs
 import Program
 import Supplies
 import SystemErrors
@@ -40,8 +41,10 @@ struct Work {
   puckc: [u8]
   tag: [u8]
   letters: [u8]
+  bold_letters: [u8]
   module_name: [u8]
   name: [u8]
+  source_dir: [u8]
   // The capacities of the tree, as written in the module and as numbers.
   parts: [u8]
   bytes: [u8]
@@ -55,6 +58,7 @@ struct Work {
   has_heard: bool
   has_effects: bool
   has_loads: bool
+  has_pictures: bool
   begins: bool
 }
 
@@ -71,13 +75,14 @@ entry(start: ptr) -> u32 {
     let next = words.used()[sat(n + 1)].text else ""
     if word == "--out" { w.out = next sat(n += 2) continue }
     if word == "--letters" { w.letters = next sat(n += 2) continue }
+    if word == "--bold-letters" { w.bold_letters = next sat(n += 2) continue }
     if word == "--tag" { w.tag = next sat(n += 2) continue }
     if word == "--puckc" { w.puckc = next sat(n += 2) continue }
     w.source = word
     sat(n += 1)
   }
   if w.source == "" {
-    Console.write_error("interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--tag <name-of-element>] [--puckc <compiler>]\n")
+    Console.write_error("interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--bold-letters <bold.ttf>] [--tag <name-of-element>] [--puckc <compiler>]\n")
     return w.p.end(2)
   }
   if made(&w) { return w.p.end(0) }
@@ -92,6 +97,7 @@ positional fn made(w: &Work) -> bool {
   w.text = without_comments(&w.p.room, w.text)
   w.module_name = behind(w.text, "\nmodule ")
   w.name = snake(&w.p.room, w.module_name)
+  w.source_dir = folder_of(w.source)
   let of = behind_all(w.text, "fn view(")
   let sizes = behind_all(of, "Ui(")
   w.parts = Texts.trimmed(Texts.nth_part(sizes, ',', 2))
@@ -125,6 +131,18 @@ positional fn made(w: &Work) -> bool {
     if not linked(&w, "tools/letters/letterbaker.puck", false, baker) { return false }
     if not run(&w, baker, [w.letters, letters, w.p.room.joined([w.module_name, "Letters"]), "24", "3"]) { return false }
     if not copied(&w, w.letters, font_name) { return false }
+    if w.bold_letters != "" {
+      let bold_letters = w.p.room.joined([w.made, "/", w.name, "_bold_letters.puck"])
+      if not run(
+        &w,
+        baker,
+        [w.bold_letters, bold_letters, w.p.room.joined([w.module_name, "BoldLetters"]), "24", "3"],
+      ) {
+        return false
+      }
+      if not copied(&w, w.bold_letters, file_name(w.bold_letters)) { return false }
+    }
+    if not bake_pictures(&w) { return false }
   }
   let page = w.p.room.joined([w.made, "/", w.name, "_page.puck"])
   let writer = w.p.room.joined([w.made, "/", w.name, "_page", program_end()])
@@ -167,6 +185,81 @@ positional fn file_name(path: [u8]) -> [u8] {
   var at = length(path)
   while at > 0 and path[at - 1] != '/' and path[at - 1] != '\\' bound 65536 { at -= 1 }
   return path[at..] else ""
+}
+
+// Returns the folder part of [path] without a trailing slash, or "" if it has none.
+positional fn folder_of(path: [u8]) -> [u8] {
+  var at = length(path)
+  while at > 0 and path[at - 1] != '/' and path[at - 1] != '\\' bound 65536 { at -= 1 }
+  return if at > 0 then path[0..at - 1] else ""
+}
+
+// Decodes PNG files referenced by literal `.image(...)` calls into `{Name}Pictures` for canvas and world targets.
+positional fn bake_pictures(w: &Work) -> bool {
+  let room = &w.p.room
+  let sources = stack(Lists.List([u8]))
+  var rest = w.text
+  while rest != "" bound 1024 {
+    rest = behind_all(rest, ".image(")
+    if rest == "" { break }
+    let call = rest[0..Texts.end_of_part(rest, ')')]
+    let first_q = Texts.end_of_part(call, '"')
+    if first_q + 1 >= length(call) { continue }
+    let after = call[first_q + 1..]
+    let end_q = Texts.end_of_part(after, '"')
+    let src = after[0..end_q]
+    if src == "" or any(for prev in sources.used() { prev == src }) { continue }
+    room.push(&sources, src)
+  }
+  if sources.count == 0 { return true }
+  let entries = stack(Lists.List(u8))
+  let pixels = stack(Lists.List(u32))
+  var count: u32 = 0
+  for src in sources.used() {
+    let path = if w.source_dir == "" then src else room.joined([w.source_dir, "/", src])
+    let raw = FileSystem.read(path, 1 << 24, &w.p.room, &w.why) else { w.why.path = "" continue }
+    let pic = Pngs.read(&w.p.room, raw, 1 << 20) else { continue }
+    let offset = pixels.count
+    room.push_all(&pixels, pic.pixels)
+    if count > 0 { room.push(&entries, '\n') }
+    room.push_all(
+      &entries,
+      room.joined([
+        "  to[",
+        room.decimal(count),
+        "] = Drawings.Picture(source = \"",
+        src,
+        "\", offset = ",
+        room.decimal(offset),
+        ", wide = ",
+        room.decimal(pic.wide),
+        ", high = ",
+        room.decimal(pic.high),
+        ") else { return }"
+      ]),
+    )
+    count += 1
+  }
+  if count == 0 { return true }
+  w.has_pictures = true
+  let out = stack(Texts.Writer(to = room.zeros(u64(pixels.count) * 12 + entries.count + 4096)))
+  out.write("/// Baked PNG pixels for drawn targets of [")
+  out.write(w.module_name)
+  out.write("].\nmodule ")
+  out.write(w.module_name)
+  out.write("Pictures\nimport Drawings\n\nexport const count: u32 = ")
+  out.write_number(count)
+  out.write("\nexport positional fn pictures(to: &[Drawings.Picture]) {\n")
+  out.write(entries.used())
+  out.write("\n}\nexport const pixels: [u32] = [")
+  for i in 0..pixels.count {
+    out.write(if i % 8 == 0 then "\n  " else " ")
+    out.write_number(pixels.get(i) else 0)
+    out.write(",")
+  }
+  out.write("\n]\n")
+  let path = room.joined([w.made, "/", w.name, "_pictures.puck"])
+  return FileSystem.write(path, out.written() else "", .stored, FileSystem.How(), &w.why)
 }
 
 // ---- Reading the module
@@ -240,6 +333,8 @@ positional fn is_on(w: &Work, flag: [u8]) -> bool {
   if flag == "part" { return w.tag != "" }
   if flag == "field" { return has(w.text, "export fn form_value(") }
   if flag == "font" { return w.letters != "" }
+  if flag == "bold_font" { return w.letters != "" and w.bold_letters != "" }
+  if flag == "pictures" { return w.has_pictures }
   return false
 }
 
@@ -270,7 +365,13 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
       let end = Texts.end_of_part(at, '}')
       let word = at[1..end] else ""
       let value = value_of(&w, word, font)
-      if value != "" or word == "font" or word == "attribute_lines" or word == "heard_lines" or word == "said_lines" {
+      if value != ""
+          or word == "font"
+          or word == "bold_font"
+          or word == "source_dir"
+          or word == "attribute_lines"
+          or word == "heard_lines"
+          or word == "said_lines" {
         room.push_all(&to, value)
         at = at[sat(end + 1)..] else ""
       } else {
@@ -292,6 +393,10 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
   if word == "said_lines" { return if w.direct_says then said_lines(&w) else "" }
   if word == "used_kinds" { return used_kinds(&w) }
   if word == "Letters" { return w.p.room.joined([w.module_name, "Letters"]) }
+  if word == "BoldLetters" { return w.p.room.joined([w.module_name, "BoldLetters"]) }
+  if word == "Pictures" { return w.p.room.joined([w.module_name, "Pictures"]) }
+  if word == "bold_font" { return file_name(w.bold_letters) }
+  if word == "source_dir" { return w.source_dir }
   if word == "Event" { return if w.is_live then w.p.room.joined([w.module_name, ".Event"]) else "bool" }
   if word == "Model" { return if w.is_live then w.p.room.joined([w.module_name, ".Model"]) else "bool" }
   if word == "view_call" {
@@ -338,6 +443,10 @@ positional fn linked(w: &Work, module: [u8], is_web: bool, to: [u8]) -> bool {
   if is_live { room.push(&words, room.joined([w.made, "/", w.name, "_steps.puck"])) }
   if has(module, "_picture.puck") or has(module, "_canvas.puck") {
     room.push(&words, room.joined([w.made, "/", w.name, "_letters.puck"]))
+    if w.bold_letters != "" { room.push(&words, room.joined([w.made, "/", w.name, "_bold_letters.puck"])) }
+  }
+  if has(module, "_canvas.puck") and w.has_pictures {
+    room.push(&words, room.joined([w.made, "/", w.name, "_pictures.puck"]))
   }
   if has(module, "_page.puck") or is_live or has(module, "_picture.puck") or has(module, "_canvas.puck") {
     room.push(&words, w.source)

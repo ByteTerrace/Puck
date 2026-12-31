@@ -5,6 +5,7 @@
 /// [paint]. The edges of boxes are rounded to whole pixels, as in a browser. Glyphs keep fractional horizontal
 /// positions.
 module Drawings
+import DotFont
 import FontInks
 import Fonts
 import Parts
@@ -20,7 +21,17 @@ const ring_gap: i32 = 2
 const ring: i32 = 3
 
 /// The shape of a mark.
-export enum Sort: u32 { box = 0 letter = 1 shadow = 2 tick = 3 }
+export enum Sort: u32 { box = 0 letter = 1 shadow = 2 tick = 3 picture = 4 }
+
+/// A decoded RGBA image (`0xAABBGGRR`, row-major from the top) supplied to drawn targets. [source] matches the
+/// [Parts.Part.link] text of a [Parts.Kind.image] part, and [offset] is the index of pixel (0, 0) in the caller's pixel
+/// buffer.
+export struct Picture {
+  source: [u8] = ""
+  offset: u32 = 0
+  wide: u32 in 0..=16384 = 0
+  high: u32 in 0..=16384 = 0
+}
 
 /// A shape to draw. All coordinates are in units of 1/[fine] pixel, from the upper left corner of the window.
 export struct Mark {
@@ -129,8 +140,8 @@ export fn draw(
   touched: &Touched,
   moods: &Moods,
   how: How,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
+  pictures: [Picture],
   to: &Drawing(M),
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
   to.count = 0
@@ -142,13 +153,14 @@ export fn draw(
     px(screen.window.high * Placements.step, how)
   )
   let count: u32 in 0..=N = min(ui.count, Screens.part_room(&screen))
-  var is_moving = if count > 0 then branch(&ui, &screen, &touched, &moods, how, letters, font, &to, 0, whole) else false
+  var is_moving = if count > 0 then branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, 0, whole)
+      else false
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }
     put(&to, Mark(at = whole, clip = whole, fill = 128 << 24))
-    if branch(&ui, &screen, &touched, &moods, how, letters, font, &to, i, whole) { is_moving = true }
+    if branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, i, whole) { is_moving = true }
   }
-  if let box = popup(&ui, &screen, &touched) { draw_popup(&ui, &screen, &touched, box, how, letters, font, &to, whole) }
+  if let box = popup(&ui, &screen, &touched) { draw_popup(&ui, &screen, &touched, box, how, faces, &to, whole) }
   return is_moving
 }
 
@@ -159,8 +171,8 @@ positional fn branch(
   touched: &Touched,
   moods: &Moods,
   how: How,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
+  pictures: [Picture],
   to: &Drawing(M),
   first: u32 in 0..N,
   whole: i32x4,
@@ -252,7 +264,44 @@ positional fn branch(
     let thick = if is_box and worn.style.border_width == 0 then 1 else worn.style.border_width
     if part.kind == .progress { paints.y = paint_of(how, .line) }
     if part.kind == .range { draw_range(&ui, i, box, pen.clip, seen, how, &to) }
-    if paints.y >> 24 != 0 or (thick > 0 and paints.z >> 24 != 0) {
+    if part.kind == .image {
+      let src = ui.text_of(part.link)
+      var drew = false
+      for pic in pictures {
+        if pic.source != src { continue }
+        put(
+          &to,
+          Mark(
+            at = box,
+            clip = pen.clip,
+            fill = faded(0xFFFFFFFF, seen),
+            edge = faded(paints.z, seen),
+            sort = .picture,
+            round = clamp(round),
+            border = clamp(px(floor_steps(thick), how)),
+            ink = pic.offset,
+            wide = pic.wide,
+            high = pic.high,
+          ),
+        )
+        drew = true
+        break
+      }
+      if not drew and paints.y >> 24 == 0 and (thick <= 0 or paints.z >> 24 == 0) {
+        // Without pixel data, outline the image's reserved box so a missing asset does not vanish silently.
+        put(
+          &to,
+          Mark(
+            at = box,
+            clip = pen.clip,
+            edge = faded(paint_of(how, .line), seen),
+            sort = .box,
+            round = clamp(round),
+            border = clamp(px(Placements.step, how)),
+          ),
+        )
+      }
+    } else if paints.y >> 24 != 0 or (thick > 0 and paints.z >> 24 != 0) {
       let own_round = if part.kind == .choice then px(it.size.x / 2, how)
           else if part.kind == .progress then px(it.size.y / 2, how)
           else if is_box and round == 0 then px(4 * Placements.step, how)
@@ -332,7 +381,7 @@ positional fn branch(
     if it.flow == .text {
       let ink = if (part.kind == .field or part.kind == .area) and part.text.bytes == 0 then paint_of(how, .quiet)
           else paints.x
-      write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, letters, font, &to)
+      write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, &to)
       i = max(part.end, i + 1)
     } else {
       var next = Pen(
@@ -491,8 +540,7 @@ positional fn draw_popup(
   touched: &Touched,
   box: Popup,
   how: How,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
   to: &Drawing(M),
   whole: i32x4,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
@@ -533,8 +581,7 @@ positional fn draw_popup(
     if is_at { put(&to, Mark(at = row, clip = whole, fill = paint_of(how, .accent))) }
     write_plain(
       &to,
-      letters,
-      font,
+      faces,
       ui.text_of(part.text),
       worn,
       sat(box.x + left),
@@ -549,8 +596,7 @@ positional fn draw_popup(
 // Draws one line of text without an underline or a caret.
 positional fn write_plain(
   to: &Drawing(M),
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
   text: [u8],
   worn: Screens.Worn,
   x: i32,
@@ -559,7 +605,9 @@ positional fn write_plain(
   color: u32,
   how: How,
 ) where M in 1..=65536 {
-  let base = sat(y + baseline(worn, worn.line, font))
+  let bold = Screens.is_bold(worn)
+  let active_font = if bold then (faces.bold_font else faces.font) else faces.font
+  let base = sat(y + baseline(worn, worn.line, active_font))
   let from = i64(x) * Placements.grain
   var pen = from
   var at: u32 = 0
@@ -568,19 +616,18 @@ positional fn write_plain(
     let next = u32(min(u64(at) + max(one.length, 1), length(text)))
     letter(
       &to,
-      letters,
-      font,
+      faces,
       one.scalar,
       clamp(pen / Placements.grain),
       base,
       worn.size,
-      u16(worn.weight else .regular) >= 600,
+      bold,
       worn.is_slanted,
       clip,
       color,
       how,
     )
-    pen = sat(from + Screens.width_of(text[0..next], worn, letters, font))
+    pen = sat(from + Screens.width_of(text[0..next], worn, faces))
     at = max(next, at + 1)
   }
 }
@@ -705,8 +752,7 @@ positional fn on_the_way(from: u32x4, to: u32x4, gone: i64 in 0..=65535, time: u
 
 positional fn letter(
   to: &Drawing(M),
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
   scalar: u32,
   x: i32,
   y: i32,
@@ -717,6 +763,9 @@ positional fn letter(
   color: u32,
   how: How,
 ) where M in 1..=65536 {
+  let has_bold_cut = is_bold and faces.bold_font != none
+  let letters = if has_bold_cut then faces.bold else faces.regular
+  let font = if has_bold_cut then (faces.bold_font else faces.font) else faces.font
   let at = Fonts.glyph_of(words = letters, font = font, scalar = scalar) else 0
   let glyph = Fonts.glyph(words = letters, font = font, at = at) else { return }
   if glyph.wide == 0 or glyph.high == 0 { return }
@@ -742,10 +791,9 @@ positional fn letter(
       fill = color,
       edge = if is_slanted then left_more | (below << 8) else 0,
       sort = .letter,
-      // For a font without a bold cut, browsers make the strokes thicker by 1/24 of the font size, half of it on each
-      // side.
-      border = if is_bold then font.texels * 256 / 48 else 0,
-      ink = glyph.ink,
+      // When a true bold cut is supplied, render it unmodified; otherwise thicken by 1/24 of the font size.
+      border = if is_bold and not has_bold_cut then font.texels * 256 / 48 else 0,
+      ink = if has_bold_cut then sat(faces.bold_offset + glyph.ink) else glyph.ink,
       wide = glyph.wide,
       high = glyph.high,
     ),
@@ -765,8 +813,7 @@ positional fn write(
   is_underlined: bool,
   seen: fixed64,
   how: How,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
   to: &Drawing(M),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
   let it = screen.page.items[i] else { return }
@@ -789,9 +836,9 @@ positional fn write(
   var shift: i32 = 0
   if has_caret {
     let end = part.text.bytes
-    let one = Screens.spot_of(&ui, &screen, i, min(touched.caret, end), letters, font)
+    let one = Screens.spot_of(&ui, &screen, i, min(touched.caret, end), faces)
     let two = if touched.anchor == touched.caret then one
-        else Screens.spot_of(&ui, &screen, i, min(touched.anchor, end), letters, font)
+        else Screens.spot_of(&ui, &screen, i, min(touched.anchor, end), faces)
     if part.kind == .field { shift = max(sat(one.x - inside.wide + 2 * Placements.step), 0) }
     let is_later = two.line > one.line or (two.line == one.line and two.x > one.x)
     let from = if is_later then one else two
@@ -842,8 +889,9 @@ positional fn write(
     let color = if is_own then ink else paint_of(how, of.color)
     let down: i32 = clamp(i64(said.line) * worn.line, 0, Placements.farthest)
     let line = sat(top + down)
-    let base = baseline(of, worn.line, font)
-    let bold = u16(of.weight else .regular) >= 600
+    let bold = Screens.is_bold(of)
+    let active_font = if bold then (faces.bold_font else faces.font) else faces.font
+    let base = baseline(of, worn.line, active_font)
     var pen = i64(sat(left + said.x - shift)) * Placements.grain
     let text = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
     let from = pen
@@ -853,8 +901,7 @@ positional fn write(
       let next = u32(min(u64(at) + max(one.length, 1), length(text)))
       letter(
         &to,
-        letters,
-        font,
+        faces,
         one.scalar,
         clamp(pen / Placements.grain),
         sat(line + base),
@@ -866,7 +913,7 @@ positional fn write(
         how,
       )
       // Measure the word from its start up to each character, so rounding errors do not add up.
-      pen = sat(from + Screens.width_of(text[0..next], of, letters, font))
+      pen = sat(from + Screens.width_of(text[0..next], of, faces))
       at = max(next, at + 1)
     }
     if (is_own and is_underlined) or (not is_own and of.is_underlined) {
@@ -877,8 +924,8 @@ positional fn write(
           and (said_all[next] else Screens.Said()).part == said.part
       let end = if goes_on then i64(sat(left + (said_all[next] else Screens.Said()).x - shift)) * Placements.grain
           else pen
-      let under = sat(sat(line + base) - units(font.underline_at, of.size, font))
-      let thick = max(px(units(i32(min(font.underline_size, 65535)), of.size, font), how), fine)
+      let under = sat(sat(line + base) - units(active_font.underline_at, of.size, active_font))
+      let thick = max(px(units(i32(min(active_font.underline_size, 65535)), of.size, active_font), how), fine)
       put(
         &to,
         Mark(
@@ -987,10 +1034,55 @@ export fn corner(mark: Mark, nth: i32) -> float32x2 {
   return (float32(max(x, mark.clip.x, mark.at.x)), float32(max(y, mark.clip.y, mark.at.y))) / 64
 }
 
+/// Samples a [Sort.picture] mark at pixel position [at] using bilinear interpolation of the RGBA pixels returned by
+/// [read_image], modulated by the opacity byte in [mark.fill].
+export fn sample(at: Tx2, mark: Mark, read_image: fn(n: u32) -> u32) -> u32 where T in fixed64, float32 {
+  let wide = clamp(mark.wide, 1, 16384)
+  let high = clamp(mark.high, 1, 16384)
+  let low: Tx2 = (T(mark.at.x) / fine, T(mark.at.y) / fine)
+  let size: Tx2 = max((T(mark.at.z) / fine, T(mark.at.w) / fine) - low, (T(0.0009765625), T(0.0009765625)))
+  let u = clamp((at.x - low.x) / size.x * T(wide) - 0.5, 0, T(wide - 1))
+  let v = clamp((at.y - low.y) / size.y * T(high) - 0.5, 0, T(high - 1))
+  let fx: i32 = sat(floor(u))
+  let fy: i32 = sat(floor(v))
+  let x0: u32 = u32(clamp(fx, 0, i32(wide) - 1))
+  let y0: u32 = u32(clamp(fy, 0, i32(high) - 1))
+  let x1: u32 = min(x0 + 1, wide - 1)
+  let y1: u32 = min(y0 + 1, high - 1)
+  let tx: u32 in 0..=256 = u32(clamp(sat(floor((u - T(fx)) * 256 + 0.5)), 0, 256))
+  let ty: u32 in 0..=256 = u32(clamp(sat(floor((v - T(fy)) * 256 + 0.5)), 0, 256))
+  let row0 = u64(y0) * wide
+  let row1 = u64(y1) * wide
+  let c00 = read_image(n = sat(mark.ink + u32(min(row0 + x0, greatest(u32)))))
+  let c10 = read_image(n = sat(mark.ink + u32(min(row0 + x1, greatest(u32)))))
+  let c01 = read_image(n = sat(mark.ink + u32(min(row1 + x0, greatest(u32)))))
+  let c11 = read_image(n = sat(mark.ink + u32(min(row1 + x1, greatest(u32)))))
+  let fade = mark.fill >> 24
+  var out: u32 = 0
+  for ch in 0..4 {
+    let shift = 8 * ch
+    let top = ((c00 >> shift) & 255) * (256 - tx) + ((c10 >> shift) & 255) * tx
+    let bot = ((c01 >> shift) & 255) * (256 - tx) + ((c11 >> shift) & 255) * tx
+    var val = (top * (256 - ty) + bot * ty + 32768) >> 16
+    if ch == 3 and fade < 255 { val = (val * fade + 127) / 255 }
+    out = out | (min(val, 255) << shift)
+  }
+  return out
+}
+
 /// Returns the color of a pixel that a mark [covers], in linear light with premultiplied alpha, for a pass with `blend
 /// = over`.
 export fn ink(mark: Mark, covers: float32x2) -> float32x4 {
   let fill = linear(mark.fill)
+  let edge = linear(mark.edge)
+  let a = covers.x * fill.w
+  let b = covers.y * edge.w
+  return (fill.x * a + edge.x * b, fill.y * a + edge.y * b, fill.z * a + edge.z * b, a + b)
+}
+
+/// Like [ink], and samples [read_image] for [Sort.picture] marks.
+export fn ink_at(at: float32x2, mark: Mark, covers: float32x2, read_image: fn(n: u32) -> u32) -> float32x4 {
+  let fill = linear(if mark.sort == .picture then sample(at = at, mark = mark, read_image = read_image) else mark.fill)
   let edge = linear(mark.edge)
   let a = covers.x * fill.w
   let b = covers.y * edge.w
@@ -1031,6 +1123,7 @@ export fn paint(
   wide: u32 in 1..=16384,
   scale: u32 in 1..=8,
   read: fn(n: u32) -> u32,
+  read_image: fn(n: u32) -> u32,
 ) where M in 1..=65536 {
   let high = u32(min(length(to) / wide, 16384))
   for n in 0..drawing.count {
@@ -1053,16 +1146,15 @@ export fn paint(
           to[u64(y) * wide + x] = mark.fill else { continue }
           continue
         }
-        let covers: fixed64x2 = cover(
-          at = ((fixed64(x) + 0.5) / scale, (fixed64(y) + 0.5) / scale),
-          pixel = fixed64(1) / scale,
-          mark = mark,
-          read = (at) { read(n = at) },
-        )
+        let pos: fixed64x2 = ((fixed64(x) + 0.5) / scale, (fixed64(y) + 0.5) / scale)
+        let covers: fixed64x2 = cover(at = pos, pixel = fixed64(1) / scale, mark = mark, read = (at) { read(n = at) })
         if covers.x <= 0 and covers.y <= 0 { continue }
         let at = u64(y) * wide + x
         let under = to[at] else 0
-        to[at] = over(over(under, mark.fill, covers.x), mark.edge, covers.y) else { continue }
+        let fill = if mark.sort == .picture
+            then sample(at = pos, mark = mark, read_image = (idx) { read_image(n = idx) })
+            else mark.fill
+        to[at] = over(over(under, fill, covers.x), mark.edge, covers.y) else { continue }
       }
     }
   }
@@ -1091,7 +1183,7 @@ example {
   drawing.count == 1
   let pixels = stack([u32; 64])
   for i in 0..64 { pixels[i] = 0xFFFFFFFF }
-  paint(drawing = &drawing, to = &pixels, wide = 8, scale = 1, read = (_) { 0 })
+  paint(drawing = &drawing, to = &pixels, wide = 8, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
   pixels[0] == 0xFFFFFFFF and pixels[9] == blue and pixels[12] == blue and pixels[13] == 0xFFFFFFFF
   pixels[18] == red and pixels[27] == red and pixels[36] == blue
 }
@@ -1107,4 +1199,95 @@ example {
   half.is_moving and half.paints.x & 255 == 191
   moved(&moods, 7, 100, 50, calm).paints == half.paints
   moved(&moods, 7, 100, 200, calm) == Moved(paints = calm, is_moving = false)
+}
+
+// A picture mark samples RGBA pixels, respects clipping, and blends opacity.
+example {
+  let drawing = stack(Drawing(4))
+  let red: u32 = 0xFF0000FF
+  let green: u32 = 0xFF00FF00
+  let blue: u32 = 0xFFFF0000
+  let white: u32 = 0xFFFFFFFF
+  let image = stack([red, green, blue, white])
+  drawing.put(
+    Mark(at = (64, 64, 320, 320), clip = (64, 64, 320, 320), fill = 0xFFFFFFFF, sort = .picture, wide = 2, high = 2),
+  )
+  let pixels = stack([u32; 64])
+  for i in 0..64 { pixels[i] = 0xFF000000 }
+  paint(drawing = &drawing, to = &pixels, wide = 8, scale = 1, read = (_) { 0 }, read_image = (n) { image[n] else 0 })
+  // Outside the box stays black; the four corners match the 2x2 source pixels.
+  pixels[0] == 0xFF000000 and pixels[9] == red and pixels[12] == green and pixels[33] == blue and pixels[36] == white
+}
+
+enum BoldClass: u8 { page = 0 pic = 1 }
+
+fn test_style(_: BoldClass) -> Styles.Style { return Styles.Style() }
+
+// True bold uses the bold font's offset without synthetic thickening; without a bold cut it thickens the regular font.
+example {
+  let ui = stack(Parts.Ui(BoldClass, bool, 8, 256))
+  ui.page(.page, () {
+    ui.strong("a")
+    ui.image(.pic, "tile.png", "tile", 4, 4)
+  })
+  let room = stack(Screens.Room(8, 16, 16))
+  let screen = stack(Screens.over(&room))
+  let touched = stack(Touched)
+  let moods = stack(Moods)
+  let how = How(theme = Styles.Theme(), still = true)
+  let plain = Screens.single(DotFont.metrics, DotFont.font)
+  let _ = Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = Screens.Window(wide = 200, high = 100),
+    style = (_) { Styles.Style() },
+    turned = [],
+    faces = plain,
+  )
+  let synthetic = stack(Drawing(16))
+  let _ = draw(
+    ui = &ui,
+    screen = &screen,
+    touched = &touched,
+    moods = &moods,
+    how = how,
+    faces = plain,
+    pictures = [],
+    to = &synthetic,
+  )
+  // Without a bold cut the letter mark carries synthetic border thickening, and a missing image gets a fallback outline.
+  let has_synthetic = any(for k in 0..synthetic.count {
+    synthetic.marks[k].sort == .letter and synthetic.marks[k].border > 0
+  })
+  let has_fallback = any(for k in 0..synthetic.count {
+    synthetic.marks[k].sort == .box and synthetic.marks[k].border > 0
+  })
+  has_synthetic and has_fallback
+  let offset: u32 = 10000
+  let both = Screens.Faces(
+    regular = DotFont.metrics,
+    font = DotFont.font,
+    bold = DotFont.metrics,
+    bold_font = DotFont.font,
+    bold_offset = offset,
+  )
+  let pics = stack([Picture(source = "tile.png", offset = 4, wide = 2, high = 2)])
+  let true_bold = stack(Drawing(16))
+  let _ = draw(
+    ui = &ui,
+    screen = &screen,
+    touched = &touched,
+    moods = &moods,
+    how = how,
+    faces = both,
+    pictures = pics,
+    to = &true_bold,
+  )
+  let has_true_bold = any(for k in 0..true_bold.count {
+    true_bold.marks[k].sort == .letter and true_bold.marks[k].border == 0 and true_bold.marks[k].ink >= offset
+  })
+  let has_picture = any(for k in 0..true_bold.count {
+    true_bold.marks[k].sort == .picture and true_bold.marks[k].ink == 4 and true_bold.marks[k].wide == 2
+  })
+  has_true_bold and has_picture
 }

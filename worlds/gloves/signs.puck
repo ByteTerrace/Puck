@@ -185,14 +185,14 @@ tick {
   view(ui = &ui, told = told, own = gloves)
   let room = stack(Screens.Room(32, 96, 64))
   let screen = stack(Screens.over(&room))
+  let faces = Screens.single(GlovesLetters.metrics, GlovesLetters.font)
   Screens.lay(
     ui = &ui,
     screen = &screen,
     window = Screens.Window(wide = wide, high = high),
     style = (class) { styles[class] },
     turned = stack(Drawings.Touched).turned,
-    letters = GlovesLetters.metrics,
-    font = GlovesLetters.font,
+    faces = faces,
   )
   // Nobody presses anything here, and no colour changes by and by.
   let _ = Drawings.draw(
@@ -201,8 +201,8 @@ tick {
     touched = &stack(Drawings.Touched),
     moods = &stack(Drawings.Moods),
     how = Drawings.How(theme = theme, still = true),
-    letters = GlovesLetters.metrics,
-    font = GlovesLetters.font,
+    faces = faces,
+    pictures = [],
     to = &drawing,
   )
 }

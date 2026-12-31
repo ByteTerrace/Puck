@@ -13,6 +13,8 @@ import Placements
 import Screens
 import {Name}
 import {Letters}
+%bold_font:import {BoldLetters}
+%pictures:import {Pictures}
 import {Name}Steps
 import Styles
 
@@ -34,6 +36,23 @@ const parts: u32 = {parts}
 const words: u32 = {words}
 const lanes: u32 = {lanes}
 const most_pixels: u32 = 8294400
+%bold_font:const reg_texels: u32 = u32(length({Letters}.ink)) * 4
+
+positional fn faces() -> Screens.Faces {
+%bold_font:  return Screens.Faces(
+%bold_font:    regular = {Letters}.metrics,
+%bold_font:    font = {Letters}.font,
+%bold_font:    bold = {BoldLetters}.metrics,
+%bold_font:    bold_font = {BoldLetters}.font,
+%bold_font:    bold_offset = reg_texels,
+%bold_font:  )
+%!bold_font:  return Screens.single({Letters}.metrics, {Letters}.font)
+}
+
+positional fn texel(n: u32) -> u32 {
+%bold_font:  return if n < reg_texels then {Letters}.texel(n) else {BoldLetters}.texel(n - reg_texels)
+%!bold_font:  return {Letters}.texel(n)
+}
 // Room for the six backing arrays of `Screens.Screen` plus alignment padding for each block and for `Arenas.over`.
 const screen_bytes: u64 = u64(parts) * (size(Placements.Item) + size(Screens.Worn) + size(i32x2))
     + u64(words) * (size(Placements.Word) + size(Screens.Said))
@@ -93,8 +112,7 @@ fn show(
     window = window,
     style = (class) { {Name}.styles[class] },
     turned = s.touched.turned,
-    letters = {Letters}.metrics,
-    font = {Letters}.font,
+    faces = faces(),
   )
 }
 
@@ -151,8 +169,7 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
       keys = Gestures.Keys(told.keys),
       typed = told.typed[0..min(told.count, 4048)],
     ),
-    letters = {Letters}.metrics,
-    font = {Letters}.font,
+    faces = faces(),
     value = &s.value,
     done = &done,
   )
@@ -180,14 +197,17 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
   }
 %theme:  let theme = {Name}.theme
 %!theme:  let theme = Styles.Theme()
+%pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
+%pictures:  {Pictures}.pictures(&pics)
   let is_moving = Drawings.draw(
     ui = &ui,
     screen = &screen,
     touched = &s.touched,
     moods = &s.moods,
     how = Drawings.How(theme = theme, is_dark = told.is_dark != 0, now = told.now),
-    letters = {Letters}.metrics,
-    font = {Letters}.font,
+    faces = faces(),
+%pictures:    pictures = pics,
+%!pictures:    pictures = [],
     to = &drawing,
   )
   s.room = parts
@@ -206,7 +226,15 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
   let page = if Styles.is_night(theme, told.is_dark != 0) then theme.page.dark else theme.page.light
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   for i in 0..length(pixels) { pixels[i] = back }
-  Drawings.paint(drawing = &drawing, to = &pixels, wide = wide, scale = scale, read = (n) { {Letters}.texel(n) })
+  Drawings.paint(
+    drawing = &drawing,
+    to = &pixels,
+    wide = wide,
+    scale = scale,
+    read = (n) { texel(n) },
+%pictures:    read_image = (n) { {Pictures}.pixels[n] else 0 },
+%!pictures:    read_image = (_) { 0 },
+  )
   var says: u32 = used | (if is_moving then 1 else 0)
   if let f = Gestures.find(&ui, &screen, s.touched.focused) {
     if ui.parts[f].kind == .field or ui.parts[f].kind == .area { says = says | 2 }

@@ -14,9 +14,28 @@ import Program
 import Screens
 import {Name}
 import {Letters}
+%bold_font:import {BoldLetters}
 import Styles
 import SystemErrors
 import Texts
+
+%bold_font:const reg_texels: u32 = u32(length({Letters}.ink)) * 4
+
+positional fn faces() -> Screens.Faces {
+%bold_font:  return Screens.Faces(
+%bold_font:    regular = {Letters}.metrics,
+%bold_font:    font = {Letters}.font,
+%bold_font:    bold = {BoldLetters}.metrics,
+%bold_font:    bold_font = {BoldLetters}.font,
+%bold_font:    bold_offset = reg_texels,
+%bold_font:  )
+%!bold_font:  return Screens.single({Letters}.metrics, {Letters}.font)
+}
+
+positional fn texel(n: u32) -> u32 {
+%bold_font:  return if n < reg_texels then {Letters}.texel(n) else {BoldLetters}.texel(n - reg_texels)
+%!bold_font:  return {Letters}.texel(n)
+}
 
 struct Rest { ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}) drawing: Drawings.Drawing(4096) }
 
@@ -61,10 +80,32 @@ entry(start: ptr) -> u32 {
     window = window,
     style = (class) { {Name}.styles[class] },
     turned = touched.turned,
-    letters = {Letters}.metrics,
-    font = {Letters}.font,
+    faces = faces(),
   )
   if not fits { Console.write_error("it did not fit\n") }
+  // Load PNG files referenced by image parts from the interface's directory (or the current directory).
+  let pics = stack(Lists.List(Drawings.Picture))
+  let pic_pixels = stack(Lists.List(u32))
+  for i in 0..ui.count {
+    if ui.parts[i].kind != .image { continue }
+    let src = ui.text_of(ui.parts[i].link)
+    if src == "" or any(for prev in pics.used() { prev.source == src }) { continue }
+    let path = if "{source_dir}" == "" then src else p.room.joined(["{source_dir}/", src])
+    let raw = FileSystem.read(path, 1 << 24, &p.room, &why) else { continue }
+    let decoded = Pngs.read(&p.room, raw, 1 << 22) else { continue }
+    let offset = pic_pixels.count
+    p.room.push_all(&pic_pixels, decoded.pixels)
+    p.room.push(
+      &pics,
+      Drawings.Picture(
+        source = src,
+        offset = offset,
+        wide = clamp(decoded.wide, 1, 16384),
+        high = clamp(decoded.high, 1, 16384),
+      ),
+    )
+  }
+  let image_pixels = pic_pixels.used()
 %theme:  let theme = {Name}.theme
 %!theme:  let theme = Styles.Theme()
   let _ = Drawings.draw(
@@ -73,8 +114,8 @@ entry(start: ptr) -> u32 {
     touched = &touched,
     moods = &moods,
     how = Drawings.How(theme = theme, is_dark = is_dark),
-    letters = {Letters}.metrics,
-    font = {Letters}.font,
+    faces = faces(),
+    pictures = pics.used(),
     to = &drawing,
   )
   if drawing.short { Console.write_error("the drawing is too short\n") }
@@ -83,7 +124,14 @@ entry(start: ptr) -> u32 {
   let page = if Styles.is_night(theme, is_dark) then theme.page.dark else theme.page.light
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   for i in 0..length(pixels) { pixels[i] = back }
-  Drawings.paint(drawing = &drawing, to = &pixels, wide = wide, scale = 1, read = (n) { {Letters}.texel(n) })
+  Drawings.paint(
+    drawing = &drawing,
+    to = &pixels,
+    wide = wide,
+    scale = 1,
+    read = (n) { texel(n) },
+    read_image = (n) { image_pixels[n] else 0 },
+  )
   // For tests, print each part: its index, left, top, width and height in 1/64 pixel, and its element.
   if number(given, 4, 0) != 0 {
     let all = stack(Texts.Writer(to = p.room.zeros(1 << 20)))

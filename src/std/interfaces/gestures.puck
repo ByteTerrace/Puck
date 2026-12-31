@@ -244,8 +244,7 @@ export fn take(
   screen: &Screens.Screen,
   touched: &Drawings.Touched,
   given: Given,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
   value: &Value,
   done: &Done(E),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
@@ -277,7 +276,7 @@ export fn take(
     touched.shows_focus = false
     if under != none and is_written(ui.parts[at].kind) {
       touched.shows_focus = true
-      touched.caret = caret_at(&ui, &screen, &touched, at, given, letters, font)
+      touched.caret = caret_at(&ui, &screen, &touched, at, given, faces)
       if not shift { touched.anchor = touched.caret }
     }
   }
@@ -286,7 +285,7 @@ export fn take(
       let p: u32 in 0..N = clamp(there)
       // Moving the pointer while pressed selects text or drags the handle of a range.
       if is_written(ui.parts[p].kind) {
-        let caret = caret_at(&ui, &screen, &touched, p, given, letters, font)
+        let caret = caret_at(&ui, &screen, &touched, p, given, faces)
         if caret != touched.caret { touched.caret = caret done.is_changed = true }
       }
     }
@@ -347,7 +346,7 @@ export fn take(
       act(&ui, &screen, &touched, f, false, &done, &value)
     }
     let takes_keys = is_text or kind == .range or kind == .pick
-    if is_text and not ui.parts[f].is_disabled { edit(&ui, &screen, &touched, f, given, letters, font, &done, &value) }
+    if is_text and not ui.parts[f].is_disabled { edit(&ui, &screen, &touched, f, given, faces, &done, &value) }
     if kind == .range and not ui.parts[f].is_disabled { step_range(&ui, f, given.keys, &done, &value) }
     if kind == .pick and not ui.parts[f].is_disabled { step_pick(&ui, f, given.keys, &done, &value) }
     if not takes_keys { scroll_by_keys(&ui, &screen, &touched, given.keys, &done) }
@@ -625,8 +624,7 @@ positional fn caret_at(
   touched: &Drawings.Touched,
   i: u32 in 0..N,
   given: Given,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
 ) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let part = ui.parts[i]
   if part.text.bytes == 0 { return 0 }
@@ -642,7 +640,7 @@ positional fn caret_at(
       + Drawings.scroll_around(&ui, &screen, &touched, i)
       + own
   let line = if part.kind == .area then clamp(y / max(worn.line, 1), 0, 65535) else 0
-  return Screens.byte_at(&ui, &screen, i, i32(clamp(x, 0, 1 << 30)), u32(line), letters, font)
+  return Screens.byte_at(&ui, &screen, i, i32(clamp(x, 0, 1 << 30)), u32(line), faces)
 }
 
 positional fn is_written(kind: Parts.Kind) -> bool { return kind == .field or kind == .area }
@@ -852,8 +850,7 @@ positional fn edit(
   touched: &Drawings.Touched,
   i: u32 in 0..N,
   given: Given,
-  letters: [u32],
-  font: Fonts.Font,
+  faces: Screens.Faces,
   done: &Done(E),
   value: &Value,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
@@ -874,7 +871,7 @@ positional fn edit(
     if not shift { anchor = caret }
   }
   if is_area and given.keys & (.up | .down | .home | .end | .page_up | .page_down) != .none {
-    let spot = Screens.spot_of(&ui, &screen, i, caret, letters, font)
+    let spot = Screens.spot_of(&ui, &screen, i, caret, faces)
     let it = screen.page.items[i] else Placements.Item()
     let line_h = (screen.worn[i] else Screens.Worn()).line
     let screenful = max(Screens.inside(it).high / max(line_h, 1), 1)
@@ -885,7 +882,7 @@ positional fn edit(
         else if given.keys & .page_down != .none then line + screenful
         else line
     let x: i32 = if given.keys & .home != .none then 0 else if given.keys & .end != .none then 1 << 30 else spot.x
-    caret = if to < 0 then 0 else min(Screens.byte_at(&ui, &screen, i, x, u32(clamp(to, 0, 65535)), letters, font), end)
+    caret = if to < 0 then 0 else min(Screens.byte_at(&ui, &screen, i, x, u32(clamp(to, 0, 65535)), faces), end)
     if not shift { anchor = caret }
   } else {
     if given.keys & .home != .none { caret = 0 if not shift { anchor = caret } }
@@ -966,8 +963,7 @@ fn set(t: &Table, screen: &Screens.Screen, text: [u8]) {
     window = Screens.Window(wide = 600, high = 100),
     style = (class) { style(class = class) },
     turned = t.touched.turned,
-    letters = DotFont.metrics,
-    font = DotFont.font,
+    faces = Screens.single(DotFont.metrics, DotFont.font),
   )
 }
 
@@ -977,8 +973,7 @@ fn does(t: &Table, screen: &Screens.Screen, given: Given) {
     screen = &screen,
     touched = &t.touched,
     given = given,
-    letters = DotFont.metrics,
-    font = DotFont.font,
+    faces = Screens.single(DotFont.metrics, DotFont.font),
     value = &t.value,
     done = &t.done,
   )
@@ -1082,8 +1077,7 @@ fn lay_desk(d: &Desk, screen: &Screens.Screen) {
     window = Screens.Window(wide = 400, high = 300),
     style = (class) { style(class = class) },
     turned = d.touched.turned,
-    letters = DotFont.metrics,
-    font = DotFont.font,
+    faces = Screens.single(DotFont.metrics, DotFont.font),
   )
 }
 
@@ -1095,8 +1089,7 @@ fn at_desk(d: &Desk, screen: &Screens.Screen, given: Given) -> Does? {
     screen = &screen,
     touched = &d.touched,
     given = given,
-    letters = DotFont.metrics,
-    font = DotFont.font,
+    faces = Screens.single(DotFont.metrics, DotFont.font),
     value = &d.value,
     done = &d.done,
   )
@@ -1252,8 +1245,7 @@ example {
       }
     },
     turned = [],
-    letters = DotFont.metrics,
-    font = DotFont.font,
+    faces = Screens.single(DotFont.metrics, DotFont.font),
   )
   Drawings.reach_of(&ui, &screen, 1) == 130 * Placements.step
 }

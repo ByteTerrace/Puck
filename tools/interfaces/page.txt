@@ -103,6 +103,7 @@ entry(start: ptr) -> u32 {
 %!live:      kinds = StyleSheets.kinds_of(&ui),
       is_part = {is_part},
 %font:      text_file = "{font}",
+%bold_font:      bold_text_file = "{bold_font}",
     ),
     style = (n) { {Name}.styles[{Name}.Class(u8(n % classes))] },
     name = (w, n) { name(&w, {Name}.Class(u8(n % classes))) },

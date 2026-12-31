@@ -21,6 +21,7 @@ export struct Sheet {
   is_part: bool = false
   /// The addresses of the font files. Each that is not "" gets an `@font-face` rule if the theme names its family.
   text_file: [u8] = ""
+  bold_text_file: [u8] = ""
   code_file: [u8] = ""
 }
 
@@ -63,8 +64,9 @@ export fn write(
     paints = mark_look(paints, s.disabled)
     shadows = shadows | shadow_bit(s.hover) | shadow_bit(s.pressed) | shadow_bit(s.chosen) | shadow_bit(s.disabled)
   }
-  font_file(&to, sheet.theme.text_font, sheet.text_file)
-  font_file(&to, sheet.theme.code_font, sheet.code_file)
+  font_file(&to, sheet.theme.text_font, sheet.text_file, "400")
+  font_file(&to, sheet.theme.text_font, sheet.bold_text_file, "700")
+  font_file(&to, sheet.theme.code_font, sheet.code_file, "400")
   root(&to, sheet, paints, shadows)
   base(&to, sheet)
   for n in 0..sheet.classes bound 65536 {
@@ -100,14 +102,16 @@ export positional fn class_name(w: &Texts.Writer, name: [u8]) {
 
 // ---- Base rules
 
-positional fn font_file(w: &Texts.Writer, family: [u8], file: [u8]) {
+positional fn font_file(w: &Texts.Writer, family: [u8], file: [u8], weight: [u8]) {
   if file == "" or family == "" { return }
   w.write("@font-face {\n  font-family: ")
   // The font file contains the first of the families.
   w.write(family[0..Texts.end_of_part(family, ',')])
   w.write(";\n  src: url(\"")
   w.write(file)
-  w.write("\");\n  font-weight: 400;\n  font-display: swap;\n}\n\n")
+  w.write("\");\n  font-weight: ")
+  w.write(weight)
+  w.write(";\n  font-display: swap;\n}\n\n")
 }
 
 positional fn font_of(theme: Styles.Theme, face: Styles.Face) -> [u8] {
