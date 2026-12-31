@@ -671,9 +671,11 @@ A group that runs a `check` passes it where that ends with 0 and reports either 
 run both in the interpreter and as machine code, which names each by its file, function, kind and why, and also for
 those that ran both ways for some of their inputs only, and keeps both. A block that did not run both ways and that the
 landing before did not have among those, or one more of a name, makes the group `BAD`; a landing before that kept no
-list is `unheld`. One that ran both ways for all its inputs before and does for some now is noted by name and
-is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
-that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
+list is `unheld`. A program that the landing before did not check has nothing to be held against: `programs` names it
+as `unheld` and keeps its blocks, so that the next landing holds them. In the same way `worlds-1` names a world that
+the landing before did not run, whose state has no text there. One that ran both ways for all its inputs before and
+does for some now is noted by name and is no fault, since how many inputs the interpreter finishes moves with every
+change of code. `explain` holds the cases that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is
