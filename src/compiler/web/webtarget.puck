@@ -27,6 +27,7 @@ import PirText
 import Positions
 import Purposes
 import CodeNames
+import Readers
 import Spans
 import Supplies
 import Texts
@@ -115,8 +116,7 @@ example { turn_at == 1000 }
 /// What a function that is called through its address may take of both stacks. Nobody knows which one that is.
 export const behind_pointer: u64 = 1 << 20
 
-// What the browser keeps of a call: a word for each local, each parameter and result, and a few more. Nobody says how
-// large these frames are, so this is above what the engines of 2026 use for code of either of their compilers.
+// The browser does not expose its stack. The budget models one word per slot and a fixed cost per call.
 positional fn caches_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
 
 const nowhere: u32 = Pir.nowhere
@@ -351,6 +351,41 @@ positional fn in_lanes(
   return true
 }
 
+// WebFolds omits slots that no instruction still names. Only the runs before the instructions count.
+positional fn declared(part: &Part) -> bool {
+  let code = stack(Readers.Reader(rest = part.code))
+  let b = stack(Readers.Reader(rest = WebBytes.text_of(&code)))
+  if not WebBytes.is_whole(&code) { return false }
+  var locals: u64 = 0
+  var doubles: u64 = 0
+  for _ in 0..b.leb(32) bound greatest(u32) {
+    let count = b.leb(32)
+    let type = b.byte()
+    if b.cut or WebBytes.letter_of(type) == 0 { return false }
+    locals = sat(locals + count)
+    if locals > greatest(u32) { return false }
+    if type == u8(WebBytes.Type.v128) { doubles = doubles + count }
+  }
+  if b.cut or b.rest == "" { return false }
+  part.locals = locals
+  part.doubles = doubles
+  return true
+}
+
+example {
+  let part = stack(Part)
+  part.code = [7, 2, 128, 1, 0x7f, 3, 0x7b, 11]
+  declared(&part) and part.locals == 131 and part.doubles == 3
+  part.code = [2, 0, 11]
+  declared(&part) and part.locals == 0 and part.doubles == 0
+  part.code = [3, 1, 1, 0x7f]
+  not declared(&part)
+  part.code = [4, 1, 1, 0, 11]
+  not declared(&part)
+  part.code = [2, 0]
+  not declared(&part)
+}
+
 /// Writes the code of the function in the row [row] of [m] to [part], whose bytes are kept in [keep]. All else lies in
 /// [scratch], which the caller can take back afterwards. It changes nothing of the plan.
 export positional fn make(
@@ -385,10 +420,10 @@ export positional fn make(
   part.hints = keep.copy(w.hints.used())
   part.asked = keep.copy(w.asked)
   part.frame = w.frame
-  part.locals = w.locals.count
-  // A local of 128 bits is as long as two.
-  part.doubles = count(for one in w.locals.used() where one == u8(WebBytes.Type.v128))
   part.short = w.room.short or keep.short
+  if not part.short and part.refusal == "" and not declared(&part) {
+    part.refusal = "cannot read the locals of the emitted function"
+  }
 }
 
 /// Puts the module together of the plan and of what [make] wrote of each function, by its row. Returns `false`, and
@@ -826,8 +861,8 @@ fn @main(%a: i64x4) -> (i64) effect pure {
 }
 """
 
-// Whether the first function of [source] has code.
-positional fn has_code(source: [u8]) -> bool {
+// Whether the first function of [source] has code, with [locals] declarations when given.
+positional fn has_code(source: [u8], locals: u64?) -> bool {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))
   let room = stack(Supplies.Supply)
@@ -844,10 +879,35 @@ positional fn has_code(source: [u8]) -> bool {
   scratch.open(&work.source)
   let part = stack(Part)
   make(&p, &m, 0, &scratch, &room, &part)
-  return part.refusal == "" and not part.short
+  return part.refusal == "" and not part.short and part.locals == (locals else part.locals)
 }
 
-example { has_code(lanes_one_by_one) }
+example {
+  has_code(lanes_one_by_one, none)
+  // One read folds the value into the instructions. A second one needs the local.
+  has_code(
+    """
+    module m
+    fn @main(%a: i32, %b: i32) -> (i32) effect pure {
+      %v = xor %a, %b
+      %w = and %v, %a
+      return %w
+    }
+    """,
+    0,
+  )
+  has_code(
+    """
+    module m
+    fn @main(%a: i32, %b: i32) -> (i32) effect pure {
+      %v = xor %a, %b
+      %w = and %v, %v
+      return %w
+    }
+    """,
+    1,
+  )
+}
 
 // Calls one function in three ways, one of them twice.
 const called_in_three_ways: [u8] = """
