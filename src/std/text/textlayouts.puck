@@ -19,7 +19,6 @@
 /// fit on a line of its own is broken between its glyphs. A line takes its first glyph whatever its width.
 module TextLayouts
 import Fonts
-import PatternClasses
 import SplitMix64
 import Utf8
 import Views
@@ -313,8 +312,13 @@ fn walk(
 
 positional fn is_far(at: i64) -> bool { return at < -farthest or at > farthest }
 
-positional fn is_space(scalar: u32) -> bool {
-  return PatternClasses.has(scalar, PatternClasses.space) and scalar != 0xA0 and scalar != 0x2007 and scalar != 0x202F
+/// Returns whether [scalar] is white space of Unicode where a line may break, so not a no-break space. The module
+/// `PatternClassesTrials` holds this against the database, whose tables a layout does not need.
+export positional fn is_space(scalar: u32) -> bool {
+  match scalar {
+    0x09..=0x0D, 0x20, 0x85, 0x1680, 0x2000..=0x2006, 0x2008..=0x200A, 0x2028, 0x2029, 0x205F, 0x3000 { return true }
+    else { return false }
+  }
 }
 
 positional fn step_of(font: Fonts.Font, style: Style) -> i64 in least_step..=greatest_step {
