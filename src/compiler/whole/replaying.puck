@@ -130,6 +130,10 @@ positional fn printed(m: &Shell.Shell, path: [u8], bytes: [u8]) -> [u8]? {
     return none
   }
   let text = written(&m, &s, &head, made, ticks)
+  if m.room.short {
+    let _ = refuse("out of memory writing the replay", "", "")
+    return none
+  }
   if text == "" {
     let _ = refuse("the replay does not fit the plan of `", family, "`")
     return none
@@ -194,8 +198,12 @@ positional fn written(
   made: [u8],
   ticks: [u8],
 ) -> [u8] {
-  let room: &[u64] = m.room.zeros(size(Writing) / 8 + 1)
-  let w = &view_from_pointer(&[Writing], address(room), 1)[0]
+  if m.room.short { return "" }
+  let room = alloc([Writing; 1], &m.room.from) else {
+    m.room.mark_short()
+    return ""
+  }
+  let w = &room[0] else { return "" }
   w.seats = running.plan.seats
   w.rate = running.plan.rate
   w.family = m.room.copy(running.plan.family)
@@ -236,8 +244,18 @@ positional fn written(
     w.is_there[k] = false
     w.turns[k] = fixed64x3(0)
   }
-  let _ = write_all(&m, &w, ticks, apart.used())
+  if not write_all(&m, &w, ticks, apart.used()) { return "" }
   return w.text.used()
+}
+
+example {
+  let m = stack(Shell.Shell)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  m.room.open(&arena.source)
+  let running = stack(Running)
+  let head = stack(Identities.ReplayHead)
+  written(&m, &running, &head, "", "") == "" and m.room.short
 }
 
 // Two lists of a tick.
