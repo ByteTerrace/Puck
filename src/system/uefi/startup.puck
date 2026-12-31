@@ -125,6 +125,14 @@ export fn pool_give(memory: ptr) {
 
 export fn rules() -> Paths.Rules { return .linux }
 
+/// Switches the machine off (UEFI §8.5.1). It returns only before the start, or where the firmware cannot.
+export fn switch_off() {
+  let p = state_ptr()
+  if p == null { return }
+  let runtime = State(p).runtime
+  let _ = Firmware.do_4(runtime, Firmware.reset_system_at, ptr(Firmware.reset_shutdown), null, null, null)
+}
+
 // Parses the [index]-th whitespace-separated word from the NUL-terminated UCS-2 [units] into UTF-8 in [to]. Quoted
 // runs keep spaces inside them and strip the surrounding double quotes.
 positional fn argument_in_ucs2(units: [u16], index: u64, to: &[u8]) -> Services.Word {

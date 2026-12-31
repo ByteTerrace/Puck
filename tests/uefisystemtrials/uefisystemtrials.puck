@@ -7,7 +7,8 @@
 /// and environment refusal, monotonic timer and pause (`Time`), in-memory file
 /// create/read/write/append/move/list/remove via `FileSystem` and `Disk`. Drafts need `EFI_RNG_PROTOCOL`. It expects
 /// `not_supported` for durable flushes (`Lasts.stored`) and child processes (`Children`). Prints `puck: uefi system ok`
-/// and returns 0 on success, or returns the failing trial number (non-zero, which UEFI receives as an `EFI_ERROR`).
+/// switches the machine off on success (and returns 0 where the firmware does not), or returns the failing trial number
+/// (non-zero, which UEFI receives as an `EFI_ERROR`).
 raw module UefiSystemTrials
 import Children
 import Console
@@ -18,6 +19,7 @@ import FileSystem
 import Lists
 import Program
 import Services
+import Startup
 import SystemErrors
 import Threads
 import Time
@@ -117,5 +119,8 @@ entry(start: ptr) -> u32 {
   let child = stack(Children.Child)
   if child.start(Children.Order(path = "/none"), [], &why) or why.kind != .not_supported { return 50 }
   if not Console.write("puck: uefi system ok\n") { return 51 }
-  return p.end(0)
+  let code = p.end(0)
+  // So that who runs the trials can tell this end from a machine that hangs.
+  Startup.switch_off()
+  return code
 }

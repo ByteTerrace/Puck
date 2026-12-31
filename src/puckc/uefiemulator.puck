@@ -3,14 +3,15 @@
 /// Disk mode packages a folder into a FAT image with `mtools`, runs QEMU with EDK2 firmware (OVMF on x86-64, AAVMF on
 /// ARM64) inside the `localhost/uefi-emulator:latest` container without a network, and streams the cleaned serial
 /// console to standard output. The folder itself is only read: what comes of the run goes into `<folder>-emulated`, the
-/// console as `console.txt`, the last picture as `picture.ppm`, and `::puck` and `::console.txt` of the volume into
-/// `volume`, with `complete` behind them once all of it is there.
+/// console as `console.txt`, the last picture as `picture.ppm`, how the machine ended as `ending`, and `::puck` and
+/// `::console.txt` of the volume into `volume`, with `complete` behind them once all of it is there.
 ///
 /// Network mode (`--netboot`) runs `puckc run --platform uefi --at 127.0.0.1:8080 --power-off` beside QEMU in the same
 /// container so OVMF fetches the launcher over HTTP from `10.0.2.2:8080` and runs with its store in memory.
 ///
 /// A container has a name, a limit of time, memory and cores, and is removed by that name once the command is done with
-/// it. A command fails unless the console shows that the guest ended well ([verdict]).
+/// it. A command fails unless the console shows that the guest ended well and the guest itself ended the run
+/// ([verdict]).
 ///
 /// The module is raw because [Os.run_program] takes C-string pointers.
 raw module UefiEmulator
@@ -22,6 +23,7 @@ import CommandLines
 import Lists
 import Os
 import Shell
+import StopWords
 import Texts
 
 /// Container image that holds QEMU, EDK2 firmware (OVMF and AAVMF), mtools and Python 3.
@@ -32,6 +34,12 @@ export const default_seconds: u64 = 60
 
 // The most that a console or a serial log holds. A run whose log was cut fails.
 const log_bytes: u64 = 16777216
+
+// The code by which the script of a container says that a log was cut ([fails_if_cut]).
+const cut_code: u32 = 3
+
+/// The file of the folder of a run that says how the machine ended.
+export const ending_file: [u8] = "ending"
 
 /// The file of the folder of a disk boot that says that the store was copied back whole: the number of its files and
 /// their bytes. It is written last.
@@ -89,7 +97,8 @@ export positional fn emulate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
     plug = CommandLines.value(&typed, CommandLine.opt_plug) else "",
   ))
   let code = boot_with(&m, &order)
-  return judged(&m, code, m.room.joined([output_of(&m, order.folder), "/console.txt"]))
+  let out = output_of(&m, order.folder)
+  return judged(&m, code, m.room.joined([out, "/console.txt"]), m.room.joined([out, "/", ending_file]))
 }
 
 /// Boots [folder] for [arch] (`x86-64` or `arm64`) with default emulator settings for at most [seconds].
@@ -321,43 +330,118 @@ positional fn contained(
   return code
 }
 
-/// Why the console does not show a guest that ended well, or nothing if it does: the launcher ended with 0, or one of
-/// the trials said that all held.
-export positional fn verdict(console: [u8]) -> [u8] {
+/// How a run of a machine ended.
+export enum Ending {
+  off    /// The guest switched the machine off, or had it reset.
+  time   /// The guest still ran when its seconds were up.
+  cut    /// A log passed [log_bytes] and was cut.
+  broke  /// The container failed or was killed, or did not say how the machine ended.
+}
+
+/// How a run ended whose container ended with [code] and left [said] in [ending_file].
+export positional fn ending_of(code: u32, said: [u8]) -> Ending {
+  if code == cut_code { return .cut }
+  if code != 0 { return .broke }
+  if said == "off\n" { return .off }
+  return if said == "time\n" then .time else .broke
+}
+
+example {
+  ending_of(0, "off\n") == .off and ending_of(0, "time\n") == .time
+  ending_of(cut_code, "") == .cut and ending_of(137, "off\n") == .broke
+  // A watcher that was ended in the middle left a part of its word, or nothing.
+  ending_of(0, "") == .broke and ending_of(0, "of") == .broke
+}
+
+// The lines by which a guest says that it ended well: the launcher, and the trials.
+const ended_well: [[u8]] = ["puck: ended 0", "puck: sums agree", "puck: uefi system ok"]
+
+// What a line behind such a line may not hold. The fault line of a program ([StopWords.front]), and the entry of a
+// program that refuses to start (`src/compiler/thunks.puck`).
+const stop_words: [u8] = StopWords.front
+const lacking_words: [u8] = "puck: CPU lacks "
+const no_stack_words: [u8] = "puck: out of memory for stack"
+// The firmware of EDK2: an exception on x86-64 (`!!!! X64 Exception Type`) and on ARM64 (`Synchronous Exception at`),
+// its boot manager, which says nothing more unless a boot failed or began again, and two statuses of a refused start.
+const x86_exception_words: [u8] = "Exception Type"
+const arm_exception_words: [u8] = "Exception at "
+const boot_manager_words: [u8] = "BdsDxe: "
+const load_error_words: [u8] = "Load Error"
+const unsupported_words: [u8] = "Unsupported"
+
+positional fn says_failure(line: [u8]) -> bool {
+  let words: [[u8]] = [
+    stop_words, lacking_words, no_stack_words, x86_exception_words, arm_exception_words, boot_manager_words,
+    load_error_words, unsupported_words
+  ]
+  return any(for word in words { Texts.find(text = line, part = word) != none })
+}
+
+/// Why the run does not show a guest that ended well, or nothing if it does: a line of [console] says that the launcher
+/// ended with 0 or that all held in a trial, nothing behind it says that something failed, and the guest itself ended
+/// the run ([Ending.off]).
+export positional fn verdict(console: [u8], ending: Ending) -> [u8] {
+  if ending == .cut { return "the log was cut" }
   var good = false
   var refused: [u8] = ""
   let rest = stack(Texts.Cursor(rest = console))
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = Texts.trimmed(rest.read_line())
-    if line == "puck: ended 0" or line == "puck: sums agree" or line == "puck: uefi system ok" {
+    if any(for words in ended_well { line == words }) {
       good = true
     } else if line == "puck: sums differ" or Texts.starts_with(text = line, front = "puck: ended ") {
       return line
+    } else if good and says_failure(line) {
+      return line
     } else if refused == "" and Texts.starts_with(text = line, front = "BdsDxe: failed") {
+      // Another way to boot can fail before the one that works.
       refused = line
     }
   }
-  if good { return "" }
-  return if refused != "" then refused else "no line says that the guest ended well"
+  if not good { return if refused != "" then refused else "no line says that the guest ended well" }
+  return match ending {
+    off { "" }
+    time { "it had not switched the machine off when its time was up" }
+    cut { "the log was cut" }
+    broke { "the machine did not run to its end" }
+  }
 }
 
 example {
-  verdict("puck: ready\npuck: ended 0\n") == "" and verdict("puck: sums agree\r\n") == ""
-  verdict("puck: sums differ\r\n") == "puck: sums differ"
-  verdict("puck: ended 1\n") == "puck: ended 1"
-  verdict("puck: ended 0\npuck: sums differ\n") == "puck: sums differ"
-  verdict("BdsDxe: failed to start Boot0001\n") == "BdsDxe: failed to start Boot0001"
-  // Another way to boot can fail before the one that works.
-  verdict("BdsDxe: failed to load Boot0001\npuck: ended 0\n") == ""
-  verdict("") != "" and verdict("puck: ready\n") != ""
+  verdict("puck: ready\npuck: ended 0\n", .off) == "" and verdict("puck: sums agree\r\n", .off) == ""
+  verdict("puck: sums differ\r\n", .off) == "puck: sums differ"
+  verdict("puck: ended 1\n", .off) == "puck: ended 1"
+  verdict("puck: ended 0\npuck: sums differ\n", .off) == "puck: sums differ"
+  verdict("BdsDxe: failed to start Boot0001\n", .off) == "BdsDxe: failed to start Boot0001"
+  verdict("BdsDxe: failed to load Boot0001\npuck: ended 0\n", .off) == ""
+  verdict("", .off) != "" and verdict("puck: ready\n", .off) == "no line says that the guest ended well"
+  // Lines that say nothing of a failure may stand behind a good one.
+  verdict("puck: sums agree\nbye\n", .off) == ""
 }
 
-// The exit code of a run whose container ended with [code] and left the log [log].
-positional fn judged(m: &Shell.Shell, code: u32, log: [u8]) -> u32 {
+// What stands behind a good line.
+example {
+  let good = "puck: sums agree\n"
+  verdict("puck: sums agree\nfault: a division by zero\n", .off) == "fault: a division by zero"
+  verdict("puck: sums agree\n!!!! X64 Exception Type - 0E\n", .off) == "!!!! X64 Exception Type - 0E"
+  verdict("puck: sums agree\nSynchronous Exception at 0x40\n", .off) == "Synchronous Exception at 0x40"
+  verdict("puck: ended 0\nBdsDxe: failed to start Boot0001\n", .off) == "BdsDxe: failed to start Boot0001"
+  verdict("puck: ended 0\nBdsDxe: loading Boot0001\n", .off) == "BdsDxe: loading Boot0001"
+  verdict("puck: sums agree\npuck: CPU lacks AVX\n", .off) == "puck: CPU lacks AVX"
+  verdict("puck: sums agree\npuck: out of memory for stack\n", .off) == "puck: out of memory for stack"
+  verdict("puck: sums agree\nstart: Load Error\n", .off) == "start: Load Error"
+  verdict("puck: sums agree\nstart: Unsupported\n", .off) == "start: Unsupported"
+  verdict(good, .time) != "" and verdict(good, .cut) == "the log was cut" and verdict(good, .broke) != ""
+  verdict("echo puck: sums agree\n", .off) != "" and verdict("puck: ended 0 \"x\"\n", .off) != ""
+}
+
+// The exit code of a run whose container ended with [code], left the console [log] and said in [ending] how the
+// machine ended.
+positional fn judged(m: &Shell.Shell, code: u32, log: [u8], ending: [u8]) -> u32 {
   let console = m.read(log) else {
     return if code != 0 then code else Checkouts.cannot(&m, "read", log)
   }
-  let why = verdict(console)
+  let why = verdict(console, ending_of(code, m.read(ending) else ""))
   if why == "" { return code }
   let _ = Checkouts.refuse(first = "the guest did not end well: ", second = why, third = "")
   return if code != 0 then code else 1
@@ -408,7 +492,8 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if not m.claim(out) { return 1 }
   let picture = m.room.joined([out, "/picture.ppm"])
   let serial = m.room.joined([out, "/serial.txt"])
-  if not m.remove_files(stack([Shell.Path(text = picture), Shell.Path(text = serial)])) { return 1 }
+  let ending = Shell.Path(text = m.room.joined([out, "/", ending_file]))
+  if not m.remove_files(stack([Shell.Path(text = picture), Shell.Path(text = serial), ending])) { return 1 }
   if not has_room_at(&m, out, sat(netboot_bytes + reserve_bytes)) { return 1 }
   let cores: u64 = if m.most != 0 then u64(m.most) else 3
   let script = build_netboot_script(
@@ -437,7 +522,7 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   ))
   let run = netboot_words(&m, &bounds, home, puckc, out, disk, script)
   let code = contained(&m, timeout_bin, podman_bin, sat(bounds.seconds + 30), run, bounds.name)
-  return judged(&m, code, serial)
+  return judged(&m, code, serial, ending.text)
 }
 
 positional fn push_arg(m: &Shell.Shell, to: &Lists.List(u8), word: [u8]) {
@@ -621,11 +706,13 @@ export positional fn build_boot_script(m: &Shell.Shell, order: &DiskOrder, megab
     "d.sort(key=lambda a:a[0]);s=socket.socket(socket.AF_UNIX)\n", "while True:\n",
     " try:s.connect(\"/tmp/mon\");break\n", " except OSError:time.sleep(0.1)\n", "s.settimeout(0.5)\n",
     "def ask(l,w=0.3):\n", " s.sendall((l+\"\\n\").encode());time.sleep(w)\n",
-    " try:return s.recv(65536).decode(errors=\"replace\")\n", " except OSError:return \"\"\n", "ask(\"\");q=0\n",
-    "while time.time()<end:\n", " while d and time.time()-t0>=d[0][0]:ask(d.pop(0)[1],0.02)\n",
-    " if time.time()-q>=0.3:\n", "  q=time.time()\n", "  if \"shutdown\" in ask(\"info status\",0.05):break\n",
-    " time.sleep(0.01)\n", "ask(\"screendump /out/picture.ppm\");ask(\"quit\")' &\nwatch=$!\n", "( ", machine, " -smp ",
-    procs, " -m 2G -drive if=pflash,format=raw,file=/tmp/vars.fd ", "-drive format=raw,file=/tmp/vol.img ", devices,
+    " try:return s.recv(65536).decode(errors=\"replace\")\n", " except OSError:return \"\"\n",
+    "ask(\"\");q=0;h=\"time\"\n", "while time.time()<end:\n",
+    " while d and time.time()-t0>=d[0][0]:ask(d.pop(0)[1],0.02)\n", " if time.time()-q>=0.3:\n", "  q=time.time()\n",
+    "  if \"shutdown\" in ask(\"info status\",0.05):h=\"off\";break\n", " time.sleep(0.01)\n",
+    "ask(\"screendump /out/picture.ppm\");ask(\"quit\")\nprint(h)' >/out/", ending_file, " &\nwatch=$!\n", "( ",
+    machine, " -smp ", procs, " -m 2G -drive if=pflash,format=raw,file=/tmp/vars.fd ",
+    "-drive format=raw,file=/tmp/vol.img ", devices,
     " -device virtio-rng-pci -serial stdio -display none -netdev user,id=net0 -device virtio-net-pci,netdev=net0 ",
     "-no-reboot -no-shutdown -monitor unix:/tmp/mon,server,nowait && touch /tmp/finished ) | ",
     "sed -u -e 's/\\x1b\\[[0-9;=?]*[A-Za-z]//g' -e 's/\\r//g' | ", capped, "/out/console.txt\n", fails_if_cut,
@@ -699,8 +786,10 @@ export positional fn build_netboot_script(
     "s.settimeout(0.5)\n",
     "def ask(l):\n s.sendall((l+\"\\n\").encode());time.sleep(0.3)\n",
     " try:return s.recv(65536).decode(errors=\"replace\")\n except OSError:return \"\"\n",
-    "ask(\"\")\nwhile time.time()<e and \"shutdown\" not in ask(\"info status\"):pass\n",
-    "ask(\"screendump /tmp/picture.ppm\");ask(\"quit\")' &\nwatch=$!\n",
+    "ask(\"\");h=\"time\"\nwhile time.time()<e:\n if \"shutdown\" in ask(\"info status\"):h=\"off\";break\n",
+    "ask(\"screendump /tmp/picture.ppm\");ask(\"quit\")\nprint(h)' >/tmp/",
+    ending_file,
+    " &\nwatch=$!\n",
     machine,
     " -smp ",
     procs,
@@ -719,7 +808,11 @@ export positional fn build_netboot_script(
     q_ser,
     "\n",
     fails_if_cut,
-    "wait $watch\ncp /tmp/picture.ppm ",
+    "wait $watch\ncp /tmp/",
+    ending_file,
+    " ",
+    shell_quote(&m, m.room.joined([out, "/", ending_file])),
+    "\ncp /tmp/picture.ppm ",
     q_pic,
     "\n",
     "( sleep 5; kill $server 2>/dev/null; sleep 1; kill $server 2>/dev/null; sleep 2; kill -9 $server 2>/dev/null ) &\n",
@@ -819,9 +912,14 @@ example {
   Texts.find(text = script, part = "/volume/picture") == none
   Texts.find(text = script, part = "/out/volume/\n python3") != none
   Texts.find(text = script, part = "print(len(n),sum(n))' >/out/complete\nfi\n") != none
+  Texts.find(text = script, part = "print(h)' >/out/ending &") != none
+  Texts.find(text = script, part = "h=\"off\";break") != none
+  Texts.find(text = fails_if_cut, part = m.room.joined(["exit ", m.room.decimal(u64(cut_code)), ";"])) != none
   let netboot = build_netboot_script(&m, "/c/puckc", "/c/out/n", 60, "x86-64", "", 4, 3, true, false, ["w"])
   Texts.find(text = netboot, part = "--cache-at '/c/out/n/cache'") != none
   Texts.find(text = netboot, part = "'/c/out/n/serial.txt'\nif test -e /tmp/cut") != none
   Texts.find(text = netboot, part = "file=/disk.img,snapshot=on") != none
+  Texts.find(text = netboot, part = "print(h)' >/tmp/ending &") != none
+  Texts.find(text = netboot, part = "cp /tmp/ending '/c/out/n/ending'\n") != none
   length(netboot) < 4000
 }

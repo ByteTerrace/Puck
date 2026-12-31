@@ -194,8 +194,9 @@ args>` runs an HTTP netboot test inside the container. `puckc states --platform 
 against `spec/states.txt` and checks moving a store halfway between UEFI and the host in both directions.
 
 `puckc emulate <folder>` only reads the folder. It writes the console, the last picture and what the volume held at the
-end into `<folder>-emulated`, a folder that it makes. It ends with 0 only if the console shows a guest that ended well:
-`puck: ended 0`, or the verdict of a trial. A copy back of
+end into `<folder>-emulated`, a folder that it makes. It ends with 0 only if the console shows a guest that ended well
+(`puck: ended 0`, or the verdict of a trial) with nothing behind that line that says something failed, and the guest
+itself switched the machine off before its time was up. A machine that was reset counts as switched off. A copy back of
 a store is used only if the file `complete`, written behind it, tells the files and bytes that are there. With `--netboot` the checkout and `puckc` are read-only, `--out` alone is
 written, and `--disk` takes a regular file, which the guest cannot change. A container has a name, a limit of time,
 memory and cores, and is removed by its name when the command is done with it. A console or serial log ends at 16 MiB,
