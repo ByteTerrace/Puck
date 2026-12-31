@@ -28,6 +28,8 @@ fs.writeFileSync(memory, '/// Memory.\nmodule Memory\n');
 const editor = new Editor();
 const library = new Text(editor, 'src/std/maths/tallies.puck', tallies('Tallies'));
 const engine = new Text(editor, 'src/puckc/scores.puck', tallies('Scores'));
+new Text(editor, 'src/std/maths/broken.puck', '/// Broken.\nmodule Broken\n\n/// Returns a number.\nexport fn number() -> u32 { return true }\n');
+const user = new Text(editor, 'src/std/maths/user.puck', '/// User.\nmodule User\nimport Broken\n\n/// Returns what [Broken.number] does.\nexport fn taken() -> u32 { return Broken.number() }\n\nexample { taken() == 1 }\n');
 after(async () => { await editor.ask('shutdown'); editor.tell('exit'); assert.equal(await editor.ended, 0); fs.rmSync(folder, { recursive: true, force: true }); });
 
 for (const [kind, text] of [['library', library], ['engine', engine]]) {
@@ -42,3 +44,12 @@ for (const [kind, text] of [['library', library], ['engine', engine]]) {
     }
   });
 }
+
+test('a mistake elsewhere is named with its place', async () => {
+  user.open();
+  const [block] = await user.ask('puck/blocks');
+  const tried = await user.ask('puck/try', { line: block.range.start.line });
+  assert.equal(tried.passed, false);
+  assert.deepEqual(tried.blocks, []);
+  assert.match(tried.said, /^This text was not tried because of a mistake elsewhere, at src\/std\/maths\/broken\.puck:5 \(T\d+\): \S/);
+});
