@@ -678,6 +678,37 @@ example {
   not is_under("/a/bc", "/a/b") and not is_under("/a", "/a/b")
 }
 
+/// Makes the files under [to] those under [from]: it writes what differs and then takes away what [from] does not have,
+/// but leaves alone what lies at the paths [left] below them. The command must hold [to] ([claim]) where something is
+/// taken away. Returns `false` where [from] has no file, and then nothing is taken away, and once something could not be
+/// read, written or taken away.
+export positional fn mirror(m: &Shell, from: [u8], to: [u8], left: [[u8]]) -> bool {
+  let files = stack(Lists.List(Path))
+  if not m.list_all(from, "", &files) { return false }
+  var has_file = false
+  for one in files.used() {
+    let rest = one.text[length(from)..] else { return false }
+    if any(for skipped in left { skipped == rest }) { continue }
+    let mark = m.arena.mark()
+    let bytes = m.read(one.text) else { return false }
+    let path = m.room.joined([to, rest])
+    var same = false
+    if let before = m.read(path) { same = before == bytes }
+    if not same and not m.write(path, bytes, false) { return false }
+    has_file = true
+    m.arena.reset(mark)
+  }
+  if not has_file { return false }
+  let there = stack(Lists.List(Path))
+  if not m.list_all(to, "", &there) { return false }
+  for one in there.used() {
+    let rest = one.text[length(to)..] else { return false }
+    if any(for skipped in left { skipped == rest }) or is_file(m.room.joined([from, rest])) { continue }
+    if not m.remove_files(stack([one])) { return false }
+  }
+  return true
+}
+
 /// Takes the file at [path] away. Where it matters that it is gone, [remove_files] says why one is not.
 export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, stack([u8; 1024]))) }
 

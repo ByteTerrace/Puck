@@ -20,31 +20,9 @@ export const store: [u8] = "/puck"
 /// The line by which the launcher says that it ended, in front of its code.
 export const ended: [u8] = "puck: ended "
 
-positional fn is_lock(path: [u8]) -> bool {
-  return path == "/open" or path == "/running" or path == "/process"
-}
-
-example { is_lock("/running") and not is_lock("/objects/running") and not is_lock("/install-a") }
-
-// Copies the files under [from] to [to], but for the locks of a store, which belong to who holds them. Returns `false`
-// if one could not be written.
-positional fn copy_all(m: &Shell.Shell, from: [u8], to: [u8]) -> bool {
-  let files = stack(Lists.List(Shell.Path))
-  if not m.list_all(from, "", &files) { return false }
-  var copied = false
-  for one in files.used() {
-    let rest = one.text[length(from)..] else { return false }
-    if is_lock(rest) { continue }
-    let mark = m.arena.mark()
-    let bytes = m.read(one.text) else { return false }
-    let path = m.room.joined([to, rest])
-    var same = false
-    if let before = m.read(path) { same = before == bytes }
-    if not same and not m.write(path, bytes, false) { return false }
-    copied = true
-    m.arena.reset(mark)
-  }
-  return copied
+// Makes the store under [to] the one under [from] ([Shell.mirror]), but for what of a store belongs to who holds it.
+positional fn mirrored(m: &Shell.Shell, from: [u8], to: [u8]) -> bool {
+  return m.mirror(from, to, ["/open", "/running", "/process"])
 }
 
 /// Lays out the folder beside the store [root] as a boot medium has it: the launcher [program], its arguments [words]
@@ -57,7 +35,7 @@ export positional fn lay_out(m: &Shell.Shell, root: [u8], program: [u8], words: 
   let arguments = m.room.joined(["run ", store, words])
   if not m.write(m.room.joined([folder, file]), program, false)
       or not m.write(m.room.joined([folder, "/arguments.txt"]), arguments, false)
-      or not copy_all(&m, root, m.room.joined([medium, store])) {
+      or not mirrored(&m, root, m.room.joined([medium, store])) {
     let _ = Checkouts.cannot(&m, "write", medium)
     return none
   }
@@ -93,8 +71,8 @@ example {
 
 /// Boots the store at [root] with [program] as the launcher and [words] behind `run` and the store, for at most
 /// [seconds], in a folder beside the store. [command] is an external emulator with its words, or empty to run
-/// [UefiEmulator.boot_folder] directly. Copies what the machine wrote back into the store, and returns the code that
-/// the launcher ended with.
+/// [UefiEmulator.boot_folder] directly. Makes the store what the machine's copy of it is at the end, and returns the
+/// code that the launcher ended with.
 export positional fn play(
   m: &Shell.Shell,
   command: [u8],
@@ -106,6 +84,8 @@ export positional fn play(
 ) -> u32 {
   // An emulator has nobody to switch it off.
   let medium = lay_out(&m, root, program, m.room.joined([words, " --power-off"]), arch) else { return 1 }
+  // The copy back takes away what the machine took away, so the store has to be one that this may do in.
+  if not m.claim(root) { return 1 }
   let out = UefiEmulator.output_of(&m, medium)
   if Shell.is_folder(out) and not m.remove_all(out) { return 1 }
   let console = m.room.joined([out, "/console.txt"])
@@ -153,7 +133,7 @@ export positional fn play(
     // the launcher did has still run the machine.
     if code != 0 and launcher == 0 { return code }
     let volume = m.room.joined([out, "/volume", store])
-    if not copy_all(&m, volume, root) { return Checkouts.cannot(&m, "copy back", root) }
+    if not mirrored(&m, volume, root) { return Checkouts.cannot(&m, "copy back", root) }
     return launcher
   }
   if code != 0 { return code }

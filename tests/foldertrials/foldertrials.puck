@@ -66,10 +66,20 @@ entry(start: ptr) -> u32 {
   if not m.claim(whole) or not m.mark_made(below) or not put(&m, m.room.joined([below, "/c.txt"])) { return 19 }
   if not m.remove_all(whole) or Shell.is_folder(whole) { return 20 }
 
-  // Only a regular file is one, and a disk says how much room it has.
+  // A copy back is a mirror: what the other side took away goes, and a world that fell asleep there does not stay awake.
+  let machine = m.room.joined([root, "/machine"])
   let host = m.room.joined([root, "/host"])
+  let awake = m.room.joined([host, "/awake/a"])
   let locked = m.room.joined([host, "/running"])
-  if not put(&m, locked) { return 27 }
+  if not m.mark_made(host) or not put(&m, awake) or not put(&m, locked) { return 21 }
+  if not put(&m, m.room.joined([machine, "/asleep/a"])) { return 22 }
+  if not m.claim(host) or not m.mirror(machine, host, ["/running"]) { return 23 }
+  if Shell.is_file(awake) or not Shell.is_file(m.room.joined([host, "/asleep/a"])) { return 24 }
+  if not Shell.is_file(locked) { return 25 }
+  // Where the other side has nothing at all, nothing is taken away.
+  if m.mirror(m.room.joined([root, "/nothing"]), host, []) or not Shell.is_file(locked) { return 26 }
+
+  // Only a regular file is one, and a disk says how much room it has.
   if not Os.is_plain(path = address(m.room.joined([locked, "\0"]))) { return 27 }
   if Os.is_plain(path = address(m.room.joined([host, "\0"]))) { return 28 }
   if (Os.free_bytes(path = address(m.room.joined([host, "\0"]))) else 0) == 0 { return 29 }
