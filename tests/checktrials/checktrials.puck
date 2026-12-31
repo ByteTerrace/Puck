@@ -126,6 +126,7 @@ fn command(start: ptr) -> u32 {
   try_known(&r)
   try_learned(&r)
   try_taught(&r)
+  try_vetted(&r)
   try_instances(&r)
   try_wanting(&r)
   try_reached(&r)
@@ -670,6 +671,99 @@ positional fn try_taught(r: &Run) {
   )
   write(&r, "taught/reader.puck", edited(&r, reader, "  return had", "  return all[0] else had"))
   says(&r, "  and a mistake in it that only that one shows is told", words, false, "error E019")
+}
+
+const lower: [u8] = """
+raw module Lower
+import Arenas
+export positional fn bit(n: u32) -> u32 { return u32("old"[1]) & n & 1 }
+export positional fn ended(own: &Arenas.Arena) -> u32 { return if own.lacks then 1 else 0 }
+export fn width() -> u32 { return 4 }
+
+"""
+
+const over_lower: [u8] = """
+raw module Upper
+import Lower
+import Shelf
+const names: [[u8]; 2] = ["one", "another"]
+fn last(own: &Shelf.Rows) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = Lower.ended(&own.arena)
+  let name = names[Lower.bit(had) & 1]
+  return all[0] else u32(length(name))
+}
+
+"""
+
+const over_lower_in_a_test: [u8] = """
+raw module Upper
+import Shelf
+fn one() -> u32 { return 1 }
+example {
+  let own = stack(Shelf.Rows)
+  own.arena.over(stack([u8; 256]))
+  own.room.open(&own.arena.source)
+  let all: &[u32] = own.room.zeros(2)
+  let had = Lower.ended(&own.arena)
+  one() == 1 and (all[0] else had) == 0
+}
+
+"""
+
+// Whether the command that wrote the trace [name] took it from the store that the checks find nothing in the functions
+// of the module [of].
+positional fn is_vetted(r: &Run, name: [u8], of: [u8]) -> bool {
+  return has(
+    text_of(&r, name),
+    r.program.room.joined(["\"cat\":\"check\",\"name\":\"", of, "\",\"args\":{\"kept\":true"]),
+  )
+}
+
+// What the checks found of a module stays where a body below it changes, though its source is checked again, and it goes
+// with all that they can see of that body.
+positional fn try_vetted(r: &Run) {
+  let trace = path(&r, "vetted/trace.json")
+  let words = stack(["check", path(&r, "vetted"), "--cache-at", path(&r, "vetted/kept"), "--trace", trace])
+  write(&r, "vetted/shelf.puck", shelf)
+  write(&r, "vetted/filler.puck", filler)
+  write(&r, "vetted/lower.puck", lower)
+  write(&r, "vetted/upper.puck", over_lower)
+  says(&r, "a module over another one passes", words, true, "All checks passed")
+  hold(&r, "  and nothing of it was known", not is_vetted(&r, "vetted/trace.json", "Upper"), "")
+  // The new text takes a number in front of those of the table above it.
+  let other = edited(&r, lower, "return u32", "return u32(\"a new text\"[3]) & u32")
+  write(&r, "vetted/lower.puck", other)
+  says(&r, "  and with another body below it", words, true, "All checks passed")
+  hold(&r, "  its functions are not checked again", is_vetted(&r, "vetted/trace.json", "Upper"), "")
+  hold(&r, "  but those of the other are", not is_vetted(&r, "vetted/trace.json", "Lower"), "")
+  let ending = edited(&r, lower, "return if own.lacks then 1 else 0", "own.reset(0)\n  return 1")
+  write(&r, "vetted/lower.puck", ending)
+  says(&r, "  and a body that ends the memory above it is told there", words, false, "error E019")
+  write(&r, "vetted/lower.puck", lower)
+  says(&r, "  and it passes without that", words, true, "All checks passed")
+  // A constant that a body gives can be anything after an edit of that, also where it comes out the same.
+  let ran = edited(
+    &r,
+    over_lower,
+    "fn last",
+    "const wide: u32 = Lower.width()\nfn wider() -> u32 { return wide }\nfn last",
+  )
+  write(&r, "vetted/upper.puck", ran)
+  says(&r, "a module with a constant that runs a function passes", words, true, "All checks passed")
+  write(&r, "vetted/lower.puck", edited(&r, lower, "& n & 1", "& 1 & n"))
+  says(&r, "  and with another body that it does not run", words, true, "All checks passed")
+  hold(&r, "  its functions are not checked again", is_vetted(&r, "vetted/trace.json", "Upper"), "")
+  write(&r, "vetted/lower.puck", edited(&r, lower, "return 4", "return 2 + 2"))
+  says(&r, "  and with another body that it runs", words, true, "All checks passed")
+  hold(&r, "  they are", not is_vetted(&r, "vetted/trace.json", "Upper"), "")
+  // What only the tests of a module name counts as well. Both bodies write.
+  let writing = edited(&r, lower, "return if own.lacks then 1 else 0", "own.lacks = false\n  return 1")
+  write(&r, "vetted/lower.puck", writing)
+  write(&r, "vetted/upper.puck", over_lower_in_a_test)
+  says(&r, "a module passes whose test alone names another one", words, true, "All checks passed")
+  write(&r, "vetted/lower.puck", ending)
+  says(&r, "  and it is told where that one ends the memory of the test", words, false, "error E019")
 }
 
 // Its test asks for the code that writes a `Price` as JSON, which nobody knows before it is read.
