@@ -5,8 +5,8 @@ landing=${1:?expected a landing number}
 [[ $landing =~ ^[1-9][0-9]{0,8}$ ]]
 mkdir out/tree out/release
 mkdir out/tree/{all,download,linux-x64,win-x64}
-# ask and page follow src/node to the whole engine, including tests/twins.
-git archive HEAD -- LICENSE.md ACKNOWLEDGMENTS.md src explain spec/lang.md spec/arithmetic.md tests/twins |
+# ask and page follow src/node to the whole engine, and the program of the compiler names trials: all of tests goes along.
+git archive HEAD -- LICENSE.md ACKNOWLEDGMENTS.md src explain spec/lang.md spec/arithmetic.md tests |
   tar -xf - -C out/tree/all
 git archive HEAD:bootstrap/seed -- puckc | tar -xf - -C out/tree/linux-x64
 git archive HEAD:bootstrap/seed -- puckc.exe | tar -xf - -C out/tree/win-x64
