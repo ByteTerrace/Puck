@@ -90,9 +90,6 @@ const page_stack_beside: u64 = 65536
 
 // What lies in front of the calls of a page: there is one of it, as one thread makes them.
 struct Page {
-  places: ptr          // What [Os.browser] gives: who places a module,
-  drops: ptr           // who takes it away,
-  tries: ptr           // and who calls it.
   module: u64          // The module that is laid, or 0,
   memory: ptr          // its constants and cells,
   guard: ptr           // and where among them its turns and the ranges that stop it lie ([WebTarget.Made.turns_at]).
@@ -101,21 +98,12 @@ struct Page {
 }
 cell page
 
-foreign puck {
-  fn places(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
-  fn drops(module: u64)
-  fn tries(target: ptr, context: ptr, end: ptr, came: ptr) -> u32
-}
-
 /// Does what [open] does, and in a page fills [to] with how the browser runs the blocks of a check, whose code only
 /// [lay_page] places. Returns `false` where no code runs.
 export positional fn open_trials(to: &Hosting.Host) -> bool {
-  let from = stack([ptr; 3])
-  if not Os.browser(to = &from) { return open(&to) }
-  let p = &Page(address(page))
-  p.places = from[0]
-  p.drops = from[1]
-  p.tries = from[2]
+  // The browser is asked by name and not through an address: what tries blocks has a digest only if all that it calls
+  // can be shown ([OwnCode]), and no system but the web has a function behind such an address.
+  if not Os.runs_modules { return open(&to) }
   to = Hosting.Host(
     place = null,
     release = address(release_page),
@@ -135,8 +123,7 @@ export positional fn lay_page(bytes: [u8], needs: u32, guard: u32, to: &[u64]) -
   let p = &Page(address(page))
   let memory = Os.reserve(bytes = u64(needs))
   if memory == null { return none }
-  p.module = places(
-    at = p.places,
+  p.module = Os.place_module(
     bytes = address(bytes),
     count = length(bytes),
     base = memory,
@@ -155,7 +142,7 @@ export positional fn lay_page(bytes: [u8], needs: u32, guard: u32, to: &[u64]) -
 fn release_page(copy: ptr) {
   let p = &Page(address(page))
   if p.module == 0 { return }
-  drops(at = p.drops, module = p.module)
+  Os.drop_module(module = p.module)
   p.module = 0
   Os.release(at = p.memory)
 }
@@ -215,7 +202,7 @@ fn call_page(target: ptr, frame: ptr, ended: ptr) -> u32 {
   store(u64, refill + 8, if to.turn == null then 0 else load(u64, to.turn))
   store(u64, refill + 16, turns)
   let came = stack([u64; 2])
-  let cause = tries(at = p.tries, target = target, context = frame, end = p.stack + p.stack_bytes, came = address(came))
+  let cause = Os.try_module(target = target, context = frame, end = p.stack + p.stack_bytes, came = address(came))
   if cause == 0 { return wrap(u32(came[0])) }
   if load(i64, p.guard) < 0 {
     to.way = .endless
