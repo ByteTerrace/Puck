@@ -101,6 +101,10 @@ export struct Packs {
 export positional fn open(p: &Packs, naming: GitIds.Naming, from: &Memory.Source) {
   p.naming = naming
   p.packs = Lists.List(memory = [])
+  // Pack numbers start over, and the old windows belong to the previous source.
+  for i in 0..windows { p.windows[i] = Window(bytes = []) }
+  p.clock = 0
+  p.last = 0
   p.steps = Lists.List(memory = [])
   p.long = Lists.List(memory = [])
   p.delta = Lists.List(memory = [])

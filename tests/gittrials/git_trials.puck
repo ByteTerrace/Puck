@@ -659,6 +659,21 @@ positional fn doubles(t: &GitRuns.Run, from: &Memory.Source) {
   let second_found = packs.find(id, &why) != none
   t.is_refused("the second look refuses it too", second_found or why.kind == .none, .not_supported, &why)
   packs.close()
+
+  // The same pack number belongs to another file after a new open.
+  for bytes in stack(["first", "other"]) {
+    let path = t.path("a-pack")
+    t.put("a-pack", bytes)
+    let file = stack(FileSystem.File)
+    let is_open = FileSystem.open(&file, path, .reads, stack(SystemErrors.Failure))
+    t.holds("a pack to look into", is_open)
+    if not is_open { return }
+    packs.open(t.r.naming, &from)
+    let nth = packs.add_bare(file, length(bytes))
+    let seen = packs.view(nth, 0, length(bytes), &why) else ""
+    t.goes("the new pack has its own bytes", seen == bytes, &why)
+    packs.close()
+  }
 }
 
 // Two references that cannot be beside each other, from a server or from another program.
