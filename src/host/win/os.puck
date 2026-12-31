@@ -237,6 +237,7 @@ foreign win64 "kernel32.dll" {
   fn FindClose(search: ptr)
   fn GetFileAttributesW(path: ptr) -> u32
   fn GetFileAttributesExW(path: ptr, level: i32, information: ptr) -> i32
+  fn GetDiskFreeSpaceExW(path: ptr, free: ptr, total: ptr, free_all: ptr) -> i32
   fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
   fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
   fn GetFullPathNameW(path: ptr, size: u32, whole: ptr, name: ptr) -> u32
@@ -942,6 +943,26 @@ export fn is_link(path: ptr) -> bool? {
   if u64(search) == greatest(u64) { return none }
   FindClose(search = search)
   return sort_of(&found) == .link
+}
+
+// Not a regular file of a disk: a folder, a device, or what leads elsewhere.
+const no_plain_file = 0x10 | 0x40 | 0x400
+
+/// Whether [path] is a regular file itself: no link, folder or device.
+export fn is_plain(path: ptr) -> bool {
+  let name = stack([u16; path_room])
+  if path_units(path, name) == 0 { return false }
+  let attributes = GetFileAttributesW(path = address(name))
+  return attributes != invalid_file_attributes and attributes & no_plain_file == 0
+}
+
+/// The bytes that a program may still write on the disk of the folder [path], or `none` if the system does not say.
+export fn free_bytes(path: ptr) -> u64? {
+  let name = stack([u16; path_room])
+  if path_units(path, name) == 0 { return none }
+  let told = stack(24)
+  if GetDiskFreeSpaceExW(path = address(name), free = told, total = told + 8, free_all = told + 16) == 0 { return none }
+  return load(u64, told)
 }
 
 /// Whether [path] is a directory.

@@ -2,9 +2,9 @@
 /// has it, has an emulator boot it, and reads the console of the machine.
 ///
 /// Without `--emulator`, [play] boots the medium directly via [UefiEmulator.boot_folder]. When `--emulator` names a
-/// command, it is invoked with its own words followed by `--arch <processor> --seconds <seconds> <folder>`. What it
-/// writes to `<folder>-console.txt` is the console, and when it ends the folder holds what the machine wrote to its
-/// volume.
+/// command, it is invoked with its own words followed by `--arch <processor> --seconds <seconds> <folder>`. It only
+/// reads the folder. It writes the console to `<folder>-emulated/console.txt`, and what the machine's volume held at the
+/// end under `<folder>-emulated/volume`.
 raw module Booting
 import BootFiles
 import Checkouts
@@ -106,11 +106,12 @@ export positional fn play(
 ) -> u32 {
   // An emulator has nobody to switch it off.
   let medium = lay_out(&m, root, program, m.room.joined([words, " --power-off"]), arch) else { return 1 }
-  let console = m.room.joined([medium, "/emulator-console.txt"])
-  if not m.remove_files(stack([Shell.Path(text = console)])) { return 1 }
+  let out = UefiEmulator.output_of(&m, medium)
+  if Shell.is_folder(out) and not m.remove_all(out) { return 1 }
+  let console = m.room.joined([out, "/console.txt"])
+  var code: u32 = 0
   if command == "" {
-    let code = UefiEmulator.boot_folder(&m, arch, medium, seconds)
-    if code != 0 { return code }
+    code = UefiEmulator.boot_folder(&m, arch, medium, seconds)
   } else {
     let cut = first_position(for c in command where c == ' ') else length(command)
     let raw_runs = command[0..cut] else command
@@ -141,15 +142,21 @@ export positional fn play(
       medium,
       "\0"
     ])
-    let code: u32 = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32)
+    code = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32)
     if code == greatest(u32) { return Checkouts.refuse(first = "cannot start `", second = runs, third = "`") }
-    if code != 0 { return code }
   }
-  let said = m.read(console) else { return Checkouts.cannot(&m, "read", console) }
-  if let code = ended_code(said) {
-    if not copy_all(&m, m.room.joined([medium, store]), root) { return Checkouts.cannot(&m, "copy back", root) }
-    return code
+  let said = m.read(console) else {
+    return if code != 0 then code else Checkouts.cannot(&m, "read", console)
   }
+  if let launcher = ended_code(said) {
+    // A machine that did not run to its end, or whose log was cut, gives nothing back. An emulator that fails because
+    // the launcher did has still run the machine.
+    if code != 0 and launcher == 0 { return code }
+    let volume = m.room.joined([out, "/volume", store])
+    if not copy_all(&m, volume, root) { return Checkouts.cannot(&m, "copy back", root) }
+    return launcher
+  }
+  if code != 0 { return code }
   return Checkouts.refuse(
     first = "the machine did not say how the launcher ended; its console is in `",
     second = console,

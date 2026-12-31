@@ -2043,6 +2043,12 @@ export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
   })
 }
 
+/// Whether [path] is a file: firmware has no other sorts.
+export fn is_plain(path: ptr) -> bool { return not is_directory(path = path) and version(path = path) != none }
+
+/// Nobody asks here how much room a volume has.
+export fn free_bytes(path: ptr) -> u64? { return none }
+
 /// Whether [path] is a directory.
 export fn is_directory(path: ptr) -> bool {
   if Machine(m()).in_memory != 0 {

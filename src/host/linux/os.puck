@@ -626,6 +626,23 @@ export fn is_link(path: ptr) -> bool? {
   return mode == s_iflnk
 }
 
+const nr_statfs = 137
+const s_ifreg = 0x8000
+
+/// Whether [path] is a regular file itself: no link, folder, device or pipe.
+export fn is_plain(path: ptr) -> bool {
+  return (mode_of(at_fdcwd, path, at_symlink_nofollow) else 0) == s_ifreg
+}
+
+/// The bytes that a program may still write on the disk of [path], or `none` if the system does not say.
+export fn free_bytes(path: ptr) -> u64? {
+  // `struct statfs`: the size of a block at 8, the free blocks for who is not root at 32, the unit of both at 72.
+  let told = stack(120)
+  if sys_syscall(nr_statfs, path, told) != 0 { return none }
+  let unit = load(u64, told + 72)
+  return sat(load(u64, told + 32) * (if unit != 0 then unit else load(u64, told + 8)))
+}
+
 /// Whether [path] is a directory.
 export fn is_directory(path: ptr) -> bool {
   let directory = sys_open(path, o_directory | o_cloexec)

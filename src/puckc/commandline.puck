@@ -1125,7 +1125,7 @@ export positional fn with_command(
       name = verb_emulate,
       operands = "[<folder>]",
       summary = "Boot a UEFI medium folder or a netbooted world in QEMU inside podman.",
-      details = "Without --netboot, packages <folder> into a FAT volume, boots it in localhost/uefi-emulator:latest, writes <folder>-console.txt and <folder>/picture.ppm, and copies volume changes back. With --netboot, supply --out and pass `puckc run` paths and options after --.",
+      details = "Without --netboot, packages <folder> into a FAT volume, boots it in localhost/uefi-emulator:latest, only reads <folder>, writes console.txt, picture.ppm and the volume into <folder>-emulated, and fails unless the guest ended well. With --netboot, supply --out and pass `puckc run` paths and options after --.",
       most = 1,
       options = [
         opt_arch, opt_seconds, opt_cpu, opt_processors, opt_usb, opt_keys, opt_mouse, opt_unplug, opt_plug, opt_netboot,

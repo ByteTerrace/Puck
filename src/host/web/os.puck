@@ -302,6 +302,12 @@ export fn each_link(path: ptr, given: ptr, visit: ptr) -> bool { return true }
 /// Nor is one of them that.
 export fn is_link(path: ptr) -> bool? { return false }
 
+/// Whether [path] is a file: a page has no other sorts.
+export fn is_plain(path: ptr) -> bool { return not is_directory(path = path) and version(path = path) != none }
+
+/// A page is not told how much room it has.
+export fn free_bytes(path: ptr) -> u64? { return none }
+
 /// Whether [path] is a folder.
 export fn is_directory(path: ptr) -> bool { return folder_is(path = path) != 0 }
 

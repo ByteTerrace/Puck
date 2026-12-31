@@ -65,5 +65,13 @@ entry(start: ptr) -> u32 {
   let below = m.room.joined([whole, "/a/b"])
   if not m.claim(whole) or not m.mark_made(below) or not put(&m, m.room.joined([below, "/c.txt"])) { return 19 }
   if not m.remove_all(whole) or Shell.is_folder(whole) { return 20 }
+
+  // Only a regular file is one, and a disk says how much room it has.
+  let host = m.room.joined([root, "/host"])
+  let locked = m.room.joined([host, "/running"])
+  if not put(&m, locked) { return 27 }
+  if not Os.is_plain(path = address(m.room.joined([locked, "\0"]))) { return 27 }
+  if Os.is_plain(path = address(m.room.joined([host, "\0"]))) { return 28 }
+  if (Os.free_bytes(path = address(m.room.joined([host, "\0"]))) else 0) == 0 { return 29 }
   return 0
 }
