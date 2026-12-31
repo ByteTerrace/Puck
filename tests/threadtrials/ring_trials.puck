@@ -2,11 +2,14 @@
 /// world ([SoundRings]). The one that writes gives numbers that go up, so the one that reads finds an old one behind a
 /// new count, or one that was written over while it was read. A count that comes too early shows at once among the
 /// events, and among the samples in some runs only, as these are written faster than another thread hears of them. The
-/// module is `raw` because the rings lie in memory that threads share.
+/// samples are taken by turns as a node plays them, where they come through a filter, and as it hands them on
+/// ([SoundLinks]), where each has to be the very one. The module is `raw` because the rings lie in memory that threads
+/// share.
 raw module RingTrials
 import Crews
 import Devices
 import Os
+import SoundLinks
 import SoundRings
 import Stages
 
@@ -19,6 +22,7 @@ export struct Trial {
   events: Devices.Ring
   stage: Stages.Stage
   state: Devices.Connected
+  link: SoundLinks.Shared   /// Has the samples that were handed on. The thread that takes them has both of its sides.
   counts: [Counts; 2]
 }
 
@@ -27,7 +31,8 @@ const between_clocks: u64 = 1024
 
 /// Starts the two threads. The trial begins as zeros.
 export fn begin(t: &Trial, sound: bool, milliseconds: u32) -> bool {
-  t.events.open(Os.now_ns())
+  t.events.open(Os.timer().nanoseconds)
+  t.link.begin(now = link_time)
   return Crews.begin(
     crew = &t.crew,
     size = 2,
@@ -97,11 +102,19 @@ const taken_at_once: u32 = 64
 const ticks_each_second: u32 = 60
 // The samples of a tick are all one number, which goes up to this and begins at 1 again.
 const highest: u32 = 30000
-// What lies so near to either end is not judged: the filter swings around the jump from [highest] to 1.
-const turn: i32 = 6000
+// The filter swings around the jump from [highest] to 1. So nothing is judged from so many numbers before it on, which
+// are more than a ring holds, until so many samples of the device behind the last of them.
+const near_turn: u32 = 60
+const after_turn: u32 = 400
 // How far the filter can bring a sample below the one before it where the numbers go up. An old sample of the ring lies
 // 50 numbers below.
 const ripple: i32 = 16
+// [SoundRings.take] leaves as many as the filter needs in front of a sample.
+const left_by_filter: u64 = 16
+// After so many looks the samples are taken the other way.
+const looks_each_way: u32 = 256
+// The clock of [SoundLinks] stands still here, so nobody counts as gone.
+const link_time: u64 = 1
 
 fn hear(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
@@ -121,7 +134,10 @@ fn give(t: &Trial, mine: &Counts) {
     wrap(steps += 1)
     if steps % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
     // Full at first, since the way begins only with some reserve, and then with nothing left that could be heard.
-    if (mine.written >> 20) & 1 == 1 and wrap(t.stage.sound.written.value - t.stage.sound.taken.read()) > 1 { continue }
+    if (mine.written >> 20) & 1 == 1
+        and wrap(t.stage.sound.written.value - t.stage.sound.taken.read()) > left_by_filter {
+      continue
+    }
     for i in 0..samples_each * 2 { store(i16, tick[i * 2..][0..2], i16(number)) }
     let before = t.stage.sound.written.value
     t.stage.sound.give(samples = tick, rate = ticks_each_second)
@@ -138,9 +154,14 @@ fn listen(t: &Trial, mine: &Counts) {
   SoundRings.begin(&filter)
   let out = stack([float32x2; taken_at_once])
   var last: float32 = 0.0
-  let near = float32(turn)
-  let far = float32(i32(highest) - turn)
+  var unjudged: u32 = 0
   while not Crews.is_over(crew = &t.crew) unbounded {
+    if (mine.looks / looks_each_way) % 2 == 1 {
+      hand_on(t = &t, mine = &mine)
+      last = 0.0
+      unjudged = 0
+      continue
+    }
     // The device has much to play still, so the way does not begin anew.
     let count = t.stage.sound.take(
       way = &way,
@@ -157,10 +178,34 @@ fn listen(t: &Trial, mine: &Counts) {
     for i in 0..count {
       if out[i].x != out[i].y { Crews.wrong(&t.crew, "the two sides of a sample are of two ticks") }
       let left = out[i].x * 32768.0
-      if last >= near and last <= far and left < last - float32(ripple) {
+      if left > float32(i32(highest - near_turn)) { unjudged = after_turn }
+      if unjudged > 0 {
+        unjudged -= 1
+      } else if left < last - float32(ripple) {
         Crews.wrong(&t.crew, "a thread finds a new count of samples, and old samples behind it")
       }
       last = left
     }
   }
+}
+
+// Takes all that wait as they are. The tick that a sample is of follows from its place among all that were ever given.
+fn hand_on(t: &Trial, mine: &Counts) {
+  let from = t.stage.sound.taken.value
+  let first = t.link.written.value
+  if not t.link.give(from = &t.stage.sound, now = link_time) {
+    Crews.wrong(&t.crew, "nobody takes what is handed on")
+    return
+  }
+  let count = min(wrap(t.link.written.value - first), SoundRings.samples_most)
+  if count == 0 { return }
+  for i in 0..count {
+    let number = i16((wrap(from + i) / samples_each) % highest + 1)
+    if t.link.samples[wrap(first + i) % SoundRings.samples_most] != (number, number) {
+      Crews.wrong(&t.crew, "a sample is another one than what was given at its place")
+    }
+  }
+  t.link.got.publish(t.link.written.value)
+  wrap(mine.taken += count)
+  wrap(mine.looks += 1)
 }
