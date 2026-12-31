@@ -1,0 +1,354 @@
+/// What has to change on a page so that it shows one tree in place of another.
+///
+/// [write] walks both trees at once and writes steps, as bytes that the page's own small script does one after the
+/// other. No part has a name for that on the page: a step goes to a part by its number among its kin, from the one that
+/// the step before it was at. So the HTML that a server sent, or that lies in a file, is taken over as it is.
+///
+/// A step is a byte and what it needs. A number is 7 bits a byte, with the lowest first and the highest bit for more to
+/// come. A text is such a number of bytes and then the bytes, and html its number of bytes, in four with the lowest
+/// first, and then the bytes:
+///
+///     1 number          go into the child of that number
+///     2                 go back out to the part around
+///     3 text            show this text
+///     4 html            have the attributes of this tag, and no others
+///     5 number html     put this in front of the child of that number, or behind all
+///     6 number          take that child away
+///     7 number number   take the first child and put it in front of the second
+///
+/// Parts in a [Parts.passage] or a [Parts.label] are counted with the plain words between them, and all others without
+/// the blanks that only make the file readable.
+module Patches
+import HtmlTexts
+import Parts
+import Texts
+
+/// What a step does.
+export enum Step: u8 { into = 1 out = 2 text = 3 dress = 4 insert = 5 remove = 6 move = 7 }
+
+struct Frame {
+  // The next child in either tree, and what is behind the last one.
+  before: u32
+  old_past: u32
+  after: u32
+  new_past: u32
+  child: u32                    // Its number on the page as it is by then.
+}
+
+// The way to the part that is looked at, by the numbers of children, and how much of it the page has gone already.
+struct Way {
+  depth: u32 in 0..Parts.deepest = 0
+  gone: u32 in 0..Parts.deepest = 0
+  numbers: [u32; Parts.deepest]
+}
+
+positional fn go(w: &Texts.Writer, way: &Way) {
+  while way.gone < way.depth bound Parts.deepest {
+    step(&w, .into)
+    number(&w, way.numbers[way.gone])
+    if way.gone + 1 < Parts.deepest { way.gone += 1 }
+  }
+}
+
+/// Writes the steps from [before] to [after] to [to], none if they are the same. [has_moved] is room for the walk.
+export fn write(
+  to: &Texts.Writer,
+  before: &Parts.Ui(C, E, N, B),
+  after: &Parts.Ui(C, E, N, B),
+  has_moved: &[bool; N],
+  name: fn(w: &Texts.Writer, class: C),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  if before.count == 0 or after.count == 0 { return }
+  for i in 0..before.count { has_moved[i] = false }
+  let frames = stack([Frame; Parts.deepest])
+  let way = stack(Way)
+  var depth: u32 in 0..Parts.deepest = 0
+  change(to = &to, before = &before, after = &after, a = 0, b = 0, name = name, way = &way)
+  frames[0] = Frame(before = 1, old_past = before.parts[0].end, after = 1, new_past = after.parts[0].end, child = 0)
+  while true bound Parts.most_nodes * 4 {
+    let f = &frames[depth]
+    // One that was put further in front is no longer here.
+    while f.before < f.old_past and f.before < N and has_moved[f.before % N] bound Parts.most_nodes {
+      f.before = before.parts[f.before % N].end
+    }
+    let has_old = f.before < f.old_past and f.before < N
+    let has_new = f.after < f.new_past and f.after < N
+    if not has_old and not has_new {
+      if depth == 0 { break }
+      depth -= 1
+      if way.gone > depth { step(&to, .out) way.gone = depth }
+      way.depth = depth
+      continue
+    }
+    let a = f.before % N
+    let b = f.after % N
+    var from = a
+    if not has_new or (has_old and not is_same(&before.parts[a], &after.parts[b])) {
+      // Either it is gone, or it comes later, or what is after has to come in front of it.
+      let is_wanted = has_new and before.parts[a].key != 0 and finds(&after, f.after, f.new_past, &before.parts[a])
+      let is_kept = has_new
+          and before.parts[a].key == 0
+          and many(&after, f.after, f.new_past) > many(&before, f.before, f.old_past)
+      if not is_wanted and not is_kept {
+        go(&to, &way)
+        step(&to, .remove)
+        number(&to, f.child)
+        f.before = before.parts[a].end
+        continue
+      }
+    }
+    if not has_old or not is_same(&before.parts[a], &after.parts[b]) {
+      // Where it was before, if it was there: so many children further on.
+      var at = f.before
+      var on: u32 = 0
+      var is_found = false
+      while has_old and after.parts[b].key != 0 and at < f.old_past and at < N bound Parts.most_nodes {
+        if not has_moved[at % N] {
+          if is_same(&before.parts[at % N], &after.parts[b]) { is_found = true break }
+          wrap(on += 1)
+        }
+        at = before.parts[at % N].end
+      }
+      go(&to, &way)
+      if not is_found {
+        step(&to, .insert)
+        number(&to, f.child)
+        let front = begin(&to)
+        HtmlTexts.write_parts(to = &to, ui = &after, from = f.after, name = name)
+        finish(&to, front)
+        f.after = after.parts[b].end
+        wrap(f.child += 1)
+        continue
+      }
+      step(&to, .move)
+      number(&to, wrap(f.child + on))
+      number(&to, f.child)
+      from = at % N
+      has_moved[from] = true
+    } else {
+      f.before = before.parts[a].end
+    }
+    // The same part in both trees.
+    f.after = after.parts[b].end
+    let child = f.child
+    wrap(f.child += 1)
+    if depth + 1 >= Parts.deepest { continue }
+    way.numbers[depth] = child
+    depth += 1
+    way.depth = depth
+    frames[depth] = Frame(
+      before = from + 1,
+      old_past = before.parts[from].end,
+      after = b + 1,
+      new_past = after.parts[b].end,
+      child = 0,
+    )
+    change(to = &to, before = &before, after = &after, a = from, b = b, name = name, way = &way)
+  }
+}
+
+/// Writes the step that puts all of [ui] into an empty place.
+export fn write_whole(
+  to: &Texts.Writer,
+  ui: &Parts.Ui(C, E, N, B),
+  name: fn(w: &Texts.Writer, class: C),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  step(&to, .insert)
+  number(&to, 0)
+  let front = begin(&to)
+  HtmlTexts.write_parts(to = &to, ui = &ui, from = 0, name = name)
+  finish(&to, front)
+}
+
+positional fn step(w: &Texts.Writer, what: Step) { w.write([u8(what)]) }
+positional fn number(w: &Texts.Writer, n: u32) {
+  var rest = n
+  while rest >= 128 bound 5 {
+    w.write([u8(rest % 128) + 128])
+    rest = rest / 128
+  }
+  w.write([u8(rest % 128)])
+}
+positional fn text(w: &Texts.Writer, text: [u8]) {
+  number(&w, u32(min(length(text), Parts.most_bytes)))
+  w.write(text)
+}
+
+// Whether one can become the other: the same element for the same thing.
+positional fn is_same(a: &Parts.Part, b: &Parts.Part) -> bool {
+  return a.kind == b.kind and a.key == b.key and a.level == b.level
+}
+positional fn many(
+  ui: &Parts.Ui(C, E, N, B),
+  from: u32,
+  past: u32,
+) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  var n: u32 = 0
+  var at = from
+  while at < past and at < N bound Parts.most_nodes { at = ui.parts[at].end wrap(n += 1) }
+  return n
+}
+positional fn finds(
+  ui: &Parts.Ui(C, E, N, B),
+  from: u32,
+  past: u32,
+  part: &Parts.Part,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  var at = from
+  while at < past and at < N bound Parts.most_nodes {
+    if is_same(&ui.parts[at], &part) { return true }
+    at = ui.parts[at].end
+  }
+  return false
+}
+
+// Room for the length of a text that is not made yet, and the length in it.
+positional fn begin(w: &Texts.Writer) -> u64 {
+  let at = w.used
+  w.write("\u{0}\u{0}\u{0}\u{0}")
+  return at
+}
+positional fn finish(w: &Texts.Writer, at: u64) {
+  let head = &w.to[at..][0..4] else { return }
+  var rest = sat(sat(w.used - at) - 4)
+  for i in 0..4 {
+    head[i] = u8(rest % 256)
+    rest = rest / 256
+  }
+}
+
+// The steps for what a part is by itself, with the [way] to it in front of the first one.
+fn change(
+  to: &Texts.Writer,
+  before: &Parts.Ui(C, E, N, B),
+  after: &Parts.Ui(C, E, N, B),
+  a: u32 in 0..N,
+  b: u32 in 0..N,
+  name: fn(w: &Texts.Writer, class: C),
+  way: &Way,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  if not is_dressed_as(&before, &after, a, b) {
+    go(&to, &way)
+    step(&to, .dress)
+    let at = begin(&to)
+    HtmlTexts.write_tag(to = &to, ui = &after, at = b, name = name)
+    finish(&to, at)
+  }
+  let said = after.text_of(HtmlTexts.shown(after.parts[b]))
+  if said != before.text_of(HtmlTexts.shown(before.parts[a])) {
+    go(&to, &way)
+    step(&to, .text)
+    text(&to, said)
+  }
+}
+
+// Whether they have the same tag. The text of a field is in it, and that of most others is not.
+positional fn is_dressed_as(
+  before: &Parts.Ui(C, E, N, B),
+  after: &Parts.Ui(C, E, N, B),
+  a: u32 in 0..N,
+  b: u32 in 0..N,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let p = &before.parts[a]
+  let q = &after.parts[b]
+  return before.class_of(a) == after.class_of(b)
+      and p.has_event == q.has_event
+      and p.is_disabled == q.is_disabled
+      and p.is_chosen == q.is_chosen
+      and p.can_be_chosen == q.can_be_chosen
+      and p.is_required == q.is_required
+      and p.entry == q.entry
+      and p.size == q.size
+      and before.text_of(tagged(p)) == after.text_of(tagged(q))
+      and before.text_of(p.link) == after.text_of(q.link)
+      and before.text_of(p.name) == after.text_of(q.name)
+      and before.text_of(p.hint) == after.text_of(q.hint)
+      and before.text_of(p.label) == after.text_of(q.label)
+}
+
+positional fn tagged(part: Parts.Part) -> Parts.Span {
+  return if part.kind == .field or part.kind == .choice then part.text else Parts.Span()
+}
+
+/// The part that the way [steps] leads to from the page, as the numbers of children: the way back from a press on it.
+/// `none` if there is none, as with what a page has that is not of the tree.
+export positional fn part_at(
+  ui: &Parts.Ui(C, E, N, B),
+  steps: [u32],
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
+  var at: u32 in 0..N = 0
+  if ui.count == 0 { return none }
+  for one in steps {
+    let past = ui.parts[at].end
+    var child = at + 1
+    var left = one
+    while left > 0 and child < past and child < N bound Parts.most_nodes { child = ui.parts[child].end left -= 1 }
+    if child >= past or child >= N { return none }
+    at = child
+  }
+  return at
+}
+
+enum Class: u8 { big = 0 small = 1 }
+
+fn name(w: &Texts.Writer, class: Class) { w.write(if class == .big then "big" else "small") }
+
+// A list with one item for each byte of [keys], and in front of it a text if [said] is one.
+fn listed(ui: &Parts.Ui(Class, bool, 32, 256), keys: [u8], said: [u8], class: Class) {
+  ui.clear()
+  ui.main(class, () {
+    if said != "" { ui.paragraph(none, said) }
+    ui.list(none, () {
+      for i in 0..length(keys) bound 8 {
+        ui.item(none, keys[i], () { ui.button(none, keys[i..i + 1], true) })
+      }
+    })
+  })
+}
+
+fn is_told(from: [u8], said: [u8], to: [u8], says: [u8], class: Class, steps: [u8]) -> bool {
+  let before = stack(Parts.Ui(Class, bool, 32, 256))
+  let after = stack(Parts.Ui(Class, bool, 32, 256))
+  listed(ui = &before, keys = from, said = said, class = .big)
+  listed(ui = &after, keys = to, said = says, class = class)
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  let moved = stack([bool; 32])
+  write(to = &w, before = &before, after = &after, has_moved = &moved, name = (o, of) { name(w = &o, class = of) })
+  return w.shortened() == steps
+}
+
+example {
+  // Nothing to do, and an attribute.
+  is_told(from = "abc", said = "", to = "abc", says = "", class = .big, steps = "")
+  is_told(
+    from = "abc",
+    said = "",
+    to = "abc",
+    says = "",
+    class = .small,
+    steps = "\u{4}\u{14}\u{0}\u{0}\u{0}<main class=\"small\">",
+  )
+  // The first and the last go. The one between them stays the one that it was.
+  is_told(from = "abc", said = "", to = "b", says = "", class = .big, steps = "\u{1}\u{0}\u{6}\u{0}\u{6}\u{1}\u{2}")
+  // The last one goes to the front.
+  is_told(from = "abc", said = "", to = "cab", says = "", class = .big, steps = "\u{1}\u{0}\u{7}\u{2}\u{0}\u{2}")
+  // A text comes in front of the list, changes, and goes.
+  is_told(
+    from = "a",
+    said = "",
+    to = "a",
+    says = "Hi",
+    class = .big,
+    steps = "\u{5}\u{0}\u{a}\u{0}\u{0}\u{0}<p>Hi</p>\n",
+  )
+  is_told(from = "a", said = "Hi", to = "a", says = "Ho", class = .big, steps = "\u{1}\u{0}\u{3}\u{2}Ho\u{2}")
+  is_told(from = "a", said = "Hi", to = "a", says = "", class = .big, steps = "\u{6}\u{0}")
+}
+
+example {
+  let ui = stack(Parts.Ui(Class, bool, 32, 256))
+  listed(ui = &ui, keys = "abc", said = "Hi", class = .big)
+  let there = part_at(&ui, [1, 2, 0]) else 0
+  ui.parts[there].kind == .button and ui.text_of(ui.parts[there].text) == "c"
+  part_at(&ui, [2]) == none and part_at(&ui, [1, 3]) == none
+}

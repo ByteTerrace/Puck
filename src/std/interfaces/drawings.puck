@@ -1,0 +1,709 @@
+/// The picture of a [Screens.Screen] as a list of marks, one over the other: boxes, shadows and letters.
+///
+/// A mark is numbers alone, so the list can lie in the state of a world. One pass of a graphics card draws all of it
+/// with a rectangle for each mark ([cover] is what each pixel asks), and so does a program without a card. The edges of
+/// boxes stand on whole pixels as in a browser, and letters stand where the pen goes.
+module Drawings
+import FontInks
+import Fonts
+import Parts
+import Placements
+import Screens
+import Styles
+import Utf8
+
+/// Parts of a pixel of the screen in which a mark counts.
+export const fine: i32 = 64
+// How far a focused part and its ring stand apart, and how thick that ring is, in CSS pixels.
+const ring_gap: i32 = 2
+const ring: i32 = 3
+
+export enum Sort: u32 { box = 0 letter = 1 shadow = 2 tick = 3 }
+
+/// Something to draw. All places are in [fine] parts of a pixel, from the upper left corner of the window on.
+export struct Mark {
+  at: i32x4 = i32x4(0)          /// Its left, upper, right and lower edge.
+  clip: i32x4 = i32x4(0)        /// The same of what may be seen of it.
+  /// Its colour with how much covers what is behind: red, green, blue and that, red lowest.
+  fill: u32 = 0
+  /// The colour of its border, or for a letter that leans how many texels its cell is wider at the left, and behind 8
+  /// bits how many of its texels lie below the line that it stands on.
+  edge: u32 = 0
+  sort: Sort = .box
+  round: u32 = 0                /// Of a box its corners, and of a shadow how far it fades.
+  border: u32 = 0               /// How wide the border is, or how much fatter a letter is, in 1/256 texels.
+  ink: u32 = 0                  /// Of a letter the first texel, and how many it is wide and high.
+  wide: u32 = 0
+  high: u32 = 0
+}
+
+/// The marks, from behind to the front.
+export struct Drawing {
+  count: u32 in 0..=M = 0
+  marks: [Mark; M]
+  short: bool = false
+} where M in 1..=65536
+
+/// How far something was scrolled, by the [Screens.Worn.id] of the part.
+export struct Scrolled { id: u64 = 0 by: i32 in 0..=Placements.farthest = 0 }
+
+/// What somebody does with the screen just now, as far as it shows. [Gestures] keeps it.
+export struct Touched {
+  hovered: u64 = 0              /// The parts under the pointer: the innermost that something can be done with.
+  pressed: u64 = 0
+  focused: u64 = 0
+  shows_focus: bool = false     /// Whether the focus came by the keyboard, so that it has a ring.
+  caret: u32 = 0                /// In the field that has the focus, as a byte of its text.
+  anchor: u32 = 0               /// Where the chosen text begins or ends on the other side of [caret].
+  scrolled: [Scrolled; 16]
+  /// The details that somebody opened or closed, against what the view says of them.
+  turned: [u64; 16]
+}
+
+/// A change of colours that is under way.
+export struct Mood {
+  id: u64 = 0
+  since: i64 = 0
+  from: u32x4 = u32x4(0)        /// The colour of the text, of the box and of the border, and how high it is lifted.
+  to: u32x4 = u32x4(0)
+}
+export struct Moods { all: [Mood; 128] }
+
+/// For whom and when.
+export struct How {
+  theme: Styles.Theme
+  is_dark: bool = false
+  scale: fixed64 in 0.25..=8 = 1    /// Pixels of the screen to a CSS pixel.
+  now: i64 = 0                      /// In milliseconds from any time on.
+  still: bool = false               /// Whether nothing is to move by itself, as `prefers-reduced-motion` asks.
+}
+
+positional fn rgba(shade: u32, alpha: u32 in 0..=255) -> u32 {
+  return ((shade >> 16) & 255) | (shade & 0xFF00) | ((shade & 255) << 16) | (alpha << 24)
+}
+positional fn paint_of(how: How, paint: Styles.Paint) -> u32 {
+  let shade = Styles.shade_of(theme = how.theme, paint = paint) else { return 0 }
+  return rgba(if how.is_dark then shade.dark else shade.light, 255)
+}
+
+// Goes from [a] to [b], each byte by itself, [t] parts of 256 of the way. What is clear has the colour of the other.
+positional fn between(a: u32, b: u32, t: u32 in 0..=256) -> u32 {
+  let from = if a >> 24 == 0 then b & 0xFFFFFF else a
+  let to = if b >> 24 == 0 then a & 0xFFFFFF else b
+  var all: u32 = 0
+  for i in 0..4 {
+    let x = (from >> (8 * i)) & 255
+    let y = (to >> (8 * i)) & 255
+    all = all | (((x * (256 - t) + y * t + 128) >> 8) << (8 * i))
+  }
+  return all
+}
+
+positional fn faded(color: u32, opacity: fixed64) -> u32 {
+  if opacity >= 1 { return color }
+  let alpha: u32 = clamp(floor(fixed64(color >> 24) * max(opacity, 0) + 0.5))
+  return (color & 0xFFFFFF) | (min(alpha, 255) << 24)
+}
+
+// ---- The list
+
+struct Pen { x: i32 = 0 y: i32 = 0 clip: i32x4 = i32x4(0) opacity: fixed64 = 1 lift: fixed64 = 0 past: u32 = 0 }
+
+/// Puts the marks of [screen] into [to], and says whether something is still under way, so that a picture a little
+/// later looks different.
+export fn draw(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Touched,
+  moods: &Moods,
+  how: How,
+  letters: [u32],
+  font: Fonts.Font,
+  to: &Drawing(M),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536, M in 1..=65536 {
+  to.count = 0
+  to.short = false
+  var is_moving = false
+  let pens = stack([Pen; Parts.deepest + 1])
+  var depth: u32 in 0..=Parts.deepest = 0
+  let count = min(ui.count, N)
+  let whole: i32x4 = (
+    0,
+    0,
+    px(screen.window.wide * Placements.step, how),
+    px(screen.window.high * Placements.step, how)
+  )
+  pens[0] = Pen(clip = whole, past = count)
+  var i: u32 = 0
+  while i < count bound Parts.most_nodes {
+    while depth > 0 and i >= pens[depth].past bound Parts.deepest { depth -= 1 }
+    let it = screen.page.items[i]
+    let part = ui.parts[i]
+    if it.flow == .gone {
+      i = max(part.end, i + 1)
+      continue
+    }
+    let pen = pens[depth]
+    let worn = screen.worn[i]
+    // ---- What it wears just now
+    var color = worn.color
+    var background = worn.style.background
+    var border = worn.style.border
+    var shadow = worn.style.shadow
+    var underlined = worn.is_underlined
+    var opacity: fixed64 = 1
+    var lift: fixed64 = 0
+    let is_live = not part.is_disabled
+    let states = stack([
+      if is_live and touched.hovered != 0 and touched.hovered == worn.id then worn.style.hover else none,
+      if is_live and touched.pressed != 0 and touched.pressed == worn.id then worn.style.pressed else none,
+      if part.is_chosen or worn.is_open then worn.style.chosen else none,
+      if part.is_disabled then worn.style.disabled else none
+    ])
+    for one in states {
+      let l = one else { continue }
+      color = l.color else color
+      background = l.background else background
+      border = l.border else border
+      shadow = l.shadow else shadow
+      underlined = l.underlined else underlined
+      opacity = l.opacity else opacity
+      lift = l.lift else lift
+    }
+    var paints: u32x4 = (
+      paint_of(how, color),
+      paint_of(how, background),
+      paint_of(how, border),
+      clamp(floor((lift + 64) * 256))
+    )
+    if worn.style.motion != .none and not how.still {
+      let now = moved(&moods, worn.id, u16(worn.style.motion), how.now, paints)
+      paints = now.paints
+      if now.is_moving { is_moving = true }
+    }
+    let high = pen.lift + fixed64(paints.w) / 256 - 64
+    let seen = clamp(pen.opacity * clamp(opacity, 0, 1), 0, 1)
+    // ---- Where it stands
+    let x = sat(screen.at[i].x + pen.x)
+    let y = sat(sat(screen.at[i].y + pen.y) - floor_steps(high))
+    let box: i32x4 = (px(x, how), px(y, how), px(sat(x + it.size.x), how), px(sat(y + it.size.y), how))
+    let round = px_of(Screens.steps_of(worn.style.round, screen.window) else 0, how)
+    if shadow != .none {
+      let far = if shadow == .low then 3 else 24
+      let down = if shadow == .low then 1 else 8
+      let by = px(far * Placements.step, how)
+      let below = px(down * Placements.step, how)
+      put(
+        &to,
+        Mark(
+          at = (sat(box.x - by), sat(box.y - by + below), sat(box.z + by), sat(box.w + by + below)),
+          clip = pen.clip,
+          fill = faded(rgba(0, if shadow == .low then 41 else 51), seen),
+          sort = .shadow,
+          round = u32(max(by, 1)),
+          border = clamp(round),
+        ),
+      )
+    }
+    let is_box = part.kind == .check or part.kind == .choice
+    if is_box and part.is_chosen { paints.y = paint_of(how, .accent) }
+    if is_box and paints.z >> 24 == 0 { paints.z = paint_of(how, if part.is_chosen then .accent else .quiet) }
+    let thick = if is_box and worn.style.border_width == 0 then 1 else worn.style.border_width
+    if part.kind == .progress { paints.y = paint_of(how, .line) }
+    if paints.y >> 24 != 0 or (thick > 0 and paints.z >> 24 != 0) {
+      let own_round = if part.kind == .choice then px(it.size.x / 2, how)
+          else if part.kind == .progress then px(it.size.y / 2, how)
+          else if is_box and round == 0 then px(4 * Placements.step, how)
+          else round
+      put(
+        &to,
+        Mark(
+          at = box,
+          clip = pen.clip,
+          fill = faded(paints.y, seen),
+          edge = faded(paints.z, seen),
+          sort = .box,
+          round = clamp(own_round),
+          border = clamp(px(floor_steps(thick), how)),
+        ),
+      )
+      if part.kind == .progress and part.size.y > 0 {
+        let done = i64(sat(box.z - box.x)) * min(part.size.x, part.size.y) / max(part.size.y, 1)
+        put(
+          &to,
+          Mark(
+            at = (box.x, box.y, sat(box.x + i32(clamp(done, 0, 1 << 30))), box.w),
+            clip = pen.clip,
+            fill = faded(paint_of(how, .accent), seen),
+            round = clamp(own_round),
+          ),
+        )
+      }
+      if part.kind == .choice and part.is_chosen {
+        let by = px(it.size.x * 5 / 16, how)
+        put(
+          &to,
+          Mark(
+            at = (sat(box.x + by), sat(box.y + by), sat(box.z - by), sat(box.w - by)),
+            clip = pen.clip,
+            fill = faded(paint_of(how, .on_accent), seen),
+            round = clamp(own_round),
+          ),
+        )
+      }
+      if part.kind == .check and part.is_chosen {
+        put(&to, Mark(at = box, clip = pen.clip, fill = faded(paint_of(how, .on_accent), seen), sort = .tick))
+      }
+    }
+    // ---- What stands in it
+    let inside = Screens.inside(it)
+    var clip = pen.clip
+    if worn.style.overflow != .shown or part.kind == .field or part.kind == .area {
+      let edge = px(floor_steps(worn.style.border_width), how)
+      let is_field = part.kind == .field
+      let side = if is_field then px(it.padding.left, how) else 0
+      clip = (
+        max(clip.x, sat(box.x + edge + side)),
+        max(clip.y, sat(box.y + edge)),
+        min(clip.z, sat(box.z - edge - side)),
+        min(clip.w, sat(box.w - edge))
+      )
+    }
+    if it.flow == .text {
+      let ink = if (part.kind == .field or part.kind == .area) and part.text.bytes == 0 then paint_of(how, .quiet)
+          else paints.x
+      write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, letters, font, &to)
+      i = max(part.end, i + 1)
+    } else {
+      var next = Pen(
+        x = pen.x,
+        y = sat(pen.y - floor_steps(high - pen.lift)),
+        clip = clip,
+        opacity = seen,
+        lift = 0,
+        past = part.end,
+      )
+      if worn.style.overflow == .scrolled or i == 0 {
+        for one in touched.scrolled { if one.id == worn.id and one.id != 0 { next.y = sat(next.y - one.by) } }
+      }
+      if depth < Parts.deepest {
+        depth += 1
+        pens[depth] = next
+      }
+      i += 1
+    }
+    let _ = inside
+    if touched.shows_focus and touched.focused == worn.id and worn.id != 0 {
+      let out = px((ring_gap + ring) * Placements.step, how)
+      put(
+        &to,
+        Mark(
+          at = (sat(box.x - out), sat(box.y - out), sat(box.z + out), sat(box.w + out)),
+          clip = whole,
+          edge = paint_of(how, .accent),
+          round = clamp(if round == 0 then 0 else sat(round + out)),
+          border = clamp(px(ring * Placements.step, how)),
+        ),
+      )
+    }
+  }
+  return is_moving
+}
+
+positional fn floor_steps(n: fixed64) -> i32 {
+  return clamp(floor(clamp(n, -4096, 4096) * Placements.step), -(1 << 24), 1 << 24)
+}
+
+// Steps as [fine] parts of pixels, on the nearest whole pixel.
+positional fn px(steps: i32, how: How) -> i32 {
+  let n = floor(fixed64(clamp(steps, -Placements.farthest, Placements.farthest)) * how.scale / Placements.step + 0.5)
+  return clamp(n * fine, -(1 << 30), 1 << 30)
+}
+// The same where a part of a pixel counts.
+positional fn px_of(steps: i32, how: How) -> i32 {
+  return clamp(floor(fixed64(clamp(steps, -Placements.farthest, Placements.farthest)) * how.scale), -(1 << 30), 1 << 30)
+}
+
+positional fn put(to: &Drawing(M), mark: Mark) where M in 1..=65536 {
+  let m = mark
+  // What nobody sees takes no place.
+  if m.at.x >= m.clip.z or m.at.z <= m.clip.x or m.at.y >= m.clip.w or m.at.w <= m.clip.y { return }
+  if to.count >= M { to.short = true return }
+  to.marks[to.count] = m
+  to.count += 1
+}
+
+struct Moved { paints: u32x4 is_moving: bool }
+
+// Has the colours of a part be on their way from what they were to [to], over [time] milliseconds.
+positional fn moved(moods: &Moods, id: u64, time: u16 in 1.., now: i64, to: u32x4) -> Moved {
+  // It lies at the place of its number or a little behind, and else takes the last of those places.
+  let at = u32(id % 128)
+  for k in 0..8 {
+    let one = &moods.all[(at + k) % 128]
+    if one.id != id and one.id != 0 and k < 7 { continue }
+    if one.id != id {
+      // Nothing moves that was not there a moment ago.
+      moods.all[(at + k) % 128] = Mood(id = id, since = sat(now - 100000), from = to, to = to)
+      return Moved(paints = to, is_moving = false)
+    }
+    let gone: i64 in 0..=65535 = clamp(sat(now - one.since), 0, time)
+    let here = on_the_way(one.from, one.to, gone, time)
+    if one.to == to { return Moved(paints = here, is_moving = gone < time) }
+    moods.all[(at + k) % 128] = Mood(id = id, since = now, from = here, to = to)
+    return Moved(paints = here, is_moving = true)
+  }
+  return Moved(paints = to, is_moving = false)
+}
+positional fn on_the_way(from: u32x4, to: u32x4, gone: i64 in 0..=65535, time: u16 in 1..) -> u32x4 {
+  // `ease-out`: fast at first, as one minus the square of what is left.
+  let left = fixed64(clamp(i64(time) - gone, 0, 65535)) / fixed64(time)
+  let t: u32 in 0..=256 = clamp(floor((1 - left * left) * 256))
+  return (
+    between(from.x, to.x, t),
+    between(from.y, to.y, t),
+    between(from.z, to.z, t),
+    clamp((u64(from.w) * (256 - t) + u64(to.w) * t) >> 8)
+  )
+}
+
+// ---- Letters
+
+positional fn letter(
+  to: &Drawing(M),
+  letters: [u32],
+  font: Fonts.Font,
+  scalar: u32,
+  x: i32,
+  y: i32,
+  size: i32,
+  is_bold: bool,
+  is_slanted: bool,
+  clip: i32x4,
+  color: u32,
+  how: How,
+) where M in 1..=65536 {
+  let at = Fonts.glyph_of(words = letters, font = font, scalar = scalar) else 0
+  let glyph = Fonts.glyph(words = letters, font = font, at = at) else { return }
+  if glyph.wide == 0 or glyph.high == 0 { return }
+  // Steps to a texel, and the pen in parts of a pixel. The line that the letters stand on lies on a whole pixel.
+  let texel = fixed64(clamp(size, 0, 1 << 20)) * how.scale / fixed64(font.texels)
+  let left = fixed64(px_of(x, how)) + fixed64(glyph.cell_left) * texel
+  let base = fixed64(px(y, how)) - fixed64(glyph.cell_bottom) * texel
+  // A letter that leans goes one step to the side for four up, and its cell is wider by as much.
+  let below: u32 = clamp(-i64(glyph.cell_bottom), 0, 255)
+  let above: u32 = clamp(i64(glyph.high) + glyph.cell_bottom, 0, 255)
+  let left_more: u32 = if is_slanted then below / 4 + 1 else 0
+  let right_more: u32 = if is_slanted then above / 4 + 1 else 0
+  put(
+    &to,
+    Mark(
+      at = (
+        clamp(floor(left - fixed64(left_more) * texel)),
+        clamp(floor(base - fixed64(glyph.high) * texel)),
+        clamp(floor(left + fixed64(u32(glyph.wide) + right_more) * texel)),
+        clamp(floor(base))
+      ),
+      clip = clip,
+      fill = color,
+      edge = if is_slanted then left_more | (below << 8) else 0,
+      sort = .letter,
+      // A browser makes a font without a bold cut fatter by 1/24 of its size.
+      border = if is_bold then font.texels * 256 / 48 else 0,
+      ink = glyph.ink,
+      wide = glyph.wide,
+      high = glyph.high,
+    ),
+  )
+}
+
+// The letters of the text of the part [i], whose corner stands at [x] and [y].
+positional fn write(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  i: u32 in 0..N,
+  touched: &Touched,
+  x: i32,
+  y: i32,
+  clip: i32x4,
+  ink: u32,
+  is_underlined: bool,
+  seen: fixed64,
+  how: How,
+  letters: [u32],
+  font: Fonts.Font,
+  to: &Drawing(M),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536, M in 1..=65536 {
+  let it = screen.page.items[i]
+  let worn = screen.worn[i]
+  let part = ui.parts[i]
+  let inside = Screens.inside(it)
+  let lines: i32 = if it.past_words > it.words then i32(min(screen.said[min(it.past_words, W) - 1].line, 65535)) + 1
+      else 1
+  let tall: i32 = clamp(i64(lines) * worn.line, 0, Placements.farthest)
+  // The text of a button and of a field stands in the middle of its height.
+  let is_middle = part.kind == .button or part.kind == .field
+  let spare: i32 = (if is_middle then max(sat(inside.high - tall), 0) / 2 else 0)
+  let top: i32 = sat(sat(y + inside.y) + spare)
+  let left = sat(x + inside.x)
+  let has_caret = touched.focused == worn.id and worn.id != 0 and (part.kind == .field or part.kind == .area)
+  var shift: i32 = 0
+  if has_caret and part.kind == .field {
+    let wide = Screens.width_of(ui.text_of(part.text)[0..touched.caret] else "", worn, letters, font) / Placements.grain
+    shift = max(sat(wide - inside.wide + 2 * Placements.step), 0)
+    let past = if touched.anchor == touched.caret then wide
+        else Screens.width_of(ui.text_of(part.text)[0..touched.anchor] else "", worn, letters, font) / Placements.grain
+    let low = sat(left + min(wide, past) - shift)
+    let high = sat(left + max(wide, past) - shift)
+    if low < high {
+      put(
+        &to,
+        Mark(
+          at = (px(low, how), px(top, how), px(high, how), px(sat(top + worn.line), how)),
+          clip = clip,
+          fill = paint_of(how, .soft),
+        ),
+      )
+    } else if how.still or (how.now / 500) % 2 == 0 {
+      put(
+        &to,
+        Mark(
+          at = (
+            px(low, how),
+            px(sat(top + worn.line / 8), how),
+            sat(px(low, how) + fine),
+            px(sat(top + (worn.line - worn.line / 8)), how)
+          ),
+          clip = clip,
+          fill = ink,
+        ),
+      )
+    }
+  }
+  for w in it.words..u32(min(it.past_words, W)) {
+    let said = screen.said[w]
+    let of = screen.worn[said.part % N]
+    let is_own = said.part == i
+    let color = if is_own then ink else paint_of(how, of.color)
+    let down: i32 = clamp(i64(said.line) * worn.line, 0, Placements.farthest)
+    let line = sat(top + down)
+    let base = baseline(of, worn.line, font)
+    let bold = u16(of.weight) >= 600
+    var pen = i64(sat(left + said.x - shift)) * Placements.grain
+    let text = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
+    let from = pen
+    var at: u32 = 0
+    while at < length(text) bound Screens.longest_text {
+      let one = Utf8.decode(bytes = text, at = at)
+      let next = u32(min(u64(at) + max(one.length, 1), length(text)))
+      letter(
+        &to,
+        letters,
+        font,
+        one.scalar,
+        clamp(pen / Placements.grain),
+        sat(line + base),
+        of.size,
+        bold,
+        of.is_slanted,
+        clip,
+        faded(color, seen),
+        how,
+      )
+      // The width of each front of the word, so that no error adds up.
+      pen = sat(from + Screens.width_of(text[0..next], of, letters, font))
+      at = max(next, at + 1)
+    }
+    if (is_own and is_underlined) or (not is_own and of.is_underlined) {
+      // Up to the next word of the same line, if the line goes on there.
+      let next = w + 1
+      let goes_on = next < it.past_words
+          and next < W
+          and screen.said[next].line == said.line
+          and screen.said[next].part == said.part
+      let end = if goes_on then i64(sat(left + screen.said[next].x - shift)) * Placements.grain else pen
+      let under = sat(sat(line + base) - units(font.underline_at, of.size, font))
+      let thick = max(px(units(i32(min(font.underline_size, 65535)), of.size, font), how), fine)
+      put(
+        &to,
+        Mark(
+          at = (
+            px_of(clamp(from / Placements.grain), how),
+            px(under, how),
+            px_of(clamp(end / Placements.grain), how),
+            sat(px(under, how) + thick)
+          ),
+          clip = clip,
+          fill = faded(color, seen),
+        ),
+      )
+    }
+  }
+}
+
+positional fn units(n: i32 in -65535..=65535, size: i32, font: Fonts.Font) -> i32 {
+  return clamp(i64(n) * size / font.units)
+}
+
+/// How far the line that letters stand on lies below the top of a line of text: what the line is higher than the
+/// letters is on both sides of them, and both the ascent and the descent count whole pixels, as in a browser.
+export positional fn baseline(worn: Screens.Worn, line: i32, font: Fonts.Font) -> i32 {
+  let ascent = whole(units(font.ascent, worn.size, font))
+  let descent = whole(units(-font.descent, worn.size, font))
+  let half = sat(sat(line - ascent) - descent) / 2
+  return sat(half + ascent)
+}
+positional fn whole(steps: i32) -> i32 {
+  return clamp((clamp(steps, -Placements.farthest, Placements.farthest) + Placements.step / 2)
+      / Placements.step
+      * Placements.step)
+}
+
+// ---- What a pixel shows
+
+/// How much of a pixel a mark covers, from 0 to 1, for its body and for its border. [at] is the middle of the pixel and
+/// [pixel] its size, both as the marks count pixels: 1, unless the drawing is made larger or smaller for the window.
+/// [read] gives a texel of the ink as [FontInks.distance] takes it.
+export fn cover(at: Tx2, pixel: T, mark: Mark, read: fn(n: u32) -> u32) -> Tx2 where T in fixed64, float32 {
+  let one = max(pixel, T(0.0009765625))
+  let low: Tx2 = (T(mark.at.x) / fine, T(mark.at.y) / fine)
+  let high: Tx2 = (T(mark.at.z) / fine, T(mark.at.w) / fine)
+  let size = max(high - low, (T(0.0009765625), T(0.0009765625)))
+  if mark.sort == .letter {
+    // A texel is a square, so one side says the scale of both.
+    let scale = max(T(mark.high) / size.y, T(0.0009765625))
+    let place: Tx2 = ((at.x - low.x) * scale, (high.y - at.y) * scale)
+    let lean = if mark.edge == 0 then T(0) else (place.y - T(mark.edge >> 8)) / 4 + T(mark.edge & 255)
+    let found = FontInks.distance(
+      at = (place.x - lean, place.y),
+      cell = (mark.ink, mark.wide, mark.high, 3),
+      read = read,
+    )
+    return (clamp((found.y + T(mark.border) / 256) / max(scale * one, T(0.0009765625)) + 0.5, 0, 1), 0)
+  }
+  if mark.sort == .tick {
+    // Two strokes, down to the right and then up, in a box of 20 to each side.
+    let place = (at - low) * 20 / size.x
+    let near = min(
+      to_stroke(place, (T(5.5), T(10.5)), (T(8.5), T(13.5))),
+      to_stroke(place, (T(8.5), T(13.5)), (T(14.5), T(7))),
+    )
+    return (clamp(0.5 + (1.25 - near) * size.x / 20 / one, 0, 1), 0)
+  }
+  let middle = (low + high) / 2
+  let half = size / 2
+  let round = min(T(mark.round) / fine, half.x, half.y)
+  if mark.sort == .shadow {
+    let blur = max(T(mark.round) / fine, T(0.0009765625))
+    let corner = min(T(mark.border) / fine + blur / 2, half.x, half.y)
+    let far = outside(abs(at - middle) - (half - corner), corner)
+    return (clamp(-far / (2 * blur), 0, 1), 0)
+  }
+  let far = outside(abs(at - middle) - (half - round), round)
+  let border = T(mark.border) / fine
+  let all = clamp(0.5 - far / one, 0, 1)
+  if border == 0 { return (all, 0) }
+  let inner = clamp(0.5 - (far + border) / one, 0, 1)
+  return (inner, all - inner)
+}
+
+// How far a place is from a straight stroke.
+positional fn to_stroke(at: Tx2, from: Tx2, to: Tx2) -> T where T in fixed64, float32 {
+  let way = to - from
+  let on = at - from
+  let along = clamp((on.x * way.x + on.y * way.y) / max(way.x * way.x + way.y * way.y, T(0.0009765625)), 0, 1)
+  let off = on - way * along
+  return sqrt(max(off.x * off.x + off.y * off.y, 0))
+}
+
+// How far a place is outside a box with round corners, or less than 0 inside, by its place from the middle of a corner.
+positional fn outside(from: Tx2, round: T) -> T where T in fixed64, float32 {
+  let past = max(from, (0, 0))
+  return sqrt(max(past.x * past.x + past.y * past.y, 0)) + min(max(from.x, from.y), 0) - round
+}
+
+/// Paints a drawing into the pixels [to], row by row from the top, each `0xAABBGGRR`, over what is there. It is for a
+/// program without a graphics card, and for a test: every machine gets the same bytes. Colours mix as a browser mixes
+/// them, by the numbers that sRGB has for them. A CSS pixel is [scale] of these to each side.
+export fn paint(
+  drawing: &Drawing(M),
+  to: &[u32],
+  wide: u32 in 1..=16384,
+  scale: u32 in 1..=8,
+  read: fn(n: u32) -> u32,
+) where M in 1..=65536 {
+  let high = u32(min(length(to) / wide, 16384))
+  for n in 0..drawing.count {
+    let mark = drawing.marks[n]
+    let left = u32(clamp(i64(max(mark.at.x, mark.clip.x)) * scale / fine, 0, wide))
+    let past = u32(clamp((i64(min(mark.at.z, mark.clip.z)) * scale + fine - 1) / fine, 0, wide))
+    let top = u32(clamp(i64(max(mark.at.y, mark.clip.y)) * scale / fine, 0, high))
+    let below = u32(clamp((i64(min(mark.at.w, mark.clip.w)) * scale + fine - 1) / fine, 0, high))
+    // Between these edges a box has its colour alone, so nothing has to be measured there.
+    let deep = i64(max(mark.round, mark.border)) + fine
+    let all_top = (i64(mark.at.y) + deep) * scale / fine + 1
+    let all_below = (i64(mark.at.w) - deep) * scale / fine - 1
+    let all_left = (i64(mark.at.x) + mark.border + fine) * scale / fine + 1
+    let all_past = (i64(mark.at.z) - mark.border - fine) * scale / fine - 1
+    let is_whole = mark.sort == .box and mark.fill >> 24 == 255
+    for y in top..below {
+      let is_plain = is_whole and y >= all_top and y < all_below
+      for x in left..past {
+        if is_plain and x >= all_left and x < all_past {
+          to[u64(y) * wide + x] = mark.fill else { continue }
+          continue
+        }
+        let covers: fixed64x2 = cover(
+          at = ((fixed64(x) + 0.5) / scale, (fixed64(y) + 0.5) / scale),
+          pixel = fixed64(1) / scale,
+          mark = mark,
+          read = (at) { read(n = at) },
+        )
+        if covers.x <= 0 and covers.y <= 0 { continue }
+        let at = u64(y) * wide + x
+        let under = to[at] else 0
+        to[at] = over(over(under, mark.fill, covers.x), mark.edge, covers.y) else { continue }
+      }
+    }
+  }
+}
+
+positional fn over(under: u32, color: u32, cover: fixed64) -> u32 {
+  let alpha: u32 in 0..=65536 = clamp(floor(clamp(cover, 0, 1) * fixed64(color >> 24) * 257 + 0.5))
+  if alpha == 0 { return under }
+  var all: u32 = 0xFF000000
+  for i in 0..3 {
+    let a = (under >> (8 * i)) & 255
+    let b = (color >> (8 * i)) & 255
+    all = all | (((a * (65536 - alpha) + b * alpha + 32768) >> 16) << (8 * i))
+  }
+  return all
+}
+
+// A box of four pixels to a side with a border of one, on white, and half a pixel of another one over its corner.
+example {
+  let drawing = stack(Drawing(4))
+  let red: u32 = 0xFF0000FF
+  let blue: u32 = 0xFFFF0000
+  drawing.put(Mark(at = (64, 64, 320, 320), clip = (0, 0, 512, 512), fill = red, edge = blue, border = 64))
+  drawing.put(Mark(at = (0, 0, 512, 512), clip = (640, 0, 700, 64), fill = red))
+  drawing.count == 1
+  let pixels = stack([u32; 64])
+  for i in 0..64 { pixels[i] = 0xFFFFFFFF }
+  paint(drawing = &drawing, to = &pixels, wide = 8, scale = 1, read = (_) { 0 })
+  pixels[0] == 0xFFFFFFFF and pixels[9] == blue and pixels[12] == blue and pixels[13] == 0xFFFFFFFF
+  pixels[18] == red and pixels[27] == red and pixels[36] == blue
+}
+
+// A change of colour takes its time, starts from where it is if it turns round, and then stands still.
+example {
+  let moods = stack(Moods)
+  let calm: u32x4 = (0xFF000000, 0, 0, 0)
+  let loud: u32x4 = (0xFF0000FF, 0, 0, 0)
+  moved(&moods, 7, 100, 0, calm) == Moved(paints = calm, is_moving = false)
+  moved(&moods, 7, 100, 0, loud) == Moved(paints = calm, is_moving = true)
+  let half = moved(&moods, 7, 100, 50, loud)
+  half.is_moving and half.paints.x & 255 == 191
+  moved(&moods, 7, 100, 50, calm).paints == half.paints
+  moved(&moods, 7, 100, 200, calm) == Moved(paints = calm, is_moving = false)
+}

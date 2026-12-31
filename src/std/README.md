@@ -273,3 +273,6 @@ Which of two neighbours to take:
   goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give `secret` bytes.
   [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and [Sha1](hashing/sha1.puck) only for the names
   that a protocol makes with it: it is no longer safe for anything else.
+
+[Interfaces](interfaces/parts.puck) describe what is on a screen once, for a page of HTML and for a program that draws:
+[the specification](../../spec/interfaces.md) says what each part and each style means on each target.

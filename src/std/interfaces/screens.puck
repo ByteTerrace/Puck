@@ -1,0 +1,592 @@
+/// The parts of an interface with their looks and their places, for a program that draws itself.
+///
+/// A browser gets the tree as HTML and the styles as a sheet. This does with the same two what the browser does then:
+/// it finds the style of each part, hands down what a part leaves to those in it, breaks the texts into words, measures
+/// them with a baked font, and has [Placements] place all of it. [Drawings] makes a picture of the result.
+module Screens
+import DotFont
+import Fonts
+import LineBreaks
+import Parts
+import Placements
+import SplitMix64
+import Styles
+import Utf8
+
+/// How many bytes one text can have. What is longer is cut.
+export const longest_text: u32 = 16384
+// A word with more letters than this can be broken anywhere, if a line has no room for all of it.
+const long_word: u32 = 20
+
+/// What a screen is laid out for.
+export struct Window {
+  wide: i32 in 1..=16384 = 1280      /// In CSS pixels.
+  high: i32 in 1..=16384 = 720
+}
+
+/// What a part looks like once its class, its kind and the parts around it have had their say.
+export struct Worn {
+  style: Styles.Style                /// With what the width of the window changes in it.
+  size: i32 in 0..=Placements.farthest = 16 * Placements.step    /// Of the letters, in steps.
+  line: i32 in 0..=Placements.farthest = 24 * Placements.step    /// Of a line of them.
+  line_by: fixed64 = 1.5
+  weight: Styles.Weight = .regular
+  face: Styles.Face = .text
+  lean: Styles.Lean = .start
+  tracking: fixed64 = 0
+  color: Styles.Paint = .text
+  is_underlined: bool = false
+  is_slanted: bool = false
+  is_open: bool = false              /// Whether what [Parts.details] have shows.
+  /// Who it is, from one tree to the next: made of the kinds, the keys and the numbers on the way to it.
+  id: u64 = 0
+  parent: u32 = 0
+}
+
+/// A word on the screen: which bytes of the tree it has, of which part, and where it stands.
+export struct Said {
+  from: u32 = 0
+  bytes: u32 = 0
+  part: u32 = 0
+  x: i32 = 0                         /// From the left edge of the content of its text, in steps.
+  line: u32 = 0
+}
+
+/// A tree with all that was found for it.
+export struct Screen {
+  page: Placements.Page(N, W, 1024)
+  worn: [Worn; N]
+  at: [i32x2; N] = i32x2(0)          /// The upper left corner of each part on the whole page, in steps.
+  said: [Said; W]
+  words: u32 in 0..=W = 0
+  window: Window
+  /// Whether something was left out, for want of room.
+  short: bool = false
+} where N in 1..=Parts.most_nodes, W in 1..=65536
+
+// ---- Lengths
+
+positional fn steps(n: fixed64) -> i32 in 0..=Placements.farthest {
+  return clamp(floor(clamp(n, 0, 200000) * Placements.step + 0.5))
+}
+
+/// A length in steps, or `none` for one that hangs on something else than the window.
+export positional fn steps_of(of: Styles.Length, window: Window) -> i32? {
+  return match of {
+    px(n) { steps(n) }
+    rem(n) { steps(n * Styles.text_size) }
+    window(n) { steps(n * window.high / 100) }
+    else { none }
+  }
+}
+
+positional fn size_of(of: Styles.Length, window: Window) -> Placements.Size {
+  return match of {
+    auto { .auto }
+    px(n) { .steps(steps(n)) }
+    rem(n) { .steps(steps(n * Styles.text_size)) }
+    percent(n) { .percent(n) }
+    least { .least }
+    most { .most }
+    window(n) { .steps(steps(n * window.high / 100)) }
+  }
+}
+
+positional fn track_of(of: Styles.Track) -> Placements.Track {
+  return match of {
+    auto { .auto }
+    px(n) { .steps(steps(n)) }
+    rem(n) { .steps(steps(n * Styles.text_size)) }
+    percent(n) { .percent(n) }
+    least { .least }
+    most { .most }
+    part(n) { .part(n) }
+    share(n) { .share(n) }
+  }
+}
+positional fn maybe(of: Styles.Track?) -> Placements.Track? {
+  let one = of else { return none }
+  return track_of(one)
+}
+
+positional fn tracks_of(of: Styles.Columns, window: Window) -> Placements.Tracks {
+  return match of {
+    one { .one }
+    equal(n) { .equal(n) }
+    fill(n) { .fill(clamp(steps_of(n, window) else 1)) }
+    these(six) {
+      .these(Placements.Six(track_of(six.a), maybe(six.b), maybe(six.c), maybe(six.d), maybe(six.e), maybe(six.f)))
+    }
+  }
+}
+
+positional fn edge(of: Styles.Length, window: Window) -> i32 { return steps_of(of, window) else 0 }
+
+// ---- What a part wears
+
+positional fn changed(s: Styles.Style, change: Styles.Change?, window: Window) -> Styles.Style {
+  let c = change else { return s }
+  let least = steps_of(c.from, window) else 0
+  if i64(window.wide) * Placements.step < least { return s }
+  var to = s
+  to.flow = c.flow else s.flow
+  to.columns = c.columns else s.columns
+  to.gap = c.gap else s.gap
+  to.padding = c.padding else s.padding
+  to.width = c.width else s.width
+  if let n = c.columns_wide { to.columns_wide = clamp(n) }
+  if let n = c.size { to.size = n }
+  to.align = c.align else s.align
+  to.spread = c.spread else s.spread
+  return to
+}
+
+// What the sheet says of a kind of part in front of all classes.
+positional fn by_kind(kind: Parts.Kind, given: Styles.Style) -> Styles.Style {
+  var s = given
+  match kind {
+    field { if s.width == .auto { s.width = .percent(100) } }
+    area {
+      if s.width == .auto { s.width = .percent(100) }
+      if s.height == .auto { s.height = .rem(6) }
+    }
+    check, choice {
+      if s.width == .auto { s.width = .rem(1.25) }
+      if s.height == .auto { s.height = .rem(1.25) }
+      s.is_rigid = true
+    }
+    rule { if s.height == .auto { s.height = .px(1) } if s.background == .clear { s.background = .line } }
+    progress {
+      if s.width == .auto { s.width = .percent(100) }
+      if s.height == .auto { s.height = .rem(0.5) }
+    }
+    code { if s.face == none { s.face = .code } }
+    strong { if s.weight == none { s.weight = .bold } }
+    link { if s.underlined == none { s.underlined = true } }
+    button { if s.lean == none { s.lean = .center } }
+    else { }
+  }
+  return s
+}
+
+/// Whether a part shows a text of its own.
+export positional fn has_text(kind: Parts.Kind) -> bool {
+  return match kind {
+    heading, paragraph, passage, status, text, words, strong, emphasis, code, link, button, summary, field, area {
+      true
+    }
+    else { false }
+  }
+}
+
+/// Lays the tree [ui] out for [window], once the view has filled it. [style] says what a class looks like, and
+/// [letters] with [font] are the words of the font. [turned] has the [Worn.id] of each details that somebody opened or
+/// closed, against what the view says of them.
+///
+/// It returns `false`, with [Screen.short] set, if there was not room for all.
+export fn lay(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen(N, W),
+  window: Window,
+  style: fn(class: C) -> Styles.Style,
+  turned: [u64],
+  letters: [u32],
+  font: Fonts.Font,
+) -> bool extra where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  screen.window = window
+  screen.short = ui.short
+  screen.words = 0
+  let count = ui.count
+  screen.page.count = count
+  // The part around each, and how many came before it there.
+  let around = stack([u32; Parts.deepest + 1])
+  let nth = stack([u32; Parts.deepest + 1])
+  var depth: u32 in 0..=Parts.deepest = 0
+  for i in 0..count {
+    while depth > 0 and i >= ui.parts[around[depth] % N].end bound Parts.deepest { depth -= 1 }
+    let up = if i == 0 then 0 else around[depth] % N
+    let part = ui.parts[i]
+    let worn = &screen.worn[i]
+    let given = if part.has_class then style(class = ui.classes[i]) else Styles.Style()
+    let s = by_kind(part.kind, changed(changed(given, given.wide, window), given.wider, window))
+    let from = if i == 0 then Worn() else screen.worn[up]
+    worn.style = s
+    worn.parent = up
+    worn.size = if let size = s.size then clamp(steps_of(size, window) else from.size) else from.size
+    worn.line_by = s.line else from.line_by
+    worn.line = clamp(floor(fixed64(worn.size) * clamp(worn.line_by, 0, 64) + 0.5))
+    worn.weight = s.weight else from.weight
+    worn.face = s.face else from.face
+    worn.lean = s.lean else from.lean
+    worn.tracking = s.tracking else from.tracking
+    worn.color = s.color else from.color
+    worn.is_slanted = from.is_slanted or part.kind == .emphasis
+    worn.is_underlined = s.underlined else (is_inline(part.kind) and from.is_underlined)
+    let own = (u64(u8(part.kind)) << 56) | (if part.key != 0 then u64(part.key) << 24 else u64(nth[depth]))
+    worn.id = if i == 0 then 1 else SplitMix64.at(seed = from.id, index = own)
+    wrap(nth[depth] += 1)
+    worn.is_open = part.kind == .details and part.is_chosen != any(for one in turned { one == worn.id })
+    item_of(&ui, &screen, i, up, window)
+    if part.end > i + 1 and depth < Parts.deepest {
+      depth += 1
+      around[depth] = i
+      nth[depth] = 0
+    }
+  }
+  // What a passage says is worn by the parts in it, so the words come behind all that is worn.
+  for i in 0..count {
+    let kind = ui.parts[i].kind
+    if not has_text(kind) or (i > 0 and ui.parts[screen.worn[i].parent % N].kind == .passage) { continue }
+    if screen.page.items[i].flow != .gone { screen.page.items[i].flow = .text }
+    speak(&ui, &screen, i, letters, font)
+  }
+  if not screen.page.place(wide = clamp(i32(window.wide) * Placements.step), high = none) { screen.short = true }
+  // From places in the parent to places on the page.
+  for i in 0..count {
+    let up = screen.worn[i].parent % N
+    screen.at[i] = if i == 0 then i32x2(0) else wrap(screen.at[up] + screen.page.items[i].at)
+  }
+  for i in 0..count { if screen.page.items[i].flow == .text { set_lines(&ui, &screen, i) } }
+  return not screen.short
+}
+
+positional fn is_inline(kind: Parts.Kind) -> bool {
+  return match kind { words, strong, emphasis, code, link { true } else { false } }
+}
+
+// What [Placements] has to know of the part [i], which stands in [up].
+positional fn item_of(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen(N, W),
+  i: u32 in 0..N,
+  up: u32 in 0..N,
+  window: Window,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let part = ui.parts[i]
+  let s = screen.worn[i].style
+  let border: i32 = steps(s.border_width)
+  let gap = edge(s.gap, window)
+  screen.page.items[i] = Placements.Item(
+    end = part.end,
+    flow = match s.flow { stack { .stack } row { .row } column { .column } grid, layers { .grid } gone { .gone } },
+    wraps = s.wraps,
+    spread = Placements.Spread(u8(s.spread)),
+    align = Placements.Align(u8(s.align)),
+    // In layers a part stands both ways as the parent says.
+    across = if s.flow == .layers then Placements.Align(u8(s.align)) else .stretch,
+    own = if let own = s.own then Placements.Align(u8(own)) else none,
+    is_centered = s.is_centered,
+    width = size_of(s.width, window),
+    height = size_of(s.height, window),
+    least_width = size_of(s.least_width, window),
+    least_height = size_of(s.least_height, window),
+    most_width = size_of(s.most_width, window),
+    most_height = size_of(s.most_height, window),
+    grows = s.grows,
+    shrinks = if s.is_rigid then 0 else 1,
+    padding = Placements.Sides(
+      edge(s.padding.top, window),
+      edge(s.padding.right, window),
+      edge(s.padding.bottom, window),
+      edge(s.padding.left, window),
+    ),
+    border = Placements.Sides(border, border, border, border),
+    gap = (clamp(gap), clamp(gap)),
+    clips = s.overflow != .shown,
+    columns = if s.flow == .grid then tracks_of(s.columns, window) else .one,
+    columns_wide = s.columns_wide,
+    rows_high = s.rows_high,
+    line_height = screen.worn[i].line,
+  )
+  if i == 0 { return }
+  let it = &screen.page.items[i]
+  let around = ui.parts[up]
+  if screen.worn[up].style.flow == .layers { it.column = 1 it.line = 1 it.own_across = it.own }
+  // What is centred between two free margins is no wider than it has to be.
+  if s.is_centered and screen.worn[up].style.flow == .column { it.own = .center }
+  if around.kind == .details and not screen.worn[up].is_open and part.kind != .summary { it.flow = .gone }
+  if part.kind == .image {
+    if s.width == .auto { it.width = .steps(steps(part.size.x)) }
+    if s.most_width == .auto { it.most_width = .percent(100) }
+    if s.height == .auto { it.height = .steps(steps(part.size.y)) }
+  }
+}
+
+// ---- Words
+
+/// How far the pen goes over a letter, in units, or over the box that stands for one that the font lacks.
+export positional fn advance_of(letters: [u32], font: Fonts.Font, scalar: u32) -> u32 {
+  let at = Fonts.glyph_of(words = letters, font = font, scalar = scalar) else 0
+  let glyph = Fonts.glyph(words = letters, font = font, at = at) else { return 0 }
+  return glyph.advance
+}
+
+// Grains for some units at a size, and for the space between two letters.
+positional fn grains(units: u64 in 0..=1 << 32, worn: Worn, font: Fonts.Font) -> i32 {
+  let whole = units * u64(worn.size) * Placements.grain + font.units / 2
+  return clamp(whole / font.units)
+}
+positional fn between(worn: Worn) -> i64 {
+  return clamp(floor(clamp(worn.tracking, -4, 4) * fixed64(min(worn.size, 65535)) * Placements.grain + 0.5))
+}
+
+/// How wide [text] is, in grains.
+export positional fn width_of(text: [u8], worn: Worn, letters: [u32], font: Fonts.Font) -> i32 {
+  var units: u64 in 0..=1 << 32 = 0
+  var many: i64 = 0
+  var at: u32 = 0
+  while at < length(text) bound longest_text {
+    let one = Utf8.decode(bytes = text, at = at)
+    units = clamp(units + advance_of(letters, font, one.scalar))
+    wrap(many += 1)
+    at = clamp(u64(at) + max(one.length, 1))
+  }
+  return clamp(i64(grains(units, worn, font)) + clamp(many, 0, 65536) * between(worn))
+}
+
+// Puts the words of the part [i] behind all others: of its own text, or of the pieces of a passage.
+positional fn speak(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen(N, W),
+  i: u32 in 0..N,
+  letters: [u32],
+  font: Fonts.Font,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let part = ui.parts[i]
+  screen.page.items[i].words = screen.words
+  if part.kind == .passage {
+    var before: LineBreaks.Class = .blank
+    for k in i + 1..min(part.end, ui.count) {
+      let text = ui.text_of(ui.parts[k].text)
+      if text == "" { continue }
+      let first = LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = 0).scalar)
+      let is_apart = before == .blank or first == .blank
+      if first == .blank and before != .blank and screen.words > screen.page.items[i].words {
+        // The blank that a piece begins with stands behind the word in front.
+        let last = screen.words - 1
+        screen.page.words[last].blank = width_of(" ", screen.worn[i], letters, font)
+      }
+      say(
+        &ui,
+        &screen,
+        k,
+        ui.parts[k].text,
+        false,
+        false,
+        not is_apart and not LineBreaks.may_break(before, first),
+        letters,
+        font,
+      )
+      before = last_class(text)
+    }
+    screen.page.items[i].past_words = screen.words
+    return
+  }
+  if part.kind == .summary {
+    let is_open = screen.worn[screen.worn[i].parent % N].is_open
+    let sign = Parts.Span(
+      from = if is_open then sat(part.hint.from + 1) else part.hint.from,
+      bytes = if is_open then 3 else 1,
+    )
+    say(&ui, &screen, i, sign, false, false, false, letters, font)
+    if screen.words > screen.page.items[i].words {
+      screen.page.words[screen.words - 1].blank = width_of(" ", screen.worn[i], letters, font)
+    }
+  }
+  let is_empty_field = (part.kind == .field or part.kind == .area) and part.text.bytes == 0
+  let span = if is_empty_field then part.hint else part.text
+  let keeps_lines = part.kind == .area
+  let is_one_line = part.kind == .field
+  say(&ui, &screen, i, span, keeps_lines, is_one_line, false, letters, font)
+  screen.page.items[i].past_words = screen.words
+}
+
+positional fn last_class(text: [u8]) -> LineBreaks.Class {
+  var at = u32(min(length(text), longest_text))
+  while at > 0 bound Utf8.longest {
+    at -= 1
+    if not Utf8.is_tail(text[at]) { break }
+  }
+  return LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = at).scalar)
+}
+
+positional fn say(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen(N, W),
+  i: u32 in 0..N,
+  span: Parts.Span,
+  keeps_lines: bool,
+  is_one_line: bool,
+  is_glued: bool,
+  letters: [u32],
+  font: Fonts.Font,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let text = ui.text_of(span)
+  let worn = screen.worn[i]
+  let blank = width_of(" ", worn, letters, font)
+  var at: u32 = 0
+  var is_first = true
+  while at < length(text) and at < longest_text bound longest_text {
+    let one = LineBreaks.piece(text, at)
+    let word = text[at..one.word] else ""
+    let past = max(one.past, at + 1)
+    if word == "" and not (keeps_lines and one.ends_line) { at = past continue }
+    let gap = if past > one.word and past <= length(text) then blank else 0
+    let glued = (is_first and is_glued) or (is_one_line and not is_first)
+    if length(word) <= long_word or is_one_line {
+      put(
+        &ui,
+        &screen,
+        i,
+        sat(span.from + at),
+        u32(min(length(word), longest_text)),
+        width_of(word, worn, letters, font),
+        gap,
+        keeps_lines and one.ends_line,
+        glued,
+      )
+    } else {
+      var from: u32 = 0
+      while from < length(word) bound longest_text {
+        let letter = Utf8.decode(bytes = word, at = from)
+        let next = u32(min(from + max(letter.length, 1), length(word)))
+        let is_last = next >= length(word)
+        put(
+          &ui,
+          &screen,
+          i,
+          u32(min(span.from + u64(at) + from, Parts.most_bytes)),
+          next - from,
+          width_of(word[from..next] else "", worn, letters, font),
+          if is_last then gap else 0,
+          is_last and keeps_lines and one.ends_line,
+          from > 0 or glued,
+        )
+        from = max(next, from + 1)
+      }
+    }
+    is_first = false
+    at = past
+  }
+}
+
+positional fn put(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen(N, W),
+  part: u32,
+  from: u32,
+  bytes: u32,
+  wide: i32,
+  blank: i32,
+  ends_line: bool,
+  is_glued: bool,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let n = screen.words
+  if n >= W { screen.short = true return }
+  screen.said[n] = Said(from = from, bytes = bytes, part = part)
+  screen.page.words[n] = Placements.Word(wide = wide, blank = blank, ends_line = ends_line, is_glued = is_glued)
+  screen.words = n + 1
+}
+
+/// Where the content of a part begins, from its upper left corner on, and how large it is, in steps.
+export struct Inside { x: i32 y: i32 wide: i32 high: i32 }
+export positional fn inside(it: Placements.Item) -> Inside {
+  let left = sat(it.padding.left + it.border.left)
+  let top = sat(it.padding.top + it.border.top)
+  return Inside(
+    x = left,
+    y = top,
+    wide = max(sat(it.size.x - left - it.padding.right - it.border.right), 0),
+    high = max(sat(it.size.y - top - it.padding.bottom - it.border.bottom), 0),
+  )
+}
+
+// Finds the line of each word of a text, and where in it the word stands.
+positional fn set_lines(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen(N, W),
+  i: u32 in 0..N,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let it = screen.page.items[i]
+  let room = inside(it).wide
+  let lean = screen.worn[i].lean
+  let is_field = ui.parts[i].kind == .field
+  var nth: u32 = 0
+  screen.page.break_lines(
+    from = it.words,
+    past = it.past_words,
+    room = if is_field then Placements.farthest else room,
+    line = (first, past, wide) {
+      let free = clamp(i64(max(room, 0)) * Placements.grain - wide, -(1 << 40), 1 << 40)
+      var pen: i64 = match lean { start { 0 } center { max(free, 0) / 2 } end { max(free, 0) } }
+      for w in first..u32(min(past, W)) {
+        screen.said[w].line = nth
+        screen.said[w].x = clamp(pen / Placements.grain, -(1 << 30), 1 << 30)
+        pen = sat(pen + screen.page.words[w].wide + screen.page.words[w].blank)
+      }
+      wrap(nth += 1)
+    },
+  )
+}
+
+// ---- Examples
+
+enum Class: u8 { page = 0 lead = 1 hidden = 2 }
+
+fn style(class: Class) -> Styles.Style {
+  return match class {
+    page {
+      Styles.Style(
+        flow = .column,
+        padding = Styles.all(.px(8)),
+        wide = Styles.Change(from = .px(400), padding = Styles.all(.px(20))),
+      )
+    }
+    lead { Styles.Style(size = .px(8), line = 2, lean = .end) }
+    hidden { Styles.Style(flow = .gone) }
+  }
+}
+
+fn show(ui: &Parts.Ui(Class, bool, 16, 256), screen: &Screen(16, 64), wide: i32 in 1..=2000) -> bool {
+  return lay(
+    ui = &ui,
+    screen = &screen,
+    window = Window(wide = wide, high = 100),
+    style = (class) { style(class = class) },
+    turned = [],
+    letters = DotFont.metrics,
+    font = DotFont.font,
+  )
+}
+
+// A letter of this font is three quarters as wide as its size: six pixels at eight.
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  let screen = stack(Screen(16, 64))
+  ui.page(.page, () {
+    ui.passage(.lead, () {
+      ui.words("ab ")
+      ui.strong("cd")
+      ui.words("ef g")
+    })
+    ui.paragraph(.hidden, "not here")
+    ui.details(none, false, () {
+      ui.summary(none, "x")
+      ui.paragraph(none, "y")
+    })
+  })
+  show(ui = &ui, screen = &screen, wide = 88)
+  // A line has room for 72 pixels, and what stands there, "ab cdef g", is 54 wide: it stands at the end of it.
+  screen.page.items[1].text_lines == 1 and screen.said[0].x == 18 * Placements.step
+  // "cd" and "ef" belong together though they are two parts.
+  screen.page.words[2].is_glued and not screen.page.words[1].is_glued and screen.said[2].x == 48 * Placements.step
+  screen.worn[3].weight == .bold and screen.worn[2].weight == .regular
+  show(ui = &ui, screen = &screen, wide = 50)
+  // Now there are 34, and "cdef" goes on to the next line as one.
+  screen.said[0].line == 0 and screen.said[1].line == 1 and screen.said[2].line == 1 and screen.said[3].line == 2
+  // What is hidden or closed takes no room, and the padding changes with the window.
+  screen.page.items[5].size == i32x2(0) or screen.page.items[5].flow == .gone
+  screen.at[1].x == 8 * Placements.step
+  show(ui = &ui, screen = &screen, wide = 400)
+  screen.at[1].x == 20 * Placements.step
+}

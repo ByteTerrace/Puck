@@ -1,0 +1,3 @@
+import { define } from './interface.js';
+const at = name => new URL(name, import.meta.url);
+export const {Name}Element = define('{tag}', at('{name}.wasm'), at('{name}.css'), {attributes});

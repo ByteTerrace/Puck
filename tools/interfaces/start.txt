@@ -1,0 +1,2 @@
+import { open } from './interface.js';
+open(await WebAssembly.compileStreaming(fetch(new URL('{name}.wasm', import.meta.url))));

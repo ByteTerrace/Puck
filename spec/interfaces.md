@@ -1,0 +1,219 @@
+# Interfaces
+
+One Puck module describes an interface. From that module the same command makes a page of HTML and CSS, a live page, a web
+component, a canvas program, and a world that draws with the graphics card in a browser or natively. No target has a
+source of its own.
+
+- Example: [the shelf](../examples/guide/interface/shelf.puck), a live page. [About](../examples/guide/interface/about.puck)
+  is a page without a program, and [Amount](../examples/guide/interface/amount.puck) a web component.
+- Code: [`src/std/interfaces`](../src/std/interfaces/parts.puck). Tool: [`tools/interfaces`](../tools/interfaces/interfaces.puck).
+
+## 1. What an author writes
+
+| Declaration | Meaning | Needed for |
+|---|---|---|
+| `enum Class` and `const styles: [Styles.Style; Class]` | The looks. A class without a style does not compile. The variant names become the class names in the CSS. | every interface |
+| `fn view(ui, model)` | Builds the tree of parts from the model. It reads nothing else and keeps nothing. | every interface |
+| `struct Model` | Everything that can change. | live interfaces |
+| `enum Event` and `fn update(model, event, value)` | Everything that can happen, and what it does. `value` is the text of the field, or `on` for a checked box. | live interfaces |
+| `const page: HtmlTexts.Document` | Title, language and description of the page. | pages |
+| `const theme: Styles.Theme` | Colors by day and by night, and the font families. | optional |
+| `struct Attributes` and `fn given(model, attributes)` | What the surrounding page can set. | web components |
+| `enum Said` and `fn says(event, model) -> Said?` | What the surrounding page hears. | web components |
+
+`view` without a `model` parameter is a static interface. Its page has no script, and an event in it is an error.
+
+The view must describe *what* a part is: a heading, a button, a list. Appearance comes only from its class. That is what
+lets one tree become good HTML as well as a picture.
+
+## 2. Targets
+
+```
+interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--tag <name-of-element>]
+```
+
+| Target | Files | What runs | Memory and layout |
+|---|---|---|---|
+| Static page | `index.html`, `<name>.css` | nothing | browser |
+| Live page | the same, `<name>.wasm`, `<name>.js`, `interface.js` | `update`, `view` and the comparison of two trees | browser |
+| Web component | `part.html`, `<name>.css`, `<name>.wasm`, `<name>.js`, `<name>.d.ts` | the same, once per element | browser |
+| Canvas | `<name>_canvas.wasm`, `canvas.js` | all of it: layout, input and painting on the CPU | Puck |
+| World | `made/<name>_world.puck` | all of it, drawn with one instanced pass | Puck |
+| Picture | `<name>.png` | the painter, natively | Puck |
+
+The canvas, the world and the picture need `--letters`, because Puck measures and draws text with a baked font. The page
+then loads the same font file, so all targets measure the same letters.
+
+**Which target to choose.** Use a page for anything that people read, search, translate, or use with a screen reader. Use
+a world for an interface inside a game. Use the canvas only where a page cannot go: a browser cannot see into a canvas, so
+a screen reader cannot either.
+
+**Mixing static and live.** A page is complete before its program arrives: it can be read, and its links and forms work.
+The program builds its own first tree with the same `view` and changes nothing until an event. A static page can contain
+live web components, each with its own model.
+
+## 3. A live page
+
+1. The browser reports an event by the child numbers on the path to the element. The HTML therefore needs no ids or data
+   attributes.
+2. The program finds the event of that part or of the nearest ancestor that has one, and calls `update`.
+3. It builds the next tree and compares it with the last one ([`Patches`](../src/std/interfaces/patches.puck)). List items
+   with a key keep their element when they move.
+4. `interface.js` applies the resulting steps. It is about 170 lines and does not depend on the interface.
+
+Focus, selection and scroll position survive, because elements that stay are never replaced. A field shows what the model
+says: if `update` rejects typed text, the field gets the old text back.
+
+The program needs a browser with 64-bit WebAssembly memory, which is what Puck emits. Without it a live page can still be
+read, but its buttons do nothing.
+
+## 4. Parts and their elements
+
+Each part becomes exactly one element. There are no wrappers.
+
+| Part | Element | Notes |
+|---|---|---|
+| `page` | `body` | first part of a page |
+| `header` `nav` `main` `footer` `section` `article` `aside` | the element of that name | `nav` takes a label |
+| `group` | `div` | |
+| `controls` | `div role="group"` with a label | |
+| `form` | `form` | sends its event on Enter or a send button |
+| `list` `steps` `item` | `ul` `ol` `li` | neither target shows markers; an item can have a key |
+| `details` `summary` | the elements | the author's view decides only the first state |
+| `label` `field` `area` `check` `choice` | `label`, `input`, `textarea`, `input type=checkbox/radio` | |
+| `heading` | `h1` to `h6` | the level is an argument |
+| `paragraph` `passage` | `p` | a passage contains words and inline parts |
+| `status` | `p role="status"` | screen readers announce its changes |
+| `text` `words` `strong` `emphasis` `code` | `span`, text, `strong`, `em`, `code` | |
+| `link` | `a` | refuses addresses that run a program, such as `javascript:` |
+| `button` `press_button` | `button type="button"` | `is_chosen` becomes `aria-pressed` |
+| `image` `rule` `progress` | `img` with its size, `hr`, `progress` | |
+
+## 5. Layout and styles
+
+The layout model is a subset of CSS, chosen so that every feature has one exact meaning on every target.
+
+| Feature | CSS | Drawn |
+|---|---|---|
+| `flow = .stack` | block layout | as in CSS, without margins |
+| `.row` `.column`, `wraps`, `grows`, `is_rigid` | flexbox | [CSS Flexbox 1, §9](https://www.w3.org/TR/css-flexbox-1/#layout-algorithm) |
+| `.grid`, `columns`, `columns_wide`, `rows_high` | grid with automatic placement | [CSS Grid 1, §8 and §11](https://www.w3.org/TR/css-grid-1/#algo-track-sizing) |
+| `.layers` | one grid cell for all children | the same |
+| `.least` `.most` `.auto`, percentages | `min-content` `max-content` `auto` | [CSS Sizing 3](https://www.w3.org/TR/css-sizing-3/) |
+| line breaks | the browser | [UAX #14](https://www.unicode.org/reports/tr14/) for the scripts without a dictionary |
+| `overflow = .scrolled` | `overflow: auto` | wheel, keys, and scrolling to the focused part |
+| `hover` `pressed` `chosen` `disabled` | `:hover` `:active` the state attributes `:disabled` | the same order |
+| `motion` | `transition`, only without `prefers-reduced-motion` | the same duration |
+| `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
+| colors | custom properties with `light-dark()` | the theme |
+
+All boxes include their padding and border (`border-box`). Lengths are rounded to 1/64 pixel, the unit that Chrome uses.
+
+**Left out on purpose:**
+
+- *Margins.* A parent spaces its children with `gap` and `padding`, so margins never collapse.
+- *Visual reordering* (`order`, reversed rows). Reading order, Tab order and visual order are always the same.
+- *States that change sizes.* A `Look` holds only paint, so nothing moves under the pointer and hover needs no layout.
+- *Selectors.* A class belongs to one part. The generated sheet has no specificity conflicts.
+- *Floats, tables, absolute positions, writing modes, `calc()`.* `layers` covers overlays.
+
+**Checked at build time** ([`Reviews`](../src/std/interfaces/reviews.puck)). The tool refuses to write a page with a control
+without a name, a field without a label, a missing or second `h1`, a skipped heading level, an unsafe link, text whose
+contrast is below WCAG AA by day or by night, or a construct that a browser would lay out differently from Puck. A live
+view is checked in its first state.
+
+## 6. What clean output means
+
+- One element per part, with the semantic element of that part.
+- Class names are the author's names. One rule per class, with nested states and widths.
+- No ids, data attributes, inline styles or generated hashes.
+- Rules for elements and colors that a static page does not use are left out.
+- A static page has no script. The script of a live page is two lines.
+- The output passes the [Nu HTML checker](https://validator.github.io/validator/) for HTML and CSS without a message, except that it
+  does not know the standard property `container-type` of a component yet.
+
+## 7. How agreement is checked
+
+| Claim | Check | Result |
+|---|---|---|
+| Puck's layout is the browser's | 565 layouts measured in Chrome, from the test data of [Taffy](https://github.com/DioxusLabs/taffy), that use only features listed above. They stay outside the repository. | 563 agree. The other two are named in §9. |
+| Lines break where a browser breaks them | ICU 74 on 2,678 lines of prose and 3,000 random lines of difficult characters | prose: all agree; random: 86 differ |
+| Native and WebAssembly draw the same | the world with both kinds of ticks, and the canvas program against the native painter | every pixel is the same |
+| A whole page agrees with the reader's own browser | the comparison page: every part of two pages at 25 widths | runs in the browser that opens it |
+| The layout stays as it was when it agreed with Chrome | 240 generated pages with a recorded sum of all places | all pass |
+| Every module does what it says | examples and properties beside the code, in the interpreter and as native code | all pass |
+
+## 8. Cost
+
+The shelf has 74 parts, 149 words and 504 drawn marks. Lowest of 2,000 runs, native, on one shared cloud core:
+
+| Step | Time |
+|---|---|
+| Build the tree | 0.8 µs |
+| Styles, text measurement, line breaks and layout | 57 µs, of which layout 19 µs |
+| Make the list of marks | 65 µs |
+| Write the HTML | 8 µs |
+| Paint 1280 × 800 on the CPU | 30 ms native, 58 ms as WebAssembly |
+
+| File of the shelf | Bytes | Compressed (gzip) |
+|---|---|---|
+| HTML | 4,489 | 1,100 |
+| CSS | 5,977 | 1,700 |
+| Program | 30,110 | 14,300 |
+| `interface.js`, not minified | 8,277 | 3,300 |
+| Canvas program, with its font | about 264,000 | |
+
+A world skips its work in ticks without input or motion.
+
+## 9. What is not there yet
+
+Two layouts of 565 differ: the width that a wrapping row with several items asks for when none of them grows, and `fr`
+tracks that add up to less than 1 beside a track that the item does not span.
+
+- **Drawn text:** one baked font of one weight. Bold is thickened and emphasis is slanted by the painter. No kerning,
+  ligatures, right-to-left text, combining marks, Thai, or Chinese and Japanese fonts. Pages have all of these.
+- **Drawn images:** an image keeps its place but its pixels are not drawn.
+- **Drawn list markers:** pages hide theirs too, so that both agree. An author writes numbers as text.
+- **Worlds:** no hover, because a tick does not know where the pointer is while no button is down. The layout size is fixed
+  at 1280 × 720 and scaled, because a tick does not know the size of the window, and it always shows the colors of the night. A world cannot open a link. The GPU blends
+  in linear light and a browser in sRGB, so the edges of letters differ slightly.
+- **Fields:** no clipboard on a drawn target except paste on the canvas, no selection with the pointer, and the caret of an
+  area moves by characters and not by lines.
+- **Controls:** no `select`, date, slider or file field, and no dialog.
+- **Effects:** `update` cannot start a request or a timer. An event of a component can ask the surrounding page.
+- **Components:** no slots, no form participation, and no declarative shadow DOM, so an element is empty until its program
+  has arrived.
+- **Drawn targets and screen readers:** nothing yet. The tree that is drawn is the tree that makes the HTML, so a canvas
+  could carry that HTML as its fallback content.
+
+## 10. Library or compiler
+
+All of this is a library and a tool. The compiler needed one repair and no new language feature.
+
+- Classes, events and models are ordinary enums and structs, so the checker already finds a missing style, an unhandled
+  event and an index out of range.
+- `view` compiles for the page, the world and the tool that writes the HTML without a change.
+- A constant table of styles is read at build time by the tool and at run time by the drawn targets.
+
+The repair: `link --platform web` kept functions whose only call had been inlined. The program of the shelf fell from
+92,348 to 30,110 bytes, and every other web program gets smaller too.
+
+What the compiler could add later: generating the glue that the tool writes from templates today, resolving styles that do
+not depend on the model at compile time, and accepting a font file as a constant.
+
+## 11. Prior art
+
+| Source | Taken | Left out, and why |
+|---|---|---|
+| [CSS specifications](https://www.w3.org/TR/css-2024/) | the layout algorithms and their names | margins, floats, order, specificity: they hide errors or change meaning by context |
+| [Elm](https://guide.elm-lang.org/architecture/) | model, update, view; events as data | commands and subscriptions, for now |
+| [elm-ui](https://github.com/mdgriffith/elm-ui) | spacing belongs to the parent | its own layout vocabulary and the wrappers it needs in HTML |
+| [Yoga](https://www.yogalayout.dev/) and React Native | one layout on native targets | flexbox alone; a different default from the web |
+| [Taffy](https://github.com/DioxusLabs/taffy) | testing against layouts measured in Chrome | its code |
+| [StyleX](https://stylexjs.com/) and React Strict DOM | styles as typed constants, no cascade between components | atomic class names: smaller at scale, but nobody can read the sheet |
+| [Flutter](https://docs.flutter.dev/platform-integration/web/renderers) on the web | one drawn interface everywhere | a canvas as the only web target, with a second tree for screen readers |
+| [Svelte](https://svelte.dev/), [Solid](https://www.solidjs.com/) | little code in the browser | compiling each assignment into DOM updates: it needs language features, and comparing a tree of this size costs microseconds |
+| [Phoenix LiveView](https://hexdocs.pm/phoenix_live_view/) | complete HTML first, then small changes | the server in the loop |
+| [Astro](https://docs.astro.build/en/concepts/islands/) | static pages with live components in them | |
+| [Clay](https://github.com/nicbarker/clay), Dear ImGui | building the tree again each time, without allocation | drawing as the only output |
+| [WAI-ARIA in HTML](https://www.w3.org/TR/html-aria/) | native elements before roles | |

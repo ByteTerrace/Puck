@@ -1,0 +1,140 @@
+/// [{Name}] for a `<canvas>`: the same view, styles and events as those of the page, laid out and painted by this
+/// program alone. The page gives it what somebody does and shows its pixels (`canvas.js`).
+raw module {Name}Canvas takes {Name}Canvas
+import Drawings
+import Gestures
+import Parts
+import Screens
+import {Name}
+import {Letters}
+import Styles
+
+foreign sysv "ui" {
+  /// The page goes to an address.
+  fn follow(link: ptr, count: u64)
+}
+
+const parts: u32 = {parts}
+const most_pixels: u32 = 4194304
+
+// What the page writes, in 4096 bytes.
+struct Told {
+  wide: u32 = 0                      // In CSS pixels, and [scale] pixels of the picture to each.
+  high: u32 = 0
+  scale: u32 = 1                     // With 0 nothing is painted, and only the places are found.
+  now: u32 = 0                       // In milliseconds.
+  x: i32 = 0                         // In 1/64 of a CSS pixel.
+  y: i32 = 0
+  pointer: u32 = 0                   // 1 is there, 2 went down, 4 went up
+  wheel: i32 = 0
+  keys: u32 = 0                      // `Gestures.Keys`
+  is_dark: u32 = 0
+  count: u32 = 0
+  typed: [u8; 4052]
+}
+// Where a part stands on the page, in 1/64 of a CSS pixel.
+struct Place { x: i32 y: i32 wide: i32 high: i32 }
+
+struct Shown {
+  told: Told
+  /// For how many parts there is room, how many there are, and the place of each.
+  room: u32
+  count: u32
+  places: [Place; parts]
+  pixels: [u32; most_pixels]
+  value: Gestures.Value
+  touched: Drawings.Touched
+  moods: Drawings.Moods
+%live:  model: {Name}.Model
+}
+
+// What only lasts for one picture.
+struct Work {
+  ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
+  screen: Screens.Screen({parts}, {words})
+  drawing: Drawings.Drawing(4096)
+}
+
+fn show(s: &Shown, w: &Work, window: Screens.Window) {
+  w.ui.clear()
+%live:  {Name}.view(ui = &w.ui, model = s.model)
+%!live:  {Name}.view(ui = &w.ui)
+  Screens.lay(
+    ui = &w.ui,
+    screen = &w.screen,
+    window = window,
+    style = (class) { {Name}.styles[class] },
+    turned = s.touched.turned,
+    letters = {Letters}.metrics,
+    font = {Letters}.font,
+  )
+}
+
+/// The answer has a bit for each: 1 if colours still change, so that the page asks again, 2 if a field waits for words.
+entry(start: ptr) -> u32 {
+  if start == null { return u32(size(Shown)) }
+  let s = &Shown(start)
+  let w = stack(Work)
+  let told = &s.told
+  let window = Screens.Window(wide = clamp(told.wide), high = clamp(told.high))
+  show(s = &s, w = &w, window = window)
+  let done = stack(Gestures.Done({Event}))
+  Gestures.take(
+    ui = &w.ui,
+    screen = &w.screen,
+    touched = &s.touched,
+    given = Gestures.Given(
+      x = fixed64(told.x) / 64,
+      y = fixed64(told.y) / 64,
+      is_there = told.pointer & 1 != 0,
+      went_down = told.pointer & 2 != 0,
+      went_up = told.pointer & 4 != 0,
+      wheel = told.wheel,
+      keys = Gestures.Keys(told.keys),
+      typed = told.typed[0..min(told.count, 4052)],
+    ),
+    letters = {Letters}.metrics,
+    font = {Letters}.font,
+    value = &s.value,
+    done = &done,
+  )
+%live:  if let event = done.event { {Name}.update(model = &s.model, event = event, value = Gestures.text_of(&s.value)) }
+  if let link = done.follows {
+    let text = w.ui.text_of(w.ui.parts[link % parts].link)
+    follow(link = address(text), count = length(text))
+  }
+  if done.is_changed { show(s = &s, w = &w, window = window) }
+%theme:  let theme = {Name}.theme
+%!theme:  let theme = Styles.Theme()
+  let is_moving = Drawings.draw(
+    ui = &w.ui,
+    screen = &w.screen,
+    touched = &s.touched,
+    moods = &s.moods,
+    how = Drawings.How(theme = theme, is_dark = told.is_dark != 0, now = told.now),
+    letters = {Letters}.metrics,
+    font = {Letters}.font,
+    to = &w.drawing,
+  )
+  s.room = parts
+  s.count = w.ui.count
+  for i in 0..w.ui.count {
+    let at = w.screen.at[i]
+    let is = w.screen.page.items[i].size
+    s.places[i] = Place(x = at.x, y = at.y, wide = is.x, high = is.y)
+  }
+  if told.scale == 0 { return 0 }
+  let scale: u32 in 1..=8 = clamp(told.scale)
+  let wide: u32 in 1..=16384 = clamp(u64(told.wide) * scale)
+  let many = u64(wide) * clamp(u64(told.high) * scale, 0, 16384)
+  let pixels = s.pixels[0..many] else { return 0 }
+  let page = if told.is_dark != 0 then theme.page.dark else theme.page.light
+  let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
+  for i in 0..length(pixels) { pixels[i] = back }
+  Drawings.paint(drawing = &w.drawing, to = &pixels, wide = wide, scale = scale, read = (n) { {Letters}.texel(n) })
+  var says: u32 = if is_moving then 1 else 0
+  if let f = Gestures.find(&w.ui, &w.screen, s.touched.focused) {
+    if w.ui.parts[f].kind == .field or w.ui.parts[f].kind == .area { says = says | 2 }
+  }
+  return says
+}

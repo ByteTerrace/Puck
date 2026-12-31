@@ -1,0 +1,373 @@
+/// Makes every form of an interface from the one module that says it:
+///
+///     interfaces shelf.puck --out out/shelf --letters JetBrainsMono-Regular.ttf
+///
+/// The folder then has `index.html` and `shelf.css`. If the module has a model, `shelf.wasm` and two small scripts make
+/// the page live, and `shelf_world.puck` in `made` is the same interface as a world, for `puckc run` and `puckc page`.
+/// With a font there is `shelf.png` too, a picture of it that needs no browser and no graphics card. `--tag puck-shelf`
+/// makes an element of its own for the pages of others in place of a page, with its types in `shelf.d.ts`.
+///
+/// It reads the module only for the names of what it exports. What is made of it is Puck again, in `made`, and the
+/// compiler says what is wrong with it.
+raw module InterfaceMaker takes Arenas, Bytes, Children, Console, Disk, Environment, InterfaceMaker, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
+import Children
+import Console
+import Environment
+import FileSystem
+import Lists
+import Program
+import Supplies
+import SystemErrors
+import Texts
+
+const page_text: [u8] = file("page.txt")
+const live_text: [u8] = file("live.txt")
+const world_text: [u8] = file("world.txt")
+const canvas_text: [u8] = file("canvas.txt")
+const picture_text: [u8] = file("picture.txt")
+const start_text: [u8] = file("start.txt")
+const element_text: [u8] = file("element.txt")
+
+struct Work {
+  p: Program.Program
+  why: SystemErrors.Failure
+  source: [u8]
+  text: [u8]
+  out: [u8]
+  made: [u8]
+  puckc: [u8]
+  tag: [u8]
+  letters: [u8]
+  module_name: [u8]
+  name: [u8]
+  parts: [u8]
+  bytes: [u8]
+  is_live: bool
+  has_theme: bool
+  has_says: bool
+  has_attributes: bool
+}
+
+entry(start: ptr) -> u32 {
+  let w = stack(Work)
+  if not w.p.open(start, &w.why) { return w.p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
+  w.puckc = "bootstrap/seed/puckc"
+  w.out = "out/interface"
+  var n: u32 = 0
+  while n < words.count bound 64 {
+    let word = words.used()[n].text else ""
+    let next = words.used()[sat(n + 1)].text else ""
+    if word == "--out" { w.out = next sat(n += 2) continue }
+    if word == "--letters" { w.letters = next sat(n += 2) continue }
+    if word == "--tag" { w.tag = next sat(n += 2) continue }
+    if word == "--puckc" { w.puckc = next sat(n += 2) continue }
+    w.source = word
+    sat(n += 1)
+  }
+  if w.source == "" {
+    Console.write_error("interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--tag <name-of-element>] [--puckc <compiler>]\n")
+    return w.p.end(2)
+  }
+  if made(&w) { return w.p.end(0) }
+  if w.why.path != "" {
+    for part in stack([w.why.path, ": ", w.p.reason(&w.why), "\n"]) { Console.write_error(part) }
+  }
+  return w.p.end(1)
+}
+
+positional fn made(w: &Work) -> bool {
+  w.text = FileSystem.read(w.source, 1 << 24, &w.p.room, &w.why) else { return false }
+  w.module_name = behind(w.text, "\nmodule ")
+  if w.module_name == "" { w.module_name = behind(w.text, "module ") }
+  w.name = snake(&w.p.room, w.module_name)
+  let of = behind_all(w.text, "fn view(")
+  let sizes = behind_all(of, "Ui(")
+  w.parts = Texts.trimmed(Texts.nth_part(sizes, ',', 2))
+  w.bytes = Texts.trimmed(Texts.nth_part(Texts.nth_part(sizes, ')', 0), ',', 3))
+  if w.name == "" or w.parts == "" or w.bytes == "" {
+    Console.write_error("the module has no `export fn view(ui: &Parts.Ui(Class, Event, <parts>, <bytes>), ...)`\n")
+    return false
+  }
+  w.is_live = has(w.text, "export fn update(")
+  w.has_theme = has(w.text, "export const theme")
+  w.has_says = has(w.text, "export fn says(")
+  w.has_attributes = has(w.text, "export struct Attributes")
+  w.made = w.p.room.joined([w.out, "/made"])
+  if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
+  // The font first, since what is drawn is measured with it.
+  let letters = w.p.room.joined([w.made, "/", w.name, "_letters.puck"])
+  let font_name = Texts.nth_part(w.letters, '/', clamp(Texts.count_of(w.letters, "/")))
+  if w.letters != "" {
+    let baker = w.p.room.joined([w.made, "/letters"])
+    if not linked(&w, "tools/letters/letterbaker.puck", "linux", baker) { return false }
+    if not run(&w, baker, [w.letters, letters, w.p.room.joined([w.module_name, "Letters"]), "24", "3"]) { return false }
+    if not copied(&w, w.letters, font_name) { return false }
+  }
+  let page = w.p.room.joined([w.made, "/", w.name, "_page.puck"])
+  let writer = w.p.room.joined([w.made, "/", w.name, "_page"])
+  if not written(&w, page, page_text, font_name) or not linked(&w, page, "linux", writer) { return false }
+  if not run(&w, writer, [w.out]) { return false }
+  if w.is_live {
+    let live = w.p.room.joined([w.made, "/", w.name, "_live.puck"])
+    let program = w.p.room.joined([w.out, "/", w.name, ".wasm"])
+    if not written(&w, live, live_text, font_name) or not linked(&w, live, "web", program) { return false }
+    let start = w.p.room.joined([w.out, "/", w.name, ".js"])
+    if not written(&w, start, if w.tag == "" then start_text else element_text, font_name) { return false }
+    if not copied(&w, "src/host/web/interface.js", "interface.js") { return false }
+    if w.tag != "" and not types(&w) { return false }
+  }
+  if w.letters != "" {
+    let world = w.p.room.joined([w.made, "/", w.name, "_world.puck"])
+    if not written(&w, world, world_text, font_name) { return false }
+    let canvas = w.p.room.joined([w.made, "/", w.name, "_canvas.puck"])
+    let shown = w.p.room.joined([w.out, "/", w.name, "_canvas.wasm"])
+    if not written(&w, canvas, canvas_text, font_name) or not linked(&w, canvas, "web", shown) { return false }
+    if not copied(&w, "src/host/web/interface.js", "interface.js") { return false }
+    if not copied(&w, "src/host/web/canvas.js", "canvas.js") { return false }
+    let picture = w.p.room.joined([w.made, "/", w.name, "_picture.puck"])
+    let painter = w.p.room.joined([w.made, "/", w.name, "_picture"])
+    if not written(&w, picture, picture_text, font_name) or not linked(&w, picture, "linux", painter) { return false }
+    let shot = w.p.room.joined([w.out, "/", w.name, ".png"])
+    if not run(&w, painter, [shot, "1280", "800", "0"]) { return false }
+  }
+  return true
+}
+
+// ---- What the module says
+
+positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+positional fn behind_all(text: [u8], part: [u8]) -> [u8] {
+  let at = Texts.find(text = text, part = part) else { return "" }
+  return text[at + length(part)..]
+}
+// The word that follows [part].
+positional fn behind(text: [u8], part: [u8]) -> [u8] {
+  let rest = behind_all(text, part)
+  var end: u64 = 0
+  while Texts.is_name_byte(c = rest[end] else 0) bound 256 { end += 1 }
+  return rest[0..end] else ""
+}
+// `TwoWords` as `two_words`.
+positional fn snake(room: &Supplies.Supply, name: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for i in 0..length(name) bound 256 {
+    if i > 0 and name[i] >= 'A' and name[i] <= 'Z' { room.push(&to, '_') }
+    room.push(&to, Texts.lowercase(c = name[i]))
+  }
+  return to.used()
+}
+
+// ---- What is made
+
+positional fn is_on(w: &Work, flag: [u8]) -> bool {
+  if flag == "live" { return w.is_live }
+  if flag == "theme" { return w.has_theme }
+  if flag == "says" { return w.has_says }
+  if flag == "attributes" { return w.has_attributes }
+  if flag == "part" { return w.tag != "" }
+  if flag == "font" { return w.letters != "" }
+  return false
+}
+
+// Writes [form] with the names of the module in it. A line that begins with `%live:` stands there only for a module
+// with a model, and one with `%!live:` only for one without, and so with the other words of [is_on].
+positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
+  let room = &w.p.room
+  let to = stack(Lists.List(u8))
+  var rest = form
+  while rest != "" bound 65536 {
+    var line = rest[0..Texts.end_of_part(rest, '\n')]
+    rest = rest[sat(length(line) + 1)..] else ""
+    var stays = true
+    while (line[0] else 0) == '%' bound 8 {
+      let flag = line[1..Texts.end_of_part(line, ':')] else ""
+      let is_not = (flag[0] else 0) == '!'
+      if is_on(&w, if is_not then (flag[1..] else "") else flag) == is_not { stays = false }
+      line = line[sat(length(flag) + 2)..] else ""
+    }
+    if not stays { continue }
+    var at = line
+    while at != "" bound 4096 {
+      let open = Texts.end_of_part(at, '{')
+      room.push_all(&to, at[0..open])
+      at = at[open..]
+      if at == "" { break }
+      let end = Texts.end_of_part(at, '}')
+      let word = at[1..end] else ""
+      let value = value_of(&w, word, font)
+      if value != "" or word == "font" or word == "attribute_lines" {
+        room.push_all(&to, value)
+        at = at[sat(end + 1)..] else ""
+      } else {
+        room.push(&to, '{')
+        at = at[1..] else ""
+      }
+    }
+    room.push(&to, '\n')
+  }
+  return FileSystem.write(path, to.used(), .stored, FileSystem.How(), &w.why)
+}
+
+positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8] {
+  if word == "Name" { return w.module_name }
+  if word == "name" { return w.name }
+  if word == "Letters" { return w.p.room.joined([w.module_name, "Letters"]) }
+  if word == "Event" { return if w.is_live then w.p.room.joined([w.module_name, ".Event"]) else "bool" }
+  if word == "parts" { return w.parts }
+  if word == "bytes" { return w.bytes }
+  // A word of a text has four letters and a blank or more, so there are never as many as this.
+  if word == "words" { return w.p.room.decimal(sat((Texts.parse_u64(text = w.bytes) else 0) / 4 + 64)) }
+  if word == "is_live" { return if w.is_live then "true" else "false" }
+  if word == "is_part" { return if w.tag != "" then "true" else "false" }
+  if word == "source" { return w.source }
+  if word == "index" { return if w.tag == "" then "index.html" else "part.html" }
+  if word == "tag" { return w.tag }
+  if word == "font" { return font }
+  if word == "attributes" { return attributes(&w) }
+  if word == "attribute_lines" { return if w.has_attributes then attribute_lines(&w) else "" }
+  return ""
+}
+
+positional fn copied(w: &Work, from: [u8], name: [u8]) -> bool {
+  let bytes = FileSystem.read(from, 1 << 26, &w.p.room, &w.why) else { return false }
+  return FileSystem.write(w.p.room.joined([w.out, "/", name]), bytes, .stored, FileSystem.How(), &w.why)
+}
+
+positional fn linked(w: &Work, module: [u8], platform: [u8], to: [u8]) -> bool {
+  let words = stack(Lists.List([u8]))
+  let room = &w.p.room
+  for one in stack(["link", module]) { room.push(&words, one) }
+  if has(module, "_picture.puck") or has(module, "_canvas.puck") {
+    room.push(&words, room.joined([w.made, "/", w.name, "_letters.puck"]))
+  }
+  if has(module, "_page.puck")
+      or has(module, "_live.puck")
+      or has(module, "_picture.puck")
+      or has(module, "_canvas.puck") {
+    room.push(&words, w.source)
+  }
+  for one in stack(["--platform", platform, "--out-file", to]) { room.push(&words, one) }
+  return run(&w, w.puckc, words.used())
+}
+
+positional fn run(w: &Work, path: [u8], words: [[u8]]) -> bool {
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = path, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words, Children.Within(milliseconds = 300000), &w.p.room, &said, &w.why) else {
+    return false
+  }
+  if end.code == 0 and end.signal == 0 { return true }
+  Console.write_error(said.used())
+  return false
+}
+
+// ---- The types of an element
+
+// The members of the struct [name] of the module, one behind the other, as far as an attribute can say them.
+positional fn members(w: &Work, name: [u8], each: fn(name: [u8], type: [u8])) {
+  var rest = behind_all(w.text, w.p.room.joined(["export struct ", name, " {"]))
+  rest = rest[0..Texts.end_of_part(rest, '}')]
+  while rest != "" bound 256 {
+    let line = rest[0..Texts.end_of_part(rest, '\n')]
+    rest = rest[sat(length(line) + 1)..] else ""
+    let own = Texts.trimmed(line)
+    if own == "" or (own[0] else 0) == '/' { continue }
+    let member = own[0..Texts.end_of_part(own, ':')]
+    let type = Texts.trimmed(own[sat(length(member) + 1)..] else "")
+    if type != "" { each(name = member, type = type) }
+  }
+}
+
+positional fn script_type(type: [u8]) -> [u8] {
+  if Texts.starts_with(text = type, front = "bool") { return "boolean" }
+  if Texts.starts_with(text = type, front = "[u8]") { return "string" }
+  return "number"
+}
+
+// What reads each attribute out of its text.
+positional fn attribute_lines(w: &Work) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let room = &w.p.room
+  room.push_all(&to, "      // Each by its type. A number that is none, or lies outside, is the nearest that is one.")
+  members(&w, "Attributes", (member, type) {
+    let kind = script_type(type)
+    room.push_all(&to, room.joined(["\n      if name == \"", member, "\" { "]))
+    if kind == "string" {
+      room.push_all(&to, room.joined(["given.", member, " = value }"]))
+    } else if kind == "boolean" {
+      room.push_all(&to, room.joined(["given.", member, " = value == \"true\" }"]))
+    } else {
+      room.push_all(&to, room.joined(["if let n = Texts.parse_i128(text = value) { given.", member, " = clamp(n) } }"]))
+    }
+  })
+  return to.used()
+}
+
+// The attributes for the script: each with the way to read it.
+positional fn attributes(w: &Work) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let room = &w.p.room
+  room.push(&to, '{')
+  members(&w, "Attributes", (member, type) {
+    room.push_all(&to, room.joined([if to.count > 1 then "," else "", " ", member, ": '", script_type(type), "'"]))
+  })
+  room.push_all(&to, " }")
+  return to.used()
+}
+
+positional fn types(w: &Work) -> bool {
+  let to = stack(Lists.List(u8))
+  let room = &w.p.room
+  room.push_all(
+    &to,
+    room.joined([
+      "/** The element `<", w.tag, ">`. */\nexport class ", w.module_name, "Element extends HTMLElement {\n"
+    ]),
+  )
+  members(
+    &w,
+    "Attributes",
+    (member, type) { room.push_all(&to, room.joined(["  ", member, ": ", script_type(type), ";\n"])) },
+  )
+  if w.has_says {
+    // Each variant is an event of its own, whose `detail` has what the variant holds.
+    room.push_all(
+      &to,
+      room.joined([
+        "  addEventListener<K extends keyof ", w.module_name, "Events>(type: K, listener: (event: CustomEvent<",
+        w.module_name, "Events[K]>) => void): void;\n"
+      ]),
+    )
+    room.push_all(&to, "  addEventListener(type: string, listener: EventListenerOrEventListenerObject): void;\n")
+  }
+  room.push_all(&to, "}\n")
+  if w.has_says {
+    room.push_all(&to, room.joined(["export interface ", w.module_name, "Events {\n"]))
+    var rest = behind_all(w.text, "export enum Said {")
+    rest = Texts.trimmed(rest[0..Texts.end_of_part(rest, '}')])
+    while rest != "" bound 256 {
+      var end: u64 = 0
+      while Texts.is_name_byte(c = rest[end] else 0) bound 256 { end += 1 }
+      let variant = rest[0..end] else ""
+      rest = Texts.trimmed(rest[end..] else "")
+      var holds: [u8] = "null"
+      if (rest[0] else 0) == '(' {
+        let close = Texts.end_of_part(rest, ')')
+        holds = script_type(Texts.trimmed(rest[1..close] else ""))
+        rest = Texts.trimmed(rest[sat(close + 1)..] else "")
+      }
+      if variant == "" { break }
+      room.push_all(&to, room.joined(["  ", variant, ": ", holds, ";\n"]))
+    }
+    room.push_all(&to, "}\n")
+  }
+  room.push_all(
+    &to,
+    room.joined([
+      "declare global {\n  interface HTMLElementTagNameMap { '", w.tag, "': ", w.module_name, "Element }\n}\n"
+    ]),
+  )
+  return FileSystem.write(room.joined([w.out, "/", w.name, ".d.ts"]), to.used(), .stored, FileSystem.How(), &w.why)
+}

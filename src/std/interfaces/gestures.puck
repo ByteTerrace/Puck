@@ -1,0 +1,651 @@
+/// What somebody does with a [Screens.Screen] that a program draws: the pointer, the keyboard and what is typed become
+/// the events of the parts, as a browser makes them.
+///
+/// The keys are those that people know from a page. Tab goes to the next part that one can do something with, and with
+/// Shift back. Enter follows a link, presses a button and sends the form of a field, and the space bar presses a button
+/// or a box to check. In a field the arrows, Home, End, Backspace and Delete do what they always do.
+module Gestures
+import DotFont
+import Drawings
+import Fonts
+import Parts
+import Placements
+import PlayerDevices
+import Screens
+import Styles
+import Utf8
+
+/// What is done just now.
+export struct Given {
+  x: fixed64 = -1               /// Where the pointer is, in CSS pixels from the upper left corner, if [is_there].
+  y: fixed64 = -1
+  is_there: bool = false
+  went_down: bool = false       /// Since the last time.
+  went_up: bool = false
+  wheel: i32 = 0                /// 120 for each step, more than 0 away from the player.
+  keys: Keys = .none
+  typed: [u8] = ""
+}
+/// Keys that went down since the last time.
+export flags Keys: u32 {
+  none = 0
+  tab = 1 enter = 2 space = 4 escape = 8
+  left = 16 right = 32 up = 64 down = 128
+  home = 256 end = 512 page_up = 1024 page_down = 2048
+  backspace = 4096 delete = 8192
+  shift = 16384                 /// It is held.
+  all = 32768                   /// Everything is to be chosen.
+}
+
+/// What came of it.
+export struct Done {
+  event: E? = none              /// What the model has to hear, with the text of [Value].
+  follows: u32? = none          /// The link that somebody follows, as the number of the part.
+  is_changed: bool = false      /// Whether the picture may look different now.
+} where E in zeroed
+
+/// The text that belongs to an event, from one time to the next.
+export struct Value { count: u32 in 0..=65536 = 0 bytes: [u8; 65536] }
+
+/// The text of the last event: what stands in a field now, or `on` for a box that is checked now.
+export positional fn text_of(v: &Value) -> [u8] { return v.bytes[0..v.count] }
+
+struct Row { key: u8 means: Keys }
+// The keys by the numbers of evdev.
+const rows: [Row] = [
+  Row(key = 1, means = .escape),
+  Row(key = 14, means = .backspace),
+  Row(key = 15, means = .tab),
+  Row(key = 28, means = .enter),
+  Row(key = 57, means = .space),
+  Row(key = 96, means = .enter),
+  Row(key = 102, means = .home),
+  Row(key = 103, means = .up),
+  Row(key = 104, means = .page_up),
+  Row(key = 105, means = .left),
+  Row(key = 106, means = .right),
+  Row(key = 107, means = .end),
+  Row(key = 108, means = .down),
+  Row(key = 109, means = .page_down),
+  Row(key = 111, means = .delete)
+]
+
+/// Makes [Given] of the devices of a player whose window is [wide] by [high] CSS pixels. A finger, a pen and the mouse
+/// are one pointer.
+export positional fn given_of(devices: PlayerDevices.State, typed: [u8], wide: i32, high: i32) -> Given {
+  var g = Given(wheel = devices.wheel, typed = typed)
+  for n in 0..PlayerDevices.touches_most {
+    let one = PlayerDevices.touch(devices = devices, nth = n) else { continue }
+    g.x = one.x * clamp(wide, 0, 16384)
+    g.y = one.y * clamp(high, 0, 16384)
+    g.is_there = true
+    g.went_down = one.began
+    g.went_up = one.ended and not one.cancelled
+    break
+  }
+  for row in rows { if PlayerDevices.is_struck(devices = devices, key = row.key) { g.keys = g.keys | row.means } }
+  if PlayerDevices.is_down(devices = devices, key = 42) or PlayerDevices.is_down(devices = devices, key = 54) {
+    g.keys = g.keys | .shift
+  }
+  let is_control = PlayerDevices.is_down(devices = devices, key = 29)
+      or PlayerDevices.is_down(devices = devices, key = 97)
+  if is_control and PlayerDevices.is_struck(devices = devices, key = 30) { g.keys = g.keys | .all }
+  return g
+}
+
+// ---- Which part it is
+
+positional fn is_active(part: Parts.Part) -> bool {
+  if part.is_disabled { return false }
+  return match part.kind {
+    link, button, field, area, check, choice, summary { true }
+    else { part.has_event and part.kind != .form }
+  }
+}
+
+// How far what stands in the part [i] was scrolled, by all that it lies in.
+positional fn scroll_of(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  i: u32 in 0..N,
+) -> i32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  var sum: i32 = 0
+  var at: u32 in 0..N = i
+  while at != 0 bound Parts.deepest {
+    at = screen.worn[at].parent % N
+    for one in touched.scrolled { if one.id != 0 and one.id == screen.worn[at].id { sum = sat(sum + one.by) } }
+  }
+  return sum
+}
+
+/// The part at a place on the window that somebody can do something with, the one in front if several lie there, or
+/// `none`. A press on a [Parts.label] is one on what it is for.
+export fn part_at(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  x: fixed64,
+  y: fixed64,
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 where result < N {
+  let place: i32x2 = (
+    clamp(floor(clamp(x, -16384, 16384) * Placements.step)),
+    clamp(floor(clamp(y, -16384, 16384) * Placements.step))
+  )
+  var i = min(ui.count, N)
+  while i > 0 bound Parts.most_nodes {
+    i -= 1
+    let part = ui.parts[i]
+    let is_label = part.kind == .label
+    if not is_label and not is_active(part) { continue }
+    if is_gone(&ui, &screen, i) { continue }
+    if not lies_at(&ui, &screen, &touched, i, place) { continue }
+    if not is_label { return i }
+    for k in i + 1..min(part.end, N) { if is_active(ui.parts[k]) { return k } }
+  }
+  return none
+}
+
+positional fn is_gone(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  i: u32 in 0..N,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  var at: u32 in 0..N = i
+  while true bound Parts.deepest + 1 {
+    if screen.page.items[at].flow == .gone { return true }
+    if at == 0 { return false }
+    at = screen.worn[at].parent % N
+  }
+  return false
+}
+
+positional fn lies_at(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  i: u32 in 0..N,
+  place: i32x2,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let up = screen.worn[i].parent % N
+  if i > 0 and ui.parts[up].kind == .passage {
+    // A link in a line of text is where its words are.
+    let it = screen.page.items[up]
+    let inside = Screens.inside(it)
+    let top = sat(sat(screen.at[up].y - scroll_of(&ui, &screen, &touched, up)) + inside.y)
+    for w in it.words..u32(min(it.past_words, W)) {
+      let said = screen.said[w]
+      if said.part != i { continue }
+      let x = sat(sat(screen.at[up].x + inside.x) + said.x)
+      let y = sat(i64(top) + i64(said.line) * it.line_height)
+      let wide = screen.page.words[w].wide / Placements.grain
+      if place.x >= x and place.x < sat(i64(x) + wide) and place.y >= y and place.y < sat(y + it.line_height) {
+        return true
+      }
+    }
+    return false
+  }
+  // Each box around it that cuts has to show the place too.
+  var at: u32 in 0..N = i
+  while true bound Parts.deepest + 1 {
+    if at == i or screen.worn[at].style.overflow != .shown {
+      let x = i64(screen.at[at].x)
+      let y = i64(screen.at[at].y) - scroll_of(&ui, &screen, &touched, at)
+      let size = screen.page.items[at].size
+      if place.x < x or place.x >= x + size.x or place.y < y or place.y >= y + size.y { return false }
+    }
+    if at == 0 { return true }
+    at = screen.worn[at].parent % N
+  }
+  return true
+}
+
+/// The part with this [Screens.Worn.id], or `none` if it is not there any more.
+export positional fn find(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  id: u64,
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 where result < N {
+  if id == 0 { return none }
+  for i in 0..min(ui.count, N) { if screen.worn[i].id == id { return i } }
+  return none
+}
+
+// ---- What is done
+
+/// Takes what is [given] to the parts of [screen], and puts what the model has to hear of it into [done]. Lay the
+/// screen out anew, or draw it at least, if [Done.is_changed] says so.
+export fn take(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  given: Given,
+  letters: [u32],
+  font: Fonts.Font,
+  value: &Value,
+  done: &Done(E),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  done.event = none
+  done.follows = none
+  done.is_changed = false
+  value.count = 0
+  let shift = given.keys & .shift != .none
+  var under: u32? = none
+  if given.is_there { under = part_at(ui = &ui, screen = &screen, touched = &touched, x = given.x, y = given.y) }
+  let at: u32 in 0..N = clamp(under else 0)
+  let under_id = if under != none then screen.worn[at].id else 0
+  if under_id != touched.hovered { touched.hovered = under_id done.is_changed = true }
+  if given.went_down {
+    touched.pressed = under_id
+    touched.focused = under_id
+    done.is_changed = true
+    touched.shows_focus = false
+    if under != none and is_written(ui.parts[at].kind) {
+      touched.shows_focus = true
+      touched.caret = caret_at(&ui, &screen, at, given.x, letters, font)
+      touched.anchor = touched.caret
+    }
+  }
+  if given.went_up and touched.pressed != 0 {
+    let same = touched.pressed == under_id
+    touched.pressed = 0
+    done.is_changed = true
+    if same and under != none { act(&ui, &screen, &touched, at, false, &done, &value) }
+  }
+  if given.keys & .tab != .none {
+    var from: u32? = none
+    if let f = find(&ui, &screen, touched.focused) { from = f }
+    if let to = after(&ui, &screen, from, shift) {
+      let n: u32 in 0..N = clamp(to)
+      touched.focused = screen.worn[n].id
+      touched.shows_focus = true
+      touched.caret = u32(min(ui.parts[n].text.bytes, 65535))
+      // A browser chooses all of a field that one comes to by the keyboard.
+      touched.anchor = 0
+      show(&ui, &screen, &touched, n)
+      done.is_changed = true
+    }
+  }
+  if let there = find(&ui, &screen, touched.focused) {
+    let f: u32 in 0..N = clamp(there)
+    let kind = ui.parts[f].kind
+    let is_text = is_written(kind)
+    if given.keys & .enter != .none and kind != .area { act(&ui, &screen, &touched, f, true, &done, &value) }
+    if given.keys & .space != .none and (kind == .button or kind == .check or kind == .choice or kind == .summary) {
+      act(&ui, &screen, &touched, f, false, &done, &value)
+    }
+    if is_text and not ui.parts[f].is_disabled { edit(&ui, &screen, &touched, f, given, &done, &value) }
+    if not is_text { scroll_by_keys(&ui, &screen, &touched, given.keys, &done) }
+  } else {
+    scroll_by_keys(&ui, &screen, &touched, given.keys, &done)
+  }
+  // Three lines for each step of the wheel, as most systems have it.
+  if given.wheel != 0 {
+    let by = clamp(-i64(given.wheel) * 100 * Placements.step / 120, -(1 << 20), 1 << 20)
+    if roll(&ui, &screen, &touched, given, i32(by)) { done.is_changed = true }
+  }
+}
+
+// The byte of the text of a field in front of which a press at [x] puts the caret.
+positional fn caret_at(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  i: u32 in 0..N,
+  x: fixed64,
+  letters: [u32],
+  font: Fonts.Font,
+) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let text = ui.text_of(ui.parts[i].text)
+  let end = u32(min(length(text), 65535))
+  if ui.parts[i].kind == .area { return end }
+  let from = i64(screen.at[i].x) + Screens.inside(screen.page.items[i]).x
+  let place = i64(floor(clamp(x, -16384, 16384) * Placements.step)) - from
+  var at: u32 = 0
+  while at < end bound 65536 {
+    let next = step_from(text, at, false)
+    let low = Screens.width_of(text[0..at] else "", screen.worn[i], letters, font) / Placements.grain
+    let high = Screens.width_of(text[0..next] else "", screen.worn[i], letters, font) / Placements.grain
+    if place * 2 < i64(low) + high or next <= at { return at }
+    at = next
+  }
+  return end
+}
+
+positional fn is_written(kind: Parts.Kind) -> bool { return kind == .field or kind == .area }
+
+positional fn scroll_by_keys(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  keys: Keys,
+  done: &Done(E),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let page = i32(screen.window.high) * Placements.step
+  let by = if keys & .down != .none then 40 * Placements.step
+      else if keys & .up != .none then -40 * Placements.step
+      else if keys & .page_down != .none then page - page / 8
+      else if keys & .page_up != .none then page / 8 - page
+      else if keys & .home != .none then -Placements.farthest
+      else if keys & .end != .none then Placements.farthest
+      else 0
+  if by != 0 and slide(&ui, &screen, &touched, 0, by) { done.is_changed = true }
+}
+
+// Scrolls the innermost part under the pointer that can still go that way, and else the page.
+positional fn roll(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  given: Given,
+  by: i32,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let place: i32x2 = (
+    clamp(floor(clamp(given.x, -16384, 16384) * Placements.step)),
+    clamp(floor(clamp(given.y, -16384, 16384) * Placements.step))
+  )
+  if given.is_there {
+    var i = min(ui.count, N)
+    while i > 1 bound Parts.most_nodes {
+      i -= 1
+      if screen.worn[i].style.overflow != .scrolled or is_gone(&ui, &screen, i) { continue }
+      if lies_at(&ui, &screen, &touched, i, place) and slide(&ui, &screen, &touched, i, by) { return true }
+    }
+  }
+  return slide(&ui, &screen, &touched, 0, by)
+}
+
+/// Scrolls the part [i], or the page for 0, by so many steps, as far as there is something to see. It returns whether
+/// anything moved.
+export positional fn slide(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  i: u32 in 0..N,
+  by: i32,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let it = screen.page.items[i]
+  let most = if i == 0 then i64(it.size.y) - i64(screen.window.high) * Placements.step
+      else i64(it.inside.y) - (i64(it.size.y) - it.border.top - it.border.bottom)
+  let id = screen.worn[i].id
+  var free: u32? = none
+  for k in 0..16 {
+    if touched.scrolled[k].id == id {
+      let next: i32 in 0..=Placements.farthest = clamp(clamp(i64(touched.scrolled[k].by) + by, 0, max(most, 0)))
+      if next == touched.scrolled[k].by { return false }
+      touched.scrolled[k].by = next
+      return true
+    }
+    if free == none and touched.scrolled[k].id == 0 { free = k }
+  }
+  let next: i32 in 0..=Placements.farthest = clamp(clamp(i64(by), 0, max(most, 0)))
+  if next == 0 { return false }
+  touched.scrolled[(free else 0) % 16] = Drawings.Scrolled(id = id, by = next)
+  return true
+}
+
+// Scrolls the page so that the part [i] can be seen.
+positional fn show(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  i: u32 in 0..N,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let top = i64(screen.at[i].y) - scroll_of(&ui, &screen, &touched, i)
+  let below = top + screen.page.items[i].size.y
+  let high = i64(screen.window.high) * Placements.step
+  let edge = 16 * Placements.step
+  if top < edge {
+    let _ = slide(&ui, &screen, &touched, 0, clamp(top - edge))
+  } else if below > high - edge {
+    let _ = slide(&ui, &screen, &touched, 0, clamp(min(below - high + edge, top - edge)))
+  }
+}
+
+// The next part in the order of the tree that has the focus after [from], or the one in front of it.
+positional fn after(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  from: u32?,
+  back: bool,
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 where result < N {
+  let count = min(ui.count, N)
+  if count == 0 { return none }
+  var at = if let f = from then f else if back then 0 else count - 1
+  for _ in 0..count {
+    at = if back then (if at == 0 then count - 1 else at - 1) else if at + 1 >= count then 0 else at + 1
+    if at < N and is_active(ui.parts[at]) and not is_gone(&ui, &screen, at) { return at }
+  }
+  return none
+}
+
+// Does what a press on the part [i] does. [by_enter] is the key Enter, which sends the form of a field.
+positional fn act(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  i: u32 in 0..N,
+  by_enter: bool,
+  done: &Done(E),
+  value: &Value,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let part = ui.parts[i]
+  if part.is_disabled { return }
+  done.is_changed = true
+  match part.kind {
+    link { if part.has_event { done.event = ui.event_of(i) } else { done.follows = i } }
+    summary {
+      let id = screen.worn[screen.worn[i].parent % N].id
+      for k in 0..16 { if touched.turned[k] == id { touched.turned[k] = 0 return } }
+      for k in 0..16 { if touched.turned[k] == 0 { touched.turned[k] = id return } }
+    }
+    check, choice {
+      if by_enter or (part.kind == .choice and part.is_chosen) { return }
+      if not part.is_chosen { say(&value, "on") }
+      done.event = ui.event_of(i)
+    }
+    field {
+      if by_enter { done.event = form_of(&ui, &screen, i) say(&value, ui.text_of(part.text)) }
+    }
+    else {
+      if part.has_event { done.event = ui.event_of(i) } else { done.event = form_of(&ui, &screen, i) }
+    }
+  }
+}
+
+positional fn form_of(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  i: u32 in 0..N,
+) -> E? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  var at: u32 in 0..N = i
+  while at != 0 bound Parts.deepest {
+    at = screen.worn[at].parent % N
+    if ui.parts[at].kind == .form { return ui.event_of(at) }
+  }
+  return none
+}
+
+positional fn say(v: &Value, text: [u8]) {
+  for i in 0..min(length(text), 65536 - v.count) { if v.count < 65536 { v.bytes[v.count] = text[i] v.count += 1 } }
+}
+
+// The place one letter further in [text], or one back.
+positional fn step_from(text: [u8], from: u32, back: bool) -> u32 {
+  let end = u32(min(length(text), 65535))
+  var at = min(from, end)
+  if back {
+    while at > 0 bound Utf8.longest {
+      at -= 1
+      if at < length(text) and not Utf8.is_tail(text[at]) { break }
+    }
+    return at
+  }
+  if at >= end { return end }
+  return min(at + max(Utf8.decode(bytes = text, at = at).length, 1), end)
+}
+
+positional fn edit(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen(N, W),
+  touched: &Drawings.Touched,
+  i: u32 in 0..N,
+  given: Given,
+  done: &Done(E),
+  value: &Value,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, W in 1..=65536 {
+  let text = ui.text_of(ui.parts[i].text)
+  let end = u32(min(length(text), 65535))
+  var caret = min(touched.caret, end)
+  var anchor = min(touched.anchor, end)
+  let shift = given.keys & .shift != .none
+  let was = i64(caret) * 65536 + anchor
+  if given.keys & .all != .none { anchor = 0 caret = end }
+  if given.keys & .left != .none {
+    caret = if caret != anchor and not shift then min(caret, anchor) else step_from(text, caret, true)
+    if not shift { anchor = caret }
+  }
+  if given.keys & .right != .none {
+    caret = if caret != anchor and not shift then max(caret, anchor) else step_from(text, caret, false)
+    if not shift { anchor = caret }
+  }
+  if given.keys & .home != .none { caret = 0 if not shift { anchor = caret } }
+  if given.keys & .end != .none { caret = end if not shift { anchor = caret } }
+  var low = min(caret, anchor)
+  var high = max(caret, anchor)
+  let cuts = given.keys & (.backspace | .delete) != .none
+  if cuts and low == high {
+    if given.keys & .backspace != .none {
+      low = step_from(text, low, true)
+    } else {
+      high = step_from(text, high, false)
+    }
+  }
+  // An input method hands over a line break and a tab too, which stand for keys.
+  var typed: u32 = 0
+  for c in given.typed { if c >= ' ' and c != 127 { sat(typed += 1) } }
+  if (cuts and low != high) or typed > 0 {
+    say(&value, text[0..low] else "")
+    for c in given.typed { if c >= ' ' and c != 127 { say(&value, [c]) } }
+    say(&value, text[high..end] else "")
+    caret = u32(min(u64(low) + typed, 65535))
+    anchor = caret
+    done.event = ui.event_of(i)
+  }
+  if was != i64(caret) * 65536 + anchor or typed > 0 or cuts { done.is_changed = true }
+  touched.caret = caret
+  touched.anchor = anchor
+}
+
+// ---- Examples
+
+enum Class: u8 { page = 0 bar = 1 field = 2 list = 3 }
+enum Event { typed turned pressed sent }
+
+fn style(class: Class) -> Styles.Style {
+  return match class {
+    page { Styles.Style(flow = .column, gap = .px(10)) }
+    bar { Styles.Style(flow = .row, gap = .px(10)) }
+    field { Styles.Style(width = .px(200), height = .px(40)) }
+    list { Styles.Style(flow = .column, height = .px(100), overflow = .scrolled) }
+  }
+}
+
+struct Table {
+  ui: Parts.Ui(Class, Event, 16, 256)
+  screen: Screens.Screen(16, 64)
+  touched: Drawings.Touched
+  done: Done(Event)
+  value: Value
+}
+
+// A form with a field, a box to check and a button, and something long to scroll.
+fn set(t: &Table, text: [u8]) {
+  t.ui.clear()
+  t.ui.page(.page, () {
+    t.ui.form(.bar, "", .sent, () {
+      t.ui.field(.field, .typed, Parts.Field(value = text, label = "Name"))
+      t.ui.check(none, .turned, "", false)
+      t.ui.button(.field, "Go", .pressed)
+      t.ui.press_button(none, "Off", .pressed, Parts.Press(is_disabled = true))
+    })
+    t.ui.list(.list, () { t.ui.item(.field, 1, () { t.ui.link(.field, "There", "/there", false) }) })
+  })
+  Screens.lay(
+    ui = &t.ui,
+    screen = &t.screen,
+    window = Screens.Window(wide = 600, high = 100),
+    style = (class) { style(class = class) },
+    turned = t.touched.turned,
+    letters = DotFont.metrics,
+    font = DotFont.font,
+  )
+}
+
+fn does(t: &Table, given: Given) {
+  take(
+    ui = &t.ui,
+    screen = &t.screen,
+    touched = &t.touched,
+    given = given,
+    letters = DotFont.metrics,
+    font = DotFont.font,
+    value = &t.value,
+    done = &t.done,
+  )
+}
+
+// The keyboard goes from part to part, writes, and sends.
+example {
+  let t = stack(Table)
+  set(t = &t, text = "abc")
+  does(t = &t, given = Given(keys = .tab))
+  let field = find(&t.ui, &t.screen, t.touched.focused) else 0
+  t.ui.parts[field % 16].kind == .field and t.touched.shows_focus
+  // All of the field is chosen, so what is typed takes its place.
+  does(t = &t, given = Given(typed = "xy"))
+  t.done.event == .typed and text_of(&t.value) == "xy" and t.touched.caret == 2
+  set(t = &t, text = "xy")
+  does(t = &t, given = Given(keys = .left))
+  does(t = &t, given = Given(typed = "é"))
+  text_of(&t.value) == "xéy" and t.touched.caret == 3
+  set(t = &t, text = "xéy")
+  does(t = &t, given = Given(keys = .backspace))
+  text_of(&t.value) == "xy" and t.touched.caret == 1
+  does(t = &t, given = Given(keys = .enter))
+  t.done.event == .sent
+  does(t = &t, given = Given(keys = .tab))
+  does(t = &t, given = Given(keys = .space))
+  t.done.event == .turned and text_of(&t.value) == "on"
+  does(t = &t, given = Given(keys = .tab))
+  does(t = &t, given = Given(keys = .enter))
+  t.done.event == .pressed
+  // What is off is passed over, and Shift goes back.
+  does(t = &t, given = Given(keys = .tab))
+  let link = find(&t.ui, &t.screen, t.touched.focused) else 0
+  t.ui.parts[link % 16].kind == .link
+  does(t = &t, given = Given(keys = .enter))
+  t.done.follows == link and t.done.event == none
+  does(t = &t, given = Given(keys = .tab | .shift))
+  let button = find(&t.ui, &t.screen, t.touched.focused) else 0
+  t.ui.parts[button % 16].kind == .button
+}
+
+// A press counts where it goes down and up on the same part.
+example {
+  let t = stack(Table)
+  set(t = &t, text = "")
+  does(t = &t, given = Given(x = 300, y = 20, is_there = true, went_down = true))
+  t.touched.pressed != 0 and t.done.event == none
+  does(t = &t, given = Given(x = 300, y = 20, is_there = true, went_up = true))
+  t.done.event == .pressed
+  does(t = &t, given = Given(x = 300, y = 20, is_there = true, went_down = true))
+  does(t = &t, given = Given(x = 100, y = 20, is_there = true, went_up = true))
+  t.done.event == none
+  // The page is 150 pixels high in a window of 100, so the wheel moves it by 50 and no more.
+  does(t = &t, given = Given(wheel = -120))
+  t.touched.scrolled[0].by == 50 * Placements.step and t.done.is_changed
+  does(t = &t, given = Given(wheel = -120))
+  not t.done.is_changed
+  part_at(ui = &t.ui, screen = &t.screen, touched = &t.touched, x = 100, y = 60) == none
+  part_at(ui = &t.ui, screen = &t.screen, touched = &t.touched, x = 100, y = 20) != none
+}

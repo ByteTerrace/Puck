@@ -1,0 +1,167 @@
+/// A page that goes on by itself: what somebody does on it changes the model, and the page shows the change.
+///
+/// The page is there before its program is, as the same function made it. So the program makes that tree once more, for
+/// itself, and touches nothing until something happens. Then it says what changed, as the steps of [Patches].
+module LivePages
+import Parts
+import Patches
+import Texts
+
+/// The most bytes that somebody can write into one field.
+export const most_value: u32 = 65536
+
+/// What somebody did, as a page tells it. With `given` the page around a part says something new, which the caller has
+/// put into the model already, and `begin` asks for the whole tree, for a place on a page where nothing stands yet.
+export enum Act: u32 { nothing = 0 press = 1 write = 2 turn = 3 send = 4 given = 5 begin = 6 }
+
+/// What the page hands over, at the front of all: a [Told.value] is the text of a field, or `on` for a box that is
+/// checked.
+export struct Told {
+  act: Act = .nothing
+  depth: u32 in 0..=Parts.deepest = 0
+  way: [u32; Parts.deepest]
+  many: u32 in 0..=most_value = 0
+  value: [u8; most_value]
+}
+
+/// What stays between two things that happen.
+export struct Page {
+  told: Told
+  is_open: bool = false
+  shows: u32 in 0..2 = 0               /// Which of [trees] is on the page.
+  trees: [Parts.Ui(C, E, N, B); 2]
+  has_moved: [bool; N]
+  steps: [u8; 262144]
+} where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes
+
+/// Does what [Page.told] says, and returns the steps for the page: `none` if nobody waits for that, so that the browser
+/// does what it would do anyway. [update] changes the model that [view] shows, and that the caller keeps.
+///
+/// An event is that of the part itself or of the nearest one around it.
+export fn step(
+  page: &Page(C, E, N, B),
+  update: fn(event: E, value: [u8]),
+  view: fn(ui: &Parts.Ui(C, E, N, B)),
+  name: fn(w: &Texts.Writer, class: C),
+) -> [u8]? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  if not page.is_open {
+    view(ui = &page.trees[0])
+    page.is_open = true
+    page.shows = 0
+  }
+  let is = page.shows
+  let to = stack(Texts.Writer(to = page.steps))
+  if page.told.act == .nothing { return "" }
+  if page.told.act == .begin {
+    page.trees[is].clear()
+    view(ui = &page.trees[is])
+    Patches.write_whole(to = &to, ui = &page.trees[is], name = name)
+    return to.written() else ""
+  }
+  if page.told.act != .given {
+    let there = part_for(&page.trees[is], &page.told) else { return none }
+    let at: u32 in 0..N = clamp(there)
+    let event = page.trees[is].event_of(at) else { return none }
+    let value = page.told.value[0..page.told.many]
+    // The page shows that already. If the model does not take it, a step puts it back.
+    page.trees[is].set_by_hand(at, value, value == "on")
+    update(event = event, value = value)
+  }
+  let next: u32 in 0..2 = 1 - is
+  page.trees[next].clear()
+  view(ui = &page.trees[next])
+  Patches.write(to = &to, before = &page.trees[is], after = &page.trees[next], has_moved = &page.has_moved, name = name)
+  page.shows = next
+  return to.written() else ""
+}
+
+positional fn part_for(
+  ui: &Parts.Ui(C, E, N, B),
+  told: &Told,
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
+  var depth = told.depth
+  while true bound Parts.deepest + 1 {
+    let there = Patches.part_at(&ui, told.way[0..depth]) else { return none }
+    let at: u32 in 0..N = clamp(there)
+    if ui.parts[at].is_disabled { return none }
+    if ui.parts[at].has_event and hears(ui.parts[at].kind, told.act) { return at }
+    if depth == 0 { return none }
+    depth -= 1
+  }
+  return none
+}
+
+positional fn hears(kind: Parts.Kind, act: Act) -> bool {
+  return match kind {
+    field, area { act == .write }
+    check, choice { act == .turn }
+    form { act == .send }
+    else { act == .press }
+  }
+}
+
+enum Class: u8 { page = 0 }
+enum Event { name add }
+struct Shop { many: u32 in 0..=9 = 0 name: Parts.Written(4) }
+
+fn showing(ui: &Parts.Ui(Class, Event, 16, 256), shop: Shop) {
+  ui.page(.page, () {
+    ui.field(none, .name, Parts.Field(value = Parts.shown(shop.name), label = "Name"))
+    ui.press_button(none, "Add", .add, Parts.Press(is_disabled = shop.many >= 2))
+    ui.text(none, if shop.many == 0 then "none" else if shop.many == 1 then "one" else "many")
+  })
+}
+
+fn act(page: &Page(Class, Event, 16, 256), shop: &Shop) -> [u8]? {
+  return step(
+    page = &page,
+    update = (event, value) {
+      match event {
+        add { shop.many = min(shop.many + 1, 9) }
+        // A name of two letters is none.
+        name { if value != "Al" { Parts.set(&shop.name, value) } }
+      }
+    },
+    view = (ui) { showing(ui = &ui, shop = shop) },
+    name = (w, _) { w.write("page") },
+  )
+}
+
+// A press changes one text, and one that is off is not heard.
+example {
+  let page = stack(Page(Class, Event, 16, 256))
+  let shop = stack(Shop)
+  page.told.act = .press
+  page.told.depth = 1
+  page.told.way[0] = 1
+  Texts.find(text = act(page = &page, shop = &shop) else "", part = "one") != none and shop.many == 1
+  // The page itself hears nothing.
+  page.told.depth = 0
+  act(page = &page, shop = &shop) == none and shop.many == 1
+  page.told.depth = 1
+  act(page = &page, shop = &shop) != none and shop.many == 2
+  act(page = &page, shop = &shop) == none and shop.many == 2
+}
+
+// What the model does not take is put back into the field, and what it takes needs no step.
+example {
+  let page = stack(Page(Class, Event, 16, 256))
+  let shop = stack(Shop)
+  page.told.act = .write
+  page.told.depth = 1
+  page.told.many = 4
+  for i in 0..4 { page.told.value[i] = "Ada."[i] }
+  act(page = &page, shop = &shop) == "" and Parts.shown(shop.name) == "Ada."
+  page.told.many = 2
+  page.told.value[1] = 'l'
+  Texts.find(text = act(page = &page, shop = &shop) else "", part = "Ada.") != none
+}
+
+// An empty place on a page gets all of it, as one step that puts it there.
+example {
+  let page = stack(Page(Class, Event, 16, 256))
+  let shop = stack(Shop)
+  page.told.act = .begin
+  let steps = act(page = &page, shop = &shop) else ""
+  (steps[0] else 0) == 5 and Texts.find(text = steps, part = "<button type=\"button\">Add</button>") != none
+}
