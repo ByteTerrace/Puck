@@ -778,8 +778,12 @@ positional fn take_most(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble
   return 0
 }
 
-// The number that the word at [at] is, or [usual] without a word.
+// The final word at [at] as a number, or [usual] without a word.
 positional fn number_at(t: &Tool, at: u32, usual: u64, why: &GitTroubles.Trouble) -> u64? {
+  if t.words.count > u64(at) + 1 {
+    let _ = GitTroubles.refuse(&why, .refused, "this command takes fewer words", word(&t, 0))
+    return none
+  }
   let own = word(&t, at)
   if own == "" { return usual }
   if let number = Texts.parse_u64(text = own) { return number }
@@ -974,6 +978,7 @@ positional fn worktree(p: &Program.Program, t: &Tool, here: [u8], why: &GitTroub
     return true
   }
   if act == "remove" {
+    if word(&t, 4) != "" { return GitTroubles.refuse(&why, .refused, "this command takes fewer words", act) }
     let how = word(&t, 3)
     let force = if how == "" then GitSides.Force.nothing
         else if how == "force" then GitSides.Force.changes
