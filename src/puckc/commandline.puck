@@ -514,7 +514,7 @@ export const opt_program: CommandLines.Option = CommandLines.Option(
   name = "--program",
   value = "<name>",
   kind = .text,
-  says = "Check the files of this program of the checkout, beside the paths: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall, doom, voice-windows, voice-linux, voice-web, voice-host or voice-trials.",
+  says = "Take the files of this program of the checkout beside the paths. check checks them too, mutate only reads them: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall, doom, voice-windows, voice-linux, voice-web, voice-host or voice-trials.",
 )
 export const opt_fix: CommandLines.Option = CommandLines.Option(
   name = "--fix",
@@ -1230,7 +1230,7 @@ export positional fn with_command(
       summary = "Find mutations that examples, properties and identities miss.",
       details = "Tests one mutation at a time in memory. Exits with 1 if an input distinguishes a surviving mutant from the original.",
       least = 1,
-      options = [opt_only, opt_all],
+      options = [opt_program, opt_only, opt_all],
     ))
     return does(command = command, shared = shared)
   }
