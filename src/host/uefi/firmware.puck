@@ -220,12 +220,21 @@ export positional fn do_7(table: ptr, at: u64, a: ptr, b: ptr, c: ptr, d: ptr, e
   return call_7(at = load(ptr, table + at), a = a, b = b, c = c, d = d, e = e, f = f, g = g)
 }
 
-/// Writes [text], which is UTF-8, to [to] as UCS-2 with a zero behind it, of at most [room] units with that. A `/`
-/// becomes a `\` if [as_path], as the firmware separates folders (UEFI §13.5.2), and otherwise a line feed gets a
-/// carriage return in front, as its console wants (UEFI §12.4.3). NUL, scalars past U+FFFF and ill-formed bytes become
-/// `?`. Returns the units without the zero.
-export fn widen(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bool) -> u64 {
-  return converted(to, room, text, as_path).units
+/// Writes a complete UCS-2 name and its terminator, with firmware separators. Truncating it or replacing a scalar could
+/// open another file. Returns the number of units before the terminator, or `none` on failure.
+export fn widen(to: ptr, room: u64 in 2..=65536, text: [u8]) -> u64? {
+  let took = converted(to, room, text, true)
+  if took.bytes != length(text) { return none }
+  return took.units
+}
+
+example {
+  let wide = stack([u16; 4])
+  (widen(to = address(wide), room = 4, text = "a/é") else 0) == 3 and wide[1] == '\\' and wide[3] == 0
+  widen(to = address(wide), room = 4, text = "a/éx") == none
+  widen(to = address(wide), room = 4, text = "a\0b") == none
+  widen(to = address(wide), room = 4, text = "😀") == none
+  widen(to = address(wide), room = 4, text = [255]) == none
 }
 
 // Converts an `EFI_TIME` (UEFI §8.3) to nanoseconds since 1970 UTC, or 0 if invalid or out of range.
@@ -340,7 +349,7 @@ positional fn converted(to: ptr, room: u64 in 2..=65536, text: [u8], as_path: bo
   let total = min(length(text), greatest(u32))
   while u64(at) < total and used + 1 < room bound greatest(u32) {
     let one = Utf8.decode(bytes = text, at = at)
-    if one.length == 0 { break }
+    if one.length == 0 or (as_path and (not one.valid or one.scalar == 0 or one.scalar > 0xFFFF)) { break }
     // The firmware console is UCS-2 and takes no surrogate pairs (UEFI §12.4).
     var sign: u32 = if not one.valid or one.scalar == 0 or one.scalar > 0xFFFF then '?' else one.scalar
     if as_path and sign == '/' { sign = '\\' }
@@ -398,11 +407,11 @@ export fn narrow(to: &[u8], from: ptr, most: u64) -> u64 {
 
 example {
   let wide = stack([u16; 16])
-  let count = widen(to = address(wide), room = 16, text = "a/b\n", as_path = false)
+  let count = converted(address(wide), 16, "a/b\n", false).units
   count == 5 and wide[1] == '/' and wide[3] == '\r' and wide[4] == '\n' and wide[5] == 0
-  widen(to = address(wide), room = 16, text = "a/b", as_path = true) == 3 and wide[1] == '\\'
+  (widen(to = address(wide), room = 16, text = "a/b") else 0) == 3 and wide[1] == '\\'
   let back = stack([u8; 16])
   narrow(to = back, from = address(wide), most = 16) == 3 and back[0..3] == "a\\b"
   // Non-BMP scalars map to `?` for the UCS-2 console.
-  widen(to = address(wide), room = 16, text = "é😀", as_path = false) == 2 and wide[0] == 0xE9 and wide[1] == '?'
+  converted(address(wide), 16, "é😀", false).units == 2 and wide[0] == 0xE9 and wide[1] == '?'
 }

@@ -854,7 +854,7 @@ fn open_console_file() {
 fn boots_securely() -> bool {
   let s = &Machine(m())
   let name = stack([u16; 16])
-  let _ = Firmware.widen(to = address(name), room = 16, text = "SecureBoot", as_path = false)
+  let _ = Firmware.widen(to = address(name), room = 16, text = "SecureBoot") else { return true }
   let size = stack(8)
   store(u64, size, 1)
   let secure = stack([1u8])
@@ -1674,7 +1674,10 @@ positional fn opened(path: ptr, mode: u64, attributes: u64) -> u64 {
     return 0
   }
   let wide = stack([u16; 1024])
-  let _ = Firmware.widen(to = address(wide), room = 1024, text = text, as_path = true)
+  let _ = Firmware.widen(to = address(wide), room = 1024, text = text) else {
+    s.status = Firmware.unsupported
+    return 0
+  }
   let found = stack(8)
   let status = Firmware.do_5(s.root, Firmware.file_open_at, s.root, found, address(wide), ptr(mode), ptr(attributes))
   return if done(status) then load(u64, found) else 0
@@ -1839,14 +1842,30 @@ export fn rename(from: ptr, to: ptr) -> bool {
   }
   let file = opened(from, Firmware.mode_write, 0)
   if file == 0 { return false }
-  let told = stack(2048)
+  if Texts.is_same_word(a = src, b = dst) {
+    close(file = file)
+    return true
+  }
+  let told = stack(Firmware.info_name_at + 2 * (longest_path + 1))
   if not info_of(file, told) {
     close(file = file)
     return false
   }
-  let _ = remove(path = to)
-  let units = Firmware.widen(to = told + Firmware.info_name_at, room = 900, text = dst, as_path = true)
-  let size = Firmware.info_name_at + 2 * min(units, 900) + 2
+  let units = Firmware.widen(to = told + Firmware.info_name_at, room = longest_path + 1, text = dst) else {
+    close(file = file)
+    Machine(m()).status = Firmware.unsupported
+    return false
+  }
+  if length(dst) > longest_path or length(dst) == 0 {
+    close(file = file)
+    Machine(m()).status = Firmware.unsupported
+    return false
+  }
+  if not remove(path = to) and not absent() {
+    close(file = file)
+    return false
+  }
+  let size = Firmware.info_name_at + 2 * min(units, longest_path) + 2
   store(u64, told, size)
   let status = Firmware.do_4(
     ptr(file),
