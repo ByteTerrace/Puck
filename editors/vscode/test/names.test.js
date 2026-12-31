@@ -37,7 +37,8 @@ for (const world of ['harbor', 'meadow', 'nightshift']) {
     for (const uri of all) {
       for (const [line, text] of open(uri).entries()) {
         const code = text.replace(/\/\/.*$/, '').replace(/"(?:[^"\\]|\\.)*"|'\\?.'/g, x => ' '.repeat(x.length));
-        for (const { 0: name, index: character } of code.matchAll(/[A-Za-z_]\w*/g)) {
+        // A letter inside a number, as the `x` of `0x6d`, begins no name.
+        for (const { 0: name, index: character } of code.matchAll(/\b[A-Za-z_]\w*/g)) {
           const place = { textDocument: { uri }, position: { line, character } };
           const here = `${path.basename(fileURLToPath(uri))}:${line + 1}:${character + 1} ${name}`;
           if (!await editor.ask('textDocument/hover', place)) wrong.push(`${here} says nothing`);
