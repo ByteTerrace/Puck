@@ -352,6 +352,25 @@ export enum Force {
   locked         /// Also a worktree that somebody has locked, which Git wants to hear twice.
 }
 
+// Status hides what an interrupted checkout left behind. Even an ignored folder can hold the only copy.
+positional fn is_clear_of_backups(r: &Git.Repository, one: Side, why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let files = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(one.git, &r.room, &files, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
+  let admin = files.count
+  if not one.is_gone and not FileSystem.list_all(one.top, &r.room, &files, &disk) {
+    return GitTroubles.refuse_disk(&why, &disk)
+  }
+  for i in 0..files.count {
+    let file = files.used()[i] else { break }
+    let front = if i < admin then GitWorktrees.aside_front[1..] else GitWorktrees.aside_front
+    if Texts.starts_with(text = Paths.name_by(file.path, Startup.rules()), front = front) {
+      return GitTroubles.refuse(&why, .refused, "this worktree has files put aside", file.path)
+    }
+  }
+  return true
+}
+
 /// Takes the worktree away whose folder is [top], with all files in it, and what the repository has of it. Its branch
 /// stays. What would be lost beyond what [force] allows is a reason to refuse it: a change that no commit has, also in
 /// a file that somebody told Git not to look at, a merge or a rebase that is not ended, and a commit that no branch and
@@ -382,6 +401,7 @@ export positional fn remove(
     }
     if force == .nothing and not is_clean(&r, &refs, one, user, &from, &why) { return false }
   }
+  if force == .nothing and not is_clear_of_backups(&r, one, &why) { return false }
   if force == .nothing and one.branch == "" and not GitIds.is_nothing(one.head) {
     let has_name = is_kept(&r, &refs, one.head, &from, &why) else { return false }
     if not has_name {
@@ -549,6 +569,7 @@ export positional fn tidy(
       let has_name = is_kept(&r, &refs, one.head, &from, &why) else { return none }
       if not has_name { continue }
     }
+    if not is_clear_of_backups(&r, one, &why) { return none }
     if not remove_all(&r.room, one.git, true, &disk) {
       let _ = GitTroubles.refuse_disk(&why, &disk)
       return none

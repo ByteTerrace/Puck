@@ -149,6 +149,17 @@ positional fn sides(t: &GitRuns.Run, second: GitIds.Id, third: GitIds.Id, from: 
     any(for it in all.used() { it.branch == "refs/heads/side" and it.head.number == second.number }),
   )
   t.holds("and the other", any(for it in all.used() { it.branch == "" and it.head.number == third.number }))
+  for note in stack(["side/.puck-old-notes", "one/.git/worktrees/side/puck-old-0/1"]) {
+    t.put(note, "mine")
+    let took = GitSides.remove(&t.r, &t.refs, t.path("side"), .nothing, Git.User(), &from, &why)
+    t.is_refused("a worktree with files put aside stays", took, .refused, &why)
+    t.holds("the file is still there", t.text_of(note) == "mine")
+    if took { return }
+    t.drop(note)
+    if note != "side/.puck-old-notes" {
+      let _ = FileSystem.remove_folder(t.path("one/.git/worktrees/side/puck-old-0"), stack(SystemErrors.Failure))
+    }
+  }
   t.put("side/new", "x")
   let side = t.path("side")
   t.is_refused(
