@@ -839,5 +839,5 @@ world gloves {
   export writing = Gloves.writing
   export over = Gloves.over
   export parting = Gloves.parting
-  budget { cpu 1 MiB, gpu 1 MiB }
+  budget { cpu 2 MiB, gpu 1 MiB }
 }

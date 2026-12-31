@@ -536,7 +536,9 @@ export positional fn page_visited(m: &Shell.Shell, of: &LandingRuns.Setup, t: &L
     t.tells_bad(&m, ["puckc page ended with ", m.room.decimal(code), " (visits-page.txt)"])
     return
   }
-  let all = LandingRuns.words(&m, ["tests/pagevisits/visits.mjs", of.program, page])
+  // The script starts `puckc` itself, which has to work in the cache of this group as every other one of a landing.
+  let script = LandingRuns.words(&m, ["tests/pagevisits/visits.mjs", of.program, page])
+  let all = m.room.joined([script, LandingRuns.handed(&m)])
   let ended = LandingRuns.run_into(&m, node, all, of.in_folder(&m, "visits.txt")) else {
     t.tells_bad(&m, ["node does not run"])
     return
