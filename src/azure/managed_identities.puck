@@ -236,7 +236,7 @@ positional fn send_request(
 }
 
 // Reads a nonnegative whole or plain fractional count of seconds, validating all digits behind any point.
-positional fn read_nonnegative_seconds(d: &JsonTrees.Tree, field: u32) -> u64? {
+positional fn read_nonnegative_seconds(d: &JsonTrees.Tree, field: u32?) -> u64? {
   let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
   let number = Decimals.read(text, 0)
   if number.end == 0 or number.end != length(text) or number.is_negative { return none }
@@ -319,7 +319,7 @@ example {
 // A Unix second, RFC 3339 timestamp or MSI 2017-09-01 date takes precedence. Fall back to a relative
 // lifetime for an unrecognized date, but never for a number outside the calendar.
 positional fn end_of(d: &JsonTrees.Tree, now: Instants.Instant) -> Instants.Instant? {
-  let field = d.member(0, "expires_on")
+  let field: u32? = d.member(0, "expires_on")
   let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
   // Json.whole reads a prefix. A year at the front of a date is not a Unix second.
   let number = Decimals.read(text, 0)

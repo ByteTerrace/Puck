@@ -191,8 +191,8 @@ const cp1: [u8] = "\"xms_cc\":{\"values\":[\"cp1\"]}"
 export positional fn is_claims(j: &Jobs.Job, text: [u8]) -> bool {
   let d = stack(JsonTrees.Tree)
   if not d.read_from(text, &j.room) or d.kind(0) != .object { return false }
-  let token = d.member(0, "access_token")
-  return token == JsonTrees.nowhere or d.kind(token) == .object
+  let token: u32? = d.member(0, "access_token")
+  return token == none or d.kind(token) == .object
 }
 
 /// Returns the claims to ask for: [claims], of which [is_claims] holds or which are empty, and with [has_cae] that this
@@ -202,11 +202,11 @@ export positional fn claims_with(j: &Jobs.Job, claims: [u8], has_cae: bool) -> [
   if claims == "" { return j.room.joined(["{\"access_token\":{", cp1, "}}"]) }
   let d = stack(JsonTrees.Tree)
   if not d.read_from(claims, &j.room) { return "" }
-  let token = d.member(0, "access_token")
+  let token: u32? = d.member(0, "access_token")
   // Whoever says something about the client themselves has the last word.
-  if d.member(token, "xms_cc") != JsonTrees.nowhere { return claims }
-  let is_new = token == JsonTrees.nowhere
-  let into = if is_new then 0 else token
+  if d.member(token, "xms_cc") != none { return claims }
+  let is_new = token == none
+  let into = token else 0
   let cut = u64(d.node(into).at) + 1
   if cut > length(claims) { return "" }
   return j.room.joined([

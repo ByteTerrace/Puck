@@ -450,7 +450,9 @@ export positional fn is_truth(p: &Pool, n: u32, holds: bool) -> bool {
 /// What stands for [n] here.
 export positional fn stand(p: &Pool, n: u32) -> u32 {
   var at = n
-  while true bound 64 {
+  // One stands for the next through every loop that hands it on unchanged, and loops stand in each other as deep as the
+  // program has it. Each goes to a number from in front of its loop, to a constant or to a younger side of a branch.
+  while true bound greatest(u32) {
     let one = p.node(at)
     let to = if one.alias != nowhere then one.alias else one.stands
     if to == nowhere {
@@ -481,7 +483,10 @@ positional fn moved(p: &Pool, n: u32) -> u32 {
 /// [n] without the claims around it: the same number, wherever it is read.
 export positional fn bare(p: &Pool, n: u32) -> u32 {
   var at = n
-  while p.node(at).op == .prove bound 64 { at = p.kid(at, 0) }
+  // As many claims can lie around a number as the program makes of it: one for each other length that an index was
+  // held against, among others. Each is made after what it claims of, so each step goes to an older node, and the walk
+  // ends within the nodes that the pool holds.
+  while p.node(at).op == .prove bound greatest(u32) { at = p.kid(at, 0) }
   return at
 }
 

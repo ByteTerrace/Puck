@@ -824,3 +824,29 @@ property(number: u64) {
   let coded = run_for(number, true) else { return true }
   run_of(coded, true) == number
 }
+
+// How far each word that holds a distance reaches: the last distance that it holds, and the first that it does not.
+// `b` holds 26 bits of instructions, 128 MiB to each side.
+example {
+  let b = begin(row_of("b Ji"))
+  aimed(b, (1 << 27) - 4, 0) != none and aimed(b, 1 << 27, 0) == none
+  aimed(b, -(1 << 27), 0) != none and aimed(b, -(1 << 27) - 4, 0) == none
+  aimed(b, 2, 0) == none
+}
+
+// `adrp` holds 21 bits of pages, 4 GiB to each side, counted from the page that it lies in; `add` the bytes below the
+// page of the place, and `ldr` of 8 bytes those in steps of 8.
+example {
+  let adrp = begin(row_of("adrp Xd,Ai*"))
+  aimed(adrp, (1 << 32) - 1, 0) != none and aimed(adrp, 1 << 32, 0) == none
+  aimed(adrp, -(1 << 32), 0) != none and aimed(adrp, -(1 << 32) - 1, 0) == none
+  aimed(adrp, (1 << 32) - 4, 4) == none
+  let ldr = begin(row_of("ldr Xd,[n+U*8]"))
+  aimed(ldr, 4088, 0) != none and aimed(ldr, 4092, 0) == none
+}
+
+// What is no instruction is the distance itself, of 4 bytes with a sign.
+example {
+  aimed(0, (1 << 31) - 1, 0) != none and aimed(0, 1 << 31, 0) == none
+  aimed(0, -(1 << 31), 0) != none and aimed(0, -(1 << 31) - 1, 0) == none
+}

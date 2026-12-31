@@ -81,8 +81,9 @@ cell channel_server
 /// at the start, nothing is fetched.
 export fn set_server(at: ptr) { store(ptr, address(channel_server), at) }
 
-/// Returns the address of the channel's server, or an empty text.
-export fn server() -> [u8] { return Bytes.borrow_c_string(p = load(ptr, address(channel_server))) }
+/// Returns the address of the channel's server, or an empty text where [set_server] had none, or one of more than
+/// 65,536 bytes, which is no address.
+export fn server() -> [u8] { return Bytes.borrow_c_string(p = load(ptr, address(channel_server))) else "" }
 
 // Budget of silence for one request (10 s). Each received byte credits back time at 4 KiB/s up to it, so stalled servers
 // abort quickly while steady downloads continue.

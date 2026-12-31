@@ -367,7 +367,7 @@ export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
     store(i32, c_errno(), 0)
     let found = c_readdir(folder = ptr(folder))
     if found == null { return Services.Found(code = u32(load(i32, c_errno()) & int_max)) }
-    let name = Bytes.borrow_c_string(p = found + dirent_name)
+    let name = Bytes.borrow_c_string(p = found + dirent_name) else { return Services.Found(code = too_long) }
     if name == "." or name == ".." { continue }
     Views.copy(to = to, from = name) else { return Services.Found(code = too_long) }
     let kind: Services.Kind = match load(u8, found + dirent_type) {

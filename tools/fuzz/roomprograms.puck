@@ -238,7 +238,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
     p.room.push_number(&to, count)
     p.room.push_all(&to, ", from = ")
     p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ")\n")
+    p.room.push_all(&to, ").block\n")
   } else if how == 7 {
     made.sure = 0
     p.room.push_all(&to, " = cut(block = v")

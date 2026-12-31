@@ -43,7 +43,7 @@ export struct Command {
   log_path: [u8] = ""
   edits_path: [u8] = ""          // The file with the edits that it makes, or nothing.
   process: u32 = 0
-  is_cut: bool = false           // Whether [end] ended it.
+  cut: u32 = 0                   // 1 once [end] was asked to end it. [live] reads it on its own thread.
   began: u64 = 0
 }
 
@@ -171,12 +171,11 @@ positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
 
 fn live(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Command], given, 1)[0]
-  let code: u32? = Os.run_program_told(
-    path = address(c.program),
-    arguments = c.words,
-    to = c.log,
-    started = address(c.process),
-  )
+  var code: u32? = none
+  // One that was cut off before this never starts. After this [end] waits for its number.
+  if atomic_add(u32, address(c.cut), 0) == 0 {
+    code = Os.run_program_told(path = address(c.program), arguments = c.words, to = c.log, started = address(c.process))
+  }
   // Once it is over somebody else can have its place.
   let box = c.box
   c.code = code
@@ -194,12 +193,21 @@ export positional fn find(t: &Table, id: [u8; Consoles.id_bytes]) -> u32 in 0..m
   return first(for k in 0..most_commands where t.all[k].is_there and t.all[k].id == id { k })
 }
 
-/// Ends [c] at once. Returns nothing, or why it goes on.
+/// Ends [c] at once, also one that the system is only starting: for that it waits until there is a process to end.
+/// Returns nothing, or why it goes on.
 export positional fn end(c: &Command) -> [u8] {
   if is_over(&c) { return "" }
   if c.stays { return "this command is not cut off, as it may be writing files, all or none: it ends by itself" }
-  c.is_cut = true
-  Os.end_process(process = atomic_add(u32, address(c.process), 0))
+  atomic_exchange(u32, address(c.cut), 1)
+  // [live] saw that and starts nothing, or the start is under way. Either its number or its end comes.
+  while not is_over(&c) unbounded {
+    let process = atomic_add(u32, address(c.process), 0)
+    if process != 0 {
+      Os.end_process(process = process)
+      break
+    }
+    Os.sleep_ms(milliseconds = 1)
+  }
   return ""
 }
 
@@ -262,6 +270,7 @@ struct Lack { status: Consoles.Status why: [u8] }
 // Why a command that is over has nothing to tell, or `none` if it has. On Linux one that was cut off ends by a signal,
 // and has the same [code] as any other that did.
 positional fn lacking(is_cut: bool, code: u32?) -> Lack? {
+  if is_cut and code == none { return Lack(status = .refused, why = "it was cut off before it started") }
   if is_cut { return Lack(status = .unknown, why = "it was cut off, and what it had done by then stays") }
   if code == none { return Lack(status = .refused, why = "the system did not start `puckc`") }
   return none
@@ -271,6 +280,7 @@ example {
   let by_signal: u32? = greatest(u32)
   (lacking(true, by_signal) else Lack(status = .pending, why = "")).status == .unknown
   (lacking(true, 1) else Lack(status = .pending, why = "")).status == .unknown
+  (lacking(true, none) else Lack(status = .pending, why = "")).status == .refused
   (lacking(false, none) else Lack(status = .pending, why = "")).status == .refused
   // One that the system ended, as for its memory, was started.
   lacking(false, by_signal) == none and lacking(false, 0) == none
@@ -285,7 +295,7 @@ export positional fn told(c: &Command, m: &Shell.Shell) -> Told {
     came.next = "call `wait` with this operation; do not ask for it again"
     return Told(value = json(&m, came), is_error = false)
   }
-  if let lack = lacking(c.is_cut, c.code) {
+  if let lack = lacking(c.cut != 0, c.code) {
     came.status = lack.status
     came.why = lack.why
     return Told(value = json(&m, came), is_error = true)

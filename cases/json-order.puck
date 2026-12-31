@@ -1,0 +1,86 @@
+/// The canonical form of objects with more names than the frame that writes them has places for: the same text with a
+/// supply, which gives a place for each, and without one, where they are sorted in batches.
+module JsonOrder
+import Arenas
+import Json
+import JsonRooms
+import Lists
+import Supplies
+import Texts
+
+struct Inner { of: [Json.Entry(u32)] }
+
+struct Outer { of: [Json.Entry(Inner)] }
+
+struct Tried { arena: Arenas.Arena more: Supplies.Supply }
+
+// The name `k` with the number, so that the order of the names is not that of the numbers.
+positional fn name(more: &Supplies.Supply, number: u32) -> [u8] {
+  return more.joined(["k", Texts.decimal(number, stack([u8; Texts.longest_number]))])
+}
+
+// [count] entries, of which the one [at] holds [within] entries itself. With [twice] the last two have one name.
+positional fn drawn(more: &Supplies.Supply, count: u32, at: u32, within: u32, twice: bool) -> Outer {
+  let inner: &[Json.Entry(u32)] = more.zeros(within)
+  for i in 0..length(inner) { inner[i] = Json.Entry(name = name(&more, u32(i)), value = u32(i)) }
+  if twice and length(inner) > 1 { inner[length(inner) - 1].name = inner[0].name }
+  let outer: &[Json.Entry(Inner)] = more.zeros(count)
+  for i in 0..length(outer) {
+    outer[i] = Json.Entry(name = name(&more, u32(i)), value = Inner(of = if i == at then inner else []))
+  }
+  return Outer(of = outer)
+}
+
+// Whether each object of [v] has its names in the canonical order.
+positional fn is_ordered(v: Json.Value) -> bool {
+  let all = stack(v.items())
+  var last: [u8] = ""
+  var has_last = false
+  while all.next() bound greatest(u32) {
+    if has_last and not Json.is_name_before(last, all.name) { return false }
+    last = all.name
+    has_last = true
+  }
+  return true
+}
+
+// Whether both ways write [count] names, one of which holds [within], as one text that is in order.
+positional fn is_same_both_ways(t: &Tried, count: u32, within: u32) -> bool {
+  let value = drawn(&t.more, count, count / 2, within, false)
+  let w = stack(Json.Writer(to = t.more.zeros(1 << 18), is_canonical = false))
+  if not w.write_canonical(value) { return false }
+  let plain = w.written() else { return false }
+  let roomed = JsonRooms.canonical_of(value = value, more = &t.more) else { return false }
+  let all = Json.look(plain).member("of")
+  let name = Texts.decimal(count / 2, stack([u8; Texts.longest_number]))
+  let inner = all.member(t.more.joined(["k", name])).member("of")
+  return plain == roomed and is_ordered(all) and is_ordered(inner)
+}
+
+positional fn open(t: &Tried, room: &[u8]) {
+  t.arena.over(&room)
+  t.more.open(&t.arena.source)
+}
+
+// Few enough for the frame, both sorted in it and one in batches.
+example {
+  let t = stack(Tried)
+  open(&t, stack([u8; 1 << 21]))
+  is_same_both_ways(&t, 3000, 5) and not t.more.short
+}
+
+// More than two places a name in the frame at both depths, so that each takes its own places of the writer.
+example {
+  let t = stack(Tried)
+  open(&t, stack([u8; 1 << 21]))
+  is_same_both_ways(&t, 4200, 4200) and not t.more.short
+}
+
+// A name that is there twice is told, however many there are.
+example {
+  let t = stack(Tried)
+  open(&t, stack([u8; 1 << 21]))
+  let value = drawn(&t.more, 3, 1, 4200, true)
+  JsonRooms.canonical_of(value = value, more = &t.more) == none
+  JsonRooms.text_of(value = value, indent = 0, more = &t.more) == none and not t.more.short
+}

@@ -107,7 +107,9 @@ fn open_file(path: ptr, how: u32) -> u64 {
     goes_on { .goes_on }
   }
   let f = stack(FileSystem.File)
-  return if FileSystem.open(&f, Bytes.borrow_c_string(p = path), use, stack(SystemErrors.Failure)) then f.number else 0
+  // A path that is not whole would open another file.
+  let own_path = Bytes.borrow_c_string(p = path) else { return 0 }
+  return if FileSystem.open(&f, own_path, use, stack(SystemErrors.Failure)) then f.number else 0
 }
 
 fn size_of(file: u64) -> i64 {
@@ -130,13 +132,14 @@ fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
 fn close_file(number: u64) { let _ = FileSystem.close(&stack(file_of(number)), stack(SystemErrors.Failure)) }
 
 fn remove_file(path: ptr) -> u32 {
-  return if FileSystem.remove(Bytes.borrow_c_string(p = path), stack(SystemErrors.Failure)) then 1 else 0
+  let own = Bytes.borrow_c_string(p = path) else { return 0 }
+  return if FileSystem.remove(own, stack(SystemErrors.Failure)) then 1 else 0
 }
 
 // The bytes have to be on the disk before a name leads to them.
 fn move_file(from: ptr, to: ptr) -> u32 {
-  let draft = Bytes.borrow_c_string(p = from)
-  let place = Bytes.borrow_c_string(p = to)
+  let draft = Bytes.borrow_c_string(p = from) else { return 0 }
+  let place = Bytes.borrow_c_string(p = to) else { return 0 }
   return if FileSystem.move(draft, place, .stored, .anything, stack(SystemErrors.Failure)) then 1 else 0
 }
 
@@ -144,7 +147,7 @@ fn move_file(from: ptr, to: ptr) -> u32 {
 // nobody waits for the disk.
 fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
   let how = FileSystem.How(rights = .private)
-  let own = Bytes.borrow_c_string(p = path)
+  let own = Bytes.borrow_c_string(p = path) else { return 0 }
   return if FileSystem.write(own, text(bytes, count), .visible, how, stack(SystemErrors.Failure)) then 1 else 0
 }
 

@@ -64,7 +64,10 @@ fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
 
 // Fetches and verifies the channel head if it differs from the active manifest and any pending or rolled-back trial.
 fn next_release(r: &Installs.Record, head: &Texts.Cursor, m: &Release.Manifest, name: &[u8; 32]) -> bool {
-  let channel = Bytes.borrow_c_string(p = address(r.channel))
+  let channel = Bytes.borrow_c_string(p = address(r.channel)) else {
+    Terminal.say(text = "the channel's name in the install record has no end; running the installed release\n")
+    return false
+  }
   let code = get_head(channel = channel, known = r.manifest, head = &head)
   if code == .not_modified { return false }
   if code != .got {

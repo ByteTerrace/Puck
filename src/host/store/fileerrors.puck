@@ -31,7 +31,7 @@ export fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {
   let w = stack(Texts.Writer(to = view_from_pointer(&[u8], s.text, text_bytes - 1)))
   w.write(what)
   w.write(" ")
-  w.write(Bytes.borrow_c_string(p = path))
+  w.write(Bytes.borrow_c_string(p = path) else "(no path that can be said)")
   w.write(why)
   w.write(more)
   return false

@@ -1,0 +1,50 @@
+/// A loop over structs of eight fields that all take the same sum, behind a choice, a product and the greater of two,
+/// and then lie beside the place of the turn, is compiled.
+// puckc check --passes
+module EightFieldsBehindAChoice
+struct Element {
+  f0: u32
+  f1: u32
+  f2: u32
+  f3: u32
+  f4: u32
+  f5: u32
+  f6: u32
+  f7: u32
+}
+discrete fn f(to: &[Element], kept: &[Element], k: u32) {
+  for i in 0..min(length(to), length(kept)) {
+    to[i].f0 = wrap(wrap((if kept[i].f0 < to[i].f0 then to[i].f0 else k) * wrap(kept[i].f0 + to[i].f0))
+        + max((to[i].f0 ^ kept[i].f0), to[i].f0))
+    to[i].f1 = wrap(wrap((if kept[i].f1 < to[i].f1 then to[i].f1 else k) * wrap(kept[i].f1 + to[i].f1))
+        + max((to[i].f1 ^ kept[i].f1), to[i].f1))
+    to[i].f2 = wrap(wrap((if kept[i].f2 < to[i].f2 then to[i].f2 else k) * wrap(kept[i].f2 + to[i].f2))
+        + max((to[i].f2 ^ kept[i].f2), to[i].f2))
+    to[i].f3 = wrap(wrap((if kept[i].f3 < to[i].f3 then to[i].f3 else k) * wrap(kept[i].f3 + to[i].f3))
+        + max((to[i].f3 ^ kept[i].f3), to[i].f3))
+    to[i].f4 = wrap(wrap((if kept[i].f4 < to[i].f4 then to[i].f4 else k) * wrap(kept[i].f4 + to[i].f4))
+        + max((to[i].f4 ^ kept[i].f4), to[i].f4))
+    to[i].f5 = wrap(wrap((if kept[i].f5 < to[i].f5 then to[i].f5 else k) * wrap(kept[i].f5 + to[i].f5))
+        + max((to[i].f5 ^ kept[i].f5), to[i].f5))
+    to[i].f6 = wrap(wrap((if kept[i].f6 < to[i].f6 then to[i].f6 else k) * wrap(kept[i].f6 + to[i].f6))
+        + max((to[i].f6 ^ kept[i].f6), to[i].f6))
+    to[i].f7 = wrap(wrap((if kept[i].f7 < to[i].f7 then to[i].f7 else k) * wrap(kept[i].f7 + to[i].f7))
+        + max((to[i].f7 ^ kept[i].f7), to[i].f7))
+    kept[i] = Element(
+      f0 = wrap(u32(i)),
+      f1 = wrap(u32(i)),
+      f2 = wrap(u32(i)),
+      f3 = wrap(u32(i)),
+      f4 = wrap(u32(i)),
+      f5 = wrap(u32(i)),
+      f6 = wrap(u32(i)),
+      f7 = wrap(u32(i)),
+    )
+  }
+}
+example {
+  let one = stack([Element; 40])
+  let two = stack([Element; 40])
+  f(to = &one, kept = &two, k = 3)
+  two[3].f0 == 3 and one[3].f7 == 0
+}
