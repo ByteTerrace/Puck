@@ -26,11 +26,11 @@ import SoundRings
 import SoundWays
 import Stands
 import Surroundings
-import Talks
+import VoiceTalks
 import Vaults
 import WholeFiles
 
-const block: u32 = Talks.block
+const block: u32 = VoiceTalks.block
 const frames_most: u32 = 128
 const played_most: u32 = 4096              // A power of two.
 const file_room: u32 = 16 << 20
@@ -57,7 +57,7 @@ export struct Engine {
   save_lock: Lock                    /// For what is written to the disk.
   circle: Circles.Circle
   caller: Callers.Caller
-  talk: Talks.Talk
+  talk: VoiceTalks.Talk
   ways: SoundWays.Ways
   stand: Stands.Stand
   mix: Mixes.Mix
@@ -90,7 +90,7 @@ export struct Engine {
   sound_last: u64 = 0
   net_last: u64 = 0
   is_awake: bool = true              /// Whether somebody looks at the program.
-  hearing: [Talks.Hearing; Circles.people_most]        /// How each device is heard, by its place.
+  hearing: [VoiceTalks.Hearing; Circles.people_most]        /// How each device is heard, by its place.
   loud: [float32; Circles.people_most]                 /// And how loud the one here wants it.
   near: Neighbors.Neighbors            /// The world that places the voices, if one does.
   recorder: Recorders.Recorder
@@ -436,7 +436,7 @@ export positional fn open(e: &Engine, folder: [u8]) -> bool {
   e.is_awake = true
   for i in 0..Circles.people_most {
     e.loud[i] = 1.0
-    e.hearing[i] = Talks.Hearing()
+    e.hearing[i] = VoiceTalks.Hearing()
   }
   if not Vaults.open(&e.vault, folder) or not Vaults.hold(&e.vault) { return false }
   if read_kept(&e) == .refused {
@@ -445,7 +445,7 @@ export positional fn open(e: &Engine, folder: [u8]) -> bool {
     return false
   }
   let chance = stack([u8; 4])
-  let is_ready = Parcels.begin(&e.parcels) and Surroundings.random(&chance) and Talks.begin(&e.talk, load(u32, chance))
+  let is_ready = Parcels.begin(&e.parcels) and Surroundings.random(&chance) and VoiceTalks.begin(&e.talk, load(u32, chance))
   e.shares.pixels = Parcels.watched_pixels(e.parcels)
   e.is_open = is_ready
   if not is_ready {
@@ -586,7 +586,7 @@ positional fn use_keys(e: &Engine) {
   }
   if not SFrames.base_of(c.groups[g].group, &base) { return }
   take(&e.sound_lock)
-  let _ = Talks.use_keys(&e.talk, base, c.groups[g].group.number, c.groups[g].group.own)
+  let _ = VoiceTalks.use_keys(&e.talk, base, c.groups[g].group.number, c.groups[g].group.own)
   let_go(&e.sound_lock)
   e.keys_seen = u32(g) + 1
 }
@@ -606,7 +606,7 @@ fn run_sound(given: ptr) -> u32 {
 export positional fn talk(e: &Engine, g: u32 in 0..Circles.groups_most, room: u16) {
   Circles.talk(&e.circle, g, room)
   take(&e.sound_lock)
-  Talks.leave(&e.talk)
+  VoiceTalks.leave(&e.talk)
   let_go(&e.sound_lock)
   use_keys(&e)
   push(&e)
@@ -678,8 +678,8 @@ positional fn try_turn(e: &Engine) {
   for _ in 0..8 {
     let heard = stack([float32; block])
     if not SoundWays.take(&e.ways, &heard) { break }
-    let frame = stack([u8; Talks.frame_bytes])
-    let _ = Talks.speak(&e.talk, heard, silence, &frame)
+    let frame = stack([u8; VoiceTalks.frame_bytes])
+    let _ = VoiceTalks.speak(&e.talk, heard, silence, &frame)
     let at = e.try_at
     if e.try_step == 1 and at < try_blocks {
       for i in 0..block { all[at * block + i] = e.talk.cleaned[i] }
@@ -741,10 +741,10 @@ positional fn share_step(e: &Engine) {
   take(&e.sound_lock)
   let now = Surroundings.timer().nanoseconds
   let came = Shares.gather(&s, &e.talk, now)
-  let ask = stack(Talks.Ask)
+  let ask = stack(VoiceTalks.Ask)
   let misses = Shares.missing(&s, now, &ask)
-  let frame = stack([u8; Talks.frame_bytes_most])
-  let long = if misses then Talks.ask_again(&e.talk, ask, &frame) else 0
+  let frame = stack([u8; VoiceTalks.frame_bytes_most])
+  let long = if misses then VoiceTalks.ask_again(&e.talk, ask, &frame) else 0
   let has_ask = e.talk.asks_taken != e.talk.asks_put
   if has_ask {
     ask = e.talk.asks[e.talk.asks_taken % 16]
@@ -761,9 +761,9 @@ positional fn share_step(e: &Engine) {
 }
 
 positional fn send_piece(e: &Engine) {
-  let frame = stack([u8; Talks.frame_bytes_most])
+  let frame = stack([u8; VoiceTalks.frame_bytes_most])
   take(&e.sound_lock)
-  let long = Talks.show(&e.talk, e.shares.piece, &frame)
+  let long = VoiceTalks.show(&e.talk, e.shares.piece, &frame)
   let_go(&e.sound_lock)
   send_frame(&e, frame[0..long] else "")
 }
@@ -811,7 +811,7 @@ export positional fn sound_step(e: &Engine) {
       let left = stack([float32; block])
       let right = stack([float32; block])
       take(&e.sound_lock)
-      Talks.hear(&e.talk, &left, &right)
+      VoiceTalks.hear(&e.talk, &left, &right)
       let_go(&e.sound_lock)
       e.heard_left = left
       e.heard_right = right
@@ -827,13 +827,13 @@ export positional fn sound_step(e: &Engine) {
       for i in 0..block { played[i] = e.played[wrap(e.played_taken + i) % played_most] }
       e.played_taken = wrap(e.played_taken + block)
     }
-    let frame = stack([u8; Talks.frame_bytes])
+    let frame = stack([u8; VoiceTalks.frame_bytes])
     take(&e.sound_lock)
-    let count = Talks.speak(&e.talk, heard, played, &frame)
-    e.talk.marks = (if Recorders.is_on(e.recorder) then Talks.records else 0)
-        | (if e.talk.wishes.is_mute then Talks.muted else 0)
-        | (if e.talk.wishes.is_deaf then Talks.deaf else 0)
-        | (if e.shares.shows != .none then Talks.shows else 0)
+    let count = VoiceTalks.speak(&e.talk, heard, played, &frame)
+    e.talk.marks = (if Recorders.is_on(e.recorder) then VoiceTalks.records else 0)
+        | (if e.talk.wishes.is_mute then VoiceTalks.muted else 0)
+        | (if e.talk.wishes.is_deaf then VoiceTalks.deaf else 0)
+        | (if e.shares.shows != .none then VoiceTalks.shows else 0)
     let own = stack([float32; block])
     own = e.talk.clean
     let_go(&e.sound_lock)
@@ -852,10 +852,10 @@ positional fn take_in(e: &Engine) {
     return
   } {
     let one = &e.came[e.came_taken % frames_most]
-    Talks.take(&e.talk, one.bytes[0..one.count])
+    VoiceTalks.take(&e.talk, one.bytes[0..one.count])
     let _ = atomic_exchange(u32, address(e.came_taken), wrap(e.came_taken + 1))
   }
-  for i in 0..Talks.voices_most {
+  for i in 0..VoiceTalks.voices_most {
     let v = &e.talk.voices[i]
     if not v.is_there { continue }
     v.hearing = if e.near.is_near then e.near.hearing[v.who] else e.hearing[v.who]

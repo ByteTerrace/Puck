@@ -9,7 +9,7 @@
 /// All of it has a thread of its own. The module is raw because pixels lie at addresses.
 raw module Shares
 import Pictures
-import Talks
+import VoiceTalks
 
 export const wide_most: u32 = 1280
 export const high_most: u32 = 720
@@ -65,7 +65,7 @@ export struct Shares {
   has_begun: bool = false
   needs_key: bool = false
   asked_at: u64 = 0
-  piece: Talks.Piece
+  piece: VoiceTalks.Piece
   pixels: ptr = null                   /// The picture that is watched, [wide_most] pixels in each row.
   wide: u32 in 0..=wide_most = 0
   high: u32 in 0..=high_most = 0
@@ -80,16 +80,16 @@ export positional fn is_busy(s: Shares) -> bool {
 }
 
 /// How many watch what is shown here. The caller holds the lock of the talk.
-export positional fn watchers(t: &Talks.Talk) -> u32 {
-  return count(for i in 0..Talks.voices_most where t.voices[i].is_there
+export positional fn watchers(t: &VoiceTalks.Talk) -> u32 {
+  return count(for i in 0..VoiceTalks.voices_most where t.voices[i].is_there
       and u32(t.voices[i].watches & 255) == t.own + 1
       and t.clock < sat(t.voices[i].marked + patience))
 }
 
 // Whether somebody who watches needs a whole picture. The caller holds the lock of the talk.
-export positional fn is_asked(s: &Shares, t: &Talks.Talk) -> bool {
+export positional fn is_asked(s: &Shares, t: &VoiceTalks.Talk) -> bool {
   var is_so = false
-  for i in 0..Talks.voices_most {
+  for i in 0..VoiceTalks.voices_most {
     let v = &t.voices[i]
     if not v.is_there or u32(v.watches & 255) != t.own + 1 { continue }
     let now = u8(v.watches >> 8)
@@ -146,16 +146,16 @@ export positional fn keep(s: &Shares, count: u32 in 0..=packed_most, size: [u32;
 /// Fills in the [nth] piece of the picture [number]. Returns whether there is one.
 export positional fn cut(s: &Shares, number: u32, nth: u32) -> bool {
   let one = &s.sent[number % kept]
-  let from = u64(nth) * Talks.piece_most
+  let from = u64(nth) * VoiceTalks.piece_most
   if one.number != number or from >= one.count { return false }
   let p = &s.piece
   p.number = number
   p.is_key = one.is_key
   p.nth = u16(min(nth, 65535))
-  p.count = u16((one.count + Talks.piece_most - 1) / Talks.piece_most)
+  p.count = u16((one.count + VoiceTalks.piece_most - 1) / VoiceTalks.piece_most)
   p.wide = u16(min(one.size[0], 65535))
   p.high = u16(min(one.size[1], 65535))
-  let long = min(sat(one.count - from), Talks.piece_most)
+  let long = min(sat(one.count - from), VoiceTalks.piece_most)
   for i in 0..long { p.bytes[i] = one.bytes[from + i] else 0 }
   p.size = u32(long)
   return true
@@ -175,7 +175,7 @@ positional fn clear(c: &Coming, number: u32) {
 
 /// Goes over to who is to be watched, and takes the pieces that came. The caller holds the lock of the talk. Returns
 /// whether the next picture is whole, which then lies at `ready`.
-export positional fn gather(s: &Shares, t: &Talks.Talk, now: u64) -> bool {
+export positional fn gather(s: &Shares, t: &VoiceTalks.Talk, now: u64) -> bool {
   if s.watched != s.watched_now {
     s.watched_now = s.watched
     s.has_begun = false
@@ -197,7 +197,7 @@ export positional fn gather(s: &Shares, t: &Talks.Talk, now: u64) -> bool {
   return find_next(&s, now)
 }
 
-positional fn take(s: &Shares, p: &Talks.Piece, now: u64) {
+positional fn take(s: &Shares, p: &VoiceTalks.Piece, now: u64) {
   let count = p.count
   let nth = p.nth
   if count == 0 or count > pieces_most or nth >= count or nth >= pieces_most { return }
@@ -226,7 +226,7 @@ positional fn take(s: &Shares, p: &Talks.Piece, now: u64) {
   one.since = now
   if one.has[nth] { return }
   one.has[nth] = true
-  let from = u32(nth) * Talks.piece_most
+  let from = u32(nth) * VoiceTalks.piece_most
   for i in 0..p.size { one.bytes[from + i] = p.bytes[i] else { break } }
   one.size = u32(min(max(one.size, from + p.size), packed_most))
   one.has_count = min(one.has_count + 1, pieces_most)
@@ -273,7 +273,7 @@ positional fn find_next(s: &Shares, now: u64) -> bool {
 }
 
 /// Says in [to] what of the pictures that are waited for did not arrive, if it is time to ask for that.
-export positional fn missing(s: &Shares, now: u64, to: &Talks.Ask) -> bool {
+export positional fn missing(s: &Shares, now: u64, to: &VoiceTalks.Ask) -> bool {
   if not s.has_begun or s.watched_now == 0 { return false }
   for i in 0..kept {
     let number = wrap(s.next + i)
@@ -290,7 +290,7 @@ export positional fn missing(s: &Shares, now: u64, to: &Talks.Ask) -> bool {
     to.count = 0
     for k in 0..one.count {
       let n = to.count
-      if one.has[k] or n >= Talks.asks_most { continue }
+      if one.has[k] or n >= VoiceTalks.asks_most { continue }
       to.all[n] = u16(k)
       to.count = n + 1
     }

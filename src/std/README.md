@@ -33,7 +33,7 @@ agreement and signatures with P-256. On top of that stand [HKDF](crypto/hkdf.puc
 [SoundRings](sounds/soundrings.puck) brings the samples of a world from its clock and rate to those of a sound card.
 
 [Voice](voice/) has what a room of friends is made of ([contract](../../spec/voice.md)): [Opus](voice/opus/opusdecoder.puck),
-the [sound of a room](voice/sounds/talks.puck) with echo and noise taken out, a [circle](voice/circles/circles.puck) and its
+the [sound of a room](voice/sounds/voicetalks.puck) with echo and noise taken out, a [circle](voice/circles/circles.puck) and its
 [host](voice/circles/relays.puck), and [Nearby](voice/nearby.puck) for a world in which friends hear each other by where
 they stand. [Faces](faces/) is for a program that paints itself ([contract](../../spec/presenter.md)).
 

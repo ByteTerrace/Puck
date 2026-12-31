@@ -7,7 +7,7 @@
 /// How long a voice waits goes by what the network did in the last seconds: 95 of 100 frames are to be there in time.
 /// At the start of what somebody says that is set at once. While somebody speaks it is reached by playing up to one
 /// part in 50 faster or slower, which also makes up for clocks that do not run alike.
-module Talks
+module VoiceTalks
 import Cleaners
 import Echoes
 import MlsWires

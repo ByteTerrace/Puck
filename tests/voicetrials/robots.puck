@@ -43,7 +43,7 @@ import Os
 import Pages
 import Shares
 import SoundWays
-import Talks
+import VoiceTalks
 import Texts
 
 const words_most: u32 = 32
@@ -101,9 +101,9 @@ positional fn watch(own: &Room) {
   let e = &own.engine
   if e.shares.watched != 0 { return }
   Engines.take(&e.sound_lock)
-  for i in 0..Talks.voices_most {
+  for i in 0..VoiceTalks.voices_most {
     let v = &e.talk.voices[i]
-    if v.is_there and v.marks & Talks.shows != 0 { e.shares.watched = v.who + 1 }
+    if v.is_there and v.marks & VoiceTalks.shows != 0 { e.shares.watched = v.who + 1 }
   }
   Engines.let_go(&e.sound_lock)
 }

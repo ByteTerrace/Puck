@@ -338,7 +338,7 @@ fn wait_links(list: ptr, count: u32, until: u64) {
   let all = stack([Doors.Watched; 16])
   let some = min(count, 16)
   for i in 0..some { all[i] = Doors.Watched(socket = Link(ptr(load(u64, list + 8 * i))).socket) }
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   // The time in whole milliseconds, and no wait that ends at once again and again.
   let left = if until <= now then 0 else min((until - now + 999999) / 1000000, 60000)
   Doors.wait(&all[0..some], u32(left))

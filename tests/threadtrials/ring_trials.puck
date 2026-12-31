@@ -1,12 +1,13 @@
 /// The two rings of the node with a thread on each side: the events of the devices ([Devices]) and the samples of a
-/// world ([Stages]). The one that writes gives numbers that go up, so the one that reads finds an old one behind a new
-/// count, or one that was written over while it was read. A count that comes too early shows at once among the events,
-/// and among the samples in some runs only, as these are written faster than another thread hears of them. The module
-/// is `raw` because the rings lie in memory that threads share.
+/// world ([SoundRings]). The one that writes gives numbers that go up, so the one that reads finds an old one behind a
+/// new count, or one that was written over while it was read. A count that comes too early shows at once among the
+/// events, and among the samples in some runs only, as these are written faster than another thread hears of them. The
+/// module is `raw` because the rings lie in memory that threads share.
 raw module RingTrials
 import Crews
 import Devices
 import Os
+import SoundRings
 import Stages
 
 /// What the two threads did. The space keeps that of one in other cache lines than that of the other.
@@ -96,8 +97,11 @@ const taken_at_once: u32 = 64
 const ticks_each_second: u32 = 60
 // The samples of a tick are all one number, which goes up to this and begins at 1 again.
 const highest: u32 = 30000
-// More ticks than the ring holds.
-const turn: i32 = 200
+// What lies so near to either end is not judged: the filter swings around the jump from [highest] to 1.
+const turn: i32 = 6000
+// How far the filter can bring a sample below the one before it where the numbers go up. An old sample of the ring lies
+// 50 numbers below.
+const ripple: i32 = 16
 
 fn hear(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
@@ -110,18 +114,18 @@ fn hear(given: ptr) -> u32 {
 }
 
 fn give(t: &Trial, mine: &Counts) {
-  let tick = stack([u8; samples_each * Stages.sample_bytes])
+  let tick = stack([u8; samples_each * SoundRings.sample_bytes])
   var number: u32 in 1..=highest = 1
   var steps: u64 = 0
   while not Crews.is_over(crew = &t.crew) unbounded {
     wrap(steps += 1)
     if steps % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
     // Full at first, since the way begins only with some reserve, and then with nothing left that could be heard.
-    if (mine.written >> 20) & 1 == 1 and wrap(t.stage.written.value - t.stage.taken.read()) > 1 { continue }
+    if (mine.written >> 20) & 1 == 1 and wrap(t.stage.sound.written.value - t.stage.sound.taken.read()) > 1 { continue }
     for i in 0..samples_each * 2 { store(i16, tick[i * 2..][0..2], i16(number)) }
-    let before = t.stage.written.value
-    t.stage.give(samples = tick, rate = ticks_each_second)
-    if t.stage.written.value != before {
+    let before = t.stage.sound.written.value
+    t.stage.sound.give(samples = tick, rate = ticks_each_second)
+    if t.stage.sound.written.value != before {
       wrap(mine.written += samples_each)
       number = if number < highest then number + 1 else 1
     }
@@ -129,25 +133,33 @@ fn give(t: &Trial, mine: &Counts) {
 }
 
 fn listen(t: &Trial, mine: &Counts) {
-  let way = stack(Stages.Way)
-  let out = stack([i16x2; taken_at_once])
-  var last: i32 = 0
-  var turns = false
+  let way = stack(SoundRings.Way)
+  let filter = stack(SoundRings.Filter)
+  SoundRings.begin(&filter)
+  let out = stack([float32x2; taken_at_once])
+  var last: float32 = 0.0
+  let near = float32(turn)
+  let far = float32(i32(highest) - turn)
   while not Crews.is_over(crew = &t.crew) unbounded {
     // The device has much to play still, so the way does not begin anew.
-    let count = t.stage.take(way = &way, to = &out, hungry = length(out), ahead = 1 << 20)
+    let count = t.stage.sound.take(
+      way = &way,
+      filter = filter,
+      to = &out,
+      hungry = length(out),
+      ahead = 1 << 20,
+      between = 0,
+      spare = 360,
+    )
     if count == 0 or not way.begun { continue }
     wrap(mine.taken += count)
     wrap(mine.looks += 1)
     for i in 0..count {
-      let left = i32(out[i][0])
-      if left != i32(out[i][1]) { Crews.wrong(&t.crew, "the two sides of a sample are of two ticks") }
-      // It goes down only once behind the highest number, over what lies between two samples, until it is low again.
-      if last > i32(highest) - turn { turns = true }
-      if not turns and left < last and last <= i32(highest) - turn {
+      if out[i].x != out[i].y { Crews.wrong(&t.crew, "the two sides of a sample are of two ticks") }
+      let left = out[i].x * 32768.0
+      if last >= near and last <= far and left < last - float32(ripple) {
         Crews.wrong(&t.crew, "a thread finds a new count of samples, and old samples behind it")
       }
-      if left < turn { turns = false }
       last = left
     }
   }

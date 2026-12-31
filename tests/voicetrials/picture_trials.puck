@@ -11,16 +11,16 @@ import Native
 import Os
 import Pages
 import Shares
-import Talks
+import VoiceTalks
 import Texts
 
 const block: u32 = 480
 const late_most: u32 = 8
 
-struct Late { count: u32 in 0..=Talks.frame_bytes_most = 0 bytes: [u8; Talks.frame_bytes_most] }
+struct Late { count: u32 in 0..=VoiceTalks.frame_bytes_most = 0 bytes: [u8; VoiceTalks.frame_bytes_most] }
 struct Room {
-  shows: Talks.Talk
-  sees: Talks.Talk
+  shows: VoiceTalks.Talk
+  sees: VoiceTalks.Talk
   out: Shares.Shares
   in_: Shares.Shares
   late: [Late; late_most]
@@ -61,14 +61,14 @@ positional fn hand_over(own: &Room, bytes: [u8], loss: u32) {
     let l = &own.late[chance() % late_most]
     if l.count == 0 {
       for i in 0..length(bytes) { l.bytes[i] = bytes[i] else { return } }
-      l.count = u32(min(length(bytes), Talks.frame_bytes_most))
+      l.count = u32(min(length(bytes), VoiceTalks.frame_bytes_most))
       return
     }
   }
-  Talks.take(&own.sees, bytes)
+  VoiceTalks.take(&own.sees, bytes)
   let l = &own.late[chance() % late_most]
   if l.count != 0 and chance() % 4 == 0 {
-    Talks.take(&own.sees, l.bytes[0..l.count])
+    VoiceTalks.take(&own.sees, l.bytes[0..l.count])
     l.count = 0
   }
 }
@@ -87,21 +87,21 @@ positional fn look(own: &Room, now: u64, loss: u32, t: &Tally) {
     if not one.is_key and number != wrap(t.last + 1) { t.wrong = sat(t.wrong + 1) }
     t.last = number
   }
-  let frame = stack([u8; Talks.frame_bytes_most])
-  let ask = stack(Talks.Ask)
+  let frame = stack([u8; VoiceTalks.frame_bytes_most])
+  let ask = stack(VoiceTalks.Ask)
   for _ in 0..8 {
     if not Shares.missing(&own.in_, now, &ask) { break }
-    let long = Talks.ask_again(&own.sees, ask, &frame)
-    if chance() % 1000 >= loss { Talks.take(&own.shows, frame[0..long] else "") }
+    let long = VoiceTalks.ask_again(&own.sees, ask, &frame)
+    if chance() % 1000 >= loss { VoiceTalks.take(&own.shows, frame[0..long] else "") }
   }
   while own.shows.asks_taken != own.shows.asks_put bound 32 else { return } {
     ask = own.shows.asks[own.shows.asks_taken % 16]
     own.shows.asks_taken = wrap(own.shows.asks_taken + 1)
     let all = if ask.count == 0 then 256u32 else ask.count
     for i in 0..all {
-      let nth = if ask.count == 0 then i else u32(ask.all[i % Talks.asks_most])
+      let nth = if ask.count == 0 then i else u32(ask.all[i % VoiceTalks.asks_most])
       if not Shares.cut(&own.out, ask.number, nth) { continue }
-      let made = Talks.show(&own.shows, own.out.piece, &frame)
+      let made = VoiceTalks.show(&own.shows, own.out.piece, &frame)
       hand_over(&own, frame[0..made] else "", loss)
     }
   }
@@ -124,16 +124,16 @@ entry(start: ptr) -> u32 {
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
   let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let base = stack([u8; 16])
-  let is_ready = Talks.begin(&own.shows, 11)
-      and Talks.begin(&own.sees, 12)
-      and Talks.use_keys(&own.shows, base, 1, 0)
-      and Talks.use_keys(&own.sees, base, 1, 1)
+  let is_ready = VoiceTalks.begin(&own.shows, 11)
+      and VoiceTalks.begin(&own.sees, 12)
+      and VoiceTalks.use_keys(&own.shows, base, 1, 0)
+      and VoiceTalks.use_keys(&own.sees, base, 1, 1)
   if not is_ready { return 1 }
   own.in_.watched = 1
-  own.shows.marks = Talks.shows
+  own.shows.marks = VoiceTalks.shows
   let silence = stack([float32; block])
-  let frame = stack([u8; Talks.frame_bytes])
-  let big = stack([u8; Talks.frame_bytes_most])
+  let frame = stack([u8; VoiceTalks.frame_bytes])
+  let big = stack([u8; VoiceTalks.frame_bytes_most])
   var now: u64 = 1000000000
   let tally = stack(Tally)
   var keys: u64 = 0
@@ -143,10 +143,10 @@ entry(start: ptr) -> u32 {
     for _ in 0..6 {
       now = sat(now + 11000000)
       look(&own, now, loss, &tally)
-      let a = Talks.speak(&own.shows, silence, silence, &frame)
+      let a = VoiceTalks.speak(&own.shows, silence, silence, &frame)
       if a > 0 { hand_over(&own, frame[0..a] else "", loss) }
-      let b = Talks.speak(&own.sees, silence, silence, &frame)
-      if b > 0 and chance() % 1000 >= loss { Talks.take(&own.shows, frame[0..b] else "") }
+      let b = VoiceTalks.speak(&own.sees, silence, silence, &frame)
+      if b > 0 and chance() % 1000 >= loss { VoiceTalks.take(&own.shows, frame[0..b] else "") }
     }
     if Shares.is_asked(&own.out, &own.shows) { wants_key = true }
     if Shares.watchers(&own.shows) == 0 { continue }
@@ -160,11 +160,11 @@ entry(start: ptr) -> u32 {
     if own.out.sent[number % 8].is_key != is_key { tally.wrong = sat(tally.wrong + 1) }
     var nth: u32 = 0
     while Shares.cut(&own.out, number, nth) bound 1024 {
-      let long = Talks.show(&own.shows, own.out.piece, &big)
+      let long = VoiceTalks.show(&own.shows, own.out.piece, &big)
       hand_over(&own, big[0..long] else "", loss)
       nth = sat(nth + 1)
       // The thread of the pictures takes what has come every few milliseconds.
-      if nth % 64 == 0 or u64(nth) * Talks.piece_most >= count {
+      if nth % 64 == 0 or u64(nth) * VoiceTalks.piece_most >= count {
         look(&own, now, loss, &tally)
       }
     }

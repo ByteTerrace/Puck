@@ -10,7 +10,7 @@ import CircleWire
 import MlsWires
 import Spectra
 import Surroundings
-import Talks
+import VoiceTalks
 
 export const usual_port: u32 = 18778
 const letter_most: u32 = 120
@@ -28,7 +28,7 @@ export struct Neighbors {
   world_count: u32 in 0..=16 = 0
   heard: u64 = 0
   place: [i16; 4]
-  hearing: [Talks.Hearing; Circles.people_most]
+  hearing: [VoiceTalks.Hearing; Circles.people_most]
   next: u32 in 0..64 = 0
 }
 
@@ -58,7 +58,7 @@ positional fn is_own(from: [u8; 18]) -> bool {
 }
 
 /// Takes what worlds have said and answers it. The caller holds the locks of the circle and of the talk.
-export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &Talks.Talk, now: u64) {
+export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &VoiceTalks.Talk, now: u64) {
   if n.box == 0 { return }
   let room = stack([u8; 256])
   let from = stack([u8; 18])
@@ -70,13 +70,13 @@ export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &Talks.Talk, now
   }
   if n.is_near and now > sat(n.heard + patience) {
     n.is_near = false
-    for i in 0..Circles.people_most { n.hearing[i] = Talks.Hearing() }
+    for i in 0..Circles.people_most { n.hearing[i] = VoiceTalks.Hearing() }
   }
   t.has_position = n.is_near
   t.position = n.place
 }
 
-positional fn take(n: &Neighbors, c: &Circles.Circle, t: &Talks.Talk, bytes: [u8], from: [u8; 18], now: u64) {
+positional fn take(n: &Neighbors, c: &Circles.Circle, t: &VoiceTalks.Talk, bytes: [u8], from: [u8; 18], now: u64) {
   let r = stack(MlsWires.Reader(rest = bytes))
   if r.take8() != 'P' or r.take8() != 'V' or r.take8() != 1 or r.take8() != 1 { return }
   let long = min(r.take8(), 16)
@@ -96,14 +96,14 @@ positional fn take(n: &Neighbors, c: &Circles.Circle, t: &Talks.Talk, bytes: [u8
   n.heard = now
   n.is_near = true
   n.place = place
-  for i in 0..Circles.people_most { n.hearing[i] = Talks.Hearing() }
+  for i in 0..Circles.people_most { n.hearing[i] = VoiceTalks.Hearing() }
   for _ in 0..min(count, 22) {
     let who = r.take8()
     let loud = r.take8()
     let side = r.take8()
     let muffled = r.take8()
     if r.is_bad or who >= Circles.people_most { break }
-    n.hearing[who] = Talks.Hearing(
+    n.hearing[who] = VoiceTalks.Hearing(
       loud = min(float32(loud) * 0.0078125, 1.0),
       side = clamp((float32(side) - 128.0) * 0.00787402, -1.0, 1.0),
       muffled = clamp(float32(muffled) * 0.00392157, 0.0, 1.0),
@@ -112,7 +112,7 @@ positional fn take(n: &Neighbors, c: &Circles.Circle, t: &Talks.Talk, bytes: [u8
   answer(&n, c, &t, from)
 }
 
-positional fn answer(n: &Neighbors, c: Circles.Circle, t: &Talks.Talk, to: [u8; 18]) {
+positional fn answer(n: &Neighbors, c: Circles.Circle, t: &VoiceTalks.Talk, to: [u8; 18]) {
   if c.talk_room == CircleWire.nowhere { return }
   // Nine friends fit into a letter, and the next ones go with the next one.
   let room = stack([u8; letter_most])
@@ -133,15 +133,15 @@ positional fn answer(n: &Neighbors, c: Circles.Circle, t: &Talks.Talk, to: [u8; 
         and c.people[i].group == c.talk_group
         and i != t.own
     if not is_here { continue }
-    let level = Talks.level_of(&t, i)
-    let v = Talks.voice_at(&t, i)
-    let has_place = v < Talks.voices_most and (t.voices[v % Talks.voices_most].has_position)
+    let level = VoiceTalks.level_of(&t, i)
+    let v = VoiceTalks.voice_at(&t, i)
+    let has_place = v < VoiceTalks.voices_most and (t.voices[v % VoiceTalks.voices_most].has_position)
     w.put8(u8(i))
     w.put8((if level > 0.06 then 1u8 else 0) | (if has_place then 2 else 0))
     w.put8(u8(clamp(Spectra.nearest(level * 255.0), 0, 255)))
     w.put8(c.people[i].hue)
     for p in 0..4 {
-      let at: i32 = if has_place then t.voices[v % Talks.voices_most].position[p] else 0
+      let at: i32 = if has_place then t.voices[v % VoiceTalks.voices_most].position[p] else 0
       w.put16(u16(at & 0xFFFF))
     }
     count = min(count + 1, 9)

@@ -18,7 +18,7 @@ import Native
 import Os
 import Pages
 import Spectra
-import Talks
+import VoiceTalks
 import Texts
 
 const block: u32 = Echoes.block
@@ -33,7 +33,7 @@ struct Room {
   spoken: [i16; most]
   heard: [float32; most]
   out: [i16; most]
-  talks: [Talks.Talk; 2]
+  talks: [VoiceTalks.Talk; 2]
   way: [float32; room_long]
   taps: [u16 in 0..room_long; 1000]           // Where the way is not zero.
 }
@@ -180,7 +180,7 @@ positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 
   return 0
 }
 
-struct Way { is_there: bool = false at: u64 = 0 count: u32 = 0 bytes: [u8; Talks.frame_bytes] }
+struct Way { is_there: bool = false at: u64 = 0 count: u32 = 0 bytes: [u8; VoiceTalks.frame_bytes] }
 
 positional fn talk(
   own: &Room,
@@ -193,14 +193,14 @@ positional fn talk(
   let a = &own.talks[0]
   let b = &own.talks[1]
   let base = stack([u8; 16])
-  if not Talks.begin(&a, 1)
-      or not Talks.begin(&b, 2)
-      or not Talks.use_keys(&a, base, 1, 0)
-      or not Talks.use_keys(&b, base, 1, 1) {
+  if not VoiceTalks.begin(&a, 1)
+      or not VoiceTalks.begin(&b, 2)
+      or not VoiceTalks.use_keys(&a, base, 1, 0)
+      or not VoiceTalks.use_keys(&b, base, 1, 1) {
     return 1
   }
-  a.wishes = Talks.Wishes()
-  b.wishes = Talks.Wishes()
+  a.wishes = VoiceTalks.Wishes()
+  b.wishes = VoiceTalks.Wishes()
   a.wishes.cancels = false
   a.wishes.cleaning.levels = false
   a.wishes.cleaning.quiets = not is_raw
@@ -222,12 +222,12 @@ positional fn talk(
   var lost: u64 = 0
   var speaks: u64 = 0
   var hears: u64 = 0
-  let to = stack([u8; Talks.frame_bytes])
+  let to = stack([u8; VoiceTalks.frame_bytes])
   for n in 0..min(rounds, 1 << 24) {
     let at = (n * block) % count
     for i in 0..block { heard[i] = float32(own.spoken[at + i]) * 0.0000305 else { return 1 } }
     let begun = Os.timer().nanoseconds
-    let size = Talks.speak(&a, heard, nothing, &to)
+    let size = VoiceTalks.speak(&a, heard, nothing, &to)
     wrap(speaks += Os.timer().nanoseconds - begun)
     wrap(here += u64(block) * 1000000)
     if size > 0 {
@@ -257,10 +257,10 @@ positional fn talk(
       for k in 0..64 {
         if not ways[k].is_there or ways[k].at > there { continue }
         ways[k].is_there = false
-        Talks.take(&b, ways[k].bytes[0..ways[k].count] else "")
+        VoiceTalks.take(&b, ways[k].bytes[0..ways[k].count] else "")
       }
       let began = Os.timer().nanoseconds
-      Talks.hear(&b, &left, &right)
+      VoiceTalks.hear(&b, &left, &right)
       wrap(hears += Os.timer().nanoseconds - began)
       let place = u64(n) * block
       if place < most - block {

@@ -23,7 +23,7 @@ import Recorders
 import Shares
 import SoundWays
 import SystemErrors
-import Talks
+import VoiceTalks
 import Texts
 import Utf8
 import WholeFiles
@@ -601,7 +601,7 @@ positional fn room_name(e: &Engines.Engine, r: Circles.Room) -> [u8] {
 
 positional fn loud_of(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> float32 {
   if e.circle.people[i].key == e.circle.signer.public { return if e.talk.speaks then e.talk.level else 0.0 }
-  return Talks.level_of(&e.talk, i)
+  return VoiceTalks.level_of(&e.talk, i)
 }
 
 positional fn draw_rooms(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
@@ -806,7 +806,7 @@ positional fn draw_people(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painter
         dim,
         .left,
       )
-      if marks_of(&e, i) & Talks.shows != 0 and not is_self and e.circle.talk_room != CircleWire.nowhere {
+      if marks_of(&e, i) & VoiceTalks.shows != 0 and not is_self and e.circle.talk_room != CircleWire.nowhere {
         let is_seen = watched_by(e, i)
         let own = at(row.x + row.w - u(v, 78), row.y + u(v, 8), u(v, 70), u(v, 28))
         button(
@@ -867,10 +867,10 @@ positional fn watched_by(e: Engines.Engine, i: u32 in 0..Circles.people_most) ->
 export positional fn who_shows(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> u32 in 0..Circles.people_most? {
   for k in 0..Circles.people_most {
     if not e.circle.people[k].is_there or e.circle.people[k].who != e.circle.people[i].who { continue }
-    let v = Talks.voice_at(&e.talk, k)
-    if v >= Talks.voices_most { continue }
+    let v = VoiceTalks.voice_at(&e.talk, k)
+    if v >= VoiceTalks.voices_most { continue }
     let one = &e.talk.voices[v]
-    if one.marks & Talks.shows != 0 and e.talk.clock < sat(one.marked + 48000 * 3) { return k }
+    if one.marks & VoiceTalks.shows != 0 and e.talk.clock < sat(one.marked + 48000 * 3) { return k }
   }
   return none
 }
@@ -940,8 +940,8 @@ positional fn marks_of(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> 
       all = all | e.talk.marks
       continue
     }
-    let v = Talks.voice_at(&e.talk, k)
-    if v >= Talks.voices_most { continue }
+    let v = VoiceTalks.voice_at(&e.talk, k)
+    if v >= VoiceTalks.voices_most { continue }
     let one = &e.talk.voices[v]
     if e.talk.clock < sat(one.marked + 48000 * 3) { all = all | one.marks }
   }
@@ -952,10 +952,10 @@ positional fn where_is(e: &Engines.Engine, i: u32 in 0..Circles.people_most, is_
   if not is_on { return "away" }
   if e.circle.talk_room != CircleWire.nowhere {
     let marks = marks_of(&e, i)
-    if marks & Talks.records != 0 { return "records this" }
-    if marks & Talks.shows != 0 { return "shows" }
-    if marks & Talks.deaf != 0 { return "hears nobody" }
-    if marks & Talks.muted != 0 { return "muted" }
+    if marks & VoiceTalks.records != 0 { return "records this" }
+    if marks & VoiceTalks.shows != 0 { return "shows" }
+    if marks & VoiceTalks.deaf != 0 { return "hears nobody" }
+    if marks & VoiceTalks.muted != 0 { return "muted" }
   }
   for k in 0..Circles.people_most {
     let p = stack(Circles.Person)
