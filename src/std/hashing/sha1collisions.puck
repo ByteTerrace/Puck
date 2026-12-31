@@ -1,0 +1,235 @@
+/// Finds the blocks of SHA-1 that somebody made for a collision, by the counter-cryptanalysis of Marc Stevens
+/// (Counter-cryptanalysis, 2013; Stevens and Shumow, Speeding up detection of SHA-1 collision attacks using unavoidable
+/// attack conditions, 2017). `Sha1.Hasher` asks it for each block, so take that.
+///
+/// Every way to a collision that is known has blocks whose schedules differ by one of a few vectors, and whose states
+/// meet in the middle. So one of the two is enough to find the other one: with the difference of a vector on the
+/// schedule, the rounds go back from that state to the front and on to the end, and if the same state comes out as
+/// before, there is a second message with this digest. No block that nobody made does that, but for a chance of 2^-150.
+///
+/// Trying 32 vectors would take 32 times as long as the digest. But the bits of a schedule tell first: each vector
+/// needs some of them to be the same or to differ, and [suspects] asks for these at once. One block in eight or so has
+/// to be tried with a vector then.
+module Sha1Collisions
+
+/// The words of a schedule.
+export const rounds: u32 = 80
+/// The states of a pair meet behind one of these rounds.
+export const early: u32 = 58
+export const late: u32 = 65
+
+// The vectors are those of the paper of 2017, table 2: of the kinds I and II, a bit of 0 or 2, and a turn. Each has a bit
+// in a set of 64: from 0 on the turns of I with the bit 0, from 16 on those of I with 2, from 32 on those of II with 0,
+// and from 48 on those of II with 2. The first of the sixteen stands for the turn 43.
+const all: u64 = 0x01C83FFC01F803FF
+const first_turn: u32 = 43
+const last_turn: u32 = 56
+// From this turn on the states of a pair meet late.
+const late_from: u32 = 50
+
+// How the schedules of a pair differ, for the vectors of each kind and bit with the turn [last_turn], in the order of
+// [all]. The disturbance of one is all zeros over 16 rounds but for one bit or three. What stands in front and behind
+// follows by the recurrence of the schedule, and each bit of it takes the five rounds behind it to be put right (Chabaud
+// and Joux, 1998). Another turn moves it along, and another bit turns it.
+const reach: u32 = rounds + last_turn - first_turn
+const differences: [u32; 4 * reach] = [for k in 0..4 * reach {
+    rotl(difference_at(k / (2 * reach), k % reach), k / reach % 2 * 2)
+  }]
+
+positional fn difference_at(kind: u32 in 0..2, round: u32 in 0..reach) -> u32 {
+  // The five rounds in front of the first one count too.
+  let d = stack([u32; reach + 5])
+  let seed = last_turn + 5
+  d[seed + 15] = 1
+  if kind == 1 {
+    d[seed + 1] = 1 << 31
+    d[seed + 3] = 1 << 31
+  }
+  for t in seed + 16..reach + 5 { d[t] = rotl(d[t - 3] ^ d[t - 8] ^ d[t - 14] ^ d[t - 16], 1) }
+  for k in 0..seed {
+    let t = seed - 1 - k
+    d[t] = rotr(d[t + 16], 1) ^ d[t + 13] ^ d[t + 8] ^ d[t + 2]
+  }
+  let t = round + 5
+  return d[t] ^ rotl(d[t - 1], 5) ^ d[t - 2] ^ rotl(d[t - 3] ^ d[t - 4] ^ d[t - 5], 30)
+}
+
+/// The words of a schedule that [suspects] reads: 32 from this one on.
+export const first_read: u32 = 35
+export const read: u32 = 32
+
+// The bits 29, 1, 4 and 6 of a word, turned by three, and the product that puts them to the bits 0, 8, 16 and 24. What
+// else it makes lies between these and carries into none of them.
+const asked_bits: u32 = (1 << 0) | (1 << 4) | (1 << 7) | (1 << 9)
+const apart: u32 = 0x8211
+
+/// Returns the vectors that the words of a schedule from [first_read] on do not rule out, for [is_made].
+export positional fn suspects(words: [u32; read]) -> u64 {
+  // Eight words give a byte for each of the four bits, that of the first word lowest.
+  let bytes = stack([u32; 4])
+  for part in 0..4 {
+    var four: u32 = 0
+    for k in 0..8 {
+      let own = wrap((rotl(words[8 * part + 7 - k], 3) & asked_bits) * apart)
+      four = wrap(four * 2) + (own & 0x01010101) else 0
+    }
+    bytes[part] = four
+  }
+  let p29: u64 = byte_of(bytes, 0)
+  let p1: u64 = byte_of(bytes, 1)
+  let p4: u64 = byte_of(bytes, 2)
+  let p6: u64 = byte_of(bytes, 3)
+  // Each line turns what is broken of one condition for word 35, 36 and so on to the vectors that ask for it there. These
+  // are the unavoidable conditions of the paper of 2017, as its authors publish them in `ubc_check.c`, but for those that
+  // rule out little beside the others: a condition that is missing has more blocks tried, and none passed over.
+  var broken: u64 = ~all
+  var e: u64 = 0
+  // Bit 4 of a word and bit 29 of the one 3 behind it are the same.
+  e = p4 ^ (p29 >> 3)
+  broken = broken
+      | (rotl(e, 2) & 0x3F0)
+      | (rotl(e, 20) & 0x3FC00000000)
+      | (rotl(e, 22) & 0xFFC00000000)
+      | (rotl(e, 28) & 0x3FFC00000000)
+      | (rotl(e, 33) & 0x3FF800000000)
+      | (rotl(e, 40) & 0x3C0000000000)
+      | (rotl(e, 56) & 0x3FF)
+      | (rotl(e, 58) & 0x3FF)
+      | (rotl(e, 60) & 0x3FF)
+      | (rotl(e, 62) & 0x3FF)
+  // Bit 29 of a word and bit 29 of the one 1 behind it are the same.
+  e = p29 ^ (p29 >> 1)
+  broken = broken
+      | (rotl(e, 17) & 0x3FC00000000)
+      | (rotl(e, 20) & 0xFFC00000000)
+      | (rotl(e, 25) & 0x3FFC00000000)
+      | (rotl(e, 26) & 0x3FFC00000000)
+      | (rotl(e, 30) & 0x3FF800000000)
+      | (rotl(e, 31) & 0x3FF000000000)
+      | (rotl(e, 53) & 0x3FF)
+      | (rotl(e, 60) & 0x3FE)
+      | (rotl(e, 63) & 0x3F0)
+  // Bit 1 of a word and bit 6 of the one 1 behind it differ.
+  e = ~(p1 ^ (p6 >> 1))
+  broken = broken
+      | (rotl(e, 15) & 0x1380000)
+      | (rotl(e, 19) & 0x1B80000)
+      | (rotl(e, 22) & 0x1C00000)
+      | (rotl(e, 38) & 0x7)
+      | (rotl(e, 45) & 0x48000000000000)
+      | (rotl(e, 50) & 0x1C8000000000000)
+  // Bit 6 of a word and bit 1 of the one 1 behind it are the same.
+  e = p6 ^ (p1 >> 1)
+  broken = broken
+      | (rotl(e, 8) & 0x1F80000)
+      | (rotl(e, 18) & 0x1C00000)
+      | (rotl(e, 36) & 0x1C8000000000000)
+      | (rotl(e, 44) & 0x1C8000000000000)
+      | (rotl(e, 49) & 0x1C0000000000000)
+  // Bit 6 of a word and bit 6 of the one 2 behind it are the same.
+  e = p6 ^ (p6 >> 2)
+  broken = broken
+      | (rotl(e, 10) & 0x1F80000)
+      | (rotl(e, 12) & 0x1F80000)
+      | (rotl(e, 14) & 0x1F80000)
+      | (rotl(e, 38) & 0x1C8000000000000)
+  // Bit 29 of a word and bit 29 of the one 2 behind it differ.
+  e = ~(p29 ^ (p29 >> 2))
+  broken = broken | (rotl(e, 55) & 0x7F) | (rotl(e, 57) & 0x1FC) | (rotl(e, 59) & 0x3F0)
+  // Bit 4 of a word and bit 29 of the one 4 behind it are the same.
+  e = p4 ^ (p29 >> 4)
+  broken = broken | (rotl(e, 33) & 0x400000000) | (rotl(e, 36) & 0x3FF000000000)
+  // Bit 4 of a word and bit 4 of the one 2 behind it differ.
+  e = ~(p4 ^ (p4 >> 2))
+  broken = broken | (rotl(e, 40) & 0x3E0000000000) | (rotl(e, 62) & 0xF)
+  // Bit 1 of a word and bit 1 of the one 2 behind it differ.
+  e = ~(p1 ^ (p1 >> 2))
+  broken = broken | (rotl(e, 19) & 0x400000) | (rotl(e, 45) & 0x180000000000000)
+  // Bit 1 of a word and bit 1 of the one 4 behind it differ.
+  e = ~(p1 ^ (p1 >> 4))
+  broken = broken | (rotl(e, 39) & 0x1C8000000000000)
+  // Bit 1 of a word and bit 1 of the one 8 behind it differ.
+  e = ~(p1 ^ (p1 >> 8))
+  broken = broken | (rotl(e, 15) & 0xC00000)
+  return ~broken
+}
+
+// The bytes [nth] of four numbers behind each other.
+positional fn byte_of(four: [u32; 4], nth: u32 in 0..4) -> u32 {
+  var own: u32 = 0
+  for k in 0..4 { own = own | (((four[k] >> (8 * nth)) & 255) << (8 * k)) }
+  return own
+}
+
+/// Whether a block is one of a pair that collides by one of [some], as [suspects] gives them. [words] is its whole
+/// schedule, [at_early] and [at_late] are its five working words behind the rounds [early] and [late], and [out] is the
+/// state that it leaves.
+export fn is_made(some: u64, words: [u32; rounds], at_early: Working, at_late: Working, out: Working) -> bool {
+  let other = stack([u32; rounds])
+  var rest = some & all
+  while rest != 0 bound 64 {
+    let v = tzcnt(rest)
+    rest = rest & (rest - 1)
+    let turn = min(first_turn + v % 16, last_turn)
+    let from = v / 16 % 4 * reach + last_turn - turn
+    // Four words at a time, and no more: this stands between the SHA instructions of two blocks, and a processor of
+    // Intel takes hundreds of cycles to go from a `ymm` to these and back.
+    for k in 0..rounds / 4 {
+      let part = load(u32x4, words[4 * k..]) ^ load(u32x4, differences[from + 4 * k..])
+      store(u32x4, other[4 * k..], part)
+    }
+    if turn < late_from {
+      if leads_to(other, early, at_early, out) { return true }
+    } else if leads_to(other, late, at_late, out) {
+      return true
+    }
+  }
+  return false
+}
+
+/// The working words between two rounds.
+export struct Working { a: u32 b: u32 c: u32 d: u32 e: u32 }
+
+// Whether the schedule [words], whose working words behind the round [meets] are [middle], leaves the state [out].
+positional fn leads_to(words: [u32; rounds], meets: u32 in 58..=65, middle: Working, out: Working) -> bool {
+  var s = middle
+  for k in 0..max(meets, 60) - 60 { s = back(s, 3, words[max(meets, 60) - 1 - k]) }
+  for k in 0..min(meets, 60) - 40 { s = back(s, 2, words[min(meets, 60) - 1 - k]) }
+  for k in 0..20 { s = back(s, 1, words[39 - k]) }
+  for k in 0..20 { s = back(s, 0, words[19 - k]) }
+  let first = s
+  s = middle
+  for t in meets..60 { s = on(s, 2, words[t]) }
+  for t in max(meets, 60)..rounds { s = on(s, 3, words[t]) }
+  let own = Working(
+    a = wrap(first.a + s.a),
+    b = wrap(first.b + s.b),
+    c = wrap(first.c + s.c),
+    d = wrap(first.d + s.d),
+    e = wrap(first.e + s.e),
+  )
+  return own == out
+}
+
+/// The working words behind a round of the stage [stage] with the word [word] (FIPS 180-4, 6.1.2).
+export positional fn on(s: Working, stage: u32 in 0..4, word: u32) -> Working {
+  let next = wrap(rotl(s.a, 5) + mixed(stage, s.b, s.c, s.d) + s.e + word)
+  return Working(a = next, b = s.a, c = rotl(s.b, 30), d = s.c, e = s.d)
+}
+
+// What was there in front of the round that led to [s].
+positional fn back(s: Working, stage: u32 in 0..4, word: u32) -> Working {
+  let b = rotl(s.c, 2)
+  let e = wrap(s.a - rotl(s.b, 5) - mixed(stage, b, s.d, s.e) - word)
+  return Working(a = s.b, b = b, c = s.d, d = s.e, e = e)
+}
+
+// The function of the twenty rounds of a stage with their constant (FIPS 180-4, 4.1.1 and 4.2.1).
+positional fn mixed(stage: u32 in 0..4, b: u32, c: u32, d: u32) -> u32 {
+  return match stage {
+    0 { wrap(((b & c) | (~b & d)) + 0x5A827999) }
+    1 { wrap((b ^ c ^ d) + 0x6ED9EBA1) }
+    2 { wrap(((b & c) | (b & d) | (c & d)) + 0x8F1BBCDC) }
+    3 { wrap((b ^ c ^ d) + 0xCA62C1D6) }
+  }
+}

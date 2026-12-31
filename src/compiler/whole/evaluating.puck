@@ -9,6 +9,7 @@ module Evaluating
 import Constants
 import Core
 import Cycles
+import Desks
 import Edges
 import Interpreter
 import Kinds
@@ -49,7 +50,7 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
     let one = c.s.wanted.used()[k] else { break }
     let first = c.s.answered.count
     let row = rows[k] else 0
-    let is_there = row != 0 and m.readies() and m.runs(row - 1) and gives(&m, &c, one.type, &c.s.answered)
+    let is_there = row != 0 and m.readies() and m.runs(row - 1) and gives(&m, &c, row - 1, one.type, &c.s.answered)
     if not is_there { c.s.answered.truncate(first) }
     var said = Refusal()
     if not is_there and row != 0 { said = refusal(&m, &c, one.node) }
@@ -165,18 +166,33 @@ positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
   ])
 }
 
-// Puts the numbers behind [to] that the last run gave as a value of [type].
-positional fn gives(m: &Machines.Machine, c: &Writing.Writer, type: u32, to: &Lists.List(Edges.End)) -> bool {
+// Puts the numbers behind [to] that the last run, of the function in the row [row], gave as a value of [type]. Of a
+// view these are its elements, which lie in a buffer of that function or in a table.
+positional fn gives(m: &Machines.Machine, c: &Writing.Writer, row: u32, type: u32, to: &Lists.List(Edges.End)) -> bool {
+  let is = c.s.row(type).is
+  if is.form == .view {
+    let each = c.s.row(is.of).bytes
+    let there = m.shows(row, u64(is.count) * each) else { return false }
+    for k in 0..is.count { finds(&c, is.of, sat(k * each), there, &to) else { return false } }
+    return true
+  }
   let bytes: &[u8] = c.s.work.zeros(max(c.s.row(type).bytes, 1))
   if not m.reads(type, &bytes) { return false }
   finds(&c, type, 0, bytes, &to) else { return false }
   return true
 }
 
-// Whether a value of [type] is numbers alone, and leads to nothing in memory.
+// Whether a value of [type] is numbers alone, and leads to nothing in memory. The view that the block of a constant
+// array gives stands for its elements, whose number it says.
 positional fn has_numbers(c: &Writing.Writer, type: u32) -> bool {
   if type == 0 or not c.s.is_known(type) or c.s.row(type).traits & .open != .none { return false }
-  return all(for one in c.draft.atoms_of(type) { is_number(c.s.row(one).is.form) })
+  var of = type
+  if c.s.row(of).is.form == .view {
+    if c.s.row(of).is.marks & .sized == .none { return false }
+    of = c.s.row(of).is.of
+  }
+  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
+  return all(for one in c.draft.atoms_of(of) { is_number(c.s.row(one).is.form) })
 }
 
 positional fn is_number(form: Types.Form) -> bool {
@@ -199,6 +215,10 @@ positional fn finds(
     let parts = c.s.parts(type)
     let offsets = c.s.types_in(row.offsets)
     for k in 0..length(parts) { finds(&c, parts[k].type, sat(at + (offsets[k] else 0)), bytes, &to) }
+    return
+  }
+  if is.form == .array {
+    for k in 0..is.count { finds(&c, is.of, sat(at + sat(k * c.s.row(is.of).bytes)), bytes, &to) }
     return
   }
   if is.form == .maybe {

@@ -180,6 +180,7 @@ export struct Test {
   of: u32 = nowhere         /// The function that it is about, or the version of one.
   line: u32 = nowhere       /// The one line that it is for, if it is for one.
   report: u32 = nowhere     /// The address of its report, as a value.
+  failed: u32 = nowhere     /// Stack place holding the first failing line inside a block argument, or [nowhere].
   names: u32 in 0..=7 = 0   /// How many names are written into that.
   last: u32 = nowhere       /// The line with which a `workload` ends, the call that it times.
 }
@@ -210,6 +211,9 @@ export struct Writer {
   is_expression: bool
   is_constant: bool         /// Whether a constant is worked out,
   gives: u32                /// and the type of what a `return` in its block gives.
+  /// The construct around the block of a constant array, which a `return` in it leaves, or [nowhere]: behind it stand
+  /// the steps that hand out the elements, whichever way gave the array.
+  returns_to: u32
   decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.
   in_lanes: u32             /// The comparison of vectors that is one of each lane, as directly in `all`, or 0.
   in_fact: bool             /// Whether a `where` is read, which counts exactly whatever types its numbers have.

@@ -1,0 +1,36 @@
+/// A function that leaves the type open keeps the view, itself, through what it calls and where it is handed over.
+module ViewKeptByAnOpenFunction
+
+struct Wrap { v: [T] } where T in any
+
+fn first(all: [[T]]) -> [T] where T in any { return all[0] else [] }
+
+fn in_a_row(v: [T]) -> [T] where T in any {
+  let all = stack([[T]; 1])
+  all[0] = v
+  return first(all = all)
+}
+
+fn back(w: &Wrap(T)) -> [T] where T in any { return w.v }
+
+fn in_a_struct(v: [T]) -> [T] where T in any {
+  let w = stack(Wrap(T))
+  w.v = v
+  return back(w = &w)
+}
+
+fn by_another(v: [U]) -> [U] where U in any { return in_a_struct(v = v) }
+
+fn apply(v: [secret u8], how: fn(v: [secret u8]) -> [secret u8]) -> [secret u8] { return how(v = v) }
+
+// says SEC05 no edit
+export fn row(a: [secret u8]) -> u8 { return reveal(in_a_row(v = a)[0] else 0) }
+
+// says SEC05 no edit
+export fn through(a: [secret u8]) -> u8 { return reveal(by_another(v = a)[0] else 0) }
+
+// says SEC05 no edit
+export fn handed(a: [secret u8]) -> u8 { return reveal(apply(v = a, how = in_a_struct)[0] else 0) }
+
+// For public bytes each of them is right.
+example { length(by_another(v = in_a_row(v = "abc"))) == 3 }

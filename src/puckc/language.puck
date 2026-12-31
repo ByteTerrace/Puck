@@ -17,6 +17,7 @@ import Goals
 import Grammar
 import Hovers
 import HttpMessages
+import Durations
 import Json
 import JsonTrees
 import Letters
@@ -162,8 +163,9 @@ positional fn serve(d: &OpenTexts.Desk) -> u32 {
       at = Letters.take(&d.parked)
     }
     if at == 0 {
-      let wait = d.go_on()
-      if wait != 0 { Letters.wait(&d.box, wait) }
+      let wait: Durations.Duration? = d.go_on()
+      // With nothing due, the longest wait there is.
+      if wait != Durations.Duration() { Letters.wait(&d.box, (wait else Durations.longest).nanoseconds) }
       continue
     }
     let mark = m.arena.mark()

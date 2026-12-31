@@ -74,7 +74,7 @@ export positional fn seed(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     if (m.read(to) else "") == bytes { continue }
     is_new = true
     // This program can be the one that gives way. Nobody can take it away until it has ended, so the next `seed` does that.
-    let aside = m.room.joined([out, "/", replaced, m.room.decimal(Os.now_ns()), Shell.suffix])
+    let aside = m.room.joined([out, "/", replaced, m.room.decimal(Os.timer().nanoseconds), Shell.suffix])
     if not m.write_program(to, bytes, aside) { return Checkouts.cannot(&m, "write", to) }
     Shell.remove(aside)
   }
@@ -193,8 +193,13 @@ export positional fn files(m: &Shell.Shell, home: [u8], system: Systems.System, 
   return true
 }
 
-// The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.
-positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.System, lasting: &Supplies.Supply) -> [u8] {
+/// The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.
+export positional fn linked(
+  m: &Shell.Shell,
+  paths: [Shell.Path],
+  system: Systems.System,
+  lasting: &Supplies.Supply,
+) -> [u8] {
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths, &sources) { return "" }
   let h = stack(Making.Making)
@@ -205,12 +210,13 @@ positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.Syste
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,
-    windows = system == .windows,
+    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
     crew = Commands.deep_crew(&m),
   ))
   h.counts_rows = m.tells_memory
   let is_made = Making.make(&h, order)
   Shell.say(h.program.messages.used())
+  Shell.warn(h.warned)
   Shell.warn(h.rows_counted.used())
   var made: [u8] = ""
   if is_made { made = lasting.copy(h.image) }

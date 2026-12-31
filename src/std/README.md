@@ -87,6 +87,11 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
+- [Fonts](text/fonts.puck) for the metrics of a font as a table of numbers: the glyph of a scalar, its advance and its
+  places, and the kerning of two glyphs. `sealed` checks a table that is part of a program, and `checked` one that is
+  loaded, once. A tick and a shader can read it.
+  [TextLayouts](text/textlayouts.puck) places the glyphs of a text by such a table, in whole units: `lay` writes where
+  each stands, with breaks between words, alignment and anchors, and `measure` says what it takes, also in a tick.
 - [CommandLines](text/commandlines.puck) for the arguments of a program: its commands, options and operands are declared
   once, as structs, and from that come their typed values, the refusal that says what is wrong with which word, and the
   help. It takes no memory and prints nothing. The program gets its words from [`src/system`](../system/README.md).
@@ -130,7 +135,8 @@ Which of two neighbours to take:
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
   by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck), and
-  [Sha1](hashing/sha1.puck) only for names that a protocol fixed long ago.
+  [Sha1](hashing/sha1.puck) only for names that a protocol fixed long ago. Its `Hasher` watches on demand for texts that
+  somebody [made to collide](hashing/sha1collisions.puck).
   For a test, [`SplitMix64.at`](procedural/splitmix64.puck) gives the numbers of its cases, a `SplitMix64.Stream` one
   after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
   [Multipliers](hashing/multipliers.puck) has the factors that several of these share.
@@ -250,8 +256,8 @@ Which of two neighbours to take:
 - For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
-  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) has a
-  section of its own.
+  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
+  [GitHub](../github/README.md) have sections of their own.
   Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
   be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
   any kind, and refuses what two readers could understand in two ways. [JsonRpc](net/jsonrpc.puck) reads and writes the
@@ -261,13 +267,18 @@ Which of two neighbours to take:
   [Jwts](net/jwts.puck) for a sign-in.
 - [Cameras](pictures/cameras.puck) follow a body over ground, as state that a tick keeps, and project places for passes.
 - [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
+- [FontInks](pictures/fontinks.puck) draws letters from the ink of a baked font in a pass: the corners of the quad of a
+  letter, the distance to its outline at a place, and how much of a pixel is inside.
+- [DotFont](pictures/dotfont.puck) has the letters of DotLetters as a baked font, which needs no file: its metrics for a
+  layout and its ink for FontInks.
 - [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
 - [Cels](pictures/cels.puck) paints with them by ten rules, so that every game looks like the work of one hand: two values
   for a form, shade that is a colour, one tear for all edges, ink, air in steps. [Slants](pictures/slants.puck) shows a
   land from a slant without a vanishing point.
 - [Layers](pictures/layers.puck) puts layers of depth before and behind one another, and says where a light throws the shadow of one onto another.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
-  for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
+  for whatever else reads zlib. [Inflates](pictures/inflates.puck) unpacks what anybody packed so, a stranger too, and
+  stays within the room that it gets. [Adler32](hashing/adler32.puck) is the checksum of both.
 - [Dates](time/dates.puck) counts calendar days in years 1 through 9999. Use `date.plus_days(1)` for tomorrow and
   `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
   [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole
@@ -286,3 +297,6 @@ Which of two neighbours to take:
   goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give `secret` bytes.
   [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and [Sha1](hashing/sha1.puck) only for the names
   that a protocol makes with it: it is no longer safe for anything else.
+
+[Interfaces](interfaces/parts.puck) describe what is on a screen once, for a page of HTML and for a program that draws:
+[the specification](../../spec/interfaces.md) says what each part and each style means on each target.

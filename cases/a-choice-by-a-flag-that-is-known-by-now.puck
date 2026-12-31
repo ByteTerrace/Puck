@@ -1,0 +1,16 @@
+/// Once `c` is known not to hold, only the other arm can have given `is_low`, so what that arm asked holds. A truth
+/// value says this too, not only a comparison.
+module Main
+
+fn chosen(c: bool, x: u8, y: u8) -> u8 in 0..=3 {
+  let is_low = if c then x <= 3 else y <= 3
+  if c { return 0 }
+  if is_low { return y }
+  return 0
+}
+
+example {
+  chosen(c = false, x = 9, y = 2) == 2
+  chosen(c = false, x = 1, y = 9) == 0
+  chosen(c = true, x = 1, y = 9) == 0
+}

@@ -1,0 +1,388 @@
+/// The HTML of an interface has exactly one semantic element for each part, without wrappers.
+///
+/// It contains no `div` for layout alone, no script that is required to read the page, and no attributes that only a
+/// program needs. A program finds the elements to change by counting children ([Patches]).
+module HtmlTexts
+import Parts
+import StyleSheets
+import Texts
+
+/// The properties of a page that do not come from its tree.
+export struct Document {
+  title: [u8]
+  /// The language of its text as a language tag, such as "en".
+  language: [u8]
+  /// The description that search engines show.
+  description: [u8] = ""
+  /// The address of the icon in the browser tab. Without one, browsers request `/favicon.ico`.
+  icon: [u8] = ""
+  /// The addresses of the style sheet and of the script that makes the page live, or "" for none.
+  sheet: [u8] = ""
+  script: [u8] = ""
+}
+
+/// Writes a complete HTML document. [ui] must start with a [Parts.page]. [name] writes the name of a class.
+export fn write_document(
+  to: &Texts.Writer,
+  page: Document,
+  ui: &Parts.Ui(C, E, N, B),
+  name: fn(w: &Texts.Writer, class: C),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  to.write("<!doctype html>\n<html lang=\"")
+  escaped(&to, page.language)
+  to.write("\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width\">\n  <title>")
+  escaped(&to, page.title)
+  to.write("</title>\n")
+  if page.description != "" {
+    to.write("  <meta name=\"description\" content=\"")
+    escaped(&to, page.description)
+    to.write("\">\n")
+  }
+  if page.icon != "" {
+    to.write("  <link rel=\"icon\" href=\"")
+    escaped(&to, page.icon)
+    to.write("\">\n")
+  }
+  if page.sheet != "" {
+    to.write("  <link rel=\"stylesheet\" href=\"")
+    escaped(&to, page.sheet)
+    to.write("\">\n")
+  }
+  if page.script != "" {
+    to.write("  <script type=\"module\" src=\"")
+    escaped(&to, page.script)
+    to.write("\"></script>\n")
+  }
+  to.write("</head>\n")
+  write_parts(to = &to, ui = &ui, from = 0, is_spread = true, name = name)
+  to.write("</html>\n")
+}
+
+/// Writes the part [from] with its descendants. If [is_spread] is set, each part is on its own line, to make the file
+/// readable. Otherwise nothing separates them, and an empty comment follows each [Parts.words], so that a script finds
+/// one text node for each of them.
+export fn write_parts(
+  to: &Texts.Writer,
+  ui: &Parts.Ui(C, E, N, B),
+  from: u32,
+  is_spread: bool,
+  name: fn(w: &Texts.Writer, class: C),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  if from >= ui.count or from >= N { return }
+  // The open parts, and the depth of the one whose content stays on one line because white space in it would be
+  // visible.
+  let open = stack([u32; Parts.deepest])
+  var depth: u32 in 0..=Parts.deepest = 0
+  var line: u32? = if is_spread then none else 0
+  let past = ui.parts[from].end
+  var at = from
+  while at < past and at < N bound Parts.most_nodes {
+    if line == none { indent(&to, depth) }
+    let part = ui.parts[at]
+    write_tag(to = &to, ui = &ui, at = at, name = name)
+    // Browsers ignore a line break directly after this tag, so write an additional one.
+    if part.kind == .area and (ui.text_of(part.text)[0] else 0) == '\n' { to.write("\n") }
+    escaped(&to, ui.text_of(shown(part)))
+    if has_parts(part.kind) and part.end > at + 1 and depth < Parts.deepest {
+      open[depth] = at
+      depth += 1
+      if line == none {
+        if is_one_line(part.kind) { line = depth } else { to.write("\n") }
+      }
+    } else {
+      close_tag(&to, part)
+      if part.kind == .words and not is_spread { to.write("<!---->") }
+      if line == none { to.write("\n") }
+    }
+    at += 1
+    // Close the parts that end here.
+    while depth > 0 bound Parts.deepest {
+      let last = open[depth - 1]
+      if last >= N or at < ui.parts[last].end { break }
+      let was_on_a_line = line != none
+      if line == depth { line = none }
+      depth -= 1
+      if not was_on_a_line { indent(&to, depth) }
+      close_tag(&to, ui.parts[last])
+      if line == none { to.write("\n") }
+    }
+  }
+}
+
+positional fn is_in_form(
+  ui: &Parts.Ui(C, E, N, B),
+  at: u32,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  for i in 0..min(at, N) { if ui.parts[i].kind == .form and ui.parts[i].end > at { return true } }
+  return false
+}
+
+positional fn indent(w: &Texts.Writer, depth: u32) { for _ in 0..depth bound Parts.deepest { w.write("  ") } }
+
+/// Returns whether a part of this kind can contain other parts.
+export positional fn has_parts(kind: Parts.Kind) -> bool {
+  return match kind {
+    page, header, nav, main, footer, section, article, aside, group, form, list, steps, item, details, label, passage,
+        pick, dialog, log, slot {
+      true
+    }
+    else { false }
+  }
+}
+// Returns whether white space between the children of a part would be visible.
+positional fn is_one_line(kind: Parts.Kind) -> bool { return kind == .passage or kind == .label }
+
+/// Returns the text between the tags of a part.
+export positional fn shown(part: Parts.Part) -> Parts.Span {
+  return match part.kind {
+    field, choice, check, range, file { Parts.Span() }
+    else { part.text }
+  }
+}
+
+/// Returns the element name of a part, or "" for plain words.
+export positional fn element_of(part: Parts.Part) -> [u8] {
+  return match part.kind {
+    page { "body" }
+    header { "header" }
+    nav { "nav" }
+    main { "main" }
+    footer { "footer" }
+    section { "section" }
+    article { "article" }
+    aside { "aside" }
+    group, log, place { "div" }
+    dialog { "dialog" }
+    slot { "slot" }
+    pick { "select" }
+    option { "option" }
+    form { "form" }
+    list { "ul" }
+    steps { "ol" }
+    item { "li" }
+    details { "details" }
+    summary { "summary" }
+    label { "label" }
+    heading { match part.level { 0, 1 { "h1" } 2 { "h2" } 3 { "h3" } 4 { "h4" } 5 { "h5" } 6 { "h6" } } }
+    paragraph, passage, status { "p" }
+    text { "span" }
+    words { "" }
+    strong { "strong" }
+    emphasis { "em" }
+    code { "code" }
+    link { "a" }
+    button { "button" }
+    field, check, choice, range, file { "input" }
+    area { "textarea" }
+    image { "img" }
+    rule { "hr" }
+    progress { "progress" }
+  }
+}
+
+positional fn is_empty(kind: Parts.Kind) -> bool {
+  return match kind { field, check, choice, range, file, image, rule { true } else { false } }
+}
+
+positional fn entry_name(entry: Parts.Entry) -> [u8] {
+  return match entry {
+    text { "text" }
+    search { "search" }
+    email { "email" }
+    password { "password" }
+    number { "number" }
+    phone { "tel" }
+    address { "url" }
+    code { "text" }
+  }
+}
+
+positional fn attribute(w: &Texts.Writer, name: [u8], value: [u8]) {
+  w.write(" ")
+  w.write(name)
+  w.write("=\"")
+  escaped(&w, value)
+  w.write("\"")
+}
+positional fn number(w: &Texts.Writer, name: [u8], value: i64) {
+  let digits = stack([u8; Texts.longest_number])
+  attribute(&w, name, Texts.decimal(value, &digits))
+}
+
+/// Writes the start tag of the part [at] with all its attributes, or nothing for plain words. Replaces an unsafe
+/// address ([is_safe]).
+export fn write_tag(
+  to: &Texts.Writer,
+  ui: &Parts.Ui(C, E, N, B),
+  at: u32 in 0..N,
+  name: fn(w: &Texts.Writer, class: C),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let part = &ui.parts[at]
+  let element = element_of(part)
+  if element == "" { return }
+  to.write("<")
+  to.write(element)
+  if part.has_class {
+    to.write(" class=\"")
+    name(w = &to, class = ui.classes[at])
+    to.write("\"")
+  }
+  let link = ui.text_of(part.link)
+  let called = ui.text_of(part.name)
+  match part.kind {
+    group { if part.label.bytes != 0 { to.write(" role=\"group\"") } }
+    status { to.write(" role=\"status\"") }
+    // Make the log focusable, because not every browser lets the keyboard scroll an element without focusable content.
+    log { to.write(" role=\"log\" tabindex=\"0\"") }
+    place { attribute(&to, "id", called) }
+    option {
+      if part.link.bytes != 0 { attribute(&to, "value", link) }
+      if part.is_chosen { to.write(" selected") }
+    }
+    range {
+      to.write(" type=\"range\"")
+      number(&to, "min", part.least)
+      number(&to, "max", part.most)
+      if part.step != 1 { number(&to, "step", part.step) }
+      attribute(&to, "value", ui.text_of(part.text))
+    }
+    file {
+      to.write(" type=\"file\"")
+      if part.hint.bytes != 0 { attribute(&to, "accept", ui.text_of(part.hint)) }
+    }
+    link {
+      attribute(&to, "href", if is_safe(link) then link else "#")
+      if part.is_chosen { to.write(" aria-current=\"page\"") }
+    }
+    form {
+      // Without an address, a browser would put the values of the fields into the address of this page.
+      if link == "" or not is_safe(link) {
+        to.write(" method=\"dialog\"")
+      } else {
+        attribute(&to, "action", link)
+        to.write(" method=\"post\"")
+      }
+    }
+    button {
+      if part.has_event or not is_in_form(&ui, at) { to.write(" type=\"button\"") }
+      if part.can_be_chosen { attribute(&to, "aria-pressed", if part.is_chosen then "true" else "false") }
+    }
+    field {
+      attribute(&to, "type", entry_name(part.entry))
+      if part.text.bytes != 0 { attribute(&to, "value", ui.text_of(part.text)) }
+    }
+    check, choice {
+      attribute(&to, "type", if part.kind == .check then "checkbox" else "radio")
+      if part.kind == .choice { attribute(&to, "value", ui.text_of(part.text)) }
+      if part.is_chosen { to.write(" checked") }
+    }
+    image {
+      attribute(&to, "src", if is_safe(link) then link else "")
+      attribute(&to, "alt", ui.text_of(part.label))
+      number(&to, "width", part.size.x)
+      number(&to, "height", part.size.y)
+    }
+    details { if part.is_chosen { to.write(" open") } }
+    progress {
+      number(&to, "value", part.size.x)
+      number(&to, "max", part.size.y)
+    }
+    else { }
+  }
+  if called != "" and part.kind != .place { attribute(&to, "name", called) }
+  if part.hint.bytes != 0 and (part.kind == .field or part.kind == .area) {
+    attribute(&to, "placeholder", ui.text_of(part.hint))
+  }
+  if part.entry == .code { to.write(" spellcheck=\"false\" autocapitalize=\"off\" autocomplete=\"off\"") }
+  if part.label.bytes != 0 and part.kind != .image { attribute(&to, "aria-label", ui.text_of(part.label)) }
+  if part.tip.bytes != 0 { attribute(&to, "title", ui.text_of(part.tip)) }
+  if part.is_first { to.write(" autofocus") }
+  if part.is_required { to.write(" required") }
+  if part.is_disabled { to.write(" disabled") }
+  to.write(">")
+}
+
+positional fn close_tag(w: &Texts.Writer, part: Parts.Part) {
+  let element = element_of(part)
+  if element == "" or is_empty(part.kind) { return }
+  w.write("</")
+  w.write(element)
+  w.write(">")
+}
+
+/// Writes text with escapes, so that HTML does not interpret any of it as a tag, a character reference or the end of an
+/// attribute.
+export positional fn escaped(w: &Texts.Writer, text: [u8]) {
+  var from: u64 = 0
+  for i in 0..length(text) bound greatest(u32) {
+    let instead = match text[i] { '&' { "&amp;" } '<' { "&lt;" } '>' { "&gt;" } '"' { "&quot;" } else { "" } }
+    if instead == "" { continue }
+    w.write(text[from..i] else "")
+    w.write(instead)
+    from = i + 1
+  }
+  w.write(text[from..])
+}
+
+/// Returns whether an address is safe as the target of a link: without a scheme, or with `https`, `http`, `mailto` or
+/// `tel`, so it cannot run a program. Browsers ignore some white space and control characters in a scheme. Therefore
+/// this returns `false` if one of them appears before the first `/`, `?`, `#` or `:`.
+export positional fn is_safe(address: [u8]) -> bool {
+  for i in 0..length(address) bound greatest(u32) {
+    let c = address[i]
+    if c == '/' or c == '?' or c == '#' { return true }
+    if c <= ' ' { return false }
+    if c == ':' {
+      let scheme = address[0..i]
+      return Texts.is_same_word(a = scheme, b = "https")
+          or Texts.is_same_word(a = scheme, b = "http")
+          or Texts.is_same_word(a = scheme, b = "mailto")
+          or Texts.is_same_word(a = scheme, b = "tel")
+    }
+  }
+  return true
+}
+
+example {
+  is_safe("play/wilds") and is_safe("https://puck.dev/") and is_safe("#top") and is_safe("a/b:c") and is_safe("")
+  not is_safe(" ") and is_safe("a\u{7F}") and not is_safe("mail to:x")
+  not is_safe("javascript:alert(1)")
+      and not is_safe("JavaScript:x")
+      and not is_safe(" javascript:x")
+      and not is_safe("java\nscript:x")
+  not is_safe("data:text/html,x")
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  escaped(&w, "a<b & \"c\">")
+  w.written() == "a&lt;b &amp; &quot;c&quot;&gt;"
+}
+
+enum Class: u8 { page = 0 note = 1 }
+
+fn name(w: &Texts.Writer, class: Class) { w.write(if class == .page then "page" else "note") }
+
+// A complete page as written to the file: each part is on its own line, except inside a passage.
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  ui.page(.page, () {
+    ui.heading(none, 1, "Fish & chips")
+    ui.passage(.note, () {
+      ui.words("Say ")
+      ui.emphasis("when")
+      ui.words(" or ")
+      ui.link(none, "call", "tel:5", false)
+      ui.words(".")
+    })
+    ui.list(none, () { ui.item(none, 1, () { ui.field(none, true, Parts.Field(value = "\"a\"", label = "Name")) }) })
+    ui.rule(none)
+  })
+  let to = stack(Texts.Writer(to = stack([u8; 1024])))
+  write_document(to = &to, page = Document(title = "<Fish>", language = "en", sheet = "a.css"), ui = &ui, name = name)
+  let head = "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width\">\n  <title>&lt;Fish&gt;</title>\n  <link rel=\"stylesheet\" href=\"a.css\">\n</head>\n"
+  let all = to.written() else ""
+  Texts.starts_with(text = all, front = head)
+  let body = all[length(head)..] else ""
+  body == "<body class=\"page\">\n  <h1>Fish &amp; chips</h1>\n  <p class=\"note\">Say <em>when</em> or <a href=\"tel:5\">call</a>.</p>\n  <ul>\n    <li>\n      <input type=\"text\" value=\"&quot;a&quot;\" aria-label=\"Name\">\n    </li>\n  </ul>\n  <hr>\n</body>\n</html>\n"
+}

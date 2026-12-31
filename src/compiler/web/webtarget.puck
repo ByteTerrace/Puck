@@ -577,12 +577,23 @@ positional fn put_effect(all: &[WebFolds.Effect], at: u64, takes: u64, gives: u6
 positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], told: &Texts.Writer) -> bool {
   let room = &w.room
   let d = &p.desk
-  let in_all: u32 = (m.functions.count + length(d.helps))
+  // Calls already carry helper numbers. Keep the gaps up to the last reachable helper so
+  // that no call needs renumbering, including calls from one helper to another.
+  let asked: &[bool] = room.zeros(length(d.helps))
+  for part in parts {
+    for j in 0..length(part.asked) {
+      if part.asked[j] { asked[j] = true else { return false } }
+    }
+  }
+  WebHelps.mark_called(&w.room, d.helps, &d.help_index, asked)
+  var through: u64 = 0
+  for j in 0..length(asked) { if asked[j] { through = j + 1 } }
+  w.asked = asked[0..through] else { return false }
+  let in_all = u64(m.functions.count) + length(w.asked)
   room.push_leb(&w.functions, in_all)
   room.push_leb(&w.codes, in_all)
   w.frames = room.zeros(m.functions.count)
   w.kept = room.zeros(m.functions.count)
-  w.asked = room.zeros(length(d.helps))
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     let part = parts[k] else { break }
@@ -605,10 +616,6 @@ positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], 
     let signature = WebDesk.number_of_signature(&d.signatures, takes.used(), gives.used()) else 0
     room.push_leb(&w.functions, signature)
     room.push_all(&w.codes, part.code)
-    for j in 0..length(part.asked) {
-      let is_asked = part.asked[j]
-      if is_asked { w.asked[j] = true else { break } }
-    }
     w.note_stacks(&p, &m, k, f, part, u64(takes.count) + gives.count)
     if length(part.hints) == 0 { continue }
     w.hinted = sat(w.hinted + 1)
@@ -649,9 +656,8 @@ positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Fu
 positional fn put_helps(w: &Whole, p: &Plan) -> bool {
   let d = &p.desk
   let helps = d.helps
-  WebHelps.mark_called(&w.room, helps, &d.help_index, w.asked)
-  for k in 0..length(helps) {
-    let one = helps[k]
+  for k in 0..length(w.asked) {
+    let one = helps[k] else { break }
     let takes = WebBytes.typed(&w.room, one.takes)
     let gives = WebBytes.typed(&w.room, one.gives)
     w.room.push_leb(&w.functions, (WebDesk.number_of_signature(&d.signatures, takes, gives) else 0))
@@ -785,13 +791,14 @@ positional fn signatures(w: &Whole, p: &Plan) -> [u8] {
 positional fn put_names(w: &Whole, p: &Plan, m: &Pir.Module, to: &Lists.List(u8)) {
   let c = &p.desk
   let names = stack(Lists.List(u8))
-  w.room.push_leb(&names, u64(m.functions.count) + length(c.helps))
+  w.room.push_leb(&names, u64(m.functions.count) + count(for called in w.asked where called))
   for k in 0..m.functions.count {
     w.room.push_leb(&names, u64(c.first_function) + k)
     WebBytes.text(&w.room, &names, Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name))
   }
   let helps = c.helps
   for k in 0..length(helps) {
+    if not (w.asked[k] else false) { continue }
     w.room.push_leb(&names, u64(c.first_help) + k)
     WebBytes.text(&w.room, &names, helps[k].name)
   }

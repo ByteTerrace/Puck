@@ -829,7 +829,7 @@ export positional fn begin(
     return true
   }
   let order = Making.Order(
-    windows = host.windows,
+    system = if host.windows then .windows else .linux,
     examples = true,
     keeps_on = true,
     runs_here = true,
@@ -1022,7 +1022,7 @@ export positional fn end(s: &Session, h: &Making.Making) {
 positional fn order_of(host: Hosting.Host, tries: Tries, crew: Crews.Crew) -> Making.Order {
   return Making.Order(
     target = if tries.reads then .arm64 else if tries.upper then .x64_wide else .x64,
-    windows = host.windows,
+    system = if host.windows then .windows else .linux,
     examples = true,
     keeps_on = true,
     runs_here = true,

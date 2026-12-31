@@ -73,9 +73,8 @@ const first_bytes: u64 = 1 << 24
 
 export struct Order {
   target: Targets.Which = .x64
-  windows: bool = true           /// Which system starts a program.
-  window: bool = false           /// Whether that has windows of its own and no console.
-  returns: bool = false          /// Whether it returns to who started it, as an application of UEFI does.
+  system: Linked.System = .windows  /// Which system starts a program (ignored for WebAssembly).
+  window: bool = false              /// Whether that has windows of its own and no console.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
   is_library: bool = false       /// Whether the roots are all that the asked module exports.
   shaders: bool = false          /// Whether the shaders of the stages are made, as tables in the steps.
@@ -101,6 +100,9 @@ export struct Order {
   /// Whether each proof looks whether a step back left all as it found it, as `check --scribble` has it.
   checks_trials: bool = false
 }
+
+/// A file that [note_code] noted.
+export struct Coded { path: [u8] = "" text: [u8] = "" }
 
 export struct Making {
   program: Sourcing.Program
@@ -132,6 +134,9 @@ export struct Making {
   /// The names that functions of modules that are only named have in [steps] where a check in them is not proved. Each
   /// is told.
   unproved: Lists.List([u8])
+  coded: Lists.List(Coded)
+  key: [u8] = ""                   // What [takes_whole] looked for in the cache,
+  is_keyed: bool                   // and whether it did.
   recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
   /// What [make] has to say beside what is wrong, also where the cache gave the program back: the functions that the
   /// memory check did not follow to their end ([Sourcing.unjudged_line]), and the calls that stay at a limit
@@ -193,15 +198,43 @@ positional fn system(h: &Making) -> &[Pages.System] where length(result) == 1 {
 /// Takes the file [path] with its [text], whose modules are compiled if [is_asked] and else only known by name. The
 /// text has to stay until [close].
 export positional fn add(h: &Making, path: [u8], text: [u8], is_asked: bool) {
-  note(&h, path, "", u8(is_asked), text)
+  note_file(&h, path, text, is_asked)
   Sourcing.add(&h.program, path, text, is_asked, &system(&h)[0])
 }
 
 /// Does [add] for a file whose [text] was read into the [Files.File] at the address [at], which goes with [h] from here
 /// on.
 export positional fn add_read(h: &Making, path: [u8], text: [u8], at: u64, is_asked: bool) {
-  note(&h, path, "", u8(is_asked), text)
+  note_file(&h, path, text, is_asked)
   Sourcing.add_read(&h.program, path, at, is_asked)
+}
+
+/// Notes a file as one that the program hangs on, for who adds it to [Making.program] later, once the cache has no
+/// program of it ([takes_whole]).
+export positional fn note_file(h: &Making, path: [u8], text: [u8], is_asked: bool) {
+  note(&h, path, "", u8(is_asked), text)
+}
+
+/// Does [note_file] for a file of which nothing counts but its code, where [code] is the digest of that
+/// ([SourceFacts.Facts.code]): a program that runs no tests and says of no step where it comes from is the same with
+/// other comments. Of a message it counts whether the file that it is about is as it was.
+export positional fn note_code(h: &Making, path: [u8], text: [u8], code: [u8], is_asked: bool) {
+  if code == "" {
+    note_file(&h, path, text, is_asked)
+    return
+  }
+  note(&h, path, "", u8(is_asked) + 6, code)
+  h.room.push(&h.coded, Coded(path = path, text = text))
+}
+
+/// Does [note_file] for a file that lies beside the source at [path].
+export positional fn note_beside(h: &Making, path: [u8], name: [u8], text: [u8], is_there: bool) {
+  note(&h, path, name, u8(is_there) + 2, text)
+}
+
+/// Notes that the program knows the module or interface [name] by its name alone ([Sourcing.add_name]).
+export positional fn note_name(h: &Making, name: [u8], is_interface: bool) {
+  note(&h, "", name, u8(is_interface) + 4, "")
 }
 
 // Puts a file behind [Making.texts] with all of it that a result can hang on. Each part has its length in front.
@@ -217,7 +250,7 @@ positional fn note(h: &Making, path: [u8], name: [u8], how: u8, text: [u8]) {
 /// Takes a file that lies beside the source at [path], which a constant of that can name. Its [text] has to stay until
 /// [close].
 export positional fn add_beside(h: &Making, path: [u8], name: [u8], text: [u8], is_there: bool) {
-  note(&h, path, name, u8(is_there) + 2, text)
+  note_beside(&h, path, name, text, is_there)
   Sourcing.put_beside(&h.program, path, name, text, is_there)
 }
 
@@ -345,8 +378,8 @@ positional fn tells_difference(h: &Making) -> bool {
   return refuse(&h, what)
 }
 
-// Does [uphold] where nobody did and the lines are read. Returns `false` if one of them is wrong, which is told.
-positional fn lines_hold(h: &Making, crew: Crews.Crew) -> bool {
+/// Does [uphold] where nobody did and the lines are read. Returns `false` if one of them is wrong, which is told.
+export positional fn lines_hold(h: &Making, crew: Crews.Crew) -> bool {
   if h.decided or not h.program.lines { return true }
   let before = h.program.wrong
   let _ = uphold(&h, &h.room, [], crew)
@@ -411,20 +444,8 @@ positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.
 /// Makes what [order] asks for, once for each [Making]. Returns `false`, and tells why in the messages of
 /// [Making.program], where there is nothing.
 export positional fn make(h: &Making, order: Order) -> bool {
-  let key = whole_key(&h, order)
-  // Nobody reads the files as they were added any more.
-  h.texts = Lists.List(memory = [])
-  h.noted.close()
-  let begun = Traces.begin(order.crew.trace)
-  if length(key) != 0 and not h.cache.verifies and recalls(&h, key) {
-    let bytes = length(h.image)
-    Traces.end(
-      order.crew.trace,
-      begun,
-      Traces.Piece(stage = .code, name = "the whole program", amount = bytes, is_kept = true),
-    )
-    return true
-  }
+  if not h.is_keyed and takes_whole(&h, order) { return true }
+  let key = h.key
   let is_made = made(&h, order)
   Traces.phase(order.crew.trace, "")
   if not is_made { return false }
@@ -432,7 +453,26 @@ export positional fn make(h: &Making, order: Order) -> bool {
   let left = Polishing.untaken_words(&h.room, h.untaken)
   let lacks = h.own.faults.used()
   h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls), left, lacks])
-  if length(key) != 0 { keeps(&h, key) }
+  if length(key) != 0 and not h.program.lacks_file { keeps(&h, key) }
+  return true
+}
+
+/// Whether the cache has what [make] gives for [order], which is taken then. It looks at the files that were added or
+/// noted alone, so whoever only noted them adds them behind this, where it returns `false`, and calls [make].
+export positional fn takes_whole(h: &Making, order: Order) -> bool {
+  h.key = whole_key(&h, order)
+  h.is_keyed = true
+  // Nobody reads the files as they were added any more.
+  h.texts = Lists.List(memory = [])
+  h.noted.close()
+  let begun = Traces.begin(order.crew.trace)
+  if length(h.key) == 0 or h.cache.verifies or not recalls(&h, h.key) { return false }
+  let bytes = length(h.image)
+  Traces.end(
+    order.crew.trace,
+    begun,
+    Traces.Piece(stage = .code, name = "the whole program", amount = bytes, is_kept = true),
+  )
   return true
 }
 
@@ -450,9 +490,10 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push_all(&all, "made")
   h.room.push_all(&all, digest)
   h.room.push(&all, u8(order.target))
+  h.room.push(&all, u8(order.system))
   for one in stack([
-    order.windows, order.window, order.examples, order.is_library, order.shaders, order.keeps_on, order.callers,
-    order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials
+    order.window, order.examples, order.is_library, order.shaders, order.keeps_on, order.callers, order.runs_here,
+    order.workloads, order.tells, order.lines, order.checks_trials
   ]) {
     h.room.push(&all, u8(one))
   }
@@ -483,12 +524,25 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
   let reveals = p.long_text("")
   let image = p.long_text("")
   let warned = p.long_text("")
+  for _ in 0..p.word(0) {
+    let path = p.long_text("")
+    let was = p.digest("")
+    if not p.is_whole() or digest_of(&h, path) != was { return false }
+  }
   if not p.is_whole() { return false }
   h.program.room.push_all(&h.program.messages, messages)
   h.recalled = reveals
   h.warned = warned
   h.image = image
   return true
+}
+
+// The digest of the file at [path] as it is, comments and all, or nothing if [note_code] noted none.
+positional fn digest_of(h: &Making, path: [u8]) -> [u8] {
+  let text = first(for one in h.coded.used() where one.path == path { one.text }) else { return "" }
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = text, out = &digest)
+  return h.room.copy(digest)
 }
 
 positional fn keeps(h: &Making, key: [u8]) {
@@ -498,6 +552,16 @@ positional fn keeps(h: &Making, key: [u8]) {
   let _ = p.long_text(reveals(&h))
   let _ = p.long_text(h.image)
   let _ = p.long_text(h.warned)
+  let about = stack(Lists.List([u8]))
+  for one in h.program.told.used() {
+    if any(for had in about.used() { had == one.path }) or digest_of(&h, one.path) == "" { continue }
+    h.room.push(&about, one.path)
+  }
+  let _ = p.word(about.count)
+  for path in about.used() {
+    let _ = p.long_text(path)
+    let _ = p.digest(digest_of(&h, path))
+  }
   if p.is_whole() and not h.room.short { h.cache.put(key, p.text.used()) }
 }
 
@@ -543,17 +607,20 @@ positional fn made(h: &Making, order: Order) -> bool {
   let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
   let how = Polishing.Order(roots = asked_for, apart = h.own.reach.apart.used(), writes_over = true, crew = order.crew)
   let before = census(&h.steps)
+  if not lines_hold(&h, order.crew) { return false }
+  // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks
+  // them for some finds nothing, and never what came in its place.
+  Polishing.forgets_code(&h.versions.o.m)
   if not passed(&h, how) { return false }
   if h.counts_rows { count_rows(&h, before) }
   Traces.phase(order.crew.trace, "verify the passes")
-  Polishing.forgets_code(&h.versions.o.m)
   if not verified(&h, &told) { return false }
   // The web takes its structs as they are, so what comes behind that for a processor comes here.
   if row.way == .module and not branched(&h, &told) { return false }
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
-  if not h.press.open(order.target, order.windows, order.returns, h.is_polished, order.crew, &by) {
+  if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
   }
   h.pressed = true
@@ -594,15 +661,17 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.way_room)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
-  if not h.press.open(order.target, order.windows, order.returns, h.is_polished, order.crew, &by) {
+  if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
   }
   h.pressed = true
   h.press.is_guarded = is_guarded(order)
   Traces.phase(order.crew.trace, "structs and jumps")
   // The code that runs here is that of a file: what [made] does to the steps in front of the linker happens here too.
-  // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is.
-  if not own_steps(&h) { return false }
+  // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is. Behind
+  // the passes of the only way the steps are a copy already ([polish]).
+  let is_copy = h.is_polished and not h.is_shared
+  if not is_copy and not own_steps(&h) { return false }
   if not shaped(&h, begins(order), &by, &told) { return false }
   let m = &h.linked
   Traces.phase(order.crew.trace, "link")
@@ -641,9 +710,14 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
   let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   let roots = stack(Lists.List(u32))
   for name in names { if let one = Pir.find(of = &h.steps, name = name) { h.way_room.push(&roots, one) } }
-  // Whoever tells of a failed block asks the versions for its code, so they keep theirs. Where ways share their steps,
-  // [begin_way] made a copy for the passes to write over.
-  let how = Polishing.Order(roots = roots.used(), writes_over = h.is_shared, crew = crew)
+  if not lines_hold(&h, crew) { return false }
+  // Whoever tells of a failed block asks the versions for its code, so they keep theirs, and the passes write over a
+  // copy. Where ways share their steps, [begin_way] made it.
+  if not h.is_shared {
+    Edited.own_rows(&h.versions.o.room, &h.steps)
+    if h.versions.o.room.short { return refuse(&h, no_memory) }
+  }
+  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew)
   if not passed(&h, how) { return false }
   return verified(&h, &told)
 }
@@ -702,6 +776,8 @@ export positional fn end_way(h: &Making) {
   h.steps = h.written
   h.is_polished = false
   h.is_own = false
+  // [append] has the versions show steps of the way.
+  if h.is_shared { h.versions.o.m = h.written }
   h.way.reset()
   h.way_room.open(&h.way.source)
   h.copied.reset()
@@ -881,7 +957,7 @@ positional fn own_steps(h: &Making) -> bool {
 }
 
 // The module of the functions that shaders call, `src/compiler/shader_math.puck`.
-const shader_math: [u8] = "ShaderMath"
+export const shader_math: [u8] = "ShaderMath"
 
 // The function that runs the examples. No source can say a name that begins so, so it is no function of theirs.
 export const runner: [u8] = "'examples"
@@ -893,14 +969,14 @@ positional fn begins(order: Order) -> [u8] { return if order.examples then runne
 
 // Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts.
 positional fn deepens(order: Order) -> bool {
-  return not order.windows and not order.returns and Targets.row(order.target).way != .module
+  return order.system == .linux and Targets.row(order.target).way != .module
 }
 
-// Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64 and
-// the web have none.
+// Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64,
+// UEFI and the web have none.
 positional fn may_hear(order: Order) -> bool {
   let row = Targets.row(order.target)
-  if order.examples or order.workloads or order.is_library or order.runs_here or order.returns { return false }
+  if order.examples or order.workloads or order.is_library or order.runs_here or order.system == .uefi { return false }
   return row.way != .module and row.chip == .x64
 }
 
@@ -914,7 +990,8 @@ positional fn unheard(h: &Making, order: Order, asked: Asked) -> [u8] {
     return "`StopWords` names a module of `src/std` that the handler of stops is made of. Rename your module"
   }
   if asked.hear != 0 { return "" }
-  return if order.windows then "a program says why it stops by `src/system/win/stops.puck`. Include that file"
+  return if order.system == .windows
+      then "a program says why it stops by `src/system/win/stops.puck`. Include that file"
       else "a program says why it stops by `src/system/linux/stops.puck`. Include that file"
 }
 
@@ -1208,7 +1285,7 @@ positional fn merged_behind(
   if is_guarded(order) {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)
     let newer = Pir.text(of = &h.versions.o.m, symbol = asked.newer)
-    Guarding.put(&room, &text, order.windows, older, newer, first)
+    Guarding.put(&room, &text, order.system == .windows, older, newer, first)
   }
   let behind = stack(Pir.Module)
   if not PirText.read(source = text.used(), to = &behind, told = &told, from = &room.from) { return false }
@@ -1330,6 +1407,15 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
     let found: [u8] = if name == start then "entry" else name
     if is_shown { h.room.push(&exports, WebTarget.Export(name = found, symbol = f.name)) }
   }
+  // Many a function has gone into the only one that called it, and nothing calls it any more.
+  let roots = stack(Lists.List(u32))
+  for one in exports.used() { h.room.push(&roots, one.symbol) }
+  h.is_again = h.again.arena.open(by = &by, first = first_bytes)
+  if not h.is_again { return refuse(&h, no_memory) }
+  h.again.arena.count_as(u32(Purposes.Purpose.making))
+  h.again.room.open(&h.again.arena.source)
+  h.again.rows.open(&h.kept.source)
+  if not Merged.keep_shared(&h.again, &m, roots.used(), false) { return refuse(&h, no_memory) }
   let made = stack(WebTarget.Made)
   let is_written = WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made)
       and WebModules.holds(&by, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told)

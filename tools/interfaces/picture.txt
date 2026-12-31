@@ -1,0 +1,158 @@
+/// Draws [{Name}] without a browser or a graphics card: `<program> <file.png> [wide] [high] [dark] [places]`.
+raw module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+import Console
+import Drawings
+%pictures:import {Pictures}
+%effects:import Requests
+import Environment
+import FileSystem
+import HtmlTexts
+import Lists
+import Parts
+import Placements
+import Pngs
+import Program
+import ScreenRooms
+import Screens
+import {Name}
+import {Letters}
+%bold_font:import {BoldLetters}
+import Styles
+import SystemErrors
+import Texts
+
+%bold_font:const reg_texels: u32 = u32(length({Letters}.ink)) * 4
+
+positional fn faces() -> Screens.Faces {
+%bold_font:  return Screens.Faces(
+%bold_font:    regular = {Letters}.metrics,
+%bold_font:    font = {Letters}.font,
+%bold_font:    bold = {BoldLetters}.metrics,
+%bold_font:    bold_font = {BoldLetters}.font,
+%bold_font:    bold_offset = reg_texels,
+%bold_font:  )
+%!bold_font:  return Screens.single({Letters}.metrics, {Letters}.font)
+}
+
+positional fn texel(n: u32) -> u32 {
+%bold_font:  return if n < reg_texels then {Letters}.texel(n) else {BoldLetters}.texel(n - reg_texels)
+%!bold_font:  return {Letters}.texel(n)
+}
+
+struct Rest { ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}) drawing: Drawings.Drawing(4096) }
+
+entry(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) or words.count == 0 { return p.end(2) }
+  let given = words.used()
+  let wide: u32 in 1..=4096 = clamp(number(given, 1, 1280))
+  let high: u32 in 1..=4096 = clamp(number(given, 2, 800))
+  let name = given[0].text else ""
+  let is_dark = number(given, 3, 0) != 0
+  // Allocate the tree, drawing and screen from the program's memory source instead of the stack.
+  let rest = &alloc([Rest; 1], &p.room.from)[0] else {
+    Console.write_error("not enough memory for the picture tree and drawing\n")
+    return p.end(1)
+  }
+  let ui = &rest.ui
+  let drawing = &rest.drawing
+  let screen = stack(Screens.Screen)
+  if let refused = ScreenRooms.open(screen = &screen, parts = {parts}, words = {words}, lanes = {lanes}, from = &p.room.from) {
+    let msg = stack(Texts.Writer(to = stack([u8; 160])))
+    msg.write("not enough memory for ")
+    msg.write_number(refused.requested)
+    msg.write(" parts (")
+    msg.write_number(refused.fits)
+    msg.write(" fit)\n")
+    Console.write_error(msg.shortened())
+    return p.end(1)
+  }
+%live:  let model = stack({Name}.Model)
+  let moods = stack(Drawings.Moods)
+  let touched = stack(Drawings.Touched)
+%effects:  let do = stack(Requests.Wants({Name}.Event))
+%begins:%effects:  {Name}.begin(model = &model, do = &do)
+%begins:%!effects:  {Name}.begin(model = &model)
+%live:  {Name}.view(ui = &ui, model = model)
+%!live:  {Name}.view(ui = &ui)
+  let window = Screens.Window(wide = wide, high = high)
+  let fits = Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = window,
+    style = (class) { {Name}.styles[class] },
+    turned = touched.turned,
+    faces = faces(),
+  )
+  if not fits { Console.write_error("the interface did not fit in its layout storage\n") return p.end(1) }
+%pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
+%pictures:  {Pictures}.pictures(&pics)
+%theme:  let theme = {Name}.theme
+%!theme:  let theme = Styles.Theme()
+  let _ = Drawings.draw(
+    ui = &ui,
+    screen = &screen,
+    touched = &touched,
+    moods = &moods,
+    how = Drawings.How(theme = theme, is_dark = is_dark),
+    faces = faces(),
+%pictures:    pictures = pics,
+%!pictures:    pictures = [],
+    to = &drawing,
+  )
+  if drawing.short { Console.write_error("the drawing ran out of marks\n") return p.end(1) }
+  let pixels = alloc([u32; u64(wide) * high], &p.room.from) else {
+    Console.write_error("not enough memory for the picture pixels\n")
+    return p.end(1)
+  }
+  let page = if Styles.is_night(theme, is_dark) then theme.page.dark else theme.page.light
+  let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
+  for i in 0..length(pixels) { pixels[i] = back }
+  Drawings.paint(
+    drawing = &drawing,
+    to = &pixels,
+    wide = wide,
+    scale = 1,
+    read = (n) { texel(n) },
+%pictures:    read_image = (n) { {Pictures}.pixels[n] else 0 },
+%!pictures:    read_image = (_) { 0 },
+  )
+  // For tests, print each part: its index, left, top, width and height in 1/64 pixel, and its element.
+  if number(given, 4, 0) != 0 {
+    let all = stack(Texts.Writer(to = p.room.zeros(1 << 20)))
+    for i in 0..ui.count {
+      let it = screen.page.items[i] else { continue }
+      if it.flow == .gone { continue }
+      let at = screen.at[i] else i32x2(0)
+      for n in stack([i32(i), at.x, at.y, it.size.x, it.size.y]) {
+        all.write_number(n)
+        all.write(" ")
+      }
+      all.write(HtmlTexts.element_of(ui.parts[i]))
+      all.write("\n")
+    }
+    let positions = all.written() else { Console.write_error("positions did not fit\n") return p.end(1) }
+    Console.write(positions)
+    return p.end(0)
+  }
+  let count = drawing.count
+  let to = stack(Texts.Writer(to = stack([u8; 64])))
+  to.write_number(count)
+  to.write(" marks\n")
+  Console.write(to.shortened())
+  let bytes = view_from_pointer([u8], address(pixels), length(pixels) * size(u32))
+  let file = Pngs.png(&p.room, bytes, wide, high, .red_first)
+  if file == "" { Console.write_error("cannot encode the picture\n") return p.end(1) }
+  if FileSystem.write(name, file, .stored, FileSystem.How(), &why) { return p.end(0) }
+  for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
+  return p.end(1)
+}
+
+// Returns the argument [nth] of [given] as a number, or [other] if it is missing or not a number.
+positional fn number(given: [Environment.Argument], nth: u32, other: u64) -> u64 {
+  if nth >= length(given) { return other }
+  return Texts.parse_u64(text = given[nth].text) else other
+}

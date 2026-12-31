@@ -1,0 +1,2671 @@
+/// Makes of the steps of a function what the loop of [Interpreter] runs: a list of [Code], entries of 32 bytes that
+/// each say all that one turn of the loop needs. `spec/pir.md` says what the steps do, and [Evaluator] what they give.
+///
+///     let is_made = maker.make(&body, about, &to, &from)
+///
+/// **Slots.** The values of a call lie in its frame as words (`0..[Function.words]`). A number of 128 bits takes two,
+/// the lower one first, and a vector as many as its lanes do. A number that can lie below zero is there with its sign
+/// in all bits above its own, and any other with zeros ([word_of]). So a number that only gets a wider type stays as it
+/// lies, and a step that gives what its operand is, as `prove` does, has the slot of that and no result to write.
+/// Constants used only as immediates, arguments or return values stay in [Function.pool]. Each call copies the first
+/// [Function.copied] pool words into its frame. That includes every constant a loop carries or a vector takes.
+///
+/// **Entries.** Steps that need no code have no entry: the one behind them counts them ([Function.steps]). Several
+/// steps can be one entry, as an index with the load behind it. Check before writing, or commit a whole prefix and
+/// leave the first failing step for the reference. A step for which there is no entry of its own has one with
+/// [How.stays], in front of which the loop stops. Every slot index and jump target is checked once in [make], so the
+/// loop indexes its frame without per-step bounds checks.
+///
+/// **What it costs.** The steps up to the next one that leads elsewhere run all or, where one stops the run, not to the
+/// end. So the loop pays for them at once where they begin ([Code.rest]).
+module Runcode
+import Bits
+import Evaluator
+import Growable
+import Kinds
+import Lists
+import Memory
+import Pir
+import Spans
+import Views
+
+/// How the loop runs an entry. `x` and `y` are the words in the slots [Code.a] and [Code.b], and what comes out goes to
+/// [Code.to]. Numbers of 128 bits lie in a slot and the one behind it. An entry whose words say that it claims to fit
+/// stops the loop where the result does not.
+export enum How: u8 {
+  stays = 0             /// Runs no step: another way has to.
+  copy = 1              /// Copies words, by the [Code.many] of [Function.pairs] from [Code.number] on.
+  holds_to = 2          /// Claims that `x` is at most [Code.number].
+  holds = 3             /// Claims that `x` lies no further above [Code.number] than [Code.c].
+  holds_order = 4       /// Claims that `x` is at most [Code.number], and with [Code.c] more at most `y`.
+  add = 5               /// Of 64 bits, whose carry is cut.
+  subtract = 6
+  multiply = 7
+  add_fits = 8          /// Without a sign, claiming to fit 64 bits.
+  subtract_fits = 9
+  multiply_fits = 10
+  add_signed = 11       /// With a sign, claiming to fit 64 bits.
+  subtract_signed = 12
+  multiply_signed = 13
+  /// Of up to 32 bits, claiming to lie from -[Code.c] on and no more than [Code.number] above that.
+  add_low = 14
+  subtract_low = 15
+  multiply_low = 16
+  add_cut = 17          /// Of up to 32 bits without a sign, of which those of [Code.number] stay.
+  subtract_cut = 18
+  multiply_cut = 19
+  add_most = 20         /// Without a sign, and [Code.number] at the most.
+  subtract_least = 21   /// Without a sign, and 0 at the least.
+  extend = 22           /// Fills all bits from the one above the lowest `64 - [Code.c]` on with the one below.
+  divide = 23           /// Without a sign. The loop stops at a divisor of 0.
+  remainder = 24
+  least = 25            /// Without a sign.
+  greatest = 26
+  least_signed = 27
+  greatest_signed = 28
+  /// Shifts by `y`, at which the loop stops from [Code.c] on, and keeps the bits of [Code.number].
+  shift_up = 29
+  shift_up_fits = 30    /// The same, claiming that no bit is lost.
+  shift_down = 31
+  shift_down_signed = 32
+  shift_up_imm = 33     /// Shifts by the proved constant [Code.c] and keeps the bits of [Code.number].
+  shift_down_imm = 34
+  shift_down_signed_imm = 35
+  bits_and = 36
+  bits_or = 37
+  bits_xor = 38
+  bits_and_imm = 39     /// Bitwise operation with [Code.number].
+  bits_or_imm = 40
+  bits_xor_imm = 41
+  select = 42           /// Gives `y` if `x` is not 0, and else the word [Code.c].
+  equal = 43            /// Gives 1 where it holds, and else 0.
+  unequal = 44
+  less = 45             /// Without a sign.
+  at_most = 46
+  less_signed = 47
+  at_most_signed = 48
+  equal_imm = 49        /// Compares `x` with [Code.number].
+  unequal_imm = 50
+  less_imm = 51
+  ones = 52             /// Counts the set bits,
+  zeros_below = 53      /// the zeros below them, of which [Code.number] are there at the most,
+  zeros_above = 54      /// or those above in all 64 bits but for [Code.number].
+  swap_bytes = 55       /// Turns the order of the bytes, and shifts down by [Code.c].
+  offset = 56           /// Adds [Code.number].
+  index = 57            /// Adds `y` times [Code.number].
+  load_1 = 58           /// Reads at `x` and [Code.number] bytes.
+  load_2 = 59
+  load_4 = 60
+  load_8 = 61
+  store_1 = 62          /// Writes `x` at `y` and [Code.number] bytes.
+  store_2 = 63
+  store_4 = 64
+  store_8 = 65
+  look_1 = 66           /// Reads the number `x` of the table that begins at the byte [Code.number] of all of them.
+  look_2 = 67
+  look_4 = 68
+  look_8 = 69
+  index_load_1 = 70     /// Reads at `x`, `y` times [Code.number] and [Code.c] bytes.
+  index_load_2 = 71
+  index_load_4 = 72
+  index_load_8 = 73
+  /// Gives the word [Code.c] and [Code.each] times `x`, and claims of `x` that it is at most [Code.number] and below
+  /// `y`.
+  below_index = 74
+  below_load_1 = 75     /// Reads there a number of so many bytes, with the same claim.
+  below_load_2 = 76
+  below_load_4 = 77
+  below_load_8 = 78
+  /// Goes to the entry [Code.to] if `x` is not 0, and else to [Code.c].
+  branch = 79
+  branch_equal = 80     /// The same by whether `x` and `y` are equal,
+  branch_less = 81      /// `x` is less without a sign,
+  branch_at_most = 82
+  branch_less_signed = 83
+  branch_at_most_signed = 84
+  branch_equal_imm = 85  /// Compares `x` with [Code.number] and jumps.
+  branch_less_imm = 86
+  /// Copies words as [How.copy] does and goes to the entry [Code.to].
+  jump = 87
+  move = 88             /// Copies the word `x` to [Code.to] and goes to the entry [Code.c].
+  move_const = 89       /// Writes [Code.number] to [Code.to] and goes to the entry [Code.c].
+  /// Begins a loop: copies words as [How.copy] does, has the count of the turns in [Code.to] be 0 and goes to [Code.c].
+  loop = 90
+  /// Ends a turn. If `x` is not 0 it counts the turn in [Code.to], copies words and goes to [Code.c]. The first of its
+  /// pairs stands in [Code.number] from the bit [first_at] on, above the most turns. Else, and where the most turns are
+  /// over, the entry behind it says what comes. If [Code.each] is not 0, the loop claims to end before that many.
+  next = 91
+  next_less = 92        /// The same by whether `x` is less than `y`, without a sign.
+  next_always = 93      /// The same, and only the number of turns ends it.
+  /// Goes to the entry that [Function.pairs] has for `x` from [Code.number] on, or for a number from [Code.many] on to
+  /// the entry [Code.c].
+  switch = 94
+  /// Calls the function in the row [Code.c], with the words in the [Code.many] slots that [Function.pairs] has from the
+  /// low half of [Code.number] on. The words that it gives, as many as the high half says, go to [Code.to] and behind.
+  /// With [Code.each] of 1 the slots are in the entry instead. The first two are [Code.a] and [Code.b], followed by two
+  /// 16-bit slots in the low half of [Code.number]. A return uses just the first.
+  call = 95
+  leave = 96            /// Ends the call and gives the words in such slots.
+  /// For each row, [Code.c] is the number of entries covered. A vector has one, a series of scalars has [Code.many].
+  load_row = 97         /// Reads [Code.many] numbers of [Code.each] bytes that lie side by side, all or none,
+  store_row = 98        /// or writes them.
+  /// A buffer of [Code.number] bytes at [Code.c] in the frame. Clear it all, or the first `x` bytes for [Code.each]
+  /// of 1.
+  buffer = 99
+  other = 100           /// Less frequent and 128-bit operations, selected by [Other] in [Code.each].
+  erase = 101           /// Clears the bytes at `x`, as many as `y`.
+  count_marks = 102     /// A row of [Code.many] bytes, with [mark_entries] entries each.
+  scatter = 103         /// Turns of [scatter_entries] entries reading index and word pairs.
+  product = 104         /// Unsigned 64 by 64 to two words, with [Code.many] entries including any proved claim.
+  upper = 105           /// The high half of a pair, extended by a word of zeros.
+  product_top = 106     /// A function giving the high half of the product of its two arguments.
+  branch_wide = 107     /// Like [branch_at_most], with a zero-extended left and a two-word right operand.
+  or_row = 108          /// Bitwise OR of [Code.many] consecutive frame words from [Code.a].
+  checksum = 109        /// Continue CRC32C from `x` over the eight bytes of `y`.
+  round_pair = 110      /// Bias a signed pair, add the low bit of its shift and shift the sum.
+  fields = 111          /// Store a word and two bytes at distances [Code.each] and [Code.many] from it.
+  walk = 112            /// Fill a row through a loop with [Code.many] entries, leaving the last next to run.
+  carries = 113         /// Add [Code.many] pairs of words, passing the high bit to the next pair.
+  borrows = 114         /// Subtract with the previous borrow in the same order.
+  across = 115          /// One word of the pair x, y shifted down by [Code.c].
+  holds_big = 116       /// Claim that wrap(x - [Code.number]) is at most y.
+  widen_signed = 117    /// Put x into two words with its sign.
+  choices = 118         /// Consecutive selections that ask the same question.
+  capped_index = 119    /// Check x against [Code.number], then index from y by x times [Code.c].
+  scaled_product = 120  /// Also multiply the low half by the word [Code.c], into slot [Code.number].
+  upper_minus = 121     /// Also subtract y from the high half into slot [Code.c].
+  adjust = 122          /// Add the word [Code.each] to [Code.many] if the wide comparison fails, resuming at [Code.c].
+  indexed_word = 123    /// Keep the checked address in [Code.to] and the word there in the slot [Code.many].
+}
+
+/// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
+export enum Other: u8 {
+  holds_wide = 0        /// Claim that the difference of two pairs lies within a third, counting from zero.
+  divide_signed = 1
+  remainder_signed = 2
+  negate_signed = 3
+  negate_low = 4
+  turn_up = 5
+  turn_down = 6
+  root = 7
+  load_16 = 8
+  store_16 = 9
+  widen = 10            /// Puts 0 behind the word `x`.
+  add_wide = 11
+  subtract_wide = 12
+  add_wide_fits = 13
+  subtract_wide_fits = 14
+  add_wide_signed = 15
+  subtract_wide_signed = 16
+  multiply_wide = 17
+  multiply_wide_signed = 18
+  multiply_wide_cut = 19
+  multiply_wide_fits = 20
+  divide_wide = 21
+  remainder_wide = 22
+  shift_up_wide = 23
+  shift_down_wide = 24
+  shift_down_wide_signed = 25
+  equal_wide = 26
+  unequal_wide = 27
+  less_wide = 28
+  at_most_wide = 29
+  less_wide_signed = 30
+  at_most_wide_signed = 31
+  least_wide = 32
+  greatest_wide = 33
+  least_wide_signed = 34
+  greatest_wide_signed = 35
+  add_fixed = 36
+  subtract_fixed = 37
+  multiply_pair_signed = 38
+  nonzero = 39
+  floor_fixed = 40
+  multiply_fixed = 41
+  multiply_most = 42
+  absolute = 43
+  near_root = 44
+}
+
+/// An entry. What it does not use is 0.
+export struct Code {
+  how: How = .stays
+  each: u8 = 0
+  many: u16 = 0        /// How many pairs, slots or ways it has in [Function.pairs].
+  to: u32 = 0
+  a: u32 = 0
+  b: u32 = 0
+  number: u64 = 0
+  c: u32 = 0
+  /// How many steps there are from the first one of the entry to the next one that leads elsewhere.
+  rest: u32 = 0
+}
+
+/// Where the words of a copy come from and go to: a pair of slots.
+export struct Pair { from: u32 = 0 to: u32 = 0 }
+
+/// What is known of a step beside its entry: the entry that begins with it or has it as its [Place.own], from 1, or 0.
+/// And for one that ends a region the step that this belongs to, for a `loop` the slot of its count, and for a `stack`
+/// the byte at which its buffer begins.
+export struct Mark { entry: u32 = 0 side: u32 = 0 }
+
+/// Where an entry stands among the steps: the first one that it counts, and the first one that does anything. Those in
+/// between are constants and values under another name, so a stop in front of the entry stands at [own].
+export struct Place { first: u32 = 0 own: u32 = 0 }
+
+/// A function as the loop runs it. What it is made of does not change while code runs, so several runs of one module
+/// can read the same.
+export struct Function {
+  code: &[Code]
+  pairs: &[Pair]       /// The pairs, slots and ways of the entries. A slot or a way is a [Pair.from].
+  steps: &[Place]      /// For each entry where it stands.
+  marks: &[Mark]       /// By step.
+  places: &[u32]       /// The first slot of each value. Slots `< [words]` live in the frame; others in [pool].
+  /// Constants: the first [copied] words copy into the frame at [pool_at]; the rest stay read-only.
+  pool: &[u64]
+  pool_at: u32         /// Base slot of [pool]: `words - copied`.
+  copied: u32          /// Words of [pool] copied into the frame on call (0 when all constants fold or stay read-only).
+  takes: u32           /// How many words its parameters have, from the first slot on.
+  words: u32           /// The slots that a call takes in `Run.words`.
+  cap: u32             /// Next power of two >= `max(words, 1)`, so `slot & (cap - 1)` needs no bounds check.
+  buffers: u32         /// The bytes of stack buffers that a call takes.
+  is_made: bool
+}
+
+/// What has to be known of the module, and of the run.
+export struct About {
+  addresses: [u64]     /// What each symbol stands for.
+  functions_at: u64    /// Where the addresses of functions begin, one for each row,
+  tables_at: u64       /// and those of the tables.
+  tables_end: u64
+  /// By the row of a function whether a call of it goes another way than by [How.call]. A function past these does too.
+  apart: [bool]
+  told: bool           /// Whether what a step does is counted, so that each that says something goes another way.
+}
+
+const nowhere: u32 = Pir.nowhere
+
+// So many of the last words of a pool are looked at for one that is there already.
+const looked_at: u32 = 16
+
+// Temporary high tags for slots whose final numbers are known only once all entries and spares are placed.
+const frame_pool_tag: u32 = 1 << 29
+const ro_tag: u32 = 1 << 30
+const waits_from: u32 = greatest(u32) - 65536
+
+/// What is known of a value: how many read it, its last reader or that of a value in its slot, its distance back to the
+/// value whose slot it has, and one from 1 in whose slot it is to be made. A fresh seat thus refers to itself.
+export struct Seat { uses: u32 = 0 last: u32 = 0 distance: u32 = 0 wanted: u32 = 0 }
+
+/// What [make] works in. It makes one function, whose code is then the lists that it filled.
+export struct Maker {
+  codes: Lists.List(Code)
+  pairs: Lists.List(Pair)
+  steps: Lists.List(Place)
+  frame_pool: Lists.List(u64)  // Constants that an entry reads from the frame.
+  ro_pool: Lists.List(u64)     // Constants for immediates, calls, returns and the reference.
+  seats: &[Seat]               // By value.
+  written: Lists.List(u32)     // By slot the last of the [turns] in which a pair writes it.
+  turns: u32
+  marks: &[Mark]               // What becomes the members of the same names in [Function].
+  places: &[u32]
+  local_end: u32               // First slot after parameters and locals.
+  begun: u32                   // The first step that no entry has yet,
+  run_at: u32                  // and the first entry of the straight run.
+  spare: u32                   // First slot for waiting words, and how many there are ([hands], [puts_clamp]).
+  spares: u32
+  is_short: bool
+}
+
+/// The bits of a number of [kind] as a word of a slot, or its lower word.
+export positional fn word_of(kind: Kinds.Kind, bits: u128) -> u64 {
+  let low: u64 = wrap(u64(bits))
+  if kind == .bool { return low & 1 }
+  let width = 8 * clamp(kind.bytes(), 1, 8)
+  if kind.has_sign() { return wrap(u64(Bits.signed(low, width))) }
+  return low & Bits.low_mask(count = width)
+}
+
+/// The bits of a number of [kind] whose words are these, of which the upper one counts for 128 bits alone.
+export positional fn bits_of(kind: Kinds.Kind, low: u64, high: u64) -> u128 {
+  if kind.bytes() == 16 { return (u128(high) << 64) | low }
+  return low & mask_of(kind)
+}
+
+/// Where a `next` has the first of its pairs in [Code.number], above the most turns that its loop takes.
+export const first_at: u32 = 33
+export const bound_bits: u64 = (1 << first_at) - 1
+
+/// How many words a value of [type] takes.
+export positional fn words_of(type: Pir.Type) -> u32 { return u32(type.lanes) * lane_words(type.kind) }
+
+/// How many words a lane of [kind] takes.
+export positional fn lane_words(kind: Kinds.Kind) -> u32 in 1..=2 { return if kind.bytes() == 16 then 2 else 1 }
+
+// How many bits of a word a number of [kind] leaves alone.
+positional fn unused_bits(kind: Kinds.Kind) -> u32 in 0..=56 { return 64 - 8 * clamp(kind.bytes(), 1, 8) }
+
+positional fn mask_of(kind: Kinds.Kind) -> u64 {
+  return if kind == .bool then 1 else Bits.low_mask(count = 8 * clamp(kind.bytes(), 1, 8))
+}
+
+property(kind: u8 in 1..=12, bits: u64) {
+  let is = Kinds.Kind(kind) else { return true }
+  let own = bits & mask_of(is)
+  bits_of(is, word_of(is, own), 0) == own
+  let number = Evaluator.number(is, own)
+  // The word is the number, whatever its width.
+  number > greatest(i64) or i256(wrap(i64(word_of(is, own)))) == number
+}
+
+/// Makes [to] of the code [b]. Returns `false` if [from] has no room, or if [b] does not hang together.
+export positional fn make(m: &Maker, b: &Pir.Body, about: &About, to: &Function, from: &Memory.Source) -> bool {
+  if not m.begins(&b, &from) { return false }
+  if not m.asks(&b) { return false }
+  if not m.places_all(&b, &about, &to, &from) { return false }
+  if m.codes.count == 0 { return false }
+  m.spare = m.local_end
+  let copy_at: u32 = m.spare + m.spares else { return false }
+  let copied = m.frame_pool.count
+  let words: u32 = copy_at + copied else { return false }
+  let cap = Bits.ceil_power_of_two(x = max(words, 1))
+  if cap == 0 or copy_at >= frame_pool_tag or copied >= frame_pool_tag or m.ro_pool.count >= frame_pool_tag {
+    return false
+  }
+  if not Growable.push_all(to = &m.frame_pool, items = m.ro_pool.used(), from = &from) { return false }
+  let pool_total = m.frame_pool.count
+  let max_slot: u32 = copy_at + pool_total else { return false }
+  if not m.leads(copy_at, words, max_slot) { return false }
+  m.groups(&b, copy_at)
+  let need: u32 = m.codes.count + 1 else { return false }
+  let code_cap = Bits.ceil_power_of_two(x = need)
+  if code_cap == 0 { return false }
+  to.steps = m.steps.used()
+  if not Growable.extend_zeroed(of = &m.codes, count = code_cap, from = &from) { return false }
+  to.code = m.codes.used()
+  to.pairs = m.pairs.used()
+  to.pool = m.frame_pool.used()
+  to.marks = m.marks
+  to.places = m.places
+  to.pool_at = copy_at
+  to.copied = copied
+  to.words = words
+  to.cap = cap
+  to.is_made = true
+  return true
+}
+
+// Has [m] have room for what is known of each value and step.
+positional fn begins(m: &Maker, b: &Pir.Body, from: &Memory.Source) -> bool {
+  let values = length(b.values)
+  m.marks = alloc([Mark; length(b.steps)], &from) else { return false }
+  m.places = alloc([u32; values], &from) else { return false }
+  m.seats = alloc([Seat; values], &from) else { return false }
+  return Growable.reserve(of = &m.codes, least = length(b.steps), from = &from)
+      and Growable.reserve(of = &m.steps, least = length(b.steps), from = &from)
+}
+
+// ---- Where values lie
+
+positional fn type_of(b: &Pir.Body, value: u32) -> Pir.Type { return (b.values[value] else Pir.Value()).type }
+
+// Counts who reads each value, and finds those that lie where another one does.
+positional fn asks(m: &Maker, b: &Pir.Body) -> bool {
+  let seats = m.seats
+  let steps = b.steps
+  for k in 0..length(steps) {
+    let step = steps[k]
+    let reads = step.operands.view(b.operands) else { return false }
+    for v in reads {
+      let one = &seats[v] else { return false }
+      one.uses = sat(one.uses + 1)
+      let first = &seats[wrap(v - one.distance)] else { return false }
+      first.last = wrap(u32(k))
+    }
+    let further = lies_there(&b, step) else { continue }
+    let source = reads[0] else { return false }
+    let from = seats[source] else { return false }
+    let own = &seats[step.results.at] else { return false }
+    own.distance = wrap(step.results.at - source + from.distance)
+    // Until this result gets its slot, keep its offset from the first operand here.
+    m.places[step.results.at] = further else { return false }
+  }
+  return true
+}
+
+// The [Mark.side] of the step [k], if there is one.
+positional fn side_of(m: &Maker, k: u64) -> u32? {
+  let mark = m.marks[k] else { return none }
+  return mark.side
+}
+
+// How many slots behind its first operand the result of [step] lies, if it has the same words.
+positional fn lies_there(b: &Pir.Body, step: Pir.Step) -> u32? {
+  let op = step.op
+  let is_one = op == .prove
+      or op == .reveal
+      or op == .convert
+      or op == .wrap
+      or op == .raw
+      or op == .extract
+      or (op == .offset and step.number == 0)
+  if not is_one or step.results.count != 1 { return none }
+  let own = type_of(&b, step.results.at)
+  let from = type_of(&b, Pir.reads(of = &b, step = step)[0] else nowhere)
+  if op == .extract {
+    if own.lanes != 1 or own.kind != from.kind or step.number < 0 or step.number >= from.lanes { return none }
+    return wrap(u32(step.number)) * lane_words(own.kind)
+  }
+  if own.lanes != from.lanes { return none }
+  if op == .prove or op == .reveal or op == .offset { return if own == from then 0 else none }
+  if own.lanes != 1 and lane_words(own.kind) != lane_words(from.kind) { return none }
+  if op == .raw {
+    // The least `i64` is no `fixed64`: what becomes of it is not what it was.
+    let is_same = own.kind.bytes() == from.kind.bytes() and own.kind.has_sign() == from.kind.has_sign()
+    return if is_same and own.kind.bytes() <= 8 and own.kind != .fixed64 then 0 else none
+  }
+  return if keeps_word(from.kind, own.kind) then 0 else none
+}
+
+// Whether a whole number of the kind [from] that is taken over or cut to [to] has the same words.
+positional fn keeps_word(from: Kinds.Kind, to: Kinds.Kind) -> bool {
+  if not is_whole(from) or not is_whole(to) { return false }
+  if to == .bool or from == .bool { return from == to or (from == .bool and to.bytes() <= 8) }
+  if to.bytes() == 16 { return from.bytes() == 16 }
+  if to.bytes() == 8 { return true }
+  return from.bytes() <= to.bytes()
+      and (from.is_signed() == to.is_signed() or (to.is_signed() and from.bytes() < to.bytes()))
+}
+
+property(from: u8 in 1..=9, to: u8 in 1..=9, bits: u64) {
+  let a = Kinds.Kind(from) else { return true }
+  let b = Kinds.Kind(to) else { return true }
+  let own = bits_of(a, bits, 0)
+  not keeps_word(a, b) or word_of(a, own) == word_of(b, Evaluator.bits(b, Evaluator.number(a, own)))
+}
+
+// Whether lanes of [kind] are whole numbers of up to 128 bits, addresses or truth values.
+positional fn is_whole(kind: Kinds.Kind) -> bool {
+  return kind == .bool or kind == .ptr or (kind.is_integer() and kind.bytes() <= 16)
+}
+
+// Whether they are, of up to 64 bits.
+positional fn is_word(kind: Kinds.Kind) -> bool { return is_whole(kind) and kind.bytes() <= 8 }
+
+// Has the values that the step [k] hands to another place be made there, where nothing speaks against it.
+positional fn wants(m: &Maker, b: &Pir.Body, k: u64) {
+  let step = b.steps[k] else { return }
+  if step.op == .branch {
+    for number in stack([step.region, step.other]) {
+      if number == 0 { continue }
+      let region = b.regions[number] else { return }
+      let end = b.steps[wrap(region.end - 1)] else { return }
+      if end.op != .yield { continue }
+      for n in 0..step.results.count {
+        m.want(&b, end.operands.get(b.operands, n) else nowhere, number, wrap(step.results.at + n), false)
+      }
+    }
+  }
+  if step.op == .loop {
+    let region = b.regions[step.region] else { return }
+    let end = b.steps[wrap(region.end - 1)] else { return }
+    if end.op != .next { return }
+    let first: u32 = if step.traits & .indexed == .indexed then 1 else 0
+    for n in first..region.params.count {
+      let value = end.operands.get(b.operands, n - first) else nowhere
+      m.want(&b, value, step.region, wrap(region.params.at + n), true)
+    }
+  }
+}
+
+// Has [value] be made in the slot of [target], if it is made in the region [region], and for a target that a turn of a
+// loop reads only if nobody does so behind the step that makes it.
+positional fn want(m: &Maker, b: &Pir.Body, value: u32, region: u32, target: u32, is_read: bool) {
+  let distance = m.seats[value].distance else { return }
+  let origin = wrap(value - distance)
+  let own = &m.seats[origin] else { return }
+  let is = b.values[origin] else { return }
+  let step = b.steps[is.step] else { return }
+  if is.region != region or step.results.count != 1 or step.op == .constant or step.op == .address { return }
+  if words_of(is.type) != words_of(type_of(&b, target)) or own.wanted != 0 { return }
+  // A lane that is refused is asked again with all operands as they were, so none may lie where the first ones went.
+  let last = m.seats[target].last else { return }
+  if is_read and (last > is.step or (last == is.step and is.type.lanes > 1)) { return }
+  own.wanted = wrap(target + 1)
+}
+
+// Put each step as soon as its results have slots. Only loop results wait for the end of
+// their region. The next step puts those in place before either transfer list is built.
+positional fn places_all(m: &Maker, b: &Pir.Body, about: &About, to: &Function, from: &Memory.Source) -> bool {
+  let steps = b.steps
+  var next: u32 = 0
+  var buffers: u32 = 0
+  let own = b.regions[0] else { return false }
+  for v in own.params.at..own.params.end() { next = m.seat(&b, v, next) else { return false } }
+  to.takes = next
+  for k in 0..length(steps) {
+    let step = steps[k]
+    let op = step.op
+    if op == .constant or op == .address {
+      m.puts_constant(&b, &about, step, &from)
+      if m.is_short { return false }
+      continue
+    }
+    if op == .stack {
+      m.marks[k].side = buffers else { return false }
+      buffers = buffers + (step.number + 15) / 16 * 16 else { return false }
+    }
+    if op == .branch or op == .loop or op == .switch {
+      // Only results made inside a region can be assigned to its outputs. All those slots are still ahead.
+      if op != .switch { m.wants(&b, k) }
+      var number = step.region
+      while number != 0 bound Pir.most_ways else { return false } {
+        let region = b.regions[number] else { return false }
+        m.marks[wrap(region.end - 1)].side = wrap(u32(k)) else { return false }
+        number = Pir.next_region(step, number, region)
+      }
+    }
+    if op == .loop {
+      let region = b.regions[step.region] else { return false }
+      if step.traits & .indexed != .indexed {
+        m.marks[k].side = next else { return false }
+        next = next + 1 else { return false }
+      }
+      for v in region.params.at..region.params.end() { next = m.seat(&b, v, next) else { return false } }
+      if step.traits & .indexed == .indexed {
+        m.marks[k].side = m.places[region.params.at] else 0 else { return false }
+      }
+    } else if op == .next {
+      next = m.seats_behind(&b, step, k, next) else { return false }
+    } else if step.results.count == 1 and (m.seats[step.results.at].distance else nowhere) != 0 {
+      let further = m.places[step.results.at] else { return false }
+      let place = (m.places[(Pir.reads(of = &b, step = step)[0] else nowhere)] else 0) + further else { return false }
+      m.places[step.results.at] = place else { return false }
+    } else {
+      for v in step.results.at..step.results.end() { next = m.seat(&b, v, next) else { return false } }
+    }
+    m.local_end = next
+    m.puts(&b, &about, step, k, &from)
+    if m.is_short { return false }
+  }
+  m.local_end = next
+  to.buffers = buffers
+  return true
+}
+
+// Gives [value] the slot where it is wanted, or [next]. Returns the next slot that is free.
+positional fn seat(m: &Maker, b: &Pir.Body, value: u32, next: u32) -> u32? {
+  let wanted = m.seats[value].wanted else { return none }
+  m.places[value] = if wanted != 0 then (m.places[wanted - 1] else 0) else next else { return none }
+  if wanted != 0 { return next }
+  return next + words_of(type_of(&b, value)) else none
+}
+
+// The results of a loop are what its last turn hands on, and lie where that does if it was made in the loop: nothing
+// writes there behind the last turn.
+positional fn seats_behind(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, next: u32) -> u32? {
+  let owner = b.steps[(m.side_of(k) else nowhere)] else { return none }
+  var free = next
+  for n in 0..owner.results.count {
+    let result: u32 = wrap(owner.results.at + n)
+    let value = step.operands.get(b.operands, n) else { return none }
+    let distance = m.seats[value].distance else { return none }
+    let origin = b.values[wrap(value - distance)] else { return none }
+    let maker = (b.steps[origin.step] else Pir.Step()).op
+    let is_own = origin.region == owner.region and maker != .constant and maker != .address
+    if is_own and (m.seats[result].wanted else nowhere) == 0 {
+      m.places[result] = m.places[value] else 0 else { return none }
+    } else {
+      free = m.seat(&b, result, free) else { return none }
+    }
+  }
+  return free
+}
+
+// ---- Entries
+
+// Puts an entry for all steps up to [k] that have none yet.
+positional fn put(m: &Maker, k: u64, code: Code, from: &Memory.Source) {
+  let at: u32 = wrap(u32(k))
+  if m.begun <= at {
+    for place in stack([m.begun, at]) {
+      m.marks[place].entry = wrap(m.codes.count + 1) else {
+        m.is_short = true
+        return
+      }
+    }
+  }
+  if not Growable.push(to = &m.codes, item = code, from = &from)
+      or not Growable.push(to = &m.steps, item = Place(first = min(m.begun, at), own = at), from = &from) {
+    m.is_short = true
+  }
+  m.begun = wrap(at + 1)
+}
+
+// Puts [code] in the place of the last entry, which it does too, with the steps up to [k].
+positional fn join(m: &Maker, k: u64, code: Code) {
+  if m.codes.count == 0 or not m.codes.set(index = i64(m.codes.count) - 1, item = code) { m.is_short = true }
+  m.begun = wrap(u32(k) + 1)
+}
+
+// The last entry, if it is one of this straight run and makes [value], which nobody but one step reads.
+positional fn behind(m: &Maker, b: &Pir.Body, value: u32) -> Code? {
+  if m.codes.count <= m.run_at { return none }
+  let seat = &m.seats[value] else { return none }
+  if seat.uses != 1 or seat.distance != 0 { return none }
+  let step = (b.values[value] else Pir.Value(step = nowhere)).step
+  let place = m.steps.last() else { return none }
+  if step == nowhere or step < place.first { return none }
+  let code = m.codes.last() else { return none }
+  if code.to != (m.places[value] else nowhere) { return none }
+  return code
+}
+
+// Says of each entry of the run that ends with the step [k] how many steps there are up to that.
+positional fn ends_run(m: &Maker, k: u64) {
+  let codes = m.codes.used()
+  for n in m.run_at..m.codes.count {
+    if let code = &codes[n] { code.rest = wrap(u32(k) + 1 - (m.steps.get(n) else Place()).first) }
+  }
+  m.run_at = m.codes.count
+}
+
+// A read-only constant word (never copied into the frame unless [in_frame] promotes it).
+positional fn ro_constant(m: &Maker, number: u64, from: &Memory.Source) -> u32 {
+  let pool = m.ro_pool.used()
+  let first: u32 = sat(m.ro_pool.count - looked_at)
+  for n in first..u32(length(pool)) { if pool[n] == number { return wrap(ro_tag + n) } }
+  if not Growable.push(to = &m.ro_pool, item = number, from = &from) { m.is_short = true }
+  return wrap(ro_tag + m.ro_pool.count - 1)
+}
+
+// A constant word copied into the frame at call entry.
+positional fn constant(m: &Maker, number: u64, from: &Memory.Source) -> u32 {
+  let pool = m.frame_pool.used()
+  let first: u32 = sat(m.frame_pool.count - looked_at)
+  for n in first..u32(length(pool)) { if pool[n] == number { return wrap(frame_pool_tag + n) } }
+  if not Growable.push(to = &m.frame_pool, item = number, from = &from) { m.is_short = true }
+  return wrap(frame_pool_tag + m.frame_pool.count - 1)
+}
+
+// The value of [slot] if it is a single-word constant in `ro_pool`.
+positional fn ro_value(m: &Maker, slot: u32) -> u64? {
+  if slot < ro_tag or slot > waits_from { return none }
+  return m.ro_pool.get(slot - ro_tag)
+}
+
+// Ensures [slot] lies in the frame, promoting a read-only constant to `frame_pool` if needed.
+positional fn in_frame(m: &Maker, slot: u32, from: &Memory.Source) -> u32 {
+  let value = m.ro_value(slot) else { return slot }
+  return m.constant(value, &from)
+}
+
+// The slot of the lower of two words that are [number], copied into the frame.
+positional fn wide_constant(m: &Maker, number: u128, from: &Memory.Source) -> u32 {
+  let words = stack([wrap(u64(number)), wrap(u64(number >> 64))])
+  if not Growable.push_all(to = &m.frame_pool, items = words, from = &from) { m.is_short = true }
+  return wrap(frame_pool_tag + m.frame_pool.count - 2)
+}
+
+// Puts a pair behind the others, but for one that copies a word onto itself.
+positional fn pair(m: &Maker, from_slot: u32, to: u32, from: &Memory.Source) {
+  if from_slot == to { return }
+  // All transfers within a function use just the frame, including constant lanes.
+  let slot = m.in_frame(from_slot, &from)
+  if not Growable.push(to = &m.pairs, item = Pair(from = slot, to = to), from = &from) { m.is_short = true }
+}
+
+// Puts the pairs that give the values [to] what the values [values] are, as if all were copied at once: a word that a
+// pair before it writes waits elsewhere. Returns whether an entry can count them.
+positional fn hands(m: &Maker, b: &Pir.Body, values: [u32], to: u32, from: &Memory.Source) -> bool {
+  let first = m.pairs.count
+  for n in 0..length(values) {
+    let value = values[n]
+    let source = m.places[value] else { return false }
+    let target = m.places[to + n] else { return false }
+    for w in 0..words_of(type_of(&b, value)) { m.pair(wrap(source + w), wrap(target + w), &from) }
+  }
+  let end = m.pairs.count
+  let count = end - first else { return false }
+  if count > greatest(u16) { return false }
+  // A single pair can never overwrite another pair's input. Only a parallel copy needs
+  // space to remember which of the slots assigned so far it has written.
+  if count < 2 { return true }
+  if not Growable.extend_zeroed(of = &m.written, count = m.local_end, from = &from) {
+    m.is_short = true
+    return false
+  }
+  wrap(m.turns += 1)
+  let written = m.written.used()
+  var waiting: u32 = 0
+  // Saving one word can move the list. Take each pair from where it lies now.
+  for n in first..end {
+    let one = &m.pairs.used()[n] else { return false }
+    let is_gone = (written[one.from] else 0) == m.turns
+    if let at = &written[one.to] { at = m.turns }
+    if not is_gone { continue }
+    let place: u32 = wrap(greatest(u32) - waiting)
+    waiting = wrap(waiting + 1)
+    let source = one.from
+    one.from = place
+    if not Growable.push(to = &m.pairs, item = Pair(from = source, to = place), from = &from) { m.is_short = true }
+  }
+  if waiting == 0 { return true }
+  m.spares = max(m.spares, waiting)
+  // Those that wait are read first.
+  let all = &m.pairs.used()[first..] else { return false }
+  Views.reverse(items = &all[0..count] else all[0..0])
+  Views.reverse(items = &all[count..] else all[0..0])
+  Views.reverse(items = all)
+  return length(all) <= greatest(u16)
+}
+
+// Puts what the step [k] does behind the entries, or an entry that stops the loop there.
+positional fn puts(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k: u64, from: &Memory.Source) {
+  let op = step.op
+  let reads = Pir.reads(of = &b, step = step)
+  let own = type_of(&b, step.results.at)
+  // What the caller asked for is counted on the way of the reference.
+  let says = own.kind == .bool or op.within(.divide, .remainder) or op.within(.deposit, .gather)
+  let is_told = about.told
+      and ((says and u8(op) < u8(Pir.Op.vector))
+          or op == .branch
+          or op == .next
+          or op == .switch
+          or op == .call
+          or op == .split
+          or op == .stack)
+  // Even a choice or a lane taken as it lies can give a NaN. Only the reference asks whether that stops the run.
+  let asks_float = own.kind == .float32 and (op == .select or op == .insert or op == .extract)
+  if is_told or asks_float {
+    m.puts_stay(op, k, &from)
+    return
+  }
+  if op == .prove {
+    if not m.puts_claim(&b, step, k, &from) { m.puts_stay(op, k, &from) }
+    return
+  }
+  // A raw fixed number keeps its slot, but the least signed word is no number of its type.
+  if op == .raw {
+    let value = reads[0] else nowhere
+    let type = type_of(&b, value)
+    if type.kind == .fixed64 or type.kind == .fixed32 {
+      let high = mask_of(type.kind) >> 1
+      let first = m.places[value] else { m.is_short = true return }
+      for lane in 0..u32(type.lanes) {
+        m.puts_range(wrap(first + lane), wrap(0u64 - high), 2 * u128(high), k, &from)
+      }
+      return
+    }
+  }
+  if op == .keep_stores or (step.results.count == 1 and (m.seats[step.results.at].distance else nowhere) != 0) {
+    return
+  }
+  if op == .erase {
+    let a = m.in_frame(m.places[(reads[0] else nowhere)] else nowhere, &from)
+    let b_at = m.in_frame(m.places[(reads[1] else nowhere)] else nowhere, &from)
+    m.put(k, Code(how = .erase, a = a, b = b_at), &from)
+    return
+  }
+  let is_put = if op == .branch or op.within(.yield, .leave) or op == .loop or op == .switch or op == .call
+      then m.puts_way(&b, &about, step, k, &from)
+      else if op.within(.vector, .index) then m.puts_reach(&b, &about, step, k, &from)
+      else u8(op) < u8(Pir.Op.vector) and m.puts_number(&b, step, k, &from)
+  if not is_put { m.puts_stay(op, k, &from) }
+}
+
+positional fn puts_stay(m: &Maker, op: Pir.Op, k: u64, from: &Memory.Source) {
+  m.put(k, Code(how = .stays), &from)
+  if op == .branch
+      or op == .switch
+      or op == .loop
+      or op == .call
+      or op == .call_pointer
+      or op == .split
+      or op == .fault
+      or op == .discard
+      or op.within(.yield, .leave) {
+    m.ends_run(k)
+  }
+}
+
+positional fn puts_constant(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, from: &Memory.Source) {
+  let own = type_of(&b, step.results.at)
+  if step.op == .address {
+    m.places[step.results.at] = m.ro_constant(about.addresses[step.symbol] else 0, &from) else { return }
+    return
+  }
+  let numbers = step.extra.view(b.numbers) else []
+  if own.lanes == 1 and lane_words(own.kind) == 1 {
+    m.places[step.results.at] = m.ro_constant(word_of(own.kind, numbers[0] else 0), &from) else { return }
+    return
+  }
+  m.places[step.results.at] = wrap(frame_pool_tag + m.frame_pool.count) else { return }
+  for lane in 0..own.lanes {
+    let bits = numbers[lane] else 0
+    if lane_words(own.kind) == 2 {
+      let _ = m.wide_constant(bits, &from)
+    } else if not Growable.push(to = &m.frame_pool, item = word_of(own.kind, bits), from = &from) {
+      m.is_short = true
+    }
+  }
+}
+
+// A claim gives its first operand, which lies in the slot of the result already. One that every number of the type
+// meets has no entry.
+positional fn puts_claim(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from: &Memory.Source) -> bool {
+  let reads = Pir.reads(of = &b, step = step)
+  let type = type_of(&b, reads[0] else nowhere)
+  let kind = type.kind
+  if (type.lanes != 1 and step.operands.count > 1) or kind.is_float() or kind.bytes() > 16 { return false }
+  let numbers = step.extra.view(b.numbers) else []
+  var low: i256 = Evaluator.number(kind, numbers[0] else 0)
+  var high: i256 = Evaluator.number(kind, numbers[1] else 0)
+  var excludes_zero = false
+  if step.traits & .nonzero == .nonzero {
+    if low == 0 { low = 1 }
+    if high == 0 { high = -1 }
+    if low < 0 and high > 0 {
+      if kind.bytes() > 8 or step.operands.count > 1 { return false }
+      excludes_zero = true
+    }
+  }
+  if low > high { return false }
+  let first = m.places[(reads[0] else nowhere)] else 0
+  let least = wrap(u128(low))
+  let span = wrap(u128(high - low))
+  if kind.bytes() == 16 {
+    if step.operands.count > 1 { return false }
+    if span == greatest(u128) { return true }
+    let b_at = m.wide_constant(least, &from)
+    let c_at = m.wide_constant(span, &from)
+    for lane in 0..u32(type.lanes) {
+      m.put(k, Code(how = .other, each = u8(Other.holds_wide), a = wrap(first + 2 * lane), b = b_at, c = c_at), &from)
+    }
+    return true
+  }
+  let is_all = span >= mask_of(kind)
+  if step.operands.count > 1 {
+    let other = type_of(&b, reads[1] else nowhere)
+    if kind.has_sign() or other.kind.has_sign() or other.lanes != 1 or not is_word(other.kind) { return false }
+    let less: u32 = step.number else { return false }
+    let x = m.in_frame(first, &from)
+    if low != 0 { m.puts_range(x, least, span, k, &from) }
+    let y = m.in_frame(m.places[(reads[1] else nowhere)] else 0, &from)
+    m.put(k, Code(how = .holds_order, a = x, b = y, number = wrap(u64(high)), c = less), &from)
+    return true
+  }
+  if excludes_zero {
+    for lane in 0..u32(type.lanes) {
+      let x = m.in_frame(wrap(first + lane), &from)
+      m.put(k, Code(how = .other, each = u8(Other.nonzero), a = x), &from)
+    }
+  }
+  if is_all { return true }
+  for lane in 0..u32(type.lanes) { m.puts_range(wrap(first + lane), least, span, k, &from) }
+  return true
+}
+
+positional fn puts_range(m: &Maker, slot: u32, least: u128, span: u128, k: u64, from: &Memory.Source) {
+  let x = m.in_frame(slot, &from)
+  let low: u64 = wrap(least)
+  let wide: u64 = wrap(span)
+  if low == 0 {
+    m.put(k, Code(how = .holds_to, a = x, number = wide), &from)
+  } else if wide <= greatest(u32) {
+    m.put(k, Code(how = .holds, a = x, number = low, c = wrap(u32(wide))), &from)
+  } else {
+    m.put(k, Code(how = .holds_big, a = x, number = low, b = m.constant(wide, &from)), &from)
+  }
+}
+
+// ---- Numbers
+
+// The slots and kinds of a step on numbers, and where it puts what it gives.
+struct Slots { x: u32 y: u32 z: u32 to: u32 }
+
+positional fn puts_number(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from: &Memory.Source) -> bool {
+  let op = step.op
+  let reads = Pir.reads(of = &b, step = step)
+  let own = type_of(&b, step.results.at)
+  let a = type_of(&b, reads[0] else nowhere)
+  let c = if length(reads) > 1 then type_of(&b, reads[1]) else a
+  if op == .lanes_or and a.kind == own.kind and is_word(a.kind) and own.lanes == 1 and a.lanes > 1 {
+    let first = m.places[(reads[0] else nowhere)] else { return false }
+    let to = m.places[step.results.at] else { return false }
+    m.put(k, Code(how = .or_row, many = a.lanes, to = to, a = first), &from)
+    return true
+  }
+  let is_each = op.within(.add, .shift_right)
+      or op == .complement
+      or op == .negate
+      or op == .clamp
+      or op == .select
+      or op.within(.convert, .raw)
+  if length(reads) == 0 or own.lanes == 0 or (own.lanes != 1 and not is_each) { return false }
+  for value in reads { let lanes = type_of(&b, value).lanes if lanes != 1 and lanes != own.lanes { return false } }
+  for lane in 0..u32(own.lanes) {
+    let s = Slots(
+      x = m.slot(&b, reads, 0, lane),
+      y = m.slot(&b, reads, 1, lane),
+      z = m.slot(&b, reads, 2, lane),
+      to = wrap((m.places[step.results.at] else 0) + lane * lane_words(own.kind)),
+    )
+    if not m.puts_lane(&b, step, own.kind, a.kind, c.kind, s, k, &from) { return false }
+  }
+  return true
+}
+
+// The slot of the lane [lane] of the operand [nth], of which one lane stands for all.
+positional fn slot(m: &Maker, b: &Pir.Body, reads: [u32], nth: u32, lane: u32) -> u32 {
+  let value = reads[nth] else { return 0 }
+  let type = type_of(&b, value)
+  return wrap((m.places[value] else 0) + (if type.lanes == 1 then 0 else lane * lane_words(type.kind)))
+}
+
+// One lane of a step. Whether it has entries hangs on the kinds alone, so that the first lane answers for all.
+positional fn puts_lane(
+  m: &Maker,
+  b: &Pir.Body,
+  step: Pir.Step,
+  own: Kinds.Kind,
+  a: Kinds.Kind,
+  c: Kinds.Kind,
+  s: Slots,
+  k: u64,
+  from: &Memory.Source,
+) -> bool {
+  let op = step.op
+  if op == .select {
+    if own.bytes() > 16 { return false }
+    let x = m.in_frame(s.x, &from)
+    if lane_words(own) == 2 {
+      m.put(k, Code(how = .select, to = s.to, a = x, b = s.y, c = s.z), &from)
+      m.put(k, Code(how = .select, to = wrap(s.to + 1), a = x, b = wrap(s.y + 1), c = wrap(s.z + 1)), &from)
+    } else {
+      m.put(k, Code(how = .select, to = s.to, a = x, b = m.in_frame(s.y, &from), c = m.in_frame(s.z, &from)), &from)
+    }
+    return true
+  }
+  if op == .root and a == .u128 and own == .i64 {
+    m.put(k, Code(how = .other, each = u8(Other.near_root), to = s.to, a = s.x), &from)
+    return true
+  }
+  if op == .floor and a == .fixed64 and own == .i64 {
+    m.put(k, Code(how = .other, each = u8(Other.floor_fixed), to = s.to, a = m.in_frame(s.x, &from)), &from)
+    return true
+  }
+  if own == .fixed64 and a == .fixed64 and c == .fixed64 and step.mode == .proved and op.within(.add, .multiply) {
+    let sub = if op == .add then Other.add_fixed else if op == .subtract then .subtract_fixed else .multiply_fixed
+    m.put(
+      k,
+      Code(how = .other, each = u8(sub), to = s.to, a = m.in_frame(s.x, &from), b = m.in_frame(s.y, &from)),
+      &from,
+    )
+    return true
+  }
+  if op == .raw {
+    if own != .fixed64 or a != .i64 { return false }
+    // The least `i64` is no `fixed64`: it becomes the number above it.
+    let low = m.constant((1 << 63) + 1, &from)
+    m.put(k, Code(how = .greatest_signed, to = s.to, a = m.in_frame(s.x, &from), b = low), &from)
+    return true
+  }
+  if op == .checksum and own == .u32 and a == .u32 and c == .u64 {
+    m.put(k, Code(how = .checksum, to = s.to, a = m.in_frame(s.x, &from), b = m.in_frame(s.y, &from)), &from)
+    return true
+  }
+  if op.is_comparison() and own == .bool and a.is_fixed() and a == c {
+    // A missing first operand goes back to the reference before the comparison can swap its operands.
+    if a != .unit64 {
+      let high = mask_of(a) >> 1
+      m.puts_range(s.x, wrap(0u64 - high), 2 * u128(high), k, &from)
+    }
+    return m.puts_comparison(op, a.stored_as(), c.stored_as(), s, k, &from)
+  }
+  if not is_whole(own) or not is_whole(a) or not is_whole(c) { return false }
+  if op == .complement and own == .bool {
+    let asks = Pir.reads(of = &b, step = step)[0] else nowhere
+    if type_of(&b, asks).lanes == 1 and m.turns_question(&b, asks, s.to, k) { return true }
+  }
+  if op.is_comparison() { return m.puts_comparison(op, a, c, s, k, &from) }
+  if op == .convert or op == .wrap { return m.puts_cut(a, own, s, k, &from) }
+  if op == .narrow { return m.puts_narrow(a, own, s, k, &from) }
+  if op == .clamp { return a == own and c == own and m.puts_clamp(own, s, k, &from) }
+  if op.within(.add_carry, .subtract_borrow) {
+    if a != .u64 or c != .u64 { return false }
+    m.put(
+      k,
+      Code(
+        how = if op == .add_carry then .carries else .borrows,
+        to = s.to,
+        a = m.in_frame(s.x, &from),
+        b = m.in_frame(s.y, &from),
+        c = m.in_frame(s.z, &from),
+      ),
+      &from,
+    )
+    return true
+  }
+  if op == .multiply_wide {
+    if a != c or a.is_signed() != own.is_signed() { return false }
+    let is_long = own.bytes() == 16 and a.bytes() == 8
+    if not is_long and (own.bytes() != 8 or a.bytes() != 4) { return false }
+    let x = m.in_frame(s.x, &from)
+    let y = m.in_frame(s.y, &from)
+    if not is_long {
+      m.put(k, Code(how = .multiply, to = s.to, a = x, b = y), &from)
+    } else {
+      let sub = if own.is_signed() then Other.multiply_wide_signed else .multiply_wide
+      m.put(k, Code(how = .other, each = u8(sub), to = s.to, a = x, b = y), &from)
+    }
+    return true
+  }
+  if own.bytes() == 16 { return m.puts_wide(step, own, a, c, s, k, &from) }
+  if not is_word(a) or not is_word(c) { return false }
+  if op.within(.add, .multiply) {
+    return a == own and c == own and own != .bool and m.puts_sum(step, own, s, k, &from)
+  }
+  return m.puts_word(step, own, a, c, s, k, &from)
+}
+
+// The greater of the first two and then the lesser of that and the third, which waits for it in a slot of its own: the
+// result can lie where the third does.
+positional fn puts_clamp(m: &Maker, own: Kinds.Kind, s: Slots, k: u64, from: &Memory.Source) -> bool {
+  if own == .bool { return false }
+  let is_wide = own.bytes() == 16
+  let is_signed = own.is_signed()
+  m.spares = max(m.spares, 2)
+  let waiting = greatest(u32)
+  if is_wide {
+    let most = if is_signed then Other.greatest_wide_signed else .greatest_wide
+    let least = if is_signed then Other.least_wide_signed else .least_wide
+    m.put(k, Code(how = .other, each = u8(most), to = waiting, a = s.x, b = s.y), &from)
+    m.put(k, Code(how = .other, each = u8(least), to = s.to, a = waiting, b = s.z), &from)
+  } else {
+    let most = if is_signed then How.greatest_signed else .greatest
+    let least = if is_signed then How.least_signed else .least
+    m.put(k, Code(how = most, to = waiting, a = m.in_frame(s.x, &from), b = m.in_frame(s.y, &from)), &from)
+    m.put(k, Code(how = least, to = s.to, a = waiting, b = m.in_frame(s.z, &from)), &from)
+  }
+  return true
+}
+
+positional fn puts_comparison(
+  m: &Maker,
+  op: Pir.Op,
+  a: Kinds.Kind,
+  b: Kinds.Kind,
+  s: Slots,
+  k: u64,
+  from: &Memory.Source,
+) -> bool {
+  if a != b { return false }
+  let is_turned = op == .greater or op == .at_least
+  let x = if is_turned then s.y else s.x
+  let y = if is_turned then s.x else s.y
+  if a.bytes() == 16 {
+    let sub = if op == .equal then Other.equal_wide
+        else if op == .unequal then .unequal_wide
+        else if op == .less or op == .greater then (if a.is_signed() then .less_wide_signed else .less_wide)
+        else if a.is_signed() then .at_most_wide_signed
+        else .at_most_wide
+    m.put(k, Code(how = .other, each = u8(sub), to = s.to, a = x, b = y), &from)
+    return true
+  }
+  if op == .equal or op == .unequal {
+    if let val = m.ro_value(y) {
+      let how = if op == .equal then How.equal_imm else .unequal_imm
+      m.put(k, Code(how = how, to = s.to, a = m.in_frame(x, &from), number = val), &from)
+      return true
+    }
+    if let val = m.ro_value(x) {
+      let how = if op == .equal then How.equal_imm else .unequal_imm
+      m.put(k, Code(how = how, to = s.to, a = m.in_frame(y, &from), number = val), &from)
+      return true
+    }
+  }
+  if (op == .less or op == .greater) and not a.is_signed() {
+    if let val = m.ro_value(y) {
+      m.put(k, Code(how = .less_imm, to = s.to, a = m.in_frame(x, &from), number = val), &from)
+      return true
+    }
+  }
+  let how = if op == .equal then How.equal
+      else if op == .unequal then .unequal
+      else if op == .less or op == .greater then (if a.is_signed() then .less_signed else .less)
+      else if a.is_signed() then .at_most_signed
+      else .at_most
+  m.put(k, Code(how = how, to = s.to, a = m.in_frame(x, &from), b = m.in_frame(y, &from)), &from)
+  return true
+}
+
+// Cuts a number to a type that has not all of its bits, or gives it one that has more than a word.
+positional fn puts_cut(m: &Maker, a: Kinds.Kind, own: Kinds.Kind, s: Slots, k: u64, from: &Memory.Source) -> bool {
+  let x = if a.bytes() == 16 then s.x else m.in_frame(s.x, &from)
+  if own.bytes() == 16 {
+    if a.is_signed() {
+      m.put(k, Code(how = .widen_signed, to = s.to, a = x), &from)
+    } else {
+      m.put(k, Code(how = .other, each = u8(Other.widen), to = s.to, a = x), &from)
+    }
+    return true
+  }
+  if own == .bool or own.bytes() == 8 { return false }
+  if own.is_signed() {
+    m.put(k, Code(how = .extend, to = s.to, a = x, c = unused_bits(own)), &from)
+  } else {
+    m.put(k, Code(how = .bits_and_imm, to = s.to, a = x, number = mask_of(own)), &from)
+  }
+  return true
+}
+
+// The nearest number of a smaller type.
+positional fn puts_narrow(m: &Maker, a: Kinds.Kind, own: Kinds.Kind, s: Slots, k: u64, from: &Memory.Source) -> bool {
+  if not is_word(a) or not is_word(own) or a == .bool or own == .bool { return false }
+  let x = m.in_frame(s.x, &from)
+  let high = if own.is_signed() then mask_of(own) >> 1 else mask_of(own)
+  if not a.is_signed() {
+    m.put(k, Code(how = .least, to = s.to, a = x, b = m.constant(high, &from)), &from)
+    return true
+  }
+  let most = m.constant(min(high, greatest(i64)), &from)
+  let low = m.constant(if own.is_signed() then ~high else 0, &from)
+  m.put(k, Code(how = .least_signed, to = s.to, a = x, b = most), &from)
+  m.put(k, Code(how = .greatest_signed, to = s.to, a = s.to, b = low), &from)
+  return true
+}
+
+// How far below zero the numbers of [kind] go, which have a sign and up to 32 bits.
+positional fn half_of(kind: Kinds.Kind) -> u32 { return 1u32 << (clamp(kind.bytes(), 1, 4) * 8 - 1) }
+
+// A sum, a difference or a product of words of [kind].
+positional fn puts_sum(m: &Maker, step: Pir.Step, kind: Kinds.Kind, s: Slots, k: u64, from: &Memory.Source) -> bool {
+  let op = step.op
+  let mask = mask_of(kind)
+  let is_signed = kind.is_signed()
+  let is_full = kind.bytes() == 8
+  // Fold 64-bit wrapping add/sub by a constant into [How.offset].
+  if step.mode == .wrap and is_full and (op == .add or op == .subtract) {
+    if let val = m.ro_value(s.y) {
+      let delta = if op == .add then val else wrap(0u64 - val)
+      m.put(k, Code(how = .offset, to = s.to, a = m.in_frame(s.x, &from), number = delta), &from)
+      return true
+    }
+    if op == .add {
+      if let val = m.ro_value(s.x) {
+        m.put(k, Code(how = .offset, to = s.to, a = m.in_frame(s.y, &from), number = val), &from)
+        return true
+      }
+    }
+  }
+  let x = m.in_frame(s.x, &from)
+  let y = m.in_frame(s.y, &from)
+  let plain = if op == .add then How.add else if op == .subtract then .subtract else .multiply
+  var code = Code(how = plain, to = s.to, a = x, b = y)
+  if step.mode == .wrap {
+    if not is_full and not is_signed {
+      code.how = if op == .add then .add_cut else if op == .subtract then .subtract_cut else .multiply_cut
+      code.number = mask
+    }
+    m.put(k, code, &from)
+    if not is_full and is_signed {
+      m.put(k, Code(how = .extend, to = s.to, a = s.to, c = unused_bits(kind)), &from)
+    }
+    return true
+  }
+  if step.mode == .proved {
+    if is_full {
+      code.how = if op == .add then (if is_signed then .add_signed else .add_fits)
+          else if op == .subtract then (if is_signed then .subtract_signed else .subtract_fits)
+          else if is_signed then .multiply_signed
+          else .multiply_fits
+    } else {
+      code.how = if op == .add then .add_low else if op == .subtract then .subtract_low else .multiply_low
+      code.number = mask
+      code.c = if is_signed then half_of(kind) else 0
+    }
+    m.put(k, code, &from)
+    return true
+  }
+  if not is_signed {
+    if op == .multiply {
+      code.how = .other
+      code.each = u8(Other.multiply_most)
+    } else {
+      code.how = if op == .add then .add_most else .subtract_least
+    }
+    code.number = mask
+    m.put(k, code, &from)
+    return true
+  }
+  if is_full { return false }
+  m.put(k, code, &from)
+  m.put(k, Code(how = .least_signed, to = s.to, a = s.to, b = m.constant(mask >> 1, &from)), &from)
+  m.put(k, Code(how = .greatest_signed, to = s.to, a = s.to, b = m.constant(~(mask >> 1), &from)), &from)
+  return true
+}
+
+// The other steps on words.
+positional fn puts_word(
+  m: &Maker,
+  step: Pir.Step,
+  own: Kinds.Kind,
+  a: Kinds.Kind,
+  c: Kinds.Kind,
+  s: Slots,
+  k: u64,
+  from: &Memory.Source,
+) -> bool {
+  let op = step.op
+  let bits = own.bytes() * 8
+  let mask = mask_of(own)
+  let is_signed = own.is_signed()
+  if op == .bits_and or op == .bits_or or op == .bits_xor {
+    if a != own or c != own { return false }
+    let imm_how = if op == .bits_and then How.bits_and_imm else if op == .bits_or then .bits_or_imm else .bits_xor_imm
+    if let val = m.ro_value(s.y) {
+      m.put(k, Code(how = imm_how, to = s.to, a = m.in_frame(s.x, &from), number = val), &from)
+      return true
+    }
+    if let val = m.ro_value(s.x) {
+      m.put(k, Code(how = imm_how, to = s.to, a = m.in_frame(s.y, &from), number = val), &from)
+      return true
+    }
+    let how = if op == .bits_and then How.bits_and else if op == .bits_or then .bits_or else .bits_xor
+    m.put(k, Code(how = how, to = s.to, a = m.in_frame(s.x, &from), b = m.in_frame(s.y, &from)), &from)
+    return true
+  }
+  if op == .complement {
+    if a != own { return false }
+    m.put(
+      k,
+      Code(
+        how = .bits_xor_imm,
+        to = s.to,
+        a = m.in_frame(s.x, &from),
+        number = if is_signed then greatest(u64) else mask,
+      ),
+      &from,
+    )
+    return true
+  }
+  if op == .divide or op == .remainder {
+    if a != own or c != own or own == .bool { return false }
+    let x = m.in_frame(s.x, &from)
+    let y = m.in_frame(s.y, &from)
+    if is_signed {
+      let sub = if op == .divide then Other.divide_signed else .remainder_signed
+      m.put(k, Code(how = .other, each = u8(sub), to = s.to, a = x, b = y), &from)
+    } else {
+      m.put(k, Code(how = if op == .divide then .divide else .remainder, to = s.to, a = x, b = y), &from)
+    }
+    return true
+  }
+  if op == .least or op == .greatest {
+    if a != own or c != own { return false }
+    let how = if op == .least then (if is_signed then How.least_signed else .least)
+        else if is_signed then .greatest_signed
+        else .greatest
+    m.put(k, Code(how = how, to = s.to, a = m.in_frame(s.x, &from), b = m.in_frame(s.y, &from)), &from)
+    return true
+  }
+  if op == .shift_right {
+    if a != own or own == .bool { return false }
+    let x = m.in_frame(s.x, &from)
+    if let by = m.ro_value(s.y) {
+      if by < bits {
+        let how = if is_signed then How.shift_down_signed_imm else .shift_down_imm
+        m.put(k, Code(how = how, to = s.to, a = x, c = wrap(u32(by))), &from)
+        return true
+      }
+    }
+    let how = if is_signed then How.shift_down_signed else .shift_down
+    m.put(k, Code(how = how, to = s.to, a = x, b = m.in_frame(s.y, &from), c = bits), &from)
+    return true
+  }
+  if op == .shift_left {
+    if a != own or own == .bool or (is_signed and step.mode != .wrap) or step.mode == .saturate { return false }
+    let x = m.in_frame(s.x, &from)
+    let keep = if is_signed then greatest(u64) else mask
+    if step.mode == .wrap {
+      if let by = m.ro_value(s.y) {
+        if by < bits {
+          m.put(k, Code(how = .shift_up_imm, to = s.to, a = x, number = keep, c = wrap(u32(by))), &from)
+          if is_signed and bits < 64 {
+            m.put(k, Code(how = .extend, to = s.to, a = s.to, c = unused_bits(own)), &from)
+          }
+          return true
+        }
+      }
+    }
+    let how = if step.mode == .wrap then How.shift_up else .shift_up_fits
+    m.put(k, Code(how = how, to = s.to, a = x, b = m.in_frame(s.y, &from), number = keep, c = bits), &from)
+    if is_signed and bits < 64 {
+      m.put(k, Code(how = .extend, to = s.to, a = s.to, c = unused_bits(own)), &from)
+    }
+    return true
+  }
+  if op == .rotate_left or op == .rotate_right {
+    if a != own or own == .bool or is_signed { return false }
+    let sub = if op == .rotate_left then Other.turn_up else .turn_down
+    m.put(
+      k,
+      Code(
+        how = .other,
+        each = u8(sub),
+        to = s.to,
+        a = m.in_frame(s.x, &from),
+        b = m.in_frame(s.y, &from),
+        number = mask,
+        c = bits,
+      ),
+      &from,
+    )
+    return true
+  }
+  if op == .absolute and a == own and is_signed {
+    m.put(
+      k,
+      Code(how = .other, each = u8(Other.absolute), to = s.to, a = m.in_frame(s.x, &from), number = mask >> 1),
+      &from,
+    )
+    return true
+  }
+  if op == .negate {
+    if a != own or not is_signed { return false }
+    let x = m.in_frame(s.x, &from)
+    if bits == 64 {
+      m.put(k, Code(how = .other, each = u8(Other.negate_signed), to = s.to, a = x), &from)
+    } else {
+      m.put(
+        k,
+        Code(how = .other, each = u8(Other.negate_low), to = s.to, a = x, number = mask, c = half_of(own)),
+        &from,
+      )
+    }
+    return true
+  }
+  // What is counted or turned has no sign.
+  if a.is_signed() or is_signed or own == .bool or a == .bool { return false }
+  let x = m.in_frame(s.x, &from)
+  let unused = unused_bits(a)
+  if op == .whole_root {
+    m.put(k, Code(how = .other, each = u8(Other.root), to = s.to, a = x), &from)
+    return true
+  }
+  let how = if op == .count_ones then How.ones
+      else if op == .trailing_zeros then .zeros_below
+      else if op == .leading_zeros then .zeros_above
+      else if op == .swap_bytes then .swap_bytes
+      else .stays
+  if how == .stays { return false }
+  m.put(
+    k,
+    Code(
+      how = how,
+      to = s.to,
+      a = x,
+      number = if op == .trailing_zeros then 64 - unused else if op == .leading_zeros then unused else 0,
+      c = if op == .swap_bytes then unused else 0,
+    ),
+    &from,
+  )
+  return true
+}
+
+// Has the last entry ask the opposite, if it answers the question that the step [k] turns and nobody else asks for it.
+positional fn turns_question(m: &Maker, b: &Pir.Body, asks: u32, to: u32, k: u64) -> bool {
+  let last = m.behind(&b, asks) else { return false }
+  if last.how == .equal_imm or last.how == .unequal_imm {
+    let how = if last.how == .equal_imm then How.unequal_imm else .equal_imm
+    m.join(k, Code(how = how, to = to, a = last.a, number = last.number))
+    return true
+  }
+  let how = match last.how {
+    equal { How.unequal }
+    unequal { .equal }
+    less { .at_most }
+    at_most { .less }
+    less_signed { .at_most_signed }
+    at_most_signed { .less_signed }
+    else { return false }
+  }
+  let is_order = last.how != .equal and last.how != .unequal
+  let code = Code(how = how, to = to, a = if is_order then last.b else last.a, b = if is_order then last.a else last.b)
+  m.join(k, code)
+  return true
+}
+
+// Numbers of 128 bits.
+positional fn puts_wide(
+  m: &Maker,
+  step: Pir.Step,
+  own: Kinds.Kind,
+  a: Kinds.Kind,
+  c: Kinds.Kind,
+  s: Slots,
+  k: u64,
+  from: &Memory.Source,
+) -> bool {
+  let op = step.op
+  if a != own { return false }
+  if op == .complement {
+    m.put(k, Code(how = .bits_xor_imm, to = s.to, a = s.x, number = greatest(u64)), &from)
+    m.put(k, Code(how = .bits_xor_imm, to = wrap(s.to + 1), a = wrap(s.x + 1), number = greatest(u64)), &from)
+    return true
+  }
+  if c != own { return false }
+  if op.within(.bits_and, .bits_xor) {
+    let how = if op == .bits_and then How.bits_and else if op == .bits_or then .bits_or else .bits_xor
+    m.put(k, Code(how = how, to = s.to, a = s.x, b = s.y), &from)
+    m.put(k, Code(how = how, to = wrap(s.to + 1), a = wrap(s.x + 1), b = wrap(s.y + 1)), &from)
+    return true
+  }
+  let is_signed = own.is_signed()
+  let fits = step.mode == .proved
+  var sub = Other.add_wide
+  if op.within(.add, .multiply) {
+    if step.mode == .saturate { return false }
+    sub = if op == .add then (if not fits then .add_wide else if is_signed then .add_wide_signed else .add_wide_fits)
+        else if op == .subtract
+        then (if not fits then .subtract_wide else if is_signed then .subtract_wide_signed else .subtract_wide_fits)
+        else if fits then (if is_signed then .multiply_pair_signed else .multiply_wide_fits)
+        else .multiply_wide_cut
+  } else if op == .divide or op == .remainder {
+    if is_signed { return false }
+    sub = if op == .divide then .divide_wide else .remainder_wide
+  } else if op == .least or op == .greatest {
+    sub = if op == .least then (if is_signed then .least_wide_signed else .least_wide)
+        else if is_signed then .greatest_wide_signed
+        else .greatest_wide
+  } else if op == .shift_right {
+    sub = if is_signed then .shift_down_wide_signed else .shift_down_wide
+  } else if op == .shift_left {
+    if step.mode != .wrap { return false }
+    sub = .shift_up_wide
+  } else {
+    return false
+  }
+  m.put(k, Code(how = .other, each = u8(sub), to = s.to, a = s.x, b = s.y), &from)
+  return true
+}
+
+// ---- Memory
+
+positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k: u64, from: &Memory.Source) -> bool {
+  let op = step.op
+  let reads = Pir.reads(of = &b, step = step)
+  let own = type_of(&b, step.results.at)
+  let raw_x = m.places[(reads[0] else nowhere)] else 0
+  let raw_y = m.places[(reads[1] else nowhere)] else 0
+  let to = m.places[step.results.at] else 0
+  let number: u64 = wrap(u64(step.number))
+  if op == .stack {
+    let at = m.side_of(k) else { return false }
+    let used: u8 = if length(reads) == 0 then 0 else 1
+    let x = if used != 0 then m.in_frame(raw_x, &from) else 0
+    m.put(k, Code(how = .buffer, each = used, to = to, a = x, number = number, c = at), &from)
+    return true
+  }
+  if op == .vector or op == .insert {
+    let first = m.pairs.count
+    var next = to
+    if op == .insert {
+      let words = lane_words(own.kind)
+      if type_of(&b, reads[1] else nowhere).lanes != 1 or type_of(&b, reads[0] else nowhere) != own { return false }
+      if step.number < 0 or step.number >= own.lanes { return false }
+      for w in 0..words_of(own) {
+        let is_new = i64(w / words) == step.number
+        m.pair(if is_new then wrap(raw_y + w % words) else wrap(raw_x + w), wrap(to + w), &from)
+      }
+    } else {
+      for value in reads {
+        let place = m.places[value] else 0
+        for w in 0..words_of(type_of(&b, value)) {
+          m.pair(wrap(place + w), next, &from)
+          next = wrap(next + 1)
+        }
+      }
+    }
+    let count: u16 = m.pairs.count - first else { return false }
+    m.put(k, Code(how = .copy, many = count, number = first), &from)
+    return true
+  }
+  if op == .offset {
+    m.put(k, Code(how = .offset, to = to, a = m.in_frame(raw_x, &from), number = number), &from)
+    return true
+  }
+  if op == .index {
+    let x = m.in_frame(raw_x, &from)
+    let y = m.in_frame(raw_y, &from)
+    let last = m.codes.last() else Code()
+    let each: u8? = step.number else none
+    let is_next = m.codes.count > m.run_at and last.how == .holds_order and last.a == y and last.c == 1
+    if is_next {
+      if let size = each {
+        m.join(k, Code(how = .below_index, each = size, to = to, a = y, b = last.b, number = last.number, c = x))
+        return true
+      }
+    }
+    m.put(k, Code(how = .index, to = to, a = x, b = y, number = number), &from)
+    return true
+  }
+  if op != .load and op != .store and op != .lookup { return false }
+  let type = if op == .store then type_of(&b, reads[0] else nowhere) else own
+  let bytes = type.kind.bytes()
+  if bytes == 0 or bytes > 16 { return false }
+  if type.lanes != 1 {
+    // A row goes whole or not at all, so that nothing is written of one that leaves its memory.
+    if op == .lookup or type.kind == .bool or (type.kind.has_sign() and bytes < 8) { return false }
+    let row = Code(
+      how = if op == .store then .store_row else .load_row,
+      each = wrap(u8(bytes)),
+      many = type.lanes,
+      to = to,
+      a = if op == .store then raw_x else m.in_frame(raw_x, &from),
+      b = if op == .store then m.in_frame(raw_y, &from) else 0,
+      number = number,
+      c = 1,
+    )
+    m.put(k, row, &from)
+    return true
+  }
+  if op == .store {
+    let y = m.in_frame(raw_y, &from)
+    if bytes == 16 {
+      m.put(k, Code(how = .other, each = u8(Other.store_16), a = raw_x, b = y, number = number), &from)
+      return true
+    }
+    let how = if bytes == 1 then How.store_1
+        else if bytes == 2 then .store_2
+        else if bytes == 4 then .store_4
+        else .store_8
+    let value = m.in_frame(raw_x, &from)
+    if (m.codes.last() else Code()).how == .offset {
+      if let last = m.behind(&b, reads[1] else nowhere) {
+        m.join(k, Code(how = how, a = value, b = last.a, number = wrap(last.number + number)))
+        return true
+      }
+    }
+    m.put(k, Code(how = how, a = value, b = y, number = number), &from)
+    return true
+  }
+  if op == .lookup {
+    let table = about.addresses[step.symbol] else 0
+    let tables_at = about.tables_at
+    if table < tables_at or table >= about.tables_end or bytes == 16 { return false }
+    let offset = table - tables_at
+    let how = if bytes == 1 then How.look_1 else if bytes == 2 then .look_2 else if bytes == 4 then .look_4 else .look_8
+    m.put(k, Code(how = how, to = to, a = m.in_frame(raw_x, &from), number = offset), &from)
+  } else if not m.joins_index(&b, reads[0] else nowhere, bytes, step, to, k) {
+    let x = m.in_frame(raw_x, &from)
+    if bytes == 16 {
+      m.put(k, Code(how = .other, each = u8(Other.load_16), to = to, a = x, number = number), &from)
+    } else {
+      let how = if bytes == 1 then How.load_1
+          else if bytes == 2 then .load_2
+          else if bytes == 4 then .load_4
+          else .load_8
+      m.put(k, Code(how = how, to = to, a = x, number = number), &from)
+    }
+  }
+  if type.kind == .bool {
+    m.put(k, Code(how = .bits_and_imm, to = to, a = to, number = 1), &from)
+  } else if type.kind.has_sign() and bytes < 8 {
+    m.put(k, Code(how = .extend, to = to, a = to, c = unused_bits(type.kind)), &from)
+  }
+  return true
+}
+
+// Has the last entry read at the address that it gives, if nobody else asks for that.
+positional fn joins_index(m: &Maker, b: &Pir.Body, address: u32, bytes: u32, step: Pir.Step, to: u32, k: u64) -> bool {
+  let last = m.behind(&b, address) else { return false }
+  let further: u32 = step.number else { return false }
+  if bytes > 8 { return false }
+  if last.how == .index {
+    let how = if bytes == 1 then How.index_load_1
+        else if bytes == 2 then .index_load_2
+        else if bytes == 4 then .index_load_4
+        else .index_load_8
+    m.join(k, Code(how = how, to = to, a = last.a, b = last.b, number = last.number, c = further))
+    return true
+  }
+  if last.how != .below_index or further != 0 { return false }
+  let how = if bytes == 1 then How.below_load_1
+      else if bytes == 2 then .below_load_2
+      else if bytes == 4 then .below_load_4
+      else .below_load_8
+  m.join(k, Code(how = how, each = last.each, to = to, a = last.a, b = last.b, number = last.number, c = last.c))
+  return true
+}
+
+// ---- Steps that lead elsewhere
+
+positional fn puts_way(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k: u64, from: &Memory.Source) -> bool {
+  let op = step.op
+  let reads = Pir.reads(of = &b, step = step)
+  let first = m.pairs.count
+  let raw_x = m.places[(reads[0] else nowhere)] else 0
+  if op == .branch { return m.puts_branch(&b, step, reads[0] else nowhere, k, &from) }
+  if op == .yield {
+    let owner = b.steps[(m.side_of(k) else nowhere)] else { return false }
+    let after = Pir.after(of = &b, at = m.side_of(k) else nowhere)
+    if length(reads) == 1 {
+      if let val = m.ro_value(raw_x) {
+        let to = m.places[owner.results.at] else { return false }
+        m.put(k, Code(how = .move_const, to = to, number = val, c = after), &from)
+        m.ends_run(k)
+        return true
+      }
+    }
+    if not m.hands(&b, reads, owner.results.at, &from) { return false }
+    let count: u16 = m.pairs.count - first else { return false }
+    if count == 1 {
+      let one = m.pairs.pop() else Pair()
+      m.put(k, Code(how = .move, to = one.to, a = one.from, c = after), &from)
+    } else {
+      m.put(k, Code(how = .jump, many = count, to = after, number = first), &from)
+    }
+  } else if op == .loop {
+    let region = b.regions[step.region] else { return false }
+    let own = if step.traits & .indexed == .indexed then 1 else 0
+    if not m.hands(&b, reads, wrap(region.params.at + own), &from) { return false }
+    let count: u16 = m.pairs.count - first else { return false }
+    m.put(k, Code(how = .loop, many = count, to = m.side_of(k) else 0, number = first, c = region.first), &from)
+  } else if op == .next {
+    return m.puts_next(&b, step, reads, k, &from)
+  } else if op == .switch {
+    let many: u16 = step.extra.count else { return false }
+    let numbers = step.extra.view(b.numbers) else { return false }
+    let firsts = stack(Lists.List(u32))
+    var number = step.region
+    var other: u32 = 0
+    while number != 0 bound Pir.most_ways else { return false } {
+      let region = b.regions[number] else { return false }
+      other = region.first
+      if not Growable.push(to = &firsts, item = other, from = &from) { return false }
+      number = Pir.next_region(step, number, region)
+    }
+    for one in numbers {
+      let way = firsts.get(wrap(i64(one))) else { return false }
+      if not Growable.push(to = &m.pairs, item = Pair(from = way, to = 0), from = &from) { return false }
+    }
+    m.put(k, Code(how = .switch, many = many, a = m.in_frame(raw_x, &from), number = first, c = other), &from)
+  } else {
+    // A call gives its words to the first slots of the callee, and a `leave` to those of the result.
+    var gives: u32 = 0
+    for v in step.results.at..step.results.end() { gives = wrap(gives + words_of(type_of(&b, v))) }
+    let row: u32 = (about.addresses[step.symbol] else 0) - about.functions_at else nowhere
+    let is_apart = op == .call and (step.extra.count != 0 or (about.apart[row] else true))
+    if is_apart { return false }
+    for value in reads {
+      let place = m.places[value] else 0
+      for w in 0..words_of(type_of(&b, value)) {
+        let nth = wrap(m.pairs.count - first)
+        if not Growable.push(to = &m.pairs, item = Pair(from = wrap(place + w), to = nth), from = &from) {
+          return false
+        }
+      }
+    }
+    let count: u16 = m.pairs.count - first else { return false }
+    m.put(
+      k,
+      Code(
+        how = if op == .call then .call else .leave,
+        many = count,
+        to = if op == .call and step.results.count != 0 then (m.places[step.results.at] else 0) else 0,
+        number = u64(first) | (u64(if op == .call then gives else 0) << 32),
+        c = row,
+      ),
+      &from,
+    )
+  }
+  m.ends_run(k)
+  return true
+}
+
+positional fn puts_branch(m: &Maker, b: &Pir.Body, step: Pir.Step, asks: u32, k: u64, from: &Memory.Source) -> bool {
+  let yes = b.regions[step.region] else { return false }
+  let no = b.regions[step.other] else { return false }
+  let after = Pir.after(of = &b, at = wrap(u32(k)))
+  let to = if step.region != 0 then yes.first else after
+  let other = if step.other != 0 then no.first else after
+  let last = m.behind(&b, asks) else Code()
+  if last.how == .equal_imm {
+    m.join(k, Code(how = .branch_equal_imm, to = to, a = last.a, number = last.number, c = other))
+  } else if last.how == .unequal_imm or last.how == .bits_xor_imm {
+    m.join(k, Code(how = .branch_equal_imm, to = other, a = last.a, number = last.number, c = to))
+  } else if last.how == .less_imm {
+    m.join(k, Code(how = .branch_less_imm, to = to, a = last.a, number = last.number, c = other))
+  } else {
+    let how = match last.how {
+      equal, unequal { How.branch_equal }
+      less { .branch_less }
+      at_most { .branch_at_most }
+      less_signed { .branch_less_signed }
+      at_most_signed { .branch_at_most_signed }
+      else { .branch }
+    }
+    if how == .branch {
+      m.put(k, Code(how = how, to = to, a = m.in_frame(m.places[asks] else 0, &from), c = other), &from)
+    } else if last.how == .unequal {
+      m.join(k, Code(how = how, to = other, a = last.a, b = last.b, c = to))
+    } else {
+      m.join(k, Code(how = how, to = to, a = last.a, b = last.b, c = other))
+    }
+  }
+  m.ends_run(k)
+  return true
+}
+
+// An entry that asks for another turn, and one behind it for what comes after the last one.
+positional fn puts_next(m: &Maker, b: &Pir.Body, step: Pir.Step, reads: [u32], k: u64, from: &Memory.Source) -> bool {
+  let at = m.side_of(k) else { return false }
+  let owner = b.steps[at] else { return false }
+  let region = b.regions[owner.region] else { return false }
+  let is_asked = step.traits & .optional == .optional
+  let count = if is_asked then sat(length(reads) - 1) else length(reads)
+  let carried = reads[0..count] else { return false }
+  let first = m.pairs.count
+  let own = if owner.traits & .indexed == .indexed then 1 else 0
+  if not m.hands(&b, carried, wrap(region.params.at + own), &from) { return false }
+  let many: u16 = m.pairs.count - first else { return false }
+  // Prepare both copy lists before emitting or fusing, so a failure leaves the previous entry intact.
+  let behind = m.pairs.count
+  if not m.hands(&b, carried, owner.results.at, &from) { return false }
+  let left: u16 = m.pairs.count - behind else { return false }
+  var code = Code(
+    how = if is_asked then .next else .next_always,
+    each = if owner.traits & .ends == .ends then 1 else 0,
+    many = many,
+    to = m.side_of(at) else 0,
+    number = wrap(u64(owner.number)) | (u64(first) << first_at),
+    c = region.first,
+  )
+  let asks = if is_asked then (reads[count] else nowhere) else nowhere
+  let last = m.behind(&b, asks) else Code()
+  if last.how == .less {
+    code.how = .next_less
+    code.a = last.a
+    code.b = last.b
+    m.join(k, code)
+  } else if last.how == .less_imm {
+    code.how = .next_less
+    code.a = last.a
+    code.b = m.constant(last.number, &from)
+    m.join(k, code)
+  } else {
+    code.a = if is_asked then m.in_frame(m.places[asks] else 0, &from) else 0
+    m.put(k, code, &from)
+  }
+  m.put(k, Code(how = .jump, many = left, to = Pir.after(of = &b, at = at), number = behind), &from)
+  m.ends_run(k)
+  return true
+}
+
+positional fn within(how: How, first: How, last: How) -> bool { return u8(how) >= u8(first) and u8(how) <= u8(last) }
+
+// Resolves a temporary slot tag into its final slot number.
+positional fn resolved(m: &Maker, slot: u32, copy_at: u32, words: u32) -> u32 {
+  if slot < frame_pool_tag { return slot }
+  if slot > waits_from { return wrap(m.spare + (greatest(u32) - slot)) }
+  if slot >= ro_tag { return wrap(words + (slot - ro_tag)) }
+  return wrap(copy_at + (slot - frame_pool_tag))
+}
+
+// Resolves all temporary slot tags and step targets, and verifies every slot and jump target once for the whole function.
+positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool {
+  let marks = m.marks
+  let places = m.places
+  for v in 0..length(places) {
+    let slot = m.resolved(places[v], copy_at, words)
+    if slot > max_slot { return false }
+    places[v] = slot
+  }
+  let pairs = m.pairs.used()
+  for n in 0..length(pairs) {
+    pairs[n] = Pair(from = m.resolved(pairs[n].from, copy_at, words), to = m.resolved(pairs[n].to, copy_at, words))
+  }
+  let codes = m.codes.used()
+  let code_count = m.codes.count
+  let pair_count = m.pairs.count
+  for i in 0..length(codes) {
+    let n = length(codes) - 1 - i
+    let code = &codes[n]
+    let how = code.how
+    code.a = m.resolved(code.a, copy_at, words)
+    code.b = m.resolved(code.b, copy_at, words)
+    if not how.within(.branch, .jump) { code.to = m.resolved(code.to, copy_at, words) }
+    let shape = layouts[how].shape
+    let c_is_slot = shape == .a_b_c_to or shape == .chain or (how == .other and code.each == u8(Other.holds_wide))
+    if c_is_slot { code.c = m.resolved(code.c, copy_at, words) }
+    if how.within(.branch, .jump) {
+      let target = (marks[code.to] else Mark()).entry - 1 else { return false }
+      if target >= code_count { return false }
+      code.to = target
+    }
+    if how.within(.branch, .switch) and how != .jump {
+      let target = (marks[code.c] else Mark()).entry - 1 else { return false }
+      if target >= code_count { return false }
+      code.c = target
+    }
+    if how == .switch {
+      if code.number > pair_count or u64(code.many) > pair_count - code.number { return false }
+      for w in 0..code.many {
+        let way = &pairs[wrap(code.number + w)] else { return false }
+        let target = (marks[way.from] else Mark()).entry - 1 else { return false }
+        if target >= code_count { return false }
+        way.from = target
+      }
+    } else if how == .copy or how == .jump or how == .loop or how.within(.next, .next_always) {
+      let first = if how.within(.next, .next_always) then code.number >> first_at else code.number
+      if first > pair_count or u64(code.many) > pair_count - first { return false }
+      for w in 0..code.many {
+        let one = pairs[wrap(first + w)] else { return false }
+        if one.from >= words or one.to >= words { return false }
+      }
+    } else if how == .call or how == .leave {
+      let first = code.number & greatest(u32)
+      if first > pair_count or u64(code.many) > pair_count - first { return false }
+      for w in 0..code.many {
+        let one = pairs[wrap(first + w)] else { return false }
+        if one.from >= max_slot { return false }
+      }
+      if code.many == 1 {
+        let arg = pairs[first] else { return false }
+        if arg.from < words {
+          code.a = arg.from
+          code.each = 1
+        }
+      } else if how == .call and code.many >= 2 and code.many <= 4 {
+        let args = pairs[first..][0..code.many] else { return false }
+        let x = args[0] else { return false }
+        let y = args[1] else { return false }
+        let z = (args[2] else Pair()).from
+        let w = (args[3] else Pair()).from
+        if x.from < words and y.from < words and z < words and w < words and max(z, w) <= greatest(u16) {
+          code.a = x.from
+          code.b = y.from
+          code.number = (code.number & (u64(greatest(u32)) << 32)) | z | (u64(w) << bits(u16))
+          code.each = 1
+        }
+      }
+      if how == .call {
+        let gives = code.number >> 32
+        if gives != 0 and (code.to > words or gives > words - code.to) { return false }
+      }
+    }
+    if not checks_slots(&code, words) { return false }
+    if how == .carries or how == .borrows {
+      // A chain can start anew at any word. Only the previous high bit may feed the next one.
+      code.many = 1
+      if let next = codes[n + 1] {
+        if next.how == how and next.c == u64(code.to) + 1 { code.many = sat(next.many + 1) }
+      }
+    }
+    if how.within(.branch, .move_const) and not routes(&codes, n) { return false }
+  }
+  return true
+}
+
+// Verifies that every frame slot read or written by [code] lies within `0..words`.
+positional fn checks_slots(code: &Code, words: u32) -> bool {
+  match layouts[code.how].shape {
+    separate { return true }
+    to { return code.to < words }
+    a { return code.a < words }
+    a_b {
+      return code.a < words and code.b < words
+    }
+    a_to {
+      return code.a < words and code.to < words
+    }
+    a_b_to {
+      return code.a < words and code.b < words and code.to < words
+    }
+    a_b_c_to {
+      return code.a < words and code.b < words and code.c < words and code.to < words
+    }
+    row { return code.a <= words and code.many <= words - code.a and code.to < words }
+    a_pair { return words >= 2 and code.a < words and code.to < words - 1 }
+    chain {
+      return words >= 2 and code.a < words and code.b < words and code.c < words and code.to < words - 1
+    }
+    buffer { return code.to < words and (code.each == 0 or code.a < words) }
+    load_row {
+      let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
+      return code.a < words and code.to <= words and count <= words - code.to
+    }
+    store_row {
+      let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
+      return code.b < words and code.a <= words and count <= words - code.a
+    }
+    other { return checks_other(&code, words) }
+    // Only [groups] may issue these, after the slots of all their entries have been checked.
+    group { return false }
+  }
+}
+
+positional fn checks_other(code: &Code, words: u32) -> bool {
+  let sub = Other(code.each) else { return false }
+  match sub {
+    holds_wide { return words >= 2 and code.a < words - 1 and code.b < words - 1 and code.c < words - 1 }
+    divide_signed, remainder_signed, turn_up, turn_down, add_fixed, subtract_fixed, multiply_fixed, multiply_most {
+      return code.a < words and code.b < words and code.to < words
+    }
+    nonzero { return code.a < words }
+    near_root { return words >= 2 and code.a < words - 1 and code.to < words }
+    negate_signed, negate_low, root, floor_fixed, absolute { return code.a < words and code.to < words }
+    load_16, widen { return words >= 2 and code.a < words and code.to < words - 1 }
+    store_16 { return words >= 2 and code.a < words - 1 and code.b < words }
+    multiply_wide, multiply_wide_signed {
+      return words >= 2 and code.a < words and code.b < words and code.to < words - 1
+    }
+    equal_wide, unequal_wide, less_wide, at_most_wide, less_wide_signed, at_most_wide_signed {
+      return words >= 2 and code.a < words - 1 and code.b < words - 1 and code.to < words
+    }
+    else { return words >= 2 and code.a < words - 1 and code.b < words - 1 and code.to < words - 1 }
+  }
+}
+
+// A group uses only slots checked by [leads]. Its first entry changes, but the rest stay where they
+// were. The reference can enter there after a short budget or after the group declined a later lane.
+positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
+  let code = m.codes.used()
+  if m.gives_product_top(copy_at) { return }
+  var behind: u64 = 0
+  for at in 0..length(code) {
+    if at < behind { continue }
+    let how = code[at].how
+    if not layouts[how].can_group { continue }
+    if how == .load_1 {
+      m.groups_marks(&b, at, copy_at)
+      behind = at + u64(code[at].many) * mark_entries
+    } else if how == .select {
+      let head = &code[at]
+      var count: u16 = 1
+      for k in at + 1..min(length(code), at + greatest(u16)) {
+        if code[k].how != how or code[k].a != head.a or code[k - 1].to == head.a { break }
+        wrap(count += 1)
+      }
+      if count > 1 {
+        head.how = .choices
+        head.many = count
+        behind = at + count
+      }
+    } else if how == .below_index {
+      let next = code[at + 1] else { continue }
+      if next.how == .load_8 and next.a == code[at].to and next.number == 0 and next.to <= greatest(u16) {
+        code[at].how = .indexed_word
+        code[at].many = wrap(u16(next.to))
+      }
+    } else if how == .holds_to {
+      let next = code[at + 1] else { continue }
+      if next.how == .index and next.b == code[at].a and next.number <= greatest(u32) {
+        code[at].how = .capped_index
+        code[at].b = next.a
+        code[at].c = wrap(u32(next.number))
+        code[at].to = next.to
+      }
+    } else if how == .other {
+      let sub = code[at].each
+      if sub == u8(Other.multiply_wide) or sub == u8(Other.shift_down_wide) {
+        m.halves(at, copy_at)
+        let one = &code[at]
+        let tail = code[at + one.many] else { continue }
+        if tail.a != one.to { continue }
+        if one.how == .product and tail.how == .multiply {
+          one.how = .scaled_product
+          one.c = tail.b
+          one.number = tail.to
+          wrap(one.many += 1)
+        } else if one.how == .upper and tail.how == .subtract {
+          one.how = .upper_minus
+          one.b = tail.b
+          one.c = tail.to
+          wrap(one.many += 1)
+        }
+      } else if sub == u8(Other.shift_down_wide_signed) {
+        if m.rounds(&b, at, copy_at) { behind = at + 6 }
+      } else if sub == u8(Other.widen) {
+        m.groups_order(&b, at)
+      }
+    } else if how == .add_low or how == .add_fits {
+      if (code[at + 1] else Code()).how == .store_4 { m.groups_walk(&b, at, copy_at) }
+    } else if how == .shift_down_imm {
+      m.across(&b, at)
+    } else if how == .store_4 {
+      fields(&code, at)
+    } else if how == .multiply_fits {
+      m.groups_scatter(&b, at, copy_at)
+    }
+    if code[at].how.within(.load_1, .store_8) and (code[at + 1].how else .stays) == how {
+      behind = series(&code, at)
+    }
+  }
+}
+
+// A frame constant after the slot numbers are settled.
+positional fn literal(m: &Maker, slot: u32, copy_at: u32) -> u64? {
+  if slot < copy_at { return none }
+  return m.frame_pool.used()[slot - copy_at] else none
+}
+
+// A temporary whose slot need never be written. A cast or an extract can keep the slot alive behind
+// the last direct reader, and a result made in a carried slot can overwrite an input of the group.
+positional fn private_at(m: &Maker, b: &Pir.Body, at: u64, end: u32) -> bool {
+  let place = m.steps.used()[at] else { return false }
+  let step = b.steps[place.own] else { return false }
+  if step.results.count != 1 { return false }
+  let seat = &m.seats[step.results.at] else { return false }
+  return seat.distance == 0 and seat.last <= end and seat.wanted == 0
+}
+
+/// Entries per byte of a row of marks. A byte adds one to a counter on equality and sets a bit in a second row on
+/// inequality. The two comparisons need not be with the same number.
+export const mark_entries: u32 = 11
+
+positional fn groups_marks(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) {
+  let codes = m.codes.used()
+  let row = codes[at..][0..mark_entries] else { return }
+  let head = &row[0]
+  let x = head.a
+  let y = row[3].a
+  let z = row[8].a
+  var many: u16 = 0
+  while many < greatest(u16) bound greatest(u16) {
+    let i = at + u64(many) * mark_entries
+    let a = codes[i..][0..mark_entries] else { break }
+    if a[0].how != .load_1
+        or a[0].a != x
+        or a[0].number != wrap(head.number + many)
+        or a[1].how != .equal_imm
+        or a[1].a != a[0].to
+        or a[1].number != row[1].number
+        or a[2].how != .select
+        or a[2].a != a[1].to
+        or m.literal(a[2].b, copy_at) != 1
+        or m.literal(a[2].c, copy_at) != 0
+        or a[3].how != .load_4
+        or a[3].a != y
+        or a[3].number != wrap(row[3].number + 4u64 * many)
+        or a[4].how != .add_low
+        or a[4].a != a[3].to
+        or a[4].b != a[2].to
+        or a[4].c != 0
+        or a[4].number != greatest(u32)
+        or a[5].how != .store_4
+        or a[5].a != a[4].to
+        or a[5].b != y
+        or a[5].number != a[3].number
+        or a[6].how != .unequal_imm
+        or a[6].a != a[0].to
+        or a[6].number != row[6].number
+        or a[7].how != .select
+        or a[7].a != a[6].to
+        or a[7].b != a[2].b
+        or a[7].c != a[2].c
+        or a[8].how != .load_4
+        or a[8].a != z
+        or a[8].number != wrap(row[8].number + 4u64 * many)
+        or a[9].how != .bits_or
+        or a[9].a != a[8].to
+        or a[9].b != a[7].to
+        or a[10].how != .store_4
+        or a[10].a != a[9].to
+        or a[10].b != z
+        or a[10].number != a[8].number {
+      break
+    }
+    let end = m.steps.used()[i + mark_entries - 1] else { break }
+    var keeps = false
+    for n in 0..mark_entries {
+      if a[n].how == .store_4 { continue }
+      let to = a[n].to
+      if to == x or to == y or to == z or not m.private_at(&b, i + n, end.own) { keeps = true break }
+    }
+    if keeps { break }
+    many += 1
+  }
+  if many == 0 { return }
+  head.how = .count_marks
+  head.many = many
+}
+
+/// A turn reading a pair of words and writing the second at the index given by the first. The last entry is the
+/// original test for another turn.
+export const scatter_entries: u32 = 9
+
+positional fn groups_scatter(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) {
+  let a = m.codes.used()[at..][0..scatter_entries] else { return }
+  let head = &a[0]
+  let next = &a[8]
+  let j = head.a
+  if next.how != .next_less
+      or next.c != at
+      or next.many != 0
+      or next.a != j
+      or a[7].how != .add_fits
+      or a[7].a != j
+      or a[7].to != j
+      or m.literal(a[7].b, copy_at) != 1
+      or m.literal(head.b, copy_at) != 2
+      or a[1].how != .add_fits
+      or a[1].b != head.to
+      or a[2].how != .index
+      or a[2].b != a[1].to
+      or a[2].number != 8
+      or a[3].how != .load_8
+      or a[3].a != a[2].to
+      or a[3].number != 0
+      or a[4].how != .load_8
+      or a[4].a != a[2].to
+      or a[4].number != 8
+      or a[5].how != .index
+      or a[5].b != a[3].to
+      or a[5].number != 8
+      or a[6].how != .store_8
+      or a[6].a != a[4].to
+      or a[6].b != a[5].to
+      or a[6].number != 0 {
+    return
+  }
+  let end = m.steps.used()[at + 6] else { return }
+  for slot in stack([a[1].a, a[2].a, a[5].a, next.b]) {
+    if slot == j or slot == next.to { return }
+    for n in 0..6 { if a[n].to == slot { return } }
+  }
+  for n in 0..6 {
+    if a[n].to == j or a[n].to == next.to or not m.private_at(&b, at + n, end.own) { return }
+  }
+  if j == next.to or head.rest == 0 { return }
+  head.how = .scatter
+}
+
+// A path over yields with nothing to copy, including the cost of the final straight run.
+struct Way { target: u32 cost: u32 }
+
+// [leads] walks backwards. The target of a yield lies ahead, so it already knows the rest of the path.
+// A yield that moves values still has to run.
+positional fn onward(code: [Code], target: u32) -> Way? {
+  let one = code[target] else { return none }
+  if one.how != .jump or one.many != 0 { return Way(target = target, cost = one.rest) }
+  let cost: u32 = one.rest + one.b else { return none }
+  return Way(target = one.a, cost = cost)
+}
+
+// Keep the first target of a jump, too. A loop exit shares its step with the preceding test. On a short
+// budget it must resume after the exit, since its test may already have consumed the comparison.
+positional fn routes(code: &[Code], at: u64) -> bool {
+  let one = &code[at] else { return false }
+  if one.how == .jump {
+    if one.to <= at { return false }
+    let way = onward(code, one.to) else { return false }
+    one.a = way.target
+    one.b = way.cost
+  } else if one.how == .move or one.how == .move_const {
+    if one.c <= at { return false }
+    let way = onward(code, one.c) else { return false }
+    one.c = way.target
+    one.b = way.cost
+  } else if one.how.within(.branch, .branch_at_most_signed) {
+    if one.to <= at or one.c <= at { return false }
+    let yes = onward(code, one.to) else { return false }
+    let no = onward(code, one.c) else { return false }
+    one.to = yes.target
+    one.c = no.target
+    one.number = u64(yes.cost) | (u64(no.cost) << 32)
+  }
+  return true
+}
+
+// The second word matters even for a shift. A count of 2^64 + 64 must still be refused.
+positional fn double_literal(m: &Maker, slot: u32, copy_at: u32) -> u128? {
+  if slot < copy_at { return none }
+  let pair = m.frame_pool.used()[slot - copy_at..][0..2] else { return none }
+  return u128(pair[0]) | (u128(pair[1]) << bits(u64))
+}
+
+const most_product: u128 = u128(greatest(u64)) * greatest(u64)
+
+// A leaf that multiplies the two incoming words and returns just the upper one. No buffer, other
+// access, observation or possible refusal. A call can run the leaf at its own site once it knows it.
+positional fn gives_product_top(m: &Maker, copy_at: u32) -> bool {
+  let a = m.codes.used()
+  if length(a) != 4 { return false }
+  let first = &a[0]
+  if first.how != .other
+      or first.each != u8(Other.multiply_wide)
+      or first.a != 0
+      or first.b != 1
+      or a[1].how != .other
+      or a[1].each != u8(Other.shift_down_wide)
+      or a[1].a != first.to
+      or m.double_literal(a[1].b, copy_at) != bits(u64)
+      or a[2].how != .holds_to
+      or a[2].a != a[1].to
+      or a[2].number < most_product >> bits(u64)
+      or a[3].how != .leave
+      or a[3].many != 1 {
+    return false
+  }
+  let pair = m.pairs.used()[a[3].number] else { return false }
+  if pair.from != a[1].to { return false }
+  first.how = .product_top
+  first.to = pair.from
+  return true
+}
+
+// A product of two unsigned words fits through (2^64 - 1)^2. A logical shift of a pair by a word
+// fits in a word. Keep a tighter upper bound on the shift in the entry itself.
+positional fn halves(m: &Maker, at: u64, copy_at: u32) {
+  let codes = m.codes.used()
+  let one = &codes[at] else { return }
+  let makes = one.each == u8(Other.multiply_wide)
+  if not makes and m.double_literal(one.b, copy_at) != bits(u64) { return }
+  one.how = if makes then .product else .upper
+  one.many = 1
+  one.number = greatest(u64)
+  let check = codes[at + 1] else { return }
+  if check.how != .other or check.each != u8(Other.holds_wide) or check.a != one.to { return }
+  if m.double_literal(check.b, copy_at) != 0 { return }
+  let span = m.double_literal(check.c, copy_at) else { return }
+  if makes and span < most_product { return }
+  one.many = 2
+  one.number = wrap(u64(min(span, greatest(u64))))
+}
+
+// Widening an unsigned word to compare it with a pair. With too little paid for the selected way
+// the original widen is still the next step and both its operands are untouched.
+positional fn groups_order(m: &Maker, b: &Pir.Body, at: u64) {
+  let a = m.codes.used()[at..][0..3] else { return }
+  let one = &a[0]
+  if a[1].how != .other
+      or a[1].each != u8(Other.at_most_wide)
+      or a[1].a != one.to
+      or (a[1].b <= u64(one.to) + 1 and one.to <= u64(a[1].b) + 1)
+      or a[2].how != .branch
+      or a[2].a != a[1].to {
+    return
+  }
+  let end = m.steps.used()[at + 2] else { return }
+  if not m.private_at(&b, at, end.own) or not m.private_at(&b, at + 1, end.own) { return }
+  one.how = .branch_wide
+  one.b = a[1].b
+  one.to = a[2].to
+  one.c = a[2].c
+  one.number = a[2].number
+  // Either copy a word or add to it, with both ways giving the same slot to the same continuation.
+  // Pay for the chosen way and the continuation together, before touching that slot.
+  let code = m.codes.used()
+  let keep = code[one.to] else { return }
+  let add = code[one.c] else { return }
+  let done = code[u64(one.c) + 1] else { return }
+  if keep.how != .move or add.how != .add or done.how != .jump or done.many != 0 { return }
+  if add.to != keep.to or add.a != keep.a or done.a != keep.c { return }
+  let value: u16 = keep.a else { return }
+  let by: u8 = add.b else { return }
+  let yes: u32 = wrap(u32(one.number)) + keep.b else { return }
+  let no: u32 = (one.number >> 32) + done.b else { return }
+  one.how = .adjust
+  one.many = value
+  one.each = by
+  one.to = keep.to
+  one.c = keep.c
+  one.number = u64(yes) | (u64(no) << 32)
+}
+
+// The low bit of the shifted value decides whether a tie goes up. The two adds wrap in PIR, even for
+// values for which rounding the mathematical sum would go past the largest signed number.
+positional fn rounds(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) -> bool {
+  let seq = m.codes.used()[at..][0..6] else { return false }
+  let head = &seq[0]
+  let count = m.double_literal(head.b, copy_at) else { return false }
+  if count == 0 or count >= 128 { return false }
+  let low = &seq[1]
+  let high = &seq[2]
+  let bias = &seq[3]
+  let add = &seq[4]
+  let last = &seq[5]
+  if low.how != .bits_and
+      or high.how != .bits_and
+      or low.a != head.to
+      or high.a != u64(low.a) + 1
+      or high.b != u64(low.b) + 1
+      or high.to != u64(low.to) + 1
+      or m.double_literal(low.b, copy_at) != 1
+      or bias.how != .other
+      or bias.each != u8(Other.add_wide)
+      or bias.a != head.a
+      or add.how != .other
+      or add.each != u8(Other.add_wide)
+      or add.a != bias.to
+      or add.b != low.to
+      or last.how != .other
+      or last.each != head.each
+      or last.a != add.to
+      or m.double_literal(last.b, copy_at) != count {
+    return false
+  }
+  if m.double_literal(bias.b, copy_at) == none { return false }
+  let steps = m.steps.used()[at..][0..6] else { return false }
+  // Both halves of the AND must come from one result. Otherwise its high word could be live.
+  if steps[1].own != steps[2].own { return false }
+  let end = steps[5]
+  for n in stack([0u32, 1, 3, 4]) { if not m.private_at(&b, at + n, end.own) { return false } }
+  head.how = .round_pair
+  head.to = last.to
+  head.c = wrap(u32(count))
+  head.b = bias.b
+  return true
+}
+
+// A word and two byte fields in increasing address order. Both distances are from the word.
+positional fn fields(code: &[Code], at: u64) {
+  let a = code[at..][0..3] else { return }
+  let first = &a[0]
+  if a[1].how != .store_1 or a[2].how != .store_1 or a[1].b != first.b or a[2].b != first.b { return }
+  let second: u8 = a[1].number - first.number else { return }
+  let third: u16 = a[2].number - first.number else { return }
+  if second < size(u32) or third <= second { return }
+  first.how = .fields
+  first.c = a[1].a
+  first.to = a[2].a
+  first.each = second
+  first.many = third
+}
+
+// A counted walk stores a marker and fills a row with a word or the changing index.
+// Keep the original next for the final turn. Between turns its only transfer must be j back to i.
+positional fn groups_walk(m: &Maker, b: &Pir.Body, at: u64, copy_at: u32) {
+  let code = m.codes.used()[at..] else { return }
+  let a = code[0..6] else { return }
+  let head = &a[0]
+  let i = head.a
+  let j = head.to
+  if a[1].how != .store_4
+      or a[2].how != .holds_to
+      or a[2].a != i
+      or a[3].how != .index
+      or a[3].b != i
+      or i == j
+      or head.rest == 0
+      or m.literal(head.b, copy_at) != 1 {
+    return
+  }
+  let each = a[3].number
+  if each != 1 and each != 4 { return }
+  let mask: u64 = if each == 1 then greatest(u8) else greatest(u32)
+  var high = min(a[2].number, u64(greatest(u32) - 1))
+  if head.how == .add_low {
+    if head.c != 0 or head.number == 0 { return }
+    high = min(high, head.number - 1)
+  }
+  var k: u32 = 4
+  if a[4].how == .holds {
+    if a[4].a != j or a[4].number != 1 { return }
+    high = min(high, a[4].c)
+    k = 5
+  }
+  let cut = a[k] else { return }
+  let clips = cut.how == .bits_and_imm
+  if clips { k += 1 }
+  let put = code[k] else { return }
+  let next = code[k + 1] else { return }
+  let turns = next.to
+  if next.how != .next_less
+      or next.a != j
+      or next.c != at
+      or next.many != 1
+      or turns == i
+      or turns == j
+      or put.how != (if each == 1 then How.store_1 else .store_4)
+      or put.b != a[3].to
+      or put.number != 0 {
+    return
+  }
+  let back = m.pairs.used()[next.number >> first_at] else { return }
+  if back.from != j or back.to != i { return }
+  let value = if clips then cut.a else put.a
+  if clips and (cut.to != put.a or cut.number != mask) { return }
+  for slot in stack([a[1].a, a[1].b, a[3].a, next.b]) {
+    if slot == i or slot == j or slot == turns or slot == a[3].to or (clips and slot == cut.to) { return }
+  }
+  let end = m.steps.used()[at + k] else { return }
+  if a[3].to == i or a[3].to == j or a[3].to == turns { return }
+  if clips and (cut.to == i or cut.to == j or cut.to == turns or cut.to == put.b) { return }
+  if value == turns or value == a[3].to or not m.private_at(&b, at + 3, end.own) { return }
+  if clips and (value == cut.to or not m.private_at(&b, at + k - 1, end.own)) { return }
+  head.how = .walk
+  head.b = value
+  head.many = wrap(u16(k + 2))
+  head.each = wrap(u8(each))
+  head.number = high
+}
+
+// Read the two source words before the shift. A live alias of either result still needs the ordinary stores.
+positional fn across(m: &Maker, b: &Pir.Body, at: u64) {
+  let a = m.codes.used()[at..][0..3] else { return }
+  let down = &a[0]
+  let up = &a[1]
+  let join = &a[2]
+  if up.how != .shift_up_imm
+      or join.how != .bits_or
+      or join.a != down.to
+      or join.b != up.to
+      or up.a == down.to
+      or up.to == down.to
+      or up.number != greatest(u64)
+      or down.c == 0
+      or up.c == 0
+      or u64(down.c) + up.c != bits(u64) {
+    return
+  }
+  let end = m.steps.used()[at + 2] else { return }
+  if not m.private_at(&b, at, end.own) or not m.private_at(&b, at + 1, end.own) { return }
+  down.how = .across
+  down.b = up.a
+  down.to = join.to
+}
+
+// Several scalar accesses can use a vector's span check when both their addresses and their
+// frame slots are consecutive. A load over the base must end the row.
+positional fn series(code: &[Code], at: u64) -> u64 {
+  let row = &code[at..] else { return at }
+  let head = &row[0] else { return at }
+  let how = head.how
+  let reads = how.within(.load_1, .load_8)
+  let each: u8 = if how == .load_1 or how == .store_1 then 1
+      else if how == .load_2 or how == .store_2 then 2
+      else if how == .load_4 or how == .store_4 then 4
+      else 8
+  var count: u16 = 1
+  for k in 1..min(length(row), greatest(u16)) {
+    let one = &row[k]
+    if one.how != how or one.number != wrap(head.number + k * each) { break }
+    if reads {
+      if one.a != head.a or one.to != head.to + k or row[k - 1].to == head.a { break }
+    } else if one.b != head.b or one.a != head.a + k {
+      break
+    }
+    wrap(count += 1)
+  }
+  if count != 1 {
+    head.how = if reads then .load_row else .store_row
+    head.each = each
+    head.many = count
+    head.c = count
+  }
+  return wrap(at + count)
+}
+
+example {
+  let code = stack(Code)
+  code.how = .select
+  code.c = 1
+  not checks_slots(&code, 1)
+  checks_slots(&code, 2)
+  code.how = .carries
+  code.c = 0
+  code.to = 1
+  not checks_slots(&code, 2)
+  checks_slots(&code, 3)
+  code.how = .branch_less
+  code.to = 10
+  code.c = 11
+  checks_slots(&code, 1)
+  code.how = .product
+  code.to = 0
+  code.c = 0
+  not checks_slots(&code, 2)
+}
+
+// The slots checked before grouping. Transfers check their lists separately and groups
+// can arise only once the instructions they stand for have passed.
+enum Shape: u8 {
+  separate = 0
+  to = 1
+  a = 2
+  a_b = 3
+  a_to = 4
+  a_b_to = 5
+  a_b_c_to = 6
+  row = 7
+  a_pair = 8
+  chain = 9
+  buffer = 10
+  load_row = 11
+  store_row = 12
+  other = 13
+  group = 14
+}
+
+positional struct Layout { shape: Shape can_group: bool }
+
+const layouts: [Layout; How] = [
+  stays = (.separate, false),
+  copy = (.separate, false),
+  holds_to = (.a, true),
+  holds = (.a, false),
+  holds_order = (.a_b, false),
+  add = (.a_b_to, false),
+  subtract = (.a_b_to, false),
+  multiply = (.a_b_to, false),
+  add_fits = (.a_b_to, true),
+  subtract_fits = (.a_b_to, false),
+  multiply_fits = (.a_b_to, true),
+  add_signed = (.a_b_to, false),
+  subtract_signed = (.a_b_to, false),
+  multiply_signed = (.a_b_to, false),
+  add_low = (.a_b_to, true),
+  subtract_low = (.a_b_to, false),
+  multiply_low = (.a_b_to, false),
+  add_cut = (.a_b_to, false),
+  subtract_cut = (.a_b_to, false),
+  multiply_cut = (.a_b_to, false),
+  add_most = (.a_b_to, false),
+  subtract_least = (.a_b_to, false),
+  extend = (.a_to, false),
+  divide = (.a_b_to, false),
+  remainder = (.a_b_to, false),
+  least = (.a_b_to, false),
+  greatest = (.a_b_to, false),
+  least_signed = (.a_b_to, false),
+  greatest_signed = (.a_b_to, false),
+  shift_up = (.a_b_to, false),
+  shift_up_fits = (.a_b_to, false),
+  shift_down = (.a_b_to, false),
+  shift_down_signed = (.a_b_to, false),
+  shift_up_imm = (.a_to, false),
+  shift_down_imm = (.a_to, true),
+  shift_down_signed_imm = (.a_to, false),
+  bits_and = (.a_b_to, false),
+  bits_or = (.a_b_to, false),
+  bits_xor = (.a_b_to, false),
+  bits_and_imm = (.a_to, false),
+  bits_or_imm = (.a_to, false),
+  bits_xor_imm = (.a_to, false),
+  select = (.a_b_c_to, true),
+  equal = (.a_b_to, false),
+  unequal = (.a_b_to, false),
+  less = (.a_b_to, false),
+  at_most = (.a_b_to, false),
+  less_signed = (.a_b_to, false),
+  at_most_signed = (.a_b_to, false),
+  equal_imm = (.a_to, false),
+  unequal_imm = (.a_to, false),
+  less_imm = (.a_to, false),
+  ones = (.a_to, false),
+  zeros_below = (.a_to, false),
+  zeros_above = (.a_to, false),
+  swap_bytes = (.a_to, false),
+  offset = (.a_to, false),
+  index = (.a_b_to, false),
+  load_1 = (.a_to, true),
+  load_2 = (.a_to, true),
+  load_4 = (.a_to, true),
+  load_8 = (.a_to, true),
+  store_1 = (.a_b, true),
+  store_2 = (.a_b, true),
+  store_4 = (.a_b, true),
+  store_8 = (.a_b, true),
+  look_1 = (.a_to, false),
+  look_2 = (.a_to, false),
+  look_4 = (.a_to, false),
+  look_8 = (.a_to, false),
+  index_load_1 = (.a_b_to, false),
+  index_load_2 = (.a_b_to, false),
+  index_load_4 = (.a_b_to, false),
+  index_load_8 = (.a_b_to, false),
+  below_index = (.a_b_c_to, true),
+  below_load_1 = (.a_b_c_to, false),
+  below_load_2 = (.a_b_c_to, false),
+  below_load_4 = (.a_b_c_to, false),
+  below_load_8 = (.a_b_c_to, false),
+  branch = (.a, false),
+  branch_equal = (.a_b, false),
+  branch_less = (.a_b, false),
+  branch_at_most = (.a_b, false),
+  branch_less_signed = (.a_b, false),
+  branch_at_most_signed = (.a_b, false),
+  branch_equal_imm = (.a, false),
+  branch_less_imm = (.a, false),
+  jump = (.separate, false),
+  move = (.a_to, false),
+  move_const = (.to, false),
+  loop = (.to, false),
+  next = (.a_to, false),
+  next_less = (.a_b_to, false),
+  next_always = (.to, false),
+  switch = (.a, false),
+  call = (.separate, false),
+  leave = (.separate, false),
+  load_row = (.load_row, false),
+  store_row = (.store_row, false),
+  buffer = (.buffer, false),
+  other = (.other, true),
+  erase = (.a_b, false),
+  count_marks = (.group, false),
+  scatter = (.group, false),
+  product = (.group, false),
+  upper = (.group, false),
+  product_top = (.group, false),
+  branch_wide = (.group, false),
+  or_row = (.row, false),
+  checksum = (.a_b_to, false),
+  round_pair = (.group, false),
+  fields = (.group, false),
+  walk = (.group, false),
+  carries = (.chain, false),
+  borrows = (.chain, false),
+  across = (.group, false),
+  holds_big = (.a_b, false),
+  widen_signed = (.a_pair, false),
+  choices = (.group, false),
+  capped_index = (.group, false),
+  scaled_product = (.group, false),
+  upper_minus = (.group, false),
+  adjust = (.group, false),
+  indexed_word = (.group, false)
+]

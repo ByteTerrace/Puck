@@ -1,0 +1,219 @@
+/// Files and folders in memory on UEFI firmware ([Services.Disk]), backed by [MemoryFiles]. Paths follow Linux rules
+/// (`/`) and Linux `errno` numbers. Files live only in RAM and do not outlast a loss of power, so [flush], [flush_at],
+/// and durable [move] (`lasts = true`) refuse with `not_supported` (`ENOTSUP`). There are no links, permissions or file
+/// locks.
+raw module Disk
+import MemoryFiles
+import Services
+import Startup
+
+const holds: Services.Disk = Services.Disk(
+  kind_of = kind_of,
+  open = open,
+  create = create,
+  size_of = size_of,
+  read = read,
+  read_at = read_at,
+  write_at = write_at,
+  append = append,
+  flush = flush,
+  close = close,
+  flush_at = flush_at,
+  move = move,
+  remove = remove,
+  make_folder = make_folder,
+  remove_folder = remove_folder,
+  open_folder = open_folder,
+  next_in = next_in,
+  close_folder = close_folder,
+  may_run = may_run,
+  lock = lock,
+  unlock = unlock,
+)
+
+// Linux `errno.h` numbers.
+const no_entry: u32 = 2
+const no_file_open: u32 = 9
+const no_memory: u32 = 12
+const is_there: u32 = 17
+const no_directory: u32 = 20
+const is_directory: u32 = 21
+const invalid: u32 = 22
+const no_room: u32 = 28
+const too_long: u32 = 36
+const not_empty: u32 = 39
+const bad_name: u32 = 84
+const not_supported: u32 = 95
+
+const default_entries: u64 = 16384
+
+// Initializes [MemoryFiles] from the UEFI pool on first use if the caller (or a trial) has not begun it already.
+positional fn ready() -> bool {
+  if MemoryFiles.is_begun() { return true }
+  return MemoryFiles.begin(take = address(Startup.pool_take), give = address(Startup.pool_give), most = default_entries)
+}
+
+positional fn bad_path(path: [u8]) -> bool {
+  return path == "" or any(for c in path { c == '\0' })
+}
+
+positional fn errno_of(failure: MemoryFiles.Failure) -> u32 {
+  return match failure {
+    none { invalid }
+    absent { no_entry }
+    taken { is_there }
+    full { no_room }
+    too_long { too_long }
+  }
+}
+
+positional fn answer(code: u32) -> Services.Answer { return Services.Answer(code = code) }
+
+export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
+  if bad_path(path) { return answer(bad_name) }
+  if not ready() { return answer(no_memory) }
+  return match MemoryFiles.kind_of(path = path) {
+    absent { answer(no_entry) }
+    file { Services.Answer(value = u32(Services.Kind.file)) }
+    folder { Services.Answer(value = u32(Services.Kind.folder)) }
+  }
+}
+
+export fn open(path: [u8], use: Services.Use) -> Services.Answer {
+  if bad_path(path) { return answer(bad_name) }
+  if not ready() { return answer(no_memory) }
+  let existing = MemoryFiles.kind_of(path = path)
+  if existing == .folder { return answer(is_directory) }
+  if existing == .absent and (use == .reads or use == .goes_on) { return answer(no_entry) }
+  if existing == .file and use == .creates { return answer(is_there) }
+  let mode: MemoryFiles.Mode = match use {
+    reads, goes_on { .existing }
+    creates { .new }
+    empties { .over }
+    appends { .append }
+  }
+  let file = MemoryFiles.open(path = path, mode = mode)
+  if file == 0 { return answer(errno_of(MemoryFiles.failure())) }
+  if use == .empties { let _ = MemoryFiles.truncate(file = file) }
+  return Services.Answer(value = file)
+}
+
+export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer {
+  return open(path = path, use = .creates)
+}
+
+export fn size_of(file: u64) -> Services.Answer {
+  if not MemoryFiles.is_begun() { return answer(no_file_open) }
+  let bytes = MemoryFiles.length_of(file = file) else { return answer(no_file_open) }
+  return Services.Answer(value = bytes)
+}
+
+export fn read(file: u64, to: &[u8]) -> Services.Answer {
+  if not MemoryFiles.is_begun() { return answer(no_file_open) }
+  let got = MemoryFiles.read(file = file, to = &to) else { return answer(no_file_open) }
+  return Services.Answer(value = got)
+}
+
+export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
+  if not MemoryFiles.is_begun() { return answer(no_file_open) }
+  let got = MemoryFiles.read_at(file = file, at = at, to = &to) else { return answer(no_file_open) }
+  return Services.Answer(value = got)
+}
+
+export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
+  if not MemoryFiles.is_begun() or not MemoryFiles.is_open(file = file) { return answer(no_file_open) }
+  if not MemoryFiles.write_at(file = file, at = at, bytes = bytes) { return answer(errno_of(MemoryFiles.failure())) }
+  return Services.Answer(value = length(bytes))
+}
+
+export fn append(file: u64, bytes: [u8]) -> Services.Answer {
+  if not MemoryFiles.is_begun() or not MemoryFiles.is_open(file = file) { return answer(no_file_open) }
+  if not MemoryFiles.write(file = file, bytes = bytes) { return answer(errno_of(MemoryFiles.failure())) }
+  return Services.Answer(value = length(bytes))
+}
+
+/// Files in memory do not outlast a loss of power, so durable flushing is refused.
+export fn flush(file: u64) -> u32 { return not_supported }
+
+export fn close(file: u64) -> u32 {
+  if not MemoryFiles.is_begun() or not MemoryFiles.is_open(file = file) { return no_file_open }
+  MemoryFiles.close(file = file)
+  return 0
+}
+
+/// Files in memory do not outlast a loss of power, so durable flushing is refused.
+export fn flush_at(path: [u8]) -> u32 { return not_supported }
+
+export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
+  if bad_path(from) or bad_path(to) { return answer(bad_name) }
+  if lasts { return answer(not_supported) }
+  if not ready() { return answer(no_memory) }
+  let src = MemoryFiles.kind_of(path = from)
+  if src == .absent { return answer(no_entry) }
+  let dst = MemoryFiles.kind_of(path = to)
+  if dst != .absent {
+    if not replaces { return answer(is_there) }
+    if dst == .folder { return answer(is_directory) }
+    if src == .folder { return answer(no_directory) }
+  }
+  if not MemoryFiles.rename_if(from = from, to = to, replaces = replaces) {
+    return answer(errno_of(MemoryFiles.failure()))
+  }
+  return Services.Answer(value = 1)
+}
+
+export fn remove(path: [u8]) -> u32 {
+  if bad_path(path) { return bad_name }
+  if not ready() { return no_memory }
+  let kind = MemoryFiles.kind_of(path = path)
+  if kind == .absent { return no_entry }
+  if kind == .folder { return is_directory }
+  return if MemoryFiles.remove(path = path) then 0 else errno_of(MemoryFiles.failure())
+}
+
+export fn make_folder(path: [u8]) -> u32 {
+  if bad_path(path) { return bad_name }
+  if not ready() { return no_memory }
+  return if MemoryFiles.create_directory(path = path) then 0 else errno_of(MemoryFiles.failure())
+}
+
+export fn remove_folder(path: [u8]) -> u32 {
+  if bad_path(path) { return bad_name }
+  if not ready() { return no_memory }
+  let kind = MemoryFiles.kind_of(path = path)
+  if kind == .absent { return no_entry }
+  if kind == .file { return no_directory }
+  if MemoryFiles.remove(path = path) { return 0 }
+  let f = MemoryFiles.failure()
+  return if f == .taken then not_empty else errno_of(f)
+}
+
+export fn open_folder(path: [u8]) -> Services.Answer {
+  if bad_path(path) { return answer(bad_name) }
+  if not ready() { return answer(no_memory) }
+  let kind = MemoryFiles.kind_of(path = path)
+  if kind == .absent { return answer(no_entry) }
+  if kind == .file { return answer(no_directory) }
+  let handle = MemoryFiles.open_folder(path = path)
+  if handle == 0 { return answer(errno_of(MemoryFiles.failure())) }
+  return Services.Answer(value = handle)
+}
+
+export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
+  if not MemoryFiles.is_begun() { return Services.Found(code = no_file_open) }
+  let one = MemoryFiles.next_in(folder = folder, to = &to) else { return Services.Found(code = no_file_open) }
+  if one.too_long { return Services.Found(code = too_long) }
+  if not one.found { return Services.Found() }
+  return Services.Found(count = one.count, kind = if one.is_folder then .folder else .file)
+}
+
+export fn close_folder(folder: u64) -> u32 {
+  if not MemoryFiles.is_begun() { return no_file_open }
+  return if MemoryFiles.close_folder(folder = folder) then 0 else no_file_open
+}
+
+export fn may_run(path: [u8]) -> u32 { return not_supported }
+
+export fn lock(path: [u8]) -> Services.Answer { return answer(not_supported) }
+
+export fn unlock(file: u64) -> u32 { return not_supported }

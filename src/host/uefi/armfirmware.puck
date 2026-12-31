@@ -1,0 +1,270 @@
+/// AArch64 procedures of the UEFI host. The relative branches and literal loads are within a single page, with the
+/// vector table in its upper half. The addresses of the fault stack and handler are filled before publication.
+raw module ArmFirmware
+import Bytes
+import Faults
+
+export const counter_at: u64 = 84
+export const token_at: u64 = 96
+export const stop_at: u64 = 108
+export const unsupported_at: u64 = 132
+export const usb_at: u64 = 144
+const begin_thread_at: u64 = 64
+const protect_at: u64 = 244
+const leave_at: u64 = 308
+const enter_at: u64 = 320
+const restore_at: u64 = 372
+const fault_at: u64 = 412
+const top_at: u64 = 576
+const handler_at: u64 = top_at + size(ptr)
+const vectors_at: u64 = 2048
+const stride: u64 = 128
+export const emergency_bytes: u64 = 65536
+
+const code: [u32] = [
+  // switch_stack at 0. A switch saves x19 through x30. No vector register survives a Puck call.
+  0xA9BA53F3,                  // `stp x19, x20, [sp, #-0x60]!`
+  0xA9015BF5,                  // `stp x21, x22, [sp, #0x10]`
+  0xA90263F7,                  // `stp x23, x24, [sp, #0x20]`
+  0xA9036BF9,                  // `stp x25, x26, [sp, #0x30]`
+  0xA90473FB,                  // `stp x27, x28, [sp, #0x40]`
+  0xA9057BFD,                  // `stp x29, x30, [sp, #0x50]`
+  0x910003E2,                  // `mov x2, sp`
+  0xF9000002,                  // `str x2, [x0]`
+  0x9100003F,                  // `mov sp, x1`
+  // resume at 36. A switch, a normal protected return and a fault all restore the same twelve registers.
+  0xA9457BFD,                  // `ldp x29, x30, [sp, #0x50]`
+  0xA94473FB,                  // `ldp x27, x28, [sp, #0x40]`
+  0xA9436BF9,                  // `ldp x25, x26, [sp, #0x30]`
+  0xA94263F7,                  // `ldp x23, x24, [sp, #0x20]`
+  0xA9415BF5,                  // `ldp x21, x22, [sp, #0x10]`
+  0xA8C653F3,                  // `ldp x19, x20, [sp], #0x60`
+  0xD65F03C0,                  // `ret`
+  // begin_thread at 64. A new stack holds start, given, thread_ended and the record in x19 through x22.
+  0xAA1403E0,                  // `mov x0, x20`
+  0xD63F0260,                  // `blr x19`
+  0xAA1603E0,                  // `mov x0, x22`
+  0xD63F02A0,                  // `blr x21`
+  0x00000000,                  // `udf #0x0`
+  // counter at 84. The counter is CNTVCT_EL0, the one the USB callback stamps reports with.
+  0xD5033FDF,                  // `isb`
+  0xD53BE040,                  // `mrs x0, CNTVCT_EL0`
+  0xD65F03C0,                  // `ret`
+  // token at 96. The completion flag in x1 publishes the data of the event.
+  0x52800022,                  // `mov w2, #0x1`
+  0x889FFC22,                  // `stlr w2, [x1]`
+  0xD65F03C0,                  // `ret`
+  // stop at 108. DriverBinding.Stop hands its controller, protocol and agent to CloseProtocol.
+  0xAA0103E3,                  // `mov x3, x1`
+  0xF9401402,                  // `ldr x2, [x0, #0x28]`
+  0xF9401804,                  // `ldr x4, [x0, #0x30]`
+  0xF9401C01,                  // `ldr x1, [x0, #0x38]`
+  0xAA0303E0,                  // `mov x0, x3`
+  0xD61F0080,                  // `br x4`
+  // unsupported at 132. DriverBinding.Supported refuses a controller with EFI_UNSUPPORTED.
+  0xD2800060,                  // `mov x0, #0x3`
+  0xF2F00000,                  // `movk x0, #0x8000, lsl #48`
+  0xD65F03C0,                  // `ret`
+  // usb at 144. An interrupt must leave SIMD alone. Publish the eight-slot ring only after copying up to 64 bytes.
+  0xB4000262,                  // `cbz x2, 0xdc`
+  0x35000283,                  // `cbnz w3, 0xe4`
+  0xF9400044,                  // `ldr x4, [x2]`
+  0x92400885,                  // `and x5, x4, #0x7`
+  0x8B0508A5,                  // `add x5, x5, x5, lsl #2`
+  0x8B051045,                  // `add x5, x2, x5, lsl #4`
+  0x910040A5,                  // `add x5, x5, #0x10`
+  0xD2800806,                  // `mov x6, #0x40`
+  0xEB06003F,                  // `cmp x1, x6`
+  0x9A869021,                  // `csel x1, x1, x6, ls`
+  0xD53BE046,                  // `mrs x6, CNTVCT_EL0`
+  0xA88118A1,                  // `stp x1, x6, [x5], #0x10`
+  0xB40000A1,                  // `cbz x1, 0xd4`
+  0x38401406,                  // `ldrb w6, [x0], #0x1`
+  0x380014A6,                  // `strb w6, [x5], #0x1`
+  0xF1000421,                  // `subs x1, x1, #0x1`
+  0x54FFFFA1,                  // `b.ne 0xc4`
+  0x91000484,                  // `add x4, x4, #0x1`
+  0xC89FFC44,                  // `stlr x4, [x2]`
+  0xD2800000,                  // `mov x0, #0x0`
+  0xD65F03C0,                  // `ret`
+  0xF9400444,                  // `ldr x4, [x2, #0x8]`
+  0x91000484,                  // `add x4, x4, #0x1`
+  0xF9000444,                  // `str x4, [x2, #0x8]`
+  0x17FFFFFB,                  // `b 0xdc`
+  // protect at 244. Keep the stack and resume address in the first two words of Faults.Call, then call x1 with x2 through x5.
+  0xA9BA53F3,                  // `stp x19, x20, [sp, #-0x60]!`
+  0xA9015BF5,                  // `stp x21, x22, [sp, #0x10]`
+  0xA90263F7,                  // `stp x23, x24, [sp, #0x20]`
+  0xA9036BF9,                  // `stp x25, x26, [sp, #0x30]`
+  0xA90473FB,                  // `stp x27, x28, [sp, #0x40]`
+  0xA9057BFD,                  // `stp x29, x30, [sp, #0x50]`
+  0x910003E6,                  // `mov x6, sp`
+  0x10FFF8A7,                  // `adr x7, 0x24`
+  0xA9001C06,                  // `stp x6, x7, [x0]`
+  0xAA0103E6,                  // `mov x6, x1`
+  0xAA0203E0,                  // `mov x0, x2`
+  0xAA0303E1,                  // `mov x1, x3`
+  0xAA0403E2,                  // `mov x2, x4`
+  0xAA0503E3,                  // `mov x3, x5`
+  0xD63F00C0,                  // `blr x6`
+  0x17FFFFBD,                  // `b 0x24`
+  // leave at 308. A range fault can leave the tick around it as well.
+  0xA9401C06,                  // `ldp x6, x7, [x0]`
+  0x910000DF,                  // `mov sp, x6`
+  0xD61F00E0,                  // `br x7`
+  // enter at 320. Hold DAIF and VBAR for the whole protected turn. Firmware runs at EL1 or EL2.
+  0xD53B4222,                  // `mrs x2, DAIF`
+  0xD5034FDF,                  // `msr DAIFSet, #0xf`
+  0xD5384243,                  // `mrs x3, CurrentEL`
+  0xF100207F,                  // `cmp x3, #0x8`
+  0x54000080,                  // `b.eq 0x160`
+  0xD538C004,                  // `mrs x4, VBAR_EL1`
+  0xD518C001,                  // `msr VBAR_EL1, x1`
+  0x14000003,                  // `b 0x168`
+  0xD53CC004,                  // `mrs x4, VBAR_EL2`
+  0xD51CC001,                  // `msr VBAR_EL2, x1`
+  0xD5033FDF,                  // `isb`
+  0xA9001002,                  // `stp x2, x4, [x0]`
+  0xD65F03C0,                  // `ret`
+  // restore at 372. Put the original table back before unmasking interrupts.
+  0xA9401002,                  // `ldp x2, x4, [x0]`
+  0xD5384243,                  // `mrs x3, CurrentEL`
+  0xF100207F,                  // `cmp x3, #0x8`
+  0x54000060,                  // `b.eq 0x18c`
+  0xD518C004,                  // `msr VBAR_EL1, x4`
+  0x14000002,                  // `b 0x190`
+  0xD51CC004,                  // `msr VBAR_EL2, x4`
+  0xD5033FDF,                  // `isb`
+  0xD51B4222,                  // `msr DAIF, x2`
+  0xD65F03C0,                  // `ret`
+  // fault at 412. The fault may be a stack overflow. Switch to the emergency stack before the first store.
+  0x910003E9,                  // `mov x9, sp`
+  0xD538424A,                  // `mrs x10, CurrentEL`
+  0xF100215F,                  // `cmp x10, #0x8`
+  0x540000C0,                  // `b.eq 0x1c0`
+  0xD538520B,                  // `mrs x11, ESR_EL1`
+  0xD538600C,                  // `mrs x12, FAR_EL1`
+  0xD538402D,                  // `mrs x13, ELR_EL1`
+  0xD538400E,                  // `mrs x14, SPSR_EL1`
+  0x14000005,                  // `b 0x1d0`
+  0xD53C520B,                  // `mrs x11, ESR_EL2`
+  0xD53C600C,                  // `mrs x12, FAR_EL2`
+  0xD53C402D,                  // `mrs x13, ELR_EL2`
+  0xD53C400E,                  // `mrs x14, SPSR_EL2`
+  0xAA0903F3,                  // `mov x19, x9`
+  0x3700004E,                  // `tbnz w14, #0x0, 0x1dc`
+  0xD5384109,                  // `mrs x9, SP_EL0`
+  0x58000320,                  // `ldr x0, 0x240`
+  0x9100001F,                  // `mov sp, x0`
+  0xA9BD37E9,                  // `stp x9, x13, [sp, #-0x30]!`
+  0xA90133EB,                  // `stp x11, x12, [sp, #0x10]`
+  0xA9023BF0,                  // `stp x16, x14, [sp, #0x20]`
+  0x910003E0,                  // `mov x0, sp`
+  0x580002A1,                  // `ldr x1, 0x248`
+  0xD63F0020,                  // `blr x1`
+  0xA94037E9,                  // `ldp x9, x13, [sp]`
+  0xF94017EE,                  // `ldr x14, [sp, #0x28]`
+  0xD538424A,                  // `mrs x10, CurrentEL`
+  0xF100215F,                  // `cmp x10, #0x8`
+  0x54000080,                  // `b.eq 0x21c`
+  0xD518402D,                  // `msr ELR_EL1, x13`
+  0xD518400E,                  // `msr SPSR_EL1, x14`
+  0x14000003,                  // `b 0x224`
+  0xD51C402D,                  // `msr ELR_EL2, x13`
+  0xD51C400E,                  // `msr SPSR_EL2, x14`
+  0xD2800000,                  // `mov x0, #0x0`
+  0x3700008E,                  // `tbnz w14, #0x0, 0x238`
+  0xD5184109,                  // `msr SP_EL0, x9`
+  0x9100027F,                  // `mov sp, x19`
+  0xD69F03E0,                  // `eret`
+  0x9100013F,                  // `mov sp, x9`
+  0xD69F03E0                   // `eret`
+]
+
+foreign puck {
+  fn change(saved: ptr, table: ptr)
+  fn sync(first: ptr, past: ptr)
+}
+
+export positional fn publish(routine: ptr, first: ptr, bytes: u64) {
+  sync(at = routine, first = first, past = first + bytes)
+}
+
+positional fn branch(slot: u64) -> u32 {
+  return 0x14000000 | u32((wrap(fault_at - slot) >> 2) & 0x3FFFFFF)
+}
+
+example {
+  length(code) * size(u32) == top_at and handler_at + size(ptr) <= vectors_at
+  branch(vectors_at) == 0x17FFFE67 and branch(vectors_at + 512) == 0x17FFFDE7
+  (code[counter_at / 4 + 1] else 0) == 0xD53BE040
+  (code[begin_thread_at / 4] else 0) == 0xAA1403E0
+  (code[protect_at / 4] else 0) == (code[0] else 1)
+  (code[leave_at / 4] else 0) == 0xA9401C06
+}
+
+export positional fn write(page: ptr, stack_base: ptr, handler: ptr) {
+  Bytes.copy(to = page, from = address(code), count = length(code) * size(u32))
+  store(ptr, page + top_at, stack_base + emergency_bytes)
+  store(ptr, page + handler_at, handler)
+  for i in 0..16 {
+    let slot = vectors_at + i * stride
+    store(u32, page + slot, branch(slot))
+  }
+  Faults.through(run = page + protect_at, tick = page + protect_at, leave = page + leave_at)
+}
+
+export positional fn interrupts(page: ptr, saved: ptr, off: bool) {
+  change(at = page + (if off then enter_at else restore_at), saved = saved, table = page + vectors_at)
+}
+
+const frame_bytes: u64 = 12 * size(ptr)
+
+export positional fn thread(page: ptr, high: ptr, start: ptr, given: ptr, ended: ptr, record: ptr) -> ptr {
+  let top = high - frame_bytes
+  Bytes.fill(to = top, value = 0, count = frame_bytes)
+  store(ptr, top, start)
+  store(ptr, top + 8, given)
+  store(ptr, top + 16, ended)
+  store(ptr, top + 24, record)
+  store(ptr, top + frame_bytes - size(ptr), page + begin_thread_at)
+  return top
+}
+
+example {
+  let page = stack(128)
+  let bytes = stack(96)
+  let top = thread(page, bytes + 96, page + 4, page + 8, page + 12, page + 16)
+  top == bytes and load(ptr, top) == page + 4 and load(ptr, top + 8) == page + 8
+  load(ptr, top + 16) == page + 12 and load(ptr, top + 24) == page + 16
+  load(ptr, top + 80) == null and load(ptr, top + 88) == page + 64
+}
+
+// A stop has UDF #1 and the distance from the following word, or x16 if that word is zero (spec/arm64.md §4).
+positional fn cause(syndrome: u64, word: u32) -> Faults.Cause {
+  if syndrome >> 26 != 0 { return .memory }
+  if word == 1 { return .program }
+  if word == 2 { return .division }
+  return .instruction
+}
+
+example {
+  cause(0, 1) == .program and cause(0, 2) == .division and cause(0, 0) == .instruction
+  cause(0x96000040, 1) == .memory
+}
+
+// The first two words are the interrupted stack pointer and ELR. A protected call replaces both on return.
+export positional fn raised(frame: ptr, fault: &Faults.Call) -> bool {
+  let pc = load(ptr, frame + 8)
+  let syndrome = load(u64, frame + 16) & 0xFFFFFFFF
+  fault.instruction = pc
+  fault.cause = cause(syndrome, if syndrome >> 26 == 0 then load(u32, pc) else 0)
+  if fault.cause == .program {
+    let by = load(i32, pc + 4)
+    fault.text = if by == 0 then load(ptr, frame + 32) else pc + 4 + by
+  } else if fault.cause == .memory {
+    fault.address = load(ptr, frame + 24)
+    fault.writes = syndrome & 64 != 0
+  }
+  return fault.raised(stack = frame, next = frame + 8)
+}

@@ -22,9 +22,10 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the launcher).
-raw module HostProgram takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, PageSounds, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
+raw module HostProgram takes ArmFirmware, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Firmware, Gates, Heads, Host, Identities, Installs, Map, MemoryFiles, Os, Pages, PageSounds, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
 import ChannelDownloads
 import FileAccess
+import Heads
 import Os
 import Bytes
 import Codes
@@ -83,6 +84,7 @@ struct Asked {
   server: [u8; Installs.server_room] selected: [u8; 32] flags: u32 ticks: u64 frames: u64 cores: u32 owner: u64
   played: u32 in 0..=Replays.most_plays plays: [Replays.Play; Replays.most_plays]
   replay: [u8; 32]     // The digest of a text that plays all worlds.
+  seed: u128? = none
   gamepads: GamepadSources.Source
 }
 
@@ -91,6 +93,11 @@ const trying: u32 = 0x10000
 const consoled: u32 = 0x20000
 
 entry(start: ptr) -> u32 {
+  if not Os.begin(start = start) { return Os.end(code = u32(Exit.refused)) }
+  return Os.end(code = launched(start = start))
+}
+
+fn launched(start: ptr) -> u32 {
   if Terminal.lacks() { return u32(Exit.refused) }
   Terminal.begin(start = start)
   let verb = Terminal.argument(index = 1, to = stack([u8; Terminal.argument_room])) else { return usage() }
@@ -143,7 +150,7 @@ fn first_install() -> u32 {
   }
   ChannelDownloads.set_server(at = address(server))
   let good = Terminal.enter(create = true, who = "the host's first install")
-      and Updates.install(channel = channel, own = own)
+      and Updates.install(channel = channel, own = own, pinned = true)
   return u32(if good then Exit.good else Exit.refused)
 }
 
@@ -242,6 +249,13 @@ fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
     Cpu.limit_isa()
     return true
   }
+  if word == "--seed" and Os.installs_alone() {
+    if let _ = to.seed { return false }
+    let seed = stack([u8; size(u128)])
+    if not Texts.read_hex(text = value, to = seed) { return false }
+    to.seed = Views.read_number(seed, 0, size(u128), 0u128)
+    return true
+  }
   if word == "--ticks" and to.ticks == 0 {
     to.ticks = Texts.parse_u64(text = value) else 0
     return to.ticks != 0
@@ -266,6 +280,15 @@ fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
   return word == "--from" and Views.is_zero(of = play.from) and read_name(text = value, to = play.from)
 }
 
+example {
+  let asked = stack(Asked)
+  not set_option(word = "--seed", value = "12", to = &asked)
+  let zeros = "00000000000000000000000000000000"
+  set_option(word = "--seed", value = zeros, to = &asked) == Os.installs_alone()
+  not set_option(word = "--seed", value = zeros, to = &asked)
+  if Os.installs_alone() { (asked.seed else 1) == 0 } else { asked.seed == none }
+}
+
 // Decodes a non-zero 32-byte digest (all zeros is reserved for "none").
 fn read_name(text: [u8], to: &[u8; 32]) -> bool {
   return Texts.read_hex(text = text, to = to) and not Views.is_zero(of = to)
@@ -283,7 +306,7 @@ struct Launch {
 
 // [unheard] is what the OS took no handler for ([Os.listen_quit]). Only here is there a log that can say it.
 fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
-  if not Terminal.enter(create = false, who = "the host") { return u32(Exit.refused) }
+  if not Terminal.enter(create = Os.installs_alone(), who = "the host") { return u32(Exit.refused) }
   if length(unheard) > 0 {
     let w = stack(Texts.Writer(to = stack([u8; 256])))
     w.write("the system does not let the host hear ")
@@ -292,7 +315,8 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
     Terminal.note(text = w.shortened())
   }
   let r = stack(Installs.Record)
-  if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
+  let before = r.read()
+  if Views.is_zero(of = asked.server) and before == .whole { asked.server = r.server }
   let is_installed = not Views.is_zero(of = asked.server) or not Views.is_zero(of = asked.selected)
   if is_installed and asked.flags & Boots.following != 0 {
     return refused(
@@ -301,8 +325,14 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
     )
   }
   ChannelDownloads.set_server(at = address(asked.server))
-  // A trial runs the release it was staged with rather than updating to a newer channel head.
-  if length(ChannelDownloads.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
+  let is_served = length(ChannelDownloads.server()) > 0
+  // [Installs.may_begin] takes an empty `saves` away, so only a system that then installs asks it.
+  if is_served and before != .whole and Os.installs_alone() and before.may_begin() {
+    if not Updates.install(channel = Heads.trial_channel, own = stack([u8; 32]), pinned = false) {
+      return u32(Exit.refused)
+    }
+  } else if is_served and not trial and not Updates.update(selected = asked.selected) {
+    // A trial runs the release it was staged with rather than updating to a newer channel head.
     return u32(Exit.restart)
   }
   let found = r.read()
@@ -404,7 +434,7 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
   }
   // Every world family in the release has its entry in the index before the node starts.
   let lasting = stack(Installs.List)
-  if not Updates.give_worlds(text = text, after = "\n", to = &lasting) { return .refused }
+  if not Updates.give_worlds(text = text, seed = asked.seed, after = "\n", to = &lasting) { return .refused }
   let taken = l.take_worlds(worlds = lasting.worlds, text = text)
   lasting.drop()
   if taken != .good { return taken }

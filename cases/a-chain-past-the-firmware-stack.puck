@@ -1,0 +1,17 @@
+// puckc link --platform uefi --arch x86-64 --out-file out/own/app.efi fails "bytes of stack, and a thread of a program has at most 16711680"
+// puckc link --platform uefi --arch arm64 --out-file out/own/app.efi fails "bytes of stack, and a thread of a program has at most 16711680"
+
+/// Each call keeps its buffer until the next returns. Together they fit a desktop thread and overrun the 16 MiB that
+/// the firmware entry takes.
+raw module Trial
+import Views
+
+fn step(n: u32) -> u32 depth 20 bound 32 {
+  if n == 0 { return 0 }
+  let live = stack([u8; 1024 * 1024])
+  Views.fill(to = &live, value = wrap(u8(n)))
+  let rest = step(n = n - 1)
+  return wrap(rest + u32(live[rest % length(live)]))
+}
+
+entry(start: ptr) -> u32 { return step(n = 17) }

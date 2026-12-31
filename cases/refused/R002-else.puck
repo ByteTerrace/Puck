@@ -1,8 +1,5 @@
-// An `else` answers for one divisor that has a value. Lanes are proved, and no message proposes the `else` for them.
+// An `else` answers for one divisor. Lanes are proved, and no message proposes the `else` for them.
 module Wrong
 fn half(v: u32x2, by: u32) -> u32x2 {
   return v / by else (0, 0)  // says R002 placeholder "Check each lane for zero"
-}
-fn zero(a: u32) -> u32 {
-  return a / 0 else 5  // says R002 placeholder "The divisor is zero"
 }

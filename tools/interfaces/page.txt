@@ -1,0 +1,136 @@
+/// Writes the page of [{Name}]: `<program> <folder>` creates `{index}` and `{name}.css` in that folder.
+raw module {Name}Page takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+import Reviews
+import Console
+%effects:import Requests
+import Environment
+import FileSystem
+import HtmlTexts
+import Json
+import Lists
+import Parts
+import Program
+import {Name}
+import StyleSheets
+import Styles
+import SystemErrors
+import Texts
+
+const classes: u32 = length({Name}.styles)
+%theme:const theme: Styles.Theme = {Name}.theme
+%!theme:const theme: Styles.Theme = Styles.Theme()
+
+positional fn name(w: &Texts.Writer, class: {Name}.Class) {
+  let text = stack(Json.Writer(to = stack([u8; 256])))
+  let _ = Json.write(w = &text, value = class)
+  StyleSheets.class_name(&w, text.written() else "")
+}
+
+entry(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) or words.count != 1 { return p.end(2) }
+  let folder = words.used()[0].text else ""
+  let ui = &alloc([Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}); 1], &p.room.from)[0] else {
+    Console.write_error("not enough memory for the page tree\n")
+    return p.end(1)
+  }
+%live:  let model = stack({Name}.Model)
+%effects:  let do = stack(Requests.Wants({Name}.Event))
+%begins:%effects:  {Name}.begin(model = &model, do = &do)
+%begins:%!effects:  {Name}.begin(model = &model)
+%live:  {Name}.view(ui = &ui, model = model)
+%!live:  {Name}.view(ui = &ui)
+  // Report all faults before writing any file.
+  var faults: u32 = 0
+  Reviews.check(
+    ui = &ui,
+    style = (class) { {Name}.styles[class] },
+    theme = theme,
+    is_live = {is_live},
+    is_part = {is_part},
+    tell = (fault, part) {
+      sat(faults += 1)
+      let what = ui.parts[part % {parts}]
+      let to = stack(Texts.Writer(to = stack([u8; 1024])))
+      to.write("{source}: ")
+      to.write(HtmlTexts.element_of(what))
+      if what.has_class { to.write(".") name(&to, ui.classes[part % {parts}]) }
+      to.write(" (part ")
+      to.write_number(part)
+      to.write("): ")
+      to.write(Reviews.said(fault))
+      match fault {
+        low_contrast(c) {
+          to.write(": ")
+          to.write_number(c.is)
+          to.write(" where ")
+          to.write_number(c.least)
+          to.write(if c.by_night then " is the least, by night" else " is the least, by day")
+        }
+        else { }
+      }
+      to.write("\n")
+      Console.write_error(to.shortened())
+    },
+  )
+  if faults > 0 { return p.end(1) }
+%font:  let paths = stack(Lists.List(u8))
+%font:  for i in 0..ui.count {
+%font:    if ui.parts[i].kind != .image { continue }
+%font:    let src = ui.text_of(ui.parts[i].link)
+%font:    if src == "" or any(for c in src { c < ' ' }) { Console.write_error("invalid image path\n") return p.end(1) }
+%font:    p.room.push_all(&paths, src)
+%font:    p.room.push(&paths, '\n')
+%font:  }
+%font:  let list = p.room.joined([folder, "/made/images.txt"])
+%font:  if p.room.short or not FileSystem.write(list, paths.used(), .stored, FileSystem.How(), &why) {
+%font:    Console.write_error("cannot write the list of images\n")
+%font:    return p.end(1)
+%font:  }
+  let html = stack(Texts.Writer(to = p.room.zeros(1 << 22)))
+%!part:  HtmlTexts.write_document(
+%!part:    to = &html,
+%!part:    page = HtmlTexts.Document(
+%!part:      title = {Name}.page.title,
+%!part:      language = {Name}.page.language,
+%!part:      description = {Name}.page.description,
+%!part:      icon = {Name}.page.icon,
+%!part:      sheet = "{name}.css",
+%!part:%live:      script = if {Name}.page.script != "" then {Name}.page.script else "{name}.js",
+%!part:%!live:      script = {Name}.page.script,
+%!part:    ),
+%!part:    ui = &ui,
+%!part:    name = (w, class) { name(&w, class) },
+%!part:  )
+%part:  // The component with its content, so it can be read before its script arrives.
+%part:  html.write("<{tag}>\n<template shadowrootmode=\"open\">\n<link rel=\"stylesheet\" href=\"{name}.css\">\n")
+%part:  HtmlTexts.write_parts(to = &html, ui = &ui, from = 0, is_spread = true, name = (w, class) { name(&w, class) })
+%part:  html.write("</template>\n</{tag}>\n<script type=\"module\" src=\"{name}.js\"></script>\n")
+  let css = stack(Texts.Writer(to = p.room.zeros(1 << 20)))
+  StyleSheets.write(
+    to = &css,
+    sheet = StyleSheets.Sheet(
+      theme = theme,
+      classes = classes,
+%live:      kinds = StyleSheets.all_kinds,
+%!live:      kinds = StyleSheets.kinds_of(&ui),
+      is_part = {is_part},
+%font:      text_file = "{font}",
+%bold_font:      bold_text_file = "{bold_font}",
+    ),
+    style = (n) { {Name}.styles[{Name}.Class(u8(n % classes))] },
+    name = (w, n) { name(&w, {Name}.Class(u8(n % classes))) },
+  )
+  let one = p.room.joined([folder, "/{index}"])
+  let two = p.room.joined([folder, "/{name}.css"])
+  let document = html.written() else { Console.write_error("the page is too large\n") return p.end(1) }
+  let sheet = css.written() else { Console.write_error("the style sheet is too large\n") return p.end(1) }
+  let is_there = FileSystem.write(one, document, .stored, FileSystem.How(), &why)
+      and FileSystem.write(two, sheet, .stored, FileSystem.How(), &why)
+  if is_there { return p.end(0) }
+  for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
+  return p.end(1)
+}

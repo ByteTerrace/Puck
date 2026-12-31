@@ -8,6 +8,7 @@ raw module FieldTimes
 import Arenas
 import Consoles
 import Consoling
+import Durations
 import Lists
 import Os
 import Shell
@@ -58,7 +59,7 @@ export positional fn watcher(t: &Times) -> Stores.Watcher {
     begun = address(begun),
     stopped = null,
     ended = null,
-    seconds = 0,
+    most = none,
     quiet = true,
   )
 }
@@ -89,9 +90,9 @@ const told_each: u64 = Consoles.told_most / 4
 // ended.
 positional fn look(t: &Times, m: &Shell.Shell, p: &Consoling.Place) -> bool {
   let session = stack([u8; Consoles.id_bytes])
-  let until = sat(Os.now_ns() + 30000000000)
+  let until = Os.timer().plus(Durations.seconds(30))
   while Consoling.reach(&m, &p) != "" and Os.times_asked() == 0 unbounded {
-    if Os.now_ns() >= until {
+    if not Os.timer().is_before(until) {
       t.why = "the console of the worlds does not open"
       return false
     }

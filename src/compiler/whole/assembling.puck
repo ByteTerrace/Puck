@@ -1,5 +1,5 @@
-/// `puckc compose` on the new compiler: for each world and node of the sources, its plan and the files that the plan
-/// names, in a folder that a node runs from.
+/// Makes of each world and node of some sources its plan and the files that the plan names, in a folder that a node
+/// runs from.
 ///
 ///     puckc compose <file or folder>.. [--out <folder>] [--platform windows|linux|web]
 ///
@@ -30,6 +30,7 @@ import Polishing
 import Processors
 import Sha256
 import Shell
+import SourceFacts
 import Sourcing
 import Stores
 import Swaps
@@ -42,12 +43,23 @@ import Worldmaking
 import Worlds
 
 /// A source as it was read: asked for, or of the library.
-export struct Source { path: [u8] = "" text: [u8] = "" is_asked: bool = false }
+export struct Source {
+  path: [u8] = ""
+  text: [u8] = ""
+  is_asked: bool = false
+  /// Whether nothing of the command leads to it ([Narrowing]), so that a program has the names of its [pages] alone.
+  is_away: bool = false
+  pages: [SourceFacts.Page] = []
+  beside: [[u8]] = []  /// The files beside it that its constants name, where [Narrowing] says that,
+  /// and the digest of its code without comments, blanks and tests, or nothing where all of it counts.
+  code: [u8] = ""
+  file: u64 = 0        /// The [Files.File] that it was read into, which [Narrowing] keeps, or 0.
+}
 
 /// What the words of a command ask of a plan and its files.
 export struct Asked {
   out: [u8] = ""         /// The folder under which `w`, `code` and `rules` lie.
-  is_web: bool = false
+  target: Targets.Which = .x64_wide
   is_windows: bool = false
   /// Whether this fills the store of a run: nothing is said of a plan, and `w` says only what the node has taken, which
   /// the run writes.
@@ -71,58 +83,34 @@ export struct Planned {
   plan: [u8] = ""
   table: [u8] = ""
   said: [u8] = ""
+  drops: bool = false      /// Whether that names what the switch from the plan before drops.
   warned: [u8] = ""
   objects: [[u8]] = []
   beside: [Beside] = []
+  /// Whether nothing was made nor said, since the program looked for a source that is away ([Source.is_away]).
+  is_too_narrow: bool = false
 }
 
 const sign: [u8] = "/src/std/memory/memory.puck"
 
-// Takes `--out` and `--platform` of [typed] into [asked].
-positional fn take_target(typed: &CommandLines.Parsed, asked: &Asked) {
+/// Takes `--out` and `--platform` of [typed] into [asked].
+export positional fn take_target(typed: &CommandLines.Parsed, asked: &Asked) {
   if let out = CommandLines.value(&typed, CommandLine.opt_out) { asked.out = out }
   let name = CommandLines.value(&typed, CommandLine.opt_platform) else ""
   if let system = Systems.named(name) {
-    asked.is_windows = system == .windows
-    asked.is_web = system == .web
+    asked.is_windows = system == .windows or system == .uefi
+    asked.target = if system == .web then .web else .x64_wide
   }
-}
-
-/// Does `puckc compose` with the words behind its name. Returns the exit code.
-export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
-  let asked = stack(Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
-  take_target(&typed, &asked)
-  let paths = stack(Lists.List(Shell.Path))
-  Checkouts.put_operands(&m, &typed, 0, &paths)
-  let sources = stack(Lists.List(Source))
-  if not gather(&m, paths.used(), &sources) { return 2 }
-  let names = stack(Lists.List(Named))
-  if not worlds_of(&m, sources.used(), &names) { return refuse("out of memory reading world declarations", "", 1) }
-  if names.count == 0 {
-    return refuse(
-      "no world or node declared in these paths, and `compose` makes the plan of one. `link` makes a program from an ",
-      "`entry`",
-      1,
-    )
-  }
-  let folder = m.room.joined([asked.out, "/o"])
-  asked.cache = m.cache_in(asked.out)
-  for kind in stack(["o", "w", "rules"]) { Shell.make_folders(m.room.joined([asked.out, "/", kind])) }
-  Shell.make_folders(m.room.joined([asked.out, "/code/", processor(&asked)]))
-  for one in names.used() {
-    let planned = stack(Planned)
-    let order = stack(Worldmaking.Order())
-    start(&m, one.name, &asked, folder, &order)
-    if not made(&m, sources.used(), one, &asked, &order, folder, &planned) { return m.cache_judged(1) }
-  }
-  Shell.say(m.room.joined(["object directory ", folder, "\n"]))
-  return m.cache_judged(0)
 }
 
 /// Does `puckc build` with the words behind its name: images, interfaces, layouts and shaders of the modules of the
 /// paths, by digest under `<out>/o`. No world is composed. Returns the exit code.
 export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
-  let asked = stack(Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
+  let asked = stack(Asked(
+    out = "out",
+    target = if Systems.own == .web then .web else .x64_wide,
+    is_windows = Systems.own == .windows,
+  ))
   take_target(&typed, &asked)
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
@@ -133,11 +121,7 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let w = stack(Worldmaking.Maker)
   if not Worldmaking.open(&w, &m.system) { return refuse("the system gives no memory", "", 1) }
   add_all(&m, &w, sources.used())
-  let order = stack(Worldmaking.Order(
-    target = if asked.is_web then .web else .x64_wide,
-    windows = asked.is_windows,
-    crew = Commands.deep_crew(&m),
-  ))
+  let order = stack(Worldmaking.Order(target = asked.target, windows = asked.is_windows, crew = Commands.deep_crew(&m)))
   let system: [u8] = if asked.is_windows then "windows" else "linux"
   Packs.open(&m, &w.cache, m.cache_in(asked.out), stack(["modules", processor(&asked), system]))
   var is_made = Worldmaking.modules(&w, order)
@@ -146,7 +130,9 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     Shell.warn(Sourcing.unjudged_line(&w.program, &w.room))
     Shell.warn(Swaps.kept_line(&w.room, w.kept_calls))
     Shell.warn(Polishing.untaken_words(&w.room, w.untaken))
-    say_modules(&m, w.said.used())
+    let said = stack(Lists.List(u8))
+    put_modules(&m, w.said.used(), &said)
+    Shell.say(said.used())
     for laid in w.made.layouts { is_made = is_made and put(&m, folder, laid.text) != "" }
     for image in w.images.used() { is_made = is_made and put(&m, folder, image.bytes) != "" }
   }
@@ -158,7 +144,8 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   return m.cache_judged(0)
 }
 
-positional fn refuse(first: [u8], second: [u8], code: u32) -> u32 {
+/// Says why a command does nothing, and returns its exit code [code].
+export positional fn refuse(first: [u8], second: [u8], code: u32) -> u32 {
   Shell.warn("puckc: ")
   Shell.warn(first)
   Shell.warn(second)
@@ -168,7 +155,7 @@ positional fn refuse(first: [u8], second: [u8], code: u32) -> u32 {
 
 /// The folder of the code tables of the processor that [asked] makes for.
 export positional fn processor(asked: &Asked) -> [u8] {
-  return Processors.names[u32(if asked.is_web then Processors.Processor.web else .x86_64)]
+  return Processors.names[u32(Targets.row(asked.target).processor)]
 }
 
 // The folder of the checkout: the nearest above the folder that the command runs in, or above the program.
@@ -238,8 +225,17 @@ export positional fn gather_for(
 // Has [w] take each of [sources] and the files beside them that their constants name.
 export positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [Source]) {
   w.program.lines_known = LineBooks.of(&m)
+  w.program.lends_files = any(for one in sources where one.file != 0)
   for one in sources {
-    Worldmaking.add(&w, one.path, one.text, one.is_asked)
+    if one.is_away {
+      add_names(&w.program, one)
+      continue
+    }
+    if one.file != 0 {
+      Worldmaking.add_read(&w, one.path, one.text, one.file, one.is_asked)
+    } else {
+      Worldmaking.add(&w, one.path, one.text, one.is_asked)
+    }
     let names = stack(Lists.List([u8]))
     Worldmaking.beside_names(&w, one.path, &names)
     let folder = Paths.folder_of(one.path)
@@ -252,6 +248,11 @@ export positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [S
       }
     }
   }
+}
+
+/// Has [p] know the names of the modules of [one], which is away.
+export positional fn add_names(p: &Sourcing.Program, one: Source) {
+  for page in one.pages { if not page.is_plan { Sourcing.add_name(&p, page.name, page.is_interface) } }
 }
 
 // The files beside [sources] that the constants of [w] name, as they are now.
@@ -325,8 +326,8 @@ export positional fn put(m: &Shell.Shell, folder: [u8], bytes: [u8]) -> [u8] {
   return ""
 }
 
-// Writes that [path] leads to [digest].
-positional fn lead(m: &Shell.Shell, path: [u8], digest: [u8]) -> bool {
+/// Writes that [path] leads to [digest].
+export positional fn lead(m: &Shell.Shell, path: [u8], digest: [u8]) -> bool {
   let text = m.room.joined([digest, "\n"])
   if (m.read(path) else "") == text or m.write(path, text, false) { return true }
   let _ = refuse("cannot write ", path, 1)
@@ -368,14 +369,14 @@ export positional fn start(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [
 
 // What [order] has the plan made for, by what [asked] says.
 positional fn aims(asked: &Asked, order: &Worldmaking.Order) {
-  order.target = if asked.is_web then .web else .x64_wide
+  order.target = asked.target
   order.windows = asked.is_windows
   order.through = asked.through
   // Who ships a world has to say what becomes of a state that no longer fits.
   order.cuts = asked.is_store
   // A release has the program for a machine with no card too (`spec/frame.md` §4). A page has no processor to run it,
   // and a run draws with the card that it has.
-  order.stages = not asked.is_web and not asked.is_store
+  order.stages = asked.target != .web and not asked.is_store
 }
 
 example {
@@ -384,7 +385,10 @@ example {
   order.stages
   aims(&stack(Asked(is_windows = true)), &order)
   order.stages
-  aims(&stack(Asked(is_web = true)), &order)
+  let arm = stack(Asked(target = .arm64, is_windows = true))
+  aims(&arm, &order)
+  order.target == .arm64 and order.stages and processor(&arm) == "arm64"
+  aims(&stack(Asked(target = .web)), &order)
   not order.stages
   aims(&stack(Asked(is_store = true)), &order)
   not order.stages
@@ -415,41 +419,58 @@ export positional fn made(
   let played: [u8] = if asked.is_store then "played" else ""
   Packs.open(&m, &w.cache, asked.cache, stack([sort, one.name, processor(&asked), system, form, played]))
   let is_made = Worldmaking.compose(&w, one.name, order)
-  Shell.say(w.program.messages.used())
-  to.said = m.room.copy(w.program.messages.used())
+  if w.program.lacks_file {
+    to.is_too_narrow = true
+    Worldmaking.close(&w)
+    return false
+  }
+  let said = stack(Lists.List(u8))
+  m.room.push_all(&said, w.program.messages.used())
   if is_made {
     let unjudged = Sourcing.unjudged_line(&w.program, &w.room)
     let kept = Swaps.kept_line(&w.room, w.kept_calls)
     to.warned = m.room.joined([unjudged, kept, Polishing.untaken_words(&w.room, w.untaken)])
     Shell.warn(to.warned)
   }
-  if is_made and not asked.is_store { say_modules(&m, w.said.used()) }
-  let is_written = is_made and write(&m, &w, one, &asked, folder, &to)
+  if is_made and not asked.is_store { put_modules(&m, w.said.used(), &said) }
+  // What was said has places in these, so it is said again only where they are as they were, comments and all.
+  let named = stack(Lists.List(Beside))
+  m.room.push_all(&named, to.beside)
+  for each in w.program.told.used() {
+    if any(for had in named.used() { had.path == each.path }) { continue }
+    if any(for source in sources { source.path == each.path }) {
+      m.room.push(&named, Beside(path = m.room.copy(each.path), digest = digest_at(&m, each.path)))
+    }
+  }
+  to.beside = named.used()
+  let is_written = is_made and write(&m, &w, one, &asked, folder, &to, &said)
+  to.said = said.used()
+  Shell.say(to.said)
   Packs.close(&m, &w.cache, one.name)
   LineBooks.give(&m)
   Worldmaking.close(&w)
   return is_written
 }
 
-// A line for each module of a plan, with the digests of its images and of its interface.
-positional fn say_modules(m: &Shell.Shell, built: [Worldmaking.Built]) {
+// Puts behind [to] a line for each module of a plan, with the digests of its images and of its interface.
+positional fn put_modules(m: &Shell.Shell, built: [Worldmaking.Built], to: &Lists.List(u8)) {
   for one in built {
-    Shell.say("module ")
-    Shell.say(one.name)
-    if length(one.given) != 0 { Shell.say(" with numeric arguments from the world") }
+    m.room.push_all(&to, "module ")
+    m.room.push_all(&to, one.name)
+    if length(one.given) != 0 { m.room.push_all(&to, " with numeric arguments from the world") }
     if any(for c in one.image { c != 0 }) {
-      Shell.say(" image ")
-      Shell.say(m.room.hex(one.image))
+      m.room.push_all(&to, " image ")
+      m.room.push_all(&to, m.room.hex(one.image))
       if one.upper != one.image {
-        Shell.say(" upper image ")
-        Shell.say(m.room.hex(one.upper))
+        m.room.push_all(&to, " upper image ")
+        m.room.push_all(&to, m.room.hex(one.upper))
       }
     } else {
-      Shell.say(" no image (use `link` to build a program)")
+      m.room.push_all(&to, " no image (use `link` to build a program)")
     }
-    Shell.say(" interface ")
-    Shell.say(m.room.hex(one.interface))
-    Shell.say("\n")
+    m.room.push_all(&to, " interface ")
+    m.room.push_all(&to, m.room.hex(one.interface))
+    m.room.push_all(&to, "\n")
   }
 }
 
@@ -460,6 +481,7 @@ positional fn write(
   asked: &Asked,
   folder: [u8],
   to: &Planned,
+  said: &Lists.List(u8),
 ) -> bool {
   let objects = stack(Lists.List([u8]))
   for laid in w.made.layouts { m.room.push(&objects, m.room.copy(laid.text)) }
@@ -483,7 +505,8 @@ positional fn write(
   to.plan = m.room.copy(w.made.plan)
   if asked.is_store { return true }
   if not lead(&m, m.room.joined([asked.out, "/w/", one.name]), plan) { return false }
-  say(&m, w.made.plan, w.made.table, w.made.dropped, one, plan, m.room.hex(rules), folder)
+  to.drops = length(w.made.dropped) != 0
+  put_plan(&m, w.made.plan, w.made.table, w.made.dropped, one, plan, m.room.hex(rules), folder, &said)
   return true
 }
 
@@ -509,7 +532,8 @@ example {
   both.count == 2 and (both.used()[1] else "") == "machine code"
 }
 
-positional fn say(
+// Puts behind [to] what is worth knowing of a plan.
+positional fn put_plan(
   m: &Shell.Shell,
   bytes: [u8],
   table_bytes: [u8],
@@ -518,14 +542,15 @@ positional fn say(
   digest: [u8],
   rules: [u8],
   folder: [u8],
+  to: &Lists.List(u8),
 ) {
-  Shell.say(if one.is_node then "node " else "world ")
-  Shell.say(one.name)
-  Shell.say(" plan ")
-  Shell.say(digest)
+  m.room.push_all(&to, if one.is_node then "node " else "world ")
+  m.room.push_all(&to, one.name)
+  m.room.push_all(&to, " plan ")
+  m.room.push_all(&to, digest)
   if not one.is_node {
-    Shell.say(" rules ")
-    Shell.say(rules)
+    m.room.push_all(&to, " rules ")
+    m.room.push_all(&to, rules)
   }
   let table = stack(CodeTables.Table)
   let pen = stack(Pens.Pen)
@@ -535,27 +560,27 @@ positional fn say(
   let p = stack(Pens.Pen)
   p.read(bytes, &m.room.from)
   if Blueprints.pass(&p, &plan) {
-    Shell.say(", CPU memory ")
-    Shell.say_number(plan.cpu_need)
-    Shell.say(" of ")
-    Shell.say_number(plan.cpu)
-    Shell.say(" bytes, stack ")
-    Shell.say_number(if is_counted then table.stack else 0)
-    Shell.say(" bytes")
+    m.room.push_all(&to, ", CPU memory ")
+    m.room.push_number(&to, plan.cpu_need)
+    m.room.push_all(&to, " of ")
+    m.room.push_number(&to, plan.cpu)
+    m.room.push_all(&to, " bytes, stack ")
+    m.room.push_number(&to, if is_counted then table.stack else 0)
+    m.room.push_all(&to, " bytes")
     if not one.is_node {
-      Shell.say(" against ")
-      Shell.say_number(if is_counted then table.counted else 0)
-      Shell.say(" estimated")
+      m.room.push_all(&to, " against ")
+      m.room.push_number(&to, if is_counted then table.counted else 0)
+      m.room.push_all(&to, " estimated")
     }
   }
-  Shell.say("\n")
+  m.room.push_all(&to, "\n")
   // Each name has its length before it.
   var rest = dropped
   while length(rest) >= 2 bound 1 << 20 {
     let count = u64(rest[0]) | (u64(rest[1]) << 8)
-    Shell.say("  switching to this plan drops ")
-    Shell.say(rest[2..(2 + count)] else "")
-    Shell.say("\n")
+    m.room.push_all(&to, "  switching to this plan drops ")
+    m.room.push_all(&to, rest[2..(2 + count)] else "")
+    m.room.push_all(&to, "\n")
     rest = rest[(2 + count)..] else ""
   }
   if one.is_node { return }
@@ -564,5 +589,5 @@ positional fn say(
   let taken = stack(Blueprints.Plan)
   let pen_of = stack(Pens.Pen)
   pen_of.read(bytes, &m.room.from)
-  if Blueprints.pass(&pen_of, &taken) { Takers.say(&m, &taken, layouts.used()) }
+  if Blueprints.pass(&pen_of, &taken) { Takers.put(&m, &taken, layouts.used(), &to) }
 }

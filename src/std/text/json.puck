@@ -855,7 +855,8 @@ positional fn to_value(r: &Reader, names: &Names, at: u64) -> u64 {
     let raw = r.text[at + 1..end - 1] else ""
     // A short text has no escapes.
     let word = if short != 0 then word_of(raw) else word_said(raw, r.allows)
-    if not names.hold(marked(word, wrap(u32(at)))) { return stop(&r, .many, at) }
+    let place = kept_place(&names, at) else { return stop(&r, .long, at) }
+    if not names.hold(marked(word, place)) { return stop(&r, .many, at) }
   }
   return value_behind(&r, end)
 }
@@ -1000,8 +1001,25 @@ example {
 }
 
 // The names of the objects that a way through a text is in: of each the number of the one around it, and behind that a
-// word for each name with the place of its `"`. [object] is where the innermost one begins.
-struct Names { all: &[u64] room: &[u64] count: u32 = 0 object: u32 = 0 }
+// word for each name with the place of its `"`. [object] is where the innermost one begins. A word has 32 bits for a
+// place, so it is counted from [base], where the outermost of these objects begins in the text.
+struct Names { all: &[u64] room: &[u64] count: u32 = 0 object: u32 = 0 base: u64 = 0 }
+
+// The place [at] of a name as its word keeps it, or `none` where it is 4 GiB or more behind [Names.base].
+positional fn kept_place(names: &Names, at: u64) -> u32? {
+  let place = u32(sat(at - names.base)) else { return none }
+  return place
+}
+
+// A place behind 4 GiB is kept as how far it is in its object, and one that is too far for that is not taken for another.
+example {
+  let names = stack(names_in(stack([u64; 8])))
+  let far: u64 = 1 << 32
+  let near = kept_place(&names, far - 1) else 0
+  let beyond = kept_place(&names, far + 7) == none
+  names.base = far
+  near == greatest(u32) and beyond and (kept_place(&names, far + 7) else 0) == 7
+}
 
 positional fn names_in(memory: &[u64]) -> Names {
   let half = length(memory) / 2
@@ -1014,9 +1032,16 @@ positional fn hold(names: &Names, word: u64) -> bool {
   return true
 }
 
+// The places are counted from the outermost object, and the one that is told is that of the text again.
+example {
+  let r = stack(Reader(text = "[1,{\"a\":1,\"a\":2}]"))
+  not check(&r) and r.fault == .repeated and r.fault_at == 10
+}
+
 positional fn begin_object(r: &Reader, names: &Names, at: u64) -> bool {
   if length(names.all) == 0 { return true }
   let begins = names.count
+  if begins == 0 { names.base = at }
   if not names.hold(names.object) {
     let _ = stop(&r, .many, at)
     return false
@@ -1039,11 +1064,14 @@ positional fn end_object(r: &Reader, names: &Names) -> bool {
   each_twice(
     all = own,
     scratch = room,
-    is_before = (a, b) { is_said_before(name_at(r.text, a), name_at(r.text, b), r.allows) },
+    is_before = (a, b) {
+      is_said_before(name_at(r.text, sat(names.base + a)), name_at(r.text, sat(names.base + b)), r.allows)
+    },
     twice = (_, b) { first = min(first, b) },
   )
   if first == nowhere { return true }
-  let _ = again(&r, name_at(r.text, first), first)
+  let at = sat(names.base + first)
+  let _ = again(&r, name_at(r.text, at), at)
   return false
 }
 

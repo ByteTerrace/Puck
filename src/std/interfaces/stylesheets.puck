@@ -1,0 +1,604 @@
+/// The style sheet of an interface reads as if written by hand: one rule per class with only the properties that it
+/// sets, its states nested inside, and colors by name.
+///
+/// The sheet of a static page has no rules for unused elements, and every sheet leaves out unused colors. It starts
+/// with a few rules that remove browser defaults, such as margins and the appearance of a button, only for the kinds of
+/// parts that the interface has. It uses CSS that current browsers support: nested rules, `light-dark()` and range
+/// syntax in media queries.
+module StyleSheets
+import Parts
+import Styles
+import Texts
+
+/// The input for a style sheet.
+export struct Sheet {
+  theme: Styles.Theme
+  /// The number of classes, which are numbered from 0.
+  classes: u32
+  /// The kinds of parts in the interface, one bit for each kind at the position of its number.
+  kinds: u64
+  /// Whether the sheet is for a component, so its rules apply only in the shadow tree of that component.
+  is_part: bool = false
+  /// The addresses of the font files. Each that is not "" gets an `@font-face` rule if the theme names its family.
+  text_file: [u8] = ""
+  bold_text_file: [u8] = ""
+  code_file: [u8] = ""
+}
+
+/// All kinds of parts, for the sheet of a live interface, which can add any kind later.
+export const all_kinds: u64 = greatest(u64)
+
+/// Returns the set of part kinds in [ui], for a page that never changes.
+export positional fn kinds_of(
+  ui: &Parts.Ui(C, E, N, B),
+) -> u64 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  var all: u64 = 0
+  for i in 0..ui.count { all = all | (1u64 << (u8(ui.parts[i].kind) & 63)) }
+  return all
+}
+
+positional fn has(kinds: u64, kind: Parts.Kind) -> bool { return (kinds >> (u8(kind) & 63)) & 1 != 0 }
+
+/// Writes the style sheet to [to]. [style] returns the style and [name] writes the name of the class with a given
+/// number. If the sheet does not fit, [to] reports it.
+export fn write(
+  to: &Texts.Writer,
+  sheet: Sheet,
+  style: fn(n: u32) -> Styles.Style,
+  name: fn(w: &Texts.Writer, n: u32),
+) {
+  var paints: u64 = 0
+  var shadows: u32 = 0
+  // The colors that the base rules use.
+  paints = mark(mark(paints, .page), .text)
+  if has(sheet.kinds, .field) or has(sheet.kinds, .area) { paints = mark(paints, .quiet) }
+  if has(sheet.kinds, .rule) or has(sheet.kinds, .range) { paints = mark(paints, .line) }
+  paints = mark(paints, .accent)
+  for n in 0..sheet.classes bound 65536 {
+    let s = style(n = n)
+    paints = mark(mark(mark(paints, s.color else .clear), s.background), s.border)
+    shadows = shadows | (1u32 << (u8(s.shadow) & 3))
+    paints = mark_look(paints, s.hover)
+    paints = mark_look(paints, s.pressed)
+    paints = mark_look(paints, s.chosen)
+    paints = mark_look(paints, s.disabled)
+    shadows = shadows | shadow_bit(s.hover) | shadow_bit(s.pressed) | shadow_bit(s.chosen) | shadow_bit(s.disabled)
+  }
+  let fonts = stack(sheet)
+  if fonts.theme.text_font == "" and fonts.text_file != "" { fonts.theme.text_font = "InterfaceText, sans-serif" }
+  font_file(&to, fonts.theme.text_font, fonts.text_file, "400")
+  font_file(&to, fonts.theme.text_font, fonts.bold_text_file, "700")
+  font_file(&to, fonts.theme.code_font, fonts.code_file, "400")
+  root(&to, fonts, paints, shadows)
+  base(&to, fonts)
+  for n in 0..fonts.classes bound 65536 {
+    let s = style(n = n)
+    // A class with the default style gets no rule.
+    if s == Styles.Style() { continue }
+    to.write("\n.")
+    name(w = &to, n = n)
+    to.write(" {\n")
+    body(&to, s, fonts)
+    to.write("}\n")
+  }
+}
+
+positional fn mark(paints: u64, paint: Styles.Paint) -> u64 {
+  for i in 0..Styles.named { if Styles.paint_of(number = i) == paint { return paints | (1u64 << (i & 63)) } }
+  return paints
+}
+positional fn mark_look(paints: u64, look: Styles.Look?) -> u64 {
+  let l = look else { return paints }
+  return mark(mark(mark(paints, l.color else .clear), l.background else .clear), l.border else .clear)
+}
+positional fn shadow_bit(look: Styles.Look?) -> u32 {
+  let l = look else { return 0 }
+  return 1u32 << (u8(l.shadow else .none) & 3)
+}
+
+/// Writes the name of a variant as a class name: `total_price` becomes `total-price`. Quotes around the name, as in
+/// JSON, are removed.
+export positional fn class_name(w: &Texts.Writer, name: [u8]) {
+  for c in name { if c != '"' { w.write(if c == '_' then "-" else [c]) } }
+}
+
+// ---- Base rules
+
+positional fn font_file(w: &Texts.Writer, family: [u8], file: [u8], weight: [u8]) {
+  if file == "" or family == "" { return }
+  w.write("@font-face {\n  font-family: ")
+  // The font file contains the first of the families.
+  w.write(family[0..Texts.end_of_part(family, ',')])
+  w.write(";\n  src: url(\"")
+  w.write(file)
+  w.write("\");\n  font-weight: ")
+  w.write(weight)
+  w.write(";\n  font-display: swap;\n}\n\n")
+}
+
+positional fn font_of(theme: Styles.Theme, face: Styles.Face) -> [u8] {
+  if face == .code { return if theme.code_font == "" then "ui-monospace, monospace" else theme.code_font }
+  return if theme.text_font == "" then "system-ui, sans-serif" else theme.text_font
+}
+
+positional fn root(w: &Texts.Writer, sheet: Sheet, paints: u64, shadows: u32) {
+  w.write(if sheet.is_part then ":host {\n  display: block;\n  container-type: inline-size;\n" else ":root {\n")
+  w.write(match sheet.theme.times {
+    both { "  color-scheme: light dark;\n" }
+    day { "  color-scheme: light;\n" }
+    night { "  color-scheme: dark;\n" }
+  })
+  for i in 0..Styles.named {
+    if (paints >> (i & 63)) & 1 == 0 { continue }
+    let paint = Styles.paint_of(number = i) else { continue }
+    let shade = Styles.shade_of(theme = sheet.theme, paint = paint) else { continue }
+    // The surrounding page can override the color under its public name.
+    w.write(if sheet.is_part then "  --_" else "  --")
+    w.write(Styles.name_of(paint = paint))
+    w.write(": ")
+    if sheet.is_part {
+      w.write("var(--")
+      w.write(Styles.name_of(paint = paint))
+      w.write(", ")
+    }
+    if sheet.theme.times == .both {
+      w.write("light-dark(")
+      hex(&w, shade.light)
+      w.write(", ")
+      hex(&w, shade.dark)
+      w.write(")")
+    } else {
+      hex(&w, if sheet.theme.times == .day then shade.light else shade.dark)
+    }
+    w.write(if sheet.is_part then ");\n" else ";\n")
+  }
+  if shadows & 2 != 0 { w.write("  --shadow-low: 0 1px 3px rgb(0 0 0 / 0.16);\n") }
+  if shadows & 4 != 0 { w.write("  --shadow-high: 0 8px 24px rgb(0 0 0 / 0.2);\n") }
+  w.write("}\n\n")
+}
+
+/// Writes a color in the form `#0b636d`.
+export positional fn hex(w: &Texts.Writer, color: u32 in 0..1 << 24) {
+  let room = stack([u8; Texts.longest_number])
+  w.write("#")
+  w.write(Texts.hexadecimal(value = color, least = 6, capitals = false, to = &room))
+}
+
+positional fn base(w: &Texts.Writer, sheet: Sheet) {
+  let k = sheet.kinds
+  w.write("* {\n  box-sizing: border-box;\n  margin: 0;\n  padding: 0;\n}\n\n")
+  w.write(if sheet.is_part then ":host {\n" else "body {\n  background: var(--page);\n")
+  w.write("  color: ")
+  w.write(if sheet.is_part then "var(--_text)" else "var(--text)")
+  if sheet.is_part {
+    // The surrounding page determines the font, unless the theme sets one.
+    w.write(";\n  font-size: 1rem;\n  line-height: ")
+    Texts.write_fixed64(w = &w, value = Styles.text_line)
+    if sheet.theme.text_font != "" {
+      w.write(";\n  font-family: ")
+      w.write(sheet.theme.text_font)
+    }
+  } else {
+    w.write(";\n  font: 1rem / ")
+    Texts.write_fixed64(w = &w, value = Styles.text_line)
+    w.write(" ")
+    w.write(font_of(sheet.theme, .text))
+  }
+  w.write(";\n  overflow-wrap: break-word;\n")
+  // Without kerning and ligatures, characters have the same positions as in drawn targets that use the same font file.
+  if sheet.text_file != "" { w.write("  font-kerning: none;\n  font-variant-ligatures: none;\n") }
+  w.write("}\n")
+  if has(k, .heading) { w.write("\nh1, h2, h3, h4, h5, h6 {\n  font: inherit;\n}\n") }
+  if has(k, .list) or has(k, .steps) {
+    // Use an empty string instead of `none`, because Safari does not expose a list with `none` as a list to screen
+    // readers.
+    w.write("\nul, ol {\n  list-style: \"\";\n}\n")
+  }
+  if has(k, .link) { w.write("\na {\n  color: inherit;\n}\n") }
+  if has(k, .button) or has(k, .field) or has(k, .area) or has(k, .pick) or has(k, .file) {
+    w.write("\nbutton, input, select, textarea {\n  border: 0;\n  background: none;\n  color: inherit;\n  font: inherit;\n}\n")
+  }
+  if has(k, .button) {
+    w.write("\nbutton {\n  cursor: pointer;\n\n  &:disabled {\n    cursor: default;\n  }\n}\n")
+  }
+  // Browsers give a field a default width, which differs between them.
+  if has(k, .field) or has(k, .file) { w.write("\ninput {\n  width: 100%;\n}\n") }
+  if has(k, .pick) {
+    // Draw the arrow as two halves of a small square in the text color, so it needs no image file.
+    w.write("\nselect {\n  appearance: none;\n  width: 100%;\n  background: linear-gradient(45deg, transparent 50%, currentcolor 50%) right 0.75rem center / 0.375rem 0.375rem no-repeat, linear-gradient(-45deg, transparent 50%, currentcolor 50%) right 0.375rem center / 0.375rem 0.375rem no-repeat;\n  text-overflow: ellipsis;\n}\n")
+    // The open list takes its colors from the system instead of the class.
+    w.write("\noption {\n  background: canvas;\n  color: canvastext;\n}\n")
+  }
+  if has(k, .range) {
+    w.write("\n[type=\"range\"] {\n  width: 100%;\n  height: 1.25rem;\n  accent-color: ")
+    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    w.write(";\n}\n")
+  }
+  if has(k, .dialog) {
+    w.write("\ndialog {\n  max-width: calc(100% - 2rem);\n  max-height: calc(100% - 2rem);\n  margin: auto;\n  border: 0;\n  background: none;\n  color: inherit;\n\n  &::backdrop {\n    background: rgb(0 0 0 / 0.5);\n  }\n}\n")
+  }
+  if has(k, .slot) { w.write("\nslot {\n  display: block;\n}\n") }
+  if has(k, .area) { w.write("\ntextarea {\n  width: 100%;\n  height: 6rem;\n  resize: none;\n}\n") }
+  if has(k, .field) or has(k, .area) {
+    w.write("\n::placeholder {\n  color: ")
+    w.write(if sheet.is_part then "var(--_quiet)" else "var(--quiet)")
+    w.write(";\n  opacity: 1;\n}\n")
+  }
+  if has(k, .check) or has(k, .choice) {
+    w.write("\n[type=\"checkbox\"], [type=\"radio\"] {\n  flex: none;\n  width: 1.25rem;\n  height: 1.25rem;\n  accent-color: ")
+    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    w.write(";\n}\n")
+  }
+  if has(k, .code) {
+    w.write("\ncode {\n  font-family: ")
+    w.write(font_of(sheet.theme, .code))
+    w.write(";\n  font-size: 1em;\n}\n")
+  }
+  if has(k, .summary) {
+    w.write("\nsummary {\n  list-style: none;\n  cursor: pointer;\n\n  &::-webkit-details-marker {\n    display: none;\n  }\n\n  &::before {\n    content: \"+ \";\n  }\n\n  [open] > &::before {\n    content: \"\u{2212} \";\n  }\n}\n")
+  }
+  if has(k, .image) { w.write("\nimg {\n  display: block;\n  max-width: 100%;\n  height: auto;\n}\n") }
+  if has(k, .progress) {
+    w.write("\nprogress {\n  width: 100%;\n  height: 0.5rem;\n  accent-color: ")
+    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    w.write(";\n}\n")
+  }
+  if has(k, .rule) {
+    w.write("\nhr {\n  height: 1px;\n  border: 0;\n  background: ")
+    w.write(if sheet.is_part then "var(--_line)" else "var(--line)")
+    w.write(";\n}\n")
+  }
+  w.write("\n:focus-visible {\n  outline: 3px solid ")
+  w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+  w.write(";\n  outline-offset: 2px;\n}\n")
+}
+
+// ---- One class
+
+positional fn length_of(w: &Texts.Writer, of: Styles.Length) {
+  match of {
+    auto { w.write("auto") }
+    px(n) { Texts.write_fixed64(w = &w, value = n) if n != 0 { w.write("px") } }
+    rem(n) { Texts.write_fixed64(w = &w, value = n) if n != 0 { w.write("rem") } }
+    percent(n) { Texts.write_fixed64(w = &w, value = n) w.write("%") }
+    least { w.write("min-content") }
+    most { w.write("max-content") }
+    window(n) { Texts.write_fixed64(w = &w, value = n) w.write("dvh") }
+  }
+}
+
+positional fn track(w: &Texts.Writer, of: Styles.Track) {
+  match of {
+    auto { w.write("auto") }
+    px(n) { length_of(&w, .px(n)) }
+    rem(n) { length_of(&w, .rem(n)) }
+    percent(n) { length_of(&w, .percent(n)) }
+    least { w.write("min-content") }
+    most { w.write("max-content") }
+    part(n) { Texts.write_fixed64(w = &w, value = n) w.write("fr") }
+    share(n) { w.write("minmax(0, ") Texts.write_fixed64(w = &w, value = n) w.write("fr)") }
+  }
+}
+
+positional fn tracks(w: &Texts.Writer, of: Styles.Columns) {
+  match of {
+    one { w.write("none") }
+    equal(n) {
+      w.write("repeat(")
+      w.write_number(n)
+      w.write(", minmax(0, 1fr))")
+    }
+    fill(least) {
+      w.write("repeat(auto-fill, minmax(min(")
+      length_of(&w, least)
+      w.write(", 100%), 1fr))")
+    }
+    these(six) {
+      track(&w, six.a)
+      for one in stack([six.b, six.c, six.d, six.e, six.f]) {
+        let t = one else { break }
+        w.write(" ")
+        track(&w, t)
+      }
+    }
+  }
+}
+
+positional fn paint(w: &Texts.Writer, of: Styles.Paint, is_part: bool) {
+  match of {
+    clear { w.write("transparent") }
+    rgb(n) { hex(&w, n) }
+    else {
+      w.write(if is_part then "var(--_" else "var(--")
+      w.write(Styles.name_of(paint = of))
+      w.write(")")
+    }
+  }
+}
+
+// Writes one declaration of a rule, indented by [deep] levels. [value] writes its value.
+positional fn says(w: &Texts.Writer, deep: u32, property: [u8], value: fn()) {
+  for _ in 0..deep bound 16 { w.write("  ") }
+  w.write(property)
+  w.write(": ")
+  value()
+  w.write(";\n")
+}
+positional fn says_text(w: &Texts.Writer, deep: u32, property: [u8], value: [u8]) {
+  says(&w, deep, property, () { w.write(value) })
+}
+
+positional fn edges(w: &Texts.Writer, deep: u32, of: Styles.Edges) {
+  says(&w, deep, "padding", () {
+    length_of(&w, of.top)
+    if of.right != of.top or of.bottom != of.top or of.left != of.top {
+      w.write(" ")
+      length_of(&w, of.right)
+      if of.bottom != of.top or of.left != of.right {
+        w.write(" ")
+        length_of(&w, of.bottom)
+        if of.left != of.right {
+          w.write(" ")
+          length_of(&w, of.left)
+        }
+      }
+    }
+  })
+}
+
+positional fn spread_name(of: Styles.Spread) -> [u8] {
+  return match of {
+    start { "start" }
+    center { "center" }
+    end { "end" }
+    between { "space-between" }
+    around { "space-around" }
+    evenly { "space-evenly" }
+  }
+}
+positional fn align_name(of: Styles.Align) -> [u8] {
+  return match of { stretch { "stretch" } start { "start" } center { "center" } end { "end" } }
+}
+
+positional fn flow_of(w: &Texts.Writer, deep: u32, flow: Styles.Flow, was: Styles.Flow) {
+  if flow == was { return }
+  match flow {
+    stack { says_text(&w, deep, "display", "block") }
+    row {
+      says_text(&w, deep, "display", "flex")
+      if was == .column { says_text(&w, deep, "flex-direction", "row") }
+    }
+    column {
+      says_text(&w, deep, "display", "flex")
+      says_text(&w, deep, "flex-direction", "column")
+    }
+    grid, layers { says_text(&w, deep, "display", "grid") }
+    gone { says_text(&w, deep, "display", "none") }
+  }
+}
+
+positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
+  let is_part = sheet.is_part
+  flow_of(&w, 1, s.flow, .stack)
+  if s.wraps { says_text(&w, 1, "flex-wrap", "wrap") }
+  if s.columns != .one { says(&w, 1, "grid-template-columns", () { tracks(&w, s.columns) }) }
+  if s.spread != .start { says_text(&w, 1, "justify-content", spread_name(s.spread)) }
+  if s.align != .stretch {
+    says_text(&w, 1, if s.flow == .layers then "place-items" else "align-items", align_name(s.align))
+  }
+  if s.gap != .px(0) { says(&w, 1, "gap", () { length_of(&w, s.gap) }) }
+  if s.grows != 0 { says(&w, 1, "flex-grow", () { Texts.write_fixed64(w = &w, value = s.grows) }) }
+  if s.is_rigid { says_text(&w, 1, "flex-shrink", "0") }
+  if let down = s.own_down {
+    says_text(&w, 1, "align-self", align_name(down))
+    if let own = s.own { says_text(&w, 1, "justify-self", align_name(own)) }
+  } else if let own = s.own {
+    says_text(&w, 1, "place-self", align_name(own))
+  }
+  if s.is_centered { says_text(&w, 1, "margin-inline", "auto") }
+  if s.columns_wide != 1 { says(&w, 1, "grid-column", () { w.write("span ") w.write_number(s.columns_wide) }) }
+  if s.rows_high != 1 { says(&w, 1, "grid-row", () { w.write("span ") w.write_number(s.rows_high) }) }
+  if s.width != .auto { says(&w, 1, "width", () { length_of(&w, s.width) }) }
+  if s.least_width != .auto { says(&w, 1, "min-width", () { length_of(&w, s.least_width) }) }
+  if s.most_width != .auto { says(&w, 1, "max-width", () { length_of(&w, s.most_width) }) }
+  if s.height != .auto { says(&w, 1, "height", () { length_of(&w, s.height) }) }
+  if s.least_height != .auto { says(&w, 1, "min-height", () { length_of(&w, s.least_height) }) }
+  if s.most_height != .auto { says(&w, 1, "max-height", () { length_of(&w, s.most_height) }) }
+  if s.padding != Styles.Edges() { edges(&w, 1, s.padding) }
+  match s.overflow {
+    shown { }
+    cut { says_text(&w, 1, "overflow", "hidden") }
+    scrolled { says_text(&w, 1, "overflow", "hidden auto") }
+  }
+  if s.border_width != 0 {
+    says(
+      &w,
+      1,
+      "border",
+      () { Texts.write_fixed64(w = &w, value = s.border_width) w.write("px solid ") paint(&w, s.border, is_part) },
+    )
+  }
+  if s.round != .px(0) { says(&w, 1, "border-radius", () { length_of(&w, s.round) }) }
+  if s.background != .clear { says(&w, 1, "background-color", () { paint(&w, s.background, is_part) }) }
+  if s.shadow != .none { says_text(&w, 1, "box-shadow", shadow_name(s.shadow)) }
+  if let color = s.color { says(&w, 1, "color", () { paint(&w, color, is_part) }) }
+  if let face = s.face { says_text(&w, 1, "font-family", font_of(sheet.theme, face)) }
+  if let size = s.size { says(&w, 1, "font-size", () { length_of(&w, size) }) }
+  if let weight = s.weight { says(&w, 1, "font-weight", () { w.write_number(u16(weight)) }) }
+  if let line = s.line { says(&w, 1, "line-height", () { Texts.write_fixed64(w = &w, value = line) }) }
+  if let by = s.tracking { says(&w, 1, "letter-spacing", () { Texts.write_fixed64(w = &w, value = by) w.write("em") }) }
+  if let lean = s.lean {
+    says_text(&w, 1, "text-align", match lean { start { "start" } center { "center" } end { "end" } })
+  }
+  if let blanks = s.blanks {
+    says_text(&w, 1, "white-space", match blanks { joined { "normal" } kept { "pre-wrap" } whole { "pre" } })
+  }
+  if let is_so = s.underlined { says_text(&w, 1, "text-decoration", if is_so then "underline" else "none") }
+  if s.flow == .layers { w.write("\n  > * {\n    grid-area: 1 / 1;\n  }\n") }
+  if s.motion != .none and moves(s, (l) { l != Styles.Look() }) {
+    w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    transition: ")
+    w.write_number(u16(s.motion))
+    w.write("ms ease-out;\n    transition-property: ")
+    var many: u32 = 0
+    for name in stack([
+      if moves(s, (l) { l.border != none }) then "border-color" else "",
+      if moves(s, (l) { l.background != none }) then "background-color" else "",
+      if moves(s, (l) { l.shadow != none }) then "box-shadow" else "",
+      if moves(s, (l) { l.color != none }) then "color" else "",
+      if moves(s, (l) { l.opacity != none }) then "opacity" else "",
+      if moves(s, (l) { l.lift != none }) then "translate" else ""
+    ]) {
+      if name == "" { continue }
+      if many > 0 { w.write(", ") }
+      w.write(name)
+      many = 1
+    }
+    w.write(";\n  }\n")
+  }
+  if let look = s.hover {
+    w.write("\n  @media (hover: hover) {\n    &:hover {\n")
+    look_of(&w, 3, look, is_part)
+    w.write("    }\n  }\n")
+  }
+  state(&w, "&:active", s.pressed, is_part)
+  if let look = s.chosen {
+    w.write("\n  ")
+    chosen(&w, sheet.kinds)
+    w.write(" {\n")
+    look_of(&w, 2, look, is_part)
+    w.write("  }\n")
+  }
+  state(&w, "&:disabled", s.disabled, is_part)
+  change(&w, s, s.wide, is_part)
+  change(&w, s, s.wider, is_part)
+}
+
+positional fn shadow_name(of: Styles.Shadow) -> [u8] {
+  return match of { none { "none" } low { "var(--shadow-low)" } high { "var(--shadow-high)" } }
+}
+
+// Returns whether [asks] holds for the changes of any state.
+positional fn moves(s: Styles.Style, asks: fn(l: Styles.Look) -> bool) -> bool {
+  for look in stack([s.hover, s.pressed, s.chosen, s.disabled]) { if let l = look { if asks(l = l) { return true } } }
+  return false
+}
+
+// Writes the selector for a chosen part, limited to the kinds of parts that the interface has.
+positional fn chosen(w: &Texts.Writer, kinds: u64) {
+  let ways = stack([
+    if has(kinds, .link) then "[aria-current=\"page\"]" else "",
+    if has(kinds, .button) then "[aria-pressed=\"true\"]" else "", if has(kinds, .details) then "[open]" else "",
+    if has(kinds, .check) or has(kinds, .choice) then ":checked" else ""
+  ])
+  let many = count(for way in ways where way != "")
+  w.write(if many > 1 then "&:is(" else "&")
+  var is_first = true
+  for way in ways {
+    if way == "" { continue }
+    if not is_first { w.write(", ") }
+    w.write(way)
+    is_first = false
+  }
+  if many > 1 { w.write(")") }
+}
+
+positional fn state(w: &Texts.Writer, selector: [u8], look: Styles.Look?, is_part: bool) {
+  let l = look else { return }
+  w.write("\n  ")
+  w.write(selector)
+  w.write(" {\n")
+  look_of(&w, 2, l, is_part)
+  w.write("  }\n")
+}
+
+positional fn look_of(w: &Texts.Writer, deep: u32, l: Styles.Look, is_part: bool) {
+  if let c = l.border { says(&w, deep, "border-color", () { paint(&w, c, is_part) }) }
+  if let c = l.background { says(&w, deep, "background-color", () { paint(&w, c, is_part) }) }
+  if let s = l.shadow { says_text(&w, deep, "box-shadow", shadow_name(s)) }
+  if let c = l.color { says(&w, deep, "color", () { paint(&w, c, is_part) }) }
+  if let is_so = l.underlined { says_text(&w, deep, "text-decoration", if is_so then "underline" else "none") }
+  if let o = l.opacity { says(&w, deep, "opacity", () { Texts.write_fixed64(w = &w, value = o) }) }
+  if let by = l.lift {
+    says(
+      &w,
+      deep,
+      "translate",
+      () { w.write("0 ") Texts.write_fixed64(w = &w, value = -by) if by != 0 { w.write("px") } },
+    )
+  }
+}
+
+positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, is_part: bool) {
+  let c = change else { return }
+  w.write(if is_part then "\n  @container (width >= " else "\n  @media (width >= ")
+  length_of(&w, c.from)
+  w.write(") {\n")
+  if let flow = c.flow { flow_of(&w, 2, flow, s.flow) }
+  if let columns = c.columns { says(&w, 2, "grid-template-columns", () { tracks(&w, columns) }) }
+  if let spread = c.spread {
+    says_text(&w, 2, "justify-content", if spread == .start then "normal" else spread_name(spread))
+  }
+  // In layers the alignment applies to both axes.
+  let is_layers = (c.flow else s.flow) == .layers
+  if c.align != none or (is_layers and s.flow != .layers and s.align != .stretch) {
+    says_text(&w, 2, if is_layers then "place-items" else "align-items", align_name(c.align else s.align))
+  }
+  if let gap = c.gap { says(&w, 2, "gap", () { length_of(&w, gap) }) }
+  if let n = c.columns_wide { says(&w, 2, "grid-column", () { w.write("span ") w.write_number(n) }) }
+  if let width = c.width { says(&w, 2, "width", () { length_of(&w, width) }) }
+  if let padding = c.padding { edges(&w, 2, padding) }
+  if let size = c.size { says(&w, 2, "font-size", () { length_of(&w, size) }) }
+  w.write("  }\n")
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  let wide = Styles.Change(from = .px(9), align = .end)
+  change(&w, Styles.Style(flow = .layers), wide, false)
+  Texts.find(text = w.shortened(), part = "    place-items: end;\n") != none
+  w.used = 0
+  change(&w, Styles.Style(flow = .row), wide, false)
+  Texts.find(text = w.shortened(), part = "    align-items: end;\n") != none
+  w.used = 0
+  change(&w, Styles.Style(align = .center), Styles.Change(from = .px(9), flow = .layers), false)
+  Texts.find(text = w.shortened(), part = "    place-items: center;\n") != none
+}
+
+// A complete sheet, as written to the file.
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 4096])))
+  let style = Styles.Style(
+    flow = .row,
+    gap = .rem(0.5),
+    width = .percent(50),
+    background = .surface,
+    hover = Styles.Look(background = .soft, lift = 1),
+    motion = .quick,
+    wide = Styles.Change(from = .rem(40), gap = .rem(1)),
+  )
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(), classes = 2, kinds = 0),
+    style = (n) { if n == 0 then style else Styles.Style() },
+    name = (w, n) { class_name(&w, if n == 0 then "tool_bar" else "nothing") },
+  )
+  let all = to.written() else ""
+  let from = Texts.find(text = all, part = "\n.") else 0
+  all[from..] == "\n.tool-bar {\n  display: flex;\n  gap: 0.5rem;\n  width: 50%;\n  background-color: var(--surface);\n\n  @media (prefers-reduced-motion: no-preference) {\n    transition: 120ms ease-out;\n    transition-property: background-color, translate;\n  }\n\n  @media (hover: hover) {\n    &:hover {\n      background-color: var(--soft);\n      translate: 0 -1px;\n    }\n  }\n\n  @media (width >= 40rem) {\n    gap: 1rem;\n  }\n}\n"
+  // Colors that nothing uses are left out.
+  Texts.find(text = all, part = "--surface:") != none and Texts.find(text = all, part = "--danger:") == none
+}
+
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 4096])))
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(), classes = 0, kinds = 0, text_file = "one.ttf", bold_text_file = "two.ttf"),
+    style = (_) { Styles.Style() },
+    name = (_, _) { },
+  )
+  let all = to.written() else { return false }
+  Texts.find(text = all, part = "font-family: InterfaceText;") != none
+  Texts.find(text = all, part = "url(\"two.ttf\");\n  font-weight: 700;") != none
+  Texts.find(text = all, part = "InterfaceText, sans-serif;") != none
+}

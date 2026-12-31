@@ -1,0 +1,36 @@
+/// A divisor that is known to be 0 before anything is proved, with an `else`: as it is written, by a name, or by what
+/// the difference of a number and itself is. It goes to the `else` like any other divisor that is always 0, and `T052`
+/// says so. `a-divisor-that-is-always-zero.puck` has those that only the proofs find.
+module Made
+
+fn difference(p: i32 in 1..=9) -> i32 { return 9 / (p - p) else 3 }  // says T052
+fn product(p: i32 in 1..=9) -> i32 { return 9 / (p * 0) else 3 }  // says T052
+fn left_by_a_question(q: i32 in 0..=5) -> i32 {
+  if q > 0 { return 5 }
+  return 9 / q else 3  // says T052
+}
+fn plain() -> i32 { return 9 / 0 else 3 }  // says T052
+example { product(p = 5) == 3 and left_by_a_question(q = 0) == 3 }
+example { difference(p = 5) == 3 and plain() == 3 }
+
+const nothing: u8 = 0
+fn of_a_parameter(a: i64) -> i64 { return a / 0 else 3 }  // says T052
+fn rest_of_a_difference(a: u256) -> u256 { return a % (a - a) else 3 }  // says T052
+fn by_a_name(a: u32 in 1..=9) -> u32 {
+  let none_left = a - a
+  return a % none_left else 3  // says T052
+}
+fn by_a_constant(a: u8) -> u8 { return a / nothing else 3 }  // says T052
+fn of_two_names() -> u8 { return nothing / nothing else 3 }  // says T052
+fn rest_of_two_numbers() -> u32 { return 9 % 0 else 3 }  // says T052
+fn past_a_range() -> u256 {
+  return 115792089237316195423570985008687907853269984665640564039457584007913129639935 / 0 else 3  // says T052
+}
+fn goes_on() -> u32 { return 9 / 0 - 5 else 3 }  // says T052
+fn of_fixed(a: fixed64) -> fixed64 { return a / 0 else 3 }  // says T052
+fn of_fixed_numbers() -> fixed64 { return 9.5 / 0 else 3 }  // says T052
+example {
+  of_a_parameter(a = 5) == 3 and rest_of_a_difference(a = 5) == 3 and by_a_name(a = 5) == 3
+  by_a_constant(a = 5) == 3 and of_two_names() == 3 and rest_of_two_numbers() == 3 and past_a_range() == 3
+  goes_on() == 3 and of_fixed(a = 5) == 3 and of_fixed_numbers() == 3
+}

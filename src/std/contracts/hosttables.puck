@@ -12,7 +12,7 @@ import Texts
 export struct Head {
   digest: [u8; 32]     /// what [digest] gives where the host was made
   version: u32
-  platform: u32        /// 1 Windows, 2 Linux
+  platform: u32        /// 1 Windows, 2 Linux, 3 web, 4 UEFI
   processor: u32       /// whom code is for here ([Processors.Processor])
   page_bytes: u32
   capabilities: u32    /// bit 0: maps code

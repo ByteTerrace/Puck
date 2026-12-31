@@ -37,6 +37,8 @@ import Os
 import Shell
 import Systems
 import Texts
+import Timers
+import VersionNumbers
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn land(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
@@ -58,13 +60,26 @@ export positional fn land(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
 // ---- What is asked
 
 positional fn is_landing_name(name: [u8]) -> bool {
-  return name != "" and all(for c in name { Texts.is_name_byte(c = c) or c == '-' })
+  if name == "" or Texts.starts_with(text = name, front = ".") or Texts.find(text = name, part = "..") != none {
+    return false
+  }
+  return all(for c in name { Texts.is_name_byte(c = c) or c == '-' or c == '.' })
 }
 
-// A name is part of the path of a folder that the command removes, so it leads nowhere else.
+// A name is part of the path of a folder that the command removes, so it leads nowhere else. A landing is named by its
+// version; what it is held against can be any folder of results.
 example {
-  is_landing_name("140") and is_landing_name("140-b")
+  is_landing_name("0.0.1") and is_landing_name("159") and is_landing_name("0.0.1-b")
   not is_landing_name("") and not is_landing_name("..") and not is_landing_name("a/b")
+  not is_landing_name(".") and not is_landing_name(".hidden") and not is_landing_name("0..1")
+}
+
+// The name of the landing before the one named [name], which is the version one below it, or nothing where [name] is
+// no version or its last number is 0.
+positional fn name_before(m: &Shell.Shell, name: [u8]) -> [u8] {
+  let now = VersionNumbers.parse(text = name) else { return "" }
+  let was = VersionNumbers.before(of = now) else { return "" }
+  return m.room.joined([m.room.decimal(was.major), ".", m.room.decimal(was.minor), ".", m.room.decimal(was.patch)])
 }
 
 // Whether [a] and [b] name one folder: a system may take no notice of the case of a letter.
@@ -88,16 +103,15 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
   let name = m.room.copy(CommandLines.operand(&typed, 0) else "")
   var before: [u8] = m.room.copy(CommandLines.value(&typed, CommandLine.opt_before) else "")
   if before == "" {
-    let number = Texts.parse_u64(text = name) else 0
-    if number == 0 {
+    before = name_before(&m, name)
+    if before == "" {
       let _ = Checkouts.refuse(
         first = "name the landing before with `--before`: `",
         second = name,
-        third = "` is no number from 1 on",
+        third = "` is no version such as 0.0.2, which has one before it",
       )
       return false
     }
-    before = m.room.decimal(number - 1)
   }
   if not is_landing_name(name) or not is_landing_name(before) {
     let _ = Checkouts.refuse(first = "a landing is named with letters, digits, `_` and `-`", second = "", third = "")
@@ -149,23 +163,44 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
   if seed_by != "" and not Landings.is_chosen(chosen, .seed) { of.program = m.whole(m.room.copy(seed_by)) }
   of.cache = m.room.joined([home, "/out/cache-", name])
   of.keeps = m.room.copy(CommandLines.value(&typed, CommandLine.opt_keep_states) else "")
-  let answers = stack(Lists.List(u8))
-  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
-    let answer = CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else ""
-    if any(for c in answer { c == '\n' }) {
-      let _ = Checkouts.refuse(
-        first = "a reason of `--moved` is one line, which is kept beside the count",
-        second = "",
-        third = "",
-      )
-      return false
-    }
-    m.room.push_all(&answers, m.room.joined([answer, "\n"]))
-  }
-  of.moved = answers.used()
+  of.moved = reasons(&m, &typed, CommandLine.opt_moved, "count") else { return false }
+  of.changed = reasons(&m, &typed, CommandLine.opt_changed, "result") else { return false }
+  of.unjudged = reasons(&m, &typed, CommandLine.opt_land_unjudged, "result") else { return false }
   of.chosen = chosen
   of.is_partial = times != 0
   return true
+}
+
+// The values of the option [option], which give reasons, one in a line. Returns `none` once it said that one is more
+// than a line: each is kept beside the [kept].
+positional fn reasons(m: &Shell.Shell, typed: &CommandLines.Parsed, option: CommandLines.Option, kept: [u8]) -> [u8]? {
+  let answers = stack(Lists.List(u8))
+  for nth in 0..CommandLines.times_given(&typed, option) {
+    let answer = CommandLines.nth_value(&typed, option, nth) else ""
+    if any(for c in answer { c == '\n' }) {
+      let _ = Checkouts.refuse(
+        first = "a reason of `",
+        second = option.name,
+        third = m.room.joined(["` is one line, which is kept beside the ", kept]),
+      )
+      return none
+    }
+    m.room.push_all(&answers, m.room.joined([answer, "\n"]))
+  }
+  return answers.used()
+}
+
+// Puts the option [option] behind [to] as often as it was given, each time with its value.
+positional fn push_given(
+  m: &Shell.Shell,
+  typed: &CommandLines.Parsed,
+  option: CommandLines.Option,
+  to: &Lists.List([u8]),
+) {
+  for nth in 0..CommandLines.times_given(&typed, option) {
+    m.room.push(&to, option.name)
+    m.room.push(&to, CommandLines.nth_value(&typed, option, nth) else "")
+  }
 }
 
 // The words with which another `puckc` does the part [part] of the same landing, without those that say how that one
@@ -178,17 +213,13 @@ positional fn part_words(
   to: &Lists.List([u8]),
 ) {
   m.room.push_all(&to, stack(["land", of.name, "--before", of.before, "--part", part]))
-  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_land_only) {
-    m.room.push(&to, "--only")
-    m.room.push(&to, CommandLines.nth_value(&typed, CommandLine.opt_land_only, nth) else "")
-  }
+  push_given(&m, &typed, CommandLine.opt_land_only, &to)
   let seed_by = CommandLines.value(&typed, CommandLine.opt_seed_by) else ""
   if seed_by != "" { m.room.push_all(&to, stack(["--seed-by", m.whole(m.room.copy(seed_by))])) }
   if of.keeps != "" { m.room.push_all(&to, stack(["--keep-states", of.keeps])) }
-  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
-    m.room.push(&to, "--moved")
-    m.room.push(&to, CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else "")
-  }
+  push_given(&m, &typed, CommandLine.opt_moved, &to)
+  push_given(&m, &typed, CommandLine.opt_changed, &to)
+  push_given(&m, &typed, CommandLine.opt_land_unjudged, &to)
 }
 
 // The same as one text, for the process that does all behind the seed, which has the cores that this command was told.
@@ -295,10 +326,15 @@ positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
   }
   if Shell.is_folder(of.folder) and not m.remove_all(of.folder) { return CommandLine.failed }
   if not forgets(&m, &of) { return CommandLine.failed }
+  // Marked before anything is written, so that another landing of this number may take it away.
+  if not m.mark_made(of.folder) { return Checkouts.cannot(&m, "mark", of.folder) }
   let at = of.in_folder(&m, ".status/head")
   if not m.write(at, head, false) { return Checkouts.cannot(&m, "write", at) }
   let started = of.in_folder(&m, ".status/started")
-  if not m.write(started, m.room.decimal(Os.now_ns()), false) { return Checkouts.cannot(&m, "write", started) }
+  // The file keeps what the timer showed in bare nanoseconds, for [tabled] of the new seed to read.
+  if not m.write(started, m.room.decimal(Os.timer().nanoseconds), false) {
+    return Checkouts.cannot(&m, "write", started)
+  }
   let seed_by = CommandLines.value(&typed, CommandLine.opt_seed_by) else ""
   of.seeds_by = if seed_by == "" then of.program else m.whole(m.room.copy(seed_by))
   // Ahead of the seed, so that what Git does not give is told at once.
@@ -396,7 +432,8 @@ positional fn line_of(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.Gro
 positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup, lines: [Landings.Line]) -> u32 {
   let started = Texts.parse_u64(text = of.text_in(&m, ".status/started")) else 0
   let text = stack(Lists.List(u8))
-  let code = Landings.table(&m.room, lines, sat(Os.now_ns() - started) / 1000000000, &text)
+  let total = Os.timer().since(Timers.Reading(nanoseconds = started)).whole_seconds()
+  let code = Landings.table(&m.room, lines, total, &text)
   let table = m.room.joined(["---- t", of.name, " against t", of.before, "\n", text.used()])
   Shell.say(m.room.joined(["\n", table]))
   let at = of.in_folder(&m, "table.txt")
@@ -408,7 +445,7 @@ positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup, lines: [Landings.L
 // Runs the group [one], says its verdict and writes its row. Returns whether it is not `BAD`.
 positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.Group) -> bool extra {
   let name = Landings.rows[one].name
-  let began = Os.now_ns()
+  let began = Os.timer()
   let at = of.in_folder(&m, m.room.joined([".status/", name, ".row"]))
   // It stands if the group does not come to write another: a process that dies in it leaves this.
   if not m.write(at, "BAD 0\nended without a verdict\n", false) { return Checkouts.cannot(&m, "write", at) == 0 }
@@ -417,7 +454,7 @@ positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.G
   m.shared = of.cache
   if Landings.rows[one].cold { run_cold(&m, &of, &t, one) } else { perform(&m, &of, &t, one) }
   let found = Landings.judge(&m.room, &t.found, t.is_done, t.done)
-  let seconds = m.room.decimal(sat(Os.now_ns() - began) / 1000000000)
+  let seconds = m.room.decimal(Os.timer().since(began).whole_seconds())
   let verdict = Landings.word_of(found.verdict)
   let row = m.room.joined([verdict, " ", seconds, "\n", found.words, "\n"])
   if not m.write(at, row, false) { return Checkouts.cannot(&m, "write", at) == 0 }
@@ -470,6 +507,7 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     programs { other_programs(&m, &of, &t) }
     states { LandingTrials.every_state(&m, &of, &t) }
     pages { LandingTrials.page_played(&m, &of, &t) }
+    visits { LandingTrials.page_visited(&m, &of, &t) }
     lanes { LandingWorlds.loops_counted(&m, &of, &t) }
   }
 }
@@ -688,7 +726,7 @@ positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns
 
 // Holds the functions that the memory check of `own` did not judge whole, which its log [log] lists, against those that
 // the landing before kept. Where the check did not pass the group is `BAD` already, and the list of the landing before
-// is kept as it was, or else what the log says.
+// is kept as it was, or else what the log says, and no reason of `--unjudged` answers anything.
 positional fn own_unjudged(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, log: [u8]) {
   let said = of.text_in(&m, log)
   let file = Landings.own_unjudged_file
@@ -696,11 +734,16 @@ positional fn own_unjudged(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingR
   let now = stack(Lists.List(u8))
   let whole = Landings.put_unjudged(&m.room, said, &now)
   let passed = Landings.report_of(said) != ""
+  let why = stack(Lists.List(u8))
   if passed and whole {
     t.keeps_file(&m, &of, file, now.used())
-    Landings.judge_unjudged(&m.room, before else "", before != none, now.used(), file, &t.found)
+    Landings.judge_unjudged(&m.room, before else "", before != none, now.used(), of.unjudged, file, &t.found, &why)
+    // It is written where it is empty too, since `landed` names it.
+    t.keeps_file(&m, &of, Landings.unjudged_why_file, why.used())
     return
   }
+  Landings.put_unheld_reasons(&m.room, of.unjudged, &t.found.notes)
+  t.keeps_file(&m, &of, Landings.unjudged_why_file, "")
   if passed { t.tells_bad(&m, ["the functions not judged whole do not come to the number that says so (", log, ")"]) }
   t.keeps_file(&m, &of, file, before else now.used())
 }

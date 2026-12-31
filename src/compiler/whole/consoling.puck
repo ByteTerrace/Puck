@@ -11,6 +11,7 @@ import Blueprints
 import ConsoleLines
 import Consoles
 import Descriptions
+import Durations
 import Holdings
 import Json
 import JsonSupplies
@@ -130,7 +131,12 @@ export positional fn operations(m: &Shell.Shell, p: &Place) -> [Before] {
   for one in all.used() {
     m.room.push(
       &told,
-      Before(operation = m.room.hex(one.id), is_over = one.stage == .ended, seconds = one.age / 1000000000),
+      Before(
+        operation = m.room.hex(one.id),
+        is_over = one.stage == .ended,
+        // The node tells how old it is in bare nanoseconds.
+        seconds = Durations.Duration(nanoseconds = one.age).whole_seconds(),
+      ),
     )
   }
   return told.used()

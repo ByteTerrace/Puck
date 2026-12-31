@@ -1,7 +1,7 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done], which is handed what its declaration read of the words ([CommandLine.with_command]); what it does lies in a
 /// module of its own.
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Traces, Tracing, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, ReaderHosting, Arm64Reader, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LineBooks, ResultFiles, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Editing, Asking, KeptFiles, Formats, LandingRuns, LandingWorlds, LandingTrials, Landing, Language, OpenTexts, Errands, Goals, Hovers, Completions, Outlines, Tints, Fixes, Replies, Remarks, Looks, CodeMaps, CommentCode, Packs, Ruling, Shortages, SourceDigests, Swaps
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Traces, Tracing, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, ReaderHosting, Arm64Reader, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LineBooks, ResultFiles, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Editing, Asking, KeptFiles, Formats, LandingRuns, LandingWorlds, LandingTrials, Landing, Language, OpenTexts, Errands, Goals, Hovers, Completions, Outlines, Tints, Fixes, Replies, Remarks, Looks, CodeMaps, CommentCode, Packs, Ruling, Shortages, SourceDigests, Swaps, Booting, BootServing, UefiEmulator
 import Tracing
 import Asking
 import Assembling
@@ -27,6 +27,7 @@ import Measuring
 import Moving
 import Os
 import Performing
+import Planmaking
 import Renaming
 import Reviewing
 import Mutating
@@ -35,6 +36,7 @@ import Replaying
 import Seeding
 import Shell
 import Shipping
+import UefiEmulator
 import Usage
 import WebPages
 import Why
@@ -111,7 +113,7 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   if word == "check" { return Reviewing.check(&m, &typed) }
   if word == "link" { return Shipping.link(&m, &typed) }
   if word == "build" { return Assembling.build(&m, &typed) }
-  if word == "compose" { return Assembling.compose(&m, &typed) }
+  if word == "compose" { return Planmaking.compose(&m, &typed) }
   if word == "run" { return Performing.run(&m, &typed) }
   if word == "states" { return Witnessing.states(&m, &typed) }
   if word == "explain" { return Expounding.explain(&m, &typed) }
@@ -143,6 +145,7 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   if word == "worktree" { return Worktrees.worktree(&m, &typed) }
   if word == "seed" { return Seeding.seed(&m, &typed) }
   if word == "land" { return Landing.land(&m, &typed) }
+  if word == CommandLine.verb_emulate { return UefiEmulator.emulate(&m, &typed) }
   if word != CommandLine.verb_help {
     return Checkouts.refuse(first = "puckc bug: nothing does the command `", second = word, third = "`")
   }

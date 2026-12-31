@@ -59,6 +59,8 @@ const usual_depth: u32 = 16
 /// Reads the text of [r] into [t], with memory from [more]. Returns `false` if it is no JSON, and then [r] says why, or
 /// if there was too little memory.
 export positional fn read(t: &Tree, r: &Json.Reader, more: &Supplies.Supply) -> bool {
+  // A node keeps places and lengths in 32 bits, so a longer text is refused, whatever the reader allows.
+  r.most_long = min(r.most_long, Views.most)
   t.source = r.text
   t.nodes = Lists.List(memory = [])
   t.texts = Lists.List(memory = [])
@@ -913,6 +915,15 @@ example {
   not t.read(&many, &own.more) and many.fault == .repeated
   let alone = stack(Json.Reader(text = "-7"))
   t.read(&alone, &own.more) and t.whole(0) == -7
+}
+
+// No text of more than 4 GiB can stand here, so it is seen that a reader which allows a longer one is held to less.
+example {
+  let own = stack(Tried)
+  begin(&own, stack([u8; 65536]))
+  let t = &own.tree
+  let r = stack(Json.Reader(text = "1", most_long = greatest(u64)))
+  t.read(&r, &own.more) and r.most_long == Views.most
 }
 
 // What a program that answers requests asks: the bytes of a value as they came, and members behind each other.

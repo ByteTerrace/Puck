@@ -1,0 +1,344 @@
+/// Meanings says what the operations of the library's allocators do to memory, in the words of the memory check. The
+/// allocators are `raw` modules, whose code makes views from addresses, so a check that reads their steps can only
+/// guess what they do from the shape of a type. Nothing is guessed here: each exported function of a module that this
+/// table speaks for ([speaks_for]) has its rows, and a function of such a module without one is a hole that the check
+/// has to tell ([of] gives `none`).
+///
+///     let rows = Meanings.of("Buffers", "over") else { return unjudged }
+///     for one in rows { ... one.does, one.holder, one.other, one.when ... }
+///
+/// A row names the parameters by their names, never by their places. The words:
+///
+/// - A holder is an object that gives out memory: an arena, a heap, a reserve, a buffer, and the system below them.
+/// - A block is what a holder gave for one request.
+/// - A loan says that a holder lies over memory of somebody else, which nobody else may write while it does.
+/// - A backing source says that a holder takes from another holder, which others may still take from in turn.
+///
+/// What `alloc`, `resize`, `stack` and a copy of a `Memory.Source` do is the language's and is not here. What becomes
+/// of the old place of a block that moves is said for each kind of holder ([kind]).
+module Meanings
+
+/// What an operation does.
+export enum Does: u8 {
+  /// Reads its arguments alone: no member of a holder, no memory.
+  leaves = 0
+  /// Reads or counts in the members of [Meaning.holder] and touches neither its memory nor an address that it keeps. It
+  /// is safe for a holder whose memory is gone.
+  looks = 1
+  /// Reads the memory of [Meaning.holder] or goes to an address that it keeps, and ends nothing. The holder has to be
+  /// open over memory that is still there, or closed.
+  uses = 2
+  /// Opens [Meaning.holder] on the system [Meaning.other], whose address it keeps until it is closed.
+  opens = 3
+  /// Lays [Meaning.holder] over the memory [Meaning.other]: an exclusive loan from this step on, also before the first
+  /// block is taken. The memory has to be zero.
+  lays_over = 4
+  /// Has [Meaning.holder] take from the holder of the source [Meaning.other] what does not fit into its own memory: a
+  /// backing source. A block of it can lie in either.
+  takes_from = 5
+  /// Has [Meaning.other] go on in place of [Meaning.holder] with its memory, loans and blocks. The holder is closed
+  /// after it, and every copy of its source is over.
+  moves = 6
+  /// Returns a mark of [Meaning.holder]: the point behind all blocks that it gave so far.
+  marks = 7
+  /// Ends the blocks that [Meaning.holder] gave behind the mark [Meaning.other], and those that grew across it. The
+  /// holder stays open.
+  ends_since = 8
+  /// Ends every block that [Meaning.holder] gave. The holder stays open.
+  ends_all = 9
+  /// Ends the opening of [Meaning.holder] with every block, every loan and every backing source of it.
+  closes = 10
+  /// Returns the address of a fresh block of [Meaning.bytes] bytes from [Meaning.holder], all zero.
+  takes = 11
+  /// Makes the block at [Meaning.block] of [Meaning.had] bytes one of [Meaning.bytes] bytes in [Meaning.holder] and
+  /// returns its address. No bytes before ask for a fresh block, and none behind free it. What the old place is then
+  /// says the kind of the holder ([kind]).
+  resizes = 12
+  /// Ends the block at [Meaning.block] of [Meaning.had] bytes, which [Meaning.holder] or a holder like it gave.
+  frees = 13
+  /// Returns the address of a holder that lies in its own first block, on the system [Meaning.other]. A reset below
+  /// that block would end the holder itself.
+  roots = 14
+  /// Returns a value that carries the address of the view [Meaning.other] in a number. It shows the same memory and is
+  /// over when that is.
+  carries = 15
+  /// Returns a value that carries, in a number, the address of a fresh block from [Meaning.holder] with a copy of the
+  /// view [Meaning.other].
+  carries_copy = 16
+  /// Returns a view of the memory whose address [Meaning.other] carries.
+  shows = 17
+  /// Writes the memory whose address [Meaning.other] carries.
+  writes = 18
+}
+
+/// On which ways out of the function a row holds. On the others the function changed nothing.
+export enum When: u8 {
+  always = 0    /// On every one.
+  if_true = 1   /// Where it returns `true`.
+  if_given = 2  /// Where it returns an address that is not `null`.
+}
+
+/// The name of a parameter that a row speaks of.
+export enum Named: u8 { of = 0 by = 1 to = 2 memory = 3 next = 4 at = 5 had = 6 bytes = 7 supply = 8 s = 9 }
+
+/// The name [one] as a function's head spells it.
+export positional fn spelled(one: Named) -> [u8] {
+  return match one {
+    of { "of" }
+    by { "by" }
+    to { "to" }
+    memory { "memory" }
+    next { "next" }
+    at { "at" }
+    had { "had" }
+    bytes { "bytes" }
+    supply { "supply" }
+    s { "s" }
+  }
+}
+
+/// One thing that the function [name] of the module [home] does. A function with several has a row for each, one behind
+/// the other.
+export struct Meaning {
+  home: [u8]
+  name: [u8]
+  does: Does
+  when: When = .always
+  holder: Named? = none  /// The parameter that is the holder, or leads to it.
+  other: Named? = none   /// The second parameter that [does] names.
+  block: Named? = none   /// The parameter with the address of the block.
+  had: Named? = none     /// The parameter with the bytes that the block has.
+  bytes: Named? = none   /// The parameter with the bytes that are asked for.
+}
+
+/// What becomes of the old place of a block that moves as it grows.
+export enum Old: u8 {
+  kept = 0   /// It stays as it was until the holder ends it, so a view of it can still be read: an arena.
+  given = 1  /// Whoever asks next can get it, so every view of it is over: a heap.
+}
+
+/// What a kind of holder does with its blocks, beside what its functions say one by one.
+export struct Kind {
+  home: [u8]
+  name: [u8]
+  /// What a block that moves as it grows leaves behind.
+  before: Old
+  /// Whether a block can move as it gets shorter too.
+  moves_shorter: bool = false
+  /// Whether a block can lie in the holder that this one takes from ([Does.takes_from]) in place of its own memory.
+  spills: bool = false
+  /// Whether it frees a block that another holder of its kind gave.
+  frees_others: bool = false
+  /// Whether freeing a block also ends the places that it had before it moved, which stayed until then.
+  frees_places_before: bool = false
+}
+
+const kinds: [Kind] = [
+  // A block at the mark grows where it lies; another one moves, and so does one of somebody else, which that keeps.
+  Kind(home = "Arenas", name = "Arena", before = .kept),
+  // A block of the buffer that outgrows it moves to the next source, and one that lies there does what that does.
+  Kind(home = "Buffers", name = "Buffer", before = .given, moves_shorter = true, spills = true),
+  // A block moves where half of it is enough, and from one side of `Heaps.largest` to the other.
+  Kind(home = "Heaps", name = "Heap", before = .given, moves_shorter = true, frees_others = true),
+  // A long block has a range of its own, and one that outgrows it goes on in a longer one. The shorter ranges stay
+  // until the block is freed, and go back with it then.
+  Kind(home = "Reserves", name = "Reserve", before = .kept, frees_places_before = true)
+]
+
+// The functions of one module stand together, and the rows of one function too: [of] gives them as one run.
+const rows: [Meaning] = [
+  Meaning(home = "Arenas", name = "guard", does = .looks, holder = .by),
+  Meaning(home = "Arenas", name = "open", does = .opens, when = .if_true, holder = .of, other = .by),
+  Meaning(home = "Arenas", name = "open_range", does = .opens, when = .if_true, holder = .of, other = .by),
+  Meaning(home = "Arenas", name = "root", does = .roots, when = .if_given, other = .by, bytes = .bytes),
+  Meaning(home = "Arenas", name = "root_range", does = .roots, when = .if_given, other = .by, bytes = .bytes),
+  Meaning(home = "Arenas", name = "move", does = .moves, when = .if_true, holder = .of, other = .to),
+  Meaning(home = "Arenas", name = "over", does = .lays_over, when = .if_true, holder = .of, other = .memory),
+  Meaning(home = "Arenas", name = "count_as", does = .uses, holder = .of),
+  Meaning(home = "Arenas", name = "next_range", does = .leaves),
+  Meaning(home = "Arenas", name = "is_open", does = .looks, holder = .of),
+  // A further range changes where the next block lies and ends none.
+  Meaning(home = "Arenas", name = "widen", does = .uses, holder = .of),
+  Meaning(home = "Arenas", name = "take", does = .takes, when = .if_given, holder = .of, bytes = .bytes),
+  Meaning(
+    home = "Arenas",
+    name = "resize",
+    does = .resizes,
+    when = .if_given,
+    holder = .of,
+    block = .at,
+    had = .had,
+    bytes = .bytes,
+  ),
+  // With a guard it pads to a page first, which takes room and ends nothing.
+  Meaning(home = "Arenas", name = "mark", does = .marks, holder = .of),
+  Meaning(home = "Arenas", name = "reset", does = .ends_since, holder = .of, other = .to),
+  Meaning(home = "Arenas", name = "reset_keeping", does = .ends_since, holder = .of, other = .to),
+  Meaning(home = "Arenas", name = "close", does = .closes, holder = .of),
+  Meaning(home = "Arenas", name = "in_use", does = .looks, holder = .of),
+  Meaning(home = "Arenas", name = "highest", does = .looks, holder = .of),
+  // These three read what an arena with several ranges keeps at the start of each.
+  Meaning(home = "Arenas", name = "holds", does = .uses, holder = .of),
+  Meaning(home = "Arenas", name = "held", does = .uses, holder = .of),
+  Meaning(home = "Arenas", name = "reserved", does = .uses, holder = .of),
+  // It returns `true` for an empty memory too, over which its first arena did not open: nothing is lent then.
+  Meaning(home = "Buffers", name = "over", does = .lays_over, when = .if_true, holder = .of, other = .memory),
+  Meaning(home = "Buffers", name = "over", does = .takes_from, when = .if_true, holder = .of, other = .next),
+  Meaning(home = "Buffers", name = "take", does = .takes, when = .if_given, holder = .of, bytes = .bytes),
+  Meaning(
+    home = "Buffers",
+    name = "resize",
+    does = .resizes,
+    when = .if_given,
+    holder = .of,
+    block = .at,
+    had = .had,
+    bytes = .bytes,
+  ),
+  Meaning(home = "Heaps", name = "open", does = .opens, when = .if_true, holder = .of, other = .by),
+  Meaning(home = "Heaps", name = "take", does = .takes, when = .if_given, holder = .of, bytes = .bytes),
+  Meaning(
+    home = "Heaps",
+    name = "resize",
+    does = .resizes,
+    when = .if_given,
+    holder = .of,
+    block = .at,
+    had = .had,
+    bytes = .bytes,
+  ),
+  Meaning(home = "Heaps", name = "free", does = .frees, holder = .of, block = .at, had = .had),
+  // It gives back pages in which no block lies.
+  Meaning(home = "Heaps", name = "trim", does = .uses, holder = .of),
+  Meaning(home = "Heaps", name = "close", does = .closes, holder = .of),
+  Meaning(home = "Heaps", name = "held", does = .looks, holder = .of),
+  Meaning(home = "Pages", name = "windows", does = .looks, holder = .to),
+  Meaning(home = "Pages", name = "linux", does = .looks, holder = .to),
+  Meaning(home = "Pages", name = "whole", does = .leaves),
+  Meaning(home = "Pages", name = "reserve", does = .takes, when = .if_given, holder = .by, bytes = .bytes),
+  Meaning(home = "Pages", name = "left", does = .looks, holder = .by),
+  Meaning(home = "Pages", name = "note", does = .looks, holder = .by),
+  Meaning(home = "Pages", name = "unnote", does = .looks, holder = .by),
+  Meaning(home = "Pages", name = "count_committed", does = .looks, holder = .by),
+  Meaning(home = "Pages", name = "count_given_back", does = .looks, holder = .by),
+  Meaning(home = "Pages", name = "take_highest", does = .looks, holder = .by),
+  // Pages that are committed twice keep what they hold.
+  Meaning(home = "Pages", name = "commit", does = .uses, holder = .by),
+  // What was in the pages is gone, and with a guard they fault: every view of them is over.
+  Meaning(home = "Pages", name = "decommit", does = .frees, holder = .by, block = .at, had = .bytes),
+  Meaning(home = "Pages", name = "release", does = .frees, holder = .by, block = .at, had = .bytes),
+  Meaning(home = "Reserves", name = "open", does = .opens, when = .if_true, holder = .of, other = .by),
+  Meaning(home = "Reserves", name = "count_as", does = .uses, holder = .of),
+  Meaning(home = "Reserves", name = "range_for", does = .leaves),
+  Meaning(home = "Reserves", name = "take", does = .takes, when = .if_given, holder = .of, bytes = .bytes),
+  Meaning(
+    home = "Reserves",
+    name = "resize",
+    does = .resizes,
+    when = .if_given,
+    holder = .of,
+    block = .at,
+    had = .had,
+    bytes = .bytes,
+  ),
+  Meaning(home = "Reserves", name = "reset", does = .ends_all, holder = .of),
+  Meaning(home = "Reserves", name = "close", does = .closes, holder = .of),
+  Meaning(home = "Reserves", name = "holds", does = .uses, holder = .of),
+  Meaning(home = "Reserves", name = "in_use", does = .looks, holder = .of),
+  Meaning(home = "Reserves", name = "held", does = .uses, holder = .of),
+  Meaning(home = "Secrets", name = "kept", does = .carries_copy, holder = .supply, other = .bytes),
+  Meaning(home = "Secrets", name = "lying", does = .carries, other = .bytes),
+  Meaning(home = "Secrets", name = "is_there", does = .leaves),
+  Meaning(home = "Secrets", name = "disclosed", does = .shows, other = .s),
+  Meaning(home = "Secrets", name = "wipe", does = .writes, other = .s),
+  Meaning(home = "Secrets", name = "same", does = .leaves)
+]
+
+/// Whether the table speaks for the module [home]: each of its exported functions has to have a row then.
+export positional fn speaks_for(home: [u8]) -> bool { return any(for one in rows where one.home == home) }
+
+/// Where the rows of one function stand in the table: [count] of them from [first] on, for [row].
+export struct Run { first: u32 count: u32 in 1..=255 }
+
+/// Returns where the rows of the function [name] of the module [home] stand, one for each thing that it does, or `none`
+/// if it has no row. Then either the table does not speak for the module ([speaks_for]) and the check reads its code,
+/// or a row is missing and the caller cannot be judged.
+///
+/// It looks at each row once. A check asks once for each function that is called, not at each call.
+export positional fn of(home: [u8], name: [u8]) -> Run? {
+  let first = first_position(for one in rows where one.home == home and one.name == name) else { return none }
+  let run = count(for one in rows where one.home == home and one.name == name)
+  return Run(first = clamp(first), count = clamp(run, 1, 255))
+}
+
+/// Returns the row at [at] of the table, or `none` behind its last one. Those of a function are at [Run.first] and the
+/// [Run.count] - 1 places behind it.
+export positional fn row(at: u32) -> Meaning? { return rows[at] else none }
+
+/// Returns what a holder of the struct [name] of the module [home] does with its blocks, or `none` if that is no kind
+/// of holder that the table knows.
+export positional fn kind(home: [u8], name: [u8]) -> Kind? {
+  let at = first_position(for one in kinds where one.home == home and one.name == name) else { return none }
+  return kinds[at]
+}
+
+example {
+  let over = of("Buffers", "over") else { return false }
+  over.count == 2
+  let lent = row(over.first) else { return false }
+  let backed = row(over.first + 1) else { return false }
+  lent.does == .lays_over and lent.when == .if_true and lent.holder == .of and lent.other == .memory
+  backed.does == .takes_from and backed.other == .next and spelled(.next) == "next"
+  let reset = of("Arenas", "reset") else { return false }
+  let since = row(reset.first) else { return false }
+  reset.count == 1 and since.does == .ends_since and since.other == .to
+  // A reserve has no mark: its reset ends all.
+  let whole = of("Reserves", "reset") else { return false }
+  let all = row(whole.first) else { return false }
+  all.does == .ends_all
+  row(clamp(length(rows))) == none
+}
+
+// A function without a row is told apart from a module that the table says nothing of.
+example {
+  of("Arenas", "shrink") == none and speaks_for("Arenas")
+  of("Growable", "push") == none and not speaks_for("Growable")
+  of("", "") == none and not speaks_for("")
+}
+
+example {
+  let arena = kind("Arenas", "Arena") else { return false }
+  let heap = kind("Heaps", "Heap") else { return false }
+  let buffer = kind("Buffers", "Buffer") else { return false }
+  let reserve = kind("Reserves", "Reserve") else { return false }
+  arena.before == .kept and not arena.moves_shorter and not arena.spills
+  heap.before == .given and heap.moves_shorter and heap.frees_others
+  buffer.spills and buffer.before == .given and buffer.moves_shorter and not buffer.frees_others
+  reserve.before == .kept and reserve.frees_places_before and not arena.frees_places_before
+  kind("Arenas", "Past") == none and kind("Lists", "List") == none
+}
+
+// The rows of one function stand together, so that [of] gives all of them, and each names what its word needs.
+example {
+  all(for one in rows {
+    let run = of(one.home, one.name) else { return false }
+    all(for k in 0..u32(run.count) {
+      let other = row(run.first + k) else { return false }
+      other.home == one.home and other.name == one.name
+    })
+  })
+  all(for one in rows {
+    match one.does {
+      leaves { one.holder == none and one.other == none }
+      looks, uses, marks, ends_all, closes { one.holder != none and one.other == none }
+      opens, lays_over, takes_from, moves, ends_since { one.holder != none and one.other != none }
+      takes { one.holder != none and one.bytes != none }
+      resizes { one.holder != none and one.block != none and one.had != none and one.bytes != none }
+      frees { one.holder != none and one.block != none and one.had != none }
+      roots { one.other != none and one.bytes != none }
+      carries, shows, writes { one.holder == none and one.other != none }
+      carries_copy { one.holder != none and one.other != none }
+    }
+  })
+  all(for one in kinds { speaks_for(one.home) })
+}

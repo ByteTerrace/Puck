@@ -45,18 +45,32 @@ entry(start: ptr) -> u32 {
   if not MemoryFiles.write(file = b, bytes = ", you") or not MemoryFiles.seek(file = a, at = 3) { return 10 }
   if not MemoryFiles.write(file = a, bytes = "LO") or MemoryFiles.size_of(file = b) != 10 { return 11 }
   if MemoryFiles.read(file = b, to = &got[..]) != 8 or got[0..8] != "helLO, y" { return 12 }
+  // The terminal asks for the size before every append. That question rewinds the handle.
+  if MemoryFiles.size_of(file = b) != 10 or not MemoryFiles.write(file = b, bytes = "!") { return 53 }
+  if MemoryFiles.size_of(file = b) != 11 or not MemoryFiles.seek(file = b, at = 8) { return 54 }
+  if MemoryFiles.read(file = b, to = &got[..]) != 3 or got[0..3] != "ou!" { return 55 }
   // A file that is renamed over keeps its bytes for who has it open, and the name has the new ones.
   let c = MemoryFiles.open(path = "/puck/c", mode = .new)
   if not MemoryFiles.write(file = c, bytes = "new") or not MemoryFiles.rename(from = "/puck/c", to = "/puck/a") {
     return 13
   }
   if MemoryFiles.open(path = "/puck/c", mode = .existing) != 0 { return 14 }
-  if MemoryFiles.size_of(file = a) != 10 or MemoryFiles.size_of(file = c) != 3 { return 15 }
+  if MemoryFiles.size_of(file = a) != 11 or MemoryFiles.size_of(file = c) != 3 { return 15 }
   MemoryFiles.close(file = a)
   MemoryFiles.close(file = b)
   MemoryFiles.close(file = c)
   let again = MemoryFiles.open(path = "/puck/a", mode = .existing)
   if MemoryFiles.size_of(file = again) != 3 { return 16 }
+  if not MemoryFiles.write_at(file = again, at = greatest(u64), bytes = "") { return 45 }
+  if MemoryFiles.write_at(file = again, at = greatest(u64), bytes = "x") { return 46 }
+  if MemoryFiles.failure() != .full or MemoryFiles.length_of(file = again) != 3 { return 47 }
+  if not MemoryFiles.write_at(file = again, at = 5, bytes = "!") { return 48 }
+  if MemoryFiles.read_at(file = again, at = 3, to = &got[..]) != 3 or got[0] != 0 or got[1] != 0 or got[2] != '!' {
+    return 49
+  }
+  if MemoryFiles.read(file = again, to = &got[..]) != 6 or got[0..3] != "new" { return 50 }
+  if not MemoryFiles.truncate(file = again) or MemoryFiles.length_of(file = again) != 0 { return 51 }
+  if not MemoryFiles.write(file = again, bytes = "z") or MemoryFiles.length_of(file = again) != 1 { return 52 }
   MemoryFiles.close(file = again)
   // A folder with files stays, and is renamed with them.
   if MemoryFiles.remove(path = "/puck") or MemoryFiles.failure() != .taken { return 17 }
@@ -91,5 +105,28 @@ entry(start: ptr) -> u32 {
   for _ in 0..MemoryFiles.most_open { if MemoryFiles.open(path = "/y", mode = .over) == 0 { return 29 } }
   if MemoryFiles.open(path = "/z", mode = .new) != 0 or MemoryFiles.failure() != .full { return 30 }
   if MemoryFiles.remove(path = "/z") or MemoryFiles.failure() != .absent { return 31 }
-  return if MemoryFiles.is_directory(path = "/") then 0 else 32
+  let f1 = MemoryFiles.open(path = "/y", mode = .existing)
+  if f1 != 0 { return 32 }
+  if MemoryFiles.kind_of(path = "/") != .folder or MemoryFiles.kind_of(path = "/y") != .file { return 33 }
+  if MemoryFiles.kind_of(path = "/missing") != .absent { return 34 }
+  if not MemoryFiles.create_directory(path = "/dir") { return 35 }
+  if MemoryFiles.rename_if(from = "/y", to = "/dir", replaces = false) { return 36 }
+  let fc = MemoryFiles.open_folder(path = "/")
+  if fc == 0 { return 37 }
+  let entry_buf = stack([u8; 32])
+  let short = MemoryFiles.next_in(folder = fc, to = &entry_buf[0..0]) else { return 41 }
+  if not short.too_long { return 42 }
+  var found_y = false
+  var found_dir = false
+  for _ in 0..8 {
+    let one = MemoryFiles.next_in(folder = fc, to = &entry_buf) else { return 43 }
+    if not one.found { break }
+    let name = entry_buf[0..min(one.count, 32)]
+    if name == "y" and not one.is_folder { found_y = true }
+    if name == "dir" and one.is_folder { found_dir = true }
+  }
+  if not found_y or not found_dir or not MemoryFiles.close_folder(folder = fc) { return 38 }
+  if let _ = MemoryFiles.next_in(folder = fc, to = &entry_buf) { return 44 }
+  if not MemoryFiles.remove(path = "/dir") { return 39 }
+  return if MemoryFiles.is_directory(path = "/") then 0 else 40
 }

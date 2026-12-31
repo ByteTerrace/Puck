@@ -18,6 +18,7 @@ import CodeMaps
 import Columns
 import CommandLine
 import Commands
+import Durations
 import Examining
 import Excerpts
 import Integers
@@ -36,6 +37,7 @@ import Stores
 import Supplies
 import Systems
 import Texts
+import Timers
 import Usage
 import Views
 import Worldmaking
@@ -95,7 +97,7 @@ struct Look {
   is_open: bool
   round: u32                       // How many runs were looked at before this one,
   threads: Lists.List(Met)         // the threads of these,
-  spent: u64                       // how long all of them took (ns),
+  spent: Durations.Duration        // how long all of them took,
   looks: u64                       // and how many looks there were.
 }
 
@@ -136,7 +138,7 @@ fn look(given: ptr) -> u32 {
   let base: u64 = u64(min(l.round, most_rounds)) << round_bits
   let first = l.samples.count
   l.is_open = Sampler.open(t = &l.target, process = l.process)
-  let began = Os.now_ns()
+  let began = Os.timer()
   let found = stack([Sampler.Sample; Sampler.most_threads])
   while l.is_open and atomic_add(u32, address(l.stop), 0) == 0 unbounded {
     var is_new = false
@@ -154,7 +156,7 @@ fn look(given: ptr) -> u32 {
   if l.is_open {
     l.ask_names()
     Sampler.close(t = &l.target)
-    l.spent = sat(l.spent + sat(Os.now_ns() - began))
+    l.spent = l.spent.plus(Os.timer().since(began)) else Durations.longest
     l.merge(first)
   }
   atomic_exchange(u32, address(l.done), 1)
@@ -276,8 +278,8 @@ struct Played {
   shell: ptr
   options: ptr
   look: ptr
-  again: u64                       // For how long (ns) one round follows another, or 0 for a run that is played once.
-  until: u64                       // When that is over. The first round begins it, whose program had to be made.
+  again: Durations.Duration?       // For how long one round follows another, or `none` for a run that is played once.
+  until: Timers.Reading?           // When that is over. The first round begins it, whose program had to be made.
   rounds: u32                      // How many came to their end,
   is_told: bool                    // and whether what they showed was said.
 }
@@ -290,13 +292,15 @@ positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   let file = Stores.host_name[1..]
   l.own = m.room.joined([file, Shell.suffix])
   let seconds = if o.has_seconds then o.seconds else if o.has_end then 0 else usual_seconds
+  // How long one run may take, and how long one follows another.
+  let most: Durations.Duration? = if seconds == 0 then none else Durations.seconds(min(seconds, Durations.most_seconds))
   let p = stack(Played(
     shell = address(m),
     options = address(o),
     look = address(l),
     // A replay of some hundred ticks is over in a few milliseconds, so it is played again and again.
-    again = if o.has_replay and not o.has_end and not o.has_pace then sat(seconds * 1000000000) else 0,
-    until = 0,
+    again = if o.has_replay and not o.has_end and not o.has_pace then most else none,
+    until = none,
     rounds = 0,
     is_told = false,
   ))
@@ -307,7 +311,7 @@ positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
       begun = address(play_begun),
       stopped = address(play_stopped),
       ended = address(play_ended),
-      seconds = seconds,
+      most = most,
       quiet = round > 0,
     ))
     code = Performing.play_watched(&m, o.words.used(), stack(Lists.List(u8)), address(watcher))
@@ -321,7 +325,10 @@ positional fn played(at: ptr) -> &[Played] where length(result) == 1 { return vi
 
 fn play_begun(given: ptr, process: u32) {
   let p = &played(given)[0]
-  if p.rounds == 0 { p.until = if p.again == 0 then 0 else sat(Os.now_ns() + p.again) }
+  if p.rounds == 0 {
+    p.until = none
+    if let again = p.again { p.until = Os.timer().plus(again) }
+  }
   begin_look(given = p.look, process = process)
 }
 
@@ -330,7 +337,7 @@ fn play_stopped(given: ptr) { stop_look(given = played(given)[0].look) }
 fn play_ended(given: ptr, run: ptr) {
   let p = &played(given)[0]
   p.rounds = sat(p.rounds + 1)
-  if Os.now_ns() < p.until { return }
+  if let until = p.until { if Os.timer().is_before(until) { return } }
   p.is_told = true
   let m = &view_from_pointer(&[Shell.Shell], p.shell, 1)[0]
   let o = &view_from_pointer(&[Options], p.options, 1)[0]
@@ -443,7 +450,7 @@ positional fn make(p: &Program, m: &Shell.Shell, sources: [Assembling.Source]) -
   for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
   let order = stack(Making.Order(
     target = .x64,
-    windows = Systems.own == .windows,
+    system = if Systems.own == .windows then .windows else .linux,
     crew = Commands.deep_crew(&m),
     tells = true,
   ))
@@ -515,12 +522,12 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   while atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 unbounded { pause() }
   let process = atomic_add(u32, address(c.process), 0)
   if process == 0 { return Checkouts.refuse(first = "cannot start `", second = path, third = "`") }
-  let began = Os.now_ns()
+  let began = Os.timer()
   begin_look(given = address(l), process = process)
   var is_ended = false
   while atomic_add(u32, address(c.done), 0) == 0 unbounded {
-    let _ = Os.wait_u32(at = address(c.done), expected = 0, timeout = 50000000)
-    if not o.has_seconds or is_ended or sat(Os.now_ns() - began) / 1000000000 < o.seconds { continue }
+    let _ = Os.wait_u32(at = address(c.done), expected = 0, timeout = Durations.milliseconds(50).nanoseconds)
+    if not o.has_seconds or is_ended or Os.timer().since(began).whole_seconds() < o.seconds { continue }
     stop_look(given = address(l))
     Os.end_process(process = process)
     is_ended = true
@@ -835,7 +842,7 @@ positional fn tell(w: &Work) {
   p.write("\nLooked ")
   p.write_number(looks)
   p.write(" times in ")
-  p.write_steps(l.spent / 10000000, 2)
+  p.write_steps(l.spent.whole_milliseconds() / 10, 2)
   p.write(" s")
   if l.round != 0 {
     p.write(" of ")
@@ -846,7 +853,8 @@ positional fn tell(w: &Work) {
   p.write_number(total)
   p.write(" times.\n")
   // Windows holds a thread only once that comes to run.
-  if sat(looks * 3000000) < l.spent {
+  let due = Durations.milliseconds(3).times(looks) else Durations.longest
+  if due.is_shorter(l.spent) {
     p.write("That is far less than once a millisecond: other work keeps this computer busy.\n")
   }
   if total < few_samples {

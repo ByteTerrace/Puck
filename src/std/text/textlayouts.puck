@@ -1,0 +1,851 @@
+/// Where the glyphs of a text stand: lines, breaks between words, alignment and anchors, by the metrics of [Fonts].
+///
+/// All of it is in whole units of the font, so the size of the letters is no part of it, and a tick that asks [measure]
+/// gets what [lay] gives a picture. A box `w` wide for letters of size `s` is `w * units / s` units wide. It takes no
+/// memory, reads no clock and has no float.
+///
+///     let fits = TextLayouts.measure(words = metrics, font = font, text = name,
+///       style = TextLayouts.Style(width = 14000)).lines == 1
+///
+/// x goes to the right and y up. The first baseline is at y 0 and each further one a line step below, unless an
+/// [Anchor] moves them. A line starts with its pen at x 0, unless an [Align] moves it.
+///
+/// A line feed ends a line, a carriage return is left out, and every other scalar has a [Spot]. A space is a scalar
+/// with the property `White_Space` that is none of the no-break spaces U+00A0, U+2007 and U+202F, and a word is what
+/// stands between spaces. A space is as wide as its glyph, but counts neither for the width nor for the alignment.
+///
+/// A line is as long as it can be. A word that does not fit behind what stands before it starts a new line, and the
+/// spaces before it stay at the end of the line, so no line that a width made begins with a space. A word that does not
+/// fit on a line of its own is broken between its glyphs. A line takes its first glyph whatever its width.
+module TextLayouts
+import Fonts
+import SplitMix64
+import Utf8
+import Views
+
+/// How far from the origin, in units, a pen, an edge of ink and a baseline may go. A text is cut where one would go
+/// further.
+export const farthest: i32 = 1 << 29
+/// How many bytes of a text are laid. A longer one is cut in front of the scalar that does not end within them.
+export const longest_text: u32 = 65535
+/// How many spots a [Run] can have at most.
+export const most_spots: u32 = 4096
+
+// The most lines that a walk counts: each byte of the longest text ends one, and one follows.
+const most_lines: u32 = longest_text + 2
+const least_step: i64 = -(1 << 31)
+const greatest_step: i64 = (1 << 31) - 1
+
+/// A scalar in its place: its glyph, the byte of the text where it begins, and the pen on its baseline.
+export struct Spot {
+  glyph: u16 = 0
+  at: u16 = 0
+  x: i32 = 0
+  y: i32 = 0
+}
+
+/// The spots of a laid text, in the order of the text. [lay] fills it. The spots from [Run.count] on say nothing.
+export struct Run {
+  count: u32 in 0..=N = 0
+  spots: [Spot; N]
+} where N in 1..=most_spots
+
+/// How far a text was laid.
+export enum End {
+  whole
+  /// Up to the byte with this number: what is laid and measured is what the bytes before it give.
+  cut(u32)
+}
+
+/// What a laid text takes.
+export struct Extent {
+  left: i32            /// Where the leftmost ink begins and the rightmost ends. Both are 0 without ink.
+  right: i32
+  top: i32             /// The ascent above the highest baseline, and the descent below the lowest.
+  bottom: i32
+  lines: u32           /// How many lines there are: one more than the line feeds and the breaks that the width made.
+  missing: u32         /// How many scalars the font lacks, and bytes that are no UTF-8. Each has glyph 0.
+  end: End
+}
+
+/// What stands at x 0 of each line: its pen's start, the middle of its ink or the right end of its ink. The middle is
+/// rounded down. A line without ink stays where it is.
+export enum Align: u8 { left = 0 center = 1 right = 2 }
+
+/// What of the block stands at y 0. Middles are rounded down.
+export enum Anchor: u8 {
+  baseline = 0         /// The first baseline.
+  cap_top = 1          /// The top of the capitals of the first line.
+  cap_middle = 2       /// Halfway between that and the last baseline.
+  top = 3              /// The ascent above the first baseline.
+  middle = 4           /// Halfway between [top] and [bottom].
+  bottom = 5           /// The descent below the last baseline.
+}
+
+/// How a text is laid.
+export struct Style {
+  /// How wide a line may be, or `none` for as wide as it gets. From the pen's start to the right end of the ink with
+  /// [Align.left], and from the left end of the ink otherwise. A line of just this width fits.
+  width: i32? = none
+  align: Align = .left
+  anchor: Anchor = .baseline
+  tracking: i16 = 0    /// Added behind each glyph's advance.
+  line: i32? = none    /// From one baseline down to the next, or `none` for the step of the font.
+}
+
+/// Lays [text] into [to] and returns what it takes. A text with more scalars than [to] has spots is cut in front of the
+/// first that has none, and a text is cut at [longest_text] bytes and at [farthest] ([End.cut]).
+///
+/// It goes over the text twice at most, once more over the spots that an alignment or an anchor moves, and once more to
+/// count where the text may have more scalars than [to] has spots. A text that is cut at [farthest] is walked again,
+/// each time over fewer bytes. It takes no memory.
+export fn lay(
+  to: &Run(N),
+  words: [u32],
+  font: Fonts.Font,
+  text: [u8],
+  style: Style,
+) -> Extent where N in 1..=most_spots {
+  var stop = room_end(text, text_end(text), N)
+  var found = Walked()
+  while true bound longest_text + 1 {
+    found = walk(
+      words = words,
+      font = font,
+      text = text,
+      stop = stop,
+      style = style,
+      put = (n, spot) { if n < N { to.spots[n] = spot } },
+      move = (from, past, by) { for i in from..past { if i < N { wrap(to.spots[i].x -= by) } } },
+    )
+    stop = found.out else { break }
+  }
+  let up = anchor_shift(font, style, found.lines)
+  let count = min(found.count, N)
+  to.count = count
+  if up != 0 { for i in 0..count { wrap(to.spots[i].y -= up) } }
+  return extent_of(font, style, found, stop, length(text))
+}
+
+/// Returns what [lay] would say a text takes, by the same walk. No spots are written, so no number of them cuts the
+/// text. A tick can ask it.
+export fn measure(words: [u32], font: Fonts.Font, text: [u8], style: Style) -> Extent {
+  var stop = text_end(text)
+  var found = Walked()
+  while true bound longest_text + 1 {
+    found = walk(
+      words = words,
+      font = font,
+      text = text,
+      stop = stop,
+      style = style,
+      put = (_, _) { },
+      move = (_, _, _) { },
+    )
+    stop = found.out else { break }
+  }
+  return extent_of(font, style, found, stop, length(text))
+}
+
+/// Returns the number of the spot under a point, or `none` if there is none. A spot covers from its pen as far as its
+/// glyph advances, and from the descent below its baseline up to, and not with, the ascent above it. Where two cover a
+/// point, it is the later one. The words and the font are those that the run was laid with. It looks at each spot once.
+export fn spot_at(run: &Run(N), words: [u32], font: Fonts.Font, x: i32, y: i32) -> u32? where N in 1..=most_spots {
+  var found: u32? = none
+  for i in 0..run.count {
+    let spot = run.spots[i]
+    let glyph = Fonts.glyph(words = words, font = font, at = spot.glyph) else { continue }
+    if x >= spot.x
+        and i64(x) < i64(spot.x) + glyph.advance
+        and i64(y) >= i64(spot.y) + font.descent
+        and i64(y) < i64(spot.y) + font.ascent {
+      found = i
+    }
+  }
+  return found
+}
+
+/// Returns the number of the first spot at or behind the byte [at] of the text, which is where a caret in front of that
+/// byte stands, or `none` if no spot is there. It halves the spots.
+export fn spot_of(run: &Run(N), at: u32) -> u32? where N in 1..=most_spots {
+  let count = run.count
+  let found = u32(Views.partition_point(items = run.spots[0..count], before = (it) { u32(it.at) < at }))
+  if found >= count { return none }
+  return found
+}
+
+// ---- The walk
+
+// What a walk over a text finds. [out] is the byte at which something would go past [farthest].
+struct Walked {
+  count: u32 = 0
+  lines: u32 in 0..=most_lines = 0
+  missing: u32 = 0
+  inked: bool = false
+  left: i64 = 0
+  right: i64 = 0
+  out: u32? = none
+}
+
+// How far the ink of the line reaches, spaces left out.
+struct Ink {
+  any: bool = false
+  left: i64 = 0
+  right: i64 = 0
+}
+
+// Where a line can be ended in front of a word: the byte of the word, and what the line had before it.
+struct Break {
+  at: u32 = 0
+  count: u32 = 0
+  missing: u32 = 0
+  ink: Ink
+}
+
+// The one walk over the bytes of a text before [stop]. It gives each spot to [put] by its number, with the pen of a line that starts at 0, and
+// has [move] move the spots of a finished line to the left. A word that goes to the next line is walked again, and its
+// spots are given again under the same numbers.
+fn walk(
+  words: [u32],
+  font: Fonts.Font,
+  text: [u8],
+  stop: u32,
+  style: Style,
+  put: fn(n: u32, spot: Spot),
+  move: fn(from: u32, past: u32, by: i32),
+) -> Walked {
+  let end = u32(min(u64(stop), length(text)))
+  let bytes = text[0..end]
+  let step = step_of(font, style)
+  var walked = Walked()
+  var at: u32 = 0
+  var opened: u32 = 0            // The byte that opened the line: a line feed, or where a break was made.
+  while walked.lines <= longest_text bound longest_text + 1 {
+    let baseline = -(i64(walked.lines) * step)
+    if baseline < -farthest or baseline > farthest {
+      walked.out = opened
+      return walked
+    }
+    let first = walked.count
+    var pen: i64 = 0
+    var previous: u32? = none
+    var spaced = false           // Whether a space stands in front.
+    var ink = Ink()
+    var word: Break? = none
+    var fed = false
+    while at < end bound longest_text {
+      let read = Utf8.decode(bytes = bytes, at = at)
+      if read.scalar == '\r' { wrap(at += read.length) continue }
+      if read.scalar == '\n' {
+        opened = at
+        wrap(at += 1)
+        fed = true
+        break
+      }
+      let space = read.valid and is_space(read.scalar)
+      if spaced and not space and walked.count > first {
+        word = Break(at = at, count = walked.count, missing = walked.missing, ink = ink)
+      }
+      let known: u32? = if read.valid then Fonts.glyph_of(words = words, font = font, scalar = read.scalar) else none
+      let row: u32 = known else 0
+      let glyph = Fonts.glyph(words = words, font = font, at = row) else { wrap(at += read.length) continue }
+      var x = pen
+      if let left = previous {
+        wrap(x += (Fonts.kerning(words = words, font = font, left = left, right = row) else 0))
+      }
+      let next = wrap(x + glyph.advance + style.tracking)
+      var reach = ink
+      if not space and glyph.ink_left < glyph.ink_right {
+        let from = wrap(x + glyph.ink_left)
+        let past = wrap(x + glyph.ink_right)
+        reach = Ink(
+          any = true,
+          left = if ink.any then min(ink.left, from) else from,
+          right = if ink.any then max(ink.right, past) else past,
+        )
+      }
+      if is_far(x) or is_far(next) or is_far(reach.left) or is_far(reach.right) {
+        walked.out = at
+        return walked
+      }
+      if let width = style.width {
+        let origin = if style.align == .left then 0 else reach.left
+        if reach != ink and wrap(reach.right - origin) > width and walked.count > first {
+          // The line ends in front of the word, or in front of this glyph if the word is all that it has.
+          if let back = word {
+            walked.count = back.count
+            walked.missing = back.missing
+            ink = back.ink
+            at = back.at
+          }
+          opened = at
+          break
+        }
+      }
+      if known == none { wrap(walked.missing += 1) }
+      put(n = walked.count, spot = Spot(glyph = wrap(row), at = wrap(at), x = wrap(x), y = wrap(baseline)))
+      wrap(walked.count += 1)
+      pen = next
+      previous = row
+      spaced = space
+      ink = reach
+      wrap(at += read.length)
+    }
+    if ink.any {
+      let by = match style.align {
+        left { i64(0) }
+        center { wrap(ink.left + ink.right) >> 1 }
+        right { ink.right }
+      }
+      if by != 0 { move(from = first, past = walked.count, by = wrap(by)) }
+      let from = wrap(ink.left - by)
+      let past = wrap(ink.right - by)
+      walked.left = if walked.inked then min(walked.left, from) else from
+      walked.right = if walked.inked then max(walked.right, past) else past
+      walked.inked = true
+    }
+    wrap(walked.lines += 1)
+    if at >= end and not fed { break }
+  }
+  return walked
+}
+
+positional fn is_far(at: i64) -> bool { return at < -farthest or at > farthest }
+
+/// Returns whether [scalar] is white space of Unicode where a line may break, so not a no-break space. The module
+/// `PatternClassesTrials` holds this against the database, whose tables a layout does not need.
+export positional fn is_space(scalar: u32) -> bool {
+  match scalar {
+    0x09..=0x0D, 0x20, 0x85, 0x1680, 0x2000..=0x2006, 0x2008..=0x200A, 0x2028, 0x2029, 0x205F, 0x3000 { return true }
+    else { return false }
+  }
+}
+
+positional fn step_of(font: Fonts.Font, style: Style) -> i64 in least_step..=greatest_step {
+  return i64(style.line else wrap(i32(font.line)))
+}
+
+positional fn last_baseline(font: Fonts.Font, style: Style, lines: u32 in 0..=most_lines) -> i64 {
+  return -(i64(sat(lines - 1)) * step_of(font, style))
+}
+
+// How many bytes of [text] are laid at most: all, or as many as end with a scalar within [longest_text].
+positional fn text_end(text: [u8]) -> u32 {
+  if length(text) <= longest_text { return u32(length(text)) }
+  var at = longest_text
+  for _ in 1..Utf8.longest {
+    if not Utf8.is_tail(text[at] else 0) { break }
+    wrap(at -= 1)
+  }
+  return at
+}
+
+// The byte at which the first scalar begins that would have a spot past the last of [room] spots, or the length.
+positional fn room_end(text: [u8], end: u32, room: u32) -> u32 {
+  if end <= room { return end }
+  var at: u32 = 0
+  var taken: u32 = 0
+  while at < end bound longest_text {
+    let read = Utf8.decode(bytes = text, at = at)
+    if (read.scalar != '\n' and read.scalar != '\r') or not read.valid {
+      if taken >= room { return at }
+      wrap(taken += 1)
+    }
+    wrap(at += read.length)
+  }
+  return end
+}
+
+// By how much the anchor moves all of the block down.
+positional fn anchor_shift(font: Fonts.Font, style: Style, lines: u32 in 0..=most_lines) -> i32 {
+  let last = last_baseline(font, style, lines)
+  let cap = i64(font.cap_height)
+  let top = i64(font.ascent)
+  let bottom = wrap(last + font.descent)
+  let shift = match style.anchor {
+    baseline { i64(0) }
+    cap_top { cap }
+    cap_middle { wrap(cap + last) >> 1 }
+    top { top }
+    middle { wrap(top + bottom) >> 1 }
+    bottom { bottom }
+  }
+  return wrap(shift)
+}
+
+positional fn extent_of(font: Fonts.Font, style: Style, found: Walked, stop: u32, size: u64) -> Extent {
+  let last = last_baseline(font, style, found.lines)
+  let up = i64(anchor_shift(font, style, found.lines))
+  return Extent(
+    left = wrap(found.left),
+    right = wrap(found.right),
+    top = wrap(max(last, 0) + font.ascent - up),
+    bottom = wrap(min(last, 0) + font.descent - up),
+    lines = found.lines,
+    missing = found.missing,
+    end = if stop < size then .cut(stop) else .whole,
+  )
+}
+
+// ---- Tests
+
+// The font of the tests, by the layout of [Fonts]: the glyph 0, a box; a space, which U+00A0 shares; 'a' of 600 with ink
+// from 0 to 500; 'b' of 600 whose ink goes 50 past it on both sides; and 'w' of 2,000. An 'a' in front of a 'b' or a
+// space is kerned by -100. The ascent is 800, the descent -200, the capitals 700 and the line step 1,000.
+const small: [u32] = [
+  Fonts.mark, 1000, 32, 4, 800, 0xFFFFFF38, 1000, 700, 500, 0xFFFFFF9C, 50, 4, 5, 2, 2, 0, ' ', ' ', 1, 'a', 'b', 2,
+  'w', 'w', 4, 0xA0, 0xA0, 1, 500, 0x01900000, 0, 0, 0, 300, 0, 0, 0, 0x00010000, 600, 0x01F40000, 0, 0, 1, 600,
+  0x0226FFCE, 0, 0, 0x00010000, 2000, 0x076C0064, 0, 0, 0, 0, 0xFF9C0000
+]
+const small_font: Fonts.Font = Fonts.sealed(words = small)
+
+fn small_words(to: &[u32; length(small)]) { for i in 0..length(small) { to[i] = small[i] } }
+
+// The score of a court says a message of twelve letters with the middle of letter j at (j - 5.5) * 0.72 for 0.0012 a
+// unit, so at (j - 5.5) * 600 units.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let run = stack(Run(12))
+  let took = lay(to = &run, words = words, font = small_font, text = "aaaaaaaaaaaa", style = Style(align = .center))
+  run.count == 12 and took.left == -3550 and took.right == 3550 and took.lines == 1 and took.end == .whole
+  for j in 0..12 { run.spots[j].x == wrap(i32(600 * j)) - 3550 }
+}
+
+// What a tick asks: whether a name fits on one line. [measure] has no float and no clock and writes no spot, so a world
+// may call it there.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let box = Style(width = 2900)
+  measure(words = words, font = small_font, text = "aaaa", style = box).lines == 1
+  measure(words = words, font = small_font, text = "aaaa a", style = box).lines == 2
+}
+
+// A break between words, with the space at the end of the line, and a line of just the width.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let run = stack(Run(8))
+  let took = lay(to = &run, words = words, font = small_font, text = "aa aa", style = Style(width = 1100))
+  took.lines == 2 and run.count == 5
+  run.spots[2] == Spot(glyph = 1, at = 2, x = 1100, y = 0)
+  run.spots[3] == Spot(glyph = 2, at = 3, x = 0, y = -1000)
+  took.right == 1100 and took.bottom == -1200 and took.top == 800
+  measure(words = words, font = small_font, text = "aa aa", style = Style(width = 1100)) == took
+  measure(words = words, font = small_font, text = "aa", style = Style(width = 1099)).lines == 2
+  // "aa a" is 1,100 + 300 + 500 = 1,900 wide: the space begins at 1,100 by the kerning of the pair in front of it.
+  measure(words = words, font = small_font, text = "aa a", style = Style(width = 1900)).lines == 1
+  measure(words = words, font = small_font, text = "aa a", style = Style(width = 1899)).lines == 2
+}
+
+// A word that is wider than the width breaks between glyphs, a glyph that is wider stands alone, a no-break space keeps
+// two words together, and no pair is kerned across a break.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let narrow = Style(width = 700)
+  let run = stack(Run(8))
+  lay(to = &run, words = words, font = small_font, text = "ab", style = narrow).lines == 2
+  run.spots[1] == Spot(glyph = 3, at = 1, x = 0, y = -1000)
+  lay(to = &run, words = words, font = small_font, text = "awa", style = narrow).lines == 3
+  run.spots[1] == Spot(glyph = 4, at = 1, x = 0, y = -1000)
+  measure(words = words, font = small_font, text = "w", style = narrow).lines == 1
+  let wide = Style(width = 1400)
+  lay(to = &run, words = words, font = small_font, text = "a a\u{a0}a", style = wide).lines == 2
+  run.spots[2] == Spot(glyph = 2, at = 2, x = 0, y = -1000)
+}
+
+// Spaces at the start of a paragraph stay, a tab breaks and is missing, a carriage return is left out, and a line feed at
+// the end makes an empty line.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let run = stack(Run(8))
+  let took = lay(to = &run, words = words, font = small_font, text = " a\r\n", style = Style())
+  took.lines == 2 and run.count == 2 and run.spots[1].x == 300 and took.left == 300 and took.missing == 0
+  let tabbed = lay(to = &run, words = words, font = small_font, text = "a\ta", style = Style(width = 700))
+  tabbed.lines == 2 and tabbed.missing == 1 and run.spots[1].glyph == 0 and run.spots[1].y == 0
+  measure(words = words, font = small_font, text = "", style = Style()) == Extent(
+        left = 0,
+        right = 0,
+        top = 800,
+        bottom = -200,
+        lines = 1,
+        missing = 0,
+        end = .whole,
+      )
+}
+
+// What the font lacks and what is no UTF-8 has glyph 0.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let run = stack(Run(8))
+  let text = stack([u8(0xFF), 'z', 0xC3])
+  let took = lay(to = &run, words = words, font = small_font, text = text, style = Style())
+  took.missing == 3 and run.count == 3 and run.spots[2] == Spot(glyph = 0, at = 2, x = 1000, y = 0)
+}
+
+// Each alignment moves each line by its own ink, and each anchor all lines.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let run = stack(Run(8))
+  let right = lay(to = &run, words = words, font = small_font, text = "b\naa", style = Style(align = .right))
+  run.spots[0].x == -550 and run.spots[1].x == -1100 and run.spots[2].x == -500
+  right.left == -1100 and right.right == 0
+  // The ink of 'b' is from -50 to 550.
+  let _ = lay(to = &run, words = words, font = small_font, text = "b", style = Style(align = .center))
+  run.spots[0].x == -250
+  let anchors = stack([Anchor.baseline, .cap_top, .cap_middle, .top, .middle, .bottom])
+  let first = stack([i32(0), -700, 150, -800, 200, 1200])
+  for i in 0..6 {
+    let took = lay(to = &run, words = words, font = small_font, text = "a\na", style = Style(anchor = anchors[i]))
+    run.spots[0].y == first[i] and run.spots[1].y == first[i] - 1000
+    took.top == first[i] + 800 and took.bottom == first[i] - 1200
+  }
+  let spread = lay(
+    to = &run,
+    words = words,
+    font = small_font,
+    text = "aa\na",
+    style = Style(tracking = 10, line = -50),
+  )
+  run.spots[1].x == 610 and run.spots[2].y == 50 and spread.top == 850 and spread.bottom == -200
+}
+
+// The ends: no room for a spot, and a pen that goes too far.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let run = stack(Run(4))
+  let took = lay(to = &run, words = words, font = small_font, text = "aa\naaa", style = Style())
+  took.end == .cut(5) and run.count == 4 and took.lines == 2
+  lay(to = &run, words = words, font = small_font, text = "aa\naa", style = Style()).end == .whole
+  // Each line is a step further down, and the third would be past [farthest].
+  let far = lay(to = &run, words = words, font = small_font, text = "a\na\na", style = Style(line = farthest))
+  far.end == .cut(3) and far.lines == 2 and run.count == 2 and far.bottom == -farthest - 200
+  let at_edge = measure(words = words, font = small_font, text = "a\na", style = Style(line = farthest))
+  at_edge.end == .whole
+}
+
+// The ends of the bytes: a text of just [longest_text] is whole, and one more is cut. The bytes are carriage returns,
+// which a walk passes soonest, so that the interpreter walks them too.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let long = stack([u8; longest_text + 1])
+  for i in 0..length(long) { long[i] = '\r' }
+  measure(words = words, font = small_font, text = long[0..longest_text], style = Style()).end == .whole
+  measure(words = words, font = small_font, text = long, style = Style()).end == .cut(longest_text)
+}
+
+// A scalar of two bytes that begins at the last byte goes out whole, and one that ends there stays. Bytes that only
+// follow a lead go back three places at most.
+example {
+  let long = stack([u8; longest_text + 1])
+  text_end(long) == longest_text
+  long[longest_text - 1] = 0xC3
+  long[longest_text] = 0xA9
+  text_end(long) == longest_text - 1
+  long[longest_text - 1] = 'a'
+  long[longest_text] = 'a'
+  long[longest_text - 2] = 0xC3
+  long[longest_text - 1] = 0xA9
+  text_end(long) == longest_text
+  for i in 0..5 { long[longest_text - i] = 0xA9 }
+  text_end(long) == longest_text - 3
+}
+
+// The two limits as numbers: a pen, an edge and a baseline go to 2^29 on each side, and a text to 65,535 bytes.
+example {
+  farthest == 536870912 and longest_text == 65535
+  not is_far(536870912) and not is_far(-536870912) and not is_far(0)
+  is_far(536870913) and is_far(-536870913)
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  // Lines that go upward are cut at the same height.
+  let up = measure(words = words, font = small_font, text = "a\na\na", style = Style(line = -farthest))
+  up.end == .cut(3) and up.lines == 2 and up.top == farthest + 800
+}
+
+// A pen that goes too far in one line. Here 'w' advances 65,535, so with the greatest tracking each takes 98,302, and
+// the 5,462nd ends past 2^29.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  words[48] = 65535
+  let long = stack([u8; 5500])
+  for i in 0..length(long) { long[i] = 'w' }
+  let took = measure(words = words, font = small_font, text = long, style = Style(tracking = 32767))
+  took.end == .cut(5461) and took.lines == 1 and took.right == 5460 * 98302 + 1900
+}
+
+// What lies under a point, and where a caret stands.
+example {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let run = stack(Run(8))
+  let _ = lay(to = &run, words = words, font = small_font, text = "a\u{a0}\naa", style = Style())
+  (spot_at(run = &run, words = words, font = small_font, x = 0, y = 0) else 9) == 0
+  (spot_at(run = &run, words = words, font = small_font, x = 499, y = 799) else 9) == 0
+  // The no-break space begins at 500 by the kerning, over the end of the 'a', and the later spot is taken.
+  (spot_at(run = &run, words = words, font = small_font, x = 500, y = -200) else 9) == 1
+  (spot_at(run = &run, words = words, font = small_font, x = 799, y = 0) else 9) == 1
+  // The second line ends at the height where the first still is.
+  (spot_at(run = &run, words = words, font = small_font, x = 0, y = -201) else 9) == 2
+  spot_at(run = &run, words = words, font = small_font, x = -1, y = 0) == none
+  spot_at(run = &run, words = words, font = small_font, x = 800, y = 0) == none
+  spot_at(run = &run, words = words, font = small_font, x = 0, y = 800) == none
+  spot_at(run = &run, words = words, font = small_font, x = 0, y = -1201) == none
+  (spot_of(run = &run, at = 0) else 9) == 0
+  (spot_of(run = &run, at = 1) else 9) == 1
+  // The byte 3 is the line feed, and the byte 2 the second of the no-break space.
+  (spot_of(run = &run, at = 2) else 9) == 2
+  (spot_of(run = &run, at = 5) else 9) == 3
+  spot_of(run = &run, at = 6) == none
+}
+
+// ---- A second way: each line tries every place for its end
+
+// The scalars of the drawn texts: two letters, a wide one, a space, a no-break space, a line feed and one that the font
+// lacks.
+const drawn: [u32] = ['a', 'b', 'w', ' ', 0xA0, '\n', 'z']
+const most_drawn: u32 = 6
+
+// The pen of the glyph [j] of a line that starts with the glyph [from], and by the glyphs.
+fn pen_of(words: [u32], rows: [u32], from: u32, j: u32, tracking: i16) -> i32 {
+  var pen: i32 = 0
+  for k in from..min(j + 1, most_drawn) {
+    if k > from {
+      wrap(pen += (Fonts.kerning(words = words, font = small_font, left = rows[k - 1] else 0, right = rows[k] else 0)
+          else 0))
+    }
+    if k < j {
+      let glyph = Fonts.glyph(words = words, font = small_font, at = rows[k] else 0) else { continue }
+      wrap(pen += i32(glyph.advance) + tracking)
+    }
+  }
+  return pen
+}
+
+// The ink of the line from [from] up to [past], spaces left out.
+fn ink_of(words: [u32], codes: [u32], rows: [u32], from: u32, past: u32, tracking: i16) -> Ink {
+  var ink = Ink()
+  for j in from..past {
+    let glyph = Fonts.glyph(words = words, font = small_font, at = rows[j]) else { continue }
+    if (codes[j] else 0) == ' ' or glyph.ink_left == glyph.ink_right { continue }
+    let pen = i64(pen_of(words = words, rows = rows, from = from, j = j, tracking = tracking))
+    let left = wrap(pen + glyph.ink_left)
+    let right = wrap(pen + glyph.ink_right)
+    ink = Ink(
+      any = true,
+      left = if ink.any then min(ink.left, left) else left,
+      right = if ink.any then max(ink.right, right) else right,
+    )
+  }
+  return ink
+}
+
+// Whether the line from [from] may end in front of the glyph [past], by where words stand. [last] is where its paragraph
+// ends.
+fn may_end(codes: [u32], from: u32, past: u32, last: u32) -> bool {
+  if past == last { return true }
+  if past <= from or (codes[past] else 0) == ' ' { return false }
+  if (codes[past - 1] else 0) == ' ' { return true }
+  for j in from..past { if (codes[j] else 0) == ' ' { return false } }
+  return true
+}
+
+// Whether the line may end there by the width: it fits, or it has no ink but that of its first glyph.
+fn has_room(words: [u32], codes: [u32], rows: [u32], from: u32, past: u32, style: Style) -> bool {
+  let width = style.width else { return true }
+  let ink = ink_of(words = words, codes = codes, rows = rows, from = from, past = past, tracking = style.tracking)
+  if not ink.any { return true }
+  let origin = if style.align == .left then 0 else ink.left
+  if ink.right - origin <= width { return true }
+  return not ink_of(
+    words = words,
+    codes = codes,
+    rows = rows,
+    from = min(from, most_drawn) + 1,
+    past = past,
+    tracking = style.tracking,
+  ).any
+}
+
+// Every drawn text is laid as the second way lays it.
+property(
+  picks: [u32; most_drawn],
+  count: u32 in 0..=most_drawn,
+  width: u32 in 0..=40,
+  align: u32 in 0..3,
+  anchor: u32 in 0..6,
+  tracking: u32 in 0..=2,
+) {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let text = stack([u8; 2 * most_drawn])
+  let codes = stack([u32; most_drawn])
+  let rows = stack([u32; most_drawn])
+  let places = stack([u32; most_drawn])
+  var size: u32 in 0..=2 * most_drawn = 0
+  for i in 0..count {
+    let code = drawn[picks[i] % length(drawn)]
+    codes[i] = code
+    rows[i] = Fonts.glyph_of(words = words, font = small_font, scalar = code) else 0
+    places[i] = size
+    let made = Utf8.encode(scalar = code)
+    for k in 0..made.length {
+      if size < 2 * most_drawn {
+        text[size] = made.byte(k)
+        wrap(size += 1)
+      }
+    }
+  }
+  let aligns = stack([Align.left, .center, .right])
+  let anchors = stack([Anchor.baseline, .cap_top, .cap_middle, .top, .middle, .bottom])
+  let style = Style(
+    // Widths of 0 to 3,900 in steps of 100, which the edges of the glyphs fall on, and none.
+    width = if width == 40 then none else i32(width) * 100,
+    align = aligns[align],
+    anchor = anchors[anchor],
+    tracking = wrap((i32(tracking) - 1) * 50),
+  )
+  let run = stack(Run(most_drawn))
+  let part = text[0..size]
+  let took = lay(to = &run, words = words, font = small_font, text = part, style = style)
+
+  // The second way.
+  let xs = stack([i32; most_drawn])
+  let ys = stack([i32; most_drawn])
+  let listed = stack([bool; most_drawn])
+  var from: u32 = 0
+  var lines: u32 = 0
+  var left: i64 = 0
+  var right: i64 = 0
+  var inked = false
+  while lines <= 2 * most_drawn bound 2 * most_drawn + 1 {
+    var last = from
+    while last < count and codes[last] != '\n' bound most_drawn { wrap(last += 1) }
+    var past = last
+    while past > from
+        and not (may_end(codes = codes, from = from, past = past, last = last)
+            and has_room(
+              words = words,
+              codes = codes,
+              rows = rows,
+              from = from,
+              past = past,
+              style = style,
+            )) bound most_drawn {
+      wrap(past -= 1)
+    }
+    let ink = ink_of(words = words, codes = codes, rows = rows, from = from, past = past, tracking = style.tracking)
+    var by: i64 = 0
+    if ink.any {
+      if style.align == .center { by = wrap(ink.left + ink.right) >> 1 }
+      if style.align == .right { by = ink.right }
+      let l = wrap(ink.left - by)
+      let r = wrap(ink.right - by)
+      left = if inked then min(left, l) else l
+      right = if inked then max(right, r) else r
+      inked = true
+    }
+    for j in from..past {
+      if j < most_drawn {
+        xs[j] = wrap(i64(pen_of(words = words, rows = rows, from = from, j = j, tracking = style.tracking)) - by)
+        ys[j] = wrap(-(i64(lines) * 1000))
+        listed[j] = true
+      }
+    }
+    wrap(lines += 1)
+    if past < last {
+      from = past
+      continue
+    }
+    if last >= count { break }
+    from = last + 1
+  }
+  let below = wrap(i32(lines - 1) * 1000)
+  let heights = stack([i32(0), 700, wrap(700 - below) >> 1, 800, wrap(600 - below) >> 1, wrap(-200 - below)])
+  let up = heights[anchor]
+  var n: u32 = 0
+  var missing: u32 = 0
+  for j in 0..count {
+    if codes[j] == '\n' { continue }
+    if not listed[j] { return false }
+    if codes[j] == 'z' { wrap(missing += 1) }
+    if n >= run.count { return false }
+    let spot = Spot(glyph = wrap(rows[j]), at = wrap(places[j]), x = xs[j], y = wrap(ys[j] - up))
+    if run.spots[n % most_drawn] != spot { return false }
+    wrap(n += 1)
+  }
+  if run.count != n or took.lines != lines or took.missing != missing or took.end != .whole { return false }
+  if took.left != left or took.right != right { return false }
+  if took.top != wrap(800 - up) or took.bottom != wrap(-200 - below - up) { return false }
+
+  return true
+}
+
+// A drawn text that is cut for want of spots is laid as its front is.
+property(picks: [u32; most_drawn], count: u32 in 0..=most_drawn, width: u32 in 0..=40, align: u32 in 0..3) {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let text = stack([u8; 2 * most_drawn])
+  var size: u32 in 0..=2 * most_drawn = 0
+  for i in 0..count {
+    let made = Utf8.encode(scalar = drawn[picks[i] % length(drawn)])
+    for k in 0..made.length {
+      if size < 2 * most_drawn {
+        text[size] = made.byte(k)
+        wrap(size += 1)
+      }
+    }
+  }
+  let aligns = stack([Align.left, .center, .right])
+  let style = Style(width = i32(width) * 100, align = aligns[align], anchor = .bottom)
+  let few = stack(Run(3))
+  let short = lay(to = &few, words = words, font = small_font, text = text[0..size], style = style)
+  match short.end {
+    whole { return few.count <= 3 }
+    cut(at) {
+      let front = stack(Run(3))
+      var same = lay(to = &front, words = words, font = small_font, text = text[0..min(at, size)], style = style)
+      same.end = .cut(at)
+      if same != short or front.count != few.count or few.count != 3 { return false }
+      for i in 0..3 { if few.spots[i] != front.spots[i] { return false } }
+      return true
+    }
+  }
+}
+
+// Random bytes, drawn often from those that matter, are measured as they are laid, and never leave a spot out of its
+// order or its block.
+property(seed: u64, count: u32 in 0..=16, width: u32 in 0..=30) {
+  let words = stack([u32; length(small)])
+  small_words(to = &words)
+  let bytes: [u8] = ['a', 'b', 'w', ' ', '\n', '\r', '\t', 0xC2, 0xA0, 0xFF]
+  let text = stack([u8; 16])
+  for i in 0..16 { text[i] = bytes[SplitMix64.at(seed = seed, index = i) % length(bytes)] }
+  let run = stack(Run(16))
+  let took = lay(
+    to = &run,
+    words = words,
+    font = small_font,
+    text = text[0..count],
+    style = Style(width = i32(width) * 200),
+  )
+  let style = Style(width = i32(width) * 200)
+  if measure(words = words, font = small_font, text = text[0..count], style = style) != took { return false }
+  var before: i32 = -1
+  for i in 0..run.count {
+    let at = i32(run.spots[i].at)
+    if at <= before or i64(at) >= count or run.spots[i].y > 0 or i64(run.spots[i].y) <= i64(took.lines) * -1000 {
+      return false
+    }
+    before = at
+  }
+  return took.end == .whole and took.lines >= 1
+}

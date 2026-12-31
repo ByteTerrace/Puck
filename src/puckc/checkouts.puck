@@ -156,19 +156,24 @@ export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths
     let name = word_behind(text, "raw module ")
     m.room.push(&names, Shell.Path(text = if name == "" then word_behind(text, "module ") else name))
   }
+  // Each file is read and gone through once: what it imports and which modules it has.
+  let imports = stack(Lists.List([u8]))
+  let given = stack(Lists.List([u8]))
+  for one in files.used() { heads(&m, text_of(&m, one), &imports, &given) }
+  // Once a service was met its module is there, be it that of `src/system` or one of the files.
+  let is_met: &[bool] = m.room.zeros(names.count)
   var next: u32 = 0
-  while next < files.count bound greatest(u32) {
-    let lines = stack(Texts.Cursor(rest = text_of(&m, files.get(next) else Shell.Path())))
+  while next < imports.count bound greatest(u32) {
+    let name = imports.get(next) else ""
     next += 1
-    while lines.rest != "" bound greatest(u32) {
-      let name = word_behind(lines.read_part('\n'), "import ")
-      if name == "" { continue }
-      let at = first_position(for it in names.used() where it.text == name) else { continue }
-      let one = there.get(at) else { continue }
-      if any(for it in files.used() { declares(text_of(&m, it), name) }) { continue }
-      m.room.push(&files, one)
-      m.room.push(&paths, one)
-    }
+    let at = first_position(for it in names.used() where it.text == name) else { continue }
+    let was_met = is_met[at] else true
+    if was_met { continue }
+    is_met[at] = true else { continue }
+    let one = there.get(at) else { continue }
+    if any(for had in given.used() { had == name }) { continue }
+    m.room.push(&paths, one)
+    heads(&m, text_of(&m, one), &imports, &given)
   }
   // No program imports this one: the linker calls it in front of `entry` in a program for x86-64. It goes along also
   // where the program has a module of that name of its own, which the linker then refuses.
@@ -192,20 +197,34 @@ positional fn word_behind(text: [u8], front: [u8]) -> [u8] {
   return ""
 }
 
-// Whether [text] has a module called [name].
-positional fn declares(text: [u8], name: [u8]) -> bool {
+// Puts behind [imports] the names that the lines of [text] import, and behind [given] those of its modules.
+positional fn heads(m: &Shell.Shell, text: [u8], imports: &Lists.List([u8]), given: &Lists.List([u8])) {
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
-    if word_behind(line, "raw module ") == name or word_behind(line, "module ") == name { return true }
+    let first = line[0] else ' '
+    if first == 'i' {
+      let name = word_behind(line, "import ")
+      if name != "" { m.room.push(&imports, name) }
+    } else if first == 'm' or first == 'r' {
+      for front in stack(["raw module ", "module "]) {
+        let name = word_behind(line, front)
+        if name != "" { m.room.push(&given, name) }
+      }
+    }
   }
-  return false
 }
 
 example {
   let text = "/// Of `import B`.\nraw module A takes B\nimport Bc // x\n  import D\n"
   word_behind(text, "import ") == "Bc" and word_behind(text, "raw module ") == "A" and word_behind(text, "node ") == ""
-  declares(text, "A") and not declares(text, "B")
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 4096]))
+  m.room.open(&m.arena.source)
+  let imports = stack(Lists.List([u8]))
+  let given = stack(Lists.List([u8]))
+  heads(&m, text, &imports, &given)
+  imports.count == 1 and given.count == 1 and (given.get(0) else "") == "A"
 }
 
 // The name of a program that nobody gave one: that of the module among [files] that has an `entry`. It is nothing if

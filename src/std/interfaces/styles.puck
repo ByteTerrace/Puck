@@ -1,0 +1,321 @@
+/// The styles of an interface describe its appearance and layout in terms that mean the same in a browser and in a
+/// picture that a program draws itself.
+///
+/// An interface names its classes in an enum and gives each a [Style] in a constant table:
+///
+///     export enum Class: u8 { page = 0 card = 1 primary = 2 }
+///     export const styles: [Styles.Style; Class] = [
+///       page = Styles.Style(flow = .column, gap = .rem(2), padding = Styles.all(.rem(2))),
+///       card = Styles.Style(background = .surface, round = .px(12)),
+///       primary = Styles.Style(
+///         background = .accent,
+///         color = .on_accent,
+///         hover = Styles.Look(background = .accent_strong),
+///       ),
+///     ]
+///
+/// The names of the variants become the class names in the style sheet, so nothing is named twice, and a class without
+/// a style does not compile.
+///
+/// This module leaves out on purpose what cannot mean the same everywhere or hides an error. There are no margins: a
+/// parent spaces its children with [Style.gap] and [Style.padding], so margins never collapse. There is no visual
+/// reordering, so screen readers and the Tab key follow the order on the screen. A state such as [Style.hover] changes
+/// a [Look] and never a size, so nothing moves under the pointer and no layout is computed again.
+module Styles
+
+/// A length. One `rem` is the font size that the user has chosen in the browser, or 16 pixels by default.
+export enum Length {
+  auto
+  px(fixed64 in 0..=100000)
+  rem(fixed64 in 0..=1000)
+  /// A percentage of the containing box.
+  percent(fixed64 in 0..=1000)
+  /// The narrowest width that the content allows.
+  least
+  /// The width of the content without line breaks.
+  most
+  /// A percentage of the window height. Valid only for heights.
+  window(fixed64 in 0..=1000)
+}
+
+/// The width of a grid column.
+export enum Track {
+  auto
+  px(fixed64 in 0..=100000)
+  rem(fixed64 in 0..=1000)
+  percent(fixed64 in 0..=1000)
+  least
+  most
+  /// A share of the remaining space, but never less than the minimum width of its content.
+  part(fixed64 in 1..=1000)
+  /// A share of the remaining space, regardless of its content. Two tracks of `share(1)` always have the same width.
+  share(fixed64 in 1..=1000)
+}
+
+/// The columns of a grid.
+export enum Columns {
+  one
+  /// This many columns of equal width.
+  equal(u8 in 1..=64)
+  /// As many columns as fit with at least this width each. They share the remaining space.
+  fill(Length)
+  these(Six)
+}
+/// Up to six tracks, as in `.these((.rem(12), .part(1)))`. The first `none` ends the list.
+export positional struct Six {
+  a: Track
+  b: Track?
+  c: Track? = none
+  d: Track? = none
+  e: Track? = none
+  f: Track? = none
+}
+
+/// The layout of the children of a box.
+export enum Flow: u8 {
+  /// One below the other, each as wide as the box, without space between them. Use it for text and its pieces.
+  stack = 0
+  row = 1
+  column = 2
+  grid = 3
+  /// All in the same place, later ones on top.
+  layers = 4
+  /// Not displayed, and not read by screen readers either.
+  gone = 5
+}
+
+/// The distribution of children along a row or column, or of the columns in a grid.
+export enum Spread: u8 { start = 0 center = 1 end = 2 between = 3 around = 4 evenly = 5 }
+/// The alignment of children across a row or column, or in a grid cell.
+export enum Align: u8 { stretch = 0 start = 1 center = 2 end = 3 }
+/// The treatment of content larger than its box: visible, clipped, or scrolled vertically.
+export enum Overflow: u8 { shown = 0 cut = 1 scrolled = 2 }
+export enum Lean: u8 { start = 0 center = 1 end = 2 }
+export enum Weight: u16 { regular = 400 medium = 500 semibold = 600 bold = 700 }
+/// The treatment of spaces and line breaks in a text.
+export enum Blanks: u16 {
+  joined = 0      /// Collapses a sequence of spaces and line breaks into one space.
+  kept = 1        /// Keeps each of them, and still wraps lines at the edge of the box.
+  whole = 2       /// Keeps each of them, and never wraps a line.
+}
+/// The font for text, or the monospaced font for code.
+export enum Face: u8 { text = 0 code = 1 }
+
+/// A color, named by its purpose. A [Theme] gives each its value by day and by night. A page that contains the
+/// interface as a component can override a value with the custom property of that name, such as `--accent`.
+export enum Paint {
+  clear                /// Transparent.
+  page                 /// The background of the page.
+  surface              /// The background of a card or bar on the page.
+  raised               /// The background of something on a surface, such as a field.
+  text
+  quiet                /// Less important text, which still has enough contrast.
+  line                 /// Dividing lines and field borders.
+  accent               /// What the user is meant to press.
+  accent_strong        /// The accent under the pointer.
+  on_accent            /// Text on [accent] and [accent_strong].
+  soft                 /// A surface with a slight tint of the accent, for what is chosen.
+  danger
+  on_danger
+  good
+  /// A fixed color, the same by day and by night, as `0xRRGGBB`.
+  rgb(u32 in 0..1 << 24)
+}
+/// The number of paints that a [Theme] defines, from [Paint.page] to [Paint.good].
+export const named: u32 = 13
+
+/// The values of a color by day and by night, as `0xRRGGBB`.
+export positional struct Shade { light: u32 in 0..1 << 24 dark: u32 in 0..1 << 24 }
+
+/// Whether an interface follows the light or dark setting of the user's system, or always uses one of them.
+export enum Times: u8 { both = 0 day = 1 night = 2 }
+
+/// The colors and fonts of an interface. The defaults are the colors of Puck: ink, cream and teal by day, and brass by
+/// night.
+export struct Theme {
+  page: Shade = (0xF8F4EC, 0x15121C)
+  surface: Shade = (0xFFFDF8, 0x1F1B29)
+  raised: Shade = (0xFFFFFF, 0x2A2537)
+  text: Shade = (0x211C2E, 0xF3EDE2)
+  quiet: Shade = (0x625B70, 0xB3AABF)
+  line: Shade = (0xCFC6B6, 0x494259)
+  accent: Shade = (0x0B636D, 0xE3B45C)
+  accent_strong: Shade = (0x084C54, 0xF0C87D)
+  on_accent: Shade = (0xFFFFFF, 0x211C2E)
+  soft: Shade = (0xDDEDEA, 0x3A3130)
+  danger: Shade = (0xA3262F, 0xFF9C9C)
+  on_danger: Shade = (0xFFFFFF, 0x2A0F12)
+  good: Shade = (0x1F6B3A, 0x8FD6A3)
+  times: Times = .both
+  /// The font families, as CSS writes them, including the fallback fonts of the system. "" selects default fonts.
+  text_font: [u8] = ""
+  code_font: [u8] = ""
+}
+
+/// The size of the shadow under a part, which makes it look raised.
+export enum Shadow: u8 { none = 0 low = 1 high = 2 }
+
+/// The paint that a state can change. `none` leaves a property unchanged.
+export struct Look {
+  color: Paint? = none
+  background: Paint? = none
+  border: Paint? = none
+  shadow: Shadow? = none
+  underlined: bool? = none
+  /// From 0, invisible, to 1, opaque.
+  opacity: fixed64? = none
+  /// How many pixels higher it is drawn. Nothing else moves.
+  lift: fixed64? = none
+}
+
+/// The duration of a change of [Look], in milliseconds. The change is immediate if the user asked the system for
+/// reduced motion.
+export enum Motion: u16 { none = 0 quick = 120 calm = 240 slow = 480 }
+
+/// The padding on the four sides of a box.
+export struct Edges { top: Length = .px(0) right: Length = .px(0) bottom: Length = .px(0) left: Length = .px(0) }
+/// Returns the same padding for all sides.
+export positional fn all(by: Length) -> Edges { return Edges(top = by, right = by, bottom = by, left = by) }
+/// Returns one padding for top and bottom and one for left and right.
+export positional fn sides(along: Length, across: Length) -> Edges {
+  return Edges(top = along, right = across, bottom = along, left = across)
+}
+
+/// What changes where the interface is at least [from] wide. For a component this is its own width, not that of the
+/// window, so it fits any page that contains it.
+export struct Change {
+  from: Length
+  flow: Flow? = none
+  columns: Columns? = none
+  gap: Length? = none
+  padding: Edges? = none
+  width: Length? = none
+  columns_wide: u8? = none
+  size: Length? = none
+  align: Align? = none
+  spread: Spread? = none
+}
+
+/// The appearance and layout of a class. A member that is left out has the value of a box without a style.
+export struct Style {
+  // The layout of its children.
+  flow: Flow = .stack
+  wraps: bool = false                 /// Whether a full row continues on the next line.
+  spread: Spread = .start
+  align: Align = .stretch
+  gap: Length = .px(0)                /// The space between its children, except in a stack or layers.
+  columns: Columns = .one
+  // Its layout in its parent.
+  /// Its share of the free space of a row or column, relative to that of its siblings.
+  grows: fixed64 in 0..=1000 = 0
+  is_rigid: bool = false              /// Whether it keeps its size when space is short.
+  own: Align? = none                  /// Its own alignment, instead of [align] of the parent.
+  /// Its vertical alignment in layers, where [own] is then the horizontal one.
+  own_down: Align? = none
+  /// Whether it is centered horizontally in a stack or column, with the space left over split between both sides.
+  is_centered: bool = false
+  columns_wide: u8 in 1..=64 = 1      /// How many columns and rows of a grid it spans.
+  rows_high: u8 in 1..=64 = 1
+  // Its size, including padding and border.
+  width: Length = .auto
+  least_width: Length = .auto
+  most_width: Length = .auto
+  height: Length = .auto
+  least_height: Length = .auto
+  most_height: Length = .auto
+  padding: Edges
+  overflow: Overflow = .shown
+  // Its text, and that of its descendants unless they set their own.
+  size: Length? = none                /// In `rem` or `px`.
+  weight: Weight? = none
+  line: fixed64? = none               /// The line height, as a multiple of the font size.
+  tracking: fixed64? = none           /// The space between characters, as a multiple of the font size.
+  face: Face? = none
+  lean: Lean? = none
+  blanks: Blanks? = none
+  color: Paint? = none
+  // Its paint.
+  background: Paint = .clear
+  border: Paint = .clear
+  border_width: fixed64 in 0..=64 = 0     /// In pixels, on all sides, even if [border] is clear.
+  round: Length = .px(0)                  /// The corner radius.
+  shadow: Shadow = .none
+  underlined: bool? = none
+  // What changes in each state. Later states override earlier ones.
+  hover: Look? = none
+  pressed: Look? = none
+  chosen: Look? = none                    /// Checked, open, pressed, or the current page.
+  disabled: Look? = none
+  motion: Motion = .none
+  // What changes with the width of the interface.
+  wide: Change? = none
+  wider: Change? = none
+}
+
+/// The default font size in pixels and the default line height as a multiple of it.
+export const text_size: fixed64 = 16
+export const text_line: fixed64 = 1.5
+
+/// Returns the values of [paint] in [theme], or `none` for [Paint.clear].
+export fn shade_of(theme: Theme, paint: Paint) -> Shade? {
+  return match paint {
+    clear { none }
+    page { theme.page }
+    surface { theme.surface }
+    raised { theme.raised }
+    text { theme.text }
+    quiet { theme.quiet }
+    line { theme.line }
+    accent { theme.accent }
+    accent_strong { theme.accent_strong }
+    on_accent { theme.on_accent }
+    soft { theme.soft }
+    danger { theme.danger }
+    on_danger { theme.on_danger }
+    good { theme.good }
+    rgb(n) { Shade(n, n) }
+  }
+}
+
+/// Returns whether the night colors apply. [wants_dark] is the setting of the user's system.
+export positional fn is_night(theme: Theme, wants_dark: bool) -> bool {
+  return match theme.times { both { wants_dark } day { false } night { true } }
+}
+
+const paints: [Paint; named] = [
+  .page, .surface, .raised, .text, .quiet, .line, .accent, .accent_strong, .on_accent, .soft, .danger, .on_danger, .good
+]
+
+/// Returns the paint with this number, or `none` unless it is below [named].
+export fn paint_of(number: u32) -> Paint? {
+  return paints[number] else none
+}
+/// Returns the name of a paint, which is also that of its custom property, or "" for [Paint.clear] and [Paint.rgb].
+export fn name_of(paint: Paint) -> [u8] {
+  return match paint {
+    page { "page" }
+    surface { "surface" }
+    raised { "raised" }
+    text { "text" }
+    quiet { "quiet" }
+    line { "line" }
+    accent { "accent" }
+    accent_strong { "accent-strong" }
+    on_accent { "on-accent" }
+    soft { "soft" }
+    danger { "danger" }
+    on_danger { "on-danger" }
+    good { "good" }
+    else { "" }
+  }
+}
+
+example {
+  for i in 0..named {
+    let paint = paint_of(number = i) else { return false }
+    name_of(paint = paint) != ""
+    shade_of(theme = Theme(), paint = paint) != none
+  }
+  paint_of(number = named) == none
+  all(.rem(1)) == sides(.rem(1), .rem(1))
+}

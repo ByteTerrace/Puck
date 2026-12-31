@@ -1,0 +1,78 @@
+/// Whether all of a history is there. An object can lie in the repository without what it leads to: a program that
+/// ended too early leaves some, and so does one that took away what nobody led to. As long as no reference leads there
+/// that harms nobody. Before one does, somebody has to look, as Git does (`check_connected`).
+///
+///     if not GitWholes.are_whole(&r, own.used(), [tip], &source, &why) { ... }
+///
+/// What the references lead to already counts as whole, so the work grows with what is new.
+module GitWholes
+import Git
+import GitHistory
+import GitIds
+import GitObjects
+import GitRefs
+import GitSends
+import GitTroubles
+import Lists
+import Memory
+
+// So many tags may stand for each other in a row.
+const most_tags: u32 = 64
+
+/// Returns whether all is there that the objects [tips] lead to. What the references [own] lead to is not looked at,
+/// and commits at which the history is cut ([GitStores.Store.shallow]) need no parents.
+export positional fn are_whole(
+  r: &Git.Repository,
+  own: [GitRefs.Ref],
+  tips: [GitIds.Id],
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let h = stack(GitHistory.History)
+  let s = stack(GitSends.Sender)
+  let trouble = stack(GitTroubles.Trouble)
+  h.open(&from)
+  s.open(&from)
+  s.takes_cut = true
+  var has_commit = false
+  for id in tips {
+    let commit = begin(&r, &s, id, &why) else { return false }
+    if GitIds.is_nothing(commit) { continue }
+    has_commit = true
+    if not h.add(&r.store, commit, false, &why) { return false }
+  }
+  if has_commit {
+    // A tag of something else than a commit has no history.
+    for one in own { if not GitIds.is_nothing(one.id) { let _ = h.add(&r.store, one.id, true, &trouble) } }
+    if not s.collect(&h, &r.store, &why) { return false }
+  }
+  // Commits, trees and tags were read on the way.
+  for one in s.items.used() {
+    if one.kind != .blob { continue }
+    let kind = r.store.kind_of(one.id, &why) else { return false }
+    if kind != .blob {
+      return GitTroubles.refuse_id(&why, .damaged, "an object is not of the kind that names it:", one.id)
+    }
+  }
+  return true
+}
+
+// Returns the commit that [id] is or leads to as a tag. What it leads to otherwise goes to [s], and nothing comes back.
+positional fn begin(r: &Git.Repository, s: &GitSends.Sender, id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Id? {
+  let text = stack(Lists.List(u8))
+  let tag = stack(GitObjects.Tag)
+  var at = id
+  for _ in 0..most_tags {
+    let kind = r.store.read(at, &text, &r.room, &why) else { return none }
+    if kind == .commit { return at }
+    if kind == .tree and not s.collect_changes(&r.store, at, GitIds.Id(), &why) { return none }
+    if kind != .tag { return GitIds.Id() }
+    if not tag.parse_tag(text.used(), r.naming) {
+      let _ = GitTroubles.refuse_id(&why, .damaged, "this is no tag:", at)
+      return none
+    }
+    at = tag.target
+  }
+  let _ = GitTroubles.refuse_id(&why, .damaged, "this tag leads to too many others:", id)
+  return none
+}
