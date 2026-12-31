@@ -7,6 +7,7 @@
 ///
 /// Whatever the bytes are, it reads nothing outside of them. A table that is cut gives glyphs without an outline.
 module TrueTypes
+import Views
 
 /// How many lines an outline can have, and how many parts one can be put together of.
 export const most_lines: u32 = 4096
@@ -68,6 +69,8 @@ positional fn table(f: Face, name: [u8]) -> u64 in 0..=greatest(u32) {
 /// Returns the font that [bytes] are, or `none` if they are none with quadratic curves.
 export positional fn open(bytes: [u8]) -> Face? {
   var f = Face(bytes = bytes)
+  // Reject a truncated directory before following its count for each requested table.
+  if 12 + 16 * f.half(4) > length(bytes) { return none }
   let head = f.table("head")
   let horizontal = f.table("hhea")
   let most = f.table("maxp")
@@ -93,6 +96,7 @@ export positional fn open(bytes: [u8]) -> Face? {
     f.underline_size = f.half(post + 10)
   }
   let map = f.table("cmap")
+  if map == 0 or map + 4 + 8 * f.half(map + 2) > length(bytes) { return none }
   // The widest table of Unicode that there is.
   for i in 0..f.half(map + 2) {
     let row = map + 4 + u64(i) * 8
@@ -109,7 +113,9 @@ export positional fn open(bytes: [u8]) -> Face? {
 export positional fn glyph_of(f: Face, scalar: u32) -> u32 {
   if f.codes == 0 { return 0 }
   if f.half(f.codes) == 12 {
-    for i in 0..f.word(f.codes + 12) bound 65536 {
+    let groups = f.word(f.codes + 12)
+    if f.codes + 16 + u64(groups) * 12 > length(f.bytes) { return 0 }
+    for i in 0..groups {
       let row = f.codes + 16 + u64(i) * 12
       let first = f.word(row)
       if scalar >= first and scalar <= f.word(row + 4) { return wrap(f.word(row + 8) + (scalar - first)) }
@@ -118,6 +124,7 @@ export positional fn glyph_of(f: Face, scalar: u32) -> u32 {
   }
   if scalar > 65535 { return 0 }
   let twice = u64(f.half(f.codes + 6))
+  if twice % 2 != 0 or f.codes + 16 + 4 * twice > length(f.bytes) { return 0 }
   for i in 0..twice / 2 {
     let end = f.codes + 14 + i * 2
     if scalar > f.half(end) { continue }
@@ -331,26 +338,37 @@ const small: [u8; 322] = [
 ]
 
 example {
-  open(small) != none
-  let f = open(small) else { return }
+  let f = open(small) else { return false }
   f.units == 200 and f.ascent == 150 and f.descent == -50 and f.glyphs == 3
   f.glyph_of(65) == 1 and f.glyph_of(66) == 2 and f.glyph_of(67) == 0 and f.glyph_of(0x1F600) == 0
   f.advance(0) == 90 and f.advance(1) == 110 and f.advance(2) == 110
   let one = stack(Outline)
-  f.outline(1, i32x2(0), &one) else { return }
+  f.outline(1, i32x2(0), &one) else { return false }
   // Two straight sides, a curve of eight lines, and the way back.
   one.count == 10 and one.lines[0] == Line(from = (0, 0), to = (100, 0)) and one.lines[9].to == i32x2(0)
   // The middle of the curve is a quarter of its ends and half of its bend.
   one.lines[4].to == (75, 75)
   let two = stack(Outline)
-  f.outline(2, i32x2(0), &two) else { return }
+  f.outline(2, i32x2(0), &two) else { return false }
   two.count == 10 and two.lines[0].from == (10, -5)
 }
 
+example {
+  let bytes = stack([u8; length(small)])
+  Views.copy(to = bytes, from = small)
+  let table_count = 4
+  bytes[table_count] = 255
+  open(bytes) == none
+  Views.copy(to = bytes, from = small)
+  let encodings = Face(bytes = small).table("cmap") + 2
+  bytes[encodings] = 255 else { return false }
+  open(bytes) == none
+}
+
 // Whatever is wrong in a file, it is read to an end, and nothing outside of it is touched.
-property(at: u32 in 0..322, by: u8, many: u32 in 0..=322) {
-  let bytes = stack([u8; 322])
-  for i in 0..322 { bytes[i] = small[i] }
+property(at: u32 in 0..length(small), by: u8, many: u32 in 0..=length(small)) {
+  let bytes = stack([u8; length(small)])
+  Views.copy(to = bytes, from = small)
   bytes[at] = by
   let to = stack(Outline)
   if let f = open(bytes[0..many]) {
