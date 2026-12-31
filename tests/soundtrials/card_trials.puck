@@ -327,6 +327,7 @@ const cases: [Case] = [
   Case(rate = 44100, tick = 1260, asks = 480, drift = 300, late = 15000000),
   Case(rate = 44100, tick = 735, asks = 480, drift = -300, late = 15000000),
   Case(rate = 48000, tick = 800, asks = 480, drift = 0, late = 15000000),
+  Case(rate = 48000, tick = 400, asks = 480, drift = -300, late = 15000000),
   Case(rate = 11025, tick = 315, asks = 480, drift = 200, late = 10000000),
   Case(rate = 96000, tick = 1600, asks = 480, drift = -200, late = 10000000),
   Case(rate = 44100, tick = 1260, asks = 1024, drift = 300, late = 10000000)

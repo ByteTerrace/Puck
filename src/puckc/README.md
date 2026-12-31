@@ -31,10 +31,11 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
 together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds`, `worlds-fall` and `doom`. [Systems](systems.puck) says what each is made of. Every Puck
-file under `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a
-new module name that another file of the program has in another program. The check of a program runs the tests of its
-files on the machine of the check, also of those for another system: they cannot call a system.
+`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `voice-windows`, `voice-linux`, `voice-web`,
+`voice-host` and `voice-trials`. [Systems](systems.puck) says what each is made of. Every Puck file under `src`, `tools`
+and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
+another file of the program has in another program. The check of a program runs the tests of its files on the machine of
+the check, also of those for another system: they cannot call a system.
 
 Put the command first. Each option value occupies a separate word. Quote a value with spaces.
 Use `--and` between complete programs or `--root <file>` with search directories for one program.
@@ -683,7 +684,8 @@ list is `unheld`. A program that the landing before did not check has nothing to
 as `unheld` and keeps its blocks, so that the next landing holds them. In the same way `worlds-1` names a world that
 the landing before did not run, whose state has no text there. One that ran both ways for all its inputs before and
 does for some now is noted by name and is no fault, since how many inputs the interpreter finishes moves with every
-change of code. `explain` holds the cases that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
+change of code. `explain` holds the cases that fail in the same way: one that fails anew or says something else is
+`BAD`, and one that fails no longer is noted.
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is

@@ -80,9 +80,13 @@ export positional fn sign_in(
   let from = Surroundings.timer()
   let d = stack(JsonTrees.Tree)
   let is_read = d.read_from(response.body, &j.room)
-  let code = Secrets.lying(d.text_of("device_code"))
+  let code = Secrets.lying(d.text_of("device_code") else "")
   let seconds = d.amount_of("expires_in") else 0
-  let prompt = stack(Prompt(address = d.text_of("verification_uri"), code = d.text_of("user_code"), seconds = seconds))
+  let prompt = stack(Prompt(
+    address = d.text_of("verification_uri") else "",
+    code = d.text_of("user_code") else "",
+    seconds = seconds,
+  ))
   if not is_read or not Secrets.is_there(code) or seconds == 0 or not can_show(prompt.address, prompt.code) {
     return j.fail(.failed, [s.name, ": the authority answered without a code that can be shown"])
   }

@@ -5,6 +5,7 @@ module JsonCodecs
 import ByteWords
 import Decimals
 import Json
+import Lists
 import Sorts
 import Texts
 import Views
@@ -374,3 +375,151 @@ example {
 }
 
 workload(a: u32, b: u32) { is_number_before(a, b) }
+
+/// Returns whether the member [name], whose value stands at [at], comes again behind that in its object. What is wrong
+/// on the way there is told by whoever reads it.
+export positional fn comes_again(r: &Json.Reader, at: u64, name: [u8]) -> bool {
+  let own = stack(Json.over_again(&r))
+  var value = at
+  while value != 0 bound Views.most {
+    let next = Json.next_member(&own, Json.past_known(&own, value))
+    if next == 0 or Json.is_end(&own, next) { return false }
+    let end = Json.pass_single(&own, next, '"')
+    if end == 0 { return false }
+    if Json.says(r.text[next + 1..end - 1] else "", name, r.allows) { return true }
+    value = Json.value_behind(&own, end)
+  }
+  return false
+}
+
+/// Returns the text of the member [name] of the object at [at], which says what the others are. It can stand anywhere
+/// among them, and the last one counts if the reader allows it twice. If not, whoever reads the object tells of that.
+/// The [Json.Text.end] is 0 if there is none, and that is noted.
+export positional fn tag_of(r: &Json.Reader, at: u64, name: [u8]) -> Json.Text {
+  let own = stack(Json.over_again(&r))
+  var value: u64 = 0
+  var here = Json.into_object(&own, at)
+  while here != 0 and not Json.is_end(&own, here) bound Views.most {
+    let end = Json.pass_single(&own, here, '"')
+    let next = if end == 0 then 0 else Json.value_behind(&own, end)
+    if next == 0 { break }
+    if Json.says(r.text[here + 1..end - 1] else "", name, r.allows) {
+      value = next
+      if r.allows & .repeated_names == .none { break }
+    }
+    here = Json.next_member(&own, Json.past_known(&own, next))
+  }
+  if value != 0 { return Json.read_text(&r, value) }
+  if own.fault != .none { return Json.Text(text = "", end = Json.stop(&r, own.fault, own.fault_at)) }
+  let _ = Json.stop(&r, .missing, at)
+  return Json.Text(text = "", end = Json.stop_in(&r, name, ""))
+}
+
+// The tag behind two other members.
+workload(turn: u8 in 0..=9) {
+  let text = stack([u8; 40])
+  let from = "{\"id\":1,\"on\":true,\"type\":\"gone0\"}      "
+  for i in 0..40 { text[i] = from[i] else ' ' }
+  text[30] = '0' + turn
+  tag_of(&stack(Json.Reader(text = text)), 0, "type")
+}
+
+/// Goes past the object at [at], which has nothing but the member [name].
+export positional fn only_tag(r: &Json.Reader, at: u64, name: [u8]) -> u64 {
+  var here = Json.into_object(&r, at)
+  if here == 0 { return 0 }
+  var has_tag = false
+  var has_others = false
+  while not Json.is_end(&r, here) bound Views.most {
+    let end = Json.pass_single(&r, here, '"')
+    if end == 0 { return 0 }
+    let own = r.text[here + 1..end - 1] else ""
+    let value = Json.value_behind(&r, end)
+    if value == 0 { return 0 }
+    let is_tag = Json.says(own, name, r.allows)
+    if is_tag and has_tag and r.allows & .repeated_names == .none { return Json.again(&r, own, here) }
+    has_tag = has_tag or is_tag
+    has_others = has_others or not is_tag
+    here = if is_tag then Json.pass(&r, value) else Json.unknown(&r, own, here, value, name)
+    if here == 0 { return 0 }
+    here = Json.next_member(&r, here)
+    if here == 0 { return 0 }
+  }
+  if has_others and not Json.names_differ(&r, at) { return 0 }
+  return Json.out_of(&r, here)
+}
+
+workload(turn: u8 in 0..=9) {
+  let text = stack([u8; 40])
+  let from = "{\"type\":\"gone0\"}                      "
+  for i in 0..40 { text[i] = from[i] else ' ' }
+  text[13] = '0' + turn
+  only_tag(&stack(Json.Reader(text = text)), 0, "type")
+}
+
+/// Returns the place of the value that counts in an object that has the member [name] alone, whose value stands at
+/// [at]: if the reader allows it more than once, that of the last one in a row.
+export positional fn last_of(r: &Json.Reader, at: u64, name: [u8]) -> u64 {
+  if r.allows & .repeated_names == .none { return at }
+  let own = stack(Json.over_again(&r))
+  var value = at
+  while true bound Views.most {
+    let next = Json.next_member(&own, Json.pass(&own, value))
+    if next == 0 or Json.is_end(&own, next) or not Json.has_name(&own, next, name) { return value }
+    value = Json.value_behind(&own, Json.pass_single(&own, next, '"'))
+    if value == 0 { return at }
+  }
+  return at
+}
+
+/// Takes each entry out of [to] whose name comes again behind it, if the reader allows a name twice. [to] is what the
+/// object at [from] has. Returns `false`, and notes it, if there are more than there is room to compare.
+export positional fn keep_last(r: &Json.Reader, to: &Lists.List(Json.Entry(T)), from: u64) -> bool where T in any {
+  if r.allows & .repeated_names == .none or to.count < 2 { return true }
+  let is_done = if length(r.names) != 0 then last_in(&to, r.names)
+      else last_in(&to, stack([u64; 2 * Json.few_names])) or last_of_many(&to)
+  if not is_done { let _ = Json.stop(&r, .many, from) }
+  return is_done
+}
+
+positional fn last_of_many(to: &Lists.List(Json.Entry(T))) -> bool where T in any {
+  return last_in(&to, stack([u64; 2 * Json.most_names]))
+}
+
+// Does that with a word for each entry in one half of [memory], or returns `false` if they do not fit there.
+positional fn last_in(to: &Lists.List(Json.Entry(T)), memory: &[u64]) -> bool where T in any {
+  let all = to.used()
+  let half = length(memory) / 2
+  if length(all) > half { return false }
+  let words = &memory[0..length(all)]
+  let room = &memory[half..half + length(all)]
+  for i in 0..length(all) { words[i] = Json.numbered(all[i].name, i) }
+  var is_twice = false
+  Json.each_twice(all = words, scratch = room, is_before = (a, b) { is_entry_before(all, a, b) }, twice = (_, _) {
+    is_twice = true
+  })
+  if not is_twice { return true }
+  // Those that are the same stand beside each other in `words`, the last one behind the others.
+  for i in 0..length(room) { room[i] = 0 }
+  for i in 1..length(words) {
+    let a: u32 = wrap(u32(words[i - 1]))
+    let b: u32 = wrap(u32(words[i]))
+    if (words[i - 1] ^ words[i]) >> 32 == 0 and not is_entry_before(all, a, b) {
+      room[a] = 1 else { return true }
+    }
+  }
+  var kept: u32 = 0
+  for i in 0..length(all) {
+    if room[i] != 0 { continue }
+    all[kept] = all[i] else { return true }
+    kept = sat(kept + 1)
+  }
+  to.truncate(kept)
+  return true
+}
+
+positional fn is_entry_before(all: [Json.Entry(T)], a: u32, b: u32) -> bool where T in any {
+  let one = all[a] else { return false }
+  let other = all[b] else { return false }
+  return Json.is_plain_before(one.name, other.name)
+}

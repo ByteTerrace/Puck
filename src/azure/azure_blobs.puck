@@ -366,12 +366,12 @@ positional fn send(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
   let d = stack(Xml.Document)
   let is_read = q.response.body != "" and d.read(q.response.body, &j.room) and d.name_of(0) == "Error"
   let told = HttpRequests.header(&q.response, "x-ms-error-code")
-  let code = if told != "" then told else if is_read then d.text_of(0, "Code") else ""
+  let code = if told != "" then told else if is_read then (d.text_of(0, "Code") else "") else ""
   let all = stack(Lists.List(u8))
   if is_read {
     // Behind the message stands what it is about, in an element of its own.
     for name in stack(["Message", "AuthenticationErrorDetail", "HeaderName", "QueryParameterName"]) {
-      let text = Texts.nth_part(d.text_of(0, name), '\n', 0)
+      let text = Texts.nth_part(d.text_of(0, name) else "", '\n', 0)
       if text != "" { for part in stack([if all.count > 0 then " " else "", text]) { j.room.push_all(&all, part) } }
     }
   }
@@ -510,10 +510,10 @@ positional fn look(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
 
 // The text of a name in a list. One that XML cannot hold stands there with percent signs, and says so.
 positional fn listed_name(j: &Jobs.Job, d: &Xml.Document, at: u32) -> [u8] {
-  let node = d.nodes.get(d.child(at, "Name")) else Xml.Node()
-  if d.attribute(d.child(at, "Name"), "Encoded") != "true" { return node.text }
-  let to: &[u8] = j.room.zeros(length(node.text))
-  return Urls.decode(text = node.text, form = false, to = &to) else ""
+  let text = d.text_of(at, "Name") else ""
+  if d.attribute(d.child(at, "Name"), "Encoded") != "true" { return text }
+  let to: &[u8] = j.room.zeros(length(text))
+  return Urls.decode(text = text, form = false, to = &to) else ""
 }
 
 positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
@@ -536,31 +536,31 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   if not send(&j, &s, &q) { return false }
   let d = stack(Xml.Document)
   let is_read = d.read(q.response.body, &j.room)
-  let blobs = if is_read and d.name_of(0) == "EnumerationResults" then d.child(0, "Blobs") else Xml.nowhere
-  if blobs == Xml.nowhere { return j.fail(.failed, ["listing a container: the answer is no list"]) }
+  let found: u32? = if is_read and d.name_of(0) == "EnumerationResults" then d.child(0, "Blobs") else none
+  let blobs = found else { return j.fail(.failed, ["listing a container: the answer is no list"]) }
   // Blobs and folders stand among each other in the order of their names.
   let now = j.now()
   let all = d.nodes.used()
   let end = (all[blobs] else Xml.Node()).end
-  var at = blobs + 1
+  var at = sat(blobs + 1)
   while at < end bound greatest(u32) {
     let one = all[at] else { break }
     if one.name == "BlobPrefix" {
       j.room.push(&page.things, Storage.Thing(name = listed_name(&j, &d, at), is_folder = true))
     } else if one.name == "Blob" {
-      let known = d.child(at, "Properties")
-      let tag = d.text_of(known, "Etag")
+      let known: u32? = d.child(at, "Properties")
+      let tag = d.text_of(known, "Etag") else ""
       j.room.push(
         &page.things,
         Storage.Thing(
           name = listed_name(&j, &d, at),
-          size = Texts.parse_u64(text = d.text_of(known, "Content-Length")) else 0,
+          size = Texts.parse_u64(text = d.text_of(known, "Content-Length") else "") else 0,
           // A list has the tags without the quotes that a header has.
           etag = if tag == "" or Texts.starts_with(text = tag, front = "\"") then tag
               else j.room.joined(["\"", tag, "\""]),
-          modified = TimeTexts.read_http(text = d.text_of(known, "Last-Modified"), now = now),
-          kind = d.text_of(known, "Content-Type"),
-          version = d.text_of(at, "VersionId"),
+          modified = TimeTexts.read_http(text = d.text_of(known, "Last-Modified") else "", now = now),
+          kind = d.text_of(known, "Content-Type") else "",
+          version = d.text_of(at, "VersionId") else "",
           // An account with a hierarchical namespace lists each folder as a blob without bytes too.
           is_folder = d.text_of(known, "ResourceType") == "directory",
         ),
@@ -568,7 +568,7 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
     }
     at = max(one.end, at + 1) else { break }
   }
-  page.marker = d.text_of(0, "NextMarker")
+  page.marker = d.text_of(0, "NextMarker") else ""
   return not j.room.short or j.short()
 }
 
@@ -820,13 +820,13 @@ positional fn delegation(
   let answer = stack(Xml.Document)
   let is_read = answer.read(Secrets.disclosed(kept.value), &j.room)
   d = BlobLinks.DelegationKey(
-    object = answer.text_of(0, "SignedOid"),
-    tenant = answer.text_of(0, "SignedTid"),
-    start = answer.text_of(0, "SignedStart"),
-    expiry = answer.text_of(0, "SignedExpiry"),
-    service = answer.text_of(0, "SignedService"),
-    version = answer.text_of(0, "SignedVersion"),
-    value = Secrets.lying(answer.text_of(0, "Value")),
+    object = answer.text_of(0, "SignedOid") else "",
+    tenant = answer.text_of(0, "SignedTid") else "",
+    start = answer.text_of(0, "SignedStart") else "",
+    expiry = answer.text_of(0, "SignedExpiry") else "",
+    service = answer.text_of(0, "SignedService") else "",
+    version = answer.text_of(0, "SignedVersion") else "",
+    value = Secrets.lying(answer.text_of(0, "Value") else ""),
   )
   if j.room.short { return j.short() }
   if not is_read or not Secrets.is_there(d.value) or not take_expiry(&kept, d.expiry, until) {

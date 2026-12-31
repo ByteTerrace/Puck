@@ -140,14 +140,14 @@ positional fn failed(j: &Jobs.Job, response: &HttpRequests.Response, what: [u8],
   let d = stack(JsonTrees.Tree)
   let _ = d.read_from(response.body, &j.room)
   let error: u32? = d.member(0, "error")
-  let inner = d.text(d.member(d.member(error, "innererror"), "code"))
-  let code = if inner != "" then inner else d.text(d.member(error, "code"))
+  let inner = d.text(d.member(d.member(error, "innererror"), "code")) else ""
+  let code = if inner != "" then inner else (d.text(d.member(error, "code")) else "")
   return HttpRequests.fail_with_status(
     &j,
     &response,
     what,
     code,
-    if has_text then d.text(d.member(error, "message")) else "",
+    if has_text then (d.text(d.member(error, "message")) else "") else "",
   )
 }
 
@@ -251,7 +251,7 @@ export positional fn get(
   let d = stack(JsonTrees.Tree)
   let rest = j.room.joined(["/", name, if version == "" then "" else "/", version, "?"])
   if not call(&j, vault, &who, "reading a secret", "GET", rest, "", "", &d) { return Secrets.Secret() }
-  let value = d.text_of("value")
+  let value = d.text_of("value") else ""
   if value == "" { let _ = j.fail(.failed, ["reading a secret: the answer has no value in it, or an empty one"]) }
   return Secrets.lying(value)
 }
@@ -336,14 +336,15 @@ export positional fn list(j: &Jobs.Job, vault: [u8], who: &Credentials.Credentia
   while at != none bound greatest(u32) {
     // `https://<vault>/secrets/<name>`
     let id = stack(Urls.Url)
-    let name = if Urls.read(text = d.text(d.member(at, "id")), to = &id) then Texts.nth_part(id.path, '/', 2) else ""
+    let name = if Urls.read(text = d.text(d.member(at, "id")) else "", to = &id) then Texts.nth_part(id.path, '/', 2)
+        else ""
     if not is_name(name) { return j.fail(.failed, ["listing the secrets: one of them has no name"]) }
     let own: u32? = d.member(at, "attributes")
     j.room.push(
       &secrets,
       Properties(
         name = name,
-        content_type = d.text(d.member(at, "contentType")),
+        content_type = d.text(d.member(at, "contentType")) else "",
         updated = moment(d.amount(d.member(own, "updated"))),
         is_enabled = d.truth(d.member(own, "enabled")) else true,
       ),
@@ -351,6 +352,6 @@ export positional fn list(j: &Jobs.Job, vault: [u8], who: &Credentials.Credentia
     at = d.next(all, at)
   }
   if j.room.short { return j.short() }
-  page = Page(marker = d.text_of("nextLink"), secrets = secrets)
+  page = Page(marker = d.text_of("nextLink") else "", secrets = secrets)
   return true
 }

@@ -1174,7 +1174,11 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let personal = AzureBlobs.delegated_link(
     &j,
     &box,
-    &stack(BlobLinks.Terms(name = "plain", permissions = "r", delegated_user_object_id = claims.text_of("oid"))),
+    &stack(BlobLinks.Terms(
+      name = "plain",
+      permissions = "r",
+      delegated_user_object_id = claims.text_of("oid") else "",
+    )),
   )
   TrialRuns.works(&r, &j, "one for a single user, who comes along", reads(&j, personal, &user, "plain", "plain"))
   let is_alone = reads(&j, personal, &nobody, "plain", "plain")
