@@ -15,12 +15,6 @@ fn in_one_function(d: &Desk, s: bool) -> u32 {
   d.a.reset(0)
   return d.t[0] else 0  // says E019
 }
-fn by_other_memory(d: &Desk, way: u32, memory: &[u8]) -> u32 {
-  one_return(d = &d, way = way)
-  d.a.over(memory)
-  return d.t[0] else 0  // says E019
-}
-
 fn by_a_block(d: &Desk, way: u32) -> u32 {
   one_return(d = &d, way = way)
   runs(f = () { d.a.reset(0) })

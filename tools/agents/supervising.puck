@@ -525,7 +525,7 @@ export positional fn launch(m: &Program.Program, store: [u8], id: [u8], turn: u3
             else "nothing that is started here goes on by itself, so the run ends with this shell or agent"
       }
       if not Stores.runs(made.process) { break }
-      Time.pause(10)
+      Time.pause(Durations.milliseconds(10))
     }
     let _ = Children.end_process(made.process)
     why = SystemErrors.Failure()

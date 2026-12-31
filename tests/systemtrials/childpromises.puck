@@ -3,6 +3,7 @@
 raw module ChildPromises
 import Children
 import Console
+import Durations
 import Environment
 import FileSystem
 import Lists
@@ -88,7 +89,7 @@ export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Ar
 }
 
 fn stay() -> u32 {
-  Time.pause(600000)
+  Time.pause(Durations.minutes(10))
   return 0
 }
 
@@ -148,7 +149,7 @@ positional fn heard_of(r: &Promises.Run, name: [u8]) -> Told {
         is_apart = Texts.nth_part(text, ' ', 2) == "apart",
       )
     }
-    Time.pause(10)
+    Time.pause(Durations.milliseconds(10))
   }
   return Told()
 }
@@ -162,7 +163,7 @@ positional fn runs(process: Children.Process) -> bool {
 positional fn is_gone(process: Children.Process) -> bool {
   for _ in 0..200 {
     if not runs(process) { return true }
-    Time.pause(10)
+    Time.pause(Durations.milliseconds(10))
   }
   return false
 }
@@ -499,7 +500,7 @@ positional fn try_threads(r: &Promises.Run) {
     }
   }
   store_release(u32, address(s.going), 0)
-  while load_acquire(u32, address(s.failed)) & 0x80000000 == 0 unbounded { Time.pause(5) }
+  while load_acquire(u32, address(s.failed)) & 0x80000000 == 0 unbounded { Time.pause(Durations.milliseconds(5)) }
   Promises.hold(&r, "two threads start programs", s.failed == 0x80000000)
   Promises.hold(&r, "and none gets a pipe of the other", late == 0)
   Promises.hold(&r, "or keeps a lock that was given back", kept == 0)

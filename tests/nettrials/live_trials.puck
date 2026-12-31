@@ -84,9 +84,9 @@ positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
   let who = stack(Credentials.Credential)
   let grant = stack(Admissions.Grant)
   let want = stack(Credentials.Want(scope = AzureBlobs.scope))
-  let from = Surroundings.now()
+  let from = Surroundings.timer()
   let is_in = sign_in(&j, &who, "PUCK_LIVE_BLOB_TOKEN") and Credentials.get(&j, &who, &want, &grant)
-  let took = j.room.decimal(sat(Surroundings.now() - from) / 1000000)
+  let took = j.room.decimal(Surroundings.timer().since(from).whole_milliseconds())
   TrialRuns.works(&r, &j, j.room.joined(["a token by: ", Credentials.chosen_name(&who), ", in ", took, " ms"]), is_in)
   if not is_in { return }
   let box = stack(Storage.Box)

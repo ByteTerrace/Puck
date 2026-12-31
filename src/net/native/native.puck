@@ -29,8 +29,8 @@ export fn begin() {
   if at == null { return }
   let t = &Surroundings.Table(at)
   Surroundings.put(&t, .memory, address(memory))
-  Surroundings.put(&t, .now, address(now))
-  Surroundings.put(&t, .seconds, address(seconds))
+  Surroundings.put(&t, .timer, address(timer))
+  Surroundings.put(&t, .clock, address(clock))
   Surroundings.put(&t, .sleep, address(sleep))
   Surroundings.put(&t, .random, address(random))
   Surroundings.put(&t, .variable, address(variable))
@@ -76,8 +76,8 @@ const accept_slice = 200
 positional fn told(count: u64) -> i64 { return i64(min(count, most_told)) }
 
 fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
-fn now() -> u64 { return Os.now_ns() }
-fn seconds() -> u64 { return Os.unix_seconds() }
+fn timer() -> u64 { return Os.now_ns() }
+fn clock() -> u64 { return Os.unix_seconds() }
 fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
 fn random(to: ptr, count: u64) -> u32 { return if Os.random(to = &space_at(to, count)) then 1 else 0 }
 

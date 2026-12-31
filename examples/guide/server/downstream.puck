@@ -13,6 +13,7 @@
 raw module Downstream takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Secrets, Services, Sockets, Startup, Storage, Streams, Surroundings, Tls
 import AzureBlobs
 import Credentials
+import Durations
 import Entra
 import EntraApps
 import HttpMessages
@@ -44,17 +45,19 @@ entry(start: ptr) -> u32 {
   }
   while true unbounded {
     j.begin()
-    let link = Surroundings.accept(door, sat(Surroundings.now() + 3600000000000))
+    let link = Surroundings.accept(door, Surroundings.timer().plus(Durations.hours(1)))
     if link == 0 { continue }
     // No caller holds it up for longer than a minute, which begins once the caller is there.
-    j.limit(60)
-    serve(&j, &app, link, j.until)
+    j.limit(Durations.minutes(1))
+    serve(&j, &app, link)
     Surroundings.hang_up(link)
   }
   return 0
 }
 
-positional fn serve(j: &Jobs.Job, app: &EntraApps.App, link: u64, until: u64) {
+positional fn serve(j: &Jobs.Job, app: &EntraApps.App, link: u64) {
+  // The limit of the job holds for what goes to the caller and comes from them too.
+  let until = j.until else { return }
   let head: &[u8] = j.room.zeros(16384)
   let asked = stack(HttpMessages.RequestHead)
   var count: u64 = 0

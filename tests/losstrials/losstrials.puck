@@ -20,6 +20,7 @@
 raw module LossTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, HttpConnections, LossTrials, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
+import Durations
 import Environment
 import FileSystem
 import HttpConnections
@@ -272,7 +273,7 @@ positional fn ask(r: &Run, method: [u8], target: [u8], headers: [u8], body: [u8]
   let c = stack(HttpConnections.Connection)
   for _ in 0..100 {
     if c.connect(0x7F000001, port) { break }
-    Time.pause(50)
+    Time.pause(Durations.milliseconds(50))
   }
   let head = m.room.joined([
     method,

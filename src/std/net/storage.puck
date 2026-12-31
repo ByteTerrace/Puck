@@ -21,6 +21,7 @@
 ///
 /// The module is raw because threads and services take addresses.
 raw module Storage
+import Durations
 import HttpRequests
 import Instants
 import Jobs
@@ -28,6 +29,7 @@ import Lists
 import Secrets
 import Surroundings
 import Texts
+import Timers
 import Views
 import Xxh128
 
@@ -295,7 +297,7 @@ struct Work {
   notes: [u8]                   // The file that says so for a later start, if this is a download to a file.
   head: [u8]                    // What stands before that in it.
   goes_up: bool
-  until: u64
+  until: Timers.Reading?        // That of the job that waits.
   next: u32
   failed: u32
   running: u32
@@ -425,7 +427,7 @@ positional fn go(w: &Work, j: &Jobs.Job, lanes: u32) -> bool {
   while true unbounded {
     let running = atomic_add(u32, address(w.running), 0)
     if running == 0 { break }
-    Surroundings.wait(address(w.running), running, Surroundings.second)
+    Surroundings.wait(address(w.running), running, Durations.seconds(1))
   }
   if atomic_add(u32, address(w.failed), 0) == 0 { return true }
   if j.why == .nothing { return j.fail(.failed, ["a part did not go through"]) }
@@ -475,7 +477,7 @@ export positional fn upload(j: &Jobs.Job, box: &Box, name: [u8], bytes: [u8], ho
     notes = "",
     head = "",
     goes_up = true,
-    until = 0,
+    until = none,
     next = 0,
     failed = 0,
     running = 0,
@@ -515,7 +517,7 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
     notes = "",
     head = "",
     goes_up = true,
-    until = 0,
+    until = none,
     next = 0,
     failed = 0,
     running = 0,
@@ -622,7 +624,7 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
     notes = notes,
     head = head,
     goes_up = false,
-    until = 0,
+    until = none,
     next = 0,
     failed = 0,
     running = 0,

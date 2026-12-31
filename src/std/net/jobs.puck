@@ -18,6 +18,7 @@
 raw module Jobs
 import Arenas
 import Admissions
+import Durations
 import Heaps
 import Http
 import Instants
@@ -27,6 +28,7 @@ import Pages
 import Secrets
 import Supplies
 import Texts
+import Timers
 import Uuids
 import Views
 
@@ -96,7 +98,7 @@ export struct Job {
   room: Supplies.Supply              /// The memory of what is under way.
   lasting: Arenas.Arena              // The room of [connection], which [begin] leaves alone.
   connection: Http.Connection        /// That to the server, which stays for the next request.
-  until: u64                         /// The nanosecond of [Surroundings.now] at which the work has to be done, or 0.
+  until: Timers.Reading?             /// When the work has to be done by [Surroundings.timer], if it has to be by then.
   why: Why                           /// Why the last call did not work.
   status: u32                        /// The status that the service answered then, or 0.
   code: [u8; code_bytes]             // What the service calls it.
@@ -167,7 +169,7 @@ positional fn put_setting(b: &Base, name: [u8], value: [u8]) {
 export positional fn lock(b: &Base) {
   if atomic_compare_exchange(u32, at = address(b.word), expected = unlocked, value = taken) == unlocked { return }
   while atomic_exchange(u32, address(b.word), awaited) != unlocked unbounded {
-    Surroundings.wait(address(b.word), awaited, Surroundings.second)
+    Surroundings.wait(address(b.word), awaited, Durations.seconds(1))
   }
 }
 
@@ -180,7 +182,7 @@ export positional fn unlock(b: &Base) {
 export positional fn wait_for_news(b: &Base, milliseconds: u32) {
   let seen = atomic_add(u32, address(b.turns), 0)
   unlock(&b)
-  Surroundings.wait(address(b.turns), seen, u64(milliseconds) * Surroundings.millisecond)
+  Surroundings.wait(address(b.turns), seen, Durations.milliseconds(milliseconds))
   lock(&b)
 }
 
@@ -244,7 +246,7 @@ export positional fn open(b: &Base) -> &[Job] {
 
 positional fn start(j: &Job, b: &Base) -> bool {
   j.base = address(b)
-  j.until = 0
+  j.until = none
   if not Surroundings.give_memory(&j.system)
       or not j.arena.open(by = &j.system, first = first_block)
       or not j.lasting.open(by = &j.system, first = first_lasting) {
@@ -286,7 +288,7 @@ export positional fn base_of(j: &Job) -> &[Base] where length(result) == 1 {
 const most_ahead = 1000000000
 
 /// What time it is by the clock of the services, in whole seconds, since that is how they tell it.
-export positional fn now(j: &Job) -> Instants.Instant { return clock_of(&base_of(&j)[0], Surroundings.seconds()) }
+export positional fn now(j: &Job) -> Instants.Instant { return clock_of(&base_of(&j)[0], Surroundings.now()) }
 
 /// Returns the moment [seconds] from [now], as services say how long something holds. It is the last moment there is if
 /// that lies behind it.
@@ -294,27 +296,25 @@ export positional fn in_seconds(j: &Job, seconds: u64) -> Instants.Instant {
   return now(&j).plus_seconds(seconds) else Instants.last
 }
 
-positional fn clock_of(b: &Base, seconds: u64) -> Instants.Instant {
+positional fn clock_of(b: &Base, machine: Instants.Instant) -> Instants.Instant {
   let ahead = clamp(b.ahead, -most_ahead, most_ahead)
-  let machine = i64(min(seconds, Instants.last_unix))
-  return Instants.from_unix(min(machine + ahead, Instants.last_unix))
+  return Instants.from_unix(clamp(machine.unix_seconds() + ahead, Instants.first_unix, Instants.last_unix))
 }
 
 // The displayed clock may already have reached a limit. Correct against the machine itself, or part
 // of a previous correction can survive even after the service gives the right time.
-positional fn adjust_clock(b: &Base, seconds: u64, theirs: Instants.Instant, least: u32) {
-  let off = theirs.unix_seconds() - clock_of(&b, seconds).unix_seconds()
+positional fn adjust_clock(b: &Base, machine: Instants.Instant, theirs: Instants.Instant, least: u32) {
+  let off = theirs.unix_seconds() - clock_of(&b, machine).unix_seconds()
   if off <= -i64(least) or off >= i64(least) {
-    let machine = i64(min(seconds, Instants.last_unix))
-    b.ahead = clamp(theirs.unix_seconds() - machine, -most_ahead, most_ahead)
+    b.ahead = clamp(theirs.unix_seconds() - machine.unix_seconds(), -most_ahead, most_ahead)
   }
 }
 
 example {
   let b = stack(Base)
-  let machine = 100
+  let machine = Instants.from_unix(100)
   adjust_clock(&b, machine, Instants.last, 1)
-  clock_of(&b, machine) == Instants.from_unix(machine + most_ahead)
+  clock_of(&b, machine) == Instants.from_unix(100 + most_ahead)
   adjust_clock(&b, machine, Instants.from_unix(105), 1)
   clock_of(&b, machine) == Instants.from_unix(105)
   adjust_clock(&b, machine, Instants.from_unix(101), 5)
@@ -330,24 +330,26 @@ example {
 export positional fn learn_clock(b: &Base, theirs: Instants.Instant, least: u32) {
   // The second of two that found it wrong finds it right.
   lock(&b)
-  adjust_clock(&b, Surroundings.seconds(), theirs, least)
+  adjust_clock(&b, Surroundings.now(), theirs, least)
   unlock(&b)
 }
 
-/// Has the work of [j] be done in [seconds], or else fail as [Why.late]. With 0 there is no such limit.
+/// Has the work of [j] be done within [most] from now on, or else fail as [Why.late]. With `none` there is no such
+/// limit. A length of zero leaves no time at all.
 ///
 /// The time is that of all that the job does from here on, together: connecting, TLS, what goes and comes, the tries
 /// with the waits between them, and the wait until somebody has signed in. Only a call in which the system itself waits
 /// is not cut short, and the job is late once it returns: the lookup of the name of a host, the check of a certificate,
 /// and a line that the user types.
-export positional fn limit(j: &Job, seconds: u32) {
-  j.until = if seconds == 0 then 0 else sat(Surroundings.now() + u64(seconds) * Surroundings.second)
+export positional fn limit(j: &Job, most: Durations.Duration?) {
+  j.until = none
+  if let length = most { j.until = Surroundings.timer().plus(length) }
 }
 
 /// Returns the milliseconds that are left of [most], by [limit].
 export positional fn left(j: &Job, most: u32) -> u32 {
-  if j.until == 0 { return most }
-  return u32(min(sat(j.until - Surroundings.now()) / Surroundings.millisecond, most))
+  let until = j.until else { return most }
+  return u32(min(until.since(Surroundings.timer()).whole_milliseconds(), most))
 }
 
 /// Whether the time of [limit] is over.

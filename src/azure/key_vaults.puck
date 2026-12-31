@@ -18,6 +18,7 @@ import EntraTenants
 import Http
 import HttpMessages
 import HttpRequests
+import Instants
 import Jobs
 import JsonRooms
 import JsonTrees
@@ -40,7 +41,7 @@ const longest_name: u32 = 127
 export struct Properties {
   name: [u8] = ""
   content_type: [u8] = ""
-  updated: u64 = 0           /// The second since 1970 of the last change.
+  updated: Instants.Instant? = none  /// When it was last changed, if the vault says so.
   is_enabled: bool = true    /// Whether its value can be read.
 }
 
@@ -52,6 +53,18 @@ export struct Page {
 
 // What a vault takes for a secret.
 struct Written { value: [u8] content_type: [u8] = "" as "contentType" }
+
+// The moment that [seconds] since 1970 stand for, or `none` without them or for one behind the year 9999.
+positional fn moment(seconds: u64?) -> Instants.Instant? {
+  let since = seconds else { return none }
+  if since > Instants.last_unix { return none }
+  return Instants.from_unix(i64(since))
+}
+
+example {
+  moment(none) == none and moment(0) == Instants.from_unix(0) and moment(greatest(u64)) == none
+  moment(1700000000) == Instants.from_unix(1700000000)
+}
 
 positional fn is_name(name: [u8]) -> bool {
   return name != ""
@@ -331,7 +344,7 @@ export positional fn list(j: &Jobs.Job, vault: [u8], who: &Credentials.Credentia
       Properties(
         name = name,
         content_type = d.text(d.member(at, "contentType")),
-        updated = d.amount(d.member(own, "updated")) else 0,
+        updated = moment(d.amount(d.member(own, "updated"))),
         is_enabled = d.truth(d.member(own, "enabled")) else true,
       ),
     )

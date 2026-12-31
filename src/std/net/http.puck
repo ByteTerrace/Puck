@@ -11,11 +11,13 @@
 /// The module is raw because it moves what has come within its room.
 raw module Http
 import Bytes
+import Durations
 import HttpMessages
 import Lists
 import Surroundings
 import Supplies
 import Texts
+import Timers
 import Trusted
 import Urls
 
@@ -36,7 +38,7 @@ export struct Request {
   sends_zero_length: bool = false
   idle_timeout: u32 = usual_idle   /// How long (ms) nothing may come or go.
   connect_timeout: u32 = usual_connect  /// How long (ms) it may take to reach the host.
-  until: u64 = 0               /// The nanosecond of [Surroundings.now] at which all of it has to be done, or 0.
+  until: Timers.Reading? = none  /// When all of it has to be done by [Surroundings.timer], if it has to be by then.
   pin: [u8] = ""               /// The thumbprint of [Surroundings.secure], for the one kind of host that has it.
   proxy: [u8] = ""             /// `http://host:port` of a proxy, or nothing. It never gets a request without TLS.
 }
@@ -111,7 +113,7 @@ export struct Connection {
   at: u64 = 0
   filled: u64 = 0
   idle_timeout: u32 = usual_idle
-  until: u64 = 0               // That of the request.
+  until: Timers.Reading? = none  // That of the request.
   left: u64 = 0                // What is left of the body, or of the chunk of it.
   is_chunked: bool = false
   is_first_chunk: bool = false
@@ -149,15 +151,20 @@ export positional fn close(c: &Connection) {
 }
 
 // Returns when [milliseconds] are over, or all the time of the request if that is sooner.
-positional fn in_time(c: &Connection, milliseconds: u32) -> u64 {
-  let own = sat(Surroundings.now() + u64(milliseconds) * Surroundings.millisecond)
-  return if c.until == 0 then own else min(own, c.until)
+positional fn in_time(c: &Connection, milliseconds: u32) -> Timers.Reading {
+  let own = Surroundings.timer().plus(Durations.milliseconds(milliseconds))
+  return Timers.earlier(c.until else own, own)
+}
+
+// Why what had to be done by [until] did not work.
+positional fn broke(until: Timers.Reading) -> Error {
+  return if Surroundings.timer().is_before(until) then .connection_lost else .timed_out
 }
 
 positional fn send(c: &Connection, bytes: [u8]) -> bool {
   let until = in_time(&c, c.idle_timeout)
   if Surroundings.send(c.link, bytes, until) { return true }
-  return fail(&c, if Surroundings.now() >= until then .timed_out else .connection_lost)
+  return fail(&c, broke(until))
 }
 
 // What has come and was not read.
@@ -178,7 +185,7 @@ positional fn more(c: &Connection) -> u64? {
     return none
   }
   let got = Surroundings.receive(c.link, &to, until) else {
-    let _ = fail(&c, if Surroundings.now() >= until then .timed_out else .connection_lost)
+    let _ = fail(&c, broke(until))
     return none
   }
   c.filled = min(sat(c.filled + got), length(c.buffer))
@@ -200,7 +207,13 @@ positional fn told(met: Surroundings.Met) -> Error {
 }
 
 // Goes through [proxy] to the host [shown], by CONNECT of RFC 9110, section 9.3.6.
-positional fn open_tunnel(c: &Connection, proxy: [u8], shown: [u8], room: &Supplies.Supply, until: u64) -> bool {
+positional fn open_tunnel(
+  c: &Connection,
+  proxy: [u8],
+  shown: [u8],
+  room: &Supplies.Supply,
+  until: Timers.Reading,
+) -> bool {
   let at = stack(Urls.Url)
   if not Urls.read(text = proxy, to = &at) or not Urls.has_scheme(url = &at, scheme = "http") {
     return fail(&c, .proxy_failed)
@@ -299,9 +312,8 @@ positional fn send_fetch(c: &Connection, request: &Request, room: &Supplies.Supp
   for one in request.headers { for text in stack(["\n", one.name, ": ", one.value]) { room.push_all(&head, text) } }
   if room.short { return fail(&c, .out_of_memory) }
   c.is_complete = false
-  // Rounded up, so that the time is over when the page says that the request is.
-  let all = if c.until == 0 then 0
-      else u32(min(sat(c.until - Surroundings.now()) / Surroundings.millisecond + 1, greatest(u32)))
+  var all: Durations.Duration? = none
+  if let until = c.until { all = until.since(Surroundings.timer()) }
   c.link = Surroundings.fetch(head.used(), request.body, request.idle_timeout, all)
   return c.link != 0 or fail(&c, .fetch_refused)
 }

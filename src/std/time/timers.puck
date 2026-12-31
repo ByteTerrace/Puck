@@ -33,6 +33,11 @@ export positional fn is_before(reading: Reading, other: Reading) -> bool {
   return reading.nanoseconds < other.nanoseconds
 }
 
+/// Returns the earlier of [a] and [b]: of two deadlines the one that holds.
+export positional fn earlier(a: Reading, b: Reading) -> Reading { return if is_before(b, a) then b else a }
+
+property(a: Reading, b: Reading) { earlier(a, b).nanoseconds == min(a.nanoseconds, b.nanoseconds) }
+
 example {
   let from = Reading(nanoseconds = 5)
   from.plus(Durations.milliseconds(1)).since(from) == Durations.milliseconds(1)

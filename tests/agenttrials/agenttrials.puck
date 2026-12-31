@@ -19,6 +19,7 @@
 raw module AgentTrials takes AgentTrials, Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
+import Durations
 import Environment
 import FileSystem
 import Json
@@ -64,7 +65,7 @@ positional fn done(m: &Program.Program, all: [Environment.Argument]) -> u32 {
   let first = (all[0] else Environment.Argument()).text
   if first == "--sleep" {
     write(&m, "child.txt", m.room.decimal(Children.own().number), FileSystem.How())
-    Time.pause(600000)
+    Time.pause(Durations.minutes(10))
     return 0
   }
   for one in names { if name == m.room.joined([one, Environment.program_end()]) { return play(&m, all) } }
@@ -144,16 +145,16 @@ positional fn play(m: &Program.Program, given: [Environment.Argument]) -> u32 {
     }
     if word == "warn" { Console.write_error(m.room.joined([own, "\n"])) }
     let number = Texts.parse_u64(text = own) else 0
-    if word == "wait" { Time.pause(wrap(u32(number))) }
+    if word == "wait" { Time.pause(Durations.milliseconds(wrap(u32(number)))) }
     if word == "child" {
       start_child(&m)
       for _ in 0..200 {
         if FileSystem.is_file("child.txt") { break }
-        Time.pause(20)
+        Time.pause(Durations.milliseconds(20))
       }
     }
     if word == "eof" { while next_line(&m, &i) unbounded { } }
-    if word == "stay" { while true unbounded { Time.pause(1000) } }
+    if word == "stay" { while true unbounded { Time.pause(Durations.seconds(1)) } }
     if word == "end" { return wrap(u32(number)) }
   }
   return 0
@@ -357,7 +358,7 @@ positional fn child_of(m: &Program.Program, b: &Bench, name: [u8]) -> u32 {
         else ""
     let child = u32(Texts.parse_u64(text = text) else 0) else 0
     if child != 0 { return child }
-    Time.pause(50)
+    Time.pause(Durations.milliseconds(50))
   }
   return 0
 }
@@ -366,7 +367,7 @@ positional fn child_of(m: &Program.Program, b: &Bench, name: [u8]) -> u32 {
 positional fn comes(m: &Program.Program, b: &Bench, id: [u8], name: [u8], part: [u8]) -> bool {
   for _ in 0..200 {
     if Texts.find(text = record(&m, &b, id, name), part = part) != none { return true }
-    Time.pause(50)
+    Time.pause(Durations.milliseconds(50))
   }
   return false
 }
@@ -423,7 +424,7 @@ positional fn try_two(m: &Program.Program, b: &Bench) {
     for _ in 0..3000 {
       let now = Children.at(one.process.number) else { break }
       if now != one.process { break }
-      Time.pause(10)
+      Time.pause(Durations.milliseconds(10))
     }
   }
 }
@@ -468,7 +469,7 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   let worker = record(&m, &b, "lost", "turn-1.process.json")
   let supervisor = Json.look(keeper).member("process").whole() else 0
   if let one = Children.at(u32(supervisor) else 0) { let _ = Children.end_process(one) }
-  Time.pause(500)
+  Time.pause(Durations.milliseconds(500))
   let cli = Json.look(worker).member("process").whole() else 0
   expect(&m, &b, "the CLI ends with its supervisor", supervisor > 0 and Children.at(u32(cli) else 0) == none, worker)
 

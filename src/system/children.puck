@@ -44,6 +44,7 @@
 /// program ([Processes](memory/processes.puck)).
 raw module Children
 import Disk
+import Durations
 import Lists
 import Processes
 import Services
@@ -52,6 +53,8 @@ import Streams
 import Supplies
 import SystemErrors
 import Texts
+import Time
+import Timers
 
 /// Where a stream of a program leads.
 export enum Stream {
@@ -148,10 +151,9 @@ example {
 // all files that are open for a moment ("ETXTBSY", [execve](https://man7.org/linux/man-pages/man2/execve.2.html)), and
 // some programs look into each new file.
 const waits: u32 = 50
-const pause: u32 = 10
+const pause: Durations.Duration = Durations.milliseconds(10)
 
 const last_wait = 1000           // ms that the end of a program may take
-const millisecond_ns = 1000000
 const heard_bytes = 65536        // that are read at a time
 
 positional fn launch_of(order: Order, arguments: [[u8]], is_loose: bool) -> Services.Launch {
@@ -175,7 +177,7 @@ fn launched(order: Order, why: &SystemErrors.Failure, does: fn() -> u32) -> bool
     code = does()
     if code == 0 { return true }
     if kind_from(code) != .held or nth == waits { break }
-    Startup.pause(milliseconds = pause)
+    Time.pause(pause)
   }
   // No system says which of the two paths it means.
   if order.folder != "" {
@@ -295,9 +297,10 @@ export positional fn run(
   let c = stack(Child)
   if not begun(&c, order, arguments, true, &why) { return none }
   close_input(&c)
-  let until = sat(Startup.now() + u64(within.milliseconds) * millisecond_ns)
+  let until: Timers.Reading? = if within.milliseconds == greatest(u32) then none
+      else Time.timer().plus(Durations.milliseconds(within.milliseconds))
   let is_heard = hears(&c, until, within, &room, &said, &why)
-  let own: End? = if is_heard then ended(&c, left_until(until, within)) else none
+  let own: End? = if is_heard then ended(&c, left_until(until)) else none
   if own == none {
     if is_heard { let _ = refuse(&why, .late, order.path) }
     why.left = .unknown
@@ -307,16 +310,16 @@ export positional fn run(
   return own
 }
 
-// The milliseconds that are left until then.
-positional fn left_until(until: u64, within: Within) -> u32 {
-  if within.milliseconds == greatest(u32) { return within.milliseconds }
-  return u32(min(sat(until - Startup.now()) / millisecond_ns, greatest(u32) - 1))
+// The milliseconds that are left until then. The greatest number, for no limit, where there is no such time.
+positional fn left_until(until: Timers.Reading?) -> u32 {
+  let end = until else { return greatest(u32) }
+  return u32(min(end.since(Time.timer()).whole_milliseconds(), greatest(u32) - 1))
 }
 
 // Reads until the pipe or the program ends. Returns `false` if the program has to be ended.
 positional fn hears(
   c: &Child,
-  until: u64,
+  until: Timers.Reading?,
   within: Within,
   room: &Supplies.Supply,
   said: &Lists.List(u8),
@@ -325,7 +328,7 @@ positional fn hears(
   let bytes = stack([u8; heard_bytes])
   let from = said.count
   while c.running.output != 0 unbounded {
-    let is_there = Processes.ready(running = &c.running, milliseconds = left_until(until, within))
+    let is_there = Processes.ready(running = &c.running, milliseconds = left_until(until))
     if is_there.code != 0 { return refused(&why, is_there.code, c.path) }
     if is_there.value == 0 { return refuse(&why, .late, c.path) }
     if is_there.value == 2 { return true }
@@ -336,7 +339,7 @@ positional fn hears(
     room.push_all(&said, some)
     if room.short { return refuse(&why, .no_memory, c.path) }
     // One that never stops to say something is late too.
-    if within.milliseconds != greatest(u32) and Startup.now() >= until { return refuse(&why, .late, c.path) }
+    if let end = until { if not Time.timer().is_before(end) { return refuse(&why, .late, c.path) } }
   }
   return true
 }
