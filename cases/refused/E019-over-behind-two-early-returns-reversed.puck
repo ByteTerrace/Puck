@@ -1,0 +1,22 @@
+/// A function returns early at two places and else empties a member and gives its memory back. Behind an early return
+/// the member still shows the memory that the caller then gives back.
+module MadeReversed
+import Arenas
+struct Desk { a: Arenas.Arena t: [u32] }
+fn work(d: &Desk, s: bool, q: bool) -> u32 {
+  leaves(d = &d, s = s, q = q)
+  d.a.reset(0)
+  return d.t[0] else 0  // says E019
+}
+fn leaves(d: &Desk, s: bool, q: bool) {
+  if s { return }
+  if q { return }
+  d.t = []
+  d.a.reset(0)
+}
+fn fill(d: &Desk) { d.t = some(a = &d.a, n = 7) }
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
