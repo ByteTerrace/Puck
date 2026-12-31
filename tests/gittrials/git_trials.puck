@@ -758,6 +758,8 @@ positional fn settings(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) 
       t.is_refused("a file behind a filter", is_done, .not_supported, &why)
     }
   }
+  w.let_go()
+  t.holds("the lock is gone", not t.is_there("set/.git/index.lock"))
   own.close()
 }
 
