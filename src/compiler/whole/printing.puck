@@ -46,10 +46,6 @@ const nowhere: u32 = Pir.nowhere
 // program takes. Linux gives what its user set for all programs, which is mostly far less.
 const way_in: u64 = 1 << 16
 const most_stack: u64 = Os.deep_stack
-// The firmware calls an application of UEFI with 128 KiB of stack and promises no more (UEFI 2.11 §2.3.4, §2.3.6). Its
-// timer interrupts on the same stack, so a page of it is left for that and for the start of the program.
-const firmware_stack: u64 = 128 << 10
-const firmware_keeps: u64 = 1 << 12
 
 export struct Press {
   linker: Placing.Linker
@@ -243,7 +239,7 @@ positional fn deepest(p: &Press) -> u64 {
 // largest, what it takes and what most of that comes from.
 positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bool {
   let most = p.deepest()
-  let room: u64 = if p.returns then firmware_stack - firmware_keeps else most_stack - way_in
+  let room: u64 = most_stack - way_in
   if most <= room { return true }
   for one in p.linked.functions.used() {
     if one.stack != most { continue }
@@ -251,10 +247,7 @@ positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bo
     told.write(Pir.text(of = &m, symbol = one.piece.name))
     told.write("` and what it calls take ")
     told.write_number(most)
-    let who: [u8] = if p.returns then "an application of UEFI" else "a thread of a program"
-    told.write(" bytes of stack, and ")
-    told.write(who)
-    told.write(" has at most ")
+    told.write(" bytes of stack, and a thread of a program has at most ")
     told.write_number(room)
     if one.recurses != Depths.nowhere {
       told.write("\nnote: Most of it comes from `")

@@ -17,11 +17,12 @@ no host of this system, so no world runs on it, and no module of [`src/system`](
 for it.
 
 A program for UEFI is refused where it imports a function of a library (`EXE03`), and where a chain of its calls takes
-more than 124 KiB of stack (`R008`): the firmware calls with at least 128 KiB and promises no more (UEFI §2.3.4,
-§2.3.6), its timer interrupts on the same stack, and a page is left for that and for the start. A call into the
-firmware, which goes through a pointer, is counted as 64 KiB of that: no document says what one takes. It has no
-[handler of stops](executables.md#4-a-program-that-stops-itself). `--isa upper` is refused: who starts a program here
-has not asked what the processor has.
+more than the stack of a thread (`R008`, 16 MiB minus 64 KiB, with 8 MiB charged to a call into the firmware, as on
+Windows and Linux). The firmware calls with at least 128 KiB and promises no more (UEFI §2.3.4, §2.3.6), so the start
+takes 4,097 pages via `BootServices->AllocatePages` for a 16 MiB stack above a 4 KiB guard page (marked `EFI_MEMORY_RP`
+where `EFI_MEMORY_ATTRIBUTE_PROTOCOL` is present, UEFI §37.7.1), switches to it before calling `entry`, and frees it on
+return. It has no [handler of stops](executables.md#4-a-program-that-stops-itself). `--isa upper` is refused: who
+starts a program here has not asked what the processor has.
 
 ## 2. The image
 

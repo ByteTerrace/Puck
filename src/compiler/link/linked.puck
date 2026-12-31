@@ -18,11 +18,6 @@ const nowhere: u32 = Pir.nowhere
 /// Linux commonly allows 8 MiB in all.
 export const foreign_stack: u64 = 8 << 20
 
-/// The same of a call into the firmware of UEFI and of a call through a pointer, in a program that returns to it. No
-/// document says what a function of a firmware takes, and the whole program has 128 KiB (UEFI 2.11 §2.3.4): half of
-/// that is left to the firmware.
-export const firmware_call_stack: u64 = 64 << 10
-
 /// How much stack the host takes under the steps of a loop that it runs for its caller.
 export const split_stack: u64 = 4096
 

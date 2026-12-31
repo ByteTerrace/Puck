@@ -41,8 +41,29 @@ const movz: u16 = row("movz Rd,Ui,Mh")
 const subs_i: u16 = row("subs Rd,Pn,Ui,Lh")
 const csel: u16 = row("csel Rd,Rn,Rm,Cc")
 const orr_r: u16 = row("orr Rd,Rn,Rm,Yh")
+const add_r: u16 = row("add Rd,Rn,Rm,Yh")
+const cbz: u16 = row("cbz Rd,Ji")
+const cbnz: u16 = row("cbnz Rd,Ji")
+const b_uncond: u16 = row("b Ji")
 const mrs: u16 = row("mrs Xd,%i")
 const msr: u16 = row("msr %i,Xd")
+
+// Offsets and constants of UEFI 2.11 for allocating the 16 MiB stack with a 4 KiB `EFI_MEMORY_RP` guard page.
+const boot_services_at: i64 = 96
+const allocate_pages_at: i64 = 40
+const free_pages_at: i64 = 48
+const locate_protocol_at: i64 = 320
+const set_memory_attributes_at: i64 = 8
+const clear_memory_attributes_at: i64 = 16
+const efi_loader_data: u64 = 2
+const efi_memory_rp: u64 = 0x2000
+const efi_unsupported: u64 = 0x8000000000000003
+const efi_error_bit: u64 = 1 << 63
+const memory_attr_guid_low: u64 = 0x4B4A40ECF4560CF6
+const memory_attr_guid_high: u64 = 0x89B1D0571DBF92A1
+const uefi_page_bytes: u64 = 4096
+const uefi_stack_pages: u64 = 4097
+const uefi_stack_bytes: u64 = uefi_stack_pages * uefi_page_bytes
 
 const fpcr: u32 = Arm64Instructions.fpcr_bits
 
@@ -57,11 +78,15 @@ const d0_register: u32 = 72
 const inbound_fpcr_at = 16
 const inbound_vectors_at = 32
 
-// Where the frame of the start of an application has the two words, `FPCR`, the vector and the general registers.
+// Where the frame of the start of an application has the two words, `FPCR`, the stack base out-param, the vector and
+// general registers, the protocol GUID, and the protocol interface out-param.
 const start_words_at = 16
 const start_fpcr_at = 32
+const start_stack_out_at = 40
 const start_vectors_at = 48
 const start_general_at = 112
+const start_guid_at = 192
+const start_attr_out_at = 208
 
 // The most arguments on the stack that a thunk hands on.
 const most: u32 = 24
@@ -224,44 +249,129 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, from: &Memory.Sou
 }
 
 /// Makes the function with which an application of UEFI starts. The firmware calls it by AAPCS64 with the handle of the
-/// image and the address of the system table, floating point on (UEFI 2.11 §2.3.6, §4.1.1). It gives [entry] the
-/// address of these two words, and returns to the firmware `0` (`EFI_SUCCESS`) if that returns `0` or an `EFI_ERROR`
-/// with bit 63 set (`0x8000000000000000 | code`) otherwise (UEFI appendix D). Around it `FPCR` is 0, and what only
-/// AAPCS64 preserves is kept: `x19` to `x28`, and the low 64 bits of `v8` to `v15` (AAPCS64 6.1.1, 6.1.2).
+/// image and the address of the system table, floating point on (UEFI 2.11 §2.3.6, §4.1.1). It allocates 4097 pages via
+/// `BootServices->AllocatePages` for a 16 MiB stack above a 4 KiB guard page (marked `EFI_MEMORY_RP` if
+/// `EFI_MEMORY_ATTRIBUTE_PROTOCOL` is present), switches `sp` to the top of the new stack, gives [entry] the address of
+/// the two words, and returns `0` (`EFI_SUCCESS`) if that returns `0` or an `EFI_ERROR` with bit 63 set
+/// (`0x8000000000000000 | code`) otherwise (UEFI appendix D). Before returning it switches `sp` back, restores `FPCR`,
+/// clears `EFI_MEMORY_RP` if set, and frees the pages. What only AAPCS64 preserves is kept: `x19` to `x28`, and the low
+/// 64 bits of `v8` to `v15` (AAPCS64 6.1.1, 6.1.2).
 export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.Code) {
   out.fault = .room
-  // The record, the two words, `FPCR`, eight vector registers and ten general ones.
-  let frame: u32 = 16 + 16 + 16 + 64 + 80
+  // The record, the two words, `FPCR` + stack out-param, eight vector registers, ten general ones, GUID, attr out-param.
+  let frame: u32 = 224
   let w = stack(ArmPlaces.Work)
   let fits = w.m.n.room.run(from = &from, work = () {
+    let fail_unsupported = w.m.n.new_label()
+    let guard_done = w.m.n.new_label()
+    let clear_done = w.m.n.new_label()
+    let free_done = w.m.n.new_label()
+    let done = w.m.n.new_label()
     // Only the record is told of: nothing of Puck unwinds into the firmware, so nobody asks for what it keeps.
     enter(&w, frame)
     w.m.i(stp_x, "dani", [0, 1, sp, start_words_at / 8])
     w.m.i(mrs, "di", [9, fpcr])
     w.m.write(9, sp, start_fpcr_at, 8)
-    w.m.i(msr, "di", [zr, fpcr])
     for k in 0..4u32 {
       w.m.i(stp_d, "dani", [first_kept_vector + 2 * k, first_kept_vector + 1 + 2 * k, sp, start_vectors_at / 8 + 2 * k])
     }
     for k in 0..5u32 {
       w.m.i(stp_x, "dani", [first_kept + 2 * k, first_kept + 1 + 2 * k, sp, start_general_at / 8 + 2 * k])
     }
-    w.m.i(add_i, "fdni", [1, 0, sp, start_words_at])
+    // Load BootServices from SystemTable (x1) into x20, then allocate 4097 pages via AllocatePages.
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 1]), .near, fail_unsupported)
+    w.m.read(20, 1, boot_services_at, 8, false)
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 20]), .near, fail_unsupported)
+    w.m.read(9, 20, allocate_pages_at, 8, false)
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, fail_unsupported)
+    w.m.set_number(0, 0)
+    w.m.set_number(1, efi_loader_data)
+    w.m.set_number(2, uefi_stack_pages)
+    w.m.i(add_i, "fdni", [1, 3, fp, start_stack_out_at])
+    w.m.i(blr, "n", [9])
+    let alloc_ok = w.m.n.new_label()
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 0]), .near, alloc_ok)
+    w.m.i(movz, "fdih", [1, 9, 0x8000, 3])
+    w.m.i(orr_r, "fdnm", [1, 0, 0, 9])
+    w.m.n.jump(Arm64Instructions.begin(b_uncond), .jump, done)
+    w.m.n.bind(alloc_ok)
+    w.m.read(21, fp, start_stack_out_at, 8, false)
+
+    // Mark the lowest page EFI_MEMORY_RP if EFI_MEMORY_ATTRIBUTE_PROTOCOL is present; keep its pointer in x22.
+    w.m.set_number(22, 0)
+    w.m.read(9, 20, locate_protocol_at, 8, false)
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, guard_done)
+    w.m.set_number(10, memory_attr_guid_low)
+    w.m.write(10, fp, start_guid_at, 8)
+    w.m.set_number(10, memory_attr_guid_high)
+    w.m.write(10, fp, start_guid_at + 8, 8)
+    w.m.write(zr, fp, start_attr_out_at, 8)
+    w.m.i(add_i, "fdni", [1, 0, fp, start_guid_at])
+    w.m.set_number(1, 0)
+    w.m.i(add_i, "fdni", [1, 2, fp, start_attr_out_at])
+    w.m.i(blr, "n", [9])
+    w.m.n.jump(Arm64Instructions.made(cbnz, "fd", [1, 0]), .near, guard_done)
+    w.m.read(22, fp, start_attr_out_at, 8, false)
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 22]), .near, guard_done)
+    w.m.read(9, 22, set_memory_attributes_at, 8, false)
+    let attr_failed = w.m.n.new_label()
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, attr_failed)
+    w.m.i(orr_r, "fdnm", [1, 0, zr, 22])
+    w.m.i(orr_r, "fdnm", [1, 1, zr, 21])
+    w.m.set_number(2, uefi_page_bytes)
+    w.m.set_number(3, efi_memory_rp)
+    w.m.i(blr, "n", [9])
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 0]), .near, guard_done)
+    w.m.n.bind(attr_failed)
+    w.m.set_number(22, 0)
+    w.m.n.bind(guard_done)
+
+    // Switch sp to the top of the 16 MiB stack, clear FPCR, and call `entry`.
+    w.m.i(msr, "di", [zr, fpcr])
+    w.m.i(add_i, "fdni", [1, 19, sp, 0])
+    w.m.set_number(9, uefi_stack_bytes)
+    w.m.i(add_r, "fdnm", [1, 9, 21, 9])
+    w.m.i(add_i, "fdni", [1, sp, 9, 0])
+    w.m.i(add_i, "fdni", [1, 0, fp, start_words_at])
     w.m.n.link(Arm64Instructions.begin(bl), .call, entry, 0)
     // A nonzero `u32` exit code is an error to the firmware, which has bit 63 set (UEFI 2.11 appendix D).
     w.m.i(ubfm, "dnrs", [0, 0, 0, 31])
     w.m.i(movz, "fdih", [1, 9, 0x8000, 3])
     w.m.i(subs_i, "fdni", [1, zr, 0, 0])
     w.m.i(csel, "fdnmc", [1, 9, zr, 9, 0])
-    w.m.i(orr_r, "fdnm", [1, 0, 0, 9])
+    w.m.i(orr_r, "fdnm", [1, 23, 0, 9])
+    w.m.i(add_i, "fdni", [1, sp, 19, 0])
+    w.m.read(9, fp, start_fpcr_at, 8, false)
+    w.m.i(msr, "di", [9, fpcr])
+
+    // Clear EFI_MEMORY_RP on the guard page before freeing the stack pages back to the firmware.
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 22]), .near, clear_done)
+    w.m.read(9, 22, clear_memory_attributes_at, 8, false)
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, clear_done)
+    w.m.i(orr_r, "fdnm", [1, 0, zr, 22])
+    w.m.i(orr_r, "fdnm", [1, 1, zr, 21])
+    w.m.set_number(2, uefi_page_bytes)
+    w.m.set_number(3, efi_memory_rp)
+    w.m.i(blr, "n", [9])
+    w.m.n.bind(clear_done)
+    w.m.read(9, 20, free_pages_at, 8, false)
+    w.m.n.jump(Arm64Instructions.made(cbz, "fd", [1, 9]), .near, free_done)
+    w.m.i(orr_r, "fdnm", [1, 0, zr, 21])
+    w.m.set_number(1, uefi_stack_pages)
+    w.m.i(blr, "n", [9])
+    w.m.n.bind(free_done)
+    w.m.i(orr_r, "fdnm", [1, 0, zr, 23])
+    w.m.n.jump(Arm64Instructions.begin(b_uncond), .jump, done)
+
+    w.m.n.bind(fail_unsupported)
+    w.m.set_number(0, efi_unsupported)
+    w.m.n.bind(done)
     for k in 0..4u32 {
       w.m.i(ldp_d, "dani", [first_kept_vector + 2 * k, first_kept_vector + 1 + 2 * k, sp, start_vectors_at / 8 + 2 * k])
     }
     for k in 0..5u32 {
       w.m.i(ldp_x, "dani", [first_kept + 2 * k, first_kept + 1 + 2 * k, sp, start_general_at / 8 + 2 * k])
     }
-    w.m.read(9, sp, start_fpcr_at, 8, false)
-    w.m.i(msr, "di", [9, fpcr])
     leave(&w, frame)
     ArmEncode.finish(&w, frame, &from, &out)
   })
@@ -272,6 +382,7 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
 positional fn arm_status_of(bytes: [u8], bl_at: u32, entry_result: u64) -> u64? {
   var x0: u64 = entry_result
   var x9: u64 = 0
+  var x23: u64 = 0
   var zf = false
   for k in 1..=5u32 {
     let pos = u64(bl_at) + 4 * u64(k)
@@ -291,12 +402,12 @@ positional fn arm_status_of(bytes: [u8], bl_at: u32, entry_result: u64) -> u64? 
       let cond = Arm64Instructions.field(r, word, 'c')
       if cond == 0 and zf { x9 = 0 }
     } else if r == orr_r {
-      x0 = x0 | x9
+      x23 = x0 | x9
     } else {
       return none
     }
   }
-  return x0
+  return x23
 }
 
 example {
@@ -305,6 +416,9 @@ example {
   let out = stack(Emitted.Code)
   make_start_returning(entry = 1, from = &arena.source, out = &out)
   out.fault == .none and out.references.count == 1
+  // Every emitted word decodes cleanly.
+  let count = length(out.bytes) / 4
+  count > 20 and all(for k in 0..count { Arm64Instructions.read(load(u32, out.bytes[4 * k..4 * k + 4]), true) != none })
   let ref_ = out.references.get(0) else { return false }
   let bl_at = ref_.at
   arm_status_of(out.bytes, bl_at, 0) == 0
