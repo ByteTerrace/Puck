@@ -234,6 +234,7 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
     own.is_intended = more & is_intended_bit != 0
     if x.entries.count != 0 {
       let before = x.entries.last() else Entry()
+      if before.path == name and before.stage == 0 { return damaged(&why, path) }
       if order(before.path, before.stage, name, own.stage) >= 0 { return damaged(&why, path) }
     }
     // Whatever is done with a file is done at its path, so none may lead out of the worktree or into `.git`. No Git
@@ -455,6 +456,20 @@ example {
   let why = stack(GitTroubles.Trouble)
   let text = stack(Lists.List(u8))
   x.room.push(&x.entries, Entry(path = "a", mode = .none))
+  x.make(&text, "index", &why)
+  x.entries.clear()
+  not x.parse(text.used(), "index", &why) and why.kind == .damaged
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let x = stack(Index)
+  x.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  let text = stack(Lists.List(u8))
+  x.room.push(&x.entries, Entry(path = "a", mode = .file))
+  x.room.push(&x.entries, Entry(path = "a", mode = .file, stage = 1))
   x.make(&text, "index", &why)
   x.entries.clear()
   not x.parse(text.used(), "index", &why) and why.kind == .damaged
