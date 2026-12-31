@@ -1,6 +1,6 @@
-/// A function runs a block and returns without growing a list, or grows it. What lies in the list behind the call is
-/// its new block or the one that it kept, and not one that growing moved it from. The other side is
-/// `cases/refused/E019-grown-through-a-block.puck`.
+// Missing: a function runs a block and returns without growing a list, or grows it. What lies in the list behind the
+// call is its new block or the one that it kept, and not one that growing moved it from; the check refuses the read
+// all the same. The other side is `cases/refused/E019-grown-through-a-block.puck`.
 module GrownThroughABlock
 import Arenas
 import Buffers
@@ -20,8 +20,8 @@ fn every_other(a: &Arenas.Arena) -> u32 {
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   var sum: u32 = 0
   for k in 0..40u32 {
-    let _ = add_if(list = &list, item = k, wanted = (item) { item % 2 == 0 }, from = &buffer.source)
-    sum = wrap(sum + (list.used()[0] else 0))
+    let _ = add_if(list = &list, item = k, wanted = (item) { item % 2 == 0 }, from = &buffer.source)  // says E019
+    sum = wrap(sum + (list.used()[0] else 0))  // says E019, E019
   }
   return wrap(sum * 100 + list.count)
 }
@@ -34,11 +34,11 @@ fn read_by_the_block(a: &Arenas.Arena) -> u32 {
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   var sum: u32 = 0
   for k in 0..40u32 {
-    let _ = add_if(
+    let _ = add_if(  // says E019
       list = &list,
       item = k,
       wanted = (item) {
-        sum = wrap(sum + (list.used()[0] else 0))
+        sum = wrap(sum + (list.used()[0] else 0))  // says E019, E019
         item % 2 == 0
       },
       from = &buffer.source,

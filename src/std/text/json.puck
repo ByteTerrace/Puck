@@ -3085,24 +3085,28 @@ export positional fn are_all_apart(count: u64 in 0..=Views.most, is_before: fn(a
   return is_walked(order, count, is_before)
 }
 
-// Merged, sorted in place, and in batches, with two alike at both ends of a batch and across two.
+// Merged, sorted in place, and in batches, with two alike at both ends of a batch and across two. Eight places stand
+// for the frame's, so that both ways of running the example come to its end: the ways part at the same counts of
+// places, whatever their number.
 example {
-  let keys = stack([u64; 8193])
-  for i in 0..8193 { keys[i] = 8193 - u64(i) }
-  for n in stack([0u32, 1, 2, 3, 2048, 2049, 4096, 4097, 8192, 8193]) {
+  let keys = stack([u64; 17])
+  for i in 0..17 { keys[i] = 17 - u64(i) }
+  for n in stack([0u32, 1, 2, 3, 4, 5, 8, 9, 16, 17]) {
+    is_walked(stack([u32; 8]), n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
     are_all_apart(n, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
   }
-  // The two greatest of the first batch of 4096.
-  keys[4098] = keys[4097]
-  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  keys[4098] = 8193 - 4098
+  // The two greatest of the first batch of 8.
+  keys[10] = keys[9]
+  not is_walked(stack([u32; 8]), 17, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  not are_all_apart(17, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  keys[10] = 17 - 10
   // One of the first batch and one of the second.
-  keys[4096] = keys[4097]
-  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
-  keys[4096] = 8193 - 4096
+  keys[8] = keys[9]
+  not is_walked(stack([u32; 8]), 17, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  keys[8] = 17 - 8
   // The last of the second batch and the one name of the third.
   keys[1] = keys[0]
-  not are_all_apart(8193, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+  not is_walked(stack([u32; 8]), 17, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
 }
 
 /// Does what [are_all_apart] does for what [w] writes, with the room of [w] for more than the frame sorts
