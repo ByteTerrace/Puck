@@ -20,7 +20,7 @@ struct Ended {
   step: u32 = 0
   left: u64 = 0
   count: u64 = 0
-  gives: [u128; 4]
+  gives: [u128; 12]
   plain: u64 = 0
 }
 
@@ -34,14 +34,17 @@ positional fn ran(
   to: &Ended,
 ) {
   let r = stack(Interpreter.Run)
+  to.stop = .unknown
+  r.same_everywhere = true
   r.module = m
   r.memory = memory
   r.base = base
   r.left = left
   r.only_plain = plain
   if not r.open(from = &from.source) { return }
-  let own = r.arguments(u32(min(length(given), 16)), &from.source) else { return }
-  for k in 0..length(own) { own[k] = given[k] else 0 }
+  let count: u32 = length(given) else { return }
+  let own = r.arguments(count, &from.source) else { return }
+  for k in 0..length(own) { own[k] = given[k] else { return } }
   to.stop = r.enter(0, &from.source)
   if to.stop == .none { to.stop = r.go(&from.source) }
   to.step = r.step
@@ -49,7 +52,8 @@ positional fn ran(
   to.plain = r.plain
   let gives = r.handed()
   to.count = length(gives)
-  for k in 0..4 { to.gives[k] = gives[k] else 0 }
+  if hands_over(to.stop) and length(gives) > length(to.gives) { to.stop = .unknown }
+  for k in 0..length(to.gives) { to.gives[k] = gives[k] else 0 }
 }
 
 // Reads [source] into [m]. The verifier has to take it too, but for one that begins with a remark: a divisor or a shift
@@ -76,7 +80,8 @@ positional fn both(source: [u8], given: [u128], left: u64, to: &Ended) -> bool {
   let plain = stack(Ended)
   ran(&m, &memory, given, left, false, &from, &to)
   ran(&m, &other, given, left, true, &from, &plain)
-  return to.stop == plain.stop
+  return to.stop != .unknown and to.stop != .full
+      and to.stop == plain.stop
       and to.step == plain.step
       and to.left == plain.left
       and (not hands_over(to.stop) or (to.count == plain.count and to.gives == plain.gives))
@@ -99,6 +104,9 @@ positional fn gives(source: [u8], given: [u128], number: u128) -> bool {
   let to = stack(Ended)
   return both(source, given, 1000, &to) and to.stop == .done and to.gives[0] == number and to.plain == 1
 }
+
+// A trial with the wrong number of arguments compares no results.
+example { not both(trades, [1], 100, &stack(Ended)) }
 
 // A claim, the index that rests on it and the load there are one entry. Its claim fails in the middle of a run, behind a
 // store that stays made, and the load behind it is not done.
