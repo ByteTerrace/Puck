@@ -41,12 +41,16 @@ export positional fn expand(from: [u8; 32], info: [u8], to: &[u8]) -> bool {
 }
 
 /// Whether [proof] is the HMAC of [message] that who has [key] makes, in a time that does not tell where they differ.
-/// The right one stays a secret, also if somebody sent a wrong one.
 export positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> bool {
-  let own = stack([secret u8; Hmac.mac_bytes])
-  Hmac.mac(key, message, &own)
-  return reveal(own == proof)
+  let own = stack([u8; Hmac.mac_bytes])
+  Hmac.mac_revealed(key, message, &own)
+  return is_same(own, proof)
 }
+
+// The compiler holds the compare of secrets to a time that depends on the lengths alone, as in `Secrets.same`, whose
+// module is raw.
+positional fn is_same(a: [secret u8], b: [secret u8]) -> bool { return reveal(a == b) }
+
 property(key: [u8; 32], message: [u8], at: u32 in 0..32, change: u8 in 1..) {
   let proof = stack([u8; 32])
   Hmac.mac_revealed(key, message, &proof)

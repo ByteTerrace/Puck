@@ -306,6 +306,9 @@ positional fn begin_epoch(g: &Group, joiner: [u8; 32], outside: [u8; 32], contex
 // What who has the keys of the epoch proves: all changes so far.
 positional fn changes_of(g: Group) -> [u8] { return if g.has_confirmed then g.confirmed else "" }
 
+// Writes that proof to [to]. The callers have large frames, in which the last check of secrets does not follow all.
+positional fn tag_of(g: Group, to: &[u8; 32]) { Hmac.mac_revealed(g.confirm, changes_of(g), &to) }
+
 positional fn end_transcript(g: &Group, tag: [u8; 32]) {
   let w = stack(MlsWires.Writer(to = stack([u8; 80])))
   if g.has_confirmed { w.put(g.confirmed) }
@@ -335,7 +338,7 @@ export fn begin(g: &Group, id: [u8], own: Hpke.Pair, name: [u8]) -> bool {
   let epoch = stack([u8; 32])
   let tag = stack([u8; 32])
   if not Surroundings.random(&epoch) or not begin_with(&g, epoch, w.written()) { return false }
-  Hmac.mac_revealed(g.confirm, changes_of(g), &tag)
+  tag_of(g, &tag)
   MlsEpochs.forget(&epoch)
   end_transcript(&g, tag)
   g.is_there = true
@@ -1065,7 +1068,7 @@ export fn change(g: &Group, next: &Group, wish: Wish, seconds: u64, message: &[u
   if not finish(g, &next, 2, content.written(), signature[0..min(more, 72)], secret, sum, &joiner, &outside) {
     return false
   }
-  Hmac.mac_revealed(next.confirm, changes_of(next), &tag)
+  tag_of(next, &tag)
   end_transcript(&next, tag)
   let proofs = stack(MlsWires.Writer(to = stack([u8; 128])))
   proofs.put_row(signature[0..min(more, 72)])
