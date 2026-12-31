@@ -1,0 +1,428 @@
+/// Runs the machine of `src/deck` against what others have published about the real one. No file of theirs is in the
+/// checkout, so each command takes them by path.
+raw module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
+import Console
+import Environment
+import Decks
+import FileSystem
+import Json
+import JsonSupplies
+import Lists
+import Program
+import Stands
+import StepVectors
+import SystemErrors
+import Texts
+import Time
+import WildCartridges
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 24) }
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) { return p.end(1) }
+  let first = words.get(0) else {
+    Console.write_error("decktrials steps <file>...\ndecktrials log <nestest.nes> <nestest.log>\n")
+    Console.write_error("decktrials verdicts <phase> <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
+    Console.write_error("The same as verdicts-plain and coin-plain, tick by tick\n")
+    Console.write_error("decktrials lockstep <seed> <pictures> <cartridge>...\n")
+    Console.write_error("decktrials speed <pictures> <cartridge>...\n")
+    Console.write_error("decktrials wild <first seed> <count> <pictures>\n")
+    return p.end(2)
+  }
+  var is_right = false
+  let rest = words.used()[1..] else []
+  if first.text == "steps" { is_right = steps(&p, rest) }
+  if first.text == "log" { is_right = log(&p, rest) }
+  if first.text == "verdicts" { is_right = verdicts(&p, rest, false) }
+  if first.text == "coin" { is_right = coin(&p, rest, false) }
+  if first.text == "verdicts-plain" { is_right = verdicts(&p, rest, true) }
+  if first.text == "coin-plain" { is_right = coin(&p, rest, true) }
+  if first.text == "speed" { is_right = speed(&p, rest) }
+  if first.text == "wild" { is_right = wild(rest) }
+  if first.text == "lockstep" { is_right = lockstep(&p, rest) }
+  return p.end(if is_right then 0 else 1)
+}
+
+positional fn steps(p: &Program.Program, files: [Environment.Argument]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let memory = stack(StepVectors.Memory)
+  var right: u64 = 0
+  var all: u64 = 0
+  for file in files {
+    let mark = p.arena.mark()
+    let text = FileSystem.read(file.text, 1 << 26, &p.room, &why) else {
+      Console.write_error("cannot read a file\n")
+      return false
+    }
+    let vectors = stack(Lists.List(StepVectors.Vector))
+    let r = stack(Json.Reader(text = text))
+    if not JsonSupplies.read_in(r = &r, to = &vectors, more = &p.room) {
+      Console.write_error(r.message(stack([u8; 300])))
+      return false
+    }
+    var told = false
+    for vector in vectors.used() {
+      wrap(all += 1)
+      let wrong = StepVectors.told(vector, &memory)
+      if wrong == "" {
+        wrap(right += 1)
+      } else if not told {
+        for part in stack([vector.name, ": ", wrong, "\n"]) { Console.write(part) }
+        told = true
+      }
+    }
+    p.arena.reset(mark)
+  }
+  Console.write_number(right)
+  Console.write(" of ")
+  Console.write_number(all)
+  Console.write(" vectors pass\n")
+  return right == all
+}
+
+positional fn read(p: &Program.Program, file: [u8]) -> [u8]? {
+  let why = stack(SystemErrors.Failure)
+  let text = FileSystem.read(file, 1 << 26, &p.room, &why) else {
+    for part in stack([file, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
+    return none
+  }
+  return text
+}
+
+positional fn hex(value: u64, digits: u32 in 1..=8) {
+  for i in 0..digits {
+    let one = (value >> (4 * (digits - 1 - i))) & 15
+    Console.write(("0123456789ABCDEF")[one..one + 1])
+  }
+}
+
+positional fn number_behind(line: [u8], label: [u8], is_hex: bool) -> u32 {
+  let at = Texts.find(text = line, part = label) else { return greatest(u32) }
+  var n: u32 = 0
+  let text = Texts.trimmed(line[at + length(label)..] else "")
+  for c in text {
+    let digit: u32 = if c >= '0' and c <= '9' then c - '0' else if is_hex and c >= 'A' and c <= 'F' then c - 'A' + 10 else 99
+    if digit == 99 { break }
+    n = wrap(n * (if is_hex then 16 else 10) + digit)
+  }
+  return n
+}
+
+// Runs nestest from its automation entry beside the published log: registers, dot and cycle in front of each
+// instruction.
+positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
+  let image = read(&p, files[0].text else "") else { return false }
+  let text = read(&p, files[1].text else "") else { return false }
+  let stand = stack(Stands.Stand)
+  if stand.begin(image, 0) != none { return false }
+  stand.step(84)
+  let deck = &stand.deck
+  deck.processor.pc = 0xC000
+  let lines = stack(Texts.Cursor(rest = text))
+  var count: u32 = 0
+  while length(lines.rest) != 0 bound 100000 {
+    let line = lines.read_line()
+    if length(line) < 40 { continue }
+    let cpu = &deck.processor
+    let dot = (deck.picture.dot + 1) % 341
+    let from: u64 = Texts.find(text = line, part = "PPU:") else 0
+    let seen = line[from..] else ""
+    let is_same = cpu.pc == number_behind(line, "", true) and cpu.a == number_behind(line, "A:", true)
+        and cpu.x == number_behind(line, "X:", true) and cpu.y == number_behind(line, "Y:", true)
+        and cpu.flags == number_behind(line, " P:", true) and cpu.s == number_behind(line, "SP:", true)
+        and deck.now / 12 == number_behind(line, "CYC:", false) and dot == number_behind(seen, ",", false)
+    if not is_same {
+      Console.write(line)
+      Console.write("\n")
+      for part in stack([u64(cpu.pc), u64(cpu.a), u64(cpu.x), u64(cpu.y), u64(cpu.flags), u64(cpu.s)]) {
+        hex(part, 4)
+        Console.write(" ")
+      }
+      Console.write_number(deck.picture.line)
+      Console.write(",")
+      Console.write_number(dot)
+      Console.write(" CYC:")
+      Console.write_number(deck.now / 12)
+      Console.write("\n")
+      return false
+    }
+    count = sat(count + 1)
+    stand.step(12)
+    while not cpu.is_at_opcode() bound 20 { stand.step(12) }
+  }
+  Console.write_number(count)
+  Console.write(" lines are the same\n")
+  return count != 0
+}
+
+// Runs cartridges that write what they found to $6000, or else on the screen.
+positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_plain: bool) -> bool {
+  let phase = Texts.parse_u64(text = words[0].text else "") else { return false }
+  var are_right = true
+  let stand = stack(Stands.Stand)
+  stand.is_plain = is_plain
+  let files = words[1..] else []
+  for file in files {
+    let image = read(&p, file.text) else { return false }
+    Console.write(Texts.last_part(file.text, '/'))
+    Console.write(": ")
+    if stand.begin(image, u32(phase & 3)) != none {
+      Console.write("refused\n")
+      are_right = false
+      continue
+    }
+    var status: u32 = 256
+    var resets_at: u32 = 0
+    for picture in 0..1800u32 {
+      stand.go(Stands.picture_ticks)
+      let has_signature = stand.peek(0x6001) == 0xDE and stand.peek(0x6002) == 0xB0 and stand.peek(0x6003) == 0x61
+      if not has_signature { continue }
+      status = stand.peek(0x6000)
+      if status < 0x80 { break }
+      if status == 0x81 {
+        if resets_at == 0 { resets_at = picture + 10 }
+        if resets_at == picture {
+          stand.deck.reset()
+          resets_at = 0
+        }
+      }
+    }
+    if status == 0 { Console.write("passed\n") continue }
+    if status == 256 { Console.write("no verdict: ") } else { are_right = false }
+    if status < 256 {
+      Console.write("failed ")
+      Console.write_number(status)
+      Console.write(": ")
+      for i in 0..400u16 {
+        let c = stand.peek(0x6004 + i)
+        if c == 0 { break }
+        write_letter(c)
+      }
+    } else {
+      // The font of most of them has its letters where ASCII has them.
+      var was_blank = true
+      for i in 0..960u32 {
+        let c = stand.deck.picture.memory[i]
+        let is_blank = c <= ' ' or c >= 0x7F
+        if is_blank and was_blank { continue }
+        write_letter(if is_blank then ' ' else c)
+        was_blank = is_blank
+      }
+    }
+    Console.write("\n")
+  }
+  return are_right
+}
+
+positional fn write_letter(c: u8) { Console.write(stack([if c >= ' ' and c < 0x7F then c else ' '])) }
+
+// Has AccuracyCoin run all its tests, and prints what each came to. The table of its tests in the file has the name of
+// each, $FF, where its verdict goes and where it begins.
+positional fn coin(p: &Program.Program, words: [Environment.Argument], is_plain: bool) -> bool {
+  let phase = Texts.parse_u64(text = words[0].text else "") else { return false }
+  let image = read(&p, words[1].text else "") else { return false }
+  let stand = stack(Stands.Stand)
+  stand.is_plain = is_plain
+  if stand.begin(image, u32(phase & 3)) != none { return false }
+  for _ in 0..120 { stand.go(Stands.picture_ticks) }
+  Decks.press(&stand.deck, 0, .start)
+  for _ in 0..4 { stand.go(Stands.picture_ticks) }
+  Decks.press(&stand.deck, 0, .none)
+  // At its end the cartridge puts a jump to its menu at $0700.
+  var pictures: u32 = 0
+  while (stand.peek(0x700) != 0x4C or stand.peek(0x701) != 0x08 or stand.peek(0x702) != 0x93) and pictures < 4500
+      bound 6000 {
+    stand.go(Stands.picture_ticks)
+    pictures += 1
+  }
+  var passed: u32 = 0
+  var all: u32 = 0
+  let seen = stack([bool; 256])
+  for at in 4..max(length(image), 4) - 4 {
+    if image[at] != 0xFF or image[at + 2] != 4 or image[at + 4] < 0x80 { continue }
+    var from = at
+    while from > 0 and image[from - 1] >= 0x20 and image[from - 1] < 0x7F bound 64 { from -= 1 }
+    if at - from < 3 or not any(for c in image[from..at] where Texts.is_letter(c = c)) { continue }
+    if seen[image[at + 1]] { continue }
+    seen[image[at + 1]] = true
+    let verdict = stand.peek(0x400 | u16(image[at + 1]))
+    all = sat(all + 1)
+    if verdict & 3 == 1 { passed = sat(passed + 1) continue }
+    Console.write(image[from..at])
+    Console.write(if verdict == 0xFF then ": skipped\n" else if verdict == 0 then ": not run\n" else ": failed ")
+    if verdict != 0xFF and verdict != 0 {
+      Console.write_number(verdict >> 2)
+      Console.write("\n")
+    }
+  }
+  Console.write_number(passed)
+  Console.write(" of ")
+  Console.write_number(all)
+  Console.write(" tests pass, after ")
+  Console.write_number(pictures)
+  Console.write(" pictures\n")
+  return passed == all
+}
+
+// A number that looks like chance, by the one before.
+positional fn after(seed: u64) -> u64 {
+  var n = wrap(seed + 0x9E3779B97F4A7C15)
+  n = wrap((n ^ (n >> 30)) * 0xBF58476D1CE4E5B9)
+  n = wrap((n ^ (n >> 27)) * 0x94D049BB133111EB)
+  return n ^ (n >> 31)
+}
+
+// Runs a cartridge on two machines, one in the plain way and one in the fast one, with the same buttons pressed by chance,
+// and compares them whole after pieces of any length. With the seed 0 only Start is pressed, once. Returns false and tells
+// where, if they are not the same.
+positional fn agree(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], first_seed: u64, pictures: u64) -> bool {
+  var seed = first_seed
+  let starts = seed == 0
+  let phase = u32(after(seed) & 3)
+  if plain.begin(image, phase) != none or fast.begin(image, phase) != none {
+    Console.write("refused\n")
+    return true
+  }
+  let end = min(pictures, 100000) * Stands.picture_ticks
+  let kept = stack(Stands.Moment)
+  while plain.deck.now < end bound 10000000 {
+    seed = after(seed)
+    // Mostly whole pictures, and now and then pieces down to a tick.
+    let ticks = u32((seed >> 8) % (match seed & 7 { 0 { 40 } 1 { 1400 } 2 { 40000 } else { 2 * Stands.picture_ticks } }))
+    let picture = plain.deck.now / Stands.picture_ticks
+    if starts or (seed >> 40) & 7 == 0 {
+      let chosen = Decks.Buttons(u8((seed >> 48) & 0xFF))
+      let buttons = if not starts then chosen else if picture >= 120 and picture < 126 then .start else .none
+      plain.deck.press(0, buttons)
+      fast.deck.press(0, buttons)
+    }
+    plain.keep(&kept)
+    plain.step(ticks)
+    fast.run(ticks)
+    if Stands.difference(&plain, &fast) == "" { continue }
+    // Looks for a piece as short as can be.
+    var good: u32 = 0
+    var bad = ticks
+    while bad > good + 1 bound 40 {
+      let half = good + (bad - good) / 2
+      plain.restore(&kept)
+      fast.restore(&kept)
+      plain.step(half)
+      fast.run(half)
+      if Stands.difference(&plain, &fast) == "" { good = half } else { bad = half }
+    }
+    plain.restore(&kept)
+    fast.restore(&kept)
+    fast.run(bad)
+    Console.write("Behind the tick ")
+    Console.write_number(kept.deck.now)
+    Console.write(", so many further and what stands there: ")
+    for _ in 0..bad {
+      if plain.deck.now % Decks.cycle_ticks == 0 and plain.deck.processor.step == 0 and plain.deck.now + 1700 > kept.deck.now + bad {
+        Console.write("\n  ")
+        Console.write_number(sat(plain.deck.now - kept.deck.now))
+        let pc = plain.deck.processor.pc
+        for number in stack([u32(pc), u32(plain.peek(pc)), u32(plain.peek(wrap(pc + 1))), u32(plain.peek(wrap(pc + 2))),
+            u32(plain.deck.processor.a), u32(plain.deck.processor.x), u32(plain.deck.processor.y), u32(plain.deck.processor.s),
+            u32(plain.deck.processor.flags), plain.deck.picture.line, plain.deck.picture.dot, u32(plain.deck.picture.v), u32(plain.deck.picture.t), plain.deck.picture.v_waits, u32(plain.deck.picture.mask)]) {
+          Console.write(" ")
+          Console.write_number(number)
+        }
+      }
+      plain.step(1)
+    }
+    Console.write("\n")
+    let wrong = Stands.difference(&plain, &fast)
+    for stand in 0..2 {
+      let one = if stand == 0 then &plain else &fast
+      let cpu = one.deck.processor
+      for number in stack([u32(cpu.a), u32(cpu.x), u32(cpu.y), u32(cpu.s), u32(cpu.flags), u32(cpu.pc), cpu.step, cpu.sequence, u32(cpu.address), (if cpu.irq then 1 else 0), (if cpu.nmi then 1 else 0), (if cpu.nmi_waits then 1 else 0), (if cpu.nmi_line then 1 else 0), (if cpu.answers_irq then 1 else 0), (if cpu.answers_nmi then 1 else 0), (if cpu.blocks_nmi then 1 else 0), u32(one.deck.bus), u32(one.deck.inner), one.deck.sound.cycle, (if one.deck.sound.irq then 1 else 0), (if one.deck.sound.hides then 1 else 0), (if one.deck.sound.is_long then 1 else 0), (if one.deck.sound.clears then 1 else 0), one.deck.sound.resets_in, (if one.deck.sound.samples.irq then 1 else 0), u32(one.deck.sound.samples.left), u32(one.deck.sound.samples.control), (if one.deck.board.irq then 1 else 0), (if one.deck.board_asks then 1 else 0), u32(one.deck.board.counter), 7777, u32(one.deck.picture.v), u32(one.deck.picture.t), one.deck.picture.v_waits, u32(one.deck.picture.control), u32(one.deck.picture.mask)]) { Console.write_number(number) Console.write(" ") }
+      Console.write("\n")
+    }
+    Console.write(wrong)
+    Console.write(" differs in picture ")
+    Console.write_number(picture)
+    Console.write(", line ")
+    Console.write_number(plain.deck.picture.line)
+    Console.write(", dot ")
+    Console.write_number(plain.deck.picture.dot)
+    Console.write(", at byte ")
+    Console.write_number(Stands.place(&plain, &fast))
+    Console.write("\n")
+    return false
+  }
+  return true
+}
+
+positional fn lockstep(p: &Program.Program, words: [Environment.Argument]) -> bool {
+  let seed = Texts.parse_u64(text = words[0].text else "") else { return false }
+  let pictures = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let plain = stack(Stands.Stand)
+  let fast = stack(Stands.Stand)
+  var are_right = true
+  let files = words[2..] else []
+  for file in files {
+    let image = read(&p, file.text) else { return false }
+    Console.write(Texts.last_part(file.text, '/'))
+    Console.write(": ")
+    if agree(&plain, &fast, image, seed, pictures) { Console.write("the same\n") } else { are_right = false }
+  }
+  return are_right
+}
+
+// The same with cartridges that [WildCartridges] makes.
+positional fn wild(words: [Environment.Argument]) -> bool {
+  let first = Texts.parse_u64(text = words[0].text else "") else { return false }
+  let count = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let pictures = Texts.parse_u64(text = words[2].text else "") else { return false }
+  let plain = stack(Stands.Stand)
+  let fast = stack(Stands.Stand)
+  let image = stack([u8; WildCartridges.most])
+  var right: u64 = 0
+  for i in 0..min(count, 1000000) {
+    let seed = wrap(first + i)
+    let size = WildCartridges.fill(&image, seed)
+    if agree(&plain, &fast, image[0..size], seed | 1, pictures) { right += 1 continue }
+    Console.write("  that was the seed ")
+    Console.write_number(seed)
+    Console.write("\n")
+  }
+  Console.write_number(right)
+  Console.write(" of ")
+  Console.write_number(count)
+  Console.write(" wild cartridges run the same\n")
+  return right == min(count, 1000000)
+}
+
+// Plays each cartridge for so many pictures without measuring, and then for as many again, and tells how many the fast
+// way does in a second.
+positional fn speed(p: &Program.Program, words: [Environment.Argument]) -> bool {
+  let asked = Texts.parse_u64(text = words[0].text else "") else { return false }
+  let pictures = u32(clamp(asked, 1, 100000))
+  let stand = stack(Stands.Stand)
+  let files = words[1..] else []
+  for file in files {
+    let image = read(&p, file.text) else { return false }
+    if stand.begin(image, 0) != none { return false }
+    var began = Time.timer()
+    for i in 0..2 * pictures {
+      if i == pictures { began = Time.timer() }
+      stand.deck.press(0, if i % 120 < 8 then .start else if i % 120 < 60 then .right | .a else .left | .b)
+      stand.run(Stands.picture_ticks)
+    }
+    let took = Time.timer().nanoseconds - began.nanoseconds else 1
+    var hash: u64 = 0xCBF29CE484222325
+    for color in stand.picture { hash = wrap((hash ^ (color & 0x3F)) * 0x100000001B3) }
+    Console.write_number(u64(pictures) * 1000000000 / max(took, 1))
+    Console.write(" pictures a second, ")
+    Console.write_number(hash)
+    Console.write(", ")
+    Console.write(Texts.last_part(file.text, '/'))
+    Console.write("\n")
+  }
+  return true
+}

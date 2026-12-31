@@ -1,0 +1,741 @@
+/// The processor of the machine, a 2A03: a 6502 without decimal numbers, all 256 opcodes, one bus access a cycle. This
+/// module says what each cycle does and leaves the bus to its caller, who asks with [access] which access comes, makes it,
+/// and hands the byte to [take], or to [hold] while the processor is stopped. [end_cycle] then samples the interrupts.
+///
+/// The accesses of each opcode come from the traces of [Visual 6502](http://www.visual6502.org) as
+/// [NESdev](https://www.nesdev.org/wiki/CPU) has them, and
+/// [SingleStepTests](https://github.com/SingleStepTests/65x02) checks 10,000 starts of each, cycle by cycle.
+module DeckProcessors
+
+/// The flags in [Processor.flags].
+export const carry: u8 = 0x01
+export const zero: u8 = 0x02
+export const masked: u8 = 0x04      /// No interrupt request is taken.
+export const decimal: u8 = 0x08     /// It is kept, and changes no sum.
+export const pushed: u8 = 0x10      /// Only in a copy on the stack: an instruction pushed it, and no interrupt.
+export const always: u8 = 0x20
+export const overflow: u8 = 0x40
+export const negative: u8 = 0x80
+
+/// What an opcode works out, apart from where its operand lies.
+export enum Operation: u8 {
+  brk = 0 ora = 1 jam = 2 slo = 3 nop = 4 asl = 5 php = 6 anc = 7 bpl = 8 clc = 9 jsr = 10 and_ = 11 rla = 12 bit = 13
+  rol = 14 plp = 15 bmi = 16 sec = 17 rti = 18 eor = 19 sre = 20 lsr = 21 pha = 22 alr = 23 jmp = 24 bvc = 25 cli = 26
+  rts = 27 adc = 28 rra = 29 ror = 30 pla = 31 arr = 32 bvs = 33 sei = 34 sta = 35 sax = 36 sty = 37 stx = 38 dey = 39
+  txa = 40 ane = 41 bcc = 42 sha = 43 tya = 44 txs = 45 tas = 46 shy = 47 shx = 48 ldy = 49 lda = 50 ldx = 51 lax = 52
+  tay = 53 tax = 54 lxa = 55 bcs = 56 clv = 57 tsx = 58 las = 59 cpy = 60 cmp = 61 dcp = 62 dec = 63 iny = 64 dex = 65
+  axs = 66 bne = 67 cld = 68 cpx = 69 sbc = 70 isc = 71 inc = 72 inx = 73 beq = 74 sed = 75
+}
+
+/// Where the operand of an opcode lies. Opcodes with accesses of their own are [Mode.special].
+export enum Mode: u8 {
+  special = 0 implied = 1 accumulator = 2 immediate = 3 zero_page = 4 zero_page_x = 5 zero_page_y = 6 absolute = 7
+  absolute_x = 8 absolute_y = 9 indirect_x = 10 indirect_y = 11 indirect = 12 relative = 13
+}
+
+/// The operation of each opcode, sixteen to a row.
+export const operations: [Operation; 256] = [
+  .brk, .ora, .jam, .slo, .nop, .ora, .asl, .slo, .php, .ora, .asl, .anc, .nop, .ora, .asl, .slo,
+  .bpl, .ora, .jam, .slo, .nop, .ora, .asl, .slo, .clc, .ora, .nop, .slo, .nop, .ora, .asl, .slo,
+  .jsr, .and_, .jam, .rla, .bit, .and_, .rol, .rla, .plp, .and_, .rol, .anc, .bit, .and_, .rol, .rla,
+  .bmi, .and_, .jam, .rla, .nop, .and_, .rol, .rla, .sec, .and_, .nop, .rla, .nop, .and_, .rol, .rla,
+  .rti, .eor, .jam, .sre, .nop, .eor, .lsr, .sre, .pha, .eor, .lsr, .alr, .jmp, .eor, .lsr, .sre,
+  .bvc, .eor, .jam, .sre, .nop, .eor, .lsr, .sre, .cli, .eor, .nop, .sre, .nop, .eor, .lsr, .sre,
+  .rts, .adc, .jam, .rra, .nop, .adc, .ror, .rra, .pla, .adc, .ror, .arr, .jmp, .adc, .ror, .rra,
+  .bvs, .adc, .jam, .rra, .nop, .adc, .ror, .rra, .sei, .adc, .nop, .rra, .nop, .adc, .ror, .rra,
+  .nop, .sta, .nop, .sax, .sty, .sta, .stx, .sax, .dey, .nop, .txa, .ane, .sty, .sta, .stx, .sax,
+  .bcc, .sta, .jam, .sha, .sty, .sta, .stx, .sax, .tya, .sta, .txs, .tas, .shy, .sta, .shx, .sha,
+  .ldy, .lda, .ldx, .lax, .ldy, .lda, .ldx, .lax, .tay, .lda, .tax, .lxa, .ldy, .lda, .ldx, .lax,
+  .bcs, .lda, .jam, .lax, .ldy, .lda, .ldx, .lax, .clv, .lda, .tsx, .las, .ldy, .lda, .ldx, .lax,
+  .cpy, .cmp, .nop, .dcp, .cpy, .cmp, .dec, .dcp, .iny, .cmp, .dex, .axs, .cpy, .cmp, .dec, .dcp,
+  .bne, .cmp, .jam, .dcp, .nop, .cmp, .dec, .dcp, .cld, .cmp, .nop, .dcp, .nop, .cmp, .dec, .dcp,
+  .cpx, .sbc, .nop, .isc, .cpx, .sbc, .inc, .isc, .inx, .sbc, .nop, .sbc, .cpx, .sbc, .inc, .isc,
+  .beq, .sbc, .jam, .isc, .nop, .sbc, .inc, .isc, .sed, .sbc, .nop, .isc, .nop, .sbc, .inc, .isc
+]
+
+/// Returns where the operand of [opcode] lies.
+export positional fn mode_of(opcode: u8) -> Mode {
+  let operation = operations[opcode]
+  let row = opcode >> 5
+  match opcode & 0x1F {
+    0x00 { return if opcode >= 0x80 then .immediate else .special }
+    0x02 { return if opcode >= 0x80 then .immediate else .special }
+    0x01, 0x03 { return .indirect_x }
+    0x04..=0x07 { return .zero_page }
+    0x08 { return if operation == .php or operation == .plp or operation == .pha or operation == .pla then .special else .implied }
+    0x09, 0x0B { return .immediate }
+    0x0A { return if opcode < 0x80 then .accumulator else .implied }
+    0x0C { return if row == 3 then .indirect else .absolute }
+    0x0D..=0x0F { return .absolute }
+    0x10 { return .relative }
+    0x11, 0x13 { return .indirect_y }
+    0x12 { return .special }
+    0x14, 0x15 { return .zero_page_x }
+    0x16, 0x17 { return if row == 4 or row == 5 then .zero_page_y else .zero_page_x }
+    0x18, 0x1A { return .implied }
+    0x19, 0x1B { return .absolute_y }
+    0x1C, 0x1D { return .absolute_x }
+    else { return if row == 4 or row == 5 then .absolute_y else .absolute_x }
+  }
+}
+
+/// Whether [operation] writes a register to its operand and reads nothing there.
+export positional fn stores(operation: Operation) -> bool {
+  return match operation { sta, stx, sty, sax, sha, shx, shy, tas { true } else { false } }
+}
+
+/// Whether [operation] reads its operand, changes it and writes it back.
+export positional fn modifies(operation: Operation) -> bool {
+  return match operation { asl, lsr, rol, ror, inc, dec, slo, sre, rla, rra, dcp, isc { true } else { false } }
+}
+
+// The stores whose byte, and whose page after a carry, are cut by the page of the operand.
+positional fn is_unstable(operation: Operation) -> bool {
+  return match operation { sha, shx, shy, tas { true } else { false } }
+}
+
+// What one cycle reads or writes, and what the processor does behind it.
+enum Beat: u8 {
+  opcode = 0           // Reads the next opcode, or begins an interrupt in its place.
+  immediate = 1
+  implied = 2
+  accumulator = 3
+  zero = 4             // The address is a byte of page 0.
+  low = 5
+  high = 6
+  high_x = 7           // The address of the operand, with an index, before its carry.
+  high_y = 8
+  index_x = 9          // Adds an index inside page 0, with a read of the address before.
+  index_y = 10
+  pointer_low = 11
+  pointer_high = 12
+  pointer_high_y = 13
+  fix_or_read = 14     // Reads with the page before the carry. Without a carry that is the operand.
+  fix = 15
+  fix_unstable = 16
+  read = 17
+  write = 18
+  write_unstable = 19
+  modify_read = 20
+  modify_hold = 21     // Writes the operand as it was.
+  modify_write = 22
+  jump = 23
+  pointer_jump = 24
+  branch = 25
+  branch_take = 26
+  branch_fix = 27
+  idle = 28            // Reads the byte behind the opcode and leaves it.
+  skip = 29            // Does the same and goes past it, as `BRK` does.
+  stack_idle = 30
+  push_high = 31
+  push_low = 32
+  push_flags = 33      // Pushes them as `BRK` and `PHP` do.
+  push_flags_masked = 34
+  push_accumulator = 35
+  pull_flags = 36
+  pull_accumulator = 37
+  pull_low = 38
+  pull_high = 39
+  return_past = 40
+  vector_low = 41
+  vector_high = 42
+  call = 43            // Reads the high byte of a subroutine and goes there.
+  reset_idle = 44
+  reset_last = 45
+  reset_low = 46
+  jam_high = 47
+  jam_low = 48
+  jam_stay = 49
+  stack_step = 50      // Reads the stack and moves up.
+  push_flags_last = 51
+  pull_flags_step = 52
+  pull_high_last = 53
+}
+
+// The opcodes are the first 256 sequences. Behind them stand an interrupt and a reset.
+const interrupt: u32 = 256
+const reset: u32 = 257
+const sequences: u32 = 258
+const beats: [Beat; 8 * sequences] = [for i in 0..8 * sequences { beat_of(i >> 3, i & 7) }]
+
+// What the cycle [step] of a sequence does.
+positional fn beat_of(sequence: u32 in 0..sequences, step: u32 in 0..8) -> Beat {
+  if sequence == interrupt {
+    return match step {
+      0 { .opcode }
+      1 { .idle }
+      2 { .push_high }
+      3 { .push_low }
+      4 { .push_flags_masked }
+      5 { .vector_low }
+      else { .vector_high }
+    }
+  }
+  if sequence == reset {
+    return match step { 0, 1 { .idle } 2, 3 { .reset_idle } 4 { .reset_last } 5 { .reset_low } else { .vector_high } }
+  }
+  if step == 0 { return .opcode }
+  let opcode = u8(sequence & 0xFF)
+  let operation = operations[opcode]
+  let fixes: Beat = if is_unstable(operation) then .fix_unstable
+      else if stores(operation) or modifies(operation) then .fix
+      else .fix_or_read
+  match mode_of(opcode) {
+    special { return special_beat_of(operation, step) }
+    implied { return .implied }
+    accumulator { return .accumulator }
+    immediate { return .immediate }
+    zero_page { return if step == 1 then .zero else operand_beat_of(operation, step - 2) }
+    zero_page_x { return if step == 1 then .zero else if step == 2 then .index_x else operand_beat_of(operation, step - 3) }
+    zero_page_y { return if step == 1 then .zero else if step == 2 then .index_y else operand_beat_of(operation, step - 3) }
+    absolute {
+      if step == 1 { return .low }
+      if step == 2 { return if operation == .jmp then .jump else .high }
+      return operand_beat_of(operation, step - 3)
+    }
+    absolute_x, absolute_y {
+      if step == 1 { return .low }
+      if step == 2 { return if mode_of(opcode) == .absolute_x then .high_x else .high_y }
+      return if step == 3 then fixes else operand_beat_of(operation, step - 4)
+    }
+    indirect_x {
+      return match step {
+        1 { .zero }
+        2 { .index_x }
+        3 { .pointer_low }
+        4 { .pointer_high }
+        else { operand_beat_of(operation, step - 5) }
+      }
+    }
+    indirect_y {
+      return match step {
+        1 { .zero }
+        2 { .pointer_low }
+        3 { .pointer_high_y }
+        4 { fixes }
+        else { operand_beat_of(operation, step - 5) }
+      }
+    }
+    indirect { return match step { 1 { .low } 2 { .high } 3 { .pointer_low } else { .pointer_jump } } }
+    relative { return match step { 1 { .branch } 2 { .branch_take } else { .branch_fix } } }
+  }
+}
+
+positional fn operand_beat_of(operation: Operation, step: u32) -> Beat {
+  if is_unstable(operation) { return .write_unstable }
+  if stores(operation) { return .write }
+  if not modifies(operation) { return .read }
+  return if step == 0 then .modify_read else if step == 1 then .modify_hold else .modify_write
+}
+
+positional fn special_beat_of(operation: Operation, step: u32) -> Beat {
+  return match operation {
+    brk {
+      match step {
+        1 { .skip }
+        2 { .push_high }
+        3 { .push_low }
+        4 { .push_flags }
+        5 { .vector_low }
+        else { .vector_high }
+      }
+    }
+    jsr {
+      match step { 1 { .low } 2 { .stack_idle } 3 { .push_high } 4 { .push_low } else { .call } }
+    }
+    rti {
+      match step { 1 { .idle } 2 { .stack_step } 3 { .pull_flags_step } 4 { .pull_low } else { .pull_high_last } }
+    }
+    rts {
+      match step { 1 { .idle } 2 { .stack_step } 3 { .pull_low } 4 { .pull_high } else { .return_past } }
+    }
+    php { if step == 1 then .idle else .push_flags_last }
+    pha { if step == 1 then .idle else .push_accumulator }
+    plp { if step == 1 then .idle else if step == 2 then .stack_step else .pull_flags }
+    pla { if step == 1 then .idle else if step == 2 then .stack_step else .pull_accumulator }
+    else { match step { 1 { .idle } 2 { .jam_high } 3, 4 { .jam_low } else { .jam_stay } } }
+  }
+}
+
+/// The registers of the processor, and how far it is in what it does. At power on it stands at the first cycle of a
+/// reset.
+export struct Processor {
+  a: u8 = 0
+  x: u8 = 0
+  y: u8 = 0
+  s: u8 = 0
+  flags: u8 = masked | always
+  pc: u16 = 0
+  sequence: u32 in 0..sequences = reset  // the opcode, or what stands behind those in [beats]
+  step: u32 in 0..8 = 0
+  address: u16 = 0                       // where the operand is, or the pointer to it
+  page: u8 = 0                           // the high byte of [address] before an index was added
+  low: u8 = 0                            // a byte that waits for the next one
+  feedback: u8 = feedback_most           // what `ANE` and `LXA` see of the bus beside the accumulator
+  was_held: bool = false                 // whether a stop kept the page from cutting an unstable store
+  blocks_nmi: bool = false               // whether this cycle keeps the processor from seeing an NMI
+  irq: bool = false                      // the lines, as the last cycle ended
+  nmi_line: bool = false
+  nmi_waits: bool = false                // an edge of the line that nothing has answered yet
+  nmi: bool = false                      // the same, as the last cycle ended
+  answers_irq: bool = false              // what the last instruction found at its poll
+  answers_nmi: bool = false
+}
+
+/// A 2A03G keeps these bits of the bus high where an opcode reads what nobody drives.
+export const feedback_most: u8 = 0xEE
+
+/// What the processor does with the bus in a cycle.
+export struct Access { address: u16 value: u8 = 0 writes: bool = false }
+
+positional fn beat(of: Processor) -> Beat { return beats[of.sequence * 8 + of.step] }
+positional fn operation(of: Processor) -> Operation { return operations[of.sequence & 0xFF] }
+
+/// Whether the processor stands before the first cycle of an instruction and nothing waits that would take its place.
+export fn is_at_opcode(of: Processor) -> bool {
+  return of.step == 0 and of.sequence != reset and not of.answers_irq and not of.answers_nmi
+}
+
+/// Whether an opcode has stopped the processor for good. Only a reset starts it again.
+export fn is_jammed(of: Processor) -> bool {
+  return of.sequence < 256 and of.step >= 2 and operation(of) == .jam
+}
+
+/// Begins a reset, which leaves the registers but for the stack.
+export fn reset_line(of: &Processor) {
+  of.sequence = reset
+  of.step = 0
+  of.answers_irq = false
+  of.answers_nmi = false
+  of.nmi_waits = false
+  of.nmi = false
+}
+
+/// Returns what the processor does with the bus in this cycle. It asks for the same as long as it is held.
+export fn access(of: Processor) -> Access {
+  return match beat(of) {
+    opcode, immediate, implied, accumulator, zero, low, high, high_x, high_y, jump, branch, branch_take, idle, skip,
+        call, return_past {
+      Access(address = of.pc)
+    }
+    index_x, index_y, pointer_low, read, modify_read { Access(address = of.address) }
+    pointer_high, pointer_high_y, pointer_jump {
+      Access(address = (of.address & 0xFF00) | (wrap(of.address + 1) & 0xFF))
+    }
+    fix_or_read, fix, fix_unstable, branch_fix { Access(address = (u16(of.page) << 8) | (of.address & 0xFF)) }
+    write { Access(address = of.address, value = stored(of), writes = true) }
+    write_unstable { unstable(of) }
+    modify_hold, modify_write { Access(address = of.address, value = of.low, writes = true) }
+    stack_idle, stack_step, pull_flags, pull_flags_step, pull_accumulator, pull_low, pull_high, pull_high_last,
+        reset_idle, reset_last {
+      Access(address = 0x100 | u16(of.s))
+    }
+    push_high { Access(address = 0x100 | u16(of.s), value = u8(of.pc >> 8), writes = true) }
+    push_low { Access(address = 0x100 | u16(of.s), value = u8(of.pc & 0xFF), writes = true) }
+    push_flags, push_flags_last { Access(address = 0x100 | u16(of.s), value = of.flags | pushed, writes = true) }
+    push_flags_masked { Access(address = 0x100 | u16(of.s), value = of.flags, writes = true) }
+    push_accumulator { Access(address = 0x100 | u16(of.s), value = of.a, writes = true) }
+    vector_low { Access(address = of.address) }
+    vector_high { Access(address = of.address) }
+    reset_low { Access(address = 0xFFFC) }
+    jam_high, jam_stay { Access(address = 0xFFFF) }
+    jam_low { Access(address = 0xFFFE) }
+  }
+}
+
+// What a store writes.
+positional fn stored(of: Processor) -> u8 {
+  return match operation(of) {
+    sta { of.a }
+    stx, shx { of.x }
+    sty, shy { of.y }
+    else { of.a & of.x }
+  }
+}
+
+// The unstable stores cut their byte by the page of the operand plus one. A carry of the index puts that cut byte in
+// the place of the page. A stop in the cycle before keeps the byte whole, and the page is cut all the same.
+positional fn unstable(of: Processor) -> Access {
+  let whole = stored(of)
+  let cut = whole & wrap(of.page + 1)
+  let crossed = of.page != u8(of.address >> 8)
+  return Access(
+    address = if crossed then (u16(cut) << 8) | (of.address & 0xFF) else of.address,
+    value = if of.was_held then whole else cut,
+    writes = true,
+  )
+}
+
+/// Goes on with the byte that the bus had in this cycle.
+export fn take(of: &Processor, value: u8) {
+  let now = beat(of)
+  of.blocks_nmi = blocks_nmi(now)
+  var step = of.step + 1
+  match now {
+    opcode {
+      of.was_held = false
+      of.feedback = feedback_most
+      if of.answers_irq or of.answers_nmi {
+        of.answers_irq = false
+        of.answers_nmi = false
+        of.sequence = interrupt
+      } else {
+        of.sequence = value
+        wrap(of.pc += 1)
+      }
+    }
+    immediate {
+      wrap(of.pc += 1)
+      poll(&of)
+      operate(&of, value)
+      step = 0
+    }
+    implied {
+      poll(&of)
+      transfer(&of)
+      step = 0
+    }
+    accumulator {
+      poll(&of)
+      of.a = modified(&of, of.a)
+      step = 0
+    }
+    zero {
+      wrap(of.pc += 1)
+      of.address = value
+    }
+    low {
+      wrap(of.pc += 1)
+      of.low = value
+    }
+    high {
+      wrap(of.pc += 1)
+      index(&of, value, 0)
+    }
+    high_x {
+      wrap(of.pc += 1)
+      index(&of, value, of.x)
+    }
+    high_y {
+      wrap(of.pc += 1)
+      index(&of, value, of.y)
+    }
+    index_x { of.address = (of.address + of.x) & 0xFF }
+    index_y { of.address = (of.address + of.y) & 0xFF }
+    pointer_low { of.low = value }
+    pointer_high { index(&of, value, 0) }
+    pointer_high_y { index(&of, value, of.y) }
+    fix_or_read {
+      if of.page == of.address >> 8 {
+        poll(&of)
+        operate(&of, value)
+        step = 0
+      }
+    }
+    fix, fix_unstable, idle, stack_idle, jam_high { }
+    read {
+      poll(&of)
+      operate(&of, value)
+      step = 0
+    }
+    write, write_unstable {
+      if operation(of) == .tas { of.s = of.a & of.x }
+      poll(&of)
+      step = 0
+    }
+    modify_read { of.low = value }
+    modify_hold { of.low = modified(&of, of.low) }
+    modify_write {
+      poll(&of)
+      step = 0
+    }
+    jump, pointer_jump {
+      of.pc = (u16(value) << 8) | of.low
+      poll(&of)
+      step = 0
+    }
+    branch {
+      // A branch polls here, and once more only where it leaves its page.
+      poll(&of)
+      wrap(of.pc += 1)
+      if branches(of) {
+        of.page = u8(of.pc >> 8)
+        of.address = wrap(of.pc + ((u16(value) ^ 0x80) - 0x80))
+      } else {
+        step = 0
+      }
+    }
+    branch_take {
+      if of.page == of.address >> 8 {
+        of.pc = of.address
+        step = 0
+      }
+    }
+    branch_fix {
+      of.pc = of.address
+      poll(&of)
+      step = 0
+    }
+    skip { wrap(of.pc += 1) }
+    push_high, push_low, reset_idle { wrap(of.s -= 1) }
+    push_flags, push_flags_masked {
+      wrap(of.s -= 1)
+      // An NMI that has come by now takes the vector, whatever pushed the flags.
+      of.address = if of.nmi then 0xFFFA else 0xFFFE
+      if of.nmi {
+        of.nmi_waits = false
+        of.nmi = false
+      }
+    }
+    push_flags_last, push_accumulator {
+      wrap(of.s -= 1)
+      poll(&of)
+      step = 0
+    }
+    stack_step { wrap(of.s += 1) }
+    pull_flags {
+      poll(&of)
+      of.flags = (value & ~pushed) | always
+      step = 0
+    }
+    pull_flags_step {
+      of.flags = (value & ~pushed) | always
+      wrap(of.s += 1)
+    }
+    pull_accumulator {
+      poll(&of)
+      of.a = seen(&of, value)
+      step = 0
+    }
+    pull_low {
+      of.low = value
+      wrap(of.s += 1)
+    }
+    pull_high { of.pc = (u16(value) << 8) | of.low }
+    pull_high_last {
+      of.pc = (u16(value) << 8) | of.low
+      poll(&of)
+      step = 0
+    }
+    return_past {
+      wrap(of.pc += 1)
+      poll(&of)
+      step = 0
+    }
+    vector_low, reset_low {
+      of.low = value
+      of.flags = of.flags | masked
+      of.address = of.address | 1
+    }
+    vector_high {
+      of.pc = (u16(value) << 8) | of.low
+      step = 0
+    }
+    call {
+      of.pc = (u16(value) << 8) | of.low
+      poll(&of)
+      step = 0
+    }
+    reset_last {
+      wrap(of.s -= 1)
+      of.address = 0xFFFC
+    }
+    jam_low { }
+    jam_stay { step = of.step }
+  }
+  of.step = step & 7
+  if step == 0 {
+    // Nothing of an instruction is left behind it.
+    of.sequence = 0
+    of.address = 0
+    of.page = 0
+    of.low = 0
+  }
+}
+
+/// Keeps the processor where it is, in a cycle in which a stop has it read once more. Some opcodes notice.
+export fn hold(of: &Processor, value: u8) {
+  let now = beat(of)
+  of.blocks_nmi = blocks_nmi(now)
+  if now == .immediate and (operation(of) == .ane or operation(of) == .lxa) {
+    of.feedback = of.feedback & value
+    of.a = of.a & value
+  }
+  if now == .fix_unstable { of.was_held = true }
+}
+
+/// Ends a cycle with the interrupt lines as they are then. What an instruction polls is what the cycle before saw.
+export fn end_cycle(of: &Processor, irq: bool, nmi: bool) {
+  of.irq = irq
+  if not nmi {
+    of.nmi_line = false
+  } else if not of.nmi_line and not of.blocks_nmi {
+    of.nmi_waits = true
+    of.nmi_line = true
+  }
+  of.nmi = of.nmi_waits
+}
+
+// While a vector is chosen and read no NMI is seen. One that comes then is seen behind it.
+positional fn blocks_nmi(now: Beat) -> bool {
+  return match now {
+    push_flags, push_flags_masked, vector_low, vector_high, reset_last, reset_low { true }
+    else { false }
+  }
+}
+
+positional fn poll(of: &Processor) {
+  if of.irq and of.flags & masked == 0 { of.answers_irq = true }
+  if of.nmi { of.answers_nmi = true }
+}
+
+positional fn index(of: &Processor, high: u8, by: u8) {
+  of.page = high
+  of.address = wrap(((u16(high) << 8) | of.low) + by)
+}
+
+// Sets the flags of [value], and returns it.
+positional fn seen(of: &Processor, value: u8) -> u8 {
+  of.flags = (of.flags & ~(negative | zero)) | (value & negative) | (if value == 0 then zero else 0)
+  return value
+}
+
+positional fn set_carry(of: &Processor, is_set: bool) {
+  of.flags = (of.flags & ~carry) | (if is_set then carry else 0)
+}
+
+positional fn branches(of: Processor) -> bool {
+  return match operation(of) {
+    bpl { of.flags & negative == 0 }
+    bmi { of.flags & negative != 0 }
+    bvc { of.flags & overflow == 0 }
+    bvs { of.flags & overflow != 0 }
+    bcc { of.flags & carry == 0 }
+    bcs { of.flags & carry != 0 }
+    bne { of.flags & zero == 0 }
+    else { of.flags & zero != 0 }
+  }
+}
+
+positional fn add(of: &Processor, value: u8) {
+  let total = u16(of.a) + value + (of.flags & carry)
+  let made = u8(total & 0xFF)
+  let turns = ~(of.a ^ value) & (of.a ^ made) & 0x80 != 0
+  of.flags = (of.flags & ~(carry | overflow)) | (if total > 0xFF then carry else 0) | (if turns then overflow else 0)
+  of.a = seen(&of, made)
+}
+
+positional fn compare(of: &Processor, register: u8, value: u8) {
+  set_carry(&of, register >= value)
+  let _ = seen(&of, wrap(register - value))
+}
+
+// Works with an operand that was read.
+positional fn operate(of: &Processor, value: u8) {
+  match operation(of) {
+    ora { of.a = seen(&of, of.a | value) }
+    and_ { of.a = seen(&of, of.a & value) }
+    eor { of.a = seen(&of, of.a ^ value) }
+    adc { add(&of, value) }
+    sbc { add(&of, ~value) }
+    cmp { compare(&of, of.a, value) }
+    cpx { compare(&of, of.x, value) }
+    cpy { compare(&of, of.y, value) }
+    lda { of.a = seen(&of, value) }
+    ldx { of.x = seen(&of, value) }
+    ldy { of.y = seen(&of, value) }
+    lax {
+      of.a = seen(&of, value)
+      of.x = value
+    }
+    las {
+      let all = seen(&of, value & of.s)
+      of.a = all
+      of.x = all
+      of.s = all
+    }
+    bit {
+      of.flags = (of.flags & ~(negative | overflow | zero)) | (value & (negative | overflow))
+      if of.a & value == 0 { of.flags = of.flags | zero }
+    }
+    anc {
+      of.a = seen(&of, of.a & value)
+      set_carry(&of, of.a & 0x80 != 0)
+    }
+    alr {
+      let both = of.a & value
+      set_carry(&of, both & 1 != 0)
+      of.a = seen(&of, both >> 1)
+    }
+    arr {
+      of.a = seen(&of, ((of.a & value) >> 1) | ((of.flags & carry) << 7))
+      set_carry(&of, of.a & 0x40 != 0)
+      of.flags = (of.flags & ~overflow) | ((of.a ^ (of.a << 1)) & overflow)
+    }
+    axs {
+      let both = of.a & of.x
+      set_carry(&of, both >= value)
+      of.x = seen(&of, wrap(both - value))
+    }
+    ane { of.a = seen(&of, (of.a | of.feedback) & of.x & value) }
+    lxa {
+      of.a = seen(&of, (of.a | of.feedback) & value)
+      of.x = of.a
+    }
+    else { }
+  }
+}
+
+// Changes an operand, and what the undocumented opcodes make of it with the accumulator.
+positional fn modified(of: &Processor, value: u8) -> u8 {
+  let into = of.flags & carry
+  let change = operation(of)
+  let made: u8 = match change {
+    asl, slo { value << 1 }
+    rol, rla { (value << 1) | into }
+    lsr, sre { value >> 1 }
+    ror, rra { (value >> 1) | (into << 7) }
+    inc, isc { wrap(value + 1) }
+    else { wrap(value - 1) }
+  }
+  match change {
+    asl, slo, rol, rla { set_carry(&of, value & 0x80 != 0) }
+    lsr, sre, ror, rra { set_carry(&of, value & 1 != 0) }
+    else { }
+  }
+  let _ = seen(&of, made)
+  match change {
+    slo { of.a = seen(&of, of.a | made) }
+    rla { of.a = seen(&of, of.a & made) }
+    sre { of.a = seen(&of, of.a ^ made) }
+    rra { add(&of, made) }
+    dcp { compare(&of, of.a, made) }
+    isc { add(&of, ~made) }
+    else { }
+  }
+  return made
+}
+
+// Works with the registers alone.
+positional fn transfer(of: &Processor) {
+  match operation(of) {
+    clc { of.flags = of.flags & ~carry }
+    sec { of.flags = of.flags | carry }
+    cli { of.flags = of.flags & ~masked }
+    sei { of.flags = of.flags | masked }
+    cld { of.flags = of.flags & ~decimal }
+    sed { of.flags = of.flags | decimal }
+    clv { of.flags = of.flags & ~overflow }
+    tax { of.x = seen(&of, of.a) }
+    tay { of.y = seen(&of, of.a) }
+    txa { of.a = seen(&of, of.x) }
+    tya { of.a = seen(&of, of.y) }
+    tsx { of.x = seen(&of, of.s) }
+    txs { of.s = of.x }
+    inx { of.x = seen(&of, wrap(of.x + 1)) }
+    iny { of.y = seen(&of, wrap(of.y + 1)) }
+    dex { of.x = seen(&of, wrap(of.x - 1)) }
+    dey { of.y = seen(&of, wrap(of.y - 1)) }
+    else { }
+  }
+}
