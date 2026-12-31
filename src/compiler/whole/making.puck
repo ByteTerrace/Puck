@@ -1057,11 +1057,28 @@ positional fn asks_world(h: &Making, k: u32, m: &Modules.Module) {
 
 // Writes the interface and the layout of the unit [k] as a world writes them, so that no module passes a check that a
 // world would refuse ([Worldmaking.face_of] tells where one cannot be written). Returns how many bytes the two are.
+//
+// All that this takes would lie with what stays of the module, and nobody reads it behind this. So the module gets
+// other memory for as long as it lasts. The types and names that it asks for go into the table of the process, and what
+// it tells is copied into the messages.
 positional fn writes_face(h: &Making, k: u32) -> u64 {
+  let p = &h.program
+  let read = &Sourcing.read_of(&p, k)[0] else { return 0 }
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &system(&h)[0], first = first_bytes) {
+    let _ = refuse(&h, no_memory)
+    return 0
+  }
+  work.count_as(u32(Purposes.Purpose.making))
   let face = stack(Lists.List(u8))
   let state = stack(Lists.List(u8))
-  let _ = Worldmaking.face_of(&h.program, k, &face, &state)
-  return u64(face.count) + u64(state.count)
+  let fits = read.writer.s.kept.run(from = &work.source, work = () {
+    let _ = Worldmaking.face_of(&p, k, &face, &state)
+  })
+  let bytes = u64(face.count) + u64(state.count)
+  work.close()
+  if not fits { let _ = refuse(&h, no_memory) }
+  return bytes
 }
 
 // Asks for the code of each stage of a shader in the asked modules, which nothing on a processor calls, so the linker
