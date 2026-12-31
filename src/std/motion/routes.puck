@@ -1,0 +1,385 @@
+/// A way along a line of points: a road, a patrol or a flight through rings. It says where on the line somebody is,
+/// where to head for, and how fast it may be taken, with its bends and its end. Whoever follows it can be pushed off,
+/// held up or slowed down, and goes on from there, for it looks where the body is and not where it should be by now.
+///
+/// What has wheels or a keel takes [drive], which does it all. Whoever can go any way takes [follow] and [speed], and
+/// goes by [Brakes.towards] to [Told.to] with that speed. The points may lie as near together as they like, but more
+/// than four of them in [Told.ahead] only cost time.
+module Routes
+import Brakes
+import Drives
+import Vectors
+
+export const most_points = 4096
+export const farthest = 4096
+
+/// Which line it is: so many points, and whether the last one leads back to the first.
+export struct Line { count: u32 in 1..=most_points loops: bool = false }
+
+/// A place on it: on the leg that begins at that point, and so far along it.
+export struct Place { leg: u32 in 0..most_points = 0 part: fixed64 in 0..=1 = 0 }
+
+/// What it says to somebody.
+export struct Told {
+  place: Place
+  here: fixed64x3 in -farthest..=farthest       /// The nearest place of the line,
+  aside: fixed64 in 0..=65536 = 0               /// which is so far from the body,
+  to: fixed64x3 in -farthest..=farthest         /// and the one to head for,
+  ahead: fixed64 in 0..=256 = 0                 /// which lies so far on along the line.
+}
+
+// Where a line turns right back, somebody goes to that point before it goes on. It is there within so many meters.
+const close: fixed64 = 0.05
+
+fn legs(line: Line) -> u32 in 0..=most_points {
+  return if line.loops and line.count > 1 then line.count else line.count - 1
+}
+
+fn next(line: Line, i: u32 in 0..most_points) -> u32 in 0..most_points {
+  return if i + 1 < line.count then min(i + 1, most_points - 1) else 0
+}
+
+// Which way it is from one place to another, and nowhere if it is no way at all.
+struct Way { goes: fixed64x3 in -2..=2 = (0, 0, 0) far: fixed64 in 0..=65536 = 0 }
+fn way(a: fixed64x3 in -farthest..=farthest, b: fixed64x3 in -farthest..=farthest) -> Way {
+  let off = b - a
+  let far = Vectors.magnitude(v = off)
+  if far < 0.001 { return Way() }
+  return Way(goes = clamp(off / max(far, 0.001), -2, 2), far = clamp(far, 0, 65536))
+}
+
+// Whether the line turns right back there.
+fn is_back(a: Way, b: Way) -> bool { return Vectors.dot(a = a.goes, b = b.goes) < -0.9 }
+
+// The place of one leg that is nearest to a body.
+struct Near { part: fixed64 in 0..=1 at: fixed64x3 in -farthest..=farthest far: fixed64 }
+fn near(at: fixed64x3 in -farthest..=farthest, a: fixed64x3 in -farthest..=farthest, way: Way) -> Near {
+  if way.far == 0 { return Near(part = 1, at = a, far = Vectors.distance(a = at, b = a)) }
+  let part = clamp(Vectors.dot(a = at - a, b = way.goes) / max(way.far, 0.001), 0, 1)
+  let on = clamp(a + way.goes * (part * way.far), -farthest, farthest)
+  return Near(part = part, at = on, far = Vectors.distance(a = at, b = on))
+}
+
+/// The place on the whole line that is nearest, for somebody who gets on it.
+export fn nearest(
+  line: Line,
+  at: fixed64x3 in -farthest..=farthest,
+  point: fn(i: u32 in 0..most_points) -> fixed64x3 in -farthest..=farthest,
+) -> Place {
+  var best = Place()
+  var least: fixed64 = 1000000
+  for i in 0..legs(line = line) {
+    let leg = min(i, most_points - 1)
+    let a = point(i = leg)
+    let n = near(at = at, a = a, way = way(a = a, b = point(i = next(line = line, i = leg))))
+    if n.far < least {
+      least = n.far
+      best = Place(leg = leg, part = n.part)
+    }
+  }
+  return best
+}
+
+// Somebody who walks along the line, and which way they went last.
+struct Walk {
+  leg: u32 in 0..most_points
+  at: fixed64x3 in -farthest..=farthest
+  last: Way
+  ends: bool = false
+}
+
+// So far on along the line, but not past its end or a place where it turns right back.
+fn on(
+  line: Line,
+  me: Walk,
+  by: fixed64 in 0..=65536,
+  point: fn(i: u32 in 0..most_points) -> fixed64x3 in -farthest..=farthest,
+) -> Walk {
+  var it = me
+  if it.ends { return it }
+  var left: fixed64 in 0..=65536 = by
+  for _ in 0..line.count + 1 {
+    let after = next(line = line, i = it.leg)
+    let b = point(i = after)
+    let w = way(a = it.at, b = b)
+    if w.far > 0 {
+      if is_back(a = it.last, b = w) {
+        it.ends = true
+        return it
+      }
+      it.last = w
+    }
+    if w.far > left {
+      it.at = clamp(it.at + w.goes * left, -farthest, farthest)
+      return it
+    }
+    left = clamp(left - w.far, 0, 65536)
+    it.at = b
+    if not line.loops and after + 1 >= line.count {
+      it.ends = true
+      return it
+    }
+    it.leg = after
+  }
+  return it
+}
+
+// The same the other way, and how far it came.
+struct Behind { walk: Walk far: fixed64 in 0..=65536 }
+fn behind(
+  line: Line,
+  me: Walk,
+  by: fixed64 in 0..=256,
+  point: fn(i: u32 in 0..most_points) -> fixed64x3 in -farthest..=farthest,
+) -> Behind {
+  var it = me
+  var gone: fixed64 in 0..=65536 = 0
+  for _ in 0..line.count + 1 {
+    let a = point(i = it.leg)
+    let w = way(a = it.at, b = a)
+    if gone + w.far >= by {
+      it.at = clamp(it.at + w.goes * (by - gone), -farthest, farthest)
+      gone = by
+      break
+    }
+    gone = clamp(gone + w.far, 0, 65536)
+    it.at = a
+    if it.leg == 0 and not line.loops { break }
+    it.leg = if it.leg > 0 then it.leg - 1 else min(line.count - 1, most_points - 1)
+  }
+  return Behind(walk = it, far = gone)
+}
+
+/// One tick of following it, for one who was at the place [was]. It heads for the place that is [ahead] meters on along
+/// the line: far ahead it cuts corners, and near by it swings to and fro at speed. A third to a half of a second of its
+/// way, and some meters more, is a good start. Where the line turns right back, as a patrol does, it heads for that
+/// point till it is there. It knows its place again after a push of up to [ahead] meters along the line. After a longer
+/// one, or on another line, ask [nearest].
+export fn follow(
+  line: Line,
+  was: Place,
+  at: fixed64x3 in -farthest..=farthest,
+  ahead: fixed64 in 0..=256,
+  point: fn(i: u32 in 0..most_points) -> fixed64x3 in -farthest..=farthest,
+) -> Told {
+  let all = legs(line = line)
+  if all == 0 {
+    let first = point(i = 0)
+    return Told(
+      place = Place(),
+      here = first,
+      aside = clamp(Vectors.distance(a = at, b = first), 0, 65536),
+      to = first,
+      ahead = ahead,
+    )
+  }
+  // It looks for itself only where it can have come to, so that it changes to no other part of the line that passes by.
+  var leg = min(was.leg, all - 1)
+  var b = point(i = next(line = line, i = leg))
+  let first = point(i = leg)
+  var last = way(a = first, b = b)
+  var place = near(at = at, a = first, way = last)
+  var found = leg
+  var gone: fixed64 = last.far * (1 - place.part)
+  let seen = max(ahead, 1)
+  for _ in 0..line.count {
+    let after = next(line = line, i = leg)
+    if gone > seen or (not line.loops and after + 1 >= line.count) { break }
+    leg = after
+    let a = b
+    b = point(i = next(line = line, i = leg))
+    let w = way(a = a, b = b)
+    if w.far > 0 {
+      if is_back(a = last, b = w) and Vectors.distance(a = place.at, b = a) > close { break }
+      last = w
+    }
+    gone += w.far
+    let n = near(at = at, a = a, way = w)
+    if n.far > place.far { continue }
+    place = n
+    found = leg
+  }
+  let to = on(line = line, me = Walk(leg = found, at = place.at), by = ahead, point = (i) { point(i = i) })
+  return Told(
+    place = Place(leg = found, part = place.part),
+    here = place.at,
+    aside = clamp(place.far, 0, 65536),
+    to = to.at,
+    ahead = ahead,
+  )
+}
+
+/// What decides how fast a line is taken.
+export struct Pace {
+  speed: fixed64 in 0..=Brakes.fastest = 8        /// Straight on it goes so fast.
+  brakes: fixed64 in 0.01..=10000 = 6             /// It slows down by so many m/s²,
+  grips: fixed64 in 0.01..=10000 = 8              /// and can turn aside by so many.
+  near: fixed64 in 0..=256 = 0.5                  /// At the end it is content to stand so far beside the last point.
+}
+
+// How fast the bend at [at] can be taken: on the circle through it and the places before and behind.
+fn bend(
+  from: fixed64x3 in -farthest..=farthest,
+  at: fixed64x3 in -farthest..=farthest,
+  to: fixed64x3 in -farthest..=farthest,
+  grips: fixed64 in 0.01..=10000,
+) -> fixed64 in 0..=Brakes.fastest {
+  let u = way(a = from, b = at)
+  let v = way(a = at, b = to)
+  let straight = clamp(Vectors.dot(a = u.goes, b = v.goes), -1, 1)
+  let aside = sqrt(1 - straight * straight)
+  if u.far == 0 or v.far == 0 or aside < 0.002 or is_back(a = u, b = v) { return Brakes.fastest }
+  return clamp(
+    sqrt(grips * clamp(Vectors.distance(a = from, b = to) / (2 * max(aside, 0.002)), 0, 65536)),
+    0,
+    Brakes.fastest,
+  )
+}
+
+/// How fast somebody at that place may go, who heads for [Told.to]. It is slow enough for each bend in time, and stands
+/// at the end and where the line turns right back. A bend counts as sharp as it is over [Told.ahead] meters before and
+/// behind it, however many points it has.
+export fn speed(
+  line: Line,
+  told: Told,
+  pace: Pace,
+  ticks_per_second: u32 in 1..=240,
+  point: fn(i: u32 in 0..most_points) -> fixed64x3 in -farthest..=farthest,
+) -> fixed64 in 0..=Brakes.fastest {
+  let beside = clamp(told.aside - pace.near, 0, 65536)
+  if legs(line = line) == 0 {
+    return min(
+      pace.speed,
+      Brakes.speed(far = beside, brakes = pace.brakes, to = 0, ticks_per_second = ticks_per_second),
+    )
+  }
+  let reach = max(told.ahead, 0.1)
+  let sees = pace.speed * pace.speed / (2 * pace.brakes) + reach
+  // Two walk with it along the line, one so far behind and one so far before. First they look where the body is, and then
+  // at each point, but for those that are very near to the last one.
+  let me = Walk(leg = told.place.leg, at = told.here)
+  let began = behind(line = line, me = me, by = reach, point = (i) { point(i = i) })
+  var from = began.walk
+  var lag = began.far
+  var to = on(line = line, me = me, by = reach, point = (i) { point(i = i) })
+  var best = min(pace.speed, bend(from = from.at, at = me.at, to = to.at, grips = pace.grips))
+  var leg = me.leg
+  var at = me.at
+  var last = Way()
+  var far: fixed64 in 0..=65536 = 0
+  var since: fixed64 in 0..=65536 = 0
+  for _ in 0..line.count + 1 {
+    let after = next(line = line, i = leg)
+    let b = point(i = after)
+    let w = way(a = at, b = b)
+    if w.far > 0 {
+      if is_back(a = last, b = w) {
+        return min(best, Brakes.speed(far = far, brakes = pace.brakes, to = 0, ticks_per_second = ticks_per_second))
+      }
+      last = w
+    }
+    far = clamp(far + w.far, 0, 65536)
+    if not line.loops and after + 1 >= line.count {
+      return min(
+        best,
+        Brakes.speed(
+          far = clamp(far + beside, 0, 65536),
+          brakes = pace.brakes,
+          to = 0,
+          ticks_per_second = ticks_per_second,
+        ),
+      )
+    }
+    if far > sees { break }
+    leg = after
+    at = b
+    since = clamp(since + w.far, 0, 65536)
+    if since < reach / 4 { continue }
+    let comes = clamp(lag + since - reach, 0, 65536)
+    lag = clamp(lag + since - comes, 0, 65536)
+    from = on(line = line, me = from, by = comes, point = (i) { point(i = i) })
+    to = on(line = line, me = to, by = since, point = (i) { point(i = i) })
+    since = 0
+    let fast = bend(from = from.at, at = at, to = to.at, grips = pace.grips)
+    if fast < best {
+      best = min(
+        best,
+        Brakes.speed(
+          far = clamp(far - reach, 0, 65536),
+          brakes = pace.brakes,
+          to = fast,
+          ticks_per_second = ticks_per_second,
+        ),
+      )
+    }
+  }
+  return best
+}
+
+/// What to ask of [Drives] in a tick, and where on the line that is.
+export struct Ride { told: Told wish: Drives.Wish }
+
+/// One tick of driving along a line: with a car, a boat, or a ship over the ground. Whoever drives keeps [Told.place]
+/// for the next tick, and may lower the speed that it asks for. A car that was pushed off the end comes round to it
+/// again. It takes at least four ticks a second to stay on a road.
+export fn drive(
+  line: Line,
+  was: Place,
+  d: Drives.Drive,
+  style: Drives.Style,
+  at: fixed64x3 in -farthest..=farthest,
+  ticks_per_second: u32 in 1..=240,
+  point: fn(i: u32 in 0..most_points) -> fixed64x3 in -farthest..=farthest,
+) -> Ride {
+  let ahead = clamp(style.circle / 2 + Vectors.magnitude(v = d.velocity) * 0.3, 0, 256)
+  let told = line.follow(was = was, at = at, ahead = ahead, point = (i) { point(i = i) })
+  let pace = Pace(
+    speed = style.speed,
+    brakes = clamp(style.brakes * 0.75, 0.01, 10000),
+    grips = clamp(style.grips * 0.75, 0.01, 10000),
+  )
+  let fast = line.speed(told = told, pace = pace, ticks_per_second = ticks_per_second, point = (i) { point(i = i) })
+  let from: fixed64x2 in -4096..=4096 = (at.x, at.y)
+  let to: fixed64x2 in -4096..=4096 = (told.to.x, told.to.y)
+  let misses = told.to == told.here and told.aside > pace.near and not d.reaches(style = style, from = from, to = to)
+  let wheel = if misses then 0 else d.wheel_to(style = style, from = from, to = to, backs = false)
+  // What can turn on the spot does so.
+  let goes = if style.spins > 0 and abs(wheel) > 0.9 then fast * 0.2 else fast
+  return Ride(told = told, wish = Drives.Wish(speed = goes, wheel = wheel, brakes = fast < 0.05))
+}
+
+const square: [fixed64x3; 4] = [(0, 0, 0), (20, 0, 0), (20, 20, 0), (0, 20, 0)]
+
+example {
+  let line = Line(count = 4, loops = true)
+  let there = nearest(line = line, at = (19, 9, 0), point = (i) { square[i & 3] })
+  there.leg == 1 and abs(there.part - 0.45) < 0.001
+  // It looks round the corner, and comes from the last leg to the first.
+  let t = follow(line = line, was = there, at = (19, 18, 0), ahead = 5, point = (i) { square[i & 3] })
+  Vectors.distance(a = t.here, b = (20, 18, 0)) < 0.001 and Vectors.distance(a = t.to, b = (17, 20, 0)) < 0.001
+  let last = follow(line = line, was = Place(leg = 3), at = (0, 1, 0), ahead = 4, point = (i) { square[i & 3] })
+  Vectors.distance(a = last.to, b = (3, 0, 0)) < 0.001
+  follow(line = line, was = Place(leg = 3), at = (4, 0, 0), ahead = 4, point = (i) { square[i & 3] }).place.leg == 0
+  // A line that ends has it stand there, and it slows down for a corner. Straight on it goes as fast as it likes.
+  let open = Line(count = 4)
+  let end = follow(line = open, was = Place(leg = 2), at = (0, 20, 0), ahead = 4, point = (i) { square[i & 3] })
+  Vectors.distance(a = end.to, b = (0, 20, 0)) < 0.001
+  open.speed(told = end, pace = Pace(), ticks_per_second = 60, point = (i) { square[i & 3] }) == 0
+  let begins = follow(line = open, was = Place(), at = (1, 0, 0), ahead = 4, point = (i) { square[i & 3] })
+  open.speed(told = begins, pace = Pace(), ticks_per_second = 60, point = (i) { square[i & 3] }) == 8
+  let corner = follow(line = open, was = Place(), at = (16, 0, 0), ahead = 4, point = (i) { square[i & 3] })
+  // The circle through three places 4 m apart at a right angle has a radius of 2.83 m, and the root of 8 m/s² times that is:
+  abs(open.speed(told = corner, pace = Pace(), ticks_per_second = 60, point = (i) { square[i & 3] }) - 4.757) < 0.01
+}
+
+const back_and_forth: [fixed64x3; 4] = [(0, 0, 0), (10, 0, 0), (10, 2, 0), (0, 2, 0)]
+
+example {
+  // Pushed across to where the line comes back it goes on from there, if it could have come so far by itself. Else it
+  // stays with its own part of the line.
+  let line = Line(count = 4)
+  let near_by = follow(line = line, was = Place(), at = (8, 1.9, 0), ahead = 5, point = (i) { back_and_forth[i & 3] })
+  near_by.place.leg == 2
+  let far_off = follow(line = line, was = Place(), at = (4, 1.9, 0), ahead = 5, point = (i) { back_and_forth[i & 3] })
+  far_off.place.leg == 0 and Vectors.distance(a = far_off.here, b = (4, 0, 0)) < 0.001
+}

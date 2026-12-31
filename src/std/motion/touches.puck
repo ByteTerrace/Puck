@@ -1,0 +1,449 @@
+/// What a body feels of the world around it. The world answers one question: the body stands at a place and goes so far
+/// that way, how much of it can it go, and what stops it there? Hands on a wall, a pull up onto a ledge and a slide
+/// down a wall ask nothing else, so they work in a world of boxes, of hills or of blocks alike.
+///
+/// Lengths are in meters. z goes up, x to the east and y to the south.
+module Touches
+import Angles
+import Rotations
+import Sweeps
+import Transforms
+import Vectors
+
+export const farthest = 4096
+/// The longest way that a body asks for at once.
+export const longest = 16
+/// What feels as a point is a ball of this radius, for [Sweeps.sweep] says the wrong side for one of no size at all
+/// that comes at a slant.
+export const thread: fixed64 in 0..=0.01 = 0.001
+
+// A thing further off than this is too far to be met in a tick, unless it is very large.
+const near = 60
+
+/// What stopped it.
+export struct Touch {
+  part: fixed64 in 0..=1 = 1                      /// So much of the way is free. At 1 nothing stopped it.
+  out: fixed64x3 in -1..=1 = (0, 0, 0)            /// The way from the solid to the body.
+  grips: bool = false                             /// Hands find a hold on it.
+  goes: fixed64x3 in -16..=16 = (0, 0, 0)         /// How far it went itself in this tick, there where it was met.
+  is_shelf: bool = false                          /// It stops only who comes down on it, so one can drop through it.
+}
+
+/// The touch that a sweep against one solid found. Where that is not sure, it goes no further than is known.
+export fn swept(result: Sweeps.SweepResult, grips: bool) -> Touch {
+  return match result {
+    clear { Touch() }
+    contact(hit) {
+      let n = hit.normal
+      Touch(
+        part = clamp(fixed64(hit.fraction), 0, 1),
+        out = clamp((fixed64(n.x), fixed64(n.y), fixed64(n.z)), -1, 1),
+        grips = grips,
+      )
+    }
+    inconclusive(share) { Touch(part = clamp(fixed64(share), 0, 1)) }
+  }
+}
+
+/// Something solid in a world: a shape in its place. If it moves it has to say so in [Thing.goes] and [Thing.turns],
+/// which carry who stands on it. If it can come from the side, the world also calls [Footings.make_way] in each tick,
+/// or it goes into the body.
+export struct Thing {
+  solid: Sweeps.Solid
+  place: Transforms.Transform
+  grips: bool = false                             /// Hands find a hold on it.
+  goes: fixed64x3 in -16..=16 = (0, 0, 0)         /// How far its middle went in this tick to come here,
+  turns: fixed64 in -0.25..=0.25 = 0              /// and by how much of a turn it turned round that, seen from above.
+  /// How high its top is, if it is a shelf: a body gets through it from below and from the sides, and it stops only
+  /// feet that come down on it. To drop through it, put the feet [below_shelf].
+  shelf: fixed64? = none
+}
+
+/// A body that stands: a post with round ends, whose feet are at its place.
+export struct Post {
+  wide: fixed64 in 0.02..=8 = 0.6
+  tall: fixed64 in 0.02..=16 = 1.75               /// No less than it is wide.
+}
+
+/// What a body feels of one thing, or a point if [thin]. A world asks it of each thing that is near, keeps the [nearer]
+/// touch, and has its answer.
+export fn met_by(
+  thing: Thing,
+  post: Post,
+  at: fixed64x3 in -farthest..=farthest,
+  by: fixed64x3 in -longest..=longest,
+  thin: bool,
+) -> Touch {
+  if let top = thing.shelf {
+    // One that goes up is over the feet by so much already.
+    if by.z >= 0 or at.z < top - max(thing.goes.z, 0) - skin { return Touch() }
+  }
+  let radius = if thin then thread else post.wide / 2
+  let core: fixed64x3 in 0..=16 = if thin then (0, 0, 0) else (0, 0, clamp(post.tall - post.wide, 0, 16))
+  let from = at + (0, 0, radius)
+  let off = from - thing.place.position
+  let result = if thing.place.rotation == (0, 0, 0, 1)
+      then (if any(abs(off) > near) then Sweeps.SweepResult.clear
+          else Sweeps.sweep(solid = thing.solid, at = clamp(off, -near, near), core = core, radius = radius, by = by))
+      else Sweeps.sweep_moving(
+        solid = thing.solid,
+        from = thing.place,
+        to = thing.place,
+        at = from,
+        core = core,
+        radius = radius,
+        by = by,
+        since = 0,
+      )
+  var t = swept(result = result, grips = thing.grips)
+  t.goes = thing.goes
+  if thing.turns != 0 {
+    if let point = met_at(result = result) {
+      let there = if thing.place.rotation == (0, 0, 0, 1) then point + thing.place.position else point
+      t.goes = clamp(there - thing.before().point_to_parent(v = thing.place.point_to_local(v = there)), -16, 16)
+    }
+  }
+  if thing.shelf != none {
+    if not t.is_floor() { return Touch() }
+    t.is_shelf = true
+  }
+  return t
+}
+
+/// How much of its way a small ball can go before it meets the thing, and 1 if it meets nothing. The lens of a camera
+/// asks this of each thing that it does not see through, many times in a tick, so what is not near the way costs
+/// little.
+export fn clear_by(
+  thing: Thing,
+  from: fixed64x3 in -65536..=65536,
+  by: fixed64x3 in -farthest..=farthest,
+  radius: fixed64 in 0..=4,
+) -> unit64 in 0..=1 {
+  // Seen from the middle of the thing: the middle of the way, and half of it.
+  let half = bounds(solid = thing.solid)
+  let is_turned = thing.place.rotation != (0, 0, 0, 1)
+  let round = if is_turned then fixed64x3(half.x + half.y + half.z) else half
+  let off = from - thing.place.position
+  if any(abs(off + by / 2) > abs(by) / 2 + round + fixed64x3(radius)) { return 1 }
+  // A long way goes in pieces, for a sweep takes none that is longer.
+  let long = max(abs(by.x), max(abs(by.y), abs(by.z)))
+  if long <= piece {
+    return clear_near(thing = thing, half = half, from = from, by = clamp(by, -piece, piece), radius = radius)
+  }
+  let count = min(u32(floor(long / piece)) + 1, most_pieces)
+  let one = clamp(by / count, -piece, piece)
+  for i in 0..count {
+    let at = clamp(from + one * i, -131072, 131072)
+    let part = clear_near(thing = thing, half = half, from = at, by = one, radius = radius)
+    if part < 1 { return unit64(clamp((fixed64(i) + fixed64(part)) / count, 0, 1)) }
+  }
+  return 1
+}
+
+// So long that it is no longer than [near] however it is turned.
+const piece = 34
+const most_pieces = 128
+
+// The same for a way of one piece.
+fn clear_near(
+  thing: Thing,
+  half: fixed64x3 in 0..=256,
+  from: fixed64x3 in -131072..=131072,
+  by: fixed64x3 in -piece..=piece,
+  radius: fixed64 in 0..=4,
+) -> unit64 in 0..=1 {
+  let is_turned = thing.place.rotation != (0, 0, 0, 1)
+  let off = from - thing.place.position
+  let at = if is_turned then thing.place.point_to_local(v = from) else off
+  let way: fixed64x3 in -near..=near = clamp(
+    if is_turned then thing.place.point_to_local(v = from + by) - at else by,
+    -near,
+    near,
+  )
+  // Far beyond any thing, so that the numbers below stay small.
+  if any(abs(at) > 512) { return 1 }
+  let a: fixed64x3 in -512..=512 = clamp(at, -512, 512)
+  // A line passes a box if there is a plane between them, along a side of the box or across the line and a side.
+  let h: fixed64x3 in 0..=256 = clamp(half + fixed64x3(radius), 0, 256)
+  let m = a + way / 2
+  let e = abs(way) / 2
+  if any(abs(m) > e + h) { return 1 }
+  if abs(m.y * way.z - m.z * way.y) > 2 * (h.y * e.z + h.z * e.y)
+      or abs(m.z * way.x - m.x * way.z) > 2 * (h.z * e.x + h.x * e.z)
+      or abs(m.x * way.y - m.y * way.x) > 2 * (h.x * e.y + h.y * e.x) {
+    return 1
+  }
+  if any(abs(a) > near) {
+    // From far away, only the slower sweep can tell.
+    return whole(thing = thing, from = clamp(from, -65536, 65536), by = by, radius = radius)
+  }
+  return Sweeps.clear_fraction(
+    of = Sweeps.sweep(solid = thing.solid, at = clamp(a, -near, near), core = (0, 0, 0), radius = radius, by = way),
+  )
+}
+
+property(
+  kind: u8 in 0..2,
+  half: fixed64x3 in 0.05..=4,
+  at: fixed64x3 in -20..=20,
+  turn: unit64 in -0.5..=0.5,
+  from: fixed64x3 in -8..=8,
+  by: fixed64x3 in -12..=12,
+  radius: fixed64 in 0.01..=0.5,
+) {
+  // The quick looks let the ball into nothing that a full sweep meets, and stop it no sooner, both to 3 mm.
+  let s = Angles.sincos_half(turns = turn)
+  let thing = Thing(
+    solid = if kind == 0 then .box(half) else .cylinder(Sweeps.Cylinder(radius = half.x, half = half.y)),
+    place = Transforms.Transform(position = at / 4, rotation = if radius < 0.2 then (0, 0, 0, 1) else (0, 0, s.x, s.y)),
+  )
+  let quick = fixed64(thing.clear_by(from = from, by = by, radius = radius))
+  let slim = fixed64(whole(thing = thing, from = from, by = by, radius = radius - 0.003))
+  let wide = fixed64(whole(thing = thing, from = from, by = by, radius = radius + 0.003))
+  // One that starts inside may go out again, and the two differ in what they call inside.
+  wide == 0 or (quick >= wide - 0.0001 and quick <= slim + 0.0001)
+  // It is no other in the last ninth of a way that begins far off, and so takes pieces.
+  let long = fixed64(thing.clear_by(from = from - by * 8, by = by * 9, radius = radius)) * 9 - 8
+  wide == 0 or long < 0 or (long >= wide - 0.001 and long <= slim + 0.001)
+}
+
+// The same as [clear_by] with the full sweep alone.
+fn whole(
+  thing: Thing,
+  from: fixed64x3 in -65536..=65536,
+  by: fixed64x3 in -near..=near,
+  radius: fixed64 in 0..=4,
+) -> unit64 in 0..=1 {
+  return Sweeps.clear_fraction(
+    of = Sweeps.sweep_moving(
+      solid = thing.solid,
+      from = thing.place,
+      to = thing.place,
+      at = from,
+      core = (0, 0, 0),
+      radius = radius,
+      by = by,
+      since = 0,
+    ),
+  )
+}
+
+// Half of the box around a solid in its own frame, or a little more.
+fn bounds(solid: Sweeps.Solid) -> fixed64x3 in 0..=256 {
+  return clamp(
+    match solid {
+      box(h) { h }
+      cylinder(c) { (c.radius, c.half, c.radius) }
+      capsule(c) { max(abs(c.start), abs(c.start + c.axis)) + fixed64x3(c.radius) }
+    },
+    0,
+    256,
+  )
+}
+
+/// What a body feels of a world of [count] things, each of which [thing] says. It is what [Footings.step] and all other
+/// parts ask for as `feel`.
+export fn felt(
+  count: u32 in 0..=4096,
+  post: Post,
+  at: fixed64x3 in -farthest..=farthest,
+  by: fixed64x3 in -longest..=longest,
+  thin: bool,
+  thing: fn(i: u32 in 0..4096) -> Thing,
+) -> Touch {
+  var first = Touch()
+  for i in 0..count { first = first.nearer(b = thing(i = i).met_by(post = post, at = at, by = by, thin = thin)) }
+  return first
+}
+
+/// How much of its way a lens can go in such a world. It is what [Framings.film] asks for as `room`.
+export fn clear(
+  count: u32 in 0..=4096,
+  from: fixed64x3 in -65536..=65536,
+  by: fixed64x3 in -farthest..=farthest,
+  radius: fixed64 in 0..=4,
+  thing: fn(i: u32 in 0..4096) -> Thing,
+) -> unit64 in 0..=1 {
+  var part: unit64 in 0..=1 = 1
+  for i in 0..count { part = min(part, thing(i = i).clear_by(from = from, by = by, radius = radius)) }
+  return part
+}
+
+/// Whether anything within [far] of a place could meet it, along each of the three directions. A world with many things
+/// asks this once a tick, from where the body is, and feels only those that are left. [far] has to hold the body's own
+/// height, a few of its ticks, and what it feels with its hands.
+export fn is_near(thing: Thing, at: fixed64x3 in -farthest..=farthest, far: fixed64 in 0..=64) -> bool {
+  // However it is turned, it lies within the ball around it.
+  let half = bounds(solid = thing.solid)
+  let round = if thing.place.rotation == (0, 0, 0, 1) then half else fixed64x3(Vectors.magnitude(v = half))
+  return all(abs(at - thing.place.position) <= round + fixed64x3(far))
+}
+
+// Feet no further than this under the top of a shelf still stand on it.
+const skin: fixed64 = 0.02
+
+/// Where feet are that drop through the shelf that they stand on. It is a little under its top, and from there the
+/// shelf holds nobody.
+export fn below_shelf(at: fixed64x3 in -farthest..=farthest) -> fixed64x3 in -farthest..=farthest {
+  return clamp(at - (0, 0, 2 * skin), -farthest, farthest)
+}
+
+example {
+  // A shelf 2 m up. From below it is not there, from above it is a floor, and beside a floor that floor counts.
+  let shelf = Thing(solid = .box((2, 2, 0.1)), place = Transforms.Transform(position = (0, 0, 1.9)), shelf = 2)
+  not shelf.met_by(post = Post(), at = (0, 0, 0), by = (0, 0, 3), thin = false).is_met()
+  not shelf.met_by(post = Post(), at = (0, 0, 1.5), by = (0, 0, -1), thin = false).is_met()
+  not shelf.met_by(post = Post(), at = (-3, 0, 1), by = (4, 0, 0), thin = false).is_met()
+  let t = shelf.met_by(post = Post(), at = (0, 0, 2.5), by = (0, 0, -1), thin = false)
+  t.is_floor() and t.is_shelf and abs(t.part - 0.5) < 0.001
+  shelf.met_by(post = Post(), at = (0, 0, 2), by = (0, 0, -1), thin = false).is_floor()
+  not shelf.met_by(post = Post(), at = below_shelf(at = (0, 0, 2)), by = (0, 0, -1), thin = false).is_met()
+  not t.nearer(b = Touch(part = t.part, out = (0, 0, 1))).is_shelf
+  // Feet on it go along it, and beside its rim a body falls past it.
+  not shelf.met_by(post = Post(), at = (0, 0, 1.99), by = (1, 0, 0), thin = false).is_met()
+  not shelf.met_by(post = Post(), at = (2.25, 0, 2.5), by = (0, 0, -1), thin = false).is_met()
+  // One that went up by 0.1 to where it is took the feet along.
+  var lift = shelf
+  lift.goes = (0, 0, 0.1)
+  lift.met_by(post = Post(), at = (0, 0, 1.9), by = (0, 0, -0.05), thin = false).is_floor()
+}
+
+/// How far a solid that goes from one place to another in this tick shoves a body that stays, by what a sweep of the
+/// body with no way of its own found ([Sweeps.sweep_moving]). A world adds this before the body moves.
+export fn shoved(result: Sweeps.SweepResult) -> fixed64x3 in -64..=64 {
+  return match result {
+    clear { (0, 0, 0) }
+    contact(hit) {
+      let n: fixed64x3 = (fixed64(hit.normal.x), fixed64(hit.normal.y), fixed64(hit.normal.z))
+      let goes = hit.surface_displacement
+      let by = goes.x * n.x + goes.y * n.y + goes.z * n.z
+      clamp(n * (max(by, 0) * (1 - fixed64(hit.fraction))), -64, 64)
+    }
+    inconclusive(_) { (0, 0, 0) }
+  }
+}
+
+// Where the thing was a tick ago.
+fn before(thing: Thing) -> Transforms.Transform {
+  var was = thing.place
+  was.position = was.position - thing.goes
+  if thing.turns != 0 {
+    let s = Angles.sincos_half(turns = unit64(-thing.turns))
+    was.rotation = Rotations.compose(a = (0, 0, s.x, s.y), b = was.rotation)
+  }
+  return was
+}
+
+fn met_at(result: Sweeps.SweepResult) -> fixed64x3? { return match result { contact(hit) { hit.point } else { none } } }
+
+/// The same for a [thing] that a world has, which came to where it is by what it [Thing.goes] and [Thing.turns].
+export fn shoved_by(thing: Thing, post: Post, at: fixed64x3 in -farthest..=farthest) -> fixed64x3 in -64..=64 {
+  if thing.goes == (0, 0, 0) and thing.turns == 0 { return (0, 0, 0) }
+  let radius: fixed64 in 0..=4 = post.wide / 2
+  let core: fixed64 in 0..=16 = clamp(post.tall - post.wide, 0, 16)
+  let from = at + (0, 0, radius)
+  let result = Sweeps.sweep_moving(
+    solid = thing.solid,
+    from = thing.before(),
+    to = thing.place,
+    at = from,
+    core = (0, 0, core),
+    radius = radius,
+    by = (0, 0, 0),
+    since = 0,
+  )
+  let by = shoved(result = result)
+  // One that was crushed may be deep in it, and gets out of it as soon as there is room.
+  return match result {
+    contact(hit) {
+      let n: fixed64x3 = (fixed64(hit.normal.x), fixed64(hit.normal.y), fixed64(hit.normal.z))
+      let on: fixed64x3 = (from.x, from.y, clamp(hit.point.z, from.z, from.z + core))
+      let deep = if hit.fraction == 0 then radius - Vectors.dot(a = on - hit.point, b = n) else 0
+      if deep > 0.001 then clamp(by + n * deep, -64, 64) else by
+    }
+    else { by }
+  }
+}
+
+example {
+  // A gate 4 m long turns by a hundredth in this tick. Whoever stands before its end is shoved by as much as that end goes,
+  // some 0.12 m, whoever stands on it goes along, and at its middle nobody goes anywhere.
+  let s = Angles.sincos_half(turns = 0.01)
+  let gate = Thing(
+    solid = .box((2, 0.1, 0.5)),
+    place = Transforms.Transform(position = (0, 0, 0.5), rotation = (0, 0, s.x, s.y)),
+    turns = 0.01,
+  )
+  let by = gate.shoved_by(post = Post(), at = (1.9, 0.4, 0))
+  by.y > 0.11 and by.y < 0.13
+  gate.shoved_by(post = Post(), at = (1.9, -0.4, 0)) == (0, 0, 0)
+  let rides = gate.met_by(post = Post(), at = (1.9, 0.119, 1.1), by = (0, 0, -0.2), thin = true)
+  rides.is_floor() and abs(rides.goes.y - 0.119) < 0.002
+  abs(gate.met_by(post = Post(), at = (0, 0, 1.1), by = (0, 0, -0.2), thin = true).goes.y) < 0.001
+}
+
+/// Whether something stopped it.
+export fn is_met(t: Touch) -> bool { return t.part < 1 }
+
+/// Of two touches the one that comes first. Of two at once it is the one that comes towards the body faster, as a lift
+/// that leaves the ground does, and then the one that nobody drops through.
+export fn nearer(a: Touch, b: Touch) -> Touch {
+  if b.part != a.part { return if b.part < a.part then b else a }
+  if a.part == 1 { return a }
+  let comes = Vectors.dot(a = b.goes, b = b.out) - Vectors.dot(a = a.goes, b = a.out)
+  return if comes > 0 or (comes == 0 and a.is_shelf and not b.is_shelf) then b else a
+}
+
+/// Whether feet stand on it, which are on no slope steeper than this.
+export fn is_floor(t: Touch) -> bool { return t.part < 1 and t.out.z >= 0.7 }
+
+/// How straight [way] goes into it, from -1 to 1. It is 0 where nothing was met.
+export fn into(t: Touch, way: fixed64x3 in -1..=1) -> fixed64 in -4..=4 {
+  return if t.part < 1 then clamp(-(t.out.x * way.x + t.out.y * way.y + t.out.z * way.z), -4, 4) else 0
+}
+
+example {
+  let wall = Touch(part = 0.5, out = (0, 1, 0), grips = true)
+  wall.is_met() and not wall.is_floor()
+  wall.into(way = (0, -1, 0)) == 1
+  wall.nearer(b = Touch()).part == 0.5
+}
+
+example {
+  // A crate a meter to the east, and one that is turned by an eighth and so comes nearer by its corner.
+  let crate = Thing(solid = .box((0.5, 0.5, 0.5)), place = Transforms.Transform(position = (1.5, 0, 0.5)))
+  let t = crate.met_by(post = Post(), at = (0, 0, 0), by = (1, 0, 0), thin = false)
+  abs(t.part - 0.7) < 0.001 and t.out == (-1, 0, 0)
+  abs(crate.met_by(post = Post(), at = (0, 0, 0.2), by = (2, 0, 0), thin = true).part - 0.5) < 0.001
+  // One that leaves the ground takes the body along that stood on both.
+  let ground = Touch(part = 0, out = (0, 0, 1))
+  let lift = Touch(part = 0, out = (0, 0, 1), goes = (0, 0, 0.03))
+  ground.nearer(b = lift).goes.z > 0 and lift.nearer(b = ground).goes.z > 0
+  // And one that came here by 0.4 from the east shoves who stood 0.3 m before it.
+  var comes = crate
+  comes.goes = (-0.4, 0, 0)
+  abs(comes.shoved_by(post = Post(), at = (0.8, 0, 0.1)).x + 0.1) < 0.001
+  crate.is_near(at = (-1, 0, 0), far = 2.1) and not crate.is_near(at = (-1, 0, 0), far = 1.9)
+  // A long wall that is turned by a quarter reaches as far to the south as it did to the east.
+  var wall = Thing(solid = .box((10, 0.1, 1)))
+  not wall.is_near(at = (0, 9, 0), far = 1)
+  wall.place.rotation = (0, 0, 0.70710678, 0.70710678)
+  wall.is_near(at = (0, 9, 0), far = 1)
+  // Of two walls at the same place the one that comes counts, from whatever side.
+  let stays = Touch(part = 0.5, out = (0, 1, 0))
+  let nears = Touch(part = 0.5, out = (0, 1, 0), goes = (0, 0.1, 0))
+  stays.nearer(b = nears).goes.y > 0 and nears.nearer(b = stays).goes.y > 0
+  var turned = crate
+  turned.place.rotation = (0, 0, 0.382683, 0.92388)
+  let c = turned.met_by(post = Post(), at = (0, 0, 0), by = (1, 0, 0), thin = false)
+  c.part < 0.55 and c.part > 0.45
+}
+
+example {
+  // A point that comes down at a slant feels the top of a crate as it is.
+  let crate = Thing(solid = .box((5, 5, 0.5)), place = Transforms.Transform(position = (0, 0, 0)))
+  for i in 0..8u32 {
+    let t = crate.met_by(post = Post(), at = (0, 0, 1), by = (0.25 * fixed64(i), 0, -1), thin = true)
+    abs(t.part - 0.5) < 0.0001 and t.out == (0, 0, 1)
+  }
+}

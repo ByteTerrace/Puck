@@ -168,6 +168,15 @@ Which of two neighbours to take:
   [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
   [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one. [Rivers](physics/rivers.puck) lets water run over
   a map of heights, forwards and back.
+- For somebody who moves, [Walkers](motion/walkers.puck) says where a body on foot wants to go, [Leaps](motion/leaps.puck)
+  how it jumps, and [Footings](motion/footings.puck) takes it there by what [Touches](motion/touches.puck) feels: along walls,
+  up stairs and with a lift. [Climbs](motion/climbs.puck), [Ledges](motion/ledges.puck) and [Swims](motion/swims.puck) are for
+  walls and water, [Breaths](motion/breaths.puck) for strength that runs out, and [Regrets](motion/regrets.puck) forgives a
+  late press. [Drives](motion/drives.puck) is for what goes along its nose, [Flights](motion/flights.puck) for the height of
+  what flies, [Routes](motion/routes.puck) for a road or a patrol, and [Brakes](motion/brakes.puck) for stopping in time.
+  [Framings](motion/framings.puck) keeps the camera of a game off the walls. For the picture of a body there are
+  [Strides](motion/strides.puck), [Limbs](motion/limbs.puck) and [Curves](motion/curves.puck), and all of them count with
+  [Turns](motion/turns.puck) and [Halvings](motion/halvings.puck).
 - [UndoLogs](collections/undologs.puck) for what a state has to remember so that its steps can be undone:
   `UndoLogs.UndoLog(16, 512, 32)` has 16 lanes of 512 words and places for 2048 steps. A step pushes up to 64 bits at a
   time, and the oldest steps go as their room is needed.

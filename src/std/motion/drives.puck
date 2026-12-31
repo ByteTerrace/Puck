@@ -1,0 +1,282 @@
+/// What goes along its nose, turns only as it goes, and slides where the ground does not hold it: a car, a cart, a
+/// train's head, a boat or a ship in the air. How sharply it can turn has two limits: the least circle that its wheels
+/// can go, and at speed what the ground or the air holds. Nobody has to say how the wheel weakens with speed.
+///
+/// The ground has two numbers, x to the east and y to the south. [Drive.turn] is in turns as in [Walkers].
+module Drives
+import Halvings
+import Turns
+import Vectors
+
+export const fastest = 256
+export const most_ticks = 240
+
+export struct Style {
+  speed: fixed64 in 0..=fastest = 8          /// The most it goes, in m/s,
+  back: fixed64 in 0..=fastest = 3           /// and backwards.
+  starts: fixed64 in 0..=10000 = 5           /// It gathers speed by so many m/s²,
+  rolls: fixed64 in 0..=10000 = 2            /// loses so much when nobody drives,
+  brakes: fixed64 in 0..=10000 = 8           /// and so much when somebody brakes.
+  circle: fixed64 in 0.1..=1000 = 4          /// The least circle that it can drive, from its middle, in m.
+  grips: fixed64 in 0.01..=10000 = 16        /// The ground holds it against so many m/s² to the side,
+  slides: fixed64 in 0..=1 = 0.3             /// and only by this part of that while [Wish.slides].
+  /// It can also turn on the spot by so many turns a second, as a tank or a hovering ship.
+  spins: fixed64 in 0..=4 = 0
+  hands: fixed64 in 0..=2 = 0.06             /// In so many seconds the wheel comes half the way to where it is wanted.
+}
+
+export struct Drive {
+  velocity: fixed64x2 in -fastest..=fastest = (0, 0)
+  turn: fixed64 = 0
+  wheel: fixed64 in -1..=1 = 0
+  rest: unit64 in 0..=0.0001 = 0             /// What a tick turned it by that [turn] is too coarse for.
+  wall: fixed64x2 in -1.1..=1.1 = (0, 0)     /// This way lies what it ran into in the last tick, as [met] saw it.
+}
+
+/// What it is asked for in a tick.
+export struct Wish {
+  speed: fixed64 in -fastest..=fastest = 0   /// How fast it should go, and backwards below 0. At 0 it rolls out.
+  wheel: fixed64 in -1..=1 = 0               /// From all the way left to all the way right.
+  brakes: bool = false                       /// It stops as soon as it can.
+  /// Its tail breaks out in a bend. It takes no speed by itself: ask for less with it.
+  slides: bool = false
+  holds: bool = true                         /// Whether its wheels are on the ground.
+}
+
+export struct Step { drive: Drive way: fixed64x2 }
+
+/// How fast it goes along its nose, and to its right. The second is 0 unless it slides.
+export fn speeds(d: Drive) -> fixed64x2 {
+  let on = Turns.facing(turn = d.turn)
+  return (d.velocity.x * on.x + d.velocity.y * on.y, d.velocity.y * on.x - d.velocity.x * on.y)
+}
+
+// How fast it turns, in turns a second, with the wheel there.
+fn rounds(style: Style, pace: fixed64 in 0.001..=1024, wheel: fixed64 in -1..=1) -> fixed64 {
+  let most = max(pace / style.circle / 6.2831853, style.spins)
+  let holds = clamp(style.grips / pace, 0, 65536) / 6.2831853
+  return clamp(wheel * most, -holds, holds)
+}
+
+/// One tick on.
+export fn step(d: Drive, style: Style, asked: Wish, ticks_per_second: u32 in 1..=most_ticks) -> Step {
+  var next = d
+  next.wall = (0, 0)
+  let hz = ticks_per_second
+  next.wheel = clamp(
+    Halvings.towards(
+      from = d.wheel,
+      to = asked.wheel,
+      left = Halvings.left(seconds = style.hands, ticks_per_second = hz),
+    ),
+    -1,
+    1,
+  )
+  if not asked.holds { return Step(drive = next, way = next.velocity / hz) }
+  let was = speeds(d = d)
+
+  // Along its nose: it goes on, brakes or rolls. The nose itself holds it to its way as long as it doesn't slide.
+  let wanted = clamp(asked.speed, -style.back, style.speed)
+  let slows = asked.brakes or was.x * wanted < 0 or (wanted != 0 and abs(was.x) > abs(wanted))
+  let to: fixed64 = if asked.brakes then 0 else wanted
+  let most = (if slows then style.brakes else if wanted == 0 then style.rolls else style.starts) / hz
+  let along = was.x + clamp(to - was.x, -most, most)
+
+  // Round: as its wheels go, and no more than the ground holds.
+  let pace = clamp(abs(along), 0.001, 1024)
+  let rate = rounds(style = style, pace = pace, wheel = next.wheel) * (if along < 0 and style.spins == 0 then -1 else 1)
+  // What it runs along turns the nose its own way.
+  let by_wall: fixed64 = if d.wall == (0, 0) then 0
+      else was.y * (if along < 0 then -1 else 1) * 4 / style.circle / 6.2831853
+  let turned = i64(raw(clamp(rate + by_wall, -16, 16))) * 65536 / i64(hz) + raw(d.rest) / 1073741824
+  next.turn = d.turn + from_raw(turned >> 16)
+  next.rest = clamp(unit_from_raw((turned & 65535) * 1073741824), 0, 0.0001)
+
+  // What goes to the side, the ground takes. It pushes across the nose as that is halfway through the tick, which turns
+  // the way round and takes no speed from it.
+  let half: fixed64 = from_raw(turned >> 17)
+  let mid = Turns.facing(turn = d.turn + half)
+  let nose = Turns.facing(turn = next.turn)
+  let before = Turns.facing(turn = d.turn)
+  let goes: fixed64x2 = (before.x * along - before.y * was.y, before.y * along + before.x * was.y)
+  let aside = goes.y * nose.x - goes.x * nose.y
+  let holds = style.grips * (if asked.slides then style.slides else 1) / hz
+  // The ground doesn't press it into a wall. Else it would lose all its speed there.
+  let presses = (d.wall.x * mid.y - d.wall.y * mid.x) * aside > 0
+  let push = if presses then 0 else clamp(aside, -holds, holds)
+  next.velocity = clamp(goes - (-mid.y * push, mid.x * push), -fastest, fastest)
+  return Step(drive = next, way = next.velocity / hz)
+}
+
+/// Where to turn the wheel to get to a place, on the circle that touches the nose and goes through it. A place behind
+/// is reached by the sharpest turn. Backwards it steers its tail there.
+export fn wheel_to(
+  d: Drive,
+  style: Style,
+  from: fixed64x2 in -4096..=4096,
+  to: fixed64x2 in -4096..=4096,
+  backs: bool,
+) -> fixed64 in -1..=1 {
+  let on = Turns.facing(turn = d.turn)
+  let off = to - from
+  let far = Vectors.magnitude(v = off)
+  if far < 0.01 { return 0 }
+  // What turns on the spot turns the same way as it backs. A car doesn't.
+  let right = (off.y * on.x - off.x * on.y) / far * (if backs and style.spins > 0 then -1 else 1)
+  let ahead = (off.x * on.x + off.y * on.y) / far * (if backs then -1 else 1)
+  if ahead < 0 { return if right < 0 then -1 else 1 }
+  // So sharp a bend at this speed, against the sharpest that it can.
+  let pace = clamp(Vectors.magnitude(v = d.velocity), 0.001, 1024)
+  let most = max(pace / style.circle, style.spins * 6.2831853)
+  return clamp(2 * right / far * pace / max(most, 0.00002), -1, 1)
+}
+
+/// Whether it can come to a place by [wheel_to] at this speed. A place beside it and near by lies inside of its circle,
+/// and it would go round it for ever. Straight on, or back, it gets away from it till it can. What turns on the spot
+/// always can, if it slows down for a sharp turn.
+export fn reaches(d: Drive, style: Style, from: fixed64x2 in -4096..=4096, to: fixed64x2 in -4096..=4096) -> bool {
+  if style.spins > 0 { return true }
+  let on = Turns.facing(turn = d.turn)
+  let off = to - from
+  let pace = clamp(Vectors.magnitude(v = d.velocity), 0, 1024)
+  let circle = max(style.circle, pace * pace / style.grips)
+  let far = Vectors.magnitude(v = off)
+  let right = off.y * on.x - off.x * on.y
+  // Before it turns it goes on a little further than it must, and in the turn it stays with it.
+  let turns = d.wheel * right > 0 and abs(d.wheel) > 0.5
+  return far * far >= 2 * circle * abs(right) * (if turns then 0.98 else 1.15)
+}
+
+/// What it has learnt from the world: it went [went] and wanted to go [wanted]. What it ran into takes the speed into
+/// it.
+export fn met(
+  d: Drive,
+  wanted: fixed64x2 in -16..=16,
+  went: fixed64x2 in -16..=16,
+  ticks_per_second: u32 in 1..=most_ticks,
+) -> Drive {
+  let short = Vectors.magnitude(v = wanted - went)
+  if short < 0.00003 { return d }
+  let n: fixed64x2 = (wanted - went) / short
+  var there = d
+  there.wall = clamp(n, -1.1, 1.1)
+  // So short a way gets lost in the gap that stays between a body and a wall, and takes no speed.
+  if short < 0.0006 { return there }
+  let into = min(d.velocity.x * n.x + d.velocity.y * n.y, short * ticks_per_second)
+  if into <= 0 { return d }
+  there.velocity = clamp(d.velocity - n * into, -fastest, fastest)
+  return there
+}
+
+const some_rates: [u32 in 1..=240] = [30, 60, 120, 240]
+
+example {
+  for hz in some_rates {
+    // At walking pace it goes round its least circle, and comes back to where it was.
+    var d = Drive()
+    var at: fixed64x2 = (0, 0)
+    var widest: fixed64 = 0
+    for _ in 0..hz * 2 {
+      d = d.step(style = Style(hands = 0), asked = Wish(speed = 3, wheel = 1), ticks_per_second = hz).drive
+    }
+    let began = d.turn
+    var ticks: u32 = 0
+    for _ in 0..hz * 12 {
+      if d.turn - began >= 1 { break }
+      let s = d.step(style = Style(hands = 0), asked = Wish(speed = 3, wheel = 1), ticks_per_second = hz)
+      d = s.drive
+      at = at + s.way
+      widest = max(widest, Vectors.magnitude(v = at))
+      ticks = ticks + 1
+    }
+    abs(widest - 8) < 0.05
+    Vectors.magnitude(v = at) < 0.11
+    // 8 pi m at 3 m/s.
+    abs(fixed64(ticks) / hz - 8.378) < 0.06
+    abs(Vectors.magnitude(v = d.velocity) - 3) < 0.01
+    // At 16 m/s the ground holds only a circle of 16 m, and it does not slide.
+    let fast = Style(speed = 16, starts = 8, hands = 0)
+    var r = Drive()
+    for _ in 0..hz * 4 { r = r.step(style = fast, asked = Wish(speed = 16, wheel = 1), ticks_per_second = hz).drive }
+    let turn = r.turn
+    for _ in 0..hz { r = r.step(style = fast, asked = Wish(speed = 16, wheel = 1), ticks_per_second = hz).drive }
+    abs((r.turn - turn) - 0.15915) < 0.003
+    abs(speeds(d = r).y) < 0.02 and abs(speeds(d = r).x - 16) < 0.05
+  }
+}
+
+example {
+  for hz in some_rates {
+    // With the hand brake its tail breaks out, and the ground takes that back when it lets go.
+    var d = Drive(velocity = (0, -12))
+    let style = Style(speed = 12)
+    for _ in 0..hz / 2 {
+      d = d.step(style = style, asked = Wish(speed = 12, wheel = 1, slides = true), ticks_per_second = hz).drive
+    }
+    abs(speeds(d = d).y) > 3
+    for _ in 0..hz { d = d.step(style = style, asked = Wish(speed = 12), ticks_per_second = hz).drive }
+    abs(speeds(d = d).y) < 0.01
+    // It stops within v * v / (2 * 8), rolls out with 2 m/s², and stands still where nobody turns it.
+    var b = Drive(velocity = (0, -8))
+    var gone: fixed64 = 0
+    for _ in 0..hz * 2 {
+      let s = b.step(style = style, asked = Wish(wheel = 1, brakes = true), ticks_per_second = hz)
+      b = s.drive
+      gone += Vectors.magnitude(v = s.way)
+    }
+    b.velocity == (0, 0) and abs(gone - 4) < 0.15
+    let turn = b.turn
+    b = b.step(style = style, asked = Wish(wheel = 1), ticks_per_second = hz).drive
+    b.turn == turn
+    // What hovers turns on the spot, half a turn in a second.
+    for _ in 0..hz * 2 {
+      b = b.step(style = Style(spins = 0.5, hands = 0), asked = Wish(wheel = -1), ticks_per_second = hz).drive
+    }
+    abs(b.turn - turn + 1) < 0.001 and b.velocity == (0, 0)
+  }
+}
+
+example {
+  let style = Style(hands = 0)
+  for hz in some_rates {
+    // It goes back no faster than 3 m/s, and turns the other way as it does.
+    var d = Drive()
+    for _ in 0..hz * 2 { d = d.step(style = style, asked = Wish(speed = -8), ticks_per_second = hz).drive }
+    abs(d.velocity.y - 3) < 0.001
+    for _ in 0..hz / 2 { d = d.step(style = style, asked = Wish(speed = -8, wheel = 1), ticks_per_second = hz).drive }
+    abs(d.turn + 0.0597) < 0.002
+    // Asked to go more slowly it brakes, and left alone it rolls.
+    var s = Drive(velocity = (0, -8))
+    for _ in 0..hz / 5 { s = s.step(style = style, asked = Wish(speed = 4), ticks_per_second = hz).drive }
+    abs(s.velocity.y + 6.4) < 0.01
+    var r = Drive(velocity = (0, -8))
+    for _ in 0..hz { r = r.step(style = style, asked = Wish(), ticks_per_second = hz).drive }
+    abs(r.velocity.y + 6) < 0.01
+    // In the air nothing changes it.
+    let flies = Drive(velocity = (3, -8)).step(
+      style = style,
+      asked = Wish(wheel = 1, brakes = true, holds = false),
+      ticks_per_second = hz,
+    ).drive
+    flies.velocity == (3, -8) and flies.turn == 0
+  }
+}
+
+example {
+  let d = Drive(velocity = (0, -4))
+  // To a place on its right and ahead it goes on a circle of 10 m, and to one behind it turns as sharply as it can.
+  abs(wheel_to(d = d, style = Style(), from = (0, 0), to = (10, -10), backs = false) - 0.4) < 0.001
+  wheel_to(d = d, style = Style(), from = (0, 0), to = (-1, 10), backs = false) == -1
+  abs(wheel_to(d = d, style = Style(), from = (0, 0), to = (10, 10), backs = true) - 0.4) < 0.001
+  // One that spins turns the wheel less for that, and the other way as it backs.
+  let least = wheel_to(d = d, style = Style(spins = 1), from = (0, 0), to = (10, -10), backs = false)
+  least > 0.05 and least < 0.1
+  wheel_to(d = d, style = Style(spins = 1), from = (0, 0), to = (10, 10), backs = true) < 0
+  // A wall takes the speed that goes into it, and no more than that.
+  let w = Drive(velocity = (3, 4)).met(wanted = (0.05, 0.0667), went = (0, 0.0667), ticks_per_second = 60)
+  Vectors.distance(a = w.velocity, b = (0, 4)) < 0.01
+  let little = Drive(velocity = (3, 4)).met(wanted = (0.05, 0.0667), went = (0.04, 0.0667), ticks_per_second = 60)
+  Vectors.distance(a = little.velocity, b = (2.4, 4)) < 0.01
+  // A shove from behind doesn't count.
+  Drive(velocity = (3, 4)).met(wanted = (0.05, 0), went = (0.09, 0), ticks_per_second = 60).velocity == (3, 4)
+}
