@@ -711,6 +711,46 @@ example {
 
 """
 
+const lower_of_either: [u8] = """
+raw module Lower
+import Arenas
+export positional fn ended(own: &Arenas.Arena, other: &Arenas.Arena) -> u32 {
+  other.reset(0)
+  return 1
+}
+
+"""
+
+const over_either: [u8] = """
+raw module Upper
+import Arenas
+import Lower
+import Shelf
+fn last(own: &Shelf.Rows, spare: &Arenas.Arena) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = Lower.ended(&own.arena, &spare)
+  return all[0] else had
+}
+
+"""
+
+const over_either_in_a_test: [u8] = """
+raw module Upper
+import Arenas
+import Shelf
+fn one() -> u32 { return 1 }
+example {
+  let own = stack(Shelf.Rows)
+  let spare = stack(Arenas.Arena)
+  own.arena.over(stack([u8; 256]))
+  own.room.open(&own.arena.source)
+  let all: &[u32] = own.room.zeros(2)
+  let had = Lower.ended(&own.arena, &spare)
+  one() == 1 and (all[0] else had) == 0
+}
+
+"""
+
 // Whether the command that wrote the trace [name] took it from the store that the checks find nothing in the functions
 // of the module [of].
 positional fn is_vetted(r: &Run, name: [u8], of: [u8]) -> bool {
@@ -764,6 +804,15 @@ positional fn try_vetted(r: &Run) {
   says(&r, "a module passes whose test alone names another one", words, true, "All checks passed")
   write(&r, "vetted/lower.puck", ending)
   says(&r, "  and it is told where that one ends the memory of the test", words, false, "error E019")
+  // Both bodies call the same function, so nothing of a key differs but which of the two arenas a summary names. The key
+  // of a function has that of all that it calls. The stamp of its module has it too, but not of what only a test names.
+  for source in stack([over_either, over_either_in_a_test]) {
+    write(&r, "vetted/upper.puck", source)
+    write(&r, "vetted/lower.puck", lower_of_either)
+    says(&r, "a module passes over one that ends the memory of another arena", words, true, "All checks passed")
+    write(&r, "vetted/lower.puck", edited(&r, lower_of_either, "other.reset(0)", "own.reset(0)"))
+    says(&r, "  and is told where it ends that of its own in place of it", words, false, "error E019")
+  }
 }
 
 // Its test asks for the code that writes a `Price` as JSON, which nobody knows before it is read.
