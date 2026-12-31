@@ -109,6 +109,14 @@ export positional fn write(
   if not b.begin(&room, "", &why) { return none }
   for one in x.entries.used() {
     if one.is_intended { continue }
+    // A blob can disappear after staging. A pack that came since may have it instead. A module lives elsewhere.
+    if one.mode != .module and not store.has(one.id) {
+      if not store.refresh(&why) { return none }
+      if not store.has(one.id) {
+        let _ = GitTroubles.refuse_id(&why, .absent, "cannot find the staged object", one.id)
+        return none
+      }
+    }
     // Up to the folder that this one lies in, and down again.
     while b.depth > 1 and not Texts.starts_with(text = one.path, front = b.folder()) bound most_levels {
       if not b.end(&store, &room, &why) { return none }

@@ -11,6 +11,7 @@ import GitIndexes
 import GitRefs
 import GitRevisions
 import GitRuns
+import GitStores
 import GitTrees
 import GitTroubles
 import GitWorktrees
@@ -58,8 +59,31 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
   rules(&t, &from)
   settling(&t, &from)
   thin(&t, &from)
+  missing(&t, &from)
   t.refs.close()
   t.r.close()
+}
+
+// The blob is lost after staging, before the index becomes a tree.
+positional fn missing(t: &GitRuns.Run, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.put("disk/only", "only staged")
+  t.goes("a staged file", t.stages("only", &from, &why), &why)
+  let id = t.entry_of("only", &from).id
+  let object = GitStores.path_of(t.r.store.own_folder(), id, t.r.naming, stack([u8; GitStores.most_path]))
+  t.holds("remove the staged object", FileSystem.remove(object, stack(SystemErrors.Failure)))
+  t.holds("the object is missing", not t.r.store.has(id))
+  let w = stack(GitWorktrees.Worktree)
+  t.goes("read the index", w.open(&t.r, &from, &why), &why)
+  let head = t.refs.resolve(&t.r, "HEAD", &why) else GitRefs.Ref()
+  let who = GitRuns.who
+  let made = GitCommits.commit(&w, &t.r, &t.refs, "lost", who, who, [], false, &why) != none
+  t.is_refused("a missing staged file prevents commit", made, .absent, &why)
+  let after = t.refs.resolve(&t.r, "HEAD", &why) else GitRefs.Ref()
+  t.holds("the branch still has all files", head.id == after.id and not t.is_there("disk/.git/index.lock"))
+  t.goes("put the blob back", t.r.store.write(.blob, "only staged", &why) == id, &why)
+  t.drop("disk/only")
+  t.goes("as before", t.stages("only", &from, &why) and is_clean(&t, &from), &why)
 }
 
 // Has the branch [name] stand at a commit with [files], which are in the order of an index, and leaves the disk alone.
