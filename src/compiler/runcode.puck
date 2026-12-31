@@ -142,6 +142,7 @@ export enum How: u8 {
   switch = 94
   /// Calls the function in the row [Code.c], with the words in the [Code.many] slots that [Function.pairs] has from the
   /// low half of [Code.number] on. The words that it gives, as many as the high half says, go to [Code.to] and behind.
+  /// For two frame words giving one, [Code.each] is 1 and [Code.a] and [Code.b] hold the input slots.
   call = 95
   leave = 96            /// Ends the call and gives the words in such slots.
   load_row = 97         /// Reads [Code.many] numbers of [Code.each] bytes that lie side by side, all or none,
@@ -153,6 +154,10 @@ export enum How: u8 {
   erase = 101           /// Clears the bytes at `x`, as many as `y`.
   count_marks = 102     /// A row of [Code.many] bytes, with [mark_entries] entries each.
   scatter = 103         /// Turns of [scatter_entries] entries reading index and word pairs.
+  product = 104         /// Unsigned 64 by 64 to two words, with [Code.many] entries including any proved claim.
+  upper = 105           /// The high half of a pair, extended by a word of zeros.
+  product_top = 106     /// A function giving the high half of the product of its two arguments.
+  branch_wide = 107     /// Like [branch_at_most], with a zero-extended left and a two-word right operand.
 }
 
 /// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
@@ -1794,6 +1799,14 @@ positional fn leads(m: &Maker, copy_at: u32, words: u32, max_slot: u32) -> bool 
       }
       if how == .call {
         let gives = code.number >> 32
+        if code.many == 2 and gives == 1 {
+          let args = pairs[first..][0..2] else { return false }
+          if args[0].from < words and args[1].from < words {
+            code.each = 1
+            code.a = args[0].from
+            code.b = args[1].from
+          }
+        }
         if gives != 0 and (code.to > words or gives > words - code.to) { return false }
       }
     }
@@ -1810,7 +1823,7 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
   if how == .move_const or how == .loop or how == .next_always { return code.to < words }
   if how == .erase { return code.a < words and code.b < words }
   // Only [groups] may issue these, after the slots of all their entries have been checked.
-  if how == .count_marks or how == .scatter { return false }
+  if how.within(.count_marks, .branch_wide) { return false }
   if how == .buffer { return code.to < words and (code.each == 0 or code.a < words) }
   if how == .load_row {
     let count = if code.each == 16 then 2 * u32(code.many) else u32(code.many)
@@ -1872,6 +1885,7 @@ positional fn checks_other(code: &Code, words: u32) -> bool {
 // were. The reference can enter there after a short budget or after the group declined a later lane.
 positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
   let code = m.codes.used()
+  if m.gives_product_top(copy_at) { return }
   var behind: u64 = 0
   for at in 0..length(code) {
     if at < behind { continue }
@@ -1879,6 +1893,13 @@ positional fn groups(m: &Maker, b: &Pir.Body, copy_at: u32) {
     if how == .load_1 {
       m.groups_marks(&b, at, copy_at)
       behind = at + u64(code[at].many) * mark_entries
+    } else if how == .other {
+      let sub = code[at].each
+      if sub == u8(Other.multiply_wide) or sub == u8(Other.shift_down_wide) {
+        m.halves(at, copy_at)
+      } else if sub == u8(Other.widen) {
+        m.groups_order(&b, at)
+      }
     } else if how == .multiply_fits {
       m.groups_scatter(&b, at, copy_at)
     }
@@ -2057,4 +2078,78 @@ positional fn routes(code: &[Code], at: u64) -> bool {
     one.number = u64(yes.cost) | (u64(no.cost) << 32)
   }
   return true
+}
+
+// The second word matters even for a shift. A count of 2^64 + 64 must still be refused.
+positional fn double_literal(m: &Maker, slot: u32, copy_at: u32) -> u128? {
+  if slot < copy_at { return none }
+  let pair = m.frame_pool.used()[slot - copy_at..][0..2] else { return none }
+  return u128(pair[0]) | (u128(pair[1]) << bits(u64))
+}
+
+const most_product: u128 = u128(greatest(u64)) * greatest(u64)
+
+// A leaf that multiplies the two incoming words and returns just the upper one. No buffer, other
+// access, observation or possible refusal. A call can run the leaf at its own site once it knows it.
+positional fn gives_product_top(m: &Maker, copy_at: u32) -> bool {
+  let a = m.codes.used()
+  if length(a) != 4 { return false }
+  let first = &a[0]
+  if first.how != .other
+      or first.each != u8(Other.multiply_wide)
+      or first.a != 0
+      or first.b != 1
+      or a[1].how != .other
+      or a[1].each != u8(Other.shift_down_wide)
+      or a[1].a != first.to
+      or m.double_literal(a[1].b, copy_at) != bits(u64)
+      or a[2].how != .holds_to
+      or a[2].a != a[1].to
+      or a[2].number < most_product >> bits(u64)
+      or a[3].how != .leave
+      or a[3].many != 1 {
+    return false
+  }
+  let pair = m.pairs.used()[a[3].number] else { return false }
+  if pair.from != a[1].to { return false }
+  first.how = .product_top
+  first.to = pair.from
+  return true
+}
+
+// A product of two unsigned words fits through (2^64 - 1)^2. A logical shift of a pair by a word
+// fits in a word. Only a claim covering that entire range can go with the operation.
+positional fn halves(m: &Maker, at: u64, copy_at: u32) {
+  let codes = m.codes.used()
+  let one = &codes[at] else { return }
+  let makes = one.each == u8(Other.multiply_wide)
+  if not makes and m.double_literal(one.b, copy_at) != bits(u64) { return }
+  one.how = if makes then .product else .upper
+  one.many = 1
+  let check = codes[at + 1] else { return }
+  if check.how != .other or check.each != u8(Other.holds_wide) or check.a != one.to { return }
+  if m.double_literal(check.b, copy_at) != 0 { return }
+  let span = m.double_literal(check.c, copy_at) else { return }
+  if span >= (if makes then most_product else u128(greatest(u64))) { one.many = 2 }
+}
+
+// Widening an unsigned word to compare it with a pair. With too little paid for the selected way
+// the original widen is still the next step and both its operands are untouched.
+positional fn groups_order(m: &Maker, b: &Pir.Body, at: u64) {
+  let a = m.codes.used()[at..][0..3] else { return }
+  let one = &a[0]
+  if a[1].how != .other
+      or a[1].each != u8(Other.at_most_wide)
+      or a[1].a != one.to
+      or a[2].how != .branch
+      or a[2].a != a[1].to {
+    return
+  }
+  let end = m.steps.used()[at + 2] else { return }
+  if not m.private_at(&b, at, end.own) or not m.private_at(&b, at + 1, end.own) { return }
+  one.how = .branch_wide
+  one.b = a[1].b
+  one.to = a[2].to
+  one.c = a[2].c
+  one.number = a[2].number
 }

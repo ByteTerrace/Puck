@@ -1325,7 +1325,45 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           left -= cost
           here = next
         }
-        call { break }
+        product {
+          let made = u128(frame[one.a & mask]) * frame[one.b & mask]
+          frame[one.to & mask] = wrap(u64(made))
+          frame[(u64(one.to) + 1) & mask] = wrap(u64(made >> bits(u64)))
+          wrap(here += one.many)
+        }
+        upper {
+          let high = frame[(u64(one.a) + 1) & mask]
+          frame[one.to & mask] = high
+          frame[(u64(one.to) + 1) & mask] = 0
+          wrap(here += one.many)
+        }
+        product_top {
+          frame[one.to & mask] = Integers.high_product(a = frame[one.a & mask], b = frame[one.b & mask])
+          wrap(here += 3)
+        }
+        branch_wide {
+          let yes = frame[(u64(one.b) + 1) & mask] != 0 or frame[one.a & mask] <= frame[one.b & mask]
+          let cost = if yes then wrap(u32(one.number)) else wrap(u32(one.number >> 32))
+          if cost > left { break }
+          left -= cost
+          here = if yes then one.to else one.c
+        }
+        call {
+          if one.each == 0 { break }
+          let callee = &r.sizes[one.c] else { break }
+          let first = &callee.made.code[0] else { break }
+          if first.how != .product_top or not callee.made.is_made or callee.made.takes != 2 { break }
+          // Use the usual frame path if this call might need to grow either list.
+          if u64(r.end) + callee.made.cap > length(r.words.memory) or r.frames.count >= length(r.frames.memory) {
+            break
+          }
+          let next: u32 = wrap(here + 1)
+          let cost = u64(first.rest) + code[u64(next) & code_mask].rest
+          if cost > left { break }
+          left -= cost
+          frame[one.to & mask] = Integers.high_product(a = frame[one.a & mask], b = frame[one.b & mask])
+          here = next
+        }
         leave { break }
         erase {
           let at = frame[one.a & mask]

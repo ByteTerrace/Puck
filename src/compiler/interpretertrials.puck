@@ -989,3 +989,93 @@ example {
   gives(nested, [2, 1, 1], 1)
   for left in 0..10 { both(nested, [1, 2, 1], left, &to) }
 }
+
+// Compare a word with a pair, including a pair with a nonzero high half and a small low half.
+const ordered_pair: [u8] = """
+module m
+fn @main(%x: u64, %y: u128) -> (u64) effect pure {
+  %a = convert u128, %x
+  %yes = le %a, %y
+  %z = if %yes -> (u64) {
+    %one = const u64 1
+    yield %one
+  } else {
+    %two = const u64 2
+    yield %two
+  }
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(ordered_pair, [17, 1 << 64], 100, &to) and to.how == .branch_wide and to.gives[0] == 1
+  gives(ordered_pair, [17, 17], 1)
+  gives(ordered_pair, [17, 16], 2)
+  for left in 0..7 { both(ordered_pair, [17, 16], left, &to) }
+}
+
+// The first call prepares the callee. The second can give its word in the caller's frame.
+const two_products: [u8] = """
+module m
+fn @main(%x: u64, %y: u64) -> (u64, u64) effect pure {
+  %a = call @top(%x, %y) -> (u64)
+  %b = call @top(%a, %x) -> (u64)
+  return %a, %b
+}
+fn @top(%x: u64, %y: u64) -> (u64) effect pure {
+  %k = const u128 64
+  %m = mul.wide %x, %y
+  %h = shr %m, %k
+  %u = wrap u64, %h
+  %fit = prove %u, 0, 18446744073709551614
+  return %fit
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let big = greatest(u64)
+  both(two_products, [big, big], 100, &to) and to.stop == .done and to.gives[0] == big - 1 and to.gives[1] == big - 2
+  for left in 7..16 { both(two_products, [big, big], left, &to) }
+}
+
+const halves: [u8] = """
+module m
+fn @main(%a: u64, %b: u64) -> (u128, u128) effect pure {
+  %k = const u128 64
+  %x = mul.wide %a, %b
+  %all = prove %x, 0, 340282366920938463426481119284349108225
+  %y = shr %all, %k
+  %high = prove %y, 0, 18446744073709551615
+  return %all, %high
+}
+"""
+
+example {
+  let to = stack(Ended)
+  let big = greatest(u64)
+  both(halves, [big, big], 100, &to) and to.how == .product and to.many == 2 and to.gives[0] == u128(big) * big
+  to.look = 2
+  both(halves, [big, big], 100, &to) and to.how == .upper and to.many == 2 and to.gives[1] == big - 1
+}
+
+// Neither claim covers the range of its operand. A larger value must still stop at the claim.
+const tight_halves: [u8] = """
+module m
+fn @main(%a: u64, %b: u64) -> (u128) effect pure {
+  %k = const u128 64
+  %x = mul.wide %a, %b
+  %all = prove %x, 0, 340282366920938463426481119284349108224
+  %y = shr %all, %k
+  %high = prove %y, 0, 18446744073709551612
+  return %high
+}
+"""
+
+example {
+  let big = greatest(u64)
+  refuses(tight_halves, [big, big], 2)
+  refuses(tight_halves, [big, big - 1], 4)
+  gives(tight_halves, [big, big - 2], big - 3)
+}
