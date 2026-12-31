@@ -1,6 +1,6 @@
 /// A file `.gitattributes` that is a link says nothing, as with Git: no rules are read through one on the disk, from
 /// one in the index or from one in a commit that is to come. Git takes a repository with such a link, so the client
-/// does too.
+/// does too. Without links the disk has a file with its target in it, which says nothing either.
 raw module GitRuleTrials
 import FileSystem
 import Git
@@ -33,6 +33,14 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
   t.holds("a link of a commit to come says nothing", t.text_of("linked/c.txt") == "as-link\n")
   let link = t.entry_of(".gitattributes", &from)
   t.holds("the index has the link", link.mode == .link)
+  t.holds("its text lies on the disk", t.text_of("linked/.gitattributes") == rule)
+  t.holds("and says nothing", stored(&t, "linked/plain.txt", "plain.txt", &from) == "x\r\n")
+  t.put("linked/.gitignore", "hidden\n")
+  t.put("linked/hidden", "a\n")
+  t.is_refused("a file .gitignore leaves out", t.stages("hidden", &from, &why), .refused, &why)
+  t.mark(&stack(GitIndexes.Entry(path = ".gitignore", id = link.id, mode = .link)), &from)
+  t.goes("the text of a link does not", t.stages("hidden", &from, &why), &why)
+  t.drop("linked/.gitignore")
   t.drop("linked/.gitattributes")
   t.holds("a link of the index says nothing", stored(&t, "linked/index.txt", "index.txt", &from) == "x\r\n")
   marks(&t, link.id, .file, &from)
@@ -82,8 +90,10 @@ positional fn on_disk(t: &GitRuns.Run, from: &Memory.Source) {
   }
   t.holds("a link on the disk says nothing", stored(&t, "linked/disk.txt", "disk.txt", &from) == "x\r\n")
   t.drop("linked/.gitattributes")
-  t.put("linked/.gitattributes", "*.txt text\n")
-  t.holds("a file on the disk does", stored(&t, "linked/disk2.txt", "disk2.txt", &from) == "x\n")
+  // The disk goes before the index, which says something else.
+  marks(&t, link.id, .file, &from)
+  t.put("linked/.gitattributes", "*.txt -text\n")
+  t.holds("a file on the disk does", stored(&t, "linked/disk2.txt", "disk2.txt", &from) == "x\r\n")
 }
 
 positional fn marks(t: &GitRuns.Run, id: GitIds.Id, mode: GitObjects.Mode, from: &Memory.Source) {
