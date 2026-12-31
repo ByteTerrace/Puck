@@ -125,6 +125,7 @@ fn command(start: ptr) -> u32 {
   try_shared(&r)
   try_known(&r)
   try_learned(&r)
+  try_taught(&r)
   try_instances(&r)
   try_reached(&r)
   try_bare(&r)
@@ -643,6 +644,30 @@ positional fn try_learned(r: &Run) {
   says(&r, "  and behind a mistake in that one", words, false, "error E019")
   write(&r, "learned/filler.puck", room.joined([empty, "fn less() -> u32 { return 1 }\n"]))
   says(&r, "  and it passes once nobody does", words, true, "All checks passed")
+}
+
+// Only the reader changes, and two modules that are known learned something: one of the shelf, that this one reads, and
+// one of a tray that it does not lead to. The first is read with it, since it decides what is told, and the other is not.
+positional fn try_taught(r: &Run) {
+  let words = stack(["check", path(&r, "taught"), "--cache-at", path(&r, "taught/kept"), "--cache-report"])
+  let clerk = edited(&r, edited(&r, filler, "module Filler", "module Clerk"), "import Shelf", "import Tray")
+  write(&r, "taught/shelf.puck", shelf)
+  write(&r, "taught/filler.puck", filler)
+  write(&r, "taught/reader.puck", reader)
+  write(&r, "taught/tray.puck", edited(&r, shelf, "module Shelf", "module Tray"))
+  write(&r, "taught/clerk.puck", edited(&r, clerk, "Shelf.Rows", "Tray.Rows"))
+  says(&r, "five modules pass of which two learn of others", words, true, "5 files to check")
+  write(&r, "taught/reader.puck", edited(&r, reader, "own.room.zeros(2)", "own.room.zeros(3)"))
+  let one = said_of(&r, words)
+  let is_so = has(one.text, "1 files to check, 4 known as right") and has(one.text, "(1 for what they learn)")
+  hold(
+    &r,
+    "  and an edit of a third reads the one that learned of what it reads alone",
+    one.code == 0 and is_so,
+    one.text,
+  )
+  write(&r, "taught/reader.puck", edited(&r, reader, "  return had", "  return all[0] else had"))
+  says(&r, "  and a mistake in it that only that one shows is told", words, false, "error E019")
 }
 
 const shelf_of_any: [u8] = """

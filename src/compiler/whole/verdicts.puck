@@ -475,6 +475,12 @@ positional fn learned_of(m: &Shell.Shell, v: &Book, words: [u32]) -> Learned {
       else Learned()
 }
 
+// Whether [one] is of a type of a source of [marks].
+positional fn is_of(v: &Book, one: Lie, marks: [bool]) -> bool {
+  let name = one.home else { return false }
+  return any(for home in homes_of(&v, name) { marks[home.source] else false })
+}
+
 // The digest of what others than those of [marks] learned of the types of these, among the sources that this command
 // takes in. With [guesses] a source of which it is not known counts with what the one before it learned.
 positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [bool], guesses: bool) -> [u8] {
@@ -484,8 +490,7 @@ positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [boo
     if not is_outside { continue }
     let own = v.lies[at] else Learned()
     for one in if guesses and not own.is_known then own.before else own.all {
-      let name = one.home else { continue }
-      if any(for home in homes_of(&v, name) { marks[home.source] else false }) { m.room.push(&all, one.said) }
+      if is_of(&v, one, marks) { m.room.push(&all, one.said) }
     }
   }
   m.room.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a, b = b) })
@@ -767,13 +772,14 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
     v.how[at] = how else { break }
   }
   if v.left == 0 { return }
-  // What the others learned of the types of these counts here too.
+  // What the others learned of the types of these counts here too. One that learned only of other types says nothing that
+  // the key of a verdict here has ([from_outside]), so it stays unread.
   for at in 0..count {
     let is_taken = taken[at] else false
-    if not is_taken or length((v.lies[at] else Learned()).all) == 0 { continue }
-    v.along[at] = true else { break }
-    v.reached[at] = true else { break }
+    let learned = v.lies[at] else Learned()
+    v.along[at] = is_taken and any(for one in learned.all { is_of(&v, one, v.reached) }) else { break }
   }
+  for at in 0..count { if (v.along[at] else false) { v.reached[at] = true else { break } } }
   // All that the code of what is reached leads to is reached with it.
   spread(&m, &v, v.reached)
 }
