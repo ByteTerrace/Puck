@@ -42,8 +42,12 @@ export struct Buffer {
 }
 
 /// Opens [of] over the zeroed bytes of [memory], which can be none, and has it go on in [next]. The allocator of [next]
-/// must stay open at its address for as long as [of] is used.
-export fn over(of: &Buffer, memory: &[u8], next: &Memory.Source) {
+/// must stay open at its address for as long as [of] is used. Takes constant time.
+///
+/// Returns `false`, and changes nothing, if [of] is open already. A buffer opens once and has no close, as it holds
+/// nothing to give back: it ends with its memory. For another memory or another [next], take another buffer.
+export fn over(of: &Buffer, memory: &[u8], next: &Memory.Source) -> bool extra {
+  if of.source.take != null { return false }
   of.first.over(memory)
   of.next = next
   // Tables hash their keys from the same secret wherever they lie.
@@ -54,6 +58,24 @@ export fn over(of: &Buffer, memory: &[u8], next: &Memory.Source) {
     secret = next.secret,
     frees = true,
   )
+  return true
+}
+
+// A buffer that is open keeps what it has.
+example {
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 96]))
+  let buffer = stack(Buffer)
+  buffer.over(memory = stack([u8; 64]), next = &next.source)
+  let base = buffer.first.base
+  let _ = buffer.take(16)
+  not buffer.over(memory = stack([u8; 64]), next = &next.source)
+  buffer.first.base == base and buffer.first.in_use() == 16
+
+  // None is a buffer too.
+  let bare = stack(Buffer)
+  bare.over(memory = stack([u8; 64])[0..0], next = &next.source)
+  not bare.over(memory = stack([u8; 64]), next = &next.source)
 }
 
 /// Allocates [bytes] zeroed bytes on a 16-byte boundary for `alloc`, in the buffer if they fit there. Returns `null` if

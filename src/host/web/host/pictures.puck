@@ -54,7 +54,8 @@ foreign sysv {
 
 foreign sysv {
   fn find_own(name: ptr) -> ptr {
-    let own = Bytes.borrow_c_string(p = name)
+    // A name that cannot be read names no function.
+    let own = Bytes.borrow_c_string(p = name) else { return null }
     return if own == "begin" then address(to_begin)
         else if own == "program" then address(to_program)
         else if own == "pipeline" then address(to_pipeline)
@@ -76,6 +77,7 @@ foreign sysv {
 
 /// The address of the function [name] of [library], or null.
 export fn find(library: ptr, name: ptr) -> ptr {
-  let is_own = Bytes.borrow_c_string(p = library) == "page" and Bytes.borrow_c_string(p = name) == "find"
-  return if is_own then address(find_own) else null
+  let of = Bytes.borrow_c_string(p = library) else { return null }
+  let wanted = Bytes.borrow_c_string(p = name) else { return null }
+  return if of == "page" and wanted == "find" then address(find_own) else null
 }

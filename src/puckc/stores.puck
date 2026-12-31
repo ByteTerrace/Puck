@@ -191,7 +191,7 @@ export positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
 export positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
 
 // What the store said last of a file that it could not open or write.
-export positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = FileErrors.last()) }
+export positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = FileErrors.last()) else "" }
 
 // How long the name of a store gets, and how much of a world's name and of the digest a shortened one has.
 const most_name: u64 = 32
@@ -1008,7 +1008,8 @@ export positional fn land(
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
   if p.process == 0 {
-    return Checkouts.refuse(first = "cannot start `", second = Bytes.borrow_c_string(p = address(p.host)), third = "`")
+    let host = Bytes.borrow_c_string(p = address(p.host)) else "(a path with no end)"
+    return Checkouts.refuse(first = "cannot start `", second = host, third = "`")
   }
   if p.code != 0 and f.is_hard {
     Shell.warn("puckc: stopped on request. The latest changes may be unsaved\n")

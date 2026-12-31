@@ -208,7 +208,8 @@ export struct Trial {
 export positional fn begin(t: &Trial) {
   let fresh = stack(Reading)
   t.reading = fresh
-  t.arena.over(&t.room)
+  // A trial that begins again keeps its arena and empties it.
+  if t.arena.is_open() { t.arena.reset(0) } else { t.arena.over(&t.room) }
   t.more.open(&t.arena.source)
 }
 
