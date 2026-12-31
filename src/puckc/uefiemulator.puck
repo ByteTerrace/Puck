@@ -10,7 +10,7 @@
 /// container so OVMF fetches the launcher over HTTP from `10.0.2.2:8080` and runs with its store in memory.
 ///
 /// A container has a name, a limit of time, memory and cores, and is removed by that name once the command is done with
-/// it.
+/// it. A command fails unless the console shows that the guest ended well ([verdict]).
 ///
 /// The module is raw because [Os.run_program] takes C-string pointers.
 raw module UefiEmulator
@@ -84,7 +84,8 @@ export positional fn emulate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
     unplug = CommandLines.value(&typed, CommandLine.opt_unplug) else "",
     plug = CommandLines.value(&typed, CommandLine.opt_plug) else "",
   ))
-  return boot_with(&m, &order)
+  let code = boot_with(&m, &order)
+  return judged(&m, code, m.room.joined([output_of(&m, order.folder), "/console.txt"]))
 }
 
 /// Boots [folder] for [arch] (`x86-64` or `arm64`) with default emulator settings for at most [seconds].
@@ -297,6 +298,48 @@ positional fn contained(
   return code
 }
 
+/// Why the console does not show a guest that ended well, or nothing if it does: the launcher ended with 0, or one of the
+/// trials said that all held.
+export positional fn verdict(console: [u8]) -> [u8] {
+  var good = false
+  var refused: [u8] = ""
+  let rest = stack(Texts.Cursor(rest = console))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = Texts.trimmed(rest.read_line())
+    if line == "puck: ended 0" or line == "puck: sums agree" or line == "puck: uefi system ok" {
+      good = true
+    } else if line == "puck: sums differ" or Texts.starts_with(text = line, front = "puck: ended ") {
+      return line
+    } else if refused == "" and Texts.starts_with(text = line, front = "BdsDxe: failed") {
+      refused = line
+    }
+  }
+  if good { return "" }
+  return if refused != "" then refused else "no line says that the guest ended well"
+}
+
+example {
+  verdict("puck: ready\npuck: ended 0\n") == "" and verdict("puck: sums agree\r\n") == ""
+  verdict("puck: sums differ\r\n") == "puck: sums differ"
+  verdict("puck: ended 1\n") == "puck: ended 1"
+  verdict("puck: ended 0\npuck: sums differ\n") == "puck: sums differ"
+  verdict("BdsDxe: failed to start Boot0001\n") == "BdsDxe: failed to start Boot0001"
+  // Another way to boot can fail before the one that works.
+  verdict("BdsDxe: failed to load Boot0001\npuck: ended 0\n") == ""
+  verdict("") != "" and verdict("puck: ready\n") != ""
+}
+
+// The exit code of a run whose container ended with [code] and left the log [log].
+positional fn judged(m: &Shell.Shell, code: u32, log: [u8]) -> u32 {
+  let console = m.read(log) else {
+    return if code != 0 then code else Checkouts.cannot(&m, "read", log)
+  }
+  let why = verdict(console)
+  if why == "" { return code }
+  let _ = Checkouts.refuse(first = "the guest did not end well: ", second = why, third = "")
+  return if code != 0 then code else 1
+}
+
 // Boots a diskless UEFI machine over HTTP from `puckc run --platform uefi --at 127.0.0.1:8080`.
 positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if length(typed.forwarded) == 0 {
@@ -370,7 +413,8 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     kvm = arch == "x86-64" and (cpu == "" or cpu == "host"),
   ))
   let run = netboot_words(&m, &bounds, home, puckc, out, disk, script)
-  return contained(&m, timeout_bin, podman_bin, sat(bounds.seconds + 30), run, bounds.name)
+  let code = contained(&m, timeout_bin, podman_bin, sat(bounds.seconds + 30), run, bounds.name)
+  return judged(&m, code, serial)
 }
 
 positional fn push_arg(m: &Shell.Shell, to: &Lists.List(u8), word: [u8]) {
