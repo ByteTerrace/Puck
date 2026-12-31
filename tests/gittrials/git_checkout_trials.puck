@@ -282,6 +282,18 @@ positional fn tampering(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
   if d.aside != "" { let _ = FileSystem.remove_all(d.aside, &t.room, &disk) }
   t.goes("its branch", t.goes_to("other", &from, &why) and t.goes_to("main", &from, &why), &why)
   t.holds("and main again", is_at(&t, main, &from))
+
+  let lost = stack(GitCheckouts.Checkout)
+  t.goes("a checkout whose old file goes missing", begins(&t, &lost, &w, &from, &why), &why)
+  let backup = first(for it in lost.steps.used() where it.act == .aside and it.path == "edit") else GitCheckouts.Step()
+  t.holds("the old file goes", backup.other != "" and FileSystem.remove(backup.other, &disk))
+  let _ = GitTroubles.refuse(&why, .held, reason, "")
+  lost.undo(&w, &t.r, &why)
+  w.let_go()
+  t.holds("a missing old file is named", any(for it in lost.stuck.used() { it == "edit" }))
+  t.put("disk/edit", "of main\n")
+  why = GitTroubles.Trouble()
+  t.holds("the other files are back", is_at(&t, main, &from))
 }
 
 // Two commits whose names differ only in their letters. Most disks of Windows and macOS have one place for both.

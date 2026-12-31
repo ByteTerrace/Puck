@@ -915,7 +915,7 @@ positional fn take_back(c: &Checkout, one: &Step) -> bool {
     }
     no_folder { return FileSystem.create_folder(one.place, &disk) or disk.kind == .there_already }
     aside {
-      if not FileSystem.look_at(one.other, false, &seen, &disk) { return disk.kind == .absent }
+      if not FileSystem.look_at(one.other, false, &seen, &disk) { return false }
       let there = stack(Services.Seen)
       let is_both = FileSystem.look_at(one.place, false, &there, stack(SystemErrors.Failure))
           and there.number != 0
