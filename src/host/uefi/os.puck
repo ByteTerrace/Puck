@@ -700,7 +700,7 @@ positional fn wait_as_helper(place: u32, at: ptr, expected: u32, until: Timers.R
     if atomic_add(u32, address(s.leaving), 0) != 0 {
       leave_as(at = s.code + helper_leaves_at, helper = address(s.helpers[clamp(place, 1, 15) - 1]))
     }
-    if expired(timer(), until) { return false }
+    if Firmware.expired(timer(), until) { return false }
     pause()
   }
   return false
@@ -2277,31 +2277,12 @@ export fn random(to: &[u8]) -> bool {
 
 // ---- Threads
 
-// Only the host ABI uses all ones for an unbounded wait.
-positional fn deadline(now: Timers.Reading, timeout: u64) -> Timers.Reading? {
-  if timeout == greatest(u64) { return none }
-  return now.plus(Durations.Duration(nanoseconds = timeout))
-}
-
-positional fn expired(now: Timers.Reading, until: Timers.Reading?) -> bool {
-  let end = until else { return false }
-  return not now.is_before(end)
-}
-
-example {
-  let now = Timers.Reading(nanoseconds = 5)
-  let last = Timers.Reading(nanoseconds = greatest(u64))
-  not expired(last, deadline(now, greatest(u64)))
-  expired(last, deadline(now, greatest(u64) - 1))
-  expired(now, deadline(now, 0)) and not expired(now, deadline(now, 1))
-}
-
 // Whether the thread [k] can go on now.
 positional fn can_run(s: &Machine, k: u32 in 0..64, now: Timers.Reading) -> bool {
   let t = &s.threads[k]
   if t.state == 1 { return true }
   if t.state != 2 { return false }
-  return atomic_add(u32, address(t.woken), 0) != 0 or expired(now, t.until)
+  return atomic_add(u32, address(t.woken), 0) != 0 or Firmware.expired(now, t.until)
 }
 
 // Runs the other threads until this one can go on: the next in the round whose wait is over, again and again. When
@@ -2358,7 +2339,7 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   let place = here()
   if place != 0 {
     if atomic_add(u32, at, 0) != expected { return .differed }
-    let until: Timers.Reading? = deadline(timer(), timeout)
+    let until: Timers.Reading? = Firmware.deadline(timer(), timeout)
     return if wait_as_helper(place, at, expected, until) then .woken else .late
   }
   let own = &s.threads[min(s.current, most_threads_here - 1)]
@@ -2368,7 +2349,7 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
     atomic_exchange(u64, address(own.wait_at), 0)
     return .differed
   }
-  own.until = deadline(timer(), timeout)
+  own.until = Firmware.deadline(timer(), timeout)
   own.state = 2
   turn()
   own.state = 1

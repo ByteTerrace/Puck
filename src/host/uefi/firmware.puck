@@ -8,6 +8,7 @@ import Durations
 import Instants
 import Integers
 import Pages
+import Timers
 import TimesOfDay
 import Utf8
 import Utf16
@@ -238,8 +239,8 @@ example {
   widen(to = address(wide), room = 4, text = [255]) == none
 }
 
-// Converts an `EFI_TIME` (UEFI §8.3) to nanoseconds since 1970 UTC, or 0 if invalid or out of range.
-positional fn efi_time_to_unix_ns(
+// Reads the date, time and offset in an `EFI_TIME` (UEFI §8.3).
+positional fn instant_of(
   year: u16,
   month: u8,
   day: u8,
@@ -248,30 +249,37 @@ positional fn efi_time_to_unix_ns(
   second: u8,
   nanosecond: u32,
   timezone: i16,
-) -> u64 {
-  if year < 1 or year > 9999 or month < 1 or month > 12 or day < 1 or day > 31 { return 0 }
-  if hour >= 24 or minute >= 60 or second >= 60 or nanosecond >= TimesOfDay.nanoseconds_of_second { return 0 }
-  let d = Dates.date(year = u32(year), month = u32(month), day = u32(day)) else { return 0 }
+) -> Instants.Instant? {
+  if year < 1 or year > 9999 or month < 1 or month > 12 or day < 1 or day > 31 { return none }
+  if hour >= 24 or minute >= 60 or second >= 60 or nanosecond >= TimesOfDay.nanoseconds_of_second { return none }
+  let d = Dates.date(year = u32(year), month = u32(month), day = u32(day)) else { return none }
   let t = TimesOfDay.time_of_day(hour = u32(hour), minute = u32(minute), second = u32(second), nanosecond = nanosecond)
   var instant = Instants.at_utc(d, t)
   // Per UEFI §8.3, LocalTime = UTC - TimeZone (minutes), so UTC = LocalTime + TimeZone.
   if timezone != unspecified_timezone {
-    if timezone < -1440 or timezone > 1440 { return 0 }
+    if timezone < -1440 or timezone > 1440 { return none }
     if timezone > 0 {
-      instant = instant.plus(Durations.minutes(u64(timezone))) else { return 0 }
+      instant = instant.plus(Durations.minutes(u64(timezone))) else { return none }
     } else if timezone < 0 {
-      instant = instant.minus(Durations.minutes(u64(-i64(timezone)))) else { return 0 }
+      instant = instant.minus(Durations.minutes(u64(-i64(timezone)))) else { return none }
     }
   }
+  return instant
+}
+
+positional fn unix_ns(when: Instants.Instant?) -> u64 {
+  let instant = when else { return 0 }
   let ns = instant.unix_nanoseconds()
   if ns < 0 { return 0 }
   return u64(ns) else 0
 }
 
-export positional fn read_unix_ns(runtime: ptr) -> u64 {
-  if runtime == null { return 0 }
+export positional fn read_unix_ns(runtime: ptr) -> u64 { return unix_ns(clock(runtime)) }
+
+export positional fn clock(runtime: ptr) -> Instants.Instant? {
+  if runtime == null { return none }
   let buf = stack([u8; 16])
-  if do_2(runtime, get_time_at, address(buf), null) != 0 { return 0 }
+  if do_2(runtime, get_time_at, address(buf), null) != 0 { return none }
   let year = load(u16, address(buf))
   let month = buf[2]
   let day = buf[3]
@@ -280,19 +288,39 @@ export positional fn read_unix_ns(runtime: ptr) -> u64 {
   let second = buf[6]
   let nanosecond = load(u32, address(buf) + 8)
   let timezone = load(i16, address(buf) + 12)
-  return efi_time_to_unix_ns(year, month, day, hour, minute, second, nanosecond, timezone)
+  return instant_of(year, month, day, hour, minute, second, nanosecond, timezone)
 }
 
 example {
-  efi_time_to_unix_ns(1970, 1, 1, 0, 0, 0, 0, unspecified_timezone) == 0
-  efi_time_to_unix_ns(1970, 1, 1, 0, 0, 1, 500, 0) == 1000000500
+  unix_ns(instant_of(1970, 1, 1, 0, 0, 0, 0, unspecified_timezone)) == 0
+  unix_ns(instant_of(1970, 1, 1, 0, 0, 1, 500, 0)) == 1000000500
   // LocalTime = UTC - TimeZone -> 00:00 at UTC-01:00 (TimeZone = +60) is 01:00 UTC.
-  efi_time_to_unix_ns(1970, 1, 1, 0, 0, 0, 0, 60) == 3600000000000
-  efi_time_to_unix_ns(1970, 1, 2, 0, 0, 0, 0, -60) == 82800000000000
-  efi_time_to_unix_ns(1970, 1, 2, 0, 0, 0, 0, 1441) == 0
-  // Invalid date returns 0.
-  efi_time_to_unix_ns(2026, 2, 30, 0, 0, 0, 0, 0) == 0
-  efi_time_to_unix_ns(1969, 12, 31, 23, 59, 59, 0, 0) == 0
+  unix_ns(instant_of(1970, 1, 1, 0, 0, 0, 0, 60)) == 3600000000000
+  unix_ns(instant_of(1970, 1, 2, 0, 0, 0, 0, -60)) == 82800000000000
+  unix_ns(instant_of(1970, 1, 2, 0, 0, 0, 0, 1441)) == 0
+  instant_of(2026, 2, 30, 0, 0, 0, 0, 0) == none
+  instant_of(1970, 1, 1, 0, 0, 0, 0, 0) != none
+  unix_ns(instant_of(2026, 2, 30, 0, 0, 0, 0, 0)) == 0
+  unix_ns(instant_of(1969, 12, 31, 23, 59, 59, 0, 0)) == 0
+}
+
+// The host and standalone service interfaces both use all ones for an unbounded wait.
+export positional fn deadline(now: Timers.Reading, timeout: u64) -> Timers.Reading? {
+  if timeout == greatest(u64) { return none }
+  return now.plus(Durations.Duration(nanoseconds = timeout))
+}
+
+export positional fn expired(now: Timers.Reading, until: Timers.Reading?) -> bool {
+  let end = until else { return false }
+  return not now.is_before(end)
+}
+
+example {
+  let now = Timers.Reading(nanoseconds = 5)
+  let last = Timers.Reading(nanoseconds = greatest(u64))
+  not expired(last, deadline(now, greatest(u64)))
+  expired(last, deadline(now, greatest(u64) - 1))
+  expired(now, deadline(now, 0)) and not expired(now, deadline(now, 1))
 }
 
 const page_bytes: u64 = 4096

@@ -1,29 +1,25 @@
 /// Threads on UEFI firmware ([Services.Threads]). A standalone UEFI program has no operating-system threads, so [start]
 /// refuses with `not_supported` (`ENOTSUP`).
 raw module Threads
+import Firmware
 import Services
 import Startup
+import Timers
 
 const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
 
 const not_supported: u32 = 95
-const millisecond_ns: u64 = 1000000
 
 export fn start(work: ptr, given: ptr, stack: u64) -> u32 { return not_supported }
 
 export fn wait(at: ptr, expected: u32, time: u64) -> bool {
-  if load(u32, at) != expected { return true }
-  if time == 0 { return false }
-  if time == greatest(u64) {
-    while load(u32, at) == expected unbounded { Startup.pause(milliseconds = 1) }
-    return true
-  }
-  let end = sat(Startup.now() + time)
-  while load(u32, at) == expected unbounded {
-    let now = Startup.now()
-    if now >= end { return false }
-    let left_ms = max(1u64, (end - now) / millisecond_ns)
-    Startup.pause(milliseconds = u32(min(left_ms, 100u64)))
+  let until: Timers.Reading? = Firmware.deadline(Startup.timer(), time)
+  while atomic_add(u32, at, 0) == expected unbounded {
+    let now = Startup.timer()
+    if Firmware.expired(now, until) { return false }
+    var milliseconds: u32 = 1
+    if let end = until { milliseconds = u32(clamp(end.since(now).started_milliseconds(), 1, 100)) }
+    if not Startup.stall(milliseconds = milliseconds) { return false }
   }
   return true
 }
