@@ -597,7 +597,9 @@ export positional fn unpack(u: &Unpacker, from: [u8], to: &[u8]) -> Unpacked {
       let at = sat(b.at - b.count / 8)
       let bytes = from[at..][0..some] else { return Unpacked(is = .cut_short) }
       let there = &to[out..] else { return Unpacked() }
-      Views.copy(to = there, from = bytes) else { return Unpacked(is = .too_long, count = out) }
+      let fits = min(length(bytes), length(there))
+      Views.copy(to = there, from = bytes[0..fits]) else { return Unpacked() }
+      if fits != length(bytes) { return Unpacked(is = .too_long, count = out + fits) }
       out += some
       b.at = at + some
       b.held = 0
@@ -668,6 +670,16 @@ example {
   u.unpack(packed, to[0..length(plain)]).is == .whole and to[0..length(plain)] == plain
   for n in 0..300 { u.unpack(fixed, to[0..n]).is == .too_long }
   u.unpack(fixed, to).is == .whole
+}
+
+// Bytes that are not packed come as far as there is room, like all others.
+const unpacked: [u8] = [0x78, 0x01, 0x01, 5, 0, 0xFA, 0xFF, 'h', 'e', 'l', 'l', 'o', 0x06, 0x2C, 0x02, 0x15]
+
+example {
+  let u = stack(Unpacker)
+  let to = stack([u8; 5])
+  u.unpack(unpacked, to[0..3]) == Unpacked(is = .too_long, count = 3) and to[0..3] == "hel"
+  u.unpack(unpacked, to).is == .whole and to == "hello"
 }
 
 // One bit that somebody turned does not go unseen, since the checksum finds it where the codes still make sense, but for
