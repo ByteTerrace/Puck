@@ -616,6 +616,13 @@ export const opt_moved: CommandLines.Option = CommandLines.Option(
   multiple = true,
   says = "Say why a tick of this world takes 1 percent more instructions than before, or it is BAD.",
 )
+export const opt_changed: CommandLines.Option = CommandLines.Option(
+  name = "--changed",
+  value = "<world=why>",
+  kind = .assignment,
+  multiple = true,
+  says = "Say why the state of this world is another than in the landing before, or it is BAD.",
+)
 export const opt_land_part: CommandLines.Option = CommandLines.Option(
   name = "--part",
   value = "<word>",
@@ -1122,7 +1129,7 @@ export positional fn with_command(
       details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Empties out/cache, so the next command in this checkout starts cold. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
       least = 1,
       most = 1,
-      options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_land_part],
+      options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_changed, opt_land_part],
     ))
     return does(command = command, shared = shared)
   }
@@ -1598,6 +1605,8 @@ example {
   accepts("land", ["140", "--only", "cases", "--only", "links"]) and not accepts("land", [])
   accepts("land", ["140", "--moved", "a=more stars", "--moved", "b=c"])
       and not accepts("land", ["140", "--moved", "a="])
+  accepts("land", ["140", "--changed", "a=draws signs", "--changed", "b=c"])
+      and not accepts("land", ["140", "--changed", "a="])
   accepts("worktree", ["a", "--remove"])
   accepts("mcp", ["--tool-timeout", "60"])
   accepts("measure", ["A.x", "--layouts", "1"])

@@ -149,23 +149,43 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
   if seed_by != "" and not Landings.is_chosen(chosen, .seed) { of.program = m.whole(m.room.copy(seed_by)) }
   of.cache = m.room.joined([home, "/out/cache-", name])
   of.keeps = m.room.copy(CommandLines.value(&typed, CommandLine.opt_keep_states) else "")
-  let answers = stack(Lists.List(u8))
-  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
-    let answer = CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else ""
-    if any(for c in answer { c == '\n' }) {
-      let _ = Checkouts.refuse(
-        first = "a reason of `--moved` is one line, which is kept beside the count",
-        second = "",
-        third = "",
-      )
-      return false
-    }
-    m.room.push_all(&answers, m.room.joined([answer, "\n"]))
-  }
-  of.moved = answers.used()
+  of.moved = reasons(&m, &typed, CommandLine.opt_moved, "count") else { return false }
+  of.changed = reasons(&m, &typed, CommandLine.opt_changed, "result") else { return false }
   of.chosen = chosen
   of.is_partial = times != 0
   return true
+}
+
+// The values of the option [option], which give reasons, one in a line. Returns `none` once it said that one is more
+// than a line: each is kept beside the [kept].
+positional fn reasons(m: &Shell.Shell, typed: &CommandLines.Parsed, option: CommandLines.Option, kept: [u8]) -> [u8]? {
+  let answers = stack(Lists.List(u8))
+  for nth in 0..CommandLines.times_given(&typed, option) {
+    let answer = CommandLines.nth_value(&typed, option, nth) else ""
+    if any(for c in answer { c == '\n' }) {
+      let _ = Checkouts.refuse(
+        first = "a reason of `",
+        second = option.name,
+        third = m.room.joined(["` is one line, which is kept beside the ", kept]),
+      )
+      return none
+    }
+    m.room.push_all(&answers, m.room.joined([answer, "\n"]))
+  }
+  return answers.used()
+}
+
+// Puts the option [option] behind [to] as often as it was given, each time with its value.
+positional fn push_given(
+  m: &Shell.Shell,
+  typed: &CommandLines.Parsed,
+  option: CommandLines.Option,
+  to: &Lists.List([u8]),
+) {
+  for nth in 0..CommandLines.times_given(&typed, option) {
+    m.room.push(&to, option.name)
+    m.room.push(&to, CommandLines.nth_value(&typed, option, nth) else "")
+  }
 }
 
 // The words with which another `puckc` does the part [part] of the same landing, without those that say how that one
@@ -178,17 +198,12 @@ positional fn part_words(
   to: &Lists.List([u8]),
 ) {
   m.room.push_all(&to, stack(["land", of.name, "--before", of.before, "--part", part]))
-  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_land_only) {
-    m.room.push(&to, "--only")
-    m.room.push(&to, CommandLines.nth_value(&typed, CommandLine.opt_land_only, nth) else "")
-  }
+  push_given(&m, &typed, CommandLine.opt_land_only, &to)
   let seed_by = CommandLines.value(&typed, CommandLine.opt_seed_by) else ""
   if seed_by != "" { m.room.push_all(&to, stack(["--seed-by", m.whole(m.room.copy(seed_by))])) }
   if of.keeps != "" { m.room.push_all(&to, stack(["--keep-states", of.keeps])) }
-  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
-    m.room.push(&to, "--moved")
-    m.room.push(&to, CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else "")
-  }
+  push_given(&m, &typed, CommandLine.opt_moved, &to)
+  push_given(&m, &typed, CommandLine.opt_changed, &to)
 }
 
 // The same as one text, for the process that does all behind the seed, which has the cores that this command was told.
