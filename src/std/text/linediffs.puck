@@ -1,4 +1,9 @@
-/// Compares lines by their bytes, including any line ending.
+/// Compares lines by their bytes, including any line ending: a last line without one differs from the same line with
+/// one. A caller for whom it does not ends both texts alike before [lines]. The search is that of Myers, "An O(ND)
+/// Difference Algorithm and Its Variations" (1986): an edit in a long file takes few steps.
+///
+///     let edits = LineDiffs.changes(a, b, &room) else { return none }
+///     LineDiffs.put(a, b, edits, &to, &room)
 module LineDiffs
 import Arenas
 import Lists
@@ -123,6 +128,37 @@ export positional fn changes(a: [[u8]], b: [[u8]], room: &Supplies.Supply) -> [E
   return none
 }
 
+/// Appends [edits], as [changes] gave them for [a] and [b], to [to] as `diff -U0` does without its file names: the
+/// places of each edit, then the lines that go behind a `-` and those that come behind a `+`. A line without an LF gets
+/// one, and nothing says that it had none.
+export positional fn put(a: [[u8]], b: [[u8]], edits: [Edit], to: &Lists.List(u8), room: &Supplies.Supply) {
+  for e in edits {
+    room.push_all(&to, "@@ -")
+    put_place(e.a, sat(e.end_a - e.a), &to, &room)
+    room.push_all(&to, " +")
+    put_place(e.b, sat(e.end_b - e.b), &to, &room)
+    room.push_all(&to, " @@\n")
+    put_lines('-', a[e.a..e.end_a] else [], &to, &room)
+    put_lines('+', b[e.b..e.end_b] else [], &to, &room)
+  }
+}
+
+// Lines count from 1. Where none go or come, the line before is named.
+positional fn put_place(at: u64, count: u64, to: &Lists.List(u8), room: &Supplies.Supply) {
+  room.push_number(&to, if count == 0 then at else sat(at + 1))
+  if count == 1 { return }
+  room.push(&to, ',')
+  room.push_number(&to, count)
+}
+
+positional fn put_lines(front: u8, all: [[u8]], to: &Lists.List(u8), room: &Supplies.Supply) {
+  for line in all {
+    room.push(&to, front)
+    room.push_all(&to, line)
+    if not Texts.ends_with(text = line, end = "\n") { room.push(&to, '\n') }
+  }
+}
+
 positional fn matches(a: [u8], b: [u8], edits: [Edit]) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
@@ -145,6 +181,65 @@ example {
   )
   matches("x\nb\nc\n", "b\nc\nz\n", stack([Edit(end_a = 1), Edit(a = 3, end_a = 3, b = 2, end_b = 3)]))
 }
+positional fn shows(a: [u8], b: [u8], want: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = lines(a, &room)
+  let two = lines(b, &room)
+  let edits = changes(one, two, &room) else { return false }
+  let to = stack(Lists.List(u8))
+  put(one, two, edits, &to, &room)
+  return to.used() == want and not room.short
+}
+
+example {
+  shows("a\nb\nc\n", "a\nb\nc\n", "")
+  shows("a\nb\nc\n", "a\nx\nc\n", "@@ -2 +2 @@\n-b\n+x\n")
+  shows("a\nb\nc\nd\n", "a\nc\nd\ne\nf\n", "@@ -2 +1,0 @@\n-b\n@@ -4,0 +4,2 @@\n+e\n+f\n")
+  shows("", "a\n", "@@ -0,0 +1 @@\n+a\n")
+  // Two edits far apart are two changes.
+  shows("a\n1\n2\n3\nb\n", "x\n1\n2\n3\ny\n", "@@ -1 +1 @@\n-a\n+x\n@@ -5 +5 @@\n-b\n+y\n")
+  // The end of the last line is a difference, which the text shows as two lines alike.
+  shows("a\n", "a", "@@ -1 +1 @@\n-a\n+a\n")
+  shows("a\r\n", "", "@@ -1 +0,0 @@\n-a\r\n")
+}
+
+// Lines of few kinds, so that many are the same.
+positional fn few(room: &Supplies.Supply, from: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  for c in from {
+    room.push(&made, 'a' + c % 3)
+    room.push(&made, '\n')
+  }
+  return made.used()
+}
+
+// The edits make the second text of the first, and what stands between them is the same.
+property(from: [u8], into: [u8]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let now = few(&room, into)
+  let before = lines(few(&room, from), &room)
+  let after = lines(now, &room)
+  let edits = changes(before, after, &room) else { return false }
+  let made = stack(Lists.List(u8))
+  var at: u64 = 0
+  for e in edits {
+    let same = before[at..e.a] else { return false }
+    for line in same { room.push_all(&made, line) }
+    let come = after[e.b..e.end_b] else { return false }
+    for line in come { room.push_all(&made, line) }
+    at = e.end_a
+  }
+  let same = before[at..] else { return false }
+  for line in same { room.push_all(&made, line) }
+  made.used() == now and not room.short
+}
+
 // Compare the shortest path with a full edit table on short sequences with many ties.
 property(a: [u8; 7], b: [u8; 6]) {
   let one = stack([[u8]; 7])
