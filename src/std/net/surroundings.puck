@@ -9,12 +9,15 @@
 ///
 /// The module is raw because the table has addresses.
 raw module Surroundings
+import Durations
+import Instants
 import Pages
+import Timers
 
 /// What a system can do for the modules here, each a function with the signature that the module declares for it.
 export enum Task: u32 {
-  now = 0
-  seconds = 1
+  timer = 0            /// Gives the nanoseconds of a timer that only goes forward, for [Surroundings.timer].
+  clock = 1            /// Gives the whole seconds since 1970 by the clock of the machine, for [Surroundings.now].
   sleep = 2
   random = 3
   variable = 4
@@ -159,20 +162,18 @@ export positional fn give_memory(to: &Pages.System) -> bool {
   return true
 }
 
-/// So many nanoseconds are a millisecond, and so many a second.
-export const millisecond: u64 = 1000000
-export const second: u64 = 1000000000
-
-/// The nanoseconds of a clock that only goes forward.
-export fn now() -> u64 {
-  let f = own(.now)
-  return if f == null then 0 else tells(at = f)
+/// What a timer shows that only goes forward, for elapsed time and deadlines. It stands still without a table.
+export fn timer() -> Timers.Reading {
+  let f = own(.timer)
+  return Timers.Reading(nanoseconds = if f == null then 0 else tells(at = f))
 }
 
-/// The seconds since 1970 by the clock of the machine.
-export fn seconds() -> u64 {
-  let f = own(.seconds)
-  return if f == null then 0 else tells(at = f)
+/// The moment that it is by the clock of the machine, in whole seconds. It is the start of 1970 without a table, and
+/// the last second there is if the system tells a later one.
+export fn now() -> Instants.Instant {
+  let f = own(.clock)
+  let seconds = if f == null then 0 else tells(at = f)
+  return Instants.from_unix(i64(min(seconds, u64(Instants.last_unix))))
 }
 
 /// Lets [milliseconds] pass.
@@ -198,10 +199,10 @@ export positional fn variable(name: [u8], to: &[u8]) -> u64? {
 
 positional fn ends_with_zero(text: [u8]) -> bool { return length(text) > 0 and text[length(text) - 1] == 0 }
 
-/// Waits until somebody [wake]s the `u32` at [word], for [time] ns at most, if [expected] stands there.
-export positional fn wait(word: ptr, expected: u32, time: u64) {
+/// Waits until somebody [wake]s the `u32` at [word], for [most] at most, if [expected] stands there.
+export positional fn wait(word: ptr, expected: u32, most: Durations.Duration) {
   let f = own(.wait)
-  if f != null { waits(at = f, at_word = word, expected = expected, time = time) }
+  if f != null { waits(at = f, at_word = word, expected = expected, time = most.nanoseconds) }
 }
 
 /// Wakes all who wait for the `u32` at [word].
@@ -282,21 +283,30 @@ export positional fn remove_file(path: [u8]) -> bool {
 }
 
 // ---- Connections
+//
+// A system is given each deadline as the nanoseconds that its timer shows then.
 
 /// Connects to [port] of [host], and writes why that did not work to [why]. Returns 0 then.
-export positional fn connect(host: [u8], port: u32, until: u64, why: &[Met; 1]) -> u64 {
+export positional fn connect(host: [u8], port: u32, until: Timers.Reading, why: &[Met; 1]) -> u64 {
   let f = own(.connect)
   why[0] = .nobody_there
   if f == null { return 0 }
   let code = stack(8)
-  let link = connects(at = f, host = address(host), count = length(host), port = port, until = until, why = code)
+  let link = connects(
+    at = f,
+    host = address(host),
+    count = length(host),
+    port = port,
+    until = until.nanoseconds,
+    why = code,
+  )
   why[0] = Met(load(u32, code)) else .nobody_there
   return link
 }
 
 /// Goes on under TLS with [host], whose certificate the system checks. With a [pin], the SHA-1 thumbprint of a
 /// certificate, that alone counts, for the one kind of host that hands it to its programs.
-export positional fn secure(link: u64, host: [u8], pin: [u8], until: u64) -> Met {
+export positional fn secure(link: u64, host: [u8], pin: [u8], until: Timers.Reading) -> Met {
   let f = own(.secure)
   if f == null { return .no_tls }
   return Met(secures(
@@ -306,23 +316,24 @@ export positional fn secure(link: u64, host: [u8], pin: [u8], until: u64) -> Met
     count = length(host),
     pin = address(pin),
     pin_count = length(pin),
-    until = until,
+    until = until.nanoseconds,
   ))
       else .broken_tls
 }
 
-/// Sends all of [bytes] before the clock is at [until].
-export positional fn send(link: u64, bytes: [u8], until: u64) -> bool {
+/// Sends all of [bytes] before the timer is at [until].
+export positional fn send(link: u64, bytes: [u8], until: Timers.Reading) -> bool {
   let f = own(.send)
-  return f != null and sends(at = f, link = link, bytes = address(bytes), count = length(bytes), until = until) == 1
+  return f != null
+      and sends(at = f, link = link, bytes = address(bytes), count = length(bytes), until = until.nanoseconds) == 1
 }
 
 /// Receives what has come into [to], waiting until [until]. Returns 0 at the end, and `none` if it broke or took too
 /// long.
-export positional fn receive(link: u64, to: &[u8], until: u64) -> u64? {
+export positional fn receive(link: u64, to: &[u8], until: Timers.Reading) -> u64? {
   let f = own(.receive)
   if f == null { return none }
-  return told(receives(at = f, link = link, to = address(to), room = length(to), until = until), length(to))
+  return told(receives(at = f, link = link, to = address(to), room = length(to), until = until.nanoseconds), length(to))
 }
 
 /// Whether [link] stands and nothing has come over it.
@@ -343,19 +354,23 @@ export positional fn listen(port: u32, got: &[u32; 1]) -> u64 {
   return if f == null then 0 else listens(at = f, port = port, got = address(got))
 }
 
-/// Waits for the next connection at [door], or returns 0 once the clock is at [until].
-export positional fn accept(door: u64, until: u64) -> u64 {
+/// Waits for the next connection at [door], or returns 0 once the timer is at [until].
+export positional fn accept(door: u64, until: Timers.Reading) -> u64 {
   let f = own(.accept)
-  return if f == null then 0 else accepts(at = f, door = door, until = until)
+  return if f == null then 0 else accepts(at = f, door = door, until = until.nanoseconds)
 }
 
 // ---- Requests of a page
 
 /// Begins a `fetch`. [head] has the method, a blank and the address, and then a line for each header. It ends when
-/// nothing came for [patience] ms, and in any case once [all] ms are over, unless that is 0.
-export positional fn fetch(head: [u8], body: [u8], patience: u32, all: u32) -> u64 {
+/// nothing came for [patience] ms, and in any case once [all] is over, where that is one. A page counts whole
+/// milliseconds, so it is given the one behind those of [all], and 2^32 - 1 of them at most.
+export positional fn fetch(head: [u8], body: [u8], patience: u32, all: Durations.Duration?) -> u64 {
   let f = own(.fetch)
   if f == null { return 0 }
+  // A page takes 0 for no end.
+  var milliseconds: u32 = 0
+  if let most = all { milliseconds = u32(min(most.whole_milliseconds() + 1, greatest(u32))) }
   return fetches(
     at = f,
     head = address(head),
@@ -363,7 +378,7 @@ export positional fn fetch(head: [u8], body: [u8], patience: u32, all: u32) -> u
     body = address(body),
     body_count = length(body),
     patience = patience,
-    all = all,
+    all = milliseconds,
   )
 }
 

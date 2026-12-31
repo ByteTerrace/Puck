@@ -36,8 +36,8 @@ export fn begin() {
   let t = &Surroundings.Table(at)
   t.is_page = true
   Surroundings.put(&t, .memory, address(memory))
-  Surroundings.put(&t, .now, address(now))
-  Surroundings.put(&t, .seconds, address(seconds))
+  Surroundings.put(&t, .timer, address(timer))
+  Surroundings.put(&t, .clock, address(clock))
   Surroundings.put(&t, .sleep, address(sleep))
   Surroundings.put(&t, .random, address(random))
   Surroundings.put(&t, .variable, address(variable))
@@ -70,9 +70,9 @@ positional fn space_at(at: ptr, count: u64) -> &[u8] {
   return view_from_pointer(&[u8], at, if at == null then 0 else min(count, greatest(u32)))
 }
 
-fn now() -> u64 { return Os.now_ns() }
+fn timer() -> u64 { return Os.now_ns() }
 
-fn seconds() -> u64 { return Os.unix_seconds() }
+fn clock() -> u64 { return Os.unix_seconds() }
 
 fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
 

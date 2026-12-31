@@ -207,11 +207,11 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
 positional fn trouble(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, door: Stands.Door) {
   let nothing = stack(Storage.How)
   let thing = stack(Storage.Thing)
-  let from = Surroundings.now()
+  let from = Surroundings.timer()
   let failed = TrialRuns.count(&r, "failed")
   let _ = TrialRuns.tell(&r, door, "fail?status=503&times=2&after=1")
   let is_put = Storage.put(&j, &box, "patient", "it came through", &nothing, &thing)
-  let took = sat(Surroundings.now() - from) / 1000000
+  let took = Surroundings.timer().since(from).whole_milliseconds()
   let is_waited = took >= 2000 and TrialRuns.count(&r, "failed") == failed + 2
   TrialRuns.works(&r, &j, "a busy service is asked again when it says (`Retry-After`)", is_put and is_waited)
   let asked = TrialRuns.count(&r, "failed")
@@ -304,18 +304,18 @@ export positional fn large_file(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.B
     place = sat(place + length(some))
   }
   Surroundings.close_file(file)
-  let began = Surroundings.now()
+  let began = Surroundings.timer()
   let is_up = Storage.upload_file(&j, &box, name, path, &how, &thing)
-  let up = sat(Surroundings.now() - began) / 1000000
+  let up = Surroundings.timer().since(began).whole_milliseconds()
   TrialRuns.works(
     &r,
     &j,
     j.room.joined(["upload a file of ", megabytes, " MiB in parts, 6 at a time, in ", j.room.decimal(up), " ms"]),
     is_up and thing.size == size,
   )
-  let next = Surroundings.now()
+  let next = Surroundings.timer()
   let is_down = Storage.download_file(&j, &box, name, back, &stack(Storage.How(lanes = 6)), &thing)
-  let down = sat(Surroundings.now() - next) / 1000000
+  let down = Surroundings.timer().since(next).whole_milliseconds()
   TrialRuns.works(&r, &j, j.room.joined(["download it, 6 ranges at a time, in ", j.room.decimal(down), " ms"]), is_down)
   let a = stack([u8; 32])
   let b = stack([u8; 32])
