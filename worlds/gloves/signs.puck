@@ -15,6 +15,10 @@ input gloves: Gloves
 const wide: u32 = 1280
 const high: u32 = 720
 const marks: u32 = 256
+const most_parts: u32 = 32
+// A line can break before and behind each ideograph, so each of the 4 x 32 letters of the queue can be a word.
+const most_words: u32 = 160
+const most_tracks: u32 = 64
 const texels: u32 = length(GlovesLetters.ink)
 
 export enum Class: u8 {
@@ -119,7 +123,7 @@ positional fn put(w: &Texts.Writer, scalar: u32) {
   for i in 0..one.length { w.write([u8((one.bytes >> (i * 8)) & 0xFF)]) }
 }
 
-fn view(ui: &Parts.Ui(Class, bool, 32, 1024), told: Told, own: Gloves.State) {
+fn view(ui: &Parts.Ui(Class, bool, most_parts, 1024), told: Told, own: Gloves.State) {
   let views = told.views
   let line = stack(Texts.Writer(to = stack([u8; 512])))
   ui.group(.page, () {
@@ -168,6 +172,29 @@ fn view(ui: &Parts.Ui(Class, bool, 32, 1024), told: Told, own: Gloves.State) {
   })
 }
 
+positional fn laid(ui: &Parts.Ui(Class, bool, most_parts, 1024), screen: &Screens.Screen) -> bool {
+  return Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = Screens.Window(wide = wide, high = high),
+    style = (class) { styles[class] },
+    turned = stack(Drawings.Touched).turned,
+    faces = Screens.single(GlovesLetters.metrics, GlovesLetters.font),
+  )
+}
+
+// The whole queue full of ideographs has room.
+example {
+  let own = stack(Gloves.State)
+  for i in 0..length(own.stock) { own.stock[i] = 0x6D77 }
+  let ui = stack(Parts.Ui(Class, bool, most_parts, 1024))
+  view(ui = &ui, told = Told(views = 8, queued = 128), own = own)
+  let room = stack(Screens.Room(most_parts, most_words, most_tracks))
+  let screen = stack(Screens.over(&room))
+  laid(&ui, &screen)
+  screen.words >= 128
+}
+
 tick {
   let now = Told(
     views = u32(gloves.views),
@@ -181,19 +208,12 @@ tick {
   if is_open and now == told { return }
   told = now
   is_open = true
-  let ui = stack(Parts.Ui(Class, bool, 32, 1024))
+  let ui = stack(Parts.Ui(Class, bool, most_parts, 1024))
   view(ui = &ui, told = told, own = gloves)
-  let room = stack(Screens.Room(32, 96, 64))
+  let room = stack(Screens.Room(most_parts, most_words, most_tracks))
   let screen = stack(Screens.over(&room))
   let faces = Screens.single(GlovesLetters.metrics, GlovesLetters.font)
-  Screens.lay(
-    ui = &ui,
-    screen = &screen,
-    window = Screens.Window(wide = wide, high = high),
-    style = (class) { styles[class] },
-    turned = stack(Drawings.Touched).turned,
-    faces = faces,
-  )
+  if not laid(&ui, &screen) { fault("the signs did not fit in the room for their layout") }
   // Nobody presses anything here, and no colour changes by and by.
   let _ = Drawings.draw(
     ui = &ui,
@@ -205,6 +225,7 @@ tick {
     pictures = [],
     to = &drawing,
   )
+  if drawing.short { fault("the signs did not fit in their drawing") }
 }
 
 pass signs: graphics(screen, blend = over) {
