@@ -130,6 +130,7 @@ fn command(start: ptr) -> u32 {
   try_taught(&r)
   try_vetted(&r)
   try_instances(&r)
+  try_reaches(&r)
   try_wanting(&r)
   try_reached(&r)
   try_bare(&r)
@@ -956,6 +957,118 @@ positional fn try_instances(r: &Run) {
   says(&r, "  and is told where its own is filled in place of that", words, false, "error E019")
   write(&r, "instances/filler.puck", filler_of_one)
   says(&r, "  and passes again where that is filled as before", words, true, "All checks passed")
+}
+
+const desks: [u8] = """
+raw module Desks
+import Shelf
+export struct Desk { rows: Shelf.Rows }
+export struct Room { all: &[Shelf.Rows] }
+export positional fn rows_of(r: &Room) -> &[Shelf.Rows] { return r.all }
+export positional fn given(d: &Desk) -> &[u32] { return d.rows.room.zeros(2) }
+export positional fn ended(d: &Desk) { d.rows.arena.reset(0) }
+
+"""
+
+const racks: [u8] = """
+raw module Desks
+import Shelf
+export struct Rack { rows: Shelf.Rows(T) } where T in any
+
+"""
+
+// Readers of a view after its memory is gone, none of which names the struct that has both.
+const by_a_result: [u8] = """
+raw module Reader
+import Desks
+fn late(r: &Desks.Room) -> u32 {
+  let own = &Desks.rows_of(&r)[0] else { return 0 }
+  let all: &[u32] = own.room.zeros(2)
+  own.arena.reset(0)
+  return all[0] else 0
+}
+
+"""
+
+const by_an_element: [u8] = """
+raw module Reader
+import Desks
+fn late(desks: &[Desks.Desk]) -> u32 {
+  let own = &desks[0] else { return 0 }
+  let all: &[u32] = own.rows.room.zeros(2)
+  own.rows.arena.reset(0)
+  return all[0] else 0
+}
+
+"""
+
+const by_an_open_type: [u8] = """
+raw module Reader
+import Desks
+fn late(rack: &Desks.Rack(u32)) -> u32 {
+  let all: &[u32] = rack.rows.room.zeros(2)
+  rack.rows.arena.reset(0)
+  return all[0] else 0
+}
+
+"""
+
+const by_summaries: [u8] = """
+raw module Reader
+import Desks
+fn late(d: &Desks.Desk) -> u32 {
+  let all = Desks.given(&d)
+  Desks.ended(&d)
+  return all[0] else 0
+}
+
+"""
+
+struct Reach { what: [u8] reader: [u8] is_open: bool = false }
+
+// What a third module learns of a struct makes the reader wrong, whose own text and whose callees stay. It comes to that
+// struct by what a call gives, behind a view, by a type that it leaves open or by what summaries say alone.
+positional fn try_reaches(r: &Run) {
+  let ways = stack([
+    Reach(what = "a late read passes of what a call gives", reader = by_a_result),
+    Reach(what = "a late read passes of an element behind a view", reader = by_an_element),
+    Reach(what = "a late read passes of a struct with an open type", reader = by_an_open_type, is_open = true),
+    Reach(what = "a late read passes of what two callees do", reader = by_summaries)
+  ])
+  for nth in 0..4u32 {
+    let way = ways[nth]
+    let folder = r.program.room.joined(["reaches/", r.program.room.decimal(nth)])
+    let near = r.program.room.joined([folder, "/of"])
+    let filled = r.program.room.joined([near, "/filler.puck"])
+    let words = stack(["check", path(&r, near), "--cache-at", path(&r, r.program.room.joined([folder, "/kept"]))])
+    write(&r, r.program.room.joined([near, "/shelf.puck"]), if way.is_open then shelf_of_any else shelf)
+    write(&r, r.program.room.joined([near, "/desks.puck"]), if way.is_open then racks else desks)
+    write(&r, r.program.room.joined([near, "/reader.puck"]), way.reader)
+    write(&r, filled, "raw module Filler\n")
+    says(&r, way.what, words, true, "All checks passed")
+    write(&r, filled, if way.is_open then edited(&r, filler_of_one, "u8", "u32") else filler)
+    let warm = said_of(&r, words)
+    let is_told = warm.code != 0 and has(warm.text, "error E019")
+    hold(&r, "  and is told once another module says what lies in what", is_told, warm.text)
+    let cold = said_of(
+      &r,
+      stack(["check", path(&r, near), "--cache-at", path(&r, r.program.room.joined([folder, "/empty"]))]),
+    )
+    hold(
+      &r,
+      "  in the words of a check with nothing cached",
+      cold.code == warm.code and cold.text == warm.text,
+      cold.text,
+    )
+  }
+  // Here it is the body of the callee that changes, which the check walks for the caller.
+  write(&r, "reaches/joined/upper.puck", joined_above)
+  write(&r, "reaches/joined/lower.puck", joined_below)
+  let words = stack(["check", path(&r, "reaches/joined"), "--cache-at", path(&r, "ways/joined-kept")])
+  says(&r, "a call that hands over one place twice passes", words, true, "All checks passed")
+  let late = edited(&r, edited(&r, joined_below, "  let had = p.x\n", ""), "return had", "return p.x")
+  write(&r, "reaches/joined/lower.puck", late)
+  says(&r, "  and is told once the callee reads it behind what it puts there", words, false, "error E019")
 }
 
 // Two programs of one folder, of which the second has the module that teaches the other two something. Each verdict is
