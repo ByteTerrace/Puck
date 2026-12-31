@@ -38,14 +38,20 @@ positional fn faces() -> Screens.Faces {
 %theme:const theme: Styles.Theme = {Name}.theme
 %!theme:const theme: Styles.Theme = Styles.Theme()
 
-export state {
+// Keep the model with its input buffers. The session lives in memory even when
+// the model is small enough to be a value in a tick.
+export struct Session {
 %live:  model: {Name}.Model
 %effects:  later: Requests.Later({Name}.Event)
-  room: Screens.Room({parts}, {words}, {lanes})
   touched: Drawings.Touched
+  value: Gestures.Value
+}
+
+export state {
+  session: Session
+  room: Screens.Room({parts}, {words}, {lanes})
   moods: Drawings.Moods
   drawing: Drawings.Drawing(marks)
-  value: Gestures.Value
   ink: [u32; texels] = {Letters}.ink
 %bold_font:  bold_ink: [u32; bold_texels] = {BoldLetters}.ink
 %pictures:  images: [u32; picture_pixels] = {Pictures}.pixels
@@ -78,7 +84,7 @@ fn show(
 tick {
   now = wrap(now + 16)
   let given = Gestures.given_of(player, TextInput.typed(text = words), wide, high)
-%effects:  let waits = later.is_waiting()
+%effects:  let waits = session.later.is_waiting()
   let blinks = writing.on and now % 500 < 16
   // Skip ticks without input, transitions or a blinking caret, so the picture stays unchanged.
   if is_open
@@ -93,40 +99,40 @@ tick {
   }
   let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
   let screen = stack(Screens.over(&room))
-%live:  show(ui = &ui, screen = &screen, model = model, touched = touched)
-%!live:  show(ui = &ui, screen = &screen, touched = touched)
+%live:  show(ui = &ui, screen = &screen, model = session.model, touched = session.touched)
+%!live:  show(ui = &ui, screen = &screen, touched = session.touched)
   let done = stack(Gestures.Done({Event}))
   Gestures.take(
     ui = &ui,
     screen = &screen,
-    touched = &touched,
+    touched = &session.touched,
     given = given,
     faces = faces(),
-    value = &value,
+    value = &session.value,
     done = &done,
   )
 %effects:  let do = stack(Requests.Wants({Name}.Event))
-%begins:%effects:  if not is_open { {Name}.begin(model = &model, do = &do) done.is_changed = true }
-%begins:%!effects:  if not is_open { {Name}.begin(model = &model) done.is_changed = true }
+%begins:%effects:  if not is_open { {Name}.begin(model = &session.model, do = &do) done.is_changed = true }
+%begins:%!effects:  if not is_open { {Name}.begin(model = &session.model) done.is_changed = true }
 %live:  if let event = done.event {
-%effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value), do = &do)
-%!effects:%live:    {Name}.update(model = &model, event = event, value = Gestures.text_of(&value))
+%effects:%live:    {Name}.update(model = &session.model, event = event, value = Gestures.text_of(&session.value), do = &do)
+%!effects:%live:    {Name}.update(model = &session.model, event = event, value = Gestures.text_of(&session.value))
 %live:  }
-%effects:  if not later.take_all(&do, now) { fault("too many pending interface requests") }
+%effects:  if not session.later.take_all(&do, now) { fault("too many pending interface requests") }
 %effects:  while true bound Requests.most_open {
-%effects:    let event = later.next(now) else { break }
-%effects:    {Name}.update(model = &model, event = event, value = "", do = &do)
-%effects:    if not later.take_all(&do, now) { fault("too many pending interface requests") }
+%effects:    let event = session.later.next(now) else { break }
+%effects:    {Name}.update(model = &session.model, event = event, value = "", do = &do)
+%effects:    if not session.later.take_all(&do, now) { fault("too many pending interface requests") }
 %effects:    done.is_changed = true
 %effects:  }
-%live:  if done.is_changed { show(ui = &ui, screen = &screen, model = model, touched = touched) }
-%!live:  if done.is_changed { show(ui = &ui, screen = &screen, touched = touched) }
+%live:  if done.is_changed { show(ui = &ui, screen = &screen, model = session.model, touched = session.touched) }
+%!live:  if done.is_changed { show(ui = &ui, screen = &screen, touched = session.touched) }
 %pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
 %pictures:  {Pictures}.pictures(&pics)
   is_moving = Drawings.draw(
     ui = &ui,
     screen = &screen,
-    touched = &touched,
+    touched = &session.touched,
     moods = &moods,
     how = Drawings.How(theme = theme, is_dark = true, now = now),
     faces = faces(),
@@ -137,7 +143,7 @@ tick {
   if drawing.short { fault("the drawing ran out of marks") }
   is_open = true
   writing.on = false
-  if let f = Gestures.find(&ui, &screen, touched.focused) { writing.on = ui.parts[f].kind == .field or ui.parts[f].kind == .area }
+  if let f = Gestures.find(&ui, &screen, session.touched.focused) { writing.on = ui.parts[f].kind == .field or ui.parts[f].kind == .area }
 }
 
 // Returns the scale at which the interface fills the screen without changing its proportions.

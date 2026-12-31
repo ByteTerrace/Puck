@@ -1,0 +1,33 @@
+/// A live page whose entire model is one bit. It also makes a world with `--letters`.
+module Switch
+import HtmlTexts
+import Parts
+import Styles
+
+export const page = HtmlTexts.Document(title = "Light", language = "en")
+export enum Class: u8 { column = 0 }
+export const styles: [Styles.Style; Class] = [column = Styles.Style(flow = .column)]
+export enum Event: u8 { toggle = 0 }
+export struct Model { on: bool = false }
+
+export fn update(model: &Model, event: Event, value: [u8]) { model.on = not model.on }
+
+export fn view(ui: &Parts.Ui(Class, Event, 4, 64), model: Model) {
+  ui.page(.column, () {
+    ui.main(.column, () {
+      ui.heading(none, 1, "Light")
+      ui.button(none, if model.on then "Turn off" else "Turn on", .toggle)
+    })
+  })
+}
+
+example {
+  let model = stack(Model)
+  let ui = stack(Parts.Ui(Class, Event, 4, 64))
+  view(ui = &ui, model = model)
+  not ui.short and ui.count == 4 and ui.text_of(ui.parts[3].text) == "Turn on"
+  update(model = &model, event = .toggle, value = "")
+  ui.clear()
+  view(ui = &ui, model = model)
+  not ui.short and ui.count == 4 and ui.text_of(ui.parts[3].text) == "Turn off"
+}
