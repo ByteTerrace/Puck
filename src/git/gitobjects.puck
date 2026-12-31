@@ -316,6 +316,12 @@ positional fn tag_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -> [
   return if t.tagger == "" then "" else person_fault(t.tagger)
 }
 
+example {
+  let text = "object ce013625030ba8dba906f756967f9e9ca394464a\ntype commit\ntag v1\ntagger A <b> 5 +0\n\nOne\n"
+  fault_of(.tag, text, .sha1, false) == ""
+  fault_of(.tag, text, .sha1, true) == "a time zone is wrong"
+}
+
 positional fn person_fault(line: [u8]) -> [u8] {
   let r = stack(Texts.Cursor(rest = line))
   if Texts.starts_with(text = line, front = "<") { return "a name is missing" }
