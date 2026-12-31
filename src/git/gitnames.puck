@@ -88,8 +88,14 @@ positional fn is_called(name: [u8], word: [u8]) -> bool {
   var at: u64 = 0
   while r.rest != "" bound Views.most {
     if any(for joiner in joiners { r.consume_prefix(joiner) }) { continue }
-    if at >= length(word) or Texts.lowercase(c = r.rest[0] else 0) != word[at] { return false }
-    at = at + 1
+    let c = r.rest[0] else 0
+    if at == length(word) {
+      if c == ':' or c == '\\' { return true }
+      if c != ' ' and c != '.' { return false }
+    } else {
+      if Texts.lowercase(c = c) != word[at] { return false }
+      at = at + 1
+    }
     r.rest = r.rest[1..] else ""
   }
   return at == length(word)
@@ -117,6 +123,9 @@ example {
   not is_part(".git", .linux) and not is_part(".GIT", .linux) and not is_part("GIT~1", .linux)
   not is_part(".git ", .linux) and not is_part(".git. .", .linux) and not is_part(".git::$INDEX_ALLOCATION", .linux)
   not is_part(".git\\config", .linux) and not is_part(".g\u{200C}it", .linux) and not is_part("\u{FEFF}.Git", .linux)
+  not is_part(".g\u{200C}it ", .linux)
+      and not is_part(".g\u{200C}it.", .linux)
+      and not is_part(".g\u{200C}it::$DATA", .linux)
   is_part(".g\u{200C}itx", .linux) and is_part("ä.git", .linux)
   not is_part("con", .windows) and not is_part("a:b", .windows) and not is_part("a.", .windows)
   not is_part("a\\b", .windows) and is_part("a b", .windows)
@@ -127,6 +136,7 @@ example {
   not is_path("a/.git/config", .linux) and not is_path("../a", .linux) and not is_path("", .linux)
   is_no_link(".gitmodules") and is_no_link(".GITMODULES") and not is_no_link(".gitignore")
   is_modules("gitmod~1") and is_modules("GI7EBA~1. ") and is_modules("gi7eb~42") and is_modules("~1000000")
+  is_modules(".git\u{200C}modules ") and is_attributes(".git\u{200C}attributes.")
   not is_modules("gitmod~5") and not is_modules("gi7eba~0") and not is_modules("gitmod~1x") and not is_modules("gitmod")
   is_attributes(".gitattributes ") and is_attributes("gitatt~2") and not is_attributes("gitmod~1")
 }
