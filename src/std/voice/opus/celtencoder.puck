@@ -1215,6 +1215,283 @@ const intensity_thresholds: [i16] = [1, 2, 3, 4, 5, 6, 7, 8, 16, 24, 36, 44, 50,
 
 const intensity_histeresis: [i16] = [1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 3, 3, 4, 5, 6, 8, 8]
 
+// Writes which bands get more bits than their share, by [offsets] as far as there is room, and leaves there how many
+// each has got. Returns how many bits that are, in eighths, or `none` where a band lies outside of its buffer.
+positional fn code_boosts(
+  enc: &OpusCoder.Coder,
+  offsets: &[i32],
+  cap: [i32],
+  start: i32,
+  end: i32,
+  c_2: i32,
+  lm: i32 in 0..=3,
+  total_bits: i32,
+) -> i32? {
+  var dynalloc_logp: i32 = 6
+  var total_boost: i32 = 0
+  var tell: i32 = wrap(OpusCoder.ec_tell_frac(&enc))
+  for i in start..end {
+    let width: i32 = wrap(wrap(c_2 * (i32(OpusModes.e_bands[(i + 1)]) - OpusModes.e_bands[i])) << lm) else 0
+    // quanta is 6 bits, but no more than 1 bit/sample
+    // and no less than 1/8 bit/sample
+    let quanta: i32 = min(wrap(width << OpusSizes.bitres), max(48, width))
+    var dynalloc_loop_logp: i32 = dynalloc_logp
+    var boost: i32 = 0
+    var j: i32
+    j = 0
+    while tell + (dynalloc_loop_logp << OpusSizes.bitres) < total_bits - total_boost
+        and ((boost < cap[i]) else false) bound 65536 else { return none } {
+      let flag: i32 = (if j < offsets[i] then 1 else 0) else 0
+      OpusCoder.ec_enc_bit_logp(&enc, flag, wrap(dynalloc_loop_logp))
+      tell = wrap(OpusCoder.ec_tell_frac(&enc))
+      if flag == 0 {
+        break
+      }
+      boost = wrap(boost + quanta)
+      total_boost = wrap(total_boost + quanta)
+      dynalloc_loop_logp = 1
+      wrap(j += 1)
+    }
+    // Making dynalloc more likely
+    if j != 0 {
+      dynalloc_logp = max(2, wrap(dynalloc_logp - 1))
+    }
+    offsets[i] = boost else { return none }
+  }
+  return total_boost
+}
+
+// Decides how far the pulses of a band are spread over it ([State.spread_decision]), and the taps of the next filter.
+positional fn choose_spread(
+  st: &State,
+  x: [i16],
+  spread_weight: [i32],
+  hybrid: i32,
+  is_transient: i32,
+  short_blocks: i32,
+  nb_available_bytes: i32,
+  pf_on: i32,
+  eff_end: i32,
+  c_2: i32,
+  m: i32,
+) {
+  if st.lfe != 0 {
+    st.tapset_decision = 0
+    st.spread_decision = OpusSizes.spread_normal
+  } else {
+    if hybrid != 0 {
+      if st.complexity == 0 {
+        st.spread_decision = OpusSizes.spread_none
+      } else {
+        if is_transient != 0 {
+          st.spread_decision = OpusSizes.spread_normal
+        } else {
+          st.spread_decision = OpusSizes.spread_aggressive
+        }
+      }
+    } else {
+      if short_blocks != 0 or st.complexity < 3 or nb_available_bytes < 10 * c_2 {
+        if st.complexity == 0 {
+          st.spread_decision = OpusSizes.spread_none
+        } else {
+          st.spread_decision = OpusSizes.spread_normal
+        }
+      } else {
+        // Disable new spreading+tapset estimator until we can show it works
+        // better than the old one. So far it seems like spreading_decision()
+        // works best.
+        let own_13 = stack([st.tonal_average])
+        let own_14 = stack([st.hf_average])
+        let own_15 = stack([st.tapset_decision])
+        st.spread_decision = OpusBands.spreading_decision(
+          x,
+          &own_13,
+          st.spread_decision,
+          &own_14,
+          &own_15,
+          (if pf_on != 0 and short_blocks == 0 then i32(1) else 0),
+          eff_end,
+          c_2,
+          m,
+          spread_weight,
+        )
+        st.tonal_average = own_13[0]
+        st.hf_average = own_14[0]
+        st.tapset_decision = own_15[0]
+      }
+    }
+  }
+}
+
+// Returns how many bytes a frame of a variable rate gets, at most [given_nb_compressed_bytes], and notes in [st] how far
+// that is from the rate that is to be kept over time.
+positional fn aim_rate(
+  st: &State,
+  given_nb_compressed_bytes: i32,
+  vbr_rate: i32,
+  equiv_rate: i32,
+  hybrid: i32,
+  lm: i32 in 0..=3,
+  c_2: i32,
+  tot_boost: i32,
+  tf_estimate: i16,
+  pitch_change: i32,
+  max_depth: i16,
+  surround_masking: i16,
+  temporal_vbr: i16,
+  tell: i32,
+  tell0_frac: i32,
+  total_boost: i32,
+  silence: i32,
+) -> i32 {
+  // The target rate in 8th bits per frame
+  let lm_diff: i32 = wrap(3 - lm)
+  // Don't attempt to use more than 510 kb/s, even for frames smaller than 20 ms.
+  // The CELT allocator will just not be able to use more than that anyway.
+  let nb_compressed_bytes: i32 = min(given_nb_compressed_bytes, i32(1275) >> wrap(3 - lm))
+  var base_target: i32
+  if hybrid == 0 {
+    base_target = wrap(vbr_rate - (wrap(40 * c_2 + 20) << OpusSizes.bitres))
+  } else {
+    base_target = max(0, wrap(vbr_rate - (wrap(9 * c_2 + 4) << OpusSizes.bitres)))
+  }
+  if st.constrained_vbr != 0 {
+    base_target = wrap(base_target + (st.vbr_offset >> lm_diff))
+  }
+  var target: i32
+  if hybrid == 0 {
+    target = compute_vbr(
+      &st.analysis,
+      base_target,
+      lm,
+      equiv_rate,
+      st.last_coded_bands,
+      c_2,
+      st.intensity,
+      st.constrained_vbr,
+      st.stereo_saving,
+      tot_boost,
+      tf_estimate,
+      pitch_change,
+      max_depth,
+      st.lfe,
+      (if 0 != 0 then i32(1) else 0),
+      surround_masking,
+      temporal_vbr,
+    )
+  } else {
+    target = base_target
+    // Tonal frames (offset<100) need more bits than noisy (offset>100) ones.
+    if st.silk_info.offset < 100 {
+      target = wrap(target + (i32(96) >> wrap(3 - lm)))
+    }
+    if st.silk_info.offset > 100 {
+      target = wrap(target - (i32(144) >> wrap(3 - lm)))
+    }
+    // Boosting bitrate on transients and vowels with significant temporal
+    // spikes.
+    target = wrap(target + OpusMaths.mult16_16_q14(wrap(i32(tf_estimate) - 4096), 400))        // 4096 is 0.25 in Q14
+    // If we have a strong transient, let's make sure it has enough bits to code
+    // the first two bands, so that it can use folding rather than noise.
+    // 11469 is 0.7 in Q14
+    if tf_estimate > 11469 {
+      target = max(target, 400)
+    }
+  }
+  // The current offset is removed from the target and the space used
+  // so far is added
+  target = wrap(target + tell)
+  // In VBR mode the frame size must not be reduced so much that it would
+  // result in the encoder running out of bits.
+  // The margin of 2 bytes ensures that none of the bust-prevention logic
+  // in the decoder will have triggered so far.
+  var min_allowed: i32 = wrap((wrap(tell + total_boost + 64 - 1) >> 6) + 2)
+  // Take into account the 37 bits we need to have left in the packet to
+  // signal a redundant frame in hybrid mode. Creating a shorter packet would
+  // create an entropy coder desync.
+  if hybrid != 0 {
+    min_allowed = max(min_allowed, wrap(tell0_frac + 296 + total_boost + 64 - 1) >> 6)
+  }
+  var nb_available_bytes: i32 = wrap(target + 32) >> 6
+  nb_available_bytes = max(min_allowed, nb_available_bytes)
+  nb_available_bytes = min(nb_compressed_bytes, nb_available_bytes)
+  // By how much did we "miss" the target on that frame
+  var delta: i32 = wrap(target - vbr_rate)
+  target = wrap(nb_available_bytes << 6)
+  // If the frame is silent we don't adjust our drift, otherwise
+  // the encoder will shoot to very high rates after hitting a
+  // span of silence, but we do allow the bitres to refill.
+  // This means that we'll undershoot our target in CVBR/VBR modes
+  // on files with lots of silence.
+  if silence != 0 {
+    nb_available_bytes = 2
+    target = 128
+    delta = 0
+  }
+  var alpha: i16
+  if st.vbr_count < 970 {
+    wrap(st.vbr_count += 1)
+    alpha = wrap(OpusRoots.rcp(wrap(wrap(i32(st.vbr_count + 20)) << 16)))
+  } else {
+    alpha = 33        // 33 is 0.001 in Q15
+  }
+  // How many bits have we used in excess of what we're allowed
+  if st.constrained_vbr != 0 {
+    st.vbr_reservoir = wrap(st.vbr_reservoir + (target - vbr_rate))
+  }
+  // printf ("%d\n", st->vbr_reservoir);
+  // Compute the offset we need to apply in order to reach the target
+  if st.constrained_vbr != 0 {
+    st.vbr_drift = wrap(st.vbr_drift
+        + OpusMaths.mult16_32_q15(alpha, wrap(delta * (i32(1) << lm_diff) - st.vbr_offset - st.vbr_drift)))
+    st.vbr_offset = wrap(-st.vbr_drift)
+  }
+  // printf ("%d\n", st->vbr_drift);
+  if st.constrained_vbr != 0 and st.vbr_reservoir < 0 {
+    // We're under the min value -- increase rate
+    let adjust: i32 = wrap(-st.vbr_reservoir) / 64
+    // Unless we're just coding silence
+    nb_available_bytes = wrap(nb_available_bytes + (if silence != 0 then 0 else adjust))
+    st.vbr_reservoir = 0
+  }
+  // printf ("+%d\n", adjust);
+  return min(nb_compressed_bytes, nb_available_bytes)
+}
+
+// Keeps the energies of this frame for the transients and the lost packets of the next ones. The bands outside of
+// [start] and [end] have none. Returns `false` where a band lies outside of what [st] has.
+positional fn remember_energies(st: &State, start: i32, end: i32, nb_ebands: i32, cc: i32, is_transient: i32) -> bool {
+  if is_transient == 0 {
+    let to_23 = &st.old_log_e2[0..]
+    let from_24 = st.old_log_e[0..]
+    OpusMaths.copy(&to_23, from_24, wrap(cc * nb_ebands))
+    let to_25 = &st.old_log_e[0..]
+    let from_26 = st.old_band_e[0..]
+    OpusMaths.copy(&to_25, from_26, wrap(cc * nb_ebands))
+  } else {
+    for i in 0..wrap(cc * nb_ebands) {
+      st.old_log_e[i] = min(st.old_log_e[i], st.old_band_e[i]) else { return false }
+    }
+  }
+  // In case start or end were to change
+  var c: i32 = 0
+  while true bound 65536 else { return false } {
+    for i in 0..start {
+      st.old_band_e[(c * nb_ebands + i)] = 0 else { return false }
+      st.old_log_e2[(c * nb_ebands + i)] = -28672 else { return false }
+      st.old_log_e[(c * nb_ebands + i)] = st.old_log_e2[(c * nb_ebands + i)] else { return false }
+    }
+    for i in end..nb_ebands {
+      st.old_band_e[(c * nb_ebands + i)] = 0 else { return false }
+      st.old_log_e2[(c * nb_ebands + i)] = -28672 else { return false }
+      st.old_log_e[(c * nb_ebands + i)] = st.old_log_e2[(c * nb_ebands + i)] else { return false }
+    }
+    wrap(c += 1)
+    if c >= cc { break }
+  }
+  return true
+}
+
 /// See `celt_encode_with_ec` of the reference.
 export positional fn encode_with_ec(
   st: &State,
@@ -1663,52 +1940,7 @@ export positional fn encode_with_ec(
   st.delayed_intra = own_12[0]
   tf_encode(start, end, is_transient, &tf_res, lm, tf_select, &enc)
   if OpusCoder.ec_tell(&enc) + 4 <= total_bits {
-    if st.lfe != 0 {
-      st.tapset_decision = 0
-      st.spread_decision = OpusSizes.spread_normal
-    } else {
-      if hybrid != 0 {
-        if st.complexity == 0 {
-          st.spread_decision = OpusSizes.spread_none
-        } else {
-          if is_transient != 0 {
-            st.spread_decision = OpusSizes.spread_normal
-          } else {
-            st.spread_decision = OpusSizes.spread_aggressive
-          }
-        }
-      } else {
-        if short_blocks != 0 or st.complexity < 3 or nb_available_bytes < 10 * c_2 {
-          if st.complexity == 0 {
-            st.spread_decision = OpusSizes.spread_none
-          } else {
-            st.spread_decision = OpusSizes.spread_normal
-          }
-        } else {
-          // Disable new spreading+tapset estimator until we can show it works
-          // better than the old one. So far it seems like spreading_decision()
-          // works best.
-          let own_13 = stack([st.tonal_average])
-          let own_14 = stack([st.hf_average])
-          let own_15 = stack([st.tapset_decision])
-          st.spread_decision = OpusBands.spreading_decision(
-            x,
-            &own_13,
-            st.spread_decision,
-            &own_14,
-            &own_15,
-            (if pf_on != 0 and short_blocks == 0 then i32(1) else 0),
-            eff_end,
-            c_2,
-            m,
-            spread_weight,
-          )
-          st.tonal_average = own_13[0]
-          st.hf_average = own_14[0]
-          st.tapset_decision = own_15[0]
-        }
-      }
-    }
+    choose_spread(&st, x, spread_weight, hybrid, is_transient, short_blocks, nb_available_bytes, pf_on, eff_end, c_2, m)
     // printf("%d %d\n", st->tapset_decision, st->spread_decision);
     // printf("%f %d %f %d\n\n", st->analysis.tonality, st->spread_decision, st->analysis.tonality_slope, st->tapset_decision);
     OpusCoder.ec_enc_icdf(&enc, st.spread_decision, OpusModes.spread_icdf, 5)
@@ -1719,40 +1951,9 @@ export positional fn encode_with_ec(
   }
   let cap = stack([i32; 21])
   OpusCombs.init_caps(&cap, lm, c_2)
-  var dynalloc_logp: i32 = 6
   total_bits = wrap(total_bits << OpusSizes.bitres)
-  var total_boost: i32 = 0
+  let total_boost: i32 = code_boosts(&enc, &offsets, cap, start, end, c_2, lm, total_bits) else { return 0 }
   tell = wrap(OpusCoder.ec_tell_frac(&enc))
-  for i in start..end {
-    let width: i32 = wrap(wrap(c_2 * (i32(OpusModes.e_bands[e_bands_at + (i + 1)]) - OpusModes.e_bands[e_bands_at + i]))
-        << lm)
-        else 0
-    // quanta is 6 bits, but no more than 1 bit/sample
-    // and no less than 1/8 bit/sample
-    let quanta: i32 = min(wrap(width << OpusSizes.bitres), max(48, width))
-    var dynalloc_loop_logp: i32 = dynalloc_logp
-    var boost: i32 = 0
-    var j: i32
-    j = 0
-    while tell + (dynalloc_loop_logp << OpusSizes.bitres) < total_bits - total_boost
-        and ((boost < cap[i]) else false) bound 65536 else { return 0 } {
-      let flag: i32 = (if j < offsets[i] then 1 else 0) else 0
-      OpusCoder.ec_enc_bit_logp(&enc, flag, wrap(dynalloc_loop_logp))
-      tell = wrap(OpusCoder.ec_tell_frac(&enc))
-      if flag == 0 {
-        break
-      }
-      boost = wrap(boost + quanta)
-      total_boost = wrap(total_boost + quanta)
-      dynalloc_loop_logp = 1
-      wrap(j += 1)
-    }
-    // Making dynalloc more likely
-    if j != 0 {
-      dynalloc_logp = max(2, wrap(dynalloc_logp - 1))
-    }
-    offsets[i] = boost else { return 0 }
-  }
   if c_2 == 2 {
     // 0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19  20  off
     // Always use MS for 2.5 ms frames until we can do a better analysis
@@ -1796,119 +1997,25 @@ export positional fn encode_with_ec(
   }
   // Variable bitrate
   if vbr_rate > 0 {
-    // The target rate in 8th bits per frame
-    let lm_diff: i32 = wrap(3 - lm)
-    // Don't attempt to use more than 510 kb/s, even for frames smaller than 20 ms.
-    // The CELT allocator will just not be able to use more than that anyway.
-    nb_compressed_bytes = min(nb_compressed_bytes, i32(1275) >> wrap(3 - lm))
-    var base_target: i32
-    if hybrid == 0 {
-      base_target = wrap(vbr_rate - (wrap(40 * c_2 + 20) << OpusSizes.bitres))
-    } else {
-      base_target = max(0, wrap(vbr_rate - (wrap(9 * c_2 + 4) << OpusSizes.bitres)))
-    }
-    if st.constrained_vbr != 0 {
-      base_target = wrap(base_target + (st.vbr_offset >> lm_diff))
-    }
-    var target: i32
-    if hybrid == 0 {
-      target = compute_vbr(
-        &st.analysis,
-        base_target,
-        lm,
-        equiv_rate,
-        st.last_coded_bands,
-        c_2,
-        st.intensity,
-        st.constrained_vbr,
-        st.stereo_saving,
-        tot_boost[0],
-        tf_estimate[0],
-        pitch_change,
-        max_depth,
-        st.lfe,
-        (if 0 != 0 then i32(1) else 0),
-        surround_masking,
-        temporal_vbr,
-      )
-    } else {
-      target = base_target
-      // Tonal frames (offset<100) need more bits than noisy (offset>100) ones.
-      if st.silk_info.offset < 100 {
-        target = wrap(target + (i32(96) >> wrap(3 - lm)))
-      }
-      if st.silk_info.offset > 100 {
-        target = wrap(target - (i32(144) >> wrap(3 - lm)))
-      }
-      // Boosting bitrate on transients and vowels with significant temporal
-      // spikes.
-      target = wrap(target + OpusMaths.mult16_16_q14(wrap(i32(tf_estimate[0]) - 4096), 400))        // 4096 is 0.25 in Q14
-      // If we have a strong transient, let's make sure it has enough bits to code
-      // the first two bands, so that it can use folding rather than noise.
-      // 11469 is 0.7 in Q14
-      if tf_estimate[0] > 11469 {
-        target = max(target, 400)
-      }
-    }
-    // The current offset is removed from the target and the space used
-    // so far is added
-    target = wrap(target + tell)
-    // In VBR mode the frame size must not be reduced so much that it would
-    // result in the encoder running out of bits.
-    // The margin of 2 bytes ensures that none of the bust-prevention logic
-    // in the decoder will have triggered so far.
-    var min_allowed: i32 = wrap((wrap(tell + total_boost + 64 - 1) >> 6) + 2)
-    // Take into account the 37 bits we need to have left in the packet to
-    // signal a redundant frame in hybrid mode. Creating a shorter packet would
-    // create an entropy coder desync.
-    if hybrid != 0 {
-      min_allowed = max(min_allowed, wrap(tell0_frac + 296 + total_boost + 64 - 1) >> 6)
-    }
-    nb_available_bytes = wrap(target + 32) >> 6
-    nb_available_bytes = max(min_allowed, nb_available_bytes)
-    nb_available_bytes = min(nb_compressed_bytes, nb_available_bytes)
-    // By how much did we "miss" the target on that frame
-    var delta: i32 = wrap(target - vbr_rate)
-    target = wrap(nb_available_bytes << 6)
-    // If the frame is silent we don't adjust our drift, otherwise
-    // the encoder will shoot to very high rates after hitting a
-    // span of silence, but we do allow the bitres to refill.
-    // This means that we'll undershoot our target in CVBR/VBR modes
-    // on files with lots of silence.
-    if silence != 0 {
-      nb_available_bytes = 2
-      target = 128
-      delta = 0
-    }
-    var alpha: i16
-    if st.vbr_count < 970 {
-      wrap(st.vbr_count += 1)
-      alpha = wrap(OpusRoots.rcp(wrap(wrap(i32(st.vbr_count + 20)) << 16)))
-    } else {
-      alpha = 33        // 33 is 0.001 in Q15
-    }
-    // How many bits have we used in excess of what we're allowed
-    if st.constrained_vbr != 0 {
-      st.vbr_reservoir = wrap(st.vbr_reservoir + (target - vbr_rate))
-    }
-    // printf ("%d\n", st->vbr_reservoir);
-    // Compute the offset we need to apply in order to reach the target
-    if st.constrained_vbr != 0 {
-      st.vbr_drift = wrap(st.vbr_drift
-          + OpusMaths.mult16_32_q15(alpha, wrap(delta * (i32(1) << lm_diff) - st.vbr_offset - st.vbr_drift)))
-      st.vbr_offset = wrap(-st.vbr_drift)
-    }
-    // printf ("%d\n", st->vbr_drift);
-    if st.constrained_vbr != 0 and st.vbr_reservoir < 0 {
-      // We're under the min value -- increase rate
-      let adjust: i32 = wrap(-st.vbr_reservoir) / 64
-      // Unless we're just coding silence
-      nb_available_bytes = wrap(nb_available_bytes + (if silence != 0 then 0 else adjust))
-      st.vbr_reservoir = 0
-    }
-    // printf ("+%d\n", adjust);
-    nb_compressed_bytes = min(nb_compressed_bytes, nb_available_bytes)
-    // printf("%d\n", nbCompressedBytes*50*8);
+    nb_compressed_bytes = aim_rate(
+      &st,
+      nb_compressed_bytes,
+      vbr_rate,
+      equiv_rate,
+      hybrid,
+      lm,
+      c_2,
+      tot_boost[0],
+      tf_estimate[0],
+      pitch_change,
+      max_depth,
+      surround_masking,
+      temporal_vbr,
+      tell,
+      tell0_frac,
+      total_boost,
+      silence,
+    )
     // This moves the raw bits to take into account the new compressed size
     OpusCoder.ec_enc_shrink(&enc, wrap(nb_compressed_bytes))
   }
@@ -2024,40 +2131,7 @@ export positional fn encode_with_ec(
   if cc == 2 and c_2 == 1 {
     OpusMaths.move_within(&st.old_band_e, wrap(old_band_e_at + nb_ebands), old_band_e_at, nb_ebands)
   }
-  if is_transient == 0 {
-    let to_23 = &st.old_log_e2[old_log_e2_at..]
-    let from_24 = st.old_log_e[old_log_e_at..]
-    OpusMaths.copy(&to_23, from_24, wrap(cc * nb_ebands))
-    let to_25 = &st.old_log_e[old_log_e_at..]
-    let from_26 = st.old_band_e[old_band_e_at..]
-    OpusMaths.copy(&to_25, from_26, wrap(cc * nb_ebands))
-  } else {
-    for i in 0..wrap(cc * nb_ebands) {
-      st.old_log_e[old_log_e_at + i] = min(st.old_log_e[old_log_e_at + i], st.old_band_e[old_band_e_at + i]) else {
-        return 0
-      }
-    }
-  }
-  // In case start or end were to change
-  c = 0
-  while true bound 65536 else { return 0 } {
-    for i in 0..start {
-      st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = 0 else { return 0 }
-      st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] = -28672 else { return 0 }
-      st.old_log_e[old_log_e_at + (c * nb_ebands + i)] = st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] else {
-        return 0
-      }
-    }
-    for i in end..nb_ebands {
-      st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = 0 else { return 0 }
-      st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] = -28672 else { return 0 }
-      st.old_log_e[old_log_e_at + (c * nb_ebands + i)] = st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] else {
-        return 0
-      }
-    }
-    wrap(c += 1)
-    if c >= cc { break }
-  }
+  if not remember_energies(&st, start, end, nb_ebands, cc, is_transient) { return 0 }
   if is_transient != 0 or transient_got_disabled != 0 {
     wrap(st.consec_transient += 1)
   } else {
