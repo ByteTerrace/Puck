@@ -1,0 +1,20 @@
+// The code that is written for a type calls JsonCodecs, which this module does not name, and names no other module that
+// does. So the compiler has to have it read, and read before this one.
+module Asked
+import Json
+
+struct Item { id: u32 a_member_with_a_longer_name: bool = false }
+
+// Reads an [Item] by the code that is written for it, which finds its members by JsonCodecs and says by it which one
+// is missing.
+positional fn is_read(text: [u8], want: bool) -> bool {
+  let r = stack(Json.Reader(text = text))
+  let item = stack(Item)
+  if not r.read(&item) { return r.fault == .missing and not want }
+  return want and item.id == 7 and item.a_member_with_a_longer_name
+}
+
+example {
+  is_read("{\"id\":7,\"a_member_with_a_longer_name\":true}", true)
+  is_read("{\"a_member_with_a_longer_name\":true}", false)
+}

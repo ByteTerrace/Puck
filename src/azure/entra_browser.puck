@@ -224,15 +224,15 @@ export positional fn arrive(
   // It is good for one answer.
   if not forget(&j, &s) { return false }
   let a = stack(Attempt(
-    state = d.text_of("state"),
-    nonce = d.text_of("nonce"),
-    verifier = Secrets.lying(d.text_of("verifier")),
+    state = d.text_of("state") else "",
+    nonce = d.text_of("nonce") else "",
+    verifier = Secrets.lying(d.text_of("verifier") else ""),
     redirect = s.redirect,
-    tenant = d.text_of("tenant"),
+    tenant = d.text_of("tenant") else "",
   ))
   // The code is for the scope and the tenant that the page left with. For others there is the refresh token then.
   let tenant = if a.tenant == s.app.tenant then "" else a.tenant
-  let first = stack(Credentials.Want(scope = d.text_of("scope"), tenant = tenant))
+  let first = stack(Credentials.Want(scope = d.text_of("scope") else "", tenant = tenant))
   if not take_answer(&j, &s, &first, &a, pairs, &to) { return false }
   if first.scope == want.scope and first.tenant == want.tenant and want.claims == "" { return true }
   return EntraTokens.go_on(&j, &s, &want, &to)

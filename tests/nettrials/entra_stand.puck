@@ -229,7 +229,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
       )
       return
     }
-    grant(&t, j.room.joined([scope, " openid"]), d.text_of("sub"), "", life)
+    grant(&t, j.room.joined([scope, " openid"]), d.text_of("sub") else "", "", life)
   } else if kind == "authorization_code" {
     let own = &pending(&t, "code", Stands.field(&t, "code"))
     let made = Stands.digest(&t, Stands.field(&t, "code_verifier"))

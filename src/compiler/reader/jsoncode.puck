@@ -782,7 +782,8 @@ positional fn read_each(w: &Work, c: &Writing.Writer, to: [u8], of: u32, name: [
   }
   put(&w, &c, ["at = r.next_", if is_named then "member" else "element", "(at)\nif at == 0 { return 0 }\n}\n"])
   if is_named {
-    let keep = if takes_room(w.does) then c.s.kept.joined([supplied, ".keep_last(&r, &"]) else "r.keep_last(&"
+    let keep = if takes_room(w.does) then c.s.kept.joined([supplied, ".keep_last(&r, &"])
+        else "JsonCodecs.keep_last(&r, &"
     put(
       &w,
       &c,
@@ -914,12 +915,13 @@ positional fn read_variant(
   let v = fresh(&w, &c, "v")
   if tag != 0 {
     let word = quoted(&c, c.s.text(tag))
-    put(&w, &c, ["let ", v, " = ", "r.tag_of(at, ", word, ")\nif ", v, ".end == 0 ", fails])
+    put(&w, &c, ["let ", v, " = ", "JsonCodecs.tag_of(&r, at, ", word, ")\nif ", v, ".end == 0 ", fails])
     put(&w, &c, ["match Json.word_of(", v, ".text) {\n"])
     for one in all {
       arm(&w, &c, called(&c, one), v, lies_out)
       if one.type == 0 {
-        let only = if takes_room(w.does) then c.s.kept.joined([supplied, ".only_tag(&r, at, "]) else "r.only_tag(at, "
+        let only = if takes_room(w.does) then c.s.kept.joined([supplied, ".only_tag(&r, at, "])
+            else "JsonCodecs.only_tag(&r, at, "
         put(&w, &c, ["at = ", only, word, behind(w.does), ")\nif at == 0 { return 0 }\n"])
         put(&w, &c, [place, " = .", c.s.text(one.name), "\n}\n"])
         continue
@@ -960,7 +962,7 @@ positional fn read_variant(
   for one in all {
     if one.type == 0 { continue }
     arm(&w, &c, called(&c, one), n, lies_out)
-    put(&w, &c, ["at = ", "r.last_of(", n, ".end, ", n, ".text)\n"])
+    put(&w, &c, ["at = ", "JsonCodecs.last_of(&r, ", n, ".end, ", n, ".text)\n"])
     let held = local(&w, &c, one.type)
     read_into(&w, &c, held, one.type, called(&c, one)) else { too_deep(&c) }
     put(&w, &c, [place, " = .", c.s.text(one.name), "(", held, ")\n}\n"])
@@ -1056,7 +1058,7 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
     put(&w, &c, ["{ return r.again(", quoted(&c, name), ", before) }\n", seen, " = ", seen, " | ", bit, "\nat = ", v])
     put(&w, &c, ["\nnth = ", many, "\n"])
     // Only the last one is read, as reading an earlier one would change what a struct holds that the last leaves out.
-    put(&w, &c, ["if is_loose and ", "r.comes_again(at, ", quoted(&c, name), ") {\nat = r.pass(at)\n"])
+    put(&w, &c, ["if is_loose and ", "JsonCodecs.comes_again(&r, at, ", quoted(&c, name), ") {\nat = r.pass(at)\n"])
     put(&w, &c, ["if at == 0 { return 0 }\n} else {\n"])
     // Where a text or a list may be left out, `null` says that there is none.
     let is_view = c.s.row(all[k].type).is.form == .view and all[k].start != 0

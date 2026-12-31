@@ -23,8 +23,8 @@ import Pages
 import Texts
 import Views
 
-/// Who asks, as the address of a [Book], or nobody.
-export struct Trace { book: u64 = 0 }
+/// Who asks, as the address of a [Book] and of [Phases], each of which can be nobody.
+export struct Trace { book: u64 = 0 phases: u64 = 0 }
 
 /// What a piece of work is. The names stand in the file ([word]).
 export enum Stage: u8 {
@@ -177,10 +177,21 @@ export struct Part {
 /// The most names of phases that are summed up. Those behind them are in the file alone.
 export const most_parts: u32 = 48
 
+/// Who is told when a phase ends, whether or not there is a [Book]. So it costs none of the work that is done only for
+/// a book, and nobody may go by it but to say something. Only the thread of the command uses it.
+export struct Phases {
+  /// The address of a `fn(given: ptr, name: ptr, count: u64)` that gets the name of what ended and how many bytes it
+  /// has. No name stands for the time in which there was no phase.
+  closed: u64
+  given: u64    /// What that gets as `given`.
+  name: [u8]    /// The phase that is open, or nothing.
+}
+
 foreign puck {
   fn time() -> u64
   fn thread() -> u64
   fn write(given: ptr, text: ptr, count: u64) -> bool
+  fn closed(given: ptr, name: ptr, count: u64)
 }
 
 /// The bytes that [open] needs for the lanes.
@@ -367,7 +378,24 @@ positional fn send(b: &Book, lane: u32, now: u64) {
 /// Tells that the command begins with what [name] says, and so is done with the phase before. Only the thread of the
 /// command does so. No name ends the last phase.
 export positional fn phase(t: Trace, name: [u8]) {
-  if t.book == 0 { return }
+  if t.phases != 0 {
+    let p = &phases(t)[0]
+    tell_closed(&p, p.name)
+    p.name = name
+  }
+  if t.book != 0 { turn(t, name) }
+}
+
+positional fn phases(t: Trace) -> &[Phases] where length(result) == 1 {
+  return view_from_pointer(&[Phases], ptr(t.phases), 1)
+}
+
+positional fn tell_closed(p: &Phases, name: [u8]) {
+  closed(at = ptr(p.closed), given = ptr(p.given), name = address(name), count = length(name))
+}
+
+// What [phase] does in the book.
+positional fn turn(t: Trace, name: [u8]) {
   let b = &book(t)[0]
   if b.phase_name != "" { lap(t, b.phase_begun, b.phase_name) }
   b.phase_name = name
@@ -428,10 +456,16 @@ positional fn waited(b: &Book) -> u64 {
 
 /// Tells that the command did [name] since [begun], where phases may have been told meanwhile. The next one begins now.
 export positional fn ended(t: Trace, begun: u64, name: [u8]) {
+  if t.phases != 0 {
+    let p = &phases(t)[0]
+    if p.name != "" { tell_closed(&p, p.name) }
+    p.name = ""
+    tell_closed(&p, name)
+  }
   if t.book == 0 { return }
   let b = &book(t)[0]
   // Only a phase that is open ends here. Else what the sums go by stays as it was when the time since [begun] began.
-  if b.phase_name != "" { phase(t, "") }
+  if b.phase_name != "" { turn(t, "") }
   // The sum has the phases that lie in it, so it counts itself only where there are none.
   if b.phase_last <= begun { lap(t, begun, name) } else { end(t, begun, Piece(stage = .phase, name = name)) }
   starts(&b)

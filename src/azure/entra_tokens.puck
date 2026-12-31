@@ -146,11 +146,11 @@ export positional fn ask_at_most(
 export positional fn refuse(j: &Jobs.Job, s: &Setup, response: &HttpRequests.Response) -> bool {
   let d = stack(JsonTrees.Tree)
   let is_read = d.read_from(response.body, &j.room)
-  let code = if is_read then d.text_of("error") else ""
-  let text = if is_read then d.text_of("error_description") else "that is not the answer of an authority"
+  let code = if is_read then (d.text_of("error") else "") else ""
+  let text = if is_read then (d.text_of("error_description") else "") else "that is not the answer of an authority"
   let _ = HttpRequests.fail_with_status(&j, &response, s.name, code, text)
   j.why = why_of(code, j.why)
-  let claims = if is_read then d.text_of("claims") else ""
+  let claims = if is_read then (d.text_of("claims") else "") else ""
   if claims != "" { j.want_claims(claims) }
   return false
 }
@@ -179,7 +179,7 @@ export positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
 // Reads a nonnegative count of seconds from a JSON number or string, checking all fractional digits.
 positional fn whole_seconds(d: &JsonTrees.Tree, name: [u8]) -> u64? {
   let field: u32? = d.member(0, name)
-  let text = if d.kind(field) == .number then d.digits(field) else d.text(field)
+  let text = if d.kind(field) == .number then d.digits(field) else (d.text(field) else "")
   let number = Decimals.read(text, 0)
   if number.end == 0 or number.end != length(text) or number.is_negative { return none }
   if let whole = Json.whole(Json.look(text)) {
@@ -239,21 +239,21 @@ positional fn read_token(
   to: &Admissions.Grant,
 ) -> bool {
   let d = stack(JsonTrees.Tree)
-  if not d.read_from(response.body, &j.room) or d.text_of("access_token") == "" {
+  if not d.read_from(response.body, &j.room) or (d.text_of("access_token") else "") == "" {
     return j.fail(.failed, [s.name, ": the token endpoint answered without a token"])
   }
-  if not Texts.is_same_word(a = d.text_of("token_type"), b = "Bearer") {
+  if not Texts.is_same_word(a = d.text_of("token_type") else "", b = "Bearer") {
     return j.fail(.failed, [s.name, ": the token endpoint gave a token of another kind than `Bearer`"])
   }
-  let proof = d.text_of("id_token")
+  let proof = d.text_of("id_token") else ""
   if nonce != "" and not has_nonce(&j, proof, nonce) {
     return j.fail(.failed, [s.name, ": the answer is not that of this sign-in, since its nonce is another one"])
   }
   if not set_times(j.now(), &d, &to) {
     return j.fail(.failed, [s.name, ": the token endpoint gave no usable lifetime"])
   }
-  to.value = Secrets.lying(d.text_of("access_token"))
-  let refresh = d.text_of("refresh_token")
+  to.value = Secrets.lying(d.text_of("access_token") else "")
+  let refresh = d.text_of("refresh_token") else ""
   if refresh != "" and is_for_user(s.way) {
     let next = stack(Admissions.Grant)
     next.value = Secrets.lying(refresh)
@@ -264,7 +264,7 @@ positional fn read_token(
 
 positional fn has_nonce(j: &Jobs.Job, proof: [u8], nonce: [u8]) -> bool {
   let claims = stack(JsonTrees.Tree)
-  return Jwts.claims(&j, proof, &claims) and Secrets.same(claims.text_of("nonce"), nonce)
+  return Jwts.claims(&j, proof, &claims) and Secrets.same(claims.text_of("nonce") else "", nonce)
 }
 
 /// Whether a user signs in by [way], and the program goes on with their refresh token.
