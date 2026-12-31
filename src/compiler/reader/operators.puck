@@ -769,6 +769,8 @@ positional fn of_known(c: &Writing.Writer, op: Core.Op, a: Writing.Found, b: Wri
   let q = exact_of(&c, b) else { return none }
   let is_quotient = op == .divide or op == .remainder
   if is_quotient and q.is_zero() {
+    let type = if a.type != 0 then a.type else b.type
+    if c.fails != nowhere { return by_zero(&c, c.draft.number(type, 0), type, true, y) }
     zero(&c, y)
     return c.broken()
   }
@@ -815,9 +817,15 @@ positional fn of_constants(
   if op == .add { return exact(r.add(a.exact, b.exact)) }
   if op == .subtract { return exact(r.subtract(a.exact, b.exact)) }
   if op == .multiply { return exact(r.multiply(a.exact, b.exact)) }
-  if (op == .divide or op == .remainder) and b.exact.is_zero() {
-    zero(&c, y)
-    return c.broken()
+  if (op == .divide or (op == .remainder and is_whole)) and b.exact.is_zero() {
+    if c.fails == nowhere {
+      zero(&c, y)
+      return c.broken()
+    }
+    let type = c.s.plain(.i32)
+    let _ = by_zero(&c, c.draft.number(type, 0), type, true, y)
+    // No way gets to what would take it, so it stays a number without a type, which any place takes.
+    return exact(r.of(Edges.End()))
   }
   if op == .divide {
     let made = r.divide(a.exact, b.exact)
@@ -840,7 +848,20 @@ positional fn of_constants(
 
 /// Tells that the divisor at [node] is zero.
 export positional fn zero(c: &Writing.Writer, node: u32) {
-  c.s.tell(.R002, node, "The divisor may be zero\nhelp: Check for zero before dividing.\nplaceholder: 1", "", "")
+  c.s.tell(.R002, node, "The divisor is zero\nhelp: Use a nonzero divisor.\nplaceholder: 1", "", "")
+}
+
+// What a quotient of the type [type] is whose divisor [divisor] is 0. It asks what every divisor is asked, and the
+// prover says which this is: with an `else`, which answers where [is_single] says that there is one divisor, `T052`, and
+// without one `R002`. A constant has no steps that could be asked.
+positional fn by_zero(c: &Writing.Writer, divisor: u32, type: u32, is_single: bool, y: u32) -> Writing.Found {
+  if c.is_constant {
+    zero(&c, y)
+    return c.broken()
+  }
+  let d = &c.draft
+  let _ = d.check(.nonzero, stack([divisor]), type, y, if is_single then c.fails else nowhere)
+  return value(&c, d.unknown_value(type), type)
 }
 
 // Whether [op] is one of whole numbers alone.
@@ -944,17 +965,11 @@ positional fn whole(
   let d = &c.draft
   if op == .add { return value(&c, d.add(first, second, type), type) }
   if op == .subtract { return value(&c, d.subtract(first, second, type), type) }
+  if (op == .divide or op == .remainder) and (d.constant(second) else Edges.of(1)) == Edges.End() {
+    return by_zero(&c, second, type, lanes_of(&c, type) == 1, y)
+  }
   if let x = d.constant(first) {
     if let z = d.constant(second) {
-      if (op == .divide or op == .remainder) and z == Edges.End() {
-        // Only where something gets here it is a mistake.
-        if c.is_constant {
-          zero(&c, y)
-          return c.broken()
-        }
-        let _ = d.check(.nonzero, stack([second]), type, y, nowhere)
-        return value(&c, d.unknown_value(type), type)
-      }
       if let number = Bounds.number(op.machine(), x, z) { return value(&c, d.number_in(type, number, 0), type) }
       if op == .multiply {
         let r = &c.s.m.exacts
@@ -963,9 +978,8 @@ positional fn whole(
     }
   }
   if op == .divide or op == .remainder {
-    // An `else` answers for one divisor that has a value: lanes are proved, and so is what is zero as it is written.
-    let is_answered = lanes_of(&c, type) == 1 and (d.constant(second) else Edges.of(1)) != Edges.End()
-    let _ = d.check(.nonzero, stack([second]), type, y, if is_answered then c.fails else nowhere)
+    // Lanes are proved: an `else` cannot answer for each of them.
+    let _ = d.check(.nonzero, stack([second]), type, y, if lanes_of(&c, type) == 1 then c.fails else nowhere)
     // Whoever takes the quotient of two single numbers takes the exact one, so that the one past the type is a number
     // like any other, and what is made of it is asked where it goes. Of lanes only a comparison does. Cards have no
     // exact numbers. A `sat` around it takes the exact one too, and stops it at the end of the type.
@@ -1193,12 +1207,7 @@ positional fn fixed(
       let steps = c.s.m.exacts.divide(c.s.m.exacts.of(number), c.s.m.exacts.of(to))
       let is_nothing = b.is != .exact and c.draft.constant(constant(&c, steps, bare(&c, type))) == Edges.End()
       if number == Edges.End() or is_nothing {
-        if c.is_constant {
-          zero(&c, y)
-          return c.broken()
-        }
-        let _ = d.check(.nonzero, stack([d.number(bare(&c, type), 0)]), type, y, nowhere)
-        return value(&c, d.unknown_value(type), type)
+        return by_zero(&c, d.number(bare(&c, type), 0), type, lanes_of(&c, type) == 1, y)
       }
       // A constant divisor is a factor, exactly.
       let r = &c.s.m.exacts
