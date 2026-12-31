@@ -25,8 +25,17 @@ const chrome = given ?? (process.platform === 'win32' ? 'C:/Program Files/Google
 const at = '/out/page/', own = 'work/';
 // For how long the build may take in the browser.
 const most = 30 * 60 * 1000;
+const mib = 2 ** 20;
+// The checkout takes about 2.2 GiB. Leave at least 1.5 GiB free in the 4 GiB that a page gives the compiler.
+const ceiling = 2560 * mib;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const seconds = since => `${((performance.now() - since) / 1000).toFixed(1)} s`;
+
+// A WebAssembly memory never shrinks. Its size at the end includes the holes between live pieces.
+function within_budget(bytes) {
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error('no size for the memory of the compiler');
+  if (bytes > ceiling) throw new Error(`the compiler took ${bytes / mib} MiB, above ${ceiling / mib} MiB`);
+}
 
 // The files that the compiler of the page made under node, by their paths in the page: each with its digest.
 async function under_node() {
@@ -47,11 +56,21 @@ async function under_node() {
   const since = performance.now();
   let code = 1;
   try { code = await program.run(module); } catch (error) { said += `${error.stack}\n`; }
-  // A WebAssembly memory never shrinks, so its size at the end is the most that the build took.
-  console.log(`node ${process.version}: the build ended with ${code} after ${seconds(since)}, in ${
-    (program.memory.buffer.byteLength / 2 ** 20).toFixed(0)} MiB of memory`);
+  const bytes = program.memory.buffer.byteLength;
+  console.log(`node ${process.version}: the build ended with ${code} after ${seconds(since)}, in ${bytes / mib} MiB of memory`);
   if (code !== 0) throw new Error(`the compiler of the page does not build it:\n${said.slice(-4000)}`);
+  within_budget(bytes);
   return files.list().filter(([path]) => path.startsWith(at)).map(([path, bytes]) => [path.slice(at.length), digest(bytes)]);
+}
+
+// Installed in the worker of the command. The page ends the worker as soon as it gets the exit code.
+function tell_size(Program) {
+  const run = Program.prototype.run;
+  Program.prototype.run = async function (...args) {
+    const code = await run.apply(this, args);
+    if (this.args[1] === 'page') postMessage({ pageBytes: this.memory.buffer.byteLength });
+    return code;
+  };
 }
 
 // The same, built in Chrome by the command `page` of the page.
@@ -61,13 +80,21 @@ async function in_chrome() {
   });
   try {
     await connect();
-    // What the workers of the page send to it is all that this takes from the page.
     await command('Page.addScriptToEvaluateOnNewDocument', { source: `{
       window.made = new Map();
       window.Worker = class extends Worker {
-        constructor(...all) {
-          super(...all);
+        constructor(url, options) {
+          if (new URL(url, location.href).pathname !== '/system.js') {
+            super(url, options);
+            return;
+          }
+          const source = 'import { Program } from ' + JSON.stringify(String(url)) + ';'
+            + ${JSON.stringify(`(${tell_size})(Program);`)};
+          const wrapper = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+          super(wrapper, options);
+          URL.revokeObjectURL(wrapper);
           this.addEventListener('message', ({ data }) => {
+            if ('pageBytes' in data) window.pageBytes = data.pageBytes;
             for (const [path, bytes] of data.files ?? []) if (bytes) made.set(path, bytes); else made.delete(path);
             if ('code' in data) window.ended = data.code;
           });
@@ -91,11 +118,13 @@ async function in_chrome() {
       || await look(`/another build of this page|the server has no /.test(${log})`));
     const version = (await command('Browser.getVersion')).product;
     const code = await look(`window.ended ?? null`);
-    console.log(`${version}: the build ended with ${code} after ${seconds(since)}`);
+    const bytes = await look('window.pageBytes');
+    console.log(`${version}: the build ended with ${code} after ${seconds(since)}, in ${bytes / mib} MiB of memory`);
     if (code !== 0) {
       throw new Error(`the compiler of the page does not build it: ${await look(`window.broke ?? ''`)}\n${
         await look(`${log}.slice(-4000)`)}`);
     }
+    within_budget(bytes);
     return await look(`Promise.all([...made].filter(([path]) => path.startsWith('${at}')).map(async ([path, bytes]) =>
       [path.slice(${at.length}), Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
         one => one.toString(16).padStart(2, '0')).join('')]))`);
