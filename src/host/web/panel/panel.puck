@@ -123,6 +123,7 @@ export struct Model {
   file: Parts.Written(256)
   edited: Parts.Written(256)           /// The file that was typed in last.
   source: Parts.Written(most_source)
+  is_cut: bool = false                 /// Whether [source] is only the front of its file, which nobody edits here then.
   typed: u32 = 0                       /// How often somebody wrote in the source since it was shown.
   settles: bool = false                /// Whether what was typed goes on now.
   is_typed: bool = false
@@ -155,8 +156,12 @@ export fn hear_source(model: &Model, file: [u8], text: [u8]) {
   if model.is_typed and file == model.edited.shown() { return }
   model.file.set(file)
   model.is_typed = false
-  if not model.source.set(text) {
-    model.said.add(.wrong, "This file is too long for the page, which shows only its front. Do not edit it here.\n")
+  model.is_cut = not model.source.set(text)
+  if model.is_cut {
+    model.said.add(
+      .wrong,
+      "This file is too long for the page, which shows only its front. Edits of it here are not taken.\n",
+    )
   }
 }
 export fn hear_data(model: &Model, has: bool) { model.has_data = has }
@@ -179,10 +184,34 @@ export fn hear_ask(model: &Model, text: [u8], yes: [u8], no: [u8]) {
 /// Something that the question asks for, with the words that are there already.
 export fn hear_field(model: &Model, name: [u8], words: [u8]) {
   let n = model.field_count
-  if n >= most_fields { return }
-  model.fields[n].name.set(name)
-  model.fields[n].words.set(words)
+  // `page.js` looks for the answer by the whole name.
+  if n >= most_fields or not model.fields[n].name.set(name) {
+    model.said.add(.wrong, "The page has no room to ask for `")
+    model.said.add(.wrong, name)
+    model.said.add(.wrong, "`, so the world goes without it.\n")
+    return
+  }
+  if not model.fields[n].words.set(words) {
+    model.said.add(.wrong, "The page has room for only the front of the words of `")
+    model.said.add(.wrong, name)
+    model.said.add(.wrong, "`.\n")
+  }
   model.field_count = n + 1
+}
+
+example {
+  let model = stack(Model)
+  for _ in 0..most_fields { hear_field(model = &model, name = "map", words = "") }
+  model.field_count == most_fields and model.said.count == 0
+  hear_field(model = &model, name = "one too many", words = "")
+  model.field_count == most_fields and Texts.find(text = model.said.text_at(0), part = "one too many") != none
+  let long = stack(Model)
+  hear_field(
+    model = &long,
+    name = "a name of more bytes than the page keeps for one, so that no answer finds it",
+    words = "",
+  )
+  long.field_count == 0 and long.said.count == 1
 }
 
 // ---- What the panel says to the page
@@ -198,6 +227,11 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     world { model.settle() model.world.set(value) }
     file { model.settle() model.file.set(value) }
     source {
+      // The end of a file that has no room here would be lost with the edit.
+      if model.is_cut or length(value) > most_source {
+        model.said.add(.wrong, "This edit was not taken: the page has no room for the whole file.\n")
+        return
+      }
       model.source.set(value)
       model.is_typed = true
       model.edited.set(model.file.shown())
@@ -222,6 +256,22 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
 positional fn settle(model: &Model) {
   model.settles = model.is_typed
   model.is_typed = false
+}
+
+// An edit goes on whole or not at all.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  let long = stack([u8; most_source + 1])
+  hear_source(model = &model, file = "a.puck", text = "module A")
+  update(model = &model, event = .source, value = long, do = &do)
+  not model.is_typed and model.source.shown() == "module A" and model.said.count == 1
+  update(model = &model, event = .source, value = "module B", do = &do)
+  model.is_typed and model.source.shown() == "module B"
+  model.settle()
+  hear_source(model = &model, file = "b.puck", text = long)
+  update(model = &model, event = .source, value = "x", do = &do)
+  not model.is_typed and model.source.count == most_source
 }
 
 export fn says(event: Event, model: Model, say: fn(said: Said)) {
