@@ -287,7 +287,11 @@ export fn read_at(file: u64, at: u64, to: &[u8]) -> u64? {
 
 // Writes [bytes] into [e] at byte [pos], growing its buffer if needed.
 positional fn put_bytes(f: &Files, e: &Entry, pos: u64, bytes: [u8]) -> bool {
-  let end = pos + length(bytes) else { return false }
+  if length(bytes) == 0 { return true }
+  let end = pos + length(bytes) else {
+    f.failed = .full
+    return false
+  }
   if end > e.room {
     // Twice as much each time, so that a log which grows line by line is copied seldom.
     let room = max(sat(e.room * 2), max(end, 4096))

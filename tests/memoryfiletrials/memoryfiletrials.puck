@@ -57,6 +57,16 @@ entry(start: ptr) -> u32 {
   MemoryFiles.close(file = c)
   let again = MemoryFiles.open(path = "/puck/a", mode = .existing)
   if MemoryFiles.size_of(file = again) != 3 { return 16 }
+  if not MemoryFiles.write_at(file = again, at = greatest(u64), bytes = "") { return 45 }
+  if MemoryFiles.write_at(file = again, at = greatest(u64), bytes = "x") { return 46 }
+  if MemoryFiles.failure() != .full or MemoryFiles.length_of(file = again) != 3 { return 47 }
+  if not MemoryFiles.write_at(file = again, at = 5, bytes = "!") { return 48 }
+  if MemoryFiles.read_at(file = again, at = 3, to = &got[..]) != 3 or got[0] != 0 or got[1] != 0 or got[2] != '!' {
+    return 49
+  }
+  if MemoryFiles.read(file = again, to = &got[..]) != 6 or got[0..3] != "new" { return 50 }
+  if not MemoryFiles.truncate(file = again) or MemoryFiles.length_of(file = again) != 0 { return 51 }
+  if not MemoryFiles.write(file = again, bytes = "z") or MemoryFiles.length_of(file = again) != 1 { return 52 }
   MemoryFiles.close(file = again)
   // A folder with files stays, and is renamed with them.
   if MemoryFiles.remove(path = "/puck") or MemoryFiles.failure() != .taken { return 17 }
