@@ -716,3 +716,43 @@ property(x: u32 in 0..12, walks: bool) {
   RunTrials.held(views, given, 0, Polishing.Order(), stages) == .same
   RunTrials.held(handed_past, given, 0, Polishing.Order(), stages) == .same
 }
+
+// Two arms share the bits counted behind the first question. No other arm needs the count or the sum that it reads.
+const shared_count: [u8] = """
+module m
+fn @main(%k: u32, %x: u32) -> (u32) effect pure {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %a = eq %k, %zero
+  %r = if %a -> (u32) {
+    yield %zero
+  } else {
+    %b = eq %k, %one
+    %s = add.wrap %x, %one
+    %n = popcount %s
+    %y = if %b -> (u32) {
+      yield %n
+    } else {
+      %c = eq %k, %two
+      %z = if %c -> (u32) {
+        %more = xor %n, %x
+        yield %more
+      } else {
+        yield %x
+      }
+      yield %z
+    }
+    yield %y
+  }
+  return %r
+}
+"""
+
+example {
+  let only = RunTrials.Stages(walks = false, pairs = false)
+  RunTrials.left_of(shared_count, .switch, Polishing.Order(), only) == 1
+  RunTrials.left_of(shared_count, .count_ones, Polishing.Order(), only) == 2
+  RunTrials.left_of(shared_count, .add, Polishing.Order(), only) == 2
+  for k in 0..4 { RunTrials.held(shared_count, [k, 14], 0, Polishing.Order(), only) == .same }
+}

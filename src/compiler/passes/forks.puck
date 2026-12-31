@@ -15,7 +15,8 @@
 /// front of a `match`, as a decoder has one, costs no load.
 ///
 /// The passes in front work a number out ahead of the questions that lead to the arms which share it. What stands
-/// between two questions that way, and cannot fail, is written ahead of the `switch`.
+/// between two questions that way and cannot fail goes to the arms that read it. Only a long prefix stays ahead of
+/// the `switch`, to bound the work and the extra code for each arm.
 ///
 /// An `if` that the source wrote for one number, in front of a `match` over the same value, stays a branch of its own:
 /// whoever writes it asks for that number first.
@@ -38,6 +39,7 @@ import Spans
 import Supplies
 import Texts
 import Verifier
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -60,6 +62,8 @@ const most_parts: u32 = 64
 // it. They are what only the two sides of the last questions work out, which the passes in front found little enough to
 // do for both.
 const most_twice: u32 = 12
+// How many steps between questions an arm looks back over. At most this many can be repeated in any arm.
+const most_shared: u32 = 64
 // A table of bytes with up to so many numbers is composed with the jump, and a longer one is loaded and asked. The
 // clocks of a Steam Deck (Zen 2) and of a Ryzen 7 7800X3D (Zen 4) found one load less in front of the jump worth more
 // than half the bytes of the list, for 4,096 numbers that lead to 32 arms, beside 64 KiB and 256 KiB of other memory:
@@ -85,7 +89,7 @@ export struct Fork {
   list: Spans.Span = Spans.Span()     /// for each from there on its way, in [Finder.list],
   arms: Spans.Span = Spans.Span()
   wrong: u16 = 0                      /// How often nobody foresees which way it goes, as [Pir.Step.wrong] says it.
-  /// The steps between its questions that are written ahead of it, in [Finder.early].
+  /// The steps between its questions that may go into its arms, in [Finder.early].
   early: Spans.Span = Spans.Span()
 }
 
@@ -107,7 +111,7 @@ struct Source { index: u32 = nowhere low: i128 in -edge..=edge = 0 past: i128 = 
 export struct Finder {
   room: Supplies.Supply
   b: Pir.Body
-  times: &[u32]                /// How often each value is read by what is written.
+  times: &[u32]                /// Read counts during the search, then the last arm to need each value.
   is_out: &[bool]              /// Of each step whether it is not written: only questions of a fork read it.
   fork_of: &[u32]              /// Of each step the fork that begins with it, and one more, or 0.
   joined: &[bool]              /// Whether a step was looked at within another one.
@@ -115,7 +119,7 @@ export struct Finder {
   arms: Lists.List(Arm)
   outs: Lists.List(u32)
   list: Lists.List(u32)
-  early: Lists.List(u32)       /// The steps that the forks write ahead of themselves ([Fork.early]).
+  early: Lists.List(u32)       /// The steps between questions ([Fork.early]).
   given: Lists.List(i128)      /// The constants that a fork is composed with ([compose]).
   pieces: Lists.List(Stretch)
   tasks: Lists.List(Task)
@@ -157,6 +161,7 @@ export positional fn run(f: &Finder, m: &Pir.Module, body: Pir.Body, to: &Pourin
   // A value that the copy has not written is no value, so that the verifier refuses who reads it.
   f.now = f.room.zeros(length(body.values))
   for v in 0..length(f.now) { Pools.note(&f.now, wrap(u32(v)), nowhere) }
+  if f.early.count != 0 { Views.fill(to = f.times, value = 0) }
   to.steps = Lists.List(memory = [])
   to.values = Lists.List(memory = [])
   to.regions = Lists.List(memory = [])
@@ -385,6 +390,9 @@ positional fn is_one_number(f: &Finder, set: Spans.Span) -> bool {
 positional fn may_run_early(f: &Finder, at: u32) -> bool {
   let one = f.step_at(at)
   let op = one.op
+  if op == .select or op == .index or op == .offset or op == .multiply_wide or op.within(.count_ones, .trailing_zeros) {
+    return true
+  }
   if op == .constant or op == .complement or op.is_comparison() or op == .wrap { return true }
   if op.within(.least, .bits_xor) or op.within(.rotate_left, .rotate_right) { return true }
   if op.within(.add, .multiply) { return one.mode != .proved }
@@ -963,7 +971,7 @@ positional fn inside(
     let nth = f.fork_of[at] else 0
     let is_end = had.op == .yield or had.op == .next or had.op == .leave
     if nth != 0 {
-      let _ = fork(&f, &to, had, f.forks.get(nth - 1) else Fork(), mine)
+      if not fork(&f, &to, had, f.forks.get(nth - 1) else Fork(), mine) { return false }
     } else if not (f.is_out[at] else false) and (has_end or not is_end) {
       let _ = copied(&f, &to, had, mine) else { return false }
     }
@@ -1029,10 +1037,44 @@ positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Typ
   return at
 }
 
+// A step between two questions can be read only inside the outer one's side. The fork has settled the questions.
+// Mark the reads of the whole arm, including nested regions and what it hands on instead of its old yield. Walk
+// backwards for their operands, then write in definition order. Region numbers in the copy are unique and start
+// above zero for arms, so a mark of another arm never counts.
+positional fn shared(f: &Finder, to: &Pourings.Rows, arm: Arm, mine: u32, steps: [u32]) -> bool {
+  if length(steps) == 0 { return true }
+  let needed = f.times
+  let gives = arm.gives.view(f.outs.used()) else { return false }
+  for v in gives { needed[v] = mine else { return false } }
+  if arm.region != 0 {
+    let part = f.b.regions[arm.region] else { return false }
+    let body = f.b.steps[part.first..part.end] else { return false }
+    for one in body {
+      for v in Pir.reads(of = &f.b, step = one) { needed[v] = mine else { return false } }
+    }
+  }
+  var k = length(steps)
+  while k > 0 bound most_shared else { return false } {
+    k -= 1
+    let at = steps[k] else { return false }
+    let one = f.step_at(at)
+    if (f.is_out[at] else true) or (needed[one.results.at] else 0) != mine { continue }
+    for v in Pir.reads(of = &f.b, step = one) { needed[v] = mine else { return false } }
+  }
+  for at in steps {
+    let one = f.step_at(at)
+    if (f.is_out[at] else true) or (needed[one.results.at] else 0) != mine { continue }
+    let _ = copied(&f, &to, one, mine) else { return false }
+  }
+  return true
+}
+
 // Writes the branches that begin with [root] as the step [of] of many ways. The number that it goes by is unsigned and
 // has 32 or 64 bits, and begins with the least one of the list.
 positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: u32) -> bool {
-  for k in 0..of.early.count {
+  let before = sat(of.early.count - most_shared)
+  let later = of.early.drop_first(before).view(f.early.used()) else { return false }
+  for k in 0..before {
     let at = f.early.get(i64(of.early.at) + k) else { return false }
     // A question of a fork further in can be all that reads it.
     let is_left = f.is_out[at] else false
@@ -1071,6 +1113,7 @@ positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: 
     f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = here, parent = r, often = often))
     joins(&to, here, last, mine)
     last = mine
+    if not shared(&f, &to, arm, mine, later) { return false }
     if arm.region != 0 { let _ = inside(&f, &to, arm.region, mine, false) else { return false } }
     let first = to.operands.count
     for nth in 0..arm.gives.count {
