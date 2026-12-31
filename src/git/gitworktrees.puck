@@ -180,6 +180,7 @@ export positional fn hold(w: &Worktree, r: &Git.Repository, why: &GitTroubles.Tr
   if w.lock.is_held { return true }
   if not GitFiles.take_in(&w.lock, r.own("index"), patience, &w.room, &why) { return false }
   w.has_changed = false
+  w.real.clear()
   w.places.forget()
   if w.index.read(r.own("index"), r.naming, &why) { return true }
   w.lock.drop()

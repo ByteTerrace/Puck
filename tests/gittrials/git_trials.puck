@@ -387,6 +387,14 @@ positional fn files(t: &GitRuns.Run, from: &Memory.Source) {
     t.goes("a file that is gone", t.stages(name, &from, &why), &why)
   }
   t.drop("one/.gitignore")
+  // A folder that was real before `hold` can have become a file since.
+  t.put("one/cached/f", "1\n")
+  t.holds("a real folder is seen", w.has_real_folder("cached/f"))
+  let _ = FileSystem.remove_all(t.path("one/cached"), &t.room, stack(SystemErrors.Failure))
+  t.put("one/cached", "file\n")
+  t.goes("holding clears cached folders", w.hold(&t.r, &why) and not w.has_real_folder("cached/f"), &why)
+  w.let_go()
+  t.drop("one/cached")
 }
 
 // A merge that Git has begun, and a cherry-pick.
