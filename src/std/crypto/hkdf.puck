@@ -1,6 +1,6 @@
-/// Keys from keys: HKDF with SHA-256 (RFC 5869). The library of the system does each HMAC ([Surroundings.hmac]).
+/// Keys from keys: HKDF with SHA-256 (RFC 5869). Each HMAC is [Hmac].
 module Hkdf
-import Surroundings
+import Hmac
 
 /// The most bytes that [expand] can put into a key, and how many it can give.
 export const info_most: u32 = 1200
@@ -8,7 +8,8 @@ export const made_most: u32 = 256
 
 /// Writes the key that is behind [secret] to [to]. [salt] can be empty.
 export positional fn extract(salt: [u8], secret: [u8], to: &[u8; 32]) -> bool {
-  return Surroundings.hmac(salt, secret, &to)
+  Hmac.mac_revealed(salt, secret, &to)
+  return true
 }
 
 /// Fills [to] with a key for what [info] says, from the key [from].
@@ -23,7 +24,7 @@ export positional fn expand(from: [u8; 32], info: [u8], to: &[u8]) -> bool {
     for i in 0..before { text[i] = last[i] }
     for i in 0..length(info) { text[before + i] = info[i] }
     text[before + length(info)] = round
-    if not Surroundings.hmac(from, text[0..before + length(info) + 1], &last) { return false }
+    Hmac.mac_revealed(from, text[0..before + length(info) + 1], &last)
     for i in 0..32 {
       if done >= length(to) { break }
       to[done] = last[i]

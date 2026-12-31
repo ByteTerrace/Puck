@@ -7,7 +7,9 @@
 module Circles
 import CircleWire
 import Hkdf
+import Hmac
 import Hpke
+import Instants
 import Invitations
 import MlsGroups
 import MlsTrees
@@ -514,7 +516,7 @@ positional fn take_note(c: &Circle, q: &MlsWires.Reader) {
 
 // The clock of the machine, or that of the host if it has none.
 positional fn clock(c: Circle) -> u64 {
-  let own = Surroundings.seconds()
+  let own = u64(max(Instants.unix_seconds(Surroundings.timer().nanoseconds), 0))
   return if own == 0 then c.seconds else own
 }
 
@@ -529,7 +531,7 @@ positional fn enter(c: &Circle) {
   if c.has_invitation {
     let key = stack([u8; 32])
     if not Invitations.name_of(c.secret, &tag) or not Invitations.key_of(c.secret, false, &key) { return }
-    if not Surroundings.hmac(key, package, &proof) { return }
+    Hmac.mac_revealed(key, package, &proof)
   }
   let w = stack(ask(&c, .enter))
   w.put(tag)
@@ -1218,9 +1220,8 @@ positional fn let_in(c: &Circle, i: u32 in 0..doors_most) {
     for k in 0..invitations_most {
       if not c.invited[k].is_there or c.invited[k].ends < clock(c) { continue }
       if not Invitations.name_of(c.invited[k].secret, &tag) or tag != d.name { continue }
-      if not Invitations.key_of(c.invited[k].secret, false, &own) or not Surroundings.hmac(own, package, &mine) {
-        return
-      }
+      if not Invitations.key_of(c.invited[k].secret, false, &own) { return }
+      Hmac.mac_revealed(own, package, &mine)
       is_right = Hkdf.is_same(mine, d.proof) and may_be(c, c.invited[k], who)
       let _ = Invitations.key_of(c.invited[k].secret, true, &c.answer)
     }
@@ -1291,7 +1292,7 @@ positional fn finish_change(c: &Circle, entry: u64) {
   // The way in for who is new, with a proof by the invitation that it is from the circle.
   let proof = stack([u8; 32])
   let welcome = c.welcome[0..c.welcome_count]
-  let _ = Surroundings.hmac(c.answer, welcome, &proof)
+  Hmac.mac_revealed(c.answer, welcome, &proof)
   let inner = stack(MlsWires.Writer(to = c.text))
   inner.put8(if g == 0 then 0 else 1)
   inner.put64(entry)
@@ -1317,7 +1318,8 @@ positional fn take_mail(c: &Circle, bytes: [u8]) {
   if sort == 0 and c.has_invitation {
     let key = stack([u8; 32])
     let own = stack([u8; 32])
-    if not Invitations.key_of(c.secret, true, &key) or not Surroundings.hmac(key, welcome, &own) { return }
+    if not Invitations.key_of(c.secret, true, &key) { return }
+    Hmac.mac_revealed(key, welcome, &own)
     if not Hkdf.is_same(own, proof) { return }
   } else if sort == 0 and not has_people(c) {
     return

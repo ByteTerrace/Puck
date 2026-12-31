@@ -58,7 +58,9 @@ positional fn drop(c: &Circles.Circle, k: &Caller, now: u64) {
 }
 
 /// Ends the connection for good.
-export positional fn close(c: &Circles.Circle, k: &Caller) { if k.link != 0 { drop(&c, &k, Surroundings.now()) } }
+export positional fn close(c: &Circles.Circle, k: &Caller) {
+  if k.link != 0 { drop(&c, &k, Surroundings.timer().nanoseconds) }
+}
 
 /// Whether it is time to look for the host again. Somebody who looks at the program does not wait longer than a second.
 export positional fn is_time(k: Caller, now: u64, is_awake: bool) -> bool {
@@ -68,14 +70,19 @@ export positional fn is_time(k: Caller, now: u64, is_awake: bool) -> bool {
 /// Looks for the host, which can take some seconds. It touches nothing of the circle, so nobody has to wait.
 export positional fn dial(k: &Caller) -> u64 {
   let why = stack([Surroundings.Met.there])
-  let link = Surroundings.connect(k.host[0..k.host_count], k.port, sat(Surroundings.now() + 6 * second), why)
+  let link = Surroundings.connect(
+    k.host[0..k.host_count],
+    k.port,
+    sat(Surroundings.timer().nanoseconds + 6 * second),
+    why,
+  )
   k.why = why[0]
   return link
 }
 
 /// Begins to talk over the [link] that [dial] found, or notes that there is none.
 export positional fn meet(c: &Circles.Circle, k: &Caller, link: u64) {
-  let now = Surroundings.now()
+  let now = Surroundings.timer().nanoseconds
   k.link = link
   if link == 0 {
     drop(&c, &k, now)
@@ -116,7 +123,7 @@ export positional fn wait(k: Caller, more: u64, until: u64) {
 
 /// Takes what has come and sends what waits, without waiting for either.
 export positional fn pump(c: &Circles.Circle, k: &Caller) {
-  let now = Surroundings.now()
+  let now = Surroundings.timer().nanoseconds
   take_datagrams(&c, &k, now)
   take_stream(&c, &k, now)
   if k.link == 0 { return }
@@ -221,7 +228,7 @@ positional fn take_datagrams(c: &Circles.Circle, k: &Caller, now: u64) {
 /// Sends a [frame] for the room by the quicker way that there is.
 export positional fn send_frame(c: &Circles.Circle, k: &Caller, frame: [u8]) {
   if k.link == 0 or c.way != .inside { return }
-  let now = Surroundings.now()
+  let now = Surroundings.timer().nanoseconds
   if k.box != 0 and has_datagrams(k, now) {
     post(&c, &k, 1, frame)
   } else {

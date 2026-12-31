@@ -42,7 +42,7 @@ export positional fn begin(w: &SoundWays.Ways, s: &Stand) {
   w.begun = true
 }
 
-positional fn blocks_since(s: Stand) -> u64 { return sat(Surroundings.now() - s.begun) / block_ns }
+positional fn blocks_since(s: Stand) -> u64 { return sat(Surroundings.timer().nanoseconds - s.begun) / block_ns }
 
 // Notes that [left] and [right] were heard.
 positional fn note(s: &Stand, left: float32, right: float32) {
@@ -58,7 +58,7 @@ foreign puck {
     let w = &SoundWays.Ways(ways)
     let s = &Stand(w.own)
     if is_mic != 0 or not w.mic.is_open {
-      s.begun = Surroundings.now()
+      s.begun = Surroundings.timer().nanoseconds
       s.given = 0
     }
     if is_mic == 0 { s.played = 0 }
@@ -68,7 +68,7 @@ foreign puck {
   fn close(ways: ptr, is_mic: u32) { }
   fn rest(ways: ptr) -> u64 {
     let s = &Stand(SoundWays.Ways(ways).own)
-    let gone = sat(Surroundings.now() - s.begun)
+    let gone = sat(Surroundings.timer().nanoseconds - s.begun)
     // A block that was not fetched yet is there already.
     return if s.given <= gone / block_ns then 0 else block_ns - gone % block_ns
   }

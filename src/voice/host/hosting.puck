@@ -10,11 +10,12 @@
 ///
 /// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks. The
 /// program is raw because sockets are.
-raw module VoiceHost takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+raw module VoiceHost takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
 import Arenas
 import CircleWire
 import Doors
 import Hpke
+import Instants
 import Invitations
 import Native
 import Os
@@ -394,8 +395,8 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
       count = count + 1
     }
     Doors.wait(&own.watched[0..count], 1000)
-    let now = Os.now_ns()
-    let seconds = Os.unix_seconds()
+    let now = Os.timer().nanoseconds
+    let seconds = u64(max(Instants.unix_seconds(Os.now()), 0))
     if own.relay.cannot_keep != own.told {
       own.told = own.relay.cannot_keep
       tell_keeping(own.relay)

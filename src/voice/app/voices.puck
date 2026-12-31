@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, LinuxSounds, Memory, Native, Os, OwnSounds, PageSide, PageSounds, Pages, Parcels, Pictures, Processes, Recorders, Scripts, Shares, Sights, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WebSounds, WinSounds, Wishes
+raw module Voices takes Arenas, Bytes, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxGamepads, LinuxSounds, Memory, Native, Os, OwnSounds, PageSide, PageSounds, Pages, Parcels, Pictures, Recorders, Scripts, Shares, Sights, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WebSounds, WinSounds, InputRequests
 import Arenas
 import Bindings
 import Circles
@@ -17,6 +17,7 @@ import Engines
 import Faces
 import Gamepads
 import Guests
+import Instants
 import Invitations
 import Keeps
 import Native
@@ -111,7 +112,7 @@ entry(start: ptr) -> u32 {
     if not Scripts.open(&own.script, path) { return 2 }
     e.stand.is_on = true
   }
-  Devices.open(ring = &own.ring, now = Os.now_ns())
+  Devices.open(ring = &own.ring, now = Os.timer().nanoseconds)
   let wide = if own.script.is_on then own.script.wide else 1240
   let high = if own.script.is_on then own.script.high else 780
   if not Faces.open(&f, "Puck voice", wide, high) {
@@ -185,7 +186,7 @@ positional fn begin_views(own: &Room) {
 positional fn settle_in(own: &Room) -> bool {
   let v = &own.ui
   let e = &own.engine
-  v.now = Os.now_ns()
+  v.now = Os.timer().nanoseconds
   match Keeps.recall(e.vault, &own.keys) {
     nothing { }
     all { take_settings(&own) }
@@ -280,7 +281,7 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
   let e = &own.engine
   let f = &own.face
   let v = &own.ui
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   let is_talking = e.circle.talk_room != CircleWire.nowhere
   // The next picture is needed at once while something moves, 30 times a second while somebody talks, twice a second for a
   // caret, and otherwise only if something happens. News of the network are looked for four times a second.
@@ -294,7 +295,7 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
   if own.script.is_on { play(&own) }
   hear(&own)
   steer(&own)
-  let later = Os.now_ns()
+  let later = Os.timer().nanoseconds
   if v.told_until != 0 and later > v.told_until {
     v.told_until = 0
     v.is_new = true
@@ -339,20 +340,20 @@ positional fn paint(own: &Room, pixels: &[u32]) {
   let v = &own.ui
   let was_moving = Sights.is_moving(v)
   v.is_new = false
-  let begun = Os.now_ns()
+  let begun = Os.timer().nanoseconds
   Engines.take(&e.lock)
   Sights.draw(&v, &e, &f, clamp(f.wide, 0, 3840), clamp(f.high, 0, 2160), begun)
   Engines.let_go(&e.lock)
   let c = stack(Painters.Canvas(pixels = pixels, masks = v.masks, pictures = Parcels.all_pixels(e.parcels)))
   let has_changed = Painters.paint(&v.painter, &c)
-  let done = Os.now_ns()
+  let done = Os.timer().nanoseconds
   own.painted = max(own.painted, sat(done - begun))
   if has_changed or not f.is_painted {
     let a = if f.is_painted then v.painter.changed else Painters.area(0, 0, f.wide, f.high)
     Faces.present(&f, pixels, Painters.wide_most, a.x, a.y, a.w, a.h)
   }
   if own.pressed_at != 0 {
-    let took = sat(Os.now_ns() - own.pressed_at)
+    let took = sat(Os.timer().nanoseconds - own.pressed_at)
     own.slowest = max(own.slowest, took)
     own.sum = sat(own.sum + took)
     own.presses = sat(own.presses + 1)
@@ -449,7 +450,7 @@ positional fn record(own: &Room) {
   }
   let folder = stack([u8; 1024])
   let front = Faces.downloads(&folder)
-  let now = Os.unix_seconds()
+  let now = u64(max(Instants.unix_seconds(Os.now()), 0))
   // The day where this machine is: its hour is at most 14 before that of UTC and at most 12 behind it.
   let here = Faces.day_of(now)
   var ahead = i64(min(here.hour, 23) * 3600 + min(here.minute, 59) * 60) - i64(now % 86400 / 60 * 60)
@@ -591,7 +592,7 @@ positional fn tend_views(own: &Room) {
     return
   }
   // It goes out once the hands have been off it for two seconds.
-  let time = Os.now_ns()
+  let time = Os.timer().nanoseconds
   if own.views_at == 0 { own.views_at = time }
   if time < sat(own.views_at + 2000000000) { return }
   own.views_at = 0
@@ -679,7 +680,7 @@ positional fn tend_world(own: &Room, is_talking: bool) {
   let v = &own.ui
   let f = &own.face
   let g = &own.guests
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   // A button that is held long enough is a command without another event.
   obey(&own, Parts.told_of(p = &own.mine, player = 0, from = own.ring.time_at(now), span = 1))
   for k in over_all { Guests.take_key(&g, &f, k.command, k.place, is_talking or v.world_there) }
@@ -723,7 +724,7 @@ positional fn tend_world(own: &Room, is_talking: bool) {
   }
   put_world(&own)
   if own.is_trading {
-    let took = sat(Os.now_ns() - own.traded)
+    let took = sat(Os.timer().nanoseconds - own.traded)
     if own.trade_first == 0 or (not v.is_new and took < 60000000) { own.trade_first = max(own.trade_first, took) }
     if not Sights.is_moving(v) and (not v.world_there or Guests.has_size(&g, f)) {
       own.trade_whole = max(own.trade_whole, took)
@@ -761,7 +762,7 @@ positional fn show_strip(own: &Room, pixels: &[u32], is_talking: bool) {
   }
   let e = &own.engine
   Engines.take(&e.lock)
-  let wide = Sights.draw_strip(&own.ui, &own.strip, &e, &f, Os.now_ns())
+  let wide = Sights.draw_strip(&own.ui, &own.strip, &e, &f, Os.timer().nanoseconds)
   Engines.let_go(&e.lock)
   let c = stack(Painters.Canvas(pixels = pixels, masks = own.strip.masks, pictures = []))
   let has_changed = Painters.paint(&own.strip.painter, &c)
@@ -944,7 +945,7 @@ positional fn finger(own: &Room, code: u16, value: i32) {
   v.is_new = true
 }
 
-positional fn note_press(own: &Room) { if own.pressed_at == 0 { own.pressed_at = Os.now_ns() } }
+positional fn note_press(own: &Room) { if own.pressed_at == 0 { own.pressed_at = Os.timer().nanoseconds } }
 
 positional fn drag(own: &Room) {
   let v = &own.ui
@@ -1052,7 +1053,7 @@ positional fn command(own: &Room, n: u32) {
 // The world and the part on the stage change places, or the two biggest parts if there is no world.
 positional fn trade(own: &Room) {
   let v = &own.ui
-  own.traded = Os.now_ns()
+  own.traded = Os.timer().nanoseconds
   own.is_trading = true
   if not v.world_there and v.guests_count > 0 {
     // A world that runs beside comes in first, right onto the stage.
@@ -1279,7 +1280,7 @@ positional fn go_to(own: &Room, dx: i32 in -1..=1, dy: i32 in -1..=1) {
 
 positional fn pad(own: &Room, bit: u16, down: bool, time: u32) {
   let v = &own.ui
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   // Who takes up the pad does not go on writing with the keys, and the letters would only hide half of the picture.
   if v.by != .pad { v.field = 0 }
   v.by = .pad
@@ -1355,7 +1356,7 @@ positional fn steer(own: &Room) {
     own.stick_next = 0
     return
   }
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   if now < own.stick_next { return }
   own.stick_next = sat(now + (if own.stick_next == 0 then 300000000 else 120000000))
   own.ui.by = .pad
@@ -1783,7 +1784,7 @@ positional fn play(own: &Room) {
   // One line in each turn, so that everything that it causes is seen.
   let s = &own.script
   let v = &own.ui
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   if now < s.until { return }
   let line = Scripts.next(&s) else { return }
   let blank = min(first_blank(line), length(line))

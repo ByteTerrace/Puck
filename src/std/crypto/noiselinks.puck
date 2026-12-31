@@ -6,6 +6,7 @@
 /// for each way, and every message has to come, in its order.
 module NoiseLinks
 import Hkdf
+import Hmac
 import Hpke
 import Sha256
 import Surroundings
@@ -48,10 +49,12 @@ positional fn mix_hash(l: &Link, bytes: [u8]) {
 positional fn two(chain: [u8; 32], secret: [u8], first: &[u8; 32], second: &[u8; 32]) -> bool {
   let key = stack([u8; 32])
   let more = stack([u8; 33])
-  if not Hkdf.extract(chain, secret, &key) or not Surroundings.hmac(key, [1], &first) { return false }
+  if not Hkdf.extract(chain, secret, &key) { return false }
+  Hmac.mac_revealed(key, [1], &first)
   for i in 0..32 { more[i] = first[i] }
   more[32] = 2
-  return Surroundings.hmac(key, more, &second)
+  Hmac.mac_revealed(key, more, &second)
+  return true
 }
 
 positional fn mix_key(l: &Link, secret: [u8]) -> bool {

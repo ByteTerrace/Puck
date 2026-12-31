@@ -5,13 +5,15 @@
 ///     door_trials alone    as one is told that has no IPv6: a family that no system has is asked for first
 ///
 /// It ends with 0 if all held.
-raw module DoorTrials takes Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+raw module DoorTrials takes Bytes, Cpu, Curves, Doors, Faults, Gates, Native, Os, Pages, Sockets, Surroundings, Tls
 import Doors
+import Durations
 import Native
 import Os
 import Surroundings
 import SystemErrors
 import Texts
+import Timers
 
 struct Count { tried: u32 = 0 failed: u32 = 0 }
 
@@ -24,7 +26,7 @@ positional fn holds(c: &Count, does: bool, what: [u8]) {
   say(what)
   say("\n")
 }
-positional fn soon() -> u64 { return sat(Surroundings.now() + 2000000000) }
+positional fn soon() -> Timers.Reading { return Surroundings.timer().plus(Durations.seconds(2)) }
 
 // The address of this machine for [port], by IPv4 or by IPv6.
 positional fn here(is_v4: bool, port: u32, to: &[u8; 18]) {
@@ -111,7 +113,7 @@ entry(start: ptr) -> u32 {
   holds(&c, Surroundings.post(b, v6, "") == has_v6, "who sends is told so")
   let from = stack([u8; 18])
   let room = stack([u8; 64])
-  let count = Surroundings.take_post(b, &from, &room, sat(Surroundings.now() + 300000000)) else 0
+  let count = Surroundings.take_post(b, &from, &room, Surroundings.timer().plus(Durations.milliseconds(300))) else 0
   if sent == .lost {
     say("the box has IPv6, which is shut off here\n")
   } else if has_v6 {

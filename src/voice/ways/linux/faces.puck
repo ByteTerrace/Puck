@@ -1,18 +1,20 @@
 /// A window of X11 for a program that paints itself, the words in it, and what else of the desktop the voice program
 /// needs. A desktop with Wayland shows it by XWayland. The calls are those of the module for Windows. Words of every
-/// script come from Pango, which draws into a mask by Cairo, and pads from [LinuxPads].
+/// script come from Pango, which draws into a mask by Cairo, and pads from [LinuxGamepads].
 ///
 /// The module is raw because it calls functions by their addresses and reads what they fill.
 raw module Faces
 import Desks
 import Devices
-import LinuxPads
+import GamepadSources
+import InputRequests
+import Instants
+import LinuxGamepads
 import Os
 import Previews
 import Surroundings
 import Texts
 import Utf8
-import Wishes
 
 // Numbers of X.h, Xlib.h and XI2.h. An `unsigned long` is a u64, and an `XID` is one.
 foreign c {
@@ -288,11 +290,11 @@ positional fn open_touch(f: &Face) {
 }
 
 positional fn open_pads(f: &Face) {
-  let at_place = Os.reserve(bytes = LinuxPads.room())
-  let wishes = Os.reserve(bytes = size(Wishes.Wishes))
+  let at_place = Os.reserve(bytes = LinuxGamepads.room())
+  let wishes = Os.reserve(bytes = size(InputRequests.Requests))
   if at_place == null or wishes == null { return }
-  let pads = &LinuxPads.State(at_place)
-  pads.entries = LinuxPads.Entries(
+  let pads = &LinuxGamepads.State(at_place)
+  pads.entries = LinuxGamepads.Entries(
     open = libc("open"),
     read = libc("read"),
     write = libc("write"),
@@ -310,7 +312,7 @@ positional fn open_pads(f: &Face) {
     mmap = libc("mmap"),
     munmap = libc("munmap"),
   )
-  LinuxPads.open(s = &pads, now = Os.now_ns())
+  LinuxGamepads.open(s = &pads, now = Os.timer().nanoseconds, source = &stack(GamepadSources.Source))
   f.pads = at_place
   f.wishes = wishes
 }
@@ -359,7 +361,7 @@ export positional fn fill_screen(f: &Face, on: bool) {
 export positional fn is_small(f: Face) -> bool { return f.shown and f.is_down }
 
 export positional fn close(f: &Face) {
-  if f.pads != null { LinuxPads.close(s = &LinuxPads.State(f.pads)) }
+  if f.pads != null { LinuxGamepads.close(s = &LinuxGamepads.State(f.pads)) }
   if f.display != null { let _ = i1(at = x11("XCloseDisplay"), a = f.display) }
   f.pads = null
   f.display = null
@@ -373,7 +375,7 @@ export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
   let d = f.display
   if d == null { return }
   let counts = x11("XPending")
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   if until > now and i1(at = counts, a = d) == 0 {
     // A pad does not wake anybody here, so with one it is looked at 250 times a second.
     let longest: u64 = if has_pads(f) then 4 else 1000
@@ -387,19 +389,24 @@ export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
     heard(&f, &ring, e)
   }
   if f.pads != null {
-    LinuxPads.pump(s = &LinuxPads.State(f.pads), ring = address(ring), wishes = f.wishes, now = Os.now_ns())
+    LinuxGamepads.pump(
+      s = &LinuxGamepads.State(f.pads),
+      ring = address(ring),
+      requests = f.wishes,
+      now = Os.timer().nanoseconds,
+    )
   }
 }
 
 positional fn has_pads(f: Face) -> bool {
   if f.pads == null { return false }
-  let s = &LinuxPads.State(f.pads)
+  let s = &LinuxGamepads.State(f.pads)
   for k in 0..length(s.opened) { if s.opened[k].is_used { return true } }
   return false
 }
 
 positional fn tell(ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i32) {
-  let _ = ring.put(kind = kind, code = code, device = 0, value = value, time = ring.time_at(Os.now_ns()))
+  let _ = ring.put(kind = kind, code = code, device = 0, value = value, time = ring.time_at(Os.timer().nanoseconds))
 }
 
 positional fn spot(x: i32, y: i32) -> i32 {
@@ -498,7 +505,7 @@ positional fn letters(f: &Face, ring: &Devices.Ring, e: ptr) {
       let _ = ring.put_scalar(
         kind = .text,
         scalar = min(c.scalar, Utf8.scalar_end - 1),
-        time = ring.time_at(Os.now_ns()),
+        time = ring.time_at(Os.timer().nanoseconds),
       )
     }
     at = sat(at + max(c.length, 1))
@@ -841,11 +848,11 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
     time = 0,
   )
   let e = stack(192)
-  let until = sat(Os.now_ns() + 300000000)
+  let until = sat(Os.timer().nanoseconds + 300000000)
   while typed_event(at = x11("XCheckTypedWindowEvent"), d = d, w = f.own, type = 31, to = e) == 0 bound 400 else {
     return 0
   } {
-    if Os.now_ns() > until { return 0 }
+    if Os.timer().nanoseconds > until { return 0 }
     let _ = i1(at = x11("XFlush"), a = d)
     let _ = Os.poll(s = f.poll, sends = false, milliseconds = 5)
   }
@@ -1056,7 +1063,7 @@ export positional fn day_of(seconds: u64) -> Day {
   let there = local_time(at = libc("localtime_r"), seconds = address(time), to = address(made))
   let shift = if there == null then 0 else clamp(load(i64, address(made) + 40), -86400, 86400)
   let own = clamp(i64(min(seconds, 1 << 40)) + shift, 0, 1 << 41)
-  let today = i64(min(Os.unix_seconds(), 1 << 40)) + shift
+  let today = i64(min(u64(max(Instants.unix_seconds(Os.now()), 0)), 1 << 40)) + shift
   return Day(
     hour = u32(own / 3600 % 24),
     minute = u32(own / 60 % 60),

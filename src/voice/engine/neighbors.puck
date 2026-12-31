@@ -63,7 +63,7 @@ export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &Talks.Talk, now
   let room = stack([u8; 256])
   let from = stack([u8; 18])
   for _ in 0..16 {
-    let count = Surroundings.take_post(n.box, &from, &room, 0) else { break }
+    let count = Surroundings.take_post(n.box, &from, &room, Surroundings.timer()) else { break }
     if count == 0 { break }
     if count > letter_most or not is_own(from) { continue }
     take(&n, &c, &t, room[0..count], from, now)

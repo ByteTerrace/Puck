@@ -10,7 +10,7 @@
 ///
 /// Says what is spoken over a made-up network to another device, whose clock runs faster by the number that is given,
 /// and writes what that hears. `raw` leaves out what is done against noise. With 0 minutes the file goes over it once.
-raw module SoundTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+raw module SoundTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
 import Arenas
 import Cleaners
 import Echoes
@@ -136,7 +136,7 @@ positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 
   var wrong: float32 = 0.0
   var quiet: float32 = 0.0
   var spoken_blocks: i64 = 0
-  let begun = Os.now_ns()
+  let begun = Os.timer().nanoseconds
   var at: u32 in 0..=most = 0
   let played = stack([float32; block])
   let heard = stack([float32; block])
@@ -166,7 +166,7 @@ positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 
     }
     at = min(at + block, most)
   }
-  let time = Os.now_ns() - begun else 0
+  let time = Os.timer().nanoseconds - begun else 0
   told("dB of the echo that went by the filter ", decibels(before / (after + 0.0000001)))
   told("dB that went in all ", decibels(before / (quiet + 0.0000001)))
   told("dB of the voice over what is wrong in it, while both speak ", decibels(voice / (wrong + 0.0000001)))
@@ -226,9 +226,9 @@ positional fn talk(
   for n in 0..min(rounds, 1 << 24) {
     let at = (n * block) % count
     for i in 0..block { heard[i] = float32(own.spoken[at + i]) * 0.0000305 else { return 1 } }
-    let begun = Os.now_ns()
+    let begun = Os.timer().nanoseconds
     let size = Talks.speak(&a, heard, nothing, &to)
-    wrap(speaks += Os.now_ns() - begun)
+    wrap(speaks += Os.timer().nanoseconds - begun)
     wrap(here += u64(block) * 1000000)
     if size > 0 {
       wrap(sent += 1)
@@ -259,9 +259,9 @@ positional fn talk(
         ways[k].is_there = false
         Talks.take(&b, ways[k].bytes[0..ways[k].count] else "")
       }
-      let began = Os.now_ns()
+      let began = Os.timer().nanoseconds
       Talks.hear(&b, &left, &right)
-      wrap(hears += Os.now_ns() - began)
+      wrap(hears += Os.timer().nanoseconds - began)
       let place = u64(n) * block
       if place < most - block {
         for i in 0..block {

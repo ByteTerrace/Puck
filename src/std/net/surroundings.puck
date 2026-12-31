@@ -1,8 +1,8 @@
 /// What the modules of this folder need of the system that a program runs on: a clock, chance, variables, files,
-/// connections, ciphers and sealed bytes. Nothing here calls a system. The program hands over a table of functions at its start,
-/// those of `src/net/native` or of `src/net/web`, and everything in this folder goes through that. So the same
-/// credential and the same upload run on Windows, on Linux and in a page. Without a table every call is answered as by
-/// a system that has nothing.
+/// connections, ciphers and sealed bytes. Nothing here calls a system. The program hands over a table of functions at
+/// its start, those of `src/net/native` or of `src/net/web`, and everything in this folder goes through that. So the
+/// same credential and the same upload run on Windows, on Linux and in a page. Without a table every call is answered
+/// as by a system that has nothing.
 ///
 /// No world can call any of this: what it does depends on the machine, which the checker refuses in a simulation
 /// (`E002`). What a world needs from outside arrives as an input of a tick.
@@ -469,14 +469,7 @@ export positional fn take_post(box: u64, from: &[u8; 18], to: &[u8], until: Time
   let f = own(.take_post)
   if f == null { return none }
   return told(
-    takes_post(
-      at = f,
-      box = box,
-      from = address(from),
-      to = address(to),
-      room = length(to),
-      until = until.nanoseconds,
-    ),
+    takes_post(at = f, box = box, from = address(from), to = address(to), room = length(to), until = until.nanoseconds),
     length(to),
   )
 }
@@ -616,7 +609,6 @@ export positional fn is_signed(public: [u8; 65], message: [u8], signature: [u8; 
         signature = address(signature),
       ) == 1
 }
-
 
 /// Seals [bytes] so that only this user of this machine can open them, or [opens] what was sealed so. Returns `none`
 /// where the system has nothing for it.

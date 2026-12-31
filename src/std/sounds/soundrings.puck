@@ -283,7 +283,8 @@ example {
   s.give(samples = tick, rate = 60)
   s.rate == 19200 and s.written.value == 320
   // 480 of the device are 192 of the world. One tick is too little to begin with, and with a second it goes.
-  s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 0, between = 0, spare = 375) == 480 and s.taken.value == 0
+  s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 0, between = 0, spare = 375) == 480
+      and s.taken.value == 0
   s.give(samples = tick, rate = 60)
   s.give(samples = tick, rate = 60)
   s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 0, between = 0, spare = 375) == 480 and way.begun

@@ -100,7 +100,7 @@ positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32)
     let range = highest_first(head[4..8])
     let packet = &own.packet[0..bytes] else { return 1 }
     if not read_all(packets, &packet) { return 1 }
-    let begun = Os.now_ns()
+    let begun = Os.timer().nanoseconds
     let made = own.decoder.decode(
       packet = packet,
       pcm = &own.samples,
@@ -108,7 +108,7 @@ positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32)
       is_repair = false,
     )
         else 0
-    wrap(time += Os.now_ns() - begun)
+    wrap(time += Os.timer().nanoseconds - begun)
     if made == 0 { wrap(refused += 1) }
     if bytes != 0 and range != 0 and range != own.decoder.last_range { wrap(other += 1) }
     let done = own.samples[0..u64(made) * channels] else { return 1 }
@@ -202,9 +202,9 @@ positional fn encode(from: [u8; 1024], to: [u8; 1024], ask: Ask) -> u32 {
   var bytes: u64 = 0
   var time: u64 = 0
   while read_all(samples, &view_from_pointer(&[u8], address(pcm), size(pcm))) unbounded {
-    let begun = Os.now_ns()
+    let begun = Os.timer().nanoseconds
     let made = e.encode(pcm = pcm, to = &own.packet[0..1500]) else { return 1 }
-    wrap(time += Os.now_ns() - begun)
+    wrap(time += Os.timer().nanoseconds - begun)
     let head = stack([u8; 8])
     store(u32, head[0..4], bswap(made))
     store(u32, head[4..8], bswap(e.range_final))

@@ -4,6 +4,7 @@
 // Raw: the page takes addresses.
 raw module Faces
 import Devices
+import Instants
 import Os
 import Previews
 import Utf8
@@ -79,7 +80,7 @@ export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
   read_size(&f)
   let all = stack([Told; 256])
   let count = face_take(to = address(all), room = 256)
-  let time = ring.time_at(Os.now_ns())
+  let time = ring.time_at(Os.timer().nanoseconds)
   for i in 0..min(count, 256) {
     let kind = Devices.Kind(all[i].kind) else { continue }
     if kind == .text {
@@ -205,7 +206,7 @@ export struct Day { hour: u32 = 0 minute: u32 = 0 days: u32 = 0 }
 export positional fn day_of(seconds: u64) -> Day {
   let shift = i64(zone()) * 60
   let own = clamp(i64(min(seconds, 1 << 40)) - shift, 0, 1 << 41)
-  let today = i64(min(Os.unix_seconds(), 1 << 40)) - shift
+  let today = i64(min(u64(max(Instants.unix_seconds(Os.now()), 0)), 1 << 40)) - shift
   return Day(
     hour = u32(own / 3600 % 24),
     minute = u32(own / 60 % 60),

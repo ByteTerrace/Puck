@@ -1,15 +1,15 @@
 /// Friends who talk and stand in a world, as that world knows them. The voice program of this machine tells who is
 /// there, who speaks and where each one stands, and the world tells it where its player stands and how each friend is
-/// to be heard from there (`spec/voice.md` §9). All of it goes by [Mails], so it is input of a tick: a recording has
-/// it, and a replay ends with the same state and needs neither friends nor a voice.
+/// to be heard from there (`spec/voice.md` §9). All of it goes by [Datagrams], so it is input of a tick: a recording
+/// has it, and a replay ends with the same state and needs neither friends nor a voice.
 ///
-///     friends.take(letters)                                 // what came since the last tick
+///     friends.take(received)                                 // what came since the last tick
 ///     friends.all[i].heard = hearing(from, at, facing, walls, Carry())
-///     friends.say(&post, "clearing", me, zone, Program())
+///     friends.say(&datagrams, "clearing", me, zone, Program())
 ///
 /// A world hears of a color and a place and never of a name or a word.
 module Nearby
-import Mails
+import Datagrams
 
 export const friends_most: u32 = 20
 /// Where the voice program listens if nobody says otherwise, and only for this machine.
@@ -52,7 +52,7 @@ positional fn meters(b: [u8], at: u32) -> fixed64 in -128..128 {
 
 /// Takes what the voice program has said since the last tick. Anybody on this machine can send such letters, so what
 /// they say is only ever a color, a place and a level.
-export fn take(f: &Friends, box: Mails.Box) {
+export fn take(f: &Friends, box: Datagrams.Batch) {
   f.silent = min(f.silent + 1, 600)
   for i in 0..friends_most {
     let one = &f.all[i]
@@ -60,8 +60,8 @@ export fn take(f: &Friends, box: Mails.Box) {
     // Two seconds at 60 ticks.
     if one.silent > 120 { one.is_there = false }
   }
-  for n in 0..min(box.count, Mails.letters_most) {
-    let b = box.letters[n].bytes[0..box.letters[n].length]
+  for n in 0..min(box.count, Datagrams.datagrams_most) {
+    let b = box.datagrams[n].bytes[0..box.datagrams[n].length]
     if length(b) < 5 or b[0] != 'P' or b[1] != 'V' or b[2] != 1 or b[3] != 2 { continue }
     f.silent = 0
     for k in 0..min(byte(b, 4), 9) {
@@ -130,13 +130,13 @@ export positional fn hearing(
 /// in a few ticks is enough. A friend who stands in no world is heard as without one.
 export positional fn say(
   f: &Friends,
-  box: &Mails.Box,
+  box: &Datagrams.Batch,
   name: [u8],
   at: fixed64x3 in -128..=128,
   zone: u16,
   to_program: Program,
 ) {
-  let b = stack([u8; Mails.bytes_most])
+  let b = stack([u8; Datagrams.bytes_most])
   b[0] = 'P'
   b[1] = 'V'
   b[2] = 1
@@ -155,7 +155,7 @@ export positional fn say(
     if not one.is_there or not one.has_place { continue }
     let from = 30 + i * 4
     let to = 30 + count * 4
-    if to + 4 > Mails.bytes_most { break }
+    if to + 4 > Datagrams.bytes_most { break }
     b[to] = one.id
     b[to + 1] = one.heard.loud
     b[to + 2] = u8(i32(one.heard.side) + 128)
@@ -163,10 +163,10 @@ export positional fn say(
     count = min(count + 1, friends_most)
   }
   b[29] = u8(count)
-  box.add(address = to_program.address, port = to_program.port, bytes = b[0..min(30 + count * 4, Mails.bytes_most)])
+  box.add(address = to_program.address, port = to_program.port, bytes = b[0..min(30 + count * 4, Datagrams.bytes_most)])
 }
 
-positional fn put(b: &[u8; Mails.bytes_most], at: u32 in 0..=100, meters_: fixed64 in -128..=128) {
+positional fn put(b: &[u8; Datagrams.bytes_most], at: u32 in 0..=100, meters_: fixed64 in -128..=128) {
   let n = i32(clamp(floor(meters_ * 256 + 0.5), -32768, 32767))
   let raw_ = u32(if n < 0 then n + 65536 else n)
   b[at] = u8((raw_ >> 8) & 255)
@@ -188,7 +188,7 @@ example {
 
 example {
   // A letter as the voice program writes it: two friends, of whom one speaks and stands at (1.5, -2, 0).
-  let post = stack(Mails.Box)
+  let post = stack(Datagrams.Batch)
   let words = stack([
     u8('P'),
     'V',
@@ -226,18 +226,18 @@ example {
   f.is_near and f.all[0].id == 7 and f.all[0].speaks and f.all[0].place == (1.5, -2, 0) and f.all[0].zone == 4
   f.all[1].id == 9 and not f.all[1].has_place and f.all[1].hue == 90
   f.all[0].heard = tried(f.all[0].place, (0, -1), 0)
-  let out = stack(Mails.Box)
+  let out = stack(Datagrams.Batch)
   f.say(&out, "clearing", (1, -1, 0), 2, Program())
-  out.count == 1 and out.letters[0].length == 34 and out.letters[0].port == usual_port
-  let b = &out.letters[0].bytes
+  out.count == 1 and out.datagrams[0].length == 34 and out.datagrams[0].port == usual_port
+  let b = &out.datagrams[0].bytes
   b[4] == 8 and b[21] == 1 and b[22] == 0 and b[23] == 255 and b[24] == 0 and b[28] == 2 and b[29] == 1 and b[30] == 7
   // Letters that are nothing, or say more than they have.
-  let odd = stack(Mails.Box)
+  let odd = stack(Datagrams.Batch)
   odd.add(address = 1, port = 2, bytes = "PV")
   odd.add(address = 1, port = 2, bytes = stack([u8('P'), 'V', 1, 2, 255, 1, 1, 1]))
   f.take(odd)
   not f.all[2].is_there
-  let none_ = stack(Mails.Box)
+  let none_ = stack(Datagrams.Batch)
   for i in 0..200 { f.take(none_) }
   not f.is_near and not f.all[0].is_there
 }

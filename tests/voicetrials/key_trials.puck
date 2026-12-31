@@ -10,7 +10,7 @@
 /// [keys.html](keys.html) runs it with the ciphers of a browser. For that link it with
 /// `src/voice/ways/web/native.puck`, `src/net/web` and `src/host/web/os.puck` for `--platform web`, and serve
 /// `key_trials.wasm`, `system.js` and `net.js` beside the page.
-raw module KeyTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, PageSide, Pages, Processes, Sockets, Surroundings, Tls
+raw module KeyTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, PageSide, Pages, Sockets, Surroundings, Tls
 import Arenas
 import Hpke
 import MlsGroups
@@ -343,7 +343,7 @@ positional fn groups(own: &Room, rounds: u32) -> u32 {
     } else if which != from {
       wish.removes = 1u64 << own.all[which].own
     }
-    let begun = Os.now_ns()
+    let begun = Os.timer().nanoseconds
     if not MlsGroups.change(
       g = &own.all[from],
       next = &own.next,
@@ -356,7 +356,7 @@ positional fn groups(own: &Room, rounds: u32) -> u32 {
       told("no change in round ", round)
       return 1
     }
-    wrap(time += Os.now_ns() - begun)
+    wrap(time += Os.timer().nanoseconds - begun)
     MlsGroups.take_over(&own.all[from], own.next)
     let message: [u8] = own.out[0..made.message] else { return 1 }
     for i in 0..members {

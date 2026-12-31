@@ -9,6 +9,7 @@
 raw module Faces
 import Devices
 import Gamepads
+import Instants
 import Os
 import Previews
 import Texts
@@ -301,7 +302,7 @@ export positional fn close(f: &Face) {
 /// Takes what has happened into [ring], waiting for something until [until].
 export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
   f.ring = address(ring)
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   if until > now {
     // QS_ALLINPUT, and MWMO_INPUTAVAILABLE for what was seen and not taken.
     // A pad wakes nobody, so with one it is looked at 250 times a second.
@@ -325,7 +326,7 @@ export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
 positional fn tell(f: &Face, kind: Devices.Kind, code: u16, value: i32) {
   if f.ring == null { return }
   let ring = &Devices.Ring(f.ring)
-  let _ = ring.put(kind = kind, code = code, device = 0, value = value, time = ring.time_at(Os.now_ns()))
+  let _ = ring.put(kind = kind, code = code, device = 0, value = value, time = ring.time_at(Os.timer().nanoseconds))
 }
 
 // A module that imports from a library by its name can be called by Windows as well.
@@ -553,7 +554,7 @@ positional fn character(f: &Face, unit: u16) {
   f.high_half = 0
   if scalar < 32 or scalar == 127 or scalar >= Utf8.scalar_end { return }
   let ring = &Devices.Ring(f.ring)
-  let _ = ring.put_scalar(kind = .text, scalar = scalar, time = ring.time_at(Os.now_ns()))
+  let _ = ring.put_scalar(kind = .text, scalar = scalar, time = ring.time_at(Os.timer().nanoseconds))
 }
 
 /// Whether the key at the place [n] is down, also if another program has the keyboard. For a key to talk with.
@@ -579,7 +580,7 @@ positional fn read_pads(f: &Face, ring: &Devices.Ring) {
   let more = Os.symbol(library = "xinput1_4.dll", name = ptr(100u64))
   let asks = if more != null then more else Os.symbol(library = "xinput1_4.dll", name = "XInputGetState")
   if asks == null { return }
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   let time = ring.time_at(now)
   for i in 0..4 {
     let p = &f.pads[i]
@@ -1049,7 +1050,7 @@ positional fn keep_picture(f: &Face, info: ptr) {
   // Each has a name of its own, for the one before can still be on its way out.
   let name = stack(Texts.Writer(to = stack([u8; 32])))
   name.write("Picture ")
-  name.write_number(Os.now_ns() / 1000000 % 1000000000)
+  name.write_number(Os.timer().nanoseconds / 1000000 % 1000000000)
   name.write(".png\0")
   let long = wide_text(name.shortened(), &path)
   for i in 0..min(long, 32) { units[count + i] = path[i] }
@@ -1210,7 +1211,7 @@ foreign c {
 /// The hour and minute of a time in seconds since 1970 where this machine is, and how many days ago it was.
 export struct Day { hour: u32 = 0 minute: u32 = 0 days: u32 = 0 }
 export positional fn day_of(seconds: u64) -> Day {
-  let now = Os.unix_seconds()
+  let now = u64(max(Instants.unix_seconds(Os.now()), 0))
   // TIME_ZONE_INFORMATION has the minutes behind UTC first, and those of summer and winter further on.
   let zone = stack(172)
   let sort = u1(at = kernel("GetTimeZoneInformation"), a = zone)

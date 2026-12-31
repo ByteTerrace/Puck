@@ -5,13 +5,12 @@
 ///
 /// What comes out has to be, byte for byte, what went in, and no picture may come behind one that is missing unless it
 /// can be seen without that. It ends with 0 if all held.
-raw module PictureTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Pictures, Processes, Shares, Sockets, Surroundings, Tls
+raw module PictureTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Pictures, Shares, Sockets, Surroundings, Tls
 import Arenas
 import Native
 import Os
 import Pages
 import Shares
-import Surroundings
 import Talks
 import Texts
 

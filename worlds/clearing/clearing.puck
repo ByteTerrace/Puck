@@ -7,12 +7,12 @@
 /// that comes from the voices is a letter of a tick, so a recording has it (`spec/voice.md` §9).
 module Clearing
 import Gamepads
-import Mails
+import Datagrams
 import Nearby
 import Texts
 
 input steer: Gamepads.Gamepad
-input letters: Mails.Box
+input received: Datagrams.Batch
 // Where the voice program is, such as `127.0.0.1:18778`, which nothing means, and where the player begins, such as `6 -2`.
 input voice: [u8]
 input stand: [u8]
@@ -42,7 +42,7 @@ export state {
   begun: bool = false
   ticks: u32 = 0
   friends: Nearby.Friends
-  post: Mails.Box
+  datagrams: Datagrams.Batch
 }
 
 tick {
@@ -58,7 +58,7 @@ tick {
   if not is_blocked((there.x, at.y)) { at.x = there.x }
   if not is_blocked((at.x, there.y)) { at.y = there.y }
 
-  friends.take(letters)
+  friends.take(received)
   for i in 0..Nearby.friends_most {
     let one = &friends.all[i]
     if not one.is_there or not one.has_place { continue }
@@ -70,16 +70,16 @@ tick {
       Nearby.Carry(),
     )
   }
-  post = Mails.Box(port = 0, near = true)
+  datagrams = Datagrams.Batch(port = 0, loopback = true)
   // Any port but that of the voice program will do, for that answers to where a letter came from.
-  let theirs = Mails.port_of(voice, Nearby.usual_port)
-  post.port = if theirs < 65000 then theirs + 40 else theirs - 40
+  let theirs = Datagrams.port_of(voice, Nearby.usual_port)
+  datagrams.port = if theirs < 65000 then theirs + 40 else theirs - 40
   if ticks % 4 == 1 {
     let program = Nearby.Program(
-      address = if length(voice) == 0 then 0x7F000001 else Mails.address_of(voice),
+      address = if length(voice) == 0 then 0x7F000001 else Datagrams.address_of(voice),
       port = theirs,
     )
-    friends.say(&post, "the clearing", (at.x, at.y, 0), 0, program)
+    friends.say(&datagrams, "the clearing", (at.x, at.y, 0), 0, program)
   }
 }
 
@@ -213,10 +213,10 @@ pass people: graphics(screen, blend = over) {
 world clearing {
   rate 60
   seat pad
-  seat letters
+  seat received
   data voice
   data stand
-  Clearing(steer = pad, letters = letters, voice = voice, stand = stand)
-  export mail = Clearing.post
+  Clearing(steer = pad, received = received, voice = voice, stand = stand)
+  export datagrams = Clearing.datagrams
   budget { cpu 256 KiB, gpu 1 MiB }
 }

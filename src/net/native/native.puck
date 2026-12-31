@@ -416,7 +416,6 @@ fn is_signed(public: ptr, message: ptr, count: u64, signature: ptr) -> u32 {
   return if Curves.is_signed(Point(public).bytes, digest, Pair(signature).bytes) then 1 else 0
 }
 
-
 fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
   return Seals.protect(opens != 0, text(bytes, count), &space_at(to, space))
 }

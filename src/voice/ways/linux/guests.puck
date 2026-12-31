@@ -140,7 +140,7 @@ export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
 export positional fn is_there(g: &Guests, f: Faces.Face) -> bool {
   if g.window == null { return false }
   // Asking the server takes a way there and back, so twice a second is enough.
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   if now < sat(g.looked + 500000000) { return true }
   g.looked = now
   let all = stack(136)

@@ -26,7 +26,7 @@
 ///     out=<name>          takes somebody out
 ///     wait=<seconds>
 ///     show=               writes all lines of the first room
-raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, LinuxSounds, Memory, Native, Os, OwnSounds, Pages, Parcels, Pictures, Processes, Recorders, Shares, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WinSounds
+raw module VoiceRobot takes Arenas, Bytes, Cpu, Curves, Doors, Engines, Faults, Gates, LinuxSounds, Memory, Native, Os, OwnSounds, Pages, Parcels, Pictures, Recorders, Shares, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WinSounds
 import Arenas
 import Circles
 import CircleWire
@@ -43,7 +43,6 @@ import Os
 import Pages
 import Shares
 import SoundWays
-import Surroundings
 import Talks
 import Texts
 

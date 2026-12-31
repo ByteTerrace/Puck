@@ -359,7 +359,7 @@ export positional fn want_whole(p: &Pictures) { p.whole = true }
 
 /// Takes the next picture once it is time and somebody watches, and writes it packed to [to] and its size to [size].
 export positional fn take(p: &Pictures, watched: bool, to: &[u8], size: &[u32; 2]) -> u64 {
-  let now = Os.now_ns()
+  let now = Os.timer().nanoseconds
   if p.encoder == null { return 0 }
   if not watched {
     p.whole = true

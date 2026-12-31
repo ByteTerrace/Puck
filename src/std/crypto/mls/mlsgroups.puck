@@ -15,6 +15,7 @@
 ///     g.open(next, message, ...)                                  // on every other machine
 module MlsGroups
 import Hkdf
+import Hmac
 import Hpke
 import MlsEpochs
 import MlsKeys
@@ -304,8 +305,8 @@ positional fn begin_epoch(g: &Group, joiner: [u8; 32], outside: [u8; 32], contex
 
 // The proof of who has the keys of the epoch, over all changes so far.
 positional fn tag_of(g: Group, to: &[u8; 32]) -> bool {
-  if g.has_confirmed { return Surroundings.hmac(g.confirm, g.confirmed, &to) }
-  return Surroundings.hmac(g.confirm, "", &to)
+  Hmac.mac_revealed(g.confirm, if g.has_confirmed then g.confirmed else "", &to)
+  return true
 }
 
 positional fn end_transcript(g: &Group, tag: [u8; 32]) {
@@ -542,7 +543,9 @@ positional fn read_public(g: Group, r: &MlsWires.Reader, to: &Message) -> bool {
   put_signed(&w, 1, content, g.now.context_of())
   w.put(all[length(content)..] else "")
   let own = stack([u8; 32])
-  return not w.is_full and Surroundings.hmac(g.now.membership, w.written(), &own) and Hkdf.is_same(own, proof)
+  if w.is_full { return false }
+  Hmac.mac_revealed(g.now.membership, w.written(), &own)
+  return Hkdf.is_same(own, proof)
 }
 
 // The front of [all] up to the end of the body of [m].

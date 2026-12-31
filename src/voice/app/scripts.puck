@@ -7,7 +7,6 @@
 raw module Scripts
 import Engines
 import Os
-import Surroundings
 import Texts
 
 export struct Script {
