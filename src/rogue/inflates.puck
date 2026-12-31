@@ -1,7 +1,7 @@
 /// Makes a text long again that DEFLATE (RFC 1951) has made short, in the form of zlib (RFC 1950). `Deflates` writes
 /// what this reads. The game packs most of its files like that.
 module Inflates
-import Deflates
+import Adler32
 
 const longest: u32 = 15                       // The bits of the longest code.
 const quick_bits: u32 = 9
@@ -189,7 +189,7 @@ export positional fn zlib(d: &Desk, from: [u8], to: &[u8]) -> Made {
   for _ in 0..4 { sum = wrap(sum << 8) | take(&s, 8) }
   let read = read_of(s)
   if read > length(from) { return Made(end = .cut, count = made.count, read = read) }
-  let is_right = sum == Deflates.adler(to[0..made.count] else "")
+  let is_right = sum == Adler32.of(to[0..made.count] else "")
   return Made(end = if is_right then .whole else .wrong, count = made.count, read = read)
 }
 
@@ -214,7 +214,9 @@ positional fn plain(d: &Desk, s: &Source, to: &[u8]) -> Made {
       if read_of(s) > there { return Made(end = .cut, count = count, read = there) }
       continue
     }
-    if kind == 1 { fixed_codes(&d) } else if not read_codes(&d, &s) {
+    if kind == 1 {
+      fixed_codes(&d)
+    } else if not read_codes(&d, &s) {
       return Made(end = if read_of(s) > there then .cut else .wrong, count = count, read = read_of(s))
     }
     while true bound 1 << 28 else { } {
