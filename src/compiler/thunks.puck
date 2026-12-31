@@ -20,6 +20,8 @@ import Pir
 
 const rax: u8 = 0
 const rcx: u8 = 1
+const rdx: u8 = 2
+const rbx: u8 = 3
 const rsp: u8 = 4
 const rbp: u8 = 5
 const rsi: u8 = 6
@@ -29,6 +31,7 @@ const xmm15: u8 = 31                 // as a place of [Moves]
 const first_kept: u8 = 6
 const kept_vectors = 10
 const control_room = 16
+const r8: u8 = 8
 const r11: u8 = 11
 const most: u32 in 0..=4096 = 4096
 
@@ -91,6 +94,12 @@ positional fn extend(e: &Handmade.Walk, register: u8, kind: Kinds.Kind) {
 positional fn load_control(e: &Handmade.Walk, row: [u8], disp: i32) {
   let named = Instructions.find(name = row) else { return }
   e.notes.add(Assembler.Note(disp = disp, row = named.row, size = 4, a = Assembler.memory, count = 1, base = rsp))
+}
+
+// Notes the instruction [name] on [count] of the registers [a] and [b], of so many bytes.
+positional fn named(e: &Handmade.Walk, name: [u8], size: u8, count: u8, a: u8, b: u8) {
+  let found = Instructions.find(name = name) else { return }
+  e.notes.add(Assembler.Note(row = found.row, member = found.member, size = size, a = a, b = b, count = count))
 }
 
 /// Makes the thunk from this language to functions with the signature [s]. The caller passes the address of the
@@ -197,6 +206,93 @@ export fn make_start(windows: bool, entry: u32, exit: u32, made: &Handmade.Code,
   if not fits { made.fault = .room }
 }
 
+// What CPUID leaf 1 says in ecx of a processor that has XSAVE and AVX (Intel SDM Vol. 2, CPUID, Table 3-10), the bit
+// OSXSAVE of CR4 (Vol. 3 §2.5), and the states of XCR0 that code of this language uses where the processor has them:
+// x87, SSE, AVX, and the three of AVX-512 (Vol. 1 §13.3).
+const has_vectors: u64 = (1 << 26) | (1 << 28)
+const keeps_states: u64 = 1 << 18
+const states: u64 = 0xE7
+// `EFI_UNSUPPORTED` (UEFI 2.11 appendix D).
+const unsupported: u64 = 0x8000000000000003
+
+/// Makes the function with which an application of UEFI starts on x86-64. The firmware calls it as Windows calls a
+/// function, with the handle of the image and the address of the system table (UEFI 2.11 §4.1.1). It gives [entry] the
+/// address of these two words, and returns to the firmware what that returns. It keeps what the firmware counts on as
+/// an inbound thunk does.
+///
+/// The firmware promises the registers of SSE and no more (§2.3.4), and all code of this language behind this function
+/// counts on AVX. So it turns the states of AVX on in CR4 and XCR0 as a system does, which it may at ring 0, and puts
+/// both back before it returns. On a processor without them it returns `EFI_UNSUPPORTED`.
+export fn make_start_returning(entry: u32, made: &Handmade.Code, from: &Memory.Source) {
+  let e = stack(Handmade.Walk)
+  // The two words, the ten vector registers, both states of the rounding, CR4, XCR0 and the result, and 16 bytes more:
+  // with the four registers that the frame saves, the stack is then aligned at the call.
+  let bytes: u32 = 16 + 16 * kept_vectors + control_room + 24 + 16
+  let kept_at: i32 = 192
+  made.fault = .room
+  let fits = e.notes.supply.run(from = &from, work = () {
+    Handmade.begin(&e, true, (1 << rbx) | (1 << rsi) | (1 << rdi), bytes)
+
+    let n = &e.notes
+    let refused = n.new_label()
+    let done = n.new_label()
+    for k: u8 in 0..kept_vectors { Handmade.save_vector(&e, first_kept + k, 16 + 16 * u32(k)) }
+    n.move(Notes.slot(rsp, 0, 1), Notes.register(rcx), 0, false)
+    n.move(Notes.slot(rsp, 8, 1), Notes.register(rdx), 0, false)
+    n.load(rax, 1)
+    named(&e, "cpuid", 4, 0, 0, 0)
+    n.load(r8, has_vectors)
+    named(&e, "and", 4, 2, rcx, r8)
+    named(&e, "cmp", 4, 2, rcx, r8)
+    n.jump_if_so(.unequal, refused)
+    named(&e, "movfromcr4", 8, 1, rax, 0)
+    n.move(Notes.slot(rsp, kept_at, 1), Notes.register(rax), 0, false)
+    n.load(r8, keeps_states)
+    named(&e, "or", 8, 2, rax, r8)
+    named(&e, "movtocr4", 8, 1, rax, 0)
+    // Which states the processor has (CPUID leaf 13, subleaf 0, in eax), and which are on.
+    n.load(rax, 13)
+    n.load(rcx, 0)
+    named(&e, "cpuid", 4, 0, 0, 0)
+    n.load(r8, states)
+    named(&e, "and", 4, 2, r8, rax)
+    n.load(rcx, 0)
+    named(&e, "xgetbv", 4, 0, 0, 0)
+    n.move(Notes.slot(rsp, kept_at + 8, 1), Notes.register(rax), 0, false)
+    named(&e, "or", 4, 2, rax, r8)
+    named(&e, "xsetbv", 4, 0, 0, 0)
+    let control_at: i32 = 16 + 16 * i32(kept_vectors)
+    load_control(&e, "stmxcsr", control_at)
+    n.move(Notes.slot(rsp, control_at + 8, 1), Notes.Spot(number = control, at = .number), r11, false)
+    load_control(&e, "ldmxcsr", control_at + 8)
+    n.move(Notes.register(rdi), Notes.register(rsp), 0, false)
+    n.call(entry)
+    extend(&e, rax, .u32)
+    n.move(Notes.slot(rsp, kept_at + 16, 1), Notes.register(rax), 0, false)
+    load_control(&e, "ldmxcsr", control_at)
+    // The upper halves go before their state does.
+    named(&e, "zeroupper", 4, 0, 0, 0)
+    n.load(rcx, 0)
+    named(&e, "xgetbv", 4, 0, 0, 0)
+    n.move(Notes.register(rax), Notes.slot(rsp, kept_at + 8, 1), 0, false)
+    named(&e, "xsetbv", 4, 0, 0, 0)
+    n.move(Notes.register(rax), Notes.slot(rsp, kept_at, 1), 0, false)
+    named(&e, "movtocr4", 8, 1, rax, 0)
+    n.move(Notes.register(rax), Notes.slot(rsp, kept_at + 16, 1), 0, false)
+    n.jump(done)
+    n.bind(refused, 0)
+    n.load(rax, unsupported)
+    n.bind(done, 0)
+    for k: u8 in 0..kept_vectors {
+      let kept = Notes.register(Assembler.first_vector + first_kept + k)
+      n.move(kept, Notes.slot(rsp, 16 + 16 * i32(k), 2), 0, false)
+    }
+    Handmade.leave(&e)
+    Handmade.end(&e, &made, &from)
+  })
+  if not fits { made.fault = .room }
+}
+
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
@@ -218,4 +314,8 @@ example {
   make_start(windows = true, entry = 1, exit = 2, made = &begun, from = &arena.source)
   begun.fault == .none
   begun.fixups.count == 2
+  let returning = stack(Handmade.Code)
+  make_start_returning(entry = 1, made = &returning, from = &arena.source)
+  returning.fault == .none
+  returning.fixups.count == 1
 }
