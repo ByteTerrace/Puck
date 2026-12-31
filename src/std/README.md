@@ -175,7 +175,7 @@ Which of two neighbours to take:
   late press. [Drives](motion/drives.puck) is for what goes along its nose, [Flights](motion/flights.puck) for the height of
   what flies, [Routes](motion/routes.puck) for a road or a patrol, and [Brakes](motion/brakes.puck) for stopping in time.
   [Framings](motion/framings.puck) keeps the camera of a game off the walls. For the picture of a body there are
-  [Strides](motion/strides.puck), [Limbs](motion/limbs.puck) and [Curves](motion/curves.puck), and all of them count with
+  [Strides](motion/strides.puck), [Limbs](motion/limbs.puck) and [Keyframes](motion/keyframes.puck), and all of them count with
   [Turns](motion/turns.puck) and [Halvings](motion/halvings.puck).
 - [UndoLogs](collections/undologs.puck) for what a state has to remember so that its steps can be undone:
   `UndoLogs.UndoLog(16, 512, 32)` has 16 lanes of 512 words and places for 2048 steps. A step pushes up to 64 bits at a

@@ -1,6 +1,6 @@
 /// Curves through a few keys, for a motion that somebody drew. It rests at each key, so that a key is a pose that one
 /// can name. The keys go up along x.
-module Curves
+module Keyframes
 
 /// The height of the curve at [at]. Before the first key and behind the last it stays as there.
 export fn keyed(keys: [float32x2], at: float32) -> float32 {
