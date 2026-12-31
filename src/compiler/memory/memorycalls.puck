@@ -6,9 +6,10 @@
 /// Two roles can be bound to one thing. That is the whole of how the model sees two names for one holder in a call: the
 /// steps then meet in the caller's state as they would in the program.
 ///
-/// A step has the one that follows it, the next in the list unless it says another, and can have a second one that
-/// follows instead ([Step.or_else]): a taking that failed, a test, a block that is not run. A step past the last one is
-/// the return of the function. The states of all ways to the return are joined.
+/// A step has the one that follows it, the next in the list unless it says another, and can name a step that is gone to
+/// in place of doing it ([Step.or_else]): a taking that failed, a test, a block that is not run. A step past the last
+/// one is the return of the function. The states of all ways to a return with one answer are joined, and a caller that
+/// asks for the answer has each by itself ([apply_told]).
 ///
 /// Not in it yet: a way back to an earlier step. A loop of a function is said by its steps for one turn and a way
 /// around them, which is right for a function that keeps nothing from one turn to the next and for no other.
@@ -30,6 +31,7 @@ export enum Does: u8 {
   writes_under = 8  /// Writes the memory that [Step.place] shows by a name of its own.
   runs = 9          /// Runs the block that was handed under the number [Step.block].
   passes = 10       /// Does nothing: a place for two ways to part or to meet.
+  returns = 11      /// Returns with the answer [Step.answer].
 }
 
 /// A step of a function. [holder], [place] and [from] are roles: numbers of what a caller binds.
@@ -40,17 +42,21 @@ export struct Step {
   from: u32 = 0
   mark: u32? = none
   block: u32 = 0
+  answer: u32 in 0..most_answers = 0
   /// What the kind of [holder] leaves of a block that moves.
   before: Meanings.Old = .kept
   /// The step that follows, where it is not the next one.
   jumps: u32? = none
-  /// A step that can follow in place of that one.
+  /// A step that can be gone to in place of doing this one: where a taking fails, a test says no, a block is not run.
   or_else: u32? = none
 }
 
 /// The most marks that the steps of one function keep, and the most blocks that it is handed.
 export const most_marks: u32 = 8
 export const most_blocks: u32 = 4
+
+/// The most answers that a function has for its callers to tell apart: it did, or it did not.
+export const most_answers: u32 = 2
 
 /// What a caller hands over: the place and the holder of each role, the blocks, and a number of its own for the call,
 /// by which what the function takes there is told from what it takes at another call.
@@ -64,17 +70,52 @@ export struct Handed {
 // The steps that one call can have, so that a step has a number of its own among those of all calls.
 const most_steps: u32 = 4096
 
-// Where the ways of a walk end: what holds on those that came to the return so far.
+// Where the ways of a walk end: what holds on those that came to a return with one answer so far.
 struct Ends { state: MemoryStates.State any: bool = false }
 
-/// Walks [steps] on the state [s] of the caller with what [given] binds, and has [s] be what holds behind the call. The
-/// faults of the steps are faults of [s]. A function with no way to its return leaves [s] as the walk left it.
+/// Walks [steps] on the state [s] of the caller with what [given] binds, and has [s] be what holds behind the call,
+/// whatever the function answered. The faults of the steps are faults of [s]. A function with no way to a return leaves
+/// [s] as the walk left it.
 export positional fn apply(w: &MemoryStates.World, s: &MemoryStates.State, steps: [Step], given: &Handed) {
-  let ends = stack(Ends)
-  MemoryStates.begin(&ends.state, &s.room.from)
-  let marks = stack([u32?; most_marks])
-  walk(&w, &s, steps, 0, &given, marks, &ends, 0)
-  if ends.any { MemoryStates.fork(&ends.state, &s) }
+  let ends = stack([Ends; most_answers])
+  for k in 0..most_answers { MemoryStates.begin(&ends[k].state, &s.room.from) }
+  walk(&w, &s, steps, 0, &given, stack([u32?; most_marks]), ends, 0)
+  var any = false
+  for k in 0..most_answers {
+    if not ends[k].any { continue }
+    if any { let _ = MemoryStates.join(&s, &ends[k].state) } else { MemoryStates.fork(&ends[k].state, &s) }
+    any = true
+  }
+}
+
+/// Walks [steps] as [apply] does, and has [s] be what holds behind the call where the function gave the answer [answer]
+/// ([Does.returns]). Returns `false`, and leaves [s] as the walk left it, if no way gives that answer.
+///
+/// This is the one tie between two facts that the model keeps: what a function answered, and what it did on the ways to
+/// that answer. A caller that asks for the answer goes on from each with its own state.
+export positional fn apply_told(
+  w: &MemoryStates.World,
+  s: &MemoryStates.State,
+  steps: [Step],
+  given: &Handed,
+  answer: u32 in 0..most_answers,
+) -> bool {
+  let ends = stack([Ends; most_answers])
+  for k in 0..most_answers { MemoryStates.begin(&ends[k].state, &s.room.from) }
+  walk(&w, &s, steps, 0, &given, stack([u32?; most_marks]), ends, 0)
+  if not ends[answer].any { return false }
+  MemoryStates.fork(&ends[answer].state, &s)
+  return true
+}
+
+// Has the way with the state [s] end with the answer [answer].
+positional fn arrive(ends: &[Ends; most_answers], s: &MemoryStates.State, answer: u32 in 0..most_answers) {
+  if ends[answer].any {
+    let _ = MemoryStates.join(&ends[answer].state, &s)
+  } else {
+    MemoryStates.fork(&s, &ends[answer].state)
+    ends[answer].any = true
+  }
 }
 
 positional fn walk(
@@ -84,46 +125,13 @@ positional fn walk(
   from: u32,
   given: &Handed,
   marks: &[u32?; most_marks],
-  ends: &Ends,
+  ends: &[Ends; most_answers],
   inside: u32,
 ) depth 64 bound greatest(u32) {
   var at = from
   for _ in 0..most_steps {
     let one = steps[at] else { break }
-    let holder = given.holders[one.holder] else 0
-    let place = given.places[one.place] else 0
-    let other = given.places[one.from] else 0
-    match one.does {
-      takes {
-        let step = sat(given.site * most_steps + sat(inside * 256) + at)
-        if let made = MemoryStates.take_at(&w, &s, holder, step) { MemoryStates.hold(&s, place, made) }
-      }
-      uses { let _ = MemoryStates.use(&s, place) }
-      copies { MemoryStates.copy(&s, place, other) }
-      marks { if let slot = one.mark { marks[slot] = MemoryStates.mark(&w, &s, holder) else { break } } }
-      resets {
-        var to: u32? = none
-        if let slot = one.mark { to = marks[slot] else none }
-        MemoryStates.reset(&w, &s, holder, to)
-      }
-      closes { MemoryStates.close(&w, &s, holder) }
-      frees { let _ = MemoryStates.resize(&w, &s, holder, place, .freed, one.before) }
-      grows {
-        if let made = MemoryStates.resize(&w, &s, holder, other, .longer, one.before) {
-          MemoryStates.hold(&s, place, made)
-        }
-      }
-      writes_under { let _ = MemoryStates.write_under(&w, &s, place) }
-      runs {
-        let block = given.blocks[one.block] else []
-        let behind = stack(Ends)
-        MemoryStates.begin(&behind.state, &s.room.from)
-        // A block has marks of its own, and what it takes is told from what the function takes.
-        walk(&w, &s, block, 0, &given, stack([u32?; most_marks]), &behind, sat(inside + 1 + one.block))
-        if behind.any { MemoryStates.fork(&behind.state, &s) }
-      }
-      passes { }
-    }
+    // The way that leaves this step out goes on by itself, from what held in front of the step.
     if let instead = one.or_else {
       let way = stack(MemoryStates.State)
       MemoryStates.begin(&way, &s.room.from)
@@ -132,16 +140,57 @@ positional fn walk(
       for k in 0..most_marks { own[k] = marks[k] }
       walk(&w, &way, steps, instead, &given, own, &ends, inside)
     }
+    let holder = given.holders[one.holder] else 0
+    let place = given.places[one.place] else 0
+    let other = given.places[one.from] else 0
+    match one.does {
+      takes {
+        let step = sat(given.site * most_steps + sat(inside * 256) + at)
+        if let block = MemoryStates.take_at(&w, &s, holder, step) { MemoryStates.hold(&s, place, block) }
+      }
+      uses { let _ = MemoryStates.use(&s, place) }
+      copies { MemoryStates.copy(&s, place, other) }
+      marks {
+        // A number past the marks that a function keeps is kept nowhere, and a reset to it is then a whole one, which
+        // ends no less.
+        if let slot = one.mark { if slot < most_marks { marks[slot] = MemoryStates.mark(&w, &s, holder) } }
+      }
+      resets {
+        var to: u32? = none
+        if let slot = one.mark { to = marks[slot] else none }
+        MemoryStates.reset(&w, &s, holder, to)
+      }
+      closes { MemoryStates.close(&w, &s, holder) }
+      frees { let _ = MemoryStates.resize(&w, &s, holder, place, .freed, one.before) }
+      grows {
+        if let block = MemoryStates.resize(&w, &s, holder, other, .longer, one.before) {
+          MemoryStates.hold(&s, place, block)
+        }
+      }
+      writes_under { let _ = MemoryStates.write_under(&w, &s, place) }
+      runs {
+        let block = given.blocks[one.block] else []
+        let behind = stack([Ends; most_answers])
+        for k in 0..most_answers { MemoryStates.begin(&behind[k].state, &s.room.from) }
+        // A block has marks of its own, and what it takes is told from what the function takes.
+        walk(&w, &s, block, 0, &given, stack([u32?; most_marks]), behind, sat(inside + 1 + one.block))
+        var any = false
+        for k in 0..most_answers {
+          if not behind[k].any { continue }
+          if any { let _ = MemoryStates.join(&s, &behind[k].state) } else { MemoryStates.fork(&behind[k].state, &s) }
+          any = true
+        }
+      }
+      returns {
+        arrive(&ends, &s, one.answer)
+        return
+      }
+      passes { }
+    }
     at = one.jumps else at + 1
   }
-  if ends.any {
-    let _ = MemoryStates.join(&ends.state, &s)
-  } else {
-    MemoryStates.fork(&s, &ends.state)
-    ends.any = true
-  }
+  arrive(&ends, &s, 0)
 }
-
 // ---- The trial
 
 // Places and holders of the caller in the examples.
@@ -232,8 +281,7 @@ example {
     Step(does = .takes, holder = 0, place = 0),
     Step(does = .runs, block = 0),
     Step(does = .uses, place = 0),
-    Step(does = .passes, or_else = 4),
-    Step(does = .runs, block = 0),
+    Step(does = .runs, block = 0, or_else = 4),
     Step(does = .uses, place = 0)
   ]
   let takes: [Step] = [Step(does = .takes, holder = 0, place = 1)]
@@ -255,7 +303,7 @@ example {
 
 // A call of one of two functions, of which one resets the arena: what the caller kept may be gone behind it.
 example {
-  let either: [Step] = [Step(does = .passes, or_else = 2), Step(does = .resets, holder = 0)]
+  let either: [Step] = [Step(does = .resets, holder = 0, or_else = 1)]
   let t = stack(Tried)
   begin(&t, stack([u8; 32768]))
   let first = MemoryStates.take(&t.w, &t.s, desk) else { return false }
@@ -278,4 +326,57 @@ example {
   MemoryStates.hold(&t.s, kept, first)
   apply(&t.w, &t.s, scoped, &stack(Handed(places = stack([scratch]), holders = stack([desk]), site = 1)))
   MemoryStates.use(&t.s, kept) and not MemoryStates.use(&t.s, scratch)
+}
+
+// A function that answers whether it reset the arena. Where it says that it did not, the caller reads what it kept;
+// where it says that it did, that read is refused. Without the answer both are refused.
+example {
+  let maybe: [Step] = [
+    Step(does = .resets, holder = 0, or_else = 2),
+    Step(does = .returns, answer = 1),
+    Step(does = .returns, answer = 0)
+  ]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return false }
+  MemoryStates.hold(&t.s, kept, first)
+  let did = stack(MemoryStates.State)
+  MemoryStates.begin(&did, &t.room.source)
+  MemoryStates.fork(&t.s, &did)
+  let unasked = stack(MemoryStates.State)
+  MemoryStates.begin(&unasked, &t.room.source)
+  MemoryStates.fork(&t.s, &unasked)
+  let call = stack(Handed(places = stack([view]), holders = stack([desk]), site = 1))
+  apply_told(&t.w, &t.s, maybe, &call, 0)
+  MemoryStates.use(&t.s, kept)
+  apply_told(&t.w, &did, maybe, &call, 1)
+  not MemoryStates.use(&did, kept)
+  apply(&t.w, &unasked, maybe, &call)
+  not MemoryStates.use(&unasked, kept)
+}
+
+// A taking that fails gives no block: the place shows what it showed. A function that resets and then fails to take
+// leaves the caller's view gone on that way too.
+example {
+  let refilled: [Step] = [
+    Step(does = .resets, holder = 0),
+    Step(does = .takes, holder = 0, place = 0, or_else = 3),
+    Step(does = .returns, answer = 1),
+    Step(does = .returns, answer = 0)
+  ]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return false }
+  MemoryStates.hold(&t.s, view, first)
+  let failed = stack(MemoryStates.State)
+  MemoryStates.begin(&failed, &t.room.source)
+  MemoryStates.fork(&t.s, &failed)
+  let call = stack(Handed(places = stack([view]), holders = stack([desk]), site = 1))
+  apply_told(&t.w, &t.s, refilled, &call, 1)
+  MemoryStates.use(&t.s, view)
+  apply_told(&t.w, &failed, refilled, &call, 0)
+  not MemoryStates.use(&failed, view)
+  // No way of it answers a third thing.
+  let never: [Step] = [Step(does = .returns, answer = 0)]
+  not apply_told(&t.w, &t.s, never, &call, 1)
 }
