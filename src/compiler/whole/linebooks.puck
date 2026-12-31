@@ -36,7 +36,7 @@ export positional fn of(m: &Shell.Shell) -> &[CachedLines.Book] {
       price = m.room.copy(price),
     )
     let home = Checkouts.home(&m)
-    let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
+    let folder = m.cache_made(if home == "" then "" else m.room.joined([home, "/out"]))
     if b.by.prover != "" and folder != "" and b.results.open(by = &m.system) {
       b.results.folder = b.results.room.copy(folder)
       // Bytes that are not whole give nothing, and then each line is proved.

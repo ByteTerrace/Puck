@@ -178,6 +178,7 @@ example {
 // takes nothing away before it has seen all of it, so that a folder that cannot be read leaves the worlds whole.
 export positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
+  if not m.claim(root) { return false }
   for folder in world_folders { if not m.list_to_remove(m.room.joined([root, folder]), &files) { return false } }
   for name in world_files {
     m.room.push(&files, Shell.Path(text = m.room.joined([root, name])))
@@ -793,6 +794,8 @@ export positional fn take_store(
   }
   // [ContentStore.enter] does the same for the name of the store.
   Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
+  // A store that this command makes is marked, so that `--fresh` may take its saves away later.
+  let _ = m.mark_made(p.root)
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
   let running = ended(&m, m.room.joined([p.root, "/running"]))
   m.running = Os.lock_file(path = running)

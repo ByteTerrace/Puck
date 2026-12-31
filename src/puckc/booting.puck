@@ -106,7 +106,7 @@ export positional fn play(
 ) -> u32 {
   // An emulator has nobody to switch it off.
   let medium = lay_out(&m, root, program, m.room.joined([words, " --power-off"]), arch) else { return 1 }
-  let console = m.room.joined([medium, "-console.txt"])
+  let console = m.room.joined([medium, "/emulator-console.txt"])
   if not m.remove_files(stack([Shell.Path(text = console)])) { return 1 }
   if command == "" {
     let code = UefiEmulator.boot_folder(&m, arch, medium, seconds)

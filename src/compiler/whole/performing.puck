@@ -639,7 +639,8 @@ positional fn play_uefi(
     Shell.say(if p.goes_on then " (resuming from save, --fresh discards it)\n" else "\n")
   }
   let records = m.room.joined([p.root, RunRecords.file])
-  if not m.remove_files(stack([Shell.Path(text = records)])) { return 1 }
+  // The one file of the store that this command writes anew each time.
+  Shell.remove(records)
   let counts = stack(Lists.List(u8))
   var ticks = o.ticks
   if o.replay != "" {

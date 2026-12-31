@@ -640,7 +640,7 @@ positional fn start(d: &Desk, at: u32) {
   let m = &shell(&d)[0]
   // In front of the mark, since the pack keeps its path.
   if not d.has_checker and not d.cache.is_open {
-    Packs.open(&shell(&d)[0], &d.cache, m.cache_in(d.out), stack(["language"]))
+    Packs.open(&shell(&d)[0], &d.cache, m.cache_made(d.out), stack(["language"]))
   }
   let mark = m.arena.mark()
   // What changes while the check runs makes it stale again.

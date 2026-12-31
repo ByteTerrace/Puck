@@ -155,7 +155,9 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   if own.count != 0 {
     let folder = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
     // It is there already for a run that began in the same nanosecond, and else the system said why.
-    if not m.make_folder(folder) { return Checkouts.cannot(&m, "make a folder for this run in", root) }
+    if not m.make_folder(folder) or not m.mark_made(folder) {
+      return Checkouts.cannot(&m, "make a folder for this run in", root)
+    }
     // The cores are not handed on: each process gets one. [Examining.Tries.effort] has no words yet: every process
     // looks as hard as the compiler does by itself, and words that say otherwise have to stand here too.
     let within: [u8] = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])

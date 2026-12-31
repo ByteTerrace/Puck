@@ -525,6 +525,14 @@ people read of the bytes:
 window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a gamepad with the sign of its maker, trades
 their places.
 
+## The folders that a command empties
+
+A command of puckc takes files away only in a folder that it made. It marks such a folder with a file
+`puck-made` before it writes there, and holds it with a lock in `puck-lock` while it takes files away. A folder that holds
+files and no marker is left as it is, and the command says so: remove it yourself if all in it may go, or name another.
+That is also what an `out/` folder of a build from before the markers gets the first time. No command empties the root of a
+disk, a home folder, a checkout, or the folder that it works in or one above it.
+
 ## Lines for worlds that run
 
 What comes on standard input of `puckc run` goes to the [console](../../spec/console.md) of its worlds: each line is a

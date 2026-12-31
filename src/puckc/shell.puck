@@ -27,12 +27,26 @@ export const stack_bytes: u64 = Os.deep_stack
 /// A path. Views of views can live in no struct of their own.
 export struct Path { text: [u8] = "" }
 
+/// The file that says `puckc` made the folder that it lies in, so files may be taken away there.
+export const made_file = "puck-made"
+/// The file that a command holds while it takes files away in its folder.
+export const held_file = "puck-lock"
+
+// The folders that a command holds. Past them the oldest gives way, and is claimed again when it is next cleared.
+const most_claims = 128
+
+// The digest of the whole path of a folder that a command holds, and the lock that it holds there.
+export struct Claim { folder: u64 = 0 lock: u64 = 0 }
+
 /// What a command works with.
 export struct Shell {
   system: Pages.System
   arena: Arenas.Arena
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
+  command: [u8]   /// The first word of the command, for the marker of a folder that it makes ([claim]).
+  claims: [Claim; most_claims]  // The folders that it takes files away in,
+  claimed: u32                  // and how many there have been.
   tells_memory: bool  /// Whether to say who holds memory (`--memory`, [tell_memory]).
   most_held: u64      // The most that all purposes had at one moment, as far as [Pages.take_highest] has told it,
   most_in: [u8]       // and the phase that this was in, or nothing for none.
@@ -85,10 +99,16 @@ export fn open(m: &Shell, start: ptr) -> bool {
   var hashes: u64 = 0
   var digits: u64 = 0
   let kept = stack([u8; 20])
+  let verb = stack([u8; 20])
+  var named: u64 = 0
   var before: u32 = 0
   for nth in 1..=most_arguments {
     let one = Os.argument(start = start, index = nth, to = &word) else { break }
     if one == "--" { break }
+    if nth == 1 {
+      named = min(length(one), length(verb))
+      Views.copy(to = &verb[0..named], from = one[0..named])
+    }
     if before == 1 {
       hashes = Texts.parse_u64(text = one) else 0
       if length(one) <= length(kept) {
@@ -123,6 +143,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.arena.count_as(u32(Purposes.Purpose.command))
   m.room.open(&m.arena.source)
   m.hashes = m.room.copy(kept[0..min(digits, length(kept))])
+  m.command = m.room.copy(verb[0..min(named, length(verb))])
+  m.claimed = 0
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)
   return true
@@ -266,6 +288,14 @@ positional fn cache_besides(m: &Shell, line: [u8]) -> [u8] {
 export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
   if m.shared != "" or out == "" { return m.shared }
   return m.room.joined([out, "/cache"])
+}
+
+/// [cache_in] for whoever fills the folder. A cache that this command makes is marked ([claim]), since a landing takes
+/// caches away.
+export positional fn cache_made(m: &Shell, out: [u8]) -> [u8] {
+  let folder = m.cache_in(out)
+  if folder != "" and not m.only_reads_cache { let _ = m.mark_made(folder) }
+  return folder
 }
 
 /// The value of the variable [name] of the environment, or nothing.
@@ -651,12 +681,18 @@ example {
 /// Takes the file at [path] away. Where it matters that it is gone, [remove_files] says why one is not.
 export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, stack([u8; 1024]))) }
 
-/// Takes [files] away, and waits a moment for who has one of them open. One that is not there is gone. Returns `false`
-/// once it said which one stays, and then those behind it stay too.
+/// Takes [files] away, and waits a moment for who has one of them open. One that is not there is gone. Each must lie in
+/// a folder that the command holds ([claim]). Returns `false` once it said which one stays, and then those behind it
+/// stay too.
 export positional fn remove_files(m: &Shell, files: [Path]) -> bool {
   for one in files {
     if not m.may_remove(one.text) { return false }
     let at = ended(one.text, stack([u8; 1024]))
+    if Os.version(path = at) == none and Os.absent() { continue }
+    if not m.is_held(one.text) {
+      warn(m.room.joined(["cannot remove `", one.text, "`: it lies in no folder that this command holds\n"]))
+      return false
+    }
     let until = sat(Os.now_ns() + patience)
     while not Os.remove(path = at) and not Os.absent() unbounded {
       m.heed()
@@ -679,6 +715,8 @@ export positional fn remove_files(m: &Shell, files: [Path]) -> bool {
 /// right into [path], and it stays there where something holds this back.
 export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
   if not m.is_own(path) { return false }
+  if not is_folder(path) and not is_file(path) { return true }
+  if not m.claim(path) { return false }
   let folders = stack(Lists.List(Path))
   let files = stack(Lists.List(Path))
   let roots = stack(Lists.List(Path))
@@ -710,6 +748,12 @@ export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
   while true bound greatest(u32) {
     let one = folders.pop() else { break }
     let at = ended(one.text, stack([u8; 1024]))
+    // The marker and the lock go last, and only where all else has gone, so that what stays can be taken away later.
+    if is_gone {
+      m.let_go(one.text)
+      remove(m.room.joined([one.text, "/", held_file]))
+      remove(m.room.joined([one.text, "/", made_file]))
+    }
     if Os.remove_dir(path = at) or Os.absent() or not is_gone { continue }
     m.heed()
     warn(m.room.joined(["cannot remove the folder `", one.text, "`: ", m.why(), "\n"]))
@@ -743,11 +787,123 @@ positional fn is_in_reach(m: &Shell, path: [u8]) -> bool {
   return length(path) <= longest and (is_short or length(m.whole(path)) + 2 <= Os.longest_path)
 }
 
+// Why no command takes files away in [folder], or nothing. All three are whole paths, and [home] can be nothing.
+positional fn forbidden(folder: [u8], here: [u8], home: [u8]) -> [u8] {
+  if length(folder) <= 1 or (length(folder) <= 3 and (folder[1] else '/') == ':') { return "it is the root of a disk" }
+  if is_under(here, folder) { return "it is the folder that the command works in, or holds it" }
+  if home != "" and is_under(home, folder) { return "it is a home folder, or holds one" }
+  return ""
+}
+
+example {
+  forbidden("/", "/w", "/h") != "" and forbidden("C:/", "/w", "/h") != "" and forbidden("", "/w", "/h") != ""
+  forbidden("/w", "/w", "/h") != "" and forbidden("/w", "/w/below", "/h") != ""
+  forbidden("/h", "/w", "/h") != "" and forbidden("/home", "/w", "/home/a") != ""
+  forbidden("/w/out", "/w", "/h") == "" and forbidden("/h/out", "/w", "/h") == ""
+  forbidden("/w/out", "/w", "") == ""
+}
+
+positional fn digest_of(path: [u8]) -> u64 {
+  let digest = stack([u8; Xxh128.digest_bytes])
+  Xxh128.hash(data = path, out = digest)
+  return load(u64, digest[0..size(u64)])
+}
+
+// Whether [path], or a folder that it lies in, is one that the command holds.
+positional fn is_held(m: &Shell, path: [u8]) -> bool {
+  let all = m.whole(path)
+  for end in 1..=length(all) {
+    if end != length(all) and (all[end] else '/') != '/' { continue }
+    let one = digest_of(all[0..end] else "")
+    for held in m.claims[0..min(m.claimed, most_claims)] { if held.lock != 0 and held.folder == one { return true } }
+  }
+  return false
+}
+
+// Gives up the folder [folder], if the command holds it itself.
+positional fn let_go(m: &Shell, folder: [u8]) {
+  let one = digest_of(m.whole(folder))
+  for k in 0..min(m.claimed, most_claims) {
+    if m.claims[k].lock == 0 or m.claims[k].folder != one { continue }
+    Os.close(file = m.claims[k].lock)
+    m.claims[k] = Claim()
+  }
+}
+
+// Whether nothing lies in [folder] but a marker and a lock, or `none` once it said why that cannot be seen.
+positional fn holds_nothing(m: &Shell, folder: [u8]) -> bool? {
+  let there = stack(Lists.List(Path))
+  if not m.seek(folder, .files, &there) or not m.seek(folder, .folders, &there) or not m.seek(folder, .links, &there) {
+    return none
+  }
+  return there.count == 0
+}
+
+/// Marks the folder at [folder] as one that `puckc` made, and makes it, if it is not there or nothing lies in it. A
+/// command calls this before it first writes into a folder that it takes away later. One that holds files and no marker
+/// stays unmarked. Returns whether it is marked.
+export positional fn mark_made(m: &Shell, folder: [u8]) -> bool {
+  let marker = m.room.joined([folder, "/", made_file])
+  if is_file(marker) { return true }
+  if is_folder(folder) and not (m.holds_nothing(folder) else false) { return false }
+  make_folders(m.room.joined([folder, "/"]))
+  return m.write(
+    marker,
+    m.room.joined(["made by `puckc ", m.command, "`, which may take away what lies here\n"]),
+    false,
+  )
+}
+
+/// Has the command hold [folder], in which it then may take files away, until it ends. The folder is one that `puckc`
+/// made: it holds [made_file], or nothing lies in it, or it lies in a folder that the command holds already. It is made
+/// if it is not there. No root of a disk, home folder, checkout or folder that the command works in is ever held.
+/// Returns `false` once it said why not; then nothing was touched.
+export positional fn claim(m: &Shell, folder: [u8]) -> bool {
+  if folder == "" {
+    warn("cannot take files away: no folder is named\n")
+    return false
+  }
+  let all = m.whole(folder)
+  var home = m.variable("HOME")
+  if home == "" { home = m.variable("USERPROFILE") }
+  var why = forbidden(all, m.here, if home == "" then "" else m.whole(home))
+  if why == "" and is_file(m.room.joined([all, "/src/std/memory/memory.puck"])) { why = "it is a checkout" }
+  if why != "" {
+    warn(m.room.joined(["cannot take files away in `", folder, "`: ", why, ". Nothing was touched\n"]))
+    return false
+  }
+  if not m.is_own(folder) { return false }
+  if m.is_held(folder) { return true }
+  if is_file(folder) and not is_folder(folder) {
+    warn(m.room.joined(["cannot take files away in `", folder, "`: it is a file\n"]))
+    return false
+  }
+  if not m.mark_made(folder) {
+    warn(m.room.joined([
+      "cannot take files away in `", folder, "`: it holds files and no `", made_file,
+      "`, so `puckc` did not make it, or made it before it marked folders. Nothing was touched. Remove the folder ",
+      "yourself if all in it may go, or name another\n"
+    ]))
+    return false
+  }
+  let lock = Os.lock_file(path = ended(m.room.joined([folder, "/", held_file]), stack([u8; 1024])))
+  if lock == 0 {
+    m.heed()
+    warn(m.room.joined(["cannot take files away in `", folder, "`: another command holds it (", m.why(), ")\n"]))
+    return false
+  }
+  let k = m.claimed % most_claims
+  if m.claims[k].lock != 0 { Os.close(file = m.claims[k].lock) }
+  m.claims[k] = Claim(folder = digest_of(all), lock = lock)
+  m.claimed = wrap(m.claimed + 1)
+  return true
+}
+
 /// Takes the folder at [path] away if it is empty.
 export positional fn remove_folder(path: [u8]) { let _ = Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
 
 // Where the names of a folder go.
-struct Names { shell: ptr folder: ptr to: ptr }
+struct Names { shell: ptr folder: ptr to: ptr hides: bool }
 
 fn put_name(given: ptr, name: ptr) {
   let n = &view_from_pointer(&[Names], given, 1)[0]
@@ -757,6 +913,7 @@ fn put_name(given: ptr, name: ptr) {
   let front = if folder == "" then "" else m.room.joined([folder, "/"])
   // No system has a name that long, and a list without the entry would say that it is not there.
   let entry = Bytes.borrow_c_string(p = name) else { fault("the name of an entry of a folder has no end") }
+  if n.hides and (entry == made_file or entry == held_file) { return }
   m.room.push(&to, Path(text = m.room.joined([front, entry])))
 }
 
@@ -772,6 +929,7 @@ positional fn seek(m: &Shell, folder: [u8], sought: Sought, to: &Lists.List(Path
   n.shell = address(m)
   n.folder = address(named)
   n.to = address(to)
+  n.hides = sought == .files
   let at = ended(if folder == "" then "." else folder, stack([u8; 1024]))
   let is_whole = match sought {
     files { Os.each_file(path = at, given = address(n), visit = address(put_name)) }
@@ -804,9 +962,10 @@ positional fn say_listed(m: &Shell, first: [u8], path: [u8], last: [u8]) {
   warn(text)
 }
 
-/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to]. A link to
-/// another folder is none of both, and with [folders] this says that it met one. A folder that is not there has nothing
-/// in it. Returns `false` once it said that it cannot read all of the names: then nobody knows what lies there.
+/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to]. The marker
+/// and the lock of a folder ([claim]) are never among the files. A link to another folder is none of both, and with
+/// [folders] this says that it met one. A folder that is not there has nothing in it. Returns `false` once it said that
+/// it cannot read all of the names: then nobody knows what lies there.
 export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.List(Path)) -> bool {
   if not folders { return m.seek(folder, .files, &to) }
   let links = stack(Lists.List(Path))
@@ -867,10 +1026,11 @@ export positional fn list_to_remove(m: &Shell, folder: [u8], to: &Lists.List(Pat
   return m.is_own(folder) and m.list_all(folder, "", &to)
 }
 
-/// Takes all files under [folder] away. The folders stay. Returns `false` once it said why a file is still there.
+/// Takes all files under [folder] away, which the command must be able to hold ([claim]). The folders stay, and so do
+/// the marker and the lock in [folder]. Returns `false` once it said why a file is still there.
 export positional fn clear(m: &Shell, folder: [u8]) -> bool {
   let files = stack(Lists.List(Path))
-  return m.list_to_remove(folder, &files) and m.remove_files(files.used())
+  return m.claim(folder) and m.list_to_remove(folder, &files) and m.remove_files(files.used())
 }
 
 // Whether [folder] is no link, and one where the command may take something away. Else this says why not.

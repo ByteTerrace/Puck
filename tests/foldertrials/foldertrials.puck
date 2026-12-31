@@ -1,0 +1,69 @@
+/// Trials of the rule by which a command takes files away (`src/puckc/shell.puck`, [Shell.claim]), on folders that they
+/// make under `out/foldertrials` of the folder that they are started in. What is refused outright is only claimed,
+/// never cleared, so that a rule that fails takes nothing away that the trials did not make.
+///
+///     puckc link tests/foldertrials src/puckc/shell.puck src/puckc/commandline.puck src/compiler/traces.puck src/compiler/purposes.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/foldertrials.exe
+///
+/// ends with 0 if all held, and otherwise with the number of the first trial that did not.
+raw module FolderTrials takes Arenas, Os, Shell
+import Os
+import Shell
+
+// Writes a file there, with the folders on its way.
+positional fn put(m: &Shell.Shell, path: [u8]) -> bool {
+  Shell.make_folders(path)
+  return m.write(path, "kept", false)
+}
+
+entry(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not Shell.open(m = &m, start = start) { return 1 }
+  let other = stack(Shell.Shell)
+  if not Shell.open(m = &other, start = start) { return 1 }
+  let root = m.room.joined([m.whole("out/foldertrials"), "/", m.room.decimal(Os.now_ns())])
+
+  // A folder that is not there is made and marked, and cleared as often as one likes.
+  let made = m.room.joined([root, "/made"])
+  if not m.clear(made) { return 2 }
+  if not Shell.is_file(m.room.joined([made, "/", Shell.made_file])) { return 3 }
+  let inside = m.room.joined([made, "/below/a.txt"])
+  if not put(&m, inside) or not m.clear(made) or Shell.is_file(inside) { return 4 }
+  if not Shell.is_file(m.room.joined([made, "/", Shell.made_file])) { return 5 }
+
+  // While one command holds it, no other takes anything away there.
+  if not put(&m, inside) { return 6 }
+  if other.clear(made) or not Shell.is_file(inside) { return 7 }
+
+  // One that was marked before, as one that a command made yesterday, is cleared as it was.
+  let earlier = m.room.joined([root, "/old"])
+  let in_earlier = m.room.joined([earlier, "/a.txt"])
+  if not m.mark_made(earlier) or not put(&m, in_earlier) { return 8 }
+  if not other.clear(earlier) or Shell.is_file(in_earlier) { return 9 }
+
+  // A folder with files and no marker keeps them, however it is asked.
+  let theirs = m.room.joined([root, "/theirs"])
+  let file = m.room.joined([theirs, "/letter.txt"])
+  if not put(&m, file) { return 10 }
+  if m.mark_made(theirs) { return 11 }
+  if m.clear(theirs) or not Shell.is_file(file) { return 12 }
+  if m.remove_all(theirs) or not Shell.is_file(file) { return 13 }
+  if m.remove_files(stack([Shell.Path(text = file)])) or not Shell.is_file(file) { return 14 }
+
+  // No name at all, and the folder that the command works in and those that hold it.
+  if m.claim("") or m.claim("/") or m.claim(".") or m.claim(m.here) { return 15 }
+  // A checkout is refused even with a marker in it.
+  let checkout = m.room.joined([root, "/checkout"])
+  let source = m.room.joined([checkout, "/src/std/memory/memory.puck"])
+  if not m.mark_made(checkout) or not put(&m, source) { return 16 }
+  if m.clear(checkout) or not Shell.is_file(source) { return 17 }
+  var home = m.variable("HOME")
+  if home == "" { home = m.variable("USERPROFILE") }
+  if home != "" and m.claim(home) { return 18 }
+
+  // A marked folder goes whole, with the markers of those below it.
+  let whole = m.room.joined([root, "/whole"])
+  let below = m.room.joined([whole, "/a/b"])
+  if not m.claim(whole) or not m.mark_made(below) or not put(&m, m.room.joined([below, "/c.txt"])) { return 19 }
+  if not m.remove_all(whole) or Shell.is_folder(whole) { return 20 }
+  return 0
+}
