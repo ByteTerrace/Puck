@@ -320,28 +320,29 @@ fn slope(rate: u32 in rate_least..=rate_most) -> bool {
   let f = stack(Filter)
   begin(&f)
   let _ = s.tell(rate = rate, tick = 800)
-  let count = min(room(s = &s), 9000)
-  for i in 0..count { s.put(nth = i, sample = (i16(clamp(i32(i) * 3 - 13000, -32768, 32767)), 0)) }
+  let count = min(room(s = &s), 1600)
+  for i in 0..count { s.put(nth = i, sample = (i16(clamp(i32(i) * 16 - 13000, -32768, 32767)), 0)) }
   s.came(count = count)
-  let out = stack([float32x2; 960])
+  let out = stack([float32x2; 240])
   way.begun = true
   way.step = even
   way.left = greatest(u32)
   let got = s.take(way = &way, filter = f, to = &out, hungry = 0, ahead = 0, between = 0, spare = 375)
-  if got < 960 { return false }
-  let each = 3.0 / 32768.0 * float32(rate) / 48000.0
-  return all(for i in 100..900 {
+  if got < length(out) { return false }
+  let each = 16.0 / 32768.0 * float32(rate) / 48000.0
+  // The filter begins with what lies before the first sample, which is silence.
+  return all(for i in 100..length(out) - 1 {
     is_near(out[i + 1].x - out[i].x, each, 0.0002)
         and is_near(out[i].x - out[100].x, each * float32(i32(i) - 100), 0.0004)
   })
 }
-example {
-  slope(rate = 8000) and slope(rate = 11025) and slope(rate = 44100)
-  slope(rate = 48000) and slope(rate = 96000)
-}
+example { slope(rate = 8000) and slope(rate = 11025) }
+example { slope(rate = 44100) and slope(rate = 48000) }
+example { slope(rate = 96000) }
 
-// How often a hole is heard in [seconds] from a device that takes [asks] at once and is kept [ahead] full, if somebody
-// looks every [looks] frames. The clock of the ticks goes slower than its own by [drift] in a million, and one tick in 97 comes [late].
+// How often a hole is heard in [frames] frames from a device that takes [asks] at once and is kept [ahead] full, if
+// somebody looks every [looks] frames. One tick in four comes [late]. `card_trials` tries the same for 20 seconds, with
+// clocks that go apart and the code of each system.
 positional fn holes(
   rate: u32 in 8000..=48000,
   tick: u32 in 1..=2048,
@@ -349,26 +350,25 @@ positional fn holes(
   ahead: u32 in 1..=4096,
   looks: u32 in 48..=480,
   spare: u32 in 0..=960,
-  drift: i64 in -1000..=1000,
-  late: u32 in 0..=2048,
-  seconds: u32 in 1..=60,
+  late: u32 in 0..=4096,
+  frames: u32 in 1..=48000,
 ) -> u32 {
   // Whoever is woken by the device itself is there each time before it wants the next.
   let between = if looks == asks then 0 else looks
   let s = stack(Ring)
   let way = stack(Way)
-  let f = stack(Filter)
-  begin(&f)
+  // What is heard makes no difference here, so the weights stay 0.
+  let f = stack(Filter(is_ready = true))
   let samples = stack([u8; 8192])
   let out = stack([float32x2; 480])
   var ticks: i64 in 0..=1000000 = 0
   var has: u64 = 0       // what the device ever got
   var all: u32 = 0
-  for i in 0u64..u64(seconds) * 48000 / looks {
+  for i in 0u64..u64(frames) / looks {
     let now = i * looks
     for turn in 0..64 {
-      let own_late = if ticks % 97 == 96 then late else 0
-      if (ticks * i64(tick) * (1000000 + drift) / 1000000 + own_late) * 48000 / rate > i64(now) { break }
+      let own_late = if ticks % 4 == 3 then late else 0
+      if (ticks * i64(tick) + own_late) * 48000 / rate > i64(now) { break }
       s.give(samples = samples[0..tick * 4], rate = rate / tick)
       ticks = min(ticks + 1, 1000000)
     }
@@ -400,15 +400,15 @@ positional fn holes(
   return if way.begun then all else greatest(u32)
 }
 
-// PipeWire can take 1,024 at once. As long as those counted as a reserve, that was heard every few seconds. A tick can be
-// late, and the clocks go apart. What Windows, Linux and a page keep ahead and to spare is in their modules.
-example {
-  let rate = 44100
-  holes(rate, 1260, 480, 960, 480, 360, 300, 970, 10) == 0
-  holes(rate, 735, 480, 960, 480, 360, -300, 970, 10) == 0
-}
-example {
-  holes(44100, 735, 1024, 1440, 144, 360, 0, 661, 20) == 0
-  holes(44100, 1260, 1024, 1200, 144, 600, 300, 661, 10) == 0
-  holes(48000, 400, 128, 3840, 480, 360, -300, 1200, 10) == 0
-}
+// PipeWire can take 1,024 at once. As long as those counted as a reserve, that was heard every few seconds. What Windows,
+// Linux and a page keep ahead and to spare is in their modules. A tick can be so late, and one much later is heard.
+example { holes(44100, 1260, 480, 960, 480, 360, 970, 6240) == 0 }
+example { holes(44100, 1260, 480, 960, 480, 360, 2500, 6240) != 0 }
+example { holes(44100, 735, 480, 960, 480, 360, 970, 6240) == 0 }
+example { holes(44100, 735, 480, 960, 480, 360, 2500, 6240) != 0 }
+example { holes(44100, 735, 1024, 1440, 144, 360, 661, 6240) == 0 }
+example { holes(44100, 735, 1024, 1440, 144, 360, 2500, 6240) != 0 }
+example { holes(44100, 1260, 1024, 1200, 144, 600, 661, 7200) == 0 }
+example { holes(44100, 1260, 1024, 1200, 144, 600, 2500, 7200) != 0 }
+example { holes(48000, 400, 128, 3840, 480, 360, 1200, 6240) == 0 }
+example { holes(48000, 400, 128, 3840, 480, 360, 4096, 6240) != 0 }
