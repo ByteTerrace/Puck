@@ -1174,7 +1174,7 @@ export positional fn enter(r: &Run, function: u32, from: &Memory.Source) -> Stop
 /// is asked for.
 export positional fn answer(r: &Run, stop: Stop, from: &Memory.Source) -> Stop {
   if stop == .asks_call { return r.begin(wrap(u32(r.asked)), &from) }
-  r.settle()
+  if not r.settle() { return .unknown }
   return .none
 }
 
@@ -1240,7 +1240,7 @@ export positional fn go(r: &Run, from: &Memory.Source) -> Stop {
   }
   let _ = r.shows()
   r.step = wrap((r.module.functions.get(r.now.function) else Pir.Function()).steps.at + r.now.at)
-  if stop == .refused { r.hand(0) }
+  if stop == .refused and not r.hand(0) { return .full }
   return stop
 }
 
@@ -1310,34 +1310,57 @@ positional fn known(r: &Run, step: Pir.Step, nth: u32 in 0..3, to: &Evaluator.Kn
 }
 
 // Hands on the lanes that the current step reads, but for the first [but] operands.
-positional fn hand(r: &Run, but: u32) {
+positional fn hand(r: &Run, but: u32) -> bool {
   r.handing.clear()
-  let step = r.body.steps[r.now.at] else { return }
-  for value in (step.operands.drop_first(but).view(r.body.operands) else []) {
-    let type = (r.body.values[value] else Pir.Value()).type
-    for k in 0..type.lanes { let _ = r.handing.push(r.lane(value, type.kind, k)) }
+  let step = r.body.steps[r.now.at] else { return false }
+  let reads = step.operands.drop_first(but).view(r.body.operands) else { return false }
+  for value in reads {
+    let one = r.body.values[value] else { return false }
+    for k in 0..one.type.lanes {
+      if not r.handing.push(r.lane(value, one.type.kind, k)) { return false }
+    }
   }
+  return true
+}
+
+// A handoff with too little room must not report success with only the first lane.
+example {
+  let r = stack(Run)
+  r.body.steps = stack([Pir.Step(operands = Spans.Span(count = 1))])
+  r.body.operands = stack([0u32])
+  r.body.values = stack([Pir.Value(type = Pir.vector(kind = .u64, lanes = 2))])
+  let sizes = stack([Size; 1])
+  sizes[0].made.places = stack([0u32])
+  r.sizes = sizes
+  r.words = Lists.List(memory = stack([7u64, 9]))
+  r.end = 2
+  r.handing = Lists.List(memory = stack([u128; 1]))
+  not r.hand(0)
+  r.handing = Lists.List(memory = stack([u128; 2]))
+  r.hand(0) and r.handing.count == 2 and r.handing.get(1) == 9
 }
 
 // Gives the values from [first] on, of which there are [count], the lanes that were handed on.
-positional fn take(r: &Run, first: u32, count: u32) {
+positional fn take(r: &Run, first: u32, count: u32) -> bool {
   var nth: u64 = 0
-  for value in first..sat(first + count) {
-    let type = (r.body.values[value] else Pir.Value()).type
-    for k in 0..type.lanes {
-      let bits = r.handing.memory[nth] else { return }
-      if nth >= r.handing.count { return }
-      r.put_lane(value, type.kind, k, bits)
+  let end = first + count else { return false }
+  for value in first..end {
+    let one = r.body.values[value] else { return false }
+    for k in 0..one.type.lanes {
+      let bits = r.handing.get(i64(nth)) else { return false }
+      r.put_lane(value, one.type.kind, k, bits)
       nth += 1
     }
   }
+  return true
 }
 
 // Gives the results of the current step the lanes that were handed on, and goes on behind it.
-positional fn settle(r: &Run) {
-  let results = (r.body.steps[r.now.at] else Pir.Step()).results
-  r.take(results.at, results.count)
+positional fn settle(r: &Run) -> bool {
+  let step = r.body.steps[r.now.at] else { return false }
+  if not r.take(step.results.at, step.results.count) { return false }
   wrap(r.now.at += 1)
+  return true
 }
 positional fn saw(r: &Run, at: u32, part: u64) {
   let seen = &r.seen[u64(r.first()) + at] else { return }
@@ -1461,19 +1484,20 @@ positional fn goes(r: &Run, step: Pir.Step) -> Stop {
   if op == .loop {
     let region = r.body.regions[step.region] else { return .unknown }
     let own: u32 = if step.traits & .indexed == .indexed then 1 else 0
-    r.hand(0)
-    r.take(wrap(region.params.at + own), sat(region.params.count - own))
+    if not r.hand(0) { return .full }
+    if not r.take(wrap(region.params.at + own), sat(region.params.count - own)) { return .unknown }
     words[u64(r.now.low) + side] = 0 else { return .unknown }
     r.now.at = region.first
     return .none
   }
   let owner = r.body.steps[side] else { return .unknown }
-  r.hand(0)
+  if not r.hand(0) { return .full }
   if op == .next {
     let region = r.body.regions[owner.region] else { return .unknown }
     let own: u32 = if owner.traits & .indexed == .indexed then 1 else 0
     let count = u64(r.now.low) + (size.made.marks[side] else Runcode.Mark()).side
-    let turns = wrap((words[count] else 0) + 1)
+    let before = words[count] else { return .unknown }
+    let turns = wrap(before + 1)
     // Without a condition only the number of turns ends it.
     let is_asked = step.traits & .optional == .optional
     var goes = not is_asked or r.word(step, sat(step.operands.count - 1)) != 0
@@ -1486,14 +1510,14 @@ positional fn goes(r: &Run, step: Pir.Step) -> Stop {
     }
     if length(r.seen) != 0 { r.guess(side, goes, true) }
     if goes {
-      r.take(wrap(region.params.at + own), sat(region.params.count - own))
+      if not r.take(wrap(region.params.at + own), sat(region.params.count - own)) { return .unknown }
       words[count] = turns else { return .unknown }
       r.now.at = region.first
       return .none
     }
     if length(r.seen) != 0 { r.saw_turns(side, turns) }
   }
-  r.take(owner.results.at, owner.results.count)
+  if not r.take(owner.results.at, owner.results.count) { return .unknown }
   r.now.at = Pir.after(of = &r.body, at = side)
   return .none
 }
@@ -1584,8 +1608,8 @@ positional fn reaches(r: &Run) -> Stop {
   } else if op == .index {
     r.put_lane(to, type.kind, 0, wrap(x + wrap(y * wrap(u64(step.number)))))
   } else if op == .vector {
-    r.hand(0)
-    r.take(to, 1)
+    if not r.hand(0) { return .full }
+    if not r.take(to, 1) { return .unknown }
   } else if op == .load or op == .lookup {
     let table = r.addresses[step.symbol] else 0
     let at = if op == .load then moved(x, step.number) else wrap(wrap(x * type.kind.bytes()) + table)
@@ -1631,8 +1655,8 @@ positional fn reaches(r: &Run) -> Stop {
     let all = r.bytes(x, y) else { return .astray }
     Views.fill(to = all, value = 0)
   } else if op == .reveal {
-    r.hand(0)
-    r.take(to, 1)
+    if not r.hand(0) { return .full }
+    if not r.take(to, 1) { return .unknown }
   } else if op == .stamp {
     if r.same_everywhere { return .clock }
     // No processor has anything that code could ask for.
@@ -1744,7 +1768,7 @@ positional fn leads(r: &Run, from: &Memory.Source) -> Stop {
   let step = r.body.steps[r.now.at] else { return .unknown }
   let op = step.op
   let x = r.word(step, 0)
-  r.hand(if op == .call_pointer then 1 else 0)
+  if not r.hand(if op == .call_pointer then 1 else 0) { return .full }
   if (op == .call or op == .split) and length(r.seen) != 0 { r.saw(r.now.at, 1) }
   if op == .call {
     let handed = r.handed_over(step.symbol)
@@ -1767,7 +1791,7 @@ positional fn leads(r: &Run, from: &Memory.Source) -> Stop {
   if count == 0 {
     r.handing.clear()
     if not r.handing.push(0) { return .full }
-    r.settle()
+    if not r.settle() { return .unknown }
     return .none
   }
   // One range has all steps, at place 0. Handed over are the context, where the range begins and ends, and its place.
@@ -1918,7 +1942,7 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
   r.top = top
   if not r.shows() { return .unknown }
   let params = (r.body.regions[0] else Pir.Region()).params
-  r.take(params.at, params.count)
+  if not r.take(params.at, params.count) { return .unknown }
   let behind = &r.words.memory[u64(new.low) + size.made.pool_at..] else { return .full }
   Views.copy_items(to = behind, from = size.made.pool) else { return .full }
   return .none
@@ -1984,7 +2008,7 @@ positional fn returns(r: &Run, from: &Memory.Source) -> Stop {
     let gives: u64 = sum(for v in results.at..results.end() { u64((r.body.values[v] else Pir.Value()).type.lanes) })
     if gives != r.handing.count { return .unknown }
   }
-  r.settle()
+  if not r.settle() { return .unknown }
   return .none
 }
 
