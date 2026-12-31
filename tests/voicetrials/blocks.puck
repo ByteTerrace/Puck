@@ -70,7 +70,9 @@ export positional fn shut(path: [u8], yes: bool) {
   write_path(&w, path)
   if is_windows {
     if yes {
-      tool("icacls", [w.shortened(), "/deny", "*S-1-1-0:(R)"])
+      // Only its bytes. `(R)` takes the right to read who may do what as well, and from a private file that takes it from
+      // the owner too, who could not give it back.
+      tool("icacls", [w.shortened(), "/deny", "*S-1-1-0:(RD)"])
     } else {
       tool("icacls", [w.shortened(), "/remove:d", "*S-1-1-0"])
     }
