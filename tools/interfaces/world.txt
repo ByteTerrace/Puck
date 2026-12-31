@@ -97,6 +97,9 @@ tick {
       and given.typed == "" {
     return
   }
+%effects:  let do = stack(Requests.Wants({Name}.Event))
+%begins:%effects:  if not is_open { {Name}.begin(model = &session.model, do = &do) }
+%begins:%!effects:  if not is_open { {Name}.begin(model = &session.model) }
   let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
   let screen = stack(Screens.over(&room))
 %live:  show(ui = &ui, screen = &screen, model = session.model, touched = session.touched)
@@ -111,9 +114,6 @@ tick {
     value = &session.value,
     done = &done,
   )
-%effects:  let do = stack(Requests.Wants({Name}.Event))
-%begins:%effects:  if not is_open { {Name}.begin(model = &session.model, do = &do) done.is_changed = true }
-%begins:%!effects:  if not is_open { {Name}.begin(model = &session.model) done.is_changed = true }
 %live:  if let event = done.event {
 %effects:%live:    {Name}.update(model = &session.model, event = event, value = Gestures.text_of(&session.value), do = &do)
 %!effects:%live:    {Name}.update(model = &session.model, event = event, value = Gestures.text_of(&session.value))
