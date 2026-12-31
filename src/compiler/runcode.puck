@@ -158,6 +158,8 @@ export enum How: u8 {
   upper = 105           /// The high half of a pair, extended by a word of zeros.
   product_top = 106     /// A function giving the high half of the product of its two arguments.
   branch_wide = 107     /// Like [branch_at_most], with a zero-extended left and a two-word right operand.
+  or_row = 108          /// Bitwise OR of [Code.many] consecutive frame words from [Code.a].
+  checksum = 109        /// Continue CRC32C from `x` over the eight bytes of `y`.
 }
 
 /// Sub-operations dispatched by [How.other] via [Code.each], kept out of the hot loop body.
@@ -204,6 +206,7 @@ export enum Other: u8 {
   subtract_borrow = 39
   add_fixed = 40
   subtract_fixed = 41
+  multiply_pair_signed = 42
 }
 
 /// An entry. What it does not use is 0.
@@ -342,8 +345,7 @@ export positional fn make(m: &Maker, b: &Pir.Body, about: &About, to: &Function,
   let steps = b.steps
   if not m.begins(&b, &from) { return false }
   m.asks(&b)
-  for k in 0..length(steps) { m.wants(&b, k) }
-  if not m.places_all(&b, &to, &from) { return false }
+  if not m.places_all(&b, &about, &to, &from) { return false }
   for k in 0..length(steps) {
     m.puts(&b, &about, k, &from)
     if m.is_short { return false }
@@ -408,10 +410,12 @@ positional fn asks(m: &Maker, b: &Pir.Body) {
       let first = &seats[one.origin] else { return }
       first.last = wrap(u32(k))
     }
-    if lies_there(&b, step) == none { continue }
+    let further = lies_there(&b, step) else { continue }
     let from = seats[(reads[0] else nowhere)] else { return }
     let own = &seats[step.results.at] else { return }
     own.origin = from.origin
+    // Until this result gets its slot, keep its offset from the first operand here.
+    m.places[step.results.at] = further else { m.is_short = true return }
   }
 }
 
@@ -519,8 +523,8 @@ positional fn want(m: &Maker, b: &Pir.Body, value: u32, region: u32, target: u32
   if let own = &m.seats.used()[origin] { own.wanted = wrap(target + 1) }
 }
 
-// Gives each value its slots, but for constants, whose slots are tagged in [puts_constant].
-positional fn places_all(m: &Maker, b: &Pir.Body, to: &Function, from: &Memory.Source) -> bool {
+// Gives each value its slots, including constants, whose slots are tagged in [puts_constant].
+positional fn places_all(m: &Maker, b: &Pir.Body, about: &About, to: &Function, from: &Memory.Source) -> bool {
   let steps = b.steps
   var next: u32 = 0
   var buffers: u32 = 0
@@ -530,12 +534,18 @@ positional fn places_all(m: &Maker, b: &Pir.Body, to: &Function, from: &Memory.S
   for k in 0..length(steps) {
     let step = steps[k]
     let op = step.op
-    if op == .constant or op == .address { continue }
+    if op == .constant or op == .address {
+      m.puts_constant(&b, &about, step, &from)
+      if m.is_short { return false }
+      continue
+    }
     if op == .stack {
       m.marks[k].side = buffers else { return false }
       buffers = buffers + (step.number + 15) / 16 * 16 else { return false }
     }
     if op == .branch or op == .loop or op == .switch {
+      // Only results made inside a region can be assigned to its outputs. All those slots are still ahead.
+      if op != .switch { m.wants(&b, k) }
       var number = step.region
       while number != 0 bound Pir.most_ways else { return false } {
         let region = b.regions[number] else { return false }
@@ -559,7 +569,8 @@ positional fn places_all(m: &Maker, b: &Pir.Body, to: &Function, from: &Memory.S
       next = m.seats_behind(&b, step, k, next) else { return false }
       continue
     }
-    if let further = lies_there(&b, step) {
+    if step.results.count == 1 and m.seat_of(step.results.at).origin != step.results.at {
+      let further = m.places[step.results.at] else { return false }
       let place = (m.places[(Pir.reads(of = &b, step = step)[0] else nowhere)] else 0) + further else { return false }
       m.places[step.results.at] = place else { return false }
       continue
@@ -730,19 +741,8 @@ positional fn hands(m: &Maker, b: &Pir.Body, values: [u32], to: u32, from: &Memo
 positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory.Source) {
   let step = b.steps[k] else { return }
   let op = step.op
+  if op == .constant or op == .address { return }
   let reads = Pir.reads(of = &b, step = step)
-  if op == .constant or op == .address {
-    m.puts_constant(&b, &about, step, &from)
-    return
-  }
-  // The slots of constants are known only now, and so is where a value lies that is one under another name.
-  if let further = lies_there(&b, step) {
-    let origin = b.values[m.seat_of(step.results.at).origin] else { return }
-    let maker = (b.steps[origin.step] else Pir.Step()).op
-    if maker == .constant or maker == .address {
-      m.places[step.results.at] = wrap((m.places[(reads[0] else nowhere)] else 0) + further) else { return }
-    }
-  }
   let own = type_of(&b, step.results.at)
   // What the caller asked for is counted on the way of the reference.
   let says = own.kind == .bool or op.within(.divide, .remainder) or op.within(.deposit, .gather)
@@ -777,7 +777,7 @@ positional fn puts(m: &Maker, b: &Pir.Body, about: &About, k: u64, from: &Memory
       return
     }
   }
-  if op == .keep_stores or lies_there(&b, step) != none { return }
+  if op == .keep_stores or (step.results.count == 1 and m.seat_of(step.results.at).origin != step.results.at) { return }
   if op == .erase {
     let a = m.in_frame(m.places[(reads[0] else nowhere)] else nowhere, &from)
     let b_at = m.in_frame(m.places[(reads[1] else nowhere)] else nowhere, &from)
@@ -901,6 +901,12 @@ positional fn puts_number(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from:
   let own = type_of(&b, step.results.at)
   let a = type_of(&b, reads[0] else nowhere)
   let c = if length(reads) > 1 then type_of(&b, reads[1]) else a
+  if op == .lanes_or and a.kind == own.kind and is_word(a.kind) and own.lanes == 1 and a.lanes > 1 {
+    let first = m.places[(reads[0] else nowhere)] else { return false }
+    let to = m.places[step.results.at] else { return false }
+    m.put(k, Code(how = .or_row, many = a.lanes, to = to, a = first), &from)
+    return true
+  }
   let is_each = op.within(.add, .shift_right)
       or op == .complement
       or op == .negate
@@ -967,6 +973,18 @@ positional fn puts_lane(
     let low = m.constant((1 << 63) + 1, &from)
     m.put(k, Code(how = .greatest_signed, to = s.to, a = m.in_frame(s.x, &from), b = low), &from)
     return true
+  }
+  if op == .checksum and own == .u32 and a == .u32 and c == .u64 {
+    m.put(k, Code(how = .checksum, to = s.to, a = m.in_frame(s.x, &from), b = m.in_frame(s.y, &from)), &from)
+    return true
+  }
+  if op.is_comparison() and own == .bool and a.is_fixed() and a == c {
+    // A missing first operand goes back to the reference before the comparison can swap its operands.
+    if a != .unit64 {
+      let high = mask_of(a) >> 1
+      m.puts_range(s.x, wrap(0u64 - high), 2 * u128(high), k, &from)
+    }
+    return m.puts_comparison(op, a.stored_as(), c.stored_as(), s, k, &from)
   }
   if not is_whole(own) or not is_whole(a) or not is_whole(c) { return false }
   if op == .complement and own == .bool {
@@ -1398,11 +1416,11 @@ positional fn puts_wide(
   let fits = step.mode == .proved
   var sub = Other.add_wide
   if op.within(.add, .multiply) {
-    if step.mode == .saturate or (op == .multiply and fits and is_signed) { return false }
+    if step.mode == .saturate { return false }
     sub = if op == .add then (if not fits then .add_wide else if is_signed then .add_wide_signed else .add_wide_fits)
         else if op == .subtract
         then (if not fits then .subtract_wide else if is_signed then .subtract_wide_signed else .subtract_wide_fits)
-        else if fits then .multiply_wide_fits
+        else if fits then (if is_signed then .multiply_pair_signed else .multiply_wide_fits)
         else .multiply_wide_cut
   } else if op == .divide or op == .remainder {
     if is_signed { return false }
@@ -1821,6 +1839,8 @@ positional fn checks_slots(code: &Code, words: u32) -> bool {
   let how = code.how
   if how == .stays or how == .copy or how == .jump or how == .call or how == .leave { return true }
   if how == .move_const or how == .loop or how == .next_always { return code.to < words }
+  if how == .or_row { return code.a <= words and code.many <= words - code.a and code.to < words }
+  if how == .checksum { return code.a < words and code.b < words and code.to < words }
   if how == .erase { return code.a < words and code.b < words }
   // Only [groups] may issue these, after the slots of all their entries have been checked.
   if how.within(.count_marks, .branch_wide) { return false }

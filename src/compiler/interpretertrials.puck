@@ -1079,3 +1079,63 @@ example {
   refuses(tight_halves, [big, big - 1], 4)
   gives(tight_halves, [big, big - 2], big - 3)
 }
+
+const lane_bits: [u8] = """
+module m
+fn @main(%v: u64x4) -> (u64) effect pure {
+  %x = lanes.or %v
+  return %x
+}
+"""
+
+const signed_product: [u8] = """
+module m
+fn @main(%a: i128, %b: i128) -> (i128) effect pure {
+  %x = mul %a, %b
+  return %x
+}
+"""
+
+const fixed_order: [u8] = """
+module m
+fn @main(%a: fixed64, %b: fixed64) -> (bool) effect pure {
+  %x = ge %a, %b
+  return %x
+}
+"""
+
+const checksum: [u8] = """
+module m
+fn @main(%x: u32, %y: u64) -> (u32) effect pure {
+  %z = crc32 %x, %y
+  return %z
+}
+"""
+
+example {
+  gives(lane_bits, [1, 2, 4, 1 << 63], (1 << 63) | 7)
+  gives(lane_bits, [1, 1, 1, 1], 1)
+}
+
+example {
+  gives(signed_product, [1 << 127, 1], 1 << 127)
+  gives(signed_product, [greatest(u128), 2], greatest(u128) - 1)
+  refuses(signed_product, [1 << 127, greatest(u128)], 0)
+  refuses(signed_product, [1 << 100, 1 << 27], 0)
+}
+
+example {
+  let to = stack(Ended)
+  both(fixed_order, [1 << 63, 0], 100, &to)
+  // A missing first operand leaves the verdict to the reference, including its floating-point fallback.
+  to.stop == .done and to.gives[0] == 1 and to.plain > 1
+}
+
+example {
+  gives(fixed_order, [0, 1 << 63], 1)
+  gives(fixed_order, [greatest(u64), 1], 0)
+}
+
+example {
+  gives(checksum, [123, 456], crc32(123, 456))
+}

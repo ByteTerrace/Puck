@@ -18,6 +18,7 @@
 ///
 /// Where the run needs an answer it stops with the question, and [answer] lets it go on.
 module Interpreter
+import Crcs
 import Evaluator
 import Floats
 import Foresight
@@ -541,6 +542,12 @@ positional discrete fn fast_other(r: &Run, words: &[u64], one: &Runcode.Code) ->
       let first = pair_at(words, one.a) else { return false }
       let second = pair_at(words, one.b) else { return false }
       return put_pair(&words, one.to, wrap(first * second))
+    }
+    multiply_pair_signed {
+      let first = signed_at(words, one.a) else { return false }
+      let second = signed_at(words, one.b) else { return false }
+      let all: i128 = first * second else { return false }
+      return put_pair(&words, one.to, wrap(u128(all)))
     }
     multiply_wide_fits {
       let first = pair_at(words, one.a) else { return false }
@@ -1324,6 +1331,19 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           }
           left -= cost
           here = next
+        }
+        or_row {
+          let row = frame[one.a..][0..one.many] else { break }
+          var bits_set: u64 = 0
+          for word in row { bits_set = bits_set | word }
+          frame[one.to & mask] = bits_set
+          wrap(here += 1)
+        }
+        checksum {
+          let bytes = stack([u8; size(u64)])
+          store(u64, bytes, frame[one.b & mask])
+          frame[one.to & mask] = Crcs.update(state = frame[one.a & mask], data = bytes, kind = .crc32c)
+          wrap(here += 1)
         }
         product {
           let made = u128(frame[one.a & mask]) * frame[one.b & mask]
