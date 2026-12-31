@@ -2173,6 +2173,7 @@ positional fn groups_order(m: &Maker, b: &Pir.Body, at: u64) {
   if a[1].how != .other
       or a[1].each != u8(Other.at_most_wide)
       or a[1].a != one.to
+      or (a[1].b <= u64(one.to) + 1 and one.to <= u64(a[1].b) + 1)
       or a[2].how != .branch
       or a[2].a != a[1].to {
     return

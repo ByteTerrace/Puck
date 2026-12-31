@@ -1161,3 +1161,26 @@ example {
   both(four_at_once, [2, 3, 5], 100, &to) and to.stop == .done and to.gives[0] == 24 and to.left == 89
   for left in 0..12 { both(four_at_once, [2, 3, 5], left, &to) }
 }
+
+// The right side can be the very temporary that widening would leave unwritten.
+const same_pair: [u8] = """
+module m
+fn @main(%x: u64) -> (u64) effect pure {
+  %a = convert u128, %x
+  %yes = le %a, %a
+  %z = if %yes -> (u64) {
+    %one = const u64 1
+    yield %one
+  } else {
+    %two = const u64 2
+    yield %two
+  }
+  return %z
+}
+"""
+
+example {
+  let to = stack(Ended)
+  both(same_pair, [17], 100, &to) and to.stop == .done and to.gives[0] == 1
+  to.how != .branch_wide
+}
